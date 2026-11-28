@@ -280,19 +280,30 @@ impl Runner {
     fn release(&self, store: &mut Store) -> bool {
         let t = Instant::now();
         let unit = format!("dev-env-reset@{}.service", self.slot.id);
-        let stuck = fs::read_to_string(self.exec_dir.join(DOCK_BUSY));
-        let last = match Self::reset(&unit) {
-            Ok(()) if stuck.is_err() => {
-                line(&json!({ "msg": "slot_reset", "slot": self.slot.id, "sanitize_ms": ms(t) }));
-                return true;
-            }
-            Ok(()) => stuck.unwrap_or_default().trim_end().to_owned(),
-            Err(e) => {
-                if let Err(e) = systemctl("reset-failed", &unit) {
-                    self.error("reset_failed", &e);
+        // A retained dock is already a recovery hold. Reset can stop and restart the guest, so never run it here.
+        let last = match fs::read_to_string(self.exec_dir.join(DOCK_BUSY)) {
+            Ok(why) => why.trim_end().to_owned(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // Down guests normally wait for their existing supervisor; a recovery hold above never waits.
+                if !self.guest_up() {
+                    return false;
                 }
-                e
+                match Self::reset(&unit) {
+                    Ok(()) => {
+                        line(
+                            &json!({ "msg": "slot_reset", "slot": self.slot.id, "sanitize_ms": ms(t) }),
+                        );
+                        return true;
+                    }
+                    Err(e) => {
+                        if let Err(e) = systemctl("reset-failed", &unit) {
+                            self.error("reset_failed", &e);
+                        }
+                        e
+                    }
+                }
             }
+            Err(e) => format!("the retained dock marker cannot be read: {e}"),
         };
         if let Err(e) = fs::write(&self.quarantine, format!("{last}\n")) {
             self.error("quarantine_marker", &e);
@@ -396,7 +407,7 @@ impl Runner {
                 thread::sleep(BACKOFF);
                 continue;
             }
-            if dirty && (!self.guest_up() || !self.release(store)) {
+            if dirty && !self.release(store) {
                 listed = true;
                 thread::sleep(BACKOFF);
                 continue;
@@ -2044,8 +2055,10 @@ impl<'a> PaneTurn<'a> {
             result.native_verdict = Some(line.clone());
         }
         if self.from.is_none() || (!ran && !stopped) {
-            // nothing of the turn's input reached the agent: nothing it could have done
-            result.stage = Stage::Prepare;
+            // Codex may have started even without verified delivery. Keep Run so its state is retained and stopped.
+            if self.agent != Agent::Codex {
+                result.stage = Stage::Prepare;
+            }
             result.failed_step = Some("prompt".to_owned());
             if self.agent == Agent::Codex {
                 result.unkept = Some(
@@ -2331,7 +2344,7 @@ struct NativeRead {
     children: Vec<String>,
 }
 
-/// Bounded operations on a dedicated native home; the helper opens every component without following links.
+/// Bounded observations and restores; export requires a shutdown proof the pinned harness cannot supply.
 struct Native {
     tool: String,
     home: PathBuf,
@@ -2352,6 +2365,9 @@ impl Native {
         (input, output, err): (Option<&Path>, &Path, &File),
     ) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt as _;
+        if !matches!(action, "read" | "restore") {
+            return Err("native export is disabled: the pinned harness has no durable shutdown acknowledgement".to_owned());
+        }
         match fs::remove_file(output) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.to_string()),
             _ => {}
@@ -2370,9 +2386,6 @@ impl Native {
             .stderr(err.try_clone().map_err(|e| e.to_string())?);
         if let Some(id) = native {
             cmd.args(["--thread-id", id]);
-        }
-        if action == "export" {
-            cmd.arg("--clean-stop");
         }
         match input {
             Some(path) => {
@@ -2559,54 +2572,33 @@ impl<'a> Dock<'a> {
         Ok(())
     }
 
-    fn capture_native(
+    fn hold_native(
         &self,
         m: &Manifest,
         guest: &Guest,
-        (dir, err): (&Path, &File),
         result: &mut ExecResult,
-    ) -> Result<(), String> {
-        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
-        if result.exit_code != Some(0) {
-            return Err("native state capture requires a clean harness exit".to_owned());
+    ) -> Result<PathBuf, String> {
+        // Recovery retention does not depend on exit status or identity: neither makes state disposable.
+        // Attempt both operations even when one fails. Open handles remain possible until shutdown succeeds.
+        let held = self
+            .on_host
+            .detach_native(&m.run_dir())
+            .map_err(|e| e.to_string());
+        let stopped = guest.stop_for_native_state();
+        result.native_stopped = stopped.is_ok();
+        match (held, stopped) {
+            (Ok(path), Ok(())) => Ok(path),
+            (Ok(path), Err(error)) => Err(format!(
+                "{error}; native state retained at {}; guest must remain quarantined",
+                path.display()
+            )),
+            (Err(error), Ok(())) => Err(format!(
+                "{error}; native state remains in the stopped dock; guest must remain quarantined"
+            )),
+            (Err(retention), Err(stop)) => Err(format!(
+                "{retention}; {stop}; native state remains in the dock; guest shutdown is unverified"
+            )),
         }
-        let id = result
-            .native_session
-            .as_deref()
-            .ok_or("the native session identity was never verified")?;
-        guest.stop_for_native_state()?;
-        result.native_stopped = true;
-        let state_dir = dir.join(NATIVE_DIR);
-        let owner = self.runtime.metadata().map_err(|e| e.to_string())?;
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&state_dir)
-            .map_err(|e| e.to_string())?;
-        std::os::unix::fs::lchown(&state_dir, Some(owner.uid()), Some(owner.gid()))
-            .map_err(|e| e.to_string())?;
-        let body = state_dir.join(NATIVE_BODY);
-        Native::new(&self.on_host.cur().join("home"))?.call(
-            "export",
-            Some(id),
-            (None, &body, err),
-        )?;
-        read_bytes(&body, TRANSCRIPT_BYTES).map_err(|e| e.to_string())?;
-        std::os::unix::fs::lchown(&body, Some(owner.uid()), Some(owner.gid()))
-            .map_err(|e| e.to_string())?;
-        // Flush the archive, attempt and slot entries through the existing StateDirectory, including a first run.
-        for parent in state_dir.ancestors().take(4) {
-            File::open(parent)
-                .and_then(|f| f.sync_all())
-                .map_err(|e| e.to_string())?;
-        }
-        if m.session
-            .as_ref()
-            .and_then(|s| s.native_session.as_ref())
-            .is_some_and(|prior| prior != id)
-        {
-            return Err("native state changed identity during the turn".to_owned());
-        }
-        Ok(())
     }
 
     /// [`Dock::open`], then where the last park left the session's work, which the turn's clone goes back to; whether
@@ -2647,19 +2639,29 @@ impl<'a> Dock<'a> {
         };
         let mut unkept = Vec::new();
         if m.task.command.agent == Agent::Codex {
+            unkept.extend(result.unkept.take());
             match self.push((m, ws, guest), tools, (dir, err)) {
                 Ok(at) => result.parked_at = Some(at),
                 Err(e) => unkept.push(e),
             }
-            if let Err(e) = self.capture_native(m, guest, (dir, err), result) {
-                note("native state", &e);
-                unkept.push(e);
-            }
-            // The existing reset requires a running guest. The durable archive no longer has live writers,
-            // and transient agent steps do not restart with the container.
-            if let Err(e) = systemctl("start", &format!("container@{}.service", guest.slot)) {
-                note("native guest restart", &e);
-                unkept.push(e);
+            match self.hold_native(m, guest, result) {
+                Ok(held) => {
+                    unkept.push(format!(
+                        "Codex {} has no verified durable shutdown acknowledgement; export refused; native state retained at {}",
+                        exec_pool::codex_state::HARNESS_VERSION,
+                        held.display()
+                    ));
+                    // Reset requires a running guest. Restart only after both retention and stop were verified.
+                    if let Err(e) = systemctl("start", &format!("container@{}.service", guest.slot))
+                    {
+                        note("native guest restart", &e);
+                        unkept.push(e);
+                    }
+                }
+                Err(e) => {
+                    note("native state", &e);
+                    unkept.push(e);
+                }
             }
             result.unkept = (!unkept.is_empty()).then(|| unkept.join("; "));
             return;
@@ -3556,6 +3558,64 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_runtime_cannot_attest_clean_shutdown_to_the_exporter() {
+        let dir = std::env::temp_dir().join(format!("exec-pool-no-export-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let err = File::create(dir.join("stderr")).unwrap();
+        let native = Native {
+            tool: "/must-not-execute".to_owned(),
+            home: dir.join("native"),
+        };
+        let output = dir.join("body");
+        let error = native
+            .call("export", None, (None, &output, &err))
+            .unwrap_err();
+        assert!(
+            error.contains("no durable shutdown acknowledgement"),
+            "{error}"
+        );
+        assert!(!output.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn retained_or_unreadable_docks_quarantine_before_guest_checks_or_reset() {
+        let pg = Pg::new("held-dock");
+        let mut store = Store::open(&pg.conninfo()).unwrap();
+        store.migrate().unwrap();
+        let runner = Runner {
+            slot: serde_json::from_value(json!({
+                "schema_version": 1, "host": "acer-swift", "id": "nonexistent-guest",
+                "state": "idle", "capabilities": [], "agents": ["claude", "codex"], "pins": {}
+            }))
+            .unwrap(),
+            lease_secs: 1,
+            runtime: pg.root.join("runtime"),
+            exec_dir: pg.root.join("exec"),
+            quarantine: pg.root.join("quarantine"),
+            off_timer: None,
+            grace_secs: (GRACE_SECS, GRACE_SECS),
+            arm: None,
+        };
+        fs::create_dir_all(&runner.exec_dir).unwrap();
+        let marker = runner.exec_dir.join(DOCK_BUSY);
+        fs::write(&marker, "native recovery hold\n").unwrap();
+        assert!(!runner.release(&mut store));
+        assert_eq!(
+            fs::read_to_string(&runner.quarantine).unwrap(),
+            "native recovery hold\n"
+        );
+        fs::write(&marker, [0xff]).unwrap();
+        assert!(!runner.release(&mut store));
+        assert!(
+            fs::read_to_string(&runner.quarantine)
+                .unwrap()
+                .contains("marker cannot be read")
+        );
+        assert_eq!(fs::read(&marker).unwrap(), [0xff]);
+    }
 
     #[test]
     fn native_archive_is_removed_only_after_a_confirmed_park() {

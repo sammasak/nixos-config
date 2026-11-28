@@ -272,18 +272,29 @@ runner adapter uses the existing Herdr turn, dock, snapshot and park paths. Code
 `exec-pool-codex-state` helper checks identity, bounded transcripts and child transcripts, and restores only the
 allowlisted native state. Credentials stay with the existing host egress proxy.
 
-Capture requires a clean harness exit followed by a verified stop of the whole guest and an empty guest cgroup.
-SQLite backup and integrity checks alone cannot prove writer shutdown. The helper's archive is fsynced in a private
-attempt-and-epoch directory before the dock can be cleared. Its body is excluded from age cleanup and removed only
-after the queue confirms the atomic park. An unknown or rejected park retains that recovery copy; recovery requires
-operator review, never automatic replay. Failed restore, ambiguous native identity, or incomplete state retains the
-dock and goes to review. Multiple rollout revisions currently fail closed rather than choosing the newest file.
-Independent review and real Herdr park/resume and slot-movement acceptance remain required before admission.
+The archive handoff protocol keeps a private attempt-and-epoch body until the queue confirms the atomic park;
+unknown or rejected commits retain it for operator recovery. Its age-cleanup exclusion and fenced queue storage
+are foundations, not proof that the installed harness can produce an admissible checkpoint.
 
-The current writer-stop implementation is not accepted: the inactivity check does not fence a concurrent guest
-start throughout export, and it does not establish a clean exit for every possible native-state writer. These
-are release blockers, not conditions proved by passing fixture tests. Do not enable Codex admission or use the
-gated adapter for a live canary until both have an independently reviewed solution.
+**Pinned-harness blocker:** Codex 0.162.1, revision `092d3acd6bec3e3a14bdc7e7a2810ab628ab759d`, cannot attest durable
+shutdown through the interface the pool uses. Its [TUI shutdown path](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/tui/src/app/event_dispatch.rs#L3577)
+can time out and exit normally; the [embedded client](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/app-server-client/src/lib.rs#L609)
+can abort a timed-out worker and return success. The [core shutdown handler](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/src/session/handlers.rs#L349)
+emits `ShutdownComplete` even after persistence close fails. The app-server logs and discards failed or timed-out
+thread shutdown results. Neither exit 0 nor that event proves successful persistence of the whole descendant tree.
+
+The pool therefore refuses native export and never supplies the helper's `--clean-stop` attestation. An unexpectedly
+run gated turn retains its checkout and native state for review. Regardless of harness exit status or identity, retention and final guest stop are both attempted. The native directory
+is atomically moved to `<sessions>/native-state/<slot>/<attempt-and-epoch>/home`, a private host path outside the
+`/session` bind. A later guest start cannot reopen it by pathname; existing handles remain possible until the guest
+is stopped. A failed retention or stop leaves the guest quarantined without a runner restart or reset. A retained
+dock skips reset and is quarantined through the existing marker and queue path. The hold survives dock cleanup and is not an accepted portable checkpoint. Never replay it automatically.
+
+Admission and the live canary remain blocked until a supported harness interface acknowledges successful flush and
+shutdown of every tracked thread and descendant, propagates persistence/timeout/abort failures, and passes independent
+review and actual restore/resume acceptance. Failed restore, ambiguous identity, unsupported rollout revisions and
+incomplete state retain work for review rather than silently starting over. SQLite checks cannot replace shutdown
+proof. No privileges, credentials or builder capabilities may be changed to bypass this gate.
 
 Settling a one-shot run (`runner::decide`): a cancel is `cancelled`; a clone or checkout that fails never started the
 task's argv, so the attempt goes back to `queued`. A timeout, a guest that went away, or a missing result (or one for
