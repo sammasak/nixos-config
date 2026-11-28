@@ -821,6 +821,7 @@ fn park(
             undelivered,
             wake,
             transcript,
+            codex_state: None,
             arm: arm.cloned(),
             memory_killed,
         },
@@ -2517,7 +2518,6 @@ impl<'a> Dock<'a> {
             result
                 .unkept
                 .clone()
-                .filter(|_| ran)
                 .map_or_else(|| self.on_host.clear().map_err(|e| e.to_string()), Err)
         } else {
             Err("a step of the turn is still in the guest".to_owned())
@@ -3544,6 +3544,7 @@ esac"#,
                         Wake::new(&due.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(), None).unwrap(),
                     ),
                     transcript: None,
+                    codex_state: None,
                     arm: None,
                     memory_killed: Vec::new(),
                 },

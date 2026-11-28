@@ -13,6 +13,7 @@ use postgres::{Client, Config, GenericClient, NoTls, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::codex_state::{self, CodexState};
 use crate::task_result::TaskResult;
 use crate::wake::Wake;
 use crate::{
@@ -26,7 +27,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 30] = [
+const STEPS: [(i32, &str); 31] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -75,7 +76,9 @@ const STEPS: [(i32, &str); 30] = [
         30,
         include_str!("../migrations/0030_unpriced_sessions.up.sql"),
     ),
+    (31, include_str!("../migrations/0031_codex_state.up.sql")),
 ];
+const DOWN_CODEX_STATE: &str = include_str!("../migrations/0031_codex_state.down.sql");
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
 const DOWN_CANCEL: &str = include_str!("../migrations/0005_cancel.down.sql");
@@ -94,7 +97,7 @@ const DOWN_SESSION_SUMMARIES: &str = include_str!("../migrations/0020_session_su
 const DOWN_TURN_ARM: &str = include_str!("../migrations/0021_turn_arm.down.sql");
 const DOWN_CONTINUE_BODY: &str = include_str!("../migrations/0023_continue_body.down.sql");
 const DOWN_HOLD_INPUT: &str = include_str!("../migrations/0025_hold_input.down.sql");
-const VERSION: i32 = 30;
+const VERSION: i32 = 31;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0028_requires.up.sql`).
@@ -279,6 +282,8 @@ pub struct Turn {
     pub checkpoint: Option<CheckpointRef>,
     /// The agent's transcript as the last park that had one left it; `None` on the first turn.
     pub transcript: Option<Transcript>,
+    /// Native Codex identity and portable state from the previous park.
+    pub codex_state: Option<CodexState>,
 }
 
 /// The largest transcript the queue keeps for a session, as `transcripts.body` bounds it.
@@ -325,6 +330,9 @@ pub struct Park {
     /// The agent's transcript after the turn, replacing the session's; `None` keeps the one it has.
     #[serde(skip)]
     pub transcript: Option<Transcript>,
+    /// Native Codex state from this turn, atomically paired with its native identity.
+    #[serde(skip)]
+    pub codex_state: Option<CodexState>,
     /// The slot's declared settings the turn ran under, recorded with its usage; `None`: not known.
     #[serde(default)]
     pub arm: Option<Arm>,
@@ -947,7 +955,7 @@ impl Store {
             None => Err(QueueError::NotMigrated),
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
             Some(_) => Ok(tx.batch_execute(&format!(
-                "{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                "{DOWN_CODEX_STATE}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
             ))?),
         })
     }
@@ -1067,6 +1075,7 @@ impl Store {
         let agents = serde_json::to_value(&slot.agents)?;
         let capabilities = serde_json::to_value(&slot.capabilities)?;
         self.tx(|tx| {
+            tx.batch_execute("SET LOCAL exec_pool.codex_session_protocol = '1'")?;
             // the agents and capabilities submit_task checks a task against (0008_slots.up.sql, 0028_requires.up.sql)
             tx.execute(
                 "INSERT INTO slots (host, id, agents, capabilities) VALUES ($1, $2, $3, $4) \
@@ -1234,6 +1243,7 @@ impl Store {
             let epoch = i64_of("epoch", epoch)?;
             insert_result(tx, attempt, epoch, &park.result)?;
             put_transcript(tx, &task, epoch, park.transcript.as_ref())?;
+            put_codex_state(tx, &task, epoch, park.codex_state.as_ref())?;
             insert_turn(tx, attempt, epoch, park)?;
             mark_read(tx, (&task, attempt, epoch), park)?;
             let delay = leave_continue(
@@ -1824,6 +1834,28 @@ fn turn(
     }
     let session_uuid = row.try_get(1)?;
     let first: bool = row.try_get(2)?;
+    let codex_state = if task.command.agent == crate::Agent::Codex {
+        let state = tx
+            .query_opt(
+                "SELECT native_session::text, body, format_version, harness_version FROM codex_states WHERE task_id = $1",
+                &[&task.id],
+            )?
+            .map(|r| {
+                if r.try_get::<_, i32>(2)? != codex_state::FORMAT_VERSION
+                    || r.try_get::<_, String>(3)? != codex_state::HARNESS_VERSION
+                {
+                    return Err(QueueError::Range("codex state version"));
+                }
+                CodexState::new(r.try_get(0)?, r.try_get(1)?).map_err(QueueError::Range)
+            })
+            .transpose()?;
+        if !first && state.is_none() {
+            return Err(QueueError::Range("missing codex state"));
+        }
+        state
+    } else {
+        None
+    };
     if first {
         return Ok(Some(Turn {
             session_uuid,
@@ -1832,6 +1864,7 @@ fn turn(
             first,
             checkpoint,
             transcript: None,
+            codex_state,
         }));
     }
     let parked: Option<String> = tx
@@ -1888,6 +1921,7 @@ fn turn(
         first,
         checkpoint,
         transcript,
+        codex_state,
     }))
 }
 
@@ -1932,6 +1966,29 @@ fn put_transcript(
          body = EXCLUDED.body, updated_at = now() WHERE transcripts.lease_epoch <= EXCLUDED.lease_epoch",
         &[&task, &epoch, &t.project, &t.body],
     )?;
+    Ok(())
+}
+
+/// Saves state only under the same task identity; a mismatch rolls back the entire park.
+fn put_codex_state(
+    tx: &mut Transaction<'_>,
+    task: &str,
+    epoch: i64,
+    state: Option<&CodexState>,
+) -> Result<(), QueueError> {
+    let Some(state) = state else { return Ok(()) };
+    let rows = tx.execute(
+        "INSERT INTO codex_states (task_id, native_session, lease_epoch, format_version, harness_version, body) \
+         VALUES ($1, $2::text::uuid, $3, $4, $5, $6) ON CONFLICT (task_id) DO UPDATE \
+         SET lease_epoch = EXCLUDED.lease_epoch, body = EXCLUDED.body, updated_at = now() \
+         WHERE codex_states.native_session = EXCLUDED.native_session \
+         AND codex_states.lease_epoch <= EXCLUDED.lease_epoch",
+        &[&task, &state.native_session(), &epoch, &codex_state::FORMAT_VERSION,
+          &codex_state::HARNESS_VERSION, &state.body()],
+    )?;
+    if rows != 1 {
+        return Err(QueueError::Range("codex native identity changed"));
+    }
     Ok(())
 }
 

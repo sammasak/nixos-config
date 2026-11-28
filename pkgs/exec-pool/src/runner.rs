@@ -484,6 +484,9 @@ pub fn decide_turn(
     if r.cancelled {
         return TurnSettle::Settle(Settle::Cancelled);
     }
+    if r.unkept.is_some() {
+        return TurnSettle::Settle(Settle::NeedsReview);
+    }
     if r.stage == Stage::Prepare {
         // before its agent ran, a drained turn's tree was neither changed nor pushed: it runs again where it may
         if r.drained {
@@ -494,7 +497,7 @@ pub fn decide_turn(
         }
         return TurnSettle::Settle(Settle::Queued);
     }
-    if !r.container_active || r.unkept.is_some() {
+    if !r.container_active {
         return TurnSettle::Settle(Settle::NeedsReview);
     }
     if r.drained {
@@ -1372,6 +1375,20 @@ mod tests {
             TurnSettle::Settle(Settle::NeedsReview),
             "work the park could not push is never parked as kept"
         );
+        for drained in [false, true] {
+            let unrestored = ExecResult {
+                stage: Stage::Prepare,
+                failed_step: Some("restore".to_owned()),
+                unkept: Some("the prior native state could not be restored".to_owned()),
+                drained,
+                ..ok.clone()
+            };
+            assert_eq!(
+                turn(Some(&unrestored), ""),
+                TurnSettle::Settle(Settle::NeedsReview),
+                "invalid durable state must not retry a fresh session, even during drain"
+            );
+        }
         assert_eq!(
             decide_turn("t1.a", 2, Some(&ok), ""),
             TurnSettle::Settle(Settle::NeedsReview),

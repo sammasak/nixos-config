@@ -8,6 +8,7 @@
   rustfmt,
   postgresql,
   git,
+  python3,
 }:
 let
   manifest = (lib.importTOML ./Cargo.toml).package;
@@ -20,6 +21,7 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [
       ./Cargo.toml
       ./Cargo.lock
+      ./codex_state.py
       ./clippy.toml
       ./migrations
       ./src
@@ -34,10 +36,12 @@ rustPlatform.buildRustPackage {
   nativeCheckInputs = [
     postgresql
     git
+    python3
   ];
   postCheck = ''
     cargo fmt --check
     cargo clippy --offline --all-targets -- -D warnings
+    python3 tests/test_codex_state.py
   '';
   meta = {
     inherit (manifest) description;

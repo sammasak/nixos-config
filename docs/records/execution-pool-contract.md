@@ -258,6 +258,20 @@ floor 9: until every runner host runs this binary, an older runner that claims a
 checkpoint and sends the turn to review (no work lost, nothing replayed); this binary reads an older one's checkpoints
 and drops their `hosts`.
 
+**Codex persistence foundation** (#971, admission still closed): migration 0031 adds `codex_states` beside the
+Claude transcripts. Its bounded payload and canonical native session UUID are written in the same transaction as
+the park, result and inbox consumption. The native UUID is separate from the pool UUID, immutable for that task,
+and unique across tasks. Format 1 is pinned to Codex 0.162.1; final attempts remove their state. A later Codex turn
+without its prior state fails its claim instead of silently starting a new conversation. A database trigger requires
+native-state protocol 1 on a Codex session claim, including from an already-connected runner; new claim transactions
+set that protocol locally. The migration keeps floor 9 for existing Claude sessions and one-shot tasks.
+
+This storage does not enable `start --agent codex`: the CLI, admission function and runner adapter still reject it.
+`codex_state.py` is a test-only checkpoint experiment, not an installed helper. Native inventory, a verified writer
+shutdown barrier, durable handoff until the park commits, Codex's Herdr lifecycle and real slot-movement acceptance
+remain required before admission. SQLite backup and integrity checks cannot establish that historical WAL writes
+were never lost; the experiment requires an independently established clean stop.
+
 Settling a one-shot run (`runner::decide`): a cancel is `cancelled`; a clone or checkout that fails never started the
 task's argv, so the attempt goes back to `queued`. A timeout, a guest that went away, or a missing result (or one for
 another attempt or epoch) goes to `needs_review`. Otherwise `agent::outcome` decides from the exit code and the

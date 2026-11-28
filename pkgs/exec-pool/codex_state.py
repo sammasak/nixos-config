@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""Export or restore a bounded Codex 0.162.1 session state at a fixed guest path.
+
+This is the checkpoint prototype for #971, not yet called by the pool runner.
+Export requires the caller to attest that the harness and every other writer
+stopped cleanly, before any file is copied, and remain stopped throughout the
+copy. A crash, incomplete shutdown, or unknown writer state is not a clean stop.
+This invariant cannot be established by SQLite integrity checks: they cannot
+prove a WAL suffix was not already lost. Do not use this prototype for pool
+admission until the runner can prove that invariant and native state is complete.
+The bundle contains conversation state and must be protected like a transcript.
+"""
+
+import argparse
+import compression.zstd
+import contextlib
+import hashlib
+import io
+import json
+import os
+import re
+import sqlite3
+import stat
+import sys
+import tarfile
+import tempfile
+import uuid
+from pathlib import Path, PurePosixPath
+
+MAX_BYTES = 32 << 20
+MAX_FILES = 4096
+CODEX_VERSION = "0.162.1"
+DB_NAMES = (
+    "state_5.sqlite", "thread_history_1.sqlite", "goals_1.sqlite",
+    "queue_1.sqlite", "memories_1.sqlite", "memories_v2_1.sqlite",
+)
+REQUIRED_DBS = frozenset(("state_5.sqlite", "thread_history_1.sqlite"))
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+ROLLOUT = re.compile(
+    rf"rollout-[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T[0-9]{{2}}-[0-9]{{2}}-[0-9]{{2}}-"
+    rf"(?P<thread>{UUID})(?:_(?P<rollout>{UUID}))?\.jsonl(?:\.zst)?\Z"
+)
+FLAGS = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+
+
+class StateError(Exception):
+    pass
+
+
+def canonical_id(value):
+    try:
+        parsed = str(uuid.UUID(value))
+    except (ValueError, AttributeError) as error:
+        raise StateError("invalid native thread id") from error
+    if value != parsed:
+        raise StateError("native thread id must be canonical")
+    return parsed
+
+
+def checked_path(path):
+    if not isinstance(path, str) or len(path.encode()) > 512:
+        return False
+    parts = path.split("/")
+    if len(parts) == 1:
+        return parts[0] in DB_NAMES
+    if len(parts) == 2 and parts[0] == "archived_sessions":
+        return bool(ROLLOUT.fullmatch(parts[1]))
+    if len(parts) != 5 or parts[0] != "sessions":
+        return False
+    return (all(re.fullmatch(r"[0-9]{4}" if i == 1 else r"[0-9]{2}", parts[i])
+                for i in range(1, 4)) and bool(ROLLOUT.fullmatch(parts[4])))
+
+
+def open_directory(path):
+    """Open every component without following symlinks."""
+    if not os.path.isabs(path) or os.path.normpath(path) != path:
+        raise StateError("Codex home must be a normalized absolute path")
+    fd = os.open("/", FLAGS | os.O_DIRECTORY)
+    try:
+        for part in PurePosixPath(path).parts[1:]:
+            child = os.open(part, FLAGS | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except OSError as error:
+        os.close(fd)
+        raise StateError(f"unsafe directory {path}: {error}") from error
+
+
+def read_file(parent_fd, name, remaining):
+    try:
+        fd = os.open(name, FLAGS | os.O_NONBLOCK, dir_fd=parent_fd)
+        with os.fdopen(fd, "rb") as source:
+            mode = os.fstat(source.fileno())
+            if not stat.S_ISREG(mode.st_mode) or mode.st_nlink != 1:
+                raise StateError(f"unsafe file: {name}")
+            if mode.st_size > remaining:
+                raise StateError("state exceeds byte limit")
+            data = source.read(remaining + 1)
+            if len(data) > remaining or len(data) != mode.st_size:
+                raise StateError(f"file changed or exceeds limit: {name}")
+            return data
+    except OSError as error:
+        raise StateError(f"cannot safely read {name}: {error}") from error
+
+
+def walk_rollouts(root_fd, root, files, budget):
+    try:
+        directory = os.open(root, FLAGS | os.O_DIRECTORY, dir_fd=root_fd)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise StateError(f"unsafe directory {root}: {error}") from error
+
+    def visit(fd, parts):
+        try:
+            entries = sorted(os.listdir(fd))
+        except OSError as error:
+            raise StateError(f"cannot read directory: {error}") from error
+        for name in entries:
+            if len(files) >= MAX_FILES:
+                raise StateError("too many state files")
+            path = "/".join((*parts, name))
+            if root == "sessions" and len(parts) < 4:
+                index = len(parts)
+                if not re.fullmatch(r"[0-9]{4}" if index == 1 else r"[0-9]{2}", name):
+                    raise StateError(f"unexpected rollout directory: {path}")
+                try:
+                    child = os.open(name, FLAGS | os.O_DIRECTORY, dir_fd=fd)
+                except OSError as error:
+                    raise StateError(f"unsafe rollout directory: {path}: {error}") from error
+                try:
+                    visit(child, (*parts, name))
+                finally:
+                    os.close(child)
+            else:
+                if not checked_path(path):
+                    raise StateError(f"unexpected rollout file: {path}")
+                data = read_file(fd, name, budget[0])
+                budget[0] -= len(data)
+                files[path] = data
+
+    try:
+        visit(directory, (root,))
+    finally:
+        os.close(directory)
+
+
+def snapshot_db(root_fd, name, budget):
+    """Back up a private bounded copy of the cleanly stopped database and sidecars."""
+    try:
+        db = read_file(root_fd, name, budget[0])
+    except StateError as error:
+        if isinstance(error.__cause__, FileNotFoundError) and name not in REQUIRED_DBS:
+            for suffix in ("-wal", "-shm", "-journal"):
+                try:
+                    os.stat(name + suffix, dir_fd=root_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError as cause:
+                    raise StateError(f"cannot check orphaned sidecar {name}: {cause}") from cause
+                raise StateError(f"orphaned database sidecar: {name}{suffix}")
+            return None
+        raise
+    budget[0] -= len(db)
+    try:
+        os.stat(name + "-journal", dir_fd=root_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        raise StateError(f"cannot check rollback journal {name}: {error}") from error
+    else:
+        raise StateError(f"rollback journal requires recovery: {name}")
+    try:
+        wal = read_file(root_fd, name + "-wal", budget[0])
+    except StateError as error:
+        if not isinstance(error.__cause__, FileNotFoundError):
+            raise
+        wal = None
+    if wal is not None:
+        budget[0] -= len(wal)
+    try:
+        shm = read_file(root_fd, name + "-shm", budget[0])
+    except StateError as error:
+        if not isinstance(error.__cause__, FileNotFoundError):
+            raise
+        shm = None
+    if shm is not None:
+        budget[0] -= len(shm)
+    if (wal is None) != (shm is None):
+        raise StateError(f"incomplete SQLite WAL sidecar pair: {name}")
+    try:
+        with tempfile.TemporaryDirectory(prefix="codex-state-") as directory:
+            path = Path(directory) / name
+            path.write_bytes(db)
+            if wal is not None:
+                (Path(directory) / (name + "-wal")).write_bytes(wal)
+                (Path(directory) / (name + "-shm")).write_bytes(shm)
+            with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as source:
+                if source.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise StateError(f"corrupt database: {name}")
+                pages = source.execute("PRAGMA page_count").fetchone()[0]
+                page_size = source.execute("PRAGMA page_size").fetchone()[0]
+                if pages * page_size > MAX_BYTES:
+                    raise StateError(f"database exceeds byte limit: {name}")
+                copy = Path(directory) / "snapshot.sqlite"
+                with contextlib.closing(sqlite3.connect(copy)) as target:
+                    source.backup(target)
+                    target.execute("PRAGMA journal_mode=DELETE")
+                result = copy.read_bytes()
+    except (sqlite3.Error, OSError) as error:
+        raise StateError(f"cannot snapshot database {name}: {error}") from error
+    if len(result) > MAX_BYTES:
+        raise StateError("database exceeds byte limit")
+    return result
+
+
+def inspect_rollouts(files):
+    """Check each rollout and the history-base references Codex can follow."""
+    rollouts = {}
+    remaining = MAX_BYTES
+    for name, raw in files.items():
+        if "/" not in name:
+            continue
+        match = ROLLOUT.fullmatch(name.rsplit("/", 1)[-1])
+        if match is None:
+            raise StateError("invalid rollout filename")
+        rollout_id = match.group("rollout") or match.group("thread")
+        if rollout_id in rollouts:
+            raise StateError("duplicate rollout identity")
+        try:
+            if name.endswith(".zst"):
+                with compression.zstd.ZstdFile(io.BytesIO(raw)) as reader:
+                    data = reader.read(remaining + 1)
+            else:
+                data = raw
+            remaining -= len(data)
+            if remaining < 0 or not data.endswith(b"\n"):
+                raise StateError("rollout is oversized or incomplete")
+            lines = iter(io.BytesIO(data))
+            meta = json.loads(next(lines))
+            payload = meta["payload"]
+            if meta["type"] != "session_meta" or payload["id"] != match.group("thread"):
+                raise StateError("rollout identity does not match its filename")
+            for line in lines:
+                json.loads(line)
+            base = payload.get("history_base")
+            if base is not None:
+                base = canonical_id(base["thread_id"])
+            rollouts[rollout_id] = (name, match.group("thread"), base)
+        except (ValueError, TypeError, KeyError, IndexError, StopIteration, OSError, EOFError,
+                compression.zstd.ZstdError) as error:
+            raise StateError(f"invalid rollout {name}: {error}") from error
+    if any(base is not None and base not in rollouts for _, _, base in rollouts.values()):
+        raise StateError("a rollout's history base is missing")
+    return rollouts
+
+
+def inspect_thread(files, thread_id, home):
+    """Require all indexed threads and the requested native ID to have their rollouts."""
+    rollouts = inspect_rollouts(files)
+    try:
+        with contextlib.closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(files["state_5.sqlite"])
+            if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise StateError("corrupt state database")
+            rows = db.execute("SELECT id, rollout_path FROM threads").fetchall()
+    except (sqlite3.Error, KeyError) as error:
+        raise StateError(f"cannot verify native session mapping: {error}") from error
+    if not any(row[0] == thread_id for row in rows):
+        raise StateError("native thread is missing from state database")
+    for native_id, path in rows:
+        canonical_id(native_id)
+        if not isinstance(path, str):
+            raise StateError("native rollout path is missing")
+        try:
+            relative = PurePosixPath(path).relative_to(PurePosixPath(home)).as_posix()
+        except ValueError as error:
+            raise StateError("native rollout is outside the fixed Codex home") from error
+        if not checked_path(relative):
+            raise StateError("unsafe native rollout path")
+        actual = relative if relative in files else relative + ".zst"
+        if not any(name == actual and owner == native_id for name, owner, _ in rollouts.values()):
+            raise StateError("native rollout is missing or belongs to another thread")
+
+
+def export(home, thread_id, *, clean_stop=False):
+    if clean_stop is not True:
+        raise StateError("clean stop of all writers must be explicitly confirmed")
+    thread_id = canonical_id(thread_id)
+    home = os.fspath(home)
+    root = open_directory(home)
+    files = {}
+    budget = [MAX_BYTES]
+    try:
+        for name in DB_NAMES:
+            data = snapshot_db(root, name, budget)
+            if data is not None:
+                files[name] = data
+        for name in ("sessions", "archived_sessions"):
+            walk_rollouts(root, name, files, budget)
+    finally:
+        os.close(root)
+    inspect_thread(files, thread_id, home)
+    manifest = {"version": 1, "codex_version": CODEX_VERSION, "home": home,
+                "thread_id": thread_id, "files": {
+                    name: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                    for name, data in sorted(files.items())}}
+    target = io.BytesIO()
+    with tarfile.open(fileobj=target, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for name, data in [("manifest.json", json.dumps(manifest, sort_keys=True).encode()),
+                           *sorted(files.items())]:
+            item = tarfile.TarInfo(name)
+            item.size = len(data)
+            item.mode = 0o600
+            tar.addfile(item, io.BytesIO(data))
+    bundle = target.getvalue()
+    if len(bundle) > MAX_BYTES:
+        raise StateError("bundle exceeds byte limit")
+    return bundle
+
+
+def unpack(bundle, home, expected_thread_id):
+    """Validate the entire archive before restoring it into a new empty directory."""
+    if len(bundle) > MAX_BYTES:
+        raise StateError("bundle exceeds byte limit")
+    files = {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:") as tar:
+            for item in tar:
+                if len(files) >= MAX_FILES + 1 or not item.isfile() or item.name in files:
+                    raise StateError("unsafe or duplicate archive entry")
+                if item.name != "manifest.json" and not checked_path(item.name):
+                    raise StateError(f"unsafe archive path: {item.name}")
+                reader = tar.extractfile(item)
+                if reader is None:
+                    raise StateError("unreadable archive entry")
+                files[item.name] = reader.read(MAX_BYTES + 1)
+                if len(files[item.name]) != item.size:
+                    raise StateError("truncated archive entry")
+    except (tarfile.TarError, OSError) as error:
+        raise StateError(f"invalid bundle: {error}") from error
+    try:
+        manifest = json.loads(files.pop("manifest.json"))
+        if (set(manifest) != {"version", "codex_version", "home", "thread_id", "files"}
+                or manifest["version"] != 1 or manifest["codex_version"] != CODEX_VERSION
+                or manifest["home"] != os.fspath(home)
+                or manifest["thread_id"] != canonical_id(expected_thread_id)
+                or set(manifest["files"]) != set(files)):
+            raise StateError("bundle identity or manifest mismatch")
+        if not REQUIRED_DBS.issubset(files):
+            raise StateError("required databases are missing")
+        for name, data in files.items():
+            if manifest["files"][name] != {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}:
+                raise StateError(f"invalid file digest: {name}")
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise StateError(f"invalid manifest: {error}") from error
+    inspect_thread(files, expected_thread_id, os.fspath(home))
+    for name in DB_NAMES:
+        if name in files:
+            try:
+                with contextlib.closing(sqlite3.connect(":memory:")) as db:
+                    db.deserialize(files[name])
+                    if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                        raise StateError(f"corrupt database: {name}")
+            except sqlite3.Error as error:
+                raise StateError(f"corrupt database {name}: {error}") from error
+    root = open_directory(os.fspath(home))
+    try:
+        if os.listdir(root):
+            raise StateError("restore destination must be an empty, real directory")
+        for name, data in files.items():
+            parts = name.split("/")
+            parent = os.dup(root)
+            try:
+                for part in parts[:-1]:
+                    try:
+                        os.mkdir(part, 0o700, dir_fd=parent)
+                    except FileExistsError:
+                        pass
+                    child = os.open(part, FLAGS | os.O_DIRECTORY, dir_fd=parent)
+                    os.close(parent)
+                    parent = child
+                fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=parent)
+                with os.fdopen(fd, "wb") as out:
+                    out.write(data)
+            finally:
+                os.close(parent)
+    except OSError as error:
+        raise StateError(f"restore failed: {error}") from error
+    finally:
+        os.close(root)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("export", "restore"))
+    parser.add_argument("--home", required=True)
+    parser.add_argument("--thread-id", required=True)
+    parser.add_argument("--clean-stop", action="store_true", help="attest all writers stopped cleanly and remain stopped (export only)")
+    args = parser.parse_args()
+    try:
+        if args.action == "export":
+            sys.stdout.buffer.write(export(args.home, args.thread_id, clean_stop=args.clean_stop))
+        else:
+            if args.clean_stop:
+                raise StateError("--clean-stop applies only to export")
+            bundle = sys.stdin.buffer.read(MAX_BYTES + 1)
+            unpack(bundle, args.home, args.thread_id)
+    except (StateError, OSError) as error:
+        print(f"codex-state: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
