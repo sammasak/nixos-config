@@ -246,13 +246,38 @@ def inspect_rollouts(files):
                 json.loads(line)
             base = payload.get("history_base")
             if base is not None:
-                base = canonical_id(base["thread_id"])
-            rollouts[rollout_id] = (name, match.group("thread"), base)
+                if not isinstance(base, dict) or set(base) != {
+                    "thread_id", "end_ordinal_exclusive", "end_byte_offset"
+                }:
+                    raise StateError("invalid history base position")
+                base_id = canonical_id(base["thread_id"])
+                ordinal = base["end_ordinal_exclusive"]
+                offset = base["end_byte_offset"]
+                if (type(ordinal) is not int or not 0 < ordinal < (1 << 64)
+                        or type(offset) is not int or not 0 < offset < (1 << 64)):
+                    raise StateError("invalid history base bounds")
+                base = (base_id, ordinal, offset)
+            rollouts[rollout_id] = (name, match.group("thread"), base, data)
         except (ValueError, TypeError, KeyError, IndexError, StopIteration, OSError, EOFError,
                 compression.zstd.ZstdError) as error:
             raise StateError(f"invalid rollout {name}: {error}") from error
-    if any(base is not None and base not in rollouts for _, _, base in rollouts.values()):
-        raise StateError("a rollout's history base is missing")
+    for _, _, base, _ in rollouts.values():
+        if base is not None:
+            base_id, _, offset = base
+            if base_id not in rollouts:
+                raise StateError("a rollout's history base is missing")
+            base_data = rollouts[base_id][3]
+            if offset > len(base_data) or not base_data[:offset].endswith(b"\n"):
+                raise StateError("history base cutoff is outside a record boundary")
+    for start in rollouts:
+        seen = set()
+        current = start
+        while rollouts[current][2] is not None:
+            base_id = rollouts[current][2][0]
+            if base_id in seen or base_id == start:
+                raise StateError("history base cycle detected")
+            seen.add(current)
+            current = base_id
     return rollouts
 
 
@@ -280,7 +305,7 @@ def inspect_thread(files, thread_id, home):
         if not checked_path(relative):
             raise StateError("unsafe native rollout path")
         actual = relative if relative in files else relative + ".zst"
-        if not any(name == actual and owner == native_id for name, owner, _ in rollouts.values()):
+        if not any(name == actual and owner == native_id for name, owner, _, _ in rollouts.values()):
             raise StateError("native rollout is missing or belongs to another thread")
 
 

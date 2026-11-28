@@ -178,9 +178,11 @@ class CodexStateTests(unittest.TestCase):
         archived.mkdir()
         base = archived / f"rollout-2026-11-28T12-00-00-{self.thread}_{base_id}.jsonl.zst"
         meta = {"type": "session_meta", "payload": {"id": self.thread}}
-        base.write_bytes(compression.zstd.compress((json.dumps(meta) + "\n").encode()))
+        base_data = (json.dumps(meta) + "\n" + json.dumps({"type": "turn_context"}) + "\n").encode()
+        base.write_bytes(compression.zstd.compress(base_data))
         current = {"type": "session_meta", "payload": {"id": self.thread,
-                   "history_base": {"thread_id": base_id}}}
+                   "history_base": {"thread_id": base_id, "end_ordinal_exclusive": 1,
+                                    "end_byte_offset": len(base_data)}}}
         self.rollout.write_text(json.dumps(current) + "\n")
         bundle = self.export()
         self.empty_home()
@@ -188,6 +190,48 @@ class CodexStateTests(unittest.TestCase):
         self.assertTrue(base.exists())
         base.unlink()
         with self.assertRaisesRegex(state.StateError, "history base is missing"):
+            self.export()
+
+    def test_history_base_bounds_and_record_boundaries_are_validated(self):
+        base_id = str(uuid.uuid4())
+        archived = self.home / "archived_sessions"
+        archived.mkdir()
+        base = archived / f"rollout-2026-11-28T12-00-00-{self.thread}_{base_id}.jsonl"
+        base_data = (json.dumps({"type": "session_meta", "payload": {"id": self.thread}}) + "\n").encode()
+        base.write_bytes(base_data)
+        valid = {"thread_id": base_id, "end_ordinal_exclusive": 1,
+                 "end_byte_offset": len(base_data)}
+        for field, value in (("end_ordinal_exclusive", True), ("end_ordinal_exclusive", -1),
+                             ("end_ordinal_exclusive", 1 << 64), ("end_byte_offset", False),
+                             ("end_byte_offset", -1), ("end_byte_offset", len(base_data) + 1),
+                             ("end_byte_offset", len(base_data) - 1)):
+            position = dict(valid)
+            position[field] = value
+            current = {"type": "session_meta", "payload": {"id": self.thread,
+                       "history_base": position}}
+            self.rollout.write_text(json.dumps(current) + "\n")
+            with self.assertRaises(state.StateError):
+                self.export()
+
+    def test_history_base_cycle_is_rejected(self):
+        base_id = str(uuid.uuid4())
+        archived = self.home / "archived_sessions"
+        archived.mkdir()
+        base = archived / f"rollout-2026-11-28T12-00-00-{self.thread}_{base_id}.jsonl"
+        current_position = {"thread_id": base_id, "end_ordinal_exclusive": 1, "end_byte_offset": 1}
+        base_position = {"thread_id": self.thread, "end_ordinal_exclusive": 1, "end_byte_offset": 1}
+        for _ in range(4):
+            current = {"type": "session_meta", "payload": {"id": self.thread,
+                       "history_base": current_position}}
+            current_data = (json.dumps(current) + "\n").encode()
+            base_meta = {"type": "session_meta", "payload": {"id": self.thread,
+                         "history_base": base_position}}
+            base_data = (json.dumps(base_meta) + "\n").encode()
+            current_position["end_byte_offset"] = len(base_data)
+            base_position["end_byte_offset"] = len(current_data)
+        self.rollout.write_bytes(current_data)
+        base.write_bytes(base_data)
+        with self.assertRaisesRegex(state.StateError, "cycle"):
             self.export()
 
     def test_mismatched_thread_metadata_and_corrupt_rollout_fail(self):
