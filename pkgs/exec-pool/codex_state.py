@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Export or restore a bounded Codex 0.162.1 session state at a fixed guest path.
 
-This is the checkpoint prototype for #971, not yet called by the pool runner.
+This is the runtime helper intended for the execution pool; native admission remains gated.
 Export requires the caller to attest that the harness and every other writer
 stopped cleanly, before any file is copied, and remain stopped throughout the
 copy. A crash, incomplete shutdown, or unknown writer state is not a clean stop.
 This invariant cannot be established by SQLite integrity checks: they cannot
-prove a WAL suffix was not already lost. Do not use this prototype for pool
-admission until the runner can prove that invariant and native state is complete.
+prove a WAL suffix was not already lost. Pool admission remains gated until the
+runner can prove that invariant and native state is complete.
 The bundle contains conversation state and must be protected like a transcript.
 """
 
@@ -281,6 +281,182 @@ def inspect_rollouts(files):
     return rollouts
 
 
+def identify(home, expected_thread_id=None):
+    """Identify one top-level CLI session from bounded rollout metadata only."""
+    expected = canonical_id(expected_thread_id) if expected_thread_id is not None else None
+    home = os.fspath(home)
+    root = open_directory(home)
+    files = {}
+    budget = [MAX_BYTES]
+    try:
+        for name in ("sessions", "archived_sessions"):
+            walk_rollouts(root, name, files, budget)
+    finally:
+        os.close(root)
+
+    roots = []
+    expanded = 0
+    for name, raw in files.items():
+        try:
+            if name.endswith(".zst"):
+                with compression.zstd.ZstdFile(io.BytesIO(raw)) as reader:
+                    data = reader.read(MAX_BYTES - expanded + 1)
+            else:
+                data = raw
+            expanded += len(data)
+            if expanded > MAX_BYTES:
+                raise StateError("decompressed rollout metadata exceeds byte limit")
+            first, separator, _ = data.partition(b"\n")
+            if not separator:
+                raise StateError(f"rollout has no stable session metadata record: {name}")
+            meta = json.loads(first)
+            payload = meta["payload"]
+            filename = ROLLOUT.fullmatch(name.rsplit("/", 1)[-1])
+            if filename is None or meta["type"] != "session_meta":
+                raise StateError(f"invalid session metadata: {name}")
+            native_id = canonical_id(payload["id"])
+            if native_id != filename.group("thread"):
+                raise StateError(f"session metadata identity does not match filename: {name}")
+            source = payload.get("source")
+            if source == "cli":
+                session_id = canonical_id(payload.get("session_id"))
+                if native_id != session_id:
+                    raise StateError(f"top-level session id mismatch: {name}")
+                roots.append(native_id)
+        except StateError:
+            raise
+        except (ValueError, TypeError, KeyError, IndexError, OSError, EOFError,
+                compression.zstd.ZstdError) as error:
+            raise StateError(f"invalid session metadata {name}: {error}") from error
+
+    root_ids = set(roots)
+    if expected is not None:
+        if expected not in root_ids:
+            raise StateError("expected native session is missing or ambiguous")
+        return expected
+    if len(root_ids) != 1:
+        raise StateError("native session is missing or ambiguous")
+    return next(iter(root_ids))
+
+
+def read_state(home, expected_thread_id=None):
+    """Read one top-level transcript and its subagent transcripts from bounded rollouts."""
+    expected = canonical_id(expected_thread_id) if expected_thread_id is not None else None
+    home = os.fspath(home)
+    root = open_directory(home)
+    files = {}
+    budget = [MAX_BYTES]
+    try:
+        for name in ("sessions", "archived_sessions"):
+            walk_rollouts(root, name, files, budget)
+    finally:
+        os.close(root)
+
+    roots = []
+    children = []
+    decoded = 0
+    for name, raw in files.items():
+        try:
+            if name.endswith(".zst"):
+                with compression.zstd.ZstdFile(io.BytesIO(raw)) as reader:
+                    data = reader.read(MAX_BYTES - decoded + 1)
+            else:
+                data = raw
+            decoded += len(data)
+            if decoded > MAX_BYTES:
+                raise StateError("decompressed rollout exceeds byte limit")
+            first, separator, _ = data.partition(b"\n")
+            if not separator:
+                raise StateError(f"rollout has no complete session metadata record: {name}")
+            meta = json.loads(first)
+            payload = meta["payload"]
+            filename = ROLLOUT.fullmatch(name.rsplit("/", 1)[-1])
+            if filename is None or meta["type"] != "session_meta":
+                raise StateError(f"invalid session metadata: {name}")
+            native_id = canonical_id(payload["id"])
+            if native_id != filename.group("thread"):
+                raise StateError(f"session metadata identity does not match filename: {name}")
+            source = payload.get("source")
+            if source == "cli":
+                session_id = canonical_id(payload.get("session_id"))
+                if session_id != native_id:
+                    raise StateError(f"top-level session id mismatch: {name}")
+                roots.append((native_id, data, name))
+            elif isinstance(source, dict):
+                if set(source) != {"subagent"}:
+                    raise StateError(f"unsupported non-root session source: {name}")
+                child_source = source["subagent"]
+                parent_id = None
+                if isinstance(child_source, dict) and "thread_spawn" in child_source:
+                    spawn = child_source["thread_spawn"]
+                    if not isinstance(spawn, dict):
+                        raise StateError(f"invalid subagent source: {name}")
+                    if "parent_thread_id" not in spawn:
+                        raise StateError(f"subagent parent is missing: {name}")
+                    parent_id = canonical_id(spawn.get("parent_thread_id"))
+                children.append((native_id, parent_id, data, name))
+            else:
+                raise StateError(f"unsupported session source: {name}")
+        except StateError:
+            raise
+        except (ValueError, TypeError, KeyError, IndexError, UnicodeDecodeError, OSError,
+                EOFError, compression.zstd.ZstdError) as error:
+            raise StateError(f"invalid rollout {name}: {error}") from error
+
+    root_ids = {native_id for native_id, _, _ in roots}
+    if expected is not None and expected not in root_ids:
+        raise StateError("expected native session is missing")
+    if len(root_ids) != 1 or (expected is not None and root_ids != {expected}):
+        raise StateError("native session is missing or ambiguous")
+    native_id = next(iter(root_ids))
+    root_candidates = [item for item in roots if item[0] == native_id]
+    if len(root_candidates) != 1:
+        raise StateError("native rollout is missing or ambiguous")
+    _, root_data, _ = root_candidates[0]
+
+    def complete_transcript(data, name):
+        complete_end = len(data) if data.endswith(b"\n") else data.rfind(b"\n") + 1
+        transcript_bytes = data[:complete_end]
+        try:
+            for line in transcript_bytes.splitlines():
+                json.loads(line)
+            return transcript_bytes.decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as error:
+            raise StateError(f"invalid complete rollout record in {name}: {error}") from error
+
+    if any(child_id == native_id for child_id, _, _, _ in children):
+        raise StateError("subagent identity matches top-level session")
+    if len({item[0] for item in children}) != len(children):
+        raise StateError("subagent rollout is missing or ambiguous")
+    children_by_id = {child_id: (parent_id, data, name)
+                      for child_id, parent_id, data, name in children}
+    for child_id, (parent_id, _, name) in children_by_id.items():
+        if parent_id is None:
+            raise StateError(f"subagent parent is missing: {name}")
+        seen = set()
+        current = child_id
+        while current != native_id:
+            if current in seen:
+                raise StateError(f"subagent parent cycle detected: {name}")
+            seen.add(current)
+            parent = children_by_id.get(current)
+            if parent is None:
+                raise StateError(f"subagent parent is missing or disconnected: {name}")
+            current = parent[0]
+            if current is None:
+                raise StateError(f"subagent parent is missing: {name}")
+    child_transcripts = [complete_transcript(data, name)
+                         for _, _, data, name in children]
+    transcript = complete_transcript(root_data, root_candidates[0][2])
+    return native_id, transcript, child_transcripts
+
+
+def read_transcript(home, expected_thread_id=None):
+    """Compatibility tuple API for callers that need only the top-level transcript."""
+    native_id, transcript, _ = read_state(home, expected_thread_id)
+    return native_id, transcript
+
+
 def inspect_thread(files, thread_id, home):
     """Require all indexed threads and the requested native ID to have their rollouts."""
     rollouts = inspect_rollouts(files)
@@ -309,11 +485,14 @@ def inspect_thread(files, thread_id, home):
             raise StateError("native rollout is missing or belongs to another thread")
 
 
-def export(home, thread_id, *, clean_stop=False):
+def export(home, thread_id, *, clean_stop=False, logical_home=None):
     if clean_stop is not True:
         raise StateError("clean stop of all writers must be explicitly confirmed")
     thread_id = canonical_id(thread_id)
     home = os.fspath(home)
+    logical_home = os.fspath(logical_home if logical_home is not None else home)
+    if not os.path.isabs(logical_home) or os.path.normpath(logical_home) != logical_home:
+        raise StateError("logical Codex home must be a normalized absolute path")
     root = open_directory(home)
     files = {}
     budget = [MAX_BYTES]
@@ -326,8 +505,8 @@ def export(home, thread_id, *, clean_stop=False):
             walk_rollouts(root, name, files, budget)
     finally:
         os.close(root)
-    inspect_thread(files, thread_id, home)
-    manifest = {"version": 1, "codex_version": CODEX_VERSION, "home": home,
+    inspect_thread(files, thread_id, logical_home)
+    manifest = {"version": 1, "codex_version": CODEX_VERSION, "home": logical_home,
                 "thread_id": thread_id, "files": {
                     name: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
                     for name, data in sorted(files.items())}}
@@ -345,10 +524,14 @@ def export(home, thread_id, *, clean_stop=False):
     return bundle
 
 
-def unpack(bundle, home, expected_thread_id):
+def unpack(bundle, home, expected_thread_id, *, logical_home=None):
     """Validate the entire archive before restoring it into a new empty directory."""
     if len(bundle) > MAX_BYTES:
         raise StateError("bundle exceeds byte limit")
+    home = os.fspath(home)
+    logical_home = os.fspath(logical_home if logical_home is not None else home)
+    if not os.path.isabs(logical_home) or os.path.normpath(logical_home) != logical_home:
+        raise StateError("logical Codex home must be a normalized absolute path")
     files = {}
     try:
         with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:") as tar:
@@ -369,7 +552,7 @@ def unpack(bundle, home, expected_thread_id):
         manifest = json.loads(files.pop("manifest.json"))
         if (set(manifest) != {"version", "codex_version", "home", "thread_id", "files"}
                 or manifest["version"] != 1 or manifest["codex_version"] != CODEX_VERSION
-                or manifest["home"] != os.fspath(home)
+                or manifest["home"] != logical_home
                 or manifest["thread_id"] != canonical_id(expected_thread_id)
                 or set(manifest["files"]) != set(files)):
             raise StateError("bundle identity or manifest mismatch")
@@ -380,7 +563,7 @@ def unpack(bundle, home, expected_thread_id):
                 raise StateError(f"invalid file digest: {name}")
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         raise StateError(f"invalid manifest: {error}") from error
-    inspect_thread(files, expected_thread_id, os.fspath(home))
+    inspect_thread(files, expected_thread_id, logical_home)
     for name in DB_NAMES:
         if name in files:
             try:
@@ -394,6 +577,7 @@ def unpack(bundle, home, expected_thread_id):
     try:
         if os.listdir(root):
             raise StateError("restore destination must be an empty, real directory")
+        root_stat = os.fstat(root)
         for name, data in files.items():
             parts = name.split("/")
             parent = os.dup(root)
@@ -404,12 +588,14 @@ def unpack(bundle, home, expected_thread_id):
                     except FileExistsError:
                         pass
                     child = os.open(part, FLAGS | os.O_DIRECTORY, dir_fd=parent)
+                    os.fchown(child, root_stat.st_uid, root_stat.st_gid)
                     os.close(parent)
                     parent = child
                 fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                              0o600, dir_fd=parent)
                 with os.fdopen(fd, "wb") as out:
                     out.write(data)
+                    os.fchown(out.fileno(), root_stat.st_uid, root_stat.st_gid)
             finally:
                 os.close(parent)
     except OSError as error:
@@ -420,19 +606,39 @@ def unpack(bundle, home, expected_thread_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("export", "restore"))
+    parser.add_argument("action", choices=("identify", "read", "export", "restore"))
     parser.add_argument("--home", required=True)
-    parser.add_argument("--thread-id", required=True)
+    parser.add_argument("--logical-home")
+    parser.add_argument("--thread-id")
     parser.add_argument("--clean-stop", action="store_true", help="attest all writers stopped cleanly and remain stopped (export only)")
     args = parser.parse_args()
     try:
-        if args.action == "export":
-            sys.stdout.buffer.write(export(args.home, args.thread_id, clean_stop=args.clean_stop))
+        if args.action == "identify":
+            if args.clean_stop:
+                raise StateError("--clean-stop applies only to export")
+            print(identify(args.home, args.thread_id))
+        elif args.action == "read":
+            if args.clean_stop:
+                raise StateError("--clean-stop applies only to export")
+            native_id, transcript, children = read_state(args.home, args.thread_id)
+            result = json.dumps({"native_session": native_id, "transcript": transcript,
+                                 "children": children},
+                                separators=(",", ":"))
+            if len(result.encode()) > (64 << 20):
+                raise StateError("read result exceeds output byte limit")
+            print(result)
+        elif args.action == "export":
+            if args.thread_id is None:
+                raise StateError("--thread-id is required for export")
+            sys.stdout.buffer.write(export(args.home, args.thread_id, clean_stop=args.clean_stop,
+                                           logical_home=args.logical_home))
         else:
             if args.clean_stop:
                 raise StateError("--clean-stop applies only to export")
+            if args.thread_id is None:
+                raise StateError("--thread-id is required for restore")
             bundle = sys.stdin.buffer.read(MAX_BYTES + 1)
-            unpack(bundle, args.home, args.thread_id)
+            unpack(bundle, args.home, args.thread_id, logical_home=args.logical_home)
     except (StateError, OSError) as error:
         print(f"codex-state: {error}", file=sys.stderr)
         return 1

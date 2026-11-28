@@ -266,11 +266,24 @@ without its prior state fails its claim instead of silently starting a new conve
 native-state protocol 1 on a Codex session claim, including from an already-connected runner; new claim transactions
 set that protocol locally. The migration keeps floor 9 for existing Claude sessions and one-shot tasks.
 
-This storage does not enable `start --agent codex`: the CLI, admission function and runner adapter still reject it.
-`codex_state.py` is a test-only checkpoint experiment, not an installed helper. Native inventory, a verified writer
-shutdown barrier, durable handoff until the park commits, Codex's Herdr lifecycle and real slot-movement acceptance
-remain required before admission. SQLite backup and integrity checks cannot establish that historical WAL writes
-were never lost; the experiment requires an independently established clean stop.
+This storage does not enable `start --agent codex`: the CLI and admission function still reject it. The gated
+runner adapter uses the existing Herdr turn, dock, snapshot and park paths. Codex gets a dedicated native home at
+`/session/cur/home/.exec-pool-codex`; its absolute guest path stays fixed when a task moves slots. The installed
+`exec-pool-codex-state` helper checks identity, bounded transcripts and child transcripts, and restores only the
+allowlisted native state. Credentials stay with the existing host egress proxy.
+
+Capture requires a clean harness exit followed by a verified stop of the whole guest and an empty guest cgroup.
+SQLite backup and integrity checks alone cannot prove writer shutdown. The helper's archive is fsynced in a private
+attempt-and-epoch directory before the dock can be cleared. Its body is excluded from age cleanup and removed only
+after the queue confirms the atomic park. An unknown or rejected park retains that recovery copy; recovery requires
+operator review, never automatic replay. Failed restore, ambiguous native identity, or incomplete state retains the
+dock and goes to review. Multiple rollout revisions currently fail closed rather than choosing the newest file.
+Independent review and real Herdr park/resume and slot-movement acceptance remain required before admission.
+
+The current writer-stop implementation is not accepted: the inactivity check does not fence a concurrent guest
+start throughout export, and it does not establish a clean exit for every possible native-state writer. These
+are release blockers, not conditions proved by passing fixture tests. Do not enable Codex admission or use the
+gated adapter for a live canary until both have an independently reviewed solution.
 
 Settling a one-shot run (`runner::decide`): a cancel is `cancelled`; a clone or checkout that fails never started the
 task's argv, so the attempt goes back to `queued`. A timeout, a guest that went away, or a missing result (or one for

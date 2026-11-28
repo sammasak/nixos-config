@@ -43,6 +43,8 @@ pub enum Error {
 pub const DOCK: &str = "/session";
 /// A session's HOME in the guest while attached: the same in every slot on every host.
 pub const SESSION_HOME: &str = "/session/cur/home";
+/// A dedicated Codex home, outside the Home Manager links copied into the session home.
+pub const CODEX_HOME: &str = "/session/cur/home/.exec-pool-codex";
 /// Its checkout, the agent's working directory under it.
 pub const SESSION_WORK: &str = "/session/cur/work";
 /// The transcript the turn resumes, beside them, for the guest to copy into its HOME.

@@ -236,6 +236,7 @@ pub fn codex_session_argv(
         env,
         "TERM=xterm-256color",
         "HERDR_AUTOATTACH_DISABLED=1",
+        "CODEX_HOME=/session/cur/home/.exec-pool-codex",
         "fish",
         "-c",
         "codex $argv",
@@ -384,19 +385,28 @@ struct ClaudeResult {
 pub fn outcome(agent: Agent, exit: Option<i32>, stdout: &str) -> Outcome {
     match (agent, exit) {
         (_, None) => Outcome::NeedsReview,
-        (Agent::Claude, Some(_)) => stdout
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .and_then(|l| serde_json::from_str::<ClaudeResult>(l).ok())
-            .map_or(Outcome::NeedsReview, |r| {
-                if r.is_error {
-                    Outcome::Failed
-                } else {
-                    Outcome::Succeeded
-                }
-            }),
+        (Agent::Claude, Some(_)) => verdict_outcome(exit, stdout),
         (_, Some(0)) => Outcome::Succeeded,
         (_, Some(_)) => Outcome::Failed,
     }
+}
+
+/// A session adapter's normalized verdict; a missing verdict or interrupted process needs review.
+#[must_use]
+pub fn verdict_outcome(exit: Option<i32>, stdout: &str) -> Outcome {
+    if exit.is_none() {
+        return Outcome::NeedsReview;
+    }
+    stdout
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| serde_json::from_str::<ClaudeResult>(l).ok())
+        .map_or(Outcome::NeedsReview, |r| {
+            if r.is_error {
+                Outcome::Failed
+            } else {
+                Outcome::Succeeded
+            }
+        })
 }

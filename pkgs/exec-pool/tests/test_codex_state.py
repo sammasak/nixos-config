@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Adversarial tests for the Codex checkpoint prototype; no Codex login required."""
+"""Adversarial tests for the Codex state helper; no Codex login required."""
 
 import importlib.util
 import compression.zstd
+import contextlib
 import io
 import json
 import os
@@ -19,6 +20,16 @@ state = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(state)
 
 
+@contextlib.contextmanager
+def connect_db(path):
+    db = sqlite3.connect(path)
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
 class CodexStateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -29,10 +40,10 @@ class CodexStateTests(unittest.TestCase):
         self.rollout = self.home / "sessions" / "2026" / "11" / "28" / f"rollout-2026-11-28T13-00-00-{self.thread}.jsonl"
         self.rollout.parent.mkdir(parents=True)
         self.rollout.write_text(json.dumps({"type": "session_meta", "payload": {"id": self.thread}}) + "\n")
-        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+        with connect_db(self.home / "state_5.sqlite") as db:
             db.execute("create table threads (id text primary key, rollout_path text)")
             db.execute("insert into threads values (?, ?)", (self.thread, str(self.rollout)))
-        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+        with connect_db(self.home / "thread_history_1.sqlite") as db:
             db.execute("create table history (value text)")
             db.execute("insert into history values ('marker')")
         (self.home / "auth.json").write_text("SECRET-CREDENTIAL")
@@ -54,8 +65,23 @@ class CodexStateTests(unittest.TestCase):
         self.assertFalse((self.home / "auth.json").exists())
         self.assertFalse((self.home / "logs_2.sqlite").exists())
         self.assertEqual(json.loads(self.rollout.read_text())["payload"]["id"], self.thread)
-        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+        with connect_db(self.home / "thread_history_1.sqlite") as db:
             self.assertEqual(db.execute("select value from history").fetchone(), ("marker",))
+
+    def test_logical_home_round_trip_keeps_guest_paths_and_destination_ownership(self):
+        logical = "/session/cur/home/.codex"
+        relative = self.rollout.relative_to(self.home).as_posix()
+        with connect_db(self.home / "state_5.sqlite") as db:
+            db.execute("update threads set rollout_path=?", (f"{logical}/{relative}",))
+        bundle = state.export(str(self.home), self.thread, clean_stop=True, logical_home=logical)
+        self.empty_home()
+        state.unpack(bundle, str(self.home), self.thread, logical_home=logical)
+        with connect_db(self.home / "state_5.sqlite") as db:
+            path = db.execute("select rollout_path from threads where id=?", (self.thread,)).fetchone()[0]
+        self.assertEqual(path, f"{logical}/{relative}")
+        root_stat = self.home.stat()
+        self.assertEqual((self.home / "thread_history_1.sqlite").stat().st_uid, root_stat.st_uid)
+        self.assertEqual((self.home / "thread_history_1.sqlite").stat().st_gid, root_stat.st_gid)
 
     def test_wrong_identity_or_path_is_refused_before_writing(self):
         bundle = self.export()
@@ -142,7 +168,7 @@ class CodexStateTests(unittest.TestCase):
         bundle = self.export()
         self.empty_home()
         state.unpack(bundle, str(self.home), self.thread)
-        with sqlite3.connect(self.home / "thread_history_1.sqlite") as restored:
+        with connect_db(self.home / "thread_history_1.sqlite") as restored:
             self.assertEqual(restored.execute("select value from history order by rowid").fetchall(),
                              [("marker",), ("wal-only",)])
 
@@ -233,6 +259,131 @@ class CodexStateTests(unittest.TestCase):
         base.write_bytes(base_data)
         with self.assertRaisesRegex(state.StateError, "cycle"):
             self.export()
+
+    def write_top_level_meta(self, path, native_id, session_id=None):
+        path.write_text(json.dumps({"type": "session_meta", "payload": {
+            "id": native_id, "source": "cli", "session_id": session_id or native_id,
+        }}) + "\n")
+
+    def write_subagent_meta(self, path, native_id, parent_id):
+        path.write_text(json.dumps({"type": "session_meta", "payload": {
+            "id": native_id, "session_id": parent_id,
+            "source": {"subagent": {"thread_spawn": {
+                "parent_thread_id": parent_id, "depth": 1,
+            }}},
+        }}) + "\n")
+
+    def test_identify_ignores_subagent_and_reads_only_top_level_identity(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        child = str(uuid.uuid4())
+        child_path = self.rollout.parent / f"rollout-2026-11-28T13-01-00-{child}.jsonl"
+        child_path.write_text(json.dumps({"type": "session_meta", "payload": {
+            "id": child, "source": {"subagent": {"name": "worker"}}, "session_id": self.thread,
+        }}) + "\n" + "not-read-by-identify\n")
+        self.assertEqual(state.identify(str(self.home)), self.thread)
+        self.assertEqual(state.identify(str(self.home), self.thread), self.thread)
+
+    def test_identify_ambiguity_expected_mismatch_missing_and_bad_metadata_fail(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        second = str(uuid.uuid4())
+        second_path = self.rollout.parent / f"rollout-2026-11-28T13-01-00-{second}.jsonl"
+        self.write_top_level_meta(second_path, second)
+        with self.assertRaisesRegex(state.StateError, "ambiguous"):
+            state.identify(str(self.home))
+        self.assertEqual(state.identify(str(self.home), second), second)
+        with self.assertRaisesRegex(state.StateError, "missing"):
+            state.identify(str(self.home), str(uuid.uuid4()))
+        self.write_top_level_meta(second_path, second, str(uuid.uuid4()))
+        with self.assertRaisesRegex(state.StateError, "mismatch"):
+            state.identify(str(self.home), self.thread)
+        second_path.write_text("{broken\n")
+        with self.assertRaises(state.StateError):
+            state.identify(str(self.home))
+
+    def test_identify_rejects_symlink_rollout(self):
+        self.rollout.unlink()
+        self.rollout.symlink_to(self.home / "auth.json")
+        with self.assertRaises(state.StateError):
+            state.identify(str(self.home))
+
+    def test_read_transcript_drops_partial_final_record_and_refuses_revisions(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        self.rollout.write_text(self.rollout.read_text() + json.dumps({"type": "event"}) + "\n{partial")
+        child_id = str(uuid.uuid4())
+        child_path = self.rollout.parent / f"rollout-2026-11-28T13-01-00-{child_id}.jsonl"
+        child_meta = {"type": "session_meta", "payload": {
+            "id": child_id, "session_id": self.thread,
+            "source": {"subagent": {"thread_spawn": {
+                "parent_thread_id": self.thread, "depth": 1,
+            }}},
+        }}
+        child_path.write_text(json.dumps(child_meta) + "\n" + json.dumps({"type": "turn_complete"}) + "\n{active")
+        native_id, transcript, children = state.read_state(str(self.home), self.thread)
+        self.assertEqual(native_id, self.thread)
+        self.assertTrue(transcript.endswith("\n"))
+        self.assertNotIn("{partial", transcript)
+        self.assertEqual(len(children), 1)
+        self.assertIn('"turn_complete"', children[0])
+        self.assertNotIn("{active", children[0])
+        self.assertEqual(state.read_transcript(str(self.home), self.thread), (native_id, transcript))
+        child_revision = self.rollout.parent / f"rollout-2026-11-28T13-02-00-{child_id}_{uuid.uuid4()}.jsonl"
+        child_revision.write_text(json.dumps(child_meta) + "\n")
+        with self.assertRaisesRegex(state.StateError, "subagent rollout.*ambiguous"):
+            state.read_state(str(self.home), self.thread)
+        child_revision.unlink()
+        revision = self.rollout.parent / f"rollout-2026-11-28T13-02-00-{self.thread}_{uuid.uuid4()}.jsonl"
+        self.write_top_level_meta(revision, self.thread)
+        with self.assertRaisesRegex(state.StateError, "ambiguous"):
+            state.read_transcript(str(self.home), self.thread)
+
+    def test_read_rejects_unrelated_cli_root_with_expected_identity(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        other_id = str(uuid.uuid4())
+        other = self.rollout.parent / f"rollout-2026-11-28T13-03-00-{other_id}.jsonl"
+        self.write_top_level_meta(other, other_id)
+        with self.assertRaisesRegex(state.StateError, "ambiguous"):
+            state.read_state(str(self.home), self.thread)
+
+    def test_read_rejects_unknown_session_source(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        other_id = str(uuid.uuid4())
+        other = self.rollout.parent / f"rollout-2026-11-28T13-03-00-{other_id}.jsonl"
+        other.write_text(json.dumps({"type": "session_meta", "payload": {
+            "id": other_id, "source": "unknown-harness-mode",
+        }}) + "\n")
+        with self.assertRaisesRegex(state.StateError, "unsupported session source"):
+            state.read_state(str(self.home), self.thread)
+
+    def test_read_follows_nested_subagent_parent_chain(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        child = str(uuid.uuid4())
+        grandchild = str(uuid.uuid4())
+        child_path = self.rollout.parent / f"rollout-2026-11-28T13-04-00-{child}.jsonl"
+        grandchild_path = self.rollout.parent / f"rollout-2026-11-28T13-05-00-{grandchild}.jsonl"
+        self.write_subagent_meta(child_path, child, self.thread)
+        self.write_subagent_meta(grandchild_path, grandchild, child)
+        native_id, _, children = state.read_state(str(self.home), self.thread)
+        self.assertEqual(native_id, self.thread)
+        self.assertEqual(len(children), 2)
+
+    def test_read_rejects_subagent_cycle_and_missing_parent(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        first, second = str(uuid.uuid4()), str(uuid.uuid4())
+        first_path = self.rollout.parent / f"rollout-2026-11-28T13-06-00-{first}.jsonl"
+        second_path = self.rollout.parent / f"rollout-2026-11-28T13-07-00-{second}.jsonl"
+        self.write_subagent_meta(first_path, first, second)
+        self.write_subagent_meta(second_path, second, first)
+        with self.assertRaisesRegex(state.StateError, "cycle"):
+            state.read_state(str(self.home), self.thread)
+        second_path.unlink()
+        with self.assertRaisesRegex(state.StateError, "missing or disconnected"):
+            state.read_state(str(self.home), self.thread)
+        self.write_subagent_meta(first_path, first, self.thread)
+        first_path.write_text(json.dumps({"type": "session_meta", "payload": {
+            "id": first, "source": {"subagent": {"thread_spawn": {"depth": 1}}},
+        }}) + "\n")
+        with self.assertRaisesRegex(state.StateError, "parent is missing"):
+            state.read_state(str(self.home), self.thread)
 
     def test_mismatched_thread_metadata_and_corrupt_rollout_fail(self):
         for data in (
