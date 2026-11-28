@@ -1514,7 +1514,7 @@ fn codex_session(pg: &Pg) -> (Store, String) {
         .replace("user=exec_pool ", "user=exec_pool_submit ");
     let mut submitter = Store::open(&conninfo).unwrap();
     let mut spec: serde_json::Value = agent_task();
-    spec["idempotency_key"] = json!(format!(
+    *spec.get_mut("idempotency_key").unwrap() = json!(format!(
         "cli:codex-test-{}",
         CODEX_SESSIONS.fetch_add(1, Ordering::SeqCst)
     ));
@@ -3988,9 +3988,9 @@ fn stale_and_invalid_codex_state_writes_roll_back_and_native_ids_cannot_be_reuse
         .apply(&attempt, &ev(epoch, Kind::Start), None)
         .unwrap();
     let native = "f89eefb0-9abc-4628-9f19-d9fabbd97764";
-    let state = CodexState::new(native.to_owned(), b"archive".to_vec()).unwrap();
+    let archive = CodexState::new(native.to_owned(), b"archive".to_vec()).unwrap();
     let mut first_park = park(ParkReason::TurnEnd, turn.upto);
-    first_park.codex_state = Some(state.clone());
+    first_park.codex_state = Some(archive);
     runner.park(&attempt, epoch, &first_park).unwrap();
 
     submitter.send(&id, "resume").unwrap();
