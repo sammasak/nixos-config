@@ -249,7 +249,7 @@ bound for a branch. It is the one ref the pool overwrites (`+`), and only that s
 receive-pack for a listed repository whole, so it limits no ref. The helper marks the dock busy before making it, so
 whatever stops it before the close leaves the runner to quarantine the slot rather than reset and reuse it. Known
 limits: a guest process outside the step units would keep running in the dock past the turn (none is started);
-Codex and Pi run no sessions yet; a needs_review session sent a message before its kept dock was pushed resumes
+Pi runs no sessions; Codex's source support and rollout gates are described below. A needs_review session sent a message before its kept dock was pushed resumes
 without that work, and nothing retries a kept dock's push after the park's 30 minutes (an operator pushes it); a
 session whose transcript outgrows 32 MiB goes to review at every park; a branch pushed by someone else after the park
 is not merged in at the resume (the checkout is the park's, so the agent's next push is refused until it merges); an
@@ -262,9 +262,11 @@ and drops their `hosts`.
 Claude transcripts. Its bounded payload and canonical native session UUID are written in the same transaction as
 the park, result and inbox consumption. The native UUID is separate from the pool UUID, immutable for that task,
 and unique across tasks. Format 1 is pinned to Codex 0.162.1; final attempts remove their state. A later Codex turn
-without its prior state fails its claim instead of silently starting a new conversation. A database trigger requires
-native-state protocol 1 on a Codex session claim, including from an already-connected runner; new claim transactions
-set that protocol locally. The migration keeps floor 9 for existing Claude sessions and one-shot tasks.
+without valid prior state goes to `needs_review`, allowing other queued tasks to be claimed. Only the live lease's
+park transition can publish state; runners cannot write a parked archive directly. Old runner connections cannot
+see Codex sessions through the attempts row policy, and a database trigger also requires native-state protocol 1
+on a Codex session claim. New runner transactions set that protocol locally. The migration keeps floor 9 for
+existing Claude sessions and one-shot tasks.
 
 Migration 0032 admits `start --agent codex --model MODEL` alongside Claude through the existing session function.
 The protocol fence still rejects old runners. Live admission waits for reviewed release and canary activation;
@@ -285,7 +287,8 @@ or restart. A retained or unreadable dock marker is checked before reset, includ
 
 For a completed turn with a verified native identity, the helper exports the isolated home with `--writers-stopped`.
 This declares the offline boundary; it does not assert that Codex acknowledged every durable write. SQLite backup,
-identity, rollout lineage, bounded transfer and archive hashes still validate the captured state. Codex 0.162.1 can
+WAL framing and checksums, identity, rollout lineage, bounded directory traversal and transfer, and archive hashes
+validate the captured state. Incomplete or recycled WAL tails are conservatively retained for review. Codex 0.162.1 can
 report normal shutdown despite a persistence error, so actual restore/resume behavior is the acceptance criterion:
 in an nspawn guest through Herdr, a follow-up must retain the conversation, exact native ID and checkout after
 parking and movement. Failed native state validation or restore goes visibly to review, never a fresh conversation.
@@ -294,7 +297,9 @@ The archive handoff keeps a private attempt-and-epoch body until the queue confi
 rejected commits retain it for recovery. Once the private archive is written and fsynced, the raw hold is removed;
 failed exports retain it outside the guest bind for review. Raw holds are not automatically replayed. The guest
 is restarted for its existing reset only after both retention and stop succeeded. Interrupted harness exits retain
-state for review. Outstanding tools and child work still prevent an ordinary idle park.
+state for review. Outstanding tools and child work prevent an ordinary idle park and defer Codex follow-up mail.
+The inbox cursor advances only after Herdr observes prompt activity; uncertain delivery stops the turn with the
+message retained for review.
 
 The bounded native probe in [#971](https://github.com/sammasak/nixos-config/issues/971#issuecomment-7253108665)
 used the candidate helper, real Luna account through existing egress, a private checkout in drained Acer slots,
@@ -341,7 +346,7 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 | `slot.memory`, `slot.cpu` | `"2G"`, 2 | each slot's reserve |
 | `light.slots`, `light.memory`, `light.cpu`, `light.cpuQuota` | 0, `"1G"`, 1, `"200%"` | the last `light.slots` slots reserve less and get a CPUQuota ceiling |
 | `repos` | the owner's repositories | what the GitHub sidecar signs for a slot: fetch, push (branch and snapshot ref), gh |
-| `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions run claude |
+| `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions support Claude and Codex, with Codex live admission gated as above |
 | `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
 | `timeoutSecs` | 1800 | a one-shot run's or a session turn's time limit |
 | `queueListener` | null | a runner's remote queue (a `sam.fleet` listener); null: this host's |

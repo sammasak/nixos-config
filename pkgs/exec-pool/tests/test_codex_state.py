@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import unittest
 import uuid
+from unittest import mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "codex_state.py"
 spec = importlib.util.spec_from_file_location("codex_state", SCRIPT)
@@ -162,6 +163,90 @@ class CodexStateTests(unittest.TestCase):
             with self.assertRaises(state.StateError):
                 state.unpack(target.getvalue(), str(self.home), self.thread)
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_restore_rejects_sparse_entries_and_aggregate_expansion(self):
+        target = io.BytesIO()
+        manifest = json.dumps({}).encode()
+        with tarfile.open(fileobj=target, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            item = tarfile.TarInfo("manifest.json")
+            item.size = len(manifest)
+            tar.addfile(item, io.BytesIO(manifest))
+            for name in ("state_5.sqlite", "thread_history_1.sqlite"):
+                item = tarfile.TarInfo(name)
+                item.size = 1
+                # PAX sparse metadata keeps the physical payload tiny while
+                # exposing a much larger logical size to the restore reader.
+                item.pax_headers = {
+                    "GNU.sparse.map": "0,1",
+                    "GNU.sparse.size": "6000",
+                    "GNU.sparse.realsize": "6000",
+                }
+                tar.addfile(item, io.BytesIO(b"x"))
+        bundle = target.getvalue()
+        self.assertLess(len(bundle), 11_000)
+        self.empty_home()
+        with mock.patch.object(state, "MAX_BYTES", 11_000):
+            with self.assertRaisesRegex(state.StateError, "unsafe or duplicate archive entry"):
+                state.unpack(bundle, str(self.home), self.thread)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_restore_precharges_declared_regular_entry_size(self):
+        target = io.BytesIO()
+        manifest = b"{}"
+        with tarfile.open(fileobj=target, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            item = tarfile.TarInfo("manifest.json")
+            item.size = len(manifest)
+            tar.addfile(item, io.BytesIO(manifest))
+            item = tarfile.TarInfo("state_5.sqlite")
+            tar.addfile(item, io.BytesIO())
+
+        # Keep the archive physically small while declaring a regular member
+        # larger than the budget remaining after its manifest is read. Restore
+        # must reject from the header, before asking tarfile for that payload.
+        bundle = bytearray(target.getvalue())
+        header_offset = 1024  # one header plus the manifest's padded data block
+        header = bytearray(bundle[header_offset:header_offset + 512])
+        header[124:136] = f"{11_000:011o}".encode() + b"\0"
+        header[148:156] = b"        "
+        checksum = sum(header)
+        header[148:156] = f"{checksum:06o}".encode() + b"\0 "
+        bundle[header_offset:header_offset + 512] = header
+        bundle = bytes(bundle)
+        self.assertLess(len(bundle), 11_000)
+
+        self.empty_home()
+        with mock.patch.object(state, "MAX_BYTES", 11_000):
+            with self.assertRaisesRegex(state.StateError, "archive exceeds expanded byte limit"):
+                state.unpack(bundle, str(self.home), self.thread)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_rollout_walk_bounds_empty_directory_entries(self):
+        sessions = self.home / "sessions"
+        # Empty valid date trees contain no files, so a file-only limit does
+        # not constrain this walk. Keep the fixture tiny and lower the bound.
+        for month in ("01", "02", "03"):
+            (sessions / "2026" / month / "01").mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(state, "MAX_ENTRIES", 4):
+            with self.assertRaisesRegex(state.StateError, "too many state directory entries"):
+                self.export()
+
+    def test_export_rejects_truncated_or_checksum_corrupt_committed_wal(self):
+        path = self.home / "thread_history_1.sqlite"
+        db = sqlite3.connect(path)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("insert into history values ('committed wal frame')")
+        db.commit()
+        fixture = {suffix: pathlib.Path(str(path) + suffix).read_bytes()
+                   for suffix in ("", "-wal", "-shm")}
+        db.close()
+        wal = fixture["-wal"]
+        self.assertGreater(len(wal), 32 + 24)
+        for malformed in (wal[:-1], wal[:-8] + bytes([wal[-8] ^ 1]) + wal[-7:]):
+            for suffix, data in fixture.items():
+                pathlib.Path(str(path) + suffix).write_bytes(data)
+            pathlib.Path(str(path) + "-wal").write_bytes(malformed)
+            with self.assertRaisesRegex(state.StateError, "WAL"):
+                self.export()
 
     def test_restore_requires_empty_home_and_bundle_is_bounded(self):
         bundle = self.export()

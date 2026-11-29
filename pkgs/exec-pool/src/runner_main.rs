@@ -1671,22 +1671,7 @@ impl Herdr {
     /// counted in [`PROMPTS_UNSUBMITTED`]: its turn ends with its input unread rather than wait out its time limit.
     /// Without it (a message, prompted again while unsubmitted) one Enter goes unchecked, so no copy stacks on another.
     fn prompt(&self, pane: &str, text: &str, confirm: bool) -> Result<(), String> {
-        let sent = self.call(
-            &[
-                "agent",
-                "prompt",
-                pane,
-                text,
-                "--wait",
-                "--until",
-                "working",
-                "--until",
-                "done",
-                "--timeout",
-                "15000",
-            ],
-            Duration::from_secs(15),
-        );
+        let sent = self.prompt_wait(pane, text);
         match sent {
             // submitted, but Herdr saw no work start in time
             Err(e) if e.contains(r#""code":"timeout""#) || e.contains("agent_prompt_stalled") => {
@@ -1728,6 +1713,26 @@ impl Herdr {
             Err(e) => Err(e),
             Ok(_) => Ok(()),
         }
+    }
+
+    /// A successful wait observes work start or completion; an error leaves delivery uncertain.
+    fn prompt_wait(&self, pane: &str, text: &str) -> Result<Value, String> {
+        self.call(
+            &[
+                "agent",
+                "prompt",
+                pane,
+                text,
+                "--wait",
+                "--until",
+                "working",
+                "--until",
+                "done",
+                "--timeout",
+                "15000",
+            ],
+            Duration::from_secs(15),
+        )
     }
 
     fn count_unsubmitted(&self) {
@@ -1973,7 +1978,6 @@ impl<'a> PaneTurn<'a> {
                     return Watch::Busy;
                 }
                 self.lost = None;
-                self.take_hint(&p, seen, note);
                 let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 // the host's /proc is read only once Herdr shows the agent settled
                 let jobs = seen.is_some_and(|s| s.settled)
@@ -1982,7 +1986,12 @@ impl<'a> PaneTurn<'a> {
                         || (self.agent == Agent::Claude
                             && subagents(self.home, self.uuid, self.since)));
                 let idle = self.watch.as_mut().and_then(|w| w.idle_ms(seen, jobs, now));
-                self.idle = idle.is_some();
+                let Ok(sent) = self.take_hint(&p, seen, idle.is_some(), note) else {
+                    self.idle = false;
+                    return Watch::Stop;
+                };
+                self.idle = idle.is_some() && !sent;
+                let idle = if sent { None } else { idle };
                 let waiting = self.home.join(wake::FILE).symlink_metadata().is_ok();
                 if pane::parks(idle, self.grace_secs, waiting) {
                     self.ended = true;
@@ -2139,31 +2148,58 @@ impl<'a> PaneTurn<'a> {
         &mut self,
         p: &str,
         seen: Option<pane::Seen>,
+        idle: bool,
         note: &dyn Fn(&str, &dyn std::fmt::Display),
-    ) {
+    ) -> Result<bool, ()> {
         let hint = match read_regular(&self.hint) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             read => read
                 .map_err(|e| e.to_string())
                 .and_then(|s| TurnHint::parse(&s).map_err(|e| e.to_string())),
         };
         let hint = match hint {
             Ok(h) => h,
-            Err(e) => return note("turn hint", &e),
+            Err(e) => {
+                note("turn hint", &e);
+                return Ok(false);
+            }
         };
         self.grace_secs = hint.grace_secs;
         // a working or blocked agent is not prompted, as the coordinator never prompted one: the mail waits for it
-        if !seen.is_some_and(|s| s.settled) {
-            return;
+        if !seen.is_some_and(|s| s.settled) || (self.agent == Agent::Codex && !idle) {
+            return Ok(false);
         }
         let Some((text, upto)) = pane::mail(&hint.mail, self.upto) else {
-            return;
+            return Ok(false);
         };
-        if let Err(e) = self.send(p, &text, false) {
-            return note("mail", &e);
+        let delivered = if self.agent == Agent::Codex {
+            self.send_native_mail(p, &text)
+        } else {
+            self.send(p, &text, false)
+        };
+        if let Err(e) = delivered {
+            note("mail", &e);
+            return if self.agent == Agent::Codex {
+                Err(())
+            } else {
+                Ok(false)
+            };
         }
         self.upto = upto;
         self.watch = Some(pane::TurnWatch::new(seen.map_or(0, |s| s.seq)));
+        Ok(true)
+    }
+
+    fn send_native_mail(&self, p: &str, input: &str) -> Result<(), String> {
+        let (long, text) = pane::prompt(input);
+        if let Some(long) = long {
+            write_home(
+                &home_file(self.home, pane::INPUT_FILE),
+                long.as_bytes(),
+                owner(self.home)?,
+            )?;
+        }
+        self.herdr.prompt_wait(p, &text).map(|_| ())
     }
 
     /// Prompts `input` into the pane ([`Herdr::prompt`]), a long one through [`pane::INPUT_FILE`].
@@ -4075,6 +4111,99 @@ esac"#,
             r#"printf '%s' '{"id":"cli:agent:prompt","result":{"type":"ok"}}'"#,
         );
         assert_eq!(herdr.prompt("w1:p1", "go", true), Ok(()));
+    }
+
+    #[test]
+    fn native_mail_waits_for_complete_idle_and_retains_unconfirmed_delivery() {
+        let dir =
+            std::env::temp_dir().join(format!("exec-pool-native-mail-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let hint = dir.join("hint");
+        fs::write(
+            &hint,
+            r#"{"schema_version":1,"grace_secs":60,"mail":[[7,"follow up"]]}"#,
+        )
+        .unwrap();
+        let err = File::create(dir.join("stderr")).unwrap();
+        let (herdr, log) = fake_with(
+            "native-mail",
+            false,
+            r#"printf '%s' '{"result":{"type":"ok"}}'"#,
+        );
+        let (stalled, stalled_log) = fake_with(
+            "native-mail-stalled",
+            false,
+            r#"printf '%s' '{"error":{"code":"timeout"}}' >&2; exit 1"#,
+        );
+        let mut turn = PaneTurn {
+            herdr: &herdr,
+            unit: ("pool9", "unit"),
+            label: String::new(),
+            name: String::new(),
+            home: &dir,
+            uuid: "test",
+            agent: Agent::Codex,
+            native: None,
+            native_id: None,
+            native_transcript: None,
+            native_children: Vec::new(),
+            native_wrote: false,
+            native_io: (&dir, &err),
+            input: "",
+            hint,
+            grace_secs: 60,
+            phase: Phase::Watch("w1:p1".into()),
+            started: Instant::now(),
+            since: SystemTime::now(),
+            polled: None,
+            last: Watch::Busy,
+            lost: None,
+            watch: Some(pane::TurnWatch::new(1)),
+            from: None,
+            upto: 0,
+            idle: false,
+            written: None,
+            ended: false,
+            opened: Vec::new(),
+        };
+        let seen = Some(pane::Seen {
+            settled: true,
+            seq: 2,
+        });
+        let note = |_: &str, _: &dyn std::fmt::Display| {};
+        let idle = turn.watch.as_mut().unwrap().idle_ms(seen, true, 10_000);
+        assert_eq!(
+            turn.take_hint("w1:p1", seen, idle.is_some(), &note),
+            Ok(false)
+        );
+        assert_eq!(turn.upto, 0);
+        assert!(!log.exists());
+        let watch = turn.watch.as_mut().unwrap();
+        assert_eq!(watch.idle_ms(seen, false, 10_001), None);
+        let idle = watch.idle_ms(seen, false, 10_001 + pane::SETTLE_MS);
+        assert_eq!(
+            turn.take_hint("w1:p1", seen, idle.is_some(), &note),
+            Ok(true)
+        );
+        assert_eq!(turn.upto, 7);
+        assert_eq!(
+            calls(&log)
+                .iter()
+                .filter(|c| c.starts_with("agent prompt"))
+                .count(),
+            1
+        );
+
+        turn.herdr = &stalled;
+        turn.upto = 0;
+        assert_eq!(turn.take_hint("w1:p1", seen, true, &note), Err(()));
+        assert_eq!(turn.upto, 0);
+        assert!(
+            !calls(&stalled_log)
+                .iter()
+                .any(|c| c.starts_with("agent send-keys"))
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

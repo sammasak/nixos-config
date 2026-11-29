@@ -1,6 +1,12 @@
+DROP POLICY IF EXISTS attempts_runner_read ON attempts;
+DROP POLICY IF EXISTS attempts_submit_read ON attempts;
+DROP POLICY IF EXISTS attempts_update ON attempts;
+ALTER TABLE attempts DISABLE ROW LEVEL SECURITY;
+DROP TRIGGER IF EXISTS codex_states_park ON attempts;
+DROP FUNCTION IF EXISTS codex_states_park();
 DROP TRIGGER IF EXISTS codex_claim_protocol ON attempts;
 DROP FUNCTION IF EXISTS codex_claim_protocol();
 DROP TRIGGER IF EXISTS codex_states_drop_final ON attempts;
 DROP FUNCTION IF EXISTS codex_states_drop_final();
 DROP TABLE IF EXISTS codex_states;
-DROP FUNCTION IF EXISTS codex_states_fence();
+DROP FUNCTION IF EXISTS codex_states_identity();

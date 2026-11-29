@@ -885,6 +885,7 @@ impl Store {
     ) -> Result<T, QueueError> {
         let result = (|| {
             let mut tx = self.client()?.transaction()?;
+            tx.batch_execute("SET LOCAL exec_pool.codex_session_protocol = '1'")?;
             let out = f(&mut tx)?;
             tx.commit().map_err(|e| match QueueError::from(e) {
                 QueueError::Unavailable(m) => QueueError::OutcomeUnknown(m),
@@ -1080,7 +1081,6 @@ impl Store {
         let agents = serde_json::to_value(&slot.agents)?;
         let capabilities = serde_json::to_value(&slot.capabilities)?;
         self.tx(|tx| {
-            tx.batch_execute("SET LOCAL exec_pool.codex_session_protocol = '1'")?;
             // the agents and capabilities submit_task checks a task against (0008_slots.up.sql, 0028_requires.up.sql)
             tx.execute(
                 "INSERT INTO slots (host, id, agents, capabilities) VALUES ($1, $2, $3, $4) \
@@ -1122,6 +1122,20 @@ impl Store {
                 )?;
                 let Some(row) = rows.first() else { continue };
                 let row = locked(row)?;
+                let turn = match turn(tx, &task, &row.attempt.id, checkpoint) {
+                    Ok(turn) => turn,
+                    Err(QueueError::Range(reason @ ("missing codex state" | "codex state version" | "codex native session" | "codex state"))) => {
+                        tx.execute("UPDATE attempts SET status = 'needs_review', fence = lease_epoch, changed_at = now() WHERE id = $1", &[&id])?;
+                        append(tx, &Change {
+                            task_id: row.attempt.task_id.clone(), attempt: row.attempt.id.clone(),
+                            lease_epoch: row.attempt.lease_epoch, host: None, slot: None,
+                            from: Some(Status::Queued), to: Status::NeedsReview, reason,
+                            durations: row.durations,
+                        })?;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 let event = Event {
                     epoch: row.attempt.lease_epoch,
                     kind: Kind::Lease(Placement {
@@ -1130,7 +1144,6 @@ impl Store {
                     }),
                 };
                 let (attempt, change) = write(tx, row, &event, None, None, lease_secs)?;
-                let turn = turn(tx, &task, &attempt.id, checkpoint)?;
                 return Ok(Some(Claim {
                     task,
                     attempt,
@@ -1243,12 +1256,12 @@ impl Store {
                 epoch,
                 kind: Kind::Park(reason),
             };
+            put_codex_state(tx, park.codex_state.as_ref())?;
             let (mut parked, change) = write(tx, row, &event, None, checkpoint.as_ref(), 0)?;
             let mut changes = vec![change];
             let epoch = i64_of("epoch", epoch)?;
             insert_result(tx, attempt, epoch, &park.result)?;
             put_transcript(tx, &task, epoch, park.transcript.as_ref())?;
-            put_codex_state(tx, &task, epoch, park.codex_state.as_ref())?;
             insert_turn(tx, attempt, epoch, park)?;
             mark_read(tx, (&task, attempt, epoch), park)?;
             let delay = leave_continue(
@@ -1974,25 +1987,14 @@ fn put_transcript(
     Ok(())
 }
 
-/// Saves state only under the same task identity; a mismatch rolls back the entire park.
-fn put_codex_state(
-    tx: &mut Transaction<'_>,
-    task: &str,
-    epoch: i64,
-    state: Option<&CodexState>,
-) -> Result<(), QueueError> {
-    let Some(state) = state else { return Ok(()) };
-    let rows = tx.execute(
-        "INSERT INTO codex_states (task_id, native_session, lease_epoch, format_version, harness_version, body) \
-         VALUES ($1, $2::text::uuid, $3, $4, $5, $6) ON CONFLICT (task_id) DO UPDATE \
-         SET lease_epoch = EXCLUDED.lease_epoch, body = EXCLUDED.body, updated_at = now() \
-         WHERE codex_states.native_session = EXCLUDED.native_session \
-         AND codex_states.lease_epoch <= EXCLUDED.lease_epoch",
-        &[&task, &state.native_session(), &epoch, &codex_state::FORMAT_VERSION,
-          &codex_state::HARNESS_VERSION, &state.body()],
-    )?;
-    if rows != 1 {
-        return Err(QueueError::Range("codex native identity changed"));
+/// Stages the payload for the database trigger on the park transition.
+fn put_codex_state(tx: &mut Transaction<'_>, state: Option<&CodexState>) -> Result<(), QueueError> {
+    if let Some(state) = state {
+        tx.execute(
+            "SELECT set_config('exec_pool.codex_native_session', $1, true), \
+             set_config('exec_pool.codex_state', encode($2::bytea, 'base64'), true)",
+            &[&state.native_session(), &state.body()],
+        )?;
     }
     Ok(())
 }

@@ -20,6 +20,7 @@ import os
 import re
 import sqlite3
 import stat
+import struct
 import sys
 import tarfile
 import tempfile
@@ -28,6 +29,7 @@ from pathlib import Path, PurePosixPath
 
 MAX_BYTES = 32 << 20
 MAX_FILES = 4096
+MAX_ENTRIES = MAX_FILES * 5 + 2
 CODEX_VERSION = "0.162.1"
 DB_NAMES = (
     "state_5.sqlite", "thread_history_1.sqlite", "goals_1.sqlite",
@@ -113,36 +115,82 @@ def walk_rollouts(root_fd, root, files, budget):
 
     def visit(fd, parts):
         try:
-            entries = sorted(os.listdir(fd))
+            entries = os.scandir(fd)
         except OSError as error:
             raise StateError(f"cannot read directory: {error}") from error
-        for name in entries:
-            if len(files) >= MAX_FILES:
-                raise StateError("too many state files")
-            path = "/".join((*parts, name))
-            if root == "sessions" and len(parts) < 4:
-                index = len(parts)
-                if not re.fullmatch(r"[0-9]{4}" if index == 1 else r"[0-9]{2}", name):
-                    raise StateError(f"unexpected rollout directory: {path}")
-                try:
-                    child = os.open(name, FLAGS | os.O_DIRECTORY, dir_fd=fd)
-                except OSError as error:
-                    raise StateError(f"unsafe rollout directory: {path}: {error}") from error
-                try:
-                    visit(child, (*parts, name))
-                finally:
-                    os.close(child)
-            else:
-                if not checked_path(path):
-                    raise StateError(f"unexpected rollout file: {path}")
-                data = read_file(fd, name, budget[0])
-                budget[0] -= len(data)
-                files[path] = data
+        with entries:
+            for entry in entries:
+                budget[1] -= 1
+                if budget[1] < 0:
+                    raise StateError("too many state directory entries")
+                name = entry.name
+                if len(files) >= MAX_FILES:
+                    raise StateError("too many state files")
+                path = "/".join((*parts, name))
+                if root == "sessions" and len(parts) < 4:
+                    index = len(parts)
+                    if not re.fullmatch(r"[0-9]{4}" if index == 1 else r"[0-9]{2}", name):
+                        raise StateError(f"unexpected rollout directory: {path}")
+                    try:
+                        child = os.open(name, FLAGS | os.O_DIRECTORY, dir_fd=fd)
+                    except OSError as error:
+                        raise StateError(f"unsafe rollout directory: {path}: {error}") from error
+                    try:
+                        visit(child, (*parts, name))
+                    finally:
+                        os.close(child)
+                else:
+                    if not checked_path(path):
+                        raise StateError(f"unexpected rollout file: {path}")
+                    data = read_file(fd, name, budget[0])
+                    budget[0] -= len(data)
+                    files[path] = data
 
     try:
         visit(directory, (root,))
     finally:
         os.close(directory)
+
+
+def validate_wal(wal, db):
+    """Reject damaged WALs before SQLite can silently recover an older prefix.
+
+    https://www.sqlite.org/fileformat2.html#wal_file_format
+    Recycled or incomplete tails are conservatively retained for review.
+    """
+    if not wal:
+        return
+    if len(wal) < 32:
+        raise StateError("truncated SQLite WAL header")
+    magic, version, page_size, _, salt1, salt2, check1, check2 = struct.unpack_from(">8I", wal)
+    if (magic not in (0x377f0682, 0x377f0683) or version != 3007000
+            or not 512 <= page_size <= 65536 or page_size & (page_size - 1)):
+        raise StateError("unsupported SQLite WAL header")
+    db_page_size = int.from_bytes(db[16:18], "big")
+    if db_page_size == 1:
+        db_page_size = 65536
+    if page_size != db_page_size or (len(wal) - 32) % (24 + page_size):
+        raise StateError("incomplete SQLite WAL frame")
+    order = "<2I" if magic == 0x377f0682 else ">2I"
+
+    def checksum(data, initial):
+        a, b = initial
+        for x, y in struct.iter_unpack(order, data):
+            a = (a + x + b) & 0xffffffff
+            b = (b + y + a) & 0xffffffff
+        return a, b
+
+    current = checksum(memoryview(wal)[:24], (0, 0))
+    if current != (check1, check2):
+        raise StateError("invalid SQLite WAL header checksum")
+    for offset in range(32, len(wal), 24 + page_size):
+        page, _, frame_salt1, frame_salt2, check1, check2 = struct.unpack_from(">6I", wal, offset)
+        if not 0 < page < 0xffffffff or (frame_salt1, frame_salt2) != (salt1, salt2):
+            raise StateError("invalid or recycled SQLite WAL frame")
+        current = checksum(memoryview(wal)[offset:offset + 8], current)
+        current = checksum(memoryview(wal)[offset + 24:offset + 24 + page_size], current)
+        if current != (check1, check2):
+            raise StateError("invalid SQLite WAL frame checksum")
 
 
 def snapshot_db(root_fd, name, budget):
@@ -188,14 +236,16 @@ def snapshot_db(root_fd, name, budget):
         budget[0] -= len(shm)
     if (wal is None) != (shm is None):
         raise StateError(f"incomplete SQLite WAL sidecar pair: {name}")
+    if wal is not None:
+        validate_wal(wal, db)
     try:
         with tempfile.TemporaryDirectory(prefix="codex-state-") as directory:
             path = Path(directory) / name
             path.write_bytes(db)
             if wal is not None:
                 (Path(directory) / (name + "-wal")).write_bytes(wal)
-                (Path(directory) / (name + "-shm")).write_bytes(shm)
-            with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as source:
+            # Rebuild the transient WAL index from validated frames rather than trusting copied shared memory.
+            with contextlib.closing(sqlite3.connect(f"file:{path}?mode=rw", uri=True)) as source:
                 if source.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                     raise StateError(f"corrupt database: {name}")
                 pages = source.execute("PRAGMA page_count").fetchone()[0]
@@ -286,7 +336,7 @@ def identify(home, expected_thread_id=None):
     home = os.fspath(home)
     root = open_directory(home)
     files = {}
-    budget = [MAX_BYTES]
+    budget = [MAX_BYTES, MAX_ENTRIES]
     try:
         for name in ("sessions", "archived_sessions"):
             walk_rollouts(root, name, files, budget)
@@ -344,7 +394,7 @@ def read_state(home, expected_thread_id=None):
     home = os.fspath(home)
     root = open_directory(home)
     files = {}
-    budget = [MAX_BYTES]
+    budget = [MAX_BYTES, MAX_ENTRIES]
     try:
         for name in ("sessions", "archived_sessions"):
             walk_rollouts(root, name, files, budget)
@@ -494,7 +544,7 @@ def export(home, thread_id, *, writers_stopped=False, logical_home=None):
         raise StateError("logical Codex home must be a normalized absolute path")
     root = open_directory(home)
     files = {}
-    budget = [MAX_BYTES]
+    budget = [MAX_BYTES, MAX_ENTRIES]
     try:
         for name in DB_NAMES:
             data = snapshot_db(root, name, budget)
@@ -532,17 +582,22 @@ def unpack(bundle, home, expected_thread_id, *, logical_home=None):
     if not os.path.isabs(logical_home) or os.path.normpath(logical_home) != logical_home:
         raise StateError("logical Codex home must be a normalized absolute path")
     files = {}
+    remaining = MAX_BYTES
     try:
         with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:") as tar:
             for item in tar:
-                if len(files) >= MAX_FILES + 1 or not item.isfile() or item.name in files:
+                if (len(files) >= MAX_FILES + 1 or not item.isfile() or item.issparse()
+                        or item.name in files):
                     raise StateError("unsafe or duplicate archive entry")
+                if item.size < 0 or item.size > remaining:
+                    raise StateError("archive exceeds expanded byte limit")
+                remaining -= item.size
                 if item.name != "manifest.json" and not checked_path(item.name):
                     raise StateError(f"unsafe archive path: {item.name}")
                 reader = tar.extractfile(item)
                 if reader is None:
                     raise StateError("unreadable archive entry")
-                files[item.name] = reader.read(MAX_BYTES + 1)
+                files[item.name] = reader.read(item.size + 1)
                 if len(files[item.name]) != item.size:
                     raise StateError("truncated archive entry")
     except (tarfile.TarError, OSError) as error:

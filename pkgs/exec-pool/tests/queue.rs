@@ -4071,6 +4071,50 @@ fn codex_state_stays_paired_with_its_native_uuid_across_hosts_and_final_cleanup(
 }
 
 #[test]
+fn a_runner_cannot_replace_parked_codex_state() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (_, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+    let claimed = runner
+        .claim(&codex_slot("parked-state"), 60)
+        .unwrap()
+        .unwrap();
+    let attempt = claimed.attempt.id;
+    let epoch = claimed.attempt.lease_epoch;
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    let state = CodexState::new(
+        "8c9d0d44-37da-4c21-b266-38fdb6e40430".to_owned(),
+        b"original parked state".to_vec(),
+    )
+    .unwrap();
+    let mut saved = park(ParkReason::TurnEnd, claimed.turn.unwrap().upto);
+    saved.codex_state = Some(state.clone());
+    runner.park(&attempt, epoch, &saved).unwrap();
+
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_runner ");
+    let mut direct = Client::connect(&conninfo, NoTls).unwrap();
+    let denied = direct
+        .execute(
+            "UPDATE codex_states SET body = $1 WHERE task_id = $2",
+            &[&&b"replacement"[..], &id],
+        )
+        .unwrap_err();
+    assert_eq!(denied.code().unwrap().code(), "42501");
+    assert_eq!(
+        pg.sql()
+            .query_one("SELECT body FROM codex_states WHERE task_id = $1", &[&id])
+            .unwrap()
+            .get::<_, Vec<u8>>(0),
+        state.body()
+    );
+}
+
+#[test]
 fn stale_and_invalid_codex_state_writes_roll_back_and_native_ids_cannot_be_reused() {
     let pg = Pg::new();
     let _owner = pg.migrated();
@@ -4115,7 +4159,7 @@ fn stale_and_invalid_codex_state_writes_roll_back_and_native_ids_cannot_be_reuse
     );
     assert!(matches!(
         runner.park(&attempt, next_epoch, &invalid_mapping),
-        Err(QueueError::Range("codex native identity changed"))
+        Err(QueueError::Fenced(_))
     ));
     let mut stale = park(ParkReason::TurnEnd, next_turn.upto);
     stale.codex_state = Some(CodexState::new(native.to_owned(), b"stale write".to_vec()).unwrap());
@@ -4184,16 +4228,54 @@ fn connected_old_runner_cannot_claim_codex_even_without_protocol_setting() {
         .conninfo()
         .replace("user=exec_pool ", "user=exec_pool_runner ");
     let mut old_runner = Client::connect(&conninfo, NoTls).unwrap();
-    let error = old_runner
+    let mut owner = pg.store();
+    let other = submit(&mut owner, &task("old-runner-work", 1));
+    let candidates = old_runner.query(
+        "SELECT a.id FROM attempts a JOIN tasks t ON t.id = a.task_id WHERE a.status = 'queued' ORDER BY t.priority DESC, a.changed_at, a.id",
+        &[],
+    ).unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].get::<_, String>(0), other);
+    assert_eq!(
+        old_runner
+            .execute(
+                "UPDATE attempts SET status = 'leased', lease_epoch = lease_epoch + 1, \
+         tries = tries + 1, host = 'old-runner', slot = 'old-slot', \
+         lease_deadline = now() + interval '60 seconds', fence = lease_epoch WHERE id = $1",
+                &[&other],
+            )
+            .unwrap(),
+        1
+    );
+    assert_eq!(status(&pg, &attempt).0, "queued");
+    assert_eq!(status(&pg, &other).0, "leased");
+    // Even a caller bypassing row security cannot lease without the protocol marker.
+    let error = pg
+        .sql()
         .execute(
             "UPDATE attempts SET status = 'leased', lease_epoch = lease_epoch + 1, \
-             tries = tries + 1, host = 'old-runner', slot = 'old-slot', \
-             lease_deadline = now() + interval '60 seconds', fence = lease_epoch WHERE id = $1",
+         tries = tries + 1, host = 'bypass', slot = 'bypass', \
+         lease_deadline = now() + interval '60 seconds', fence = lease_epoch WHERE id = $1",
             &[&attempt],
         )
         .unwrap_err();
     assert_eq!(error.code().unwrap().code(), "XP409");
-    assert_eq!(status(&pg, &attempt).0, "queued");
+    pg.sql()
+        .execute(
+            "UPDATE attempts SET status = 'waiting', fence = lease_epoch WHERE id = $1",
+            &[&attempt],
+        )
+        .unwrap();
+    assert!(
+        old_runner
+            .query(
+                "SELECT id FROM attempts WHERE status = 'waiting' AND id = $1",
+                &[&attempt]
+            )
+            .unwrap()
+            .is_empty(),
+        "old reconcilers skip native sessions too"
+    );
 }
 
 #[test]
@@ -4213,16 +4295,117 @@ fn a_later_codex_turn_fails_closed_when_the_prior_park_saved_no_state() {
         .park(&attempt, epoch, &park(ParkReason::TurnEnd, turn.upto))
         .unwrap();
     submitter.send(&id, "resume").unwrap();
+    let mut other = task("other-work", 1);
+    other.command.agent = Agent::Codex;
+    let other = submit(&mut pg.store(), &other);
+    assert_eq!(
+        runner
+            .claim(&codex_slot("codex-b"), 60)
+            .unwrap()
+            .unwrap()
+            .attempt
+            .id,
+        other
+    );
+    assert_eq!(status(&pg, &attempt).0, "needs_review");
+    let reason: String = pg
+        .sql()
+        .query_one(
+            "SELECT reason FROM events WHERE attempt_id = $1 ORDER BY id DESC LIMIT 1",
+            &[&attempt],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(reason, "missing codex state");
+    submitter.cancel(&id).unwrap();
+}
+
+#[test]
+fn corrupt_codex_state_needs_review_without_blocking_other_work() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (mut submitter, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+    let first = runner.claim(&codex_slot("corrupt-a"), 60).unwrap().unwrap();
+    let attempt = first.attempt.id;
+    let epoch = first.attempt.lease_epoch;
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    let mut saved = park(ParkReason::TurnEnd, first.turn.unwrap().upto);
+    saved.codex_state = Some(
+        CodexState::new(
+            "8c9d0d44-37da-4c21-b266-38fdb6e40430".to_owned(),
+            b"state".to_vec(),
+        )
+        .unwrap(),
+    );
+    runner.park(&attempt, epoch, &saved).unwrap();
+    // Simulate an externally damaged envelope that the table normally prevents.
+    pg.sql().batch_execute("ALTER TABLE codex_states DROP CONSTRAINT codex_states_format_version_check; ALTER TABLE codex_states DISABLE TRIGGER codex_states_identity; UPDATE codex_states SET format_version = 2; ALTER TABLE codex_states ENABLE TRIGGER codex_states_identity").unwrap();
+    submitter.send(&id, "resume").unwrap();
+    let mut other = task("corrupt-other", 1);
+    other.command.agent = Agent::Codex;
+    let other = submit(&mut pg.store(), &other);
+    assert_eq!(
+        runner
+            .claim(&codex_slot("corrupt-b"), 60)
+            .unwrap()
+            .unwrap()
+            .attempt
+            .id,
+        other
+    );
+    assert_eq!(status(&pg, &attempt).0, "needs_review");
+    let reason: String = pg
+        .sql()
+        .query_one(
+            "SELECT reason FROM events WHERE attempt_id = $1 ORDER BY id DESC LIMIT 1",
+            &[&attempt],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(reason, "codex state version");
+}
+
+#[test]
+fn expired_codex_lease_cannot_park_state() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (_, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+    let first = runner
+        .claim(&codex_slot("expired-state"), 60)
+        .unwrap()
+        .unwrap();
+    let attempt = first.attempt.id;
+    let epoch = first.attempt.lease_epoch;
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    pg.sql().execute("UPDATE attempts SET lease_deadline = now() - interval '1 second', fence = lease_epoch WHERE id = $1", &[&attempt]).unwrap();
+    let mut saved = park(ParkReason::TurnEnd, first.turn.unwrap().upto);
+    saved.codex_state = Some(
+        CodexState::new(
+            "8c9d0d44-37da-4c21-b266-38fdb6e40430".to_owned(),
+            b"state".to_vec(),
+        )
+        .unwrap(),
+    );
     assert!(matches!(
-        runner.claim(&codex_slot("codex-b"), 60),
-        Err(QueueError::Range("missing codex state"))
+        runner.park(&attempt, epoch, &saved),
+        Err(QueueError::NotLive(_))
     ));
     assert_eq!(
-        status(&pg, &attempt).0,
-        "queued",
-        "the failed claim rolls back"
+        pg.sql()
+            .query_one(
+                "SELECT count(*) FROM codex_states WHERE task_id = $1",
+                &[&id]
+            )
+            .unwrap()
+            .get::<_, i64>(0),
+        0
     );
-    submitter.cancel(&id).unwrap();
 }
 
 #[test]
