@@ -206,7 +206,7 @@ unit 3 min 38 s, the asus toplevel build owed. No body names a failure that no c
 | nixos-flake-check | 14.7 mean over 91, 64.6 worst (7 d); 46.0 on 26 Nov 07:07 UTC | `execution-pool-vm` (#795); ruff E501 (#787, #931); exec-pool clippy and rustfmt; `legacyPackages` (#828); a failed output listing (#856) | every check and every x86 host |
 | workers-eval-test | 2.1 mean (7 d); 6.2 on 26 Nov 07:07 UTC | 0b90b42d (#781), f4fac5f5 (#736); the catch-all 403 ordered first (#914) | gate probe, `modules/workers/` |
 | seventh-host-test | 3.2 mean (7 d) | the AdGuard anchor (#885) | hosts.nix, fleet.nix, every host |
-| test-fleet-contract | 11.5 on acer at night beside a flake-show (#947, 54 pass) | the rule tests' series labels (#947) | the probe, `modules/core/fleet.nix` |
+| test-fleet-contract | 11.5 on acer at night beside a flake-show (#947, 54 pass); under 1 with main's realized probe (29 Nov) | the rule tests' series labels (#947); the journal runtime fixture's hardcoded ntfy port (main `16b40fcb`, 29 Nov): use its synthetic listener port, keep the scanner and unchanged-log assertion | the probe, `modules/core/fleet.nix`, journal runtime fixtures |
 | scorecard-test | 1.5 to 6.8 (#939, #942) | the bare `"factum"` read as unknown (#942) | `pkgs/scorecard/`, module sources |
 | `nix build .#exec-pool` | 6 to 14 (#944 6, #892 12.9, #948 14.1) | `tests/queue.rs` (#935) | `pkgs/exec-pool/` |
 | shunt-metrics-test | 0.1 (7 s mean over 28) | df0f5007 (#759) | probe, `scripts/shunt-metrics.py` |
