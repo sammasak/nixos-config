@@ -266,35 +266,35 @@ without its prior state fails its claim instead of silently starting a new conve
 native-state protocol 1 on a Codex session claim, including from an already-connected runner; new claim transactions
 set that protocol locally. The migration keeps floor 9 for existing Claude sessions and one-shot tasks.
 
-This storage does not enable `start --agent codex`: the CLI and admission function still reject it. The gated
-runner adapter uses the existing Herdr turn, dock, snapshot and park paths. Codex gets a dedicated native home at
-`/session/cur/home/.exec-pool-codex`; its absolute guest path stays fixed when a task moves slots. The installed
-`exec-pool-codex-state` helper checks identity, bounded transcripts and child transcripts, and restores only the
-allowlisted native state. Credentials stay with the existing host egress proxy.
+This storage does not yet enable `start --agent codex`: admission stays closed pending independent review and
+native nspawn/Herdr acceptance. The adapter uses the existing Herdr turn, dock, snapshot and park paths. Codex gets
+a dedicated native home at `/session/cur/home/.exec-pool-codex`; its absolute guest path stays fixed when a task
+moves slots. The installed `exec-pool-codex-state` helper checks identity, bounded transcripts and child transcripts,
+and restores only the allowlisted native state. Credentials stay with the existing host egress proxy.
 
-The archive handoff protocol keeps a private attempt-and-epoch body until the queue confirms the atomic park;
-unknown or rejected commits retain it for operator recovery. Its age-cleanup exclusion and fenced queue storage
-are foundations, not proof that the installed harness can produce an admissible checkpoint.
+A native checkpoint requires an offline state directory, rather than a harness-specific durable-shutdown receipt.
+The runner atomically moves the native home outside the guest's `/session` bind before stopping the guest. This
+prevents a subsequent guest start from reopening that home by pathname. It then verifies the guest inactive and
+its entire cgroup empty, so existing handles have no surviving guest writer. Retention and stop are both attempted
+even after an interrupted exit or uncertain prompt delivery; a failure quarantines the dock without runner reset
+or restart. A retained or unreadable dock marker is checked before reset, including when the guest is stopped.
 
-**Pinned-harness blocker:** Codex 0.162.1, revision `092d3acd6bec3e3a14bdc7e7a2810ab628ab759d`, cannot attest durable
-shutdown through the interface the pool uses. Its [TUI shutdown path](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/tui/src/app/event_dispatch.rs#L3577)
-can time out and exit normally; the [embedded client](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/app-server-client/src/lib.rs#L609)
-can abort a timed-out worker and return success. The [core shutdown handler](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/src/session/handlers.rs#L349)
-emits `ShutdownComplete` even after persistence close fails. The app-server logs and discards failed or timed-out
-thread shutdown results. Neither exit 0 nor that event proves successful persistence of the whole descendant tree.
+For a completed turn with a verified native identity, the helper exports the isolated home with `--writers-stopped`.
+This declares the offline boundary; it does not assert that Codex acknowledged every durable write. SQLite backup,
+identity, rollout lineage, bounded transfer and archive hashes still validate the captured state. Codex 0.162.1 can
+report normal shutdown despite a persistence error, so actual restore/resume behavior is the acceptance criterion:
+in an nspawn guest through Herdr, a follow-up must retain the conversation, exact native ID and checkout after
+parking and movement. Failed native state validation or restore goes visibly to review, never a fresh conversation.
 
-The pool therefore refuses native export and never supplies the helper's `--clean-stop` attestation. An unexpectedly
-run gated turn retains its checkout and native state for review. Regardless of harness exit status or identity, retention and final guest stop are both attempted. The native directory
-is atomically moved to `<sessions>/native-state/<slot>/<attempt-and-epoch>/home`, a private host path outside the
-`/session` bind. A later guest start cannot reopen it by pathname; existing handles remain possible until the guest
-is stopped. A failed retention or stop leaves the guest quarantined without a runner restart or reset. A retained
-dock skips reset and is quarantined through the existing marker and queue path. The hold survives dock cleanup and is not an accepted portable checkpoint. Never replay it automatically.
+The archive handoff keeps a private attempt-and-epoch body until the queue confirms the atomic park. Unknown or
+rejected commits retain it for recovery. Once the private archive is written and fsynced, the raw hold is removed;
+failed exports retain it outside the guest bind for review. Raw holds are not automatically replayed. The guest
+is restarted for its existing reset only after both retention and stop succeeded. Interrupted harness exits retain
+state for review. Outstanding tools and child work still prevent an ordinary idle park.
 
-Admission and the live canary remain blocked until a supported harness interface acknowledges successful flush and
-shutdown of every tracked thread and descendant, propagates persistence/timeout/abort failures, and passes independent
-review and actual restore/resume acceptance. Failed restore, ambiguous identity, unsupported rollout revisions and
-incomplete state retain work for review rather than silently starting over. SQLite checks cannot replace shutdown
-proof. No privileges, credentials or builder capabilities may be changed to bypass this gate.
+Admission requires independent review and actual nspawn/Herdr restore/resume acceptance, including a parked follow-up,
+slot movement, isolation and failure paths. No privileges, credentials or builder capabilities may change to pass
+these gates. Missing or unsupported state remains an explicit failure, and unavailable usage or price remains unknown.
 
 Settling a one-shot run (`runner::decide`): a cancel is `cancelled`; a clone or checkout that fails never started the
 task's argv, so the attempt goes back to `queued`. A timeout, a guest that went away, or a missing result (or one for

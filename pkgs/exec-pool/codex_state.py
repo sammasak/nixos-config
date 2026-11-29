@@ -2,12 +2,11 @@
 """Export or restore a bounded Codex 0.162.1 session state at a fixed guest path.
 
 This is the runtime helper intended for the execution pool; native admission remains gated.
-Export requires the caller to attest that the harness and every other writer
-stopped cleanly, before any file is copied, and remain stopped throughout the
-copy. A crash, incomplete shutdown, or unknown writer state is not a clean stop.
-This invariant cannot be established by SQLite integrity checks: they cannot
-prove a WAL suffix was not already lost. Pool admission remains gated until the
-runner can prove that invariant and native state is complete.
+Export is an offline snapshot operation. The caller must stop Codex and every
+other writer before copying and keep them stopped for the copy. The required
+writers-stopped input is the caller's declaration; it does not prove quiescence
+or that a WAL suffix was not already lost. Pool admission remains gated until
+the runner establishes this offline boundary and native state completeness.
 The bundle contains conversation state and must be protected like a transcript.
 """
 
@@ -485,9 +484,9 @@ def inspect_thread(files, thread_id, home):
             raise StateError("native rollout is missing or belongs to another thread")
 
 
-def export(home, thread_id, *, clean_stop=False, logical_home=None):
-    if clean_stop is not True:
-        raise StateError("clean stop of all writers must be explicitly confirmed")
+def export(home, thread_id, *, writers_stopped=False, logical_home=None):
+    if writers_stopped is not True:
+        raise StateError("offline export requires --writers-stopped declaration")
     thread_id = canonical_id(thread_id)
     home = os.fspath(home)
     logical_home = os.fspath(logical_home if logical_home is not None else home)
@@ -610,16 +609,17 @@ def main():
     parser.add_argument("--home", required=True)
     parser.add_argument("--logical-home")
     parser.add_argument("--thread-id")
-    parser.add_argument("--clean-stop", action="store_true", help="attest all writers stopped cleanly and remain stopped (export only)")
+    parser.add_argument("--writers-stopped", action="store_true",
+                        help="declare Codex home offline and all writers stopped (export only)")
     args = parser.parse_args()
     try:
         if args.action == "identify":
-            if args.clean_stop:
-                raise StateError("--clean-stop applies only to export")
+            if args.writers_stopped:
+                raise StateError("--writers-stopped applies only to export")
             print(identify(args.home, args.thread_id))
         elif args.action == "read":
-            if args.clean_stop:
-                raise StateError("--clean-stop applies only to export")
+            if args.writers_stopped:
+                raise StateError("--writers-stopped applies only to export")
             native_id, transcript, children = read_state(args.home, args.thread_id)
             result = json.dumps({"native_session": native_id, "transcript": transcript,
                                  "children": children},
@@ -630,11 +630,11 @@ def main():
         elif args.action == "export":
             if args.thread_id is None:
                 raise StateError("--thread-id is required for export")
-            sys.stdout.buffer.write(export(args.home, args.thread_id, clean_stop=args.clean_stop,
+            sys.stdout.buffer.write(export(args.home, args.thread_id, writers_stopped=args.writers_stopped,
                                            logical_home=args.logical_home))
         else:
-            if args.clean_stop:
-                raise StateError("--clean-stop applies only to export")
+            if args.writers_stopped:
+                raise StateError("--writers-stopped applies only to export")
             if args.thread_id is None:
                 raise StateError("--thread-id is required for restore")
             bundle = sys.stdin.buffer.read(MAX_BYTES + 1)

@@ -652,7 +652,7 @@ pub struct ExecResult {
     /// Native identity of the Codex state durably captured beside this run's result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_session: Option<String>,
-    /// The whole guest was positively verified stopped; this is not proof of durable native persistence.
+    /// The whole guest was positively verified stopped before exporting its isolated native home.
     #[serde(default, skip_serializing_if = "is_false")]
     pub native_stopped: bool,
     /// Bounded normalized Codex verdict, kept separately from the terminal capture.

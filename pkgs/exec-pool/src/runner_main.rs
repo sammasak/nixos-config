@@ -2344,7 +2344,7 @@ struct NativeRead {
     children: Vec<String>,
 }
 
-/// Bounded observations and restores; export requires a shutdown proof the pinned harness cannot supply.
+/// Bounded native-state operations; export reads an isolated home only after its guest writers are stopped.
 struct Native {
     tool: String,
     home: PathBuf,
@@ -2365,8 +2365,8 @@ impl Native {
         (input, output, err): (Option<&Path>, &Path, &File),
     ) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt as _;
-        if !matches!(action, "read" | "restore") {
-            return Err("native export is disabled: the pinned harness has no durable shutdown acknowledgement".to_owned());
+        if !matches!(action, "read" | "restore" | "export") {
+            return Err(format!("unsupported native state operation: {action}"));
         }
         match fs::remove_file(output) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.to_string()),
@@ -2386,6 +2386,9 @@ impl Native {
             .stderr(err.try_clone().map_err(|e| e.to_string())?);
         if let Some(id) = native {
             cmd.args(["--thread-id", id]);
+        }
+        if action == "export" {
+            cmd.arg("--writers-stopped");
         }
         match input {
             Some(path) => {
@@ -2601,6 +2604,64 @@ impl<'a> Dock<'a> {
         }
     }
 
+    fn archive_native(
+        &self,
+        m: &Manifest,
+        held: &Path,
+        (dir, err): (&Path, &File),
+        result: &ExecResult,
+    ) -> Result<(), String> {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+        if !result.native_stopped {
+            return Err("native checkpoint requires stopped guest writers".to_owned());
+        }
+        if result.exit_code != Some(0) {
+            return Err("native checkpoint retained after an interrupted harness exit".to_owned());
+        }
+        let id = result
+            .native_session
+            .as_deref()
+            .ok_or("native session identity was not verified")?;
+        if m.session
+            .as_ref()
+            .and_then(|s| s.native_session.as_deref())
+            .is_some_and(|prior| prior != id)
+        {
+            return Err("native state changed identity during the turn".to_owned());
+        }
+        let state_dir = dir.join(NATIVE_DIR);
+        let owner = self.runtime.metadata().map_err(|e| e.to_string())?;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&state_dir)
+            .map_err(|e| e.to_string())?;
+        std::os::unix::fs::lchown(&state_dir, Some(owner.uid()), Some(owner.gid()))
+            .map_err(|e| e.to_string())?;
+        let body = state_dir.join(NATIVE_BODY);
+        Native {
+            tool: var("EXEC_POOL_CODEX_STATE")?,
+            home: held.to_path_buf(),
+        }
+        .call("export", Some(id), (None, &body, err))?;
+        read_bytes(&body, TRANSCRIPT_BYTES).map_err(|e| e.to_string())?;
+        std::os::unix::fs::lchown(&body, Some(owner.uid()), Some(owner.gid()))
+            .map_err(|e| e.to_string())?;
+        // Keep the private archive through the fenced queue commit; its bytes replace the now-offline raw hold.
+        for parent in state_dir.ancestors().take(4) {
+            File::open(parent)
+                .and_then(|f| f.sync_all())
+                .map_err(|e| e.to_string())?;
+        }
+        fs::remove_dir_all(held).map_err(|e| e.to_string())?;
+        let tag = held.parent().ok_or("native hold has no tag directory")?;
+        fs::remove_dir(tag).map_err(|e| e.to_string())?;
+        let parent = tag.parent().ok_or("native hold has no slot directory")?;
+        File::open(parent)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// [`Dock::open`], then where the last park left the session's work, which the turn's clone goes back to; whether
     /// the dock was made, and that.
     fn ready(
@@ -2646,11 +2707,11 @@ impl<'a> Dock<'a> {
             }
             match self.hold_native(m, guest, result) {
                 Ok(held) => {
-                    unkept.push(format!(
-                        "Codex {} has no verified durable shutdown acknowledgement; export refused; native state retained at {}",
-                        exec_pool::codex_state::HARNESS_VERSION,
-                        held.display()
-                    ));
+                    if let Err(e) = self.archive_native(m, &held, (dir, err), result) {
+                        let reason = format!("{e}; native recovery hold: {}", held.display());
+                        note("native checkpoint", &reason);
+                        unkept.push(reason);
+                    }
                     // Reset requires a running guest. Restart only after both retention and stop were verified.
                     if let Err(e) = systemctl("start", &format!("container@{}.service", guest.slot))
                     {
@@ -3560,23 +3621,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_runtime_cannot_attest_clean_shutdown_to_the_exporter() {
-        let dir = std::env::temp_dir().join(format!("exec-pool-no-export-{}", std::process::id()));
+    fn native_export_declares_stopped_writers_without_claiming_a_durable_shutdown() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!("exec-pool-export-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let err = File::create(dir.join("stderr")).unwrap();
+        let tool = dir.join("exporter");
+        fs::write(&tool, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
         let native = Native {
-            tool: "/must-not-execute".to_owned(),
-            home: dir.join("native"),
+            tool: tool.to_str().unwrap().to_owned(),
+            home: dir.join("held"),
         };
         let output = dir.join("body");
-        let error = native
-            .call("export", None, (None, &output, &err))
-            .unwrap_err();
-        assert!(
-            error.contains("no durable shutdown acknowledgement"),
-            "{error}"
-        );
-        assert!(!output.exists());
+        native
+            .call("export", Some("native-id"), (None, &output, &err))
+            .unwrap();
+        let argv = fs::read_to_string(output).unwrap();
+        assert!(argv.lines().any(|arg| arg == "--writers-stopped"), "{argv}");
+        assert!(!argv.contains("--clean-stop"));
+        assert!(argv.contains("native-id"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

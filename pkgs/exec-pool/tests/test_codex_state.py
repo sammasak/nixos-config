@@ -9,6 +9,8 @@ import json
 import os
 import pathlib
 import sqlite3
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -50,7 +52,7 @@ class CodexStateTests(unittest.TestCase):
         (self.home / "logs_2.sqlite").write_text("PRIVATE-LOG")
 
     def export(self):
-        return state.export(str(self.home), self.thread, clean_stop=True)
+        return state.export(str(self.home), self.thread, writers_stopped=True)
 
     def empty_home(self):
         self.home.rename(self.home.with_name("source"))
@@ -73,7 +75,7 @@ class CodexStateTests(unittest.TestCase):
         relative = self.rollout.relative_to(self.home).as_posix()
         with connect_db(self.home / "state_5.sqlite") as db:
             db.execute("update threads set rollout_path=?", (f"{logical}/{relative}",))
-        bundle = state.export(str(self.home), self.thread, clean_stop=True, logical_home=logical)
+        bundle = state.export(str(self.home), self.thread, writers_stopped=True, logical_home=logical)
         self.empty_home()
         state.unpack(bundle, str(self.home), self.thread, logical_home=logical)
         with connect_db(self.home / "state_5.sqlite") as db:
@@ -144,12 +146,22 @@ class CodexStateTests(unittest.TestCase):
         with self.assertRaises(state.StateError):
             state.unpack(b"x" * (state.MAX_BYTES + 1), str(self.home), self.thread)
 
-    def test_unknown_or_unclean_stop_cannot_export(self):
-        for attestation in (False, None, "crashed"):
-            with self.assertRaisesRegex(state.StateError, "clean stop"):
-                state.export(str(self.home), self.thread, clean_stop=attestation)
-        with self.assertRaisesRegex(state.StateError, "clean stop"):
+    def test_offline_export_requires_writers_stopped_declaration(self):
+        for declaration in (False, None, "running"):
+            with self.assertRaisesRegex(state.StateError, "writers-stopped"):
+                state.export(str(self.home), self.thread, writers_stopped=declaration)
+        with self.assertRaisesRegex(state.StateError, "writers-stopped"):
             state.export(str(self.home), self.thread)
+
+    def test_export_cli_requires_writers_stopped_flag(self):
+        command = [sys.executable, str(SCRIPT), "export", "--home", str(self.home),
+                   "--thread-id", self.thread]
+        missing = subprocess.run(command, capture_output=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn(b"writers-stopped", missing.stderr)
+        accepted = subprocess.run(command + ["--writers-stopped"], capture_output=True)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr.decode())
+        self.assertTrue(accepted.stdout)
 
     def test_sqlite_backup_applies_quiescent_wal_fixture(self):
         db = sqlite3.connect(self.home / "thread_history_1.sqlite")
@@ -194,7 +206,7 @@ class CodexStateTests(unittest.TestCase):
         alias = self.home.parent / "alias"
         alias.symlink_to(self.home.parent, target_is_directory=True)
         with self.assertRaises(state.StateError):
-            state.export(str(alias / "home"), self.thread, clean_stop=True)
+            state.export(str(alias / "home"), self.thread, writers_stopped=True)
         with self.assertRaises(state.StateError):
             state.open_directory(str(alias / "home"))
 
