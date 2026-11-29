@@ -1629,7 +1629,7 @@ impl Herdr {
 
     /// A new workspace labelled `label` whose pane attaches to the turn's agent: its id and its pane's. One whose pane
     /// could not attach is closed again.
-    fn open(&self, label: &str) -> Result<(String, String), String> {
+    fn open(&self, label: &str, agent: Agent) -> Result<(String, String), String> {
         self.close_slots();
         let created = self.call(
             &["workspace", "create", "--label", label, "--no-focus"],
@@ -1649,7 +1649,12 @@ impl Herdr {
                 "herdr workspace create named no workspace and pane: {created}"
             ));
         };
-        if let Err(e) = self.call(&["pane", "run", &pane, &self.attach], Duration::ZERO) {
+        let attach = if agent == Agent::Codex {
+            format!("{} codex", self.attach)
+        } else {
+            self.attach.clone()
+        };
+        if let Err(e) = self.call(&["pane", "run", &pane, &attach], Duration::ZERO) {
             self.close(&workspace);
             return Err(e);
         }
@@ -1917,7 +1922,7 @@ impl<'a> PaneTurn<'a> {
                     .symlink_metadata()
                     .is_ok()
                 {
-                    match self.herdr.open(&self.label) {
+                    match self.herdr.open(&self.label, self.agent) {
                         Ok((w, p)) => {
                             self.opened.push(w);
                             self.phase = Phase::Detect(p, Instant::now());
@@ -2365,7 +2370,7 @@ impl Native {
         (input, output, err): (Option<&Path>, &Path, &File),
     ) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt as _;
-        if !matches!(action, "read" | "restore" | "export") {
+        if !matches!(action, "read" | "restore" | "export" | "configure") {
             return Err(format!("unsupported native state operation: {action}"));
         }
         match fs::remove_file(output) {
@@ -2572,7 +2577,11 @@ impl<'a> Dock<'a> {
                 (Some(&input), &dir.join("native-restore"), err),
             )?;
         }
-        Ok(())
+        native.call(
+            "configure",
+            None,
+            (None, &dir.join("native-configure"), err),
+        )
     }
 
     fn hold_native(
@@ -3998,7 +4007,7 @@ esac"#,
     fn a_pane_run_that_prints_nothing_opens_the_pane() {
         let (herdr, log) = fake("open", false);
         assert_eq!(
-            herdr.open("pool9 k").unwrap(),
+            herdr.open("pool9 k", Agent::Claude).unwrap(),
             ("w1".to_owned(), "w1:p1".to_owned())
         );
         assert_eq!(
@@ -4020,9 +4029,19 @@ esac"#,
     }
 
     #[test]
+    fn a_codex_pane_attaches_with_its_own_process_identity() {
+        let (herdr, log) = fake("codex-attach", false);
+        herdr.open("pool9 k", Agent::Codex).unwrap();
+        assert_eq!(
+            calls(&log).last().unwrap(),
+            "pane run w1:p1 /run/current-system/sw/bin/pool-pool9 turn codex"
+        );
+    }
+
+    #[test]
     fn a_workspace_whose_pane_could_not_attach_is_closed_again() {
         let (herdr, log) = fake("fail", true);
-        let e = herdr.open("pool9 k").unwrap_err();
+        let e = herdr.open("pool9 k", Agent::Claude).unwrap_err();
         assert!(e.contains("pane_not_found"), "{e}");
         assert_eq!(calls(&log).last().unwrap(), "workspace close w1");
     }

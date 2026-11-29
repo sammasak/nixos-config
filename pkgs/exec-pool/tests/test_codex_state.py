@@ -58,6 +58,31 @@ class CodexStateTests(unittest.TestCase):
         self.home.rename(self.home.with_name("source"))
         self.home.mkdir()
 
+    def test_configure_trusts_only_checkout_and_refuses_existing_or_linked_config(self):
+        state.configure(str(self.home))
+        config = self.home / "config.toml"
+        self.assertEqual(config.read_text(), '[projects."/session/cur/work"]\ntrust_level = "trusted"\n')
+        self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(config.stat().st_uid, self.home.stat().st_uid)
+        with self.assertRaises(FileExistsError):
+            state.configure(str(self.home))
+        config.unlink()
+        target = self.home / "untouched"
+        target.write_text("preserve")
+        config.symlink_to(target)
+        with self.assertRaises(FileExistsError):
+            state.configure(str(self.home))
+        self.assertEqual(target.read_text(), "preserve")
+
+    def test_configuration_is_rebuilt_after_state_restore(self):
+        state.configure(str(self.home))
+        bundle = self.export()
+        self.empty_home()
+        state.unpack(bundle, str(self.home), self.thread)
+        self.assertFalse((self.home / "config.toml").exists())
+        state.configure(str(self.home))
+        self.assertTrue((self.home / "config.toml").exists())
+
     def test_round_trip_retains_databases_and_rollouts_but_not_credentials(self):
         bundle = self.export()
         self.assertNotIn(b"SECRET-CREDENTIAL", bundle)

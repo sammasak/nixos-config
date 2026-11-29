@@ -27,7 +27,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 31] = [
+const STEPS: [(i32, &str); 32] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -77,7 +77,9 @@ const STEPS: [(i32, &str); 31] = [
         include_str!("../migrations/0030_unpriced_sessions.up.sql"),
     ),
     (31, include_str!("../migrations/0031_codex_state.up.sql")),
+    (32, include_str!("../migrations/0032_codex_session.up.sql")),
 ];
+const DOWN_CODEX_SESSION: &str = include_str!("../migrations/0032_codex_session.down.sql");
 const DOWN_CODEX_STATE: &str = include_str!("../migrations/0031_codex_state.down.sql");
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
@@ -97,7 +99,7 @@ const DOWN_SESSION_SUMMARIES: &str = include_str!("../migrations/0020_session_su
 const DOWN_TURN_ARM: &str = include_str!("../migrations/0021_turn_arm.down.sql");
 const DOWN_CONTINUE_BODY: &str = include_str!("../migrations/0023_continue_body.down.sql");
 const DOWN_HOLD_INPUT: &str = include_str!("../migrations/0025_hold_input.down.sql");
-const VERSION: i32 = 31;
+const VERSION: i32 = 32;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0028_requires.up.sql`).
@@ -954,9 +956,12 @@ impl Store {
         self.tx(|tx| match Self::version(tx)? {
             None => Err(QueueError::NotMigrated),
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
-            Some(_) => Ok(tx.batch_execute(&format!(
-                "{DOWN_CODEX_STATE}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
-            ))?),
+            Some(v) => {
+                let down_codex_session = if v >= 32 { DOWN_CODEX_SESSION } else { "" };
+                Ok(tx.batch_execute(&format!(
+                    "{down_codex_session}{DOWN_CODEX_STATE}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                ))?)
+            }
         })
     }
 
@@ -975,12 +980,12 @@ impl Store {
         self.queue_through("submit_task", task, priority)
     }
 
-    /// Starts `task`, a claude task in the shape [`Store::submit_task`] takes, as a session through `start_session`:
+    /// Starts a Claude or Codex `task` in the shape [`Store::submit_task`] takes, as a session through `start_session`:
     /// its first turn runs the prompt, and each later one what [`Store::send`] put in its inbox. Every turn is claimed at
     /// `priority`, as there.
     ///
     /// # Errors
-    /// What `start_session` or the database reports: an agent other than claude, or a key that names a one-shot task.
+    /// What `start_session` or the database reports: an unsupported agent, or a key that names a one-shot task.
     pub fn start_session(
         &mut self,
         task: &TaskSpec,

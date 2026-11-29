@@ -603,9 +603,25 @@ def unpack(bundle, home, expected_thread_id, *, logical_home=None):
         os.close(root)
 
 
+def configure(home):
+    """Trust only the pool's authorized checkout; reconstruct this local policy after restoring state."""
+    root = open_directory(os.fspath(home))
+    try:
+        owner = os.fstat(root)
+        fd = os.open("config.toml", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=root)
+        with os.fdopen(fd, "wb") as out:
+            out.write(b'[projects."/session/cur/work"]\ntrust_level = "trusted"\n')
+            os.fchown(out.fileno(), owner.st_uid, owner.st_gid)
+            out.flush()
+            os.fsync(out.fileno())
+    finally:
+        os.close(root)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("identify", "read", "export", "restore"))
+    parser.add_argument("action", choices=("identify", "read", "export", "restore", "configure"))
     parser.add_argument("--home", required=True)
     parser.add_argument("--logical-home")
     parser.add_argument("--thread-id")
@@ -613,7 +629,11 @@ def main():
                         help="declare Codex home offline and all writers stopped (export only)")
     args = parser.parse_args()
     try:
-        if args.action == "identify":
+        if args.action == "configure":
+            if args.writers_stopped or args.thread_id is not None:
+                raise StateError("configure accepts only a native home")
+            configure(args.home)
+        elif args.action == "identify":
             if args.writers_stopped:
                 raise StateError("--writers-stopped applies only to export")
             print(identify(args.home, args.thread_id))

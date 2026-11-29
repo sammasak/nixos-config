@@ -266,11 +266,15 @@ without its prior state fails its claim instead of silently starting a new conve
 native-state protocol 1 on a Codex session claim, including from an already-connected runner; new claim transactions
 set that protocol locally. The migration keeps floor 9 for existing Claude sessions and one-shot tasks.
 
-This storage does not yet enable `start --agent codex`: admission stays closed pending independent review and
-native nspawn/Herdr acceptance. The adapter uses the existing Herdr turn, dock, snapshot and park paths. Codex gets
+Migration 0032 admits `start --agent codex --model MODEL` alongside Claude through the existing session function.
+The protocol fence still rejects old runners. Live admission waits for reviewed release and canary activation;
+source support does not activate a host. The adapter uses the existing Herdr turn, dock, snapshot and park paths. Codex gets
 a dedicated native home at `/session/cur/home/.exec-pool-codex`; its absolute guest path stays fixed when a task
 moves slots. The installed `exec-pool-codex-state` helper checks identity, bounded transcripts and child transcripts,
-and restores only the allowlisted native state. Credentials stay with the existing host egress proxy.
+and restores only the allowlisted native state. Each fresh or restored native home receives a private config that
+trusts only `/session/cur/work`; it is reconstructed rather than transported. Credentials stay with the existing
+host egress proxy. The `turn codex` attach uses the existing SSH/dtach wrapper with Codex's process identity, while
+plain `turn` keeps Claude's identity, so Herdr selects the correct agent integration.
 
 A native checkpoint requires an offline state directory, rather than a harness-specific durable-shutdown receipt.
 The runner atomically moves the native home outside the guest's `/session` bind before stopping the guest. This
@@ -292,8 +296,13 @@ failed exports retain it outside the guest bind for review. Raw holds are not au
 is restarted for its existing reset only after both retention and stop succeeded. Interrupted harness exits retain
 state for review. Outstanding tools and child work still prevent an ordinary idle park.
 
-Admission requires independent review and actual nspawn/Herdr restore/resume acceptance, including a parked follow-up,
-slot movement, isolation and failure paths. No privileges, credentials or builder capabilities may change to pass
+The bounded native probe in [#971](https://github.com/sammasak/nixos-config/issues/971#issuecomment-7253108665)
+used the candidate helper, real Luna account through existing egress, a private checkout in drained Acer slots,
+explicit native-ID restore after slot movement, and a tool-free remembered-token follow-up through Herdr. The
+checkpoint file survived, corrupt input was rejected, and cleanup restored every slot and released the drain.
+This proves helper/native behavior, not a full queued runner turn or release activation. Live admission still
+requires independent review and actual queued nspawn/Herdr acceptance, including a parked follow-up, isolation and
+failure paths. No privileges, credentials or builder capabilities may change to pass
 these gates. Missing or unsupported state remains an explicit failure, and unavailable usage or price remains unknown.
 
 Settling a one-shot run (`runner::decide`): a cancel is `cancelled`; a clone or checkout that fails never started the

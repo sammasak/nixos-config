@@ -241,12 +241,12 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
         .execute(
-            "INSERT INTO schema_migrations (version, floor) VALUES (32, 31)",
+            "INSERT INTO schema_migrations (version, floor) VALUES (33, 32)",
             &[],
         )
         .unwrap();
@@ -254,17 +254,17 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
     assert!(s.claim(&slot("s0"), 60).unwrap().is_some());
     // one this binary would misread, or one that names no floor, is refused
     pg.sql()
-        .execute("INSERT INTO schema_migrations (version) VALUES (33)", &[])
+        .execute("INSERT INTO schema_migrations (version) VALUES (34)", &[])
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(33))));
+    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(34))));
     pg.sql()
         .execute(
-            "UPDATE schema_migrations SET floor = 33 WHERE version = 33",
+            "UPDATE schema_migrations SET floor = 34 WHERE version = 34",
             &[],
         )
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(33))));
-    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(33))));
+    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(34))));
+    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(34))));
 }
 
 #[test]
@@ -1507,29 +1507,30 @@ fn codex_slot(id: &str) -> Slot {
     codex
 }
 
-/// The SQL fixture promotes an ordinary Claude session to Codex after admission, keeping the production gate closed.
+/// Starts a Codex session through the same public path used by exec-pool start.
 fn codex_session(pg: &Pg) -> (Store, String) {
     let conninfo = pg
         .conninfo()
         .replace("user=exec_pool ", "user=exec_pool_submit ");
     let mut submitter = Store::open(&conninfo).unwrap();
-    let mut spec: serde_json::Value = agent_task();
-    *spec.get_mut("idempotency_key").unwrap() = json!(format!(
+    let mut task: TaskSpec = serde_json::from_value(agent_task()).unwrap();
+    task.command.agent = Agent::Codex;
+    task.idempotency_key = format!(
         "cli:codex-test-{}",
         CODEX_SESSIONS.fetch_add(1, Ordering::SeqCst)
-    ));
-    let task: TaskSpec = serde_json::from_value(spec).unwrap();
-    assert!(pg.store().claim(&claude_slot(), 60).unwrap().is_none());
+    );
+    assert!(
+        pg.store()
+            .claim(&codex_slot("codex-admission"), 60)
+            .unwrap()
+            .is_none()
+    );
     let (id, duplicate) = submitter.start_session(&task, 0).unwrap();
     assert!(!duplicate);
-    let changed = pg
-        .sql()
-        .execute(
-            "UPDATE tasks SET spec = jsonb_set(spec, '{command,agent}', '\"codex\"') WHERE id = $1",
-            &[&id],
-        )
-        .unwrap();
-    assert_eq!(changed, 1);
+    assert_eq!(
+        submitter.start_session(&task, 0).unwrap(),
+        (id.clone(), true)
+    );
     (submitter, id)
 }
 
@@ -2843,9 +2844,22 @@ fn a_one_shot_or_settled_task_takes_no_message() {
     codex.command.agent = Agent::Codex;
     codex.idempotency_key = "cli:codex".to_owned();
     assert!(
-        s.start_session(&codex, 0).is_err(),
-        "a session is claude only"
+        pg.store()
+            .claim(&codex_slot("codex-one-shot-check"), 60)
+            .unwrap()
+            .is_none()
     );
+    let (codex_id, duplicate) = s.start_session(&codex, 0).unwrap();
+    assert!(!duplicate);
+    assert_eq!(
+        s.start_session(&codex, 0).unwrap(),
+        (codex_id.clone(), true)
+    );
+    let mut pi = codex.clone();
+    pi.command.agent = Agent::Pi;
+    pi.idempotency_key = "cli:pi-session".to_owned();
+    assert!(matches!(s.start_session(&pi, 0), Err(QueueError::Db { code, .. }) if code == "22023"));
+    s.cancel(&codex_id).unwrap();
     let one_shot: TaskSpec = serde_json::from_value(agent_task()).unwrap();
     assert!(
         matches!(s.start_session(&one_shot, 0), Err(QueueError::Db { code, .. }) if code == "23505"),
@@ -2944,6 +2958,88 @@ fn the_submitter_cli_starts_a_session_messages_it_and_waits_for_its_park() {
     assert_eq!(
         submitter(&["send", id, "--at", "soon", "--prompt", "x"]).0,
         Some(2)
+    );
+}
+
+#[test]
+fn the_submitter_cli_starts_and_sends_to_a_codex_session_claimed_by_a_new_runner() {
+    let pg = Pg::new();
+    let mut runner = pg.migrated();
+    let submitter = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_exec-pool"))
+            .args(args)
+            .env("EXEC_POOL_REPOS", "/nonexistent")
+            .env(
+                "EXEC_POOL_DB",
+                pg.conninfo()
+                    .replace("user=exec_pool ", "user=exec_pool_submit "),
+            )
+            .stderr(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    assert!(
+        runner
+            .claim(&codex_slot("codex-cli"), 60)
+            .unwrap()
+            .is_none()
+    );
+    let out = submitter(&[
+        "start",
+        "--agent",
+        "codex",
+        "--repo",
+        "https://example.org/r.git",
+        "--rev",
+        "abc",
+        "--workdir",
+        "w",
+        "--prompt",
+        "first",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let first = runner.claim(&codex_slot("codex-cli"), 60).unwrap().unwrap();
+    assert_eq!(first.attempt.id, format!("{id}.a"));
+    assert!(first.turn.as_ref().unwrap().first);
+    let epoch = first.attempt.lease_epoch;
+    runner
+        .apply(&first.attempt.id, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    let mut parked = park(ParkReason::TurnEnd, first.turn.unwrap().upto);
+    parked.codex_state = Some(
+        CodexState::new(
+            "f89eefb0-9abc-4622-9f19-d9fabbd97764".to_owned(),
+            b"native archive".to_vec(),
+        )
+        .unwrap(),
+    );
+    runner.park(&first.attempt.id, epoch, &parked).unwrap();
+
+    let out = submitter(&["send", &id, "--prompt", "continue"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let next = runner.claim(&codex_slot("codex-cli"), 60).unwrap().unwrap();
+    assert!(!next.turn.as_ref().unwrap().first);
+    assert_eq!(next.turn.as_ref().unwrap().input, "continue");
+    assert_eq!(
+        next.turn
+            .as_ref()
+            .unwrap()
+            .codex_state
+            .as_ref()
+            .unwrap()
+            .native_session(),
+        "f89eefb0-9abc-4622-9f19-d9fabbd97764"
     );
 }
 
