@@ -21,13 +21,13 @@ in
   # home Wi-Fi for management when Ethernet is unplugged.
   networking.networkmanager.unmanaged = [ "interface-name:wlu*" ];
   systemd.services.ModemManager.enable = false;
-  sam.trustedNixUser.enable = false;
 
   hardware.wirelessRegulatoryDatabase = true;
   boot.extraModprobeConfig = ''
     options cfg80211 ieee80211_regdom=SE
   '';
 
+  sam.trustedNixUser.enable = false;
   nix.settings = {
     min-free = 2 * 1024 * 1024 * 1024;
     # 1 GiB: two parallel compiles OOM the board. Deploys substitute; builds are the exception.

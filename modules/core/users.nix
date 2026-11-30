@@ -11,11 +11,11 @@ let
   trustUser = config.sam.trustedNixUser.enable;
 in
 {
-  options.sam.trustedNixUser.enable =
-    lib.mkEnableOption "the login user as a Nix trusted-user, which is root-equivalent"
-    // {
-      default = true;
-    };
+  options.sam.trustedNixUser.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = "Whether the login user is a Nix trusted-user, which is root-equivalent. When false, root is the only trusted-user.";
+  };
 
   config = {
     programs.dconf.enable = true;
@@ -75,8 +75,8 @@ in
         message = "No SSH authorized keys configured for `${username}`. Set `lib/users.nix` (${username}.sshKeys).";
       }
       {
-        assertion = trustUser || !lib.elem username config.nix.settings.trusted-users;
-        message = "`${username}` is a Nix trusted-user though sam.trustedNixUser.enable is false: another module adds it to nix.settings.trusted-users.";
+        assertion = trustUser || lib.all (u: u == "root") config.nix.settings.trusted-users;
+        message = "sam.trustedNixUser.enable is false, so root must be the only Nix trusted-user; another module adds ${lib.concatStringsSep ", " (lib.remove "root" config.nix.settings.trusted-users)} to nix.settings.trusted-users.";
       }
       {
         assertion =
