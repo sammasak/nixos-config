@@ -49,7 +49,7 @@ in
       };
     };
 
-    # mkBefore: keep this CSS ahead of Stylix's regardless of import depth (#315)
+    # mkBefore: keep this CSS ahead of Stylix's regardless of import depth
     style = lib.mkBefore ''
       * {
         font-family: "JetBrainsMono Nerd Font";
