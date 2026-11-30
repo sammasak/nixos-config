@@ -6,6 +6,16 @@
 let
   pi = config.flake.nixosConfigurations.black-pi.config;
   lenovo = config.flake.nixosConfigurations.lenovo.config;
+  inherit (lenovo.homelab.journalCollector) alertTopics;
+  ntfyRoot = "${pi.sam.fleet.ntfy.url}/";
+  webhookTopics = lib.unique (
+    lib.concatMap (
+      r:
+      map (w: w.payload.topic or (lib.removePrefix ntfyRoot w.url)) (
+        lib.filter (w: lib.hasPrefix ntfyRoot w.url) (r.webhook_configs or [ ])
+      )
+    ) pi.services.prometheus.alertmanager.configuration.receivers
+  );
 in
 {
   perSystem =
@@ -39,14 +49,17 @@ in
               grep -F 'Alloy exited with status 2:' exit-failure.log
               touch $out
             '';
-        # the topics alertmanager.nix and cluster-watchdog.nix publish to: renaming one fails this check until it moves here too
+        # every topic lenovo's receipt stage keeps is published once through it; an Alertmanager webhook topic it does
+        # not keep fails the evaluation, as that alert's receipt would be dropped
         journal-collector-ntfy-lenovo =
           assert lib.assertMsg (lenovo.homelab.journalCollector.enable && lenovo.services.ntfy-sh.enable)
             "journal-collector-check: lenovo no longer runs both ntfy and the journal collector; move or drop this check";
+          assert lib.assertMsg (webhookTopics != [ ] && lib.subtractLists alertTopics webhookTopics == [ ])
+            "journal-collector-check: black-pi's Alertmanager publishes to ntfy topics [${toString webhookTopics}], lenovo's journal collector keeps receipts of [${toString alertTopics}] (modules/homelab/journal-collector.nix alertTopics)";
           pkgs.runCommand "journal-collector-ntfy-lenovo" { nativeBuildInputs = [ pkgs.python3 ]; } ''
             python3 ${../scripts/test-journal-filter-runtime.py} \
               ${pkgs.writeText "lenovo-config.alloy" lenovo.services.alloy.configPath.text} \
-              ${lib.getExe pkgs.grafana-alloy} homelab-alerts,homelab-watchdog
+              ${lib.getExe pkgs.grafana-alloy} ${lib.concatStringsSep "," alertTopics}
             touch $out
           '';
       };

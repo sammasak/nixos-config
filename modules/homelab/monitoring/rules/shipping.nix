@@ -141,15 +141,17 @@ in
           }
         )
         # for: hours up and behind in a row, so a host that slept through a merge is not paged the minute it wakes.
-        # node is the collector's host (the scrape target's label wins; the series' own is exported_node): name host
+        # node is the collector's host (the scrape target's label wins; the series' own is exported_node): name host,
+        # and join the host's own up on exported_node, or every host counts as up while the collector is
         (alert "HostBehindMain"
-          ''shipping_deploy_lag_hours > ${toString a.HostBehindMain.maxHours.value} and on (node) up{job="node-exporter"} == 1''
+          ''shipping_deploy_lag_hours > ${toString a.HostBehindMain.maxHours.value} and on (exported_node) label_replace(up{job="node-exporter"}, "exported_node", "$1", "node", "(.+)") == 1''
           "{{ $labels.host }} runs a deploy {{ $value | humanize }} h behind main. From lenovo: just dry-activate {{ $labels.host }}, then just deploy {{ $labels.host }} (the host label is the flake attribute, lenovo for lenovo-21CB001PMX; msi and asus only in their power window)."
           { "for" = "${toString a.HostBehindMain.upHours.value}h"; }
         )
-        # per host, and only until a good deploy of it: a rollback the retry fixed is handled
+        # per host, and only until a good deploy of it: a rollback the retry fixed is handled. By host alone: node is
+        # the collector's, and HostExpectedOff of that node would inhibit every host's rollback
         (alert "DeployRolledBack"
-          ''max by (host, node) (shipping_deploy_rollbacks_open{window="24h"}) > ${toString a.DeployRolledBack.max.value}''
+          ''max by (host) (shipping_deploy_rollbacks_open{window="24h"}) > ${toString a.DeployRolledBack.max.value}''
           "{{ $value }} deploy(s) of {{ $labels.host }} rolled back in the last 24 h and none has succeeded since. Fix what its deploy output names, then from lenovo: just deploy {{ $labels.host }}; a good deploy clears this."
           { }
         )

@@ -44,7 +44,8 @@ this nix is not run again (result=cached), and each one that passes here goes in
 
 Usage: pool_merge_check.py BRANCH
        pool_merge_check.py --plan PATH...    the legacy merge-check selection, one per line (tests)
-       pool_merge_check.py --runtime-plan PATH...    relevant existing runtime assertions on the session head (selection only)"""
+       pool_merge_check.py --runtime-plan PATH...    relevant existing runtime assertions on the session head (selection only),
+                                                     each as `legacy-qemu|sandbox <flake attr>`"""
 
 from __future__ import annotations
 
@@ -97,13 +98,18 @@ PROBE_SECTIONS = {"scripts/test-ollama-gpu.py": "ollama-gpu"}
 # Session-head runtime assertions for direct changes to the fixtures and behavior they exercise. These are existing
 # legacy QEMU checks, not a request to boot a VM: the session must establish runner admission or report them owed.
 # Keep this pilot small; shared registration/input changes require a separate risk-sized review, not all VM boots.
+# The journal-collector checks run real Alloy in a build sandbox on the config each host renders, booting nothing.
+JOURNAL_RUNTIME = ("journal-collector-ntfy-lenovo", "journal-collector-config-black-pi")
 RUNTIME_PATHS = {
-    "tests/execution-pool-vm.nix": "execution-pool-vm",
-    "modules/workers/core.nix": "execution-pool-vm",
-    "modules/workers/execution-pool.nix": "execution-pool-vm",
-    "tests/post-deploy-check-vm.nix": "post-deploy-check-vm",
-    "scripts/post-deploy-check.sh": "post-deploy-check-vm",
+    "tests/execution-pool-vm.nix": ("execution-pool-vm",),
+    "modules/workers/core.nix": ("execution-pool-vm",),
+    "modules/workers/execution-pool.nix": ("execution-pool-vm",),
+    "tests/post-deploy-check-vm.nix": ("post-deploy-check-vm",),
+    "scripts/post-deploy-check.sh": ("post-deploy-check-vm",),
+    "modules/homelab/journal-collector.nix": JOURNAL_RUNTIME,
+    "scripts/test-journal-filter-runtime.py": JOURNAL_RUNTIME,
 }
+RUNTIME_BACKENDS = dict.fromkeys(JOURNAL_RUNTIME, "sandbox")
 
 
 @dataclass(frozen=True, order=True)
@@ -160,7 +166,11 @@ def plan(paths: list[str], hosts: list[str], pkgdirs: list[str]) -> list[Check]:
 
 def runtime_plan(paths: list[str]) -> list[str]:
     """Exact existing runtime-check flake attrs, not evaluation, runner admission or a passing gate."""
-    return sorted({f".#checks.{SYSTEM}.{RUNTIME_PATHS[p]}" for p in paths if p in RUNTIME_PATHS})
+    return sorted({f".#checks.{SYSTEM}.{c}" for p in paths for c in RUNTIME_PATHS.get(p, ())})
+
+
+def runtime_backend(target: str) -> str:
+    return RUNTIME_BACKENDS.get(target.rsplit(".", 1)[-1], "legacy-qemu")
 
 
 def migrations_problem(directory: pathlib.Path) -> str | None:
@@ -321,7 +331,7 @@ def main() -> int:
         if a.branch:
             ap.error("--runtime-plan takes the session head's changed paths, not a branch")
         for target in runtime_plan(a.runtime_plan):
-            print(f"legacy-qemu {target}")
+            print(f"{runtime_backend(target)} {target}")
         return 0
     if not a.branch:
         ap.error("BRANCH, --plan or --runtime-plan")

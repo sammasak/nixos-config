@@ -221,6 +221,13 @@ in
       defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
       description = "ntfy topic URL paged when Alloy fails.";
     };
+    alertTopics = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      readOnly = true;
+      default = alertTopics;
+      defaultText = lib.literalMD "the topic of `sam.fleet.pageUrl` and each topic cluster-watchdog's script publishes to";
+      description = "The ntfy topics whose publish lines ship as receipts; derived, not set.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
