@@ -5,8 +5,10 @@ asus alone unbinds its xHCI controller on poweroff, or it boots again.
 Both edges come from the fleet's one night (sam.fleet.night): the windows' off and wake on their days, and the quiet
 hosts' night-quiet units every night (scripts/test-night-quiet.py tests their decision). The assertions refuse a window
 on a host that is not marked sleeps, a waker on a sleeping host, a window host whose NIC's Wake-on-LAN is turned off,
-a host both windowed and quiet, a quiet Pi, and a quiet host that disables intel_pstate."""
+a host both windowed and quiet, a quiet Pi, and a quiet host that disables intel_pstate. The GC and optimise
+slots fall in each window's middle on its wake days; a window they cannot be placed in fails at evaluation."""
 
+import datetime
 import os
 import re
 import subprocess
@@ -75,6 +77,22 @@ for name, window in windowed.items():
     wake_time = P["night"]["end"] + ":00"
     check(next_occurrences(window["wake"]) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)],
           f"{name} still has no automatic weekend wake")
+
+slots, seeds = P["storeSlots"], P["storeSlotSeeds"]
+for name, window in windowed.items():
+    wake, off = (window[edge].split()[-1] + ":00" for edge in ("wake", "off"))
+    for kind in ("gc", "optimise"):
+        times = next_occurrences(slots[name][kind][0])
+        check(len(slots[name][kind]) == 1 and len(times) == 2
+              and all(wake < t < off and datetime.date.fromisoformat(d).weekday() < 5 for d, t in times)
+              and (kind == "optimise" or all(int(d[-2:]) <= 7 for d, _ in times)),
+              f"{name}'s {kind} runs inside its window ({slots[name][kind]}: {times})")
+for name in set(slots) - set(windowed):
+    check(slots[name]["optimise"] == ["weekly"] and slots[name]["gc"] in (["monthly"], ["weekly"]),
+          f"{name} keeps the fleet's calendars ({slots[name]})")
+check(seeds["asIs"], "msi's window as it is renders its slots")
+check(not seeds["acrossMidnight"], "seeded: a window across midnight fails at evaluation")
+check(not seeds["noDays"], "seeded: a wake without its days fails at evaluation")
 
 
 # Wake-on-LAN armed by each window host on its fleet interface, by the module; no other host has a wol unit
