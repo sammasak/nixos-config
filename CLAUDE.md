@@ -265,14 +265,16 @@ A comment earns its line only by saying something the code cannot. One of these 
 
 What the checks enforce. `nixos:lint-comments` runs `scripts/nix-comment-lint.sh` (Shapes, Pointers: every
 `.nix`, `.sh` and doc, at commit too) and `scripts/lint_ratchet.py comments`; `nixos:lint-nix-ratchet` runs its
-`nix` mode. The pre-commit hook passes the staged files, the gate checks every file changed since the merge base with
-origin/main. Each finding prints `file:line: rule: text`.
+`nix` mode. At commit the ratchet reads the staged files from the index; the gate checks every file changed since the
+merge base with origin/main. A ratchet finding prints `file:line: rule: text`, a Shapes one `rule: file:line:text`.
 
 - **Ratchet** (`.nix`, `.py`, YAML, TOML; no data file): a changed file may not hold more comment lines, statix or
   deadnix findings than its own text at the merge base (a renamed file: its old path's); a new file holds at most 3
-  comment lines and no statix or deadnix finding, so a generated file (`nixos-generate-config`'s repeated `boot.*`
-  keys, its unused `pkgs`) is cleaned first. The comment lines of all changed files may not total more than there:
-  moved comments count, so a new file over 3 passes only while that total holds. Without origin/main the hook
+  comment lines and no statix or deadnix finding, so a generated file (`nixos-generate-config`'s "It was generated"
+  header and other comments, its repeated `boot.*` keys, its unused `pkgs`) is cleaned first. The comment lines of
+  all changed files (a new file within 3 counts 0) may not total more than there: moved comments count, so a new
+  file over 3 passes only while that total holds; moving into an existing file still raises that file, and moved
+  lines are added lines, so a moved long block or legacy finding is fixed on the way. Without origin/main the hook
   compares with HEAD and says so; the gate exits 2.
 - **Rules** (`.nix`, `.py`, YAML, TOML), on the lines a change adds (a long block: any of its lines):
   `commented-out-code` (a Nix binding, a YAML `key: value` with a one-word value, Python that parses to a statement

@@ -52,9 +52,9 @@ rule incident-history "$PROSE" 'postmortem|post-mortem'
 rule undo-instructions "$PROSE" 'to restore|to revert|re-enable (it|this|by)|revert with'
 # `rollback: <bool>` says how to undo a switch, which git log owns; `rollback: docs/x.md` is a pointer and stays
 rule rollback-instructions "$PROSE" '\brollback: (false|true)'
-# A revisit trigger's date is a consequence, and one inside a URL or a version (unstable-2026-07-17) is a link or
-# a pin: as scripts/lint_ratchet.py's history rule, only a standalone date elsewhere is history.
-rule bare-date "$PROSE" '(^|[^[:alnum:]/._-])[0-9]{4}-[0-9]{2}-[0-9]{2}($|[^[:alnum:]/_-])' 'revisit'
+# A revisit trigger's date is a consequence, a URL (read as a blank) or a version (unstable-2026-07-17) a link or a
+# pin: as scripts/lint_ratchet.py's history rule, only a standalone date elsewhere is history.
+rule bare-date "$(sed -E 's#[a-z][a-z0-9+.-]*://[^[:space:]]*# #g' <<<"$PROSE")" '(^|[^[:alnum:]/._-])[0-9]{4}-[0-9]{2}-[0-9]{2}($|[^[:alnum:]/_-])' 'revisit'
 # A trailing `;`, `{`, `[` or `(` is what separates a commented-out binding from
 # prose that merely mentions `foo = bar`.
 rule commented-out-binding "$COMMENTS" "^[^:]*:[0-9]+:[[:space:]]*#[[:space:]]*[a-zA-Z_][a-zA-Z0-9._'-]*[[:space:]]*=.*[;{[(][[:space:]]*$"

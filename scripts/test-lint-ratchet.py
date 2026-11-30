@@ -104,17 +104,25 @@ yaml = "a: 1  # one\nb: |2-\n  # in a block scalar\nc: 'x # quoted'\nd: it's # t
        "f: \"multi\n  # in a quoted scalar\n  line\"\n# four\n"
 expect(lines_of("a.yaml", yaml) == [1, 5, 6, 10], f"YAML comments: {lines_of('a.yaml', yaml)}")
 expect(lines_of("a.yaml", "x: a ->\n  # one\n# note: |\n  # two\n") == [2, 3, 4], "YAML: a block scalar misread")
+expect(lines_of("a.yaml", "- expr: |\n    # in a block scalar\n  # one\n  for: 5m\n") == [3],
+       "YAML: a list item's block scalar hides its sibling keys")
+expect(lines_of("a.yaml", "b: !!str |\n  # in a block\nc: &a |\n  # in another\n") == [], "YAML: a tagged block scalar")
+expect(rules("a.nix", "{\n  # one\n  # two\n  # three\n  # four\n  # five\n  x = 1;\n}\n").count("long-block") == 1,
+       "a five-line block reported more than once")
 toml = 'a = 1 # one\nb = """\n# in a string\n"""\nc = "it\'s" # two\n# three\n'
 expect(lines_of("a.toml", toml) == [1, 5, 6], f"TOML comments: {lines_of('a.toml', toml)}")
 
 
+CLEAN = {k: v for k, v in os.environ.items() if k != ratchet.STAGED and not k.startswith("GIT_")}
+
+
 def git(repo: pathlib.Path, *args: str) -> None:
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *args], check=True,
-                   capture_output=True)
+                   capture_output=True, env=CLEAN)
 
 
 def lint(repo: pathlib.Path, *args: str, staged: bool = False) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k != ratchet.STAGED} | ({ratchet.STAGED: "1"} if staged else {})
+    env = CLEAN | ({ratchet.STAGED: "1"} if staged else {})
     return subprocess.run([sys.executable, "scripts/lint_ratchet.py", *args], cwd=repo, capture_output=True,
                           text=True, env=env)
 
@@ -163,10 +171,28 @@ with tempfile.TemporaryDirectory() as tmp:
 
     case()
     (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n}\n")
-    r = lint(repo, "comments", "a.nix")
-    expect(r.returncode == 0, f"one comment fewer: {r.stderr}")
+    r = lint(repo, "comments", "a.nix", "b.py")
+    expect(r.returncode == 0 and "not checked: b.py" in r.stdout, f"one comment fewer: {r.stdout} {r.stderr}")
 
     case()
+    (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n  # two\n  y = 2;\n  # three\n  z = 3;\n}\n")
+    git(repo, "add", "a.nix")
+    git(repo, "checkout", "-q", "origin/main", "--", "a.nix")
+    git(repo, "reset", "-q")
+    (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n  # two\n  y = 2;\n  # three\n  z = 3;\n}\n")
+    git(repo, "add", "a.nix")
+    (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n}\n")
+    r = lint(repo, "comments", "a.nix", staged=True)
+    expect(r.returncode == 1 and "a.nix: 3 comment lines, 2 at" in r.stderr,
+           f"the hook reads the index, not the working tree: {r.stderr}")
+    r = lint(repo, "comments", staged=True)
+    expect("totals" not in r.stdout, f"the hook with no file prints no totals: {r.stdout}")
+
+    case()
+    (repo / "c.py").write_text("x = 1\n# one\nx = 1\n# two\ny = 1\n# three\nz = 1\n")
+    git(repo, "add", "c.py")
+    r = lint(repo, "comments", "c.py")
+    expect(r.returncode == 0, f"a new file at the cap: {r.stderr}")
     (repo / "c.py").write_text("x = 1\n# one\nx = 1\n# two\ny = 1\n# three\nz = 1\n# four\nw = 1\n")
     git(repo, "add", "c.py")
     r = lint(repo, "comments", "c.py")
@@ -237,6 +263,15 @@ with tempfile.TemporaryDirectory() as tmp:
                f"statix, {what}: {r.returncode} {r.stderr}")
 
     case()
+    git(repo, "mv", "w.nix", "w2.nix")
+    r = lint(repo, "nix")
+    expect(r.returncode == 0, f"statix, a renamed file keeps its findings: {r.stderr}")
+    (repo / "w2.nix").write_text(TWO_W20.replace("}", "  z.a = 1;\n  z.b = 2;\n  z.c = 3;\n}"))
+    r = lint(repo, "nix", "w2.nix")
+    expect(r.returncode == 1 and "w2.nix: statix 3 finding(s), 2 at" in r.stderr,
+           f"statix, renamed, one more: {r.stderr}")
+
+    case()
     (repo / "u.nix").write_text("{ pkgs, ... }:\n{\n  x = 2;\n}\n")
     (repo / "d.nix").write_text("{ pkgs, ... }:\n{\n  x.a = 1;\n  x.b = 2;\n  x.c = 3;\n}\n")
     git(repo, "add", "d.nix")
@@ -267,6 +302,17 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "a.nix").write_text("{\n  x = ''\n    unclosed\n}\n")
     r = lint(repo, "comments", "a.nix")
     expect(r.returncode == 2 and "a.nix: unbalanced" in r.stderr, f"unreadable: {r.returncode} {r.stderr}")
+
+with tempfile.TemporaryDirectory() as tmp:
+    fresh = pathlib.Path(tmp)
+    (fresh / "scripts").mkdir()
+    shutil.copy(HERE / "lint_ratchet.py", fresh / "scripts")
+    git(fresh, "init", "-q")
+    (fresh / "a.nix").write_text("{\n  # one\n  x = 1;\n}\n")
+    git(fresh, "add", "a.nix")
+    r = lint(fresh, "comments", "a.nix", staged=True)
+    expect(r.returncode == 0 and "comparing the staged files with HEAD" in r.stderr,
+           f"the hook before a first commit: {r.returncode} {r.stderr}")
 
 for line in failures:
     print(f"FAIL {line}", file=sys.stderr)

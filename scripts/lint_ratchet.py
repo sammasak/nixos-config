@@ -7,11 +7,12 @@ its own text there (git's blob of the same path, or of the path it was renamed f
 
 A changed file may not hold more comment lines, statix or deadnix findings than at the merge base; a new file may
 hold NEW_FILE_COMMENTS comment lines and no statix or deadnix finding. The comment lines of all changed files
-(deleted ones as 0) may not total more than there: moved comments count, so a new file over NEW_FILE_COMMENTS
-passes only while the total holds. A comment rule finding on a line the change adds (any line of a long block)
-fails. With FILE arguments, the per-file checks cover those files alone. Without arguments and outside the
-pre-commit hook (STAGED unset) it also prints the repo's totals and fails a rule finding anywhere when the merge base
-has none of that rule. The hook, without origin/main, compares with HEAD and says so; the gate exits 2.
+(deleted ones as 0, a new one within NEW_FILE_COMMENTS as 0) may not total more than there: moved comments count, so
+a new file over NEW_FILE_COMMENTS passes only while the total holds. A comment rule finding on a line the change
+adds (any line of a long block) fails. The pre-commit hook (STAGED set) reads the index; with FILE arguments the
+per-file checks cover those files alone. Without arguments and outside the pre-commit hook (STAGED unset) it also
+prints the repo's totals and fails a rule finding anywhere when the merge base has none of that rule. The hook,
+without origin/main, compares with HEAD and says so; the gate exits 2.
 Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or git cannot be
 read: unknown is never a pass. Standard library only, no Nix evaluation."""
 
@@ -44,7 +45,8 @@ DATE = re.compile(r"(?<![\w/.-])\d{4}-\d{2}-\d{2}(?![\w/-])")
 URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+")
 NIX_BINDING = re.compile(r"^(inherit( \([\w.]+\))?[\w\s'-]*;|[A-Za-z_][\w.'\"-]*\s*=\s*.*[;{\[(]|[}\]]\s*;?)$")
 BINDING = re.compile(r"^\s*(inherit\b|[\w.'\"-]+\s*[=:])")
-BLOCK_SCALAR = re.compile(r"(^\s*-|:)\s+[|>]([+-]?\d?|\d[+-])\s*$")
+BLOCK_SCALAR = re.compile(r"(^\s*-|:)\s+([!&]\S*\s+)*[|>]([+-]?\d?|\d[+-])\s*$")
+LIST_KEY = re.compile(r"^(\s*-\s+)[^\s|>!&]")
 YAML_KEY = re.compile(r"^(-\s+)?[a-z_][\w.-]*:\s+(\"[^\"]*\"|'[^']*'|\[.*\]|\{.*\}|[\w./:~-]+)$")
 PY_CODE = (ast.Assign, ast.AugAssign, ast.Call, ast.Import, ast.ImportFrom, ast.Return, ast.FunctionDef,
            ast.ClassDef, ast.If, ast.For, ast.While, ast.With, ast.Raise, ast.Assert, ast.Delete)
@@ -190,7 +192,8 @@ def data_comments(src: str, toml: bool) -> list[Comment]:
         if toml and len(quote) == 1:
             quote = ""
         if not quote and BLOCK_SCALAR.search(code.rstrip()):
-            block = indent
+            item = LIST_KEY.match(code)
+            block = len(item[1]) if item else indent
     if quote:
         raise Unreadable("unclosed quote at end of file")
     return out
@@ -344,23 +347,38 @@ def git_lines(argv: list[str]) -> list[str]:
     return [f for f in run(["git", *argv]).split("\0") if f]
 
 
+def staged() -> bool:
+    return bool(os.environ.get(STAGED))
+
+
+def head_text(path: str) -> str:
+    """path's text as checked: in the hook (STAGED set) the index's, else the working tree's."""
+    return run(["git", "show", f":{path}"]) if staged() else read(path)
+
+
 def base_ref() -> str:
-    """The merge base with origin/main. Without one: the pre-commit hook (STAGED set) compares with HEAD and says so;
-    the gate cannot tell what changed, Unreadable."""
+    """The merge base with origin/main. Without one: the pre-commit hook (STAGED set) compares with HEAD (the empty
+    tree before a first commit) and says so; the gate cannot tell what changed, Unreadable."""
     probe = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], cwd=ROOT, capture_output=True, text=True)
     if probe.returncode == 0:
         return probe.stdout.strip()
-    if os.environ.get(STAGED):
+    if staged():
         print("lint-ratchet: no merge base with origin/main, comparing the staged files with HEAD", file=sys.stderr)
-        return "HEAD"
+        head = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], cwd=ROOT, capture_output=True)
+        return "HEAD" if head.returncode == 0 else run(["git", "hash-object", "-t", "tree", "/dev/null"]).strip()
     raise Unreadable("no merge base with origin/main: fetch it, the ratchet compares with it")
 
 
-def changes(base: str) -> dict[str, str | None]:
-    """Each covered path changed since base (working tree, staged included) -> its path at base (None: new);
-    a deleted path maps to itself and is gone from the tree."""
-    fields = git_lines(["diff", "-z", "--name-status", "-M", base, "--"])
+def diff_args() -> list[str]:
+    return ["diff", "--cached"] if staged() else ["diff"]
+
+
+def changes(base: str) -> tuple[dict[str, str | None], set[str]]:
+    """Each covered path changed since base (the index in the hook, else the working tree) -> its path at base
+    (None: new), and the deleted ones."""
+    fields = git_lines([*diff_args(), "-z", "--name-status", "-M", base, "--"])
     out: dict[str, str | None] = {}
+    gone = set()
     i = 0
     while i < len(fields):
         status = fields[i]
@@ -371,7 +389,9 @@ def changes(base: str) -> dict[str, str | None]:
             i += 2
         if new.endswith(COVERED):
             out[new] = old if old.endswith(COVERED) and not status.startswith(("A", "C")) else None
-    return out
+            if status.startswith("D"):
+                gone.add(new)
+    return out, gone
 
 
 def blob(ref: str, path: str) -> str:
@@ -380,8 +400,8 @@ def blob(ref: str, path: str) -> str:
 
 def added_lines(base: str, path: str, old: str | None) -> set[int]:
     if old is None:
-        return set(range(1, len(read(path).splitlines()) + 1))
-    diff = run(["git", "diff", "--no-ext-diff", "--no-color", "-U0", "-M", base, "--", old, path])
+        return set(range(1, len(head_text(path).splitlines()) + 1))
+    diff = run(["git", *diff_args(), "--no-ext-diff", "--no-color", "-U0", "-M", base, "--", old, path])
     added: set[int] = set()
     for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M):
         first, count = int(hunk[1]), int(hunk[2] or 1)
@@ -411,20 +431,25 @@ def tree_texts(ref: str | None) -> dict[str, str]:
 
 def check(mode: str, files: list[str]) -> int:
     base = base_ref()
-    changed = changes(base)
-    gone = {path for path in changed if not (ROOT / path).exists()}
+    changed, gone = changes(base)
     scope = [p for p in changed if p not in gone and (not files or p in files)]
+    if mode == "nix":
+        scope = [p for p in scope if p.endswith(".nix")]
+    unchanged = [f for f in files if f.endswith(COVERED) and f not in changed]
+    if unchanged:
+        print(f"lint-ratchet: unchanged since {base[:12]}, not checked: {' '.join(unchanged)}")
     problems: list[str] = []
     if mode == "comments":
         before = sum(comments_of(old, blob(base, old))[0] for old in changed.values() if old)
-        after = sum(comments_of(path, read(path))[0] for path in changed if path not in gone)
+        counts = {path: comments_of(path, head_text(path))[0] for path in changed if path not in gone}
+        after = sum(n for path, n in counts.items() if changed[path] or n > NEW_FILE_COMMENTS)
         moved = after <= before
         if not moved:
             problems.append(f"comment lines over the {len(changed)} file(s) changed since {base[:12]} rise from "
                             f"{before} to {after}: {' '.join(changed)}")
         for path in scope:
             old = changed[path]
-            count, found = comments_of(path, read(path))
+            count, found = comments_of(path, head_text(path))
             was = comments_of(old, blob(base, old))[0] if old else None
             if was is not None and count > was:
                 problems.append(f"{path}: {count} comment lines, {was} at {base[:12]} ({old})")
@@ -433,17 +458,16 @@ def check(mode: str, files: list[str]) -> int:
             added = added_lines(base, path, old)
             problems += [f"{path}:{f.line}: {f.rule}: {f.text}" for f in found if added & set(f.lines())]
     else:
-        nix = [p for p in scope if p.endswith(".nix")]
-        head = nix_findings({p: read(p) for p in nix})
-        then = nix_findings({p: blob(base, changed[p] or p) for p in nix if changed[p]})
-        for path in nix:
+        head = nix_findings({p: head_text(p) for p in scope})
+        then = nix_findings({p: blob(base, old) for p in scope if (old := changed[p])})
+        for path in scope:
             for tool in ("statix", "deadnix"):
                 now = [f for f in head[path] if (f.rule == "deadnix") == (tool == "deadnix")]
                 was = len([f for f in then.get(path, []) if (f.rule == "deadnix") == (tool == "deadnix")])
                 if len(now) > was:
                     problems.append(f"{path}: {tool} {len(now)} finding(s), {was} at {base[:12]}")
                     problems += [f"{path}:{f.line}: {f.rule}: {f.text}" for f in now]
-    if not files and not os.environ.get(STAGED):
+    if not files and not staged():
         problems += totals(mode, base)
     for line in problems:
         print(line, file=sys.stderr)
