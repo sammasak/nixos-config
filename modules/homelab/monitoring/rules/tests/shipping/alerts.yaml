@@ -1,12 +1,8 @@
-# promtool test rules for the shipping alerts (modules/homelab/monitoring/rules/shipping.nix), run by
-# flake-modules/shipping-check.nix against the rules black-pi loads, with the annotations dropped: promtool would compare
-# them word for word, annotations.yaml does. Times and values are sized from shipping-policy.json at the values the
-# check pins (sizedFor): a change to a pinned value fails its evaluation until these cases and sizedFor are resized.
-# The collector is lenovo-21CB001PMX; acer-swift runs the scheduled gate.
+# Run by flake-modules/shipping-check.nix against the rules black-pi loads, annotations dropped (annotations.yaml
+# compares them). Sized for the policy values pinned there as sizedFor: change a pinned value and these cases together.
 rule_files: [../../shipping-unannotated.yaml]
 evaluation_interval: 1m
 tests:
-  # ScheduledGateRed: for 5m
   - name: "a red scheduled gate fires after its for, and clears when a green run drops the series"
     interval: 1m
     input_series:
@@ -24,7 +20,6 @@ tests:
         alertname: ScheduledGateRed
         exp_alerts: []
 
-  # DeployRolledBack, for 0m. As scraped from the collector's textfile: node is the collector, exported_node the host
   - name: "a rollback fires for its host and clears when a good deploy of that host drops its open count"
     interval: 1m
     input_series:
@@ -41,7 +36,6 @@ tests:
         alertname: DeployRolledBack
         exp_alerts: []
 
-  # EscapeFound: for 0m
   - name: "an escape fires while the collector counts it and clears when it is reapplied or closed"
     interval: 1m
     input_series:
@@ -58,8 +52,6 @@ tests:
         alertname: EscapeFound
         exp_alerts: []
 
-  # RetroDueStepFailsRepeat: for 30m, minFailures 3, lastRuns 20. A green before the last failure handles nothing, the one
-  # after it (from 41m) does; bar is a check that green deferred to its owner host, which it says nothing about
   - name: "a step pattern clears once a scheduled full gate on main passes after its last failure, unless that gate deferred its check"
     interval: 1m
     input_series:
@@ -88,7 +80,6 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, check: checks.x86_64-linux.bar, step: nixos-flake-check}
 
-  # a step's own pass before the last failure handles nothing; the one after it (from 41m) does
   - name: "a step pattern clears once a scheduled gate on main passes that step after its last failure, though another step left that run red"
     interval: 1m
     input_series:
@@ -111,9 +102,7 @@ tests:
         alertname: RetroDueStepFailsRepeat
         exp_alerts: []
 
-  # ScheduledGateOverdue: hours 18 (1080m), for 30m; samples every 4m, under the 5m lookback. The last finished gate is at
-  # the epoch, promtool's 0; behind_since is when main moved past it (0: it has not), checked is frozen at 0 when the
-  # scheduler stopped reading main. The alert counts from the move, never from the last finished run
+  # 4m samples, under the 5m lookback: a longer interval leaves the series stale between samples
   - name: "main moved at the start and no scheduled gate finished for the limit: overdue"
     interval: 4m
     input_series:
@@ -176,7 +165,6 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, node: acer-swift}
 
-  # GateFailRateHigh: maxRatio 0.3, lastRuns 20 (two hosts' 10 each, lenovo's one short from 41m), for 30m
   - name: "gate fail rate: over the threshold on a full sample of two hosts' runs fires, on a short sample not"
     interval: 1m
     input_series:
@@ -197,7 +185,6 @@ tests:
         alertname: GateFailRateHigh
         exp_alerts: []
 
-  # OpenIssuesUntouched: max 0, for 30m
   - name: "untouched issues: over the max summed over repos fires after its for and not before, back at the max clears"
     interval: 1m
     input_series:
@@ -217,8 +204,6 @@ tests:
         alertname: OpenIssuesUntouched
         exp_alerts: []
 
-  # LeadTimeFallbacksHigh: maxRatio 0.5 of 40 merged (22 over it, then 18 under), for 45m. Every PR is also counted under
-  # another reason and another window: the rule must read 7 d http_error alone
   - name: "lead time from open time on most merged PRs fires after its for and not before, under the ratio not"
     interval: 1m
     input_series:
@@ -242,7 +227,6 @@ tests:
         alertname: LeadTimeFallbacksHigh
         exp_alerts: []
 
-  # HostBehindMain: maxHours 24, upHours 6 (360m)
   - name: "a host behind main pages after its up hours, a host that is off never"
     interval: 1m
     input_series:
@@ -265,7 +249,6 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, exported_node: msi-ms7758, host: msi-ms7758, node: lenovo-21CB001PMX}
 
-  # off as planned for 2 h, up, one missed scrape at 4 h, then up: the up hours count from 242m
   - name: "a host that slept through merges gets its up hours after it wakes, a flap starts them again"
     interval: 1m
     input_series:
@@ -284,7 +267,6 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, exported_node: msi-ms7758, host: msi-ms7758, node: lenovo-21CB001PMX}
 
-  # ShippingCollectorStale: for 30m, minAuthenticated 1
   - name: "a fresh collector without the owner's gh login pages, with it not"
     interval: 1m
     input_series:
@@ -303,7 +285,6 @@ tests:
         alertname: ShippingCollectorStale
         exp_alerts: []
 
-  # deploys succeeds for an hour, then fails run after run; gates fails one run (30 min), then the next run succeeds
   - name: "a section failing two runs in a row pages; one failed run the next one fixes does not"
     interval: 1m
     input_series:
@@ -326,9 +307,6 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, section: deploys}
 
-  # RetroDueGateSlower: factor 1.5, for 120m. A baseline gate median of 600 s and a rise to 2 x factor x baseline, far enough
-  # to stay above the 7-d average it lifts; 6 d of history (2160 samples every 4m, under the 5m lookback) clears the
-  # 5-d guard, 4 d does not. The fail ratio rising with the gate time is what makes it a retro; slower alone stays quiet
   - name: "gate median over factor x its 7-d average, failing more, after 5 d of history fires after its for"
     interval: 4m
     input_series:
@@ -375,9 +353,6 @@ tests:
         alertname: RetroDueGateSlower
         exp_alerts: []
 
-  # RetroDueStepFailsRepeat: minFailures 3, lastRuns 20, for 30m. check names the flake check's inner check (none: a
-  # step-level count); a second check of the same step sits one under the threshold, as checks are counted apart. No
-  # last-failure series, as from an older collector: the count alone decides
   - name: "one step failing minFailures times over a full sample fires after its for"
     interval: 1m
     input_series:
@@ -475,8 +450,6 @@ tests:
         alertname: RetroDueStepFailsRepeat
         exp_alerts: []
 
-  # newFailureHours 24: the last failure at 0, the next one at 1500m, the 7-d count at the threshold throughout. lint
-  # is a third failure Loki receives late, under a time past the window: the count's rise fires it
   - name: "a pattern clears newFailureHours after its last failure, the count still at the threshold, and fires again on the next, or on a late one"
     interval: 1m
     input_series:
@@ -521,8 +494,6 @@ tests:
         alertname: RetroDueGateSlower
         exp_alerts: []
 
-  # a guest joins after 6 d of lenovo at its baseline, its gates far slower and failing from the first: no host has
-  # risen over its own past, so nothing fires (against a fleet-wide average the join alone would)
   - name: "a new host slow and failing from the start fires nothing, and moves no other host"
     interval: 4m
     input_series:
@@ -539,7 +510,6 @@ tests:
         alertname: RetroDueGateSlower
         exp_alerts: []
 
-  # ShippingCollectorStale: for 30m
   - name: "a collector that never wrote is stale, unless its host is down"
     interval: 1m
     input_series:

@@ -112,7 +112,6 @@ in
               if python3 -I $names emitted seeded-rule.json $dash $pol; then echo "a rule naming an unknown metric passed" >&2; exit 1; fi
               jq '.panels[1].targets[0].expr = "shipping_seeded_unknown"' $dash > seeded-panel.json
               if python3 -I $names emitted ${rules} seeded-panel.json $pol; then echo "a panel naming an unknown metric passed" >&2; exit 1; fi
-              # the rule files the cases name, two directories above them: with and without the annotations
               mkdir -p rules/tests
               cp -r ${../modules/homelab/monitoring/rules/tests/shipping} rules/tests/shipping
               cd rules

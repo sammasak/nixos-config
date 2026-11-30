@@ -1,10 +1,8 @@
-# promtool test rules for the shipping alerts' annotations, word for word, against the rules black-pi loads (run by
-# flake-modules/shipping-check.nix, sized as alerts.yaml is). A query annotation is its rule's expr copied verbatim, so
-# a change to that expression in shipping.nix is edited here too.
+# Run by flake-modules/shipping-check.nix, annotations word for word. A query is its rule's expr copied verbatim:
+# changing that expression in shipping.nix fails these cases until they are edited too.
 rule_files: [../../shipping.yaml]
 evaluation_interval: 1m
 tests:
-  # the red alert's summary names the step and the range from its labels
   - name: "a red scheduled gate's annotations name its first failed step and the commits since the last green run are bbbbbbbbbbbb..aaaaaaaaaaaa"
     interval: 1m
     input_series:
@@ -37,7 +35,6 @@ tests:
               query: 'max by (node, head, step, check, green) (homelab_scheduled_gate_red{job="node-exporter"}) == 1'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#scheduledgatered"
 
-  # a step with no check is rerun by nixos:step, in either alert's text
   - name: "a failed step with no check names nixos:step as its rerun"
     interval: 1m
     input_series:
@@ -67,7 +64,6 @@ tests:
               query: 'max by (step, check) (shipping_gate_step_failures{window="7d"}) >= 3 unless on (step, check) (time() - max by (step, check) (shipping_gate_step_last_failure_timestamp_seconds) > 86400 unless on (step, check) (max by (step, check) (shipping_gate_step_failures{window="7d"}) > max by (step, check) (shipping_gate_step_failures{window="7d"} offset 24h) or max by (step, check) (shipping_gate_step_failures{window="7d"}) unless on (step, check) max by (step, check) (shipping_gate_step_failures{window="7d"} offset 24h))) and on () sum(shipping_gate_runs_counted) >= 20 unless on (step, check) (max by (step, check) (shipping_gate_step_last_failure_timestamp_seconds) < on () group_left max(homelab_scheduled_gate_green_timestamp_seconds{job="node-exporter"}) unless on (step, check) max by (step, check) (homelab_scheduled_gate_green_deferred{job="node-exporter"})) unless on (step, check) (max by (step, check) (shipping_gate_step_last_failure_timestamp_seconds) < on (step, check) max by (step, check) (shipping_gate_step_scheduled_pass_timestamp_seconds))'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#alerts"
 
-  # as Prometheus scrapes it: node is the collector's host, the lag's own node is exported_node
   - name: "a host behind main is named by its host label, not by the collector's node"
     interval: 1m
     input_series:
