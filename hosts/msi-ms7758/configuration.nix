@@ -25,21 +25,21 @@
     sam.gaming.streaming = false;
   };
 
-  sam = {
-    # 15.9 GiB RAM, ~2.8G of it the host's own: a 10G pool reserves 2G each for at most 5, 3 recommended
-    # (docs/nspawn-workers.md, Sizing). No ghHostsFile: msi's lukas has no gh login (git push works over the SSH key).
-    workers = {
-      retired = [
-        "research"
-        "nats"
-        "t1"
-        "m1"
-        "m2"
-      ];
-      labelPrefix = "msi";
-      pool.memory = "10G";
-    };
+  # 15.9 GiB RAM, ~2.8G of it the host's own: a 10G pool reserves 2G each for at most 5, 3 recommended
+  # (docs/nspawn-workers.md, Sizing). No ghHostsFile: msi's lukas has no gh login (git push works over the SSH key).
+  services.devEnvironments = {
+    retired = [
+      "research"
+      "nats"
+      "t1"
+      "m1"
+      "m2"
+    ];
+    prefix = "msi";
+    pool.memory = "10G";
+  };
 
+  sam = {
     profile = {
       username = "lukas";
       hostname = "msi-ms7758";

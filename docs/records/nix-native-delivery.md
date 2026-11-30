@@ -67,7 +67,7 @@ delivery at all.
 
 | Anthropic dev pod | Here |
 |---|---|
-| StatefulSet declared in Terraform | `sam.workers.instances.<name>` in the host's NixOS config, deployed with deploy-rs |
+| StatefulSet declared in Terraform | `services.devEnvironments.instances.<name>` in the host's NixOS config, deployed with deploy-rs |
 | SSH into the pod | Herdr from lenovo, or SSH to `<name>.<host>` |
 | Closure fetched to a node cache | The host's `/nix/store`, mounted read-only; nothing is fetched or copied |
 | Read-write store and database | Host daemon socket, so a build in one environment is there for the next |

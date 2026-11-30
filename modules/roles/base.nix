@@ -9,7 +9,9 @@
     ../core/automation.nix
     ../core/boot.nix
     ../core/system.nix
-    ../core/agent-options.nix
+    ../programs/cli/herdr/options.nix
+    ../programs/cli/claude-code/options.nix
+    ../programs/cli/cli-tools/options.nix
     ../core/agent-assertions.nix
     ../core/users.nix
     ../core/network.nix
@@ -19,6 +21,7 @@
     ../core/fonts.nix
     ../core/sops.nix
     ../core/resource-hygiene.nix
+    ../core/kernel-hardening.nix
     ../core/memory-budget.nix
     ../core/store-cache.nix
     ../core/store-upload.nix

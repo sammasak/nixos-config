@@ -24,8 +24,8 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #               and records `gate … result=owed mode=fast`: never a pass, no green tree; `just qa-owed` lists them.
 #               Lints only when everything changed since origin/main is docs/ or a top-level *.md, plus the
 #               tests whose scripts/test-* names a changed file; also lints only for a tree a full gate passed here
-#               under the same gate and system generation, or it plus such docs. Other changed paths map to no
-#               single check cheaply (the tests read the hosts through the probe, a full evaluation), so none run.
+#               under the same gate and system generation, or it plus such docs. After the fast set, the gates running
+#               a changed scripts/test-*, or one naming a changed path, run once each; one only sideBySide or a flake check runs is owed.
 #               nixos:qa runs scripts/test-qa-push.py on the hook's own text, without Nix.
 #   The full gate: `scheduled-gate.timer` on acer (modules/homelab/scheduled-gate.nix, three times a day) runs
 #               nixos:qa on origin/main in a fresh worktree when main has moved, mode=scheduled, under the heavy
@@ -324,7 +324,7 @@ either side is only reported.
   `openFirewall` included). The serving module takes its port from its listener
   (`config.sam.fleet.listeners.<name>.port`), so a new listener is that one entry plus the module.
 - **Unfree is opt-in**: `nixpkgs.config.allowUnfree` is `false`. Adding an unfree package means adding its name to `allowUnfreePredicate` in `core/system.nix` (antigravity-cli, claude-code, open-webui, unrar, and on asus the NVIDIA driver and the CUDA runtime ollama-cuda needs); otherwise eval fails and names it. Redistributable firmware is unaffected (separate nixpkgs knob).
-- **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` force `nix.settings.trusted-users = [ "root" ]`. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
+- **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` set `sam.trustedNixUser.enable = false`, and `core/users.nix` then fails evaluation if any `trusted-users` entry (the user, `@` one of its groups, `*`) still trusts the login user. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
 - **stateVersion**: Set to `25.11` in `core/system.nix`.
 - **Check reporting**: every session reply states the minutes of each check it ran and what any failure caught; an
   escape gets a row in goals.md's Check tuning section and a narrow check, not a longer gate.
@@ -351,7 +351,7 @@ either side is only reported.
   `docs/nspawn-workers.md` (checked by the same test);
 - a host with `sam.storeCache.enable` (runtime-host and lenovo): its key in `modules/core/store-cache.nix` and its name in
   `storeCaches` in `modules/core/fleet.nix`, which admits every other fleet host to its port (both asserted);
-- a runtime host: its `sam.herdr.machines` entry and `sam.workers.jumpHosts` name on lenovo (asserted against
+- a runtime host: its `sam.herdr.machines` entry and `services.devEnvironments.jumpHosts` name on lenovo (asserted against
   this table, so adding or removing a runtime host without them fails lenovo's evaluation);
 - its LAN address in `modules/core/fleet.nix` if another module reads it or it ships its journal (black-pi's Loki
   admits the fleet's addresses; asserted), and `sleeps = true` there if it

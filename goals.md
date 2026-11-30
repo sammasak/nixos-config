@@ -11,23 +11,19 @@
 > The owner, 30 Nov 2026.
 
 Four topics in the owner's order, then what is off the radar, what is proposed to close, and the gaps against
-[vision.md](vision.md). Realigned on 30 Nov 2026 against every open issue and pull request in
-sammasak/nixos-config: GitHub read at 13:59 UTC (14:59 CET), main `1643293b`; anything opened, merged or closed after
-that is not reflected. The paddock and skills entries are as read at 11:41 UTC. Each open nixos-config issue and pull
-request has exactly one linked entry below; other mentions are cross-references. What shipped before 30 Nov is in git
+[vision.md](vision.md). Realigned on 30 Nov 2026 (GitHub read at 11:41 UTC, 12:41 CET) against every open issue
+and pull request in sammasak/nixos-config, the fork sammasak/paddock and sammasak/skills, and everything closed or
+merged since 28 Nov.
+Each open nixos-config issue and pull request appears exactly once below. What shipped before 30 Nov is in git
 history and the closed issues.
 
 ## Rules of the road
 
 - One queue, no calendar. Sections follow the owner's order. Inside a section: breaks first (an alert firing with no
-  cause, a host off main, DNS), then the order of the list. An urgent break (DNS, state deleted for no reason) jumps
-  everything.
-- Focus (owner, 30 Nov 13:30 CET): every pool slot works on #295. Topic 2's pool-side work and topic 3 are stocked,
-  not dispatched; the Paddock worker on asus continues. Nothing outside the four topics is started; a session already
-  running on one finishes and ships. The pool claims higher priority first, so #295 sessions start at priority 9.
-- Data and migrations (owner, 30 Nov 15:00 CET): we are the only users. State is not deleted for no reason; no guards
-  or migration machinery are built, no import shims or option aliases are added, and a closing PR that touches an
-  existing one removes it (the list is in docs/modernization.md, "Owner rules for closing PRs").
+  cause, a host off main, DNS), then the order of the list. An urgent break (DNS, data at risk) jumps everything.
+- Slots go to #295 first, then Paddock, then the agent runtime. Nothing outside the four topics is started; a session
+  already running on one finishes and ships. The pool claims higher priority first, so #295 sessions start at
+  priority 9.
 - Iterate, do not perfect. Only "unsafe" or "does not fix the problem" blocks a merge outside #295; other findings
   become follow-ups.
 - The #295 bar (stricter, it overrides the line above for #295 PRs):
@@ -36,8 +32,7 @@ history and the closed issues.
   - every reviewer finding fixed or answered in the PR;
   - an independent 9/10 on the exact head, each of the five criteria (correctness, readability, simplicity,
     reusability, maintainability) at 8 or more;
-  - the review ends with a whole-unit table; that grade is provisional and never counts a unit done (the unit-to-done
-    method in topic 1);
+  - the review ends with a whole-unit table, and only that whole-unit grade sets the unit's inventory row;
   - comment lines per touched file do not rise, and touched files have zero statix and deadnix findings.
 - Pull requests ship on the session's narrow check on its own head, an independent 9/10 on that head and a clean
   merge. The scheduled gate on acer (three runs a day) is the backstop; a clash costs one fix-forward PR.
@@ -66,42 +61,33 @@ under #295 every module earns an independent 9/10. The record is
 [docs/modernization.md](docs/modernization.md) (the same text is the body of
 [#295](https://github.com/sammasak/nixos-config/issues/295)): inventory, lanes A to D, start order. Not repeated here.
 
-Unit to done (docs/modernization.md, "Unit to done"): a read-only whole-unit review on main, by a reviewer that
-did not review the PR, grades a unit and lists its deficiencies; they become plan rows; PRs close the rows; an
-independent regrade on main marks the unit done only at an overall of 9 or more with no criterion under 8. A PR's own
-reviewer grades the units it touched provisionally, and that grade never counts.
+Rows at 9 or more: **0 of 175**.
 
-Count at the read time: **confirmed 0** (independent regrade at 9+), **in closing 6**, **reviewed 21 of 177**. In
-closing: the units PR 1021 and PR 1022's reviewers graded 9, waiting for their independent regrade. Reviewed: the
-independent reviews posted on #295, the last ones R1, R7, R3, R4 and modules/workers/core.nix (5).
-
-Boundary ([docs/boundary.md](docs/boundary.md), [#1023](https://github.com/sammasak/nixos-config/pull/1023)): nixos-config holds configuration and does
-not develop apps or tools. Its classes at its read time: class 1: 6 units, class 2: 13, class 3: 29, class 4: 14. No
-move has started.
-
-Done 30 Nov: inventory and plan [#988](https://github.com/sammasak/nixos-config/pull/988); D1 [#995](https://github.com/sammasak/nixos-config/pull/995); C1
-[#1002](https://github.com/sammasak/nixos-config/pull/1002) (carried #992, merged with it); B1 [#1000](https://github.com/sammasak/nixos-config/pull/1000); C3 [#1001](https://github.com/sammasak/nixos-config/pull/1001); A3
-[#1003](https://github.com/sammasak/nixos-config/pull/1003); claude-code whole-unit row 6/10 [#998](https://github.com/sammasak/nixos-config/pull/998); D9 [#999](https://github.com/sammasak/nixos-config/pull/999); C3 follow-up
-[#1010](https://github.com/sammasak/nixos-config/pull/1010); tracker updates [#1007](https://github.com/sammasak/nixos-config/pull/1007) and [#1018](https://github.com/sammasak/nixos-config/pull/1018); goals.md
-[#996](https://github.com/sammasak/nixos-config/pull/996) and [#1009](https://github.com/sammasak/nixos-config/pull/1009); the parity command [#1012](https://github.com/sammasak/nixos-config/pull/1012) (with
-[#989](https://github.com/sammasak/nixos-config/pull/989)); A1 [#1014](https://github.com/sammasak/nixos-config/pull/1014) (with [#994](https://github.com/sammasak/nixos-config/pull/994)); B6 [#993](https://github.com/sammasak/nixos-config/pull/993) and
-[#1017](https://github.com/sammasak/nixos-config/pull/1017); C8 [#1016](https://github.com/sammasak/nixos-config/pull/1016); the enforcement ratchets [#1008](https://github.com/sammasak/nixos-config/pull/1008); B2 in part
-[#1015](https://github.com/sammasak/nixos-config/pull/1015); C14 in part [#1020](https://github.com/sammasak/nixos-config/pull/1020); the agent options pin [#1021](https://github.com/sammasak/nixos-config/pull/1021); A18 in
-part, A19 and A21 [#1022](https://github.com/sammasak/nixos-config/pull/1022); the boundary rule (above). #1015, #1020, #1021 and #1022 report every
-host's drvPath unchanged, so they owe no deploy.
+Done 30 Nov: inventory and plan [#988](https://github.com/sammasak/nixos-config/pull/988); D1
+[#995](https://github.com/sammasak/nixos-config/pull/995); C1 [#1002](https://github.com/sammasak/nixos-config/pull/1002)
+(carried #992, merged with it); B1 [#1000](https://github.com/sammasak/nixos-config/pull/1000); C3
+[#1001](https://github.com/sammasak/nixos-config/pull/1001); A3
+[#1003](https://github.com/sammasak/nixos-config/pull/1003); claude-code whole-unit row 6/10
+[#998](https://github.com/sammasak/nixos-config/pull/998); D9
+[#999](https://github.com/sammasak/nixos-config/pull/999) (12:05 CET); C3 follow-up
+[#1010](https://github.com/sammasak/nixos-config/pull/1010) (12:11 CET, docs/shipping.md only); #295 tracker sweep rows
+[#1007](https://github.com/sammasak/nixos-config/pull/1007) (12:37 CET); D11 read on #295; goals.md
+[#996](https://github.com/sammasak/nixos-config/pull/996). All drvPath none, so no deploy owed.
 
 Next, in order:
 
 | # | Issue or PR | Done when |
 |---|-------------|-----------|
-| 0 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed (the 11:20 CET run on `fb40fbbc`): all three causes fixed by #1019 | the dev-env-reset refusal path, UNTESTED in #1019's slot, passes on the 19:20 CET scheduled run; then close |
-| 1 | [#1013](https://github.com/sammasak/nixos-config/pull/1013) W-D1, workers safety | the host user's private SSH key cannot be bound into an instance by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
-| 2 | [#1025](https://github.com/sammasak/nixos-config/pull/1025) A2 (typed trusted login user, the roles' mkForce dropped) and [#1026](https://github.com/sammasak/nixos-config/pull/1026) B3 (one OnFailure pager) | each merged at the #295 bar, its rows updated |
-| 3 | [#1024](https://github.com/sammasak/nixos-config/pull/1024) K1, authentik backup | written as a guard before the 15:00 data rule: the coordinator decides whether it ships under that rule |
-| 4 | [#1027](https://github.com/sammasak/nixos-config/pull/1027) boundary: how a tool leaves, plans A (heavy-lock) and B (the exec-pool family) | stays open for the coordinator's decision; the shipper does not merge it |
-| 5 | #295 independent regrades of the six units in closing | posted on #295 by reviewers that did not review PRs 1021 and 1022; a unit at 9+ with no criterion under 8 is confirmed |
-| 6 | #295 rows in the tracker's start order (docs/modernization.md section 6) | B12, C9, A5, A13, C8b next; the safety rows WC-D1 to WC-D3 and CX-C1 (D4) ahead of their units' other rows |
-| 7 | #295 tracker updates | one tracker PR per about five merges, markdown only; the #295 body replaced from docs/modernization.md after each |
+| 0 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed (11:20 CET run on `fb40fbbc`, reopened 30 Nov; two causes, Check tuning) | the fix PR merged and the next scheduled run passes; then close |
+| 1 | [#1012](https://github.com/sammasak/nixos-config/pull/1012) parity command (PR 1; supersedes [#989](https://github.com/sammasak/nixos-config/pull/989), still open) | merged; #295 body section 5 gets the acer time (100 to 114 s per cold tree) and the exit codes |
+| 2 | [#1008](https://github.com/sammasak/nixos-config/pull/1008) #295 enforcement (E rows; runs alone on the devenv.nix lint section) | comment-line ceiling per file as a ratchet, statix and deadnix hooks on touched files, CLAUDE.md comment policy shortened; baseline 3094 comment lines, 112 statix and 2 deadnix findings (main 9e422031) |
+| 3 | [#1013](https://github.com/sammasak/nixos-config/pull/1013) #295 workers safety PR (from the 30 Nov whole-unit review of modules/workers/default.nix, 5/10) | the host user's private SSH key cannot be bound into an instance with no GitHub repos by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
+| 3a | [#1014](https://github.com/sammasak/nixos-config/pull/1014) A1 (supersedes [#994](https://github.com/sammasak/nixos-config/pull/994), still open) and [#993](https://github.com/sammasak/nixos-config/pull/993) B6 | each merged at the #295 bar, its rows updated |
+| 4 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows proposed on #295 on 30 Nov enter the tracker |
+| 5 | #295 next lane rows: B2, C8 (started 30 Nov); A2, B12, C9; then A5; A13 | start order in docs/modernization.md |
+| 6 | #295 claude-code rows D12, D19, D15, D20, D17, D13, D14, D16, D18 | one at a time after D9; the last triggers its whole-unit re-review |
+| 7 | #295 movers A7, B3, B4, C2, D2, D4; then the solo rows A4, B11, B17, D3, D10, C10 | one at a time, each deployed and checked |
+| 8 | #295 whole-unit deficiency reviews of the lowest-graded units | posted on #295: workers/default.nix 5/10 (15 rows proposed), hosts/asus-b460m 5/10, desktop scripts 4/10, shipping-check.nix 7/10; owed: their rows enter the tracker in one update |
 
 Kept beside #295 because each #295 PR leans on them:
 
@@ -155,16 +141,15 @@ without credentials, work that stops and continues on any host with its state in
 runtime that can be trusted with long work").
 
 Done 30 Nov: three slots claim while the scheduled gate runs ([#990](https://github.com/sammasak/nixos-config/pull/990)),
-one nix-eval-jobs run for the flake check (#991), a refused reset no longer fails the unit (#980; its regression, a
-busy refusal read as a completed reset, fixed by [#1019](https://github.com/sammasak/nixos-config/pull/1019)), a stamp
-hit recorded as a skipped warm-up (#978); acer and msi run them since their 30 Nov deploys. In flight: #997 (#646
-finding 8).
+one nix-eval-jobs run for the flake check (#991), a refused reset no longer fails the unit (#980, regressed: #825),
+a stamp hit recorded as a skipped warm-up (#978); acer and msi run them since their 30 Nov deploys. In flight:
+#997 (#646 finding 8).
 
 Next, in order:
 
 | # | Issue or PR | Done when |
 |---|-------------|-----------|
-| 0 | #1019 deploys: acer deployed 14:45 CET; msi batched for 16:30 CET or with #1013 | msi runs #1019; its refusal path passes on the 19:20 CET scheduled gate (topic 1, row 0) |
+| 0 | #825 (topic 1 row 0), live on acer and msi: #980's runner reads a busy refusal as a completed reset and can claim into an unreset home | the #825 fix merged and deployed to acer and msi |
 | 0a | [#1006](https://github.com/sammasak/nixos-config/issues/1006): unpushed work lost at a slot reset on 30 Nov | every path that resets a slot first pushes the tree to the session's wip ref or refuses, with a test on the lost-work case |
 | 1 | [#997](https://github.com/sammasak/nixos-config/pull/997) | a pushed session with no PR is flagged on the session report; merged and deployed |
 | 2 | #990 reading | the next scheduled gate on acer shows no `turn_timeout` |
@@ -172,7 +157,7 @@ Next, in order:
 | 4 | [#1005](https://github.com/sammasak/nixos-config/issues/1005): acer pool1 quarantined by a foreign session's process | the alert names the session, and the slot comes back by its runbook |
 | 4a | [#1011](https://github.com/sammasak/nixos-config/issues/1011): a session restarted from a PR branch cannot push to it | a session started from an open PR's head pushes to that PR's branch (fast-forward only, never force), with a test |
 | 5 | [#903](https://github.com/sammasak/nixos-config/issues/903), [#827](https://github.com/sammasak/nixos-config/issues/827) | memory pressure stays in the slot that grows; the 120 s retry already works |
-| 6 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 9 (its finding 8 is #997) | the v0.1 acceptance script runs in a VM and prints PASS, FAIL or UNTESTED per criterion |
+| 6 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 9 | the v0.1 acceptance script runs in a VM and prints PASS, FAIL or UNTESTED per criterion |
 | 7 | [#653](https://github.com/sammasak/nixos-config/issues/653) slices 1 to 3 | the push filter is on for msi after one passed and one refused push on acer (slice 4 is the owner's) |
 | 8 | [#625](https://github.com/sammasak/nixos-config/issues/625) Shunt | kept or removed on acer pool1 from a full 24 h per-arm window after the 30 Nov acer deploy |
 | 9 | [#806](https://github.com/sammasak/nixos-config/issues/806) ledger | merged changes and cost per merged change read per agent and model |
@@ -200,12 +185,7 @@ Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`
 30 Nov 11:20 CET red on `fb40fbbc` in 2051 s, two steps (diagnosis on #825): nixos-flake-check's
 `dev-env-reset-vm`, a real regression from #980 (a refusal that leaves the unit inactive reads `ExecMainStatus` 0,
 not 75); readability-test, from #988 (host counts in docs/modernization.md) and #1000 (the `homelab.ntfy.port`
-removal stub has no description). #1019 fixes all three (merged 14:39 CET); its `dev-env-reset-vm` is owed to the
-19:20 CET scheduled run.
-
-Pre-push, measured on the pushes of 30 Nov so far: the fast set took 1.9 to 3.7 min on Nix PRs and 8 to 11 s on
-docs-only pushes; the lint hooks 1.1 to 1.5 s; a whole pre-push 117 s and 114 s on a hardware PR and 225 s on a
-monitoring PR.
+removal stub has no description). Fix brief ready (#825 comment 7276925046), no PR yet.
 
 | Check or step | Typical minutes | Real defects caught (commit or PR) | Depends on |
 |---|---|---|---|
@@ -214,8 +194,6 @@ monitoring PR.
 | fmt-check | 10 s | 747a1f71 (#684) | every `.nix` |
 | secrets-verify | 0 s | none traced | `secrets/` |
 | nixos-push-eval (`nix flake show`) | 2.3 mean | 24cb9892 (#797) | every flake output |
-| pre-push fast set | 1.9 to 3.7 on Nix PRs; 8 to 11 s docs-only | none traced | the pushed tree |
-| pre-commit lint hooks | 1.1 to 1.5 s | none traced | staged files |
 | gate probe | 4.2 mean | none traced | every host |
 | nixos-flake-check | 14.7 mean, 64.6 worst (to 26 Nov) | #795, #787, #931, #828, #856 | every check and x86 host |
 | workers-eval-test | 2.1 mean | #781, #736, #914 | gate probe, `modules/workers/` |
@@ -256,13 +234,13 @@ asus restarts `paddock.service` and resets the GPU power limit: none while the a
 
 | Host | Slots | Deployed | Owed |
 |------|-------|----------|------|
-| acer-swift | `pool1` to `pool4`; Shunt on `pool1`; `pool4` light; claude, pi, codex | 30 Nov 14:45 CET, with #1019 | #1013 after its merge |
-| msi-ms7758 | `pool1` to `pool4`; claude; off 21:00 to 08:30 | 30 Nov 10:03 CET, main `226f4a93` | #1019, batched for 16:30 CET or with #1013 |
+| acer-swift | `pool1` to `pool4`; Shunt on `pool1`; `pool4` light; claude, pi, codex | 30 Nov 10:00 CET, main `226f4a93` | the #825 fix (#980 regression); `pool1` quarantined by a foreign session, so three usable |
+| msi-ms7758 | `pool1` to `pool4`; claude; off 21:00 to 08:30 | 30 Nov 10:03 CET, main `226f4a93` | the #825 fix (#980 regression) |
 | asus-b460m | none; ollama (130 W cap), `paddock.service`, agent `paddock` | 30 Nov 09:01 CET, with #987 | the lights read off after its next 21:00 power-off |
 | lenovo | coordinator | 30 Nov 08:11 CET | nothing |
 | black-pi | monitoring | 30 Nov 08:11 CET | nothing |
 
-#295 PRs with drvPath none owe no deploy; #1019 moved acer and msi. Pool4's price: keep it while acer's 24 h throttle increase stays within half
+#295 PRs with drvPath none owe no deploy. Pool4's price: keep it while acer's 24 h throttle increase stays within half
 again of the three-slot day and memory kills stay below 26 Nov's bursts; otherwise `slots = 3`, `light.slots = 0`.
 No slot holds a GitHub key: slots push through acer's GitHub sidecar.
 

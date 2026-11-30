@@ -17,7 +17,7 @@ In `hosts/<host>/configuration.nix`, then deploy that host (`just deploy msi-ms7
 `just deploy acer-swift`):
 
 ```nix
-sam.workers.instances = {
+services.devEnvironments.instances = {
   fix-ci = { model = "opus"; prompt = "Fix issue #123 in sammasak/nixos-config, end to end."; };
   shell = { agent = "none"; };
 };
@@ -28,7 +28,7 @@ sam.workers.instances = {
 | `agent` | `"claude"` | `claude` (`--dangerously-skip-permissions`), `codex` (not signed in on these hosts), or `none` (a fish shell) |
 | `model` | `null` | the agent's `--model` |
 | `prompt` | `null` | sent once the agent is idle, only on a start with no earlier Claude session |
-| `credentials` | `null` | which of the host's credentials it gets (`id_ed25519`, `gh-hosts.yml`); `null` is all. `[ ]` is an agent that cannot push |
+| `credentials` | `null` | which of the host's credentials it gets (`gh-hosts.yml` when `sam.workers.ghHostsFile` is set; a path in or above `~/.ssh` fails evaluation); `null` is all. `[ ]` is an agent that cannot push |
 | `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); non-empty, it gets neither credential; a repo whose devenv imports a private input needs that input listed too (factum and herman need `sammasak/devenv-platform`), else no `devenv shell` works; git and nix fetch it through the proxy rewrite without an SSH key. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
 | `egress.github.graphql` | `false` | also pass GraphQL, which no repository list bounds; nearly every `gh pr`/`gh issue` command needs it. Without it a pull request is opened and commented on with `gh api` over REST (`repos/<repo>/pulls`, `repos/<repo>/issues/<n>/comments`), as a pool task is told. With `egress.github.ownRefs` (which refuses `graphql`) one GraphQL call still passes, through exec-pool-push-filter: `markPullRequestReadyForReview` of the task's own `pool/<id>` pull request (`gh api graphql`, its id from the REST `node_id`), at most 20 pull request reads per slot in 10 min; msi's reach it through acer's sidecar as its filter's slot `.fleet` (160 reads), which needs an `ownRefs` slot on acer too |
 | `telemetry` | the host's `nativeOtel` | on by default on a `nativeOtel` host, so every environment's work can be reviewed later; `false` opts one out. The guest's Claude exports OTLP metrics and events (no content), and its Codex metrics, as `host.name=<host>,worker.name=<name>` to its `127.0.0.1:4319`, which `otlp.sock` passes (`POST` to exactly `/v1/metrics` or `/v1/logs`, bodies up to 1MiB, stamped `X-Otel-Worker: <name>` over whatever the guest sent; the stamp names the worker on logs and on metric points as `worker`) to the host's `native-otel-relay`; the relay adds the token, which never enters the guest, and limits each environment to 20 requests/s (burst 50) apart from the host's own clients. Setting it `true` on a host without `sam.profile.nativeOtel` fails evaluation; setting `sam.claude.telemetry` in a guest module instead fails too. acer, msi and asus are `nativeOtel` hosts (lenovo too, which runs no environments). Details in [native-otel-canary.md](native-otel-canary.md) |
@@ -43,10 +43,10 @@ are dropped there, whatever a guest sends). On logs and metric points it sets `w
 from the stamped `X-Otel-Worker`. A `host.name` a guest claims is bounded to the fleet allowlist,
 not otherwise verified.
 
-Host-wide: `sam.workers.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
+Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 
 Every environment of a host runs in `environments.slice`, whose `MemoryMax` is
-the host's `sam.workers.pool.memory` (protecting the host and its services) and whose
+the host's `services.devEnvironments.pool.memory` (protecting the host and its services) and whose
 `MemoryLow` is the sum of the reserves. An environment has no ceiling of its
 own and the pool no `MemoryHigh`: the only limit is the pool's `MemoryMax`,
 with the pool's swap (zram) capped at a quarter of it, so one gate alone uses what
@@ -74,7 +74,7 @@ retire. Changing `slots` is a reviewed deploy; a task is released with `dev-env-
 | `agents` | `[ ]` | agents a task may run in a slot (`claude`): each slot's `headlessAgents`, the egress route a named worker of that agent has (the anthropic proxy, no credential in the guest), while its `agent` stays `none` and no session starts |
 | `slot.privateUsers` | `false` | each slot's `rootInGuest` without its sudo: its own 65536 uids, so guest root is an unprivileged host uid, with its own sshd key. A slot whose home was made in the other block resets it at its next start instead of refusing (`dev-env-fresh-on-toggle`), so flipping it is one deploy: the slots' binds move, so the switch restarts each slot (a deploy drains the pool first) rather than reloading it. The store and nix db are bound id-mapped, which needs a store on a filesystem that takes idmapped mounts (ext4, btrfs, erofs; not 9p or overlayfs). On on msi-ms7758 (`hosts/msi-ms7758/exec-pool.nix`) and acer-swift; `nix build .#checks.x86_64-linux.execution-pool-vm` boots it |
 
-Evaluation fails when a slot's name is also declared in `sam.workers.instances` or `retired`, or when the slots and
+Evaluation fails when a slot's name is also declared in `services.devEnvironments.instances` or `retired`, or when the slots and
 the named instances reserve more than `pool.memory`. `worker-pool-inventory` prints one JSON line per slot from its
 units: `slot`, `state`, `sub`, `closure`, `memory.min`/`.low`, `cpu.weight`, `slice`. `nix build .#checks.x86_64-linux.execution-pool-vm`
 (msi) boots two slots beside a named instance, reuses one across a reset and restarts it alone.
@@ -290,7 +290,7 @@ layer to Herdr.
   host's Herdr and use the pane directly. A pool session's turn is there the
   same way while it runs: agent `<task id>` in workspace `<slot> <task key>`.
 - **ssh from lenovo**: `ssh <name>.msi` or `ssh <name>.acer` (a wildcard
-  `Host *.<prefix>` with `ProxyJump` to the host, from `sam.workers.jumpHosts`;
+  `Host *.<prefix>` with `ProxyJump` to the host, from `services.devEnvironments.jumpHosts`;
   lenovo needs no per-instance config).
 - **ssh on the host**: `ssh <name>` (or `<name>.<prefix>`), from
   `networking.hosts` and a per-instance `Host` block.
@@ -411,8 +411,8 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   `<socket>-<name>`. A rotated token restarts the proxy: sops restarts it for
   the Claude login, a path unit on `hosts.yml` for gh's. Without a GitHub
   token in `hosts.yml` the proxy still starts and GitHub answers 401.
-- Without `egress.github`, the host user's `~/.ssh/id_ed25519` and on acer
-  `~/.config/gh/hosts.yml` are still bound read-only.
+- Without `egress.github`, on acer `~/.config/gh/hosts.yml` is still bound
+  read-only; the host user's SSH key never is.
 - The guest cannot reach Loki, so the host ships its platform records
   (`scripts/guest-records.py`): `dev-env-records` every 5 minutes for every
   declared instance, and `dev-env-records@<name>` before a retire or reset
