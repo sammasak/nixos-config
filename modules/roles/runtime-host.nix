@@ -19,6 +19,8 @@ in
 
     cliTools.nixAudit.enable = true;
 
+    hangWatchdog.enable = true;
+
     # The relay and environments' telemetry only: host sessions keep their Claude settings (docs/native-otel-canary.md).
     claude.telemetry.enable = false;
 
