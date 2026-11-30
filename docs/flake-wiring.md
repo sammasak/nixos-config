@@ -22,6 +22,18 @@ in the waybar and swaync CSS where the repo's rules land after Stylix's. The reg
 (`config.flake.modules.nixos.role-<name>`, `...homeManager.<name>`) therefore stay, and `just parity` is the check that
 the order did not move.
 
+## Proving a refactor moves no host
+
+A #295 pull request cites `just drv-parity origin/main HEAD` (`scripts/drv_parity.py compare`, after a `git fetch`):
+every `nixosConfigurations` host of either ref, the aarch64 Pis included, has its toplevel drvPath evaluated, never
+built, in a throwaway worktree at each commit, and the table prints host, base drvPath, head drvPath and `same`,
+`differs`, `added`, `removed` or `failed`, then the seconds it took. It exits 0 only when every host is `same`; else
+it names each host that differs or failed, one per line, on stdout and stderr. `--skip HOST` leaves a host out on
+purpose and says so. Each host is one nix process under the heavy-work lock and then the light one, as
+`pool-merge-check` evaluates, and a drvPath this user's eval record (`scripts/eval_record.py`) holds for that tree is
+not evaluated again. `just drv-paths [REF]` prints one ref's drvPaths. `just parity` remains the wider check of the
+working tree, deploy nodes and deploy settings included.
+
 ## Known fragility
 
 Merge order rests on import depth, which nobody chose. The waybar and swaync CSS are pinned with `lib.mkBefore`

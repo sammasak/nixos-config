@@ -242,6 +242,16 @@ pool-merge-check BRANCH:
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "pool-merge-check: run it on acer, not lenovo" >&2; exit 1; }; \
       python3 scripts/pool_merge_check.py {{quote(BRANCH)}}
 
+# A #295 refactor's evidence that no host changed (docs/flake-wiring.md). Both refs are read from git, never the working
+# tree; BASE is origin/main as last fetched. Each host under the heavy and light locks, one at a time, never built.
+[doc("Compare every host's toplevel drvPath at BASE and HEAD; non-zero, naming them, if any differs or fails")]
+drv-parity BASE="origin/main" HEAD="HEAD" *FLAGS:
+    python3 scripts/drv_parity.py compare {{quote(BASE)}} {{quote(HEAD)}} {{FLAGS}}
+
+[doc("Print every host's toplevel drvPath at REF, evaluated, not built")]
+drv-paths REF="HEAD" *FLAGS:
+    python3 scripts/drv_parity.py show {{quote(REF)}} {{FLAGS}}
+
 # The lock decides, not a process name: the gate runs as nixos-qa (`pgrep 'nixos:qa'` misses it), a `flock -o` job
 # under any name. The lock is per physical host, so a guest sees its host's jobs; a holder in another PID namespace
 # is busy without a pid. The probe takes the lock non-blocking and drops it at once. Exit 0 busy, 1 free, 2 unknown.
