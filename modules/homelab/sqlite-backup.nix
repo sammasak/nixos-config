@@ -22,7 +22,7 @@ in
     description = ''
       SQLite databases backed up nightly by unit `<name>-backup` into /var/lib/<name>-backup, as restore-checked
       archives of which the newest 7 are kept. A copy without the tables, or with under half the rows of the newest
-      archive in them, fails the unit and removes nothing.
+      archive in them, fails the unit and removes no archive.
     '';
     type = types.attrsOf (
       types.submodule {

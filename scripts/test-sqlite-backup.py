@@ -134,11 +134,7 @@ class SqliteBackup(unittest.TestCase):
             self.assertEqual(tar.getnames(), ["webui.db"])
 
     def test_floor_from_a_bare_sqlite3_dump(self):
-        src, dump = sqlite3.connect(self.db), sqlite3.connect(f"{self.dest}/open-webui-20200101-000000.sqlite3")
-        src.backup(dump)
-        dump.execute("PRAGMA journal_mode=DELETE")
-        dump.close()
-        src.close()
+        shutil.copy(self.db, f"{self.dest}/open-webui-20200101-000000.sqlite3")
         before = self.snapshot()
         self.fill(chats=0)
         r = self.run_backup()
@@ -148,7 +144,11 @@ class SqliteBackup(unittest.TestCase):
 
     def test_table_added_after_the_kept_archive(self):
         self.seed(1)
-        r = self.run_backup(tables="chat,user,config")
+        con = sqlite3.connect(self.db)
+        con.execute("CREATE TABLE tags (id INTEGER PRIMARY KEY)")
+        con.commit()
+        con.close()
+        r = self.run_backup(tables="chat,user,tags")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.archives()), 2)
 

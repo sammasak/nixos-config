@@ -6,7 +6,7 @@ copy in DEST, a NAME-<time>.tar.gz or a bare NAME-<time>.sqlite3 (an emptied dat
 archives away). It then archives the copy and each DIR (refusing a symlink in one), restores the archive into
 scratch and compares tables, rows and files with what went in. Only then does DEST/NAME-<time>.tar.gz get its final
 name and the tar.gz archives beyond the newest KEEP go. A refusal or a mismatch exits non-zero and removes no
-archive; a mismatch leaves its .partial, which the next run deletes.
+archive; a .partial it leaves behind is deleted by the next run.
 """
 import argparse
 import glob
@@ -48,13 +48,14 @@ def floor_rows(dest, name, member, tables, scratch):
     if not kept:
         return None, 0
     path = kept[0]
+    os.makedirs(f"{scratch}/kept")
     if path.endswith(".tar.gz"):
         with tarfile.open(path) as tar:
             tar.extract(member, f"{scratch}/kept", filter="data")
-        counts = read_back(f"{scratch}/kept/{member}", [], what=path)
-        shutil.rmtree(f"{scratch}/kept")
     else:
-        counts = read_back(path, [])
+        shutil.copy(path, f"{scratch}/kept/{member}")
+    counts = read_back(f"{scratch}/kept/{member}", [], what=path)
+    shutil.rmtree(f"{scratch}/kept")
     return path, sum(counts.get(t, 0) for t in tables)
 
 
