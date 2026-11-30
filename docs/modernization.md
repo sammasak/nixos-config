@@ -420,8 +420,11 @@ every host's toplevel drvPath for a ref without building, compares two refs, exi
 hosts. Its exact command line is posted on #295 when its PR lands, and that PR is PR 1 of the plan (section 6). Every
 "parity" below means that command.
 
-Open: the parity command's time on acer is not measured (UNTESTED there). Owed to the first #295 session that runs it
-on acer, which records the minutes here.
+The parity command is `just drv-parity origin/main HEAD` (scripts/drv_parity.py, docs/flake-wiring.md, "Proving a
+refactor moves no host"). On acer (`acer-pool3`, 30 Nov, main `226f4a93` against PR 989's head, both trees cold) it
+evaluated each tree in 111 and 114 s: acer-swift 34/36, asus-b460m 23/26, msi-ms7758 30/29, lenovo 10/11, black-pi
+8/7, naked-pi 6/6. That is 445 s wall, the rest waiting for the locks behind other slots, with a 4.25 GB peak. A tree
+already in the eval record costs no host evaluation.
 
 ## 6. PR plan
 
