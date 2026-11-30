@@ -80,46 +80,41 @@ let
   );
 in
 {
-  perSystem =
-    { system, pkgs, ... }:
-    {
-      checks = lib.optionalAttrs (system == "x86_64-linux") {
-        shipping-rules =
-          assert lib.assertMsg (lib.elem (builtins.unsafeDiscardStringContext rules) loaded)
-            "shipping-check: black-pi's Prometheus does not load ${rules}; modules/homelab/monitoring/rules/shipping.nix is called differently there";
-          assert lib.assertMsg (resized == [ ])
-            "shipping-check: ${lib.concatStringsSep "; " resized} in shipping-policy.json; resize the cases in modules/homelab/monitoring/rules/tests/shipping/ and sizedFor together";
-          assert lib.assertMsg (collector == "lenovo-21CB001PMX")
-            "shipping-check: the shipping collector is ${collector}; the cases in modules/homelab/monitoring/rules/tests/shipping/ name lenovo-21CB001PMX";
-          pkgs.runCommand "shipping-rules"
-            {
-              nativeBuildInputs = [
-                pkgs.prometheus.cli
-                pkgs.python3
-                pkgs.jq
-              ];
-            }
-            ''
-              names=${../scripts/shipping-names.py}
-              dash=${../modules/homelab/monitoring/dashboards/shipping.json}
-              pol=${../modules/homelab/monitoring/shipping-policy.json}
-              python3 -I ${../scripts/shipping-metrics.py} --list > emitted
-              # the scheduled gate's textfile on acer (modules/homelab/scheduled-gate.nix)
-              python3 -I ${../pkgs/scheduled-gate/scheduled_gate.py} --list >> emitted
-              python3 -I $names emitted ${rules} $dash $pol
-              jq '.groups[0].rules += [{record: "seeded", expr: "shipping_seeded_unknown > 1"}]' ${rules} > seeded-rule.json
-              if python3 -I $names emitted seeded-rule.json $dash $pol; then echo "a rule naming an unknown metric passed" >&2; exit 1; fi
-              jq '.panels[1].targets[0].expr = "shipping_seeded_unknown"' $dash > seeded-panel.json
-              if python3 -I $names emitted ${rules} seeded-panel.json $pol; then echo "a panel naming an unknown metric passed" >&2; exit 1; fi
-              mkdir -p rules/tests
-              cp -r ${../modules/homelab/monitoring/rules/tests/shipping} rules/tests/shipping
-              cd rules
-              cp ${rules} shipping.yaml
-              jq '.groups[].rules[] |= del(.annotations)' ${rules} > shipping-unannotated.yaml
-              cd tests/shipping
-              promtool test rules alerts.yaml annotations.yaml
-              touch $out
-            '';
-      };
-    };
+  x86Checks.shipping-rules =
+    { pkgs, ... }:
+    assert lib.assertMsg (lib.elem (builtins.unsafeDiscardStringContext rules) loaded)
+      "shipping-check: black-pi's Prometheus does not load ${rules}; modules/homelab/monitoring/rules/shipping.nix is called differently there";
+    assert lib.assertMsg (resized == [ ])
+      "shipping-check: ${lib.concatStringsSep "; " resized} in shipping-policy.json; resize the cases in modules/homelab/monitoring/rules/tests/shipping/ and sizedFor together";
+    assert lib.assertMsg (collector == "lenovo-21CB001PMX")
+      "shipping-check: the shipping collector is ${collector}; the cases in modules/homelab/monitoring/rules/tests/shipping/ name lenovo-21CB001PMX";
+    pkgs.runCommand "shipping-rules"
+      {
+        nativeBuildInputs = [
+          pkgs.prometheus.cli
+          pkgs.python3
+          pkgs.jq
+        ];
+      }
+      ''
+        names=${../scripts/shipping-names.py}
+        dash=${../modules/homelab/monitoring/dashboards/shipping.json}
+        pol=${../modules/homelab/monitoring/shipping-policy.json}
+        python3 -I ${../scripts/shipping-metrics.py} --list > emitted
+        # the scheduled gate's textfile on acer (modules/homelab/scheduled-gate.nix)
+        python3 -I ${../pkgs/scheduled-gate/scheduled_gate.py} --list >> emitted
+        python3 -I $names emitted ${rules} $dash $pol
+        jq '.groups[0].rules += [{record: "seeded", expr: "shipping_seeded_unknown > 1"}]' ${rules} > seeded-rule.json
+        if python3 -I $names emitted seeded-rule.json $dash $pol; then echo "a rule naming an unknown metric passed" >&2; exit 1; fi
+        jq '.panels[1].targets[0].expr = "shipping_seeded_unknown"' $dash > seeded-panel.json
+        if python3 -I $names emitted ${rules} seeded-panel.json $pol; then echo "a panel naming an unknown metric passed" >&2; exit 1; fi
+        mkdir -p rules/tests
+        cp -r ${../modules/homelab/monitoring/rules/tests/shipping} rules/tests/shipping
+        cd rules
+        cp ${rules} shipping.yaml
+        jq '.groups[].rules[] |= del(.annotations)' ${rules} > shipping-unannotated.yaml
+        cd tests/shipping
+        promtool test rules alerts.yaml annotations.yaml
+        touch $out
+      '';
 }
