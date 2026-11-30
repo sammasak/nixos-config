@@ -539,7 +539,7 @@ let
       # the weekly repo-sweep would reclaim the agent's own clones.
       networking.firewall.enable = false;
       programs = {
-        # an outbound ssh session idle for minutes (a long gate) is otherwise dropped by the far end
+        # a pre-push gate runs for minutes with the connection idle, and GitHub drops it
         ssh.extraConfig = "ServerAliveInterval 15\nServerAliveCountMax 200\n";
         gnupg.agent.enable = lib.mkForce false;
         dconf.enable = lib.mkForce false;

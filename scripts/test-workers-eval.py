@@ -394,6 +394,10 @@ GITHUB_CASES = [
 GITHUB_SIGNED = {"/o/r.s/info/refs": True, "/o/r.s.git/git-receive-pack": True, "/x/pub/info/refs": False, "/x/pub.git/git-upload-pack": False}
 
 
+def sites_of(caddyfile):
+    return {b.split("\n", 2)[1].strip(): b for b in caddyfile.split("http:// {")[1:]}
+
+
 def site_wrong(site, upstream, cases, to="http://127.0.0.1:1"):
     """Runs the generated site of one instance in Caddy with its upstreams pointed at to (a closed port): no network is
     needed. The requests of cases that are not 403 exactly when they should be allowed, or None without caddy."""
@@ -467,7 +471,7 @@ def check_github_forward():
     out = run_eval(FORWARD % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     l, msi, acer = got.get("listener", {}), got.get("msi", {}), got.get("acer", {})
-    sites = {b.split("\n", 2)[1].strip(): b for b in msi.get("caddy", "").split("http:// {")[1:]}
+    sites = sites_of(msi.get("caddy", ""))
     slots = [sites.get(f"bind unix//run/dev-env-egress/pool{n}/github.sock", "") for n in (1, 2)]
     check(l.get("host") == "acer-swift" and l.get("from") == ["msi-ms7758"]
           and all(f"reverse_proxy {l.get('url')} {{" in s and "Authorization" not in s for s in slots)
@@ -514,7 +518,7 @@ def check_push_filter(acer, msi, forward):
           f"acer's filter counts its pushes in a textfile of its own directory, which node-exporter reads ({ {k: f.get(k) for k in ('textfile', 'ReadWritePaths')} })")
     for host, caddy, upstream in [("acer", acer.get("caddy", ""), r"https://(api\.)?github\.com"),
                                   ("msi", msi.get("caddy", ""), re.escape(forward or "-"))]:
-        sites = {b.split("\n", 2)[1].strip(): b for b in caddy.split("http:// {")[1:]}
+        sites = sites_of(caddy)
         for n in slots:
             site = sites.get(f"bind unix//run/dev-env-egress/{n}/github.sock", "")
             if host == "acer":
@@ -667,6 +671,7 @@ in {
   forward = msi.sam.fleet.listeners.codex-egress.url;
 }
 """
+SSH_SIBLING = '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.sib = config.services.devEnvironments.paths.home + "/.sshx/k"; }) ]; sam.workers.instances.t = { }; }'
 ODD_PATHS = ["/V1/messages", "/x/v1/messages", "/v1//messages", "/v1/%6dessages", "/v1/messages/../models", "/v1/messages%2f..%2fmodels", "/v1/messages\\..\\models", "/v1/./messages"]
 MONITORING_ENV = {"PROMETHEUS_URL": "http://127.0.0.1:4105", "ALERTMANAGER_URL": "http://127.0.0.1:4106", "LOKI_ADDR": "http://127.0.0.1:4107"}
 
@@ -675,7 +680,7 @@ def check_monitoring():
     out = run_eval(MONITORING % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     acer, msi, off, urls = got.get("acer", {}), got.get("msi", {}), got.get("off", {}), got.get("urls", {})
-    sites = {b.split("\n", 2)[1].strip(): b for b in acer.get("caddy", "").split("http:// {")[1:]}
+    sites = sites_of(acer.get("caddy", ""))
     check(all({k: h.get("env", {}).get(k) for k in MONITORING_ENV} == MONITORING_ENV for h in (acer, msi))
           and not any(k in off.get("env", {}) for k in MONITORING_ENV) and not any(f"/{n}.sock" in off.get("caddy", "") for n in MONITORING_CASES),
           f"acer's and msi's slots get PROMETHEUS_URL, ALERTMANAGER_URL and LOKI_ADDR on their loopback; msi with the switch off, no route ({out.stderr.strip()[-300:]})")
@@ -704,13 +709,13 @@ def check_token_routes():
     check(got.get("failing") == [], f"msi with a codex slot fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
     gateway, forward = re.escape(got.get("gateway", "-")), re.escape(got.get("forward", "-"))
     for host, route, upstream, expected in [
-        ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200)]),
+        ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
         ("acer", "llm-gateway", gateway, [("POST", "/v1/chat/completions", 200), ("GET", "/v1/models", 200)]),
         ("acer", "openai", r"https://(chatgpt\.com|api\.openai\.com)", [("POST", "/v1/responses", 503)]),
         ("msi", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages", 200)]),
         ("msi", "openai", forward, [("POST", "/v1/responses", 200)]),
     ]:
-        sites = {b.split("\n", 2)[1].strip(): b for b in got.get(host, "").split("http:// {")[1:]}
+        sites = sites_of(got.get(host, ""))
         site = sites.get(f"bind unix//run/dev-env-egress/pool1/{route}.sock", "")
         GitHubRecorder.seen = []
         stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
@@ -787,7 +792,7 @@ def check_telemetry(got, out):
           f"a guest with telemetry = false, on that nativeOtel host, gets none of it, for Claude or Codex ({left}, {plain.get('codex_otel')}, {plain.get('codex_wrappers')})")
     posture = lambda g: (g.get("env", {}).get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"), g.get("mode"))
     check(bool(env) and posture(tel) == posture(plain) == (None, None), f"telemetry leaves a guest's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and defaultMode as they are without it ({posture(tel)} vs {posture(plain)})")
-    sites = {b.split("\n", 2)[1].strip(): b for b in got.get("caddy", "").split("http:// {")[1:]}
+    sites = sites_of(got.get("caddy", ""))
     site = sites.get("bind unix//run/dev-env-egress/tel/otlp.sock", "")
     check(bool(site) and "bind unix//run/dev-env-egress/plain/otlp.sock" not in sites and "reverse_proxy http://127.0.0.1:4319" in site
           and "request_header X-Otel-Worker tel\n" in site and "max_size 1MiB" in site,
@@ -1852,7 +1857,7 @@ def main():
         ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
         ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
         *[(BLOCKED_CASE % v6, BLOCKED_WHAT) for v6, _ in BLOCKED], *[(case, OWN) for _, case, _ in ASSERTED]]])
-    prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(USER_SECRET[1]),
+    prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), fleet(USER_SECRET[1]),
               NO_OTEL % {"root": json.dumps(ROOT)}, GITHUB % {"root": json.dumps(ROOT)}, TELEMETRY % {"root": json.dumps(ROOT)},
               SCRIPTS % {"root": json.dumps(ROOT)}, MONITORING % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr(),
               *[fleet(case) for _, case, _ in POOL_CASES]])
@@ -1983,6 +1988,8 @@ def main():
     for name, case, want, host in [(*c[:3], fleet_host(c)) for c in FLEET_CASES] + [(*USER_SECRET, "msi-ms7758")]:
         out = run_eval(fleet(case, host=host))
         check(want in out.stdout + out.stderr, f"fleet {name}: rejected with \"{want}\" ({(out.stdout + out.stderr).strip()[-300:]})")
+    out = run_eval(fleet(SSH_SIBLING))
+    check(out.returncode == 0 and json.loads(out.stdout) == [], f"a credential at ~/.sshx, beside ~/.ssh, fails no assertion ({out.stdout.strip() or out.stderr.strip()[-300:]})")
     out = run_eval(NO_OTEL % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [] and got.get("guest") is False and "otlp-egress" not in got.get("sockets", ["otlp-egress"]),
@@ -2003,7 +2010,7 @@ def main():
     links = got.get("links", {})
     check(set(links) == {"gh", "gh2", "plain"} and not any(links.values()), f"no guest links id_ed25519 ({links})")
     caddy = got.get("caddy", "")
-    sites = {b.split("\n", 2)[1].strip(): b for b in caddy.split("http:// {")[1:]}
+    sites = sites_of(caddy)
     gh = sites.get("bind unix//run/dev-env-egress/gh/github.sock", "")
     want = [r"path_regexp ^/repos/(?i:o/r\.s)(/.*)?$", r"path_regexp ^/(?i:o/r\.s)(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$",
             "@admin path_regexp (?i)^/repos/[^/]+/[^/]+/(rulesets|", "handle @admin {", "handle @odd {", "respond 403"]
