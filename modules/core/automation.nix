@@ -1,6 +1,18 @@
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   username = config.sam.profile.username;
+  hmCacheDirs = lib.unique (
+    map (f: dirOf f.target) (
+      lib.filter (f: f.enable && lib.hasPrefix ".cache/" f.target) (
+        lib.attrValues config.home-manager.users.${username}.home.file
+      )
+    )
+  );
 in
 {
   assertions = [
@@ -29,10 +41,19 @@ in
     };
     enableStrictShellChecks = true;
     # -exec, not -delete: -delete implies -depth, under which find refuses -prune.
-    # The podman store's subuid-owned dirs are unreadable to the user and fail the walk.
+    # The podman store's subuid-owned dirs are unreadable to the user and fail the walk, as do other
+    # sessions' dirs under ~/.cache; there only the dirs Home Manager links into are read, one level deep.
     script = ''
       ${pkgs.findutils}/bin/find "$HOME" -path "$HOME/.local/share/containers" -prune \
+        -o -path "$HOME/.cache" -prune \
         -o -name "*.backup" -type f -mtime +7 -exec ${pkgs.coreutils}/bin/rm -- {} +
+      cacheDirs=(${lib.concatMapStringsSep " " (d: ''"$HOME"/${lib.escapeShellArg d}'') hmCacheDirs})
+      if [ ''${#cacheDirs[@]} -eq 0 ]; then
+        echo "no Home Manager dir under ~/.cache: refusing a find with no start path, which walks the cwd" >&2
+        exit 1
+      fi
+      ${pkgs.findutils}/bin/find "''${cacheDirs[@]}" -maxdepth 1 -name "*.backup" -type f -mtime +7 \
+        -exec ${pkgs.coreutils}/bin/rm -- {} +
       echo "Cleaned up home-manager backups older than 7 days"
     '';
   };
