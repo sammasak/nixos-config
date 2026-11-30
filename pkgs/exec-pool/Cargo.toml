@@ -2,7 +2,7 @@
 name = "exec-pool"
 version = "0.3.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "The execution pool: its versioned task, attempt and slot contract, attempt state machine, PostgreSQL queue and slot runner"
 license = "MIT OR Apache-2.0"
 publish = false
