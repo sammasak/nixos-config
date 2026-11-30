@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -300,6 +301,14 @@ with tempfile.TemporaryDirectory() as t:
     git("rm", "-q", "scripts/test-keys.py")
     git("commit", "-qm", "drop the test")
     case("CTd a deleted test is handed over to nothing", git("rev-parse", "HEAD"), "FAST")
+    git("switch", "-qc", "fixture", base)
+    fx = commit({"scripts/test-keys.json": "{}\n"}, "a test's fixture")
+    case("CTf a changed fixture scripts/test-keys.* runs scripts/test-keys.py", fx, "FAST+--unrun-owed scripts/test-keys.py")
+    (t / "grep2").mkdir()
+    (t / "grep2/grep").write_text(f'#!/usr/bin/env bash\n[[ " $* " != *" -rlF "* ]] || exit 2\nexec {shutil.which("grep")} "$@"\n')
+    (t / "grep2/grep").chmod(0o755)
+    err = case("CTg grep failing (exit 2) on the tests fails the push", fx, "FAST(rc=1)", PATH=f"{t / 'grep2'}:{env['PATH']}")
+    check("grep exited 2 reading scripts/test-*" in err, f"CTg names the grep failure ({err.strip()!r})")
     git("switch", "-q", "--orphan", "nomb")
     case("SGm no merge-base with origin/main: the changed paths are unknown, so the ruff lint runs on every package",
          commit({"flake.nix": "m\n"}, "unrelated history"), "FAST+RUFF")
@@ -872,12 +881,16 @@ with tempfile.TemporaryDirectory() as t:
         g.chmod(0o755)
     body = (textwrap.dedent(dt.group(1)).replace("''${", "${")
             .replace('${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}', f"{stubs['flake-check']} {stubs['push-a']} {stubs['push-b']}")
-            .replace('${lib.concatMapStringsSep " " lib.getExe tests}', f"{stubs['push-a']} {stubs['push-b']}"))
+            .replace('${lib.concatMapStringsSep " " lib.getExe tests}', f"{stubs['push-a']} {stubs['push-b']}")
+            .replace('${lib.concatMapStringsSep " " lib.getExe sideBySide}', str(stubs["flake-check"])))
+    (t / "flake-modules").mkdir()
+    (t / "flake-modules/py-check.nix").write_text('{ pythonCheck, ... }: pythonCheck "py" {\n  scripts = {\n    py-only = [ ];\n  };\n}\n')
+    (t / "flake-modules/path-check.nix").write_text('{ runCommand }: runCommand "p" { } "python3 scripts/test-path-only.py"\n')
     (t / "doc-tests").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
 
     def doc_tests(*args):
         (t / "ran").write_text("")
-        r = subprocess.run(["bash", str(t / "doc-tests"), *args], capture_output=True, text=True)
+        r = subprocess.run(["bash", str(t / "doc-tests"), *args], cwd=t, capture_output=True, text=True)
         return r.returncode, (t / "ran").read_text().split(), r.stdout + r.stderr
 
     rc, ran, out = doc_tests("scripts/test-shared.py", "scripts/test-push-a.py")
@@ -887,6 +900,12 @@ with tempfile.TemporaryDirectory() as t:
     rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-flake-check.py")
     check(rc == 0 and ran == ["push-a", "push-b"] and "scripts/test-flake-check.py is run by no push gate, owed" in out,
           f"docTests --unrun-owed: a code file's tests run but sideBySide's, which are owed ({rc} {ran} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-py-only.py", "scripts/test-path-only.py")
+    check(rc == 0 and ran == [] and out.count("owed to the full gate") == 2,
+          f"docTests --unrun-owed: a pythonCheck's test and one a flake-modules check names are owed ({rc} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-orphan.py")
+    check(rc == 1 and ran == [] and "no gate runs scripts/test-orphan.py" in out,
+          f"docTests --unrun-owed: a code file's test no gate runs fails the push ({rc} {ran} {out})")
     (t / "push-b").write_text("#!/usr/bin/env bash\n# scripts/test-shared.py\nexit 3\n")
     rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py")
     check(rc == 3, f"docTests --unrun-owed: a failing test fails the push ({rc})")

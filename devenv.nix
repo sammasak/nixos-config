@@ -1082,6 +1082,7 @@ let
         ${pkgs.python3}/bin/python scripts/test-heavy-lock.py ${lib.getExe heavyLock}
         ${pkgs.python3}/bin/python scripts/test-deferred-checks.py
         ${pkgs.python3}/bin/python scripts/test-pool-merge-check.py
+        ${pkgs.python3}/bin/python scripts/test-check-tuning.py
       '';
 
   run = lib.concatMapStringsSep "\n" lib.getExe;
@@ -1305,8 +1306,8 @@ let
     qaPushTest
     drvParityTest
   ];
-  # A push runs the tests whose scripts/test-* names a changed file, each gate naming the test run once. A doc's reader
-  # no gate runs fails the push; --unrun-owed (code) skips sideBySide's, owed to the full gate. No whole probe: each
+  # A push runs the tests whose scripts/test-* names a changed file, each gate naming the test run once; one no gate runs
+  # fails it. --unrun-owed (code) owes one sideBySide or a flake-modules check runs to the full gate. No whole probe: each
   # test builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
   docTests =
     gate "nixos-doc-tests"
@@ -1319,6 +1320,14 @@ let
         owed=
         gates="${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}"
         [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${lib.concatMapStringsSep " " lib.getExe tests}"; }
+        full_gate() {
+          local n=''${1##*/test-} py
+          n=''${n%.*}
+          grep -qF "$1" ${lib.concatMapStringsSep " " lib.getExe sideBySide} && return
+          grep -rqF "$1" flake-modules && return
+          mapfile -t py < <(grep -lF pythonCheck flake-modules/*.nix)
+          [ "''${#py[@]}" -gt 0 ] && grep -qE "(^|[ .{])$n = \[" "''${py[@]}"
+        }
         run=()
         for f in "$@"; do
           found=
@@ -1329,7 +1338,10 @@ let
             fi
           done
           if [ -z "$found" ]; then
-            [ -n "$owed" ] || { echo "nixos-doc-tests: no gate runs $f" >&2; exit 1; }
+            if [ -z "$owed" ] || ! full_gate "$f"; then
+              echo "nixos-doc-tests: no gate runs $f" >&2
+              exit 1
+            fi
             echo "nixos-doc-tests: $f is run by no push gate, owed to the full gate"
           fi
         done
@@ -1643,8 +1655,8 @@ let
           read_rc=0 tests_read=
           [ ! -d scripts ] || tests_read=$(grep -rlF -f - --include='test-*' scripts <<<"$changed") || read_rc=$?
           [ "$read_rc" -le 1 ] || { echo "nixos-qa: grep exited $read_rc reading scripts/test-* for the changed paths" >&2; exit 1; }
-          mapfile -t read_by < <(printf '%s\n' "$tests_read" "$changed" | grep -xE 'scripts/test-[^/]+' | sort -u \
-            | while read -r f; do [ ! -e "$f" ] || echo "$f"; done)
+          mapfile -t read_by < <(printf '%s\n' "$tests_read" "$changed" | grep -xE 'scripts/test-[^/]+' | sed -E 's/\.[^.]+$//' \
+            | sort -u | while read -r f; do for x in "$f.py" "$f.sh"; do [ ! -e "$x" ] || echo "$x"; done; done)
           if [ "''${#read_by[@]}" -gt 0 ]; then
             echo "nixos-qa: $(git rev-parse --short HEAD) changes or names a file of ''${read_by[*]}: their push gates"
             ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
