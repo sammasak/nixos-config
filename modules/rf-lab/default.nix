@@ -125,8 +125,8 @@ let
     '';
   };
 
-  # Two mac80211_hwsim radios in a throwaway netns run hostapd, wpa_supplicant and iperf3, then a timed disconnect and
-  # reconnect. No real RF and no effect on enu1u1 or wlan0; teardown rmmods the module.
+  # Simulation only, never hardware evidence: mac80211_hwsim radios in a throwaway netns, with no real RF and no effect
+  # on enu1u1 or wlan0; teardown rmmods the module.
   rfSim = pkgs.writeShellApplication {
     name = "rf-sim";
     runtimeInputs = with pkgs; [

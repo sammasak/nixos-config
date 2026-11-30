@@ -1,6 +1,6 @@
-# Real-RF test of rf-ap-kick on naked-pi: onboard wlan0 as a throwaway WPA2 AP, the USB rtl8192cu as an enrolled
-# station, one hostapd_cli deauth, timed reassociation. It refuses unless every default route is wired and no SSH
-# session rides a radio, so it cannot cut the management link the way an AP on wlan0 would.
+# Real-RF test of rf-ap-kick: onboard wlan0 as a throwaway WPA2 AP, the USB rtl8192cu as an enrolled station.
+# Fail-closed: it refuses unless every default route is wired and no SSH session rides a radio, so it cannot cut
+# the management link as an AP on wlan0 would. Only a run on Ethernet yields hardware (real-RF) evidence.
 {
   config,
   lib,

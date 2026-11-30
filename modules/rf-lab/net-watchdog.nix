@@ -1,6 +1,6 @@
-# A wedged NetworkManager strands headless naked-pi. A lost gateway ping is not proof (ICMP may be filtered), so this
-# acts only when no interface offers a path, gentlest fix first, with bounded tries so an outage cannot become a
-# NetworkManager restart storm. See vault: homelab/runbooks/naked-pi-rf-lab.md
+# A wedged NetworkManager strands headless naked-pi. A lost gateway ping is not proof (ICMP may be filtered while SSH
+# over another link works), so this acts only when no interface offers a path, gentlest fix first, with bounded tries
+# so an outage cannot become a NetworkManager restart storm. See vault: homelab/runbooks/naked-pi-rf-lab.md
 {
   config,
   lib,
