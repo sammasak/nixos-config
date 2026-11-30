@@ -37,7 +37,11 @@ in
         "/etc/profiles/per-user/${user}"
         "/run/current-system/sw"
       ];
-      environment.HOME = "/home/${user}";
+      environment = {
+        HOME = "/home/${user}";
+        # nixos:qa's check-tuning step reads the fleet's 7 days of gate-step records from Loki, not the local spool
+        LOKI_ADDR = config.sam.fleet.listeners.loki.url;
+      };
       serviceConfig = {
         Type = "oneshot";
         User = user;
