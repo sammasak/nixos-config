@@ -461,19 +461,42 @@ let
     no-suspend = {
       hosts = lib.mapAttrs (_: h: {
         inherit (h.config.sam.noSuspend) enable;
+        inherit (h.config.sam.profile) roles;
         sleep = h.config.environment.etc."systemd/sleep.conf".text;
         failing = failing h.config;
       }) hosts;
-      sleepHook = failing (
-        extend "acer-swift" [
-          {
-            systemd.services.resume-hook = {
-              wantedBy = [ "suspend.target" ];
-              script = "true";
-            };
-          }
-        ]
-      );
+      seeded = {
+        service = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-hook = {
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        wrappedTimer = failing (
+          extend "acer-swift" [
+            (
+              { lib, ... }:
+              {
+                systemd.timers.resume-timer = lib.mkIf true {
+                  wantedBy = lib.mkAfter [ "hibernate.target" ];
+                  timerConfig.OnActiveSec = "1";
+                };
+              }
+            )
+          ]
+        );
+        targetWants = failing (
+          extend "msi-ms7758" [ { systemd.targets.suspend.wants = [ "resume-want.service" ]; } ]
+        );
+        resumeCommands = failing (extend "black-pi" [ { powerManagement.resumeCommands = "true"; } ]);
+        upstreamHookTouched = failing (
+          extend "lenovo" [ { systemd.services.thinkfan-sleep.serviceConfig.Nice = 1; } ]
+        );
+      };
     };
 
     # lenovo's AdGuard (modules/homelab/adguardhome.nix, nixos-config#503): what it answers the LAN from, and the seeds

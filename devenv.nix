@@ -1983,7 +1983,7 @@ in
     "nixos:dual-boot-test" =
       task "msi and asus GRUB from windows-dual-boot.nix: the Windows entry chainloads bootmgfw.efi, the ESP is a vfat mount, the seeded ESP breaks fail" dualBootTest;
     "nixos:no-suspend-test" =
-      task "sam.noSuspend: sleep.conf refuses every sleep on the five hosts that set it, naked-pi unchanged, a unit hung off a sleep target fails" noSuspendTest;
+      task "sam.noSuspend: sleep.conf refuses every sleep on the hosts whose roles never sleep, the others unchanged; a unit, timer, target edge or resume command this repo hangs off a sleep target fails" noSuspendTest;
     "nixos:rgb-off-test" =
       task "asus's rgb-off unit: every device OpenRGB 1.0 detects there set to black in a mode it has, a missing device or a refused mode logged per device" rgbOffTest;
     "nixos:coordinator-test" =

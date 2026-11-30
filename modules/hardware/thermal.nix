@@ -1,6 +1,6 @@
 # Lives under `sam.thermal`, not `hardware.thermal`: `hardware.*` is upstream
 # NixOS territory, and squatting in it makes a local option indistinguishable
-# from a nixpkgs one — and collides outright the day upstream adds that name.
+# from a nixpkgs one, and collides outright the day upstream adds that name.
 {
   config,
   lib,
@@ -73,11 +73,11 @@ in
         {
           type = "hwmon";
           query = "/sys/devices/platform/coretemp.0/hwmon";
-          indices = [ 1 ]; # Package temp (most relevant)
+          indices = [ 1 ]; # temp1 is the package sensor, not a core
         }
       ];
 
-      # ThinkPad fan (controls both fans via single interface)
+      # One tpacpi interface drives both fans.
       fans = [
         {
           type = "tpacpi";
@@ -85,8 +85,7 @@ in
         }
       ];
 
-      # Fan levels: (level, low_temp, high_temp)
-      # level 0 = fan off, 7 = max, "level auto" = BIOS control
+      # [ level low high ]: level 0 = fan off, 7 = max, "level auto" = BIOS control.
       levels = [
         # Fan stays off below 60C, then ramps gradually.
         [

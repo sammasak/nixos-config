@@ -13,36 +13,60 @@ let
     "hybrid-sleep.target"
     "suspend-then-hibernate.target"
   ];
-  unitNames =
-    v:
-    if
-      lib.elem (v._type or null) [
-        "if"
-        "override"
-      ]
-    then
-      unitNames v.content
-    else if v._type or null == "merge" then
-      lib.concatMap unitNames v.contents
-    else
-      lib.attrNames v;
-  ownUnits = lib.unique (
-    lib.concatMap (d: unitNames d.value) (
-      lib.filter (
-        d: !lib.hasPrefix "${modulesPath}/" d.file
-      ) options.systemd.services.definitionsWithLocations
-    )
-  );
-  hooked = lib.filter (
-    name:
+  fromThisRepo = defs: lib.filter (d: !lib.hasPrefix "${modulesPath}/" d.file) defs;
+  hangsOffSleep =
+    unitOptions: edges:
+    lib.any (
+      edge:
+      lib.any (d: lib.any (t: lib.elem t sleepTargets) d.value) (
+        fromThisRepo unitOptions.${edge}.definitionsWithLocations
+      )
+    ) edges;
+  hookedUnits =
+    lib.concatMap
+      (
+        kind:
+        lib.mapAttrsToList (name: _: "${name}.${kind}") (
+          lib.filterAttrs (
+            _: meta:
+            hangsOffSleep meta.configuration.options [
+              "wantedBy"
+              "requiredBy"
+              "upheldBy"
+            ]
+          ) options.systemd."${kind}s".valueMeta.attrs
+        )
+      )
+      [
+        "service"
+        "timer"
+        "socket"
+        "path"
+      ];
+  hookingTargets = lib.filter (
+    t:
     let
-      unit = config.systemd.services.${name} or null;
+      meta = options.systemd.targets.valueMeta.attrs.${lib.removeSuffix ".target" t} or null;
     in
-    unit != null && lib.any (t: lib.elem t sleepTargets) (unit.wantedBy ++ unit.requiredBy)
-  ) ownUnits;
+    meta != null
+    && lib.any (edge: fromThisRepo meta.configuration.options.${edge}.definitionsWithLocations != [ ]) [
+      "wants"
+      "requires"
+      "upholds"
+    ]
+  ) sleepTargets;
+  powerManagementHooks = lib.filter (n: config.powerManagement.${n} != "") [
+    "powerDownCommands"
+    "resumeCommands"
+  ];
+  dead = hookedUnits ++ hookingTargets ++ map (n: "powerManagement.${n}") powerManagementHooks;
 in
 {
-  options.sam.noSuspend.enable = lib.mkEnableOption "refusing every suspend and hibernate, the lid's included";
+  options.sam.noSuspend.enable = lib.mkEnableOption ''
+    refusing every suspend and hibernate in sleep.conf, so logind ignores the lid and the sleep keys.
+    Asserts that no unit or target edge this repo defines hangs off a sleep target, which would never run;
+    nixpkgs' own sleep hooks (thinkfan's on a ThinkPad) are not counted
+  '';
 
   config = lib.mkIf config.sam.noSuspend.enable {
     systemd.sleep.settings.Sleep = {
@@ -54,8 +78,8 @@ in
 
     assertions = [
       {
-        assertion = hooked == [ ];
-        message = "sam.noSuspend: this host never sleeps, so units started by a sleep target never run: ${lib.concatStringsSep ", " hooked}.";
+        assertion = dead == [ ];
+        message = "sam.noSuspend: this host never sleeps, so what this repo hangs off a sleep target never runs (nixpkgs' own hooks are not counted): ${lib.concatStringsSep ", " dead}.";
       }
     ];
   };
