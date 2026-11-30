@@ -29,6 +29,7 @@ let
       import ../../../pkgs/llm-bench/rules.nix {
         inherit lib;
         hosts = lib.attrNames hosts;
+        # dashboards.nix's shared reader only: the scorecard depends on no dashboard
         results = (import ./dashboards.nix { inherit lib hosts; }).jsonFiles scorecard;
       }
     )
@@ -253,7 +254,7 @@ in
         (static "alertmanager" [ (at cfg.alertmanager.port) ])
         (static "grafana" [ (at config.services.grafana.settings.server.http_port) ])
         (static "loki" [ (at config.homelab.loki.port) ])
-        # the admin listener, /metrics beside /status (modules/homelab/llm-gateway.toml)
+        # /metrics beside /status (modules/homelab/llm-gateway.toml)
         (static "llm-gateway" [ (hostPort listeners.gateway-admin) ])
         (static "alloy-otlp" [ (hostPort listeners.alloy-http) ])
         (static "caddy" [ (hostPort listeners.edge-metrics) ])

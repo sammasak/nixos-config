@@ -1,8 +1,7 @@
 # The provisioned dashboards, parsed, with their host variables filled from sam.fleet.hosts: a dashboard declares
 # `{"name": "node", "type": "custom"}` and gets the fleet's hosts as its options, so no dashboard
 # lists a host by hand. `dashboards` is what grafana.nix provisions; flake-modules/grafana-dashboards-check.nix checks
-# them and seeds `render`. `jsonFiles dir` is every regular *.json in dir, parsed, by file name (prometheus.nix's
-# llm-bench scorecard reads it too).
+# them and seeds `render`. `jsonFiles` is shared with prometheus.nix's llm-bench scorecard.
 { lib, hosts }:
 let
   jsonFiles =
