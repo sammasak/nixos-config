@@ -1,8 +1,5 @@
-{ ... }:
-{
-  # niri has no config of its own otherwise, so it falls back to the compiled-in
-  # default — which spawns its own waybar (a second bar on top of waybar.service)
-  # and uses niri's default binds instead of these.
+_: {
+  # Without this file niri's compiled-in default runs, spawning a second waybar and its own binds.
   xdg.configFile."niri/config.kdl".text = ''
     input {
         keyboard {

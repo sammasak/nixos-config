@@ -1,7 +1,6 @@
-# The execution pool's slots (homelab.execPool, docs/records/execution-pool-contract.md): `slots` reusable environments pool1..poolN with
-# no agent and no prompt, generated into the same instances as the named ones, so the core's pool ceiling, reserves,
-# rootInGuest, reset and retire apply to them unchanged. The count changes in a reviewed deploy; a task is assigned to
-# a slot and released by dev-env-reset@<slot>, which switches nothing.
+# The execution pool's slots (homelab.execPool, docs/records/execution-pool-contract.md): pool1..poolN, with no
+# agent and no prompt, in the same instances as the named ones, so the core's pool ceiling, reserves, reset and retire
+# apply. The count changes in a reviewed deploy; a task takes a slot and dev-env-reset@<slot> releases it.
 {
   config,
   lib,
@@ -15,7 +14,7 @@ let
   slotNames = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
   lightSlots = lib.drop (cfg.slots - cfg.light.slots) slotNames;
   isLight = n: lib.elem n lightSlots;
-  # names any other module declares in instances (sam.workers.instances is an alias of it)
+  # names any other module declares in services.devEnvironments.instances
   declaredElsewhere = lib.unique (
     lib.concatMap (d: lib.attrNames d.value) (
       lib.filter (
@@ -61,13 +60,15 @@ in
   config = lib.mkIf cfg.enable {
     services.devEnvironments.instances = lib.genAttrs slotNames (n: {
       agent = "none";
-      # the slots' headless Claude reports its compactions and tokens per slot (worker), which #626 compares
+      # each slot's Claude events per worker, for ClaudeCompactionLoop (modules/homelab/monitoring/rules/homelab.yaml)
       telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
       headlessAgents = cfg.agents;
-      egress.github.repos = cfg.repos;
-      egress.monitoring = cfg.monitoring;
-      # the runner's runtime directory (exec-pool-runner.nix)
-      egress.github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
+      egress = {
+        github.repos = cfg.repos;
+        # the runner's runtime directory (modules/homelab/exec-pool-runner.nix)
+        github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
+        inherit (cfg) monitoring;
+      };
       sessionDock = true;
       rootInGuest = cfg.slot.privateUsers;
       # a task's fetches never read entries an earlier task in any slot planted
@@ -109,7 +110,7 @@ in
           ...
         }:
         let
-          # The slots share one environments.slice (#827): a task's own evaluation takes the light-work lane the push
+          # The slots share one environments.slice: a task's own evaluation takes the light-work lane the push
           # hook's takes, and never a compile or a program that may take heavy (pool-merge-check: heavy, then light).
           # A caller already holding its locks sets WORK_LOCKS_HELD=1 (pool_merge_check.py), or it waits on itself.
           lane =
@@ -157,8 +158,8 @@ in
             "nixos:seventh-host-test" = "5.6 GB (its slot's peak, one host's evaluation 4.8 GiB)";
             "nixos:qa" = "the 5.6 GB of nixos:seventh-host-test, one of its gates";
           };
-          # The slots share environments.slice (#827): in a light slot one of these is refused at once, not killed
-          # there by the kernel minutes in; whatever locks the caller holds. Exit 77, not a test's failure.
+          # in a light slot of the shared slice one of these is refused at once, not killed by the kernel minutes in,
+          # whatever locks the caller holds; exit 77, not a test's failure
           refusal =
             name:
             lib.optionalString (name == "devenv" && isLight devEnvironment.name) ''
@@ -293,13 +294,9 @@ in
               ${config.nix.package}/bin/nix-build "''${flags[@]}" "''${drvs[@]}"
               exit
             '')
-            # devenv evaluates in-process and caches it: under the lock its eval, or a warm `shell -- true` for a
-            # command that runs a task or a shell, whose shell then evaluates from that cache. No warm-up while the stamp
-            # matches what devenv's cache keys on: the files its last evaluation read (.devenv/input-paths.txt, its
-            # direnv watch list: devenv.nix, .yaml, .lock, the local overrides and every file they import), the env
-            # vars it read (eval_env_input in its db, and those this repo's cache holds), the db itself (a deleted or
-            # recreated one is cold) and devenv. A key that moved during the warm-up, a missing list or db or a failed
-            # warm-up writes no stamp, so the next call warms up again.
+            # devenv evaluates in-process and caches it: its eval under the lock, or a warm `shell -- true` before a
+            # task or shell, which then reads that cache. A stamp of warm_key (the files, env vars and db its last
+            # evaluation read, devenv) skips the warm-up; a moved key, no list or db, or a failed warm-up writes none.
             (lane "devenv" devenv ''
               warm_key() {
                 local f v db=$1/nix-eval-cache.db files=()
@@ -342,12 +339,11 @@ in
               esac
             '')
           ];
-          # Not a cargo lane: in a devenv shell cargo is the profile's, ahead of this PATH, and every cargo reads this.
-          # About a GiB a rustc: a slot compiles within its reserve, and the reserves fit the shared slice (#827). A
-          # best effort (`-j` overrides it); the slice's MemoryMax stays the limit. Logins read sessionVariables; the
-          # runner's steps are transient systemd-run units with a filtered environment, which get the manager's
-          # DefaultEnvironment (not globalEnvironment: that is only the declared units' Environment=).
+          # Not a cargo lane: in a devenv shell cargo is the profile's, ahead of this PATH. One job per reserved GiB,
+          # about a rustc's peak, keeps a compile in the slot's reserve; `-j` overrides it, MemoryMax stays the limit.
+          # The runner's systemd-run steps run with a filtered environment, so they read DefaultEnvironment.
           environment.sessionVariables.CARGO_BUILD_JOBS = cargoJobs;
+          # not globalEnvironment: that sets only the declared units' Environment=
           systemd.settings.Manager.DefaultEnvironment = "CARGO_BUILD_JOBS=${cargoJobs}";
           # A slot runs task text: none of the host user's groups (wheel, kvm, input) and no sudo, whose setuid
           # wrapper is host root's in a slot without privateUsers. mkForce: core/users.nix and rootInGuest add them.
@@ -374,7 +370,7 @@ in
       }
       {
         assertion = collisions == [ ];
-        message = "homelab.execPool: ${lib.concatStringsSep ", " collisions} is a pool slot's name, also declared in sam.workers.instances or retired.";
+        message = "homelab.execPool: ${lib.concatStringsSep ", " collisions} is a pool slot's name, also declared in services.devEnvironments.instances or retired.";
       }
     ];
   };

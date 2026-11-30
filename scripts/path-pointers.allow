@@ -3,7 +3,6 @@
 CLAUDE.md scripts/bulk-read.sh
 CLAUDE.md docs/operator-runbook.md
 CLAUDE.md agents/coordinator/codex.toml
-modules/core/agent-options.nix scripts/bulk-read.sh
 docs/herdr.md agents/coordinator.md
 docs/rollout-coordinator.md agents/coordinator/codex.toml
 docs/rollout-coordinator.md agents/coordinator/ROLE.md

@@ -2,7 +2,7 @@
 {
   imports = [
     ./base.nix
-    ../core/always-on.nix
+    ../core/no-suspend.nix
   ];
 
   # No WWAN hardware on any worker, so ModemManager is only D-Bus attack surface

@@ -7,7 +7,7 @@ in
 {
   imports = [
     ./base.nix
-    ../core/always-on.nix
+    ../core/no-suspend.nix
   ];
 
   sam = {
