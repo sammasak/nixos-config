@@ -1,16 +1,17 @@
-# Alerting-pipeline watchdog on lenovo: it checks black-pi's Prometheus and Alertmanager from another host, and
-# publishes on success as well as failure — see the heartbeat comment below.
+# Alerting-pipeline watchdog on lenovo: it checks the Prometheus and Alertmanager listeners from another host, and
+# publishes on success as well as failure; see the heartbeat comment below.
 {
   config,
+  lib,
   pkgs,
   ...
 }:
 
 let
   ntfyUrl = "http://localhost:${toString config.sam.fleet.ntfy.port}/homelab-watchdog";
-  blackPi = config.sam.fleet.hosts.black-pi.address;
-  prometheus = "http://${blackPi}:9090";
-  alertmanager = "http://${blackPi}:9093";
+  inherit (config.sam.fleet) listeners;
+  prometheus = listeners.prometheus.url;
+  alertmanager = listeners.alertmanager.url;
 in
 {
   config = {
@@ -38,10 +39,10 @@ in
 
         # 1. Prometheus and Alertmanager on black-pi
         if ! curl -sf -o /dev/null --max-time 10 "${prometheus}/-/ready"; then
-          failures="$failures\n• Prometheus on black-pi not ready"
+          failures="$failures\n• Prometheus on ${listeners.prometheus.host} not ready"
         fi
         if ! curl -sf -o /dev/null --max-time 10 "${alertmanager}/-/ready"; then
-          failures="$failures\n• Alertmanager on black-pi not ready"
+          failures="$failures\n• Alertmanager on ${listeners.alertmanager.host} not ready"
         fi
 
         # 2. Alertmanager's always-firing Watchdog alert is ACTIVE. A ready
@@ -114,5 +115,15 @@ in
         Persistent = true;
       };
     };
+
+    assertions = [
+      {
+        assertion = lib.all (l: lib.elem config.networking.hostName l.from) [
+          listeners.prometheus
+          listeners.alertmanager
+        ];
+        message = "modules/homelab/cluster-watchdog.nix: ${config.networking.hostName} must be in the `from` of sam.fleet.listeners.prometheus and .alertmanager, or their firewall drops its checks and it pages for a healthy pipeline.";
+      }
+    ];
   };
 }
