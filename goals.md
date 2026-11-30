@@ -107,7 +107,7 @@ Next, in order:
 | 2 | [#1046](https://github.com/sammasak/nixos-config/pull/1046) U1, U3, U5, U6 (no-suspend enable option and sleep.conf, dead laptop wiring dropped) | merged at the #295 bar; lenovo and acer deployed and checked |
 | 3 | [#1045](https://github.com/sammasak/nixos-config/pull/1045) one typed hang watchdog option for lenovo and the workers | merged at the #295 bar, its rows added to the tracker |
 | 4 | #295 independent regrades of the eleven units in closing | posted on #295 by reviewers that did not review the closing PRs; a unit at 9+ with no criterion under 8 is confirmed |
-| 5 | #295 rows in the tracker's start order (docs/modernization.md section 6) | B12, C9, A5, A13, C8b next; the safety rows WC-D1 to WC-D3 and D4 (CX-C1) ahead of their units' other rows; C7 per the alloy decision with AO-1 to AO-4 |
+| 5 | #295 rows in the tracker's start order (docs/modernization.md section 6) | B12, A5, A13, C8b next; the safety rows WC-D1 to WC-D3 and D4 (CX-C1) ahead of their units' other rows; C7 per the alloy decision with AO-1 to AO-4 |
 | 6 | #295 tracker updates | one tracker PR per about five merges, markdown only; the #295 body replaced from docs/modernization.md after each |
 
 Kept beside #295 because each #295 PR leans on them:
@@ -263,13 +263,13 @@ asus restarts `paddock.service` and resets the GPU power limit: none while the a
 
 | Host | Slots | Deployed | Owed |
 |------|-------|----------|------|
-| acer-swift | `pool1` to `pool4`; Shunt on `pool1`; `pool4` light; claude, pi, codex | 30 Nov 14:45 CET, with #1019 | #1032 (W-D1) and any later mover, not confirmed at the read time |
+| acer-swift | `pool1` to `pool4`; Shunt on `pool1`; `pool4` light; claude, pi, codex | 30 Nov 14:45 CET, with #1019 | #1024 (K1), #1032 (W-D1) and #1040 (B3), not confirmed at the read time |
 | msi-ms7758 | `pool1` to `pool4`; claude; off 21:00 to 08:30 | 30 Nov 10:03 CET, main `226f4a93` | #1019 and #1032, batched for 16:30 CET, not confirmed at the read time |
 | asus-b460m | none; ollama (130 W cap), `paddock.service`, agent `paddock` | 30 Nov 09:01 CET, with #987 | the lights read off after its next 21:00 power-off |
-| lenovo | coordinator | 30 Nov 08:11 CET | nothing |
-| black-pi | monitoring | 30 Nov 08:11 CET | nothing |
+| lenovo | coordinator | 30 Nov 08:11 CET | #1040 (B3; `just dry-activate lenovo` owed first) |
+| black-pi | monitoring | 30 Nov 08:11 CET | #1040 (B3) |
 
-#295 PRs with drvPath none owe no deploy; #1019 and #1032 moved acer and msi. Pool4's price: keep it while acer's 24 h throttle increase stays within half
+#295 PRs with drvPath none owe no deploy; #1019, #1024, #1032 and #1040 moved hosts (acer, msi, lenovo, black-pi). Pool4's price: keep it while acer's 24 h throttle increase stays within half
 again of the three-slot day and memory kills stay below 26 Nov's bursts; otherwise `slots = 3`, `light.slots = 0`.
 No slot holds a GitHub key: slots push through acer's GitHub sidecar.
 
