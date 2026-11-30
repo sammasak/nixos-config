@@ -106,27 +106,30 @@ let
       ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /run/${name}/prometheus";
     };
   };
-  backup = pkgs.writeShellScript "authentik-backup" ''
+  backup = pkgs.writeShellScript "pg-backup" ''
     set -euo pipefail
-    dir=$1
-    out=$dir/authentik-$(date +%Y%m%d-%H%M%S).dump
+    dir=$1 db=$2 table=$3
+    out=$dir/$db-$(date +%Y%m%d-%H%M%S).dump
     trap 'rm -f "$out.partial"' EXIT
-    pg_dump -h /run/postgresql -Fc -f "$out.partial" authentik
+    pg_dump -h /run/postgresql -Fc -f "$out.partial" "$db"
     toc=$(pg_restore --list "$out.partial")
-    if ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE DATA [^ ]+ authentik_core_user ' <<<"$toc"; then
-      echo "refusing to rotate: the dump has no authentik_core_user table (an empty or unrestored database); every kept dump stays" >&2
+    if ! grep -Eq "^[0-9]+; [0-9]+ [0-9]+ TABLE DATA [^ ]+ $table " <<<"$toc"; then
+      echo "refusing to rotate: the dump has no $table table (an empty or unrestored database); every kept dump stays" >&2
       exit 1
     fi
     size=$(stat -c %s "$out.partial")
-    newest=$(ls -1t "$dir"/authentik-*.dump 2>/dev/null | head -n 1 || true)
-    if [[ -n $newest ]] && ((size * 2 < $(stat -c %s "$newest"))); then
-      echo "refusing to rotate: the dump ($size bytes) is under half of $newest; every kept dump stays. A real shrink: move the kept dumps out of $dir, then systemctl start authentik-backup" >&2
-      exit 1
+    newest=$(ls -1t "$dir/$db"-*.dump 2>/dev/null | head -n 1 || true)
+    if [[ -n $newest ]]; then
+      prev=$(stat -c %s "$newest")
+      if ((size * 2 < prev)); then
+        echo "refusing to rotate: the dump ($size bytes) is under half of $newest; every kept dump stays. A real shrink: move the kept dumps out of $dir, then start this unit again" >&2
+        exit 1
+      fi
     fi
     mv "$out.partial" "$out"
     ln -sfn "$out" "$dir/.latest.new"
     mv -T "$dir/.latest.new" "$dir/latest.dump"
-    ls -1t "$dir"/authentik-*.dump | tail -n +8 | xargs -r rm -f
+    ls -1t "$dir/$db"-*.dump | tail -n +8 | xargs -r rm -f
   '';
   # `sudo ak shell [-c CODE]`: upstream's lifecycle/ak (bin/ak re-splits its arguments) as the server unit runs,
   # with its user, environment and sandbox; systemd reads the env file, so no secret passes argv or the store
@@ -290,7 +293,7 @@ in
             ReadWritePaths = [ backups ];
             ProtectSystem = "strict";
             PrivateTmp = true;
-            ExecStart = "${backup} ${backups}";
+            ExecStart = "${backup} ${backups} authentik authentik_core_user";
           };
         };
       };
@@ -304,7 +307,7 @@ in
     };
 
     system.checks = [
-      # info-level SC2012 (ls -1t for the rotation) is the only finding below warning
+      # info-level SC2012 (the two ls -1t) is the only finding below warning
       (pkgs.runCommand "authentik-backup-script-check" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
         shellcheck --severity=warning ${backup}
         mkdir bin
@@ -323,29 +326,30 @@ in
           done
           ln -s "$PWD/b/authentik-20260108-030000.dump" b/latest.dump
         }
+        run() { FIXTURE=$1 ${backup} "$PWD/b" authentik authentik_core_user; }
         kept() {
-          [[ $(ls b) == "$(printf 'authentik-2026010%s-030000.dump\n' 1 2 3 4 5 6 7 8; echo latest.dump)" ]] &&
+          [[ $(ls b) == "$(printf 'authentik-2026010%s-030000.dump\n' "$@"; echo latest.dump)" ]] &&
             [[ $(readlink b/latest.dump) == "$PWD/b/authentik-20260108-030000.dump" ]]
         }
         for f in empty shrunk; do
           seed
-          if FIXTURE=$f ${backup} "$PWD/b"; then echo "rotated past the $f dump" >&2; exit 1; fi
-          kept || { echo "a refused $f dump changed the kept dumps" >&2; ls -l b >&2; exit 1; }
+          if run $f; then echo "rotated past the $f dump" >&2; exit 1; fi
+          kept 1 2 3 4 5 6 7 8 || { echo "a refused $f dump changed the kept dumps" >&2; ls -l b >&2; exit 1; }
         done
         seed
         rm b/authentik-20260108-030000.dump
-        if FIXTURE=shrunk ${backup} "$PWD/b"; then echo "rotated past the shrunk dump behind a dangling latest.dump" >&2; exit 1; fi
-        [[ $(ls b/authentik-*.dump | wc -l) == 7 ]]
+        if run shrunk; then echo "rotated past the shrunk dump behind a dangling latest.dump" >&2; exit 1; fi
+        kept 1 2 3 4 5 6 7
         seed
-        FIXTURE=good ${backup} "$PWD/b"
+        run good
         [[ $(ls b/authentik-*.dump | wc -l) == 7 && ! -e b/authentik-20260101-030000.dump ]]
         new=$(readlink b/latest.dump)
         [[ $new != */authentik-2026010?-030000.dump ]]
         cmp good "$new"
         rm -rf b && mkdir b
-        if FIXTURE=empty ${backup} "$PWD/b"; then echo "kept the empty dump of a first run" >&2; exit 1; fi
+        if run empty; then echo "kept the empty dump of a first run" >&2; exit 1; fi
         [[ -z $(ls -A b) ]]
-        FIXTURE=shrunk ${backup} "$PWD/b"
+        run shrunk
         [[ $(readlink b/latest.dump) == */authentik-*.dump ]]
         touch $out
       '')
