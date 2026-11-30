@@ -1,6 +1,6 @@
 # Opt-in 2.4 GHz RF lab for naked-pi: Wi-Fi monitor capture and a BlueZ scan here. ap.nix's AP (rf-ap-outage included)
-# and hil.nix are the only real-RF deauth and AP paths, scoped to our own AP and enrolled stations, never frame
-# injection or anyone else's network. Driven from lenovo by the `rf:*` devenv tasks; context in README.md.
+# and hil.nix are the only real-RF deauth and AP paths, only at our own AP's stations (rf-ap-kick: enrolled ones), never
+# frame injection or anyone else's network. Driven from lenovo by the `rf:*` devenv tasks; context in README.md.
 {
   config,
   lib,

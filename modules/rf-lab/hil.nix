@@ -1,6 +1,6 @@
-# Real-RF test of rf-ap-kick: onboard wlan0 as a throwaway WPA2 AP, the USB adapter as its own station.
-# Fail-closed: it refuses unless every default route is non-wireless and no SSH session rides a radio, so it cannot cut
-# the management link as an AP on wlan0 would. Only a run on Ethernet yields hardware (real-RF) evidence.
+# Real-RF test of rf-ap-kick: one hostapd_cli deauth from onboard wlan0, a throwaway WPA2 AP, to the USB adapter's
+# own MAC. Fail-closed: it refuses unless every default route is non-wireless and no SSH session rides a radio, so it
+# cannot cut the management link as an AP on wlan0 would. Only a run on Ethernet yields hardware (real-RF) evidence.
 {
   config,
   lib,

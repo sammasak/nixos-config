@@ -14,7 +14,8 @@ let
   enrolled = lib.concatStringsSep " " (map lib.toLower cfg.enrolledStations);
 
   # Evicts a station from our own AP through hostapd's control socket, not frame injection. It refuses a MAC that is
-  # not enrolled or not associated here, so it cannot touch a third-party device or a station on anyone else's network.
+  # not enrolled or not currently associated to our AP, so it cannot touch a third-party device or a station on
+  # anyone else's network.
   rfApKick = pkgs.writeShellApplication {
     name = "rf-ap-kick";
     runtimeInputs = with pkgs; [
