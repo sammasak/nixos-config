@@ -222,8 +222,7 @@ def held(lock: pathlib.Path, waits: list[float]) -> Iterator[None]:
 
 # WORK_LOCKS_HELD: a pool slot's nix (modules/workers/execution-pool.nix) would otherwise wait on this light hold, and
 # take light for the build.
-# --no-write-lock-file: a stale flake.lock in the worktree would be rewritten, the tree left dirty (no eval record)
-EVAL = ["env", "WORK_LOCKS_HELD=1", "nix", "eval", "--raw", "--no-write-lock-file"]
+EVAL = ["env", "WORK_LOCKS_HELD=1", "nix", "eval", "--raw"]
 # devenv.nix pushEval's command, import-from-derivation off as there (flake show's default); without the divisor it
 # peaks above the 3.9 GiB the light lane is sized for
 FLAKE_SHOW = ["env", "WORK_LOCKS_HELD=1", "GC_FREE_SPACE_DIVISOR=16", "nix", "flake", "show", "--json", "--all-systems",

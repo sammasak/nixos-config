@@ -246,12 +246,14 @@ pool-merge-check BRANCH:
 [doc("Compare every host's toplevel drvPath at BASE (origin/main) and HEAD; non-zero, naming them, if any differs or fails")]
 [positional-arguments]
 drv-parity *ARGS:
-    python3 scripts/drv_parity.py compare "$@"
+    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
+      python3 scripts/drv_parity.py compare "$@"
 
 [doc("Print every host's toplevel drvPath at REF (HEAD), evaluated, not built; ARGS: [REF] [--skip HOST]...")]
 [positional-arguments]
 drv-paths *ARGS:
-    python3 scripts/drv_parity.py show "$@"
+    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-paths: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
+      python3 scripts/drv_parity.py show "$@"
 
 # The lock decides, not a process name: the gate runs as nixos-qa (`pgrep 'nixos:qa'` misses it), a `flock -o` job
 # under any name. The lock is per physical host, so a guest sees its host's jobs; a holder in another PID namespace

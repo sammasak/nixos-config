@@ -2,15 +2,15 @@
 """scripts/drv_parity.py on a fixture flake with real nix and no nixpkgs: four hosts (one aarch64-linux, whose drvPath
 evaluates on x86 and is never built, and one with a dot in its name) in a git repo whose second commit changes one
 option of one host. Two refs with one tree exit 0 and evaluate each host once, into the eval record, from which a second
-run evaluates no toplevel; the changed host alone is named as differing, on stdout and stderr, with exit 1, as is a host
-added or removed; a host that throws fails the run and is named on both, unless --skip leaves it out; a --skip naming no
-host, an unknown ref and a ref whose host names do not evaluate fail before any toplevel is evaluated; uncommitted
-edits, untracked .nix files, a head behind its base and two refs naming one commit are warned about. Locks: an
-evaluation waits for the heavy lock another process holds, heavy is taken before light and light waited for, listing a
-recorded tree waits on no heavy job, and neither a heavy lock this process holds nor nixos:qa's NIXOS_QA_LOCKED is
-waited on; a TERM or HUP while it waits removes its worktree; a host without the lock files is refused. A ref whose
-input has no flake.lock entry gets none written, so its tree is recorded. show prints every host's drvPath; the time is
-printed on every exit; no worktree is left behind."""
+run evaluates no toplevel; the changed host alone is named as differing, on stdout and stderr, with exit 1, as is a
+host added or removed. A host whose assertions fail exits 1, named with every assertion; one needing
+import-from-derivation fails without building; --skip leaves them out. Exit 2, before any toplevel is evaluated: a
+--skip naming no host, an unknown ref, a ref whose hosts do not list, a ref whose flake.lock does not pin an input, a
+host without the lock files. Uncommitted edits, untracked .nix files, a head behind its base and two refs naming one
+commit are warned about. Locks: a lock another process holds is named and waited for, heavy before light; listing a
+recorded tree waits on no heavy job; neither a heavy lock this process holds, nor a `flock -o` parent's, nor nixos:qa's
+NIXOS_QA_LOCKED is waited on; a TERM or HUP while it waits removes its worktree. show prints only `host drvPath` lines
+on stdout; the time is printed on every exit; no worktree is left behind."""
 
 import contextlib
 import fcntl
@@ -53,7 +53,19 @@ FLAKE = """{
 }
 """
 ALL = {"alpha", "beta", "pi", "x.y"}
-TIME = re.compile(r"^drv-parity: \d+ s in total", re.M)
+# a host failing two assertions, as a NixOS toplevel throws them, and one that would build during evaluation
+FAILING = """{
+  asserts = throw "\\nFailed assertions:\\n- first broke\\n- second broke";
+  ifd.config.system.build.toplevel = import (derivation {
+    name = "ifd"; system = "x86_64-linux"; builder = "/bin/sh"; args = [ "-c" "echo {} > $out" ];
+  });
+}"""
+TIME = re.compile(r"^drv-parity: \d+ s in total", re.MULTILINE)
+HOLD = ("import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print(flush=True); "
+        "time.sleep(int(sys.argv[2]))")
+# drv_parity.main in a process of its own, on the test's lock files: argv[1] the scripts dir, [2:4] the locks, [4:] args
+CHILD = ("import pathlib, sys; sys.path.insert(0, sys.argv[1]); import drv_parity as dp; "
+         "dp.LOCK, dp.LIGHT = map(pathlib.Path, sys.argv[2:4]); sys.exit(dp.main(sys.argv[4:]))")
 failures = 0
 
 
@@ -70,6 +82,23 @@ def run(*argv: str) -> tuple[int, str, str]:
     return rc, out.getvalue(), err.getvalue()
 
 
+def spawn(*argv: str, wrap: tuple[str, ...] = ()) -> subprocess.Popen[str]:
+    return subprocess.Popen([*wrap, sys.executable, "-c", CHILD, str(HERE), str(dp.LOCK), str(dp.LIGHT), *argv],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def until_listed(child: subprocess.Popen[str]) -> str:
+    """child's stderr up to its `listed in` line, or to its end if it exits first (never waits forever)."""
+    assert child.stderr
+    seen = ""
+    while "listed in" not in seen:
+        line = child.stderr.readline()
+        if not line:
+            break
+        seen += line
+    return seen
+
+
 def commit(repo: pathlib.Path, beta: str, extra: str = "{ }") -> None:
     (repo / "flake.nix").write_text(FLAKE.replace('"BETA"', f'"{beta}"').replace("EXTRA", extra))
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
@@ -78,11 +107,9 @@ def commit(repo: pathlib.Path, beta: str, extra: str = "{ }") -> None:
 
 
 @contextlib.contextmanager
-def held_by_another(lock: pathlib.Path, seconds: int = 60) -> Iterator[subprocess.Popen]:
+def held_by_another(lock: pathlib.Path, seconds: int = 60) -> Iterator[subprocess.Popen[bytes]]:
     """lock held by another process, not this one's ancestor, for seconds or until the block ends."""
-    p = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time; f = open(sys.argv[1]); "
-                          "fcntl.flock(f, fcntl.LOCK_EX); print(flush=True); time.sleep(int(sys.argv[2]))", str(lock),
-                          str(seconds)], stdout=subprocess.PIPE)
+    p = subprocess.Popen([sys.executable, "-c", HOLD, str(lock), str(seconds)], stdout=subprocess.PIPE)
     assert p.stdout
     p.stdout.readline()
     try:
@@ -94,7 +121,12 @@ def held_by_another(lock: pathlib.Path, seconds: int = 60) -> Iterator[subproces
 
 def verdicts(out: str) -> dict[str, str]:
     return {m.group(1): m.group(2) for m in re.finditer(r"^(\S+)\s+\S+\s+\S+\s+(same|differs|added|removed|failed)$",
-                                                        out, re.M)}
+                                                        out, re.MULTILINE)}
+
+
+def no_worktree(tmp: pathlib.Path) -> bool:
+    listed = subprocess.run(["git", "worktree", "list"], capture_output=True, text=True, check=True).stdout
+    return len(listed.splitlines()) == 1 and not list(tmp.glob("drv-parity-*"))
 
 
 with tempfile.TemporaryDirectory() as d:
@@ -103,7 +135,7 @@ with tempfile.TemporaryDirectory() as d:
     repo.mkdir()
     os.environ["XDG_STATE_HOME"] = str(tmp / "state")
     (tmp / "t").mkdir()
-    tempfile.tempdir = str(tmp / "t")
+    os.environ["TMPDIR"] = tempfile.tempdir = str(tmp / "t")
     for v in ("NIXOS_EVAL_RECORD", "NIXOS_QA_LOCKED", "HEAVY_LOCK_HELD"):
         os.environ.pop(v, None)
     dp.LOCK, dp.LIGHT = tmp / "heavy.lock", tmp / "light.lock"
@@ -119,7 +151,7 @@ with tempfile.TemporaryDirectory() as d:
     check(verdicts(out) == dict.fromkeys(ALL, "same"), f"every host same, the aarch64 and dotted ones too ({out})")
     check(len(re.findall(r"evaluated in", err)) == 4 and "has the tree of base" in err and "evaluated once" in err,
           f"one tree is evaluated once, one nix process per host ({err})")
-    check(re.search(r"^drv-parity: \d+ s in total \(evaluations: base \d+ s\)$", out, re.M) is not None,
+    check(re.search(r"^drv-parity: \d+ s in total \(evaluations: base \d+ s\)$", out, re.MULTILINE) is not None,
           f"it prints how long it took, once per tree ({out})")
 
     rc, out, err = run("compare", "base", "HEAD")
@@ -140,7 +172,6 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 1 and "uncommitted edits, which are not compared" in err and verdicts(out)["beta"] == "differs",
           f"an uncommitted edit is warned about and not compared ({err})")
     subprocess.run(["git", "checkout", "-q", "flake.nix"], check=True)
-
     rc, out, err = run("compare", "base", "base")
     check(rc == 0 and "base and base are one commit" in err, f"two refs naming one commit are said to be one ({err})")
     (repo / "extra.nix").write_text("{ }")
@@ -148,21 +179,31 @@ with tempfile.TemporaryDirectory() as d:
     check("untracked .nix files, which no ref holds and so are not compared: extra.nix" in err,
           f"an untracked .nix file is named ({err})")
     (repo / "extra.nix").unlink()
+    check(rc == 0 and set(re.findall(r"^(\S+) /nix/store/\S+\.drv$", out, re.MULTILINE)) == ALL
+          and len(out.splitlines()) == len(ALL) and TIME.search(err),
+          f"show prints only `host drvPath` lines on stdout, its summary and time on stderr ({out})")
 
     with held_by_another(dp.LOCK):
         start = time.monotonic()
         rc, out, err = run("show", "base")
     check(rc == 0 and err.count("cached (eval record") == 4 and time.monotonic() - start < 30
-          and "listed in 0 s (after 0 s waiting" in err,
+          and "(after 0 s waiting" in err and f"waiting for {dp.LOCK}" not in err,
           f"listing a recorded tree takes the light lock alone: no wait behind another's heavy one ({err})")
 
     os.environ["NIXOS_EVAL_RECORD"] = "0"
-    with held_by_another(dp.LOCK, 3):
-        rc, out, err = run("show", "base")
-    check(rc == 0 and re.search(r"evaluated in \d+ s \(after [1-9]\d* s waiting for the locks\)", err) is not None,
-          f"an evaluation waits for the heavy lock another process holds ({err})")
+    with held_by_another(dp.LOCK) as holder:
+        child = spawn("show", "base")
+        listed = until_listed(child)
+        time.sleep(1.5)
+        holder.kill()
+        out, err = child.communicate(timeout=120)
+    err = listed + err
+    check(child.returncode == 0 and f"waiting for {dp.LOCK}, held by pid" in err
+          and re.search(r"evaluated in \d+ s \(after [1-9]\d* s waiting for the locks\)", err) is not None,
+          f"a heavy lock another process holds is named, then waited for ({err})")
     with held_by_another(dp.LIGHT) as holder:
         waits: list[float] = []
+
         def take() -> None:
             with dp.locks(True, waits):
                 pass
@@ -185,6 +226,11 @@ with tempfile.TemporaryDirectory() as d:
         rc, out, err = run("show", "base")
     check(rc == 0 and "held by this process or an ancestor already: only the light lock" in err,
           f"heavy held by this process: not taken again, no wait on itself ({err})")
+    child = spawn("show", "base", wrap=("flock", "-o", str(dp.LOCK)))
+    out, err = child.communicate(timeout=120)
+    check(child.returncode == 0 and "held by this process or an ancestor already" in err
+          and f"waiting for {dp.LOCK}" not in err,
+          f"heavy held by a `flock -o` parent: not waited on ({err})")
     with held_by_another(dp.LOCK):
         os.environ["NIXOS_QA_LOCKED"] = "1"
         start = time.monotonic()
@@ -194,40 +240,32 @@ with tempfile.TemporaryDirectory() as d:
           f"under nixos:qa's NIXOS_QA_LOCKED=1 the heavy lock its launcher holds is not waited on ({err})")
     for sig, code in ((signal.SIGTERM, 143), (signal.SIGHUP, 129)):
         with held_by_another(dp.LOCK):
-            child = subprocess.Popen([sys.executable, "-c", "import pathlib, sys; sys.path.insert(0, sys.argv[1]); "
-                                      "import drv_parity as dp; dp.LOCK, dp.LIGHT = map(pathlib.Path, sys.argv[2:4]); "
-                                      "sys.exit(dp.main(['show', 'base']))", str(HERE), str(dp.LOCK), str(dp.LIGHT)],
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                     env=os.environ | {"TMPDIR": str(tmp / "t")})
-            assert child.stderr
-            while "listed in" not in child.stderr.readline():
-                pass
+            child = spawn("show", "base")
+            listed = until_listed(child)
             time.sleep(1)
             child.send_signal(sig)
             out, err = child.communicate(timeout=60)
-        worktrees = subprocess.run(["git", "worktree", "list"], capture_output=True, text=True, check=True).stdout
-        check(child.returncode == code and len(worktrees.splitlines()) == 1
-              and not list((tmp / "t").glob("drv-parity-*")) and TIME.search(out),
-              f"a {sig.name} while waiting on the lock removes the worktree ({child.returncode} {worktrees} {err})")
+        check(child.returncode == code and "listed in" in listed and no_worktree(tmp / "t") and TIME.search(err),
+              f"a {sig.name} while waiting on the lock removes the worktree ({child.returncode} {listed}{err})")
     rc, out, err = run("compare", "base", "HEAD", "--skip", "nosuch")
-    check(rc == 1 and "--skip names no host" in err and "evaluated in" not in err and TIME.search(out),
-          f"a --skip naming no host fails before any toplevel is evaluated, its time printed ({rc} {err})")
+    check(rc == 2 and "--skip names no host" in err and "evaluated in" not in err and TIME.search(out),
+          f"a --skip naming no host exits 2 before any toplevel is evaluated, its time printed ({rc} {err})")
     rc, out, err = run("compare", "base", "no-such-ref")
-    check(rc == 1 and "no-such-ref" in err and "evaluated in" not in err and TIME.search(out),
-          f"an unknown ref fails before any evaluation, its time printed ({rc} {err})")
+    check(rc == 2 and "no-such-ref is not a commit" in err and "listed in" not in err and TIME.search(out),
+          f"an unknown ref exits 2 before any evaluation, its time printed ({rc} {err})")
     os.environ.pop("NIXOS_EVAL_RECORD")
 
-    commit(repo, "BETA-CHANGED", '{ broken = throw "seeded"; }')
+    commit(repo, "BETA-CHANGED", FAILING)
     rc, out, err = run("compare", "HEAD~1", "HEAD")
-    gone = "drv-parity: hosts that did not evaluate:\nbroken: error: seeded\n"
-    check(rc == 1 and verdicts(out).get("broken") == "failed" and gone in out and gone in err,
-          f"a host that does not evaluate fails the run, named with its error on stdout and stderr ({out} {err})")
-    rc, out, err = run("compare", "HEAD~1", "HEAD", "--skip", "broken")
-    check(rc == 0 and "skipped by --skip: broken" in out and "broken" not in verdicts(out),
-          f"--skip leaves it out, said ({rc} {out} {err})")
-    rc, out, err = run("show", "HEAD", "--skip", "broken")
-    check(rc == 0 and set(re.findall(r"^(\S+) /nix/store/\S+\.drv$", out, re.M)) == ALL
-          and "skipped by --skip: broken" in out, f"show prints every host's drvPath but a skipped one ({out})")
+    gone = ("drv-parity: hosts that did not evaluate:\nasserts: error: Failed assertions:\n    - first broke\n"
+            "    - second broke\nifd: error:")
+    check(rc == 1 and verdicts(out).get("asserts") == "failed" and gone in out and gone in err,
+          f"a host failing two assertions exits 1, named with both on stdout and stderr ({out} {err})")
+    check(verdicts(out).get("ifd") == "failed" and "import-from-derivation" in out,
+          f"a host needing import-from-derivation fails, nothing built ({out})")
+    rc, out, err = run("compare", "HEAD~1", "HEAD", "--skip", "asserts", "--skip", "ifd")
+    check(rc == 0 and "skipped by --skip: asserts ifd" in out and not {"asserts", "ifd"} & set(verdicts(out)),
+          f"--skip leaves them out, said ({rc} {out} {err})")
 
     commit(repo, "BETA-CHANGED", '{ gamma = host "x86_64-linux" "GAMMA"; }')
     rc, out, err = run("compare", "HEAD~2", "HEAD")
@@ -241,8 +279,8 @@ with tempfile.TemporaryDirectory() as d:
     (repo / "flake.nix").write_text("{ outputs = ")
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "unparsable"], check=True)
     rc, out, err = run("compare", "HEAD~1", "HEAD")
-    check(rc == 1 and "HEAD: listing nixosConfigurations failed: error:" in err and "evaluated in" not in err
-          and "same" not in out, f"a ref whose hosts do not list fails, no table ({rc} {out} {err})")
+    check(rc == 2 and "HEAD: listing nixosConfigurations failed: error:" in err and "evaluated in" not in err
+          and "same" not in out, f"a ref whose hosts do not list exits 2, no table ({rc} {out} {err})")
 
     dep, unlocked = tmp / "dep", tmp / "unlocked"
     dep.mkdir()
@@ -255,19 +293,14 @@ with tempfile.TemporaryDirectory() as d:
                    check=True)
     os.chdir(unlocked)
     rc, out, err = run("show", "HEAD")
-    again = run("show", "HEAD")
-    check(rc == 0 and "evaluated in" in err and "not recorded" not in err and again[0] == 0
-          and again[2].count("cached (eval record") == 4,
-          f"a ref with no flake.lock for its input writes none: its tree is recorded ({err} {again[2]})")
+    check(rc == 2 and "listing nixosConfigurations failed" in err and "lock file" in err and "evaluated in" not in err,
+          f"a ref whose flake.lock does not pin its input exits 2, its input not resolved now ({rc} {err})")
     os.chdir(repo)
 
     dp.LIGHT = tmp / "absent.lock"
     rc, out, err = run("show", "base")
-    check(rc == 1 and "refused" in err and "cached" not in err, f"a host without the lock files is refused ({err})")
-
-    worktrees = subprocess.run(["git", "worktree", "list"], capture_output=True, text=True, check=True).stdout
-    check(len(worktrees.splitlines()) == 1, f"no worktree is left behind ({worktrees})")
-    check(not list((tmp / "t").glob("drv-parity-*")), "no worktree directory is left behind")
+    check(rc == 2 and "refused" in err and "cached" not in err, f"a host without the lock files exits 2 ({err})")
+    check(no_worktree(tmp / "t"), "no worktree or its directory is left behind")
 
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)
