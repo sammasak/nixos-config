@@ -15,6 +15,14 @@ let
   user = profile.username;
   inherit (dev.paths) home creds;
   onGithub = i: i.egress.github.repos != [ ];
+  segments = p: lib.filter (s: s != "" && s != ".") (lib.splitString "/" (toString p));
+  sshDir = segments (dirOf dev.paths.clientKey);
+  reachesSshDir =
+    p:
+    let
+      s = segments p;
+    in
+    lib.elem ".." s || lib.lists.hasPrefix s sshDir || lib.lists.hasPrefix sshDir s;
   ownRefs = i: i.egress.github.ownRefs or null != null;
   refsHeld = lib.filter ownRefs (lib.attrValues dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
@@ -212,8 +220,8 @@ let
     };
   };
   monitoringFrom = lib.all (m: lib.elem hostName m.listener.from) (lib.attrValues monitoring);
-  # Caddy matches the decoded path and the upstream reads the raw one: an escape, dot segment or doubled slash in the
-  # path is refused. The query string is passed as it is.
+  # Caddy matches the decoded path and the upstream reads the raw one: an escape, dot segment, doubled slash or
+  # backslash in the path is refused. The query string is passed as it is.
   refuseOddPath = ''
     @odd vars_regexp {http.request.orig_uri} ^[^?]*(%|//|\\|/\.\.?(/|\?|$))
     handle @odd {
@@ -526,13 +534,13 @@ let
         pkgs.bc
       ];
       programs = {
-        # a pre-push gate runs for minutes with the connection idle, and GitHub drops it
+        # an outbound ssh session idle for minutes (a long gate) is otherwise dropped by the far end
         ssh.extraConfig = "ServerAliveInterval 15\nServerAliveCountMax 200\n";
         gnupg.agent.enable = lib.mkForce false;
         dconf.enable = lib.mkForce false;
       };
       # Headless, reached over ssh from the host's Herdr: no session server, no firewall behind the veth, no gpg-agent
-      # in front of the ssh key; the weekly repo-sweep would reclaim the agent's own clones.
+      # (programs above); the weekly repo-sweep would reclaim the agent's own clones.
       home-manager.users.${user} = {
         systemd.user = {
           services.herdr.Install.WantedBy = lib.mkForce [ ];
@@ -1111,8 +1119,8 @@ in
     ]
     ++ lib.optionals (dev.instances != { }) [
       {
-        assertion = !lib.elem dev.paths.clientKey (lib.attrValues dev.credentials);
-        message = "sam.workers: services.devEnvironments.credentials binds the host user's private SSH key, which no instance gets; GitHub goes through egress.github.";
+        assertion = !lib.any reachesSshDir (lib.attrValues dev.credentials);
+        message = "sam.workers: a services.devEnvironments.credentials path is, or holds, the host user's ~/.ssh, whose private key no instance gets; GitHub goes through egress.github.";
       }
       {
         assertion = lib.all (i: !onGithub i || !lib.elem "gh-hosts.yml" i.credentials) (
