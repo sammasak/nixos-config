@@ -1,7 +1,6 @@
-# The edge's site for each admitted ingress name and black-pi's scrape of each app's metrics, from `admit`'s output
-# alone. Every value written into the Caddyfile is one a type bounds (app name, DNS label, HTTP path, auth enum)
-# or the store path checked below, so an app cannot place a directive. An auth other than public imports the edge's
-# own snippet of that name (edge.nix's extraConfig, as chat and grafana do); admission refuses one the edge lacks.
+# The edge's sites and black-pi's app scrapes from `admit`'s output alone. Every value written into the Caddyfile is
+# type-bounded or the store path checked below, so an app cannot place a directive; a non-public auth imports the
+# edge's snippet of that name (edge.nix's extraConfig), and admission refuses one the edge lacks.
 {
   lib,
   facts,
@@ -41,7 +40,6 @@ let
   metricsPath = n: "/apps/${n}/metrics";
 in
 rec {
-  # services.caddy.virtualHosts entries, shaped as edge.nix's
   virtualHosts = lib.mapAttrs (_: s: {
     useACMEHost = facts.domain;
     extraConfig = body s.n s.a s.auth;

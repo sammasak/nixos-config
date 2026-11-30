@@ -1,5 +1,3 @@
-# Imported by flake-modules/nixos-configurations.nix and modules/core/system.nix and exposed as `sam.userConfig`.
-
 {
   lukas = {
     git = {
