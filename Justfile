@@ -61,7 +61,8 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # warning. The deploy-rs client and each evaluation run in nixwork, a system unit as this user in the
 # nix-daemon's slice and budget: in user.slice the sessions' memory left a 4 GiB evaluation too little and the
 # slice's OOM killer ended it. It gets the working directory, PATH, ssh agent and nix variables; its output
-# and exit status are deploy-rs's, and Ctrl-C stops it. lenovo is a loopback
+# and exit status are deploy-rs's, and Ctrl-C stops it. Every step reads /dev/null, not the terminal: ssh reads its stdin
+# eagerly, so a deploy run in the background from a terminal would stop on SIGTTIN. lenovo is a loopback
 # self-push. msi: only Mon-Fri ~09:00-21:00. The Pis build their own closure:
 # black-pi takes hours on a cache miss, so run it in zellij. The check after
 # deploy-rs runs whatever deploy-rs returned, and the recipe keeps deploy-rs's
@@ -85,7 +86,7 @@ deploy HOST:
       if [ -n "$ungated" ] && [ "${DEPLOY_UNGATED:-}" != 1 ]; then \
         echo "deploy: refused, $ungated: no gate checked this tree; commit and merge (then git fetch), or DEPLOY_UNGATED=1 to break glass" >&2; exit 1; fi; \
       [ -z "$ungated" ] || echo "WARNING: DEPLOY_UNGATED: deploying a tree no gate checked ($ungated)" >&2
-    start=$SECONDS; sha=$(git rev-parse --short HEAD); log=$(mktemp); recorded=0; \
+    exec </dev/null; start=$SECONDS; sha=$(git rev-parse --short HEAD); log=$(mktemp); recorded=0; \
       rec() { recorded=1; pkgs/platform-record/platform_record.py deploy node={{HOST}} result="$1" seconds=$((SECONDS - start)) \
         rolled_back="${2:-0}" units_restarted="${3:-0}" failed_units="${4:-unknown}" sha="$sha"; }; \
       target=""; drained=0; undrain() { [ "$drained" = 1 ] || return 0; drained=0; \
@@ -145,9 +146,9 @@ deploy HOST:
 [doc("Show the units a deploy of HOST would stop, restart, reload or start, and its closure diff")]
 dry-activate HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
-    SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{nixwork}}
+    exec </dev/null; SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{nixwork}}
     {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
-    top=$({{nixwork}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
+    exec </dev/null; top=$({{nixwork}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); \
       rc=0; out=$(ssh -o StrictHostKeyChecking=yes "deploy@$target" sudo "$top/bin/switch-to-configuration" dry-activate 2>&1) || rc=$?; \
       diff=0; ssh -o StrictHostKeyChecking=yes "deploy@$target" nix store diff-closures /run/current-system "$top" || diff=$?; \
@@ -159,7 +160,7 @@ dry-activate HOST:
 [doc("Realise HOST's system.checks where its deploy builds, and print per check: built, or substituted and the signatures it carries")]
 checks HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
-    scripts/system-checks.sh {{HOST}} {{nixwork}}
+    exec </dev/null; scripts/system-checks.sh {{HOST}} {{nixwork}}
 
 # Boot the runtime-host role in QEMU (tests/runtime-host-role-vm.nix); BREAK=1
 # runs the copy with Home Manager's activation broken, which must fail. The plain

@@ -47,6 +47,8 @@ case "$*" in
 esac""",
     # the target has exec-pool-drain only as the pool fixture, whatever this host's PATH holds
     "bin/ssh": """echo "ssh $*" >> "$LOG"; shift 3
+# STDIN_PROBE: a line on this ssh's stdin, which a real ssh forwards eagerly, is logged; the post-deploy check's is its script
+case "$*" in "bash -s"*) ;; *) [ -z "${STDIN_PROBE:-}" ] || ! IFS= read -r -t 1 line || echo "ssh read stdin: $line" >> "$LOG" ;; esac
 case "$*" in "bash -s"*) flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "post-deploy shared=free" >> "$LOG" \
   || echo "post-deploy shared=held" >> "$LOG" ;; esac
 [ "$*" != "command -v exec-pool-drain" ] || [ -x "$FIX/bin/exec-pool-drain" ] || exit 1
@@ -76,11 +78,11 @@ esac""",
 
 
 def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, justfile=ROOT / "Justfile", pool=False,
-        during=None, **env):
+        during=None, stdin=None, **env):
     """shadow: the activation's report on the target (None: there is none); check_script: the post-deploy check's text;
     runtime: XDG_RUNTIME_DIR, where the deploy locks are (default: a fresh one); pool: the target has exec-pool-drain,
     whose `wait` exits DRAIN_WAIT_RC; during: called with the stub log's path and the recipe's process (its own
-    process group) while the recipe runs."""
+    process group) while the recipe runs; stdin: text on the recipe's stdin (default: the test's own)."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         for rel, body in STUBS.items():
@@ -98,13 +100,14 @@ def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, j
             drain.chmod(0o755)
         (tmp / "log").touch()
         proc = subprocess.Popen([shutil.which("just"), "--justfile", str(justfile), "--working-directory", str(tmp),
-                                 recipe, host], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                                 recipe, host], stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                 env=dict(os.environ, PATH=f"{tmp / 'bin'}:{env.pop('PATH', os.environ['PATH'])}",
                                          FIX=str(tmp), XDG_RUNTIME_DIR=str(runtime or tmp), LOG=str(tmp / "log"),
                                          SHADOWED_USER_UNITS=str(tmp / "shadowed-user-units"), **env))
         if during:
             during(tmp / "log", proc)
-        out = proc.communicate()[0]
+        out = proc.communicate(stdin)[0]
         return proc.returncode, out, (tmp / "log").read_text()
 
 
@@ -297,6 +300,14 @@ check("ssh -o StrictHostKeyChecking=yes deploy@target sudo " in log and "/top/bi
       and "diff-closures /run/current-system" in log,
       "dry-activate: it reruns on the node's hostname through the deploy user's sudo, then the closure diff")
 check("would restart" not in out, "dry-activate: a passing rerun stays quiet: deploy-rs already printed its output")
+
+typed = "typed meanwhile\n" * 200
+for recipe, kw in (("deploy", {"pool": True}), ("dry-activate", {})):
+    rc, out, log = run(recipe, stdin=typed, STDIN_PROBE="1", **kw)
+    read = [l for l in log.splitlines() if l.startswith("ssh read stdin")]
+    check(rc == 0 and log.count("\nssh ") >= 2 and not read,
+          f"{recipe}: no ssh reads the recipe's stdin, so a run in the background from a terminal is not stopped on "
+          f"SIGTTIN ({len(read)} read, rc {rc})")
 
 rc, out, log = run("checks")
 check(rc == 0 and "system-checks toplevel=0 acer-swift scripts/nixwork_run.py" in log,

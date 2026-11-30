@@ -1,6 +1,7 @@
 # A host's memory budget, stated once (nixos-config#354): its RAM, the hard caps of the units that can grow without
 # bound, and the floors of the services that must keep answering, applied to the units here. Evaluation fails when
-# every MemoryMax on the host's services and slices, set here or by any module, plus the floors exceeds the RAM.
+# every MemoryMax on the host's services and slices, set here or by any module, plus the floors exceeds the RAM; a
+# service in a slice with a sized cap counts through its slice.
 # The kernel, page tables and the zram store are in no cgroup and not in the sum: the budget says what is left for them.
 { config, lib, ... }:
 let
