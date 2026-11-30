@@ -10,16 +10,21 @@ in
     ../core/always-on.nix
   ];
 
-  # Delivers nix_access_token, and claude_oauth_token when the host has devTools or a claude worker.
-  sam.hostSecrets.enable = true;
+  sam = {
+    # Delivers nix_access_token, and claude_oauth_token when the host has devTools or a claude worker.
+    hostSecrets.enable = true;
 
-  # What an environment builds here, the other hosts download (modules/core/store-cache.nix).
-  sam.storeCache.enable = true;
+    # What an environment builds here, the other hosts download (modules/core/store-cache.nix).
+    storeCache.enable = true;
 
-  sam.cliTools.nixAudit.enable = true;
+    cliTools.nixAudit.enable = true;
 
-  # The relay and environments' telemetry only: host sessions keep their Claude settings (docs/native-otel-canary.md).
-  sam.claude.telemetry.enable = false;
+    # The relay and environments' telemetry only: host sessions keep their Claude settings (docs/native-otel-canary.md).
+    claude.telemetry.enable = false;
+
+    # lenovo's native ntfy on its LAN port, not the public name: pages must not need acer's Caddy
+    workers.ntfyUrl = lib.mkDefault config.sam.fleet.pageUrl;
+  };
 
   # An agent that is talked into it reaches the internet, not the LAN or this host (DNS excepted).
   services.devEnvironments.blockedNetworks = [
@@ -29,34 +34,37 @@ in
     "169.254.0.0/16"
   ];
 
-  # A guest may override max-jobs and cores per build, so CPUQuota holds the 2 x 2 bound; MemoryMax fails a build, never the host's services.
-  nix.settings = {
-    max-jobs = 2;
-    cores = 2;
-    min-free = lib.mkDefault (15 * 1024 * 1024 * 1024);
-    max-free = lib.mkDefault (40 * 1024 * 1024 * 1024);
-  };
-  systemd.services.nix-daemon.serviceConfig = {
-    MemoryHigh = "4G";
-    MemoryMax = "6G";
-    CPUQuota = "400%";
+  nix = {
+    # A guest may override max-jobs and cores per build, so CPUQuota holds the 2 x 2 bound; MemoryMax fails a build, never the host's services.
+    settings = {
+      max-jobs = 2;
+      cores = 2;
+      min-free = lib.mkDefault (15 * 1024 * 1024 * 1024);
+      max-free = lib.mkDefault (40 * 1024 * 1024 * 1024);
+    };
+
+    # No catch-up run at boot, while the services and workers start.
+    gc.persistent = false;
+    optimise.persistent = false;
   };
 
-  # lenovo's native ntfy on its LAN port, not the public name: pages must not need acer's Caddy
-  sam.workers.ntfyUrl = lib.mkDefault config.sam.fleet.pageUrl;
+  systemd = {
+    # Without this unit time-sync.target is reached on an unsynchronised clock and a reset RTC fires every calendar timer when NTP steps it.
+    additionalUpstreamSystemUnits = [ "systemd-time-wait-sync.service" ];
+
+    services = {
+      systemd-time-wait-sync.wantedBy = [ "sysinit.target" ];
+      nix-daemon.serviceConfig = {
+        MemoryHigh = "4G";
+        MemoryMax = "6G";
+        CPUQuota = "400%";
+      };
+      nix-optimise.after = [ "nix-gc.service" ];
+    };
+  };
 
   # Headless, Stylix has nothing to theme and its Home Manager half can fail an activation.
   stylix.enable = lib.mkForce desktop;
-
-  # Without this unit time-sync.target is reached on an unsynchronised clock and a reset RTC fires every calendar timer when NTP steps it.
-  systemd.additionalUpstreamSystemUnits = [ "systemd-time-wait-sync.service" ];
-  systemd.services.systemd-time-wait-sync.wantedBy = [ "sysinit.target" ];
-
-  # No catch-up run at boot, while the services and workers start.
-  nix.gc.persistent = false;
-  nix.optimise.persistent = false;
-
-  systemd.services.nix-optimise.after = [ "nix-gc.service" ];
 
   # NetworkManager.conf is its restart trigger and a restart drops wifi: keep it, sysctl and modules-load the same with zero or more environments (modules/workers/core.nix).
   networking.nat.enable = true;
