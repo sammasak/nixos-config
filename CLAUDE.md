@@ -324,7 +324,7 @@ either side is only reported.
   `openFirewall` included). The serving module takes its port from its listener
   (`config.sam.fleet.listeners.<name>.port`), so a new listener is that one entry plus the module.
 - **Unfree is opt-in**: `nixpkgs.config.allowUnfree` is `false`. Adding an unfree package means adding its name to `allowUnfreePredicate` in `core/system.nix` (antigravity-cli, claude-code, open-webui, unrar, and on asus the NVIDIA driver and the CUDA runtime ollama-cuda needs); otherwise eval fails and names it. Redistributable firmware is unaffected (separate nixpkgs knob).
-- **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` force `nix.settings.trusted-users = [ "root" ]`. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
+- **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` set `sam.trustedNixUser.enable = false`, and `core/users.nix` then fails evaluation if any `trusted-users` entry (the user, `@` one of its groups, `*`) still trusts the login user. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
 - **stateVersion**: Set to `25.11` in `core/system.nix`.
 - **Check reporting**: every session reply states the minutes of each check it ran and what any failure caught; an
   escape gets a row in goals.md's Check tuning section and a narrow check, not a longer gate.
