@@ -21,7 +21,7 @@ in
     efiSupport = true;
     useOSProber = false;
     configurationLimit = 5;
-    # mkForce: grub.nix adds a /boot entry for any device, "nodev" included; another device installs GRUB to a disk.
+    # mkForce: grub.nix adds a /boot entry for any device; a device other than "nodev" pulls in BIOS GRUB.
     mirroredBoots = lib.mkForce [
       {
         path = "/boot-nix";
