@@ -1,8 +1,8 @@
 # The hosts table: one entry per nixosConfigurations output and deploy-rs node (hosts-option.nix).
 {
   configurations.nixos = {
-    # deploy-rs is only ever invoked from lenovo itself, so lenovo's own deploy is a loopback self-push, used to
-    # prove the sudo/magic-rollback path before it is ever trusted against acer-swift, which has no BMC.
+    # deploy-rs runs from lenovo alone, so lenovo's own deploy is a loopback self-push: it proves the sudo and
+    # magic-rollback path before acer-swift, which has no BMC, depends on it.
     lenovo = { hostDir = "lenovo-21CB001PMX"; roles = [ "base" "laptop" "homelab-server" ]; deploy = { hostname = "localhost"; remoteBuild = false; }; };
 
     # remoteBuild: lenovo, memory-constrained, has crashed building these closures; acer's

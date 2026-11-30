@@ -1,7 +1,6 @@
-# The shipping rules as black-pi's Prometheus loads them (modules/homelab/monitoring/rules/shipping.nix from the policy file): every metric they,
-# the Shipping dashboard and the policy name is emitted or recorded (scripts/shipping-names.py), and a seeded unknown
-# name in a rule and in a panel fails it; promtool runs the cases in modules/homelab/monitoring/rules/tests/shipping/,
-# whose inputs and times are sized for the policy values pinned below.
+# The shipping rules as black-pi's Prometheus loads them: every metric they, the Shipping dashboard and the policy name
+# is emitted or recorded (scripts/shipping-names.py), and a seeded unknown name in a rule or a panel fails. promtool
+# runs modules/homelab/monitoring/rules/tests/shipping/, whose inputs and times fit the policy values pinned below.
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) black-pi;

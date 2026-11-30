@@ -1,9 +1,6 @@
-# The local-inference benchmark (pkgs/llm-bench, nixos-config#493): the harness as a package, and two checks.
-# gpu-telemetry-exporter runs asus's exporter command, seeded with a driver, against a fake nvidia-smi that answers as the
-# 595 driver does: the exporter refuses a field it does not know at start, and the metric names the scorecard and the
-# dashboard read must appear. Whether the real driver accepts every field shows only live, after #492.
-# llm-bench-scorecard renders a fixture result to rules and runs promtool on them: exact series, a missing value gives
-# none, and a label outside the declared sets fails evaluation.
+# The local-inference benchmark (pkgs/llm-bench) and two checks. gpu-telemetry-exporter runs asus's exporter command
+# against a fake nvidia-smi answering as the 595 driver: the names the scorecard and dashboard read must appear.
+# llm-bench-scorecard renders a fixture to rules for promtool; a label outside the declared sets fails evaluation.
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) asus-b460m;
@@ -15,14 +12,14 @@ let
           {
             homelab.gpuTelemetry.enable = true;
             services.xserver.videoDrivers = [ "nvidia" ];
-            # mkDefault: #492's own choice for asus wins
+            # mkDefault: asus's own choice wins
             hardware.nvidia.open = lib.mkDefault true;
             nixpkgs.config.allowUnfreePredicate = lib.mkForce (_: true);
           }
         )
       ];
     }).config;
-  # once asus sets the fact itself (after #492), the check reads its own driver and flags, not the seed's
+  # once asus sets the fact itself, the check reads its own driver and flags, not the seed's
   gpuHost = if asus-b460m.config.homelab.gpuTelemetry.enable then asus-b460m.config else seeded;
   exec = gpuHost.systemd.services.prometheus-nvidia-gpu-exporter.serviceConfig.ExecStart;
   smi = "${gpuHost.hardware.nvidia.package.bin}/bin/nvidia-smi";

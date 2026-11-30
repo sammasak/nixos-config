@@ -1,8 +1,6 @@
-# acer's queue PostgreSQL for msi's runner (homelab.execPool.remoteRunners, on for acer), evaluated only: off, no TCP,
-# no host rule and no password unit, but the role migration 0004 grants to; on, the role's password from sops by
-# LoadCredential, one scram rule for msi's address and the exec_pool_runner role, bound to acer's fleet address at the
-# exec-pool-db listener's port, which acer's firewall admits from msi alone; each wrong remote role fails its assertion.
-# msi's runner logs in there with the same password, and drains its running attempt before its 21:00 poweroff.
+# acer's queue PostgreSQL for msi's runner (homelab.execPool.remoteRunners), evaluated only. Off: no TCP, host rule or
+# password unit. On: the sops password by LoadCredential, one scram rule for msi and exec_pool_runner, bound to acer's
+# fleet address at the exec-pool-db listener's port (msi alone admitted). A wrong remote role fails its assertion.
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;

@@ -1,7 +1,6 @@
-# App manifest admission and rendering (lib/app-manifest) over its fixtures, against the facts only host evaluations
-# give: the names the edge serves, the snippets it defines and each host's sops secret names; sam.fleet itself it reads
-# lib-only. The rendered sites are validated by caddy beside the edge's own snippet text, the scrape by promtool.
-# It also type-checks apps/registry.json and its bent cases through pins.nix, without fetching a source.
+# lib/app-manifest admission and rendering over its fixtures, against facts only host evaluations give (edge names and
+# snippets, sops secret names); caddy validates the sites beside the edge's snippets, promtool the scrape. It also
+# type-checks apps/registry.json and its bent cases through pins.nix, without fetching a source.
 { config, lib, ... }:
 let
   systems = map (c: c.config) (lib.attrValues config.flake.nixosConfigurations);

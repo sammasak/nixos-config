@@ -4,7 +4,7 @@
     { pkgs, system, ... }:
     let
       src = inputs.rf-proto;
-      # exactly what the parity check reads: a whole-repo source would give it a new drvPath on every change (#502)
+      # exactly what the parity check reads: a whole-repo source would give it a new drvPath on every change
       paritySrc = lib.fileset.toSource {
         root = ../.;
         fileset = lib.fileset.unions [
@@ -14,7 +14,7 @@
           ../scripts/rf-beacons-table.sh
         ];
       };
-      # the Rust beacon table of sammasak/rf-proto (slice 6, #42): reads a capture file only, opens no
+      # the Rust beacon table of sammasak/rf-proto: reads a capture file only, opens no
       # interface, captures and sends nothing. The crate is zero-dependency; its own tests run in its repo.
       rfBeaconsRs = pkgs.rustPlatform.buildRustPackage {
         pname = "rf-beacons-rs";
@@ -37,8 +37,8 @@
     in
     {
       packages.rf-beacons-rs = rfBeaconsRs;
-      # #42 DoD ("replicates behavior … with captured baseline and tests"): the Rust table must equal the
-      # one rf:beacons prints (tshark + scripts/rf-beacons-table.sh) on this repo's crafted fixtures
+      # the Rust table must equal the one rf:beacons prints (tshark + scripts/rf-beacons-table.sh) on this repo's
+      # crafted fixtures
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         rf-beacons-parity =
           pkgs.runCommand "rf-beacons-parity"

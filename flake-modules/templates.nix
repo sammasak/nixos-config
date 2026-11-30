@@ -1,7 +1,6 @@
 # `dev-init` stamps these into repos that lack a devenv; each template
 # carries flake.nix + .envrc so one init wires both the shell and direnv.
-{ ... }:
-{
+_: {
   flake.templates = {
     rust = {
       path = ../templates/rust;

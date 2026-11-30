@@ -1,7 +1,6 @@
-# Every installed Claude agent adapter, on each host of the system and each of its worker guests, may name its contract
-# and jq files only in its own store closure: a `~/` checkout or a relative `agents/...` path is absent in a guest or at
-# another revision on a host. The unpinned adapters and one naming a store path without its context are the seeded
-# failures. Its `cd <skills checkout> && devenv tasks run` command form is not checked: devenv needs a checkout.
+# Every installed Claude agent adapter, on each host and worker guest, may name its contract and jq files only in its
+# own store closure: a `~/` checkout or relative `agents/...` path is absent in a guest or another revision. The seeded
+# failures are unpinned adapters and a store path without context; the `cd <checkout> && devenv tasks run` form is not.
 {
   config,
   lib,
@@ -9,10 +8,9 @@
   ...
 }:
 let
-  # The adapters as modules/programs/cli/claude-code/skills.nix writes them for a system, read from that module
-  # without Home Manager: even home.file's names pull in stylix, which imports from a derivation the flake check
-  # refuses. An adapter another module writes is not seen. Its homes are the ones fleetHome
-  # (flake-modules/nixos-configurations.nix) gives skills.nix to, on devTools: keep the two in step.
+  # The adapters modules/programs/cli/claude-code/skills.nix writes, read without Home Manager (home.file's names pull
+  # in stylix, an import from derivation the flake check refuses), so another module's adapter is unseen. Its homes are
+  # those fleetHome (flake-modules/nixos-configurations.nix) gives skills.nix on devTools: keep the two in step.
   adaptersOf =
     os:
     lib.optionals os.sam.profile.devTools (

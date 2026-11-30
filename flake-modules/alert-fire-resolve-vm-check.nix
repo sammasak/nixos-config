@@ -1,8 +1,6 @@
-# Prometheus rule to Alertmanager to ntfy, firing and then resolved. Two VMs on the production addresses: black-pi's
-# Alertmanager configuration and alerting block verbatim, and ntfy with lenovo's settings, read back through its poll
-# API. The synthetic rules cover a full page, one with no runbook or query, an oversized summary, a summary ending in
-# a colon (also sent once more without the payload's YAML guard, which ntfy must refuse) and an info twin that must
-# reach Alertmanager and no one else. Nothing leaves the VMs.
+# Prometheus rule to Alertmanager to ntfy, firing then resolved, in two VMs on the production addresses: black-pi's
+# Alertmanager config verbatim and ntfy with lenovo's settings, read back by poll. The synthetic rules cover what ntfy
+# must deliver or refuse, and an info twin that must reach Alertmanager and no one else. Nothing leaves the VMs.
 { config, lib, ... }:
 let
   blackPi = config.flake.nixosConfigurations.black-pi.config;
