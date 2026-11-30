@@ -1002,27 +1002,50 @@ let
   ];
   # the pre-push hook's fast set: no nix fmt (it evaluates the flake and may build the formatter)
   pushLints = lints ++ [ secretsVerify ];
-  # the ruff lines of the pushed tree's package.nix check phase, so a line its build refuses fails the push; read at
-  # run time, as devenvFresh keys only the devenv files. --isolated: the build sees no repo ruff config
-  scheduledGateLint =
-    gate "nixos-lint-scheduled-gate"
+  # every pkgs/<name> given (none: every one) whose package.nix calls ruff, its lines run as its build runs them, so a
+  # line the build refuses fails the push; read at run time, as devenvFresh keys only the devenv files. The ruff is
+  # the pushed flake.lock's nixpkgs one, which package.nix takes from pkgs (the overlay does not override it).
+  # --isolated: the build sees no repo ruff config
+  pkgsRuffLint =
+    gate "nixos-lint-pkgs-ruff"
       (with pkgs; [
-        ruff
+        nix
         gnugrep
+        gnused
+        util-linux
       ])
       ''
-        [ -e pkgs/scheduled-gate/package.nix ] || { echo "nixos-lint-scheduled-gate: no pkgs/scheduled-gate/package.nix, nothing to lint"; exit 0; }
-        cd pkgs/scheduled-gate
-        mapfile -t lines < <(grep -E '^[[:space:]]*ruff check ' package.nix || true)
-        # any other shape of a ruff call (an interpolated ruff, a chained command) would go unlinted, so it refuses
-        mapfile -t calls < <(grep -E 'ruff[^[:space:]]* check' package.nix || true)
-        if [ "''${#lines[@]}" -eq 0 ] || [ "''${#lines[@]}" -ne "''${#calls[@]}" ]; then
-          echo "nixos-lint-scheduled-gate: pkgs/scheduled-gate/package.nix has ''${#calls[@]} ruff check call(s), ''${#lines[@]} of them a plain 'ruff check' line, so the push cannot lint as its build does" >&2
-          exit 1
-        fi
-        for line in "''${lines[@]}"; do
-          read -ra argv <<<"$line"
-          ruff check --isolated "''${argv[@]:2}"
+        [ "$#" -gt 0 ] || set -- pkgs/*/
+        ruff=""
+        for dir in "$@"; do
+          dir=''${dir%/}
+          [ -e "$dir/package.nix" ] || continue
+          # comments first (a trailing backslash does not continue one), then a backslash-continued call is one line
+          text=$({ grep -vE '^[[:space:]]*#' "$dir/package.nix" || true; } | sed -e ':a' -e '/\\$/{N;s/\\\n//;ta}')
+          # any ruff word with a check (or --check) after it: options first, interpolated, chained or quoted
+          mapfile -t calls < <(grep -E '(^|[^[:alnum:]_-])ruff([^[:alnum:]_.-].*)?[[:space:]-]check([^[:alnum:]_-]|$)' <<<"$text" || true)
+          [ "''${#calls[@]}" -gt 0 ] || continue
+          mapfile -t lines < <(grep -E '^[[:space:]]*ruff[[:space:]]+check[[:space:]]' <<<"$text" || true)
+          if [ "''${#lines[@]}" -ne "''${#calls[@]}" ]; then
+            echo "nixos-lint-pkgs-ruff: $dir/package.nix has ''${#calls[@]} ruff check call(s), ''${#lines[@]} of them a plain 'ruff check' line, so the push cannot lint as its build does" >&2
+            exit 1
+          fi
+          if [ -z "$ruff" ]; then
+            # its build is an evaluation: the light lane, taken here so a package without ruff never waits for it
+            start=$SECONDS lock=()
+            [ -n "''${WORK_LOCKS_HELD:-}" ] || [ ! -e /run/work-locks/light-work.lock ] || lock=(flock -o -w 900 /run/work-locks/light-work.lock)
+            ruff=$(WORK_LOCKS_HELD=1 "''${lock[@]}" nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#ruff^out') || {
+              echo "nixos-lint-pkgs-ruff: no ruff from the flake.lock's nixpkgs (light-work.lock held over 900 s, or its build failed)" >&2
+              exit 1
+            }
+            ruff=$ruff/bin/ruff
+            echo "nixos-lint-pkgs-ruff: ruff ready after $((SECONDS - start)) s, light-work.lock wait included"
+          fi
+          echo "nixos-lint-pkgs-ruff: $dir: ''${#lines[@]} ruff line(s)"
+          for line in "''${lines[@]}"; do
+            read -ra argv <<<"$line"
+            (cd "$dir" && "$ruff" check --isolated "''${argv[@]:2}")
+          done
         done
       '';
   # the push's one evaluation: the flake check's nix flake show, import-from-derivation off, so an output that
@@ -1412,9 +1435,9 @@ let
   # documentation (docs/ or a top-level *.md) since origin/main gets the lints, plus the tests that read a changed doc
   # (a scripts/test-* names it: CLAUDE.md, docs/ssh-host-keys.md). A tree a manual full gate passed (scripts/qa-green.sh
   # records it in the clone's git dir with the gate executable and the system generation, as tests run its tools), or
-  # it plus documentation, gets the lints. A push changing pkgs/scheduled-gate/, or with no merge-base, also gets that
-  # package's ruff lint (scheduledGateLint). Nothing else is keyed: a flaky green, an age key or the caller's PATH are
-  # not re-sampled until the record is deleted (nixos-qa-green). Everything else, no merge-base and a nested *.md
+  # it plus documentation, gets the lints. A push changing a pkgs/<name>/ gets that package's ruff lint
+  # (pkgsRuffLint), one with no merge-base or changing flake.lock every package's. Nothing else is keyed: a flaky
+  # green, an age key or the caller's PATH are not re-sampled until the record is deleted (nixos-qa-green). Everything else, no merge-base and a nested *.md
   # (deployable config) included, gets the fast set and owes the full gate, which never runs here.
   qaPush =
     gate "nixos-qa-push"
@@ -1483,11 +1506,15 @@ let
         trim "$gitdir/nixos-qa-times" 2000
         t=$SECONDS
         ${run pushLints}
-        # no merge-base: changed paths are unknown, so it runs
-        if [ -z "$base" ] || [ -n "$(git diff --no-renames --name-only "$base" HEAD -- pkgs/scheduled-gate/)" ]; then
-          ${lib.getExe scheduledGateLint}
-        fi
         ${lightHeld}
+        # every package with no merge-base (the changed paths are unknown) or a flake.lock change (it moves their ruff);
+        # -z: a quoted non-ASCII path would not match
+        if [ -z "$base" ] || ! git diff --quiet "$base" HEAD -- flake.lock; then
+          ${lib.getExe pkgsRuffLint}
+        else
+          mapfile -d "" -t pkg_dirs < <(git diff -z --no-renames --name-only "$base" HEAD -- pkgs/ | grep -zoE '^pkgs/[^/]+/' | sort -zu || true)
+          [ "''${#pkg_dirs[@]}" -eq 0 ] || ${lib.getExe pkgsRuffLint} "''${pkg_dirs[@]}"
+        fi
         # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again
         if ${lib.getExe evalRecord} flake-show >/dev/null; then
           r=cached light_run=0 light_wait=0
@@ -1780,8 +1807,8 @@ in
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
     "nixos:fmt-check" =
       task "nix fmt -- --ci: the flake's formatter fails on any file it would change (and rewrites it)" fmtCheck;
-    "nixos:lint-scheduled-gate" =
-      task "pkgs/scheduled-gate's ruff lines from its check phase; the push runs it when that directory changes" scheduledGateLint;
+    "nixos:lint-pkgs-ruff" =
+      task "Every pkgs/<name> package.nix's ruff lines, run as its build runs them under the flake.lock's ruff; the push runs it for the pkgs/<name> it changes, for every one when it changes flake.lock" pkgsRuffLint;
     "nixos:secrets-verify" =
       task "Decrypt-check wifi credentials (skips without an age key)" secretsVerify;
     "nixos:nvim-check" = task "Build lenovo's nvim and start the generated config headless" nvimCheck;

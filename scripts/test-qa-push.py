@@ -48,7 +48,7 @@ LIGHT_HELD = textwrap.dedent(lh.group(1)).replace("''${", "\0d").replace("${pkgs
 
 def render(qa, lints, gen, docs, fresh, push_lints, ev, record, light, evrec, sg_lint):
     """The hook as writeShellApplication would build it, with qa (its store path keys a green), the lints, the push's
-    lints and eval, the record helper, the doc readers' tests, the devenv-fresh guard, pkgs/scheduled-gate's ruff lint and
+    lints and eval, the record helper, the doc readers' tests, the devenv-fresh guard, the pkgs/<name> ruff lint and
     /run/current-system replaced."""
     if re.search(r"\bdate\b", BODY):
         sys.exit("FAIL (scripts/test-qa-push.py): qaPush reads the clock: every push gets the fast set at any hour")
@@ -56,7 +56,7 @@ def render(qa, lints, gen, docs, fresh, push_lints, ev, record, light, evrec, sg
             .replace("${lib.getExe devenvFresh}", str(fresh)).replace("${run pushLints}", str(push_lints))
             .replace("${lib.getExe pushEval}", str(ev)).replace("${pushEval.name}", "nixos-push-eval")
             .replace("${lib.getExe record}", str(record)).replace("${lib.getExe evalRecord}", str(evrec))
-            .replace("${lib.getExe scheduledGateLint}", str(sg_lint))
+            .replace("${lib.getExe pkgsRuffLint}", str(sg_lint))
             .replace("${lightHeld}", LIGHT_HELD.replace("/run/work-locks/light-work.lock", str(light))))
     left = re.findall(r"\$\{[^}]*\}", text)
     if left:
@@ -79,8 +79,9 @@ with tempfile.TemporaryDirectory() as t:
     # the devenv-fresh guard (devenvFresh, tested on its own below): refuses when DEVENV_STALE is set
     push_lints = t / "push-lints"
     push_lints.write_text(f'#!/usr/bin/env bash\necho PUSHLINTS >> "{log}"\nexit "${{PUSHLINT_RC:-0}}"\n')
-    sg_lint = t / "scheduled-gate-lint"
-    sg_lint.write_text(f'#!/usr/bin/env bash\necho RUFF >> "{log}"\nexit "${{RUFF_RC:-0}}"\n')
+    # logs RUFF:<each argument>, one word, so a verdict names the pkgs/<name> dirs it was handed
+    sg_lint = t / "pkgs-ruff-lint"
+    sg_lint.write_text(f'#!/usr/bin/env bash\necho "RUFF$([ "$#" -eq 0 ] || printf \':%s\' "$@")" >> "{log}"\nexit "${{RUFF_RC:-0}}"\n')
     ev = t / "push-eval"
     light = t / "light-work.lock"
     light.touch()
@@ -129,6 +130,11 @@ with tempfile.TemporaryDirectory() as t:
         return git("rev-parse", "HEAD", cwd=cwd)
 
     def verdict(seen):
+        ruff = [w for w in seen if w.startswith("RUFF")]
+        seen = ["RUFF" if w.startswith("RUFF") else w for w in seen]
+        return _verdict(seen).replace("RUFF", ruff[0]) if ruff else _verdict(seen)
+
+    def _verdict(seen):
         return ("FULL" if "FULL" in seen else "LINTS" if seen == ["LINTS"] else "FAST" if seen == ["PUSHLINTS", "EVAL"]
                 else "FAST+RUFF" if seen == ["PUSHLINTS", "RUFF", "EVAL"] else "PUSHLINTS+RUFF" if seen == ["PUSHLINTS", "RUFF"]
                 else "PUSHLINTS" if seen == ["PUSHLINTS"] else "LINTS+" + " ".join(seen[2:]) if seen[:2] == ["LINTS", "DOCTESTS"] else f"?{seen}")
@@ -149,7 +155,8 @@ with tempfile.TemporaryDirectory() as t:
     git("init", "-q", "-b", "main", str(repo), cwd=t)
     git("remote", "add", "origin", str(bare))
     base = commit({"flake.nix": "1\n", "NOTES.md": "r\n", "docs/a.md": "a\n", "docs/keys.md": "k\n",
-                   "scripts/test-keys.py": "open('docs/keys.md')\n", "modules/x/notes.md": "n\n"}, "base")
+                   "scripts/test-keys.py": "open('docs/keys.md')\n", "modules/x/notes.md": "n\n",
+                   "pkgs/wmediumd/package.nix": "w\n"}, "base")
     git("push", "-q", "origin", "main")
     git("fetch", "-q", "origin")
     git("switch", "-qc", "work")
@@ -254,13 +261,29 @@ with tempfile.TemporaryDirectory() as t:
     case("DRc the same plus a code change is the fast set", commit({"flake.nix": "dr\n"}, "and code"), "FAST")
     git("switch", "-qc", "sg", base)
     sg = commit({"pkgs/scheduled-gate/scheduled_gate.py": "x\n"}, "scheduled-gate code")
-    case("SG a change under pkgs/scheduled-gate/: the fast set and its ruff lint", sg, "FAST+RUFF")
-    case("SGf its ruff lint failing fails the push before the eval", sg, "PUSHLINTS+RUFF(rc=1)", RUFF_RC="1")
+    case("SG a change under pkgs/scheduled-gate/: the fast set and its ruff lint", sg, "FAST+RUFF:pkgs/scheduled-gate/")
+    case("SGf its ruff lint failing fails the push before the eval", sg, "PUSHLINTS+RUFF:pkgs/scheduled-gate/(rc=1)", RUFF_RC="1")
+    case("SGp two more packages and pkgs/default.nix: each changed pkgs/<name> once, default.nix none",
+         commit({"pkgs/heavy-lock/heavy_lock.py": "x\n", "pkgs/scorecard/scorecard.py": "x\n", "pkgs/default.nix": "d\n",
+                 "pkgs/scheduled-gate/scheduled_gate.py": "y\n"}, "more packages"),
+         "FAST+RUFF:pkgs/heavy-lock/:pkgs/scheduled-gate/:pkgs/scorecard/")
+    git("switch", "-qc", "sgd", base)
+    git("rm", "-q", "pkgs/wmediumd/package.nix")
+    git("commit", "-qm", "drop wmediumd")
+    case("SGd a branch deleting a package still hands it over (the lint skips a missing package.nix)",
+         git("rev-parse", "HEAD"), "FAST+RUFF:pkgs/wmediumd/")
+    git("switch", "-qc", "sgo", base)
+    case("SGo a change to pkgs/default.nix alone hands the lint no package", commit({"pkgs/default.nix": "o\n"}, "overlay"), "FAST")
+    git("switch", "-qc", "sgl", base)
+    case("SGl a flake.lock change moves the lint's ruff, so every package", commit({"flake.lock": "{}\n"}, "bump"), "FAST+RUFF")
+    git("switch", "-qc", "sgq", base)
+    case("SGq a non-ASCII package dir reaches the lint unquoted", commit({"pkgs/f\u00f6o/x.py": "x\n"}, "quoted"),
+         "FAST+RUFF:pkgs/f\u00f6o/")
     git("switch", "-qc", "goals", base)
     case("SGn a goals.md change runs no ruff lint", commit({"goals.md": "g\n"}, "goals"), "LINTS")
     case("SGc nor does a code change elsewhere", commit({"flake.nix": "g\n"}, "goals and code"), "FAST")
     git("switch", "-q", "--orphan", "nomb")
-    case("SGm no merge-base with origin/main: the changed paths are unknown, so the ruff lint runs",
+    case("SGm no merge-base with origin/main: the changed paths are unknown, so the ruff lint runs on every package",
          commit({"flake.nix": "m\n"}, "unrelated history"), "FAST+RUFF")
     git("switch", "-q", "main")
 
@@ -373,14 +396,14 @@ with tempfile.TemporaryDirectory() as t:
     rec = records.read_text()
     check(re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=\d+ wait_seconds=0 result=fail sha={n[:7]}\n", rec),
           f"WE a failed push eval records its failed step and no owed gate ({rec!r})")
-    holder = subprocess.Popen(["flock", str(light), "sleep", "2"])
+    holder = subprocess.Popen(["flock", str(light), "sleep", "5"])
     while subprocess.run(["flock", "-n", str(light), "true"], check=False).returncode == 0:
         time.sleep(0.05)
     records.write_text("")
     case("LW the push eval waits for a held light lock", n, "FAST")
     holder.wait()
     step = records.read_text().partition("\n")[0]
-    check(re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=[01] wait_seconds=[123] result=pass sha={n[:7]}", step),
+    check(re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=[01] wait_seconds=[1-5] result=pass sha={n[:7]}", step),
           f"LW seeded: its record counts the wait apart from the run ({step!r})")
     records.write_text("")
     case("LH under a caller's light hold", n, "FAST", WORK_LOCKS_HELD="1")
@@ -558,50 +581,111 @@ if fm and bm:
           "qaPush hands devenvFresh the checkout it was entered from, before it moves into the pushed worktree")
 
 
-# scheduledGateLint on its own: the ruff lines of pkgs/scheduled-gate/package.nix as written, under a ruff that logs
-sm = re.search(r"\n  scheduledGateLint =\s+gate\s+\"nixos-lint-scheduled-gate\".*?''\n(.*?)\n *'';\n", src, re.S)
-check(sm is not None, "scheduledGateLint found in devenv.nix")
+# pkgsRuffLint on its own, over every pkgs/<name>/package.nix as written, under a nix whose build of ruff prints a ruff
+# that logs where it ran and with what
+sm = re.search(r"\n  pkgsRuffLint =\s+gate\s+\"nixos-lint-pkgs-ruff\".*?''\n(.*?)\n *'';\n", src, re.S)
+check(sm is not None, "pkgsRuffLint found in devenv.nix")
 if sm:
     sbody = textwrap.dedent(sm.group(1)).replace("''${", "${")
-    check(re.findall(r"\$\{(?!#?lines|#?calls|argv)[^}]*\}", sbody) == [], "scheduledGateLint has no Nix interpolation")
-    pkg = (ROOT / "pkgs/scheduled-gate/package.nix").read_text()
-    want = [["check", "--isolated", *ln.split()[2:]] for ln in pkg.splitlines() if ln.strip().startswith("ruff check ")]
+    check(sbody.count("/run/work-locks/light-work.lock") == 2, "pkgsRuffLint takes the light lock by its one path")
+    check(re.findall(r"\$\{(?!#?lines|#?calls|argv|dir%|lock\[|WORK_LOCKS_HELD:-)[^}]*\}", sbody) == [], "pkgsRuffLint has no Nix interpolation")
+    # its ruff is nixpkgs#ruff from the pushed flake.lock, the one package.nix gets from pkgs while no overlay sets it
+    for f in ("flake-modules/overlays.nix", "pkgs/default.nix"):
+        check(not re.search(r"\bruff\b", (ROOT / f).read_text()), f"{f} does not override ruff, so nixpkgs#ruff is pkgs.ruff")
+    pkgs = {d.name: (d / "package.nix").read_text() for d in sorted((ROOT / "pkgs").iterdir()) if (d / "package.nix").exists()}
+    want = {n: [["check", "--isolated", *ln.split()[2:]] for ln in text.splitlines() if ln.strip().startswith("ruff check ")]
+            for n, text in pkgs.items()}
+    want = {n: w for n, w in want.items() if w}
+    six = {"nixos-textfile", "alert-investigations", "heavy-lock", "scorecard", "platform-record", "exec-pool-push-filter"}
+    check(six | {"scheduled-gate"} <= set(want), f"every package whose build runs ruff is found from its package.nix ({sorted(want)})")
+    NIX_ARGS = ["build", "--no-link", "--print-out-paths", "--inputs-from", ".", "nixpkgs#ruff^out"]
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
+        (t / "ruffpkg/bin").mkdir(parents=True)
+        (t / "ruffpkg/bin/ruff").write_text(
+            f'#!/usr/bin/env bash\nprintf "%s %s\\n" "${{PWD#{t}/pkgs/}}" "$*" >> "{t}/ruff-log"\nexit "${{RUFF_RC:-0}}"\n')
         (t / "bin").mkdir()
-        (t / "bin/ruff").write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{t}/ruff-log"\nexit "${{RUFF_RC:-0}}"\n')
-        (t / "bin/ruff").chmod(0o755)
-        (t / "pkgs/scheduled-gate").mkdir(parents=True)
-        (t / "lint.sh").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + sbody + "\n")
+        # the nix build as it runs: its arguments, then whether the light lock is held and its WORK_LOCKS_HELD
+        (t / "light.lock").touch()
+        (t / "bin/nix").write_text(
+            f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{t}/nix-log"\n'
+            f'{{ flock -n "{t}/light.lock" true && echo free || echo held; echo "${{WORK_LOCKS_HELD:-}}"; }} | paste -sd" " >> "{t}/nix-lock"\n'
+            f'echo "{t}/ruffpkg"\nexit "${{NIX_RC:-0}}"\n')
+        for f in (t / "ruffpkg/bin/ruff", t / "bin/nix"):
+            f.chmod(0o755)
+        (t / "lint.sh").write_text("#!/usr/bin/env bash\nset -euo pipefail\n"
+                                   + sbody.replace("/run/work-locks/light-work.lock", str(t / "light.lock")) + "\n")
 
-        def lint_run(package, **extra):
-            pk = t / "pkgs/scheduled-gate/package.nix"
-            pk.unlink(missing_ok=True)
-            pk.parent.rmdir()
-            if package is not None:
-                pk.parent.mkdir()
-                pk.write_text(package)
+        def lint_run(*dirs, change=None, **extra):
+            """the lint on a tree holding every package.nix, change mapping one name to its text (None: no dir)"""
+            subprocess.run(["rm", "-rf", str(t / "pkgs")], check=True)
+            for n, text in {**pkgs, **(change or {})}.items():
+                if text is not None:
+                    (t / "pkgs" / n).mkdir(parents=True)
+                    (t / "pkgs" / n / "package.nix").write_text(text)
             (t / "ruff-log").write_text("")
-            r = subprocess.run(["bash", str(t / "lint.sh")], cwd=t, capture_output=True, text=True,
+            (t / "nix-log").write_text("")
+            (t / "nix-lock").write_text("")
+            r = subprocess.run(["bash", str(t / "lint.sh"), *dirs], cwd=t, capture_output=True, text=True,
                                env={**os.environ, "PATH": f"{t}/bin:{os.environ['PATH']}", **extra})
-            return r.returncode, [ln.split() for ln in (t / "ruff-log").read_text().splitlines()], r.stderr
-        rc, ran, err = lint_run(pkg)
-        check(rc == 0 and len(want) == 2 and ran == want,
-              f"SL the package's two ruff lines run as its check phase has them, plus --isolated ({rc}, {ran}, {err.strip()})")
-        rc, ran, _ = lint_run(pkg, RUFF_RC="1")
+            ran = [(ln.split()[0], ln.split()[1:]) for ln in (t / "ruff-log").read_text().splitlines()]
+            return r.returncode, ran, [ln.split() for ln in (t / "nix-log").read_text().splitlines()], r.stderr
+        for n, w in want.items():
+            rc, ran, nix, err = lint_run(f"pkgs/{n}/")
+            check(rc == 0 and ran == [(n, a) for a in w] and nix == [NIX_ARGS],
+                  f"SL {n}: its {len(w)} ruff line(s) run in its dir with its flags plus --isolated, under nixpkgs#ruff ({rc}, {ran}, {nix}, {err.strip()})")
+        check((t / "nix-lock").read_text() == "held 1\n", f"SL its nix build runs under the light lock ({(t / 'nix-lock').read_text()!r})")
+        lint_run("pkgs/heavy-lock", WORK_LOCKS_HELD="1")
+        check((t / "nix-lock").read_text() == "free 1\n",
+              f"SL with WORK_LOCKS_HELD (a caller holds it) the lock is not taken again ({(t / 'nix-lock').read_text()!r})")
+        (t / "light.lock").unlink()
+        rc, ran, _, _ = lint_run("pkgs/heavy-lock")
+        check(rc == 0 and len(ran) == 2 and (t / "nix-lock").read_text() == "free 1\n",
+              f"SL a host without the light lock builds ruff unlocked ({rc}, {(t / 'nix-lock').read_text()!r})")
+        (t / "light.lock").touch()
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", NIX_RC="1")
+        check(rc == 1 and ran == [] and "no ruff from the flake.lock's nixpkgs" in err,
+              f"SL seeded: a failed ruff build fails the lint, naming it ({rc}, {err.strip()})")
+        rc, ran, nix, err = lint_run()
+        check(rc == 0 and ran == [(n, a) for n, w in want.items() for a in w] and nix == [NIX_ARGS],
+              f"SL no argument: every package's ruff lines, ruff built once ({rc}, {len(ran)} run(s), {nix}, {err.strip()})")
+        bare = [n for n in pkgs if n not in want]
+        rc, ran, nix, _ = lint_run(*(f"pkgs/{n}/" for n in bare))
+        check(bare and rc == 0 and ran == [] and nix == [],
+              f"SL a package with no ruff in its build ({', '.join(bare)}) selects none, and builds no ruff ({rc}, {ran}, {nix})")
+        hl = pkgs["heavy-lock"]
+        first = [ln for ln in hl.splitlines() if ln.strip().startswith("ruff check ")][0]
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", RUFF_RC="1")
         check(rc == 1 and len(ran) == 1, f"SL seeded: ruff refusing the first line fails the lint ({rc}, {ran})")
-        rc, ran, err = lint_run(pkg.replace("ruff check", "${lib.getExe ruff} check"))
+        opts = first + "\n" + first.replace("ruff check --no-cache", "ruff --no-cache check")
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, opts)})
+        check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
+              f"SL seeded: a ruff call with options before check is counted, so the lint refuses it ({rc}, {err.strip()})")
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("ruff check", "${lib.getExe ruff} check")})
         check(rc == 1 and ran == [] and "2 ruff check call(s), 0 of them" in err,
               f"SL seeded: a check phase whose ruff lines it cannot read fails, not passes ({rc}, {err.strip()})")
-        second = [ln for ln in pkg.splitlines() if "--select" in ln][0]
-        rc, ran, err = lint_run(pkg.replace(second, second.replace("ruff check", "cd . && ruff check")))
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first.replace("ruff check", "cd . && ruff check"))})
         check(rc == 1 and ran == [] and "2 ruff check call(s), 1 of them" in err,
               f"SL seeded: one ruff line in another shape fails the lint, not just that line unlinted ({rc}, {err.strip()})")
-        rc, ran, _ = lint_run(pkg.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py'))
-        check(rc == 0 and ran[1][-3:] == ['"E,F"', "*.py", "scheduled_gate.py"],
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    ruff \\\n      check --select B heavy_lock.py")})
+        check(rc == 0 and ran[0] == ("heavy-lock", ["check", "--isolated", "--select", "B", "heavy_lock.py"]),
+              f"SL a ruff call continued on the next line is one call, linted as the shell joins it ({rc}, {ran}, {err.strip()})")
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    ruff format --check heavy_lock.py")})
+        check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
+              f"SL seeded: a ruff format --check is counted, so the lint refuses it ({rc}, {err.strip()})")
+        for shape in ('checkPhase = "ruff check";', "preCheck = ''ruff check'';", "ruff check; pytest"):
+            rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    " + shape)})
+            check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
+                  f"SL seeded: a call ending at a quote or ; is counted ({shape}: {rc}, {err.strip()})")
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # a note \\\n" + first)})
+        check(rc == 0 and len(ran) == 2, f"SL a comment ending in a backslash does not swallow the next line's call ({rc}, {ran})")
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # ruff check runs here\n" + first)})
+        check(rc == 0 and len(ran) == 2, f"SL a comment line naming ruff check is no call ({rc}, {ran}, {err.strip()})")
+        rc, ran, _, _ = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py')})
+        check(rc == 0 and ran[1][1][-3:] == ['"E,F"', "*.py", "heavy_lock.py"],
               f"SL quotes and globs reach ruff literally, never through a shell ({ran})")
-        rc, ran, _ = lint_run(None)
-        check(rc == 0 and ran == [], f"SL a tree without pkgs/scheduled-gate has nothing to lint ({rc}, {ran})")
+        rc, ran, nix, _ = lint_run("pkgs/heavy-lock/", change={"heavy-lock": None})
+        check(rc == 0 and ran == [] and nix == [], f"SL a package the push deletes has nothing to lint ({rc}, {ran})")
 
 
 # The flake check (flakeCheck in devenv.nix) refuses to run on lenovo when a check is a VM test (it has a driver,

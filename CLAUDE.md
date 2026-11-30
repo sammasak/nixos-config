@@ -20,7 +20,7 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #               worktree, at any hour: the lints, secrets-verify and nixos-push-eval (the flake check's
 #               `nix flake show --all-systems`, import-from-derivation off, ~90 s: no check's derivation, no build;
 #               its own gate-step record; skipped, result=cached, for a tree whose flake show passed before under the
-#               same nix for this user: scripts/eval_record.py, NIXOS_EVAL_RECORD=0 reads none). It prints `full QA not run for <sha>, owed to the scheduled gate on main`
+#               same nix for this user: scripts/eval_record.py, NIXOS_EVAL_RECORD=0 reads none), plus, for each pkgs/<name>/ changed (every one without a merge base or with a flake.lock change), the ruff lines its package.nix runs (`nixos:lint-pkgs-ruff`). It prints `full QA not run for <sha>, owed to the scheduled gate on main`
 #               and records `gate … result=owed mode=fast`: never a pass, no green tree; `just qa-owed` lists them.
 #               Lints only when everything changed since origin/main is docs/ or a top-level *.md, plus the
 #               tests whose scripts/test-* names a changed file; also lints only for a tree a full gate passed here
