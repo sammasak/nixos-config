@@ -15,29 +15,32 @@ let
   );
   host = config.networking.hostName;
   window = (config.sam.fleet.hosts.${host} or { power = null; }).power;
-  edge =
-    name:
+  day = "(Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
+  clock = "([01][0-9]|2[0-3]):([0-5][0-9])";
+  parse =
+    edge: shape: regex:
     let
-      m = builtins.match "([^ ]+) ([01][0-9]|2[0-3]):([0-5][0-9])" window.${name};
+      m = builtins.match regex window.${edge};
+      n = lib.length m;
     in
     if m == null then
-      throw "modules/core/automation.nix: sam.fleet.hosts.${host}.power.${name} is \"${window.${name}}\"; the GC and optimise slots need it as \"<days> HH:MM\"."
+      throw "modules/core/automation.nix: sam.fleet.hosts.${host}.power.${edge} is \"${window.${edge}}\"; the GC and optimise slots read it as ${shape}."
     else
       {
-        days = lib.elemAt m 0;
-        minute = lib.toIntBase10 (lib.elemAt m 1) * 60 + lib.toIntBase10 (lib.elemAt m 2);
+        days = lib.head m;
+        minute = lib.toIntBase10 (lib.elemAt m (n - 2)) * 60 + lib.toIntBase10 (lib.elemAt m (n - 1));
       };
-  wake = edge "wake";
-  off = edge "off";
-  mid = (wake.minute + off.minute) / 2;
+  wake = parse "wake" "\"<weekdays> HH:MM\", e.g. \"Mon-Fri 08:30\"" "(${day}([-,]${day})*) ${clock}";
+  off = parse "off" "\"[<days> ]HH:MM\"" "(.* )?${clock}";
   inWindow =
-    date:
+    thirds: date:
+    let
+      t = wake.minute + (off.minute - wake.minute) * thirds / 3;
+    in
     if off.minute <= wake.minute then
-      throw "modules/core/automation.nix: ${host}'s power window crosses midnight; the GC and optimise slots fall in its middle on the wake days."
+      throw "modules/core/automation.nix: ${host}'s power window crosses midnight; the GC and optimise slots fall inside it on its wake days."
     else
-      "${wake.days} ${date}${
-        lib.fixedWidthNumber 2 (mid / 60)
-      }:${lib.fixedWidthNumber 2 (lib.mod mid 60)}";
+      "${wake.days} ${date}${lib.fixedWidthNumber 2 (t / 60)}:${lib.fixedWidthNumber 2 (lib.mod t 60)}";
 in
 {
   assertions = [
@@ -49,13 +52,13 @@ in
 
   nix.gc = {
     automatic = true;
-    dates = lib.mkDefault (if window == null then "monthly" else inWindow "*-*-01..07 ");
+    dates = lib.mkDefault (if window == null then "monthly" else inWindow 1 "*-*-01..07 ");
     options = lib.mkDefault "--delete-older-than 30d";
   };
 
   nix.optimise = {
     automatic = true;
-    dates = lib.mkDefault (if window == null then [ "weekly" ] else [ (inWindow "") ]);
+    dates = lib.mkDefault (if window == null then [ "weekly" ] else [ (inWindow 2 "") ]);
   };
 
   systemd = {

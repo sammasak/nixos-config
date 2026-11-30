@@ -346,7 +346,7 @@ let
               }
             ];
           in
-          (builtins.tryEval (builtins.deepSeq c.nix.gc.dates c.nix.gc.dates)).success;
+          (builtins.tryEval (builtins.deepSeq [ c.nix.gc.dates c.nix.optimise.dates ] true)).success;
         msiPower = lenovo.sam.fleet.hosts.msi-ms7758.power;
       in
       {
@@ -359,6 +359,8 @@ let
           asIs = storeSlotsWith msiPower;
           acrossMidnight = storeSlotsWith (msiPower // { off = "Mon-Fri 07:00"; });
           noDays = storeSlotsWith (msiPower // { wake = "08:30"; });
+          everyDay = storeSlotsWith (msiPower // { wake = "*-*-* 08:30"; });
+          seconds = storeSlotsWith (msiPower // { off = "Mon-Fri 21:00:00"; });
         };
         # each host's systemd-shutdown hooks: name -> the script's store path, which the probe realises
         shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;

@@ -131,7 +131,7 @@ first.
 
 ## Automation
 
-No host upgrades itself: every host asserts `system.autoUpgrade` off, so it changes only through `just deploy HOST`. By default every host runs garbage collection monthly and optimises the store weekly; the Pis (weekly, 7-day retention, in `modules/hardware/pi-sd-image.nix`) and msi-ms7758 override the GC schedule. The defaults are in `modules/core/automation.nix`.
+No host upgrades itself: every host asserts `system.autoUpgrade` off, so it changes only through `just deploy HOST`. By default every host runs garbage collection monthly and optimises the store weekly; a host with a fleet power window (`sam.fleet.hosts.<host>.power`: msi-ms7758, asus-b460m) does both inside the window on its wake days instead, and the Pis collect weekly with 7-day retention (`modules/hardware/pi-sd-image.nix`). The defaults are in `modules/core/automation.nix`.
 
 ## Adding a New Host
 
