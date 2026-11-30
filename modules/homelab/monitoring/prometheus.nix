@@ -13,7 +13,7 @@ let
   inherit (config.sam.fleet) hosts listeners;
   cfg = config.services.prometheus;
   domain = "sammasak.dev";
-  site = name: "https://${name}.${domain}";
+  siteUrl = name: "https://${name}.${domain}";
   me = config.networking.hostName;
   address = hosts.${me}.address;
   at = port: "${address}:${toString port}";
@@ -58,30 +58,29 @@ let
       }
       // lib.optionalAttrs h.sleeps { sleeps = "true"; };
     }) (lib.filterAttrs (name: _: listeners ? "${job}-${name}") hs);
+  rulesDir = builtins.readDir ./rules;
   plainRuleFiles = lib.mapAttrsToList (f: _: ./rules + "/${f}") (
     lib.filterAttrs (
       f: type:
-      type == "regular"
-      && lib.hasSuffix ".yaml" f
-      && !(builtins.pathExists (./rules + "/${lib.removeSuffix ".yaml" f}.nix"))
-    ) (builtins.readDir ./rules)
+      type == "regular" && lib.hasSuffix ".yaml" f && !(rulesDir ? "${lib.removeSuffix ".yaml" f}.nix")
+    ) rulesDir
   );
   blackbox = cfg.exporters.blackbox;
   # the public names as a browser reaches them, through Caddy on acer. Authentik's Postgres has no exporter, so a
   # dead Postgres shows as AppDown on auth.
   probes = {
     https_2xx = [
-      (site "auth")
-      (site "grafana")
-      "${site "ntfy"}/v1/health"
-      (site "herman")
+      (siteUrl "auth")
+      (siteUrl "grafana")
+      "${siteUrl "ntfy"}/v1/health"
+      (siteUrl "herman")
     ];
     # the ingress serves /v1 alone, behind a project key
-    https_2xx_401 = [ "${site "llm-gateway"}/v1/models" ];
+    https_2xx_401 = [ "${siteUrl "llm-gateway"}/v1/models" ];
     # forward auth sends a browser without a session to Authentik
-    https_302_auth = [ (site "chat") ];
+    https_302_auth = [ (siteUrl "chat") ];
     # Caddy admits black-pi; without a bearer token Alloy refuses
-    https_401_405 = [ "${site "otlp"}/v1/logs" ];
+    https_401_405 = [ "${siteUrl "otlp"}/v1/logs" ];
   };
   probeJob = job_name: static_configs: {
     inherit job_name static_configs;
@@ -162,7 +161,7 @@ in
                 fail_if_header_not_matches = [
                   {
                     header = "Location";
-                    regexp = "^${lib.escapeRegex (site "auth")}/";
+                    regexp = "^${lib.escapeRegex (siteUrl "auth")}/";
                   }
                 ];
               };

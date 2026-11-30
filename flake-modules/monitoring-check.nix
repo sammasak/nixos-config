@@ -15,8 +15,6 @@ let
     (msi-ms7758.extendModules {
       modules = serverModules ++ [ ../modules/homelab/monitoring/grafana.nix ];
     }).config;
-  rulesDir = builtins.readDir ../modules/homelab/monitoring/rules;
-  ruleSources = lib.attrNames (removeAttrs rulesDir [ "tests" ]);
   failing = builtins.filter (a: !a.assertion) seeded.assertions;
   # a check switched off upstream or here would leave this derivation green and unchecked
   checksOn =
@@ -40,9 +38,13 @@ let
         .scrape_configs
     );
   probedSites = lib.unique (
-    lib.concatMap (u: lib.toList (builtins.match "https://([^/]+).*" u)) (
-      lib.concatMap (c: c.targets) (targetsOf "blackbox")
-    )
+    map (
+      u:
+      let
+        m = builtins.match "https://([^/]+).*" u;
+      in
+      if m == null then u else lib.head m
+    ) (lib.concatMap (c: c.targets) (targetsOf "blackbox"))
   );
   servedSites = lib.filter (n: !lib.hasInfix "*" n && !lib.hasInfix "://" n) (
     lib.attrNames
@@ -74,6 +76,11 @@ let
       (builtins.fromJSON (
         builtins.unsafeDiscardStringContext black-pi.config.services.prometheus.configText
       )).rule_files;
+  loadedNames = map (f: builtins.substring 33 (-1) (baseNameOf f)) loadedRules;
+  unloadedRules = lib.filter (
+    f: !lib.elem (lib.removeSuffix ".nix" (lib.removeSuffix ".yaml" f) + ".yaml") loadedNames
+  ) (lib.attrNames (lib.filterAttrs (_: t: t != "directory") rulesDir));
+  rulesDir = builtins.readDir ../modules/homelab/monitoring/rules;
   ruleArg =
     f:
     let
@@ -289,14 +296,8 @@ in
           && !unenabled.services.grafana.enable
           && !(unenabled.sops.secrets ? "grafana/admin_user")
         ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
-        assert lib.assertMsg
-          (lib.all (
-            f:
-            lib.elem (lib.removeSuffix ".nix" (lib.removeSuffix ".yaml" f) + ".yaml") (
-              map (r: builtins.substring 33 (-1) (baseNameOf r)) loadedRules
-            )
-          ) ruleSources)
-          "monitoring-check: a file in modules/homelab/monitoring/rules is not loaded as <name>.yaml: ${toString ruleSources}";
+        assert lib.assertMsg (unloadedRules == [ ])
+          "monitoring-check: modules/homelab/monitoring/rules holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules}";
         assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)
           "monitoring-check: the blackbox job probes ${toString probedSites}, the edge serves ${toString servedSites}";
         assert lib.assertMsg (
