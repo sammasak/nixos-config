@@ -46,13 +46,13 @@ closed issues.
 
 | # | Issue or PR | Host | Done when | Serves |
 |---|-------------|------|-----------|--------|
-| 1 | [#879](https://github.com/sammasak/nixos-config/issues/879) | none (read-only, the failing node's journal) | the unit failed since 29 Nov 23:16 UTC is named and fixed, or the alert resolves with a receipt; its investigation died on the weekly usage limit | 3, alerts say what to do |
+| 1 | [#879](https://github.com/sammasak/nixos-config/issues/879), PR [#976](https://github.com/sammasak/nixos-config/pull/976) (merged 30 Nov) | acer | #976 runs on acer after the next night batch and NodeSystemdUnitFailed resolves (`cleanup-hm-backups` no longer walks podman's store); then close #879 | 3, alerts say what to do |
 | 2 | Owed deploys (below), [#949](https://github.com/sammasak/nixos-config/pull/949) | msi, asus | msi-ms7758 and asus-b460m run current main with a clean post-deploy check; then asus's RGB lights read off after its next 21:00 power-off | 1, the platform runs what main says |
 | 3 | [#14](https://github.com/sammasak/nixos-config/issues/14) | lenovo | AdGuard's scoped DNS ports (#878) answer a tailnet query and refuse one from outside; then close it. Oldest open issue (3 Oct) | "DNS stays up" |
-| 4 | [#903](https://github.com/sammasak/nixos-config/issues/903), [#827](https://github.com/sammasak/nixos-config/issues/827) | acer | memory pressure lands on the slot that grows, not on the shared 9 GiB slice; kills per busy hour on acer fall (10 in the night of 26 to 27 Nov) | 2, long work survives |
-| 5 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 8 | acer | a finished session whose branch has no pull request is flagged on the pool's session report | 2, agents stay visible |
+| 4 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 8 | acer | a finished session whose branch has no pull request is flagged on the pool's session report | 2, agents stay visible |
+| 5 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 9 | acer | the v0.1 acceptance script runs in a VM and prints PASS, FAIL or UNTESTED per criterion | 2, a runtime trusted with long work |
 | 6 | [#898](https://github.com/sammasak/nixos-config/issues/898) | acer | devenv's state is kept per slot across turns, so a turn's first warm-up is warm (the 30 Nov reading: the Nix caches alone did not move it); or #898 closes with that note | 2, long work on any slot |
-| 7 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 9 | acer | the v0.1 acceptance script runs in a VM and prints PASS, FAIL or UNTESTED per criterion | 2, a runtime trusted with long work |
+| 7 | [#903](https://github.com/sammasak/nixos-config/issues/903), [#827](https://github.com/sammasak/nixos-config/issues/827) | acer | memory pressure lands on the slot that grows, not on the shared 9 GiB slice; kills per busy hour on acer fall (10 in the night of 26 to 27 Nov) | 2, long work survives |
 | 8 | draft PR [#972](https://github.com/sammasak/nixos-config/pull/972), [#971](https://github.com/sammasak/nixos-config/issues/971) | acer | a Codex session parks and resumes the same native session on another slot through a live canary, with the checkpoint criterion of 29 Nov settled on #971 | 2, work continues on any host |
 | 9 | [#624](https://github.com/sammasak/nixos-config/issues/624) | none | each firing alert has a delivered receipt with its cause; the investigations of 27 and 28 Nov that ended "no report after 180 minutes" get a reason | 3, alerts are few and say what to do |
 | 10 | [#625](https://github.com/sammasak/nixos-config/issues/625) | acer | Shunt kept or removed on acer pool1 from its per-arm cost and turn series (the 2 Dec decision) | 3, judged on the running system |
@@ -67,7 +67,8 @@ closed issues.
 | 19 | paddock PR [35](https://github.com/sammasak/paddock/pull/35), PR [38](https://github.com/sammasak/paddock/pull/38) (track [#33](https://github.com/sammasak/paddock/issues/33)) | acer | PR 35's 8/10 findings fixed to 9/10 under rubric #22; PR 38's red engine test (677 pass, 1 fail) green or dropped | 4, MoE from SSD, fit for upstream |
 | 20 | paddock PR [34](https://github.com/sammasak/paddock/pull/34), [#37](https://github.com/sammasak/paddock/issues/37) | acer | the shared-expert fix stands alone on upstream v0.1.22 under rubric #22; the fork's active branches are reconciled with v0.1.22 (Inkling 2 Mini: no path on the RTX 3070, stopped) | 4, fit for upstream |
 
-Housekeeping, outside the queue: [#825](https://github.com/sammasak/nixos-config/issues/825) closes (main `ccd37f0a` passed the full gate on 29 Nov); pi-harness [#26](https://github.com/sammasak/pi-harness/issues/26) closes once its
+Housekeeping, outside the queue: [#825](https://github.com/sammasak/nixos-config/issues/825) closes (main `ccd37f0a`
+passed the full gate on 29 Nov); pi-harness [#26](https://github.com/sammasak/pi-harness/issues/26) closes once its
 pin is confirmed at devenv-platform main 358f2c28; devenv-platform [#155](https://github.com/sammasak/devenv-platform/issues/155)
 once a Loki reading shows no text fields; skills [#104](https://github.com/sammasak/skills/issues/104) and
 [#128](https://github.com/sammasak/skills/issues/128) once a slot's review uses the shipped prompts.
@@ -129,8 +130,9 @@ call). The next lane tasks are picked under #807 when asus serves a local model 
 Owner, 25 Nov: "keep count of how we can fine tune testing so that we can have some small and fast checks applied and
 only run long gates even less often". Per-step seconds sit in Loki's `{job="platform",kind="gate-step"}` records;
 `scripts/check-tuning.py` reads them and the scheduled gate writes its table (#959). "Caught" means a fix commit or
-pull request names the check as what failed. The full gate runs only as the scheduled gate (acer, three runs a day, when main moved) or `just full-gate`;
-`scripts/pool_merge_check.py` picks a session's narrow checks from its changed paths.
+pull request names the check as what failed. The full gate runs only as the scheduled gate (acer, three runs
+a day, when main moved) or `just full-gate`; `scripts/pool_merge_check.py` picks a session's narrow checks
+from its changed paths.
 
 Scheduled gate runs since the last realignment: 27 Nov 03:20 CET pass on `4fc17399` in 7401 s; 29 Nov red on
 `16b40fcb` in 3393 s on `fleet-contract-test` alone (fixed by #974); 29 Nov pass on `ccd37f0a` in 1540 s, with a
