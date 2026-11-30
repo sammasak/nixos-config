@@ -70,10 +70,10 @@ let
     PrivateNetwork = true;
     NoNewPrivileges = true;
   };
-  timer = onCalendar: {
+  timer = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnCalendar = onCalendar;
+      OnCalendar = "*:07/15";
       Persistent = true;
     };
   };
@@ -157,9 +157,9 @@ in
           ) guests
         );
         systemd.timers = {
-          shunt-metrics = timer "*:07/15";
+          shunt-metrics = timer;
         }
-        // lib.genAttrs (map guestUnit guests) (_: timer "*:07/15");
+        // lib.genAttrs (map guestUnit guests) (_: timer);
 
         assertions = [
           {
