@@ -47,9 +47,13 @@ in
       ${pkgs.findutils}/bin/find "$HOME" -path "$HOME/.local/share/containers" -prune \
         -o -path "$HOME/.cache" -prune \
         -o -name "*.backup" -type f -mtime +7 -exec ${pkgs.coreutils}/bin/rm -- {} +
-      ${pkgs.findutils}/bin/find ${
-        lib.concatMapStringsSep " " (d: ''"$HOME"/${lib.escapeShellArg d}'') hmCacheDirs
-      } -maxdepth 1 -name "*.backup" -type f -mtime +7 -exec ${pkgs.coreutils}/bin/rm -- {} +
+      cacheDirs=(${lib.concatMapStringsSep " " (d: ''"$HOME"/${lib.escapeShellArg d}'') hmCacheDirs})
+      if [ ''${#cacheDirs[@]} -eq 0 ]; then
+        echo "no Home Manager dir under ~/.cache: refusing a find with no start path, which walks the cwd" >&2
+        exit 1
+      fi
+      ${pkgs.findutils}/bin/find "''${cacheDirs[@]}" -maxdepth 1 -name "*.backup" -type f -mtime +7 \
+        -exec ${pkgs.coreutils}/bin/rm -- {} +
       echo "Cleaned up home-manager backups older than 7 days"
     '';
   };
