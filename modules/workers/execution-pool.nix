@@ -15,7 +15,7 @@ let
   slotNames = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
   lightSlots = lib.drop (cfg.slots - cfg.light.slots) slotNames;
   isLight = n: lib.elem n lightSlots;
-  # names any other module declares in instances (sam.workers.instances is an alias of it)
+  # names any other module declares in services.devEnvironments.instances
   declaredElsewhere = lib.unique (
     lib.concatMap (d: lib.attrNames d.value) (
       lib.filter (
@@ -374,7 +374,7 @@ in
       }
       {
         assertion = collisions == [ ];
-        message = "homelab.execPool: ${lib.concatStringsSep ", " collisions} is a pool slot's name, also declared in sam.workers.instances or retired.";
+        message = "homelab.execPool: ${lib.concatStringsSep ", " collisions} is a pool slot's name, also declared in services.devEnvironments.instances or retired.";
       }
     ];
   };

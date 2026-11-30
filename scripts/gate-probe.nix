@@ -181,8 +181,9 @@ let
     worker-permissions = {
       "acer-swift/probe" =
         claudeOf
-          (extend "acer-swift" [ ({ lib, ... }: { sam.workers.instances = lib.mkForce { probe = { }; }; }) ])
-          .containers.probe.config;
+          (extend "acer-swift" [
+            ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce { probe = { }; }; })
+          ]).containers.probe.config;
       lenovo = claudeOf lenovo // {
         inherit (lenovo.sam.herdr) trustedDirs;
         wakeup = (hm lenovo).systemd.user.services.coordinator-wakeup.Service.ExecStart or null;
@@ -833,14 +834,9 @@ let
             )
           );
         evaluates = x: (builtins.tryEval (builtins.deepSeq x x)).success;
-        collector = extra: [
+        collector = [
           ../modules/homelab/journal-collector.nix
-          {
-            homelab.journalCollector = {
-              enable = true;
-            }
-            // extra;
-          }
+          { homelab.journalCollector.enable = true; }
         ];
       in
       {
@@ -874,7 +870,7 @@ let
           );
           nakedPi = pages (
             extend "naked-pi" (
-              collector { }
+              collector
               ++ [
                 ../modules/homelab/loki.nix
                 { homelab.loki.enable = true; }
@@ -882,9 +878,8 @@ let
             )
           );
           emptyUrl = evaluates (
-            (extend "naked-pi" (collector {
-              ntfyUrl = "";
-            })).systemd.services.journal-collector-failed.script
+            (extend "naked-pi" (collector ++ [ { homelab.failurePages.journal-collector.url = ""; } ]))
+            .systemd.services.journal-collector-failed.script
           );
           ntfyOffHost = failing (
             extend "acer-swift" [
@@ -1061,7 +1056,9 @@ let
               )
             ]
           );
-          jumpHostRemoved = failing (extend "lenovo" [ { sam.workers.jumpHosts.old = "old-host"; } ]);
+          jumpHostRemoved = failing (
+            extend "lenovo" [ { services.devEnvironments.jumpHosts.old = "old-host"; } ]
+          );
           exporterOffFleet = failing (extend "naked-pi" [ ../modules/homelab/monitoring/node-exporter.nix ]);
           collectorOffFleet = failing (
             extend "naked-pi" [

@@ -54,16 +54,9 @@ let
       "session"
     ]
   );
-  # Alertmanager publishes to the page topic; cluster-watchdog's topic is read from its own script, the one place it is set.
-  watchdogTopics = lib.unique (
-    lib.concatLists (
-      lib.filter lib.isList (
-        builtins.split "localhost:${toString config.sam.fleet.ntfy.port}/([A-Za-z0-9_-]+)" (
-          config.systemd.services.cluster-watchdog.script or ""
-        )
-      )
-    )
-  );
+  watchdogTopics = lib.optional (
+    config.homelab ? clusterWatchdog
+  ) config.homelab.clusterWatchdog.topic;
   pageTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
   alertTopics = lib.unique ([ pageTopic ] ++ watchdogTopics);
   isAlertTopic = lib.concatMapStringsSep " " (t: "(eq .topic ${builtins.toJSON t})") alertTopics;
@@ -206,7 +199,10 @@ let
   '';
 in
 {
-  imports = [ ./journal-metrics.nix ];
+  imports = [
+    ./failure-pages.nix
+    ./journal-metrics.nix
+  ];
   options.homelab.journalCollector = {
     enable = lib.mkEnableOption "shipping this host's journal to Loki with Alloy";
     lokiUrl = lib.mkOption {
@@ -215,22 +211,21 @@ in
       defaultText = lib.literalExpression ''"''${config.sam.fleet.loki.url}/loki/api/v1/push"'';
       description = "Loki push endpoint.";
     };
-    ntfyUrl = lib.mkOption {
-      type = lib.types.strMatching "https?://.+";
-      default = config.sam.fleet.pageUrl;
-      defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
-      description = "ntfy topic URL paged when Alloy fails.";
-    };
     alertTopics = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       readOnly = true;
       default = alertTopics;
-      defaultText = lib.literalMD "the topic of `sam.fleet.pageUrl` and each topic cluster-watchdog's script publishes to";
+      defaultText = lib.literalMD "the topic of `sam.fleet.pageUrl` and cluster-watchdog's topic";
       description = "The ntfy topics whose publish lines ship as receipts; derived, not set.";
     };
   };
 
   config = lib.mkIf cfg.enable {
+    homelab.failurePages.journal-collector = {
+      unit = "alloy";
+      message = "alloy failed on ${config.networking.hostName}";
+    };
+
     services.alloy = {
       enable = true;
       configPath = configFile;
@@ -256,11 +251,8 @@ in
       {
         assertion =
           !config.services.ntfy-sh.enable
-          || (
-            lib.hasPrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl
-            && (config.systemd.services ? cluster-watchdog -> watchdogTopics != [ ])
-          );
-        message = "modules/homelab/journal-collector.nix: the ntfy receipt stage found no alert topic in sam.fleet.pageUrl or cluster-watchdog's script, so it would drop every alert's receipt.";
+          || lib.hasPrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
+        message = "modules/homelab/journal-collector.nix: sam.fleet.pageUrl is not a topic on sam.fleet.ntfy.url, so the ntfy receipt stage would drop every page's receipt.";
       }
       {
         assertion = unlisted == [ ];
@@ -273,7 +265,6 @@ in
       environment.GOMEMLIMIT = "200MiB";
       startLimitIntervalSec = 600;
       startLimitBurst = 4;
-      onFailure = [ "journal-collector-failed.service" ];
       serviceConfig = {
         # Local only: a probe of Loki would fail the host deploy whenever Loki is away. It covers the config load;
         # a dead journal reader shows only in the post-deploy Loki query.
@@ -283,16 +274,6 @@ in
         # mkForce: upstream's 2 s spends the start limit in seconds, so a rollback's own start could be refused.
         RestartSec = lib.mkForce 30;
       };
-    };
-
-    systemd.services.journal-collector-failed = {
-      serviceConfig = {
-        Type = "oneshot";
-        DynamicUser = true;
-      };
-      script = ''
-        ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -d "alloy failed on ${config.networking.hostName}" ${lib.escapeShellArg cfg.ntfyUrl}
-      '';
     };
   };
 }

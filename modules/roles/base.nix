@@ -9,7 +9,9 @@
     ../core/automation.nix
     ../core/boot.nix
     ../core/system.nix
-    ../core/agent-options.nix
+    ../programs/cli/herdr/options.nix
+    ../programs/cli/claude-code/options.nix
+    ../programs/cli/cli-tools/options.nix
     ../core/agent-assertions.nix
     ../core/users.nix
     ../core/network.nix

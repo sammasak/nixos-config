@@ -1092,6 +1092,7 @@ let
         ${pkgs.python3}/bin/python scripts/test-heavy-lock.py ${lib.getExe heavyLock}
         ${pkgs.python3}/bin/python scripts/test-deferred-checks.py
         ${pkgs.python3}/bin/python scripts/test-pool-merge-check.py
+        ${pkgs.python3}/bin/python scripts/test-check-tuning.py
       '';
 
   run = lib.concatMapStringsSep "\n" lib.getExe;
@@ -1316,9 +1317,9 @@ let
     qaPushTest
     drvParityTest
   ];
-  # A docs-only push still runs the tests whose scripts/test-* reads a changed doc (#502): each found by its file name in
-  # the gates' own text. A reader no gate runs fails the push rather than pass unchecked. No whole probe: each test
-  # builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
+  # A push runs the tests whose scripts/test-* names a changed file, each gate naming the test run once; one no gate runs
+  # fails it. --unrun-owed (code) owes one sideBySide or a flake-modules check runs to the full gate. No whole probe: each
+  # test builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
   docTests =
     gate "nixos-doc-tests"
       (with pkgs; [
@@ -1327,17 +1328,40 @@ let
       ])
       ''
         unset GATE_PROBE
+        owed=
+        gates="${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}"
+        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${lib.concatMapStringsSep " " lib.getExe tests}"; }
+        full_gate() {
+          local n=''${1##*/test-} py
+          n=''${n%.*}
+          grep -qF "$1" ${lib.concatMapStringsSep " " lib.getExe sideBySide} && return
+          grep -rqF "$1" flake-modules && return
+          mapfile -t py < <(grep -lF pythonCheck flake-modules/*.nix)
+          [ "''${#py[@]}" -gt 0 ] && grep -qE "(^|[ .{])$n = \[" "''${py[@]}"
+        }
+        run=()
         for f in "$@"; do
           found=
-          for g in ${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}; do
+          for g in $gates; do
             if grep -qF "$f" "$g"; then
               found=1
-              t=$SECONDS
-              "$g"
-              echo "nixos-qa: $(basename "$g") for $f took $((SECONDS - t)) s"
+              [[ " ''${run[*]} " == *" $g "* ]] || run+=("$g")
             fi
           done
-          [ -n "$found" ] || { echo "nixos-doc-tests: no gate runs $f" >&2; exit 1; }
+          if [ -z "$found" ] && grep -qF "$f" ${lib.concatMapStringsSep " " lib.getExe lints}; then
+            echo "nixos-doc-tests: $f ran in the lints"
+          elif [ -z "$found" ]; then
+            if [ -z "$owed" ] || ! full_gate "$f"; then
+              echo "nixos-doc-tests: no gate runs $f" >&2
+              exit 1
+            fi
+            echo "nixos-doc-tests: $f is run by no push gate, owed to the full gate"
+          fi
+        done
+        for g in "''${run[@]}"; do
+          t=$SECONDS
+          "$g"
+          echo "nixos-qa: $(basename "$g") took $((SECONDS - t)) s"
         done
       '';
   sideBySide = [
@@ -1614,8 +1638,8 @@ let
             exit
           fi
         done < <(tail -n 50 "$green" 2>/dev/null || true)
-        # Every other push gets the fast set and owes the full gate: the scheduled gate runs it on main, `just full-gate`
-        # on a branch. The record's result=owed is never a pass to deferred-checks.py, and no green tree is recorded.
+        # Every other push gets the fast set and the push gates of the tests naming a changed path, and owes the full gate:
+        # the scheduled gate runs it on main, `just full-gate` on a branch. result=owed is never a pass, nor a green tree.
         trim "$gitdir/nixos-qa-times" 2000
         t=$SECONDS
         ${run pushLints}
@@ -1638,6 +1662,19 @@ let
         fi
         ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r sha="$(git rev-parse --short HEAD)"
         [ "$r" != fail ] || { echo "nixos-qa: ${pushEval.name} failed for $(git rev-parse HEAD)" >&2; exit 1; }
+        changed=
+        [ -z "$base" ] || changed=$(git diff --no-renames --name-only "$base" HEAD --)
+        if [ -n "$changed" ]; then
+          read_rc=0 tests_read=
+          [ ! -d scripts ] || tests_read=$(grep -rlF -f - --include='test-*' scripts <<<"$changed") || read_rc=$?
+          [ "$read_rc" -le 1 ] || { echo "nixos-qa: grep exited $read_rc reading scripts/test-* for the changed paths" >&2; exit 1; }
+          mapfile -t read_by < <(printf '%s\n' "$tests_read" "$changed" | grep -xE 'scripts/test-[^/]+' | sed -E 's/\.[^.]+$//' \
+            | sort -u | while read -r f; do for x in "$f.py" "$f.sh"; do [ ! -e "$x" ] || echo "$x"; done; done)
+          if [ "''${#read_by[@]}" -gt 0 ]; then
+            echo "nixos-qa: $(git rev-parse --short HEAD) changes or names a file of ''${read_by[*]}: their push gates"
+            ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
+          fi
+        fi
         echo "nixos-qa: full QA not run for $(git rev-parse HEAD), owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
         PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
       '';

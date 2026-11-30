@@ -183,7 +183,7 @@ check(sorted(P["machines"]) == runtime and sorted(P["jumpHosts"].values()) == ru
       f"lenovo's machines and jump hosts are the runtime hosts ({P['machines']}, {P['jumpHosts']})")
 check(any("sam.herdr.machines targets acer-swift msi-ms7758, not the runtime hosts" in m for m in F["machineForgotten"]),
       f"seeded: a runtime host left out of sam.herdr.machines fails ({F['machineForgotten']})")
-check(any("sam.workers.jumpHosts names" in m and "old-host" in m for m in F["jumpHostRemoved"]),
+check(any("services.devEnvironments.jumpHosts names" in m and "old-host" in m for m in F["jumpHostRemoved"]),
       f"seeded: a jump host hosts.nix does not have fails ({F['jumpHostRemoved']})")
 
 # The table itself with asus-b460m removed: lenovo still lists it, so both of its assertions fail.
@@ -204,7 +204,7 @@ with tempfile.TemporaryDirectory() as tmp:
                        env=dict(os.environ))
     out = r.stdout + r.stderr
     check(r.returncode == 0 and "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m, not the runtime hosts" in out
-          and "sam.workers.jumpHosts names" in out,
+          and "services.devEnvironments.jumpHosts names" in out,
           f"seeded: asus-b460m removed from hosts.nix fails lenovo's machines and jump-host assertions ({out[-400:]!r})")
 
 finish()

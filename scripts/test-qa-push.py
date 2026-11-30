@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -135,6 +136,9 @@ with tempfile.TemporaryDirectory() as t:
         return _verdict(seen).replace("RUFF", ruff[0]) if ruff else _verdict(seen)
 
     def _verdict(seen):
+        if "DOCTESTS" in seen and seen[0] == "PUSHLINTS":
+            i = seen.index("DOCTESTS")
+            return _verdict(seen[:i]) + "+" + " ".join(seen[i + 1:])
         return ("FULL" if "FULL" in seen else "LINTS" if seen == ["LINTS"] else "FAST" if seen == ["PUSHLINTS", "EVAL"]
                 else "FAST+RUFF" if seen == ["PUSHLINTS", "RUFF", "EVAL"] else "PUSHLINTS+RUFF" if seen == ["PUSHLINTS", "RUFF"]
                 else "PUSHLINTS" if seen == ["PUSHLINTS"] else "LINTS+" + " ".join(seen[2:]) if seen[:2] == ["LINTS", "DOCTESTS"] else f"?{seen}")
@@ -189,10 +193,11 @@ with tempfile.TemporaryDirectory() as t:
     case("C message amended, same tree", git("rev-parse", "HEAD"), "LINTS")
     case("D a docs-only commit on top of the green tree", commit({"docs/a.md": "a2\n"}, "docs"), "LINTS")
     e = commit({"docs/keys.md": "k2\n"}, "a doc a test reads")
-    case("E a doc that scripts/test-keys.py names, on top of a green tree", e, "FAST")
+    case("E a doc that scripts/test-keys.py names, on top of a green tree: the fast set and that test", e,
+         "FAST+--unrun-owed scripts/test-keys.py")
     greened(e)
     case("E2 that commit once green", e, "LINTS")
-    case("F another code change", commit({"flake.nix": "3\n"}, "code 2"), "FAST")
+    case("F another code change, the doc as on origin/main", commit({"flake.nix": "3\n", "docs/keys.md": "k\n"}, "code 2"), "FAST")
     g = commit({"modules/x/notes.md": "n2\n"}, "nested md")
     case("G a nested *.md on top of a green tree", g, "FAST")
     h = commit({"flake.nix": "4\n"}, "code 3")
@@ -258,7 +263,8 @@ with tempfile.TemporaryDirectory() as t:
     case("DR documentation since origin/main that a test reads runs the lints and that test, not the fast set", k,
          "LINTS+scripts/test-keys.py")
     case("DRf the doc's test failing fails the push", k, "LINTS+scripts/test-keys.py(rc=1)", DOC_RC="1")
-    case("DRc the same plus a code change is the fast set", commit({"flake.nix": "dr\n"}, "and code"), "FAST")
+    case("DRc the same plus a code change is the fast set, then the doc's test", commit({"flake.nix": "dr\n"}, "and code"),
+         "FAST+--unrun-owed scripts/test-keys.py")
     git("switch", "-qc", "sg", base)
     sg = commit({"pkgs/scheduled-gate/scheduled_gate.py": "x\n"}, "scheduled-gate code")
     case("SG a change under pkgs/scheduled-gate/: the fast set and its ruff lint", sg, "FAST+RUFF:pkgs/scheduled-gate/")
@@ -282,6 +288,27 @@ with tempfile.TemporaryDirectory() as t:
     git("switch", "-qc", "goals", base)
     case("SGn a goals.md change runs no ruff lint", commit({"goals.md": "g\n"}, "goals"), "LINTS")
     case("SGc nor does a code change elsewhere", commit({"flake.nix": "g\n"}, "goals and code"), "FAST")
+    git("switch", "-qc", "code-read", base)
+    cr = commit({"scripts/test-mods.py": "open('modules/m.nix')\n", "modules/m.nix": "m\n"}, "a module a test reads")
+    case("CR a code file a test names: the fast set, then that test, a flake check's test owed", cr,
+         "FAST+--unrun-owed scripts/test-mods.py")
+    records.write_text("")
+    case("CRf that test failing fails the push", cr, "FAST+--unrun-owed scripts/test-mods.py(rc=1)", DOC_RC="1")
+    check("result=owed" not in records.read_text(), "CRf a push its test failed records no owed gate")
+    git("switch", "-qc", "test-only", base)
+    case("CT a change to a test alone runs its push gate", commit({"scripts/test-keys.py": "open('docs/keys.md') or 1\n"}, "test"),
+         "FAST+--unrun-owed scripts/test-keys.py")
+    git("rm", "-q", "scripts/test-keys.py")
+    git("commit", "-qm", "drop the test")
+    case("CTd a deleted test is handed over to nothing", git("rev-parse", "HEAD"), "FAST")
+    git("switch", "-qc", "fixture", base)
+    fx = commit({"scripts/test-keys.json": "{}\n"}, "a test's fixture")
+    case("CTf a changed fixture scripts/test-keys.* runs scripts/test-keys.py", fx, "FAST+--unrun-owed scripts/test-keys.py")
+    (t / "grep2").mkdir()
+    (t / "grep2/grep").write_text(f'#!/usr/bin/env bash\n[[ " $* " != *" -rlF "* ]] || exit 2\nexec {shutil.which("grep")} "$@"\n')
+    (t / "grep2/grep").chmod(0o755)
+    err = case("CTg grep failing (exit 2) on the tests fails the push", fx, "FAST(rc=1)", PATH=f"{t / 'grep2'}:{env['PATH']}")
+    check("grep exited 2 reading scripts/test-*" in err, f"CTg names the grep failure ({err.strip()!r})")
     git("switch", "-q", "--orphan", "nomb")
     case("SGm no merge-base with origin/main: the changed paths are unknown, so the ruff lint runs on every package",
          commit({"flake.nix": "m\n"}, "unrelated history"), "FAST+RUFF")
@@ -846,6 +873,47 @@ if pe and fc:
 dt = re.search(r"\n  docTests =\s+gate\s+\"nixos-doc-tests\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
 check(dt is not None and "getExe probe" not in dt.group(1) and "unset GATE_PROBE" in dt.group(1),
       "docTests builds no whole probe and leaves each test to build its own section")
+with tempfile.TemporaryDirectory() as t:
+    t = pathlib.Path(t)
+    stubs = {n: t / n for n in ("flake-check", "push-a", "push-b", "lint")}
+    for n, g in stubs.items():
+        g.write_text(f'#!/usr/bin/env bash\n# runs scripts/test-{n}.py scripts/test-shared.py\necho {n} >> "{t}/ran"\n')
+        g.chmod(0o755)
+    body = (textwrap.dedent(dt.group(1)).replace("''${", "${")
+            .replace('${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}', f"{stubs['flake-check']} {stubs['push-a']} {stubs['push-b']}")
+            .replace('${lib.concatMapStringsSep " " lib.getExe tests}', f"{stubs['push-a']} {stubs['push-b']}")
+            .replace('${lib.concatMapStringsSep " " lib.getExe sideBySide}', str(stubs["flake-check"]))
+            .replace('${lib.concatMapStringsSep " " lib.getExe lints}', str(stubs["lint"])))
+    (t / "flake-modules").mkdir()
+    (t / "flake-modules/py-check.nix").write_text('{ pythonCheck, ... }: pythonCheck "py" {\n  scripts = {\n    py-only = [ ];\n  };\n}\n')
+    (t / "flake-modules/path-check.nix").write_text('{ runCommand }: runCommand "p" { } "python3 scripts/test-path-only.py"\n')
+    (t / "doc-tests").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
+
+    def doc_tests(*args):
+        (t / "ran").write_text("")
+        r = subprocess.run(["bash", str(t / "doc-tests"), *args], cwd=t, capture_output=True, text=True)
+        return r.returncode, (t / "ran").read_text().split(), r.stdout + r.stderr
+
+    rc, ran, out = doc_tests("scripts/test-shared.py", "scripts/test-push-a.py")
+    check(rc == 0 and ran == ["flake-check", "push-a", "push-b"], f"docTests: each gate naming a doc's test runs once ({rc} {ran})")
+    rc, ran, out = doc_tests("scripts/test-none.py")
+    check(rc == 1 and ran == [] and "no gate runs scripts/test-none.py" in out, f"docTests: a doc's test no gate runs fails ({rc} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-flake-check.py")
+    check(rc == 0 and ran == ["push-a", "push-b"] and "scripts/test-flake-check.py is run by no push gate, owed" in out,
+          f"docTests --unrun-owed: a code file's tests run but sideBySide's, which are owed ({rc} {ran} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-py-only.py", "scripts/test-path-only.py")
+    check(rc == 0 and ran == [] and out.count("owed to the full gate") == 2,
+          f"docTests --unrun-owed: a pythonCheck's test and one a flake-modules check names are owed ({rc} {out})")
+    for args in (("scripts/test-lint.py",), ("--unrun-owed", "scripts/test-lint.py")):
+        rc, ran, out = doc_tests(*args)
+        check(rc == 0 and ran == [] and "scripts/test-lint.py ran in the lints" in out,
+              f"docTests {' '.join(args)}: a test the lints ran (before it) is neither run again nor failed ({rc} {ran} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-orphan.py")
+    check(rc == 1 and ran == [] and "no gate runs scripts/test-orphan.py" in out,
+          f"docTests --unrun-owed: a code file's test no gate runs fails the push ({rc} {ran} {out})")
+    (t / "push-b").write_text("#!/usr/bin/env bash\n# scripts/test-shared.py\nexit 3\n")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py")
+    check(rc == 3, f"docTests --unrun-owed: a failing test fails the push ({rc})")
 sys.path.insert(0, str(ROOT / "scripts"))
 import gate_probe
 

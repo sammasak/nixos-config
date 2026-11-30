@@ -14,7 +14,7 @@ agent, so the Codex coordinator is bounded by its instructions and Codex's own s
 
 ## Wake-up timer (lenovo only)
 
-`sam.herdr.coordinatorWakeup.enable` (options in `modules/core/agent-options.nix`, unit in
+`sam.herdr.coordinatorWakeup.enable` (options in `modules/programs/cli/herdr/options.nix`, unit in
 `modules/programs/cli/coordinator-wakeup.nix`) installs the user units `coordinator-wakeup.timer` and `.service`, the
 `platform-delivery-record` timer (06:30), plus the report timers `coordinator-report-daily` (03:00,
 `coord:report:daily` for yesterday) and `coordinator-report-fortnight` (Mondays 07:00; on even ISO weeks it renders

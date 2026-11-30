@@ -80,7 +80,7 @@ while the content flags are off, so this hook sends the skill's name and
 nothing else as a `skill_use` event.
 `nixos:harness-telemetry-test` checks all of this. A developer environment
 sends through its host's relay with
-`sam.workers.instances.<name>.telemetry`
+`services.devEnvironments.instances.<name>.telemetry`
 ([nspawn-workers.md](nspawn-workers.md)), on by default on a
 `nativeOtel` host; it also turns on the guest's Codex metrics exporter and
 `codex` wrapper. Codex sends metrics only, which the gateway counts under

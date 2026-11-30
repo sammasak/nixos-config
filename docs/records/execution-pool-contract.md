@@ -338,7 +338,7 @@ three slots, and one with four slots claiming from it:
 
 The historical `sam.agentRuntime` (#133, #138) made one ephemeral nspawn instance per task with no scheduler; it is
 absent on main, its module directory was deleted in #210 (`git show 5a40362 --stat`). The current `modules/workers`
-declares long-lived, named instances (`sam.workers.instances`, a `worker-herdr-<name>` unit per agent), each a Nix
+declares long-lived, named instances (`services.devEnvironments.instances`, a `worker-herdr-<name>` unit per agent), each a Nix
 deploy. The pool keeps those untouched and adds dynamic work on top of declared slots. `scripts/test-workers-eval.py`
 pins it: `homelab.execPool` (#650, `docs/nspawn-workers.md`, Execution pool) unset or off moves no
 worker unit, container or toplevel on msi, and a named instance beside the slots keeps its units and its Herdr unit (msi itself declares none since its
