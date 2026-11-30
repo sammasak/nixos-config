@@ -1,7 +1,7 @@
 # The shipping rules as black-pi's Prometheus loads them (modules/homelab/monitoring/rules/shipping.nix from the policy file): every metric they,
 # the Shipping dashboard and the policy name is emitted or recorded (scripts/shipping-names.py), and a seeded unknown
 # name in a rule and in a panel fails it; promtool runs the cases in modules/homelab/monitoring/rules/tests/shipping/,
-# whose inputs and times are sized from the policy values pinned below.
+# whose inputs and times are sized for the policy values pinned below.
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) black-pi;
@@ -20,7 +20,6 @@ let
     (builtins.fromJSON (
       builtins.unsafeDiscardStringContext black-pi.config.services.prometheus.configText
     )).rule_files;
-  # what the cases are sized for: a tuning PR that changes one resizes its cases in the same PR
   sizedFor = {
     DeployRolledBack = {
       forMinutes = 0;
