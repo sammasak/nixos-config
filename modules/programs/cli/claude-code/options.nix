@@ -1,5 +1,4 @@
-# NixOS half of Claude Code: the Home Manager modules beside it read these options through osConfig;
-# modules/core/agent-options.nix imports it.
+# NixOS options that the Home Manager modules beside it read through osConfig.
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
@@ -17,64 +16,66 @@ in
       description = "Directories whose Claude Code trust dialog is pre-accepted in `~/.claude.json`, besides the `$HOME` every host trusts; the trust covers their subdirectories too.";
     };
 
-    claude.bulkReader = {
-      enable = mkOption {
-        type = types.bool;
-        default = false;
-        description = ''
-          Register the skills input's shunt PreToolUse hooks in Claude Code: a
-          whole-file Read, or a cat/head/tail of a file, estimated over `minTokens`
-          tokens (source code and instruction files excepted) is redirected once to the bulk-reader skill (its `bulk-read.sh`, a
-          headless `claude -p` summary). Registers nothing while the skills pin
-          lacks the hooks. A developer environment's guest does not inherit it
-          from its host (CLAUDE.md, Claude Code, Bulk reader).
-        '';
-      };
-      spillOutput = mkOption {
-        type = types.bool;
-        default = true;
-        description = "With `enable`: also register the PostToolUse hook that saves a successful Bash output over 12000 chars to a log under ~/.cache/claude-spill and hands the session a head and tail excerpt with the path.";
-      };
-      minTokens = mkOption {
-        type = types.nullOr types.ints.positive;
-        default = null;
-        description = "`SHUNT_MIN_TOKENS`, the estimated token count a read must exceed to be redirected; null leaves the skills default (8000).";
-      };
-      model = mkOption {
-        type = types.nullOr (types.strMatching "[A-Za-z0-9._-]+");
-        default = null;
-        description = "`SHUNT_MODEL`, the model bulk-read.sh asks; null leaves the skills default (haiku).";
-      };
-    };
-
-    claude.autoCompactWindow = mkOption {
-      type = types.nullOr (types.ints.between 100000 1000000);
-      default = null;
-      example = 300000;
-      description = "Claude Code's `autoCompactWindow` setting: a session compacts its context at this many tokens (2.1.300 takes 100000 to 1000000, capped by the model's own window); null leaves Claude's default. A developer environment's guest does not inherit it from its host.";
-    };
-
-    claude.telemetry = {
-      enable = mkOption {
-        type = types.bool;
-        default = profile.nativeOtel;
-        defaultText = lib.literalExpression "config.sam.profile.nativeOtel";
-        description = ''
-          Claude Code exports OTLP metrics and events (no prompt or tool content) to
-          the local native-otel-relay at 127.0.0.1:4319, which adds the gateway token,
-          and registers the skills input's emit-work-ref.sh hook once the pin carries it.
-          A developer environment gets it from `sam.workers.instances.<name>.telemetry`,
-          never from its host (docs/native-otel-canary.md); there it also turns on
-          Codex's metrics exporter and wrapper.
-        '';
-      };
-      resourceAttributes = mkOption {
-        type = types.attrsOf (types.strMatching "[A-Za-z0-9._-]+");
-        default = {
-          "host.name" = lib.toLower profile.hostname;
+    claude = {
+      bulkReader = {
+        enable = mkOption {
+          type = types.bool;
+          default = false;
+          description = ''
+            Register the skills input's shunt PreToolUse hooks in Claude Code: a
+            whole-file Read, or a cat/head/tail of a file, estimated over `minTokens`
+            tokens (source code and instruction files excepted) is redirected once to the bulk-reader skill (its `bulk-read.sh`, a
+            headless `claude -p` summary). Registers nothing while the skills pin
+            lacks the hooks. A developer environment's guest does not inherit it
+            from its host (CLAUDE.md, Claude Code, Bulk reader).
+          '';
         };
-        defaultText = lib.literalExpression ''{ "host.name" = lib.toLower config.sam.profile.hostname; }'';
-        description = "`OTEL_RESOURCE_ATTRIBUTES` of the export, also `HARNESS_RESOURCE_ATTRIBUTES` for the hook.";
+        spillOutput = mkOption {
+          type = types.bool;
+          default = true;
+          description = "With `enable`: also register the PostToolUse hook that saves a successful Bash output over 12000 chars to a log under ~/.cache/claude-spill and hands the session a head and tail excerpt with the path.";
+        };
+        minTokens = mkOption {
+          type = types.nullOr types.ints.positive;
+          default = null;
+          description = "`SHUNT_MIN_TOKENS`, the estimated token count a read must exceed to be redirected; null leaves the skills default (8000).";
+        };
+        model = mkOption {
+          type = types.nullOr (types.strMatching "[A-Za-z0-9._-]+");
+          default = null;
+          description = "`SHUNT_MODEL`, the model bulk-read.sh asks; null leaves the skills default (haiku).";
+        };
+      };
+
+      autoCompactWindow = mkOption {
+        type = types.nullOr (types.ints.between 100000 1000000);
+        default = null;
+        example = 300000;
+        description = "Claude Code's `autoCompactWindow` setting: a session compacts its context at this many tokens (2.1.300 takes 100000 to 1000000, capped by the model's own window); null leaves Claude's default. A developer environment's guest does not inherit it from its host.";
+      };
+
+      telemetry = {
+        enable = mkOption {
+          type = types.bool;
+          default = profile.nativeOtel;
+          defaultText = lib.literalExpression "config.sam.profile.nativeOtel";
+          description = ''
+            Claude Code exports OTLP metrics and events (no prompt or tool content) to
+            the local native-otel-relay at 127.0.0.1:4319, which adds the gateway token,
+            and registers the skills input's emit-work-ref.sh hook once the pin carries it.
+            A developer environment gets it from `sam.workers.instances.<name>.telemetry`,
+            never from its host (docs/native-otel-canary.md); there it also turns on
+            Codex's metrics exporter and wrapper.
+          '';
+        };
+        resourceAttributes = mkOption {
+          type = types.attrsOf (types.strMatching "[A-Za-z0-9._-]+");
+          default = {
+            "host.name" = lib.toLower profile.hostname;
+          };
+          defaultText = lib.literalExpression ''{ "host.name" = lib.toLower config.sam.profile.hostname; }'';
+          description = "`OTEL_RESOURCE_ATTRIBUTES` of the export, also `HARNESS_RESOURCE_ATTRIBUTES` for the hook.";
+        };
       };
     };
   };

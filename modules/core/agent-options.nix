@@ -1,5 +1,4 @@
-# Imported next to system.nix by roles/base.nix and the fleet guest (workers/default.nix): the agent options, declared
-# beside the Home Manager modules that read them, and cliTools, which gate whole modules in flake-modules/nixos-configurations.nix.
+# Imported by roles/base.nix and the fleet guest (workers/default.nix); the agent options sit beside their readers.
 { lib, ... }:
 let
   inherit (lib) mkOption types;

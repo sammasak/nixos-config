@@ -1,5 +1,4 @@
-# NixOS half of Herdr and the coordinator wake-up: the Home Manager modules beside it (default.nix) and
-# ../coordinator-wakeup.nix read these options through osConfig; modules/core/agent-options.nix imports it.
+# NixOS options that default.nix and ../coordinator-wakeup.nix, Home Manager modules, read through osConfig.
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
@@ -66,8 +65,6 @@ in
         default = "1.00";
         description = "Spend cap for one wake-up session (`claude --max-budget-usd`).";
       };
-      # The skills options the owner sets for this host; the wake-up timer and its wrappers pass them to
-      # devenv as fixed --option flags (the unattended session itself may pass none).
       mayApprove = mkOption {
         type = types.bool;
         default = false;

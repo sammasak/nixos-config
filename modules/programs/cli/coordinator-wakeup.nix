@@ -6,11 +6,8 @@
 # sessions, never Herdr panes, and acts through two wrappers and nothing else
 # (the allow list is pinned by scripts/test-coordinator-wiring.py and spelled
 # out in docs/rollout-coordinator.md); the pool acts' label gate stays the
-# authority for every dispatch. The owner's skills options (delegated
-# approval, the Coordinator's panes) ride as fixed --option flags in the timer
-# and the wrappers, and as the checkout's devenv.local.nix for interactive use.
-# The same enable schedules coord:report:daily and the bi-weekly run (coordinator-report.sh).
-# Its options (sam.herdr.coordinatorWakeup) are declared at NixOS level in herdr/options.nix.
+# authority for every dispatch. The same enable schedules coord:report:daily and
+# the bi-weekly run (coordinator-report.sh); its options are NixOS options, in herdr/options.nix.
 {
   config,
   lib,
@@ -341,69 +338,72 @@ in
     ];
     home.file."claude-code-skills/devenv.local.nix".text = localConfig;
 
-    systemd.user.services.coordinator-wakeup = {
-      Unit = {
-        Description = "coord:changed; a Coordinator session only on actionable output";
-        After = [ "herdr.service" ];
+    systemd.user = {
+      services = {
+        coordinator-wakeup = {
+          Unit = {
+            Description = "coord:changed; a Coordinator session only on actionable output";
+            After = [ "herdr.service" ];
+          };
+          Service = {
+            Type = "oneshot";
+            ExecStart = "${wakeup}/bin/coordinator-wakeup";
+            # devenv, claude and herdr come from the system and user profiles, not from the script's closure; the
+            # user manager supplies HOME and XDG_RUNTIME_DIR, nothing else of the login shell's environment is assumed.
+            Environment = [
+              "PATH=/run/current-system/sw/bin:${config.home.profileDirectory}/bin"
+              "XDG_STATE_HOME=${config.home.homeDirectory}/.local/state"
+            ];
+            TimeoutStartSec = "30min";
+            Nice = 10;
+            MemoryMax = "3G";
+          };
+        };
+        # the delivery row of the Platform health dashboard: yesterday's coord:report:daily, its numbers recorded as one line
+        platform-delivery-record = {
+          Unit.Description = "coord:report:daily for yesterday, then its delivery and review numbers to Loki";
+          Service = {
+            Type = "oneshot";
+            ExecStart = lib.getExe deliveryRecord;
+            Environment = [
+              "PATH=/run/current-system/sw/bin:${config.home.profileDirectory}/bin"
+              "XDG_STATE_HOME=${config.home.homeDirectory}/.local/state"
+            ];
+            TimeoutStartSec = "30min";
+            Nice = 10;
+            MemoryMax = "3G";
+          };
+        };
+        coordinator-report-daily = reportUnit "daily" "coord:report:daily for yesterday";
+        # After: when both catch up at boot (Persistent), Sunday's daily is in before the weekly reads it
+        coordinator-report-fortnight =
+          lib.recursiveUpdate
+            (reportUnit "fortnight" "On even ISO weeks: the weeklies since the previous run")
+            { Unit.After = [ "coordinator-report-daily.service" ]; };
       };
-      Service = {
-        Type = "oneshot";
-        ExecStart = "${wakeup}/bin/coordinator-wakeup";
-        # devenv, claude and herdr come from the system and user profiles, not from the script's closure; the
-        # user manager supplies HOME and XDG_RUNTIME_DIR, nothing else of the login shell's environment is assumed.
-        Environment = [
-          "PATH=/run/current-system/sw/bin:${config.home.profileDirectory}/bin"
-          "XDG_STATE_HOME=${config.home.homeDirectory}/.local/state"
-        ];
-        TimeoutStartSec = "30min";
-        Nice = 10;
-        MemoryMax = "3G";
+      timers = {
+        platform-delivery-record = {
+          Unit.Description = "coord:report:daily once a day";
+          Timer = {
+            OnCalendar = "*-*-* 06:30:00";
+            Persistent = true;
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+        coordinator-wakeup = {
+          Unit.Description = "coord:changed every ${wk.interval} of idleness";
+          Timer = {
+            OnBootSec = "3min";
+            OnUnitInactiveSec = wk.interval;
+            AccuracySec = "30s";
+            Unit = "coordinator-wakeup.service";
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+        # 03:00 local is past midnight UTC, so the task's yesterday (UTC) is complete
+        coordinator-report-daily = reportTimer "Daily coord:report:daily" "*-*-* 03:00";
+        coordinator-report-fortnight = reportTimer "Bi-weekly coordinator report, Mondays" "Mon 07:00";
       };
     };
-
-    # the delivery row of the Platform health dashboard: yesterday's coord:report:daily, its numbers recorded as one line
-    systemd.user.services.platform-delivery-record = {
-      Unit.Description = "coord:report:daily for yesterday, then its delivery and review numbers to Loki";
-      Service = {
-        Type = "oneshot";
-        ExecStart = lib.getExe deliveryRecord;
-        Environment = [
-          "PATH=/run/current-system/sw/bin:${config.home.profileDirectory}/bin"
-          "XDG_STATE_HOME=${config.home.homeDirectory}/.local/state"
-        ];
-        TimeoutStartSec = "30min";
-        Nice = 10;
-        MemoryMax = "3G";
-      };
-    };
-    systemd.user.timers.platform-delivery-record = {
-      Unit.Description = "coord:report:daily once a day";
-      Timer = {
-        OnCalendar = "*-*-* 06:30:00";
-        Persistent = true;
-      };
-      Install.WantedBy = [ "timers.target" ];
-    };
-
-    systemd.user.timers.coordinator-wakeup = {
-      Unit.Description = "coord:changed every ${wk.interval} of idleness";
-      Timer = {
-        OnBootSec = "3min";
-        OnUnitInactiveSec = wk.interval;
-        AccuracySec = "30s";
-        Unit = "coordinator-wakeup.service";
-      };
-      Install.WantedBy = [ "timers.target" ];
-    };
-
-    systemd.user.services.coordinator-report-daily = reportUnit "daily" "coord:report:daily for yesterday";
-    # After: when both catch up at boot (Persistent), Sunday's daily is in before the weekly reads it
-    systemd.user.services.coordinator-report-fortnight =
-      lib.recursiveUpdate
-        (reportUnit "fortnight" "On even ISO weeks: the weeklies since the previous run")
-        { Unit.After = [ "coordinator-report-daily.service" ]; };
-    # 03:00 local is past midnight UTC, so the task's yesterday (UTC) is complete
-    systemd.user.timers.coordinator-report-daily = reportTimer "Daily coord:report:daily" "*-*-* 03:00";
-    systemd.user.timers.coordinator-report-fortnight = reportTimer "Bi-weekly coordinator report, Mondays" "Mon 07:00";
   };
 }
