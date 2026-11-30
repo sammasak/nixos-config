@@ -320,6 +320,10 @@ let
   # UPGRADE_REQUIRED), where any other refusal costs it five retries first. It fetches no model list with a base_url.
   codexSite = ''
     ${refuseOddPath}
+    @other not path_regexp ^/v1/
+    handle @other {
+      respond 403
+    }
     @chatgpt file {
       root /
       try_files ${tokens}/account-id
@@ -332,8 +336,6 @@ let
       ${chatgptRoute}
     }
     handle @apikey {
-      @other not path /v1/*
-      respond @other 403
       ${upstream "https://api.openai.com" "Bearer {file.${tokens}/openai-key}"}
     }
     handle {
@@ -342,14 +344,14 @@ let
   '';
   chatgptRoute = ''
     @websocket {
-      path /v1/responses
+      path_regexp ^/v1/responses$
       header Upgrade *
     }
     handle @websocket {
       respond 426
     }
     @responses {
-      path /v1/responses
+      path_regexp ^/v1/responses$
       method POST
     }
     handle @responses {
@@ -805,7 +807,7 @@ in
           for = i: i.agent == "claude" || headless "claude" i;
           site = _: ''
             ${refuseOddPath}
-            @other not path /v1/*
+            @other not path_regexp ^/v1/
             respond @other 403
             reverse_proxy https://api.anthropic.com {
               header_up Host {upstream_hostport}
@@ -870,6 +872,8 @@ in
             if codexForward then
               ''
                 ${refuseOddPath}
+                @other not path_regexp ^/v1/
+                respond @other 403
                 reverse_proxy ${codexFleet.url} {
                   header_up Host {upstream_hostport}
                   header_up -Authorization
@@ -908,7 +912,7 @@ in
           for = headless "pi";
           site = _: ''
             ${refuseOddPath}
-            @other not path /v1/*
+            @other not path_regexp ^/v1/
             respond @other 403
             ${upstream gateway.url "Bearer {file.${dev.paths.egress.credentials}/llm_gateway_pi_key}"}
           '';

@@ -667,7 +667,7 @@ in {
   forward = msi.sam.fleet.listeners.codex-egress.url;
 }
 """
-ODD_PATHS = ["/v1//messages", "/v1/%6dessages", "/v1/messages/../models", "/v1/messages%2f..%2fmodels", "/v1/messages\\..\\models", "/v1/./messages"]
+ODD_PATHS = ["/V1/messages", "/x/v1/messages", "/v1//messages", "/v1/%6dessages", "/v1/messages/../models", "/v1/messages%2f..%2fmodels", "/v1/messages\\..\\models", "/v1/./messages"]
 MONITORING_ENV = {"PROMETHEUS_URL": "http://127.0.0.1:4105", "ALERTMANAGER_URL": "http://127.0.0.1:4106", "LOKI_ADDR": "http://127.0.0.1:4107"}
 
 
@@ -722,7 +722,7 @@ def check_token_routes():
             stub.shutdown()
         reached = {p for p, _ in GitHubRecorder.seen}
         check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
-              f"{host}'s {route} route answers {expected} and refuses an escape, dot segment, doubled slash or backslash in the path ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
+              f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
 
 
 OTLP_CASES = [("POST", "/v1/metrics", True), ("POST", "/v1/logs", True), ("GET", "/v1/metrics", False), ("POST", "/v1/traces", False),
