@@ -118,8 +118,9 @@ let
       exit 1
     fi
     size=$(stat -c %s "$out.partial")
-    if [[ -e $dir/latest.dump ]] && ((size * 2 < $(stat -L -c %s "$dir/latest.dump"))); then
-      echo "refusing to rotate: the dump ($size bytes) is under half of latest.dump; every kept dump stays. A real shrink: move the kept dumps out of $dir" >&2
+    newest=$(ls -1t "$dir"/authentik-*.dump 2>/dev/null | head -n 1 || true)
+    if [[ -n $newest ]] && ((size * 2 < $(stat -c %s "$newest"))); then
+      echo "refusing to rotate: the dump ($size bytes) is under half of $newest; every kept dump stays. A real shrink: move the kept dumps out of $dir, then systemctl start authentik-backup" >&2
       exit 1
     fi
     mv "$out.partial" "$out"
@@ -311,9 +312,9 @@ in
         printf '#!%s\ncat "$2"\n' ${pkgs.runtimeShell} > bin/pg_restore
         chmod +x bin/*
         export PATH=$PWD/bin:$PATH
-        { echo '7; 1259 16412 TABLE DATA public authentik_core_user authentik'; printf '%4096s\n' ""; } > good
+        { echo '3812; 0 16412 TABLE DATA public authentik_core_user authentik'; printf '%4096s\n' ""; } > good
         echo '1; 2615 2200 SCHEMA - public pg_database_owner' > empty
-        echo '7; 1259 16412 TABLE DATA public authentik_core_user authentik' > shrunk
+        echo '3812; 0 16412 TABLE DATA public authentik_core_user authentik' > shrunk
         seed() {
           rm -rf b && mkdir b
           for i in 1 2 3 4 5 6 7 8; do
@@ -332,6 +333,10 @@ in
           kept || { echo "a refused $f dump changed the kept dumps" >&2; ls -l b >&2; exit 1; }
         done
         seed
+        rm b/authentik-20260108-030000.dump
+        if FIXTURE=shrunk ${backup} "$PWD/b"; then echo "rotated past the shrunk dump behind a dangling latest.dump" >&2; exit 1; fi
+        [[ $(ls b/authentik-*.dump | wc -l) == 7 ]]
+        seed
         FIXTURE=good ${backup} "$PWD/b"
         [[ $(ls b/authentik-*.dump | wc -l) == 7 && ! -e b/authentik-20260101-030000.dump ]]
         new=$(readlink b/latest.dump)
@@ -339,6 +344,7 @@ in
         cmp good "$new"
         rm -rf b && mkdir b
         if FIXTURE=empty ${backup} "$PWD/b"; then echo "kept the empty dump of a first run" >&2; exit 1; fi
+        [[ -z $(ls -A b) ]]
         FIXTURE=shrunk ${backup} "$PWD/b"
         [[ $(readlink b/latest.dump) == */authentik-*.dump ]]
         touch $out
@@ -356,10 +362,11 @@ in
         # the restore path: a backup that no timer starts, or a pull key another module widens, fails only when it is needed
         assertion =
           lib.elem "timers.target" config.systemd.timers.authentik-backup.wantedBy
+          && lib.elem postgres config.systemd.services.authentik-backup.path
           && config.users.users.backup-pull.openssh.authorizedKeys.keys == [ pullKey ]
           && config.users.users.backup-pull.openssh.authorizedKeys.keyFiles == [ ]
           && lib.elem "backup-pull" config.services.openssh.settings.AllowUsers;
-        message = "modules/homelab/authentik.nix: authentik-backup must be started by its timer, and backup-pull must hold only lenovo's restricted key (from=, command=cat latest.dump) and be in AllowUsers.";
+        message = "modules/homelab/authentik.nix: authentik-backup must be started by its timer with PostgreSQL on its path, and backup-pull must hold only lenovo's restricted key (from=, command=cat latest.dump) and be in AllowUsers.";
       }
       {
         assertion = pkg.version == version;
