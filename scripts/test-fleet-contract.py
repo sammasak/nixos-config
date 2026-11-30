@@ -89,7 +89,7 @@ check(parsed == evaluated,
 
 F = P["failing"]
 check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
-check(any("The option definition `homelab.ntfy.port' in" in m and "Set sam.fleet.ntfy.port" in m for m in F["ntfyPort"]),
+check(any("The option definition `homelab.ntfy.port' in" in m and "Read sam.fleet.ntfy.port" in m for m in F["ntfyPort"]),
       f"seeded: homelab.ntfy.port = 2587 on lenovo fails ({F['ntfyPort']})")
 check(any("homelab.loki.port 3101 is not sam.fleet.loki.port" in m for m in F["lokiPort"]),
       f"seeded: homelab.loki.port = 3101 on black-pi fails ({F['lokiPort']})")

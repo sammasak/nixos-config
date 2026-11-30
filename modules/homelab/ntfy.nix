@@ -20,7 +20,7 @@ in
       "homelab"
       "ntfy"
       "port"
-    ] "Set sam.fleet.ntfy.port, the one port every host pages.")
+    ] "Read sam.fleet.ntfy.port; the port is set in modules/core/fleet.nix only.")
   ];
 
   options.homelab.ntfy = {
