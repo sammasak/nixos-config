@@ -21,6 +21,9 @@ modules/programs/gui/viewers). Lowest: modules/workers/default.nix, hosts/asus-b
 modules/desktop/common/scripts/, flake-modules/shipping-check.nix (4 each). Done when every row reads 9 or more on an
 independent review of its current head.
 
+Running count, 30 Nov 2026: rows at 9 or more: 0 of 175. A row's grade comes only from an independent whole-unit review
+of the merged head, taken from the table that every #295 PR review ends with; the inventory grades above do not count.
+
 ## 1. Inventory
 
 Columns: lines (`wc -l`, whole unit with its data files), responsibility, hosts, custom options declared (option
@@ -160,9 +163,9 @@ leaves), grade /10, top deficiencies (at most three).
 | modules/programs/cli/tui/ | 10 | yazi, lazygit, zoxide | lenovo, acer | 0 | 9 | None material |
 | modules/programs/cli/dev-init/ | 55 | stamp a devShell template | lenovo, acer, msi, asus | 0 | 8 | Hard-codes $HOME/nixos-config as template flake |
 | modules/programs/cli/flake-update/ | 76 | weekly flake.lock commit timer | lenovo, acer, msi, asus | 0 | 5 | Runs on all four devTools hosts, making divergent local commits on workers; inline script unlike siblings |
-| modules/programs/cli/repo-sweep/ | 125 | weekly idle-checkout deletion | lenovo, acer, msi, asus | 0 | 7 | Protected list differs from modules/programs/cli/claude-code/mcp.nix:387; destructive `--apply` unattended on every devTools host |
+| modules/programs/cli/repo-sweep/ | 125 | weekly idle-checkout deletion | lenovo, acer, msi, asus | 0 | 7 | Protected list differs from modules/programs/cli/claude-code/mcp.nix:367; destructive `--apply` unattended on every devTools host |
 | modules/programs/cli/herdr/ | 335 | herdr server, launcher | lenovo, acer, msi, asus | 0 | 7 | Deprecated `$DRY_RUN_CMD` (:137-140); fish `pi` wrapper where `profile.pi` is false |
-| modules/programs/cli/claude-code/ | 574 | Claude Code settings, hooks, skills links | lenovo, acer, msi, asus, guests | 0 | 6 | mcp.nix misnamed (settings, hooks, 5 activations); PATH-prefixed hook block four times; curried `skillsSrc` argument |
+| modules/programs/cli/claude-code/ | 554 | Claude Code settings, hooks, skills links | lenovo, acer, msi, asus, guests | 0 | 6 | Whole-unit review at main 226f4a93 (#295 comment 7273679238): correctness 7, readability 5, simplicity 6, reusability 5, maintainability 6; not done. (1) mcp.nix:194, 209, 214, 256, 261: five base hooks registered with no pathExists assertion or PATH prefix, though a missing one blocks every Bash call (:64-71 asserts only check-heavy-build.py); (2) skills.nix:27-43: hand-built `home.file` for CLAUDE.md, skills and agents where upstream `programs.claude-code.context/skills/agents` exist; (3) mcp.nix:5, skills.nix:3: curried `skillsSrc` instead of an option read through `osConfig` or `_module.args`; (4) mcp.nix:359 vs :367: comment says four .githooks repos, the loop names three, and the block belongs with git or repo-sweep; (5) mcp.nix:380-382: literal `/run/secrets/claude_oauth_token` where `osConfig.sops.secrets` is in scope, and ~/.env is a fallback, not the override the comment says; (6) mcp.nix:285-337: prunePluginState data-dir match unanchored (:304), `@` split twice (:288, :325), names unquoted in regex and shell, `rm -rf` in activation, upstream `plugins`/`marketplaces` unweighed; (7) mcp.nix:106-276: settings a long `//` chain instead of `mkMerge`/`mkIf`; `permissions` set in default.nix:26 and again in mcp.nix:119 (`{}` when hostOtel is off); (8) mcp.nix:44-46: resource-attribute join copied from native-otel.nix:20; (9) mcp.nix:75 restates upstream's default package and modules/core/packages.nix:41 installs claude-code again; (10) mcp.nix:415 (`2.1.300`) and comments at :118, :123, :140 pinned to a version with no check against the package; (11) mcp.nix:192-196, 207-216, 229-233, 254-263: raw hook records six times, no plain `hook name timeout` helper (`pathHook name t [ ]` would put the current directory on PATH); (12) mcp.nix:427-429 banner and restatement, :330 em dash in output, :436 bare `find`, `head`, `grep` from the activation PATH; (13) mcp.nix:342-357: notifyHookGeneration writes its state before the curl, so a failed ping is never retried, and the comment does not say so |
 | modules/programs/cli/codex/ | 522 | Codex config, hooks, skill sync | lenovo, acer, msi, asus | 0 | 5 | Hand-written `config.toml` and `AGENTS.md` where HM `programs.codex` exists; dead `openai_api_key` code no module declares; validate-bash.sh comment wrong |
 | modules/programs/cli/coordinator-wakeup.nix (+ .sh) | 454 | coordinator timer, report units | imported 4 devTools hosts; active lenovo | 0 | 6 | Daily report runs twice (:36, :405); 2000-char prompt line; Environment block three times |
 | modules/programs/cli/native-otel.nix | 29 | codex wrapper with OTEL attributes | lenovo, acer, msi, asus (inferred) | 0 | 5 | hiPrio wrapper competes with codex's package; attribute join duplicated in mcp.nix; gate condition kept "in step" by hand |
@@ -500,21 +503,21 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
-| D1 | one PATH-prefixed hook helper inside modules/programs/cli/claude-code (no rename) | modules/programs/cli/claude-code | none | D3, D10 |
-| D2 | small duplicates: pi-coding-agent, `programs.fish.enable`, statix, sddm dependencies, blueman; herdr `$DRY_RUN_CMD` to `run` | modules/programs/cli/pi, modules/home/pi-harness, modules/programs/cli/claude-code/default.nix, modules/programs/cli/dev-tools, modules/programs/cli/herdr, modules/desktop/sddm, modules/desktop/common/programs/waybar | lenovo, acer, msi, asus (home-manager-path) | D1, A8, A9, every other mover |
+| D1 | done (PR 995): one PATH-prefixed hook helper inside modules/programs/cli/claude-code (no rename) | modules/programs/cli/claude-code | none | D3, D10 |
+| D2 | small duplicates: pi-coding-agent, `programs.fish.enable`, statix, sddm dependencies, blueman; herdr `$DRY_RUN_CMD` to `run` | modules/programs/cli/pi, modules/home/pi-harness, modules/programs/cli/claude-code/default.nix, modules/programs/cli/dev-tools, modules/programs/cli/herdr, modules/desktop/sddm, modules/desktop/common/programs/waybar | lenovo, acer, msi, asus (home-manager-path) | D1 (done), A8, A9, every other mover |
 | D3 | one HM wiring point: the sharedModules selection moves into modules/home/default.nix; factum, nix-audit and cli-tools fold into one module | flake-modules/nixos-configurations.nix, modules/home/default.nix, modules/programs/cli/factum.nix, modules/programs/cli/nix-audit.nix, modules/programs/cli/cli-tools | lenovo, acer, msi, asus likely (merge order, docs/flake-wiring.md); `just diff` must show order only. Runs alone | everything |
 | D4 | codex: delete the undeclared `openai_api_key` code; native-otel.nix into codex/; one gate condition | modules/programs/cli/codex, modules/programs/cli/native-otel.nix | lenovo, acer, msi, asus | D3, every other mover |
 | D5 | pi-harness into modules/programs/cli/pi, gated on `sam.profile.pi` | modules/home/pi-harness, modules/programs/cli/pi, modules/home/default.nix | msi, asus (lose pi; confirm unused there) | D2, D3 |
 | D6 | flake-update and repo-sweep only on the coordinator host | modules/programs/cli/flake-update, modules/programs/cli/repo-sweep | acer, msi, asus. CAREFUL state: repo-sweep deletes checkouts | other acer, msi, asus movers |
 | D7 | hyprlock target off instead of three mkForce; gtk blocks deduplicated; waybar and niri colours from Stylix | modules/desktop | lenovo, acer; owner looks at the desktop | A8, A9, D2 |
 | D8 | desktop scripts as writeShellApplication with their runtime inputs, out of core packages | modules/desktop/common/scripts, modules/core/packages.nix | lenovo, acer | A7, A9 |
-| D9 | agent-options.nix options into the modules that implement them | modules/core/agent-options.nix, modules/core/agent-assertions.nix, modules/programs/cli/coordinator-wakeup.nix, modules/programs/cli/claude-code, modules/programs/cli/herdr | none | D1, D3, D4, any lane A PR on modules/core/agent-*.nix |
+| D9 | agent-options.nix options into the modules that implement them | modules/core/agent-options.nix, modules/core/agent-assertions.nix, modules/programs/cli/coordinator-wakeup.nix, modules/programs/cli/claude-code, modules/programs/cli/herdr | none | D1 (done), D3, D4, any lane A PR on modules/core/agent-*.nix |
 | D10 | rename modules/programs/cli/claude-code/mcp.nix to `settings.nix` | modules/programs/cli/claude-code, flake-modules/nixos-configurations.nix, modules/core/packages.nix, CLAUDE.md, docs/herdr.md, docs/modernization.md (its own mcp.nix pointers) | none expected (parity decides). Runs alone: it touches nixos-configurations.nix | everything |
 
 ### Start order
 
 First PR 1, the parity command (brief 275). Then most duplication removed for least risk, one PR per lane at a time, all expected drvPath none and none CAREFUL:
-A1, B6, C1, D1. Then A3, B1 (CAREFUL firewall, parity is its check), C3, D9. Then A2, B12, C9; then A5; then A13; then
+A1, B6, C1, D1 (done, PR 995). Then A3, B1 (CAREFUL firewall, parity is its check), C3, D9 (D1 is merged, so D9 may now run). Then A2, B12, C9; then A5; then A13; then
 C8 (after C3). The movers (A7, B3, B4, C2, D2, D4) run one at a time across all lanes, since each moves most hosts. The
 PRs that can reorder merges or touch many host files (A4, B11, B17, D3, D10) and the lock change (C10) each run alone.
 
