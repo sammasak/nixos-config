@@ -1305,9 +1305,9 @@ let
     qaPushTest
     drvParityTest
   ];
-  # A docs-only push still runs the tests whose scripts/test-* reads a changed doc (#502): each found by its file name in
-  # the gates' own text. A reader no gate runs fails the push rather than pass unchecked. No whole probe: each test
-  # builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
+  # A push runs the tests whose scripts/test-* names a changed file: each gate found by the test's file name in
+  # its text, run once. A doc's reader no gate runs fails the push; --unrun-owed reports a code file's as owed. No whole
+  # probe: each test builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
   docTests =
     gate "nixos-doc-tests"
       (with pkgs; [
@@ -1316,17 +1316,26 @@ let
       ])
       ''
         unset GATE_PROBE
+        owed=
+        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; }
+        run=()
         for f in "$@"; do
           found=
           for g in ${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}; do
             if grep -qF "$f" "$g"; then
               found=1
-              t=$SECONDS
-              "$g"
-              echo "nixos-qa: $(basename "$g") for $f took $((SECONDS - t)) s"
+              [[ " ''${run[*]} " == *" $g "* ]] || run+=("$g")
             fi
           done
-          [ -n "$found" ] || { echo "nixos-doc-tests: no gate runs $f" >&2; exit 1; }
+          if [ -z "$found" ]; then
+            [ -n "$owed" ] || { echo "nixos-doc-tests: no gate runs $f" >&2; exit 1; }
+            echo "nixos-doc-tests: no gate runs $f, owed to the scheduled gate's flake check"
+          fi
+        done
+        for g in "''${run[@]}"; do
+          t=$SECONDS
+          "$g"
+          echo "nixos-qa: $(basename "$g") took $((SECONDS - t)) s"
         done
       '';
   sideBySide = [
@@ -1627,6 +1636,11 @@ let
         fi
         ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r sha="$(git rev-parse --short HEAD)"
         [ "$r" != fail ] || { echo "nixos-qa: ${pushEval.name} failed for $(git rev-parse HEAD)" >&2; exit 1; }
+        if [ -n "$base" ] && tests_read=$(git diff --no-renames --name-only "$base" HEAD -- | grep -rlF -f - --include='test-*' scripts); then
+          mapfile -t read_by <<<"$tests_read"
+          echo "nixos-qa: $(git rev-parse --short HEAD) changes files read by ''${read_by[*]}: those tests"
+          ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
+        fi
         echo "nixos-qa: full QA not run for $(git rev-parse HEAD), owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
         PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
       '';

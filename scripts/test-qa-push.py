@@ -135,6 +135,9 @@ with tempfile.TemporaryDirectory() as t:
         return _verdict(seen).replace("RUFF", ruff[0]) if ruff else _verdict(seen)
 
     def _verdict(seen):
+        if "DOCTESTS" in seen and seen[0] == "PUSHLINTS":
+            i = seen.index("DOCTESTS")
+            return _verdict(seen[:i]) + "+" + " ".join(seen[i + 1:])
         return ("FULL" if "FULL" in seen else "LINTS" if seen == ["LINTS"] else "FAST" if seen == ["PUSHLINTS", "EVAL"]
                 else "FAST+RUFF" if seen == ["PUSHLINTS", "RUFF", "EVAL"] else "PUSHLINTS+RUFF" if seen == ["PUSHLINTS", "RUFF"]
                 else "PUSHLINTS" if seen == ["PUSHLINTS"] else "LINTS+" + " ".join(seen[2:]) if seen[:2] == ["LINTS", "DOCTESTS"] else f"?{seen}")
@@ -189,10 +192,11 @@ with tempfile.TemporaryDirectory() as t:
     case("C message amended, same tree", git("rev-parse", "HEAD"), "LINTS")
     case("D a docs-only commit on top of the green tree", commit({"docs/a.md": "a2\n"}, "docs"), "LINTS")
     e = commit({"docs/keys.md": "k2\n"}, "a doc a test reads")
-    case("E a doc that scripts/test-keys.py names, on top of a green tree", e, "FAST")
+    case("E a doc that scripts/test-keys.py names, on top of a green tree: the fast set and that test", e,
+         "FAST+--unrun-owed scripts/test-keys.py")
     greened(e)
     case("E2 that commit once green", e, "LINTS")
-    case("F another code change", commit({"flake.nix": "3\n"}, "code 2"), "FAST")
+    case("F another code change, the doc as on origin/main", commit({"flake.nix": "3\n", "docs/keys.md": "k\n"}, "code 2"), "FAST")
     g = commit({"modules/x/notes.md": "n2\n"}, "nested md")
     case("G a nested *.md on top of a green tree", g, "FAST")
     h = commit({"flake.nix": "4\n"}, "code 3")
@@ -258,7 +262,8 @@ with tempfile.TemporaryDirectory() as t:
     case("DR documentation since origin/main that a test reads runs the lints and that test, not the fast set", k,
          "LINTS+scripts/test-keys.py")
     case("DRf the doc's test failing fails the push", k, "LINTS+scripts/test-keys.py(rc=1)", DOC_RC="1")
-    case("DRc the same plus a code change is the fast set", commit({"flake.nix": "dr\n"}, "and code"), "FAST")
+    case("DRc the same plus a code change is the fast set, then the doc's test", commit({"flake.nix": "dr\n"}, "and code"),
+         "FAST+--unrun-owed scripts/test-keys.py")
     git("switch", "-qc", "sg", base)
     sg = commit({"pkgs/scheduled-gate/scheduled_gate.py": "x\n"}, "scheduled-gate code")
     case("SG a change under pkgs/scheduled-gate/: the fast set and its ruff lint", sg, "FAST+RUFF:pkgs/scheduled-gate/")
@@ -282,6 +287,11 @@ with tempfile.TemporaryDirectory() as t:
     git("switch", "-qc", "goals", base)
     case("SGn a goals.md change runs no ruff lint", commit({"goals.md": "g\n"}, "goals"), "LINTS")
     case("SGc nor does a code change elsewhere", commit({"flake.nix": "g\n"}, "goals and code"), "FAST")
+    git("switch", "-qc", "code-read", base)
+    cr = commit({"scripts/test-mods.py": "open('modules/m.nix')\n", "modules/m.nix": "m\n"}, "a module a test reads")
+    case("CR a code file a test names: the fast set, then that test, a flake check's test owed", cr,
+         "FAST+--unrun-owed scripts/test-mods.py")
+    case("CRf that test failing fails the push", cr, "FAST+--unrun-owed scripts/test-mods.py(rc=1)", DOC_RC="1")
     git("switch", "-q", "--orphan", "nomb")
     case("SGm no merge-base with origin/main: the changed paths are unknown, so the ruff lint runs on every package",
          commit({"flake.nix": "m\n"}, "unrelated history"), "FAST+RUFF")

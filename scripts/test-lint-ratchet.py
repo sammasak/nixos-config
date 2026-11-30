@@ -6,7 +6,8 @@ PATH), each case from that commit: a comment more or fewer in a changed file, a 
 from a .nix file into a new YAML file (passing only while the changed files' total holds), a rename, a finding on an
 added line or inside a lengthened long block, statix and deadnix findings against the base blob (one fewer passes,
 one more fails, a new file needs none), the gate's totals and its absolute rules, the hook's HEAD fallback without
-origin/main against the gate's exit 2, a syntax error, a non-ASCII name and an unreadable file."""
+origin/main against the gate's exit 2, statix or deadnix missing from PATH (one line, exit 2), a syntax error, a
+non-ASCII name and an unreadable file."""
 
 import importlib.util
 import os
@@ -173,6 +174,14 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run([sys.executable, "scripts/lint_ratchet.py", "comments"], cwd=repo, capture_output=True,
                        text=True, env=CLEAN | {"LINT_RATCHET_UPSTREAM": "upstream/none"})
     expect(r.returncode == 2 and "upstream/none" in r.stderr, f"a missing LINT_RATCHET_UPSTREAM: {r.stderr}")
+    for tool, other in (("statix", "deadnix"), ("deadnix", "statix")):
+        with tempfile.TemporaryDirectory() as bare:
+            for kept in ("git", other):
+                pathlib.Path(bare, kept).symlink_to(shutil.which(kept))
+            r = subprocess.run([sys.executable, "scripts/lint_ratchet.py", "nix"], cwd=repo, capture_output=True,
+                               text=True, env=CLEAN | {"PATH": bare})
+        expect(r.returncode == 2 and len(r.stderr.splitlines()) == 1 and f"{tool} not found" in r.stderr
+               and "devenv" in r.stderr, f"{tool} missing from PATH: one line, exit 2: {r.returncode} {r.stderr}")
 
     case()
     (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n  # two\n  y = 2;\n  # three\n  z = 3;\n}\n")
