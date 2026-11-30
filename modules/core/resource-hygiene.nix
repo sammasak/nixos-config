@@ -5,17 +5,11 @@
 
   services.journald.settings.Journal = {
     SystemMaxUse = lib.mkDefault "500M";
-    MaxRetentionSec = "1month";
+    MaxRetentionSec = lib.mkDefault "1month";
   };
 
   # User slices only. system.slice is DELIBERATELY left unmanaged: oomd would
   # judge the host services there on cgroup pressure alone, and the ones that
   # matter carry their own MemoryMax and OOMScoreAdjust.
   systemd.oomd.enableUserSlices = true;
-
-  documentation = {
-    nixos.enable = false;
-    info.enable = false;
-    doc.enable = false;
-  };
 }

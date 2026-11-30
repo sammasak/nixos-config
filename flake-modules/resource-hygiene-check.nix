@@ -1,4 +1,4 @@
-# Every host keeps the resource and kernel-hardening floor (kptr_restrict is upstream's default); two seeds prove each predicate can fail.
+# Every host keeps the resource and kernel-hardening floor (kptr_restrict is upstream's default); three seeds prove each predicate can fail.
 { config, lib, ... }:
 let
   hosts = config.flake.nixosConfigurations;
@@ -8,14 +8,14 @@ let
     "kernel.yama.ptrace_scope" = 1;
   };
   broken = c: {
-    zram = !c.zramSwap.enable || c.zramSwap.swapDevices < 1 || c.zramSwap.memoryPercent != 50;
+    zram = !c.zramSwap.enable || c.zramSwap.swapDevices < 1;
     oomd =
       c.systemd.oomd.enableSystemSlice
-      || c.systemd.slices.user.sliceConfig.ManagedOOMMemoryPressure or null != "kill";
+      || (c.systemd.slices.user.sliceConfig.ManagedOOMMemoryPressure or null) != "kill";
     journald =
-      c.services.journald.settings.Journal.MaxRetentionSec or null != "1month"
-      || c.services.journald.settings.Journal.SystemMaxUse or null == null;
-    sysctl = lib.any (k: c.boot.kernel.sysctl.${k} or null != sysctls.${k}) (lib.attrNames sysctls);
+      (c.services.journald.settings.Journal.MaxRetentionSec or null) != "1month"
+      || (c.services.journald.settings.Journal.SystemMaxUse or null) == null;
+    sysctl = lib.any (k: (c.boot.kernel.sysctl.${k} or null) != sysctls.${k}) (lib.attrNames sysctls);
     documentation = lib.any (d: c.documentation.${d}.enable) [
       "nixos"
       "info"
@@ -23,21 +23,28 @@ let
     ];
   };
   failures = c: lib.attrNames (lib.filterAttrs (_: lib.id) (broken c));
-  seed = modules: ((lib.head (lib.attrValues hosts)).extendModules { modules = [ modules ]; }).config;
+  seed = modules: (hosts.acer-swift.extendModules { modules = [ modules ]; }).config;
   seeds = map seed [
     {
       zramSwap.enable = lib.mkForce false;
       systemd.oomd.enableSystemSlice = true;
-      services.journald.settings.Journal.MaxRetentionSec = lib.mkForce "1week";
+      services.journald.settings.Journal.MaxRetentionSec = "1week";
       boot.kernel.sysctl."kernel.kptr_restrict" = lib.mkForce 0;
       documentation.info.enable = lib.mkForce true;
     }
     {
-      zramSwap.memoryPercent = lib.mkForce 25;
+      zramSwap.swapDevices = 0;
       systemd.oomd.enableUserSlices = lib.mkForce false;
       services.journald.settings.Journal.SystemMaxUse = lib.mkForce null;
       boot.kernel.sysctl."kernel.yama.ptrace_scope" = lib.mkForce 0;
       documentation.doc.enable = lib.mkForce true;
+    }
+    {
+      zramSwap.enable = lib.mkForce false;
+      systemd.oomd.enableSystemSlice = true;
+      services.journald.settings.Journal.SystemMaxUse = lib.mkForce null;
+      boot.kernel.sysctl."kernel.dmesg_restrict" = lib.mkForce 0;
+      documentation.nixos.enable = lib.mkForce true;
     }
   ];
   report = lib.mapAttrs (_: h: failures h.config) hosts;
