@@ -8,7 +8,7 @@
 }:
 
 let
-  inherit (lib) escapeShellArgs mkDefault;
+  inherit (lib) escapeShellArg escapeShellArgs mkDefault;
   authKeyFile = config.sops.secrets."tailscale/authkey".path;
 
   upFlags = [
@@ -93,7 +93,7 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 -X POST \
             -H "Title: Tailscale auth needs an operator" \
             -H "Tags: warning" -H "Priority: high" \
-            -d "$1" "http://localhost:${toString config.sam.fleet.ntfy.port}/homelab-alerts" || true
+            -d "$1" ${escapeShellArg config.sam.fleet.pageUrl} || true
         }
 
         # Operator-actionable auth states exit 0: a failed wanted unit is
