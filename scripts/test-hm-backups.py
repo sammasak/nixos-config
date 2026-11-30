@@ -1,7 +1,8 @@
 """Each host's cleanup-hm-backups script (modules/core/automation.nix), its rendered text run under bash -e against a
 fake home: a week-old *.backup goes, a fresh one and an old non-backup stay, and the podman store (unreadable
-subuid-owned dirs under ~/.local/share/containers) is skipped, an old *.backup in it included. Seeded: an unreadable
-dir anywhere else still fails the unit. The Pis' (aarch64) scripts are compared as text with the store paths cut."""
+subuid-owned dirs under ~/.local/share/containers) is skipped, an old *.backup in it included. ~/.cache is read only
+in the dirs Home Manager links into, one level deep: another session's unreadable dir there (Codex's
+~/.cache/codex-native-*) is left alone. Seeded: an unreadable dir anywhere else still fails the unit. The Pis' (aarch64) scripts are compared as text with the store paths cut."""
 import os
 import pathlib
 import re
@@ -34,6 +35,11 @@ def run(script, unreadable_elsewhere=False):
         touch(store / "diff/etc/image.backup", old=True)
         (store / "work/work").mkdir(parents=True)
         (store / "work/work").chmod(0)
+        touch(home / ".cache/nix-index/files.backup", old=True)
+        touch(home / ".cache/other/old.backup", old=True)
+        native = home / ".cache/codex-native-828a3e5b/held-native"
+        native.mkdir(parents=True)
+        native.chmod(0)
         locked = home / "locked"
         if unreadable_elsewhere:
             locked.mkdir()
@@ -44,6 +50,7 @@ def run(script, unreadable_elsewhere=False):
             left = {str(p.relative_to(home)) for p in home.rglob("*") if p.is_file() and os.access(p.parent, os.R_OK)}
         finally:
             (store / "work/work").chmod(0o700)
+            native.chmod(0o700)
             if unreadable_elsewhere:
                 locked.chmod(0o700)
         return r.returncode, left, r.stdout + r.stderr
@@ -57,13 +64,16 @@ shape = {h: re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/", t) for h, t in P[
 check(len(set(shape.values())) == 1, f"every host's script is the same text but for its store paths ({shape})")
 for host, script in sorted(SCRIPTS.items()):
     rc, left, out = run(script)
-    check(rc == 0, f"{host}: exits 0 past the unreadable podman store ({rc}: {out.strip()})")
+    check(rc == 0, f"{host}: exits 0 past the unreadable podman store and ~/.cache/codex-native-* ({rc}: {out.strip()})")
     check(".config/app/settings.backup" not in left and ".bashrc.backup" not in left,
           f"{host}: a week-old *.backup goes ({sorted(left)})")
     check({".config/app/fresh.backup", ".config/app/notes.txt"} <= left,
           f"{host}: a fresh backup and an old non-backup stay ({sorted(left)})")
     check(".local/share/containers/storage/overlay/abc/diff/etc/image.backup" in left,
           f"{host}: the podman store is not entered ({sorted(left)})")
+    check(".cache/nix-index/files.backup" not in left,
+          f"{host}: a week-old backup of Home Manager's ~/.cache target goes ({sorted(left)})")
+    check(".cache/other/old.backup" in left, f"{host}: ~/.cache is not walked past Home Manager's dirs ({sorted(left)})")
     rc, _, out = run(script, unreadable_elsewhere=True)
     check(rc != 0 and "Permission denied" in out,
           f"seeded {host}: an unreadable dir outside the podman store still fails ({rc}: {out.strip()})")
