@@ -30,7 +30,6 @@ let
       import ../../../pkgs/llm-bench/rules.nix {
         inherit lib;
         hosts = lib.attrNames hosts;
-        # dashboards.nix's shared reader only: the scorecard depends on no dashboard
         results = (import ./dashboards.nix { inherit lib hosts; }).jsonFiles scorecard;
       }
     )
@@ -45,9 +44,8 @@ let
       }
     )
   );
-  # one target per host in hs that has a `<job>-<host>` listener (fleet.nix's `scraped`). instance and node carry the
-  # host name, as the chart's relabelling did, for the mixin and the dashboards; sleeps marks a host the fleet expects
-  # off at times, which ./rules/homelab.yaml (rendered by ./rules/homelab.nix) keys on
+  # instance and node carry the host name, as the chart's relabelling did, for the mixin and the dashboards;
+  # sleeps marks a host the fleet expects off at times, which ./rules/homelab.yaml (rendered by ./rules/homelab.nix) keys on
   hostTargets =
     job: hs:
     lib.mapAttrsToList (name: h: {
