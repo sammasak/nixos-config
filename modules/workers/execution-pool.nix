@@ -1,6 +1,6 @@
-# The execution pool's slots (homelab.execPool, docs/records/execution-pool-contract.md): agentless environments
-# pool1..poolN in the same instances as the named ones, so the core's ceiling, reserves, rootInGuest, reset and retire
-# apply to them unchanged. A task is assigned to a slot and released by dev-env-reset@<slot>, which switches nothing.
+# The execution pool's slots (homelab.execPool, docs/records/execution-pool-contract.md): pool1..poolN, with no agent
+# and no prompt, in the same instances as the named ones, so the core's ceiling, reserves, reset and retire apply. The
+# count changes in a reviewed deploy; a task takes a slot and dev-env-reset@<slot> releases it, switching nothing.
 {
   config,
   lib,
@@ -60,7 +60,7 @@ in
   config = lib.mkIf cfg.enable {
     services.devEnvironments.instances = lib.genAttrs slotNames (n: {
       agent = "none";
-      # the slots' headless Claude reports its compactions and tokens per slot (worker)
+      # per-slot usage of the headless agents, compared per arm by modules/homelab/monitoring/rules/exec-pool.yaml
       telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
       headlessAgents = cfg.agents;
       egress = {
@@ -158,8 +158,8 @@ in
             "nixos:seventh-host-test" = "5.6 GB (its slot's peak, one host's evaluation 4.8 GiB)";
             "nixos:qa" = "the 5.6 GB of nixos:seventh-host-test, one of its gates";
           };
-          # in a light slot one of these is refused at once, not killed by the kernel minutes in, whatever locks the
-          # caller holds; exit 77, not a test's failure
+          # in a light slot of the shared slice one of these is refused at once, not killed by the kernel minutes in,
+          # whatever locks the caller holds; exit 77, not a test's failure
           refusal =
             name:
             lib.optionalString (name == "devenv" && isLight devEnvironment.name) ''
@@ -296,7 +296,7 @@ in
             '')
             # devenv evaluates in-process and caches it: its eval under the lock, or a warm `shell -- true` before a task
             # or shell, which then evaluates from that cache. No warm-up while the stamp matches devenv's cache key (warm_key:
-            # the files and env vars its last evaluation read, its db, devenv); a moved key or failed warm-up writes none.
+            # the files and env vars its last evaluation read, its db, devenv); a moved key, no list or db, writes none.
             (lane "devenv" devenv ''
               warm_key() {
                 local f v db=$1/nix-eval-cache.db files=()
@@ -339,10 +339,11 @@ in
               esac
             '')
           ];
-          # Not a cargo lane: in a devenv shell cargo is the profile's, and every cargo reads this; about a GiB a rustc
-          # fits the slot's reserve (`-j` overrides it). The runner's systemd-run steps get the manager's
-          # DefaultEnvironment, not globalEnvironment (only the declared units' Environment=).
+          # Not a cargo lane: in a devenv shell cargo is the profile's, ahead of this PATH. One job per reserved GiB, about
+          # a rustc's peak, keeps a slot's compile in its reserve; `-j` overrides it, and the slice's MemoryMax stays the
+          # limit. The runner's systemd-run steps run with a filtered environment, so they read DefaultEnvironment.
           environment.sessionVariables.CARGO_BUILD_JOBS = cargoJobs;
+          # not globalEnvironment: that sets only the declared units' Environment=
           systemd.settings.Manager.DefaultEnvironment = "CARGO_BUILD_JOBS=${cargoJobs}";
           # A slot runs task text: none of the host user's groups (wheel, kvm, input) and no sudo, whose setuid
           # wrapper is host root's in a slot without privateUsers. mkForce: core/users.nix and rootInGuest add them.

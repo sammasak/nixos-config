@@ -77,9 +77,9 @@ let
     '';
   };
 
-  # app-server's account/read with refreshToken forces Codex's own refresh and calls no model; it reports no outcome,
-  # so success is auth.json's last_refresh moving. The failure marker is written first: a run that dies midway may have
-  # spent the refresh token, and none is tried again until it changes.
+  # app-server's account/read with refreshToken forces Codex's own refresh (codex-rs account_processor.rs,
+  # refresh_token_if_requested), calling no model; success is auth.json's last_refresh moving. The failure marker is
+  # written first: a run that dies midway may have spent the refresh token, so none is retried until it changes.
   refresh = pkgs.writers.writePython3Bin "codex-egress-refresh" { doCheck = false; } ''
     import base64
     import hashlib
