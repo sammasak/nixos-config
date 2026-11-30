@@ -410,6 +410,11 @@ let
         };
       };
 
+    # asus's rgb-off unit (hosts/asus-b460m/configuration.nix): its rendered text, which names the script it stops with
+    rgb-off = {
+      unit = hosts.asus-b460m.config.systemd.units."rgb-off.service".text;
+    };
+
     # the dual-boot towers' GRUB (modules/hardware/windows-dual-boot.nix): the Windows entry and the ESP assertion's seeds
     dual-boot = {
       grub = lib.mapAttrs (_: h: {
