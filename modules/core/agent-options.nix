@@ -1,25 +1,8 @@
-# The agent options are declared in ../programs/cli/{herdr,claude-code}/options.nix; only cliTools is here.
-{ lib, ... }:
-let
-  inherit (lib) mkOption types;
-in
+# The agent options are declared beside their Home Manager modules, in ../programs/cli/*/options.nix.
 {
   imports = [
     ../programs/cli/herdr/options.nix
     ../programs/cli/claude-code/options.nix
+    ../programs/cli/cli-tools/options.nix
   ];
-
-  # Not under sam.profile: a developer environment's guest copies its host's profile (modules/workers).
-  options.sam.cliTools = {
-    factum.enable = mkOption {
-      type = types.bool;
-      default = false;
-      description = "Install factum for the user (Home Manager).";
-    };
-    nixAudit.enable = mkOption {
-      type = types.bool;
-      default = false;
-      description = "Install nix-audit, grype and vulnix for the user (Home Manager; docs/nix-audit-pilot.md).";
-    };
-  };
 }
