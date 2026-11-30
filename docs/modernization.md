@@ -447,18 +447,19 @@ once, one PR per lane at a time. A PR that reaches into another lane's path name
   runs alone: no other PR in flight.
 - A PR expected to move a host does not run beside another PR that moves the same host, so each move has one cause.
 - A whole-unit review that comes back under 9 turns its deficiency list into plan rows in the same tracker update. The
-  unit is not re-reviewed until those rows are merged; the unit's last such PR triggers the whole-unit re-review, once its lane's sweep row (A14, B19, C12, D21) has also
-  merged.
+  unit is not re-reviewed until those rows are merged; the unit's last such PR triggers the whole-unit re-review, once
+  its lane's sweep row (A14, B19, C12, D21) has also merged (a unit in no lane, under hosts/, scripts/, pkgs/ and the
+  like, waits for no sweep).
 - A slot with no #295 PR to take runs a read-only whole-unit deficiency review of the lowest-graded unit not yet touched:
   the four at grade 4 first (modules/workers/default.nix, hosts/asus-b460m/, modules/desktop/common/scripts/,
   flake-modules/shipping-check.nix unless C3 is on it).
 - Every PR leaves each touched file with fewer or equal comment lines, adds only comments of the five allowed kinds
   (CLAUDE.md, Comment Policy), and leaves zero statix and deadnix findings in the .nix files it touches. Its reviewer
   lists every added comment line with its kind. In detail: an existing file gains no comment line, a new file stays
-  under the new-file cap the enforcement PR sets, the total over all touched files does not go up (moved content counts), every comment added
-  or kept in a changed hunk is one of the five kinds, and the body reports each touched file's comment lines before
-  and after. The count covers .nix, .py and YAML/TOML data files that carry comments; statix and deadnix are checked
-  by hand until the enforcement PR's hooks land.
+  under the new-file cap the enforcement PR sets, the total over all touched files does not go up (moved content
+  counts), every comment added or kept in a changed hunk is one of the five kinds, and the body reports each touched
+  file's comment lines before and after. The count covers .nix, .py and YAML/TOML data files that carry comments;
+  statix and deadnix are checked by hand until the enforcement PR's hooks land.
 
 CAREFUL PRs name their extra check; that check runs on the deployed host, not only in evaluation.
 
@@ -479,7 +480,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | A11 | esp32 udev to an `esp32-probes` file in modules/hardware, delete modules/embedded | modules/embedded, modules/roles/embedded.nix, modules/hardware | none | B13 |
 | A12 | rf-capture filter passed as one quoted argument; one sudo-wrapper helper for the four rule blocks | modules/rf-lab | naked-pi. CAREFUL privilege: a filter starting with `-` or holding `-w` is refused on the board | other naked-pi movers |
 | A13 | rf-lab fixtures to tests/fixtures/rf-lab | modules/rf-lab/fixtures, devenv.nix, flake-modules/rf-beacons-rs.nix | none (checks only); rf-beacons-parity | A12 |
-| A14 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/core, modules/roles, modules/hardware, modules/themes, modules/specialisations, modules/embedded, modules/rf-lab | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; starts after the enforcement PR and A1 to A13 (Start order) |
+| A14 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/core, modules/roles, modules/hardware, modules/themes, modules/specialisations, modules/embedded, modules/rf-lab | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; see Start order |
 
 ### Lane B: modules/homelab (outside monitoring/), modules/workers
 
@@ -503,7 +504,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | B16 | workers/default.nix: adapter config behind an enable; stop reading hosts/msi-ms7758/exec-pool.nix | modules/workers/default.nix, hosts/msi-ms7758 | none. CAREFUL tokens, firewall | B7, B15, B17 |
 | B17 | workers/core.nix split into five or six files by concern, no content change | modules/workers | none expected; import depth can reorder, parity decides | B15, B16, B18 |
 | B18 | codex-auth refresh program to its own Python file under ruff | modules/workers/codex-auth.nix | acer. CAREFUL secrets: one refresh run after deploy | B16, other acer movers |
-| B19 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/homelab (outside monitoring/), modules/workers | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; starts after the enforcement PR and B1 to B18 (Start order) |
+| B19 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/homelab (outside monitoring/), modules/workers | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; see Start order |
 
 ### Lane C: modules/homelab/monitoring, flake-modules (except nixos-configurations.nix and module-registry.nix), lib, flake.nix
 
@@ -520,7 +521,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | C9 | lib/firewall.nix: delete the uncalled `admitsPort` | lib/firewall.nix | none. CAREFUL firewall: parity same | |
 | C10 | stylix follows root nur and flake-parts | flake.nix, flake.lock | runs alone; any host may move with the lock | everything |
 | C11 | readers of `homelab.loki.port` take `sam.fleet.loki.port`; drop the redundant option | modules/homelab/loki.nix, modules/homelab/monitoring/prometheus.nix, modules/homelab/monitoring/grafana.nix, flake-modules/monitoring-check.nix | none | B3, C1, C5, C6 |
-| C12 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/homelab/monitoring, flake-modules (except nixos-configurations.nix and module-registry.nix), lib, flake.nix | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; starts after the enforcement PR and C1 to C11 (Start order) |
+| C12 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/homelab/monitoring, flake-modules (except nixos-configurations.nix and module-registry.nix), lib, flake.nix | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; see Start order |
 
 ### Lane D: modules/programs, modules/home, modules/desktop, flake-modules/nixos-configurations.nix
 
@@ -546,13 +547,13 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | D18 | claude-code review (3, 8): curried `skillsSrc` (mcp.nix:5, skills.nix:3) to an option read through `osConfig` (for example `sam.claude.skillsSrc`) or `_module.args`; the resource-attribute join (mcp.nix:44-46, native-otel.nix:20) to one derived value | modules/programs/cli/claude-code, flake-modules/nixos-configurations.nix, flake-modules/role-adapters-check.nix, modules/core/agent-options.nix, modules/programs/cli/native-otel.nix | none expected (parity decides). Runs alone: it touches nixos-configurations.nix | everything |
 | D19 | claude-code review (11): one plain `hook name timeout` helper for the six raw hook records (mcp.nix:192-196, 207-216, 229-233, 254-263); not `pathHook name t [ ]`, which puts the current directory on PATH | modules/programs/cli/claude-code/mcp.nix | none expected (settings.json unchanged) | D10, D12, D14 to D18, D20 |
 | D20 | claude-code review (4, 5, 12, 13): wrong comments (mcp.nix:359 four repos for three; :380-382 `osConfig.sops.secrets` is in scope and ~/.env is a fallback), the banner and restatement at :427-429, the em dash printed at :330, `find`/`head`/`grep` from the activation PATH at :436, the unretried ping noted at :342-357; the githooks loop (:359-370) to modules/programs/cli/git or repo-sweep | modules/programs/cli/claude-code/mcp.nix, modules/programs/cli/git or modules/programs/cli/repo-sweep | lenovo, acer, msi, asus (the :330 and :436 script bodies); none for comments alone | D6, D10, D12, D14 to D19 |
-| D21 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/programs, modules/home, modules/desktop, flake-modules/nixos-configurations.nix | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; starts after the enforcement PR and D1 to D20 (Start order) |
+| D21 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/programs, modules/home, modules/desktop, flake-modules/nixos-configurations.nix | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; see Start order |
 
 ### Cross-lane: CLAUDE.md
 
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
-| E1 | the comment blocks of 300 characters or more in CLAUDE.md's own command list (the `bash` block under Build & Deploy Commands): each shortened, or moved to the doc it describes with one pointer line left | CLAUDE.md, the docs/ files a moved block lands in | none (markdown only) | D10 and any other PR on CLAUDE.md; starts after the enforcement PR (Start order) |
+| E1 | the comment blocks of 300 characters or more in CLAUDE.md's own command list (the `bash` block under Build & Deploy Commands): each shortened, or moved to the doc it describes with one pointer line left | CLAUDE.md, the docs/ files a moved block lands in | none (markdown only) | D10 and any other PR on CLAUDE.md; see Start order |
 
 ### Start order
 
