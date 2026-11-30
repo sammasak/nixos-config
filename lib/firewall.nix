@@ -17,8 +17,8 @@ let
 in
 {
   # Does one rendered command let traffic in on any port? An unreadable accept target fails closed; a RETURN out of
-  # nixos-fw or INPUT admits (INPUT's policy accepts), as does -F/-X/-P naming no chain. Non-negated `-i lo` is skipped
-  # (nixos-fw accepts lo anyway), as are forwarding chains and nat/mangle/raw (no listener); runtime rules go unread.
+  # nixos-fw or INPUT admits (INPUT's policy accepts), as does -F/-X/-P on INPUT, nixos-fw* or no chain (every chain).
+  # Non-negated `-i lo` (nixos-fw accepts lo anyway), forwarding chains and nat/mangle/raw (no listener) are skipped.
   admitting =
     backend: l:
     let
