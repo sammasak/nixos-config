@@ -267,21 +267,23 @@ What the hooks enforce (`nixos:lint-comments` and `nixos:lint-nix-ratchet`, thro
 staged files at commit and every file in the gate; each finding prints `file:line: rule: text`):
 
 - **Ratchet** (`scripts/lint-baseline.json`, one entry per `.nix`, `.py`, YAML and TOML file): comment lines,
-  comment-rule findings, statix and deadnix findings may not exceed the file's entry, and one under it fails until
-  `devenv tasks run nixos:lint-baseline` lowers it; entries never rise against the merge base with origin/main (a
+  comment-rule findings, statix and deadnix findings may not exceed the file's entry; in a file the change touches,
+  one under it fails until `devenv tasks run nixos:lint-baseline` lowers it (two merged lowerings of one file leave
+  it under its entry until its next change); entries never rise against the merge base with origin/main (a
   renamed file keeps its old path's). A new file holds at most 3 comment lines and no finding, so a generated file
   (`nixos-generate-config`'s "It was generated" header, its repeated `boot.*` keys) is cleaned first. The comment
   lines of all files touched since that merge base may not total more than there: moved comments count, so a new
   file over 3 passes only while that total holds. A rule finding on a line the change adds fails even within the
   entry. Without origin/main the check exits 2.
-- **Rules** (`.nix`, `.py`, YAML, TOML): `commented-out-code`, `path-header` (restates the file's path or name),
+- **Rules** (`.nix`, `.py`, YAML, TOML): `commented-out-code` (a Nix binding, a YAML `key: scalar`, Python that
+  parses to a statement with code punctuation), `path-header` (restates the file's path or name),
   `long-block` (over three comment lines in a row), `label-comment` (its words all in the setting below; a label
   over four or more entries stays), `history` (previously, formerly, originally, no longer, was, used to but not
   "is used to"; `#N` or PR N outside a FIXME; a standalone date outside a revisit trigger, not one inside a URL or a
   version). A consequence says what breaks in the present tense: "fails if the unit never started".
 - **Shapes** (`nix-comment-lint.sh`, `.nix` and `.sh`, no baseline): decision logs, postmortems, undo or rollback
-  instructions, bare dates, commented-out bindings. This grep also reads `#` lines inside `''` strings; the
-  ratchet does not (nor YAML block scalars).
+  instructions, standalone dates (as `history`), commented-out bindings. This grep also reads `#` lines inside
+  `''` strings; the ratchet does not (nor YAML block scalars).
 - **Pointers**: a repo path in a `.nix` file, a `.sh`/`.py` comment or a doc must name a tracked file (paths in
   other repositories go in `scripts/path-pointers.allow`, with their reason).
 

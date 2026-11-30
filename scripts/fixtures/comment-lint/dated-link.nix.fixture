@@ -1,0 +1,5 @@
+{
+  # https://example.com/blog/2024-01-02-release
+  # pinned to unstable-2026-07-17: newer breaks the parser
+  x = 1;
+}

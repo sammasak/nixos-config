@@ -31,6 +31,8 @@ ALLOWED = {
     "upstream link, dated": "# https://example.com/blog/2024-01-02-release",
     "pin, dated": "# pinned to unstable-2026-07-17: newer breaks the parser",
     "revisit trigger": "# revisit after 2027-01-01 if the upstream fix has landed",
+    "consequence, colour": "# #282828 is the bar's background: a lighter one hides the clock",
+    "consequence, verb first": "# return early: the unit is not up yet",
 }
 BAD_NIX = {
     "commented-out-code": "{\n  # services.foo.enable = true;\n  x = 1;\n}\n",
@@ -46,6 +48,7 @@ BAD_PY = {
     "label-comment": "x = 1\n\n# Retry count\nretry_count = 3\n",
     "history": "x = 1\n# see #42 for why\ny = 2\n",
 }
+BAD_YAML = ["# enabled: true", "# - job_name: node"]
 MORE_HISTORY = ["# this used to run hourly", "# moved here on 2026-08-25", "# the fix from PR 12"]
 failures = []
 
@@ -67,6 +70,8 @@ def expect(ok: bool, what: str) -> None:
 for rule in BAD_NIX:
     expect(rule in rules("modules/core/boot.nix", BAD_NIX[rule]), f"{rule}: .nix bad sample not refused")
     expect(rule in rules("scripts/boot.py", BAD_PY[rule]), f"{rule}: .py bad sample not refused")
+for text in BAD_YAML:
+    expect("commented-out-code" in rules("a.yaml", f"a: 1\n{text}\nb: 2\n"), f"YAML: {text} not refused")
 for text in MORE_HISTORY:
     expect("history" in rules("a.nix", f"{{\n  y = 2;\n  {text}\n  x = 1;\n}}\n"), f"history: {text} not refused")
 for kind, text in ALLOWED.items():
@@ -74,15 +79,21 @@ for kind, text in ALLOWED.items():
     expect(rules("modules/core/firewall.nix", nix) == [], f"{kind}: .nix allowed sample refused")
     py = f"#!/usr/bin/env python3\n{text}\nimport os\n\n{text}\nINPUT = os.environ\n"
     expect(rules("scripts/firewall.py", py) == [], f"{kind}: .py allowed sample refused")
+    for data in ("a.yaml", "a.toml"):
+        sample = f"{text}\na = 1\n\n{text}\ninput = 'se'\n" if data.endswith("toml") else \
+            f"{text}\na: 1\n\n{text}\ninput: se\n"
+        expect(rules(data, sample) == [], f"{kind}: {data} allowed sample refused: {rules(data, sample)}")
 labels = "{\n  # Cursor\n  cursor_shape = 1;\n  cursor_blink = 1;\n  cursor_size = 1;\n  cursor_theme = 1;\n}\n"
 expect(rules("a.nix", labels) == [], "a label over four entries refused")
 expect(lines_of("a.nix", "{\n  x = ''\n    # shell, not Nix\n  '';\n}\n") == [], "a # in a '' string read as Nix")
 expect(lines_of("a.nix", "{\n  x = \"$${#a}\";\n  # one\n}\n") == [3], "$$ in a string read as an antiquotation")
 expect(lines_of("a.nix", "let x'' = 1; in {\n  # one\n  y = x'';\n}\n") == [2], "x'' read as a string")
+expect(not any(ratchet.is_code(text, False) for text in ("return early", "del cache", "raise")), "prose read as code")
 expect(not ratchet.nix_comments("{\n  x = 1; # why\n}\n")[0][0].full, "a trailing comment read as a full line")
 yaml = "a: 1  # one\nb: |2-\n  # in a block scalar\nc: 'x # quoted'\nd: it's # two\ne: x=\"b # three\n" \
        "f: \"multi\n  # in a quoted scalar\n  line\"\n# four\n"
 expect(lines_of("a.yaml", yaml) == [1, 5, 6, 10], f"YAML comments: {lines_of('a.yaml', yaml)}")
+expect(lines_of("a.yaml", "x: a ->\n  # one\n# note: |\n  # two\n") == [2, 3, 4], "YAML: a block scalar misread")
 toml = 'a = 1 # one\nb = """\n# in a string\n"""\nc = "it\'s" # two\n# three\n'
 expect(lines_of("a.toml", toml) == [1, 5, 6], f"TOML comments: {lines_of('a.toml', toml)}")
 
@@ -223,8 +234,42 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(r.returncode == 1 and "e.py:1: history: previously hourly" in r.stderr, f"new file rule: {r.stderr}")
     (repo / "d.nix").write_text("{ x = ;\n")
     r = lint(repo, "nix", "d.nix")
-    expect(r.returncode == 2 and "d.nix" in r.stderr and "Traceback" not in r.stderr,
+    expect(r.returncode == 2 and "d.nix:1: statix:" in r.stderr and "Traceback" not in r.stderr,
            f"a syntax error: {r.returncode} {r.stderr}")
+    for tool, call in (("deadnix", lambda: ratchet.deadnix([str(repo / "d.nix")])),
+                       ("statix, a missing file", lambda: ratchet.statix(str(repo / "missing.nix")))):
+        try:
+            call()
+            failures.append(f"{tool}: no Unreadable")
+        except ratchet.Unreadable:
+            pass
+
+    case()
+    (repo / "é.nix").write_text("{\n  # previously x\n  x = 1;\n}\n")
+    git(repo, "add", "é.nix")
+    r = lint(repo, "comments", "é.nix")
+    expect(r.returncode == 1 and "é.nix:2: history" in r.stderr, f"a non-ASCII name: {r.returncode} {r.stderr}")
+
+    case()
+    git(repo, "rm", "-qf", "f.nix")
+    (repo / "g.yaml").write_text(MOVED)
+    git(repo, "add", "g.yaml")
+    lint(repo, "baseline")
+    r = lint(repo, "comments")
+    expect(r.returncode == 0, f"comments of a deleted f.nix moved to a new g.yaml: {r.stderr}")
+
+    case()
+    (repo / "f.nix").write_text("{\n  a = 1;\n}\n")
+    git(repo, "commit", "-qam", "lower f.nix without its entry")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    r = lint(repo, "comments")
+    expect(r.returncode == 0, f"an untouched file under its entry: {r.stderr}")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+
+    case()
+    (repo / ratchet.BASELINE).write_text("{ not json")
+    r = lint(repo, "comments")
+    expect(r.returncode == 2 and "Traceback" not in r.stderr, f"a broken baseline: {r.returncode} {r.stderr}")
 
     case()
     git(repo, "rm", "-qf", "b.py")

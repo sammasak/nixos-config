@@ -41,6 +41,7 @@ let
           exit 1
         fi
         bash scripts/nix-comment-lint.sh "$fx/rollback-pointer.nix.fixture" >/dev/null
+        bash scripts/nix-comment-lint.sh "$fx/dated-link.nix.fixture" >/dev/null
         rc=0
         out=$(bash scripts/nix-comment-lint.sh "$fx/dangling-pointer.nix.fixture" 2>&1) || rc=$?
         if [ "$rc" -ne 1 ] || ! grep -q '^path-pointer: .*/power-windows[.]nix ' <<<"$out"; then

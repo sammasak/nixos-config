@@ -6,12 +6,14 @@
   lint_ratchet.py baseline            rewrite the baseline: entries only go down, a deleted file's goes, a new
                                       (or renamed) file's is its counts; with no baseline, today's counts
 
-A count may not exceed the file's entry, and one under it fails until `baseline` lowers the entry. A file without an
-entry may hold NEW_FILE_COMMENTS comment lines and no finding. The baseline may not rise against the one at the merge
-base with origin/main. The comment lines of the files touched since that merge base may not total more than there
-(moved comments count: a new file over NEW_FILE_COMMENTS passes only while the total holds), and a comment rule
-finding on a line the change adds fails even within the entry. With FILE arguments (the pre-commit hook's staged
-files) only those files are checked per file; without, every tracked file, and an entry naming none fails.
+A count may not exceed the file's entry; in a file the change touches, one under it fails until `baseline` lowers
+the entry (an untouched file under its entry, two merged lowerings of one file, waits for its next change). A file
+without an entry may hold NEW_FILE_COMMENTS comment lines and no finding. The baseline may not rise against the one
+at the merge base with origin/main. The comment lines of the files touched since that merge base may not total more
+than there (moved comments count: a new file over NEW_FILE_COMMENTS passes only while the total holds), and a
+comment rule finding on a line the change adds fails even within the entry. With FILE arguments (the pre-commit
+hook's staged files) only those files are checked per file; without, every tracked file, and an entry naming none
+fails.
 Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or origin/main
 cannot be read: unknown is never a pass. Standard library only, no Nix evaluation."""
 
@@ -33,11 +35,13 @@ KEYS = {"comments": ("comments", "shapes"), "nix": ("statix", "deadnix")}
 PRAGMA = re.compile(r"^(noqa|type:|pragma|fmt:|pylint:|ruff:|mypy:)")
 HISTORY = re.compile(r"\b(previously|formerly|originally|no longer|was)\b|(?<!\bis )(?<!\bare )(?<!\bbe )"
                      r"(?<!\bbeen )\bused to\b", re.I)
-ISSUE = re.compile(r"(?<![\w/])#\d+\b|\b(PR|pull request|issue)\s*#?\d+", re.I)
+ISSUE = re.compile(r"(?<![\w/])#\d{1,5}\b|\b(PR|pull request|issue)\s*#?\d+", re.I)
 DATE = re.compile(r"(?<![\w/.-])\d{4}-\d{2}-\d{2}(?![\w/-])")
 NIX_BINDING = re.compile(r"^(inherit( \([\w.]+\))?[\w\s'-]*;|[A-Za-z_][\w.'\"-]*\s*=\s*.*[;{\[(]|[}\]]\s*;?)$")
 BINDING = re.compile(r"^\s*(inherit\b|[\w.'\"-]+\s*[=:])")
-BLOCK_SCALAR = re.compile(r"[:-]\s*[|>]([+-]?\d?|\d[+-])\s*(#.*)?$")
+BLOCK_SCALAR = re.compile(r"(^\s*-|:)\s+[|>]([+-]?\d?|\d[+-])\s*$")
+YAML_KEY = re.compile(r"^-\s+[a-z_][\w.-]*:(\s.*)?$"
+                      r"|^[a-z_][\w.-]*:(\s+(true|false|null|~|-?\d[\w.:]*|\"[^\"]*\"|'[^']*'|\[.*\]|\{.*\}))?$")
 PY_CODE = (ast.Assign, ast.AugAssign, ast.Call, ast.Import, ast.ImportFrom, ast.Return, ast.FunctionDef,
            ast.ClassDef, ast.If, ast.For, ast.While, ast.With, ast.Raise, ast.Assert, ast.Delete)
 Counts = dict[str, int]
@@ -153,7 +157,7 @@ def data_comments(src: str, toml: bool) -> list[Comment]:
         if block is not None and (not line.strip() or indent > block):
             continue
         block = None
-        i = 0
+        i, code = 0, line
         while i < len(line):
             triple = line[i : i + 3]
             if toml and triple in ('"""', "'''") and quote in ("", triple):
@@ -170,11 +174,12 @@ def data_comments(src: str, toml: bool) -> list[Comment]:
                 quote = char
             elif char == "#" and (i == 0 or line[i - 1] in " \t"):
                 out.append(Comment(no, line[i + 1 :].strip(), not line[:i].strip()))
+                code = line[:i]
                 break
             i += 1
         if toml and len(quote) == 1:
             quote = ""
-        if not quote and BLOCK_SCALAR.search(line):
+        if not quote and BLOCK_SCALAR.search(code.rstrip()):
             block = indent
     if quote:
         raise Unreadable("unclosed quote at end of file")
@@ -190,14 +195,19 @@ FILLER = set(words("a an and the of for to this it is config configuration modul
                    "options option nix py script enable enabled"))
 
 
-def is_code(text: str) -> bool:
-    if NIX_BINDING.match(text):
+def is_code(text: str, yaml: bool) -> bool:
+    """A Nix binding, a YAML `key: scalar` (in YAML), or Python that parses to a statement and carries code
+    punctuation (or is an import), so "return early" stays prose."""
+    if NIX_BINDING.match(text) or yaml and YAML_KEY.match(text):
         return True
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return False
-    return any(isinstance(node, PY_CODE) for node in ast.walk(tree))
+    nodes = list(ast.walk(tree))
+    if any(isinstance(node, (ast.Import, ast.ImportFrom)) for node in nodes):
+        return True
+    return any(isinstance(node, PY_CODE) for node in nodes) and bool(set(text) & set("=()[]{}.:"))
 
 
 def entries(lines: list[str], start: int) -> int:
@@ -223,7 +233,7 @@ def shapes(path: str, lines: list[str], comments: list[Comment]) -> list[Finding
                       len(lines) + 1)
     for c in comments:
         said = set(words(c.text))
-        if c.full and is_code(c.text):
+        if c.full and is_code(c.text, file.suffix in (".yaml", ".yml")):
             found.append(Finding(c.line, "commented-out-code", c.text))
         if c.full and c.line < first_code and c.line == min(full) and said and not said - own:
             found.append(Finding(c.line, "path-header", c.text))
@@ -262,16 +272,20 @@ def comment_lines(path: str, src: str) -> int:
     return len({c.line for c in scan(path, src)[0]})
 
 
-def run(argv: list[str], ok: tuple[int, ...] = (0,)) -> str:
-    proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
-    if proc.returncode not in ok:
+def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False) -> str:
+    """argv's stdout; a status outside ok, undecodable output, or with quiet any stderr, is Unreadable."""
+    try:
+        proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+    except UnicodeDecodeError as e:
+        raise Unreadable(f"{' '.join(argv[:3])}: {e}") from e
+    if proc.returncode not in ok or quiet and proc.stderr.strip():
         raise Unreadable(f"{' '.join(argv[:3])} exited {proc.returncode}: {proc.stderr.strip()}")
     return proc.stdout
 
 
 def statix(path: str) -> list[Finding]:
     found = []
-    text, i = run(["statix", "check", "-o", "json", path], ok=(0, 1)), 0
+    text, i = run(["statix", "check", "-u", "-o", "json", path], ok=(0, 1), quiet=True), 0
     while text[i:].strip():
         i += len(text[i:]) - len(text[i:].lstrip())
         obj, i = json.JSONDecoder().raw_decode(text, i)
@@ -306,19 +320,23 @@ def measure(mode: str, paths: list[str]) -> dict[str, tuple[Counts, dict[str, li
             out[path] = ({"comments": len({c.line for c in comments}), "shapes": len(found)}, {"shapes": found})
         return out
     nix = [path for path in paths if path.endswith(".nix")]
+    linted = {path: statix(path) for path in nix}
     dead = deadnix(nix)
     for path in nix:
-        found = {"statix": statix(path), "deadnix": dead[path]}
+        found = {"statix": linted[path], "deadnix": dead[path]}
         out[path] = ({key: len(value) for key, value in found.items()}, found)
     return out
 
 
 def tracked() -> list[str]:
-    return run(["git", "ls-files", *COVERED]).splitlines()
+    return run(["git", "ls-files", "-z", *COVERED]).split("\0")[:-1]
 
 
 def load(text: str | None) -> dict[str, Counts]:
-    return json.loads(text) if text else {}
+    try:
+        return json.loads(text) if text else {}
+    except ValueError as e:
+        raise Unreadable(f"{BASELINE}: {e}") from e
 
 
 def merge_base() -> str:
@@ -328,16 +346,21 @@ def merge_base() -> str:
 
 
 def at(ref: str, path: str) -> str | None:
-    proc = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=ROOT, capture_output=True, text=True)
-    return proc.stdout if proc.returncode == 0 else None
+    """path's text at ref; None where it does not exist there."""
+    try:
+        return run(["git", "show", f"{ref}:{path}"])
+    except Unreadable:
+        if run(["git", "ls-tree", "-z", "--name-only", ref, "--", path]):
+            raise
+        return None
 
 
 def renames(base: str) -> dict[str, str]:
     """New path -> old path, for the files renamed since base."""
     out = {}
-    for line in run(["git", "diff", "--name-status", "-M", "--diff-filter=R", base]).splitlines():
-        _, old, new = line.split("\t")
-        out[new] = old
+    fields = run(["git", "diff", "-z", "--name-status", "-M", "--diff-filter=R", base]).split("\0")[:-1]
+    for i in range(0, len(fields), 3):
+        out[fields[i + 2]] = fields[i + 1]
     return out
 
 
@@ -361,10 +384,9 @@ def check(mode: str, files: list[str]) -> int:
     if mode == "nix":
         paths = [f for f in paths if f.endswith(".nix")]
     problems = []
-    touched: list[str] = []
+    touched = run(["git", "diff", "-z", "--name-only", "--no-renames", base_sha, "--", *COVERED]).split("\0")[:-1]
     moved = True
     if mode == "comments":
-        touched = run(["git", "diff", "--name-only", "--no-renames", base_sha, "--", *COVERED]).splitlines()
         before = sum(comment_lines(p, at(base_sha, p) or "") for p in touched)
         after = sum(comment_lines(p, read(p)) for p in touched if (ROOT / p).exists())
         moved = after <= before
@@ -378,10 +400,10 @@ def check(mode: str, files: list[str]) -> int:
             if counts[key] > cap and not (entry is None and key == "comments" and moved):
                 problems.append(f"{file}: {key} {counts[key]} over its limit {cap}")
                 problems += [f"{file}:{f.line}: {f.rule}: {f.text}" for f in found.get(key, [])]
-            elif entry is not None and counts[key] < cap:
+            elif entry is not None and counts[key] < cap and file in touched:
                 problems.append(f"{file}: {key} {counts[key]} under its entry {cap}: lower it, "
                                 "devenv tasks run nixos:lint-baseline")
-        if file in touched:
+        if mode == "comments" and file in touched:
             new = added_lines(base_sha, file, moved_from.get(file, file))
             problems += [f"{file}:{f.line}: {f.rule}: {f.text} (a line this change adds)"
                          for f in found["shapes"] if f.line in new]
