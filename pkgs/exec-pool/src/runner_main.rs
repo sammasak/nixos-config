@@ -11,8 +11,8 @@
 //! powers the host off, and `EXEC_POOL_DRAIN_SECS` before it stops the running attempt (the drain). A host's drain
 //! request ([`DRAIN_REQUEST`], a deploy's) stops claims too and parks a running session turn the same way, while a
 //! one-shot run goes on: the deploy rides it through, its restarted runner adopting it. While the host's scheduled gate
-//! holds [`GATE_MARK`], only the host's first [`GATE_SLOTS`] slots claim, and a run step's time limit does not run
-//! while it waits, since the slot's evaluations wait the gate out. With a credentials
+//! holds [`GATE_MARK`], only the host's first [`GATE_SLOTS`] slots claim, and a run step's time limit, a one-shot
+//! run's or a turn's, starts again from the gate's end, since the slot's evaluations wait the gate out. With a credentials
 //! directory it is a remote slot's runner, reaching the queue over TCP with the
 //! `db-password` credential. Each state change is one JSON line on stdout.
 //!
@@ -95,6 +95,7 @@ const RESET_TRIES: u32 = 3;
 /// slot's every evaluation (modules/workers/execution-pool.nix), so a turn behind it may wait as long as the gate runs.
 const GATE_MARK: &str = "/run/work-locks/scheduled-gate.lock";
 /// How many of a host's slots claim while its scheduled gate runs: the rest leave the gate their share of the host.
+/// A cap, not a CPU weight: a long gate is long for its uncached builds with cores idle, which a weight does not shorten.
 const GATE_SLOTS: usize = 3;
 
 /// Whether `hold_secs` from now ends before `timer` fires, as [`claim_fits`] reads its `systemctl show`.
@@ -385,7 +386,8 @@ impl Runner {
     }
 
     /// Whether this slot is among the host's first [`GATE_SLOTS`] by the names of the slots' runtime directories, its
-    /// own among them. A turn a later slot already runs goes on; a parent it cannot read counts it in, as no gate does.
+    /// own among them ([`slot_order`]). A turn a later slot already runs goes on; a parent it cannot read counts it in,
+    /// as no gate does. A removed slot's directory, kept until reboot, still counts: fewer slots claim then, not more.
     fn among_gate_slots(&self) -> bool {
         let own = self.runtime.file_name();
         let Some(slots) = self.runtime.parent().and_then(|d| fs::read_dir(d).ok()) else {
@@ -396,7 +398,7 @@ impl Runner {
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .map(|e| e.file_name())
             .collect();
-        slots.sort();
+        slot_order(&mut slots);
         slots
             .iter()
             .position(|s| Some(s.as_os_str()) == own)
@@ -1232,7 +1234,7 @@ impl Guest {
                     &argv,
                     (limit, (out, CAPTURE_BYTES), err),
                     log,
-                    &mut || behind_gate(watch(), || gate_holds(Path::new(GATE_MARK))),
+                    &mut gated(watch, Path::new(GATE_MARK)),
                 ),
                 Stage::Prepare => self.step((unit, true), &argv, limit, (out, err), log),
             }
@@ -1690,14 +1692,33 @@ fn limit(
     ((idle, since), ran_out)
 }
 
-/// `watched`, but a busy poll while the scheduled gate holds its marker counts as progress: the slot's evaluations
-/// wait the gate out, which would otherwise run the turn's time limit out, and [`PROGRESS_BOUND`] still bounds it.
+/// `names` in slot order: by the name, its trailing number as a number (`pool2` before `pool10`).
+fn slot_order(names: &mut [std::ffi::OsString]) {
+    names.sort_by_cached_key(|n| {
+        let s = n.to_string_lossy().into_owned();
+        let stem = s.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        let (head, num) = (
+            s.get(..stem).map(str::to_owned),
+            s.get(stem..).and_then(|d| d.parse::<u64>().ok()),
+        );
+        (head, num, s)
+    });
+}
+
+/// `watched`, but a poll while the scheduled gate holds its marker counts as idle unless it asks to stop: the slot's
+/// evaluations wait the gate out, so both of [`limit`]'s clocks start again from its end, a gate as long as
+/// [`PROGRESS_BOUND`] times the limit included. A step's limit then counts from the gate's end, up to the gate's own.
 fn behind_gate(watched: Watch, held: impl FnOnce() -> bool) -> Watch {
-    if watched == Watch::Busy && held() {
-        Watch::Progress
+    if watched != Watch::Stop && held() {
+        Watch::Idle
     } else {
         watched
     }
+}
+
+/// `watch`, each poll read through [`behind_gate`] with the gate's marker at `mark`.
+fn gated<'a>(watch: &'a mut dyn FnMut() -> Watch, mark: &'a Path) -> impl FnMut() -> Watch + 'a {
+    move || behind_gate(watch(), || gate_holds(mark))
 }
 
 /// Whether someone holds `mark` exclusively: a shared take of it would block. One missing or unreadable holds nothing.
@@ -1705,7 +1726,8 @@ fn gate_holds(mark: &Path) -> bool {
     File::open(mark).is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
 }
 
-/// The watch of a step that only its time limit and the runner's marker stop.
+/// The watch of a step that only its time limit (from a scheduled gate's end, [`behind_gate`], for a run step) and the
+/// runner's marker stop.
 const fn never() -> Watch {
     Watch::Busy
 }
@@ -3253,34 +3275,45 @@ mod tests {
         let gate = File::open(&mark).unwrap();
         gate.lock().unwrap();
         assert!(gate_holds(&mark), "the gate's exclusive hold");
-        assert_eq!(behind_gate(Watch::Idle, || true), Watch::Idle);
+        assert_eq!(behind_gate(Watch::Progress, || true), Watch::Idle);
         assert_eq!(behind_gate(Watch::Stop, || true), Watch::Stop);
+        assert_eq!(behind_gate(Watch::Busy, || false), Watch::Busy);
+        drop(gate);
         let timeout = Duration::from_secs(1800);
         let t0 = Instant::now();
-        // a turn waiting with no write from the start, the gate held for its first 2999 s: the second it is cut at
-        let mut t = (t0, t0);
-        let mut cut_at = 0;
-        for s in 1..=4 * 3600_u64 {
-            if s == 3000 {
-                gate.unlock().unwrap();
+        // a step that writes every second or never, the gate held for its first `held` s: the second it is cut at
+        let run = |writes: bool, held: u64| {
+            let gate = File::open(&mark).unwrap();
+            gate.lock().unwrap();
+            let mut busy = || Watch::Busy;
+            let mut wrote = || Watch::Progress;
+            let step: &mut dyn FnMut() -> Watch = if writes { &mut wrote } else { &mut busy };
+            let mut watch = gated(step, &mark);
+            let mut t = (t0, t0);
+            for s in 1..=12 * 3600_u64 {
+                if s == held + 1 {
+                    gate.unlock().unwrap();
+                }
+                let cut;
+                (t, cut) = limit(t, watch(), t0 + Duration::from_secs(s), timeout);
+                if cut {
+                    return s;
+                }
             }
-            let cut;
-            (t, cut) = limit(
-                t,
-                behind_gate(Watch::Busy, || gate_holds(&mark)),
-                t0 + Duration::from_secs(s),
-                timeout,
-            );
-            if cut {
-                cut_at = s;
-                break;
-            }
-        }
+            0
+        };
+        // 27 Nov's gate, 7401 s, past PROGRESS_BOUND (7200 s at 1800) since the step's start
         assert_eq!(
-            cut_at,
-            2999 + 1801,
-            "the time limit runs from the gate's end, not the turn's start"
+            run(false, 7401),
+            7401 + 1801,
+            "a waiting step is cut a limit after the gate's end"
         );
+        assert_eq!(
+            run(true, 7401),
+            7401 + 4 * 1800 + 1,
+            "a writing step gets its whole bound after the gate's end"
+        );
+        assert_eq!(run(false, 0), 1801, "no gate, the limit as it was");
         fs::remove_dir_all(&tmp).unwrap();
     }
 
@@ -3341,6 +3374,13 @@ mod tests {
         );
         assert_eq!(paused, [false; 4]);
         fs::remove_dir_all(&tmp).unwrap();
+        let mut names =
+            ["pool10", "pool2", "pool1", "light", "pool3"].map(std::ffi::OsString::from);
+        slot_order(&mut names);
+        assert_eq!(
+            names,
+            ["light", "pool1", "pool2", "pool3", "pool10"].map(std::ffi::OsString::from)
+        );
     }
 
     #[test]
