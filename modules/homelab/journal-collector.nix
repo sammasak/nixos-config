@@ -54,7 +54,6 @@ let
       "session"
     ]
   );
-  # Alertmanager publishes to the page topic, cluster-watchdog to the one in its unit's NTFY_URL.
   watchdogTopics = lib.optional (config.systemd.services ? cluster-watchdog) (
     lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.systemd.services.cluster-watchdog.environment.NTFY_URL
   );
