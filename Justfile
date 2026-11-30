@@ -242,8 +242,7 @@ pool-merge-check BRANCH:
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "pool-merge-check: run it on acer, not lenovo" >&2; exit 1; }; \
       python3 scripts/pool_merge_check.py {{quote(BRANCH)}}
 
-# Usage and what it reuses: docs/flake-wiring.md. ARGS are the script's own: [BASE [HEAD]] [--skip HOST]...
-[doc("Compare every host's toplevel drvPath at BASE (origin/main) and HEAD; non-zero, naming them, if any differs or fails")]
+[doc("Compare every host's toplevel drvPath at [BASE (origin/main) [HEAD]] [--skip HOST]...; docs/flake-wiring.md")]
 [positional-arguments]
 drv-parity *ARGS:
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \

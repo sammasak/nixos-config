@@ -13,7 +13,8 @@ flake, or add an input the lock does not pin.
   - Locks: a heavy lock another process holds is named and waited for, heavy before light; listing a recorded tree
     waits on no heavy job; a heavy lock held by this process, a `flock -o` parent, heavy-lock's HEAVY_LOCK_HELD
     descriptor alone, or NIXOS_QA_LOCKED is not waited on; TERM, HUP and INT while waiting remove the worktree.
-  - Output: show prints only `host drvPath` lines on stdout; the time is printed on every exit; no worktree is left."""
+  - Output: show prints only `host drvPath` lines on stdout; the time is printed on every exit; no worktree is left;
+    the summary counts a host failing on both sides once; a failed build keeps its builder's log lines."""
 
 import contextlib
 import fcntl
@@ -56,12 +57,10 @@ FLAKE = """{
 }
 """
 ALL = {"alpha", "beta", "pi", "x.y"}
-# a host failing two assertions, as a NixOS toplevel throws them
 FAILING = '{ asserts = throw "\\nFailed assertions:\\n- first broke\\n- second broke"; }'
 TIME = re.compile(r"^drv-parity: \d+ s in total", re.MULTILINE)
 HOLD = ("import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print(flush=True); "
         "time.sleep(int(sys.argv[2]))")
-# drv_parity.main in a process of its own, on the test's lock files: argv[1] the scripts dir, [2:4] the locks, [4:] args
 CHILD = ("import pathlib, sys; sys.path.insert(0, sys.argv[1]); import drv_parity as dp; "
          "dp.LOCK, dp.LIGHT = map(pathlib.Path, sys.argv[2:4]); sys.exit(dp.main(sys.argv[4:]))")
 failures = 0
@@ -81,6 +80,7 @@ def run(*argv: str) -> tuple[int, str, str]:
 
 
 def spawn(*argv: str, wrap: tuple[str, ...] = ()) -> subprocess.Popen[str]:
+    """drv_parity.main(argv) in a process of its own (CHILD), on the test's lock files, run under wrap."""
     return subprocess.Popen([*wrap, sys.executable, "-c", CHILD, str(HERE), str(dp.LOCK), str(dp.LIGHT), *argv],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
@@ -126,6 +126,21 @@ def no_worktree(tmp: pathlib.Path) -> bool:
     listed = subprocess.run(["git", "worktree", "list"], capture_output=True, text=True, check=True).stdout
     return len(listed.splitlines()) == 1 and not list(tmp.glob("drv-parity-*"))
 
+
+BUILD_FAILED = """error:
+       … while evaluating the attribute 'drvPath'
+error: builder for '/nix/store/aaaa-ifd.drv' failed with exit code 1;
+       last 2 log lines:
+       > compiling
+       > boom
+error: 1 dependencies of derivation '/nix/store/bbbb-x.drv' failed to build
+"""
+built = dp.nix_error(BUILD_FAILED, 1).splitlines()
+check(built[0].startswith("error: builder for '/nix/store/aaaa-ifd.drv'") and "> boom" in built,
+      f"a failed build keeps its builder's log lines ({built})")
+ASSERTED = "error:\n  … trace\nerror:\n  Failed assertions:\n  - a\n"
+check(dp.nix_error(ASSERTED, 1) == "error: Failed assertions:\n- a" and dp.nix_error("", 3) == "exit 3",
+      "an assertion keeps every line under its bare error:; no stderr says the exit")
 
 with tempfile.TemporaryDirectory() as d:
     tmp = pathlib.Path(d)
@@ -271,7 +286,7 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 2 and "--skip names no host" in err and "evaluated in" not in err and TIME.search(out),
           f"a --skip naming no host exits 2 before any toplevel is evaluated, its time printed ({rc} {err})")
     rc, out, err = run("compare", "base", "no-such-ref")
-    check(rc == 2 and "no-such-ref is not a commit" in err and "listed in" not in err and TIME.search(out),
+    check(rc == 2 and "'no-such-ref' is not a commit" in err and "listed in" not in err and TIME.search(out),
           f"an unknown ref exits 2 before any evaluation, its time printed ({rc} {err})")
     os.environ.pop("NIXOS_EVAL_RECORD")
 
@@ -287,8 +302,9 @@ with tempfile.TemporaryDirectory() as d:
     commit(repo, "BETA-CHANGED", FAILING.replace("second", "third"))
     rc, out, err = run("compare", "HEAD~1", "HEAD")
     check(rc == 1 and "asserts (base): error: Failed assertions:\n    - first broke\n    - second broke\n" in err
-          and "asserts (head): error: Failed assertions:\n    - first broke\n    - third broke\n" in err,
-          f"a host failing on both sides, differently, is named with each side's error ({err})")
+          and "asserts (head): error: Failed assertions:\n    - first broke\n    - third broke\n" in err
+          and "drv-parity: 5 host(s): 4 same, 0 differ, 1 failed" in out,
+          f"a host failing on both sides, differently, is one failed host named with each side's error ({out} {err})")
     rc, out, err = run("compare", "HEAD", "HEAD")
     check(rc == 1 and "asserts (base and head): error:" in err, f"one error on both sides is named once ({err})")
     rc, out, err = run("compare", "HEAD~1", "HEAD", "--skip", "asserts")
