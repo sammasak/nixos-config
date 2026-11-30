@@ -296,6 +296,8 @@ def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False, stdin:
         proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, input=stdin)
     except UnicodeDecodeError as e:
         raise Unreadable(f"{' '.join(argv[:3])}: {e}") from e
+    except FileNotFoundError as e:
+        raise Unreadable(f"{argv[0]} not found on PATH: run this inside `devenv shell`, which provides it") from e
     if proc.returncode not in ok or quiet and proc.stderr.strip():
         raise Unreadable(f"{' '.join(argv[:3])} exited {proc.returncode}: {proc.stderr.strip()}")
     return proc.stdout
