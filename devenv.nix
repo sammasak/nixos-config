@@ -2044,10 +2044,12 @@ in
   git-hooks.hooks = {
     nixos-lint-comments = hook "Comment Policy lint" "pre-commit" lintComments // {
       pass_filenames = true;
+      require_serial = true;
     };
     nixos-lint-nix-ratchet = hook "statix and deadnix ratchet" "pre-commit" nixRatchet // {
       files = ''\.nix$|^scripts/lint-baseline\.json$'';
       pass_filenames = true;
+      require_serial = true;
       always_run = false;
     };
     nixos-lint-shell = hook "shellcheck" "pre-commit" lintShell;
