@@ -14,8 +14,8 @@
             description = "The service whose failure starts the pager.";
           };
           message = lib.mkOption {
-            type = lib.types.strMatching ''[^"$`\\]+'';
-            description = "The page's text, quoted by the pager's script as is.";
+            type = lib.types.strMatching ''[^@"$`\\][^"$`\\]*'';
+            description = "The page's text, quoted by the pager's script as is; a leading `@` would make curl post a file.";
           };
           url = lib.mkOption {
             type = lib.types.strMatching "https?://.+";

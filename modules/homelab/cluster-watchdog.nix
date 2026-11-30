@@ -14,7 +14,7 @@ let
 in
 {
   options.homelab.clusterWatchdog.topic = lib.mkOption {
-    type = lib.types.strMatching "[A-Za-z0-9_-]+";
+    type = lib.types.strMatching "[A-Za-z0-9_-]{1,64}";
     default = "homelab-watchdog";
     description = "The ntfy topic on sam.fleet.ntfy.url that hears the watchdog's pages and heartbeat.";
   };
