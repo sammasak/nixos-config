@@ -37,15 +37,14 @@ analysis workstation, never on the 1 GiB board. Protocol parsers live in
 `sammasak/rf-proto`. Two halves enforce this by evaluation:
 - the board: assertions in `modules/roles/rf-lab.nix` fail when naked-pi
   declares one of those tools in its system, per-user or Home Manager packages. They fire on any evaluation of its toplevel: in `nixos:qa` through
-  `nixos:flake-check` (which evaluates the Pis), and in parity or a deploy;
+  `nixos:flake-check` (which evaluates the Pis), and in parity or a deploy.
+  They read declared packages, not the built closure: a tool pulled in
+  transitively by another package is not seen;
 - the fleet: an assertion in `default.nix` fails any host that turns on
   `sam.rfLab.enable` without the rf-lab role, on the same evaluations. Every
   file here is gated on `sam.rfLab.enable`, so importing the module with it off
   adds nothing; the `rf-lab-boundary` check (`flake-modules/rf-lab-boundary-check.nix`)
   proves both on acer-swift.
-
-The assertion reads declared packages, not the built closure: a tool pulled in
-transitively by another package is not seen.
 
 ## Crafted pcap fixtures
 
