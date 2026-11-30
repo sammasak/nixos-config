@@ -1,0 +1,88 @@
+# promtool test rules for the shipping alerts' annotations, word for word, against the rules black-pi loads (run by
+# flake-modules/shipping-check.nix, sized as alerts.yaml is).
+rule_files: [../../shipping.yaml]
+evaluation_interval: 1m
+tests:
+  # the red alert's summary names the step and the range from its labels
+  - name: "a red scheduled gate's annotations name its first failed step and the commits since the last green run are bbbbbbbbbbbb..aaaaaaaaaaaa"
+    interval: 1m
+    input_series:
+      - series: 'homelab_scheduled_gate_red{job="node-exporter",instance="acer-swift",node="acer-swift",head="aaaaaaaaaaaa",step="nixos-flake-check",check="checks.x86_64-linux.foo",green="bbbbbbbbbbbb"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ScheduledGateRed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, check: checks.x86_64-linux.foo, green: bbbbbbbbbbbb, head: aaaaaaaaaaaa, node: acer-swift, step: nixos-flake-check}
+            exp_annotations:
+              summary: "The scheduled full gate failed on main at aaaaaaaaaaaa, first failed step nixos-flake-check, check checks.x86_64-linux.foo; the commits since the last green run are bbbbbbbbbbbb..aaaaaaaaaaaa. Rerun it alone in a checkout of aaaaaaaaaaaa: nix build -L .#checks.x86_64-linux.foo; the run's log is journalctl -u scheduled-gate -n 200 on acer. A red head runs once more by itself; a later scheduled run that passes clears this."
+              description: "The scheduled full gate failed on main at aaaaaaaaaaaa, first failed step nixos-flake-check, check checks.x86_64-linux.foo; the commits since the last green run are bbbbbbbbbbbb..aaaaaaaaaaaa. Rerun it alone in a checkout of aaaaaaaaaaaa: nix build -L .#checks.x86_64-linux.foo; the run's log is journalctl -u scheduled-gate -n 200 on acer. A red head runs once more by itself; a later scheduled run that passes clears this. The threshold is in modules/homelab/monitoring/shipping-policy.json (alerts.ScheduledGateRed); change it by a PR that quotes the Shipping dashboard (docs/shipping.md)."
+              query: 'max by (node, head, step, check, green) (homelab_scheduled_gate_red{job="node-exporter"}) == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#scheduledgatered"
+
+  - name: "a red scheduled gate's annotations name its first failed step and no scheduled run has passed yet, so the range starts at the first scheduled run"
+    interval: 1m
+    input_series:
+      - series: 'homelab_scheduled_gate_red{job="node-exporter",instance="acer-swift",node="acer-swift",head="aaaaaaaaaaaa",step="nixos-flake-check",check="checks.x86_64-linux.foo",green="none"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ScheduledGateRed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, check: checks.x86_64-linux.foo, green: none, head: aaaaaaaaaaaa, node: acer-swift, step: nixos-flake-check}
+            exp_annotations:
+              summary: "The scheduled full gate failed on main at aaaaaaaaaaaa, first failed step nixos-flake-check, check checks.x86_64-linux.foo; no scheduled run has passed yet, so the range starts at the first scheduled run. Rerun it alone in a checkout of aaaaaaaaaaaa: nix build -L .#checks.x86_64-linux.foo; the run's log is journalctl -u scheduled-gate -n 200 on acer. A red head runs once more by itself; a later scheduled run that passes clears this."
+              description: "The scheduled full gate failed on main at aaaaaaaaaaaa, first failed step nixos-flake-check, check checks.x86_64-linux.foo; no scheduled run has passed yet, so the range starts at the first scheduled run. Rerun it alone in a checkout of aaaaaaaaaaaa: nix build -L .#checks.x86_64-linux.foo; the run's log is journalctl -u scheduled-gate -n 200 on acer. A red head runs once more by itself; a later scheduled run that passes clears this. The threshold is in modules/homelab/monitoring/shipping-policy.json (alerts.ScheduledGateRed); change it by a PR that quotes the Shipping dashboard (docs/shipping.md)."
+              query: 'max by (node, head, step, check, green) (homelab_scheduled_gate_red{job="node-exporter"}) == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#scheduledgatered"
+
+  # a step with no check is rerun by nixos:step, in either alert's text
+  - name: "a failed step with no check names nixos:step as its rerun"
+    interval: 1m
+    input_series:
+      - series: 'homelab_scheduled_gate_red{job="node-exporter",instance="acer-swift",node="acer-swift",head="aaaaaaaaaaaa",step="shunt-metrics-test",green="bbbbbbbbbbbb"}'
+        values: '1x15'
+      - series: 'shipping_gate_step_failures{check="step",step="shunt-metrics-test",window="7d"}'
+        values: '3x50'
+      - series: 'shipping_gate_runs_counted{host="lenovo"}'
+        values: '20x50'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ScheduledGateRed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, green: bbbbbbbbbbbb, head: aaaaaaaaaaaa, node: acer-swift, step: shunt-metrics-test}
+            exp_annotations:
+              summary: "The scheduled full gate failed on main at aaaaaaaaaaaa, first failed step shunt-metrics-test; the commits since the last green run are bbbbbbbbbbbb..aaaaaaaaaaaa. Rerun it alone in a checkout of aaaaaaaaaaaa: NIXOS_STEP=shunt-metrics-test devenv tasks run nixos:step; the run's log is journalctl -u scheduled-gate -n 200 on acer. A red head runs once more by itself; a later scheduled run that passes clears this."
+              description: "The scheduled full gate failed on main at aaaaaaaaaaaa, first failed step shunt-metrics-test; the commits since the last green run are bbbbbbbbbbbb..aaaaaaaaaaaa. Rerun it alone in a checkout of aaaaaaaaaaaa: NIXOS_STEP=shunt-metrics-test devenv tasks run nixos:step; the run's log is journalctl -u scheduled-gate -n 200 on acer. A red head runs once more by itself; a later scheduled run that passes clears this. The threshold is in modules/homelab/monitoring/shipping-policy.json (alerts.ScheduledGateRed); change it by a PR that quotes the Shipping dashboard (docs/shipping.md)."
+              query: 'max by (node, head, step, check, green) (homelab_scheduled_gate_red{job="node-exporter"}) == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#scheduledgatered"
+      - eval_time: 35m
+        alertname: RetroDueStepFailsRepeat
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, check: step, step: shunt-metrics-test}
+            exp_annotations:
+              summary: "Gate step shunt-metrics-test (check=\"step\": the step's own record, no inner check named on those heads) failed on 3 heads in 7 d: a retro is due (Shipping dashboard: failed gate steps; Platform health for the runs). Rerun it alone on main: NIXOS_STEP=shunt-metrics-test devenv tasks run nixos:step; a scheduled full gate on main that passes, or passes this step or check, after the last failure clears this, as does 24 h with no new one."
+              description: "Gate step shunt-metrics-test (check=\"step\": the step's own record, no inner check named on those heads) failed on 3 heads in 7 d: a retro is due (Shipping dashboard: failed gate steps; Platform health for the runs). Rerun it alone on main: NIXOS_STEP=shunt-metrics-test devenv tasks run nixos:step; a scheduled full gate on main that passes, or passes this step or check, after the last failure clears this, as does 24 h with no new one. The threshold is in modules/homelab/monitoring/shipping-policy.json (alerts.RetroDueStepFailsRepeat); change it by a PR that quotes the Shipping dashboard (docs/shipping.md)."
+              query: 'max by (step, check) (shipping_gate_step_failures{window="7d"}) >= 3 unless on (step, check) (time() - max by (step, check) (shipping_gate_step_last_failure_timestamp_seconds) > 86400 unless on (step, check) (max by (step, check) (shipping_gate_step_failures{window="7d"}) > max by (step, check) (shipping_gate_step_failures{window="7d"} offset 24h) or max by (step, check) (shipping_gate_step_failures{window="7d"}) unless on (step, check) max by (step, check) (shipping_gate_step_failures{window="7d"} offset 24h))) and on () sum(shipping_gate_runs_counted) >= 20 unless on (step, check) (max by (step, check) (shipping_gate_step_last_failure_timestamp_seconds) < on () group_left max(homelab_scheduled_gate_green_timestamp_seconds{job="node-exporter"}) unless on (step, check) max by (step, check) (homelab_scheduled_gate_green_deferred{job="node-exporter"})) unless on (step, check) (max by (step, check) (shipping_gate_step_last_failure_timestamp_seconds) < on (step, check) max by (step, check) (shipping_gate_step_scheduled_pass_timestamp_seconds))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#alerts"
+
+  # as Prometheus scrapes it: node is the collector's host, the lag's own node is exported_node
+  - name: "a host behind main is named by its host label, not by the collector's node"
+    interval: 1m
+    input_series:
+      - series: 'shipping_deploy_lag_hours{host="acer-swift",exported_node="acer-swift",node="lenovo-21CB001PMX"}'
+        values: '25x600'
+      - series: 'up{job="node-exporter",node="lenovo-21CB001PMX"}'
+        values: '1x600'
+      - series: 'up{job="node-exporter",node="acer-swift"}'
+        values: '1x600'
+    alert_rule_test:
+      - eval_time: 365m
+        alertname: HostBehindMain
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, exported_node: acer-swift, host: acer-swift, node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "acer-swift runs a deploy 25 h behind main. From lenovo: just dry-activate acer-swift, then just deploy acer-swift (the host label is the flake attribute, lenovo for lenovo-21CB001PMX; msi and asus only in their power window)."
+              description: "acer-swift runs a deploy 25 h behind main. From lenovo: just dry-activate acer-swift, then just deploy acer-swift (the host label is the flake attribute, lenovo for lenovo-21CB001PMX; msi and asus only in their power window). The threshold is in modules/homelab/monitoring/shipping-policy.json (alerts.HostBehindMain); change it by a PR that quotes the Shipping dashboard (docs/shipping.md)."
+              query: 'shipping_deploy_lag_hours > 24 and on (exported_node) label_replace(up{job="node-exporter"}, "exported_node", "$1", "node", "(.+)") == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#alerts"
