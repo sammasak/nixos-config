@@ -9,6 +9,17 @@ let
   inherit (profile) username;
   sshAuthorizedKeys = config.sam.userConfig.sshKeys;
   trustUser = config.sam.trustedNixUser.enable;
+  user = config.users.users.${username};
+  groups = [
+    user.group
+  ]
+  ++ user.extraGroups
+  ++ lib.attrNames (lib.filterAttrs (_: g: lib.elem username g.members) config.users.groups);
+  trustedAs = [
+    username
+    "*"
+  ]
+  ++ map (g: "@${g}") groups;
 in
 {
   options.sam.trustedNixUser.enable =
@@ -75,8 +86,8 @@ in
         message = "No SSH authorized keys configured for `${username}`. Set `lib/users.nix` (${username}.sshKeys).";
       }
       {
-        assertion = trustUser || !lib.elem username config.nix.settings.trusted-users;
-        message = "`${username}` is a Nix trusted-user though sam.trustedNixUser.enable is false: another module adds it to nix.settings.trusted-users.";
+        assertion = trustUser || !lib.any (e: lib.elem e trustedAs) config.nix.settings.trusted-users;
+        message = "`${username}` is a Nix trusted-user though sam.trustedNixUser.enable is false: another module adds it, `@` one of its groups or `*` to nix.settings.trusted-users.";
       }
       {
         assertion =
