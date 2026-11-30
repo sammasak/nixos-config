@@ -22,20 +22,20 @@ let
     ];
   spill =
     shunt && bulkReader.spillOutput && builtins.pathExists "${skillsSrc}/hooks/shunt-spill-output.sh";
-  # a skills hook run with these packages first on PATH: the user environment may lack them
-  pathHook = name: packages: timeout: {
+  # PATH prefix: the user environment may lack these tools, and a hook that cannot find one fails or skips silently
+  pathHook = name: timeout: packages: {
     type = "command";
     command = "PATH=${lib.makeBinPath packages}:$PATH ${skillsSrc}/hooks/${name}";
     inherit timeout;
   };
   shuntHook =
     name:
-    pathHook name [
+    pathHook name 15 [
       pkgs.jq
       pkgs.coreutils
       pkgs.gnugrep
       pkgs.findutils
-    ] 15;
+    ];
   telemetry = osConfig.sam.claude.telemetry;
   otel = telemetry.enable;
   # The sandbox posture (scrub, default mode) stays the host profile's: a guest's telemetry must not change it
@@ -45,19 +45,19 @@ let
     lib.mapAttrsToList (k: v: "${k}=${v}") telemetry.resourceAttributes
   );
   workRef = otel && builtins.pathExists "${skillsSrc}/hooks/emit-work-ref.sh";
-  workRefHook = pathHook "emit-work-ref.sh" [
+  workRefHook = pathHook "emit-work-ref.sh" 5 [
     pkgs.jq
     pkgs.coreutils
     pkgs.curl
     pkgs.git
-  ] 5;
+  ];
   # Claude reports user skills as custom_skill with the content flags off; this hook sends the name only
   skillUse = otel && builtins.pathExists "${skillsSrc}/hooks/emit-skill-use.sh";
-  skillUseHook = pathHook "emit-skill-use.sh" [
+  skillUseHook = pathHook "emit-skill-use.sh" 5 [
     pkgs.jq
     pkgs.coreutils
     pkgs.curl
-  ] 5;
+  ];
   deployer = osConfig.networking.hostName == osConfig.sam.fleet.deployer;
 in
 {
@@ -122,7 +122,7 @@ in
       # Worker hosts only: a --dangerously-skip-permissions start no longer stops at the acknowledgment dialog
       # (2.1.300 ignores ~/.claude.json's bypassPermissionsModeAccepted); a session without the flag is unaffected.
       skipDangerousModePermissionPrompt = true;
-      # #157: "Switch automatically" when safeguards flag a message; unset, every session stops at a dialog asking
+      # "Switch automatically" when safeguards flag a message; unset, every session stops at a dialog asking
       switchModelsOnFlag = true;
     }
     // lib.optionalAttrs (osConfig.sam.claude.autoCompactWindow != null) {
@@ -180,8 +180,7 @@ in
         "superpowers@claude-plugins-official" = true;
         "rust-analyzer-lsp@claude-plugins-official" = true;
         "frontend-design@claude-plugins-official" = true;
-        # usageCount 2006 in ~/.claude.json: pruning it fought real daily use
-        # (slash-command usage is invisible to Skill-invocation greps).
+        # in daily use as a slash command, which a grep for Skill invocations does not see: keep it
         "ralph-loop@claude-plugins-official" = true;
       };
       # Hook commands are Nix store paths from the skills input, so
@@ -201,9 +200,9 @@ in
         ];
         PreToolUse = [
           {
+            matcher = "Bash";
             # 15s: p99 is ~0.8s, but a timed-out PreToolUse hook does NOT block,
             # so the budget clears the worst observed case (3.7s) with headroom.
-            matcher = "Bash";
             hooks = [
               {
                 type = "command";
@@ -216,14 +215,14 @@ in
                 timeout = 15;
               }
             ]
-            # skills#28: a bypassPermissions worker has no classifier before `gh pr merge`; this refuses an
+            # a bypassPermissions worker has no classifier before `gh pr merge`; this refuses an
             # unreviewed or implementer merge (present once the skills pin carries it)
             ++ lib.optional (worker.enable && builtins.pathExists "${skillsSrc}/hooks/check-merge.sh") (
-              pathHook "check-merge.sh" [
+              pathHook "check-merge.sh" 30 [
                 pkgs.gh
                 pkgs.python3
                 pkgs.coreutils
-              ] 30
+              ]
             )
             # the deployer (lenovo) must not run the heavy gates (memory); the per-recipe refusals cover only some of
             # them, so the hook refuses nixos:qa, nix flake check and the role VM test there
@@ -263,7 +262,7 @@ in
                   timeout = 30;
                 }
                 # shellcheck is not in the user environment, and the hook skips silently when it cannot find it
-                (pathHook "validate-shell.sh" [ pkgs.shellcheck ] 30)
+                (pathHook "validate-shell.sh" 30 [ pkgs.shellcheck ])
               ];
             }
           ];
