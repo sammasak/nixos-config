@@ -180,11 +180,11 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(["git", "checkout", "-q", "flake.nix"], check=True)
     rc, out, err = run("compare", "base", "base")
     check(rc == 0 and "base and base are one commit" in err, f"two refs naming one commit are said to be one ({err})")
-    (repo / "extra one.nix").write_text("{ }")
+    (repo / " extra one.nix").write_text("{ }")
     rc, out, err = run("show", "HEAD")
-    check("untracked .nix files, which no ref holds and so are not compared: extra one.nix" in err,
-          f"an untracked .nix file is named, a space in its name kept ({err})")
-    (repo / "extra one.nix").unlink()
+    check("untracked .nix files, which no ref holds and so are not compared:  extra one.nix" in err,
+          f"an untracked .nix file is named, every space in its name kept ({err})")
+    (repo / " extra one.nix").unlink()
     check(rc == 0 and set(re.findall(r"^(\S+) /nix/store/\S+\.drv$", out, re.MULTILINE)) == ALL
           and len(out.splitlines()) == len(ALL) and TIME.search(err),
           f"show prints only `host drvPath` lines on stdout, its summary and time on stderr ({out})")
@@ -268,7 +268,7 @@ with tempfile.TemporaryDirectory() as d:
         check(child.returncode == code and "listed in" in listed and no_worktree(tmp / "t") and TIME.search(err),
               f"a {sig.name} while waiting on the lock removes the worktree ({child.returncode} {listed}{err})")
     rc, out, err = run("compare", "base", "HEAD", "--skip", "nosuch")
-    check(rc == 2 and "--skip names no host" in err and "evaluated in" not in err and TIME.search(out),
+    check(rc == 2 and "--skip names no host" in err and "evaluated in" not in err and "(evaluations: base " in out,
           f"a --skip naming no host exits 2 before any toplevel is evaluated, its time printed ({rc} {err})")
     rc, out, err = run("compare", "base", "no-such-ref")
     check(rc == 2 and "'no-such-ref' is not a commit" in err and "listed in" not in err and TIME.search(out),
@@ -283,7 +283,8 @@ with tempfile.TemporaryDirectory() as d:
             "    - second broke\n")
     check(rc == 1 and verdicts(out).get("asserts") == "failed" and gone in out and gone in err,
           f"a host failing two assertions exits 1, named with both on stdout and stderr ({out} {err})")
-    check("FAILED in 0 s: error: Failed assertions:\n    - first broke\n    - second broke\n" in err,
+    check(re.search(r"FAILED in \d+ s: error: Failed assertions:\n    - first broke\n    - second broke\n", err)
+          is not None,
           f"its progress line indents the error's later lines ({err})")
     rc, out, err = run("show", "HEAD")
     check(rc == 1 and "asserts (" not in err and "asserts: error: Failed assertions:" in err,
@@ -318,7 +319,8 @@ with tempfile.TemporaryDirectory() as d:
           and "evaluated in" not in err and "same" not in out,
           f"a head whose hosts do not list fails, said on stdout and stderr, no table ({rc} {out} {err})")
     rc, out, err = run("compare", "HEAD", "HEAD~1")
-    check(rc == 2 and "HEAD is no base to compare with: listing nixosConfigurations failed" in err,
+    check(rc == 2 and "HEAD is no base to compare with: listing nixosConfigurations failed" in err
+          and "(evaluations: HEAD " in out,
           f"a base whose hosts do not list exits 2 ({rc} {err})")
 
     dep, unlocked = tmp / "dep", tmp / "unlocked"
@@ -373,6 +375,12 @@ check(said.startswith("error: Cannot build '/nix/store/aaa-dep.drv'.") and "> de
       and "nix log /nix/store/aaa-dep.drv" in said and said.endswith("Reason: 1 dependency failed.")
       and "while calling" not in said,
       f"nix 2.34's IFD whose dependency fails: that build's earlier error is kept with its log, the trace not ({said})")
+said = dp.nix_error("error: Cannot build 'a'.\n> a log\nerror:\n  error: Cannot build 'a'.\n  > a log\n", 1)
+check(said == "error: Cannot build 'a'.\n> a log", f"a build failing as the last error is said once ({said!r})")
+said = dp.nix_error("error: Cannot build 'a'.\n> a log\nbuilding 'b'...\nwarning: w\nerror:\n"
+                    "  error: Cannot build 'b'.\n", 1)
+check(said == "error: Cannot build 'a'.\n> a log\nerror: Cannot build 'b'.",
+      f"progress and warning lines after a failed build are dropped ({said!r})")
 
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)

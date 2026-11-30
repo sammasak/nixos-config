@@ -63,7 +63,8 @@ def say(text: str) -> None:
 
 
 def git(repo: pathlib.Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+    r = subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+    return r.stdout.rstrip("\n")
 
 
 @dataclass
@@ -113,7 +114,7 @@ def announce(lock: pathlib.Path) -> None:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        # a holder in another PID namespace (the host, seen from a guest) shows as pid 0
+        # a holder in another PID namespace (another slot, or the host seen from a guest) is not in /proc/locks here
         pids = heavy_lock.holders(heavy_lock.lock_id(os.fstat(fd)))
         say(f"waiting for {lock}, held by pid {' '.join(pids) or '?'}")
     finally:
@@ -137,11 +138,12 @@ def nix_error(stderr: str, returncode: int) -> str:
     starts = [i for i, line in enumerate(lines) if line.startswith("error:")]
     if not starts:
         return lines[-1] if lines else f"exit {returncode}"
-    builds = [lines[i:j] for i, j in itertools.pairwise(starts)
-              if lines[i].startswith(("error: Cannot build", "error: builder for"))]
     first, *rest = lines[starts[-1]:]
     if first == "error:" and rest:
         first, *rest = [f"error: {rest[0]}", *rest[1:]]
+    builds = [[line for line in lines[i:j] if not line.startswith(("building '", "warning:"))]
+              for i, j in itertools.pairwise(starts)
+              if lines[i].startswith(("error: Cannot build", "error: builder for")) and lines[i] != first]
     return "\n".join([*(line for block in builds for line in block), first, *rest])
 
 
@@ -331,8 +333,7 @@ def firsts(sides: list[Side]) -> list[Side]:
 
 
 def listed(sides: list[Side], skip: set[str]) -> bool:
-    """Every tree's host names listed and --skip checked against them; False when the head's do not list, Refused
-    when the base's do not or --skip names no host."""
+    """Every tree listed, --skip checked: False when the head's hosts do not list, Refused when the base's do not."""
     for side in firsts(sides):
         list_hosts(side.tree, side.ref)
     base = sides[0]
@@ -346,22 +347,24 @@ def listed(sides: list[Side], skip: set[str]) -> bool:
     return True
 
 
-def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Side]:
-    """Each ref's side, its hosts evaluated once its checkout is warned about and every tree listed; a head whose
-    hosts do not list keeps its error, for the verdict."""
+def prepare(refs: list[str], stack: contextlib.ExitStack) -> list[Side]:
+    """Each ref's side in its worktree, the checkout warned about first."""
     repo = pathlib.Path(git(pathlib.Path.cwd(), "rev-parse", "--show-toplevel"))
     if not (LOCK.exists() and LIGHT.exists()):
         raise Refused(f"refused: it evaluates only under {LOCK} and {LIGHT}, and this host lacks one")
     commits = resolve(repo, refs)
     warn_checkout(repo, commits)
-    sides = checkouts(repo, commits, stack)
+    return checkouts(repo, commits, stack)
+
+
+def run(sides: list[Side], skip: set[str]) -> None:
+    """Every tree's hosts evaluated once listed; a head whose hosts do not list keeps its error, for the verdict."""
     heavy = not heavy_held()
     if not heavy:
         say(f"{LOCK} is held by this process or an ancestor already: only the light lock is taken")
     if listed(sides, skip):
         for side in firsts(sides):
             evaluate(side.tree, side.ref, heavy, skip)
-    return sides
 
 
 @contextlib.contextmanager
@@ -400,7 +403,8 @@ def main(argv: list[str] | None = None) -> int:
     sides: list[Side] = []
     try:
         with signals_exit(), contextlib.ExitStack() as stack:
-            sides = run(refs, skip, stack)
+            sides = prepare(refs, stack)
+            run(sides, skip)
             if a.cmd == "show":
                 return show(sides[0], skip)
             base, head = sides
