@@ -1387,6 +1387,7 @@ in {
   ghConfig = let hm = acer.containers.pool1.config.home-manager.users.lukas; in { dir = hm.xdg.configHome; text = hm.xdg.configFile."gh/config.yml".text; };
   scratch = acer.services.devEnvironments.instances.pool1.scratch;
   reset = acer.systemd.services."dev-env-reset@".script;
+  resetUnits = map (c: c.systemd.units."dev-env-reset@.service".text) [ acer msi ];
   polkit = acer.security.polkit.extraConfig;
   slot2 = builtins.fromJSON acer.systemd.services.exec-pool-runner-pool2.environment.EXEC_POOL_SLOT;
   msiSlots = map (n: (builtins.fromJSON msi.systemd.services."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).agents) (slots 4);
@@ -1443,6 +1444,16 @@ def check_runner():
           and herdr[:1] and herdr[0].endswith("/bin/setpriv") and "--reuid=lukas" in herdr and herdr[-1].endswith("/bin/herdr")
           and got.get("grace") == ["120", "60"] and got.get("execTimeout") == "infinity",
           f"a session turn's pane is in the host user's Herdr (herdr run as that user), attached by the slot's `turn` entry point to the agent's dtach terminal; an idle agent pauses 120 s, 60 s while work waits; the helper has no start timeout, a session turn being as long as the owner works in it ({herdr}, {env.get('EXEC_POOL_ATTACH')}, {got.get('grace')}, {got.get('execTimeout')})")
+    # the deploy restarts the runners, whose resets race a running agent: that refusal must not fail the unit and so
+    # the post-deploy check, while every other refusal or failure still does
+    script = got.get("reset", "")
+    busy = [l for l in script.splitlines() if "an agent is running" in l]
+    exits = re.findall(r"exit (\d+)", script.split("held=$(", 1)[0] + script.split("' bash ", 1)[-1])
+    for host, unit in zip(("acer", "msi"), got.get("resetUnits") or ["", ""]):
+        success = re.findall(r"^SuccessExitStatus=(.*)$", unit, re.M)
+        check(success == ["75"] and len(busy) == 1 and busy[0].endswith("exit 75; }") and exits.count("75") == 1
+              and exits.count("1") >= 5 and set(exits) == {"1", "75"},
+              f"{host}: dev-env-reset@ exits 75 when an agent runs, and its unit counts only 75 as success (SuccessExitStatus=75), so that refusal ends it inactive, not failed; its other refusals and a failed reset exit 1 and still fail it ({success}, {busy}, {exits})")
     # a slot's reset restarts its container once per task turn, seconds apart in a session: the reset clears the
     # container's start limit, which still ends a guest that never gets ready
     script = got.get("reset", "")

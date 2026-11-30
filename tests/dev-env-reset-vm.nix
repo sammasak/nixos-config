@@ -79,7 +79,8 @@ pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds("${pkgs.procps}/bin/pgrep -f '^claude -c '")
     rc, out = machine.execute("systemctl start dev-env-reset@t.service")
     jl = machine.succeed("journalctl -u dev-env-reset@t.service -o cat --no-pager")
-    assert rc != 0 and "an agent is running" in jl, "a running agent did not stop the reset"
+    st = [machine.succeed(f"systemctl show -p {p} --value dev-env-reset@t.service").strip() for p in ("ExecMainStatus", "ActiveState")]
+    assert rc == 0 and st == ["75", "inactive"] and "an agent is running" in jl, f"a running agent did not stop the reset, or failed it ({rc}, {st})"
     machine.succeed(f"test -e {home}/marker")
     machine.succeed("systemctl -M t stop fake-agent.service")
 
