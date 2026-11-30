@@ -2,15 +2,14 @@
 """scripts/drv_parity.py on a fixture flake with real nix and no nixpkgs: four hosts (one aarch64-linux, whose drvPath
 evaluates on x86 and is never built, and one with a dot in its name) in a git repo whose second commit changes one
 option of one host. Two refs with one tree exit 0 and evaluate each host once, into the eval record, from which a second
-run evaluates no toplevel; the changed host alone is named as differing, on stdout and stderr, with exit 1, as is a
-host added or removed. A host whose assertions fail exits 1, named with every assertion; one needing
-import-from-derivation fails without building; --skip leaves them out. Exit 2, before any toplevel is evaluated: a
---skip naming no host, an unknown ref, a ref whose hosts do not list, a ref whose flake.lock does not pin an input, a
-host without the lock files. Uncommitted edits, untracked .nix files, a head behind its base and two refs naming one
-commit are warned about. Locks: a lock another process holds is named and waited for, heavy before light; listing a
-recorded tree waits on no heavy job; neither a heavy lock this process holds, nor a `flock -o` parent's, nor nixos:qa's
-NIXOS_QA_LOCKED is waited on; a TERM or HUP while it waits removes its worktree. show prints only `host drvPath` lines
-on stdout; the time is printed on every exit; no worktree is left behind."""
+run evaluates no toplevel; the changed host alone is named as differing, on stdout and stderr, with exit 1, as is a host
+added or removed. A host whose assertions fail exits 1, named with every assertion; --skip leaves it out. Exit 2, before
+any toplevel is evaluated: a --skip naming no host, an unknown ref, a ref whose hosts do not list, a ref whose
+flake.lock does not pin an input, a host without the lock files. Uncommitted edits, untracked .nix files, a head behind
+its base and two refs naming one commit are warned about. Locks: a lock another process holds is named and waited for,
+heavy before light; listing a recorded tree waits on no heavy job; neither a heavy lock this process holds, nor a `flock
+-o` parent's, nor nixos:qa's NIXOS_QA_LOCKED is waited on; a TERM or HUP while it waits removes its worktree. show
+prints only `host drvPath` lines on stdout; the time is printed on every exit; no worktree is left behind."""
 
 import contextlib
 import fcntl
@@ -53,13 +52,8 @@ FLAKE = """{
 }
 """
 ALL = {"alpha", "beta", "pi", "x.y"}
-# a host failing two assertions, as a NixOS toplevel throws them, and one that would build during evaluation
-FAILING = """{
-  asserts = throw "\\nFailed assertions:\\n- first broke\\n- second broke";
-  ifd.config.system.build.toplevel = import (derivation {
-    name = "ifd"; system = "x86_64-linux"; builder = "/bin/sh"; args = [ "-c" "echo {} > $out" ];
-  });
-}"""
+# a host failing two assertions, as a NixOS toplevel throws them
+FAILING = '{ asserts = throw "\\nFailed assertions:\\n- first broke\\n- second broke"; }'
 TIME = re.compile(r"^drv-parity: \d+ s in total", re.MULTILINE)
 HOLD = ("import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print(flush=True); "
         "time.sleep(int(sys.argv[2]))")
@@ -258,14 +252,12 @@ with tempfile.TemporaryDirectory() as d:
     commit(repo, "BETA-CHANGED", FAILING)
     rc, out, err = run("compare", "HEAD~1", "HEAD")
     gone = ("drv-parity: hosts that did not evaluate:\nasserts: error: Failed assertions:\n    - first broke\n"
-            "    - second broke\nifd: error:")
+            "    - second broke\n")
     check(rc == 1 and verdicts(out).get("asserts") == "failed" and gone in out and gone in err,
           f"a host failing two assertions exits 1, named with both on stdout and stderr ({out} {err})")
-    check(verdicts(out).get("ifd") == "failed" and "import-from-derivation" in out,
-          f"a host needing import-from-derivation fails, nothing built ({out})")
-    rc, out, err = run("compare", "HEAD~1", "HEAD", "--skip", "asserts", "--skip", "ifd")
-    check(rc == 0 and "skipped by --skip: asserts ifd" in out and not {"asserts", "ifd"} & set(verdicts(out)),
-          f"--skip leaves them out, said ({rc} {out} {err})")
+    rc, out, err = run("compare", "HEAD~1", "HEAD", "--skip", "asserts")
+    check(rc == 0 and "skipped by --skip: asserts" in out and "asserts" not in verdicts(out),
+          f"--skip leaves it out, said ({rc} {out} {err})")
 
     commit(repo, "BETA-CHANGED", '{ gamma = host "x86_64-linux" "GAMMA"; }')
     rc, out, err = run("compare", "HEAD~2", "HEAD")

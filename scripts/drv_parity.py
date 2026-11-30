@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """`just drv-parity [BASE [HEAD]]`: every host's toplevel drvPath at two git refs (default origin/main as this checkout
-last fetched it, and HEAD), evaluated, never built, and compared. Exit 0 when every host of either ref has the same
-drvPath at both; 1 when a host differs, is on one side only, or does not evaluate, each named one per line on stdout and
-stderr; 2 when it could not compare (a bad ref or --skip, a ref whose hosts do not list, no lock files). `just drv-paths
-[REF]` prints one ref's `host drvPath` lines on stdout, its summary on stderr.
+last fetched it, and HEAD), evaluated, no toplevel built, and compared. Exit 0 when every host of either ref has the
+same drvPath at both; 1 when a host differs, is on one side only, or does not evaluate, each named one per line on
+stdout and stderr; 2 when it could not compare (a bad ref or --skip, a ref whose hosts do not list, no lock files).
+`just drv-paths [REF]` prints one ref's `host drvPath` lines on stdout, its summary on stderr.
 
 Hosts are the ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86). Each ref is
-evaluated in a throwaway worktree at its commit, with import-from-derivation off (nothing is built) and its flake.lock
-as committed (a ref whose lock does not pin every input fails, rather than resolve one now). Uncommitted edits and
-untracked .nix files are never seen and are warned about, as are a HEAD that lacks commits of BASE (their changes would
-show as its own) and two refs naming one commit.
+evaluated in a throwaway worktree at its commit, with its flake.lock as committed (a ref whose lock does not pin every
+input fails, rather than resolve one now). Uncommitted edits and untracked .nix files are never seen and are warned
+about, as are a HEAD that lacks commits of BASE (their changes would show as its own) and two refs naming one commit.
 
 One nix process per host, under the heavy-work lock, then the light one, as scripts/pool_merge_check.py evaluates a
 host: never beside another heavy job or a push hook's evaluation; listing a tree's hosts, which evaluates no host,
@@ -48,8 +47,9 @@ import heavy_lock
 
 LOCK = pmc.LOCK
 LIGHT = pmc.LIGHT
-# pool-merge-check's evaluation, with the committed lock only and no build during evaluation
-EVAL = [*pmc.EVAL, "--no-update-lock-file", "--option", "allow-import-from-derivation", "false"]
+# pool-merge-check's evaluation, with the committed lock only. Import-from-derivation stays on: every host's evaluation
+# imports Stylix's base16-schemes, so with it off five of the six hosts fail
+EVAL = [*pmc.EVAL, "--no-update-lock-file"]
 
 
 class Refused(Exception):

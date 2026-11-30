@@ -249,7 +249,7 @@ drv-parity *ARGS:
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
       python3 scripts/drv_parity.py compare "$@"
 
-[doc("Print every host's toplevel drvPath at REF (HEAD), evaluated, not built; ARGS: [REF] [--skip HOST]...")]
+[doc("Print every host's toplevel drvPath at REF (HEAD), evaluated, no toplevel built; ARGS: [REF] [--skip HOST]...")]
 [positional-arguments]
 drv-paths *ARGS:
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-paths: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \

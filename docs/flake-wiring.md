@@ -26,17 +26,18 @@ the order did not move.
 
 A #295 pull request cites `just drv-parity origin/main HEAD` (`scripts/drv_parity.py compare`, after a `git fetch`), run
 on acer or a pool slot (lenovo is refused; one evaluation peaks at about 4.3 GB): every `nixosConfigurations` host of
-either ref, the aarch64 Pis included, has its toplevel drvPath evaluated in a throwaway worktree at each commit, with
-import-from-derivation off, so nothing is built, and the flake.lock as committed. Commit first and merge main:
-uncommitted edits, untracked .nix files and a HEAD that lacks commits of BASE are warned about. The table prints host,
-base drvPath, head drvPath and `same`, `differs`, `added`, `removed` or `failed`, then the seconds it took. Exit 0 when
-every host is `same`; 1 when one differs or failed, each named one per line on stdout and stderr, a failure with nix's
-whole error; 2 when it could not compare (a bad ref or `--skip`, hosts that do not list, a flake.lock that does not pin
-an input, no lock files). `--skip HOST` leaves a host out on purpose and says so. Each host is one nix process under the
-heavy-work lock and then the light one, as `pool-merge-check` evaluates (an ancestor's heavy hold counts; listing the
-hosts takes the light one alone; a lock another process holds is named before the wait), and a drvPath this user's eval
-record (`scripts/eval_record.py`) holds for that tree, from an earlier run, `pool-merge-check` or the flake check, is
-not evaluated again (stderr says `cached`). `just drv-paths [REF]` prints one ref's `host drvPath` lines. `just parity`
+either ref, the aarch64 Pis included, has its toplevel drvPath evaluated in a throwaway worktree at each commit, never
+building a toplevel, with the flake.lock as committed (only the import-from-derivation every host's evaluation needs,
+Stylix's base16-schemes, is built or substituted). Commit first and merge main: uncommitted edits, untracked .nix files
+and a HEAD that lacks commits of BASE are warned about. The table prints host, base drvPath, head drvPath and `same`,
+`differs`, `added`, `removed` or `failed`, then the seconds it took. Exit 0 when every host is `same`; 1 when one
+differs or failed, each named one per line on stdout and stderr, a failure with nix's whole error; 2 when it could not
+compare (a bad ref or `--skip`, hosts that do not list, a flake.lock that does not pin an input, no lock files). `--skip
+HOST` leaves a host out on purpose and says so. Each host is one nix process under the heavy-work lock and then the
+light one, as `pool-merge-check` evaluates (an ancestor's heavy hold counts; listing the hosts takes the light one
+alone; a lock another process holds is named before the wait), and a drvPath this user's eval record
+(`scripts/eval_record.py`) holds for that tree, from an earlier run, `pool-merge-check` or the flake check, is not
+evaluated again (stderr says `cached`). `just drv-paths [REF]` prints one ref's `host drvPath` lines. `just parity`
 remains the wider check of the working tree, deploy nodes and deploy settings included.
 
 ## Known fragility
