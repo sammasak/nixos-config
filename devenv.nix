@@ -1136,7 +1136,12 @@ let
         r=unread tuning_why="no NIXOS_QA_TIMES to write the table beside"
       else
         tuning=$(dirname "$NIXOS_QA_TIMES")/check-tuning.md
-        if ! tuning_why=$(python3 scripts/check-tuning.py "''${tuning_src[@]}" 2>&1 >"$tuning.tmp"); then
+        # one deadline over Loki's day-queries (up to 7 of 60 s each): the gate holds the heavy lock through them
+        tuning_rc=0 tuning_deadline=90
+        tuning_why=$(timeout -k 5 "$tuning_deadline" python3 scripts/check-tuning.py "''${tuning_src[@]}" 2>&1 >"$tuning.tmp") || tuning_rc=$?
+        if [ "$tuning_rc" = 124 ] || [ "$tuning_rc" = 137 ]; then
+          r=unread tuning_why="no table within $tuning_deadline s"
+        elif [ "$tuning_rc" != 0 ]; then
           r=unread
         elif ! tuning_why=$(mv -f "$tuning.tmp" "$tuning" 2>&1); then
           r=unread

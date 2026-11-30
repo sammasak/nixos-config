@@ -2,6 +2,7 @@
 `decide` (which check is built, left as unchanged since main, or left to its own host's gate) and nixos-qa's
 `side_by_side` (steps run at once, each printed whole and recorded, the gate failing on any one of them; a scheduled
 run collects the red ones and goes on), with the step outcomes nixos:qa defines before it (stepOutcomes)."""
+import http.server
 import json
 import os
 import pathlib
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 
 from gate_probe import check, finish
 
@@ -432,8 +435,9 @@ if ct and qa_body and push_body:
         stub.write_text(f'#!/usr/bin/env bash\necho "$*" >> "{rec}"\n')
         stub.chmod(0o755)
         spool = t / "spool"
-        spool.write_text("2026-11-27T03:20:00+00:00 gate-step gate=nixos-qa step=a-test seconds=120 result=pass sha=abc\n"
-                         "2026-11-27T03:21:00+00:00 gate-step gate=nixos-qa step=a-test seconds=60 result=fail sha=abc\n")
+        spool_text = ("2026-11-27T03:20:00+00:00 gate-step gate=nixos-qa step=a-test seconds=120 result=pass sha=abc\n"
+                      "2026-11-27T03:21:00+00:00 gate-step gate=nixos-qa step=a-test seconds=60 result=fail sha=abc\n")
+        spool.write_text(spool_text)
         step = CT.replace("${lib.getExe record}", str(stub))
         left = re.findall(r"\$\{lib\.[^}]*\}", step)
         check(left == [], f"the check-tuning step has no Nix interpolation the test does not stub ({left})")
@@ -482,5 +486,62 @@ if ct and qa_body and push_body:
         r, recs = gate_tail("scheduled", "step_done a-test pass", NIXOS_QA_TIMES="")
         check(r.returncode == 0 and "result=unread" in str(step_rec(recs)) and "no NIXOS_QA_TIMES" in r.stderr,
               f"with no NIXOS_QA_TIMES there is nowhere to write: unread, not red ({r.returncode}, {r.stderr.strip()!r})")
+
+        # a Loki that answers each day-query just inside check-tuning's 60 s: the step's one deadline ends it, unread
+        class Slow(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                time.sleep(15)
+                body = b'{"data": {"result": []}}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        slow = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+        slow.daemon_threads = True
+        threading.Thread(target=slow.serve_forever, daemon=True).start()
+        short = step.replace("tuning_deadline=90\n", "tuning_deadline=2\n")
+        check(step.count("tuning_deadline=90\n") == 1, "the check-tuning step bounds its reading with one deadline, tuning_deadline=90")
+        if short != step:
+            saved_step, step = step, short
+            began = time.monotonic()
+            r, recs = gate_tail("scheduled", "step_done a-test pass", LOKI_ADDR=f"http://127.0.0.1:{slow.server_address[1]}")
+            took = time.monotonic() - began
+            step = saved_step
+            check(r.returncode == 0 and "result=unread" in str(step_rec(recs)) and "no table within 2 s" in r.stderr and took < 12,
+                  f"seeded: a slow Loki ends at the step's deadline as unread, not red ({r.returncode}, {took:.1f} s, {r.stderr.strip()!r})")
+        slow.shutdown()
+
+        # the real platform-record, strict as nixos:qa runs it: a field metrics/records.json does not list fails here
+        real = f"python3 {ROOT}/pkgs/platform-record/platform_record.py"
+        for extra, want in (("", 0), (" why=x", 2)):
+            own = t / f"own-spool{want}"
+            own.write_text(spool_text)
+            line_call = 'result="$r" sha="$sha"\n'
+            body = CT.replace("${lib.getExe record}", real).replace(line_call, line_call[:-1] + extra + "\n")
+            env = {k: v for k, v in os.environ.items() if k not in ("LOKI_ADDR", "PLATFORM_LOKI_URL")}
+            env.update(NIXOS_QA_TIMES=str(state / "nixos-qa-times"), PLATFORM_RECORD_SPOOL=str(own),
+                       PLATFORM_RECORD_STRICT="1", PLATFORM_RECORD_SHIPPER="host", PLATFORM_RECORD_SCHEMA=str(ROOT / "metrics/records.json"))
+            r = subprocess.run(["bash", "-euo", "pipefail", "-c", f"sha=abc mode=scheduled\n{OUTCOMES}\n{body}\nsteps_end"],
+                               cwd=ROOT, capture_output=True, text=True, env=env, check=False)
+            last = own.read_text().splitlines()[-1]
+            if want == 0:
+                check(r.returncode == 0 and re.search(r" gate-step gate=nixos-qa step=check-tuning seconds=\d+ result=pass sha=abc$", last),
+                      f"the step's record passes the real platform-record's strict schema ({r.returncode}, {last!r}, {r.stderr.strip()!r})")
+            else:
+                check(r.returncode == 2 and "why" in r.stderr and "step=check-tuning" not in last,
+                      f"seeded: a field the schema does not list fails the strict record, and so this test ({r.returncode}, {r.stderr.strip()!r})")
+
+# the scheduled gate's unit on acer gives the step the fleet's Loki, so it reads 7 days, not this host's spool: its two
+# attributes evaluated, not a toplevel build
+out = subprocess.run(["nix", "eval", "--json", f"{ROOT}#nixosConfigurations.acer-swift.config", "--apply",
+                      "c: { env = c.systemd.services.scheduled-gate.environment.LOKI_ADDR or null; url = c.sam.fleet.listeners.loki.url; }"],
+                     capture_output=True, text=True, check=False)
+unit = json.loads(out.stdout) if out.returncode == 0 else {}
+check(unit.get("env") is not None and unit.get("env") == unit.get("url"),
+      f"acer's scheduled-gate unit sets LOKI_ADDR to the fleet's Loki listener ({unit or out.stderr[-400:]})")
 
 finish()
