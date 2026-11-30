@@ -9,7 +9,6 @@
 
     ../../modules/hardware/pi-sd-image.nix
 
-    # alloy-otlp, the fleet's OTLP intake, runs on acer
     ../../modules/homelab/monitoring/prometheus.nix
     ../../modules/homelab/monitoring/alertmanager.nix
     ../../modules/homelab/monitoring/grafana.nix
@@ -20,7 +19,7 @@
 
   homelab = {
     monitoring.server.enable = true;
-    # Unauthenticated: the journal collectors and pi-offload push, Grafana here reads on loopback.
+    # Unauthenticated: the journal collectors and pi-offload push to it.
     loki = {
       enable = true;
       listenAddress = config.sam.fleet.hosts.black-pi.address;

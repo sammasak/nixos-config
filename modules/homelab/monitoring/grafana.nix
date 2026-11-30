@@ -123,7 +123,7 @@ in
               name = "Loki";
               type = "loki";
               uid = "loki";
-              url = "http://${hosts.${loki.host}.address}:${toString loki.port}";
+              inherit (loki) url;
               access = "proxy";
             }
           ];

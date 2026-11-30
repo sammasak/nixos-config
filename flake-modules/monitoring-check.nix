@@ -5,12 +5,18 @@
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) black-pi msi-ms7758;
-  modules = [
+  serverModules = [
     ../modules/homelab/monitoring/prometheus.nix
     ../modules/homelab/monitoring/alertmanager.nix
-    { homelab.monitoring.server.enable = true; }
   ];
+  modules = serverModules ++ [ { homelab.monitoring.server.enable = true; } ];
   seeded = (msi-ms7758.extendModules { inherit modules; }).config;
+  unenabled =
+    (msi-ms7758.extendModules {
+      modules = serverModules ++ [ ../modules/homelab/monitoring/grafana.nix ];
+    }).config;
+  rulesDir = builtins.readDir ../modules/homelab/monitoring/rules;
+  ruleSources = lib.attrNames (removeAttrs rulesDir [ "tests" ]);
   failing = builtins.filter (a: !a.assertion) seeded.assertions;
   # a check switched off upstream or here would leave this derivation green and unchecked
   checksOn =
@@ -34,11 +40,11 @@ let
         .scrape_configs
     );
   probedSites = lib.unique (
-    map (u: lib.head (builtins.match "https://([^/]+).*" u)) (
+    lib.concatMap (u: lib.toList (builtins.match "https://([^/]+).*" u)) (
       lib.concatMap (c: c.targets) (targetsOf "blackbox")
     )
   );
-  servedSites = lib.filter (n: builtins.match "[a-z-]+[.].+" n != null) (
+  servedSites = lib.filter (n: !lib.hasInfix "*" n && !lib.hasInfix "://" n) (
     lib.attrNames
       config.flake.nixosConfigurations.${seeded.sam.fleet.edge}.config.services.caddy.virtualHosts
   );
@@ -276,6 +282,21 @@ in
       pkgs.writeText "monitoring-config-msi-ms7758" (
         assert lib.assertMsg (failing == [ ])
           "monitoring-check: the seeded msi fails ${toString (map (a: a.message) failing)}";
+        assert lib.assertMsg (
+          !unenabled.services.prometheus.enable
+          && !unenabled.services.prometheus.alertmanager.enable
+          && !unenabled.services.prometheus.exporters.blackbox.enable
+          && !unenabled.services.grafana.enable
+          && !(unenabled.sops.secrets ? "grafana/admin_user")
+        ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
+        assert lib.assertMsg
+          (lib.all (
+            f:
+            lib.elem (lib.removeSuffix ".nix" (lib.removeSuffix ".yaml" f) + ".yaml") (
+              map (r: builtins.substring 33 (-1) (baseNameOf r)) loadedRules
+            )
+          ) ruleSources)
+          "monitoring-check: a file in modules/homelab/monitoring/rules is not loaded as <name>.yaml: ${toString ruleSources}";
         assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)
           "monitoring-check: the blackbox job probes ${toString probedSites}, the edge serves ${toString servedSites}";
         assert lib.assertMsg (
