@@ -6,8 +6,8 @@ flake, or add an input the lock does not pin.
   - Verdicts: two refs with one tree exit 0, each host evaluated once and recorded, so a rerun evaluates no toplevel
     and none is built; the changed host alone is named, on stdout and stderr, exit 1; so is a host added or removed.
   - Failures: a host failing two assertions is named with both and its side (base, head, or both when alike), exit 1;
-    --skip leaves it out; show exits 1 too. A head whose hosts do not list, or whose lock does not pin an input,
-    exits 1; a base whose hosts do not list, a bad ref or --skip, and missing lock files exit 2, before any toplevel.
+    --skip leaves it out; show exits 1; nix's error keeps a failed IFD build's log once and names a signal kill. A
+    head not listing (or not pinning an input) exits 1; a base not listing, a bad ref or --skip, no lock files exit 2.
   - Warnings: uncommitted edits and untracked .nix files with HEAD among the refs (not without), a head behind its
     base, two refs naming one commit.
   - Locks: a heavy lock another process holds is named and waited for, heavy before light; listing a recorded tree
@@ -384,6 +384,9 @@ check(said == "error: Cannot build 'a'.\n> a log\nerror: Cannot build 'b'.",
 said = dp.nix_error("error: Cannot build 'a'.\n> a log\nerror: Cannot build 'a'.\n> a log\nerror:\n  error: b\n", 1)
 check(said == "error: Cannot build 'a'.\n> a log\nerror: b",
       f"a failed build said twice by nix is said once ({said!r})")
+said = dp.nix_error("error: Cannot build 'a'.\n> a log\nerror:\n  error: Cannot build 'a'.\n", 1)
+check(said == "error: Cannot build 'a'.\n> a log\nerror: Cannot build 'a'.",
+      f"a failed build's log is kept when the last error repeats only its first line ({said!r})")
 said = dp.nix_error("warning: ignoring untrusted flake configuration setting 'x'.\nPass --accept-flake-config\n", -9)
 check(said == "Pass --accept-flake-config (killed by signal 9)", f"a nix killed before any error names it ({said!r})")
 said = dp.nix_error("error: Cannot build 'x'.\n> log\n", -9)

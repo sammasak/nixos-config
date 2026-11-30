@@ -142,13 +142,14 @@ def nix_error(stderr: str, returncode: int) -> str:
     first, *rest = lines[starts[-1]:]
     if first == "error:" and rest:
         first, *rest = [f"error: {rest[0]}", *rest[1:]]
+    last = [first, *rest]
     builds: dict[str, list[str]] = {}
     for i, j in itertools.pairwise(starts):
-        if lines[i].startswith(("error: Cannot build", "error: builder for")) and lines[i] != first:
-            noise = ("building '", "warning:")
-            builds.setdefault(lines[i], [line for line in lines[i:j] if not line.startswith(noise)])
+        block = [line for line in lines[i:j] if not line.startswith(("building '", "warning:"))]
+        if block[0].startswith(("error: Cannot build", "error: builder for")) and block != last[:len(block)]:
+            builds.setdefault(block[0], block)
     killed = [f"({status})"] if returncode < 0 else []
-    return "\n".join([*itertools.chain.from_iterable(builds.values()), first, *rest, *killed])
+    return "\n".join([*itertools.chain.from_iterable(builds.values()), *last, *killed])
 
 
 def nix_eval(work: pathlib.Path, heavy: bool, attr: str, apply: str | None = None) -> Eval:
