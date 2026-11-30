@@ -60,7 +60,7 @@ in
   config = lib.mkIf cfg.enable {
     services.devEnvironments.instances = lib.genAttrs slotNames (n: {
       agent = "none";
-      # per-slot usage of the headless agents, compared per arm by modules/homelab/monitoring/rules/exec-pool.yaml
+      # each slot's Claude events per worker, for ClaudeCompactionLoop (modules/homelab/monitoring/rules/homelab.yaml)
       telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
       headlessAgents = cfg.agents;
       egress = {
@@ -294,9 +294,9 @@ in
               ${config.nix.package}/bin/nix-build "''${flags[@]}" "''${drvs[@]}"
               exit
             '')
-            # devenv evaluates in-process and caches it: its eval under the lock, or a warm `shell -- true` before a task
-            # or shell, which then evaluates from that cache. No warm-up while the stamp matches devenv's cache key (warm_key:
-            # the files and env vars its last evaluation read, its db, devenv); a moved key, no list or db, writes none.
+            # devenv evaluates in-process and caches it: its eval under the lock, or a warm `shell -- true` before a task or
+            # shell, which then evaluates from that cache. No warm-up while the stamp matches warm_key (the files and env vars
+            # devenv's last evaluation read, its db, devenv); a moved key, a missing list or db, or a failed warm-up writes none.
             (lane "devenv" devenv ''
               warm_key() {
                 local f v db=$1/nix-eval-cache.db files=()

@@ -1,6 +1,6 @@
-# The slots' Codex on the host user's own login, sam.workers.codexAuthFile: root derives the egress proxy's credentials,
-# the timer lets Codex refresh it in place as that user, and nothing copies it. A reused ChatGPT refresh token is lost
-# for good (docs/records/execution-pool-credentials.md), so a failed refresh is never retried.
+# The slots' Codex on the host user's own login, sam.workers.codexAuthFile: root derives the egress proxy's credentials
+# from it, the timer lets Codex refresh it in place as that user, and nothing copies it. A reused ChatGPT refresh token
+# is lost for good (docs/records/execution-pool-credentials.md), so a failed refresh is never retried.
 {
   config,
   lib,
