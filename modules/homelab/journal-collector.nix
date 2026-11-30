@@ -60,9 +60,10 @@ let
   pageTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
   alertTopics = lib.unique ([ pageTopic ] ++ watchdogTopics);
   isAlertTopic = lib.concatMapStringsSep " " (t: "(eq .topic ${builtins.toJSON t})") alertTopics;
-  # only the top-level "message" matches: its escaped copy in message_body has a space after the colon. The last match
-  # fails closed: a line the receipt missed, or a receipt whose title names message_body, is dropped and counted.
-  # Indented by hand: an interpolated '' string keeps none of the block's indentation.
+  # the escaped copy of "message" inside message_body has a space after its colon, so only the top-level field matches.
+  # The last match fails closed: an ntfy line the receipt missed (a format change) still names message_body, and so does
+  # a receipt whose title does; both are dropped and counted, never shipped.
+  # indented by hand: an interpolated '' string keeps none of the block's indentation
   ntfyReceipt = lib.optionalString config.services.ntfy-sh.enable (
     lib.concatMapStrings (l: if l == "" then "\n" else "  ${l}\n") (
       lib.splitString "\n" ''

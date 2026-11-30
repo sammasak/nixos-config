@@ -1,6 +1,9 @@
-# Loki through upstream services.loki: single binary, filesystem, tsdb v13, 72 h, 30 days for the two agent telemetry
-# streams. Upstream verifies the rendered config at build only while extraFlags is empty; the flake check
-# loki-config-msi-ms7758 (flake-modules/loki-check.nix) runs it on a seeded msi.
+# Loki as a host service through upstream services.loki: single binary, filesystem, tsdb v13, 72h with 30 days
+# for the two agent telemetry streams. Data under /var/lib/loki (chunks, rules, compactor, the rest under path_prefix).
+# Upstream runs `loki -verify-config` on the rendered file at build time (only while extraFlags is empty); the
+# flake check loki-config-msi-ms7758 (flake-modules/loki-check.nix) runs it on a seeded msi.
+# - A crash loop slower than 3 starts per 1200 s never reaches failed, so it pages only once an absence alert exists.
+# - After a start-limit hit the unit stays failed; recover with `systemctl reset-failed loki` and a start.
 {
   config,
   lib,
@@ -198,8 +201,6 @@ in
     };
 
     systemd.services.loki = {
-      # a crash loop slower than 3 starts per 1200 s never fails the unit, so only an absence alert would page it;
-      # after a start-limit hit it stays failed until `systemctl reset-failed loki` and a start
       startLimitIntervalSec = 1200;
       startLimitBurst = 3;
       environment.GOMEMLIMIT = "900MiB";

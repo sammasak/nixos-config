@@ -1,6 +1,8 @@
-# The *.sammasak.dev edge on acer: Caddy terminates TLS with one DNS-01 wildcard from security.acme, proxies each name
-# with forward auth through Authentik (authentik.nix) for chat and grafana, and serves herman's static build. Its admin
-# API is a socket only caddy may write, so no other process loads a config without forward_auth.
+# The *.sammasak.dev edge on acer (#420): Caddy terminates TLS with one DNS-01 wildcard from security.acme and
+# proxies each name to its backend, with forward auth through the native Authentik (authentik.nix) for chat and
+# grafana. The admin API answers only on a socket only caddy may write to, so no other local process can load a
+# config without forward_auth; a config change or renewal reloads Caddy.
+# herman is a static site from its Nix build.
 {
   config,
   lib,
