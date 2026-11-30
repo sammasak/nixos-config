@@ -125,12 +125,13 @@ moved to `1643293b`, and of these units only exec-pool changed (#1019).
   `sam.fleet.listeners` entry, so the firewall rule stays in `modules/core/fleet.nix`.
 - This repo imports the module where a role or host wants it and sets option values and fleet facts (`sam.fleet.*`)
   only. No unit, script or package recipe for the tool remains here.
-- A tool that no host runs, only a dev shell, exports the package alone. heavy-lock is that case today (plan A).
+- A program that only a dev shell runs still comes as `packages.<system>.<tool>`, pinned in `devenv.yaml` (section 2).
+  heavy-lock's program is that case today; its module, the lock lanes, is a host's (plan A).
 
 ### 2. How the input is pinned and bumped
 
 - A tool a host runs is a flake input in `flake.nix`, pinned by commit in the URL (`?rev=<sha>`, as factum and
-  nix-audit are). Its lock entry is in `flake.lock`, so `nix flake update` does not move it.
+  nix-audit are), so `nix flake update` does not move it. Its lock entry is in `flake.lock`.
 - A tool only the dev shell runs is an input in `devenv.yaml`, pinned the same way (as `platform` is), with its lock
   in `devenv.lock`. A tool used by both is pinned in both files at one rev, and the bump PR moves both.
 - One bump PR per tool change. It edits the rev, the lock and any option values, nothing else. Its body carries
@@ -192,6 +193,8 @@ toplevel's closure.
 | `modules/workers/core.nix` | imports the input's module instead of `modules/core/work-locks.nix`; its bind assertion reads the module's options |
 | `scripts/drv_parity.py`, `scripts/test-drv-parity.py` | `drv_parity.py` imports `heavy_lock` from `pkgs/heavy-lock` by path (`lock_id`, `holders`, `ancestor`, `descends_from_holder`), and its test patches those. The package must install the module importably, or export a `held` probe verb for drv_parity to call. This is the move's one interface decision. |
 | `scripts/test-qa-push.py` | uses `pkgs/heavy-lock` as the fixture for the push hook's ruff lint; it switches to another `pkgs/` unit with ruff lines |
+| `scripts/nix-audit-candidate.sh` | its comment and its user-facing message (`deploy a generation with modules/core/work-locks.nix first`) name the module's new home |
+| path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `modules/workers/execution-pool.nix` (line 121), `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `just lint-comments` fails a pointer to a deleted path, so each is reworded to name the input |
 
 The Justfile has no line that calls heavy-lock: `just heavy-busy` probes the lock with `flock`, so it stays as is.
 
@@ -218,7 +221,7 @@ bump moves no host's drvPath. `just drv-parity origin/main HEAD` showing all six
 
 **Cost.** Over 31 Oct to 30 Nov, 3 PRs touched heavy-lock (#549, #627, #871), and all 3 also touched a consumer
 (issue #295, comment 7279500797). After the move, each of those is a tool PR plus a bump PR. The one-time cost is the
-`drv_parity` interface and the `test-qa-push.py` fixture. The standing cost is a second lock file (`devenv.lock`
+`drv_parity` interface, the `test-qa-push.py` fixture and the nine files' pointers. The standing cost is a second lock file (`devenv.lock`
 beside `flake.lock`) to bump in step.
 
 ## Worked plan B: the exec-pool family, one later move
@@ -230,7 +233,7 @@ wait on the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue
 
 | Unit | Moves | Module options | Stays here | Lines | PRs | Both |
 |---|---|---|---|--:|--:|--:|
-| exec-pool | `pkgs/exec-pool/` (74 files: the crate, `tests/*.rs`, 49 migrations), `flake-modules/exec-pool.nix`, `tests/execution-pool-vm.nix`; as its module, `modules/homelab/exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-options.nix`, `lib/exec-pool-ssh.nix` and the lane wrappers in `modules/workers/execution-pool.nix` | the `homelab.execPool.*` options in `exec-pool-options.nix` (17 top-level, 25 with the nested `slot` and `light` ones), names kept | `flake-modules/exec-pool-db-check.nix` (acer's Postgres, firewall and sops wiring), `modules/homelab/monitoring/rules/exec-pool.yaml` and its test, each host's option values | 21333 | 76 | 32 |
+| exec-pool | `pkgs/exec-pool/` (74 files: the crate, `tests/*.rs`, 49 migrations), `flake-modules/exec-pool.nix`, `tests/execution-pool-vm.nix`; as its module, `modules/homelab/exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-options.nix`, `lib/exec-pool-ssh.nix` and the lane wrappers in `modules/workers/execution-pool.nix` | the `homelab.execPool.*` options in `exec-pool-options.nix` (17 top-level, 24 with the 3 nested under `slot` and the 4 under `light`), names kept | `flake-modules/exec-pool-db-check.nix` (acer's Postgres, firewall and sops wiring), `modules/homelab/monitoring/rules/exec-pool.yaml` and its test, each host's option values | 21333 | 76 | 32 |
 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/`, `scripts/test-exec-pool-push-filter.py`, `flake-modules/exec-pool-push-filter-check.nix`, the `exec-pool-push-filter` unit now in `modules/workers/default.nix` | the socket and metrics paths; the per-instance `egress.github.ownRefs` stays a workers option | the Caddy egress matchers in `modules/workers/default.nix` | 1288 | 5 | 5 |
 | scheduled-gate | `pkgs/scheduled-gate/`, `scripts/test-scheduled-gate.py`, `modules/homelab/scheduled-gate.nix` | `enable` today; the repository URL it hard-codes becomes an option | acer's `homelab.scheduledGate.enable`, `flake-modules/shipping-check.nix`, the ScheduledGateRed and ScheduledGateOverdue rules | 494 | 9 | 7 |
 | platform-record | `pkgs/platform-record/`, the writer half of `scripts/test-platform-records.py`, `scripts/fixtures/platform-record-parity.json` | none: a package its callers run | `metrics/records.json` and the schema half of the test (dashboard kinds against callers); `pool_merge_check.py` and `deferred-checks.py`, which run or read `platform_record.py` by path and take it from the input | 543 | 13 | 11 |
@@ -249,9 +252,9 @@ Eval assertions that stay: `exec-pool-db-check` as it is; one assertion per opti
 (`slots`, `queueListener`, `remoteRunners`); `scheduledGate.enable` on acer alone. Post-deploy: the generic unit
 check already covers `exec-pool-runner-*`, `exec-pool-push-filter`, `scheduled-gate.timer` and `dev-env-records`.
 
-**What blocks it.** The agent runtime lane is held: goals.md gives slots to #295 first, then Paddock, then the agent
-runtime. Its open work changes exactly the files that would move. PR 997 (open, `pkgs/exec-pool/src/bin/exec-pool.rs`,
-last graded 8/10) and issue #1006 (open, unpushed work lost at a slot reset, row 0a) both land in `pkgs/exec-pool`
+**What blocks it.** The pool lane waits behind two higher topics: goals.md gives slots to #295 first, then Paddock,
+then the agent runtime. Its open work changes exactly the files that would move. PR 997 (open, `pkgs/exec-pool/src/bin/exec-pool.rs`,
+graded 8/10 on an older head, `0933fff6`; its head `5199c1e7` is ungraded) and issue #1006 (open, unpushed work lost at a slot reset, row 0a) both land in `pkgs/exec-pool`
 and its modules. Moving first would force each to be cut again in the new repository. The move waits until PR 997 is
 merged, #1006 is closed and the lane is released. At 76 tool PRs a month, exec-pool alone would be about 2.5 bump PRs
 here a day.
@@ -264,7 +267,7 @@ The candidates, on their consumers today:
 |---|---|---|
 | Flake outputs | none: no `flake.nix`, a library of devenv modules (`modules/*.nix`: sdlc, gate-record, fleet-pins, factum, pi and others) | `packages` and `nixosModules`, as section 1 asks |
 | Repos that consume it | 6, each through its own `devenv.yaml` pin: factum, nix-audit, llm-gateway, herman, pi-harness, nixos-config | 0 |
-| Hosts | none directly; nixos-config reads its source for the Pi module (`modules/programs/cli/pi`) | the hosts in the next table |
+| Hosts | through nixos-config only: a source-only flake input (`flake = false`, locked at `e0e13205`) whose files the Pi module (`modules/programs/cli/pi`) puts on every host it imports; no unit, service or NixOS module | the hosts in the next table |
 | Change rate | 27 merges to main from 31 Oct to 30 Nov | the units below: 107 PRs here in the same window |
 
 What the first movers are consumed by:
@@ -272,15 +275,16 @@ What the first movers are consumed by:
 | Unit | Repos | Hosts |
 |---|---|---|
 | heavy-lock (the program) | 1, nixos-config: `devenv.nix` (two gate tasks and a test) and `scripts/drv_parity.py`. factum's dogfood and evidence-matrix scripts only tell the reader to run them under the heavy-work lock. | 0 of 6: it is in no toplevel's closure |
-| the lock lanes (`work-locks.nix`) | nixos-config; skills reads them (its `host:locks` task) | 6 of 6 |
+| the lock lanes (`work-locks.nix`) | nixos-config (heavy-lock, the lane wrappers, exec-pool's runner, which waits on `scheduled-gate.lock`, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
 | scheduled-gate | 1, nixos-config, the repository it gates | 1: acer |
 | platform-record | 1, nixos-config (`devenv.nix`, the workers, the lane wrappers, `coordinator-wakeup.nix`, two gate scripts). devenv-platform's pi-offload README uses it when it is on PATH. | 4: lenovo (the coordinator's delivery record), acer, msi and asus (the workers' records) |
 
 **Recommendation: a new agent-runtime repository.**
 
 - Every unit in plans A and B except the heavy-lock program is a NixOS module or a package a host runs.
-  devenv-platform has no flake and exports no package or module; giving it both would make it a host-runtime repo
-  for 6 consumers that pin it only for their dev shells.
+  devenv-platform has no flake and exports no package or module. It reaches hosts today only as Pi agent files read
+  from its source. Giving it both outputs would make it the home of host services (the pool's runner units and its
+  Postgres migrations among them) for 6 consumers, 5 of which pin it only for their dev shells.
 - The family's change rate is about 4 times devenv-platform's (107 PRs against 27 merges in 30 days). Each of the
   five other consumers would see that churn in every devenv-platform bump, for code none of them runs.
 - No repository other than nixos-config runs any of these units today. A home shared with 5 unrelated consumers buys
