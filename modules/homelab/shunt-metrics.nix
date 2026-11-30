@@ -62,8 +62,7 @@ let
     StateDirectoryMode = "0755";
     # above the script's own 60 s deadline
     TimeoutStartSec = 90;
-    # peaks: 23 MB on a 500-record day, 25 MB on a 64 MiB day file past the script's 200,000-record cap; a guest's
-    # file past its key cap is held to the same bound (scripts/test-shunt-metrics.py)
+    # peaks: 23 MB on a 500-record day, 25 MB on a 64 MiB day file past the script's 200,000-record cap
     MemoryMax = "48M";
     Nice = 10;
     ProtectSystem = "strict";

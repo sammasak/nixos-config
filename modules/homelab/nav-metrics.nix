@@ -59,64 +59,65 @@ in
       "--collector.textfile.directory=${dir}"
     ]
     ++ lib.optional (guests != [ ]) "--collector.textfile.directory=${guestDir}";
-    # node-exporter counts a missing directory as a textfile scrape error (NodeTextFileCollectorScrapeError) until the
-    # first run creates it. A removed instance's file ages out by its mtime: node-exporter's reads keep its atime fresh.
-    systemd.tmpfiles.rules = [
-      "d ${dir} 0755 ${user} - -"
-    ]
-    ++ lib.optional (guests != [ ]) "d ${guestDir} 0755 root root m:2d";
+    systemd = {
+      # node-exporter counts a missing directory as a scrape error (NodeTextFileCollectorScrapeError) until the first
+      # run creates it. A removed instance's file ages out by its mtime: node-exporter's reads keep its atime fresh.
+      tmpfiles.rules = [
+        "d ${dir} 0755 ${user} - -"
+      ]
+      ++ lib.optional (guests != [ ]) "d ${guestDir} 0755 root root m:2d";
 
-    systemd.services.nav-metrics = {
-      description = "Navigation metrics from the owner's Claude Code transcripts, for node-exporter";
-      environment.HOME = "/home/${user}";
-      serviceConfig = sandboxed // {
-        User = user;
-        ExecStart = collector [
-          "--out"
-          "${dir}/nav.prom"
-        ];
-        StateDirectory = "nav-metrics";
-        # 24 MB peak, page cache included (the script drops it behind its reads), flat from lenovo's day to a 500 MB
-        # synthetic one; counted in lenovo's sam.memory budget
-        MemoryMax = "48M";
-        # an empty /home with the transcripts alone bound in, read-only; "-": a host without them yet still starts
-        ProtectHome = "tmpfs";
-        BindReadOnlyPaths = [ "-/home/${user}/.claude/projects" ];
+      services.nav-metrics = {
+        description = "Navigation metrics from the owner's Claude Code transcripts, for node-exporter";
+        environment.HOME = "/home/${user}";
+        serviceConfig = sandboxed // {
+          User = user;
+          ExecStart = collector [
+            "--out"
+            "${dir}/nav.prom"
+          ];
+          StateDirectory = "nav-metrics";
+          # 24 MB peak, page cache included (the script drops it behind its reads), flat from lenovo's day to a 500 MB
+          # synthetic one; counted in lenovo's sam.memory budget
+          MemoryMax = "48M";
+          # an empty /home with the transcripts alone bound in, read-only; "-": a host without them yet still starts
+          ProtectHome = "tmpfs";
+          BindReadOnlyPaths = [ "-/home/${user}/.claude/projects" ];
+        };
       };
-    };
-    # The guest controls its home: the script opens nothing through a link and nothing but a regular file, and the
-    # worker label is the declared name. One process, file and MemoryMax per guest: a guest whose transcripts kill or
-    # stall its run stales its own series alone.
-    systemd.services."nav-metrics-guest@" = lib.mkIf (guests != [ ]) {
-      description = "Navigation metrics from dev-environment guest %i's Claude Code transcripts, for node-exporter";
-      serviceConfig = sandboxed // {
-        ExecStart = collector [
-          "--out"
-          "${guestDir}/nav-guest-%i.prom"
-          "--state-dir"
-          envs.stateDir
-          "--home"
-          envs.paths.home
-          "--worker"
-          "%i"
-        ];
-        StateDirectory = "nav-metrics-guests";
-        # 27 MB peak on a real 226 MB day, 50 MB with every per-session state at the script's caps plus lines just
-        # under its LINE_MAX
-        MemoryMax = "64M";
-        # root, not DynamicUser: a dynamic user's StateDirectory sits under the 0700 /var/lib/private, which
-        # node-exporter cannot read. It reads the 0700 instance dirs and homes by CAP_DAC_READ_SEARCH alone and writes
-        # only its own dir.
-        CapabilityBoundingSet = "CAP_DAC_READ_SEARCH";
-        ProtectHome = true;
-        # a device node a guest root made opens EPERM before any driver code runs
-        PrivateDevices = true;
+      # The guest controls its home: the script opens nothing through a link and nothing but a regular file, and the
+      # worker label is the declared name. One process, file and MemoryMax per guest: a guest whose transcripts kill or
+      # stall its run stales its own series alone.
+      services."nav-metrics-guest@" = lib.mkIf (guests != [ ]) {
+        description = "Navigation metrics from dev-environment guest %i's Claude Code transcripts, for node-exporter";
+        serviceConfig = sandboxed // {
+          ExecStart = collector [
+            "--out"
+            "${guestDir}/nav-guest-%i.prom"
+            "--state-dir"
+            envs.stateDir
+            "--home"
+            envs.paths.home
+            "--worker"
+            "%i"
+          ];
+          StateDirectory = "nav-metrics-guests";
+          # 27 MB peak on a real 226 MB day, 50 MB with every per-session state at the script's caps plus lines just
+          # under its LINE_MAX
+          MemoryMax = "64M";
+          # root, not DynamicUser: node-exporter cannot read a dynamic user's state in the 0700 /var/lib/private. It
+          # reads the 0700 instance dirs and homes by CAP_DAC_READ_SEARCH alone and writes only its own dir.
+          CapabilityBoundingSet = "CAP_DAC_READ_SEARCH";
+          ProtectHome = true;
+          # a device node a guest root made opens EPERM before any driver code runs
+          PrivateDevices = true;
+        };
       };
+      timers = {
+        nav-metrics = timer "*:23";
+      }
+      // lib.genAttrs (map (n: "nav-metrics-guest@${n}") guests) (_: timer "*:38");
     };
-    systemd.timers = {
-      nav-metrics = timer "*:23";
-    }
-    // lib.genAttrs (map (n: "nav-metrics-guest@${n}") guests) (_: timer "*:38");
 
     assertions = [
       {
