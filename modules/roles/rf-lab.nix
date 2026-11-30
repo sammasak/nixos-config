@@ -27,15 +27,15 @@ in
     options cfg80211 ieee80211_regdom=SE
   '';
 
-  # A Nix trusted-user is root-equivalent; deploy-rs becomes root via sudo instead.
-  nix.settings.trusted-users = lib.mkForce [ "root" ];
-  # 1 GiB: two parallel compiles OOM the board. Deploys substitute; builds are the exception.
   nix.settings = {
+    min-free = 2 * 1024 * 1024 * 1024;
+    # A Nix trusted-user is root-equivalent; deploy-rs becomes root via sudo instead.
+    trusted-users = lib.mkForce [ "root" ];
+    # 1 GiB: two parallel compiles OOM the board. Deploys substitute; builds are the exception.
     max-jobs = 1;
     cores = 1;
   };
-  nix.settings.min-free = 2 * 1024 * 1024 * 1024;
-  services.journald.settings.Journal.SystemMaxUse = lib.mkForce "100M";
+  services.journald.settings.Journal.SystemMaxUse = "100M";
 
   # Headless: its Home Manager themes compile sass and libxml2 on the Pi (aarch64 cache misses).
   stylix.enable = lib.mkForce false;
