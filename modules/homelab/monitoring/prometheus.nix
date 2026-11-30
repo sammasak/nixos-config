@@ -30,7 +30,7 @@ let
       import ../../../pkgs/llm-bench/rules.nix {
         inherit lib;
         hosts = lib.attrNames hosts;
-        results = (import ./dashboards.nix { inherit lib hosts; }).jsonFiles scorecard;
+        results = (import ./lib.nix { inherit lib; }).jsonFiles scorecard;
       }
     )
   );

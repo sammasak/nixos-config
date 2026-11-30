@@ -35,10 +35,16 @@
     generic-extlinux-compatible.enable = true;
   };
 
-  # The fleet's monthly 30-day GC (modules/core/automation.nix) can fill the SD card.
-  nix.gc = {
-    dates = "weekly";
-    options = "--delete-older-than 7d";
+  # The fleet's 30-day GC (modules/core/automation.nix) or one build can fill the SD card; parallel builds OOM a Pi.
+  nix = {
+    gc = {
+      dates = "weekly";
+      options = "--delete-older-than 7d";
+    };
+    settings = {
+      min-free = lib.mkDefault (3 * 1024 * 1024 * 1024);
+      max-jobs = lib.mkDefault 1;
+    };
   };
 
   # The image ships root with an empty password, and with mutableUsers a hashedPassword never reaches

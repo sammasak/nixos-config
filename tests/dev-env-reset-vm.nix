@@ -79,13 +79,14 @@ pkgs.testers.runNixOSTest {
     machine.wait_until_succeeds("${pkgs.procps}/bin/pgrep -f '^claude -c '")
     rc, out = machine.execute("systemctl start dev-env-reset@t.service")
     jl = machine.succeed("journalctl -u dev-env-reset@t.service -o cat --no-pager")
-    st = [machine.succeed(f"systemctl show -p {p} --value dev-env-reset@t.service").strip() for p in ("ExecMainStatus", "ActiveState")]
+    st = [machine.succeed("cat /run/dev-env-reset/t.status").strip(), machine.succeed("systemctl show -p ActiveState --value dev-env-reset@t.service").strip()]
     assert rc == 0 and st == ["75", "inactive"] and "an agent is running" in jl, f"a running agent did not stop the reset, or failed it ({rc}, {st})"
     machine.succeed(f"test -e {home}/marker")
     machine.succeed("systemctl -M t stop fake-agent.service")
 
     machine.succeed(guest + "touch /home/lukas/.cache/nix/kept /home/lukas/.cache/nix/eval-cache-v6/kept")
     machine.succeed("systemctl start dev-env-reset@t.service")
+    assert machine.succeed("cat /run/dev-env-reset/t.status").strip() == "0", "a completed reset did not record exit status 0"
     machine.succeed(f"test ! -e {home}/marker && test -d {home}")
     machine.succeed(guest + "test -O /home/lukas/.cache/nix/kept -a -O /home/lukas/.cache/nix/eval-cache-v6/kept")
     machine.succeed("ls /var/lib/workers/.trash | grep -q '^t-'")
