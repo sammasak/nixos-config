@@ -1,4 +1,4 @@
-# Imported by roles/base.nix and the fleet guest (workers/default.nix); the agent options sit beside their readers.
+# The agent options are declared in ../programs/cli/{herdr,claude-code}/options.nix; only cliTools is here.
 { lib, ... }:
 let
   inherit (lib) mkOption types;

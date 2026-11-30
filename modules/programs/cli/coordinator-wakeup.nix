@@ -359,7 +359,7 @@ in
             MemoryMax = "3G";
           };
         };
-        # the delivery row of the Platform health dashboard: yesterday's coord:report:daily, its numbers recorded as one line
+        # feeds the Platform health dashboard's delivery row
         platform-delivery-record = {
           Unit.Description = "coord:report:daily for yesterday, then its delivery and review numbers to Loki";
           Service = {
