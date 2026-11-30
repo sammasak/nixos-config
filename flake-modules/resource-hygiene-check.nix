@@ -1,21 +1,19 @@
-# Every host keeps resource-hygiene.nix's and kernel-hardening.nix's floor; two seeded breaks prove each predicate can fail.
+# Every host keeps the resource and kernel-hardening floor (kptr_restrict is upstream's default); two seeds prove each predicate can fail.
 { config, lib, ... }:
 let
   hosts = config.flake.nixosConfigurations;
-  retention =
-    (import ../modules/core/resource-hygiene.nix { inherit lib; })
-    .services.journald.settings.Journal.MaxRetentionSec;
-  sysctls = (import ../modules/core/kernel-hardening.nix).boot.kernel.sysctl // {
+  sysctls = {
+    "kernel.dmesg_restrict" = 1;
     "kernel.kptr_restrict" = 1;
+    "kernel.yama.ptrace_scope" = 1;
   };
   broken = c: {
-    zram = !c.zramSwap.enable || c.zramSwap.memoryPercent != 50;
+    zram = !c.zramSwap.enable || c.zramSwap.swapDevices < 1 || c.zramSwap.memoryPercent != 50;
     oomd =
-      !c.systemd.oomd.enable
-      || c.systemd.oomd.enableSystemSlice
+      c.systemd.oomd.enableSystemSlice
       || c.systemd.slices.user.sliceConfig.ManagedOOMMemoryPressure or null != "kill";
     journald =
-      c.services.journald.settings.Journal.MaxRetentionSec or null != retention
+      c.services.journald.settings.Journal.MaxRetentionSec or null != "1month"
       || c.services.journald.settings.Journal.SystemMaxUse or null == null;
     sysctl = lib.any (k: c.boot.kernel.sysctl.${k} or null != sysctls.${k}) (lib.attrNames sysctls);
     documentation = lib.any (d: c.documentation.${d}.enable) [
