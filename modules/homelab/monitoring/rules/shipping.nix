@@ -140,10 +140,11 @@ in
             annotations.runbook_url = "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#scheduledgateoverdue";
           }
         )
-        # for: hours up and behind in a row, so a host that slept through a merge is not paged the minute it wakes
+        # for: hours up and behind in a row, so a host that slept through a merge is not paged the minute it wakes.
+        # node is the collector's host (the scrape target's label wins; the series' own is exported_node): name host
         (alert "HostBehindMain"
           ''shipping_deploy_lag_hours > ${toString a.HostBehindMain.maxHours.value} and on (node) up{job="node-exporter"} == 1''
-          "{{ $labels.node }} runs a deploy {{ $value | humanize }} h behind main. From lenovo: just dry-activate HOST, then just deploy HOST (HOST is the flake attribute: lenovo for lenovo-21CB001PMX; msi and asus only in their power window)."
+          "{{ $labels.host }} runs a deploy {{ $value | humanize }} h behind main. From lenovo: just dry-activate {{ $labels.host }}, then just deploy {{ $labels.host }} (the host label is the flake attribute, lenovo for lenovo-21CB001PMX; msi and asus only in their power window)."
           { "for" = "${toString a.HostBehindMain.upHours.value}h"; }
         )
         # per host, and only until a good deploy of it: a rollback the retry fixed is handled

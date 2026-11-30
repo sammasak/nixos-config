@@ -279,6 +279,53 @@ let
           }
         ];
       }
+      # as Prometheus scrapes it: node is the collector's host, the lag's own node is exported_node
+      {
+        name = "a host behind main is named by its host label, not by the collector's node";
+        interval = "1m";
+        input_series = [
+          {
+            series = ''shipping_deploy_lag_hours{host="acer-swift",exported_node="acer-swift",node="lenovo-21CB001PMX"}'';
+            values = "${n (a.HostBehindMain.maxHours.value + 1)}x600";
+          }
+          {
+            series = ''up{job="node-exporter",node="lenovo-21CB001PMX"}'';
+            values = "1x600";
+          }
+        ];
+        alert_rule_test = [
+          {
+            alertname = "HostBehindMain";
+            eval_time = "${n (a.HostBehindMain.upHours.value * 60 + 5)}m";
+            exp_alerts = [
+              {
+                exp_labels = {
+                  host = "acer-swift";
+                  exported_node = "acer-swift";
+                  node = "lenovo-21CB001PMX";
+                  severity = "warning";
+                  team = "shipping";
+                };
+                exp_annotations =
+                  let
+                    rule = lib.findFirst (r: r.alert or "" == "HostBehindMain") null (
+                      lib.concatMap (g: g.rules) (builtins.fromJSON (builtins.readFile rules)).groups
+                    );
+                    summary = "acer-swift runs a deploy ${
+                      n (a.HostBehindMain.maxHours.value + 1)
+                    } h behind main. From lenovo: just dry-activate acer-swift, then just deploy acer-swift (the host label is the flake attribute, lenovo for lenovo-21CB001PMX; msi and asus only in their power window).";
+                  in
+                  {
+                    inherit summary;
+                    description = "${summary} The threshold is in modules/homelab/monitoring/shipping-policy.json (alerts.HostBehindMain); change it by a PR that quotes the Shipping dashboard (docs/shipping.md).";
+                    query = rule.expr;
+                    runbook_url = "https://github.com/sammasak/nixos-config/blob/main/docs/shipping.md#alerts";
+                  };
+              }
+            ];
+          }
+        ];
+      }
     ];
   };
   tests = {
