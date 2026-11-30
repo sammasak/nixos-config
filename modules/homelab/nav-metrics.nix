@@ -16,6 +16,34 @@ let
       or (throw "${config.networking.hostName}: services.devEnvironments is not declared (modules/workers, in every host's fleetModules); modules/homelab/nav-metrics.nix reads it");
   guests = lib.attrNames envs.instances;
   guestDir = "/var/lib/nav-metrics-guests";
+  collector =
+    args:
+    lib.escapeShellArgs (
+      [
+        (lib.getExe pkgs.python3)
+        "-I"
+        "${../../scripts/nav-metrics.py}"
+      ]
+      ++ args
+    );
+  oneshot = {
+    Type = "oneshot";
+    StateDirectoryMode = "0755";
+    # above the script's own 240 s deadline
+    TimeoutStartSec = 300;
+    Nice = 10;
+    ProtectSystem = "strict";
+    PrivateTmp = true;
+    PrivateNetwork = true;
+    NoNewPrivileges = true;
+  };
+  hourly = at: {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = at;
+      Persistent = true;
+    };
+  };
 in
 {
   imports = [ ./monitoring/node-exporter.nix ];
@@ -41,31 +69,19 @@ in
     systemd.services.nav-metrics = {
       description = "Navigation metrics from the owner's Claude Code transcripts, for node-exporter";
       environment.HOME = "/home/${user}";
-      serviceConfig = {
-        Type = "oneshot";
+      serviceConfig = oneshot // {
         User = user;
-        ExecStart = lib.escapeShellArgs [
-          (lib.getExe pkgs.python3)
-          "-I"
-          "${../../scripts/nav-metrics.py}"
+        ExecStart = collector [
           "--out"
           "${dir}/nav.prom"
         ];
         StateDirectory = "nav-metrics";
-        StateDirectoryMode = "0755";
-        # above the script's own 240 s deadline
-        TimeoutStartSec = 300;
         # 24 MB peak, page cache included (the script drops it behind its reads), flat from lenovo's day to a 500 MB
         # synthetic one; counted in lenovo's sam.memory budget
         MemoryMax = "48M";
-        Nice = 10;
-        ProtectSystem = "strict";
         # an empty /home with the transcripts alone bound in, read-only; "-": a host without them yet still starts
         ProtectHome = "tmpfs";
         BindReadOnlyPaths = [ "-/home/${user}/.claude/projects" ];
-        PrivateTmp = true;
-        PrivateNetwork = true;
-        NoNewPrivileges = true;
       };
     };
     # The guest controls its home: the script opens nothing through a link and nothing but a regular file, and the
@@ -73,12 +89,8 @@ in
     # stall its run stales its own series alone.
     systemd.services."nav-metrics-guest@" = lib.mkIf (guests != [ ]) {
       description = "Navigation metrics from dev-environment guest %i's Claude Code transcripts, for node-exporter";
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = lib.escapeShellArgs [
-          (lib.getExe pkgs.python3)
-          "-I"
-          "${../../scripts/nav-metrics.py}"
+      serviceConfig = oneshot // {
+        ExecStart = collector [
           "--out"
           "${guestDir}/nav-guest-%i.prom"
           "--state-dir"
@@ -89,45 +101,26 @@ in
           "%i"
         ];
         StateDirectory = "nav-metrics-guests";
-        StateDirectoryMode = "0755";
-        TimeoutStartSec = 300;
         # 27 MB peak on a real 226 MB day, 50 MB with every per-session state at the script's caps plus lines just
         # under its LINE_MAX
         MemoryMax = "64M";
-        Nice = 10;
         # root, not DynamicUser: a dynamic user's StateDirectory sits under the 0700 /var/lib/private, which node-exporter
         # cannot read. It reads the 0700 instance dirs and homes by CAP_DAC_READ_SEARCH alone and writes only its own dir.
         CapabilityBoundingSet = "CAP_DAC_READ_SEARCH";
-        NoNewPrivileges = true;
-        ProtectSystem = "strict";
         ProtectHome = true;
-        PrivateTmp = true;
         # a device node a guest root made opens EPERM before any driver code runs
         PrivateDevices = true;
-        PrivateNetwork = true;
       };
     };
     systemd.timers = {
-      nav-metrics = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = "*:23";
-          Persistent = true;
-        };
-      };
+      nav-metrics = hourly "*:23";
     }
-    // lib.genAttrs (map (n: "nav-metrics-guest@${n}") guests) (_: {
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = "*:38";
-        Persistent = true;
-      };
-    });
+    // lib.genAttrs (map (n: "nav-metrics-guest@${n}") guests) (_: hourly "*:38");
 
     assertions = [
       {
         assertion = config.sam.profile.devTools;
-        message = "homelab.navMetrics: it reads the owner's agent transcripts, which only a devTools host has; enable it there alone.";
+        message = "homelab.navMetrics: it reads the owner's agent transcripts, which only a devTools host has; import it there alone, or set homelab.navMetrics.enable = false.";
       }
     ];
   };

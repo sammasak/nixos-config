@@ -39,6 +39,33 @@ let
       ) guests
     )
   );
+  collector =
+    out: shunt: args:
+    lib.escapeShellArgs (
+      [
+        (lib.getExe pkgs.python3)
+        "-I"
+        "${../../scripts/shunt-metrics.py}"
+        "--out"
+        out
+        "--shunt"
+        (onOff shunt)
+      ]
+      ++ args
+    );
+  oneshot = {
+    Type = "oneshot";
+    StateDirectoryMode = "0755";
+    # above the script's own 60 s deadline
+    TimeoutStartSec = 90;
+    # peaks: 23 MB on a 500-record day, 25 MB on a 64 MiB day file past the script's 200,000-record cap
+    MemoryMax = "48M";
+    Nice = 10;
+    ProtectSystem = "strict";
+    PrivateTmp = true;
+    PrivateNetwork = true;
+    NoNewPrivileges = true;
+  };
   timer = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
@@ -78,34 +105,16 @@ in
         systemd.services.shunt-metrics = {
           description = "Shunt metrics from the owner's Claude Code hook log, for node-exporter";
           environment.HOME = "/home/${user}";
-          serviceConfig = {
-            Type = "oneshot";
+          serviceConfig = oneshot // {
             User = user;
-            ExecStart = lib.escapeShellArgs [
-              (lib.getExe pkgs.python3)
-              "-I"
-              "${../../scripts/shunt-metrics.py}"
-              "--out"
-              "${dir}/shunt.prom"
-              "--shunt"
-              (onOff config.sam.claude.bulkReader.enable)
+            ExecStart = collector "${dir}/shunt.prom" config.sam.claude.bulkReader.enable [
               "--log-dir"
               logDir
             ];
             StateDirectory = "shunt-metrics";
-            StateDirectoryMode = "0755";
-            # above the script's own 60 s deadline
-            TimeoutStartSec = 90;
-            # peaks: 23 MB on a 500-record day, 25 MB on a 64 MiB day file past the script's 200,000-record cap
-            MemoryMax = "48M";
-            Nice = 10;
-            ProtectSystem = "strict";
             # an empty /home with the hook log alone bound in, read-only; "-": a host without it yet still starts
             ProtectHome = "tmpfs";
             BindReadOnlyPaths = [ "-${logDir}" ];
-            PrivateTmp = true;
-            PrivateNetwork = true;
-            NoNewPrivileges = true;
           };
         };
       }
@@ -118,35 +127,22 @@ in
             n:
             lib.nameValuePair (guestUnit n) {
               description = "Shunt metrics from dev-environment guest ${n}'s Claude Code hook log, for node-exporter";
-              serviceConfig = {
-                Type = "oneshot";
-                ExecStart = lib.escapeShellArgs [
-                  (lib.getExe pkgs.python3)
-                  "-I"
-                  "${../../scripts/shunt-metrics.py}"
-                  "--out"
-                  "${guestDir}/shunt-guest-${n}.prom"
-                  "--shunt"
-                  (onOff config.containers.${n}.config.sam.claude.bulkReader.enable)
-                  "--state-dir"
-                  envs.stateDir
-                  "--worker"
-                  n
-                ];
+              serviceConfig = oneshot // {
+                ExecStart =
+                  collector "${guestDir}/shunt-guest-${n}.prom"
+                    config.containers.${n}.config.sam.claude.bulkReader.enable
+                    [
+                      "--state-dir"
+                      envs.stateDir
+                      "--worker"
+                      n
+                    ];
                 StateDirectory = "shunt-metrics-guests";
-                StateDirectoryMode = "0755";
-                TimeoutStartSec = 90;
-                MemoryMax = "48M";
-                Nice = 10;
                 # root, not DynamicUser, as nav-metrics-guest@: node-exporter must read the dir; the 0700 instance
                 # dirs and homes are read by CAP_DAC_READ_SEARCH alone
                 CapabilityBoundingSet = "CAP_DAC_READ_SEARCH";
-                NoNewPrivileges = true;
-                ProtectSystem = "strict";
                 ProtectHome = true;
-                PrivateTmp = true;
                 PrivateDevices = true;
-                PrivateNetwork = true;
               };
             }
           ) guests
