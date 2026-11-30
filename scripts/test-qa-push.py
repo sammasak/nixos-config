@@ -396,14 +396,14 @@ with tempfile.TemporaryDirectory() as t:
     rec = records.read_text()
     check(re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=\d+ wait_seconds=0 result=fail sha={n[:7]}\n", rec),
           f"WE a failed push eval records its failed step and no owed gate ({rec!r})")
-    holder = subprocess.Popen(["flock", str(light), "sleep", "2"])
+    holder = subprocess.Popen(["flock", str(light), "sleep", "5"])
     while subprocess.run(["flock", "-n", str(light), "true"], check=False).returncode == 0:
         time.sleep(0.05)
     records.write_text("")
     case("LW the push eval waits for a held light lock", n, "FAST")
     holder.wait()
     step = records.read_text().partition("\n")[0]
-    check(re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=[01] wait_seconds=[123] result=pass sha={n[:7]}", step),
+    check(re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=[01] wait_seconds=[1-5] result=pass sha={n[:7]}", step),
           f"LW seeded: its record counts the wait apart from the run ({step!r})")
     records.write_text("")
     case("LH under a caller's light hold", n, "FAST", WORK_LOCKS_HELD="1")
@@ -610,7 +610,7 @@ if sm:
         (t / "bin/nix").write_text(
             f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{t}/nix-log"\n'
             f'{{ flock -n "{t}/light.lock" true && echo free || echo held; echo "${{WORK_LOCKS_HELD:-}}"; }} | paste -sd" " >> "{t}/nix-lock"\n'
-            f'echo "{t}/ruffpkg"\n')
+            f'echo "{t}/ruffpkg"\nexit "${{NIX_RC:-0}}"\n')
         for f in (t / "ruffpkg/bin/ruff", t / "bin/nix"):
             f.chmod(0o755)
         (t / "lint.sh").write_text("#!/usr/bin/env bash\nset -euo pipefail\n"
@@ -638,6 +638,14 @@ if sm:
         lint_run("pkgs/heavy-lock", WORK_LOCKS_HELD="1")
         check((t / "nix-lock").read_text() == "free 1\n",
               f"SL with WORK_LOCKS_HELD (a caller holds it) the lock is not taken again ({(t / 'nix-lock').read_text()!r})")
+        (t / "light.lock").unlink()
+        rc, ran, _, _ = lint_run("pkgs/heavy-lock")
+        check(rc == 0 and len(ran) == 2 and (t / "nix-lock").read_text() == "free 1\n",
+              f"SL a host without the light lock builds ruff unlocked ({rc}, {(t / 'nix-lock').read_text()!r})")
+        (t / "light.lock").touch()
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", NIX_RC="1")
+        check(rc == 1 and ran == [] and "no ruff from the flake.lock's nixpkgs" in err,
+              f"SL seeded: a failed ruff build fails the lint, naming it ({rc}, {err.strip()})")
         rc, ran, nix, err = lint_run()
         check(rc == 0 and ran == [(n, a) for n, w in want.items() for a in w] and nix == [NIX_ARGS],
               f"SL no argument: every package's ruff lines, ruff built once ({rc}, {len(ran)} run(s), {nix}, {err.strip()})")
@@ -665,6 +673,12 @@ if sm:
         rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    ruff format --check heavy_lock.py")})
         check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
               f"SL seeded: a ruff format --check is counted, so the lint refuses it ({rc}, {err.strip()})")
+        for shape in ('checkPhase = "ruff check";', "preCheck = ''ruff check'';", "ruff check; pytest"):
+            rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    " + shape)})
+            check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
+                  f"SL seeded: a call ending at a quote or ; is counted ({shape}: {rc}, {err.strip()})")
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # a note \\\n" + first)})
+        check(rc == 0 and len(ran) == 2, f"SL a comment ending in a backslash does not swallow the next line's call ({rc}, {ran})")
         rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # ruff check runs here\n" + first)})
         check(rc == 0 and len(ran) == 2, f"SL a comment line naming ruff check is no call ({rc}, {ran}, {err.strip()})")
         rc, ran, _, _ = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py')})

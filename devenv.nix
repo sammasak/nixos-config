@@ -1020,11 +1020,10 @@ let
         for dir in "$@"; do
           dir=''${dir%/}
           [ -e "$dir/package.nix" ] || continue
-          # a backslash-continued call is one line, as the shell reads it
-          text=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ta}' "$dir/package.nix")
-          # any ruff word with a check (or --check) after it, options first, interpolated or chained, outside a comment
-          mapfile -t calls < <(grep -vE '^[[:space:]]*#' <<<"$text" \
-            | grep -E '(^|[^[:alnum:]_-])ruff([^[:alnum:]_.-].*)?[[:space:]-]check([[:space:]]|$)' || true)
+          # comments first (a trailing backslash does not continue one), then a backslash-continued call is one line
+          text=$({ grep -vE '^[[:space:]]*#' "$dir/package.nix" || true; } | sed -e ':a' -e '/\\$/{N;s/\\\n//;ta}')
+          # any ruff word with a check (or --check) after it: options first, interpolated, chained or quoted
+          mapfile -t calls < <(grep -E '(^|[^[:alnum:]_-])ruff([^[:alnum:]_.-].*)?[[:space:]-]check([^[:alnum:]_-]|$)' <<<"$text" || true)
           [ "''${#calls[@]}" -gt 0 ] || continue
           mapfile -t lines < <(grep -E '^[[:space:]]*ruff[[:space:]]+check[[:space:]]' <<<"$text" || true)
           if [ "''${#lines[@]}" -ne "''${#calls[@]}" ]; then
@@ -1034,7 +1033,7 @@ let
           if [ -z "$ruff" ]; then
             # its build is an evaluation: the light lane, taken here so a package without ruff never waits for it
             start=$SECONDS lock=()
-            [ -n "''${WORK_LOCKS_HELD:-}" ] || [ ! -e /run/work-locks/light-work.lock ] || lock=(flock -w 900 /run/work-locks/light-work.lock)
+            [ -n "''${WORK_LOCKS_HELD:-}" ] || [ ! -e /run/work-locks/light-work.lock ] || lock=(flock -o -w 900 /run/work-locks/light-work.lock)
             ruff=$(WORK_LOCKS_HELD=1 "''${lock[@]}" nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#ruff^out') || {
               echo "nixos-lint-pkgs-ruff: no ruff from the flake.lock's nixpkgs (light-work.lock held over 900 s, or its build failed)" >&2
               exit 1
@@ -1436,9 +1435,9 @@ let
   # documentation (docs/ or a top-level *.md) since origin/main gets the lints, plus the tests that read a changed doc
   # (a scripts/test-* names it: CLAUDE.md, docs/ssh-host-keys.md). A tree a manual full gate passed (scripts/qa-green.sh
   # records it in the clone's git dir with the gate executable and the system generation, as tests run its tools), or
-  # it plus documentation, gets the lints. A push changing a pkgs/<name>/, or with no merge-base, also gets those
-  # packages' ruff lint (pkgsRuffLint). Nothing else is keyed: a flaky green, an age key or the caller's PATH are
-  # not re-sampled until the record is deleted (nixos-qa-green). Everything else, no merge-base and a nested *.md
+  # it plus documentation, gets the lints. A push changing a pkgs/<name>/ gets that package's ruff lint
+  # (pkgsRuffLint), one with no merge-base or changing flake.lock every package's. Nothing else is keyed: a flaky
+  # green, an age key or the caller's PATH are not re-sampled until the record is deleted (nixos-qa-green). Everything else, no merge-base and a nested *.md
   # (deployable config) included, gets the fast set and owes the full gate, which never runs here.
   qaPush =
     gate "nixos-qa-push"
@@ -1809,7 +1808,7 @@ in
     "nixos:fmt-check" =
       task "nix fmt -- --ci: the flake's formatter fails on any file it would change (and rewrites it)" fmtCheck;
     "nixos:lint-pkgs-ruff" =
-      task "Every pkgs/<name> package.nix's ruff lines, run as its build runs them under the flake.lock's ruff; the push runs it for the pkgs/<name> it changes" pkgsRuffLint;
+      task "Every pkgs/<name> package.nix's ruff lines, run as its build runs them under the flake.lock's ruff; the push runs it for the pkgs/<name> it changes, for every one when it changes flake.lock" pkgsRuffLint;
     "nixos:secrets-verify" =
       task "Decrypt-check wifi credentials (skips without an age key)" secretsVerify;
     "nixos:nvim-check" = task "Build lenovo's nvim and start the generated config headless" nvimCheck;
