@@ -2,7 +2,7 @@
 {
   imports = [
     ./base.nix
-    ../core/always-on.nix
+    ../core/no-suspend.nix
     ../homelab/adguardhome.nix
     ../homelab/acme.nix
     ../homelab/tailscale.nix
