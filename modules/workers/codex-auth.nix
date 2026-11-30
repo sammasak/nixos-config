@@ -291,7 +291,7 @@ in
             CODEX_EGRESS_FAILED = "/var/lib/${stateDir}/failed";
             CODEX_EGRESS_TEXTFILE = textfile;
             CODEX_EGRESS_READ = "${asOwner} ${pkgs.coreutils}/bin/cat --";
-            # the login's own user, home and file store: Codex stays the one writer; root keeps the marker, textfile
+            # the login's own user, home and file store: Codex stays the one writer; root keeps the marker and textfile
             CODEX_EGRESS_CODEX = "${asOwner} ${pkgs.coreutils}/bin/env -i HOME=${ownerHome} CODEX_HOME=${dirOf auth} SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt ${lib.getExe pkgs.codex} -c cli_auth_credentials_store=\"file\"";
           };
           serviceConfig = {

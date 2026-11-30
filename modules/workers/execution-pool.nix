@@ -65,7 +65,7 @@ in
       headlessAgents = cfg.agents;
       egress = {
         github.repos = cfg.repos;
-        # the runner's runtime directory (exec-pool-runner.nix)
+        # the runner's runtime directory (modules/homelab/exec-pool-runner.nix)
         github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
         inherit (cfg) monitoring;
       };
