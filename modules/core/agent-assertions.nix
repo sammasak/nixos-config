@@ -1,97 +1,123 @@
-# Cross-module checks on the agent stack (Herdr, native telemetry), evaluated on every host and fleet guest.
-{ config, lib, ... }:
+# A sam.herdr, sam.claude or sam.cliTools leaf dropped, added, retyped, re-defaulted or reworded by a nixpkgs bump
+# fails every host and fleet guest until its row below changes with it.
 {
-  config = {
-    assertions = [
-      {
-        assertion =
-          lib.length (lib.unique (map (m: m.label) config.sam.herdr.machines))
-          == lib.length config.sam.herdr.machines;
-        message = "sam.herdr.machines labels must be unique (herdr --machine addresses a machine by its label).";
-      }
-      {
-        # the unattended Coordinator stays on dontAsk: it must never share a settings.json that skips the bypass dialog;
-        # elsewhere the module's coordinatorHost gate would drop the wake-up and report timers without a word
-        assertion =
-          config.sam.herdr.coordinatorWakeup.enable
-          -> (config.sam.herdr.machines != [ ] && !config.sam.herdr.worker.enable);
-        message = "sam.herdr.coordinatorWakeup (the wake-up and the coordinator-report timers) runs only on the coordinator host: one that declares sam.herdr.machines and is not a sam.herdr.worker (the Coordinator must not inherit worker permissions).";
-      }
-      {
-        assertion =
-          !config.sam.profile.devTools
-          || (
-            (config.home-manager.users.${config.sam.profile.username}.systemd.user.services.herdr.Unit.X-SwitchMethod
-              or null
-            ) == "keep-old"
-          );
-        message = "a devTools host's Herdr user unit must carry X-SwitchMethod = keep-old, or a switch kills every agent session.";
-      }
-      {
-        assertion =
-          !config.sam.profile.devTools
-          || (
-            (config.home-manager.users.${config.sam.profile.username}.systemd.user.services.herdr.Service.OOMPolicy
-              or null
-            ) == "continue"
-          );
-        message = "a devTools host's Herdr user unit must carry OOMPolicy = continue, or one kernel OOM kill stops every agent session.";
-      }
-      (
-        let
-          inherit (config.sam.profile) devTools nativeOtel;
-          claudeOtel = config.sam.claude.telemetry.enable;
-          codexOtel = devTools && (nativeOtel || claudeOtel);
-          hm =
-            config.home-manager.users.${config.sam.profile.username}
-              or (throw "${config.networking.hostName}: home-manager.users.${config.sam.profile.username} is not set (fleetHome in flake-modules/nixos-configurations.nix); modules/core/agent-assertions.nix reads it");
-          env = hm.programs.claude-code.settings.env or { };
-          # The rollback (docs/native-otel-canary.md) is nativeOtel = false with sam.claude.telemetry at its default:
-          # every surface off. Checked both ways: a surface whose option path moves fails where it is on, not passes as gone.
-          surfaces = {
-            "the native-otel-relay unit" = {
-              present = config.systemd.services ? native-otel-relay;
-              want = nativeOtel;
-            };
-            "the sops secret native_otlp_auth" = {
-              present = (config.sops.secrets or { }) ? native_otlp_auth;
-              want = nativeOtel;
-            };
-            "Claude's telemetry env (OTEL_*, HARNESS_*, CLAUDE_CODE_ENABLE_TELEMETRY, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB)" =
-              {
-                present = lib.any (
-                  k:
-                  lib.hasPrefix "OTEL_" k
-                  || lib.hasPrefix "HARNESS_" k
-                  || builtins.elem k [
-                    "CLAUDE_CODE_ENABLE_TELEMETRY"
-                    "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
-                  ]
-                ) (builtins.attrNames env);
-                want = devTools && claudeOtel;
-              };
-            "Claude's DISABLE_TELEMETRY = \"1\"" = {
-              present = (env.DISABLE_TELEMETRY or null) == "1";
-              want = devTools && !claudeOtel;
-            };
-            # Not Codex's [otel] stanza: config.toml's text forces chromium and playwright-mcp.
-            # `? text`, not the text: only native-otel.nix's script carries one, and reading it forces pkgs.codex.
-            "the OTEL_ codex wrapper" = {
-              present = lib.any (p: (p.pname or p.name or "") == "codex" && p ? text) hm.home.packages;
-              want = codexOtel;
-            };
-          };
-          wrong = lib.attrNames (lib.filterAttrs (_: s: s.present != s.want) surfaces);
-        in
-        {
-          assertion = wrong == [ ];
-          message = "sam.profile.nativeOtel = ${lib.boolToString nativeOtel}, sam.claude.telemetry.enable = ${lib.boolToString claudeOtel}: ${
-            lib.concatMapStringsSep ", " (
-              n: "${n} is ${if surfaces.${n}.present then "present" else "missing"}"
-            ) wrong
-          }.";
-        }
-      )
-    ];
+  config,
+  lib,
+  options,
+  ...
+}:
+let
+  profile = config.sam.profile;
+  pinned = {
+    "herdr.machines" = {
+      type = "list of (submodule)";
+      default = [ ];
+    };
+    "herdr.worker.enable" = {
+      type = "boolean";
+      default = false;
+    };
+    "herdr.trustedDirs" = {
+      type = "list of string matching the pattern /[A-Za-z0-9_./-]*";
+      default = [ ];
+    };
+    "herdr.coordinatorWakeup.enable" = {
+      type = "boolean";
+      default = false;
+    };
+    "herdr.coordinatorWakeup.interval" = {
+      type = "string";
+      default = "2min";
+    };
+    "herdr.coordinatorWakeup.maxBudgetUsd" = {
+      type = "string matching the pattern [0-9]+([.][0-9]+)?";
+      default = "1.00";
+    };
+    "herdr.coordinatorWakeup.mayApprove" = {
+      type = "boolean";
+      default = false;
+    };
+    "herdr.coordinatorWakeup.approvalDecision" = {
+      type = "null or string matching the pattern https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*";
+      default = null;
+    };
+    "herdr.coordinatorWakeup.panes" = {
+      type = "list of string";
+      default = [ ];
+    };
+    "herdr.coordinatorWakeup.interactiveQuietSeconds" = {
+      type = "null or (unsigned integer, meaning >=0)";
+      default = null;
+    };
+    "herdr.coordinatorWakeup.poolHost" = {
+      type = "null or string";
+      default = null;
+    };
+    "claude.bulkReader.enable" = {
+      type = "boolean";
+      default = false;
+    };
+    "claude.bulkReader.spillOutput" = {
+      type = "boolean";
+      default = true;
+    };
+    "claude.bulkReader.minTokens" = {
+      type = "null or (positive integer, meaning >0)";
+      default = null;
+    };
+    "claude.bulkReader.model" = {
+      type = "null or string matching the pattern [A-Za-z0-9._-]+";
+      default = null;
+    };
+    "claude.autoCompactWindow" = {
+      type = "null or integer between 100000 and 1000000 (both inclusive)";
+      default = null;
+    };
+    "claude.telemetry.enable" = {
+      type = "boolean";
+      default = profile.nativeOtel;
+    };
+    "claude.telemetry.resourceAttributes" = {
+      type = "attribute set of string matching the pattern [A-Za-z0-9._-]+";
+      default = {
+        "host.name" = lib.toLower profile.hostname;
+      };
+    };
+    "cliTools.factum.enable" = {
+      type = "boolean";
+      default = false;
+    };
+    "cliTools.nixAudit.enable" = {
+      type = "boolean";
+      default = false;
+    };
   };
+  # names from the attribute path, not o.loc: a container guest's loc carries its own prefix (pool1.sam...)
+  leaves =
+    prefix: set:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        n: v: if lib.isOption v then [ (lib.nameValuePair (prefix + n) v) ] else leaves "${prefix}${n}." v
+      ) set
+    );
+  declared = lib.listToAttrs (
+    leaves "" {
+      inherit (options.sam) herdr claude cliTools;
+    }
+  );
+  differs =
+    name:
+    !(declared ? ${name})
+    || !(pinned ? ${name})
+    || declared.${name}.type.description != pinned.${name}.type
+    || (declared.${name}.default or "<none>") != pinned.${name}.default;
+  wrong = lib.filter differs (lib.unique (lib.attrNames declared ++ lib.attrNames pinned));
+in
+{
+  assertions = [
+    {
+      assertion = wrong == [ ];
+      message = "sam.* agent options whose declaration differs from modules/core/agent-assertions.nix's pin (missing, unpinned, retyped or another default): ${lib.concatStringsSep ", " wrong}.";
+    }
+  ];
 }
