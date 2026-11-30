@@ -1120,7 +1120,7 @@ in
     ++ lib.optionals (dev.instances != { }) (
       lib.mapAttrsToList (n: path: {
         assertion = !reachesSshDir path;
-        message = "sam.workers: services.devEnvironments.credentials.${n} (${path}) is in, above or a `..` path to the host user's ~/.ssh, whose keys no instance gets; GitHub goes through egress.github.";
+        message = "sam.workers: services.devEnvironments.credentials.${n} (${path}) is in or above the host user's ~/.ssh, whose keys no instance gets, or has a `..` segment; GitHub goes through egress.github.";
       }) dev.credentials
       ++ [
         {

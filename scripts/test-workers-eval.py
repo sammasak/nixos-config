@@ -116,6 +116,7 @@ FLEET_CASES = [
     ("github without a gh login", '{ sam.workers.instances.t.egress.github.repos = [ "o/r" ]; }', "signed with the token in sam.workers.ghHostsFile", "asus-b460m"),
     ("github keeping the gh login", '{ sam.workers = { ghHostsFile = "/home/lukas/hosts.yml"; instances.t = { egress.github.repos = [ "o/r" ]; credentials = [ "gh-hosts.yml" ]; }; }; }',
      "gets no gh-hosts.yml"),
+    ("an instance naming the private ssh key", '{ sam.workers.instances.t.credentials = [ "id_ed25519" ]; }', "credentials names one that"),
     ("the private ssh key as a credential, spelled oddly",
      '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.key = builtins.replaceStrings [ "/.ssh/" ] [ "/./.ssh//" ] config.services.devEnvironments.paths.clientKey; }) ]; sam.workers.instances.t = { }; }',
      "credentials.key ("),
