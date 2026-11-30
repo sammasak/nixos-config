@@ -265,6 +265,10 @@ in
           type = types.str;
           description = "networking.hostName of the host that serves *.sammasak.dev (edge.nix): the DNS rewrite and the OTLP relay.";
         };
+        otlpPort = mkOption {
+          type = types.port;
+          description = "The edge's loopback port of the harnesses' OTLP/HTTP receiver (alloy-otlp.nix), where its Caddy proxies otlp.sammasak.dev.";
+        };
         # by LAN address: a page must not need acer's Caddy
         ntfy = endpoint fleet.config "ntfy server every host pages";
         loki = endpoint fleet.config "Loki every host ships its logs to";
@@ -333,6 +337,7 @@ in
       edgeMetrics
       ;
     zone = "fleet.sammasak.dev";
+    otlpPort = 4318;
     gateway = "192.168.10.1";
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";

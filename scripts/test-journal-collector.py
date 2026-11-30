@@ -41,7 +41,7 @@ for h in shipping:
     f = hosts.get(h, {})
     check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-check" in f.get("checks", []),
           f"{h} labels its lines with its own hostname and validates its config at build ({f.get('hostName')}, {f.get('checks')})")
-    check((f.get("unit") or {}).get("onFailure") == ["journal-collector-failed.service"] and f"alloy failed on {f.get('hostName')}" in (f.get("failed") or ""),
+    check((f.get("unit") or {}).get("onFailure") == ["alloy-failed.service"] and f"alloy failed on {f.get('hostName')}" in (f.get("failed") or ""),
           f"{h} pages ntfy when Alloy fails ({(f.get('unit') or {}).get('onFailure')})")
 check(len({hosts.get(h, {}).get("hostName") for h in shipping}) == len(shipping), "each shipping host has its own host label")
 
@@ -216,12 +216,12 @@ check(budget is not None and isinstance(timeout, int) and int(budget[1]) < timeo
 check(bool(svc.get("MemoryMax")), f"MemoryMax set {svc.get('MemoryMax')}")
 
 unit = m.get("unit") or {}
-check(unit.get("onFailure") == ["journal-collector-failed.service"],
-      f"a failed Alloy starts journal-collector-failed {unit.get('onFailure')}")
+check(unit.get("onFailure") == ["alloy-failed.service"],
+      f"a failed Alloy starts alloy-failed {unit.get('onFailure')}")
 page = m.get("failed") or ""
 check(re.search(r"curl .*-d \"alloy failed on msi-ms7758\" .*http://\S+", page) is not None
       and all(f in page.split() for f in ["--retry", "3", "--retry-connrefused", "--retry-all-errors"]),
-      "journal-collector-failed posts the failure to ntfy, retrying 3 times on any error")
+      "alloy-failed posts the failure to ntfy, retrying 3 times on any error")
 check(unit.get("startLimitBurst") == 4 and unit.get("startLimitIntervalSec") == 600,
       f"start limit: 4 starts in 600 s, then failed {unit.get('startLimitBurst')}/{unit.get('startLimitIntervalSec')}")
 check(isinstance(m.get("configPath"), str) and m["configPath"].startswith("/nix/store/")

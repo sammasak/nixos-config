@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # alloy-otlp's sanitizer (modules/homelab/monitoring/alloy-otlp.alloy), ported from homelab-gitops
-# scripts/test-native-otlp-sanitizer.sh: sentinels sent through acer's deployed config, run with acer's Alloy and the
-# unit's own arguments (scripts/alloy_otlp_argv.py), must not reach its exporters.
+# scripts/test-native-otlp-sanitizer.sh: sentinels sent through acer's deployed fragment, run with acer's Alloy and the
+# instance's own flags (scripts/alloy_otlp_argv.py), must not reach its exporters.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 argv_of() { python3 "$repo_root/scripts/alloy_otlp_argv.py" "$@"; }
 deployed_config=$(argv_of config)
+deployed_port=$(argv_of port)
 
 for executable in python3 jq curl grep mktemp rm rmdir cat sed awk seq sleep head tail tr cmp cp; do
   command -v "$executable" >/dev/null || {
@@ -59,7 +60,7 @@ export OTLP_BEARER_TOKEN=$test_token
 cp "$deployed_config" "$rewritten_file"
 chmod u+w "$rewritten_file"
 for rewrite in \
-  "s/127.0.0.1:4318/127.0.0.1:$otlp_port/" \
+  "s/127.0.0.1:$deployed_port/127.0.0.1:$otlp_port/" \
   's/metrics = \[otelcol.processor.cumulativetodelta.native.input\]/metrics = [otelcol.processor.transform.native_sanitize.input]/' \
   's/metrics = \[otelcol.processor.batch.native_serialize.input\]/metrics = [otelcol.exporter.debug.test.input]/' \
   's/otelcol.exporter.otlphttp.native.input/otelcol.exporter.debug.test.input/g' \
@@ -82,7 +83,7 @@ otelcol.exporter.debug "test" {
 }
 EOF
 
-# the unit's own argv, its listener, storage and config pointed here
+# the instance's own flags, its listener, storage and config pointed here
 mapfile -d '' alloy_argv < <(argv_of "127.0.0.1:$server_port" "$storage_dir" "$config_file")
 [[ ${#alloy_argv[@]} -gt 3 ]] || { printf 'no alloy-otlp argv\n' >&2; exit 1; }
 "${alloy_argv[0]}" validate --stability.level=experimental "$config_file" >/dev/null
@@ -393,7 +394,7 @@ alloy_pid=
 cp "$deployed_config" "$rewritten_file"
 chmod u+w "$rewritten_file"
 for rewrite in \
-  "s/127.0.0.1:4318/127.0.0.1:$sum_port/" \
+  "s/127.0.0.1:$deployed_port/127.0.0.1:$sum_port/" \
   's/otelcol.exporter.otlphttp.native.input/otelcol.exporter.debug.test.input/g' \
   's/otelcol.exporter.loki.native.input/otelcol.exporter.debug.test.input/g'; do
   cp "$rewritten_file" "$config_file"

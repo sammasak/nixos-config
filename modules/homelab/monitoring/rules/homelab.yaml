@@ -419,7 +419,7 @@ groups:
           team: homelab
         annotations:
           summary: 'alloy-otlp on acer-swift is answering OTLP posts with {{ index $labels "http.response.status_code" }}'
-          description: 'The OTLP receiver on acer answered {{ $value | humanize }} POSTs (metrics and logs from the host relays) with HTTP {{ index $labels "http.response.status_code" }} in the last 5 minutes, and has kept doing so for 10 minutes: those writes are lost while every scrape stays green. Run journalctl -u alloy-otlp --since -30m on acer.'
+          description: 'The OTLP receiver on acer answered {{ $value | humanize }} POSTs (metrics and logs from the host relays) with HTTP {{ index $labels "http.response.status_code" }} in the last 5 minutes, and has kept doing so for 10 minutes: those writes are lost while every scrape stays green. Run journalctl -u alloy --since -30m on acer.'
           query: 'sum by ("http.response.status_code") (increase({__name__="http.server.request.duration_seconds_count",job="alloy-otlp",component_id="otelcol.receiver.otlp.native","http.request.method"="POST"}[1h]))'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#otlpwritesrejected"
 

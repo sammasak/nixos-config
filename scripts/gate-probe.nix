@@ -293,12 +293,15 @@ let
       inherit skills;
     };
 
-    # acer's unit as deployed: its ExecStart realises acer's Alloy, the wrapper and the rendered config; Loki is
-    # black-pi's version from an x86 package set (lenovo's, the same nixpkgs)
+    # acer's OTLP fragment as deployed, with its Alloy and run flags; Loki is black-pi's version from an x86 package
+    # set (lenovo's, the same nixpkgs)
     alloy-otlp = {
-      execStart = acer.systemd.services.alloy-otlp.serviceConfig.ExecStart or null;
+      alloy = lib.getExe acer.services.alloy.package;
+      inherit (acer.homelab.alloy) runFlags;
+      config = "${acer.services.alloy.configPath}/otlp.alloy";
       loki = "${hosts.lenovo.pkgs.grafana-loki}/bin/loki";
       lokiUrl = acer.sam.fleet.loki.url;
+      inherit (acer.sam.fleet) otlpPort;
     };
 
     # each host's cleanup-hm-backups script (modules/core/automation.nix): an x86 host's realised to run, a Pi's
@@ -754,7 +757,7 @@ let
                 enable = c.homelab.journalCollector.enable or false;
                 hostName = c.networking.hostName;
                 alloy = c.services.alloy.enable;
-                config = c.services.alloy.configPath.text or null;
+                config = c.homelab.alloy.fragments.journal or null;
                 execStart = c.systemd.services.alloy.serviceConfig.ExecStart or null;
                 checks = map (d: d.name) c.system.checks;
                 flags = c.services.alloy.extraFlags;
@@ -771,7 +774,7 @@ let
                   "LoadCredential"
                   "EnvironmentFile"
                 ] (n: c.systemd.services.alloy.serviceConfig.${n} or null);
-                failed = c.systemd.services.journal-collector-failed.script or null;
+                failed = c.systemd.services.alloy-failed.script or null;
               }
             )
           );
@@ -805,7 +808,7 @@ let
             builtins.unsafeDiscardStringContext (
               builtins.toJSON (
                 lib.filterAttrs (_: v: v != null) (
-                  lib.genAttrs [ "caddy-failed" "journal-collector-failed" "loki-failed" ] (
+                  lib.genAttrs [ "caddy-failed" "alloy-failed" "loki-failed" ] (
                     n: c.systemd.services.${n}.script or null
                   )
                 )
@@ -861,7 +864,7 @@ let
           );
           emptyUrl = evaluates (
             (extend "naked-pi" (collector ++ [ { homelab.failurePages.journal-collector.url = ""; } ]))
-            .systemd.services.journal-collector-failed.script
+            .systemd.services.alloy-failed.script
           );
           ntfyOffHost = failing (
             extend "acer-swift" [
@@ -956,11 +959,7 @@ let
           ollama-msi = msi.services.ollama.port;
           ollama-asus = hosts.asus-b460m.config.services.ollama.port;
           exec-pool-db = acer.services.postgresql.settings.port;
-          alloy-http = lib.head (
-            builtins.match ".*--server[.]http[.]listen-addr=[^ ]*:([0-9]+).*" (
-              builtins.unsafeDiscardStringContext acer.systemd.services.alloy-otlp.serviceConfig.ExecStart
-            )
-          );
+          alloy-http = acer.homelab.alloy.port;
         }
         // lib.mapAttrs' (
           _: h:
