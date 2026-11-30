@@ -75,7 +75,8 @@ just build  [HOST]            # Build only
 just diff   [HOST]            # Build and print the package diff vs the running system
 
 # Push from lenovo with deploy-rs (magic rollback; logs in as `deploy`, no password).
-# --skip-checks under a 7G, no-swap cap on the deploy-rs client. The scheduled gate runs the
+# --skip-checks; the deploy-rs client and the evaluations run as a system unit in the nix-daemon's slice (6G, no swap;
+# scripts/nixwork_run.py through deploy@127.0.0.1's sudo), outside user.slice. The scheduled gate runs the
 # flake check on main; a dirty tree or a HEAD not on origin/main is refused (DEPLOY_UNGATED=1 breaks glass).
 just deploy HOST              # HOST: a deploy-rs node, any other name is refused
 #   then, whatever deploy-rs returned, it checks the target (scripts/post-deploy-check.sh: running,
