@@ -875,14 +875,15 @@ check(dt is not None and "getExe probe" not in dt.group(1) and "unset GATE_PROBE
       "docTests builds no whole probe and leaves each test to build its own section")
 with tempfile.TemporaryDirectory() as t:
     t = pathlib.Path(t)
-    stubs = {n: t / n for n in ("flake-check", "push-a", "push-b")}
+    stubs = {n: t / n for n in ("flake-check", "push-a", "push-b", "lint")}
     for n, g in stubs.items():
         g.write_text(f'#!/usr/bin/env bash\n# runs scripts/test-{n}.py scripts/test-shared.py\necho {n} >> "{t}/ran"\n')
         g.chmod(0o755)
     body = (textwrap.dedent(dt.group(1)).replace("''${", "${")
             .replace('${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}', f"{stubs['flake-check']} {stubs['push-a']} {stubs['push-b']}")
             .replace('${lib.concatMapStringsSep " " lib.getExe tests}', f"{stubs['push-a']} {stubs['push-b']}")
-            .replace('${lib.concatMapStringsSep " " lib.getExe sideBySide}', str(stubs["flake-check"])))
+            .replace('${lib.concatMapStringsSep " " lib.getExe sideBySide}', str(stubs["flake-check"]))
+            .replace('${lib.concatMapStringsSep " " lib.getExe lints}', str(stubs["lint"])))
     (t / "flake-modules").mkdir()
     (t / "flake-modules/py-check.nix").write_text('{ pythonCheck, ... }: pythonCheck "py" {\n  scripts = {\n    py-only = [ ];\n  };\n}\n')
     (t / "flake-modules/path-check.nix").write_text('{ runCommand }: runCommand "p" { } "python3 scripts/test-path-only.py"\n')
@@ -903,6 +904,10 @@ with tempfile.TemporaryDirectory() as t:
     rc, ran, out = doc_tests("--unrun-owed", "scripts/test-py-only.py", "scripts/test-path-only.py")
     check(rc == 0 and ran == [] and out.count("owed to the full gate") == 2,
           f"docTests --unrun-owed: a pythonCheck's test and one a flake-modules check names are owed ({rc} {out})")
+    for args in (("scripts/test-lint.py",), ("--unrun-owed", "scripts/test-lint.py")):
+        rc, ran, out = doc_tests(*args)
+        check(rc == 0 and ran == [] and "scripts/test-lint.py ran in the lints" in out,
+              f"docTests {' '.join(args)}: a test the lints ran (before it) is neither run again nor failed ({rc} {ran} {out})")
     rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-orphan.py")
     check(rc == 1 and ran == [] and "no gate runs scripts/test-orphan.py" in out,
           f"docTests --unrun-owed: a code file's test no gate runs fails the push ({rc} {ran} {out})")

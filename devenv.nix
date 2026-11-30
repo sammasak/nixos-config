@@ -1337,7 +1337,9 @@ let
               [[ " ''${run[*]} " == *" $g "* ]] || run+=("$g")
             fi
           done
-          if [ -z "$found" ]; then
+          if [ -z "$found" ] && grep -qF "$f" ${lib.concatMapStringsSep " " lib.getExe lints}; then
+            echo "nixos-doc-tests: $f ran in the lints"
+          elif [ -z "$found" ]; then
             if [ -z "$owed" ] || ! full_gate "$f"; then
               echo "nixos-doc-tests: no gate runs $f" >&2
               exit 1
