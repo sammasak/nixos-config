@@ -292,6 +292,10 @@ let
             series = ''up{job="node-exporter",node="lenovo-21CB001PMX"}'';
             values = "1x600";
           }
+          {
+            series = ''up{job="node-exporter",node="acer-swift"}'';
+            values = "1x600";
+          }
         ];
         alert_rule_test = [
           {
@@ -361,15 +365,16 @@ let
         ];
       }
       {
+        # as scraped from the collector's textfile: node is the collector, exported_node the host
         name = "a rollback fires for its host and clears when a good deploy of that host drops its open count";
         interval = "1m";
         input_series = [
           {
-            series = ''shipping_deploy_rollbacks_open{host="acer-swift",node="acer-swift",window="24h"}'';
+            series = ''shipping_deploy_rollbacks_open{host="acer-swift",exported_node="acer-swift",node="${collector}",window="24h"}'';
             values = "1x${n (rolledFor + 10)} 0x30";
           }
           {
-            series = ''shipping_deploy_rollbacks_open{host="lenovo",node="lenovo-21CB001PMX",window="24h"}'';
+            series = ''shipping_deploy_rollbacks_open{host="lenovo",exported_node="lenovo-21CB001PMX",node="${collector}",window="24h"}'';
             values = "0x${n (rolledFor + 40)}";
           }
         ];
@@ -381,7 +386,6 @@ let
               {
                 exp_labels = {
                   host = "acer-swift";
-                  node = "acer-swift";
                   severity = "warning";
                   team = "shipping";
                 };
@@ -695,11 +699,11 @@ let
         interval = "1m";
         input_series = [
           {
-            series = ''shipping_deploy_lag_hours{host="msi-ms7758",node="msi-ms7758"}'';
+            series = ''shipping_deploy_lag_hours{host="msi-ms7758",exported_node="msi-ms7758",node="${collector}"}'';
             values = "${n (a.HostBehindMain.maxHours.value + 1)}x600";
           }
           {
-            series = ''shipping_deploy_lag_hours{host="asus-b460m",node="asus-b460m"}'';
+            series = ''shipping_deploy_lag_hours{host="asus-b460m",exported_node="asus-b460m",node="${collector}"}'';
             values = "${n (a.HostBehindMain.maxHours.value + 1)}x600";
           }
           {
@@ -709,6 +713,10 @@ let
           {
             series = ''up{job="node-exporter",node="asus-b460m"}'';
             values = "0x600";
+          }
+          {
+            series = ''up{job="node-exporter",node="${collector}"}'';
+            values = "1x600";
           }
         ];
         alert_rule_test = [
@@ -726,7 +734,8 @@ let
                   severity = "warning";
                   team = "shipping";
                   host = "msi-ms7758";
-                  node = "msi-ms7758";
+                  exported_node = "msi-ms7758";
+                  node = collector;
                 };
               }
             ];
@@ -738,13 +747,17 @@ let
         interval = "1m";
         input_series = [
           {
-            series = ''shipping_deploy_lag_hours{host="msi-ms7758",node="msi-ms7758"}'';
+            series = ''shipping_deploy_lag_hours{host="msi-ms7758",exported_node="msi-ms7758",node="${collector}"}'';
             values = "${n (a.HostBehindMain.maxHours.value + 12)}x900";
           }
           {
             # off as planned for 2 h, up, one missed scrape at 4 h, then up
             series = ''up{job="node-exporter",node="msi-ms7758"}'';
             values = "0x120 1x119 0 1x659";
+          }
+          {
+            series = ''up{job="node-exporter",node="${collector}"}'';
+            values = "1x900";
           }
         ];
         alert_rule_test = [
@@ -762,7 +775,8 @@ let
                   severity = "warning";
                   team = "shipping";
                   host = "msi-ms7758";
-                  node = "msi-ms7758";
+                  exported_node = "msi-ms7758";
+                  node = collector;
                 };
               }
             ];

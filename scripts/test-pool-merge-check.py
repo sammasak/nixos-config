@@ -170,6 +170,19 @@ for target in (pool_runtime, post_runtime):
 pick = subprocess.run([sys.executable, str(HERE / "pool_merge_check.py"), "--runtime-plan", "scripts/post-deploy-check.sh"],
                       capture_output=True, text=True, check=False)
 check(pick.returncode == 0 and pick.stdout.strip() == f"legacy-qemu {post_runtime}", "runtime-plan CLI labels the backend")
+journal_runtime = [".#checks.x86_64-linux.journal-collector-config-black-pi",
+                   ".#checks.x86_64-linux.journal-collector-ntfy-lenovo"]
+for path in ("modules/homelab/journal-collector.nix", "scripts/test-journal-filter-runtime.py"):
+    check(selected(path) == journal_runtime, f"runtime selection: {path} -> the journal collectors' Alloy runs")
+journal_checks = (HERE.parent / "flake-modules/journal-collector-check.nix").read_text()
+for target in journal_runtime:
+    name = target.rsplit(".", 1)[-1]
+    check(f"\n        {name} =" in journal_checks, f"runtime selection: {name} is registered")
+pick = subprocess.run([sys.executable, str(HERE / "pool_merge_check.py"), "--runtime-plan",
+                       "modules/homelab/journal-collector.nix", "scripts/post-deploy-check.sh"],
+                      capture_output=True, text=True, check=False)
+check(pick.returncode == 0 and pick.stdout.splitlines() == [f"sandbox {t}" for t in journal_runtime]
+      + [f"legacy-qemu {post_runtime}"], f"runtime-plan CLI: the journal checks boot nothing ({pick.stdout!r})")
 
 # each nix process with the locks it runs under: a stub nix that tries both (held, or free) and names an inherited one
 with tempfile.TemporaryDirectory() as tmp:
