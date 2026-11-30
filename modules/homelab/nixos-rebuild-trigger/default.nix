@@ -1,6 +1,6 @@
 # Path-activated, health-gated nixos-rebuild. CONTROL-PLANE DEPLOY: whoever can write /run/nixos-rebuild-trigger/request
-# deploys any pushed SHA of sammasak/nixos-config's `lenovo` (fetched from the remote) here; never this module through
-# it. See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
+# deploys any pushed revision of sammasak/nixos-config's `lenovo` (hostAttr), a pinned 40-char SHA from the remote,
+# never the local clone, to this host. Never deploy a change to THIS module through the trigger itself.
 {
   config,
   lib,
@@ -56,6 +56,7 @@ let
   activateScript = mkScript "nixos-rebuild-activate" false ./activate.sh;
 in
 {
+  # See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
   options.homelab.nixosRebuildTrigger.enable = mkEnableOption "path-activated, health-gated nixos-rebuild for board worker";
 
   config = mkIf cfg.enable {

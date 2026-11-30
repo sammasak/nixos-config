@@ -1,6 +1,6 @@
-# Authentik from nixpkgs' package (units after nix-community/authentik-nix's module.nix), behind Caddy (edge.nix) on
-# loopback, its database in the host's PostgreSQL (postgresql.nix) by peer. The units start only on a restored database
-# (an empty one opens the akadmin setup flow): pg_restore a latest.dump, here or authentik-offhost's, as authentik.
+# Authentik from nixpkgs' package (units after nix-community/authentik-nix's module.nix); Caddy (edge.nix) reaches the
+# server and its embedded outpost on loopback, and its database is the host's PostgreSQL (postgresql.nix), by peer. The
+# units start only on a restored database: an empty one would open the akadmin setup flow.
 {
   config,
   lib,
@@ -60,7 +60,8 @@ let
     GF_AUTH_GENERIC_OAUTH_CLIENT_ID = "authentik/grafana_oidc_client_id";
     GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET = "authentik/grafana_oidc_client_secret";
   };
-  # exit 1 (skipped, not failed) unless the database holds users: a deploy before the restore stays green
+  # exit 1 (skipped, not failed) unless the database holds users: a deploy before the restore stays green. Restore:
+  # pg_restore a latest.dump (here, or lenovo's authentik-offhost copy) into an empty authentik database as its role.
   restored = pkgs.writeShellScript "authentik-restored" ''
     n=$(${postgres}/bin/psql -h /run/postgresql -d authentik -tAc 'SELECT count(*) FROM authentik_core_user' 2>/dev/null) || exit 1
     [[ $n =~ ^[0-9]+$ && $n -gt 0 ]] || exit 1

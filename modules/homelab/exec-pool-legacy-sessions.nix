@@ -1,6 +1,6 @@
-# Unread session trees of the pre-remote layout (.sessions/<hex>/tree, .sessions-store/<hex>): a cancelled session's,
-# or one its last branch held whole (session_gc's handed_back), go to .trash for a week; any other is kept and counted.
-# The list is read as exec_pool by its own unit, which has the network and the credential; root's remover has neither.
+# Unread trees of the layout before session state went to the remote: .sessions/<hex>/tree and its copy in
+# .sessions-store/<hex>. A cancelled session's tree, or one its last branch held whole (handed_back: the head is on the
+# remote), goes to .trash for a week; any other is kept and counted. The lister runs as exec_pool, root's remover not.
 {
   config,
   lib,

@@ -1,6 +1,6 @@
-# chat.sammasak.dev on this host: open-webui signs in whoever sends X-authentik-email, so it serves on a Unix socket in
-# a 0700 directory that only Caddy's forward-auth proxy (edge.nix) may reach, and opens no TCP port. The proxy exits
-# when idle and the app stops with it.
+# chat.sammasak.dev: open-webui signs in whoever sends X-authentik-email, so it serves on a Unix socket in a 0700
+# directory and opens no TCP port. Caddy (edge.nix), after forward auth through Authentik, connects to a socket proxy
+# that shares the app's user and is the only way in; the proxy exits when idle and the app stops with it.
 {
   config,
   lib,

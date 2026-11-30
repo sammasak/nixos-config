@@ -119,7 +119,7 @@ in
         StateDirectory = "paddock";
         RuntimeDirectory = "paddock";
         WorkingDirectory = "/var/lib/paddock";
-        # 18.3 GiB page-locked experts and 0.4 GiB anonymous, the rest reclaimable GGUF page cache; memory.peak reaches
+        # 18.3 GiB page-locked experts and 0.4 GiB anonymous, the rest reclaimable GGUF page cache; memory.peak measured
         # 26.0 GiB under this cap, and the host budgets the rest (hosts/asus-b460m/configuration.nix, the RAM assertion)
         MemoryMax = "26G";
         MemorySwapMax = 0;

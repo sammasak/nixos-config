@@ -1,6 +1,6 @@
-# This host's one PostgreSQL. A service module adds a database, its same-named owner role and an order after
-# postgresql.target. Peer logins only, for the superuser, each owner role and each homelab.postgresql.clients role as
-# mapped; TCP only for a remoteClients role, on its sam.fleet listener, by scram from the listener's callers.
+# This host's one PostgreSQL; a service module adds a database, its same-named owner role and an order after
+# postgresql.target. By peer over the socket: the superuser, owner roles, and homelab.postgresql.clients roles for the
+# system users pg_ident maps. By TCP, only when a remoteClients role exists: by scram on its sam.fleet listener.
 {
   config,
   lib,

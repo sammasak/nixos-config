@@ -1,6 +1,6 @@
-# llm-gateway on this host, configured by llm-gateway.toml alone: lenovo reaches 8081 and 9091 (/status, as black-pi's
-# Prometheus), Caddy 8081 on loopback, any local process 9091 and the keyless 11435. Without state.sqlite3 the unit is
-# skipped; a database restored after the switch needs `systemd-tmpfiles --create` (the Z rule), then a start.
+# llm-gateway on this host, llm-gateway.toml its one config. lenovo reaches 8081 (gateway-api) and black-pi's Prometheus
+# and lenovo's pi-ticket 9091 (gateway-admin); locally Caddy 8081, any process 9091 and the keyless 11435. Without
+# state.sqlite3 the unit is skipped, not failed: after a restore, `systemd-tmpfiles --create` (the Z rule), then start.
 {
   config,
   lib,

@@ -1,6 +1,6 @@
-# The shipping collector (scripts/shipping-metrics.py, docs/shipping.md): every 30 min GitHub as the owner's gh login,
-# and the platform records in Loki, to a textfile. A failed source keeps its stale timestamp (ShippingCollectorStale);
-# no Restart, so an outage never loops. The dashboards check reads the series from `scripts/shipping-metrics.py --list`.
+# The shipping collector (scripts/shipping-metrics.py, docs/shipping.md) runs on the deployer: every 30 min it reads
+# GitHub and the platform records in Loki into a textfile. A failed source keeps its stale timestamp, which
+# ShippingCollectorStale alerts on; the unit has no Restart, so an outage never loops.
 {
   config,
   lib,
@@ -25,8 +25,10 @@ in
     environment.HOME = "/home/${user}";
     serviceConfig = {
       Type = "oneshot";
-      # the owner's gh login, no token of its own: without one only public repos count, and PR lead time from opening
+      # the owner's gh login, no token of its own; with no login it counts public repos only, PR lead time from opening
       User = user;
+      # flake-modules/grafana-dashboards-check.nix takes the series from `scripts/shipping-metrics.py --list`: a series
+      # the shipping dashboard reads must be in that list
       ExecStart = lib.escapeShellArgs [
         (lib.getExe pkgs.python3)
         "-I"

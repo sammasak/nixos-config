@@ -163,8 +163,9 @@ in
               TimeoutStartSec = 30;
             };
           };
-          # one journal line per merged pull request of a session's branch, for the merged-sessions table in Loki (ids
-          # out of every metric label); as the owner, an exec_pool_submit client whose gh login finds the pull requests
+          # one journal line per merged pull request of a session's branch, which the pool dashboard's merged-sessions
+          # table reads from Loki (ids out of every metric label); the state directory's listing keeps it one line each.
+          # As the owner: an exec_pool_submit client whose gh login finds the pull requests.
           exec-pool-session-report = {
             description = "Log each merged pull request of an execution pool session, for the dashboard";
             after = [

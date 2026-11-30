@@ -1,6 +1,6 @@
-# The full nixos:qa the pre-push hook owes, on origin/main when it has moved (pkgs/scheduled-gate), as the owner from
-# its own clone, queued behind any build by the heavy-work lock. Records go to Loki (mode=scheduled); the textfile
-# feeds ScheduledGateRed and ScheduledGateOverdue (modules/homelab/monitoring/rules/shipping.nix).
+# The full nixos:qa the pre-push hook owes, a few times a day on origin/main when it has moved (pkgs/scheduled-gate), as
+# the owner from its own clone of the public repo, queued behind any build by the heavy-work lock. Records go to Loki
+# (mode=scheduled); its textfile feeds ScheduledGateRed and ScheduledGateOverdue (monitoring/rules/shipping.nix).
 {
   config,
   lib,

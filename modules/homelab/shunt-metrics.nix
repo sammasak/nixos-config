@@ -1,6 +1,6 @@
-# The Shunt collector (scripts/shunt-metrics.py): every 15 min the owner's last 24 h of Claude Code hook log, and per
-# dev environment its home's (worker), to a textfile; each series carries shunt="on|off" from bulkReader.enable, beside
-# a static claude_auto_compact_window_info naming autoCompactWindow (variant, "default" when null).
+# The Shunt collector (scripts/shunt-metrics.py) reads the owner's Claude Code hook log, read-only and offline, every 15
+# min and leaves the last 24 h of Shunt decisions in a textfile; a unit per dev environment does the same for its home
+# (label worker). Each series carries shunt="on|off": the declared sam.claude.bulkReader.enable of the host or guest.
 {
   config,
   lib,
@@ -20,6 +20,7 @@ let
   guestDir = "/var/lib/shunt-metrics-guests";
   guestUnit = n: "shunt-metrics-guest-${n}";
   variant = w: if w == null then "default" else toString w;
+  # each declared sam.claude.autoCompactWindow (variant) with its shunt, to join the compaction comparison without Shunt
   compactionInfo = pkgs.writeText "claude-compaction.prom" (
     lib.concatLines (
       [
