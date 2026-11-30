@@ -128,10 +128,11 @@ fc = re.search(r"\n  flakeCheck =\s+gate\s+\"nixos-flake-check\".*?''\n(.*?)\n *
 check(fc is not None, "flakeCheck found in devenv.nix")
 
 
-def eval_jobs(t, names, errors=(), missing=(), rc=0):
+def eval_jobs(t, names, errors=(), missing=(), rc=0, truncated=False):
     """nix-eval-jobs 2.35 on the fake flake, `--flake .#checks --select SEL`: one JSON line per check of every system but
     those SEL's skip list names (1.5 s of wallMs), an error line for each check in errors, none for those in missing (a
-    killed worker); its argv goes to <t>/jobs and each check it printed a drvPath for to <t>/jobs-evaluated"""
+    killed worker), and with truncated a cut-off last line; its argv goes to <t>/jobs and each check it printed a drvPath
+    for to <t>/jobs-evaluated"""
     (t / "nix-eval-jobs").write_text("#!/usr/bin/env python3\nimport json, re, sys\na = sys.argv[1:]\n"
                                      f"open({str(t / 'jobs')!r}, 'a').write(json.dumps(a) + '\\n')\n"
                                      "sel = a[a.index('--select') + 1]\n"
@@ -144,7 +145,8 @@ def eval_jobs(t, names, errors=(), missing=(), rc=0):
                                      f"        open({str(t / 'jobs-evaluated')!r}, 'a').write('checks.' + s + '.' + n + '\\n')\n"
                                      "        print(json.dumps({'attr': s + '.' + n, 'attrPath': [s, n], 'drvPath': '/nix/store/x-checks.' + s + '.' + n + '.drv',\n"
                                      "                          'stats': {'allocBytes': 1, 'wallMs': 1500}}))\n"
-                                     f"sys.exit({rc})\n")
+                                     + ("print('{\"attr\": \"x86_64-linux.cut\", \"drvP', end='')\n" if truncated else "")
+                                     + f"sys.exit({rc})\n")
     (t / "nix-eval-jobs").chmod(0o755)
 
 
@@ -244,6 +246,18 @@ for mode, dryrun in dryruns.items():
             check(len(jobs) == 1 and jobs[0][:2] == ["--flake", ".#checks"] and via == ["checks.x86_64-linux.plain"]
                   and not any("checks." in l for l in alone),
                   f"every check but the deploy pairs, of every system, goes through one nix-eval-jobs run, none alone ({jobs}, {via}, {alone})")
+            j = jobs[0] if jobs else []
+            check(" ".join(j[4:]).startswith("--workers 2 --max-memory-size 2048 --gc-roots-dir /"),
+                  f"the run's budget is 2 workers x 2048 MiB, its drvs held by GC roots ({j[4:]})")
+            # the --select expression itself, under real Nix, on a stand-in for the flake's checks
+            sel = j[j.index("--select") + 1] if "--select" in j else "x"
+            kept = subprocess.run(["nix-instantiate", "--eval", "--strict", "--json", "--expr",
+                                   f'builtins.mapAttrs (_: builtins.attrNames) (({sel}) {{ x86_64-linux = {{ deploy-activate-acer-swift = 1; '
+                                   'deploy-schema-acer-swift = 1; plain = 1; }; aarch64-linux = { deploy-activate-pi = 1; deploy-schema-pi = 1; '
+                                   'deploy-schema-acer-swift = 1; }; })'], capture_output=True, text=True)
+            check(kept.returncode == 0 and json.loads(kept.stdout) == {"x86_64-linux": ["plain", "recurseForDerivations"],
+                                                                      "aarch64-linux": ["deploy-schema-acer-swift", "recurseForDerivations"]},
+                  f"real nix: the select drops each system's own deploy pairs alone and recurses into every system ({kept.stdout or kept.stderr!r})")
             listed = {f"checks.{s}.{n}" for s in pair_names["checks"] for n in pair_names[f"checks.{s}"]}
             paired = [f"{w[2:]}.{n}" for l in applied for w in l.split() if w.startswith(".#checks.")
                       for n in re.findall(r'"(deploy-[^"]+)"', l)]
@@ -365,7 +379,8 @@ for mode, (dryrun, build_rc) in plain_runs.items():
 
 # a check the nix-eval-jobs run printed no drvPath for (an error line, a worker killed over its budget, a run that died)
 # falls back to a nix eval of its own and the step goes on; only the others keep the run's drvPath and wallMs
-fallbacks = {"error": dict(errors=["broken"]), "killed": dict(missing=["broken"]), "died": dict(missing=["broken", "plain"], rc=1)}
+fallbacks = {"error": dict(errors=["broken"]), "killed": dict(missing=["broken"]), "died": dict(missing=["broken", "plain"], rc=1),
+             "truncated": dict(missing=["broken"], rc=137, truncated=True)}
 for mode, how in fallbacks.items():
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
@@ -405,7 +420,7 @@ for mode, how in fallbacks.items():
                                          and "drv=/nix/store/x-checks.x86_64-linux.plain.drv" in l for l in recs)),
               f"{mode}: a fallen-back check is recorded with its own process's drv, the rest with the run's ({recs})")
         check(("nix-eval-jobs failed on checks.x86_64-linux.broken: it falls back" in r.stderr) == (mode == "error")
-              and ("nix-eval-jobs exited 1" in r.stderr) == (mode == "died"),
+              and ("nix-eval-jobs exited " in r.stderr) == (mode in ("died", "truncated")),
               f"{mode}: the run's error line or exit status is printed ({r.stderr[-400:]!r})")
 
 # a guard or evaluation before the per-output loop that fails still names what failed in its fail record, or

@@ -108,8 +108,9 @@ let
         fi
       '';
 
-  # What `nix flake check --all-systems` checks, one output (or one node's deploy pair) per nix process, the checks
-  # but the pairs in one nix-eval-jobs run: in one process it holds every host and is killed under a 4G cap. Builds every x86 host (its deploy-activate check holds the toplevel)
+  # What `nix flake check --all-systems` checks, without its one process, which holds every host and is killed under a
+  # 4G cap: a node's deploy pair per nix process, the other checks in one nix-eval-jobs run, every other output in a
+  # nix process of its own. Builds every x86 host (its deploy-activate check holds the toplevel)
   # and evaluates the aarch64 Pis: the one place a host build is checked. An output kind not listed here
   # fails the step, so a new kind cannot go unchecked.
   # GC_FREE_SPACE_DIVISOR=16 (Boehm default 3) collects more often: acer-swift deploy check 2809 MiB, not
@@ -186,9 +187,9 @@ let
         failed_output() {
           local rc=$?
           [ -z "$own" ] || rm -f "$own"
-          rm -rf "''${roots:-}"
           [ "$rc" -eq 0 ] || [ -z "$cur" ] \
             || ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check="$cur" owner="$me" seconds=0 result=fail head="''${NIXOS_QA_HEAD:-}"
+          rm -rf "''${roots:-}" || true
         }
         trap failed_output EXIT
         cudahost=0
@@ -250,10 +251,6 @@ let
             case $c in checks.*.deploy-activate-"$h") echo "$c" && return ;; esac
           done
         }
-        # deploy-activate-<node> and deploy-schema-<node> hold the same host: one process evaluates the pair (acer: 86 s
-        # and +40 MiB for both, 86 s for either alone). Sets d to the check's drvPath and with to its pair: the pair's
-        # eval seconds are on the check evaluated first, 0 on the other, and each record names the other in eval_with=.
-        # nix-eval-jobs refuses acer's and msi's pair at any budget up to 6 GiB (4.2 GiB as a nix eval of their own).
         declare -A pre=() evalwith=() evs=()
         # args: the system, the check; true for a deploy check whose node has both
         paired() {
@@ -264,9 +261,9 @@ let
         }
         # Every other check, of every system, in one nix-eval-jobs run: its workers share nixpkgs and the fleet's modules
         # (2 workers x 2048 MiB, the run capped at their sum). A check it prints no drvPath for (an error line, a worker
-        # killed over its budget, a run that died) is evaluated by drvpath in a nix eval of its own, as before: never a
-        # failed step on the run's account. A check's eval seconds are its own wallMs; the roots keep the run's drvs
-        # until the step ends, its builds hours later.
+        # killed over its budget, a run that died mid-line) is evaluated by drvpath in a nix eval of its own, as before:
+        # never a failed step on the run's account. The roots keep the run's drvs until the step ends, its builds hours
+        # later.
         roots=$(mktemp -d)
         evaljobs() {
           local t=$SECONDS c kind s o skip="" sel out rc=0 lines a v e n=0
@@ -280,8 +277,9 @@ let
           echo "nixos-flake-check: eval every check but the deploy pairs in one nix-eval-jobs run" >&2
           out=$(nix-eval-jobs --flake .#checks --select "$sel" --workers 2 --max-memory-size 2048 --gc-roots-dir "$roots") || rc=$?
           [ "$rc" -eq 0 ] || echo "nixos-flake-check: nix-eval-jobs exited $rc: the checks it printed no drvPath for fall back" >&2
-          lines=$(jq -r 'select(.drvPath) | "\(.attrPath | join(".")) \(.drvPath) \((.stats.wallMs // 0) / 1000 | round)"' <<<"$out") \
-            || lines=""
+          # line by line: a truncated last line (the run killed while writing) loses only itself
+          lines=$(jq -rR 'fromjson? | select(.drvPath) | "\(.attrPath | join(".")) \(.drvPath) \((.stats.wallMs // 0) / 1000 | round)"' \
+            <<<"$out") || lines=""
           while read -r a v e; do
             [ -n "$a" ] || continue
             pre[checks.$a]=$v
@@ -289,9 +287,15 @@ let
             evalwith[checks.$a]=nix-eval-jobs
             n=$((n + 1))
           done <<<"$lines"
-          jq -r 'select(.error) | "nixos-flake-check: nix-eval-jobs failed on checks.\(.attrPath | join(".")): it falls back"' <<<"$out" >&2 || true
+          jq -rR 'fromjson? | select(.error) | "nixos-flake-check: nix-eval-jobs failed on checks.\(.attrPath | join(".")): it falls back"' <<<"$out" >&2 || true
           took "eval $n checks in nix-eval-jobs" "$t"
         }
+        # deploy-activate-<node> and deploy-schema-<node> hold the same host: one process evaluates the pair (acer: 86 s
+        # and +40 MiB for both, 86 s for either alone); nix-eval-jobs refuses acer's and msi's pair at any budget up to
+        # 6 GiB (4.2 GiB as a nix eval of their own). Sets d to the check's drvPath and with to its eval_with=: a pair's
+        # records name each other, the pair's eval seconds on the check evaluated first, 0 on the other; a check from
+        # the run names nix-eval-jobs, its own wallMs its eval seconds (evs), the run's wall time only in
+        # NIXOS_QA_TIMES; a check evaluated alone names none.
         drvpath() {
           local s=''${1#checks.} o out node
           o=''${s#*.}
@@ -1859,7 +1863,7 @@ in
       task "Decrypt-check wifi credentials (skips without an age key)" secretsVerify;
     "nixos:nvim-check" = task "Build lenovo's nvim and start the generated config headless" nvimCheck;
     "nixos:flake-check" =
-      task "The flake check over all systems, one output per nix process (the checks but the deploy pairs in one nix-eval-jobs run): builds every x86 host, evaluates the Pis" flakeCheck;
+      task "The flake check over all systems, a deploy pair per nix process, the other checks in one nix-eval-jobs run: builds every x86 host, evaluates the Pis" flakeCheck;
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:ollama-portforward-test" =
