@@ -132,9 +132,9 @@ Composable role modules assigned per host in `flake-modules/hosts.nix`:
 - **base**: required on every host (enforced by assertion); imports the `modules/core/` baseline (not `wifi`, `no-suspend`), the deploy-rs target and the native-otel relay
 - **laptop**: laptop power (power-profiles-daemon, upower), tray and touchpad; imports `wifi` and the thermal module
 - **homelab-agent**: never-suspending fleet host that is not the control host; disables sleep/suspend, ModemManager and Nix trust for the login user
-- **homelab-server** — the control host (lenovo); turns on dns (with TLS), acme, ntfy and the rebuild trigger, and
+- **homelab-server**: the control host (lenovo); turns on dns (with TLS), acme, ntfy and the rebuild trigger, and
   imports AdGuard Home, tailscale and the alerting watchdog
-- **runtime-host** — headless worker host, msi-ms7758, asus-b460m and acer-swift, running the declared nspawn developer environments
+- **runtime-host**: headless worker host, msi-ms7758, asus-b460m and acer-swift, running the declared nspawn developer environments
   (`sam.workers`, docs/nspawn-workers.md): the run credential, no Stylix outside a
   desktop specialisation, and nix-gc / nix-optimise that wait for a synchronised clock
   (`systemd-time-wait-sync`), never catch up at boot and run one at a time

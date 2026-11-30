@@ -1,5 +1,4 @@
-{ ... }:
-{
+_: {
   imports = [
     ./base.nix
     ../core/no-suspend.nix

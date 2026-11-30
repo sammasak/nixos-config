@@ -50,6 +50,7 @@ in
   systemd = {
     # Without this unit time-sync.target is reached on an unsynchronised clock and a reset RTC fires every calendar timer when NTP steps it.
     additionalUpstreamSystemUnits = [ "systemd-time-wait-sync.service" ];
+
     services = {
       systemd-time-wait-sync.wantedBy = [ "sysinit.target" ];
 
