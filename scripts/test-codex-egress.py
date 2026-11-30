@@ -30,7 +30,7 @@ P = gate_probe.section("codex-egress")
 login = P["login"]
 TOKEN = "eyJhbGciOiJub25lIn0.c2VjcmV0LXRva2Vu.c2ln"  # never printed by a helper
 ACCOUNT = "acct-0000-secret"
-ODD = ["/V1/responses", "/v1/RESPONSES", "/v1//responses", "/v1/%72esponses", "/v1/./responses", "/v1/x/../responses", "/v1/x%2f..%2fresponses", "/v1/x\\..\\responses"]
+ODD = ["/V1/responses", "/v1//responses", "/v1/%72esponses", "/v1/./responses", "/v1/x/../responses", "/v1/x%2f..%2fresponses", "/v1/x\\..\\responses"]
 
 
 def free_port():
@@ -156,7 +156,7 @@ def check_route():
                 ("GET", "/v1/models", {}, 403), ("POST", "/v1/chat/completions", {}, 403), ("POST", "/v1/responses/compact", {}, 403),
                 ("POST", "/v1/alpha/search", {}, 403), ("GET", "/v1/responses", {}, 403), ("POST", "/backend-api/codex/responses", {}, 403),
                 ("POST", "/v1/../backend-api/codex/analytics-events/events", {}, 403),
-                *[("POST", path, {}, 403) for path in ODD],
+                *[("POST", path, {}, 403) for path in ODD + ["/v1/RESPONSES"]],
             ]:
                 status, _ = request(port, method, path, headers, b"{}" if method == "POST" else b"")
                 if status != want_status:
