@@ -13,7 +13,7 @@ let
       lib.concatMap (
         n:
         let
-          m = builtins.match "([a-z0-9-]+)[.]sammasak[.]dev" n;
+          m = builtins.match "([a-z0-9-]+)[.]${lib.escapeRegex edge.sam.fleet.domain}" n;
         in
         if m == null then [ ] else m
       ) (lib.attrNames edge.services.caddy.virtualHosts)
@@ -52,9 +52,6 @@ in
 {
   x86Checks.app-manifest =
     { pkgs, ... }:
-    # an edge.nix domain other than facts.nix's leaves no names, and every edge collision would pass
-    assert lib.assertMsg (hostFacts.edgeNames != [ ])
-      "app-manifest-check: the edge serves no name under lib/app-manifest/facts.nix's domain; has edge.nix's moved?";
     pkgs.runCommand "app-manifest"
       {
         nativeBuildInputs = [

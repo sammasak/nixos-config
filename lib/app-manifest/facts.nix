@@ -13,8 +13,6 @@ let
 in
 {
   inherit hosts edgeNames forwardAuth;
-  inherit (fleet) edge edgeMetrics;
-  # edge.nix's domain; a rename leaves edgeNames empty, which the flake check refuses
-  domain = "sammasak.dev";
+  inherit (fleet) edge edgeMetrics domain;
   secrets = lib.genAttrs hosts (h: secrets.${h} or [ ]);
 }

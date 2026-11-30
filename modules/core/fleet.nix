@@ -4,6 +4,7 @@
 { lib, ... }:
 let
   inherit (lib) mkOption types;
+  domain = "sammasak.dev";
   ipv4 = types.strMatching "[0-9]{1,3}([.][0-9]{1,3}){3}";
   hostName = fleet: types.enum (lib.attrNames fleet.hosts);
   endpointType =
@@ -259,11 +260,19 @@ in
         };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
-          description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (prometheus.nix probes that). The outside names, <site>.sammasak.dev through the edge and Authentik, are edge.nix's.";
+          description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (prometheus.nix probes that). The outside names are sites.";
+        };
+        domain = mkOption {
+          type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
+          description = "The public domain: the edge serves each of sites as <site>.<domain> under one wildcard certificate.";
+        };
+        sites = mkOption {
+          type = types.listOf (types.strMatching "[a-z0-9-]+");
+          description = "The names edge.nix serves as <site>.<domain>, each through Caddy on the edge with its own auth; black-pi's Prometheus probes every one.";
         };
         edge = mkOption {
           type = types.str;
-          description = "networking.hostName of the host that serves *.sammasak.dev (edge.nix): the DNS rewrite and the OTLP relay.";
+          description = "networking.hostName of the host that serves *.<domain> (edge.nix): the DNS rewrite and the OTLP relay.";
         };
         # by LAN address: a page must not need acer's Caddy
         ntfy = endpoint fleet.config "ntfy server every host pages";
@@ -332,7 +341,17 @@ in
       loki
       edgeMetrics
       ;
-    zone = "fleet.sammasak.dev";
+    inherit domain;
+    zone = "fleet.${domain}";
+    sites = [
+      "auth"
+      "chat"
+      "grafana"
+      "herman"
+      "llm-gateway"
+      "ntfy"
+      "otlp"
+    ];
     gateway = "192.168.10.1";
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
@@ -487,7 +506,7 @@ in
       {
         host = edge;
         port = 443;
-        why = "Caddy, the edge: every *.sammasak.dev site, each with its own auth.";
+        why = "Caddy, the edge: every *.${domain} site, each with its own auth.";
       }
       {
         host = edge;

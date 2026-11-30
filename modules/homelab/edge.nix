@@ -26,7 +26,7 @@ let
         )).listen.metrics;
     worker = config.systemd.services.authentik-worker.environment.AUTHENTIK_LISTEN__METRICS;
   };
-  domain = "sammasak.dev";
+  inherit (config.sam.fleet) domain;
   caddy = config.services.caddy;
   # every name Caddy serves or ACME certifies, in sam.fleet.zone: a route or certificate would reach the inside names
   # from wherever the edge is reachable, without Authentik
@@ -198,6 +198,10 @@ in
   };
 
   assertions = [
+    {
+      assertion = lib.attrNames sites == lib.sort lib.lessThan config.sam.fleet.sites;
+      message = "modules/homelab/edge.nix serves ${toString (lib.attrNames sites)}, but sam.fleet.sites is ${toString config.sam.fleet.sites}: black-pi probes sam.fleet.sites.";
+    }
     {
       # lenovo's *.sammasak.dev rewrite and every OTLP relay send here by sam.fleet.edge
       assertion = config.networking.hostName == config.sam.fleet.edge;

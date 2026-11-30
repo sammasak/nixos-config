@@ -144,7 +144,7 @@ follows), the `just deploy` pattern, its known-hosts key and sops recipient
 Use modules + roles, not ad-hoc host edits.
 
 1. Create a module in `modules/<domain>/<service>.nix`. Most homelab modules are on wherever they are imported
-   (`modules/homelab/monitoring/grafana.nix`); give it an enable option (`mkEnableOption` + `mkIf`) only when a role
+   (`modules/homelab/edge.nix`); give it an enable option (`mkEnableOption` + `mkIf`) only when a role
    or several hosts switch it (`modules/homelab/ntfy.nix`). Copy the one of the same shape.
 2. A port another fleet host calls is a `sam.fleet.listeners` entry in `modules/core/fleet.nix` (host, port, the
    calling hosts in `from`), and the module takes its port from that entry; anything open wider is
