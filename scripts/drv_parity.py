@@ -132,12 +132,13 @@ def locks(heavy: bool, waits: list[float]) -> Iterator[None]:
 
 
 def nix_error(stderr: str, returncode: int) -> str:
-    """nix's last error, a bare `error:` joined to the message under it (a NixOS assertion's `Failed assertions:`),
-    after each failed build's own error (an IFD's dependency, its log lines kept); the traces dropped."""
+    """nix's last error, a bare `error:` joined to its next line (`Failed assertions:`), after each failed build's error
+    and log (an IFD's dependency), traces dropped; else its last line and status; a signal kill always named."""
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
     starts = [i for i, line in enumerate(lines) if line.startswith("error:")]
+    status = f"killed by signal {-returncode}" if returncode < 0 else f"exit {returncode}"
     if not starts:
-        return f"{lines[-1]} (exit {returncode})" if lines else f"exit {returncode}"
+        return f"{lines[-1]} ({status})" if lines else status
     first, *rest = lines[starts[-1]:]
     if first == "error:" and rest:
         first, *rest = [f"error: {rest[0]}", *rest[1:]]
@@ -146,7 +147,8 @@ def nix_error(stderr: str, returncode: int) -> str:
         if lines[i].startswith(("error: Cannot build", "error: builder for")) and lines[i] != first:
             noise = ("building '", "warning:")
             builds.setdefault(lines[i], [line for line in lines[i:j] if not line.startswith(noise)])
-    return "\n".join([*itertools.chain.from_iterable(builds.values()), first, *rest])
+    killed = [f"({status})"] if returncode < 0 else []
+    return "\n".join([*itertools.chain.from_iterable(builds.values()), first, *rest, *killed])
 
 
 def nix_eval(work: pathlib.Path, heavy: bool, attr: str, apply: str | None = None) -> Eval:

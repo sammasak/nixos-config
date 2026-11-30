@@ -385,7 +385,10 @@ said = dp.nix_error("error: Cannot build 'a'.\n> a log\nerror: Cannot build 'a'.
 check(said == "error: Cannot build 'a'.\n> a log\nerror: b",
       f"a failed build said twice by nix is said once ({said!r})")
 said = dp.nix_error("warning: ignoring untrusted flake configuration setting 'x'.\nPass --accept-flake-config\n", -9)
-check(said == "Pass --accept-flake-config (exit -9)", f"a nix killed before any error names its exit status ({said!r})")
+check(said == "Pass --accept-flake-config (killed by signal 9)", f"a nix killed before any error names it ({said!r})")
+said = dp.nix_error("error: Cannot build 'x'.\n> log\n", -9)
+check(said == "error: Cannot build 'x'.\n> log\n(killed by signal 9)",
+      f"a nix killed after an error names it ({said!r})")
 
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)
