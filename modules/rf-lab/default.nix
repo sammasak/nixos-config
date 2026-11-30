@@ -308,6 +308,13 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = lib.elem "rf-lab" config.sam.profile.roles;
+        message = "sam.rfLab.enable needs role rf-lab in this host's flake-modules/hosts.nix entry.";
+      }
+    ];
+
     environment.systemPackages =
       (with pkgs; [
         iw
