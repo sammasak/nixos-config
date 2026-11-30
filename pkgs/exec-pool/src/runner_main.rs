@@ -332,7 +332,8 @@ impl Runner {
     }
 
     /// `dev-env-reset@<slot>`, tried [`RESET_TRIES`] times; the last refusal. Its refusal for a running agent ends
-    /// the unit active, by its `SuccessExitStatus`, so a start that succeeded is read back by its main status.
+    /// the unit inactive, not failed, by its `SuccessExitStatus`, so a start that succeeded is read back by its main
+    /// status.
     fn reset(unit: &str) -> Result<(), String> {
         let mut last = String::new();
         for try_ in 1..=RESET_TRIES {

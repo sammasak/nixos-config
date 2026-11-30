@@ -1134,8 +1134,9 @@ in
       # its agent runs or a clone in it holds work that is not pushed (retire it to discard that on purpose).
       systemd.services."dev-env-reset@" = {
         description = "Reset developer environment %i to a fresh home";
-        # a refusal for a running agent ends the unit active, not failed: a deploy restarts the slots' runners, whose
-        # resets race the agent, and the post-deploy check fails a host with a failed unit. Any other exit still fails it.
+        # a refusal for a running agent ends the unit inactive, not failed: a deploy restarts the slots' runners,
+        # whose resets race the agent, and the post-deploy check fails a host with a failed unit. Any other exit still
+        # fails it.
         serviceConfig = {
           Type = "oneshot";
           SuccessExitStatus = toString resetExitAgentRunning;
