@@ -292,6 +292,17 @@ let
       lokiUrl = acer.sam.fleet.loki.url;
     };
 
+    # each host's cleanup-hm-backups script (modules/core/automation.nix): an x86 host's realised to run, a Pi's
+    # (aarch64) only as text, its store paths unrealised
+    hm-backups =
+      let
+        script = h: h.config.systemd.services.cleanup-hm-backups.script;
+      in
+      {
+        run = lib.mapAttrs (_: script) (lib.filterAttrs (_: h: h.pkgs.stdenv.hostPlatform.isx86_64) hosts);
+        text = lib.mapAttrs (_: h: builtins.unsafeDiscardStringContext (script h)) hosts;
+      };
+
     # the work-hours power windows (modules/core/power-schedule.nix): the rendered units per host and the seeded failures
     power-schedule =
       let

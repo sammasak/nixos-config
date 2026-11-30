@@ -28,8 +28,11 @@ in
       User = username;
     };
     enableStrictShellChecks = true;
+    # -exec, not -delete: -delete implies -depth, under which find refuses -prune.
+    # The podman store's subuid-owned dirs are unreadable to the user and fail the walk.
     script = ''
-      ${pkgs.findutils}/bin/find "$HOME" -name "*.backup" -type f -mtime +7 -delete
+      ${pkgs.findutils}/bin/find "$HOME" -path "$HOME/.local/share/containers" -prune \
+        -o -name "*.backup" -type f -mtime +7 -exec ${pkgs.coreutils}/bin/rm -- {} +
       echo "Cleaned up home-manager backups older than 7 days"
     '';
   };
