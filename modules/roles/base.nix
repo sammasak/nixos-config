@@ -19,6 +19,7 @@
     ../core/fonts.nix
     ../core/sops.nix
     ../core/resource-hygiene.nix
+    ../core/kernel-hardening.nix
     ../core/memory-budget.nix
     ../core/store-cache.nix
     ../core/store-upload.nix
