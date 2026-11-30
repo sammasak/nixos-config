@@ -1319,7 +1319,9 @@ let
         unset GATE_PROBE
         owed=
         gates="${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}"
-        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${lib.concatMapStringsSep " " lib.getExe tests}"; }
+        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${
+          lib.concatMapStringsSep " " lib.getExe tests
+        }"; }
         full_gate() {
           local n=''${1##*/test-} py
           n=''${n%.*}
