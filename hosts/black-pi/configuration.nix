@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, ... }:
 {
   imports = [
     ./hardware-configuration.nix
@@ -36,14 +36,10 @@
   };
   sam.hostSecrets.enable = true;
 
-  # The 29 GB SD card also holds the observability volumes; min-free makes nix GC itself during builds.
-  nix.settings.min-free = 3 * 1024 * 1024 * 1024;
+  # The 29 GB SD card also holds the observability volumes.
   nix.settings.max-free = 8 * 1024 * 1024 * 1024;
-  services.journald.settings.Journal.SystemMaxUse = lib.mkForce "200M";
+  services.journald.settings.Journal.SystemMaxUse = "200M";
 
   # nodejs/neovim/herdr build on the Pi (aarch64 cache misses); 4x4 threads OOM it.
-  nix.settings = {
-    max-jobs = 1;
-    cores = 2;
-  };
+  nix.settings.cores = 2;
 }

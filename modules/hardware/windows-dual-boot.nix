@@ -25,7 +25,7 @@ in
     mirroredBoots = lib.mkForce [
       {
         path = "/boot-nix";
-        efiSysMountPoint = "/boot";
+        inherit (config.boot.loader.efi) efiSysMountPoint;
         devices = [ "nodev" ];
       }
     ];
