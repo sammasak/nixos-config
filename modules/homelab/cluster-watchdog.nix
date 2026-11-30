@@ -8,9 +8,10 @@
 
 let
   ntfyUrl = "http://localhost:${toString config.sam.fleet.ntfy.port}/homelab-watchdog";
-  blackPi = config.sam.fleet.hosts.black-pi.address;
-  prometheus = "http://${blackPi}:9090";
-  alertmanager = "http://${blackPi}:9093";
+  inherit (config.sam.fleet) hosts listeners;
+  url = l: "http://${hosts.${l.host}.address}:${toString l.port}";
+  prometheus = url listeners.prometheus;
+  alertmanager = url listeners.alertmanager;
 in
 {
   config = {

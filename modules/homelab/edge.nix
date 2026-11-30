@@ -10,7 +10,12 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) hosts ntfy edgeMetrics;
+  inherit (config.sam.fleet)
+    hosts
+    ntfy
+    edgeMetrics
+    listeners
+    ;
   # Authentik's server and worker metrics listeners, on loopback (authentik.nix); black-pi reaches them through the
   # metrics site below
   authentikMetrics = {
@@ -39,8 +44,7 @@ let
     )
   );
   adminSocket = "unix//run/caddy/admin.sock|0200";
-  # the native server and its embedded outpost (authentik.nix)
-  authentik = "127.0.0.1:9000";
+  authentik = "127.0.0.1:${toString config.homelab.authentik.port}";
   # the only OTLP pushers: each host's native-otel-relay, and black-pi's blackbox probe
   otlpSources = map (h: h.address) (lib.attrValues hosts);
   # Authentik's embedded outpost labels its metrics with the Host it gets (X-Forwarded-Host first), and any client can
@@ -65,14 +69,14 @@ let
     grafana = ''
       route {
         import authentik
-        reverse_proxy ${hosts.black-pi.address}:3000
+        reverse_proxy ${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}
       }
     '';
-    # the gateway's API listener (llm-gateway.nix); /v1 alone, as the ingress served
+    # /v1 alone, as the ingress served
     llm-gateway = ''
       @api path /v1 /v1/*
       handle @api {
-        reverse_proxy 127.0.0.1:8081
+        reverse_proxy 127.0.0.1:${toString listeners.gateway-api.port}
       }
       handle {
         respond 404
@@ -204,6 +208,10 @@ in
       # lenovo's *.sammasak.dev rewrite and every OTLP relay send here by sam.fleet.edge
       assertion = config.networking.hostName == config.sam.fleet.edge;
       message = "modules/homelab/edge.nix runs on ${config.networking.hostName}, but sam.fleet.edge is ${config.sam.fleet.edge}: the DNS rewrite and the OTLP relays would point at the wrong host.";
+    }
+    {
+      assertion = listeners.gateway-api.host == config.networking.hostName;
+      message = "modules/homelab/edge.nix: llm-gateway.${domain} proxies to the gateway-api listener on loopback, but sam.fleet.listeners.gateway-api.host is ${listeners.gateway-api.host}.";
     }
     {
       # the firewall admits its `from` (black-pi) there: sam.fleet.listeners.edge-metrics, modules/core/network.nix
