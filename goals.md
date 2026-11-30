@@ -6,280 +6,287 @@
 >
 > "with best quality"
 >
+> "We need stronger clean code and minimal code comment enforcement"
+>
 > The owner, 30 Nov 2026.
 
-The queue below follows that order: four topics, in four sections, then what is off the radar. The direction it
-serves is still [vision.md](vision.md), its four parts: (1) a platform, (2) an agent runtime trusted with long work,
-(3) a system that tells us whether it got better, (4) local inference that earns its place. Realigned on 30 Nov 2026
-against the owner's order and the open and recently updated issues and pull requests in sammasak/nixos-config
-(everything updated since 28 Nov) and paddock, read with `gh api` (REST; the pool's proxy refuses GraphQL and
-search). What shipped before 27 Nov is in git history and the closed issues.
+Four topics in the owner's order, then what is off the radar, what is proposed to close, and the gaps against
+[vision.md](vision.md). Realigned on 30 Nov 2026 (about 12:00 CET) against every open issue and pull request in
+sammasak/nixos-config, the fork sammasak/paddock and sammasak/skills, and everything closed or merged since 28 Nov.
+Each open nixos-config issue and pull request appears exactly once below. What shipped before 30 Nov is in git
+history and the closed issues.
 
 ## Rules of the road
 
-- Iterate, do not perfect: each item is one small change that fixes a pain we have now. Only a finding that makes a
-  change unsafe, or means it does not fix the problem, blocks a merge; the rest go on a follow-up list.
-- One priority queue, no calendar. The owner's order sets the sections: nixos-config, then paddock, then the agent
-  runtime, then nix "k8s". Inside a section, breaks first (an alert firing with no cause, a host off main, DNS),
-  then the item that has waited longest (oldest issue), so no topic starves. An urgent break (DNS, data at risk)
-  jumps the queue.
-- Slots go to #295 lane briefs first, then Paddock code lanes, then the agent runtime; nothing outside the four
-  topics is started.
-- The #295 quality bar: every reviewer finding is fixed or answered, the exact head has an independent 9/10 with each
-  of the five criteria at 8 or more, and the PR body carries parity evidence for all six hosts.
-- The modernization under [#295](https://github.com/sammasak/nixos-config/issues/295) is the top item until its
-  inventory reads done. Breaks (DNS, data at risk, a host off main) still jump it; everything else in the queue keeps
-  its order below it.
-- No dedicated benchmarks. Ship behind a switch scoped to one host, slot or model and compare on the running system.
-- Every queued item names its issue or pull request, the host it needs and one line of "done when".
-- Pull requests ship on the session's narrow check on its own head, an independent 9/10 review of that head and a
-  textually clean merge; nobody re-runs a merge check on current main. The scheduled gate on acer (three runs a day)
-  is the backstop, and a clash between two clean merges costs one fix-forward pull request.
-- Review is sized by risk (skills#175): only credentials, the pool runner, firewall rules and listeners get the
+- One queue, no calendar. Sections follow the owner's order. Inside a section: breaks first (an alert firing with no
+  cause, a host off main, DNS), then the order of the list. An urgent break (DNS, data at risk) jumps everything.
+- Slots go to #295 first, then Paddock, then the agent runtime. Nothing outside the four topics is started; a session
+  already running on one finishes and ships. The pool claims higher priority first, so #295 sessions start at
+  priority 9.
+- Iterate, do not perfect. Only "unsafe" or "does not fix the problem" blocks a merge outside #295; other findings
+  become follow-ups.
+- The #295 bar (stricter, it overrides the line above for #295 PRs):
+  - every host's toplevel drvPath, all six, in the PR body for base and head (`just drv-parity origin/main HEAD`);
+    a PR that moves a host names it and why and is deployed and checked;
+  - every reviewer finding fixed or answered in the PR;
+  - an independent 9/10 on the exact head, each of the five criteria (correctness, readability, simplicity,
+    reusability, maintainability) at 8 or more;
+  - the review ends with a whole-unit table, and only that whole-unit grade sets the unit's inventory row;
+  - comment lines per touched file do not rise, and touched files have zero statix and deadnix findings.
+- Pull requests ship on the session's narrow check on its own head, an independent 9/10 on that head and a clean
+  merge. The scheduled gate on acer (three runs a day) is the backstop; a clash costs one fix-forward PR.
+- Review is sized by risk (skills#175): credentials, the pool runner, firewall rules and listeners get the
   orchestrated review.
-- "40 min build time is crazy": a gate that long is a defect to fix (Check tuning), not a cost to accept.
-  "anytime a worker builds something it should be put into the cache".
-- Work is dispatched as pool sessions (`exec-pool start`, then `exec-pool send`), never to Herdr panes. The one
-  exception is the agent `paddock` on asus, which needs the GPU.
-- Prefer upstream nixpkgs modules and built-in features over home-made services.
-- Owner gates: only what no agent can do (physical access, a real-terminal sudo, money, an account-level
-  credential, an approval the owner reserved). Those are under "Only the owner can do" and nowhere else.
+- "40 min build time is crazy": a long gate is a defect (Check tuning), not a cost. "anytime a worker builds
+  something it should be put into the cache".
+- Work is dispatched as pool sessions (`exec-pool start`, then `exec-pool send`); the one exception is the agent
+  `paddock` on asus, which needs the GPU.
+- Upstream nixpkgs modules and built-in features before home-made services.
+- Owner gates are only what no agent can do; they are listed under "Only the owner can do" and nowhere else.
 
 ### Night mode
 
 - Night is for shipping: "focus on shipping and not so much on small regressions during night". A red gate step is
   one queued item, not an urgent break.
-- msi and asus are off 21:00 to 08:30 CET and are never woken; acer and lenovo keep working the queue at night.
-- acer deploys are batched at night (about 02:30 or 07:30 CET), when slots are fewest: a deploy build beside four
-  busy slots caused eight memory kills on 26 Nov (#827).
+- msi and asus are off 21:00 to 08:30 CET and are never woken; acer and lenovo keep working at night.
+- acer deploys are batched at night (about 02:30 or 07:30 CET): a deploy build beside four busy slots caused eight
+  memory kills on 26 Nov (#827).
 
 ## 1. nixos-config
 
-### Modernization (#295)
+End goal: one modular configuration where a host reads as a short list of capabilities and every module earns an
+independent 9/10 (vision.md, "1. A platform, not a pile of hosts"). The record is
+[docs/modernization.md](docs/modernization.md) (the same text is the body of
+[#295](https://github.com/sammasak/nixos-config/issues/295)): inventory, lanes A to D, start order. Not repeated here.
 
-The charter is the coordinator's comment of 30 Nov on #295; the inventory there is the record. Its lanes A to D and
-the 52 plus 1 PRs (PR 1 is the parity command, brief 275) are in [docs/modernization.md](docs/modernization.md).
-Inventory rows at 9 or more: not yet counted, out of 175, until the first batch merges; from then on the count is
-taken from the independent review of each merged head. In flight on 30 Nov: PR 1 as
-[#989](https://github.com/sammasak/nixos-config/pull/989), and C1 and B6 as
-[#992](https://github.com/sammasak/nixos-config/pull/992) and [#993](https://github.com/sammasak/nixos-config/pull/993),
-all three open. Working rules:
+Rows at 9 or more: **0 of 175**.
 
-- Small PRs, one module or one cohesive group each; sessions in flight touch disjoint paths.
-- "Strictly passing": a refactor PR shows every host's toplevel drvPath unchanged between base and head, listing
-  each host and both paths' hashes. A PR that changes a drvPath names every changed host and why, and is deployed
-  and checked like any other change. The session's narrow check and an independent 9/10 on the exact head, as always.
-- No new framework or abstraction without a demonstrated benefit written in the PR: flake-parts, a dendritic
-  layout and the like are judged on the inventory's evidence, not adopted by default.
-- Each merged PR updates its inventory row on #295 (grade, remaining deficiencies).
+Done 30 Nov: inventory and plan [#988](https://github.com/sammasak/nixos-config/pull/988); D1
+[#995](https://github.com/sammasak/nixos-config/pull/995); C1 [#1002](https://github.com/sammasak/nixos-config/pull/1002)
+(superseded #992); B1 [#1000](https://github.com/sammasak/nixos-config/pull/1000); C3
+[#1001](https://github.com/sammasak/nixos-config/pull/1001); A3
+[#1003](https://github.com/sammasak/nixos-config/pull/1003); claude-code whole-unit row 6/10
+[#998](https://github.com/sammasak/nixos-config/pull/998); D11 read on #295; goals.md
+[#996](https://github.com/sammasak/nixos-config/pull/996). All drvPath none, so no deploy owed.
 
-### Queue, in pick-up order
+Next, in order:
 
-| # | Issue or PR | Host | Done when | Serves |
-|---|-------------|------|-----------|--------|
-| 1 | [#295](https://github.com/sammasak/nixos-config/issues/295) modernization | acer, msi by day | every module has an independent 9/10 or better review, hosts read as a short list of capabilities, the folder layout and conventions are documented in one page | 1, a platform |
-| 2 | [#624](https://github.com/sammasak/nixos-config/issues/624) | none | each firing alert has a delivered receipt with its cause; the investigations of 27 and 28 Nov that ended "no report after 180 minutes" get a reason | 3, alerts are few and say what to do |
-| 3 | [#835](https://github.com/sammasak/nixos-config/issues/835), draft PR [#918](https://github.com/sammasak/nixos-config/pull/918) | acer | the full gate stays well under 40 min (25.8 on 29 Nov, 123 on 27 Nov) and every worker build lands in the cache; [#991](https://github.com/sammasak/nixos-config/pull/991) (one nix-eval-jobs run for the checks but the deploy pairs) merged on 30 Nov, so #918 fits acer's budget or is closed | 3, no long test rituals |
-| 4 | [#837](https://github.com/sammasak/nixos-config/issues/837) | acer | the next scheduled run records `step=check-tuning result=pass` (Loki read bounded at 90 s since [#985](https://github.com/sammasak/nixos-config/pull/985)) and Check tuning below is refreshed from its table; then close | 3, where time went |
-| 5 | [#966](https://github.com/sammasak/nixos-config/issues/966) | acer | the first test-changing pool session records its selected runtime check (head, backend, host, minutes) or marks it owed; source shipped in #970 | 3, no long test rituals |
-| 6 | draft PR [#969](https://github.com/sammasak/nixos-config/pull/969), [#965](https://github.com/sammasak/nixos-config/issues/965), [#967](https://github.com/sammasak/nixos-config/issues/967) | acer | `post-deploy-check-nspawn` builds on an admitted builder with all five assertions, a red control and cleanup, and its cost beside the VM check; else the draft closes and the VM check stays | 3, cheaper checks |
-| 7 | Owed deploys (below) | msi, asus | msi-ms7758 and asus-b460m run current main with a clean post-deploy check; then asus's RGB lights read off after its next 21:00 power-off ([#949](https://github.com/sammasak/nixos-config/pull/949) and [#987](https://github.com/sammasak/nixos-config/pull/987), both merged) | 1, the platform runs what main says |
-| 8 | [#14](https://github.com/sammasak/nixos-config/issues/14) | lenovo | AdGuard's scoped DNS ports (#878) answer a tailnet query and refuse one from outside; then close it. Oldest open issue (3 Oct) | "DNS stays up" |
+| # | Issue or PR | Done when |
+|---|-------------|-----------|
+| 1 | [#989](https://github.com/sammasak/nixos-config/pull/989) parity command (PR 1) | merged; #295 body section 5 gets the acer time (100 to 114 s per cold tree) and the exit codes |
+| 2 | #295 enforcement (E rows; runs alone on the devenv.nix lint section) | comment-line ceiling per file as a ratchet, statix and deadnix hooks on touched files, CLAUDE.md comment policy shortened; baseline 3094 comment lines, 112 statix and 2 deadnix findings (main 9e422031) |
+| 3 | #295 workers safety PR (from the 30 Nov whole-unit review of modules/workers/default.nix, 5/10) | the host user's private SSH key cannot be bound into an instance with no GitHub repos by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
+| 3a | [#994](https://github.com/sammasak/nixos-config/pull/994) A1, [#993](https://github.com/sammasak/nixos-config/pull/993) B6 and [#999](https://github.com/sammasak/nixos-config/pull/999) D9 | each merged at the #295 bar, its rows updated |
+| 4 | [#1007](https://github.com/sammasak/nixos-config/pull/1007) #295 tracker: a comment and dead-code sweep row per lane, totals in the header | docs/modernization.md and the #295 body agree |
+| 5 | #295 C3 follow-up: docs/shipping.md lines 114 and 115 | the sentence matches shipping-check after #1001 |
+| 6 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows filed on #295 on 30 Nov |
+| 7 | #295 next lane rows: B2, C8 (started 30 Nov); A2, B12, C9; then A5; A13 | start order in docs/modernization.md |
+| 8 | #295 claude-code rows D12, D19, D15, D20, D17, D13, D14, D16, D18 | one at a time after D9; the last triggers its whole-unit re-review |
+| 9 | #295 movers A7, B3, B4, C2, D2, D4; then the solo rows A4, B11, B17, D3, D10, C10 | one at a time, each deployed and checked |
+| 10 | #295 whole-unit deficiency reviews of the lowest-graded units | workers/default.nix done (5/10, 15 rows proposed); hosts/asus-b460m, desktop scripts, shipping-check.nix owed; their rows enter the tracker in one update |
 
-### Not now, because
+Kept beside #295 because each #295 PR leans on them:
 
-- [#968](https://github.com/sammasak/nixos-config/issues/968) (CUDA test on asus): gated on #965 and the nspawn pilot (6), and needs a free asus window.
-- [#964](https://github.com/sammasak/nixos-config/issues/964): a tracker; its slices are items 5 and 6 and skills #180 and #181 (off the radar).
-- [#973](https://github.com/sammasak/nixos-config/issues/973) (NixOS Facter): orchestration research; vision.md names no container orchestrator, and nix "k8s" has no scope yet.
-- [#600](https://github.com/sammasak/nixos-config/issues/600), [#491](https://github.com/sammasak/nixos-config/issues/491): milestone and epic; their work is items 2 to 4, 9, 20 and 21.
+| # | Issue | Done when |
+|---|-------|-----------|
+| 11 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed | the full gate stays well under 40 min and worker builds land in the cache; [#991](https://github.com/sammasak/nixos-config/pull/991) cut check evaluation from 1208 s to 699 s on msi |
+| 12 | [#837](https://github.com/sammasak/nixos-config/issues/837) check tuning | a scheduled run on acer (Loki read bounded since #985, deployed 30 Nov) records `step=check-tuning result=pass` and the table below is refreshed; then close |
+| 13 | [#624](https://github.com/sammasak/nixos-config/issues/624) actionable alerts | every firing alert has a delivered receipt with its cause; receipts proven on 27 Nov (#960) |
+| 14 | [#14](https://github.com/sammasak/nixos-config/issues/14) AdGuard scoped DNS ports (oldest, 3 Oct) | a tailnet client gets an answer and a source outside LAN and tailnet is refused (the live ruleset was read on 30 Nov); then close |
 
 ## 2. paddock
 
-The code lanes are the two upstream tracks on the fork: track 1, Nix support then plain devenv
-([paddock#32](https://github.com/sammasak/paddock/issues/32), "NOT OUR DEVENV-PLATFORM since this isnt ours!"); track
-2, MoE served from SSD ([paddock#33](https://github.com/sammasak/paddock/issues/33)). Every fork PR is reviewed by the
-rubric in [paddock#22](https://github.com/sammasak/paddock/issues/22); branches are cut from upstream main and kept up
-to date with it. Nothing is opened on truespar/paddock. The agent `paddock` on asus runs the GPU work.
+End goal: Paddock on asus serves real work for the fleet's agents, and its SSD-backed MoE streaming is good enough
+to contribute upstream (vision.md, "4. Local inference that earns its place"). Fork sammasak/paddock, upstream
+truespar/paddock. Every fork PR is graded by the rubric [paddock#22](https://github.com/sammasak/paddock/issues/22);
+branches are cut from upstream main. Nothing is filed upstream without telling the owner first.
 
-| # | Issue or PR | Host | Done when | Serves |
-|---|-------------|------|-----------|--------|
-| 9 | [#874](https://github.com/sammasak/nixos-config/issues/874) phase C, [#807](https://github.com/sammasak/nixos-config/issues/807) | asus | Paddock serves real Pi work: the GPU repro, baseline runs, then 20 local-lane tasks at a local share of 50 percent or more | 4, local models useful to the fleet |
-| 10 | paddock [#23](https://github.com/sammasak/paddock/issues/23) (track #32) | acer | flake packages on a branch from upstream main, built on acer with hashes matching asus's, the CUDA pack rebuilt bit-identical | 4, fit for upstream |
-| 11 | paddock PR [35](https://github.com/sammasak/paddock/pull/35), PR [38](https://github.com/sammasak/paddock/pull/38) (track #33) | acer | PR 35 (open) has 9/10 under rubric #22 on head `9c372bbd` with its GPU gates run on asus (30 Nov); its integration PR [39](https://github.com/sammasak/paddock/pull/39) into `asus/biggest-moe` is not mergeable yet (cut from upstream a10f501 with the inkling2 work). Draft PR 38's red engine test (677 pass, 1 fail) green or dropped | 4, MoE from SSD, fit for upstream |
-| 12 | paddock PR [34](https://github.com/sammasak/paddock/pull/34), [#37](https://github.com/sammasak/paddock/issues/37) | acer | PR 34 (open, 9/10 on head `c2262b91`, 26 Nov): the shared-expert fix stands alone on upstream v0.1.22 under rubric #22; the fork's active branches are reconciled with v0.1.22 (Inkling 2 Mini: no path on the RTX 3070, stopped) | 4, fit for upstream |
+Done 30 Nov: upstream v0.1.22 synced into `asus/biggest-moe` (PR 40); PR 35 (T2-1, 9/10) integrated as PR 41; PR 34
+(shared-expert fix, 9/10, upstream-ready on branch `upstream/fix-shexp-rowmajor-v2`) integrated as PR 42; Inkling 2
+Mini has no path on the RTX 3070 (paddock#37); the over-window Pi stop is a Pi limitation, not Paddock's (#874,
+30 Nov). In flight: a four-agent run on asus.
 
-Not now: paddock draft PRs [1](https://github.com/sammasak/paddock/pull/1), [2](https://github.com/sammasak/paddock/pull/2),
-[3](https://github.com/sammasak/paddock/pull/3), issues #24 to #31: the next steps of the two tracks, after 10 to 12.
-[#838](https://github.com/sammasak/nixos-config/issues/838) (122B, then 397B on asus): after Paddock serves real work (9).
+Next, in order:
+
+| # | Issue or PR | Done when |
+|---|-------------|-----------|
+| 1 | [#874](https://github.com/sammasak/nixos-config/issues/874) phase C | the four-agent result is posted; Paddock serves real Pi work |
+| 2 | [#807](https://github.com/sammasak/nixos-config/issues/807) local-model lane | 20 lane tasks on Paddock at a local share of 50 percent or more (gate below) |
+| 3 | paddock PR [34](https://github.com/sammasak/paddock/pull/34), PR [35](https://github.com/sammasak/paddock/pull/35) | the owner is told the upstream submissions are ready (34: v2 at 2c5bf23; 35: a clean v2 replay owed, base test failures attributed) |
+| 4 | [paddock#33](https://github.com/sammasak/paddock/issues/33) track 2: T2-2 [paddock#27](https://github.com/sammasak/paddock/issues/27) | the next track-2 PR at 9/10 under the rubric |
+| 5 | [paddock#32](https://github.com/sammasak/paddock/issues/32) track 1: T1-1 [paddock#23](https://github.com/sammasak/paddock/issues/23) | flake packages on a branch from upstream main, built on acer with hashes matching asus's |
+| 6 | [#838](https://github.com/sammasak/nixos-config/issues/838) biggest MoE (122B, then 397B) | after 1 and 2 |
+
+Not now: T1-2 and T1-3 (paddock#24, #25), T2-3 to T2-6 (paddock#28 to #31), fork draft PRs
+[1](https://github.com/sammasak/paddock/pull/1), [2](https://github.com/sammasak/paddock/pull/2),
+[3](https://github.com/sammasak/paddock/pull/3) (the code T2-2 to T2-5 split out of).
+
+### Quality gate for a local-model task
+
+All machine-checked, under 5 minutes, never taking the model's word: (1) a check prepared by a hosted agent fails on
+the base and passes on the head; (2) the check file is byte-identical to the prepared one; (3) only in-scope files, at
+most 60 changed lines; (4) the repository's fast lints pass; (5) one cheap hosted review that may only say "unsafe"
+or "does not fix the problem". Fail: one retry with the check's output; a second fail is rescued by a hosted agent. A
+model keeps the lane while its local share holds 50 percent or more after 20 tasks. `scripts/local-lane.py` runs it.
 
 ## 3. agent runtime
 
-The execution pool, its sessions and the Herdr surface.
+End goal: the execution pool, its sessions and the Herdr surface can be trusted with long work: one queue, slots
+without credentials, work that stops and continues on any host with its state in git (vision.md, "2. An agent
+runtime that can be trusted with long work").
 
-| # | Issue or PR | Host | Done when | Serves |
-|---|-------------|------|-----------|--------|
-| 13 | PR [#990](https://github.com/sammasak/nixos-config/pull/990) (merged 30 Nov), [#827](https://github.com/sammasak/nixos-config/issues/827) | acer | acer runs #990 (only three slots claim while the scheduled gate holds its marker, and a turn waiting it out is not cut by the step limits), and the next gate run on acer shows no `turn_timeout` | 2, long work survives the gate |
-| 14 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 8 (brief 257) | acer | a finished session whose branch has no pull request is flagged on the pool's session report | 2, agents stay visible |
-| 15 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 9 | acer | the v0.1 acceptance script runs in a VM and prints PASS, FAIL or UNTESTED per criterion | 2, a runtime trusted with long work |
-| 16 | [#898](https://github.com/sammasak/nixos-config/issues/898) | acer | devenv's state is kept per slot across turns, so a turn's first warm-up is warm (the 30 Nov reading: the Nix caches alone did not move it); or #898 closes with that note | 2, long work on any slot |
-| 17 | [#903](https://github.com/sammasak/nixos-config/issues/903), #827 | acer | memory pressure lands on the slot that grows, not on the shared 9 GiB slice; kills per busy hour on acer fall (10 in the night of 26 to 27 Nov) | 2, long work survives |
-| 18 | Pool quarantine and drain, no open issue ([#654](https://github.com/sammasak/nixos-config/issues/654) closed) | acer, msi | a quarantined slot (ExecPoolSlotQuarantined, including `dock-busy`) is cleared by its runbook in docs/alert-runbooks.md, and a deploy's drain ends inside its bound (#952); a case that does not gets an issue before any work | 2, slots come back |
-| 19 | draft PR [#972](https://github.com/sammasak/nixos-config/pull/972), [#971](https://github.com/sammasak/nixos-config/issues/971) | acer | a Codex session parks and resumes the same native session on another slot through a live canary, with the checkpoint criterion of 29 Nov settled on #971 | 2, work continues on any host |
-| 20 | [#625](https://github.com/sammasak/nixos-config/issues/625) | acer | Shunt kept or removed on acer pool1 from its per-arm cost and turn series (the 2 Dec decision) | 3, judged on the running system |
-| 21 | [#806](https://github.com/sammasak/nixos-config/issues/806) | acer | report, SQL and dashboard agree on the deployed generation for unpriced, mixed and zero-priced sessions (#955); the ledger reads per model and agent | 3, where money went |
+Done 30 Nov: three slots claim while the scheduled gate runs ([#990](https://github.com/sammasak/nixos-config/pull/990)),
+one nix-eval-jobs run for the flake check (#991), a refused reset no longer fails the unit (#980), a stamp hit
+recorded as a skipped warm-up (#978); acer and msi run them since their 30 Nov deploys. In flight:
+#997 (#646 finding 8).
 
-Not now: [#834](https://github.com/sammasak/nixos-config/issues/834), skills
-[#167](https://github.com/sammasak/skills/issues/167), [#168](https://github.com/sammasak/skills/issues/168): Shunt
-pilots for Codex and Pi; only after item 20 decides Shunt.
+Next, in order:
+
+| # | Issue or PR | Done when |
+|---|-------------|-----------|
+| 0 | [#1006](https://github.com/sammasak/nixos-config/issues/1006): unpushed work lost at a slot reset on 30 Nov | every path that resets a slot first pushes the tree to the session's wip ref or refuses, with a test on the lost-work case |
+| 1 | [#997](https://github.com/sammasak/nixos-config/pull/997) | a pushed session with no PR is flagged on the session report; merged and deployed |
+| 2 | #990 reading | the next scheduled gate on acer shows no `turn_timeout` |
+| 3 | [#1004](https://github.com/sammasak/nixos-config/issues/1004): msi `dev-env-reset@pool2` failed after the stop at a drain | the second reset at a drain succeeds or is refused without failing the unit |
+| 4 | [#1005](https://github.com/sammasak/nixos-config/issues/1005): acer pool1 quarantined by a foreign session's process | the alert names the session, and the slot comes back by its runbook |
+| 5 | [#903](https://github.com/sammasak/nixos-config/issues/903), [#827](https://github.com/sammasak/nixos-config/issues/827) | memory pressure stays in the slot that grows; the 120 s retry already works |
+| 6 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 9 | the v0.1 acceptance script runs in a VM and prints PASS, FAIL or UNTESTED per criterion |
+| 7 | [#653](https://github.com/sammasak/nixos-config/issues/653) slices 1 to 3 | the push filter is on for msi after one passed and one refused push on acer (slice 4 is the owner's) |
+| 8 | [#625](https://github.com/sammasak/nixos-config/issues/625) Shunt | kept or removed on acer pool1 from a full 24 h per-arm window after the 30 Nov acer deploy |
+| 9 | [#806](https://github.com/sammasak/nixos-config/issues/806) ledger | merged changes and cost per merged change read per agent and model |
+| 10 | [#971](https://github.com/sammasak/nixos-config/issues/971) Codex native resume | the harness exposes a whole-tree shutdown result, or the issue waits on upstream Codex |
 
 ## 4. nix "k8s"
 
 not started, no scope yet
 
-## Shipped last week (27 to 30 Nov)
-
-Closed on 30 Nov: [#879](https://github.com/sammasak/nixos-config/issues/879) (PR #976),
-[#626](https://github.com/sammasak/nixos-config/issues/626) (the 300K window rejected in #875) and
-[#825](https://github.com/sammasak/nixos-config/issues/825) (main `ccd37f0a` passed the full gate on 29 Nov).
-
-
-- Pool runtime: one-shot `gh`, bounded drain waits, past wakes refused, unknown cost (#950, #952, #954, #955, #961).
-- Alert receipts: ntfy publishes logged and shipped; a red fixed by a newer green is no fail (#956, #960, #963).
-- Gates: ruff in the fast set, Check tuning's table, runtime-assertion selection, main green again (#957 to #959, #970, #974).
-- Shunt: `shunt-metrics --worker` reads trashed homes (#962).
-- herman: the changelog gate's unmarked amendments (herman PR 90). skills: PR 184 (PR 169 is in the owner list).
-- 30 Nov: deploy evaluations in the nix-daemon's slice (#977), alert lines and HostBehindMain fixed (#979, #981, #984),
-  ruff on changed pkgs/ in the push fast set (#982), the #295 inventory and plan (#988), asus RGB off per device (#987),
-  one nix-eval-jobs run for the flake check (#991), three slots claim while the gate runs (#990).
-
-## Owed deploys and reads
-
-Order: msi and asus by day in their power window (08:30 to 21:00 CET), acer batched at night, lenovo when its pool
-or coordinator changes need it. A deploy of asus restarts `paddock.service` and resets the GPU power limit, so no
-asus deploy while the agent `paddock` measures.
-
-| Host | Running | Owed |
-|------|---------|------|
-| msi-ms7758 | `3ae473ac` (26 Nov) | a deploy of current main the next time it is on by day |
-| asus-b460m | `47278019` (26 Nov) | a deploy of current main the next time it is on by day, then the RGB power-off check of #949 (lights off after its 21:00 power-off) |
-| acer-swift | the pool runner of 26 Nov (per coordinator, not read here) | current main at the next night batch, which carries #990 (item 13) |
-| lenovo | `0bd1b958` (per coordinator, 26 Nov, not read here) | nothing queued that needs it |
-
-## Quality gate for a local-model task
-
-All machine-checked, under 5 minutes, and it never takes the model's word:
-
-1. A check prepared by a hosted agent fails on the base and passes on the head, run by the gate.
-2. The check file is byte-identical to the prepared one.
-3. The diff touches only the files in scope and at most 60 changed lines.
-4. The repository's fast lints pass.
-5. One cheap hosted review that may only say "unsafe" or "does not fix the problem".
-
-Fail: one retry with the check's output. Second fail: a hosted agent finishes it and the task counts as rescued.
-A model keeps the lane while its local share holds 50 percent or more after 20 tasks. `scripts/local-lane.py`
-runs it; llm-gateway's and herman's pre-push gates can still refuse Pi's own push (a `pool/*` skip is the owner's
-call). The next lane tasks are picked under #807 when asus serves a local model again (item 9).
+vision.md says "Services run as plain systemd units and nspawn containers. No container orchestrator." The first
+step when the topic opens: a one-page note on what nix "k8s" means within that line (declarative
+placement of units across hosts), with [#973](https://github.com/sammasak/nixos-config/issues/973) (NixOS Facter
+hardware facts) as its input.
 
 ## Check tuning
 
 Owner, 25 Nov: "keep count of how we can fine tune testing so that we can have some small and fast checks applied and
-only run long gates even less often". Per-step seconds sit in Loki's `{job="platform",kind="gate-step"}` records;
-`scripts/check-tuning.py` reads them and the scheduled gate writes its table (#959). "Caught" means a fix commit or
-pull request names the check as what failed. The full gate runs only as the scheduled gate (acer, three runs
-a day, when main moved) or `just full-gate`; `scripts/pool_merge_check.py` picks a session's narrow checks
-from its changed paths.
+only run long gates even less often". Per-step seconds are in Loki's `{job="platform",kind="gate-step"}`;
+`scripts/check-tuning.py` reads them and the scheduled gate writes its table (#959). "Caught" means a fix commit or PR
+names the check. The full gate runs only as the scheduled gate (acer, three a day when main moved) or
+`just full-gate`; `scripts/pool_merge_check.py` picks a session's narrow checks from its changed paths.
 
-Scheduled gate runs since the last realignment: 27 Nov 03:20 CET pass on `4fc17399` in 7401 s; 29 Nov red on
-`16b40fcb` in 3393 s on `fleet-contract-test` alone (fixed by #974); 29 Nov pass on `ccd37f0a` in 1540 s, with a
-manual `just full-gate` of the same head in 1516 s.
+Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`fleet-contract-test`, fixed by #974);
+29 Nov pass on `ccd37f0a` in 1540 s. 30 Nov: #991 cut the checks' evaluation from 1208 s to 699 s (one run on msi);
+the 11:20 CET gate's result: not read (neither acer's gate records nor Loki is reachable from this slot).
 
 | Check or step | Typical minutes | Real defects caught (commit or PR) | Depends on |
 |---|---|---|---|
-| Whole scheduled gate | 25.8 on 29 Nov; 123 on 27 Nov 03:20; 26.0 mean over 7 runs to 26 Nov | #759, #795, #814, #828, #855, #885; the five reds of 26 Nov 18:20 (#931, #936, #938, #939, #942); #974 | everything |
-| lint-comments, lint-shell, deploy-rs-pins | seconds | lint-comments 9d7cec2a (#800); shellcheck d947c2a2 (#795) | `.nix`, `.sh`, `.py`; devenv and flake locks |
+| Whole scheduled gate | 25.8 on 29 Nov; 123 on 27 Nov; 26.0 mean over 7 runs to 26 Nov | #759, #795, #814, #828, #855, #885, #931, #936, #938, #939, #942, #974 | everything |
+| lint-comments, lint-shell, deploy-rs-pins | seconds | lint-comments 9d7cec2a (#800); shellcheck d947c2a2 (#795) | `.nix`, `.sh`, `.py`; locks |
 | fmt-check | 10 s | 747a1f71 (#684) | every `.nix` |
 | secrets-verify | 0 s | none traced | `secrets/` |
-| nixos-push-eval (`nix flake show`) | 2.3 mean (7 d to 26 Nov) | 24cb9892 (#797) | every flake output's attribute set |
-| gate probe | 4.2 mean (7 d to 26 Nov) | none traced | every host |
-| nixos-flake-check | 14.7 mean, 64.6 worst (7 d to 26 Nov) | `execution-pool-vm` (#795); ruff E501 (#787, #931); `legacyPackages` (#828); a failed output listing (#856) | every check and every x86 host |
+| nixos-push-eval (`nix flake show`) | 2.3 mean | 24cb9892 (#797) | every flake output |
+| gate probe | 4.2 mean | none traced | every host |
+| nixos-flake-check | 14.7 mean, 64.6 worst (to 26 Nov) | #795, #787, #931, #828, #856 | every check and x86 host |
 | workers-eval-test | 2.1 mean | #781, #736, #914 | gate probe, `modules/workers/` |
-| seventh-host-test | 3.2 mean | the AdGuard anchor (#885) | hosts.nix, fleet.nix, every host |
-| test-fleet-contract | under 1 with a realized probe; 11.5 beside a flake-show | rule tests' series labels (#947); the journal fixture's ntfy port (#974) | the probe, `modules/core/fleet.nix`, journal fixtures |
-| scorecard-test | 1.5 to 6.8 | the bare `"factum"` (#942) | `pkgs/scorecard/`, module sources |
-| `nix build .#exec-pool` | 6 to 14 | `tests/queue.rs` (#935) | `pkgs/exec-pool/` |
-| shunt-metrics-test | 0.5 (28 s on 29 Nov) | df0f5007 (#759) | probe, `scripts/shunt-metrics.py` |
-| shipping-metrics-test | 1 s on 29 Nov | none traced | `scripts/shipping-metrics.py` |
-| ollama-gpu-test | 0.03 | asus's MemoryMax (#855) | `hosts/asus-b460m/`, the ollama module |
-| deploy-recipes-test | 0.03 | the installed `exec-pool-drain` (#863) | Justfile, flake.lock |
-| The other tests in `tests` (devenv.nix) | 3.8 summed | measurement and qa-push (#936, #938), codex-egress (#939) | most read the gate probe |
+| seventh-host-test | 3.2 mean | #885 | hosts.nix, fleet.nix, every host |
+| test-fleet-contract | under 1 with a realized probe | #947, #974 | probe, fleet.nix, journal fixtures |
+| scorecard-test | 1.5 to 6.8 | #942 | `pkgs/scorecard/`, module sources |
+| `nix build .#exec-pool` | 6 to 14 | #935 | `pkgs/exec-pool/` |
+| shunt-metrics-test | 0.5 | df0f5007 (#759) | probe, `scripts/shunt-metrics.py` |
+| shipping-metrics-test | 1 s | none traced | `scripts/shipping-metrics.py` |
+| ollama-gpu-test | 0.03 | #855 | `hosts/asus-b460m/`, ollama module |
+| deploy-recipes-test | 0.03 | #863 | Justfile, flake.lock |
+| Other tests in `tests` (devenv.nix) | 3.8 summed | #936, #938, #939 | most read the gate probe |
 | grafana-dashboards | 2.6 mean | #814 | black-pi's dashboards and rules |
-| execution-pool-vm | 6.1 to 11.7 | `execution-pool-vm` (#795) | `modules/workers/`, `pkgs/exec-pool/` |
-| pool-merge-check: host evaluation | 57 s mean, 441 min in 24 h (to 26 Nov) | lenovo's sam.memory budget (#794, #799) | the host's modules and `hosts/<dir>/` |
+| execution-pool-vm | 6.1 to 11.7 | #795 | `modules/workers/`, `pkgs/exec-pool/` |
+| pool-merge-check host evaluation | 57 s mean | #794, #799 | the host's modules |
+| drv-parity (#989, per #295 PR) | 100 to 114 s per cold tree on acer, 4.25 GB peak | not yet counted | every host |
 | A deploy of acer | about 50 with four slots busy | none traced | acer's closure, slot load |
 
-The slowest, with the cut for each: (1) host evaluation, repeated by the probe, the flake check, seventh-host and
-workers-eval: one shared evaluation (#924's tree-keyed record skips a tree already evaluated); (2) the flake check
-under slot load: the gate alone on acer, cargo under the lock (#876); (3) a deploy of acer beside busy slots: night
-batches. A cache saves at most the building, about 22 % of a gate; evaluation is more than half.
-
-### Escapes still without a narrow check
+Cuts, slowest first: (1) host evaluation repeated by the probe, flake check, seventh-host and workers-eval: one shared
+evaluation (#924's tree-keyed record); (2) the flake check under slot load: the gate alone on acer; (3) an acer deploy
+beside busy slots: night batches.
 
 | Escape | Smallest check that would catch it |
 |---|---|
 | #777: every pane turn on acer failed with a herdr parse error | one session turn through a pane on a slot before the merge |
-| #912: `pkgs/scheduled-gate` failed ruff E501 at build, stopping acer's and msi's deploys (fixed by #931; ruff now in the push fast set, #957) | a PR touching `pkgs/<name>` builds that package as its narrow check |
-| #926: exec-pool's `tests/queue.rs` stopped acer's deploy (fixed by #935); the PR ran `cargo test --bin exec-pool` only | the same rule: `nix build .#exec-pool` runs every test target |
+| #912: `pkgs/scheduled-gate` failed ruff at build (fixed by #931, ruff in the fast set #957) | a PR touching `pkgs/<name>` builds that package |
+| #926: `tests/queue.rs` stopped acer's deploy (fixed by #935) | `nix build .#exec-pool` runs every test target |
 
-Rule for every session: a reply states the minutes of each check it ran and what any failure caught. An escape gets
-a row above and a narrow check, not a longer gate.
+Rule: a reply states the minutes of each check it ran and what any failure caught. An escape gets a row and a narrow
+check, not a longer gate.
 
-## Hosts and slots
+## Hosts and deploys
 
-Placement order: acer, then msi, asus last (it carries ollama, Paddock and the GPU). At night only acer and lenovo
-take work.
+Placement: acer, then msi, asus last (ollama, Paddock, GPU). At night only acer and lenovo take work. A deploy of
+asus restarts `paddock.service` and resets the GPU power limit: none while the agent `paddock` measures.
 
-| Host | Slots | Note |
-|------|-------|------|
-| acer-swift | `pool1` to `pool4` | Shunt on `pool1`; `pool4` light (1G reserve, CPUWeight 100 against 200, CPUQuota 200%), the slice 9G; offers claude and pi, and codex on the owner's ChatGPT login |
-| msi-ms7758 | `pool1` to `pool4` | offers claude; off 21:00 to 08:30 |
-| asus-b460m | none | ollama (one resident model, 130 W cap), `paddock.service`, agent `paddock`; off 21:00 to 08:30 |
+| Host | Slots | Deployed | Owed |
+|------|-------|----------|------|
+| acer-swift | `pool1` to `pool4`; Shunt on `pool1`; `pool4` light; claude, pi, codex | 30 Nov 10:00 CET, main `226f4a93` | nothing; `pool1` quarantined by a foreign session, so three usable |
+| msi-ms7758 | `pool1` to `pool4`; claude; off 21:00 to 08:30 | 30 Nov 10:03 CET, main `226f4a93` | nothing |
+| asus-b460m | none; ollama (130 W cap), `paddock.service`, agent `paddock` | 30 Nov 09:01 CET, with #987 | the lights read off after its next 21:00 power-off |
+| lenovo | coordinator | 30 Nov 08:11 CET | nothing |
+| black-pi | monitoring | 30 Nov 08:11 CET | nothing |
 
-Pool4's price: keep it while acer's 24 h throttle increase stays within half again of the three-slot day and the
-memory kills fall below 26 Nov's bursts (`sum(increase(node_cpu_core_throttles_total{node="acer-swift"}[24h]))`,
-`max_over_time(homelab:node:hwmon_temp_max_celsius{node="acer-swift"}[24h])`, `exec_pool_memory_kills_total`);
-otherwise drop it (`slots = 3`, `light.slots = 0`).
-
-No slot holds a GitHub key: slots push through acer's GitHub sidecar and private clones go through the proxy.
-
-## Horizon (direction only, no work scheduled)
-
-- The pool as a coding platform: any repository, guest users (vision.md).
-- The app platform, epic [#557](https://github.com/sammasak/nixos-config/issues/557): next step is to register one real app. Apps in the registry today: 0.
+#295 PRs with drvPath none owe no deploy. Pool4's price: keep it while acer's 24 h throttle increase stays within half
+again of the three-slot day and memory kills stay below 26 Nov's bursts; otherwise `slots = 3`, `light.slots = 0`.
+No slot holds a GitHub key: slots push through acer's GitHub sidecar.
 
 ## Only the owner can do
 
-- skills PR [169](https://github.com/sammasak/skills/pull/169): awaiting the owner's approval. GitHub shows it
-  merged on 28 Nov 11:40 UTC under the sammasak account; the owner's approval of that merge is not recorded.
-- [#653](https://github.com/sammasak/nixos-config/issues/653) slice 4: per-task tokens need a GitHub App and its key, an account-level credential.
-- [#645](https://github.com/sammasak/nixos-config/issues/645): booting the gaming entries on asus and msi is physical; accepted untested.
-- [#601](https://github.com/sammasak/nixos-config/issues/601), draft PR [#616](https://github.com/sammasak/nixos-config/pull/616): the kernel fix needs a physical reboot of black-pi.
-- [#474](https://github.com/sammasak/nixos-config/issues/474): naked-pi is offline; powering it on is physical, then the issue's copy step precedes its deploy.
+- Upstream submission of paddock PR 34 (and later PR 35) to truespar/paddock: the owner is told first.
+- #653 slice 4 (placed in topic 3): per-task tokens need a
+  GitHub App and its key.
+- #645, #601, #474: physical (placed under Off the radar).
 - Pi in msi slots: msi as a recipient of `claude/*.yaml` and in the `gateway-api` listener's `from` is a secrets change.
-- Claude usage: the weekly limit stopped the #879 investigation on 29 Nov; more headroom is money.
+- Claude usage: more headroom is money.
 
 ## Off the radar (owner, 30 Nov)
 
-Nothing here is started; a session already running on one finishes and ships as normal.
+Nothing here is started; a session already running on one finishes and ships.
 
-- herman: parked, #1, #3, #7, #9, #10, #11, #14, #15, #21, #22, #25, #27, #29, #30, #85, #88.
-- factum: no queued work.
-- nix-audit: no queued work.
-- pi-harness [#26](https://github.com/sammasak/pi-harness/issues/26): closes once its pin is confirmed at devenv-platform main 358f2c28.
-- devenv-platform [#155](https://github.com/sammasak/devenv-platform/issues/155): closes once a Loki reading shows no text fields.
-- devenv-platform [#171](https://github.com/sammasak/devenv-platform/issues/171): reuse of native test evidence in a devenv consumer, only after items 5 and 6 and on a consumer's friction.
-- devenv-platform #156 to #166: orchestration research.
-- devenv-platform [#129](https://github.com/sammasak/devenv-platform/issues/129): step A merged, no pain seen since.
-- skills [#180](https://github.com/sammasak/skills/issues/180), [#181](https://github.com/sammasak/skills/issues/181): close once their acceptance lists read done after skills PR 184.
-- skills [#104](https://github.com/sammasak/skills/issues/104), [#128](https://github.com/sammasak/skills/issues/128): close once a slot's review uses the shipped prompts.
-- skills [#176](https://github.com/sammasak/skills/issues/176): a wording fix with no runtime effect.
-- llm-gateway [#69](https://github.com/sammasak/llm-gateway/issues/69): request id in a header, blocked.
+- Horizon: [#557](https://github.com/sammasak/nixos-config/issues/557) app platform (next step: register one real app;
+  apps in the registry: 0). The pool as a coding platform for any repository and guest users (vision.md, Horizon).
+- NixOS integration testing: [#964](https://github.com/sammasak/nixos-config/issues/964) tracker,
+  [#966](https://github.com/sammasak/nixos-config/issues/966) (source in #970; waits for a first recorded selection),
+  [#965](https://github.com/sammasak/nixos-config/issues/965) and [#967](https://github.com/sammasak/nixos-config/issues/967)
+  (behind foreign draft #969; hosts lack uid-range), [#968](https://github.com/sammasak/nixos-config/issues/968) (CUDA
+  test on asus, gated on #965).
+- Shunt pilots: [#834](https://github.com/sammasak/nixos-config/issues/834), skills
+  [#167](https://github.com/sammasak/skills/issues/167), [#168](https://github.com/sammasak/skills/issues/168): only
+  after #625 decides Shunt.
+- Physical, the owner's: [#645](https://github.com/sammasak/nixos-config/issues/645) (gaming boot entries, accepted
+  untested), [#601](https://github.com/sammasak/nixos-config/issues/601) (black-pi kernel fix needs a reboot),
+  [#474](https://github.com/sammasak/nixos-config/issues/474) (naked-pi is offline).
+- skills: [#180](https://github.com/sammasak/skills/issues/180), [#181](https://github.com/sammasak/skills/issues/181)
+  (consumer pin and native walkthrough unaccepted, 29 Nov); [#104](https://github.com/sammasak/skills/issues/104),
+  [#128](https://github.com/sammasak/skills/issues/128) (close once a slot's review uses the shipped prompts);
+  [#176](https://github.com/sammasak/skills/issues/176) (wording only).
+- herman: parked, #1, #3, #7, #9, #10, #11, #14, #15, #21, #22, #25, #27, #29, #30, #85, #88. factum, nix-audit: no
+  queued work. pi-harness #26, devenv-platform #129, #155, #156 to #166, #171, llm-gateway #69: as before (not re-read
+  on 30 Nov).
+
+Foreign, not ours, left untouched: draft PRs [#969](https://github.com/sammasak/nixos-config/pull/969),
+[#972](https://github.com/sammasak/nixos-config/pull/972), [#918](https://github.com/sammasak/nixos-config/pull/918),
+[#616](https://github.com/sammasak/nixos-config/pull/616); paddock draft PR [38](https://github.com/sammasak/paddock/pull/38).
+
+## Closed in this realignment
+
+#898 (slot caches shipped; the remaining cold cost is counted by #978's record), #600 (superseded by vision.md part 3;
+live in #624 and #806), #491 (carried by #874 and #807), paddock#37 (synced to v0.1.22; no Inkling 2 Mini path on the
+RTX 3070).
+
+## Gaps
+
+Vision statements or findings with no ticket under topics 1 to 4, each with a proposed title:
+
+1. Topic 4 has no ticket, and "No container orchestrator" (vision.md part 1) may conflict with "k8s": "nix k8s:
+   one-page scope of placement without an orchestrator".
+2. Filed on 30 Nov as #1004, #1005 and #1006 (topic 3).
+3. "The pool module and the Paddock work are things others can use" (What done looks like): "exec-pool: a module someone else can switch
+   on, with options, defaults, assertions and an example" (partly #295 lane B, modules/workers).
+4. "The gateway routes between local and hosted models" (part 4): no ticket seen under topic 2 (llm-gateway not
+   re-read): "llm-gateway: route the local lane to Paddock on asus, fall back to hosted".
+
+Conflicts: #838 and #968 read as benchmark or proof runs against "No dedicated benchmarks" (#838 is the owner's own
+request); #645 serves no part of vision.md; #973's "workload placement" must stay facts, not an orchestrator.
