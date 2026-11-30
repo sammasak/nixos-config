@@ -8,6 +8,12 @@ let
   hasDesktop = config.sam.desktop.enable;
 in
 {
+  documentation = {
+    nixos.enable = false;
+    info.enable = false;
+    doc.enable = false;
+  };
+
   programs = {
     fuse.userAllowOther = true;
     mtr.enable = true;

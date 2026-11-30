@@ -167,12 +167,9 @@ in
           "The median full gate on {{ $labels.host }} takes {{ $value | humanizeDuration }}, over ${toString a.RetroDueGateSlower.factor.value}x its own 7-d average, and its outstanding full gate failure share is above its 7-d average: a retro is due (https://grafana.sammasak.dev/d/shipping: where a gate's time goes, by gate step, and failed gate steps)."
           { }
         )
-        # one step, or one check inside the flake check, failing on 3 heads over a full sample: one bad change on two hosts
-        # makes 2, so 3 is a pattern; the flake check's own count covers only failures no inner check explains. It
-        # clears newFailureHours after the unit's last failure unless its count rose since (a failure Loki received
-        # late, under its old time), and fires again on the next; with no timestamp (an older collector) the count
-        # alone decides. A scheduled full gate on main that started after the last failure is the pattern handled, unless
-        # it deferred that check to its owner host, and so is one that passed that step or check since, red elsewhere
+        # 3 failing heads over a full sample is a pattern (one bad change on two hosts makes 2); the flake check counts only
+        # failures no inner check explains. It clears newFailureHours after the last failure unless the count rose, or once
+        # a later scheduled gate on main passed without deferring the check, or passed that step or check, red elsewhere.
         (alert "RetroDueStepFailsRepeat"
           (
             let
