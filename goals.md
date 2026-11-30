@@ -15,6 +15,9 @@ closed issues.
   main, DNS), then the runtime (part 2), then measurement (part 3), then local inference (part 4). Inside a tier,
   the item that has waited longest (oldest issue) moves up, so no topic starves. An urgent break (DNS, data at
   risk) jumps the queue.
+- The modernization under [#295](https://github.com/sammasak/nixos-config/issues/295) is the top tier until its
+  inventory reads done. Breaks (DNS, data at risk, a host off main) still jump it; everything else in the queue keeps
+  its order below it.
 - No dedicated benchmarks. Ship behind a switch scoped to one host, slot or model and compare on the running system.
 - Every queued item names its issue or pull request, the host it needs and one line of "done when".
 - Pull requests ship on the session's narrow check on its own head, an independent 9/10 review of that head and a
@@ -42,11 +45,23 @@ closed issues.
 - acer deploys are batched at night (about 02:30 or 07:30 CET), when slots are fewest: a deploy build beside four
   busy slots caused eight memory kills on 26 Nov (#827).
 
+## Modernization (#295)
+
+The charter is the coordinator's comment of 30 Nov on #295; the inventory there is the record. Working rules:
+
+- Small PRs, one module or one cohesive group each; sessions in flight touch disjoint paths.
+- "Strictly passing": a refactor PR shows every host's toplevel drvPath unchanged between base and head, listing
+  each host and both paths' hashes. A PR that changes a drvPath names every changed host and why, and is deployed
+  and checked like any other change. The session's narrow check and an independent 9/10 on the exact head, as always.
+- No new framework or abstraction without a demonstrated benefit written in the PR: flake-parts, a dendritic
+  layout and the like are judged on the inventory's evidence, not adopted by default.
+- Each merged PR updates its inventory row on #295 (grade, remaining deficiencies).
+
 ## Queue, in pick-up order
 
 | # | Issue or PR | Host | Done when | Serves |
 |---|-------------|------|-----------|--------|
-| 1 | [#879](https://github.com/sammasak/nixos-config/issues/879), PR [#976](https://github.com/sammasak/nixos-config/pull/976) (merged 30 Nov) | acer | #976 runs on acer after the next night batch and NodeSystemdUnitFailed resolves (`cleanup-hm-backups` no longer walks podman's store); then close #879 | 3, alerts say what to do |
+| 1 | [#295](https://github.com/sammasak/nixos-config/issues/295) modernization | acer, msi by day | every module has an independent 9/10 or better review, hosts read as a short list of capabilities, the folder layout and conventions are documented in one page | 1, a platform |
 | 2 | Owed deploys (below), [#949](https://github.com/sammasak/nixos-config/pull/949) | msi, asus | msi-ms7758 and asus-b460m run current main with a clean post-deploy check; then asus's RGB lights read off after its next 21:00 power-off | 1, the platform runs what main says |
 | 3 | [#14](https://github.com/sammasak/nixos-config/issues/14) | lenovo | AdGuard's scoped DNS ports (#878) answer a tailnet query and refuse one from outside; then close it. Oldest open issue (3 Oct) | "DNS stays up" |
 | 4 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 8 | acer | a finished session whose branch has no pull request is flagged on the pool's session report | 2, agents stay visible |
@@ -67,8 +82,11 @@ closed issues.
 | 19 | paddock PR [35](https://github.com/sammasak/paddock/pull/35), PR [38](https://github.com/sammasak/paddock/pull/38) (track [#33](https://github.com/sammasak/paddock/issues/33)) | acer | PR 35's 8/10 findings fixed to 9/10 under rubric #22; PR 38's red engine test (677 pass, 1 fail) green or dropped | 4, MoE from SSD, fit for upstream |
 | 20 | paddock PR [34](https://github.com/sammasak/paddock/pull/34), [#37](https://github.com/sammasak/paddock/issues/37) | acer | the shared-expert fix stands alone on upstream v0.1.22 under rubric #22; the fork's active branches are reconciled with v0.1.22 (Inkling 2 Mini: no path on the RTX 3070, stopped) | 4, fit for upstream |
 
-Housekeeping, outside the queue: [#825](https://github.com/sammasak/nixos-config/issues/825) closes (main `ccd37f0a`
-passed the full gate on 29 Nov); pi-harness [#26](https://github.com/sammasak/pi-harness/issues/26) closes once its
+Closed on 30 Nov: [#879](https://github.com/sammasak/nixos-config/issues/879) (PR #976),
+[#626](https://github.com/sammasak/nixos-config/issues/626) (the 300K window rejected in #875) and
+[#825](https://github.com/sammasak/nixos-config/issues/825) (main `ccd37f0a` passed the full gate on 29 Nov).
+
+Housekeeping, outside the queue: pi-harness [#26](https://github.com/sammasak/pi-harness/issues/26) closes once its
 pin is confirmed at devenv-platform main 358f2c28; devenv-platform [#155](https://github.com/sammasak/devenv-platform/issues/155)
 once a Loki reading shows no text fields; skills [#104](https://github.com/sammasak/skills/issues/104) and
 [#128](https://github.com/sammasak/skills/issues/128) once a slot's review uses the shipped prompts.
@@ -81,7 +99,6 @@ once a Loki reading shows no text fields; skills [#104](https://github.com/samma
 - devenv-platform [#171](https://github.com/sammasak/devenv-platform/issues/171): reuse of native test evidence in a devenv consumer; its own text picks it only after queue 14, 15 and 16 and on a consumer's friction.
 - [#838](https://github.com/sammasak/nixos-config/issues/838) (122B, then 397B on asus): after Paddock serves real work (17).
 - [#834](https://github.com/sammasak/nixos-config/issues/834), skills [#167](https://github.com/sammasak/skills/issues/167), [#168](https://github.com/sammasak/skills/issues/168): Shunt pilots for Codex and Pi; only after queue 10 decides Shunt.
-- [#626](https://github.com/sammasak/nixos-config/issues/626): the 300K window was rejected (#875); nothing to run until a slot tries a window again.
 - [#600](https://github.com/sammasak/nixos-config/issues/600), [#491](https://github.com/sammasak/nixos-config/issues/491): milestone and epic; their work is queue 9 to 13 and 17.
 - paddock PRs [1](https://github.com/sammasak/paddock/pull/1), [2](https://github.com/sammasak/paddock/pull/2), [3](https://github.com/sammasak/paddock/pull/3), issues #24 to #31: the next steps of the two tracks, after 18 to 20.
 - llm-gateway [#69](https://github.com/sammasak/llm-gateway/issues/69): request id in a header, blocked.
