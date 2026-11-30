@@ -19,13 +19,12 @@ in
     enable = true;
     device = "nodev";
     efiSupport = true;
-    useOSProber = false;
-    configurationLimit = 5;
+    configurationLimit = lib.mkDefault 5;
     # mkForce: grub.nix adds a /boot entry for any device, "nodev" included; another device installs GRUB to a disk.
     mirroredBoots = lib.mkForce [
       {
         path = "/boot-nix";
-        efiSysMountPoint = "/boot";
+        inherit (config.boot.loader.efi) efiSysMountPoint;
         devices = [ "nodev" ];
       }
     ];
