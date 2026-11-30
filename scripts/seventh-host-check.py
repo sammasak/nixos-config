@@ -63,7 +63,7 @@ SIX = re.compile(r"(?<![\w-])(six|6)[- ]hosts?\b", re.IGNORECASE)
 RULE = re.compile(r"^iptables -w -A nixos-fw -s (\S+) -p (tcp|udp) --dport ([0-9]+) -j nixos-fw-accept$")
 # each derived list hard-coded without the seed, as a source edit (file, from, to)
 BREAKS = [
-    ("modules/homelab/monitoring/prometheus.nix", "          }) hosts;\n", f'          }}) (removeAttrs hosts [ "{SEED}" ]);\n'),
+    ("modules/homelab/monitoring/prometheus.nix", "cfg.exporters.node.port hosts;", f'cfg.exporters.node.port (removeAttrs hosts [ "{SEED}" ]);'),
     ("modules/homelab/adguardhome.nix", "            }) fleet\n", f'            }}) (removeAttrs fleet [ "{SEED}" ])\n'),
     ("flake-modules/deploy.nix", "lib.mapAttrs mkNode config.configurations.nixos;",
      f'lib.mapAttrs mkNode (removeAttrs config.configurations.nixos [ "{SEED}" ]);'),
