@@ -12,9 +12,10 @@
 let
   inherit (config.sam.fleet) hosts listeners;
   cfg = config.services.prometheus;
-  address = hosts.${config.networking.hostName}.address;
+  me = config.networking.hostName;
+  address = hosts.${me}.address;
   at = port: "${address}:${toString port}";
-  hostPort = e: lib.removePrefix "http://" e.url;
+  hostPort = e: "${hosts.${e.host}.address}:${toString e.port}";
   static = job: targets: {
     job_name = job;
     static_configs = [ { inherit targets; } ];
@@ -93,7 +94,6 @@ let
       }
     ];
   };
-  me = config.networking.hostName;
   # every inside name black-pi may reach, ntfy's too, as adguardhome.nix answers them. Left out: a udp port, a host
   # that sleeps (off by design; HostExpectedOff covers it), and a listener whose firewall admits other hosts only
   insideNames = lib.filterAttrs (
@@ -201,7 +201,7 @@ in
       global = {
         scrape_interval = "30s";
         evaluation_interval = "30s";
-        external_labels.prometheus = config.networking.hostName;
+        external_labels.prometheus = me;
       };
       # keeps the remote-write names, e.g. claude_code_cost_usage_USD_total
       otlp.translation_strategy = "UnderscoreEscapingWithSuffixes";
@@ -222,7 +222,7 @@ in
         shipping
       ];
       alerting.alertmanagers = [
-        { static_configs = [ { targets = [ (at config.services.prometheus.alertmanager.port) ]; } ]; }
+        { static_configs = [ { targets = [ (at cfg.alertmanager.port) ]; } ]; }
       ];
       scrape_configs = [
         {
