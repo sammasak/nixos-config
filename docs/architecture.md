@@ -129,8 +129,8 @@ Boundary rule in Conventions.
 ### Roles (`modules/roles/`)
 
 Composable role modules assigned per host in `flake-modules/hosts.nix`:
-- **base**: required on every host (enforced by assertion); imports the `modules/core/` baseline (not `laptop`, `wifi`, `always-on`), the deploy-rs target and the native-otel relay
-- **laptop** — laptop-specific overrides
+- **base**: required on every host (enforced by assertion); imports the `modules/core/` baseline (not `laptop`, `wifi`, `no-suspend`), the deploy-rs target and the native-otel relay
+- **laptop**: laptop power (power-profiles-daemon, upower), tray and touchpad; imports `wifi` and the thermal module
 - **homelab-agent** — always-on fleet host that is not the control host; disables sleep/suspend, ModemManager and Nix trust for the login user
 - **homelab-server** — the control host (lenovo); turns on dns (with TLS), acme, ntfy and the rebuild trigger, and
   imports AdGuard Home, tailscale and the alerting watchdog
