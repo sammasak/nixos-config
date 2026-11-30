@@ -1,6 +1,7 @@
-# black-pi's promtool, amtool and blackbox --config.check run only in its toplevel's build, on the Pi at deploy. Seeded
-# onto x86 msi, the same checked files build here, never a toplevel. The rule test feeds the rendered homelab.yaml
-# (modules/homelab/monitoring/rules/homelab.nix) the seed's node-exporter targets, one per host, sleeping ones included.
+# black-pi's promtool (config and rule files), amtool and blackbox --config.check run only in its toplevel's build, so on
+# the Pi at deploy. Seeded onto msi, an x86 host, the same modules' checked files build in the flake check; building it
+# realises only those files and their tools, never a toplevel. The rule test below feeds the rendered modules/homelab/monitoring/rules/homelab.nix the
+# node-exporter targets as the seed renders them, one case per host, so a host the fleet marks sleeps is checked.
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) black-pi msi-ms7758;
@@ -310,7 +311,7 @@ in
             "-checked-blackbox-exporter.conf"
           ]
         )) "monitoring-check: a unit no longer references its checked config";
-        # --log.level alone leaves the per-probe logger at info: a redirect line per probe in the journal
+        # --log.level alone left the per-probe logger at info: a redirect line per probe in the journal (#529)
         assert lib.assertMsg
           (lib.all
             (

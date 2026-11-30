@@ -1,6 +1,17 @@
-# black-pi's dashboards as grafana.nix provisions them: each metric a dashboard queries must come from a source below,
-# read from what its host runs (node-exporter fixtures, each textfile series the repo writes, the stack's /metrics, host
-# source names, rule records, alloy-otlp's allow-list); a new series needs its source here. Seeded dashboards must fail.
+# black-pi's dashboards, as grafana.nix provisions them, against the names the fleet can export: every metric a
+# dashboard queries must come from one of these sources, each read from what its host runs (from none is a finding):
+# - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
+#   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
+#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py, scripts/guest-records.py
+#   and pkgs/scheduled-gate and pkgs/alert-investigations print with --list (shipping.prom, nav.prom, shunt.prom,
+#   guest-records.prom, scheduled-gate.prom, alert-investigations.prom) and the series exec-pool's renderer types
+#   (exec-pool.prom), acer's Codex login script (codex-egress.prom) and store-upload's textfile series (store-upload.prom);
+# - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
+# - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
+#   llm-gateway, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
+# - the records of the rule files Prometheus loads, and alloy-otlp's OTLP allow-list.
+# A new series a dashboard reads needs its source here. Each seeded dashboard below must fail
+# scripts/check-grafana-dashboards.py with its own reason.
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations)

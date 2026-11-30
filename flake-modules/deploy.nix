@@ -6,9 +6,9 @@
   ...
 }:
 let
-  # FIXME: serokell/deploy-rs#412 (a failed unit really rolls back) is not in the pin, so activate-rs carries it. The
-  # patched build is not cached: on aarch64 it builds on black-pi, and naked-pi (1 GiB) needs it copied in before its
-  # deploy (CLAUDE.md).
+  # activate-rs runs on the target, patched with serokell/deploy-rs#412 (a failed unit really rolls back); drop the
+  # override when the pin contains the fix. The patched build is not cached: on aarch64 it builds on black-pi, and
+  # naked-pi (1 GiB) needs it copied in before its deploy (CLAUDE.md).
   activate =
     system:
     (import inputs.nixpkgs {
