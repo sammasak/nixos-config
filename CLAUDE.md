@@ -253,58 +253,35 @@ main and opens the PR for (on acer, in `devenv shell`; it refuses lenovo).
 
 ## Comment Policy
 
-Nix is declarative: the option name and value already say *what*. A comment
-earns its line only by saying something the code cannot. Write one only when it
-is one of these five:
+A comment earns its line only by saying something the code cannot. One of these five, and nothing else:
 
 | Allowed | Example |
 |---------|---------|
-| **(a) A consequence or gotcha** — what breaks, and when | `# NOT security.lockKernelModules: it breaks on-demand module loading after boot.` |
+| **(a) A consequence or gotcha** | `# NOT security.lockKernelModules: it breaks on-demand module loading after boot.` |
 | **(b) An upstream doc link** | `# https://wiki.hyprland.org/Configuring/Variables/#input` |
 | **(c) A FIXME with the specific blocker** | `# FIXME: waiting on nixpkgs#123456; the module asserts on empty extraCommands.` |
 | **(d) A one-line justification for a pin or override** | `# mkForce: the desktop module sets this too and we must win.` |
-| **(e) A file header, only when it carries a fact the path does not** | `# Port-scoping rules for the NixOS firewall, emitted for BOTH backends.` |
+| **(e) A file header carrying a fact the path does not** | `# Port-scoping rules for the NixOS firewall, emitted for BOTH backends.` |
 
-Never:
+What the hooks enforce (`nixos:lint-comments` and `nixos:lint-nix-ratchet`, through `scripts/lint_ratchet.py` on the
+staged files at commit and every file in the gate; each finding prints `file:line: rule`):
 
-- restate the option (`# Enable the firewall` above `firewall.enable = true`)
-- carry incident history, dates, or a ticket number used as narrative (a dated
-  *revisit trigger* — "revisit if X breaks" — is a consequence, and is fine)
-- explain how to restore something you deleted — `git log` owns that, and a
-  commit message is the right place for the why of a deletion
-- keep a commented-out config block "in case"
-- head a file with its own path (`# Boot configuration` in `core/boot.nix`)
-- label a single setting with its own name (`# Cursor` above `cursor_shape`)
+- **Ratchet** (`scripts/lint-baseline.json`, one entry per `.nix`, `.py`, YAML and TOML file): comment lines,
+  comment-rule findings, statix and deadnix findings may not exceed the file's entry, and one under it fails until
+  `devenv tasks run nixos:lint-baseline` lowers it; entries never rise against origin/main. A new file holds at most
+  3 comment lines and no finding. The comment lines of all files touched since origin/main may not total more than
+  there: moved comments count, so a new file over 3 passes only when its comments left another touched file.
+- **Rules**: `commented-out-code`, `path-header` (restates the file's path or name), `long-block` (over three
+  comment lines in a row), `label-comment` (its words all in the setting below; a label over four or more entries
+  stays), `history` (previously, formerly, originally, used to, no longer, was; `#N` or PR N outside a FIXME; a date
+  outside a dated revisit trigger).
+- **Shapes** (`.nix` and `.sh`, no baseline): decision logs, postmortems, undo or rollback instructions, bare dates,
+  commented-out bindings; and in those, `.py` comments and docs, a repo path that names no tracked file (other
+  repositories' paths go in `scripts/path-pointers.allow`). A `#` in a Nix `''` string or a YAML block
+  scalar is not a comment.
 
-One exception to the last point: a bare label heading **four or more** related
-entries in a long flat list (`packages.nix`'s groups) is navigation, not restatement, and stays.
-
-Long rationale goes to the knowledge vault, and the code keeps a single pointer:
-
-```nix
-# <one-line why>. See vault: <file>.md
-```
-
-The pointer must name a file that **exists**. Check before you write it; the
-board prune of 2026-08-25 left several in-code references to deleted tickets
-pointing at nothing. Inside this repo `just lint-comments` checks it: a repo path in
-a `.nix` file, a `.sh`/`.py` comment or a doc must name a tracked file (paths in
-other repositories go in `scripts/path-pointers.allow`, with their reason).
-
-Target band 7–13% comment density; `just lint-comments` is the enforced floor
-(fails any 30+ nix-code-line `.nix` file above **25%**, plus the never-allowed
-shapes, across `.nix` and `.sh` alike). `''` string bodies are out of scope —
-editing one moves the derivation and breaks `just parity`. Exemplar comments,
-the `''`-string rationale, and measurement mechanics:
-`~/knowledge/nix/comment-policy-notes.md`.
-`just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
-(as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
-origin/main) and in the working tree (tracked files incl. uncommitted edits, not
-untracked ones), one evaluation at a time. Hosts and nodes are the union of
-`nixosConfigurations` and `deploy.nodes` names on both sides; one on one side only
-is reported ADDED or REMOVED without being evaluated. It exits non-zero if anything
-moved, was added or removed, or any evaluation failed; a host with no node on
-either side is only reported.
+Long rationale goes to the vault, the code keeps one pointer that must name an existing file:
+`# <one-line why>. See vault: <file>.md`
 
 ## Conventions
 

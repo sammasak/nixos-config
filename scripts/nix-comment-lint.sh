@@ -1,30 +1,10 @@
 #!/usr/bin/env bash
-# Ratchet on the Comment Policy in CLAUDE.md. Three checks, all fatal:
-#
-#   1. density  — a .nix file of MIN_NIX_LINES or more nix-code lines may not
-#                 exceed MAX_PERCENT comment lines. Counted by
-#                 scripts/nix-comment-metrics.awk, so `''` string bodies (shell,
-#                 waybar CSS) are excluded from BOTH the numerator and the gate
-#                 — gating on physical lines instead would fail a ten-line
-#                 module that happens to embed thirty lines of shell.
-#   2. patterns — comment shapes the policy names as never-allowed, over .nix
-#                 and .sh alike. A commented-out assignment is dead code in
-#                 shell too, and the trigger scripts moved there in cycle 2.
-#   3. pointers — a repo path named in a .nix file (comment or string), a .sh
-#                 or .py comment, or a doc (docs/records/ is frozen) must name a
-#                 tracked file: scripts/path-pointers.awk, its allowlist
-#                 scripts/path-pointers.allow for paths in other repositories,
-#                 or a run-time relative path a shell string in Nix names.
-#
-# The pattern check is textual `grep`, not the awk scanner, so it also sees
-# comments inside `''` strings and inside .sh files. That is deliberate. The
-# cost is that a `#` line in a waybar CSS block is judged by the same rules.
+# The Comment Policy's never-allowed shapes in .nix and .sh, then repo paths that name no tracked file
+# (scripts/path-pointers.awk). Comment counts are scripts/lint_ratchet.py's.
+# The shapes are a textual grep, so a `#` line inside a `''` string (a waybar CSS block) is judged as a comment.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-
-MAX_PERCENT=25
-MIN_NIX_LINES=30
 
 fail=0
 report() {
@@ -45,24 +25,6 @@ else
   mapfile -d '' DOCS < <(git ls-files -z '*.md' ':!docs/records/*')
 fi
 
-# ── 1. density ────────────────────────────────────────────────────────
-for f in "${NIXFILES[@]}"; do
-  # Command substitution, not `< <(...)`: the awk's `verify=1` unbalanced-string
-  # guard exits 2, and a process substitution's status is unobservable, so the
-  # guard would be decorative and a mis-parsed file would read as clean.
-  row=$(gawk -v verify=1 -f scripts/nix-comment-metrics.awk "$f")
-  if [ "$(wc -l <<<"$row")" -ne 1 ]; then
-    report "$f: metrics awk produced $(wc -l <<<"$row") rows, expected 1"
-    continue
-  fi
-  IFS=$'\t' read -r _ _ nixlines comments _ _ <<<"$row"
-  [ "$nixlines" -ge "$MIN_NIX_LINES" ] || continue
-  if [ $((comments * 100)) -gt $((MAX_PERCENT * nixlines)) ]; then
-    report "$f: $comments comment lines over $nixlines nix-code lines exceeds ${MAX_PERCENT}% — the file is narrating itself"
-  fi
-done
-
-# ── 2. forbidden shapes ───────────────────────────────────────────────
 # One `file:line:text` stream for every comment line. -H because grep drops the
 # filename prefix when handed a single file, and the report would lose it.
 COMMENTS=$(grep -HnE '^[[:space:]]*#' "${NIXFILES[@]}" "${SHFILES[@]}" || true)
@@ -97,7 +59,6 @@ rule bare-date "$PROSE" '[0-9]{4}-[0-9]{2}-[0-9]{2}' 'revisit'
 # prose that merely mentions `foo = bar`.
 rule commented-out-binding "$COMMENTS" "^[^:]*:[0-9]+:[[:space:]]*#[[:space:]]*[a-zA-Z_][a-zA-Z0-9._'-]*[[:space:]]*=.*[;{[(][[:space:]]*$"
 
-# ── 3. path pointers ──────────────────────────────────────────────────
 tracked=$(mktemp)
 trap 'rm -f "$tracked"' EXIT
 git ls-files >"$tracked"
@@ -118,4 +79,4 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-echo "comment lint: ${#NIXFILES[@]} .nix + ${#SHFILES[@]} .sh files clean (density <=${MAX_PERCENT}%, no forbidden shapes, every path pointer resolves)"
+echo "comment lint: ${#NIXFILES[@]} .nix + ${#SHFILES[@]} .sh files clean (no forbidden shapes, every path pointer resolves)"
