@@ -45,20 +45,19 @@ let
       }
     )
   );
-  # instance and node carry the host name, as the chart's relabelling did, for the mixin and the dashboards; sleeps
-  # marks a host the fleet expects off at times, which ./rules/homelab.yaml (rendered by ./rules/homelab.nix) keys on
+  # job's target on each host of hs with a `<job>-<host>` listener (fleet.nix's `scraped`). instance and node carry the
+  # host name, as the chart's relabelling did, for the mixin and the dashboards; sleeps marks a host the fleet expects
+  # off at times, which ./rules/homelab.yaml (rendered by ./rules/homelab.nix) keys on
   hostTargets =
-    port:
-    lib.mapAttrsToList (
-      name: h: {
-        targets = [ "${h.address}:${toString port}" ];
-        labels = {
-          instance = name;
-          node = name;
-        }
-        // lib.optionalAttrs h.sleeps { sleeps = "true"; };
+    job: hs:
+    lib.mapAttrsToList (name: h: {
+      targets = [ (hostPort listeners."${job}-${name}") ];
+      labels = {
+        instance = name;
+        node = name;
       }
-    );
+      // lib.optionalAttrs h.sleeps { sleeps = "true"; };
+    }) (lib.filterAttrs (name: _: listeners ? "${job}-${name}") hs);
   blackbox = cfg.exporters.blackbox;
   # the public names as a browser reaches them, through Caddy on acer. Authentik's Postgres has no exporter, so a
   # dead Postgres shows as AppDown on auth.
@@ -239,16 +238,14 @@ in
               action = "drop";
             }
           ];
-          static_configs = hostTargets cfg.exporters.node.port hosts;
+          static_configs = hostTargets "node-exporter" hosts;
         }
         {
           # 10 s: a GPU's load changes within seconds; one board is about 15 series
           job_name = "nvidia-gpu";
           scrape_interval = "10s";
           scrape_timeout = "8s";
-          static_configs = hostTargets cfg.exporters.nvidia-gpu.port (
-            lib.filterAttrs (_: h: h.gpu == "nvidia") hosts
-          );
+          static_configs = hostTargets "nvidia-gpu" hosts;
         }
         (static "prometheus" [ (at cfg.port) ])
         (static "alertmanager" [ (at cfg.alertmanager.port) ])
