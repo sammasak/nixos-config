@@ -37,8 +37,7 @@
     in
     {
       packages.rf-beacons-rs = rfBeaconsRs;
-      # the Rust table must equal the one rf:beacons prints (tshark + scripts/rf-beacons-table.sh) on this repo's
-      # crafted fixtures
+      # scripts/rf-beacons-table.sh is what rf:beacons prints; the Rust table must equal it on the crafted fixtures
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         rf-beacons-parity =
           pkgs.runCommand "rf-beacons-parity"
