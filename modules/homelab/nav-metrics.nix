@@ -26,7 +26,7 @@ let
       ]
       ++ args
     );
-  oneshot = {
+  sandboxed = {
     Type = "oneshot";
     StateDirectoryMode = "0755";
     # above the script's own 240 s deadline
@@ -37,10 +37,10 @@ let
     PrivateNetwork = true;
     NoNewPrivileges = true;
   };
-  hourly = at: {
+  timer = onCalendar: {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnCalendar = at;
+      OnCalendar = onCalendar;
       Persistent = true;
     };
   };
@@ -69,7 +69,7 @@ in
     systemd.services.nav-metrics = {
       description = "Navigation metrics from the owner's Claude Code transcripts, for node-exporter";
       environment.HOME = "/home/${user}";
-      serviceConfig = oneshot // {
+      serviceConfig = sandboxed // {
         User = user;
         ExecStart = collector [
           "--out"
@@ -89,7 +89,7 @@ in
     # stall its run stales its own series alone.
     systemd.services."nav-metrics-guest@" = lib.mkIf (guests != [ ]) {
       description = "Navigation metrics from dev-environment guest %i's Claude Code transcripts, for node-exporter";
-      serviceConfig = oneshot // {
+      serviceConfig = sandboxed // {
         ExecStart = collector [
           "--out"
           "${guestDir}/nav-guest-%i.prom"
@@ -104,8 +104,9 @@ in
         # 27 MB peak on a real 226 MB day, 50 MB with every per-session state at the script's caps plus lines just
         # under its LINE_MAX
         MemoryMax = "64M";
-        # root, not DynamicUser: a dynamic user's StateDirectory sits under the 0700 /var/lib/private, which node-exporter
-        # cannot read. It reads the 0700 instance dirs and homes by CAP_DAC_READ_SEARCH alone and writes only its own dir.
+        # root, not DynamicUser: a dynamic user's StateDirectory sits under the 0700 /var/lib/private, which
+        # node-exporter cannot read. It reads the 0700 instance dirs and homes by CAP_DAC_READ_SEARCH alone and writes
+        # only its own dir.
         CapabilityBoundingSet = "CAP_DAC_READ_SEARCH";
         ProtectHome = true;
         # a device node a guest root made opens EPERM before any driver code runs
@@ -113,9 +114,9 @@ in
       };
     };
     systemd.timers = {
-      nav-metrics = hourly "*:23";
+      nav-metrics = timer "*:23";
     }
-    // lib.genAttrs (map (n: "nav-metrics-guest@${n}") guests) (_: hourly "*:38");
+    // lib.genAttrs (map (n: "nav-metrics-guest@${n}") guests) (_: timer "*:38");
 
     assertions = [
       {
