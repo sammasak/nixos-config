@@ -126,9 +126,32 @@ with tempfile.TemporaryDirectory() as t:
 # nixos-flake-check's own body on a fake flake, acer-swift: asus's deploy-schema check would compile against CUDA
 fc = re.search(r"\n  flakeCheck =\s+gate\s+\"nixos-flake-check\".*?''\n(.*?)\n *'';\n", src, re.S)
 check(fc is not None, "flakeCheck found in devenv.nix")
+
+
+def eval_jobs(t, names, errors=(), missing=(), rc=0):
+    """nix-eval-jobs 2.35 on the fake flake, `--flake .#checks --select SEL`: one JSON line per check of every system but
+    those SEL's skip list names (1.5 s of wallMs), an error line for each check in errors, none for those in missing (a
+    killed worker); its argv goes to <t>/jobs and each check it printed a drvPath for to <t>/jobs-evaluated"""
+    (t / "nix-eval-jobs").write_text("#!/usr/bin/env python3\nimport json, re, sys\na = sys.argv[1:]\n"
+                                     f"open({str(t / 'jobs')!r}, 'a').write(json.dumps(a) + '\\n')\n"
+                                     "sel = a[a.index('--select') + 1]\n"
+                                     "skip = re.findall(r'\"([^\"]+)\"', sel.split('skip = [', 1)[1].split(']', 1)[0])\n"
+                                     f"names = {names!r}\n"
+                                     "for s in names['checks']:\n"
+                                     "    for n in names['checks.' + s]:\n"
+                                     f"        if s + '.' + n in skip or n in {list(missing)!r}: continue\n"
+                                     f"        if n in {list(errors)!r}: print(json.dumps({{'attr': s + '.' + n, 'attrPath': [s, n], 'error': 'error: seeded'}})); continue\n"
+                                     f"        open({str(t / 'jobs-evaluated')!r}, 'a').write('checks.' + s + '.' + n + '\\n')\n"
+                                     "        print(json.dumps({'attr': s + '.' + n, 'attrPath': [s, n], 'drvPath': '/nix/store/x-checks.' + s + '.' + n + '.drv',\n"
+                                     "                          'stats': {'allocBytes': 1, 'wallMs': 1500}}))\n"
+                                     f"sys.exit({rc})\n")
+    (t / "nix-eval-jobs").chmod(0o755)
+
+
 names = {"nixosConfigurations": [], "formatter": [], "packages": [], "checks": ["x86_64-linux"],
          "checks.x86_64-linux": ["deploy-schema-asus-b460m", "plain"]}
-# a node's two deploy checks are evaluated in one process, and its host's toplevel only inside them: "lone" has no node
+# a node's two deploy checks are evaluated in one process, every other check in the one nix-eval-jobs run, and a host's
+# toplevel only inside its deploy checks: "lone" has no node
 pair_names = {"nixosConfigurations": ["acer-swift", "pi", "lone"], "formatter": [], "packages": [],
               "checks": ["x86_64-linux", "aarch64-linux"],
               "checks.x86_64-linux": ["deploy-activate-acer-swift", "deploy-schema-acer-swift", "plain"],
@@ -176,6 +199,7 @@ for mode, dryrun in dryruns.items():
                                      '"-q --references "*-activatable-*) echo /nix/store/y-nixos-system-acer-swift-26.11-activate-rs.drv\n'
                                      '  echo /nix/store/y-nixos-system-acer-swift-26.11.drv; exit 0 ;; esac\n')
                                      + '[ "$2" = -qR ] && exit 0\necho /nix/store/c-cuda13.4-cuda_cudart-13.4.drv\n')
+        eval_jobs(t, pair_names if mode.startswith("pair") else names)
         (t / "uname").write_text(f"#!/usr/bin/env bash\necho {'asus-b460m' if mode.startswith('owner') else 'acer-swift'}\n")
         (t / "record").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{rec}"\n')
         for f in ("nix", "nix-store", "uname", "record"):
@@ -215,6 +239,17 @@ for mode, dryrun in dryruns.items():
                   and any("checks.x86_64-linux " in l and '"deploy-activate-acer-swift" "deploy-schema-acer-swift"' in l for l in applied)
                   and any("checks.aarch64-linux " in l and "deploy-schema-pi" in l for l in applied) and not any("deploy-" in l for l in alone),
                   f"each node's deploy-activate and deploy-schema checks are evaluated in one process, on either system ({r.returncode}, {applied}, {r.stderr[-300:]!r})")
+            jobs = [json.loads(l) for l in (t / "jobs").read_text().splitlines()] if (t / "jobs").exists() else []
+            via = (t / "jobs-evaluated").read_text().splitlines() if (t / "jobs-evaluated").exists() else []
+            check(len(jobs) == 1 and jobs[0][:2] == ["--flake", ".#checks"] and via == ["checks.x86_64-linux.plain"]
+                  and not any("checks." in l for l in alone),
+                  f"every check but the deploy pairs, of every system, goes through one nix-eval-jobs run, none alone ({jobs}, {via}, {alone})")
+            listed = {f"checks.{s}.{n}" for s in pair_names["checks"] for n in pair_names[f"checks.{s}"]}
+            paired = [f"{w[2:]}.{n}" for l in applied for w in l.split() if w.startswith(".#checks.")
+                      for n in re.findall(r'"(deploy-[^"]+)"', l)]
+            evaluated = via + paired + [w[2:-8] for l in alone for w in l.split() if w.startswith(".#checks.")]
+            check(sorted(evaluated) == sorted(listed),
+                  f"the checks evaluated are the checks listed, as on main, each once ({sorted(evaluated)}, {sorted(listed)})")
             check(not any("nixosConfigurations.acer-swift." in l for l in alone)
                   and any("nixosConfigurations.lone.config.system.build.toplevel" in l for l in alone),
                   f"a host whose deploy-activate check holds a NixOS system is not evaluated alone again; one without a node is ({alone})")
@@ -234,8 +269,8 @@ for mode, dryrun in dryruns.items():
                   f"both checks of the pair are recorded, each with its own drv ({recs})")
             check(any("check=checks.x86_64-linux.deploy-activate-acer-swift " in l and "eval_with=checks.x86_64-linux.deploy-schema-acer-swift " in l for l in recs)
                   and any("check=checks.x86_64-linux.deploy-schema-acer-swift " in l and "eval_seconds=0 eval_with=checks.x86_64-linux.deploy-activate-acer-swift " in l for l in recs)
-                  and any("check=checks.x86_64-linux.plain " in l and "eval_with= " in l for l in recs),
-                  f"each record of the pair names the other in eval_with, the second's eval_seconds 0; a lone check names none ({recs})")
+                  and any("check=checks.x86_64-linux.plain " in l and "eval_seconds=2 eval_with=nix-eval-jobs " in l for l in recs),
+                  f"each record of the pair names the other in eval_with, the second's eval_seconds 0; one from the run names it, its wallMs its seconds ({recs})")
         elif mode == "pairbare":
             tops = (t / "toplevels").read_text().splitlines()
             check(r.returncode == 0 and not any(l.startswith("acer-swift ") for l in tops)
@@ -308,6 +343,8 @@ for mode, (dryrun, build_rc) in plain_runs.items():
                                "elif a[:2] == ['eval', '--raw'] and attr.endswith('.drvPath'): print('/nix/store/x-' + attr[:-8] + '.drv', end='')\n"
                                f"elif '--dry-run' in a: print({dryrun!r}.replace('\\\\n', '\\n'), file=sys.stderr)\n"
                                f"elif a[:1] == ['build']: sys.exit({build_rc})\n")
+        # the evaluation that fails fails in the run too, and again in its own process
+        eval_jobs(t, plain_names, errors=["plain"] if mode == "evalfail" else ())
         # no CUDA anywhere: nothing is deferred
         (t / "nix-store").write_text('#!/usr/bin/env bash\n[ "$2" = -qR ] && exit 0\necho /nix/store/c-gcc-13.drv\n')
         (t / "uname").write_text("#!/usr/bin/env bash\necho msi-ms7758\n")
@@ -325,6 +362,51 @@ for mode, (dryrun, build_rc) in plain_runs.items():
               and "owner=msi-ms7758" in lines[0] and "step=nixos-flake-check" in lines[0]
               and (r.returncode != 0) == mode.endswith("fail"),
               f"{mode}: one gate-step record for the plain check with {' '.join(want)}, and the step {'fails' if mode.endswith('fail') else 'passes'} ({r.returncode}, {lines})")
+
+# a check the nix-eval-jobs run printed no drvPath for (an error line, a worker killed over its budget, a run that died)
+# falls back to a nix eval of its own and the step goes on; only the others keep the run's drvPath and wallMs
+fallbacks = {"error": dict(errors=["broken"]), "killed": dict(missing=["broken"]), "died": dict(missing=["broken", "plain"], rc=1)}
+for mode, how in fallbacks.items():
+    with tempfile.TemporaryDirectory() as t:
+        t = pathlib.Path(t)
+        rec, calls = t / "records", t / "calls"
+        two = {"nixosConfigurations": [], "formatter": [], "packages": [], "checks": ["x86_64-linux"],
+               "checks.x86_64-linux": ["broken", "plain"]}
+        (t / "nix").write_text("#!/usr/bin/env python3\nimport json, sys\na = sys.argv[1:]\n"
+                               f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
+                               f"names = {two!r}\n"
+                               "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
+                               "if a[:2] == ['flake', 'show']: print(json.dumps({k: 0 for k in ['checks','deploy','formatter','legacyPackages','nixosConfigurations','overlays','packages','templates']}))\n"
+                               "elif attr == 'legacyPackages': print('{}')\n"
+                               "elif '--expr' in a: print('x86_64-linux', end='')\n"
+                               "elif any('? driver' in x for x in a): print(json.dumps([]))\n"
+                               "elif 'builtins.attrNames' in a: print(json.dumps(names.get(attr, [])))\n"
+                               "elif a[:2] == ['eval', '--raw'] and attr.endswith('.drvPath'): print('/nix/store/own-' + attr[:-8] + '.drv', end='')\n"
+                               "elif '--dry-run' in a: print('', file=sys.stderr)\n")
+        eval_jobs(t, two, **how)
+        (t / "nix-store").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (t / "uname").write_text("#!/usr/bin/env bash\necho acer-swift\n")
+        (t / "record").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{rec}"\n')
+        for f in ("nix", "nix-store", "uname", "record"):
+            (t / f).chmod(0o755)
+        body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("''$", "$")
+        r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
+                           env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_HEAD": "0123abc", "NIXOS_QA_TIMES": str(t / "times")})
+        recs = rec.read_text().splitlines() if rec.exists() else []
+        alone = [w[2:-8] for l in calls.read_text().splitlines() if l.startswith("eval --raw") for w in l.split() if w.startswith(".#checks.")]
+        own = ["checks.x86_64-linux.broken"] + (["checks.x86_64-linux.plain"] if mode == "died" else [])
+        times = (t / "times").read_text() if (t / "times").exists() else ""
+        check(r.returncode == 0 and sorted(alone) == own and not any("result=fail" in l for l in recs)
+              and all(f"{c} not in the nix-eval-jobs run: eval in a process of its own" in times for c in own),
+              f"seeded: nix-eval-jobs {mode}: {' '.join(own)} falls back to its own process, said, and the step passes ({r.returncode}, {alone}, {recs}, {r.stderr[-300:]!r})")
+        check(all(any(f"check={c} " in l and f"drv=/nix/store/own-{c}.drv" in l and "eval_with= " in l for l in recs) for c in own)
+              and (mode == "died" or any("check=checks.x86_64-linux.plain " in l and "eval_with=nix-eval-jobs " in l
+                                         and "drv=/nix/store/x-checks.x86_64-linux.plain.drv" in l for l in recs)),
+              f"{mode}: a fallen-back check is recorded with its own process's drv, the rest with the run's ({recs})")
+        check(("nix-eval-jobs failed on checks.x86_64-linux.broken: it falls back" in r.stderr) == (mode == "error")
+              and ("nix-eval-jobs exited 1" in r.stderr) == (mode == "died"),
+              f"{mode}: the run's error line or exit status is printed ({r.stderr[-400:]!r})")
 
 # a guard or evaluation before the per-output loop that fails still names what failed in its fail record, or
 # RetroDueStepFailsRepeat names the step alone (#826)
