@@ -1,5 +1,6 @@
 # Owned-device Wi-Fi lab: naked-pi's onboard wlan0 as an opt-in WPA2 test AP for our own clients on an isolated
-# subnet. No bridge, NAT or route to the LAN, and never on the Ethernet management path.
+# subnet, not a tool against anyone else's network. No bridge, NAT or route to the LAN, so lab clients cannot reach
+# the management subnet, and the AP runs on wlan0, never the Ethernet management path.
 {
   config,
   lib,
@@ -13,7 +14,7 @@ let
   enrolled = lib.concatStringsSep " " (map lib.toLower cfg.enrolledStations);
 
   # Evicts a station from our own AP through hostapd's control socket, not frame injection. It refuses a MAC that is
-  # not enrolled or not associated here, so it cannot touch a third-party device.
+  # not enrolled or not associated here, so it cannot touch a third-party device or a station on anyone else's network.
   rfApKick = pkgs.writeShellApplication {
     name = "rf-ap-kick";
     runtimeInputs = with pkgs; [
