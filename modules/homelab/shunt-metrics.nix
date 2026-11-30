@@ -3,7 +3,7 @@
 # with dev environments a unit per declared instance does the same for its home, labelled worker. Every series
 # carries shunt="on|off", the declared sam.claude.bulkReader.enable of the host or that guest, so the two compare.
 # A static claude_auto_compact_window_info series per host and guest names its declared sam.claude.autoCompactWindow
-# (variant, "default" when null) and its shunt, for joining the compaction comparison (#626) without the Shunt side.
+# (variant, "default" when null) and its shunt, for joining the compaction comparison without the Shunt side.
 {
   config,
   lib,

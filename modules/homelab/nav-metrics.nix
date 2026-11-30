@@ -60,8 +60,8 @@ in
     ]
     ++ lib.optional (guests != [ ]) "--collector.textfile.directory=${guestDir}";
     systemd = {
-      # node-exporter counts a missing directory as a scrape error (NodeTextFileCollectorScrapeError) until the first
-      # run creates it. A removed instance's file ages out by its mtime: node-exporter's reads keep its atime fresh.
+      # node-exporter counts a missing directory as a textfile scrape error until the first run creates it. A removed
+      # instance's file ages out by its mtime: node-exporter's reads keep its atime fresh.
       tmpfiles.rules = [
         "d ${dir} 0755 ${user} - -"
       ]
