@@ -20,11 +20,11 @@
       # the root filesystem (useful when sharing a small Windows ESP).
       efi.efiSysMountPoint = lib.mkDefault "/boot";
       timeout = 3;
-      # systemd-boot default: no core/module split to fall out of lockstep on
-      # a bootloader bump (the skew that bricked lenovo's boot). msi and asus
-      # mkForce it off for GRUB (Windows dual-boot), both Pis for extlinux.
+      # systemd-boot default: one EFI binary; GRUB's core image and modules can fall out of
+      # lockstep on a bootloader bump. A module for another loader sets it false, e.g.
+      # hardware/windows-dual-boot.nix (GRUB) and hardware/pi-sd-image.nix (extlinux).
       systemd-boot = {
-        enable = true;
+        enable = lib.mkDefault true;
         configurationLimit = 4;
       };
     };
