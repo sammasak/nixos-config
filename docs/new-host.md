@@ -169,7 +169,7 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
   - its `sam.herdr.machines` entry and `services.devEnvironments.jumpHosts` name on lenovo: lenovo's evaluation fails while they
     differ from the runtime hosts of `flake-modules/hosts.nix` (and on a host's removal there until they drop it);
   - the `docs/nspawn-workers.md` row (`nixos:known-hosts-test`), its pool columns "not measured yet" until
-    step 7 sizes `sam.workers`;
+    step 7 sizes `services.devEnvironments.pool`;
 - for a host that is not always up (scheduled power-off, dual boot), `sleeps = true`
   on its `modules/core/fleet.nix` entry. That one fact keeps it out of every store
   cache's substituters and moves it from `NodeChronicNotReady` to `HostExpectedOff`;
@@ -213,5 +213,5 @@ Only after that, `just deploy <name>` from lenovo, and step 7.
 
 ## 7. Make it a worker (second PR)
 
-`sam.workers` (`docs/nspawn-workers.md`), and its fleet `power` window if it sleeps, which arms Wake-on-LAN (the
+`services.devEnvironments` (prefix, pool.memory) and, with a gh login, `sam.workers.ghHostsFile` (`docs/nspawn-workers.md`), and its fleet `power` window if it sleeps, which arms Wake-on-LAN (the
 role, its store-cache key and lenovo's `sam.herdr.machines` and `services.devEnvironments.jumpHosts` came with step 5).
