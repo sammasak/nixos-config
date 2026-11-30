@@ -1,5 +1,5 @@
-# Opt-in Bluetooth chaos experiments via BlueZ: disconnect, reconnect and adapter outage, only for an enrolled device
-# paired to this Pi. naked-pi's onboard hci0 is undervoltage-flaky, so the wrappers fail closed while it is down.
+# Opt-in BlueZ chaos through this Pi's own controller: disconnect of an enrolled paired device only, and an outage of
+# the adapter itself. naked-pi's onboard hci0 is undervoltage-flaky, so the wrappers fail closed while it is down.
 {
   config,
   lib,

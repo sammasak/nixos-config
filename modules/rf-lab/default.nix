@@ -1,6 +1,6 @@
-# Opt-in 2.4 GHz RF lab for naked-pi: passive capture and discovery here; ap.nix and hil.nix are the only deauth and
-# AP paths, scoped to our own AP and enrolled stations, never frame injection. Driven from lenovo by the `rf:*` devenv
-# tasks; context in README.md and the naked-pi-rf-lab.md runbook.
+# Opt-in 2.4 GHz RF lab for naked-pi: passive capture and discovery here; ap.nix and hil.nix are the only real-RF deauth
+# and AP paths, scoped to our own AP and enrolled stations, never frame injection. Driven from lenovo by the `rf:*`
+# devenv tasks; context in README.md and the naked-pi-rf-lab.md runbook.
 {
   config,
   lib,
