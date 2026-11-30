@@ -20,7 +20,8 @@ in
   # or interfere; the onboard wlan0 stays managed so the host can use declarative
   # home Wi-Fi for management when Ethernet is unplugged.
   networking.networkmanager.unmanaged = [ "interface-name:wlu*" ];
-  systemd.services.ModemManager.enable = lib.mkForce false;
+  systemd.services.ModemManager.enable = false;
+  sam.trustedNixUser.enable = false;
 
   hardware.wirelessRegulatoryDatabase = true;
   boot.extraModprobeConfig = ''
@@ -29,8 +30,6 @@ in
 
   nix.settings = {
     min-free = 2 * 1024 * 1024 * 1024;
-    # A Nix trusted-user is root-equivalent; deploy-rs becomes root via sudo instead.
-    trusted-users = lib.mkForce [ "root" ];
     # 1 GiB: two parallel compiles OOM the board. Deploys substitute; builds are the exception.
     max-jobs = 1;
     cores = 1;
