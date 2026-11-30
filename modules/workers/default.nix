@@ -473,7 +473,9 @@ let
     {
       imports = [
         ../core/system.nix
-        ../core/agent-options.nix
+        ../programs/cli/herdr/options.nix
+        ../programs/cli/claude-code/options.nix
+        ../programs/cli/cli-tools/options.nix
         ../core/agent-assertions.nix
         ../core/users.nix
         ../core/packages.nix
@@ -511,7 +513,7 @@ let
           message = "The pinned nixpkgs carries claude-code ${pkgs.claude-code.version}, at or past the guests' ${guestClaude}: drop the guest claude-code override in modules/workers/default.nix.";
         }
       ];
-      # nativeOtel off: the guest has neither the relay nor its secret; sam.workers.instances.<name>.telemetry is its way in
+      # nativeOtel off: the guest has neither the relay nor its secret; services.devEnvironments.instances.<name>.telemetry is its way in
       sam = {
         profile = profile // {
           hostname = devEnvironment.hostName;
@@ -635,20 +637,6 @@ in
     ./core.nix
     ./execution-pool.nix
     ./codex-auth.nix
-    (lib.mkAliasOptionModule
-      [ "sam" "workers" "instances" ]
-      [ "services" "devEnvironments" "instances" ]
-    )
-    (lib.mkAliasOptionModule [ "sam" "workers" "retired" ] [ "services" "devEnvironments" "retired" ])
-    (lib.mkAliasOptionModule
-      [ "sam" "workers" "labelPrefix" ]
-      [ "services" "devEnvironments" "prefix" ]
-    )
-    (lib.mkAliasOptionModule [ "sam" "workers" "pool" ] [ "services" "devEnvironments" "pool" ])
-    (lib.mkAliasOptionModule
-      [ "sam" "workers" "jumpHosts" ]
-      [ "services" "devEnvironments" "jumpHosts" ]
-    )
   ];
 
   options.services.devEnvironments.instances = mkOption {
@@ -1118,7 +1106,7 @@ in
       }
       {
         assertion = dev.jumpHosts != { } -> sameHosts (lib.attrValues dev.jumpHosts);
-        message = "sam.workers.jumpHosts names ${toString (lib.attrValues dev.jumpHosts)}, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the jump host.";
+        message = "services.devEnvironments.jumpHosts names ${toString (lib.attrValues dev.jumpHosts)}, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the jump host.";
       }
     ]
     ++ lib.optionals (dev.instances != { }) (
@@ -1167,7 +1155,7 @@ in
           assertion = lib.all (
             i: i.paused || i.telemetry || !config.containers.${i.name}.config.sam.claude.telemetry.enable
           ) (lib.attrValues dev.instances);
-          message = "sam.workers: a guest module turned on sam.claude.telemetry, which has no relay to send to there; set sam.workers.instances.<name>.telemetry instead.";
+          message = "sam.workers: a guest module turned on sam.claude.telemetry, which has no relay to send to there; set services.devEnvironments.instances.<name>.telemetry instead.";
         }
         {
           assertion = config.home-manager.users.${user}.systemd.user.services ? herdr;

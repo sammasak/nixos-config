@@ -17,7 +17,7 @@ In `hosts/<host>/configuration.nix`, then deploy that host (`just deploy msi-ms7
 `just deploy acer-swift`):
 
 ```nix
-sam.workers.instances = {
+services.devEnvironments.instances = {
   fix-ci = { model = "opus"; prompt = "Fix issue #123 in sammasak/nixos-config, end to end."; };
   shell = { agent = "none"; };
 };
@@ -43,10 +43,10 @@ are dropped there, whatever a guest sends). On logs and metric points it sets `w
 from the stamped `X-Otel-Worker`. A `host.name` a guest claims is bounded to the fleet allowlist,
 not otherwise verified.
 
-Host-wide: `sam.workers.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
+Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 
 Every environment of a host runs in `environments.slice`, whose `MemoryMax` is
-the host's `sam.workers.pool.memory` (protecting the host and its services) and whose
+the host's `services.devEnvironments.pool.memory` (protecting the host and its services) and whose
 `MemoryLow` is the sum of the reserves. An environment has no ceiling of its
 own and the pool no `MemoryHigh`: the only limit is the pool's `MemoryMax`,
 with the pool's swap (zram) capped at a quarter of it, so one gate alone uses what
@@ -74,7 +74,7 @@ retire. Changing `slots` is a reviewed deploy; a task is released with `dev-env-
 | `agents` | `[ ]` | agents a task may run in a slot (`claude`): each slot's `headlessAgents`, the egress route a named worker of that agent has (the anthropic proxy, no credential in the guest), while its `agent` stays `none` and no session starts |
 | `slot.privateUsers` | `false` | each slot's `rootInGuest` without its sudo: its own 65536 uids, so guest root is an unprivileged host uid, with its own sshd key. A slot whose home was made in the other block resets it at its next start instead of refusing (`dev-env-fresh-on-toggle`), so flipping it is one deploy: the slots' binds move, so the switch restarts each slot (a deploy drains the pool first) rather than reloading it. The store and nix db are bound id-mapped, which needs a store on a filesystem that takes idmapped mounts (ext4, btrfs, erofs; not 9p or overlayfs). On on msi-ms7758 (`hosts/msi-ms7758/exec-pool.nix`) and acer-swift; `nix build .#checks.x86_64-linux.execution-pool-vm` boots it |
 
-Evaluation fails when a slot's name is also declared in `sam.workers.instances` or `retired`, or when the slots and
+Evaluation fails when a slot's name is also declared in `services.devEnvironments.instances` or `retired`, or when the slots and
 the named instances reserve more than `pool.memory`. `worker-pool-inventory` prints one JSON line per slot from its
 units: `slot`, `state`, `sub`, `closure`, `memory.min`/`.low`, `cpu.weight`, `slice`. `nix build .#checks.x86_64-linux.execution-pool-vm`
 (msi) boots two slots beside a named instance, reuses one across a reset and restarts it alone.
@@ -290,7 +290,7 @@ layer to Herdr.
   host's Herdr and use the pane directly. A pool session's turn is there the
   same way while it runs: agent `<task id>` in workspace `<slot> <task key>`.
 - **ssh from lenovo**: `ssh <name>.msi` or `ssh <name>.acer` (a wildcard
-  `Host *.<prefix>` with `ProxyJump` to the host, from `sam.workers.jumpHosts`;
+  `Host *.<prefix>` with `ProxyJump` to the host, from `services.devEnvironments.jumpHosts`;
   lenovo needs no per-instance config).
 - **ssh on the host**: `ssh <name>` (or `<name>.<prefix>`), from
   `networking.hosts` and a per-instance `Host` block.

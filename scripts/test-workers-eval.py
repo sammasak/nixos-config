@@ -104,34 +104,34 @@ FLEET = r"""
 let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.%(host)s.extendModules { modules = [ ({ lib, ... }: %(case)s) ]; }).config;
 in map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions)
 """
-FLEET_INSTANCE = "{ sam.workers.instances.t = { }; }"
+FLEET_INSTANCE = "{ services.devEnvironments.instances.t = { }; }"
 # an instance that sets nothing, on a host without nativeOtel: the default must be off there
 NO_OTEL = r"""
-let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ ({ lib, ... }: { sam.profile.nativeOtel = lib.mkForce false; sam.workers.instances.t = { }; }) ]; }).config;
+let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ ({ lib, ... }: { sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t = { }; }) ]; }).config;
 in { failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions); guest = c.containers.t.config.sam.claude.telemetry.enable; sockets = builtins.attrNames c.containers.t.config.systemd.sockets; }
 """
 FLEET_CASES = [
-    ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; sam.workers.instances.t = { }; }", "claude instance's calls are signed with the host's sops secret"),
+    ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; services.devEnvironments.instances.t = { }; }", "claude instance's calls are signed with the host's sops secret"),
     # asus signs its own GitHub calls; msi forwards them to acer's sidecar (FORWARD)
-    ("github without a gh login", '{ sam.workers.instances.t.egress.github.repos = [ "o/r" ]; }', "signed with the token in sam.workers.ghHostsFile", "asus-b460m"),
-    ("github keeping the gh login", '{ sam.workers = { ghHostsFile = "/home/lukas/hosts.yml"; instances.t = { egress.github.repos = [ "o/r" ]; credentials = [ "gh-hosts.yml" ]; }; }; }',
+    ("github without a gh login", '{ services.devEnvironments.instances.t.egress.github.repos = [ "o/r" ]; }', "signed with the token in sam.workers.ghHostsFile", "asus-b460m"),
+    ("github keeping the gh login", '{ sam.workers.ghHostsFile = "/home/lukas/hosts.yml"; services.devEnvironments.instances.t = { egress.github.repos = [ "o/r" ]; credentials = [ "gh-hosts.yml" ]; }; }',
      "gets no gh-hosts.yml"),
-    ("an instance naming the private ssh key", '{ sam.workers.instances.t.credentials = [ "id_ed25519" ]; }', "credentials names one that"),
+    ("an instance naming the private ssh key", '{ services.devEnvironments.instances.t.credentials = [ "id_ed25519" ]; }', "credentials names one that"),
     ("the private ssh key as a credential, spelled oddly",
-     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.key = builtins.replaceStrings [ "/.ssh/" ] [ "/./.ssh//" ] config.services.devEnvironments.paths.clientKey; }) ]; sam.workers.instances.t = { }; }',
+     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.key = builtins.replaceStrings [ "/.ssh/" ] [ "/./.ssh//" ] config.services.devEnvironments.paths.clientKey; }) ]; services.devEnvironments.instances.t = { }; }',
      "credentials.key ("),
     ("the home holding the private ssh key as a credential",
-     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.home = config.services.devEnvironments.paths.home; }) ]; sam.workers.instances.t = { }; }',
+     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.home = config.services.devEnvironments.paths.home; }) ]; services.devEnvironments.instances.t = { }; }',
      "credentials.home ("),
     ("a .. path to the private ssh key as a credential",
-     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.up = config.services.devEnvironments.paths.home + "/x/../.ssh/id_ed25519"; }) ]; sam.workers.instances.t = { }; }',
+     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.up = config.services.devEnvironments.paths.home + "/x/../.ssh/id_ed25519"; }) ]; services.devEnvironments.instances.t = { }; }',
      "credentials.up ("),
-    ("own refs with GraphQL", '{ sam.workers = { ghHostsFile = "/home/lukas/hosts.yml"; instances.t.egress.github = { repos = [ "o/r" ]; graphql = true; ownRefs = "/run/m.json"; }; }; }',
+    ("own refs with GraphQL", '{ sam.workers.ghHostsFile = "/home/lukas/hosts.yml"; services.devEnvironments.instances.t.egress.github = { repos = [ "o/r" ]; graphql = true; ownRefs = "/run/m.json"; }; }',
      "GraphQL's createPullRequest it cannot hold to the task", "asus-b460m"),
-    ("telemetry without nativeOtel", "{ sam.profile.nativeOtel = lib.mkForce false; sam.workers.instances.t.telemetry = true; }", "runs only with sam.profile.nativeOtel"),
-    ("telemetry from a guest module", "{ sam.workers.instances.t.telemetry = false; services.devEnvironments.guestModules = [ { sam.claude.telemetry.enable = true; } ]; }",
+    ("telemetry without nativeOtel", "{ sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t.telemetry = true; }", "runs only with sam.profile.nativeOtel"),
+    ("telemetry from a guest module", "{ services.devEnvironments.instances.t.telemetry = false; services.devEnvironments.guestModules = [ { sam.claude.telemetry.enable = true; } ]; }",
      "a guest module turned on sam.claude.telemetry"),
-    ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; sam.workers.instances.pi = { }; }',
+    ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; services.devEnvironments.instances.pi = { }; }',
      "the record stream of black-pi would equal a fleet host's name"),
 ]
 def fleet_host(case):
@@ -145,15 +145,13 @@ GITHUB = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
   c = (flake.nixosConfigurations.asus-b460m.extendModules { modules = [ ({ lib, ... }: {
-    sam.workers = {
-      ghHostsFile = "/home/lukas/hosts.yml";
-      # 1G each: with Paddock on, asus's pool.memory is 4G
-      instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
-        gh.egress.github.repos = [ "o/r.s" ];
-        gh2.egress.github.repos = [ "x/y" ];
-        plain = { };
-      });
-    };
+    sam.workers.ghHostsFile = "/home/lukas/hosts.yml";
+    # 1G each: with Paddock on, asus's pool.memory is 4G
+    services.devEnvironments.instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
+      gh.egress.github.repos = [ "o/r.s" ];
+      gh2.egress.github.repos = [ "x/y" ];
+      plain = { };
+    });
   }) ]; }).config;
   config = flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " c.systemd.services.dev-env-egress.serviceConfig.ExecStart);
 in {
@@ -173,7 +171,7 @@ TELEMETRY = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
   c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ ({ lib, ... }: {
-    sam.workers.instances = lib.mkForce { tel = { }; cdx.agent = "codex"; plain.telemetry = false; };
+    services.devEnvironments.instances = lib.mkForce { tel = { }; cdx.agent = "codex"; plain.telemetry = false; };
   }) ]; }).config;
   egress = c.systemd.services.dev-env-egress.serviceConfig;
   guest = n: let g = c.containers.${n}.config; hm = g.home-manager.users.lukas; s = hm.programs.claude-code.settings; in {
@@ -209,7 +207,7 @@ in {
 # files; the assertions ride along so one evaluation serves both checks
 FLEET_FACTS = r"""
 let
-  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t = { prompt = builtins.fromJSON ''%(prompt)s''; }; } ]; }).config;
+  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { prompt = builtins.fromJSON ''%(prompt)s''; }; } ]; }).config;
   g = c.containers.t.config;
   d = builtins.unsafeDiscardStringContext;
   ex = c.systemd.services."worker-herdr-t".serviceConfig.ExecStart;
@@ -671,7 +669,7 @@ in {
   forward = msi.sam.fleet.listeners.codex-egress.url;
 }
 """
-SSH_SIBLING = '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.sib = config.services.devEnvironments.paths.home + "/.sshx/k"; }) ]; sam.workers.instances.t = { }; }'
+SSH_SIBLING = '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.sib = config.services.devEnvironments.paths.home + "/.sshx/k"; }) ]; services.devEnvironments.instances.t = { }; }'
 ODD_PATHS = ["/V1/messages", "/x/v1/messages", "/v1//messages", "/v1/%6dessages", "/v1/messages/../models", "/v1/messages%2f..%2fmodels", "/v1/messages\\..\\models", "/v1/./messages"]
 MONITORING_ENV = {"PROMETHEUS_URL": "http://127.0.0.1:4105", "ALERTMANAGER_URL": "http://127.0.0.1:4106", "LOKI_ADDR": "http://127.0.0.1:4107"}
 
@@ -1151,7 +1149,7 @@ in {
   toplevel = %(toplevel)s;
   units = lib.mapAttrs (_: u: u.unit.drvPath) (lib.filterAttrs (n: _: builtins.match "(container@|worker|dev-env).*" n != null) c.systemd.units);
   containers = lib.mapAttrs (_: x: x.path.drvPath or x.path) c.containers;
-  instances = builtins.attrNames c.sam.workers.instances;
+  instances = builtins.attrNames c.services.devEnvironments.instances;
   declared = builtins.attrNames dev.instances;
   agents = builtins.attrNames (lib.filterAttrs (_: i: i.agent != "none") dev.instances);
   herdr = builtins.filter (lib.hasPrefix "worker-herdr-") (builtins.attrNames c.systemd.services);
@@ -1167,7 +1165,7 @@ in {
 }
 """
 POOL_ON = "{ homelab.execPool = { enable = true; slots = %d; }; }"
-NAMED = '{ sam.workers.instances.t = { }; sam.workers.shutdownNotice = "Mon-Fri 20:40"; }'
+NAMED = '{ services.devEnvironments.instances.t = { }; sam.workers.shutdownNotice = "Mon-Fri 20:40"; }'
 
 
 def without_msi_pool(case):
@@ -1181,9 +1179,9 @@ def without_msi_pool(case):
 # (name, module, expected message substring) on msi with the pool on; each must fail an assertion
 POOL_CASES = [(name, without_msi_pool(case), want) for name, case, want in [
     ("slots above the pool", "{ homelab.execPool = { enable = true; slots = 6; }; }", "their memory.reserved adds up to 12288M, more than pool.memory 10240M"),
-    ("a slot's name declared by hand", "{ homelab.execPool = { enable = true; slots = 1; }; sam.workers.instances.pool1 = { }; }", "pool1 is a pool slot's name"),
+    ("a slot's name declared by hand", "{ homelab.execPool = { enable = true; slots = 1; }; services.devEnvironments.instances.pool1 = { }; }", "pool1 is a pool slot's name"),
     ("a slot's name declared in the core", "{ homelab.execPool = { enable = true; slots = 1; }; services.devEnvironments.instances.pool1 = { }; }", "pool1 is a pool slot's name"),
-    ("a slot's name retired", '{ homelab.execPool = { enable = true; slots = 1; }; sam.workers.retired = [ "pool1" ]; }', "pool1 is a pool slot's name"),
+    ("a slot's name retired", '{ homelab.execPool = { enable = true; slots = 1; }; services.devEnvironments.retired = [ "pool1" ]; }', "pool1 is a pool slot's name"),
     ("pi on a host without the Pi key", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; }', "signed with the sops secret llm_gateway_pi_key"),
 ]]
 # acer (a pi host, the gateway's own) with every agent: one proxy route each, placeholders in the guest, no credential bound
@@ -1229,7 +1227,7 @@ def check_pool_compat():
     named = ["t"]
     check(absent.get("instances") == absent.get("declared") == absent.get("agents") == named
           and absent.get("herdr") == [f"worker-herdr-{n}" for n in named] and not absent.get("inventory"),
-          f"msi's sam.workers.instances are {named}, each one worker-herdr-<name> unit, and no pool inventory ({ {k: absent.get(k) for k in ('instances', 'declared', 'agents', 'herdr', 'inventory')} })")
+          f"msi's services.devEnvironments.instances are {named}, each one worker-herdr-<name> unit, and no pool inventory ({ {k: absent.get(k) for k in ('instances', 'declared', 'agents', 'herdr', 'inventory')} })")
     for n in range(3):
         on = pool_eval(POOL_ON % n)
         names = [f"pool{i}" for i in range(1, n + 1)]
@@ -1285,7 +1283,7 @@ def check_pool_compat():
 DOCK = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
-  named = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t = { }; } ]; }).config;
+  named = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config;
   of = c: n: {
     dock = c.services.devEnvironments.instances.${n}.sessionDock;
     bind = let b = c.containers.${n}.bindMounts."/session" or null; in
@@ -1428,7 +1426,7 @@ let
     reset = s."dev-env-reset@".unitConfig.StartLimitIntervalSec or null;
   };
   # neither host declares a named worker: msi with one, `t`
-  named = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t = { }; } ]; }).config.systemd.services."container@t".unitConfig;
+  named = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config.systemd.services."container@t".unitConfig;
 in {
   acer = units acer;
   msi = units flake.nixosConfigurations.msi-ms7758.config;
@@ -1602,7 +1600,7 @@ def check_nested(facts):
 GUARD = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
-  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t = { }; } ]; }).config;
+  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config;
   hooks = builtins.concatMap (e: e.hooks) c.containers.t.config.home-manager.users.lukas.programs.claude-code.settings.hooks.PreToolUse;
 in flake.nixosConfigurations.msi-ms7758.pkgs.writeText "guest-pretooluse" (builtins.concatStringsSep "\n" (map (h: h.command) hooks))
 """
@@ -1628,13 +1626,13 @@ def check_no_verify():
 IDCHECK_BUILD = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
-  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t.rootInGuest = true; } ]; }).config;
+  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t.rootInGuest = true; } ]; }).config;
 in flake.nixosConfigurations.msi-ms7758.pkgs.writeText "pre" (builtins.concatStringsSep "\n" c.systemd.services."container@t".serviceConfig.ExecStartPre)
 """
 
 
 def host_network_expr():
-    return ('let b = (builtins.getFlake %s).nixosConfigurations.acer-swift; f = i: (b.extendModules { modules = [ ({ lib, ... }: { sam.workers.instances = lib.mkForce i; }) ]; }).config; '
+    return ('let b = (builtins.getFlake %s).nixosConfigurations.acer-swift; f = i: (b.extendModules { modules = [ ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce i; }) ]; }).config; '
             'g = c: map (n: c.environment.etc.${n}.source.outPath) [ "NetworkManager/NetworkManager.conf" "sysctl.d/60-nixos.conf" "modules-load.d/nixos.conf" ] ++ [ c.systemd.units."NetworkManager.service".unit.outPath ]; in [ (g (f { })) (g (f { x = { }; })) ]' % nix_string(ROOT))
 
 
