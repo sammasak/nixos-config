@@ -75,7 +75,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # claiming and park their running session turns, which continue on another host at once or here after the deploy;
 # the recipe waits up to 15 minutes for its helpers to end, then deploys anyway, and clears the drain once deploy-rs
 # returns, whatever it returned (an exit or Ctrl-C too).
-[doc("Push HOST with deploy-rs (magic rollback), skipping the flake check, under the memory cap, then check the host is running it")]
+[doc("Push HOST with deploy-rs (magic rollback), skipping the flake check, evaluating in the nix-daemon's slice, then check the host is running it")]
 deploy HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
     if [ -n "$(git status --porcelain --untracked-files=no)" ]; then ungated="uncommitted changes"; \
@@ -144,7 +144,7 @@ deploy HOST:
 [doc("Show the units a deploy of HOST would stop, restart, reload or start, and its closure diff")]
 dry-activate HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
-    scripts/system-checks.sh {{HOST}} {{nixwork}}
+    SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{nixwork}}
     {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
     top=$({{nixwork}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); \

@@ -10,7 +10,7 @@ DEPLOY_LOCK_WAIT, recording result=waited or result=lock-timeout. Every private 
 user fetches a new pin with that user's key; a github: input would need the root-only nix access token. Both recipes run deploy-rs and every evaluation
 through the real scripts/nixwork_run.py: a system unit in system-nixwork.slice as this user, through the deploy user's
 sudo on 127.0.0.1, never `systemd-run --user`, whose unit stays in user.slice; nixwork_run.py keeps the command's exit
-status and stops the unit when interrupted."""
+status and stops the unit when interrupted, and an interrupted deploy still records result=interrupted."""
 import fcntl
 import json
 import os
@@ -34,8 +34,10 @@ STUBS = {
 case "$*" in
   sleep) exec sleep 30 ;;
   exit*) exit "$2" ;;
+  echo*) shift; printf '<%s>' "$@" ;;
   run*--dry-activate*) echo "Completed dry-activate!" ;;
-  run*) flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "deploy-rs shared=free" >> "$LOG" || echo "deploy-rs shared=held" >> "$LOG"
+  run*) [ -z "${DEPLOY_SLEEP:-}" ] || exec sleep 30
+        flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "deploy-rs shared=free" >> "$LOG" || echo "deploy-rs shared=held" >> "$LOG"
         echo "Success activating, done!"; exit "${DEPLOY_RC:-0}" ;;
   *toplevel*) printf '%s' "$FIX/top" ;;
   *hostname*) printf target ;;
@@ -53,6 +55,7 @@ exec bash -c "$*"
     "bin/git": 'case $1 in rev-parse) echo abc123 ;; esac',
     # the target's systemd: running, with waiting.service in auto-restart when LOOP is set
     "bin/systemctl": """case "$*" in
+  stop*) exit "${STOP_RC:-0}" ;;
   is-system-running*) echo running ;;
   list-units*) printf 'sshd.service loaded active running SSH\\nwaiting.service loaded activating auto-restart w\\n' ;;
   show*) printf 'Id=sshd.service\\nActiveState=active\\nSubState=running\\nNRestarts=0\\nConditionResult=yes\\nConditionTimestampMonotonic=1\\nFragmentPath=/etc/systemd/system/sshd.service\\nDropInPaths=\\n\\n'
@@ -74,7 +77,8 @@ def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, j
         during=None, **env):
     """shadow: the activation's report on the target (None: there is none); check_script: the post-deploy check's text;
     runtime: XDG_RUNTIME_DIR, where the deploy locks are (default: a fresh one); pool: the target has exec-pool-drain,
-    whose `wait` exits DRAIN_WAIT_RC; during: called with the stub log's path while the recipe runs."""
+    whose `wait` exits DRAIN_WAIT_RC; during: called with the stub log's path and the recipe's process (its own
+    process group) while the recipe runs."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         for rel, body in STUBS.items():
@@ -92,19 +96,19 @@ def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, j
             drain.chmod(0o755)
         (tmp / "log").touch()
         proc = subprocess.Popen([shutil.which("just"), "--justfile", str(justfile), "--working-directory", str(tmp),
-                                 recipe, host], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                 recipe, host], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                 env=dict(os.environ, PATH=f"{tmp / 'bin'}:{env.pop('PATH', os.environ['PATH'])}",
                                          FIX=str(tmp), XDG_RUNTIME_DIR=str(runtime or tmp), LOG=str(tmp / "log"),
                                          SHADOWED_USER_UNITS=str(tmp / "shadowed-user-units"), **env))
         if during:
-            during(tmp / "log")
+            during(tmp / "log", proc)
         out = proc.communicate()[0]
         return proc.returncode, out, (tmp / "log").read_text()
 
 
 USER = pwd.getpwuid(os.getuid()).pw_name
 NIXWORK = (f"ssh -o StrictHostKeyChecking=yes deploy@127.0.0.1 sudo systemd-run --unit=nixwork-", f" --uid={USER} "
-           "--slice=system-nixwork.slice --pipe --wait --collect --quiet -p MemoryMax=6G -p MemorySwapMax=0 "
+           "--slice=system-nixwork.slice --pipe --wait --collect -p MemoryMax=6G -p MemorySwapMax=0 "
            "-p OOMScoreAdjust=-500 --working-directory=")
 
 
@@ -121,10 +125,26 @@ check(rc == 0 and len(nixwork(log, "nix run --inputs-from . deploy-rs -- '.#acer
 check(all("--setenv=PATH=" in l and "--setenv=XDG_RUNTIME_DIR=" in l and "--setenv=LOG=" not in l
           for l in nixwork(log, "nix run --inputs-from . deploy-rs -- '.#acer-swift' --skip-checks")),
       "deploy: the unit gets PATH and XDG_RUNTIME_DIR from the caller, not the rest of its environment")
+
 check("deploy-rs shared=held" in log and "post-deploy shared=free" in log,
       "deploy: the shared lock is held while deploy-rs runs and released before the post-deploy check")
 check(rc == 0 and "result=ok" in log and "post-deploy: unit in a restart loop" not in out,
       f"deploy: a healthy target passes the post-deploy check and records ok (rc {rc}: {out.strip()[-300:]})")
+
+
+def interrupt(log, proc):
+    for _ in range(200):
+        if "nix run" in log.read_text():
+            break
+        time.sleep(0.1)
+    time.sleep(0.5)
+    os.killpg(proc.pid, signal.SIGINT)
+
+
+rc, out, log = run("deploy", during=interrupt, DEPLOY_SLEEP="1")
+check(rc != 0 and "result=interrupted" in log and any(l.startswith("sudo systemctl stop nixwork-") for l in log.splitlines()),
+      f"deploy: Ctrl-C during deploy-rs stops its unit and records result=interrupted (rc {rc}: {out.strip()[-200:]})")
+
 rc, out, log = run("deploy", LOOP="1")
 check(rc == 1 and "unit in a restart loop: waiting.service (activating/auto-restart" in out and "result=check-failed" in log,
       f"deploy: a unit in auto-restart on a running system fails the check, result=check-failed (rc {rc}: {out.strip()[-300:]})")
@@ -212,7 +232,7 @@ with tempfile.TemporaryDirectory() as runtime:
         held.flush()
         seen = {}
 
-        def release(log):
+        def release(log, _proc):
             # a blocked flock waiter shows in /proc/locks as "-> ... <inode>"
             inode = f":{os.stat(shared).st_ino} "
             for _ in range(300):
@@ -264,8 +284,9 @@ rc, out, log = run("dry-activate")
 check(rc == 0 and "--dry-activate" in log, f"dry-activate: a passing dry activation exits 0 (rc {rc}: {out.strip()})")
 check(len(nixwork(log, "nix run --inputs-from . deploy-rs -- '.#acer-swift' --skip-checks --dry-activate")) == 1
       and len(nixwork(log, "nix eval --raw '.#nixosConfigurations.acer-swift.config.system.build.toplevel.outPath'")) == 1
-      and "system-checks toplevel=0 acer-swift scripts/nixwork_run.py" in log and "systemd-run --user" not in log,
-      "dry-activate: deploy-rs, the toplevel's evaluation and the system checks' run through nixwork_run.py too")
+      and "system-checks toplevel=1 acer-swift scripts/nixwork_run.py" in log and "systemd-run --user" not in log,
+      "dry-activate: deploy-rs, the toplevel's evaluation and the system checks' run through nixwork_run.py too, the "
+      "toplevel built first, so deploy-rs's evaluation and the daemon's build do not share the slice at once")
 check("ssh -o StrictHostKeyChecking=yes deploy@target sudo " in log and "/top/bin/switch-to-configuration dry-activate" in log
       and "diff-closures /run/current-system" in log,
       "dry-activate: it reruns on the node's hostname through the deploy user's sudo, then the closure diff")
@@ -344,18 +365,32 @@ with tempfile.TemporaryDirectory() as tmp:
     check(r.returncode == 7, f"nixwork_run: the command's exit status is its own ({r.returncode})")
     r = subprocess.run(launcher, env=env, capture_output=True, text=True)
     check(r.returncode == 2 and "usage" in r.stderr, f"nixwork_run: no command is a usage error ({r.returncode})")
-    proc = subprocess.Popen(launcher + ["nix", "sleep"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                            text=True)
-    for _ in range(100):
-        if "nix sleep" in (tmp / "log").read_text():
-            break
-        time.sleep(0.1)
-    t0 = time.monotonic()
-    proc.send_signal(signal.SIGINT)
-    err = proc.communicate(timeout=20)[1]
-    took = time.monotonic() - t0
-    stops = [l for l in (tmp / "log").read_text().splitlines() if l.startswith("sudo systemctl stop ")]
-    check(proc.returncode == 130 and took < 10 and stops == [f"sudo systemctl stop nixwork-{proc.pid}.service"],
-          f"nixwork_run: Ctrl-C stops its unit and exits 130 ({proc.returncode}, {took:.1f}s, {stops}, {err.strip()})")
+    odd = ["a b", "$(touch pwned)", "'q'", "x;y", "*"]
+    r = subprocess.run(launcher + ["nix", "echo", *odd], env=env, capture_output=True, text=True, cwd=tmp)
+    check(r.returncode == 0 and r.stdout == "".join(f"<{a}>" for a in odd) and not (tmp / "pwned").exists(),
+          f"nixwork_run: arguments with spaces, quotes and shell syntax arrive as given through ssh ({r.stdout!r})")
+
+    def interrupted(sig, **extra):
+        (tmp / "log").write_text("")
+        proc = subprocess.Popen(launcher + ["nix", "sleep"], env=dict(env, **extra), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True)
+        for _ in range(100):
+            if "nix sleep" in (tmp / "log").read_text():
+                break
+            time.sleep(0.1)
+        t0 = time.monotonic()
+        proc.send_signal(sig)
+        err = proc.communicate(timeout=20)[1]
+        stops = [l for l in (tmp / "log").read_text().splitlines() if l.startswith("sudo systemctl stop ")]
+        return proc, time.monotonic() - t0, stops, err
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        proc, took, stops, err = interrupted(sig)
+        check(proc.returncode == -sig and took < 10 and stops == [f"sudo systemctl stop nixwork-{proc.pid}.service"]
+              and "could not stop" not in err,
+              f"nixwork_run: {sig.name} stops its unit and ends by the same signal ({proc.returncode}, {took:.1f}s, {stops})")
+    proc, took, stops, err = interrupted(signal.SIGINT, STOP_RC="1")
+    check(proc.returncode == -signal.SIGINT and f"could not stop nixwork-{proc.pid}.service" in err,
+          f"nixwork_run: a stop that fails is said, with the command to run ({err.strip()})")
 
 finish()

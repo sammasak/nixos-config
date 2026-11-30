@@ -5,7 +5,7 @@
 # substitutable is fetched without its build inputs, so otherwise no check of a deploy need run or show for that host.
 # Usage: scripts/system-checks.sh HOST [launcher...]: the command each evaluation runs under (the Justfile passes its
 # nixwork, scripts/nixwork_run.py; none runs it here). Exits non-zero if a
-# check is not a toplevel input or fails. SYSTEM_CHECKS_TOPLEVEL=1 (deploy) then realises the toplevel there too, so a
+# check is not a toplevel input or fails. SYSTEM_CHECKS_TOPLEVEL=1 (deploy, dry-activate) then realises the toplevel there too, so a
 # pool host's drain starts after the long build, not before it, and deploy-rs finds it built.
 set -euo pipefail
 

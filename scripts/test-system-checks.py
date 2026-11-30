@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """scripts/system-checks.sh (just checks, run first by deploy and dry-activate) against stub nix, nix-store, ssh and
-systemd-run on PATH, the launcher passed: it lists each check as built or substituted on the build host, and it refuses, exiting non-zero
-before any later step, an empty check list, a check that is not an input of the toplevel, an unreachable build host,
-a check that fails to build and a check that is still not valid after the build. With SYSTEM_CHECKS_TOPLEVEL=1 (deploy)
-it then realises the toplevel on the same host."""
+systemd-run on PATH, the launcher passed: it lists each check as built or substituted on the build host, and it
+refuses, exiting non-zero before any later step, an empty check list, a check that is not an input of the toplevel,
+an unreachable build host, a check that fails to build and a check that is still not valid after the build. With
+SYSTEM_CHECKS_TOPLEVEL=1 (deploy, dry-activate) it then realises the toplevel on the same host."""
 import json
 import os
 import pathlib
