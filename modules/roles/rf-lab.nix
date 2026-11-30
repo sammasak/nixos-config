@@ -9,10 +9,7 @@ let
   username = config.sam.profile.username;
 in
 {
-  imports = [
-    ./base.nix
-    ../rf-lab
-  ];
+  imports = [ ../rf-lab ];
 
   sam.rfLab.enable = true;
 
