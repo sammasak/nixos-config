@@ -119,10 +119,7 @@ in
       description = "Credential-isolated OTLP metrics and logs relay";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
-      after = [
-        "network-online.target"
-        "sops-nix.service"
-      ];
+      after = [ "network-online.target" ];
       serviceConfig = {
         Type = "exec";
         DynamicUser = true;
@@ -131,7 +128,6 @@ in
         LoadCredential = [ "token:/run/secrets/native_otlp_auth" ];
         ExecStartPre = "${relayConfig}/bin/native-otel-relay-config";
         ExecStart = "${pkgs.nginx}/bin/nginx -c /run/native-otel-relay/nginx.conf -p /run/native-otel-relay/";
-        ExecStopPost = "${pkgs.coreutils}/bin/rm -f /run/native-otel-relay/nginx.conf";
         Restart = "on-failure";
         RestartSec = 5;
         ProtectSystem = "strict";
