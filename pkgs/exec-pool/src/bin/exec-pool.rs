@@ -476,7 +476,8 @@ fn sessions(store: &mut Store, args: &Args) -> Result<(), Fail> {
 
 /// What a report file records of one session: a bare `task` line (all a binary from before per-PR lines wrote), and
 /// a `task NUMBER COST` line per pull request reported, COST the `cost_usd` its line logged (`-` for none), and a
-/// `task no_pr` line once its pushed branch was reported with no pull request.
+/// `no_pr task` line once its pushed branch was reported with no pull request (task second: a binary before it reads
+/// a bare task `no_pr`, no session's).
 #[derive(Debug, Default, PartialEq)]
 struct Reported {
     bare: bool,
@@ -491,12 +492,12 @@ fn read_reported(text: &str) -> BTreeMap<String, Reported> {
     for line in text.lines() {
         let mut words = line.split_whitespace();
         let Some(task) = words.next() else { continue };
-        let r = all.entry(task.to_owned()).or_default();
         let (second, third) = (words.next(), words.next());
-        if second == Some(NO_PR) && third.is_none() {
-            r.no_pr = true;
+        if let (NO_PR, Some(flagged), None) = (task, second, third) {
+            all.entry(flagged.to_owned()).or_default().no_pr = true;
             continue;
         }
+        let r = all.entry(task.to_owned()).or_default();
         match (second.and_then(|n| n.parse().ok()), third) {
             (Some(n), Some(cost)) => {
                 r.prs.insert(n);
@@ -568,7 +569,8 @@ fn report_lines(
                 fields.insert("cost_shared_with".to_owned(), json!(earlier));
             }
         }
-        if prior.is_none() && earlier.is_empty() {
+        // the first, a no_pr line before it or not: a binary before per-PR lines reads the bare task as reported
+        if earlier.is_empty() {
             records.push(task.to_owned());
         }
         if let Some(n) = assumed.take() {
@@ -620,7 +622,7 @@ fn no_pr_line(
     let fields = line.as_object_mut()?;
     fields.insert("pr".to_owned(), Value::Null);
     fields.insert("reason".to_owned(), json!(NO_PR));
-    Some((line, vec![format!("{task} {NO_PR}")]))
+    Some((line, vec![format!("{NO_PR} {task}")]))
 }
 
 /// Whether a session's summary shows it neither in a slot nor queued for one: what it cost is what it will have
@@ -1324,7 +1326,9 @@ mod tests {
         want["pr"] = Value::Null;
         want["reason"] = json!("no_pr");
         assert_eq!(lines, [want]);
-        assert_eq!(file, "cli-3 no_pr\n");
+        assert_eq!(file, "no_pr cli-3\n");
+        let read = read_reported(&file);
+        assert!(read["cli-3"].no_pr && read["cli-3"].prs.is_empty() && !read["cli-3"].bare);
         let (again, same) = report(&file, &summary, &[]);
         assert!(again.is_empty(), "{again:?}");
         assert_eq!(same, file);
@@ -1337,10 +1341,12 @@ mod tests {
         let pr = merged_pull(901, "aa");
         let (merged, file) = report(&file, &summary, std::slice::from_ref(&pr));
         assert_eq!(merged.len(), 1);
-        assert_eq!(merged[0]["pr"], pr);
-        assert_eq!(merged[0]["cost_usd"], 1.25);
-        assert_eq!(merged[0].get("cost_shared_with"), None);
-        assert_eq!(file, "cli-3 no_pr\ncli-3 901 1.25\n");
+        assert_eq!(
+            merged[0].to_string(),
+            r#"{"changed_at":"2026-11-26T11:29:00.25+00:00","cost_usd":1.25,"head":"aa","pr":{"head":"aa","merged_at":"2026-11-26T00:31:00Z","number":901,"state":"merged","url":"u"},"rescued":false,"state":"waiting","task":"cli-3"}"#,
+            "today's merged line"
+        );
+        assert_eq!(file, "no_pr cli-3\ncli-3\ncli-3 901 1.25\n");
         assert!(report(&file, &summary, &[pr]).0.is_empty());
     }
 
