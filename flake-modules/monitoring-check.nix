@@ -76,11 +76,11 @@ let
       (builtins.fromJSON (
         builtins.unsafeDiscardStringContext black-pi.config.services.prometheus.configText
       )).rule_files;
+  rulesDir = builtins.readDir ../modules/homelab/monitoring/rules;
   loadedNames = map (f: builtins.substring 33 (-1) (baseNameOf f)) loadedRules;
   unloadedRules = lib.filter (
     f: !lib.elem (lib.removeSuffix ".nix" (lib.removeSuffix ".yaml" f) + ".yaml") loadedNames
   ) (lib.attrNames (lib.filterAttrs (_: t: t != "directory") rulesDir));
-  rulesDir = builtins.readDir ../modules/homelab/monitoring/rules;
   ruleArg =
     f:
     let
@@ -297,7 +297,7 @@ in
           && !(unenabled.sops.secrets ? "grafana/admin_user")
         ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
         assert lib.assertMsg (unloadedRules == [ ])
-          "monitoring-check: modules/homelab/monitoring/rules holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules}";
+          "monitoring-check: modules/homelab/monitoring/rules holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules} (a rules/<name>.nix must render a file named <name>.yaml; anything else belongs outside rules/)";
         assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)
           "monitoring-check: the blackbox job probes ${toString probedSites}, the edge serves ${toString servedSites}";
         assert lib.assertMsg (

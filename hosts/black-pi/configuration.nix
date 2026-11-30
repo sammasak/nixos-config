@@ -25,7 +25,7 @@
       listenAddress = config.sam.fleet.hosts.black-pi.address;
       ruler.enable = true;
     };
-    # to its own LAN address, which the kernel delivers on lo (always accepted), so sam.fleet.loki.from leaves it out
+    # ships to its own LAN address, which the kernel delivers on lo (always accepted), so sam.fleet.loki.from leaves it out
     journalCollector.enable = true;
   };
 
