@@ -76,22 +76,19 @@ let
       (builtins.fromJSON (
         builtins.unsafeDiscardStringContext black-pi.config.services.prometheus.configText
       )).rule_files;
-  rulesDir = builtins.readDir ../modules/homelab/monitoring/rules;
-  loadedNames = map (f: builtins.substring 33 (-1) (baseNameOf f)) loadedRules;
+  storeName = f: builtins.substring 33 (-1) (baseNameOf f);
+  filesIn = dir: lib.attrNames (lib.filterAttrs (_: t: t != "directory") (builtins.readDir dir));
+  upstreamRules = filesIn ../modules/homelab/monitoring/rules/upstream;
+  loadedNames = map storeName loadedRules;
   unloadedRules = lib.filter (
     f: !lib.elem (lib.removeSuffix ".nix" (lib.removeSuffix ".yaml" f) + ".yaml") loadedNames
-  ) (lib.attrNames (lib.filterAttrs (_: t: t != "directory") rulesDir));
+  ) (filesIn ../modules/homelab/monitoring/rules ++ upstreamRules);
   ruleArg =
     f:
     let
-      name = builtins.substring 33 (-1) (baseNameOf f);
+      name = storeName f;
     in
-    lib.optionalString (lib.elem name [
-      "general.yaml"
-      "node-exporter.yaml"
-      "alertmanager.yaml"
-      "prometheus.yaml"
-    ]) "upstream="
+    lib.optionalString (lib.elem name upstreamRules) "upstream="
     + lib.optionalString (name == "llm-bench.yaml") "records="
     + f;
   # each seed must fail scripts/check-alert-annotations.py with its reason
@@ -225,7 +222,7 @@ let
   ruleTests = {
     rule_files = [
       homelabRules.file
-      ../modules/homelab/monitoring/rules/general.yaml
+      ../modules/homelab/monitoring/rules/upstream/general.yaml
     ];
     tests =
       lib.concatMap (h: [
@@ -297,7 +294,7 @@ in
           && !(unenabled.sops.secrets ? "grafana/admin_user")
         ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
         assert lib.assertMsg (unloadedRules == [ ])
-          "monitoring-check: modules/homelab/monitoring/rules holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules} (a rules/<name>.nix must render a file named <name>.yaml; anything else belongs outside rules/)";
+          "monitoring-check: modules/homelab/monitoring/rules or rules/upstream holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules} (a rules/<name>.nix must render a file named <name>.yaml; anything else belongs outside rules/)";
         assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)
           "monitoring-check: the blackbox job probes ${toString probedSites}, the edge serves ${toString servedSites}";
         assert lib.assertMsg (

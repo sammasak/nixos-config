@@ -1227,7 +1227,7 @@ let
           );
           prometheus = blackPi.services.prometheus.port;
           grafana = blackPi.services.grafana.settings.server.http_port;
-          loki = blackPi.homelab.loki.port;
+          loki = blackPi.services.loki.configuration.server.http_listen_port;
           ollama-msi = msi.services.ollama.port;
           ollama-asus = hosts.asus-b460m.config.services.ollama.port;
           exec-pool-db = acer.services.postgresql.settings.port;
@@ -1296,9 +1296,6 @@ let
             extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
           );
           ntfyPort = failing (extend "lenovo" [ ({ lib, ... }: { homelab.ntfy.port = lib.mkForce 2587; }) ]);
-          lokiPort = failing (
-            extend "black-pi" [ ({ lib, ... }: { homelab.loki.port = lib.mkForce 3101; }) ]
-          );
           machineForgotten = failing (
             extend "lenovo" [
               (
