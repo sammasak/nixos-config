@@ -65,7 +65,9 @@ const USAGE: &str = "usage: exec-pool COMMAND
                     the one the task pushed (head), null when either is not known. --merged: only those whose pull request merged. --report FILE:
                     of those out of a slot and the queue, one line per merged pull request of the branch that FILE
                     does not list yet, each then added to it; a session's later lines carry only the cost added since
-                    its line before (cost_usd) and the pull requests reported before them (cost_shared_with)
+                    its line before (cost_usd) and the pull requests reported before them (cost_shared_with); and
+                    once, a session out of them over 30 minutes that pushed its branch and has no pull request at
+                    all, with pr null and reason no_pr
   cancel ID         cancels a task you submitted: a queued one, or one in needs_review, at once; a running one is
                     stopped by its runner within seconds and settles cancelled (follow it with wait). Prints the
                     attempt and its status after";
@@ -423,6 +425,7 @@ fn sessions(store: &mut Store, args: &Args) -> Result<(), Fail> {
             Err(e) => return Err(Fail::Usage(format!("--report {}: {e}", f.display()))),
         },
     };
+    let now = jiff::Timestamp::now();
     for summary in store.session_summaries(args.positional.first().map(String::as_str), limit)? {
         let Some(f) = report else {
             let summary = with_pull(summary);
@@ -451,7 +454,12 @@ fn sessions(store: &mut Store, args: &Args) -> Result<(), Fail> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        for (line, records) in report_lines(&summary, &pulls, reported.get(&task)) {
+        let prior = reported.get(&task);
+        let unseen = no_pr_line(&summary, &pulls, prior, now);
+        for (line, records) in report_lines(&summary, &pulls, prior)
+            .into_iter()
+            .chain(unseen)
+        {
             use std::io::Write as _;
             std::fs::OpenOptions::new()
                 .create(true)
@@ -467,10 +475,12 @@ fn sessions(store: &mut Store, args: &Args) -> Result<(), Fail> {
 }
 
 /// What a report file records of one session: a bare `task` line (all a binary from before per-PR lines wrote), and
-/// a `task NUMBER COST` line per pull request reported, COST the `cost_usd` its line logged (`-` for none).
+/// a `task NUMBER COST` line per pull request reported, COST the `cost_usd` its line logged (`-` for none), and a
+/// `task no_pr` line once its pushed branch was reported with no pull request.
 #[derive(Debug, Default, PartialEq)]
 struct Reported {
     bare: bool,
+    no_pr: bool,
     prs: BTreeSet<u64>,
     cost_usd: f64,
     unpriced: bool,
@@ -482,7 +492,12 @@ fn read_reported(text: &str) -> BTreeMap<String, Reported> {
         let mut words = line.split_whitespace();
         let Some(task) = words.next() else { continue };
         let r = all.entry(task.to_owned()).or_default();
-        match (words.next().and_then(|n| n.parse().ok()), words.next()) {
+        let (second, third) = (words.next(), words.next());
+        if second == Some(NO_PR) && third.is_none() {
+            r.no_pr = true;
+            continue;
+        }
+        match (second.and_then(|n| n.parse().ok()), third) {
             (Some(n), Some(cost)) => {
                 r.prs.insert(n);
                 match cost.parse::<f64>() {
@@ -570,6 +585,42 @@ fn report_lines(
         lines.push((line, records));
     }
     lines
+}
+
+const NO_PR: &str = "no_pr";
+/// How long a session stays out of the pool, pushed and with no pull request, before the report flags it: a session
+/// parked for its own review or gate opens its pull request within this.
+const NO_PR_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_mins(30);
+
+/// The report's line for a session out of the pool since over [`NO_PR_AFTER`] at `now` whose branch the task pushed
+/// (its head recorded) and `pulls` lists no pull request of, open, merged or closed: its summary with `pr` null and
+/// `reason` `no_pr`, once. A session that pushed nothing gets none: a read-only brief opens no pull request.
+fn no_pr_line(
+    summary: &Value,
+    pulls: &[Value],
+    prior: Option<&Reported>,
+    now: jiff::Timestamp,
+) -> Option<(Value, Vec<String>)> {
+    let task = summary["task"].as_str()?;
+    let since = summary["changed_at"]
+        .as_str()?
+        .parse::<jiff::Timestamp>()
+        .ok()?;
+    let pushed = summary["head"].as_str().is_some_and(|h| !h.is_empty());
+    let long = now.duration_since(since) > NO_PR_AFTER;
+    if !pulls.is_empty()
+        || !pushed
+        || !long
+        || !out_of_the_pool(summary)
+        || prior.is_some_and(|r| r.no_pr)
+    {
+        return None;
+    }
+    let mut line = summary.clone();
+    let fields = line.as_object_mut()?;
+    fields.insert("pr".to_owned(), Value::Null);
+    fields.insert("reason".to_owned(), json!(NO_PR));
+    Some((line, vec![format!("{task} {NO_PR}")]))
 }
 
 /// Whether a session's summary shows it neither in a slot nor queued for one: what it cost is what it will have
@@ -1147,8 +1198,11 @@ mod tests {
         let reported = read_reported(file);
         let task = summary["task"].as_str().unwrap();
         let mut text = file.to_owned();
-        let lines = report_lines(summary, pulls, reported.get(task))
+        let prior = reported.get(task);
+        let now = NOW.parse().unwrap();
+        let lines = report_lines(summary, pulls, prior)
             .into_iter()
+            .chain(no_pr_line(summary, pulls, prior, now))
             .map(|(line, records)| {
                 for r in records {
                     text.push_str(&r);
@@ -1247,6 +1301,73 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines.iter().all(|l| l["cost_usd"].is_null()));
         assert_eq!(file, "cli-9\ncli-9 5 -\ncli-9 6 -\n");
+    }
+
+    /// A session's summary as the queue gives it, `minutes` after it last changed state at the report's `now`.
+    fn finished(task: &str, state: &str, minutes: i64, head: Option<&str>) -> Value {
+        let now: jiff::Timestamp = NOW.parse().unwrap();
+        let at = now
+            .checked_sub(jiff::SignedDuration::from_mins(minutes))
+            .unwrap();
+        // as to_jsonb renders a timestamptz
+        let changed_at = at.display_with_offset(jiff::tz::Offset::UTC).to_string();
+        json!({"task": task, "state": state, "cost_usd": 1.25, "head": head, "changed_at": changed_at})
+    }
+
+    const NOW: &str = "2026-11-26T12:00:00.25Z";
+
+    #[test]
+    fn a_pushed_session_with_no_pr_logs_one_no_pr_line() {
+        let summary = finished("cli-3", "waiting", 31, Some("aa"));
+        let (lines, file) = report("", &summary, &[]);
+        let mut want = summary.clone();
+        want["pr"] = Value::Null;
+        want["reason"] = json!("no_pr");
+        assert_eq!(lines, [want]);
+        assert_eq!(file, "cli-3 no_pr\n");
+        let (again, same) = report(&file, &summary, &[]);
+        assert!(again.is_empty(), "{again:?}");
+        assert_eq!(same, file);
+        for state in ["needs_review", "succeeded", "failed", "cancelled"] {
+            let s = finished("cli-3", state, 90, Some("aa"));
+            assert_eq!(report("", &s, &[]).0.len(), 1, "{state}");
+        }
+
+        // its pull request merging later logs the merged line, priced in full: the no_pr line was no pull request
+        let pr = merged_pull(901, "aa");
+        let (merged, file) = report(&file, &summary, std::slice::from_ref(&pr));
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0]["pr"], pr);
+        assert_eq!(merged[0]["cost_usd"], 1.25);
+        assert_eq!(merged[0].get("cost_shared_with"), None);
+        assert_eq!(file, "cli-3 no_pr\ncli-3 901 1.25\n");
+        assert!(report(&file, &summary, &[pr]).0.is_empty());
+    }
+
+    #[test]
+    fn no_no_pr_line_while_a_pr_exists_nothing_was_pushed_or_it_is_recent() {
+        let closed =
+            json!({"number": 840, "state": "closed", "merged_at": null, "url": "u", "head": "aa"});
+        let open =
+            json!({"number": 841, "state": "open", "merged_at": null, "url": "u", "head": "aa"});
+        let pushed = finished("cli-4", "succeeded", 120, Some("aa"));
+        for pulls in [[closed], [open]] {
+            let (lines, file) = report("", &pushed, &pulls);
+            assert!(lines.is_empty(), "{lines:?}");
+            assert_eq!(file, "");
+        }
+        for summary in [
+            finished("cli-4", "succeeded", 120, None),
+            finished("cli-4", "succeeded", 120, Some("")),
+            finished("cli-4", "waiting", 29, Some("aa")),
+            finished("cli-4", "running", 120, Some("aa")),
+            finished("cli-4", "queued", 120, Some("aa")),
+            json!({"task": "cli-4", "state": "succeeded", "head": "aa"}),
+        ] {
+            let (lines, file) = report("", &summary, &[]);
+            assert!(lines.is_empty(), "{summary}: {lines:?}");
+            assert_eq!(file, "", "{summary}");
+        }
     }
 
     #[test]
