@@ -1305,9 +1305,9 @@ let
     qaPushTest
     drvParityTest
   ];
-  # A push runs the tests whose scripts/test-* names a changed file: each gate found by the test's file name in
-  # its text, run once. A doc's reader no gate runs fails the push; --unrun-owed reports a code file's as owed. No whole
-  # probe: each test builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
+  # A push runs the tests whose scripts/test-* names a changed file, each gate naming the test run once. A doc's reader
+  # no gate runs fails the push; --unrun-owed (code) skips sideBySide's, owed to the full gate. No whole probe: each
+  # test builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
   docTests =
     gate "nixos-doc-tests"
       (with pkgs; [
@@ -1317,11 +1317,12 @@ let
       ''
         unset GATE_PROBE
         owed=
-        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; }
+        gates="${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}"
+        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${lib.concatMapStringsSep " " lib.getExe tests}"; }
         run=()
         for f in "$@"; do
           found=
-          for g in ${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}; do
+          for g in $gates; do
             if grep -qF "$f" "$g"; then
               found=1
               [[ " ''${run[*]} " == *" $g "* ]] || run+=("$g")
@@ -1329,7 +1330,7 @@ let
           done
           if [ -z "$found" ]; then
             [ -n "$owed" ] || { echo "nixos-doc-tests: no gate runs $f" >&2; exit 1; }
-            echo "nixos-doc-tests: no gate runs $f, owed to the scheduled gate's flake check"
+            echo "nixos-doc-tests: $f is run by no push gate, owed to the full gate"
           fi
         done
         for g in "''${run[@]}"; do

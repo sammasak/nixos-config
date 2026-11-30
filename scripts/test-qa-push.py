@@ -856,6 +856,32 @@ if pe and fc:
 dt = re.search(r"\n  docTests =\s+gate\s+\"nixos-doc-tests\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
 check(dt is not None and "getExe probe" not in dt.group(1) and "unset GATE_PROBE" in dt.group(1),
       "docTests builds no whole probe and leaves each test to build its own section")
+with tempfile.TemporaryDirectory() as t:
+    t = pathlib.Path(t)
+    stubs = {n: t / n for n in ("flake-check", "push-a", "push-b")}
+    for n, g in stubs.items():
+        g.write_text(f'#!/usr/bin/env bash\n# runs scripts/test-{n}.py scripts/test-shared.py\necho {n} >> "{t}/ran"\n')
+        g.chmod(0o755)
+    body = (textwrap.dedent(dt.group(1)).replace("''${", "${")
+            .replace('${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}', f"{stubs['flake-check']} {stubs['push-a']} {stubs['push-b']}")
+            .replace('${lib.concatMapStringsSep " " lib.getExe tests}', f"{stubs['push-a']} {stubs['push-b']}"))
+    (t / "doc-tests").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
+
+    def doc_tests(*args):
+        (t / "ran").write_text("")
+        r = subprocess.run(["bash", str(t / "doc-tests"), *args], capture_output=True, text=True)
+        return r.returncode, (t / "ran").read_text().split(), r.stdout + r.stderr
+
+    rc, ran, out = doc_tests("scripts/test-shared.py", "scripts/test-push-a.py")
+    check(rc == 0 and ran == ["flake-check", "push-a", "push-b"], f"docTests: each gate naming a doc's test runs once ({rc} {ran})")
+    rc, ran, out = doc_tests("scripts/test-none.py")
+    check(rc == 1 and ran == [] and "no gate runs scripts/test-none.py" in out, f"docTests: a doc's test no gate runs fails ({rc} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-flake-check.py")
+    check(rc == 0 and ran == ["push-a", "push-b"] and "scripts/test-flake-check.py is run by no push gate, owed" in out,
+          f"docTests --unrun-owed: a code file's tests run but sideBySide's, which are owed ({rc} {ran} {out})")
+    (t / "push-b").write_text("#!/usr/bin/env bash\n# scripts/test-shared.py\nexit 3\n")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py")
+    check(rc == 3, f"docTests --unrun-owed: a failing test fails the push ({rc})")
 sys.path.insert(0, str(ROOT / "scripts"))
 import gate_probe
 
