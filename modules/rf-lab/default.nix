@@ -1,8 +1,6 @@
-# Opt-in 2.4 GHz RF lab for naked-pi: passive capture/discovery here, with the
-# owned-AP lab (ap.nix) and the Ethernet-gated HIL kick test (hil.nix) as the only
-# deauth/AP-mode paths — all scoped to our own AP and enrolled stations, never
-# frame injection or anyone else's network. Driven from lenovo by the `rf:*`
-# devenv tasks; full context in README.md and the naked-pi-rf-lab.md runbook.
+# Opt-in 2.4 GHz RF lab for naked-pi: passive capture and discovery here; ap.nix and hil.nix are the only deauth and
+# AP paths, scoped to our own AP and enrolled stations, never frame injection. Driven from lenovo by the `rf:*` devenv
+# tasks; context in README.md and the naked-pi-rf-lab.md runbook.
 {
   config,
   lib,
@@ -15,8 +13,7 @@ let
   radio = import ./radio.nix;
   captureDir = "/var/lib/rf-lab/captures";
 
-  # The USB adapter is the only monitor-capable radio (onboard is 2.4 GHz
-  # managed-only).
+  # The USB adapter is the only monitor-capable radio: onboard is 2.4 GHz managed-only.
   pickMon = ''
     exec 9>${radio.lock}
     flock -n 9 || { echo "another rf-lab op holds the radio lock; retry when it finishes" >&2; exit 1; }
@@ -128,10 +125,8 @@ let
     '';
   };
 
-  # Fully virtual Wi-Fi lab: two mac80211_hwsim radios in a throwaway netns run a
-  # real hostapd + wpa_supplicant association and an iperf3 transfer, then a
-  # disconnect/reconnect, with timed recovery. No physical radio, no real RF, no
-  # effect on enu1u1/wlan0 or anyone else. Teardown rmmods the module.
+  # Two mac80211_hwsim radios in a throwaway netns run hostapd, wpa_supplicant and iperf3, then a timed disconnect and
+  # reconnect. No real RF and no effect on enu1u1 or wlan0; teardown rmmods the module.
   rfSim = pkgs.writeShellApplication {
     name = "rf-sim";
     runtimeInputs = with pkgs; [
@@ -262,9 +257,8 @@ let
     '';
   };
 
-  # Chaos/resilience: a bounded outage of the lab's *own* AP (stop then restart
-  # hostapd/dnsmasq), timing the restore. Acts only on the rf-lab AP units — no
-  # deauth, no frames at other networks. Inert unless sam.rfLab.ap is running.
+  # A bounded outage of the lab's own AP (hostapd and dnsmasq stopped, then restarted), timing the restore. It acts only
+  # on the rf-lab AP units, sends no frame, and does nothing unless sam.rfLab.ap is running.
   rfApOutage = pkgs.writeShellApplication {
     name = "rf-ap-outage";
     runtimeInputs = [

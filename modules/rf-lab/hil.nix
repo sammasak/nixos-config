@@ -1,11 +1,6 @@
-# Hardware-in-the-loop test of the rf-ap-kick primitive on naked-pi's two real
-# radios: onboard wlan0 as a throwaway WPA2 AP, the USB adapter (rtl8192cu) as an
-# enrolled station, one hostapd_cli deauth, timed reassociation — real RF, not
-# hwsim. The gate is fail-closed and session-aware: it refuses unless EVERY
-# default route rides a non-wireless link AND no established SSH session sits on a
-# radio interface, so it structurally cannot cut the link the way enabling the AP
-# on wlan0 would. It produces hardware (real-RF) evidence only when actually
-# run on Ethernet.
+# Real-RF test of rf-ap-kick on naked-pi: onboard wlan0 as a throwaway WPA2 AP, the USB rtl8192cu as an enrolled
+# station, one hostapd_cli deauth, timed reassociation. It refuses unless every default route is wired and no SSH
+# session rides a radio, so it cannot cut the management link the way an AP on wlan0 would.
 {
   config,
   lib,

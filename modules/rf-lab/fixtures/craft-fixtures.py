@@ -30,8 +30,7 @@ BEACON_SUBTYPE = 0x08
 DEAUTH_SUBTYPE = 0x0C
 DISASSOC_SUBTYPE = 0x0A
 
-# Reason codes chosen to match the issue text: deauth 7 (class-3 frame from a
-# nonassociated station), disassoc 1 (unspecified). The test asserts on these.
+# The reason codes the test asserts: deauth 7 (class-3 frame from a nonassociated station), disassoc 1 (unspecified).
 DEAUTH_REASON = 7
 DISASSOC_REASON = 1
 
