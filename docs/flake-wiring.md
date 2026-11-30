@@ -22,6 +22,30 @@ in the waybar and swaync CSS where the repo's rules land after Stylix's. The reg
 (`config.flake.modules.nixos.role-<name>`, `...homeManager.<name>`) therefore stay, and `just parity` is the check that
 the order did not move.
 
+## Proving a refactor moves no host
+
+A #295 pull request cites `just drv-parity origin/main HEAD` (`scripts/drv_parity.py compare`), run after
+`git fetch` and a merge of main, on acer or a pool slot (lenovo is refused; one evaluation peaks at about 4.3 GB).
+It evaluates every `nixosConfigurations` host of either ref, the aarch64 Pis included, in a throwaway worktree at each
+commit, with the flake.lock as committed, and builds no toplevel. Import-from-derivation stays on, so an IFD is built
+or substituted during evaluation; the Stylix hosts need one, base16-schemes.
+
+- Output: a table of host, base drvPath, head drvPath and `same`, `differs`, `added`, `removed` or `failed`, then the
+  seconds it took. `just drv-paths [REF]` prints one ref's `host drvPath` lines instead.
+- Exit 0: every host is `same`. Exit 1: a host differs or failed, each named one per line on stdout and stderr, a
+  failure with its side and nix's whole error; or the head's hosts do not list (a flake.lock that does not pin an
+  input among the causes). Exit 2: it could not compare (a bad ref or `--skip`, a base whose hosts do not list, no
+  lock files).
+- Warnings: with HEAD among the refs, its uncommitted edits and untracked .nix files, which no ref holds; a HEAD that
+  lacks commits of BASE, whose changes would show as its own.
+- `--skip HOST` leaves a host out on purpose and says so.
+- Cost: each host is one nix process under the heavy-work lock and then the light one, as `pool-merge-check`
+  evaluates (an ancestor's heavy hold counts; listing the hosts takes the light one alone; a lock another process
+  holds is named before the wait). A drvPath this user's eval record (`scripts/eval_record.py`) holds for that tree,
+  from an earlier run, `pool-merge-check` or the flake check, is not evaluated again (stderr says `cached`).
+
+`just parity` remains the wider check of the working tree, deploy nodes and deploy settings included.
+
 ## Known fragility
 
 Merge order rests on import depth, which nobody chose. The waybar and swaync CSS are pinned with `lib.mkBefore`

@@ -1046,6 +1046,18 @@ let
         PATH="$PATH:/run/current-system/sw/bin" ${pkgs.python3}/bin/python scripts/test-coordinator-delegation.py
       '';
 
+  drvParityTest =
+    gate "drv-parity-test"
+      (with pkgs; [
+        nix
+        python3
+        git
+        util-linux
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-drv-parity.py
+      '';
+
   qaPushTest =
     gate "qa-push-test"
       (with pkgs; [
@@ -1287,6 +1299,7 @@ let
     switchSafetyTest
     rfBeaconsTest
     qaPushTest
+    drvParityTest
   ];
   # A docs-only push still runs the tests whose scripts/test-* reads a changed doc (#502): each found by its file name in
   # the gates' own text. A reader no gate runs fails the push rather than pass unchecked. No whole probe: each test
@@ -1951,6 +1964,8 @@ in
       task "nix-daemon builds are bounded (cores, jobs, MemoryHigh/Max) on lenovo and the environment hosts; lenovo's user slice has a ceiling" buildBoundsTest;
     "nixos:qa-push-test" =
       task "The pre-push hook without Nix: every push runs the fast set and records the full gate owed, never a green; a clean manual nixos:qa records its tree per gate and generation, lints only for it plus docs; a linked worktree is judged on the pushed commit; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner; pool-merge-check picks its checks from the changed paths" qaPushTest;
+    "nixos:drv-parity-test" =
+      task "drv-parity on a fixture flake (real nix): a one-host change names that host alone and exits 1; one tree evaluates once; heavy, then light, an ancestor's heavy hold counts; TERM, HUP and INT clean up; a host failing on both sides counts once; no toplevel built, the lock as committed" drvParityTest;
     "nixos:journal-collector-test" =
       task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
     "nixos:fleet-endpoints-test" =

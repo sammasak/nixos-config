@@ -1,4 +1,4 @@
-{ ... }:
+{ lib, ... }:
 {
   # A cushion before the OOM killer reaches anything important.
   zramSwap = {
@@ -7,7 +7,7 @@
   };
 
   services.journald.settings.Journal = {
-    SystemMaxUse = "500M";
+    SystemMaxUse = lib.mkDefault "500M";
     MaxRetentionSec = "1month";
   };
 
@@ -19,10 +19,11 @@
     enableUserSlices = true;
   };
 
-  # Man pages stay — documentation.man.enable keeps its default.
-  documentation.nixos.enable = false;
-  documentation.info.enable = false;
-  documentation.doc.enable = false;
+  documentation = {
+    nixos.enable = false;
+    info.enable = false;
+    doc.enable = false;
+  };
 
   # ptrace_scope=1 still allows gdb/strace on a process you launched yourself.
   # Deliberately NOT security.lockKernelModules: that breaks on-demand module
