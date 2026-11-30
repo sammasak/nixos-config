@@ -945,6 +945,16 @@ let
         ${pkgs.python3}/bin/python scripts/test-dual-boot.py
       '';
 
+  noSuspendTest =
+    gate "no-suspend-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-no-suspend.py
+      '';
+
   rgbOffTest =
     gate "rgb-off-test"
       (with pkgs; [
@@ -1267,6 +1277,7 @@ let
     llmBenchTest
     localLaneTest
     dualBootTest
+    noSuspendTest
     rgbOffTest
     knownHostsTest
     adguardDnsTest
@@ -1934,6 +1945,8 @@ in
       task "The local-model lane's task gate (#807): a good result passes; a weakened check, a file out of scope, a check still failing, a long diff and a reviewer's refusal fail" localLaneTest;
     "nixos:dual-boot-test" =
       task "msi and asus GRUB from windows-dual-boot.nix: the Windows entry chainloads bootmgfw.efi, the ESP is a vfat mount, the seeded ESP breaks fail" dualBootTest;
+    "nixos:no-suspend-test" =
+      task "sam.noSuspend: sleep.conf refuses every sleep on the five hosts that set it, naked-pi unchanged, a unit hung off a sleep target fails" noSuspendTest;
     "nixos:rgb-off-test" =
       task "asus's rgb-off unit: every device OpenRGB 1.0 detects there set to black in a mode it has, a missing device or a refused mode logged per device" rgbOffTest;
     "nixos:coordinator-test" =

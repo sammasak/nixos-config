@@ -21,6 +21,7 @@
     ../core/resource-hygiene.nix
     ../core/kernel-hardening.nix
     ../core/memory-budget.nix
+    ../core/no-suspend.nix
     ../core/store-cache.nix
     ../core/store-upload.nix
     ../homelab/native-otel-relay.nix

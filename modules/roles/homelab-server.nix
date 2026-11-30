@@ -2,7 +2,6 @@
 {
   imports = [
     ./base.nix
-    ../core/no-suspend.nix
     ../homelab/adguardhome.nix
     ../homelab/acme.nix
     ../homelab/tailscale.nix
@@ -10,6 +9,8 @@
     ../homelab/cluster-watchdog.nix
     ../homelab/nixos-rebuild-trigger
   ];
+
+  sam.noSuspend.enable = true;
 
   homelab = {
     dns = {

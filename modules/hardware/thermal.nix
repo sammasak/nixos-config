@@ -43,31 +43,9 @@ in
     # it often exits early due to platform checks and provides no control.
     services.thermald.enable = lib.mkIf (cfg.platform == "generic") true;
 
-    # Re-applied after every resume: the kernel resets the EPP sysfs knob across a
-    # suspend cycle. Two traps here — `powerManagement.powerUpCommands` is
-    # deprecated and goes away in 26.11, and `post-resume.target` was REMOVED in
-    # 26.05, so a unit hung off it silently never runs. Ordering After= the
-    # sleep targets is the documented replacement: each is reached only once
-    # systemd-suspend.service returns, i.e. after the machine has woken.
     systemd.services.cpu-power-tuning = lib.mkIf (cfg.energyPerformancePreference != "default") {
       description = "Apply CPU turbo/EPP power tuning";
-
-      wantedBy = [
-        "multi-user.target"
-        "suspend.target"
-        "hibernate.target"
-        "hybrid-sleep.target"
-        "suspend-then-hibernate.target"
-      ];
-      after = [
-        "suspend.target"
-        "hibernate.target"
-        "hybrid-sleep.target"
-        "suspend-then-hibernate.target"
-      ];
-
-      # Deliberately no RemainAfterExit: an already-active oneshot would not
-      # re-run when the sleep targets pull it in again on resume.
+      wantedBy = [ "multi-user.target" ];
       serviceConfig.Type = "oneshot";
 
       enableStrictShellChecks = true;

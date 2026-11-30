@@ -1,9 +1,8 @@
 { config, lib, ... }:
 {
-  imports = [
-    ./base.nix
-    ../core/no-suspend.nix
-  ];
+  imports = [ ./base.nix ];
+
+  sam.noSuspend.enable = true;
 
   # No WWAN hardware on any worker, so ModemManager is only D-Bus attack surface
   # and another resident process on an OOM-prone node. NetworkManager pulls it in.

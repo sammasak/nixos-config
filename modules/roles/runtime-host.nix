@@ -5,10 +5,7 @@ let
   desktop = config.sam.desktop.enable;
 in
 {
-  imports = [
-    ./base.nix
-    ../core/no-suspend.nix
-  ];
+  imports = [ ./base.nix ];
 
   sam = {
     # Delivers nix_access_token, and claude_oauth_token when the host has devTools or a claude worker.
@@ -18,6 +15,7 @@ in
     storeCache.enable = true;
 
     cliTools.nixAudit.enable = true;
+    noSuspend.enable = true;
 
     # The relay and environments' telemetry only: host sessions keep their Claude settings (docs/native-otel-canary.md).
     claude.telemetry.enable = false;
