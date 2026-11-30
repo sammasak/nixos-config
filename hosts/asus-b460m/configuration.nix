@@ -27,38 +27,58 @@ let
       device = "Gigabyte GeForce RTX 3070 Gaming OC LHR V3";
       mode = "Direct";
     }
-    # Direct is its only mode, and OpenRGB returns it to its stored hardware effect on exit
+    # Direct is its only mode; OpenRGB's exit returns it to its stored hardware effect, which only its own power-off ends
     {
       device = "Corsair Commander Core";
       mode = "Direct";
+      note = ", until openrgb exits: back to its hardware effect then";
     }
   ];
-  # One openrgb run for every device; a name it cannot find aborts that run before it sets anything, so then one run
-  # per device. Each device gets a line saying what was set, or the error, and any failure exits 1.
+  # One openrgb run for every device. A name it cannot find aborts the run before anything is set, so that device is
+  # dropped and the rest run again: one more detection per absent device, never one per device. Any other failure
+  # is not retried. Each device gets a line saying what was set, or the error, and any failure exits 1.
   rgbOff = pkgs.writeShellScript "rgb-off" ''
+    declare -A note=(${
+      lib.concatMapStrings (
+        d: lib.optionalString (d ? note) " [${lib.escapeShellArg d.device}]=${lib.escapeShellArg d.note}"
+      ) rgbDevices
+    } )
     log=$STATE_DIRECTORY/openrgb.log
-    openrgb --noautoconnect "$@" 2>&1 | tee "$log"
-    all=''${PIPESTATUS[0]}
-    [ "$all" -eq 0 ] || echo "rgb-off: openrgb exited $all for all devices at once; setting each device on its own"
-    status=0
-    while [ $# -gt 0 ]; do
-      if [ $# -lt 6 ] || [ "$1" != -d ] || [ "$3" != --mode ] || [ "$5" != --color ]; then
+    for ((i = 1; i <= $#; i += 6)); do
+      g=("''${@:i:6}")
+      if [ "''${#g[@]}" -ne 6 ] || [ "''${g[0]}" != -d ] || [ "''${g[2]}" != --mode ] || [ "''${g[4]}" != --color ]; then
         echo "rgb-off: arguments are not -d NAME --mode MODE --color RRGGBB groups: $*"
         exit 2
       fi
-      rc=0
-      if [ "$all" -ne 0 ]; then
-        openrgb --noautoconnect -d "$2" --mode "$4" --color "$6" 2>&1 | tee "$log"
-        rc=''${PIPESTATUS[0]}
+    done
+    status=0
+    while [ $# -gt 0 ]; do
+      openrgb --noautoconnect "$@" 2>&1 | tee "$log"
+      rc=''${PIPESTATUS[0]}
+      [ "$rc" -eq 0 ] && break
+      missing=$(sed -n 's/^Error: Cannot find device "\(.*\)"$/\1/p' "$log")
+      rest=()
+      for ((i = 1; i <= $#; i += 6)); do
+        g=("''${@:i:6}")
+        if [ -n "$missing" ] && [ "''${g[1]}" = "$missing" ]; then
+          echo "rgb-off: ''${g[1]}: not found, openrgb exited $rc; setting the other devices again"
+          status=1
+        else
+          rest+=("''${g[@]}")
+        fi
+      done
+      if [ "''${#rest[@]}" -eq $# ]; then
+        for ((i = 2; i <= $#; i += 6)); do echo "rgb-off: ''${!i}: not set, openrgb exited $rc"; done
+        exit 1
       fi
-      if [ "$rc" -ne 0 ]; then
-        echo "rgb-off: $2: not set, openrgb exited $rc"
-        status=1
-      elif err=$(grep '^Error:' "$log" | grep -iF -- "$2"); then
+      set -- "''${rest[@]}"
+    done
+    while [ $# -gt 0 ]; do
+      if err=$(grep '^Error:' "$log" | grep -iF -- "$2"); then
         echo "rgb-off: $2: mode $4 refused: $err"
         status=1
       else
-        echo "rgb-off: $2: set mode $4, color $6"
+        echo "rgb-off: $2: set mode $4, color $6''${note[$2]-}"
       fi
       shift 6
     done

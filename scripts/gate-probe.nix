@@ -410,9 +410,13 @@ let
         };
       };
 
-    # asus's rgb-off unit (hosts/asus-b460m/configuration.nix): its rendered text, which names the script it stops with
+    # asus's rgb-off unit (hosts/asus-b460m/configuration.nix): its rendered text, and its ExecStop, which realises the
+    # script the test runs (the unit's own context would fetch openrgb and systemd on every gate runner)
     rgb-off = {
-      unit = hosts.asus-b460m.config.systemd.units."rgb-off.service".text;
+      unit =
+        builtins.unsafeDiscardStringContext
+          hosts.asus-b460m.config.systemd.units."rgb-off.service".text;
+      stop = hosts.asus-b460m.config.systemd.services.rgb-off.serviceConfig.ExecStop;
     };
 
     # the dual-boot towers' GRUB (modules/hardware/windows-dual-boot.nix): the Windows entry and the ESP assertion's seeds
