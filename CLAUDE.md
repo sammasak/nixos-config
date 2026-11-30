@@ -24,8 +24,8 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #               and records `gate … result=owed mode=fast`: never a pass, no green tree; `just qa-owed` lists them.
 #               Lints only when everything changed since origin/main is docs/ or a top-level *.md, plus the
 #               tests whose scripts/test-* names a changed file; also lints only for a tree a full gate passed here
-#               under the same gate and system generation, or it plus such docs. Other changed paths map to no
-#               single check cheaply (the tests read the hosts through the probe, a full evaluation), so none run.
+#               under the same gate and system generation, or it plus such docs. After the fast set, the gates running
+#               a changed scripts/test-*, or one naming a changed path, run once each; one only sideBySide or a flake check runs is owed.
 #               nixos:qa runs scripts/test-qa-push.py on the hook's own text, without Nix.
 #   The full gate: `scheduled-gate.timer` on acer (modules/homelab/scheduled-gate.nix, three times a day) runs
 #               nixos:qa on origin/main in a fresh worktree when main has moved, mode=scheduled, under the heavy

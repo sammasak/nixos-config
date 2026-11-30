@@ -177,7 +177,8 @@ for path in ("modules/homelab/journal-collector.nix", "scripts/test-journal-filt
 journal_checks = (HERE.parent / "flake-modules/journal-collector-check.nix").read_text()
 for target in journal_runtime:
     name = target.rsplit(".", 1)[-1]
-    check(f"\n        {name} =" in journal_checks, f"runtime selection: {name} is registered")
+    check(re.search(rf"^[ \t]*{re.escape(name)}[ \t]*=", journal_checks, re.M) is not None,
+          f"runtime selection: {name} is registered")
 pick = subprocess.run([sys.executable, str(HERE / "pool_merge_check.py"), "--runtime-plan",
                        "modules/homelab/journal-collector.nix", "scripts/post-deploy-check.sh"],
                       capture_output=True, text=True, check=False)
