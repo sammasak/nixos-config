@@ -6,10 +6,9 @@
 let
   inherit (config.flake.nixosConfigurations) black-pi msi-ms7758;
   modules = [
-    # options only: prometheus.nix scrapes homelab.loki.port
-    ../modules/homelab/loki.nix
     ../modules/homelab/monitoring/prometheus.nix
     ../modules/homelab/monitoring/alertmanager.nix
+    { homelab.monitoring.server.enable = true; }
   ];
   seeded = (msi-ms7758.extendModules { inherit modules; }).config;
   failing = builtins.filter (a: !a.assertion) seeded.assertions;
@@ -34,6 +33,15 @@ let
         (builtins.fromJSON (builtins.unsafeDiscardStringContext seeded.services.prometheus.configText))
         .scrape_configs
     );
+  probedSites = lib.unique (
+    map (u: lib.head (builtins.match "https://([^/]+).*" u)) (
+      lib.concatMap (c: c.targets) (targetsOf "blackbox")
+    )
+  );
+  servedSites = lib.filter (n: builtins.match "[a-z-]+[.].+" n != null) (
+    lib.attrNames
+      config.flake.nixosConfigurations.${seeded.sam.fleet.edge}.config.services.caddy.virtualHosts
+  );
   jobTargets = lib.genAttrs [ "node-exporter" "nvidia-gpu" ] targetsOf;
   nodeTargets = jobTargets.node-exporter;
   gpuTargets = jobTargets.nvidia-gpu;
@@ -268,6 +276,8 @@ in
       pkgs.writeText "monitoring-config-msi-ms7758" (
         assert lib.assertMsg (failing == [ ])
           "monitoring-check: the seeded msi fails ${toString (map (a: a.message) failing)}";
+        assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)
+          "monitoring-check: the blackbox job probes ${toString probedSites}, the edge serves ${toString servedSites}";
         assert lib.assertMsg (
           checksOn seeded && checksOn black-pi.config
         ) "monitoring-check: promtool, amtool or blackbox --config.check is off on black-pi or the seed";
