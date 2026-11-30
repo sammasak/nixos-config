@@ -6,8 +6,9 @@ working sessions share and which killed it there. The unit is started through th
 a unit of the system manager is the only way out of user.slice, and `systemd-run --user` cannot leave it. The command
 gets the caller's user, working directory and the variables in ENV, not the whole environment: they travel in sudo's
 argv, which the journal logs, so ENV holds no secret (no NIX_CONFIG, the usual home of access-tokens). The command is
-resolved on the caller's PATH, and its arguments reach it as given (--expand-environment=no); its stdin, stdout and
-stderr are the command's. Its exit code is the command's, except 255 when ssh failed or the command died of a signal,
+resolved on the caller's PATH, and its arguments reach it as given (--expand-environment=no). Its stdout and stderr are
+the command's; its stdin is empty, so a deploy run in the background is not stopped reading the terminal (SIGTTIN)
+and keys typed meanwhile stay the shell's: neither deploy-rs nor nix eval reads it. Its exit code is the command's, except 255 when ssh failed or the command died of a signal,
 and non-zero when the unit failed otherwise (an OOM kill); systemd-run's summary on stderr names the result and the
 memory peak. SIGINT, SIGTERM or SIGHUP stops the unit and then ends this process by the same signal, so an interrupted
 deploy does not go on unwatched; a SIGKILL of this process leaves it running. Usage: nixwork_run.py COMMAND [ARG...]
@@ -65,7 +66,7 @@ def main(argv: list[str]) -> int:
 
     for sig in SIGNALS:
         signal.signal(sig, stop)
-    proc = subprocess.Popen([*SSH, shlex.join(remote)])
+    proc = subprocess.Popen([*SSH, shlex.join(remote)], stdin=subprocess.DEVNULL)
     if pending:
         stop(pending[0], None)
     rc = proc.wait()

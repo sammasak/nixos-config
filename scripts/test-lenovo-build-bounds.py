@@ -1,6 +1,7 @@
 """lenovo's nix-daemon builds stay bounded, swap included (nixos-config#109, #354), and so do the environment hosts' (acer, msi); lenovo's user slice has a ceiling (#353)."""
 
 import pathlib
+import re
 
 import gate_probe
 from gate_probe import check, finish
@@ -39,7 +40,7 @@ check(lenovo.get("Slice") == "system-nixwork.slice" and work.get("MemoryMax") ==
       f"lenovo's nix-daemon runs in system-nixwork.slice, capped as the daemon ({lenovo.get('Slice')}, {work})")
 nixwork = (ROOT / "scripts/nixwork_run.py").read_text()
 check("--slice={SLICE}" in nixwork and 'SLICE = "system-nixwork.slice"' in nixwork
-      and size(nixwork.split("MemoryMax=")[1].split('"')[0]) < (size(work.get("MemoryMax")) or 0),
+      and size(re.search(r'"MemoryMax=([0-9]+[KMG])"', nixwork).group(1)) < (size(work.get("MemoryMax")) or 0),
       "the deploy recipes' unit is in that slice, under a cap below the slice's")
 over = " ".join(P["failing"]["overRam"] or [])
 check("system-nixwork.slice 6400M" in over and "nix-daemon.service" not in over,

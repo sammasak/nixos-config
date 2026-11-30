@@ -36,6 +36,7 @@ case "$*" in
   sleep) exec sleep 30 ;;
   exit*) exit "$2" ;;
   echo*) shift; printf '<%s>' "$@" ;;
+  stdin) printf '<%s>' "$(cat)" ;;
   run*--dry-activate*) echo "Completed dry-activate!" ;;
   run*) [ -z "${DEPLOY_SLEEP:-}" ] || exec sleep 30
         flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "deploy-rs shared=free" >> "$LOG" || echo "deploy-rs shared=held" >> "$LOG"
@@ -297,6 +298,10 @@ check("ssh -o StrictHostKeyChecking=yes deploy@target sudo " in log and "/top/bi
       "dry-activate: it reruns on the node's hostname through the deploy user's sudo, then the closure diff")
 check("would restart" not in out, "dry-activate: a passing rerun stays quiet: deploy-rs already printed its output")
 
+rc, out, log = run("checks")
+check(rc == 0 and "system-checks toplevel=0 acer-swift scripts/nixwork_run.py" in log,
+      f"checks: the system checks evaluate through nixwork_run.py too (rc {rc}: {out.strip()[-200:]})")
+
 rc, out, log = run("dry-activate", DRY_RC="3")
 check(rc != 0 and "Completed dry-activate!" in out and "dry activation of acer-swift failed (exit 3)" in out,
       f"dry-activate: a seeded failing dry activation exits non-zero though deploy-rs reported success (rc {rc}: {out.strip()})")
@@ -374,6 +379,10 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(launcher + ["no-such-command"], env=env, capture_output=True, text=True)
     check(r.returncode == 127 and "not found on PATH" in r.stderr and "systemd-run" not in (tmp / "log").read_text(),
           f"nixwork_run: a command not on the caller's PATH is refused before any unit ({r.returncode})")
+    r = subprocess.run(launcher + ["nix", "stdin"], env=env, input="typed meanwhile\n", capture_output=True, text=True)
+    check(r.returncode == 0 and r.stdout == "<>",
+          f"nixwork_run: the command reads an empty stdin, not the caller's, so a deploy in the background is not stopped "
+          f"reading the terminal ({r.stdout!r})")
     odd = ["a b", "$(touch pwned)", "'q'", "x;y", "*", "${HOME}", "$$"]
     r = subprocess.run(launcher + ["nix", "echo", *odd], env=env, capture_output=True, text=True, cwd=tmp)
     check(r.returncode == 0 and r.stdout == "".join(f"<{a}>" for a in odd) and not (tmp / "pwned").exists(),

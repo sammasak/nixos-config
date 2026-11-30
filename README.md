@@ -83,8 +83,8 @@ just switch [HOST]      # build and activate locally
 just bump [input]       # update one flake input (default: skills); then just switch
 
 # Push from lenovo with deploy-rs (magic rollback); the deploy-rs client and the evaluations run as a system unit in
-# the nix-daemon's slice (6G, scripts/nixwork_run.py), outside user.slice, and it skips deploy-rs's own flake check. The pre-push gate runs it on pushed non-docs
-# commits; the recipe refuses a dirty tree or a HEAD not on origin/main (DEPLOY_UNGATED=1 breaks glass).
+# the nix-daemon's slice (6G, scripts/nixwork_run.py), outside user.slice, so no one lifts the slice's cap by hand,
+# and it skips deploy-rs's own flake check. The pre-push gate runs it on pushed non-docs commits; the recipe refuses a dirty tree or a HEAD not on origin/main (DEPLOY_UNGATED=1 breaks glass).
 # HOST: lenovo (loopback), acer-swift, msi-ms7758 and asus-b460m (each Mon-Fri ~08:30-21:00),
 # black-pi (builds on the Pi, run inside zellij), naked-pi
 just deploy HOST
