@@ -11,7 +11,12 @@ let
       options.x86Checks = lib.mkOption {
         type = lib.types.lazyAttrsOf (lib.types.functionTo lib.types.package);
         default = { };
-        description = "Flake checks for x86_64-linux alone, each a function of the perSystem pkgs, self' and pythonCheck.";
+        description = ''
+          Flake checks for x86_64-linux alone, each a function of the perSystem pkgs, self' and pythonCheck.
+          `pythonCheck name { scripts.<n> = [ shell words ]; after = shell text; <runCommand env> }` runs ruff,
+          mypy --strict and `python3 -I scripts/test-<n>.py scripts/<n>.py <words>` per script; the words are pasted
+          unquoted, and `after` (default `touch "$out"`) must create $out.
+        '';
       };
       config.perSystem =
         {
@@ -33,6 +38,9 @@ let
             '';
           pythonCheck =
             name: env:
+            assert lib.assertMsg (
+              env.scripts != { }
+            ) "pythonCheck ${name}: no scripts, so it would test nothing";
             pkgs.runCommand name (
               removeAttrs env [
                 "scripts"
