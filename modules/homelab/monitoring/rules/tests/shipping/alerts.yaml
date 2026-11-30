@@ -265,7 +265,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, exported_node: msi-ms7758, host: msi-ms7758, node: lenovo-21CB001PMX}
 
-  # off as planned for 2 h, up, one missed scrape at 4 h, then up: the up hours count from 240m
+  # off as planned for 2 h, up, one missed scrape at 4 h, then up: the up hours count from 242m
   - name: "a host that slept through merges gets its up hours after it wakes, a flap starts them again"
     interval: 1m
     input_series:

@@ -73,7 +73,9 @@ let
       lib.mapAttrsToList (
         key: value:
         lib.optional (policy.alerts.${alert}.${key}.value != value)
-          "alerts.${alert}.${key} is ${toString policy.alerts.${alert}.${key}.value}, not ${toString value}"
+          "alerts.${alert}.${key} is ${
+            builtins.toJSON policy.alerts.${alert}.${key}.value
+          }, not ${builtins.toJSON value}"
       )
     ) sizedFor
   );
