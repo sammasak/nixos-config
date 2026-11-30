@@ -191,7 +191,7 @@ toplevel's closure.
 | `flake.nix`, `flake.lock` | the same input, for the module |
 | `devenv.nix` | `heavyLock` comes from the input; the `test-heavy-lock.py` line in `nixos:qa-push-test` goes. The two `exec ${lib.getExe heavyLock}` lines are unchanged. |
 | `modules/workers/core.nix` | imports the input's module instead of `modules/core/work-locks.nix`; its bind assertion reads the module's options |
-| `scripts/drv_parity.py`, `scripts/test-drv-parity.py` | `drv_parity.py` imports `heavy_lock` from `pkgs/heavy-lock` by path (`lock_id`, `holders`, `ancestor`, `descends_from_holder`), and its test patches those. Settled: it calls the packaged `heavy-lock` binary on PATH, never an import by path, so the package gains a probe verb that answers whether this process or an ancestor holds the lock; the test stubs that binary instead. |
+| `scripts/drv_parity.py`, `scripts/test-drv-parity.py` | `drv_parity.py` imports `heavy_lock` from `pkgs/heavy-lock` by path (`lock_id`, `holders`, `ancestor`, `descends_from_holder`), and its test patches those. Settled: it calls the packaged `heavy-lock` binary on PATH, never an import by path. The binary takes all of argv as the command to run under the lock today, so the probe is a reserved leading flag, `heavy-lock --probe LOCKFILE`: it prints the lock's holder pids (what `announce()` names, for the heavy and the light lane) and exits 0 when this process or an ancestor holds it (what `heavy_held()` asks). The test stubs that binary instead. |
 | `scripts/test-qa-push.py` | uses `pkgs/heavy-lock` as the fixture for the push hook's ruff lint; it switches to another `pkgs/` unit with ruff lines |
 | `scripts/nix-audit-candidate.sh` | its comment and its user-facing message (`deploy a generation with modules/core/work-locks.nix first`) name the module's new home |
 | path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/boundary.md` (this page: the shortlist row, plan A and the Home table), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `modules/workers/execution-pool.nix` (line 121), `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `just lint-comments` fails a pointer to a deleted path, so each is reworded to name the input |
@@ -214,15 +214,15 @@ bump moves no host's drvPath. `just drv-parity origin/main HEAD` showing all six
 
 1. The coordinator creates sammasak/agent-runtime (private) when plan A starts. Its first commit is the three moved
    paths, with `package.nix` and the test running as they do here, plus `flake.nix` and `devenv.nix`.
-2. A tool PR there adds the probe verb `drv_parity.py` calls (the table above): the packaged binary, never an import
-   by path.
+2. A tool PR there adds the `--probe` flag `drv_parity.py` calls (the table above): the packaged binary, never an
+   import by path.
 3. One bump PR here: the inputs, the changed files above, and the deletion of `pkgs/heavy-lock/`,
    `scripts/test-heavy-lock.py` and `modules/core/work-locks.nix`. Its body carries `just drv-parity origin/main HEAD`
    with no host moved, and it rewords every path pointer above, this page included. Plan A moves no host.
 
 **Cost.** Over 31 Oct to 30 Nov, 3 PRs touched heavy-lock (#549, #627, #871), and all 3 also touched a consumer
 (issue #295, comment 7279500797). After the move, each of those is a tool PR plus a bump PR. The one-time cost is the
-`drv_parity` probe verb, the `test-qa-push.py` fixture and the ten files' pointers. The standing cost is a second
+`drv_parity` probe flag, the `test-qa-push.py` fixture and the ten files' pointers. The standing cost is a second
 lock file (`devenv.lock` beside `flake.lock`) to bump in step.
 
 ## Worked plan B: the exec-pool family, one later move
