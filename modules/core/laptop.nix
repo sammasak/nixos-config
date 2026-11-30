@@ -9,8 +9,8 @@ in
 
   # Desktop-only: a tray applet needs a tray, and acpilight's backlight udev
   # rules only matter to an interactive session. upower and
-  # power-profiles-daemon stay ungated — both are headless-useful (battery
-  # state, thermal/power policy).
+  # power-profiles-daemon stay ungated: battery state and power policy
+  # matter headless too.
   programs.nm-applet.enable = hasDesktop;
   hardware.acpilight.enable = hasDesktop;
 
