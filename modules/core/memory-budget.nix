@@ -1,6 +1,7 @@
 # A host's memory budget, stated once (nixos-config#354): its RAM, the hard caps of the units that can grow without
 # bound, and the floors of the services that must keep answering, applied to the units here. Evaluation fails when
-# every MemoryMax on the host's services and slices, set here or by any module, plus the floors exceeds the RAM.
+# every MemoryMax on the host's services and slices, set here or by any module, plus the floors exceeds the RAM; a
+# service in a slice with a sized cap counts through its slice.
 # The kernel, page tables and the zram store are in no cgroup and not in the sum: the budget says what is left for them.
 { config, lib, ... }:
 let
@@ -41,11 +42,21 @@ let
     // lib.optionalAttrs (c.high != null) { MemoryHigh = c.high; }
     // lib.optionalAttrs (c.swapMax != null) { MemorySwapMax = c.swapMax; }
   ) cfg.caps;
+  # a service in a slice with a sized cap is held by it, and the slice is counted instead
+  inCappedSlice =
+    u:
+    builtins.match "[0-9]+[KMG]?" (
+      toString (
+        config.systemd.slices.${
+          lib.removeSuffix ".slice" (u.serviceConfig.Slice or "")
+        }.sliceConfig.MemoryMax or ""
+      )
+    ) != null;
   # every cap on the host, so one a module adds later is counted too
   allCaps = lib.filterAttrs (_: v: v != null) (
-    lib.mapAttrs' (
-      n: u: lib.nameValuePair "${n}.service" (u.serviceConfig.MemoryMax or null)
-    ) config.systemd.services
+    lib.mapAttrs' (n: u: lib.nameValuePair "${n}.service" (u.serviceConfig.MemoryMax or null)) (
+      lib.filterAttrs (_: u: !inCappedSlice u) config.systemd.services
+    )
     // lib.mapAttrs' (
       n: u: lib.nameValuePair "${n}.slice" (u.sliceConfig.MemoryMax or null)
     ) config.systemd.slices

@@ -8,6 +8,9 @@ host := if `uname -n` == "lenovo-21CB001PMX" { "lenovo" } else { `uname -n` }
 deploy-rs := "nix run --inputs-from . deploy-rs --"
 # The memory cap for heavy local work on lenovo: 7G, no swap.
 memcap := "-p MemoryMax=7G -p MemorySwapMax=0"
+# deploy's, dry-activate's and checks' evaluations: a system unit in the nix-daemon's slice, under 6G, outside
+# user.slice, whose cap the sessions share (scripts/nixwork_run.py)
+nixwork := "scripts/nixwork_run.py"
 
 # ── Build & Deploy ────────────────────────────────────────────────────
 
@@ -46,17 +49,20 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # passes).
 # A second deploy of a HOST being deployed is refused at once, recorded
 # result=locked: a flock on $XDG_RUNTIME_DIR/deploy-HOST.lock (every checkout of
-# this user), held by the deploy's processes, so it ends when they die.
-# Deploys of other hosts run one at a time: two deploy-rs clients and evaluations, each under its own 7G cap,
-# do not fit in lenovo's memory (both were killed, exit 137). A second one waits on $XDG_RUNTIME_DIR/deploy.lock
+# this user), held by the recipe and its launcher, so it ends when they die; not by deploy-rs in its nixwork unit,
+# so a SIGKILL of the recipe frees the locks while deploy-rs runs on (Ctrl-C stops the unit first).
+# Deploys of other hosts run one at a time: two deploy-rs clients and evaluations do not fit in lenovo's memory
+# (both were killed, exit 137). A second one waits on $XDG_RUNTIME_DIR/deploy.lock
 # from its system checks until the first's deploy-rs returns (the build where the host builds and a pool drain
 # included, so behind a Pi's cache miss it gives up), up to DEPLOY_LOCK_WAIT seconds (default 1800),
 # recorded result=waited with the wait as seconds, or result=lock-timeout when it gives up. The post-deploy
 # check, light ssh, runs outside it.
 # Break-glass: DEPLOY_UNGATED=1 just deploy HOST deploys it anyway, with a
-# warning. A scope, not `capped`: it keeps the caller's environment,
-# terminal and Ctrl-C. The cap covers the deploy-rs client and its evaluation;
-# builds run in nix-daemon under its own limits. lenovo is a loopback
+# warning. The deploy-rs client and each evaluation run in nixwork, a system unit as this user in the
+# nix-daemon's slice and budget: in user.slice the sessions' memory left a 4 GiB evaluation too little and the
+# slice's OOM killer ended it. It gets the working directory, PATH, ssh agent and nix variables; its output
+# and exit status are deploy-rs's, and Ctrl-C stops it. Every step reads /dev/null, not the terminal: ssh reads its stdin
+# eagerly, so a deploy run in the background from a terminal would stop on SIGTTIN. lenovo is a loopback
 # self-push. msi: only Mon-Fri ~09:00-21:00. The Pis build their own closure:
 # black-pi takes hours on a cache miss, so run it in zellij. The check after
 # deploy-rs runs whatever deploy-rs returned, and the recipe keeps deploy-rs's
@@ -71,7 +77,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # claiming and park their running session turns, which continue on another host at once or here after the deploy;
 # the recipe waits up to 15 minutes for its helpers to end, then deploys anyway, and clears the drain once deploy-rs
 # returns, whatever it returned (an exit or Ctrl-C too).
-[doc("Push HOST with deploy-rs (magic rollback), skipping the flake check, under the memory cap, then check the host is running it")]
+[doc("Push HOST with deploy-rs (magic rollback), skipping the flake check, evaluating in the nix-daemon's slice, then check the host is running it")]
 deploy HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
     if [ -n "$(git status --porcelain --untracked-files=no)" ]; then ungated="uncommitted changes"; \
@@ -80,7 +86,7 @@ deploy HOST:
       if [ -n "$ungated" ] && [ "${DEPLOY_UNGATED:-}" != 1 ]; then \
         echo "deploy: refused, $ungated: no gate checked this tree; commit and merge (then git fetch), or DEPLOY_UNGATED=1 to break glass" >&2; exit 1; fi; \
       [ -z "$ungated" ] || echo "WARNING: DEPLOY_UNGATED: deploying a tree no gate checked ($ungated)" >&2
-    start=$SECONDS; sha=$(git rev-parse --short HEAD); log=$(mktemp); recorded=0; \
+    exec </dev/null; start=$SECONDS; sha=$(git rev-parse --short HEAD); log=$(mktemp); recorded=0; \
       rec() { recorded=1; pkgs/platform-record/platform_record.py deploy node={{HOST}} result="$1" seconds=$((SECONDS - start)) \
         rolled_back="${2:-0}" units_restarted="${3:-0}" failed_units="${4:-unknown}" sha="$sha"; }; \
       target=""; drained=0; undrain() { [ "$drained" = 1 ] || return 0; drained=0; \
@@ -97,13 +103,13 @@ deploy HOST:
         flock -w "$bound" "$all" || { holder=$(cat "$shared"); echo "deploy: gave up on {{HOST}} after ${bound}s, ${holder:-holder unknown} still deploys; rerun when it ends" >&2; rec lock-timeout; exit 1; }; \
         rec waited; recorded=0; start=$SECONDS; fi; \
       echo "{{HOST}}, pid $$, $sha, since $(date +%T)" >"$shared"; \
-      SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{memcap}} || { c=$?; rec checks-failed; exit "$c"; }; \
+      SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{nixwork}} || { c=$?; rec checks-failed; exit "$c"; }; \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname) || target=""; \
       if [ -n "$target" ] && timeout 60 ssh -o StrictHostKeyChecking=yes "deploy@$target" command -v exec-pool-drain >/dev/null 2>&1; then \
         drained=1; echo "deploy: draining the execution pool on {{HOST}}: no claims, running session turns park, a running one-shot run gets 60 s and then rides the deploy through" >&2; \
         timeout --foreground 1200 ssh -o StrictHostKeyChecking=yes "deploy@$target" 'sudo exec-pool-drain on && exec-pool-drain wait 900 60' \
           || echo "deploy: {{HOST}} still runs a pool attempt after the drain's wait; deploying anyway, its restarted runner adopts it" >&2; fi; \
-      rc=0; systemd-run --user --scope -q {{memcap}} {{deploy-rs}} .#{{HOST}} --skip-checks 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}; \
+      rc=0; {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}; \
       exec {all}>&-; undrain; \
       rolled=0; if grep -q 'rolled back to previous generation' "$log"; then rolled=1; fi; \
       units=$(sed -n 's/.*restarting the following units: //p' "$log" | tr ',' '\n' | grep -c . || true); \
@@ -132,7 +138,7 @@ deploy HOST:
 # switch-to-configuration dry-activate once more over ssh, quiet unless it fails,
 # and exits non-zero if it does (scripts/test-deploy-recipes.py). Not side effect
 # free: the full build runs where a deploy builds (acer and the Pis on
-# themselves, lenovo in nix-daemon outside the cap), the closure stays on the
+# themselves, lenovo in nix-daemon), the closure stays on the
 # target without a GC root, and root runs the pre-switch checks and the dry
 # activation scripts twice, through the same deploy-user sudo as a deploy. Not a
 # guarantee: nothing is started, so a unit that would fail is not shown, and
@@ -140,9 +146,9 @@ deploy HOST:
 [doc("Show the units a deploy of HOST would stop, restart, reload or start, and its closure diff")]
 dry-activate HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
-    scripts/system-checks.sh {{HOST}} {{memcap}}
-    systemd-run --user --scope -q {{memcap}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
-    top=$(systemd-run --user --scope -q {{memcap}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
+    exec </dev/null; SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{nixwork}}
+    {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
+    exec </dev/null; top=$({{nixwork}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); \
       rc=0; out=$(ssh -o StrictHostKeyChecking=yes "deploy@$target" sudo "$top/bin/switch-to-configuration" dry-activate 2>&1) || rc=$?; \
       diff=0; ssh -o StrictHostKeyChecking=yes "deploy@$target" nix store diff-closures /run/current-system "$top" || diff=$?; \
@@ -154,7 +160,7 @@ dry-activate HOST:
 [doc("Realise HOST's system.checks where its deploy builds, and print per check: built, or substituted and the signatures it carries")]
 checks HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
-    scripts/system-checks.sh {{HOST}} {{memcap}}
+    exec </dev/null; scripts/system-checks.sh {{HOST}} {{nixwork}}
 
 # Boot the runtime-host role in QEMU (tests/runtime-host-role-vm.nix); BREAK=1
 # runs the copy with Home Manager's activation broken, which must fail. The plain

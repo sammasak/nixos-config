@@ -75,7 +75,8 @@ just build  [HOST]            # Build only
 just diff   [HOST]            # Build and print the package diff vs the running system
 
 # Push from lenovo with deploy-rs (magic rollback; logs in as `deploy`, no password).
-# --skip-checks under a 7G, no-swap cap on the deploy-rs client. The scheduled gate runs the
+# --skip-checks; the deploy-rs client and the evaluations run as a system unit in the nix-daemon's slice (6G, no swap;
+# scripts/nixwork_run.py through deploy@127.0.0.1's sudo), outside user.slice. The scheduled gate runs the
 # flake check on main; a dirty tree or a HEAD not on origin/main is refused (DEPLOY_UNGATED=1 breaks glass).
 just deploy HOST              # HOST: a deploy-rs node, any other name is refused
 #   then, whatever deploy-rs returned, it checks the target (scripts/post-deploy-check.sh: running,
@@ -99,7 +100,8 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #               (black-pi deployed first; the path is unsigned and naked-pi trusts only root, hence sudo).
 #               Owed (#474): naked-pi was offline when this landed, so its next deploy needs this step first.
 just checks HOST              # Realise HOST's system.checks where its deploy builds and print, per check, built or
-                              # substituted (and the cache keys that signed it); deploy and dry-activate run it first, and stop on a failure
+                              # substituted (and the cache keys that signed it); deploy and dry-activate run it first, and stop on a failure;
+                              # lenovo only, as deploy and dry-activate: its evaluations run through scripts/nixwork_run.py
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
                               # and the closure diff vs the running system; activates nothing, and exits
                               # non-zero when the dry activation fails (it reruns it: deploy-rs ignores the status)

@@ -255,6 +255,7 @@ let
       };
       settings = lenovo.nix.settings or null;
       userSlice = lenovo.systemd.slices.user.sliceConfig or null;
+      nixworkSlice = lenovo.systemd.slices.system-nixwork.sliceConfig or null;
       memory = {
         inherit (lenovo.sam.memory) ram floors;
         systemSliceMin = lenovo.systemd.slices.system.sliceConfig.MemoryMin or null;

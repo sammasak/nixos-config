@@ -82,8 +82,9 @@ just diff   [HOST]      # build and show the package diff vs the running system
 just switch [HOST]      # build and activate locally
 just bump [input]       # update one flake input (default: skills); then just switch
 
-# Push from lenovo with deploy-rs (magic rollback); the deploy-rs client runs under a 7G cap and
-# skips deploy-rs's own flake check. The pre-push gate runs it on pushed non-docs
+# Push from lenovo with deploy-rs (magic rollback); the deploy-rs client and the evaluations run as a system unit in
+# the nix-daemon's slice (6G, scripts/nixwork_run.py), outside user.slice, so no one lifts the slice's cap by hand,
+# and it skips deploy-rs's own flake check. The pre-push gate runs it on pushed non-docs
 # commits; the recipe refuses a dirty tree or a HEAD not on origin/main (DEPLOY_UNGATED=1 breaks glass).
 # HOST: lenovo (loopback), acer-swift, msi-ms7758 and asus-b460m (each Mon-Fri ~08:30-21:00),
 # black-pi (builds on the Pi, run inside zellij), naked-pi
