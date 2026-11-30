@@ -43,7 +43,8 @@ history and the closed issues.
 - Work is dispatched as pool sessions (`exec-pool start`, then `exec-pool send`); the one exception is the agent
   `paddock` on asus, which needs the GPU.
 - Upstream nixpkgs modules and built-in features before home-made services.
-- Owner gates are only what no agent can do; they are listed under "Only the owner can do" and nowhere else.
+- Owner gates are only what no agent can do; they are listed in full under "Only the owner can do", and elsewhere
+  only as a cross-reference.
 
 ### Night mode
 
@@ -82,7 +83,7 @@ Next, in order:
 | 2 | [#1008](https://github.com/sammasak/nixos-config/pull/1008) #295 enforcement (E rows; runs alone on the devenv.nix lint section) | comment-line ceiling per file as a ratchet, statix and deadnix hooks on touched files, CLAUDE.md comment policy shortened; baseline 3094 comment lines, 112 statix and 2 deadnix findings (main 9e422031) |
 | 3 | [#1013](https://github.com/sammasak/nixos-config/pull/1013) #295 workers safety PR (from the 30 Nov whole-unit review of modules/workers/default.nix, 5/10) | the host user's private SSH key cannot be bound into an instance with no GitHub repos by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
 | 3a | [#1014](https://github.com/sammasak/nixos-config/pull/1014) A1 (supersedes [#994](https://github.com/sammasak/nixos-config/pull/994), still open) and [#993](https://github.com/sammasak/nixos-config/pull/993) B6 | each merged at the #295 bar, its rows updated |
-| 4 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows filed on #295 on 30 Nov |
+| 4 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows proposed on #295 on 30 Nov enter the tracker |
 | 5 | #295 next lane rows: B2, C8 (started 30 Nov); A2, B12, C9; then A5; A13 | start order in docs/modernization.md |
 | 6 | #295 claude-code rows D12, D19, D15, D20, D17, D13, D14, D16, D18 | one at a time after D9; the last triggers its whole-unit re-review |
 | 7 | #295 movers A7, B3, B4, C2, D2, D4; then the solo rows A4, B11, B17, D3, D10, C10 | one at a time, each deployed and checked |
@@ -92,7 +93,7 @@ Kept beside #295 because each #295 PR leans on them:
 
 | # | Issue | Done when |
 |---|-------|-----------|
-| 9 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed | the full gate stays well under 40 min and worker builds land in the cache; [#991](https://github.com/sammasak/nixos-config/pull/991) cut check evaluation from 1208 s to 699 s on msi |
+| 9 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed; draft [#918](https://github.com/sammasak/nixos-config/pull/918) (one nix-eval-jobs run, merged as #991: proposed to close) | the full gate stays well under 40 min and worker builds land in the cache; [#991](https://github.com/sammasak/nixos-config/pull/991) cut check evaluation from 1208 s to 699 s on msi |
 | 10 | [#837](https://github.com/sammasak/nixos-config/issues/837) check tuning | a scheduled run on acer (Loki read bounded since #985, deployed 30 Nov) records `step=check-tuning result=pass` and the table below is refreshed; then close |
 | 11 | [#624](https://github.com/sammasak/nixos-config/issues/624) actionable alerts | every firing alert has a delivered receipt with its cause; receipts proven on 27 Nov (#960) |
 | 12 | [#14](https://github.com/sammasak/nixos-config/issues/14) AdGuard scoped DNS ports (oldest, 3 Oct) | a tailnet client gets an answer and a source outside LAN and tailnet is refused (the live ruleset was read on 30 Nov); then close |
@@ -140,15 +141,16 @@ without credentials, work that stops and continues on any host with its state in
 runtime that can be trusted with long work").
 
 Done 30 Nov: three slots claim while the scheduled gate runs ([#990](https://github.com/sammasak/nixos-config/pull/990)),
-one nix-eval-jobs run for the flake check (#991), a refused reset no longer fails the unit (#980), a stamp hit
-recorded as a skipped warm-up (#978); acer and msi run them since their 30 Nov deploys. In flight:
+one nix-eval-jobs run for the flake check (#991), a refused reset no longer fails the unit (#980, regressed: #825),
+a stamp hit recorded as a skipped warm-up (#978); acer and msi run them since their 30 Nov deploys. In flight:
 #997 (#646 finding 8).
 
 Next, in order:
 
 | # | Issue or PR | Done when |
 |---|-------------|-----------|
-| 0 | [#1006](https://github.com/sammasak/nixos-config/issues/1006): unpushed work lost at a slot reset on 30 Nov | every path that resets a slot first pushes the tree to the session's wip ref or refuses, with a test on the lost-work case |
+| 0 | #825 (topic 1 row 0), live on acer and msi: #980's runner reads a busy refusal as a completed reset and can claim into an unreset home | the #825 fix merged and deployed to acer and msi |
+| 0a | [#1006](https://github.com/sammasak/nixos-config/issues/1006): unpushed work lost at a slot reset on 30 Nov | every path that resets a slot first pushes the tree to the session's wip ref or refuses, with a test on the lost-work case |
 | 1 | [#997](https://github.com/sammasak/nixos-config/pull/997) | a pushed session with no PR is flagged on the session report; merged and deployed |
 | 2 | #990 reading | the next scheduled gate on acer shows no `turn_timeout` |
 | 3 | [#1004](https://github.com/sammasak/nixos-config/issues/1004): msi `dev-env-reset@pool2` failed after the stop at a drain | the second reset at a drain succeeds or is refused without failing the unit |
@@ -159,7 +161,7 @@ Next, in order:
 | 7 | [#653](https://github.com/sammasak/nixos-config/issues/653) slices 1 to 3 | the push filter is on for msi after one passed and one refused push on acer (slice 4 is the owner's) |
 | 8 | [#625](https://github.com/sammasak/nixos-config/issues/625) Shunt | kept or removed on acer pool1 from a full 24 h per-arm window after the 30 Nov acer deploy |
 | 9 | [#806](https://github.com/sammasak/nixos-config/issues/806) ledger | merged changes and cost per merged change read per agent and model |
-| 10 | [#971](https://github.com/sammasak/nixos-config/issues/971) Codex native resume | the harness exposes a whole-tree shutdown result, or the issue waits on upstream Codex |
+| 10 | [#971](https://github.com/sammasak/nixos-config/issues/971) Codex native resume (draft #972) | the harness exposes a whole-tree shutdown result, or the issue waits on upstream Codex |
 
 ## 4. nix "k8s"
 
@@ -183,11 +185,11 @@ Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`
 30 Nov 11:20 CET red on `fb40fbbc` in 2051 s, two steps (diagnosis on #825): nixos-flake-check's
 `dev-env-reset-vm`, a real regression from #980 (a refusal that leaves the unit inactive reads `ExecMainStatus` 0,
 not 75); readability-test, from #988 (host counts in docs/modernization.md) and #1000 (the `homelab.ntfy.port`
-removal stub has no description). Fix PR in flight.
+removal stub has no description). Fix brief ready (#825 comment 7276925046), no PR yet.
 
 | Check or step | Typical minutes | Real defects caught (commit or PR) | Depends on |
 |---|---|---|---|
-| Whole scheduled gate | 25.8 on 29 Nov; 123 on 27 Nov; 26.0 mean over 7 runs to 26 Nov | #759, #795, #814, #828, #855, #885, #931, #936, #938, #939, #942, #974 | everything |
+| Whole scheduled gate | 25.7 on 29 Nov; 123 on 27 Nov; 26.0 mean over 7 runs to 26 Nov | #759, #795, #814, #828, #855, #885, #931, #936, #938, #939, #942, #974 | everything |
 | lint-comments, lint-shell, deploy-rs-pins | seconds | lint-comments 9d7cec2a (#800); shellcheck d947c2a2 (#795) | `.nix`, `.sh`, `.py`; locks |
 | fmt-check | 10 s | 747a1f71 (#684) | every `.nix` |
 | secrets-verify | 0 s | none traced | `secrets/` |
@@ -232,8 +234,8 @@ asus restarts `paddock.service` and resets the GPU power limit: none while the a
 
 | Host | Slots | Deployed | Owed |
 |------|-------|----------|------|
-| acer-swift | `pool1` to `pool4`; Shunt on `pool1`; `pool4` light; claude, pi, codex | 30 Nov 10:00 CET, main `226f4a93` | nothing; `pool1` quarantined by a foreign session, so three usable |
-| msi-ms7758 | `pool1` to `pool4`; claude; off 21:00 to 08:30 | 30 Nov 10:03 CET, main `226f4a93` | nothing |
+| acer-swift | `pool1` to `pool4`; Shunt on `pool1`; `pool4` light; claude, pi, codex | 30 Nov 10:00 CET, main `226f4a93` | the #825 fix (#980 regression); `pool1` quarantined by a foreign session, so three usable |
+| msi-ms7758 | `pool1` to `pool4`; claude; off 21:00 to 08:30 | 30 Nov 10:03 CET, main `226f4a93` | the #825 fix (#980 regression) |
 | asus-b460m | none; ollama (130 W cap), `paddock.service`, agent `paddock` | 30 Nov 09:01 CET, with #987 | the lights read off after its next 21:00 power-off |
 | lenovo | coordinator | 30 Nov 08:11 CET | nothing |
 | black-pi | monitoring | 30 Nov 08:11 CET | nothing |
@@ -265,9 +267,9 @@ Nothing here is started; a session already running on one finishes and ships.
 - Shunt pilots: [#834](https://github.com/sammasak/nixos-config/issues/834), skills
   [#167](https://github.com/sammasak/skills/issues/167), [#168](https://github.com/sammasak/skills/issues/168): only
   after #625 decides Shunt.
-- Physical, the owner's: [#645](https://github.com/sammasak/nixos-config/issues/645) (gaming boot entries, accepted
-  untested), [#601](https://github.com/sammasak/nixos-config/issues/601) (black-pi kernel fix needs a reboot),
-  [#474](https://github.com/sammasak/nixos-config/issues/474) (naked-pi is offline).
+- Physical: [#645](https://github.com/sammasak/nixos-config/issues/645) (gaming boot entries, accepted
+  untested), [#601](https://github.com/sammasak/nixos-config/issues/601) (black-pi kernel fix, draft #616, needs a
+  reboot), [#474](https://github.com/sammasak/nixos-config/issues/474) (naked-pi is offline).
 - skills: [#180](https://github.com/sammasak/skills/issues/180), [#181](https://github.com/sammasak/skills/issues/181)
   (consumer pin and native walkthrough unaccepted, 29 Nov); [#104](https://github.com/sammasak/skills/issues/104),
   [#128](https://github.com/sammasak/skills/issues/128) (close once a slot's review uses the shipped prompts);
@@ -276,9 +278,10 @@ Nothing here is started; a session already running on one finishes and ships.
   queued work. pi-harness #26, devenv-platform #129, #155, #156 to #166, #171, llm-gateway #69: as before (not re-read
   on 30 Nov).
 
-Foreign, not ours, left untouched: draft PRs [#969](https://github.com/sammasak/nixos-config/pull/969),
-[#972](https://github.com/sammasak/nixos-config/pull/972), [#918](https://github.com/sammasak/nixos-config/pull/918),
-[#616](https://github.com/sammasak/nixos-config/pull/616); paddock draft PR [38](https://github.com/sammasak/paddock/pull/38).
+Draft PRs left untouched: [#969](https://github.com/sammasak/nixos-config/pull/969) (#965, #967),
+[#972](https://github.com/sammasak/nixos-config/pull/972) (#971),
+[#616](https://github.com/sammasak/nixos-config/pull/616) (#601); paddock draft PR
+[38](https://github.com/sammasak/paddock/pull/38).
 
 ## Closed in this realignment
 
@@ -290,13 +293,14 @@ RTX 3070).
 
 Vision statements or findings with no ticket under topics 1 to 4, each with a proposed title:
 
-1. Topic 4 has no ticket, and "No container orchestrator" (vision.md part 1) may conflict with "k8s": "nix k8s:
+1. Topic 4 has no scope ticket (#973 is only its input), and "No container orchestrator" (vision.md part 1) may conflict with "k8s": "nix k8s:
    one-page scope of placement without an orchestrator".
-2. Filed on 30 Nov as #1004, #1005, #1006 and #1011 (topic 3).
-3. "The pool module and the Paddock work are things others can use" (What done looks like): "exec-pool: a module someone else can switch
+2. "The pool module and the Paddock work are things others can use" (What done looks like): "exec-pool: a module someone else can switch
    on, with options, defaults, assertions and an example" (partly #295 lane B, modules/workers).
-4. "The gateway routes between local and hosted models" (part 4): no ticket seen under topic 2 (llm-gateway not
+3. "the gateway routes between local and hosted models" (part 4): no ticket seen under topic 2 (llm-gateway not
    re-read): "llm-gateway: route the local lane to Paddock on asus, fall back to hosted".
+
+Findings filed on 30 Nov as #1004, #1005, #1006 and #1011 (topic 3).
 
 Conflicts: #838 and #968 read as benchmark or proof runs against "No dedicated benchmarks" (#838 is the owner's own
 request); #645 serves no part of vision.md; #973's "workload placement" must stay facts, not an orchestrator.
