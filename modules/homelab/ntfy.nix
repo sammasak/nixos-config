@@ -15,7 +15,6 @@ let
   inherit (config.sam.fleet.ntfy) port;
 in
 {
-  # reading it throws and setting it fails an assertion, rather than a port that disagrees with every page URL
   imports = [
     (mkRemovedOptionModule [
       "homelab"
