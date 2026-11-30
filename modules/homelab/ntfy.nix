@@ -8,20 +8,24 @@ let
     mkEnableOption
     mkIf
     mkOption
+    mkRemovedOptionModule
     types
     ;
   cfg = config.homelab.ntfy;
+  inherit (config.sam.fleet.ntfy) port;
 in
 {
+  # reading it throws and setting it fails an assertion, rather than a port that disagrees with every page URL
+  imports = [
+    (mkRemovedOptionModule [
+      "homelab"
+      "ntfy"
+      "port"
+    ] "Set sam.fleet.ntfy.port, the one port every host pages.")
+  ];
+
   options.homelab.ntfy = {
     enable = mkEnableOption "ntfy.sh push notification server";
-
-    port = mkOption {
-      type = types.port;
-      default = config.sam.fleet.ntfy.port;
-      defaultText = lib.literalExpression "config.sam.fleet.ntfy.port";
-      description = "TCP port to listen on.";
-    };
 
     baseUrl = mkOption {
       type = types.str;
@@ -34,7 +38,7 @@ in
       enable = true;
       settings = {
         base-url = cfg.baseUrl;
-        listen-http = ":${toString cfg.port}";
+        listen-http = ":${toString port}";
         cache-file = "/var/lib/ntfy-sh/cache.db";
         attachment-cache-dir = "/var/lib/ntfy-sh/attachments";
         # Open read-write access: fine for a LAN/Tailscale-only homelab instance.
@@ -60,16 +64,12 @@ in
       };
     };
 
-    networking.firewall.allowedTCPPorts = [ cfg.port ];
+    networking.firewall.allowedTCPPorts = [ port ];
 
     assertions = [
       {
         assertion = config.networking.hostName == config.sam.fleet.ntfy.host;
         message = "modules/homelab/ntfy.nix runs on ${config.networking.hostName}, but sam.fleet.ntfy.host is ${config.sam.fleet.ntfy.host}: every page would go to the wrong host.";
-      }
-      {
-        assertion = cfg.port == config.sam.fleet.ntfy.port;
-        message = "homelab.ntfy.port ${toString cfg.port} is not sam.fleet.ntfy.port ${toString config.sam.fleet.ntfy.port}: every page would go to the wrong port.";
       }
     ];
   };
