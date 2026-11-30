@@ -1,6 +1,6 @@
 # The provisioned dashboards, parsed, with `node` filled from sam.fleet.hosts: a dashboard declares it as a custom
 # multi variable with includeAll and gets the fleet's hosts as options, so no dashboard lists a host by hand.
-# grafana.nix provisions `dashboards`; flake-modules/grafana-dashboards-check.nix renders its seed dashboards with `render`.
+# grafana.nix provisions `dashboards`; flake-modules/grafana-dashboards-check.nix renders its seeds with `render`.
 { lib, hosts }:
 let
   inherit (import ./lib.nix { inherit lib; }) jsonFiles;
