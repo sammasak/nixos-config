@@ -14,16 +14,22 @@ let
   edgeSocket = "/run/open-webui-edge.sock";
   # uvicorn on the Unix socket, as `open-webui serve` runs it on a TCP port (backend/open_webui/__init__.py)
   python = pkgs.python3.withPackages (ps: [ (ps.toPythonModule cfg.package) ]);
-  backup = pkgs.writers.writePython3Bin "open-webui-backup" { doCheck = false; } (
-    builtins.readFile ./open-webui-backup.py
-  );
+  data = "/var/lib/private/open-webui/data";
   sopsFile = ../../secrets/homelab/open-webui.yaml;
   gatewayApi = config.sam.fleet.listeners.gateway-api;
   gateway = "http://127.0.0.1:${toString gatewayApi.port}";
 in
 {
-  imports = [ ./backup-metrics.nix ];
-  homelab.backupMetrics.jobs.open-webui-backup = "scratch_restore";
+  imports = [ ./sqlite-backup.nix ];
+  homelab.sqliteBackups.open-webui = {
+    database = "${data}/webui.db";
+    tables = [
+      "chat"
+      "user"
+    ];
+    directories = [ "${data}/uploads" ];
+    startAt = "*-*-* 03:30:00";
+  };
 
   sops.secrets = {
     open_webui_gateway_key.sopsFile = sopsFile;
@@ -149,24 +155,6 @@ in
           PrivateTmp = true;
         };
       };
-      # A daily on-host backup: on the same disk, so it guards against a bad write or upgrade,
-      # not a dead disk.
-      open-webui-backup = {
-        description = "Back up open-webui's database and uploads, with a restore check";
-        unitConfig.ConditionPathExists = "/var/lib/private/open-webui/data/webui.db";
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = "${lib.getExe backup} backup /var/lib/private/open-webui/data /var/lib/open-webui-backup";
-          StateDirectory = [ "open-webui-backup" ];
-          StateDirectoryMode = "0700";
-          PrivateNetwork = true;
-          ProtectSystem = "strict";
-          # writable on purpose: SQLite cannot open a WAL database read-only once the app has shut down cleanly
-          ReadWritePaths = [ "/var/lib/private/open-webui/data" ];
-          ProtectHome = true;
-          PrivateTmp = true;
-        };
-      };
     };
     sockets = {
       open-webui-proxy = {
@@ -183,24 +171,8 @@ in
         wantedBy = [ "timers.target" ];
         timerConfig.OnCalendar = "minutely";
       };
-      open-webui-backup = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = "*-*-* 03:30:00";
-          Persistent = true;
-        };
-      };
     };
   };
-
-  environment.systemPackages = [ backup ];
-  # ruff's pyflakes rules and syntax errors at build: the nightly timer would be the first to run it
-  system.checks = [
-    (pkgs.runCommand "open-webui-backup-ruff" { nativeBuildInputs = [ pkgs.ruff ]; } ''
-      ruff check --isolated --no-cache --select F ${./open-webui-backup.py}
-      touch $out
-    '')
-  ];
 
   assertions = [
     {
