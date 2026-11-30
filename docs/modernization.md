@@ -455,11 +455,12 @@ once, one PR per lane at a time. A PR that reaches into another lane's path name
   flake-modules/shipping-check.nix unless C3 is on it).
 - Every PR leaves each touched file with fewer or equal comment lines, adds only comments of the five allowed kinds
   (CLAUDE.md, Comment Policy), and leaves zero statix and deadnix findings in the .nix files it touches. Its reviewer
-  lists every added comment line with its kind. In detail: an existing file gains no comment line, a new file stays
-  under the new-file cap the enforcement PR sets (3 comment lines at its current head), the total over all touched
-  files does not go up (moved content counts), every comment added or kept in a changed hunk is one of the five kinds,
-  and the body reports each touched file's comment lines before and after. The count covers .nix, .py and YAML/TOML
-  data files that carry comments; statix and deadnix are checked by hand until the enforcement PR's hooks land.
+  lists every added comment line with its kind. In detail: an existing file gains no comment line, a new file holds at
+  most the new-file cap the enforcement PR sets (3 comment lines and zero rule, statix or deadnix findings at its
+  current head), the total over all touched files does not go up (moved content counts), every comment added or kept
+  in a changed hunk is one of the five kinds, and the body reports each touched file's comment lines before and after.
+  The count covers .nix, .py and YAML/TOML data files that carry comments; statix and deadnix are checked by hand
+  until the enforcement PR's hooks land.
 
 CAREFUL PRs name their extra check; that check runs on the deployed host, not only in evaluation.
 
@@ -557,18 +558,19 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 
 ### Start order
 
-First PR 1, the parity command (brief 275). Then most duplication removed for least risk, one PR per lane at a time, all expected drvPath none and none CAREFUL:
-A1, B6, C1, D1 (done, PR 995). Then A3, B1 (CAREFUL firewall, parity is its check), C3, D9 (D1 is merged, so D9 may now run). Then A2, B12, C9; then A5; then A13; then
-C8 (after C3). The claude-code rows: D11 first (read-only, any slot), then D12, D19, D15, D20, D17, D13 (after D11),
-D14 (after D11, CAREFUL), D16, D18 (alone), one at a time since all but D11 touch the same files; the unit's last of them,
-with D21 after it, triggers its whole-unit re-review. The movers (A7, B3, B4, C2, D2, D4) run one at a time across all lanes, since each moves most hosts. The
-PRs that can reorder merges or touch many host files (A4, B11, B17, D3, D10) and the lock change (C10) each run alone.
-Each lane's sweep (A14, B19, C12, D21) runs after the enforcement PR (PR 1008) has merged and after the lane's other
-rows on its files have merged, so it is the lane's last PR: each sweep lowers the ratchet baseline entries of the
-files it cleans, so the baselines must exist first. E1 runs any time after the enforcement PR, not beside D10. hosts/,
-scripts/, pkgs/, devenv.nix, tests/ and templates/ belong to no lane and get no sweep row: there the per-PR comment rule
-alone lowers the counts, and the two deadnix findings (two hosts' hardware-configuration.nix) go with the next PR on
-those files.
+First PR 1, the parity command (brief 275). Then most duplication removed for least risk, one PR per lane at a time, all
+expected drvPath none and none CAREFUL: A1, B6, C1, D1 (done, PR 995). Then A3, B1 (CAREFUL firewall, parity is its
+check), C3, D9 (D1 is merged, so D9 may now run). Then A2, B12, C9; then A5; then A13; then C8 (after C3). The
+claude-code rows: D11 first (read-only, any slot), then D12, D19, D15, D20, D17, D13 (after D11), D14 (after D11,
+CAREFUL), D16, D18 (alone), one at a time since all but D11 touch the same files; the unit's last of them, with D21
+after it, triggers its whole-unit re-review. The movers (A7, B3, B4, C2, D2, D4) run one at a time across all lanes,
+since each moves most hosts. The PRs that can reorder merges or touch many host files (A4, B11, B17, D3, D10) and the
+lock change (C10) each run alone. Each lane's sweep (A14, B19, C12, D21) runs after the enforcement PR (PR 1008) has
+merged and after the lane's other rows on its files have merged, so it is the lane's last PR: each sweep lowers the
+ratchet baseline entries of the files it cleans, so the baselines must exist first. E1 runs any time after the
+enforcement PR, not beside D10. hosts/, scripts/, pkgs/, devenv.nix, tests/ and templates/ belong to no lane and get no
+sweep row: there the per-PR comment rule alone lowers the counts, and the two deadnix findings (two hosts'
+hardware-configuration.nix) go with the next PR on those files.
 
 ## Coverage: read, and only inferred
 
