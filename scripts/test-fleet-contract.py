@@ -86,6 +86,18 @@ except lint_fleet_pairs.Unreadable as e:
     parsed = str(e)
 check(parsed == evaluated,
       f"lint-fleet-pairs.py's text parse of fleet.nix yields the evaluated listener pairs ({parsed} vs {evaluated})")
+with tempfile.TemporaryDirectory() as tmp:
+    seeded_fleet = pathlib.Path(tmp) / lint_fleet_pairs.FLEET
+    seeded_fleet.parent.mkdir(parents=True)
+    text = (ROOT / lint_fleet_pairs.FLEET).read_text()
+    seeded_fleet.write_text(text.replace('zone = "fleet.${domain}";', 'zone = "fleet.${nope}";'))
+    try:
+        lint_fleet_pairs.pairs(pathlib.Path(tmp))
+        raised = ""
+    except lint_fleet_pairs.Unreadable as e:
+        raised = str(e)
+check('zone = "fleet.${domain}";' in text and "zone's ${nope} is no let-bound string" in raised,
+      f"seeded: an interpolation in fleet.nix's zone that is no let-bound string is Unreadable ({raised!r})")
 
 F = P["failing"]
 check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
@@ -161,6 +173,10 @@ for seed, host, marker, what in [("openPort", "acer-swift", '"port":9999', "allo
                                  ("ntfyElsewhere", "msi-ms7758", f'"port":{ports["ntfy"]}', "ntfy on msi, off its public entry's host")]:
     check(any(f"{host}'s {OPENS}" in m and marker in m for m in F[seed]), f"seeded: {what} fails ({F[seed]})")
 check(any('"port":853' in m for m in F["dnsAnySource"]), f"seeded: lenovo's 853/tcp to any source is named too ({F['dnsAnySource']})")
+check(any("but sam.fleet.sites is" in m for m in F["edgeSites"]),
+      f"seeded: sam.fleet.sites without otlp fails acer's edge ({F['edgeSites']})")
+check(any("probeExceptions names otlp, which sam.fleet.sites does not list" in m for m in F["probeStray"]),
+      f"seeded: sam.fleet.sites without otlp fails black-pi's probe exceptions ({F['probeStray']})")
 check(any("sam.fleet.loki is served here" in m and "loopback" in m for m in F["lokiLoopback"]),
       f"seeded: black-pi's Loki on loopback fails ({F['lokiLoopback']})")
 check(any("naked-pi has no sam.fleet listener node-exporter-naked-pi" in m for m in F["exporterOffFleet"]),

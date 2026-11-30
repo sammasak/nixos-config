@@ -1,8 +1,6 @@
-# Prometheus on black-pi through upstream services.prometheus: static scrapes of the host services, HTTPS probes of
-# the public names through a loopback blackbox exporter, the rules in
-# ./rules, the OTLP receiver alloy-otlp on acer pushes to (homelab-gitops#202), and alerts to ./alertmanager.nix.
-# The whole file goes through configText, as the structured options emit no `otlp` or `storage` section; with it
-# set, ruleFiles, scrapeConfigs and alertmanagers are not read. promtool checks it, rule files included, at build.
+# Prometheus on black-pi (upstream services.prometheus): host scrapes, blackbox probes of the public names, the rules in
+# ./rules/upstream and ./rules, alloy-otlp's OTLP pushes, alerts to ./alertmanager.nix. All of it is configText, as the
+# structured options emit no `otlp` or `storage` section (ruleFiles and the rest are then unread); promtool checks it.
 {
   config,
   lib,
@@ -86,20 +84,66 @@ let
       module = "https_401_405";
     };
   };
+  probe =
+    s:
+    let
+      e = probeExceptions.${s} or { };
+    in
+    {
+      module = e.module or "https_2xx";
+      target = siteUrl s + e.path or "";
+    };
   probes = lib.mapAttrs (_: map (p: p.target)) (
-    lib.groupBy (p: p.module) (
-      map (
-        s:
-        let
-          e = probeExceptions.${s} or { };
-        in
-        {
-          module = e.module or "https_2xx";
-          target = siteUrl s + e.path or "";
-        }
-      ) config.sam.fleet.sites
-    )
+    lib.groupBy (p: p.module) (map probe config.sam.fleet.sites)
   );
+  strayExceptions = lib.subtractLists config.sam.fleet.sites (lib.attrNames probeExceptions);
+  badExceptions = lib.filterAttrs (
+    _: e:
+    lib.subtractLists [ "path" "module" ] (lib.attrNames e) != [ ]
+    || (e ? module && !(blackboxModules ? ${e.module}))
+  ) probeExceptions;
+  blackboxModules = {
+    # [ ] is any 2xx
+    https_2xx = https [ ];
+    https_2xx_401 = https [
+      200
+      401
+    ];
+    https_302_auth = lib.recursiveUpdate (https [ 302 ]) {
+      http = {
+        follow_redirects = false;
+        fail_if_header_not_matches = [
+          {
+            header = "Location";
+            regexp = "^${lib.escapeRegex (siteUrl "auth")}/";
+          }
+        ];
+      };
+    };
+    dns_inside_nxdomain = {
+      prober = "dns";
+      timeout = "5s";
+      dns = {
+        query_name = listeners.prometheus.dnsName;
+        # the default is ANY, which 1.1.1.1 refuses (NOTIMP)
+        query_type = "A";
+        transport_protocol = "udp";
+        preferred_ip_protocol = "ip4";
+        valid_rcodes = [ "NXDOMAIN" ];
+      };
+    };
+    # through the host's resolver, lenovo's AdGuard, as an agent asks for the name
+    tcp_inside = {
+      prober = "tcp";
+      timeout = "5s";
+      tcp.preferred_ip_protocol = "ip4";
+    };
+    # otlp: Alloy refuses a request without a bearer token
+    https_401_405 = https [
+      401
+      405
+    ];
+  };
   probeJob = job_name: static_configs: {
     inherit job_name static_configs;
     metrics_path = "/probe";
@@ -165,48 +209,7 @@ in
       ];
       configFile = pkgs.writeText "blackbox.yml" (
         builtins.toJSON {
-          modules = {
-            # [ ] is any 2xx
-            https_2xx = https [ ];
-            https_2xx_401 = https [
-              200
-              401
-            ];
-            https_302_auth = lib.recursiveUpdate (https [ 302 ]) {
-              http = {
-                follow_redirects = false;
-                fail_if_header_not_matches = [
-                  {
-                    header = "Location";
-                    regexp = "^${lib.escapeRegex (siteUrl "auth")}/";
-                  }
-                ];
-              };
-            };
-            dns_inside_nxdomain = {
-              prober = "dns";
-              timeout = "5s";
-              dns = {
-                query_name = listeners.prometheus.dnsName;
-                # the default is ANY, which 1.1.1.1 refuses (NOTIMP)
-                query_type = "A";
-                transport_protocol = "udp";
-                preferred_ip_protocol = "ip4";
-                valid_rcodes = [ "NXDOMAIN" ];
-              };
-            };
-            # through the host's resolver, lenovo's AdGuard, as an agent asks for the name
-            tcp_inside = {
-              prober = "tcp";
-              timeout = "5s";
-              tcp.preferred_ip_protocol = "ip4";
-            };
-            # otlp: Alloy refuses a request without a bearer token
-            https_401_405 = https [
-              401
-              405
-            ];
-          };
+          modules = blackboxModules;
         }
       );
     };
@@ -349,8 +352,12 @@ in
 
     assertions = [
       {
-        assertion = lib.subtractLists config.sam.fleet.sites (lib.attrNames probeExceptions) == [ ];
-        message = "modules/homelab/monitoring/prometheus.nix: probeExceptions names ${toString (lib.attrNames probeExceptions)}, not all in sam.fleet.sites.";
+        assertion = strayExceptions == [ ];
+        message = "modules/homelab/monitoring/prometheus.nix: probeExceptions names ${toString strayExceptions}, which sam.fleet.sites does not list.";
+      }
+      {
+        assertion = badExceptions == { };
+        message = "modules/homelab/monitoring/prometheus.nix: probeExceptions ${toString (lib.attrNames badExceptions)} set a key other than path and module, or a module the blackbox exporter does not define (${toString (lib.attrNames blackboxModules)}).";
       }
       {
         assertion =

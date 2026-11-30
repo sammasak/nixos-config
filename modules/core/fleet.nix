@@ -260,15 +260,15 @@ in
         };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
-          description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (prometheus.nix probes that). The outside names are sites.";
+          description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (prometheus.nix probes that). The outside names are <site>.<domain> (sites, domain).";
         };
         domain = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
-          description = "The public domain: the edge serves each of sites as <site>.<domain> under one wildcard certificate.";
+          description = "The public domain: the edge serves each name in sites as <site>.<domain> under one wildcard certificate.";
         };
         sites = mkOption {
           type = types.listOf (types.strMatching "[a-z0-9-]+");
-          description = "The names edge.nix serves as <site>.<domain>, each through Caddy on the edge with its own auth; black-pi's Prometheus probes every one.";
+          description = "The names edge.nix serves as <site>.<domain>, each through Caddy on the edge with its own auth; black-pi's Prometheus probes every one; a name missing from edge.nix, extra there or listed twice fails edge.nix's assertion.";
         };
         edge = mkOption {
           type = types.str;
@@ -340,8 +340,8 @@ in
       edge
       loki
       edgeMetrics
+      domain
       ;
-    inherit domain;
     zone = "fleet.${domain}";
     sites = [
       "auth"

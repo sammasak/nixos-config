@@ -64,7 +64,7 @@ def pairs(root: pathlib.Path = ROOT) -> list[dict[str, str]]:
             raise Unreadable(f"{FLEET}: zone's ${{{m[1]}}} is no let-bound string")
         return strings[m[1]]
 
-    zone = re.sub(r"\$\{(\w+)\}", let_string, zone)
+    zone = re.sub(r"\$\{([^}]+)\}", let_string, zone)
     table = need(re.search(r"^  hosts = \{\n(.*?)\n  \};$", text, re.M | re.S), "no `  hosts = {` table")[1]
     hosts = {}
     for name, body in re.findall(r"^    ([A-Za-z0-9-]+) = \{\n(.*?)\n    \};$", table, re.M | re.S):

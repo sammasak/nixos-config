@@ -79,10 +79,11 @@ let
   storeName = f: builtins.substring 33 (-1) (baseNameOf f);
   filesIn = dir: lib.attrNames (lib.filterAttrs (_: t: t != "directory") (builtins.readDir dir));
   upstreamRules = filesIn ../modules/homelab/monitoring/rules/upstream;
+  homelabRuleFiles = filesIn ../modules/homelab/monitoring/rules;
   loadedNames = map storeName loadedRules;
   unloadedRules = lib.filter (
     f: !lib.elem (lib.removeSuffix ".nix" (lib.removeSuffix ".yaml" f) + ".yaml") loadedNames
-  ) (filesIn ../modules/homelab/monitoring/rules ++ upstreamRules);
+  ) (homelabRuleFiles ++ upstreamRules);
   ruleArg =
     f:
     let
@@ -293,6 +294,8 @@ in
           && !unenabled.services.grafana.enable
           && !(unenabled.sops.secrets ? "grafana/admin_user")
         ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
+        assert lib.assertMsg (lib.intersectLists upstreamRules homelabRuleFiles == [ ])
+          "monitoring-check: rules/ and rules/upstream/ both hold ${toString (lib.intersectLists upstreamRules homelabRuleFiles)}; ruleArg and the loaded-rules check match by file name";
         assert lib.assertMsg (unloadedRules == [ ])
           "monitoring-check: modules/homelab/monitoring/rules or rules/upstream holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules} (a rules/<name>.nix must render a file named <name>.yaml; anything else belongs outside rules/)";
         assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)

@@ -887,6 +887,24 @@ let
     fleet-contract =
       let
         blackPi = hosts.black-pi.config;
+        fleetModule = "${flake}/modules/core/fleet.nix";
+        withSites =
+          host: sites:
+          extend host [
+            {
+              disabledModules = [ fleetModule ];
+              imports = [
+                (
+                  args:
+                  let
+                    m = import fleetModule args;
+                  in
+                  m // { config = lib.recursiveUpdate m.config { sam.fleet = { inherit sites; }; }; }
+                )
+              ];
+            }
+          ];
+        noOtlp = lib.remove "otlp" lenovo.sam.fleet.sites;
         inherit (lenovo.sam) herdr;
         inherit (lenovo.sam.fleet) listeners;
         ports = i: {
@@ -1021,6 +1039,8 @@ let
               }
             ]
           );
+          edgeSites = failing (withSites "acer-swift" noOtlp);
+          probeStray = failing (withSites "black-pi" noOtlp);
           lokiLoopback = failing (
             extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
           );
