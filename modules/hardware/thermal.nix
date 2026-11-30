@@ -43,6 +43,13 @@ in
     # it often exits early due to platform checks and provides no control.
     services.thermald.enable = lib.mkIf (cfg.platform == "generic") true;
 
+    assertions = [
+      {
+        assertion = cfg.energyPerformancePreference == "default" || config.sam.noSuspend.enable;
+        message = "sam.thermal.energyPerformancePreference is applied once at boot, and the kernel resets it across a suspend: set sam.noSuspend.enable, or re-apply it after resume.";
+      }
+    ];
+
     systemd.services.cpu-power-tuning = lib.mkIf (cfg.energyPerformancePreference != "default") {
       description = "Apply CPU turbo/EPP power tuning";
       wantedBy = [ "multi-user.target" ];
@@ -87,7 +94,6 @@ in
 
       # [ level low high ]: level 0 = fan off, 7 = max, "level auto" = BIOS control.
       levels = [
-        # Fan stays off below 60C, then ramps gradually.
         [
           0
           0

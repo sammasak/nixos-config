@@ -10,7 +10,10 @@
     ../homelab/nixos-rebuild-trigger
   ];
 
-  sam.noSuspend.enable = true;
+  sam = {
+    noSuspend.enable = true;
+    hangWatchdog.enable = true;
+  };
 
   homelab = {
     dns = {
@@ -24,6 +27,4 @@
     # See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
     nixosRebuildTrigger.enable = true;
   };
-
-  sam.hangWatchdog.enable = true;
 }

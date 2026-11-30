@@ -3,7 +3,9 @@
 (homelab-server, homelab-agent, runtime-host) turns it on, and its sleep.conf refuses suspend, hibernate, hybrid sleep
 and suspend-then-hibernate; any other host keeps systemd's defaults. Its assertion refuses what this repo hangs off a
 sleep target, which would never run (seeded: a service, a timer behind mkIf and mkAfter, a sleep target's wants, a
-resume command); nixpkgs' own hooks are not counted, even on a unit a repo module touches (thinkfan-sleep on lenovo)."""
+resume command); nixpkgs' own hooks are not counted, even on a unit a repo module touches (thinkfan-sleep on lenovo),
+nor is powerDownCommands, which also runs at shutdown. thermal.nix refuses an EPP setting on a host that may suspend,
+since cpu-power-tuning applies it once at boot."""
 
 import gate_probe
 from gate_probe import check, finish
@@ -27,7 +29,12 @@ S = P["seeded"]
 for seed, unit in [("service", "resume-hook.service"), ("wrappedTimer", "resume-timer.timer"),
                    ("targetWants", "suspend.target"), ("resumeCommands", "powerManagement.resumeCommands")]:
     check(any("sam.noSuspend" in m and unit in m for m in S[seed]), f"seeded {seed}: {unit} fails ({S[seed]})")
-hits = [m for m in S["upstreamHookTouched"] if "sam.noSuspend" in m]
-check(hits == [], f"seeded: a repo setting on nixpkgs' thinkfan-sleep does not fail ({hits})")
+for seed, what in [("upstreamHookTouched", "a repo setting on nixpkgs' thinkfan-sleep"),
+                   ("upstreamResume", "a resumeCommands defined inside nixpkgs"),
+                   ("shutdownHook", "powerDownCommands, which also runs at shutdown")]:
+    hits = [m for m in S[seed] if "sam.noSuspend" in m]
+    check(hits == [], f"seeded: {what} does not fail ({hits})")
+check(any("sam.thermal.energyPerformancePreference" in m for m in S["thermalSleeps"]),
+      f"seeded: acer's EPP on a host that may suspend fails ({S['thermalSleeps']})")
 
 finish()

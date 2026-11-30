@@ -496,6 +496,21 @@ let
         upstreamHookTouched = failing (
           extend "lenovo" [ { systemd.services.thinkfan-sleep.serviceConfig.Nice = 1; } ]
         );
+        upstreamResume = failing (
+          extend "black-pi" [
+            (
+              { modulesPath, ... }:
+              {
+                _file = "${modulesPath}/services/hardware/seeded-upstream.nix";
+                powerManagement.resumeCommands = "true";
+              }
+            )
+          ]
+        );
+        shutdownHook = failing (extend "black-pi" [ { powerManagement.powerDownCommands = "true"; } ]);
+        thermalSleeps = failing (
+          extend "acer-swift" [ ({ lib, ... }: { sam.noSuspend.enable = lib.mkForce false; }) ]
+        );
       };
     };
 

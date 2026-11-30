@@ -13,28 +13,32 @@ let
     "hybrid-sleep.target"
     "suspend-then-hibernate.target"
   ];
-  fromThisRepo = defs: lib.filter (d: !lib.hasPrefix "${modulesPath}/" d.file) defs;
-  hangsOffSleep =
-    unitOptions: edges:
-    lib.any (
-      edge:
-      lib.any (d: lib.any (t: lib.elem t sleepTargets) d.value) (
-        fromThisRepo unitOptions.${edge}.definitionsWithLocations
-      )
+  outsideNixpkgs = defs: lib.filter (d: !lib.hasPrefix "${modulesPath}/" d.file) defs;
+  edgesOutsideNixpkgs =
+    opt: edges:
+    lib.concatMap (
+      edge: lib.concatMap (d: d.value) (outsideNixpkgs opt.${edge}.definitionsWithLocations)
     ) edges;
   hookedUnits =
     lib.concatMap
       (
         kind:
-        lib.mapAttrsToList (name: _: "${name}.${kind}") (
-          lib.filterAttrs (
-            _: meta:
-            hangsOffSleep meta.configuration.options [
-              "wantedBy"
-              "requiredBy"
-              "upheldBy"
-            ]
-          ) options.systemd."${kind}s".valueMeta.attrs
+        map (name: "${name}.${kind}") (
+          lib.attrNames (
+            lib.filterAttrs (_: hooked: hooked) (
+              lib.modules.mapAttrsOfSubmodule (
+                _:
+                { opt, ... }:
+                lib.any (t: lib.elem t sleepTargets) (
+                  edgesOutsideNixpkgs opt [
+                    "wantedBy"
+                    "requiredBy"
+                    "upheldBy"
+                  ]
+                )
+              ) options.systemd."${kind}s"
+            )
+          )
         )
       )
       [
@@ -43,25 +47,28 @@ let
         "socket"
         "path"
       ];
-  hookingTargets = lib.filter (
-    t:
-    let
-      meta = options.systemd.targets.valueMeta.attrs.${lib.removeSuffix ".target" t} or null;
-    in
-    meta != null
-    && lib.any (edge: fromThisRepo meta.configuration.options.${edge}.definitionsWithLocations != [ ]) [
-      "wants"
-      "requires"
-      "upholds"
-    ]
-  ) sleepTargets;
-  powerManagementHooks = lib.filter (n: config.powerManagement.${n} != "") [
-    "powerDownCommands"
-    "resumeCommands"
-  ];
+  hookingTargets = lib.attrNames (
+    lib.filterAttrs (name: edges: edges != [ ] && lib.elem "${name}.target" sleepTargets) (
+      lib.modules.mapAttrsOfSubmodule (
+        _:
+        { opt, ... }:
+        edgesOutsideNixpkgs opt [
+          "wants"
+          "requires"
+          "upholds"
+        ]
+      ) options.systemd.targets
+    )
+  );
+  resumeCommands = lib.filter (d: d.value != "") (
+    outsideNixpkgs options.powerManagement.resumeCommands.definitionsWithLocations
+  );
+  dead =
+    hookedUnits
+    ++ map (name: "${name}.target") hookingTargets
+    ++ lib.optional (resumeCommands != [ ]) "powerManagement.resumeCommands";
   watchdog = config.sam.hangWatchdog;
   rebootTimeout = "5min";
-  dead = hookedUnits ++ hookingTargets ++ map (n: "powerManagement.${n}") powerManagementHooks;
 in
 {
   options.sam.hangWatchdog = {
@@ -83,8 +90,8 @@ in
 
   options.sam.noSuspend.enable = lib.mkEnableOption ''
     refusing every suspend and hibernate in sleep.conf, so logind ignores the lid and the sleep keys.
-    Asserts that no unit or target edge this repo defines hangs off a sleep target, which would never run;
-    nixpkgs' own sleep hooks (thinkfan's on a ThinkPad) are not counted
+    Asserts that no unit edge, sleep target edge or resumeCommands defined outside nixpkgs hangs off a sleep
+    target, which would never run; nixpkgs' own sleep hooks (thinkfan's on a ThinkPad) are not counted
   '';
 
   config = lib.mkMerge [
@@ -99,7 +106,7 @@ in
       assertions = [
         {
           assertion = dead == [ ];
-          message = "sam.noSuspend: this host never sleeps, so what this repo hangs off a sleep target never runs (nixpkgs' own hooks are not counted): ${lib.concatStringsSep ", " dead}.";
+          message = "sam.noSuspend: this host never sleeps, so what a module outside nixpkgs hangs off a sleep target never runs (nixpkgs' own hooks are not counted): ${lib.concatStringsSep ", " dead}.";
         }
       ];
     })
