@@ -37,6 +37,14 @@ shipping = sorted(set(r["deployNodes"]) - {"naked-pi"})
 check(enabled(hosts) == shipping, f"the collector and Alloy run on every host but naked-pi {enabled(hosts)}")
 seeded = enabled({**hosts, "naked-pi": r["seeded"]})
 check(seeded == sorted(shipping + ["naked-pi"]), f"negative case: enabling it on naked-pi shows in the hosts check {seeded}")
+af = r["alloyFailing"]
+check(any("with no homelab.alloy.fragments" in m for m in af["noFragment"]),
+      f"seeded: Alloy enabled with no fragment fails evaluation {af['noFragment']}")
+check(any("fragments names are [a-z0-9-]+" in m for m in af["badName"]),
+      f"seeded: a fragment named a/b fails evaluation {af['badName']}")
+check(any("but sam.fleet.edge is acer-swift" in m for m in af["otlpOffEdge"])
+      and any("sam.fleet.listeners.alloy-http, whose host is acer-swift" in m for m in af["otlpOffEdge"]),
+      f"seeded: the OTLP intake on lenovo fails the edge and listener assertions {af['otlpOffEdge']}")
 for h in shipping:
     f = hosts.get(h, {})
     check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-check" in f.get("checks", []),

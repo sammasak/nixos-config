@@ -124,9 +124,10 @@ class CollectorTests(unittest.TestCase):
         for host, facts in SPEC.items():
             with self.subTest(host=host):
                 unit = facts['service']
-                self.assertIn('--server.http.listen-addr=127.0.0.1:12345', facts['flags'])
+                self.assertIn(facts['address'], ['127.0.0.1', '0.0.0.0'])
+                self.assertIn(f"--server.http.listen-addr={facts['address']}:{facts['port']}", facts['flags'])
                 self.assertIn('--collector.textfile.directory=/run/journal-metrics', facts['nodeFlags'])
-                self.assertIn('http://127.0.0.1:12345/metrics', unit['ExecStart'])
+                self.assertIn(f"http://127.0.0.1:{facts['port']}/metrics", unit['ExecStart'])
                 self.assertIn('alloy.service', facts['after'])
                 self.assertIn('alloy.service', facts['wants'])
                 self.assertEqual(unit['MemoryMax'], '16M')

@@ -83,7 +83,6 @@ otelcol.exporter.debug "test" {
 }
 EOF
 
-# the instance's own flags, its listener, storage and config pointed here
 mapfile -d '' alloy_argv < <(argv_of "127.0.0.1:$server_port" "$storage_dir" "$config_file")
 [[ ${#alloy_argv[@]} -gt 3 ]] || { printf 'no alloy-otlp argv\n' >&2; exit 1; }
 "${alloy_argv[0]}" validate --stability.level=experimental "$config_file" >/dev/null

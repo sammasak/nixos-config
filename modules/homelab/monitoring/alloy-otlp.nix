@@ -41,6 +41,13 @@ in
       defaultText = lib.literalMD "the Codex and Claude Code metrics the intake forwards";
       description = "The OTLP metric names the intake forwards to Prometheus, every other is dropped; derived, not set.";
     };
+    configFile = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = config.homelab.alloy.files.otlp;
+      defaultText = lib.literalExpression "config.homelab.alloy.files.otlp";
+      description = "The rendered fragment, for the tests that run it; derived, not set.";
+    };
   };
 
   config = lib.mkIf cfg.enable {

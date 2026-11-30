@@ -98,7 +98,7 @@ in
           ]
           && s.uid == 0
           && s.mode == "0400";
-        message = "sam.profile.nativeOtel: the sops secret native_otlp_auth must be owned by root with mode 0400; only the relay's LoadCredential reads it.";
+        message = "sam.profile.nativeOtel: the sops secret native_otlp_auth must be owned by root with mode 0400; root alone reads it, for the relay's LoadCredential and acer's alloy-otlp.env template.";
       }
     ];
 

@@ -298,7 +298,7 @@ let
     alloy-otlp = {
       alloy = lib.getExe acer.services.alloy.package;
       inherit (acer.homelab.alloy) runFlags;
-      config = "${acer.services.alloy.configPath}/otlp.alloy";
+      config = acer.homelab.alloyOtlp.configFile;
       loki = "${hosts.lenovo.pkgs.grafana-loki}/bin/loki";
       lokiUrl = acer.sam.fleet.loki.url;
       inherit (acer.sam.fleet) otlpPort;
@@ -794,6 +794,29 @@ let
             }
           ]
         );
+        alloyFailing = {
+          noFragment = failing (
+            extend "naked-pi" [
+              ../modules/homelab/alloy.nix
+              { services.alloy.enable = true; }
+            ]
+          );
+          badName = failing (
+            extend "naked-pi" [
+              ../modules/homelab/alloy.nix
+              {
+                services.alloy.enable = true;
+                homelab.alloy.fragments."a/b" = "";
+              }
+            ]
+          );
+          otlpOffEdge = failing (
+            extend "lenovo" [
+              ../modules/homelab/monitoring/alloy-otlp.nix
+              { homelab.alloyOtlp.enable = true; }
+            ]
+          );
+        };
       };
 
     # each paging unit's script and sam.workers.ntfyUrl on every host, pi-ticket's wrapper on the Pi hosts with the
@@ -863,7 +886,7 @@ let
             )
           );
           emptyUrl = evaluates (
-            (extend "naked-pi" (collector ++ [ { homelab.failurePages.journal-collector.url = ""; } ]))
+            (extend "naked-pi" (collector ++ [ { homelab.failurePages.alloy.url = ""; } ]))
             .systemd.services.alloy-failed.script
           );
           ntfyOffHost = failing (

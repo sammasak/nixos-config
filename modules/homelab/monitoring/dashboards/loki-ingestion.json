@@ -224,10 +224,10 @@
         "x": 12,
         "y": 24
       },
-      "description": "Only the alloy-otlp job is scraped here. This does not cover the five host-journal writers: their Alloy metrics are loopback-only and not scraped. Missing host-journal writer counters are unknown, not zero losses. Sent and dropped are export outcomes; deliberate privacy/noise filtering is separate.",
+      "description": "Only the OTLP log writer (job alloy-otlp, component loki.write.native) is read here. This does not cover the five host-journal writers: acer's shares the scraped instance but is filtered out, the others are loopback-only and not scraped. Missing host-journal writer counters are unknown, not zero losses. Sent and dropped are export outcomes; deliberate privacy/noise filtering is separate.",
       "targets": [
         {
-          "expr": "sum(rate(loki_write_sent_entries_total{job=\"alloy-otlp\"}[5m]))",
+          "expr": "sum(rate(loki_write_sent_entries_total{job=\"alloy-otlp\",component_id=\"loki.write.native\"}[5m]))",
           "legendFormat": "sent entries/s",
           "datasource": {
             "type": "prometheus",
@@ -235,7 +235,7 @@
           }
         },
         {
-          "expr": "sum(rate(loki_write_dropped_entries_total{job=\"alloy-otlp\"}[5m]))",
+          "expr": "sum(rate(loki_write_dropped_entries_total{job=\"alloy-otlp\",component_id=\"loki.write.native\"}[5m]))",
           "legendFormat": "dropped entries/s",
           "datasource": {
             "type": "prometheus",

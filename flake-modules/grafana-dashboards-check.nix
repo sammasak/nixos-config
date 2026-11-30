@@ -630,7 +630,7 @@ in
           } ${msi-ms7758.pkgs.prometheus-alertmanager} "$amConfigPath" \
           ${lib.escapeShellArg (toString pi.services.prometheus.alertmanager.extraFlags)} \
           ${lib.getExe acer.services.alloy.package} ${lib.escapeShellArg (toString acer.homelab.alloy.runFlags)} \
-          ${acer.services.alloy.configPath}/otlp.alloy ${toString acer.sam.fleet.otlpPort} needs.txt
+          ${acer.homelab.alloyOtlp.configFile} ${toString acer.sam.fleet.otlpPort} needs.txt
         check() {
           "$checker" -I ${../scripts/check-grafana-dashboards.py} "$1" ${pkgs.prometheus.cli}/bin/promtool \
             ${pkgs.grafana-loki}/bin/logcli "''${static[@]}" prometheus=stack/prometheus.prom \

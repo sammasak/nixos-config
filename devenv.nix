@@ -716,7 +716,7 @@ let
         [ "$r" = pass ]
       '';
 
-  # acer's Alloy, config and ExecStart from the gate probe, not devenv's packages
+  # acer's Alloy, run flags and OTLP fragment from the gate probe, not devenv's packages
   alloyOtlpTest =
     gate "alloy-otlp-test"
       (with pkgs; [
