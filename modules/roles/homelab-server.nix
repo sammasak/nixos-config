@@ -2,7 +2,7 @@
 {
   imports = [
     ./base.nix
-    ../core/always-on.nix
+    ../core/no-suspend.nix
     ../homelab/adguardhome.nix
     ../homelab/acme.nix
     ../homelab/tailscale.nix
@@ -11,18 +11,20 @@
     ../homelab/nixos-rebuild-trigger
   ];
 
-  homelab.dns = {
-    enable = true;
-    tls.enable = true;
+  homelab = {
+    dns = {
+      enable = true;
+      tls.enable = true;
+    };
+
+    acme.enable = true;
+
+    ntfy.enable = true;
+
+    # Grants non-interactive control-plane deploy — a deliberate trust choice.
+    # See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
+    nixosRebuildTrigger.enable = true;
   };
-
-  homelab.acme.enable = true;
-
-  homelab.ntfy.enable = true;
-
-  # Grants non-interactive control-plane deploy — a deliberate trust choice.
-  # See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
-  homelab.nixosRebuildTrigger.enable = true;
 
   # Self-reboot on a hang: no BMC, no remote power path, so the alternative is
   # walking to the machine. Timeouts are generous on purpose, and not set on the
