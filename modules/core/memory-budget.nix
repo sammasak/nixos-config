@@ -41,11 +41,18 @@ let
     // lib.optionalAttrs (c.high != null) { MemoryHigh = c.high; }
     // lib.optionalAttrs (c.swapMax != null) { MemorySwapMax = c.swapMax; }
   ) cfg.caps;
+  # a service in a capped slice is held by the slice's cap, which is counted instead
+  inCappedSlice =
+    u:
+    (config.systemd.slices.${
+      lib.removeSuffix ".slice" (u.serviceConfig.Slice or "")
+    }.sliceConfig.MemoryMax or null
+    ) != null;
   # every cap on the host, so one a module adds later is counted too
   allCaps = lib.filterAttrs (_: v: v != null) (
-    lib.mapAttrs' (
-      n: u: lib.nameValuePair "${n}.service" (u.serviceConfig.MemoryMax or null)
-    ) config.systemd.services
+    lib.mapAttrs' (n: u: lib.nameValuePair "${n}.service" (u.serviceConfig.MemoryMax or null)) (
+      lib.filterAttrs (_: u: !inCappedSlice u) config.systemd.services
+    )
     // lib.mapAttrs' (
       n: u: lib.nameValuePair "${n}.slice" (u.sliceConfig.MemoryMax or null)
     ) config.systemd.slices

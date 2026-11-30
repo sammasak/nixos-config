@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """scripts/system-checks.sh (just checks, run first by deploy and dry-activate) against stub nix, nix-store, ssh and
-systemd-run on PATH: it lists each check as built or substituted on the build host, and it refuses, exiting non-zero
+systemd-run on PATH, the launcher passed: it lists each check as built or substituted on the build host, and it refuses, exiting non-zero
 before any later step, an empty check list, a check that is not an input of the toplevel, an unreachable build host,
 a check that fails to build and a check that is still not valid after the build. With SYSTEM_CHECKS_TOPLEVEL=1 (deploy)
 it then realises the toplevel on the same host."""
@@ -51,7 +51,7 @@ def run(checks=(CHECK,), inputs=("bbbb-check-a.drv",), remote=True, info=None, *
         (tmp / "drv.json").write_text(json.dumps({"derivations": {TOP.rsplit("/", 1)[1]: {"inputs": {"drvs": {d: {} for d in inputs}}}}}))
         (tmp / "info.json").write_text(json.dumps(info or {CHECK["out"]: {"ultimate": True, "signatures": []}}))
         (tmp / "log").touch()
-        out = subprocess.run(["bash", str(SCRIPT), "host", "-p", "MemoryMax=7G"], capture_output=True, text=True,
+        out = subprocess.run(["bash", str(SCRIPT), "host", "systemd-run", "-p", "MemoryMax=7G"], capture_output=True, text=True,
                              env=dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", FIX=str(tmp),
                                       LOG=str(tmp / "log"), **env))
         return out.returncode, out.stdout + out.stderr, (tmp / "log").read_text()
@@ -63,8 +63,8 @@ check(rc == 0 and "check-a" in out and "built now on target" in out and "nix cop
       f"a check missing on the remote build host is copied there, built and listed (rc {rc}: {out.strip()})")
 check(all(any(step in line for line in remote) for step in ("nix build", "nix-store --check-validity", "nix path-info")),
       f"on a remote build host the build, the validity checks and path-info all go through ssh to it ({remote})")
-check(log.count("systemd-run --user --scope -q -p MemoryMax=7G") == 2,
-      "both evaluations run under the cap the caller passes (the Justfile's memcap)")
+check(log.count("systemd-run -p MemoryMax=7G") == 2,
+      "both evaluations run under the launcher the caller passes (the Justfile's nixwork)")
 check("--json-format 1" in log and ".drv^*" in log, "path-info is asked for format 1 and the build for every output (^*)")
 rc, out, log = run(remote=False, info={CHECK["out"]: {"ultimate": False, "signatures": ["acer-swift-store-1:xyz"]}})
 check(rc == 0 and "already valid (substituted, signed by acer-swift-store-1 earlier)" in out and "ssh" not in log

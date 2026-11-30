@@ -1,7 +1,11 @@
 """lenovo's nix-daemon builds stay bounded, swap included (nixos-config#109, #354), and so do the environment hosts' (acer, msi); lenovo's user slice has a ceiling (#353)."""
 
+import pathlib
+
 import gate_probe
 from gate_probe import check, finish
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 
@@ -28,6 +32,15 @@ check(cap is not None and swap is not None and swap * 4 <= cap,
 ram = 15.3 * 2**30
 check(cap is not None and cap <= ram / 2,
       "MemoryMax leaves at least half of lenovo's 15.3 GiB to its services, the agents and the desktop")
+# the deploy recipes' evaluations (scripts/nixwork_run.py) run beside the daemon in its slice, whose cap the budget counts
+work = P["nixworkSlice"] or {}
+check(lenovo.get("Slice") == "system-nixwork.slice" and work.get("MemoryMax") == lenovo.get("MemoryMax")
+      and work.get("MemorySwapMax") == lenovo.get("MemorySwapMax"),
+      f"lenovo's nix-daemon runs in system-nixwork.slice, capped as the daemon ({lenovo.get('Slice')}, {work})")
+nixwork = (ROOT / "scripts/nixwork_run.py").read_text()
+check("--slice={SLICE}" in nixwork and 'SLICE = "system-nixwork.slice"' in nixwork
+      and size(nixwork.split("MemoryMax=")[1].split('"')[0]) < (size(work.get("MemoryMax")) or 0),
+      "the deploy recipes' unit is in that slice, under a cap below the slice's")
 # nixos-config#353: a client-side evaluation runs in the user slice, which the daemon cap does not hold
 user = P["userSlice"] or {}
 ucap, uswap = size(user.get("MemoryMax")), size(user.get("MemorySwapMax"))

@@ -3,16 +3,17 @@
 # per check, whether it was built there or substituted, and the signatures it carries: a harmonia cache signs what it
 # serves with its own key, so a signature names the store it came from, not the builder. A toplevel that is already valid or
 # substitutable is fetched without its build inputs, so otherwise no check of a deploy need run or show for that host.
-# Usage: scripts/system-checks.sh HOST [systemd-run property...] (the Justfile passes its memcap). Exits non-zero if a
+# Usage: scripts/system-checks.sh HOST [launcher...]: the command each evaluation runs under (the Justfile passes its
+# nixwork, scripts/nixwork_run.py; none runs it here). Exits non-zero if a
 # check is not a toplevel input or fails. SYSTEM_CHECKS_TOPLEVEL=1 (deploy) then realises the toplevel there too, so a
 # pool host's drain starts after the long build, not before it, and deploy-rs finds it built.
 set -euo pipefail
 
-host=${1:?usage: system-checks.sh HOST [systemd-run property...]}
+host=${1:?usage: system-checks.sh HOST [launcher...]}
 shift
-cap=(systemd-run --user --scope -q "$@")
+launch=("$@")
 
-eval_json() { "${cap[@]}" nix eval --json "$@"; }
+eval_json() { "${launch[@]}" nix eval --json "$@"; }
 plan=$(eval_json ".#nixosConfigurations.${host}.config.system" --apply \
   's: { top = s.build.toplevel.drvPath; checks = map (c: { inherit (c) name drvPath; out = c.outPath; }) s.checks; }')
 node=$(eval_json ".#deploy.nodes.${host}" --apply 'n: { inherit (n) hostname; remoteBuild = n.profiles.system.remoteBuild or false; }')
