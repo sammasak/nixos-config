@@ -11,8 +11,9 @@
 > The owner, 30 Nov 2026.
 
 Four topics in the owner's order, then what is off the radar, what is proposed to close, and the gaps against
-[vision.md](vision.md). Realigned on 30 Nov 2026 (about 12:00 CET) against every open issue and pull request in
-sammasak/nixos-config, the fork sammasak/paddock and sammasak/skills, and everything closed or merged since 28 Nov.
+[vision.md](vision.md). Realigned on 30 Nov 2026 (GitHub read at 11:41 UTC, 12:41 CET) against every open issue
+and pull request in sammasak/nixos-config, the fork sammasak/paddock and sammasak/skills, and everything closed or
+merged since 28 Nov.
 Each open nixos-config issue and pull request appears exactly once below. What shipped before 30 Nov is in git
 history and the closed issues.
 
@@ -68,33 +69,33 @@ Done 30 Nov: inventory and plan [#988](https://github.com/sammasak/nixos-config/
 [#1003](https://github.com/sammasak/nixos-config/pull/1003); claude-code whole-unit row 6/10
 [#998](https://github.com/sammasak/nixos-config/pull/998); D9
 [#999](https://github.com/sammasak/nixos-config/pull/999) (12:05 CET); C3 follow-up
-[#1010](https://github.com/sammasak/nixos-config/pull/1010) (12:11 CET, docs/shipping.md only); D11 read on #295;
-goals.md [#996](https://github.com/sammasak/nixos-config/pull/996). All drvPath none, so no deploy owed.
+[#1010](https://github.com/sammasak/nixos-config/pull/1010) (12:11 CET, docs/shipping.md only); #295 tracker sweep rows
+[#1007](https://github.com/sammasak/nixos-config/pull/1007) (12:37 CET); D11 read on #295; goals.md
+[#996](https://github.com/sammasak/nixos-config/pull/996). All drvPath none, so no deploy owed.
 
 Next, in order:
 
 | # | Issue or PR | Done when |
 |---|-------------|-----------|
-| 0 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed (11:20 CET run, reopened 30 Nov) | the failed step is read, fixed forward, and the next scheduled run passes; then close |
+| 0 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed (11:20 CET run on `fb40fbbc`, reopened 30 Nov; two causes, Check tuning) | the fix PR merged and the next scheduled run passes; then close |
 | 1 | [#1012](https://github.com/sammasak/nixos-config/pull/1012) parity command (PR 1; supersedes [#989](https://github.com/sammasak/nixos-config/pull/989), still open) | merged; #295 body section 5 gets the acer time (100 to 114 s per cold tree) and the exit codes |
 | 2 | [#1008](https://github.com/sammasak/nixos-config/pull/1008) #295 enforcement (E rows; runs alone on the devenv.nix lint section) | comment-line ceiling per file as a ratchet, statix and deadnix hooks on touched files, CLAUDE.md comment policy shortened; baseline 3094 comment lines, 112 statix and 2 deadnix findings (main 9e422031) |
-| 3 | #295 workers safety PR (from the 30 Nov whole-unit review of modules/workers/default.nix, 5/10) | the host user's private SSH key cannot be bound into an instance with no GitHub repos by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
-| 3a | [#994](https://github.com/sammasak/nixos-config/pull/994) A1 and [#993](https://github.com/sammasak/nixos-config/pull/993) B6 | each merged at the #295 bar, its rows updated |
-| 4 | [#1007](https://github.com/sammasak/nixos-config/pull/1007) #295 tracker: a comment and dead-code sweep row per lane, totals in the header | docs/modernization.md and the #295 body agree |
-| 5 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows filed on #295 on 30 Nov |
-| 6 | #295 next lane rows: B2, C8 (started 30 Nov); A2, B12, C9; then A5; A13 | start order in docs/modernization.md |
-| 7 | #295 claude-code rows D12, D19, D15, D20, D17, D13, D14, D16, D18 | one at a time after D9; the last triggers its whole-unit re-review |
-| 8 | #295 movers A7, B3, B4, C2, D2, D4; then the solo rows A4, B11, B17, D3, D10, C10 | one at a time, each deployed and checked |
-| 9 | #295 whole-unit deficiency reviews of the lowest-graded units | posted on #295: workers/default.nix 5/10 (15 rows proposed), hosts/asus-b460m 5/10, desktop scripts 4/10, shipping-check.nix 7/10; owed: their rows enter the tracker in one update |
+| 3 | [#1013](https://github.com/sammasak/nixos-config/pull/1013) #295 workers safety PR (from the 30 Nov whole-unit review of modules/workers/default.nix, 5/10) | the host user's private SSH key cannot be bound into an instance with no GitHub repos by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
+| 3a | [#1014](https://github.com/sammasak/nixos-config/pull/1014) A1 (supersedes [#994](https://github.com/sammasak/nixos-config/pull/994), still open) and [#993](https://github.com/sammasak/nixos-config/pull/993) B6 | each merged at the #295 bar, its rows updated |
+| 4 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows filed on #295 on 30 Nov |
+| 5 | #295 next lane rows: B2, C8 (started 30 Nov); A2, B12, C9; then A5; A13 | start order in docs/modernization.md |
+| 6 | #295 claude-code rows D12, D19, D15, D20, D17, D13, D14, D16, D18 | one at a time after D9; the last triggers its whole-unit re-review |
+| 7 | #295 movers A7, B3, B4, C2, D2, D4; then the solo rows A4, B11, B17, D3, D10, C10 | one at a time, each deployed and checked |
+| 8 | #295 whole-unit deficiency reviews of the lowest-graded units | posted on #295: workers/default.nix 5/10 (15 rows proposed), hosts/asus-b460m 5/10, desktop scripts 4/10, shipping-check.nix 7/10; owed: their rows enter the tracker in one update |
 
 Kept beside #295 because each #295 PR leans on them:
 
 | # | Issue | Done when |
 |---|-------|-----------|
-| 10 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed | the full gate stays well under 40 min and worker builds land in the cache; [#991](https://github.com/sammasak/nixos-config/pull/991) cut check evaluation from 1208 s to 699 s on msi |
-| 11 | [#837](https://github.com/sammasak/nixos-config/issues/837) check tuning | a scheduled run on acer (Loki read bounded since #985, deployed 30 Nov) records `step=check-tuning result=pass` and the table below is refreshed; then close |
-| 12 | [#624](https://github.com/sammasak/nixos-config/issues/624) actionable alerts | every firing alert has a delivered receipt with its cause; receipts proven on 27 Nov (#960) |
-| 13 | [#14](https://github.com/sammasak/nixos-config/issues/14) AdGuard scoped DNS ports (oldest, 3 Oct) | a tailnet client gets an answer and a source outside LAN and tailnet is refused (the live ruleset was read on 30 Nov); then close |
+| 9 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed | the full gate stays well under 40 min and worker builds land in the cache; [#991](https://github.com/sammasak/nixos-config/pull/991) cut check evaluation from 1208 s to 699 s on msi |
+| 10 | [#837](https://github.com/sammasak/nixos-config/issues/837) check tuning | a scheduled run on acer (Loki read bounded since #985, deployed 30 Nov) records `step=check-tuning result=pass` and the table below is refreshed; then close |
+| 11 | [#624](https://github.com/sammasak/nixos-config/issues/624) actionable alerts | every firing alert has a delivered receipt with its cause; receipts proven on 27 Nov (#960) |
+| 12 | [#14](https://github.com/sammasak/nixos-config/issues/14) AdGuard scoped DNS ports (oldest, 3 Oct) | a tailnet client gets an answer and a source outside LAN and tailnet is refused (the live ruleset was read on 30 Nov); then close |
 
 ## 2. paddock
 
@@ -179,7 +180,10 @@ names the check. The full gate runs only as the scheduled gate (acer, three a da
 
 Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`fleet-contract-test`, fixed by #974);
 29 Nov pass on `ccd37f0a` in 1540 s. 30 Nov: #991 cut the checks' evaluation from 1208 s to 699 s (one run on msi);
-the 11:20 CET gate: red (ScheduledGateRed firing since 11:59 CET, #825); its failed step not read.
+30 Nov 11:20 CET red on `fb40fbbc` in 2051 s, two steps (diagnosis on #825): nixos-flake-check's
+`dev-env-reset-vm`, a real regression from #980 (a refusal that leaves the unit inactive reads `ExecMainStatus` 0,
+not 75); readability-test, from #988 (host counts in docs/modernization.md) and #1000 (the `homelab.ntfy.port`
+removal stub has no description). Fix PR in flight.
 
 | Check or step | Typical minutes | Real defects caught (commit or PR) | Depends on |
 |---|---|---|---|
@@ -215,6 +219,8 @@ beside busy slots: night batches.
 | #777: every pane turn on acer failed with a herdr parse error | one session turn through a pane on a slot before the merge |
 | #912: `pkgs/scheduled-gate` failed ruff at build (fixed by #931, ruff in the fast set #957) | a PR touching `pkgs/<name>` builds that package |
 | #926: `tests/queue.rs` stopped acer's deploy (fixed by #935) | `nix build .#exec-pool` runs every test target |
+| #980: `dev-env-reset-vm` marked UNTESTED, first booted by the 11:20 CET gate on 30 Nov, red | a PR changing `dev-env-reset@` boots `dev-env-reset-vm` on a KVM host before the merge |
+| #988, #1000: readability-test red on the 11:20 CET gate on 30 Nov | a PR touching `docs/` or a `sam.*`/`homelab.*` option runs `scripts/test-readability.py` (about 3 min) |
 
 Rule: a reply states the minutes of each check it ran and what any failure caught. An escape gets a row and a narrow
 check, not a longer gate.
