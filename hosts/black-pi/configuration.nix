@@ -9,7 +9,6 @@
 
     ../../modules/hardware/pi-sd-image.nix
 
-    # The fleet's monitoring (nixos-config#414); alloy-otlp, its OTLP intake, runs on acer.
     ../../modules/homelab/monitoring/prometheus.nix
     ../../modules/homelab/monitoring/alertmanager.nix
     ../../modules/homelab/monitoring/grafana.nix
@@ -18,16 +17,17 @@
     ../../modules/homelab/journal-collector.nix
   ];
 
-  # Unauthenticated, per #302: the journal collectors and pi-offload push, Grafana here reads on loopback.
-  # A fresh store; the chart's volume stays on disk.
-  homelab.loki = {
-    enable = true;
-    listenAddress = config.sam.fleet.hosts.black-pi.address;
-    ruler.enable = true;
+  homelab = {
+    monitoring.server.enable = true;
+    # Unauthenticated: the journal collectors and pi-offload push to it.
+    loki = {
+      enable = true;
+      listenAddress = config.sam.fleet.hosts.black-pi.address;
+      ruler.enable = true;
+    };
+    # ships to its own LAN address, which the kernel delivers on lo (always accepted), so sam.fleet.loki.from leaves it out
+    journalCollector.enable = true;
   };
-
-  # to its own LAN address, which the kernel delivers on lo (always accepted), so sam.fleet.loki.from leaves it out
-  homelab.journalCollector.enable = true;
 
   sam.profile = {
     username = "lukas";
