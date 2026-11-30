@@ -7,21 +7,21 @@ let
   notEsp = lib.filter (m: (config.fileSystems.${m}.fsType or null) != "vfat") esps;
 in
 {
-  # a loader written to a mount that is not the vfat ESP the firmware reads leaves the machine booting Windows only
   assertions = [
     {
       assertion = notEsp == [ ];
-      message = "windows-dual-boot.nix: GRUB's efiSysMountPoint ${toString notEsp} is not a vfat filesystem in fileSystems; it must be Windows' ESP, which holds bootmgfw.efi and GRUB's loader.";
+      message = "windows-dual-boot.nix: GRUB's efiSysMountPoint ${toString notEsp} is not a vfat filesystem in fileSystems; it must be Windows' ESP, which holds bootmgfw.efi and GRUB's loader, or the firmware boots Windows only.";
     }
   ];
 
-  boot.loader.systemd-boot.enable = lib.mkForce false;
+  boot.loader.systemd-boot.enable = false;
   boot.loader.grub = {
     enable = true;
     device = "nodev";
     efiSupport = true;
     useOSProber = false;
     configurationLimit = 5;
+    # mkForce: grub.nix adds a /boot entry for any device, "nodev" included; another device installs GRUB to a disk.
     mirroredBoots = lib.mkForce [
       {
         path = "/boot-nix";

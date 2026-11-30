@@ -39,7 +39,7 @@ let
     };
     # 2026.5 defaults to [::], every interface
     listen = {
-      http = [ "127.0.0.1:9000" ];
+      http = [ "127.0.0.1:${toString config.homelab.authentik.port}" ];
       https = [ "127.0.0.1:9443" ];
       metrics = [ "127.0.0.1:9300" ];
     };
@@ -142,188 +142,204 @@ in
     ./postgresql.nix
     ./backup-metrics.nix
   ];
-  homelab.backupMetrics.jobs.authentik-backup = "archive_list";
 
-  users.users.authentik = {
-    isSystemUser = true;
-    group = "authentik";
+  options.homelab.authentik.port = lib.mkOption {
+    type = lib.types.port;
+    default = 9000;
+    readOnly = true;
+    description = "The loopback port of the server and its embedded outpost, which Caddy (edge.nix) proxies to.";
   };
-  users.groups.authentik = { };
 
-  environment.etc."authentik/config.yml".text = builtins.toJSON settings;
-  environment.systemPackages = [ ak ];
+  config = {
+    homelab.backupMetrics.jobs.authentik-backup = "archive_list";
 
-  sops.secrets = lib.mapAttrs' (_: key: lib.nameValuePair key { inherit sopsFile; }) envNames;
-  sops.templates."authentik.env" = {
-    content = lib.concatStrings (
-      lib.mapAttrsToList (var: key: "${var}=${config.sops.placeholder.${key}}\n") envNames
-    );
-    restartUnits = [
-      "authentik.service"
-      "authentik-worker.service"
+    users = {
+      users.authentik = {
+        isSystemUser = true;
+        group = "authentik";
+      };
+      groups.authentik = { };
+      groups.authentik-backup = { };
+      users.backup-pull = {
+        isSystemUser = true;
+        group = "authentik-backup";
+        shell = pkgs.bash;
+        openssh.authorizedKeys.keys = [ pullKey ];
+      };
+    };
+    # AllowUsers is a list the other modules extend; without this sshd refuses the pull
+    services.openssh.settings.AllowUsers = [ "backup-pull" ];
+
+    environment.etc."authentik/config.yml".text = builtins.toJSON settings;
+    environment.systemPackages = [ ak ];
+
+    sops.secrets = lib.mapAttrs' (_: key: lib.nameValuePair key { inherit sopsFile; }) envNames;
+    sops.templates."authentik.env" = {
+      content = lib.concatStrings (
+        lib.mapAttrsToList (var: key: "${var}=${config.sops.placeholder.${key}}\n") envNames
+      );
+      restartUnits = [
+        "authentik.service"
+        "authentik-worker.service"
+      ];
+    };
+
+    services.postgresql = {
+      ensureDatabases = [ "authentik" ];
+      ensureUsers = [
+        {
+          name = "authentik";
+          ensureDBOwnership = true;
+        }
+      ];
+    };
+
+    systemd = {
+      tmpfiles.rules = [
+        "d ${state}/certs 0750 authentik authentik -"
+        "d ${backups} 0750 postgres authentik-backup -"
+      ];
+      services = {
+        authentik-migrate =
+          lib.recursiveUpdate
+            (unit {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              MemoryMax = "1G";
+            })
+            {
+              description = "Authentik database migrations";
+              before = [
+                "authentik-worker.service"
+                "authentik.service"
+              ];
+              serviceConfig.ExecStart = "${pyEnv}/bin/python -m lifecycle.migrate";
+            };
+
+        authentik-worker =
+          lib.recursiveUpdate
+            (lib.recursiveUpdate (unit {
+              Restart = "on-failure";
+              RestartSec = 5;
+              MemoryMax = "768M";
+            }) (promDir "authentik-worker"))
+            {
+              description = "Authentik worker";
+              wantedBy = [ "multi-user.target" ];
+              after = [ "authentik-migrate.service" ];
+              requires = [ "authentik-migrate.service" ];
+              # its own listeners beside the server's; the embedded interpreter imports prometheus_client
+              environment = {
+                AUTHENTIK_LISTEN__HTTP = "127.0.0.1:9001";
+                AUTHENTIK_LISTEN__METRICS = "127.0.0.1:9301";
+              };
+              serviceConfig.ExecStart = "${pkg.worker}/bin/authentik worker";
+            };
+
+        authentik =
+          lib.recursiveUpdate
+            (lib.recursiveUpdate (unit {
+              Restart = "on-failure";
+              RestartSec = 5;
+              MemoryMax = "1536M";
+            }) (promDir "authentik"))
+            {
+              description = "Authentik server and embedded outpost";
+              wantedBy = [ "multi-user.target" ];
+              after = [
+                "authentik-migrate.service"
+                "authentik-worker.service"
+              ];
+              requires = [ "authentik-migrate.service" ];
+              serviceConfig.ExecStart = "${pkg.proxy}/bin/authentik-server";
+            };
+
+        # Nightly dump: pg_restore must read it before it replaces `latest`; lenovo pulls `latest` (authentik-offhost.nix).
+        authentik-backup = {
+          description = "Dump Authentik's database";
+          after = [ "postgresql.target" ];
+          requires = [ "postgresql.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            User = "postgres";
+            Group = "authentik-backup";
+            UMask = "0027";
+            ReadWritePaths = [ backups ];
+            ProtectSystem = "strict";
+            PrivateTmp = true;
+          };
+          script = ''
+            set -euo pipefail
+            out=${backups}/authentik-$(date +%Y%m%d-%H%M%S).dump
+            ${postgres}/bin/pg_dump -h /run/postgresql -Fc -f "$out.partial" authentik
+            ${postgres}/bin/pg_restore --list "$out.partial" >/dev/null
+            mv "$out.partial" "$out"
+            ln -sfn "$out" ${backups}/.latest.new && mv -T ${backups}/.latest.new ${backups}/latest.dump
+            ls -1t ${backups}/authentik-*.dump | tail -n +8 | xargs -r rm -f
+          '';
+        };
+      };
+      timers.authentik-backup = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "*-*-* 03:00:00";
+          Persistent = true;
+        };
+      };
+    };
+
+    system.checks = [
+      # info-level SC2012 (ls -1t for the rotation) is the only finding below warning
+      (pkgs.runCommand "authentik-backup-script-check" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
+        shellcheck --severity=warning ${config.systemd.services.authentik-backup.serviceConfig.ExecStart}
+        touch $out
+      '')
+      # the worker applies blueprints only after the deploy; Authentik's own parser on the directory it is given, no database
+      (pkgs.runCommand "authentik-blueprints-check" { nativeBuildInputs = [ pkgs.ruff ]; } ''
+        ruff check --isolated --no-cache --select F ${./authentik/check-blueprints.py}
+        HOME=$TMPDIR AUTHENTIK_LOG_LEVEL=warning ${pyEnv}/bin/python -I ${./authentik/check-blueprints.py} ${blueprints}
+        touch $out
+      '')
     ];
-  };
 
-  services.postgresql = {
-    ensureDatabases = [ "authentik" ];
-    ensureUsers = [
+    assertions = [
       {
-        name = "authentik";
-        ensureDBOwnership = true;
+        # the restore path: a backup that no timer starts, or a pull key another module widens, fails only when it is needed
+        assertion =
+          lib.elem "timers.target" config.systemd.timers.authentik-backup.wantedBy
+          && config.users.users.backup-pull.openssh.authorizedKeys.keys == [ pullKey ]
+          && config.users.users.backup-pull.openssh.authorizedKeys.keyFiles == [ ]
+          && lib.elem "backup-pull" config.services.openssh.settings.AllowUsers;
+        message = "modules/homelab/authentik.nix: authentik-backup must be started by its timer, and backup-pull must hold only lenovo's restricted key (from=, command=cat latest.dump) and be in AllowUsers.";
+      }
+      {
+        assertion = pkg.version == version;
+        message = "modules/homelab/authentik.nix: nixpkgs moved authentik to ${pkg.version}; the module and the cut-over notes are for ${version}. Bump `version` on purpose, after reading the release notes.";
+      }
+      {
+        assertion = lib.all (l: lib.hasPrefix "127.0.0.1:" l) (
+          settings.listen.http
+          ++ settings.listen.https
+          ++ settings.listen.metrics
+          ++ (with config.systemd.services.authentik-worker.environment; [
+            AUTHENTIK_LISTEN__HTTP
+            AUTHENTIK_LISTEN__METRICS
+          ])
+        );
+        message = "modules/homelab/authentik.nix: every Authentik listener stays on loopback; Caddy is the way in.";
+      }
+      {
+        assertion = lib.all (i: i == "lo") fw.trustedInterfaces;
+        message = "modules/homelab/authentik.nix: a trusted interface other than loopback reaches every port on this host.";
+      }
+      {
+        assertion = lib.all (u: config.systemd.services.${u}.serviceConfig ? MemoryMax) [
+          "authentik"
+          "authentik-worker"
+          "authentik-migrate"
+        ];
+        message = "modules/homelab/authentik.nix: every Authentik unit carries a MemoryMax.";
       }
     ];
   };
-
-  systemd.services.authentik-migrate =
-    lib.recursiveUpdate
-      (unit {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        MemoryMax = "1G";
-      })
-      {
-        description = "Authentik database migrations";
-        before = [
-          "authentik-worker.service"
-          "authentik.service"
-        ];
-        serviceConfig.ExecStart = "${pyEnv}/bin/python -m lifecycle.migrate";
-      };
-
-  systemd.services.authentik-worker =
-    lib.recursiveUpdate
-      (lib.recursiveUpdate (unit {
-        Restart = "on-failure";
-        RestartSec = 5;
-        MemoryMax = "768M";
-      }) (promDir "authentik-worker"))
-      {
-        description = "Authentik worker";
-        wantedBy = [ "multi-user.target" ];
-        after = [ "authentik-migrate.service" ];
-        requires = [ "authentik-migrate.service" ];
-        # its own listeners beside the server's; the embedded interpreter imports prometheus_client
-        environment = {
-          AUTHENTIK_LISTEN__HTTP = "127.0.0.1:9001";
-          AUTHENTIK_LISTEN__METRICS = "127.0.0.1:9301";
-        };
-        serviceConfig.ExecStart = "${pkg.worker}/bin/authentik worker";
-      };
-
-  systemd.services.authentik =
-    lib.recursiveUpdate
-      (lib.recursiveUpdate (unit {
-        Restart = "on-failure";
-        RestartSec = 5;
-        MemoryMax = "1536M";
-      }) (promDir "authentik"))
-      {
-        description = "Authentik server and embedded outpost";
-        wantedBy = [ "multi-user.target" ];
-        after = [
-          "authentik-migrate.service"
-          "authentik-worker.service"
-        ];
-        requires = [ "authentik-migrate.service" ];
-        serviceConfig.ExecStart = "${pkg.proxy}/bin/authentik-server";
-      };
-
-  # Nightly dump: pg_restore must read it before it replaces `latest`; lenovo pulls `latest` (authentik-offhost.nix).
-  users.groups.authentik-backup = { };
-  users.users.backup-pull = {
-    isSystemUser = true;
-    group = "authentik-backup";
-    shell = pkgs.bash;
-    openssh.authorizedKeys.keys = [ pullKey ];
-  };
-  # AllowUsers is a list the other modules extend; without this sshd refuses the pull
-  services.openssh.settings.AllowUsers = [ "backup-pull" ];
-  systemd.tmpfiles.rules = [
-    "d ${state}/certs 0750 authentik authentik -"
-    "d ${backups} 0750 postgres authentik-backup -"
-  ];
-  systemd.services.authentik-backup = {
-    description = "Dump Authentik's database";
-    after = [ "postgresql.target" ];
-    requires = [ "postgresql.target" ];
-    serviceConfig = {
-      Type = "oneshot";
-      User = "postgres";
-      Group = "authentik-backup";
-      UMask = "0027";
-      ReadWritePaths = [ backups ];
-      ProtectSystem = "strict";
-      PrivateTmp = true;
-    };
-    script = ''
-      set -euo pipefail
-      out=${backups}/authentik-$(date +%Y%m%d-%H%M%S).dump
-      ${postgres}/bin/pg_dump -h /run/postgresql -Fc -f "$out.partial" authentik
-      ${postgres}/bin/pg_restore --list "$out.partial" >/dev/null
-      mv "$out.partial" "$out"
-      ln -sfn "$out" ${backups}/.latest.new && mv -T ${backups}/.latest.new ${backups}/latest.dump
-      ls -1t ${backups}/authentik-*.dump | tail -n +8 | xargs -r rm -f
-    '';
-  };
-  systemd.timers.authentik-backup = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*-*-* 03:00:00";
-      Persistent = true;
-    };
-  };
-
-  system.checks = [
-    # info-level SC2012 (ls -1t for the rotation) is the only finding below warning
-    (pkgs.runCommand "authentik-backup-script-check" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-      shellcheck --severity=warning ${config.systemd.services.authentik-backup.serviceConfig.ExecStart}
-      touch $out
-    '')
-    # the worker applies blueprints only after the deploy; Authentik's own parser on the directory it is given, no database
-    (pkgs.runCommand "authentik-blueprints-check" { nativeBuildInputs = [ pkgs.ruff ]; } ''
-      ruff check --isolated --no-cache --select F ${./authentik/check-blueprints.py}
-      HOME=$TMPDIR AUTHENTIK_LOG_LEVEL=warning ${pyEnv}/bin/python -I ${./authentik/check-blueprints.py} ${blueprints}
-      touch $out
-    '')
-  ];
-
-  assertions = [
-    {
-      # the restore path: a backup that no timer starts, or a pull key another module widens, fails only when it is needed
-      assertion =
-        lib.elem "timers.target" config.systemd.timers.authentik-backup.wantedBy
-        && config.users.users.backup-pull.openssh.authorizedKeys.keys == [ pullKey ]
-        && config.users.users.backup-pull.openssh.authorizedKeys.keyFiles == [ ]
-        && lib.elem "backup-pull" config.services.openssh.settings.AllowUsers;
-      message = "modules/homelab/authentik.nix: authentik-backup must be started by its timer, and backup-pull must hold only lenovo's restricted key (from=, command=cat latest.dump) and be in AllowUsers.";
-    }
-    {
-      assertion = pkg.version == version;
-      message = "modules/homelab/authentik.nix: nixpkgs moved authentik to ${pkg.version}; the module and the cut-over notes are for ${version}. Bump `version` on purpose, after reading the release notes.";
-    }
-    {
-      assertion = lib.all (l: lib.hasPrefix "127.0.0.1:" l) (
-        settings.listen.http
-        ++ settings.listen.https
-        ++ settings.listen.metrics
-        ++ (with config.systemd.services.authentik-worker.environment; [
-          AUTHENTIK_LISTEN__HTTP
-          AUTHENTIK_LISTEN__METRICS
-        ])
-      );
-      message = "modules/homelab/authentik.nix: every Authentik listener stays on loopback; Caddy is the way in.";
-    }
-    {
-      assertion = lib.all (i: i == "lo") fw.trustedInterfaces;
-      message = "modules/homelab/authentik.nix: a trusted interface other than loopback reaches every port on this host.";
-    }
-    {
-      assertion = lib.all (u: config.systemd.services.${u}.serviceConfig ? MemoryMax) [
-        "authentik"
-        "authentik-worker"
-        "authentik-migrate"
-      ];
-      message = "modules/homelab/authentik.nix: every Authentik unit carries a MemoryMax.";
-    }
-  ];
 }

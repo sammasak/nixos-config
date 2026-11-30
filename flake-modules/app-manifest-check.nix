@@ -50,34 +50,29 @@ let
   };
 in
 {
-  perSystem =
-    { system, pkgs, ... }:
-    {
-      checks = lib.optionalAttrs (system == "x86_64-linux") {
-        app-manifest =
-          # an edge.nix domain other than facts.nix's leaves no names, and every edge collision would pass
-          assert lib.assertMsg (hostFacts.edgeNames != [ ])
-            "app-manifest-check: the edge serves no name under lib/app-manifest/facts.nix's domain; has edge.nix's moved?";
-          pkgs.runCommand "app-manifest"
-            {
-              nativeBuildInputs = [
-                pkgs.nix
-                pkgs.python3
-              ];
-              hostFacts = builtins.toJSON hostFacts;
-              edgeSnippets = edge.services.caddy.extraConfig;
-              passAsFile = [
-                "hostFacts"
-                "edgeSnippets"
-              ];
-            }
-            ''
-              export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/state NIX_LOG_DIR=$TMPDIR/log NIX_CONF_DIR=$TMPDIR/etc
-              python3 ${src}/scripts/test-app-manifest.py --store dummy:// --lib ${pkgs.path}/lib --host-facts "$hostFactsPath" \
-                --caddy ${lib.getExe pkgs.caddy} --promtool ${pkgs.prometheus.cli}/bin/promtool --edge-snippets "$edgeSnippetsPath"
-              python3 ${src}/scripts/test-app-registry.py --store dummy:// --lib ${pkgs.path}/lib
-              touch $out
-            '';
-      };
-    };
+  x86Checks.app-manifest =
+    { pkgs, ... }:
+    # an edge.nix domain other than facts.nix's leaves no names, and every edge collision would pass
+    assert lib.assertMsg (hostFacts.edgeNames != [ ])
+      "app-manifest-check: the edge serves no name under lib/app-manifest/facts.nix's domain; has edge.nix's moved?";
+    pkgs.runCommand "app-manifest"
+      {
+        nativeBuildInputs = [
+          pkgs.nix
+          pkgs.python3
+        ];
+        hostFacts = builtins.toJSON hostFacts;
+        edgeSnippets = edge.services.caddy.extraConfig;
+        passAsFile = [
+          "hostFacts"
+          "edgeSnippets"
+        ];
+      }
+      ''
+        export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/state NIX_LOG_DIR=$TMPDIR/log NIX_CONF_DIR=$TMPDIR/etc
+        python3 ${src}/scripts/test-app-manifest.py --store dummy:// --lib ${pkgs.path}/lib --host-facts "$hostFactsPath" \
+          --caddy ${lib.getExe pkgs.caddy} --promtool ${pkgs.prometheus.cli}/bin/promtool --edge-snippets "$edgeSnippetsPath"
+        python3 ${src}/scripts/test-app-registry.py --store dummy:// --lib ${pkgs.path}/lib
+        touch $out
+      '';
 }

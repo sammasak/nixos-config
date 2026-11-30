@@ -87,46 +87,43 @@ let
   tier3 = map (m: m.provider) (lib.filter (m: m.tier == 3) onCatalog.models);
 in
 {
-  perSystem =
-    { system, ... }:
-    lib.optionalAttrs (system == "x86_64-linux") {
-      checks.llm-gateway-asus =
-        assert lib.assertMsg (
-          failing facts == [ ]
-        ) "acer's own asus facts fail: ${toString (failing facts)}";
-        assert lib.assertMsg (
-          off.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart rendered
-        ) "llm-gateway: with asus off the deployed config moved from llm-gateway.toml's rendering";
-        assert lib.assertMsg
-          (acer.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart (facts.fragment + rendered))
-          "llm-gateway: with asus on the deployed config is not llm-gateway-asus.toml then llm-gateway.toml";
-        assert lib.assertMsg (lib.all (
-          a: a.assertion
-        ) off.assertions) "acer with asus off fails an assertion";
-        assert lib.assertMsg
-          (
-            tier3 == [
-              "asus-paddock"
-              "asus"
-              "msi"
-              "msi"
-            ]
-            && lib.any (p: p.name == "asus" && p.max_concurrency == 1) onCatalog.providers
-          )
-          "llm-gateway: with asus on, tier 3 is not Paddock's model, then asus's Ollama one, then msi's (${toString tier3})";
-        assert lib.assertMsg (
-          lib.attrNames seeds == lib.attrNames expect
-        ) "llm-gateway-asus: a seed without its expected failure";
-        assert lib.all (
-          n:
-          lib.assertMsg (lib.any (lib.hasInfix expect.${n}) (failing seeds.${n}))
-            "llm-gateway-asus: seed ${n} does not fail on \"${expect.${n}}\" (${toString (failing seeds.${n})})"
-        ) (lib.attrNames seeds);
-        pkgs.writeText "llm-gateway-asus" (
-          builtins.toJSON {
-            seeds = lib.mapAttrs (_: failing) seeds;
-            inherit tier3;
-          }
-        );
-    };
+  x86Checks.llm-gateway-asus =
+    _:
+    assert lib.assertMsg (
+      failing facts == [ ]
+    ) "acer's own asus facts fail: ${toString (failing facts)}";
+    assert lib.assertMsg (
+      off.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart rendered
+    ) "llm-gateway: with asus off the deployed config moved from llm-gateway.toml's rendering";
+    assert lib.assertMsg
+      (acer.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart (facts.fragment + rendered))
+      "llm-gateway: with asus on the deployed config is not llm-gateway-asus.toml then llm-gateway.toml";
+    assert lib.assertMsg (lib.all (
+      a: a.assertion
+    ) off.assertions) "acer with asus off fails an assertion";
+    assert lib.assertMsg
+      (
+        tier3 == [
+          "asus-paddock"
+          "asus"
+          "msi"
+          "msi"
+        ]
+        && lib.any (p: p.name == "asus" && p.max_concurrency == 1) onCatalog.providers
+      )
+      "llm-gateway: with asus on, tier 3 is not Paddock's model, then asus's Ollama one, then msi's (${toString tier3})";
+    assert lib.assertMsg (
+      lib.attrNames seeds == lib.attrNames expect
+    ) "llm-gateway-asus: a seed without its expected failure";
+    assert lib.all (
+      n:
+      lib.assertMsg (lib.any (lib.hasInfix expect.${n}) (failing seeds.${n}))
+        "llm-gateway-asus: seed ${n} does not fail on \"${expect.${n}}\" (${toString (failing seeds.${n})})"
+    ) (lib.attrNames seeds);
+    pkgs.writeText "llm-gateway-asus" (
+      builtins.toJSON {
+        seeds = lib.mapAttrs (_: failing) seeds;
+        inherit tier3;
+      }
+    );
 }
