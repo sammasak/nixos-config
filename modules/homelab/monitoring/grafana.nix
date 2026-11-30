@@ -3,7 +3,7 @@
 # sign-in. The dashboards are the host ones in ./dashboards, as ./dashboards.nix renders them.
 { config, lib, ... }:
 let
-  inherit (config.sam.fleet) hosts;
+  inherit (config.sam.fleet) hosts loki;
   address = hosts.${config.networking.hostName}.address;
   inherit (config.sam.fleet.listeners.grafana) port;
   keys = [
@@ -50,6 +50,8 @@ let
   );
 in
 {
+  imports = [ ./prometheus.nix ];
+
   options.homelab.grafana.dashboards = lib.mkOption {
     type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
     readOnly = true;
@@ -57,7 +59,7 @@ in
     description = "The provisioned dashboards by file name, host variables filled from sam.fleet.hosts; flake-modules/grafana-dashboards-check.nix checks these.";
   };
 
-  config = {
+  config = lib.mkIf config.homelab.monitoring.server.enable {
     sops.secrets = lib.genAttrs (map (k: "grafana/${k}") keys) (_: {
       sopsFile = ../../../secrets/homelab/grafana.yaml;
       owner = "grafana";
@@ -121,7 +123,7 @@ in
               name = "Loki";
               type = "loki";
               uid = "loki";
-              url = "http://${address}:${toString config.homelab.loki.port}";
+              inherit (loki) url;
               access = "proxy";
             }
           ];
