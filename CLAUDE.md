@@ -264,24 +264,38 @@ A comment earns its line only by saying something the code cannot. One of these 
 | **(e) A file header carrying a fact the path does not** | `# Port-scoping rules for the NixOS firewall, emitted for BOTH backends.` |
 
 What the hooks enforce (`nixos:lint-comments` and `nixos:lint-nix-ratchet`, through `scripts/lint_ratchet.py` on the
-staged files at commit and every file in the gate; each finding prints `file:line: rule`):
+staged files at commit and every file in the gate; each finding prints `file:line: rule: text`):
 
 - **Ratchet** (`scripts/lint-baseline.json`, one entry per `.nix`, `.py`, YAML and TOML file): comment lines,
   comment-rule findings, statix and deadnix findings may not exceed the file's entry, and one under it fails until
-  `devenv tasks run nixos:lint-baseline` lowers it; entries never rise against origin/main. A new file holds at most
-  3 comment lines and no finding. The comment lines of all files touched since origin/main may not total more than
-  there: moved comments count, so a new file over 3 passes only when its comments left another touched file.
-- **Rules**: `commented-out-code`, `path-header` (restates the file's path or name), `long-block` (over three
-  comment lines in a row), `label-comment` (its words all in the setting below; a label over four or more entries
-  stays), `history` (previously, formerly, originally, used to, no longer, was; `#N` or PR N outside a FIXME; a date
-  outside a dated revisit trigger).
-- **Shapes** (`.nix` and `.sh`, no baseline): decision logs, postmortems, undo or rollback instructions, bare dates,
-  commented-out bindings; and in those, `.py` comments and docs, a repo path that names no tracked file (other
-  repositories' paths go in `scripts/path-pointers.allow`). A `#` in a Nix `''` string or a YAML block
-  scalar is not a comment.
+  `devenv tasks run nixos:lint-baseline` lowers it; entries never rise against the merge base with origin/main (a
+  renamed file keeps its old path's). A new file holds at most 3 comment lines and no finding, so a generated file
+  (`nixos-generate-config`'s "It was generated" header, its repeated `boot.*` keys) is cleaned first. The comment
+  lines of all files touched since that merge base may not total more than there: moved comments count, so a new
+  file over 3 passes only while that total holds. A rule finding on a line the change adds fails even within the
+  entry. Without origin/main the check exits 2.
+- **Rules** (`.nix`, `.py`, YAML, TOML): `commented-out-code`, `path-header` (restates the file's path or name),
+  `long-block` (over three comment lines in a row), `label-comment` (its words all in the setting below; a label
+  over four or more entries stays), `history` (previously, formerly, originally, no longer, was, used to but not
+  "is used to"; `#N` or PR N outside a FIXME; a standalone date outside a revisit trigger, not one inside a URL or a
+  version). A consequence says what breaks in the present tense: "fails if the unit never started".
+- **Shapes** (`nix-comment-lint.sh`, `.nix` and `.sh`, no baseline): decision logs, postmortems, undo or rollback
+  instructions, bare dates, commented-out bindings. This grep also reads `#` lines inside `''` strings; the
+  ratchet does not (nor YAML block scalars).
+- **Pointers**: a repo path in a `.nix` file, a `.sh`/`.py` comment or a doc must name a tracked file (paths in
+  other repositories go in `scripts/path-pointers.allow`, with their reason).
 
 Long rationale goes to the vault, the code keeps one pointer that must name an existing file:
-`# <one-line why>. See vault: <file>.md`
+`# <one-line why>. See vault: <file>.md`. `''` string bodies are out of scope: editing one moves the derivation and
+breaks `just parity`. Exemplar comments and the `''`-string rationale: `~/knowledge/nix/comment-policy-notes.md`.
+`just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
+(as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
+origin/main) and in the working tree (tracked files incl. uncommitted edits, not
+untracked ones), one evaluation at a time. Hosts and nodes are the union of
+`nixosConfigurations` and `deploy.nodes` names on both sides; one on one side only
+is reported ADDED or REMOVED without being evaluated. It exits non-zero if anything
+moved, was added or removed, or any evaluation failed; a host with no node on
+either side is only reported.
 
 ## Conventions
 
