@@ -26,7 +26,7 @@ history and the closed issues.
 - Iterate, do not perfect. Only "unsafe" or "does not fix the problem" blocks a merge outside #295; other findings
   become follow-ups.
 - The #295 bar (stricter, it overrides the line above for #295 PRs):
-  - every host's toplevel drvPath, all six, in the PR body for base and head (`just drv-parity origin/main HEAD`);
+  - every host's toplevel drvPath, all six, in the PR body for base and head (`just drv-parity origin/main HEAD`, after #989);
     a PR that moves a host names it and why and is deployed and checked;
   - every reviewer finding fixed or answered in the PR;
   - an independent 9/10 on the exact head, each of the five criteria (correctness, readability, simplicity,
@@ -54,8 +54,8 @@ history and the closed issues.
 
 ## 1. nixos-config
 
-End goal: one modular configuration where a host reads as a short list of capabilities and every module earns an
-independent 9/10 (vision.md, "1. A platform, not a pile of hosts"). The record is
+End goal: "One modular NixOS configuration. A machine gets a role by turning on a module." (vision.md, part 1), and
+under #295 every module earns an independent 9/10. The record is
 [docs/modernization.md](docs/modernization.md) (the same text is the body of
 [#295](https://github.com/sammasak/nixos-config/issues/295)): inventory, lanes A to D, start order. Not repeated here.
 
@@ -63,10 +63,11 @@ Rows at 9 or more: **0 of 175**.
 
 Done 30 Nov: inventory and plan [#988](https://github.com/sammasak/nixos-config/pull/988); D1
 [#995](https://github.com/sammasak/nixos-config/pull/995); C1 [#1002](https://github.com/sammasak/nixos-config/pull/1002)
-(superseded #992); B1 [#1000](https://github.com/sammasak/nixos-config/pull/1000); C3
+(carried #992, merged with it); B1 [#1000](https://github.com/sammasak/nixos-config/pull/1000); C3
 [#1001](https://github.com/sammasak/nixos-config/pull/1001); A3
 [#1003](https://github.com/sammasak/nixos-config/pull/1003); claude-code whole-unit row 6/10
-[#998](https://github.com/sammasak/nixos-config/pull/998); D11 read on #295; goals.md
+[#998](https://github.com/sammasak/nixos-config/pull/998); D9
+[#999](https://github.com/sammasak/nixos-config/pull/999) (12:05 CET); D11 read on #295; goals.md
 [#996](https://github.com/sammasak/nixos-config/pull/996). All drvPath none, so no deploy owed.
 
 Next, in order:
@@ -74,11 +75,11 @@ Next, in order:
 | # | Issue or PR | Done when |
 |---|-------------|-----------|
 | 1 | [#989](https://github.com/sammasak/nixos-config/pull/989) parity command (PR 1) | merged; #295 body section 5 gets the acer time (100 to 114 s per cold tree) and the exit codes |
-| 2 | #295 enforcement (E rows; runs alone on the devenv.nix lint section) | comment-line ceiling per file as a ratchet, statix and deadnix hooks on touched files, CLAUDE.md comment policy shortened; baseline 3094 comment lines, 112 statix and 2 deadnix findings (main 9e422031) |
+| 2 | [#1008](https://github.com/sammasak/nixos-config/pull/1008) #295 enforcement (E rows; runs alone on the devenv.nix lint section) | comment-line ceiling per file as a ratchet, statix and deadnix hooks on touched files, CLAUDE.md comment policy shortened; baseline 3094 comment lines, 112 statix and 2 deadnix findings (main 9e422031) |
 | 3 | #295 workers safety PR (from the 30 Nov whole-unit review of modules/workers/default.nix, 5/10) | the host user's private SSH key cannot be bound into an instance with no GitHub repos by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
-| 3a | [#994](https://github.com/sammasak/nixos-config/pull/994) A1, [#993](https://github.com/sammasak/nixos-config/pull/993) B6 and [#999](https://github.com/sammasak/nixos-config/pull/999) D9 | each merged at the #295 bar, its rows updated |
+| 3a | [#994](https://github.com/sammasak/nixos-config/pull/994) A1 and [#993](https://github.com/sammasak/nixos-config/pull/993) B6 | each merged at the #295 bar, its rows updated |
 | 4 | [#1007](https://github.com/sammasak/nixos-config/pull/1007) #295 tracker: a comment and dead-code sweep row per lane, totals in the header | docs/modernization.md and the #295 body agree |
-| 5 | #295 C3 follow-up: docs/shipping.md lines 114 and 115 | the sentence matches shipping-check after #1001 |
+| 5 | [#1010](https://github.com/sammasak/nixos-config/pull/1010) #295 C3 follow-up: docs/shipping.md lines 114 and 115 | the sentence matches shipping-check after #1001 |
 | 6 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows filed on #295 on 30 Nov |
 | 7 | #295 next lane rows: B2, C8 (started 30 Nov); A2, B12, C9; then A5; A13 | start order in docs/modernization.md |
 | 8 | #295 claude-code rows D12, D19, D15, D20, D17, D13, D14, D16, D18 | one at a time after D9; the last triggers its whole-unit re-review |
@@ -101,7 +102,7 @@ to contribute upstream (vision.md, "4. Local inference that earns its place"). F
 truespar/paddock. Every fork PR is graded by the rubric [paddock#22](https://github.com/sammasak/paddock/issues/22);
 branches are cut from upstream main. Nothing is filed upstream without telling the owner first.
 
-Done 30 Nov: upstream v0.1.22 synced into `asus/biggest-moe` (PR 40); PR 35 (T2-1, 9/10) integrated as PR 41; PR 34
+Done 30 Nov: upstream v0.1.22 synced into `asus/biggest-moe` (PR 40); PR 35 (T2-1, [paddock#26](https://github.com/sammasak/paddock/issues/26), 9/10) integrated as PR 41; PR 34
 (shared-expert fix, 9/10, upstream-ready on branch `upstream/fix-shexp-rowmajor-v2`) integrated as PR 42; Inkling 2
 Mini has no path on the RTX 3070 (paddock#37); the over-window Pi stop is a Pi limitation, not Paddock's (#874,
 30 Nov). In flight: a four-agent run on asus.
@@ -149,6 +150,7 @@ Next, in order:
 | 2 | #990 reading | the next scheduled gate on acer shows no `turn_timeout` |
 | 3 | [#1004](https://github.com/sammasak/nixos-config/issues/1004): msi `dev-env-reset@pool2` failed after the stop at a drain | the second reset at a drain succeeds or is refused without failing the unit |
 | 4 | [#1005](https://github.com/sammasak/nixos-config/issues/1005): acer pool1 quarantined by a foreign session's process | the alert names the session, and the slot comes back by its runbook |
+| 4a | [#1011](https://github.com/sammasak/nixos-config/issues/1011): a session restarted from a PR branch cannot push to it | a session started from an open PR's head pushes to that PR's branch (fast-forward only, never force), with a test |
 | 5 | [#903](https://github.com/sammasak/nixos-config/issues/903), [#827](https://github.com/sammasak/nixos-config/issues/827) | memory pressure stays in the slot that grows; the 120 s retry already works |
 | 6 | [#646](https://github.com/sammasak/nixos-config/issues/646) finding 9 | the v0.1 acceptance script runs in a VM and prints PASS, FAIL or UNTESTED per criterion |
 | 7 | [#653](https://github.com/sammasak/nixos-config/issues/653) slices 1 to 3 | the push filter is on for msi after one passed and one refused push on acer (slice 4 is the owner's) |
@@ -282,7 +284,7 @@ Vision statements or findings with no ticket under topics 1 to 4, each with a pr
 
 1. Topic 4 has no ticket, and "No container orchestrator" (vision.md part 1) may conflict with "k8s": "nix k8s:
    one-page scope of placement without an orchestrator".
-2. Filed on 30 Nov as #1004, #1005 and #1006 (topic 3).
+2. Filed on 30 Nov as #1004, #1005, #1006 and #1011 (topic 3).
 3. "The pool module and the Paddock work are things others can use" (What done looks like): "exec-pool: a module someone else can switch
    on, with options, defaults, assertions and an example" (partly #295 lane B, modules/workers).
 4. "The gateway routes between local and hosted models" (part 4): no ticket seen under topic 2 (llm-gateway not
