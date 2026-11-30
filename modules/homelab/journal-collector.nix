@@ -265,6 +265,10 @@ in
           };
         }) config.homelab.failurePages
       );
+      assertions = lib.mapAttrsToList (name: page: {
+        assertion = config.systemd.services.${page.unit}.serviceConfig ? ExecStart;
+        message = "homelab.failurePages.${name}: ${page.unit}.service has no ExecStart, so it never fails and never pages.";
+      }) config.homelab.failurePages;
     }
     (lib.mkIf cfg.enable {
       homelab.failurePages.journal-collector = {
