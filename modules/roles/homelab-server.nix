@@ -26,12 +26,9 @@
     nixosRebuildTrigger.enable = true;
   };
 
-  # Self-reboot on a hang: no BMC, no remote power path, so the alternative is
-  # walking to the machine. Timeouts are generous on purpose, and not set on the
-  # agent role because acer-swift is the sole worker.
+  # Self-reboot on a hang, as there is no BMC or remote power path; the timeouts are generous on purpose.
   # See vault: homelab/postmortems/2026-08-26-acer-swift-hang-during-lean-pass.md
-  # Canonical names — systemd.watchdog.runtimeTime / .rebootTime are
-  # mkRenamedOptionModule aliases that warn on every evaluation.
+  # Not systemd.watchdog.*: those are renamed aliases that warn on every evaluation.
   systemd.settings.Manager = {
     RuntimeWatchdogSec = "2min";
     RebootWatchdogSec = "5min";

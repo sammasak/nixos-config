@@ -22,7 +22,7 @@ in
     # The relay and environments' telemetry only: host sessions keep their Claude settings (docs/native-otel-canary.md).
     claude.telemetry.enable = false;
 
-    # lenovo's native ntfy on its LAN port, not the public name: pages must not need acer's Caddy
+    # lenovo's native ntfy on its LAN port, not the public name: pages must not need acer's Caddy.
     workers.ntfyUrl = lib.mkDefault config.sam.fleet.pageUrl;
   };
 
@@ -35,7 +35,6 @@ in
   ];
 
   nix = {
-    # A guest may override max-jobs and cores per build, so CPUQuota holds the 2 x 2 bound; MemoryMax fails a build, never the host's services.
     settings = {
       max-jobs = 2;
       cores = 2;
@@ -49,18 +48,19 @@ in
   };
 
   systemd = {
+    # Without this unit time-sync.target is reached on an unsynchronised clock and a reset RTC fires every calendar timer when NTP steps it.
+    additionalUpstreamSystemUnits = [ "systemd-time-wait-sync.service" ];
     services = {
+      systemd-time-wait-sync.wantedBy = [ "sysinit.target" ];
+
+      # A guest may override max-jobs and cores per build, so CPUQuota holds the 2 x 2 bound; MemoryMax fails a build, never the host's services.
       nix-daemon.serviceConfig = {
         MemoryHigh = "4G";
         MemoryMax = "6G";
         CPUQuota = "400%";
       };
-      systemd-time-wait-sync.wantedBy = [ "sysinit.target" ];
       nix-optimise.after = [ "nix-gc.service" ];
     };
-
-    # Without this unit time-sync.target is reached on an unsynchronised clock and a reset RTC fires every calendar timer when NTP steps it.
-    additionalUpstreamSystemUnits = [ "systemd-time-wait-sync.service" ];
   };
 
   # Headless, Stylix has nothing to theme and its Home Manager half can fail an activation.
