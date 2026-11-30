@@ -334,6 +334,10 @@ in
                     if light devenv-warm-up ${devenv} shell -- true >&2 && [ -n "$k" ] && [ "$(warm_key "$d")" = "$k" ]; then
                       { echo "$k" >"$d/light-warm.$$" && ${pkgs.coreutils}/bin/mv "$d/light-warm.$$" "$d/light-warm"; } 2>/dev/null || :
                     fi
+                  else
+                    # a stamp hit: no lock taken, one record so the hits can be counted against the warm-ups; in the
+                    # background, so the command never waits on it or fails with it
+                    PLATFORM_RECORD_SHIPPER=host PLATFORM_RECORD_SPOOL=${spool} ${lib.getExe record} lock lane=light class=devenv-warm-up-skipped wait_seconds=0 seconds=0 rc=0 >/dev/null 2>&1 &
                   fi ;;
               esac
             '')
