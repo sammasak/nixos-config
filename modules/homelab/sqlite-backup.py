@@ -1,36 +1,39 @@
 """Back up a SQLite database, with any directories beside it, as a restore-checked tar.gz archive.
 
-usage: sqlite-backup counts DB
-       sqlite-backup backup --name NAME --tables T[,T...] [--dir DIR]... DB DEST
-
 `counts` prints the rows of every table. `backup` copies DB with SQLite's online backup API (never a file copy of a
-live database), refuses when the copy lacks a --tables table or holds under half the --tables rows of the newest
-archive in DEST (an emptied database must not rotate the good archives away), archives the copy and each DIR,
-restores the archive into scratch and compares tables, rows and files with what went in. Only then does
-DEST/NAME-<time>.tar.gz get its final name and the oldest archives beyond the newest KEEP go. A refusal or a
-mismatch exits non-zero and removes nothing.
+live database) and refuses when the copy lacks a --tables table or holds under half the --tables rows of the newest
+copy in DEST, a NAME-<time>.tar.gz or a bare NAME-<time>.sqlite3 (an emptied database must not rotate the good
+archives away). It then archives the copy and each DIR (refusing a symlink in one), restores the archive into
+scratch and compares tables, rows and files with what went in. Only then does DEST/NAME-<time>.tar.gz get its final
+name and the tar.gz archives beyond the newest KEEP go. A refusal or a mismatch exits non-zero and removes no
+archive; a mismatch leaves its .partial, which the next run deletes.
 """
 import argparse
 import glob
 import os
+import shutil
 import sqlite3
 import tarfile
 import tempfile
 import time
 
 KEEP = 7
+USAGE = """
+       sqlite-backup counts DB
+       sqlite-backup backup --name NAME --tables T[,T...] [--dir DIR]... DB DEST"""
 
 
-def read_back(path, tables):
+def read_back(path, tables, what=None):
+    what = what or path
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         check = con.execute("PRAGMA integrity_check").fetchone()[0]
         if check != "ok":
-            raise SystemExit(f"integrity_check on {path}: {check}")
+            raise SystemExit(f"integrity_check on {what}: {check}")
         names = sorted(r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'"))
         missing = sorted(set(tables) - set(names))
         if missing:
-            raise SystemExit(f"{path} has no table {', '.join(missing)}: not the expected database")
+            raise SystemExit(f"{what} has no table {', '.join(missing)}: not the expected database")
         return {t: con.execute('SELECT count(*) FROM "%s"' % t.replace('"', '""')).fetchone()[0] for t in names}
     finally:
         con.close()
@@ -38,6 +41,21 @@ def read_back(path, tables):
 
 def archives(dest, name):
     return sorted(glob.glob(f"{dest}/{name}-*.tar.gz"), reverse=True)
+
+
+def floor_rows(dest, name, member, tables, scratch):
+    kept = sorted(glob.glob(f"{dest}/{name}-*.tar.gz") + glob.glob(f"{dest}/{name}-*.sqlite3"), reverse=True)
+    if not kept:
+        return None, 0
+    path = kept[0]
+    if path.endswith(".tar.gz"):
+        with tarfile.open(path) as tar:
+            tar.extract(member, f"{scratch}/kept", filter="data")
+        counts = read_back(f"{scratch}/kept/{member}", [], what=path)
+        shutil.rmtree(f"{scratch}/kept")
+    else:
+        counts = read_back(path, [])
+    return path, sum(counts.get(t, 0) for t in tables)
 
 
 def files_under(root, prefix):
@@ -65,22 +83,20 @@ def backup(name, tables, dirs, db, dest, scratch):
     before = read_back(copy, tables)
     print("source:", before)
 
-    kept = archives(dest, name)
-    if kept:
-        with tarfile.open(kept[0]) as tar:
-            tar.extract(member, f"{scratch}/kept", filter="data")
-        floor = sum(read_back(f"{scratch}/kept/{member}", tables)[t] for t in tables)
-        rows = sum(before[t] for t in tables)
-        if rows * 2 < floor:
-            raise SystemExit(
-                f"refusing: {rows} rows in {','.join(tables)}, under half the {floor} of {kept[0]}; "
-                "every archive is kept"
-            )
+    newest, floor = floor_rows(dest, name, member, tables, scratch)
+    rows = sum(before[t] for t in tables)
+    if rows * 2 < floor:
+        raise SystemExit(
+            f"refusing: {rows} rows in {','.join(tables)}, under half the {floor} of {newest}; every archive is "
+            f"kept. If the shrink is intended, move the {name}-* archives out of {dest} and run again."
+        )
 
     sent = []
 
     def note(info):
-        if info.isfile():
+        if info.issym():
+            raise SystemExit(f"{info.name} is a symlink: not archived")
+        if info.isfile() or info.islnk():
             sent.append(info.name)
         return info
 
@@ -109,7 +125,7 @@ def backup(name, tables, dirs, db, dest, scratch):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="sqlite-backup", usage=__doc__)
+    parser = argparse.ArgumentParser(prog="sqlite-backup", usage=USAGE, description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("counts").add_argument("db")
     run = sub.add_parser("backup")

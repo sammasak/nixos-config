@@ -14,6 +14,7 @@
 let
   fw = config.networking.firewall;
   state = "/var/lib/llm-gateway";
+  db = "${state}/state.sqlite3";
   asusAddress = config.sam.fleet.hosts.asus-b460m.address;
   asusText = lib.replaceStrings [ "@asus@" ] [ asusAddress ] (
     builtins.readFile ./llm-gateway-asus.toml
@@ -94,7 +95,7 @@ in
     }
   ];
   homelab.sqliteBackups.llm-gateway = {
-    database = "${state}/state.sqlite3";
+    database = db;
     tables = [
       "ledger"
       "signatures"
@@ -128,7 +129,7 @@ in
     wantedBy = [ "multi-user.target" ];
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
-    unitConfig.ConditionPathExists = "${state}/state.sqlite3";
+    unitConfig.ConditionPathExists = db;
     serviceConfig = {
       ExecStart = "${lib.getExe pkgs.llmGateway} ${configFile}";
       User = "llm-gateway";

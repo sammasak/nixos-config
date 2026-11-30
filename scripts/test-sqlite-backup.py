@@ -39,12 +39,22 @@ class SqliteBackup(unittest.TestCase):
         con.commit()
         con.close()
 
-    def run_backup(self, *extra):
+    def run_backup(self, tables="chat,user", dirs=True):
         return subprocess.run(
-            [sys.executable, "-I", SCRIPT, "backup", "--name", "open-webui", "--tables", "chat,user",
-             "--dir", self.uploads, *extra, self.db, self.dest],
+            [sys.executable, "-I", SCRIPT, "backup", "--name", "open-webui", "--tables", tables,
+             *(["--dir", self.uploads] if dirs else []), self.db, self.dest],
             capture_output=True, text=True,
         )
+
+    def chats_in(self, archive):
+        with tarfile.open(f"{self.dest}/{archive}") as tar:
+            tar.extract("webui.db", f"{self.root}/check", filter="data")
+        con = sqlite3.connect(f"{self.root}/check/webui.db")
+        try:
+            return con.execute("SELECT count(*) FROM chat").fetchone()[0]
+        finally:
+            con.close()
+            shutil.rmtree(f"{self.root}/check")
 
     def archives(self):
         return sorted(n for n in os.listdir(self.dest) if n.endswith(".tar.gz"))
@@ -101,10 +111,7 @@ class SqliteBackup(unittest.TestCase):
             self.assertEqual(
                 sorted(tar.getnames()), ["uploads", "uploads/a.txt", "uploads/sub", "uploads/sub/b.txt", "webui.db"]
             )
-            tar.extract("webui.db", f"{self.root}/check", filter="data")
-        con = sqlite3.connect(f"{self.root}/check/webui.db")
-        self.assertEqual(con.execute("SELECT count(*) FROM chat").fetchone()[0], 5)
-        con.close()
+        self.assertEqual(self.chats_in(names[-1]), 5)
         self.assertEqual([n for n in os.listdir(self.dest) if not n.endswith(".tar.gz")], [])
 
     def test_first_backup_of_an_empty_database_passes(self):
@@ -113,12 +120,61 @@ class SqliteBackup(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.archives()), 1)
 
-    def test_without_directory(self):
+    def test_absent_directory(self):
         shutil.rmtree(self.uploads)
         r = self.run_backup()
         self.assertEqual(r.returncode, 0, r.stderr)
         with tarfile.open(f"{self.dest}/{self.archives()[0]}") as tar:
             self.assertEqual(tar.getnames(), ["webui.db"])
+
+    def test_no_directory_option(self):
+        r = self.run_backup(dirs=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with tarfile.open(f"{self.dest}/{self.archives()[0]}") as tar:
+            self.assertEqual(tar.getnames(), ["webui.db"])
+
+    def test_floor_from_a_bare_sqlite3_dump(self):
+        src, dump = sqlite3.connect(self.db), sqlite3.connect(f"{self.dest}/open-webui-20200101-000000.sqlite3")
+        src.backup(dump)
+        dump.execute("PRAGMA journal_mode=DELETE")
+        dump.close()
+        src.close()
+        before = self.snapshot()
+        self.fill(chats=0)
+        r = self.run_backup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("open-webui-20200101-000000.sqlite3", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_table_added_after_the_kept_archive(self):
+        self.seed(1)
+        r = self.run_backup(tables="chat,user,config")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.archives()), 2)
+
+    def test_hard_link_is_archived(self):
+        os.link(f"{self.uploads}/a.txt", f"{self.uploads}/c.txt")
+        r = self.run_backup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.archives()), 1)
+
+    def test_symlink_is_refused(self):
+        os.symlink("/etc/hostname", f"{self.uploads}/link")
+        r = self.run_backup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("uploads/link is a symlink", r.stderr)
+        self.assertEqual(self.archives(), [])
+
+    def test_uncheckpointed_wal_frames_are_copied(self):
+        live = sqlite3.connect(self.db)
+        self.addCleanup(live.close)
+        live.execute("PRAGMA wal_autocheckpoint=0")
+        live.executemany("INSERT INTO chat VALUES (?)", [(i,) for i in range(100, 110)])
+        live.commit()
+        self.assertGreater(os.path.getsize(self.db + "-wal"), 0)
+        r = self.run_backup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.chats_in(self.archives()[0]), 20)
 
     def test_counts(self):
         r = subprocess.run([sys.executable, "-I", SCRIPT, "counts", self.db], capture_output=True, text=True)

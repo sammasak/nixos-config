@@ -12,6 +12,7 @@ let
     builtins.readFile ./sqlite-backup.py
   );
   unit = name: "${name}-backup";
+  absolute = types.strMatching "/.+";
 in
 {
   imports = [ ./backup-metrics.nix ];
@@ -27,7 +28,7 @@ in
       types.submodule {
         options = {
           database = mkOption {
-            type = types.path;
+            type = absolute;
             description = "The live database; the unit is skipped while it does not exist.";
           };
           tables = mkOption {
@@ -35,7 +36,7 @@ in
             description = "Tables the database must have; their total rows are the floor the next backup is held to.";
           };
           directories = mkOption {
-            type = types.listOf types.path;
+            type = types.listOf absolute;
             default = [ ];
             description = "Directories archived beside the database, their files restore-compared.";
           };
@@ -117,5 +118,9 @@ in
     ) cfg;
 
     environment.systemPackages = [ tool ];
+    assertions = lib.mapAttrsToList (name: b: {
+      assertion = b.user == "root" || config.users.users ? ${b.user};
+      message = "homelab.sqliteBackups.${name}.user: no user ${b.user} is declared in users.users.";
+    }) cfg;
   };
 }
