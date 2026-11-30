@@ -63,7 +63,7 @@ entry below; other mentions are cross-references. What shipped before is in git 
   one queued item, not an urgent break.
 - msi and asus are off 21:00 to 08:30 CET and are never woken; acer and lenovo keep working at night.
 - acer runs two pool sessions at night, not three: three sessions and one `nix eval` do not fit its shared 9 GiB
-  (three kernel kills on 30 Nov, [#1063](https://github.com/sammasak/nixos-config/issues/1063)).
+  (three kernel kills on 30 Nov, #1063).
 - acer deploys are batched (about 02:30 or 07:30 CET, or the morning batch after 08:30): a deploy build beside busy
   slots caused eight memory kills on 26 Nov (#827). The Pis and lenovo deploy at night when nothing else deploys.
 
@@ -151,7 +151,7 @@ State at the read time: track 2 PRs [48](https://github.com/sammasak/paddock/pul
 [49](https://github.com/sammasak/paddock/pull/49) (T2-4, `b0566f3`) and
 [50](https://github.com/sammasak/paddock/pull/50) (`03338f9`) hold 9/10 on their previous heads and wait for the
 strict GPU gates; PR [44](https://github.com/sammasak/paddock/pull/44) (T1-1, the flake) waits for a re-review at
-`3810e37`. Ready to offer upstream when the owner says: PR [34](https://github.com/sammasak/paddock/pull/34),
+`3810e37`. Ready to offer upstream (see Only the owner can do): PR [34](https://github.com/sammasak/paddock/pull/34),
 [35](https://github.com/sammasak/paddock/pull/35), [43](https://github.com/sammasak/paddock/pull/43) and
 [46](https://github.com/sammasak/paddock/pull/46). Comment ban: estimate only (79,431 comment lines are upstream's,
 115 are ours); no deletion and no ban on the fork.
