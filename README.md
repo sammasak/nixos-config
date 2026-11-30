@@ -120,7 +120,7 @@ Policy lives in `modules/core/services.nix`, `network.nix` and `users.nix`:
 - Key-only SSH auth (`PasswordAuthentication = false`)
 - No root SSH login (`PermitRootLogin = "no"`)
 - Allowed SSH users are explicit (`AllowUsers = [ username ]`, plus `deploy` on every host from
-  `modules/homelab/deploy-target.nix`, whose key is accepted only from lenovo)
+  `modules/core/deploy-target.nix`, whose key is accepted only from lenovo)
 - SSH firewall policy allows only LAN CIDR + loopback; keys come from `lib/users.nix`
 
 Apply an SSH policy change with `just deploy HOST`: magic rollback should revert a host the
