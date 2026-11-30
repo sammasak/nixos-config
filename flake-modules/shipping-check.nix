@@ -22,8 +22,14 @@ let
     )).rule_files;
   # what the cases are sized for: a tuning PR that changes one resizes its cases in the same PR
   sizedFor = {
-    DeployRolledBack.forMinutes = 0;
-    EscapeFound.forMinutes = 0;
+    DeployRolledBack = {
+      forMinutes = 0;
+      max = 0;
+    };
+    EscapeFound = {
+      forMinutes = 0;
+      max = 0;
+    };
     GateFailRateHigh = {
       forMinutes = 30;
       lastRuns = 20;

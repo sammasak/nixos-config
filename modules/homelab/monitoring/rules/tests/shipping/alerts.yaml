@@ -1,8 +1,8 @@
 # promtool test rules for the shipping alerts (modules/homelab/monitoring/rules/shipping.nix), run by
 # flake-modules/shipping-check.nix against the rules black-pi loads, with the annotations dropped: promtool would compare
 # them word for word, annotations.yaml does. Times and values are sized from shipping-policy.json at the values the
-# check pins (sizedFor): a policy change fails it until these cases are resized. The collector is lenovo-21CB001PMX;
-# acer-swift runs the scheduled gate.
+# check pins (sizedFor): a change to a pinned value fails its evaluation until these cases and sizedFor are resized.
+# The collector is lenovo-21CB001PMX; acer-swift runs the scheduled gate.
 rule_files: [../../shipping-unannotated.yaml]
 evaluation_interval: 1m
 tests:
@@ -176,7 +176,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, node: acer-swift}
 
-  # GateFailRateHigh: maxRatio 0.3, lastRuns 20 (two hosts' 10 each, lenovo's one short from 40m), for 30m
+  # GateFailRateHigh: maxRatio 0.3, lastRuns 20 (two hosts' 10 each, lenovo's one short from 41m), for 30m
   - name: "gate fail rate: over the threshold on a full sample of two hosts' runs fires, on a short sample not"
     interval: 1m
     input_series:

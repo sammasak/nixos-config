@@ -1,5 +1,6 @@
 # promtool test rules for the shipping alerts' annotations, word for word, against the rules black-pi loads (run by
-# flake-modules/shipping-check.nix, sized as alerts.yaml is).
+# flake-modules/shipping-check.nix, sized as alerts.yaml is). A query annotation is its rule's expr copied verbatim, so
+# a change to that expression in shipping.nix is edited here too.
 rule_files: [../../shipping.yaml]
 evaluation_interval: 1m
 tests:
