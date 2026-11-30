@@ -63,9 +63,6 @@ in
     };
   };
 
-  # Headless, Stylix has nothing to theme and its Home Manager half can fail an activation.
-  stylix.enable = lib.mkForce desktop;
-
   # NetworkManager.conf is its restart trigger and a restart drops wifi: keep it, sysctl and modules-load the same with zero or more environments (modules/workers/core.nix).
   networking = {
     nat.enable = true;

@@ -33,9 +33,7 @@ in
   };
   services.journald.settings.Journal.SystemMaxUse = "100M";
 
-  # Headless: its Home Manager themes compile sass and libxml2 on the Pi (aarch64 cache misses).
-  stylix.enable = lib.mkForce false;
-  home-manager.users.${username}.fonts.fontconfig.enable = lib.mkForce false;
+  home-manager.users.${username}.fonts.fontconfig.enable = false;
 
   # A config that breaks one of these is fixed by walking to the board.
   assertions =

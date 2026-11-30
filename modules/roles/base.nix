@@ -20,8 +20,8 @@
     ../core/no-suspend.nix
     ../core/store-cache.nix
     ../core/store-upload.nix
+    ../core/deploy-target.nix
     ../homelab/native-otel-relay.nix
     ../themes/Catppuccin
-    ../homelab/deploy-target.nix
   ];
 }
