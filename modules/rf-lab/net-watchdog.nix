@@ -153,7 +153,7 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = lib.mkIf (config.sam.rfLab.enable && cfg.enable) {
     systemd.services.rf-net-watchdog = {
       description = "rf-lab management-network watchdog";
       serviceConfig = {

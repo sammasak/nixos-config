@@ -1,14 +1,6 @@
-# rules/homelab.yaml with the homelab:node:planned_off expression rendered from sam.fleet.hosts (modules/core/fleet.nix):
-# the yaml holds the placeholder as a plain block scalar, so it still parses. Returns the rendered file's store path
-# (a plain toFile, so evaluating black-pi's config on x86 never builds an aarch64 derivation) and the windowed hosts.
-#
-# A host is windowed when it sleeps, has a power window and the owner does not also power it off by hand
-# (power.manualOff); the rest of the sleeping hosts are planned off at any time. PromQL time is UTC with no time zone,
-# so a window "Mon-Fri <wake> / Mon-Fri <off>" (the fleet's time.timeZone, Europe/Stockholm, UTC+1 or +2:
-# modules/core/system.nix) becomes the union of both seasons:
-#   from <off hour> - 2h UTC (the summer off, the earlier of the two) to <wake> read as UTC (the winter wake is an hour
-#   and the summer wake two hours earlier in UTC, so the exporter has that long to come up), plus Saturday and Sunday.
-# Only that shape is rendered; any other window fails the build rather than being rendered wrongly.
+# homelab.yaml with its planned_off placeholder (a plain block scalar, so it parses) rendered from sam.fleet.hosts:
+# a sleeping host with a power window and no manualOff is off outside it, any other sleeper always. A plain toFile, so
+# evaluating black-pi on x86 builds no aarch64 derivation. A window of any other shape fails rather than misrenders.
 { lib, hosts }:
 let
   windowed = lib.filterAttrs (_: h: h.sleeps && h.power != null && !h.power.manualOff) hosts;
@@ -36,6 +28,8 @@ let
     }) names
   );
   window = lib.head windows;
+  # PromQL hours are UTC and the fleet's zone (Europe/Stockholm, modules/core/system.nix) is UTC+1 or +2, so this
+  # spans both seasons: the summer off to the wake read as UTC, an hour or two late, time for the exporter to come up.
   from = window.off.h - 2;
   until = window.wake;
 
@@ -78,9 +72,8 @@ assert lib.assertMsg (names == [ ] || (window.off.m == 0 && window.off.h >= 2 &&
 assert lib.assertMsg (lib.all (
   n: lib.elem n sleeping
 ) names) "rules/homelab.nix: a windowed host must sleep";
-assert lib.assertMsg (lib.hasInfix placeholder (
-  src
-)) "rules/homelab.nix: homelab.yaml no longer holds ${placeholder}";
+assert lib.assertMsg (lib.hasInfix placeholder src)
+  "rules/homelab.nix: homelab.yaml no longer holds ${placeholder}";
 {
   inherit windowed;
   file = builtins.toFile "homelab.yaml" (lib.replaceStrings [ placeholder ] [ expr ] src);

@@ -1,9 +1,6 @@
-# alloy-otlp on acer: the OTLP intake behind otlp.sammasak.dev (Caddy, edge.nix, reaches 4318 on loopback),
-# sanitizing the harness telemetry and sending metrics to black-pi's Prometheus through a durable queue and logs to
-# its Loki. On acer, not black-pi, so the queue sits on the far side of a black-pi outage. One
-# process by construction: the session sum (homelab-gitops#226) is per process. On nixpkgs' Alloy 1.17.1, which leaves
-# exemplars in place (./alloy-otlp.alloy); they stop at the queue, as Prometheus stores none.
-# scripts/test-alloy-otlp-*.{sh,py} run this unit's ExecStart, as evaluated, against the deployed config.
+# The OTLP intake behind otlp.sammasak.dev (edge.nix's Caddy to 4318 on loopback): sanitized metrics go to black-pi's
+# Prometheus through a durable queue on acer, beyond a black-pi outage, and logs to its Loki. One process: the session
+# sum is per process. scripts/test-alloy-otlp-*.{sh,py} run this unit's ExecStart, as evaluated, on the deployed config.
 {
   config,
   lib,
