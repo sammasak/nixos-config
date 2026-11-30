@@ -1,5 +1,5 @@
-# Alerting-pipeline watchdog on lenovo: it checks black-pi's Prometheus and Alertmanager from another host, and
-# publishes on success as well as failure — see the heartbeat comment below.
+# Alerting-pipeline watchdog on lenovo: it checks the Prometheus and Alertmanager listeners from another host, and
+# publishes on success as well as failure; see the heartbeat comment below.
 {
   config,
   lib,
@@ -9,10 +9,9 @@
 
 let
   ntfyUrl = "http://localhost:${toString config.sam.fleet.ntfy.port}/homelab-watchdog";
-  inherit (config.sam.fleet) hosts listeners;
-  url = l: "http://${hosts.${l.host}.address}:${toString l.port}";
-  prometheus = url listeners.prometheus;
-  alertmanager = url listeners.alertmanager;
+  inherit (config.sam.fleet) listeners;
+  prometheus = listeners.prometheus.url;
+  alertmanager = listeners.alertmanager.url;
 in
 {
   config = {
