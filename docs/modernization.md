@@ -82,7 +82,7 @@ leaves), grade /10, top deficiencies (at most three).
 | modules/homelab/acme.nix | 53 | Cloudflare DNS-01 defaults | lenovo, acer | 1 | 7 | CAREFUL secrets. 6-line resolver essay (:27-32); enable set in the role and in edge.nix:117; resolvers set two ways |
 | modules/homelab/sops.nix | 24 | homelab sops age identity | lenovo, acer | 1 | 7 | CAREFUL secrets. Internal toggle no host sets; `sops.age` owned by this file and modules/core/sops.nix through a mkDefault truce |
 | modules/homelab/deploy-target.nix | 40 | deploy-rs user, NOPASSWD sudo | all | 0 | 7 | CAREFUL privilege. Active on import; key found by string suffix `lukas@${deployer}` with the user name hard-coded |
-| modules/homelab/ntfy.nix | 76 | ntfy-sh server | lenovo | 3 | 6 | CAREFUL firewall: port open on every interface with `read-write` default access. Dead `port` option (asserted equal to sam.fleet, :71); `baseUrl` set only by lenovo |
+| modules/homelab/ntfy.nix | 76 | ntfy-sh server | lenovo | 3 | 6 | CAREFUL firewall: port open on every interface with `read-write` default access. `port` redundant with sam.fleet.ntfy.port (asserted equal, :71) yet read by cluster-watchdog, journal-collector and tailscale; `baseUrl` set only by lenovo |
 | modules/homelab/authentik-offhost.nix | 45 | lenovo pulls acer's Authentik dump | lenovo | 0 | 7 | CAREFUL backups. Active on import; verify/rotate script repeats authentik.nix:258-266 and exec-pool.nix:225-233; separate postgresql_16 pin |
 | modules/homelab/backup-metrics.nix | 81 | backup timestamps to the textfile | lenovo, acer (inferred) | 1 | 8 | A job-name typo silently creates a stub service (:34); asserts node-exporter without importing it |
 | modules/homelab/adguardhome.nix | 326 | AdGuard DNS/DoT, rewrites, textfile, sandbox test | lenovo | 5 | 6 | CAREFUL DNS, firewall. 70-line runtime sandbox test (:150-203) inside the service module; file name vs `homelab.dns`; `tls.domain` only ever its default |
@@ -90,7 +90,7 @@ leaves), grade /10, top deficiencies (at most three).
 | modules/homelab/cluster-watchdog.nix | 118 | off-host Prometheus/Alertmanager check | lenovo | 0 | 6 | No enable; reads `homelab.ntfy.port` without importing; hard-codes :9090/:9093 instead of sam.fleet.listeners; essay comments |
 | modules/homelab/nixos-rebuild-trigger/ | 349 | path-triggered pinned rebuild, rollback | lenovo | 1 | 7 | `hostAttr = "lenovo"` and flakeRef hard-coded behind a generic enable; script env contract kept by convention only (:98-100); 25% comment density |
 | modules/homelab/edge.nix | 232 | Caddy edge, forward auth, metrics site | acer | 0 | 6 | CAREFUL firewall. Active on import; parses Authentik's config text for a port (:17-22); hard-codes 9000, 8081, 4318; third copy of the OnFailure pager |
-| modules/homelab/open-webui.nix | 301 | open-webui on a socket, backup | acer | 0 | 6 | CAREFUL secrets, state. Three mkForce over upstream (:79, :82, :87); hard-coded /var/lib/private path; backup .py near-duplicates llm-gateway-backup.py |
+| modules/homelab/open-webui.nix (+ open-webui-backup.py) | 301 | open-webui on a socket, backup | acer | 0 | 6 | CAREFUL secrets, state. Three mkForce over upstream (:79, :82, :87); hard-coded /var/lib/private path; backup .py near-duplicates llm-gateway-backup.py |
 | modules/homelab/authentik.nix (+ authentik/) | 526 | native Authentik units, blueprints, backup | acer | 0 | 7 | CAREFUL secrets, backups. Home-made units justified (no nixpkgs module); pg_dump/rotate script duplicated twice elsewhere; lo-only assertion repeated in 4 modules |
 | modules/homelab/llm-gateway.nix (+ .toml, backup .py) | 606 | llm-gateway service, config validation, backup | acer | 1 | 6 | CAREFUL secrets: sops keys regex-pulled from the TOML (:34-40); `@msi@` templated TOML re-checked by about 50 schema lines where `pkgs.formats.toml` fits; option declared inline in `imports` |
 | modules/homelab/llm-gateway-asus.nix (+ .toml) | 159 | assertion function over asus provider facts | acer | 0 | 6 | A bare function of 7 fact arguments; asserts a default; substring scan of serialised JSON for "asus" (:42) |
@@ -99,7 +99,7 @@ leaves), grade /10, top deficiencies (at most three).
 | modules/homelab/exec-pool-runner.nix | 308 | per-slot runner units, drain CLI | acer, msi | 0 | 6 | Conninfo block duplicated in legacy-sessions; shutdown timer name from splitting hostName (:94, also paddock.nix:16); `containers.pool1` as the model for every slot |
 | modules/homelab/exec-pool-legacy-sessions.nix | 182 | one-off old-layout cleanup | acer, msi | 0 | 5 | Migration with no removal trigger; duplicated conninfo; 60-line bash remover writing its own textfile dir |
 | modules/homelab/journal-collector.nix + journal-metrics.nix | 373 | Alloy journal to Loki, delivery counters | lenovo, acer, msi, asus, black-pi | 4 | 6 | 24-line header essay; regex-scrapes cluster-watchdog's script, reads `homelab.ntfy.port`; imported and enabled by hand on 5 hosts; 12345 hard-coded twice |
-| modules/homelab/loki.nix | 262 | Loki via upstream services.loki | black-pi | 6 | 7 | CAREFUL state (schema periods). Dead `port` (asserted equal to sam.fleet) and unset `ntfyUrl`; repeated OnFailure pager; hand-rolled retention parser |
+| modules/homelab/loki.nix | 262 | Loki via upstream services.loki | black-pi | 6 | 7 | CAREFUL state (schema periods). `port` redundant with sam.fleet.loki.port (asserted equal) yet read by prometheus.nix and grafana.nix; `ntfyUrl` never set; repeated OnFailure pager; hand-rolled retention parser |
 | modules/homelab/native-otel-relay.nix | 157 | credential-isolated OTLP nginx relay | all import; active lenovo, acer, msi, asus | 0 | 6 | CAREFUL secrets: `LoadCredential` hard-codes /run/secrets path instead of `sops.secrets.*.path`; gated on `sam.profile.nativeOtel`; heredoc nginx config |
 | modules/homelab/nav-metrics.nix | 125 | transcript nav counts to textfile | lenovo, acer, msi, asus | 0 | 6 | Active on import while its twin shunt-metrics has an enable; host+guest unit layout copied in shunt-metrics |
 | modules/homelab/shunt-metrics.nix | 168 | shunt hook decisions to textfile | imported lenovo, acer, msi, asus; on lenovo, acer | 1 | 6 | Duplicates nav-metrics' structure; imported where off; imperative activation cleanup (:70-76); ticket narrative |
@@ -124,7 +124,7 @@ leaves), grade /10, top deficiencies (at most three).
 | modules/homelab/monitoring/rules/homelab.nix | 87 | planned-off PromQL from power windows | black-pi, checks | 0 | 6 | Text substitution depending on a 10-space indented placeholder; three call sites with the same args |
 | modules/homelab/monitoring/rules/shipping.nix (+ shipping-policy.json) | 381 | shipping alerts from policy JSON | black-pi, checks | 0 | 7 | Nix-generated rules compete with static YAML; policy JSON read in three places, quiet hours split across alertmanager and here |
 | modules/homelab/monitoring/rules/ (9 yaml) | 1581 | static alert and recording rules | black-pi | n/a | 7 | Hand-kept list in prometheus.nix:198-210, partly again in monitoring-check.nix; homelab.yaml a 531-line catch-all; `query:` annotations hand copies of `expr` |
-| modules/homelab/monitoring/rules/tests/ (16 yaml) | 2018 | promtool rule unit tests | checks | n/a | 8 | Found by directory copy, so a rule file without a test is not noticed |
+| modules/homelab/monitoring/rules/tests/ (16 yaml) | 2102 | promtool rule unit tests | checks | n/a | 8 | Found by directory copy, so a rule file without a test is not noticed |
 | modules/homelab/monitoring/dashboards/ (14 json) | 9496 | Grafana dashboards | black-pi, checks | n/a | 6 | Very large hand-edited JSON (llm-gateway.json 1723 lines); panels repeat across files; single wiring point is good |
 | modules/homelab/monitoring/loki-rules/ | 94 | LogQL rules for Loki's ruler | black-pi | n/a | 7 | Owned by loki.nix but lives under monitoring/; `fake` tenant name baked into the path |
 
@@ -143,7 +143,7 @@ leaves), grade /10, top deficiencies (at most three).
 | modules/rf-lab/hil.nix | 186 | two-radio kick test | naked-pi | 0 | 6 | Hard-codes wlan0, 10.77.0.1/24, channel 6 instead of reading `sam.rfLab.ap.*`; repeats rf-sim's conf and poll loops |
 | modules/rf-lab/net-watchdog.nix | 179 | NetworkManager management-path self-heal | naked-pi | 2 | 6 | `managementInterfaces = [ ]` constant leaves dead branches; generic watchdog under sam.rfLab; no unit hardening |
 | modules/rf-lab/radio.nix | 7 | shared adapter lock, USB finder | naked-pi | 0 | 8 | `findUsb` is a spliced shell fragment, not a tested program |
-| modules/rf-lab/fixtures/ (+ README.md) | 184 text, 5 pcaps | crafted 802.11 test captures | none (checks, devenv) | 0 | 7 | Test data inside modules/; README repeats modules/rf-lab/README.md; issue narrative |
+| modules/rf-lab/fixtures/ (+ its README.md), modules/rf-lab/README.md | 182 text, 5 pcaps; 115 | crafted 802.11 test captures | none (checks, devenv) | 0 | 7 | Test data inside modules/; README repeats modules/rf-lab/README.md; issue narrative |
 
 ### modules/programs, modules/home, modules/desktop
 
@@ -239,7 +239,7 @@ leaves), grade /10, top deficiencies (at most three).
 | lib/exec-pool-ssh.nix | 38 | ssh wrapper to the remote pool | lenovo | 0 | 7 | A package builder in lib/, not pkgs/; refuses `'` and `\` instead of quoting |
 | lib/firewall.nix | 132 | dual-backend rules, admitting-line parser | all | 0 | 6 | CAREFUL firewall. `admitsPort` (:24-56) has no caller; regex iptables parser; bare-set form kept only for byte parity |
 | lib/users.nix | 14 | user identity | all | 0 | 8 | Header lists importers, which rots |
-| lib/app-manifest/ | about 690 | app manifest schema, admission, render, pins | checks | about 43 | 7 | Header claims hosts read pins.nix through the overlay, none does; pins.nix duplicates admission.nix refusals; registry empty, so the subsystem is speculative |
+| lib/app-manifest/ (41 files) | 838 | app manifest schema, admission, render, pins | checks | about 43 | 7 | Header claims hosts read pins.nix through the overlay, none does; pins.nix duplicates admission.nix refusals; registry empty, so the subsystem is speculative |
 
 Check boilerplate across flake-modules (reviewer's count): 23 of 35 files repeat the
 `lib.optionalAttrs (system == "x86_64-linux")` perSystem wrapper (about 90 lines a shared option would save); the
@@ -274,7 +274,7 @@ them into the homelab-agent and homelab-server roles drops about 18 import lines
 flake.nix                 inputs, mkFlake over import-tree ./flake-modules
 flake-modules/ (35)       hosts table, nixosConfigurations, deploy, overlays, 22 check or test files
 hosts/<dir>/ (6)          configuration.nix, hardware-configuration.nix, ssh_known_hosts (msi: exec-pool.nix)
-lib/                      users.nix, firewall.nix, exec-pool-ssh.nix, app-manifest/ (44 files)
+lib/                      users.nix, firewall.nix, exec-pool-ssh.nix, app-manifest/ (41 files)
 modules/
   core/ (23)              every host: schema, nix, users, network, fleet facts, caches, power
   roles/ (7)              base, laptop, homelab-agent, homelab-server, runtime-host, rf-lab, embedded
@@ -356,7 +356,7 @@ The top level and most folders stay. Moves, each its own PR (section 6):
   flake.nix itself). disko is effectively inert: in fleetModules on all six hosts, but the only two layouts set
   `disko.enableConfig = false` (modules/hardware/disko-single-ext4.nix).
 - Duplicated by design: paddock (its flake, own nixpkgs for CUDA 13) and paddock-serve (source only, the runner's src)
-  are one repo at two refs (flake.nix:46-47). The lock's second nixpkgs (`nixpkgs_2`) and `rust-overlay_2` are
+  are one repo at two refs (flake.nix:48-49). The lock's second nixpkgs (`nixpkgs_2`) and `rust-overlay_2` are
   paddock's.
 - Follow root nixpkgs: home-manager, stylix, sops-nix, nur, nix-index-database, rust-overlay, disko, deploy-rs. Do not:
   paddock (deliberate). Stylix's own `nur` and `flake-parts` do not follow the root's (lock nodes `nur_2`,
@@ -387,15 +387,19 @@ The top level and most folders stay. Moves, each its own PR (section 6):
 
 The command exists: `just parity [BASE]` (scripts/bench.sh, `cmd_parity`). It evaluates, one nix process at a time and
 never building, every host's `config.system.build.toplevel.drvPath` and deploy-rs node (profile paths as drvPaths) at
-BASE (default the merge base with origin/main) and in the working tree, plus `deploy` minus `nodes`. Hosts are the
-union of both sides' `nixosConfigurations`, so all six are covered, the aarch64 black-pi and naked-pi included:
-evaluation needs no aarch64 builder. It prints `same`, `MOVED` (with base: and tree:), `ADDED` or `REMOVED` per host
-and node and exits non-zero on any move. Run it in the heavy lane:
+BASE (default the merge base with origin/main) and in the working tree (tracked files with uncommitted edits, not
+untracked ones), plus `deploy` minus `nodes`. Hosts are the union of both sides' `nixosConfigurations`, so all six are
+covered, the aarch64 black-pi and naked-pi included: evaluation needs no aarch64 builder. Per host and node it prints
+`same`, `MOVED` (with base: and tree:), `ADDED` or `REMOVED` (one side only, not evaluated) or `none` (no deploy node on
+either side), then one `deploy-settings` line. It exits non-zero if anything moved, was added or removed, and exits 1
+when an evaluation fails. The recipe runs under the Justfile's `capped` (`systemd-run --user`, MemoryMax=7G,
+MemorySwapMax=0, the caller's environment not inherited), so it needs a user systemd manager. Run it in the heavy lane:
 `flock -o /run/work-locks/heavy-work.lock just parity`. `just pool-merge-check BRANCH` also evaluates each host's
 drvPath (gate step `pool-merge-eval`, kept in scripts/eval_record.py's record) but does not compare with a base.
 
-Time: measured by this session on the msi pool slot `msi-pool1` (8 cores, 15 GiB), not on acer, one evaluation at a
-time with the eval cache off, main `411f422c`:
+Time: measured by this session on the msi pool slot `msi-pool1` (8 cores, 15 GiB), not on acer, with plain
+`nix eval --raw .#nixosConfigurations.<host>.config.system.build.toplevel.drvPath --option eval-cache false`, one at a
+time, outside `capped`, main `411f422c`:
 
 | host | seconds |
 |---|---|
@@ -408,16 +412,20 @@ time with the eval cache off, main `411f422c`:
 | one side, six toplevels | 155 |
 
 Parity evaluates each host four times (toplevel and node, base and tree), so a full run is about 10 to 11 minutes on
-this slot. Acer's figure is not measured; the first session that runs `just parity` on acer records it here. No new
-command is needed, so the plan has no tooling PR 1: every refactor PR below carries `just parity` output in its body.
+this slot. No new command is needed, so the plan has no tooling PR 1: every refactor PR below carries `just parity`
+output in its body.
+
+Open: parity's time on acer is not measured (UNTESTED there). Owed to the first #295 session that runs on acer: run
+`time flock -o /run/work-locks/heavy-work.lock just parity` on a branch one commit ahead of main and record the
+minutes in this section.
 
 ## 6. PR plan
 
 Each PR: its narrow check on its own head, `just parity` in the body, an independent 9/10 on the exact head, then its
 inventory rows updated here. "drvPath none" means parity must print `same` for all six hosts and nodes; a PR that
-moves a host names it and why, and is deployed and checked. Lanes own disjoint paths, so four sessions can run at
-once, one PR per lane at a time; the few PRs that reach into another lane's path say so under "not beside". Rules
-across lanes:
+moves a host names it and why, and is deployed and checked. Four lanes own disjoint paths, so four sessions can run at
+once, one PR per lane at a time. A PR that reaches into another lane's path names the PRs it must wait for under
+"not beside". Rules across lanes:
 
 - A host file is touched by one PR at a time, whatever its lane.
 - A PR that changes flake.lock, flake.nix, flake-modules/nixos-configurations.nix or flake-modules/module-registry.nix
@@ -426,90 +434,88 @@ across lanes:
 
 CAREFUL PRs name their extra check; that check runs on the deployed host, not only in evaluation.
 
-### Lane A: modules/core, modules/roles, modules/hardware, modules/themes, modules/specialisations, modules/embedded
+### Lane A: modules/core, modules/roles, modules/hardware, modules/themes, modules/specialisations, modules/embedded, modules/rf-lab
 
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
-| A1 | mkDefault the defaults others force (systemd-boot, journald `SystemMaxUse`, `nix.gc`), drop the matching mkForce | modules/core/boot.nix, modules/core/resource-hygiene.nix, modules/core/automation.nix, modules/hardware/pi-sd-image.nix, modules/hardware/windows-dual-boot.nix, modules/roles/rf-lab.nix | none | E1 (rf-lab role read) |
-| A2 | `trusted-users` and ModemManager: one mkDefault in modules/core/users.nix, roles set plain values; drop the duplicated pair | modules/core/users.nix, modules/roles/homelab-agent.nix, modules/roles/rf-lab.nix | none | A1 |
+| A1 | mkDefault the defaults others force (systemd-boot, journald `SystemMaxUse`, `nix.gc`), drop the matching mkForce | modules/core/boot.nix, modules/core/resource-hygiene.nix, modules/core/automation.nix, modules/hardware/pi-sd-image.nix, modules/hardware/windows-dual-boot.nix, modules/roles/rf-lab.nix | none | |
+| A2 | `trusted-users` and ModemManager: one mkDefault in modules/core/users.nix, roles set plain values; drop the duplicated pair | modules/core/users.nix, modules/roles/homelab-agent.nix, modules/roles/rf-lab.nix | none | A1, B11 |
 | A3 | delete the lid settings always-on overrides; drop always-on's mkForce | modules/core/laptop.nix, modules/core/always-on.nix | none | |
-| A4 | fold modules/core/laptop.nix into modules/roles/laptop.nix | both | none expected; import depth can reorder, parity decides | A3, any lenovo or acer mover |
-| A5 | store-cache keys and port from modules/core/fleet.nix only | modules/core/store-cache.nix, modules/core/fleet.nix | none | C1 (fleet listeners read) |
+| A4 | fold modules/core/laptop.nix into modules/roles/laptop.nix | both | none expected; import depth can reorder, parity decides | A3, A10, any lenovo or acer mover |
+| A5 | store-cache keys and port from modules/core/fleet.nix only | modules/core/store-cache.nix, modules/core/fleet.nix | none | B2, C1 |
 | A6 | store-upload: enable option, receiver from sam.fleet | modules/core/store-upload.nix | none | |
-| A7 | real duplicates: drop scheduled `nix.optimise` (auto-optimise-store stays), appimage via `programs.appimage`, drop `pkgs.git` beside `programs.git` | modules/core/automation.nix, modules/core/boot.nix, modules/core/packages.nix | all six move (one timer and binfmt fewer) | A1 |
-| A8 | Stylix gated on `sam.desktop.enable` (moved to a `stylix` file in modules/desktop), one font set; drop the mkForce in runtime-host and rf-lab | modules/themes/Catppuccin, modules/desktop, modules/core/fonts.nix, modules/roles/runtime-host.nix, modules/roles/rf-lab.nix | black-pi (headless Stylix off), lenovo and acer if fonts merge | D7, D8 |
-| A9 | desktop halves of core services and packages into modules/desktop/common | modules/core/services.nix, modules/core/packages.nix, modules/desktop/common | lenovo, acer, msi, asus (list order) | D7, D8, D9 |
-| A10 | Wi-Fi self-heal module from acer's host file | a new `wifi-selfheal` file in modules/core, modules/roles/laptop.nix, hosts/acer-swift/configuration.nix | none expected (lenovo gains nothing if the interface option is unset) | any other acer host-file PR |
-| A11 | esp32 udev to an `esp32-probes` file in modules/hardware, delete modules/embedded | modules/embedded, modules/roles/embedded.nix, modules/hardware | none | E1 |
+| A7 | real duplicates: drop scheduled `nix.optimise` (auto-optimise-store stays), appimage via `programs.appimage`, drop `pkgs.git` beside `programs.git` | modules/core/automation.nix, modules/core/boot.nix, modules/core/packages.nix | all six move (one timer and binfmt fewer) | A1, A9, D8, every other mover |
+| A8 | Stylix gated on `sam.desktop.enable` (moved to a `stylix` file in modules/desktop), one font set; drop the mkForce in runtime-host and rf-lab | modules/themes/Catppuccin, modules/desktop, modules/core/fonts.nix, modules/roles/runtime-host.nix, modules/roles/rf-lab.nix | black-pi (headless Stylix off), lenovo and acer if fonts merge | D2, D7, D8 |
+| A9 | desktop halves of core services and packages into modules/desktop/common | modules/core/services.nix, modules/core/packages.nix, modules/desktop/common | lenovo, acer, msi, asus (list order) | A7, D2, D7, D8 |
+| A10 | Wi-Fi self-heal module from acer's host file | a new `wifi-selfheal` file in modules/core, modules/roles/laptop.nix, hosts/acer-swift/configuration.nix | none expected (lenovo gains nothing while the interface option is unset) | A4, any other acer host-file PR |
+| A11 | esp32 udev to an `esp32-probes` file in modules/hardware, delete modules/embedded | modules/embedded, modules/roles/embedded.nix, modules/hardware | none | |
+| A12 | rf-capture filter passed as one quoted argument; one sudo-wrapper helper for the four rule blocks | modules/rf-lab | naked-pi. CAREFUL privilege: a filter starting with `-` or holding `-w` is refused on the board | other naked-pi movers |
+| A13 | rf-lab fixtures to tests/fixtures/rf-lab | modules/rf-lab/fixtures, devenv.nix, flake-modules/rf-beacons-rs.nix | none (checks only); rf-beacons-parity | A12 |
 
-### Lane B: modules/homelab (outside monitoring/)
+### Lane B: modules/homelab (outside monitoring/), modules/workers
 
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
-| B1 | drop the dead `homelab.ntfy.port` and `homelab.loki.port` (each only asserted equal to its sam.fleet value) | modules/homelab/ntfy.nix, modules/homelab/loki.nix | none | C5 |
-| B2 | loopback ports from listeners, not literals (9000, 8081, 4318, 12345, 9090, 9093) | modules/homelab/edge.nix, modules/homelab/open-webui.nix, modules/homelab/authentik.nix, modules/homelab/journal-metrics.nix, modules/homelab/cluster-watchdog.nix, modules/core/fleet.nix | none | A5, C1 |
-| B3 | one OnFailure pager for caddy, journal-collector and loki; tailscale and cluster-watchdog page via `sam.fleet.pageUrl` and stop importing ntfy.nix | modules/homelab/edge.nix, modules/homelab/journal-collector.nix, modules/homelab/loki.nix, modules/homelab/tailscale.nix, modules/homelab/cluster-watchdog.nix | none if unit text is kept; else acer, black-pi, lenovo. CAREFUL tailscale on lenovo: `just dry-activate lenovo` shows no tailscaled restart, then one test page | B1, B2 |
+| B1 | readers of `homelab.ntfy.port` take `sam.fleet.ntfy.port`; drop the redundant option | modules/homelab/ntfy.nix, modules/homelab/cluster-watchdog.nix, modules/homelab/journal-collector.nix, modules/homelab/tailscale.nix | none. CAREFUL firewall (ntfy.nix opens the port): parity same | B3, B11 |
+| B2 | loopback ports from the serving module, not literals (9000, 8081, 4318, 12345). Loopback-only ports become read-only port options of their module, not `sam.fleet.listeners` entries: every listener renders a firewall rule (modules/core/network.nix). Prometheus and Alertmanager (9090, 9093) are listeners already and are read from there | modules/homelab/edge.nix, modules/homelab/open-webui.nix, modules/homelab/authentik.nix, modules/homelab/journal-metrics.nix, modules/homelab/cluster-watchdog.nix | none. CAREFUL firewall: parity same; if anything moves, stop, or compare `iptables-save` on acer and lenovo before and after deploy | B1, B3 |
+| B3 | one OnFailure pager for caddy, journal-collector and loki; tailscale and cluster-watchdog page via `sam.fleet.pageUrl` and stop importing ntfy.nix | modules/homelab/edge.nix, modules/homelab/journal-collector.nix, modules/homelab/loki.nix, modules/homelab/tailscale.nix, modules/homelab/cluster-watchdog.nix | none if unit text is kept; else acer, black-pi, lenovo. CAREFUL tailscale on lenovo: `just dry-activate lenovo` shows no tailscaled restart, then one test page | B1, B2, C5, C11 |
 | B4 | one Postgres dump helper for authentik, exec-pool and the off-host pull | modules/homelab/authentik.nix, modules/homelab/exec-pool.nix, modules/homelab/authentik-offhost.nix | none if script text is kept; else acer, lenovo. CAREFUL state: authentik-backup-check, exec-pool-db-check, then `pg_restore --list` of the next dump | B7 |
-| B5 | one SQLite backup script for open-webui and llm-gateway | modules/homelab/open-webui.nix, modules/homelab/open-webui-backup.py, modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway-backup.py | acer. CAREFUL state: run both backups once and restore-compare | B9 |
+| B5 | one SQLite backup script for open-webui and llm-gateway | modules/homelab/open-webui.nix, modules/homelab/open-webui-backup.py, modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway-backup.py | acer. CAREFUL state: run both backups once and restore-compare | B9, other acer movers |
 | B6 | textfile collector helper; nav-metrics gets an enable like shunt-metrics | modules/homelab/nav-metrics.nix, modules/homelab/shunt-metrics.nix, modules/homelab/shipping-metrics.nix, modules/homelab/scheduled-gate.nix, modules/homelab/alert-investigations.nix | none expected; else lenovo, acer, msi, asus; nixos-textfile-check, grafana-dashboards-check | C2 |
-| B7 | exec-pool into modules/homelab/exec-pool/, one conninfo, one runner secret declaration | modules/homelab/exec-pool*.nix, modules/workers/execution-pool.nix (import path), hosts/msi-ms7758/configuration.nix | none. CAREFUL DB, secrets: exec-pool-db-check, `sops.secrets` set unchanged in parity | E3, E4 |
+| B7 | exec-pool into modules/homelab/exec-pool/, one conninfo, one runner secret declaration | modules/homelab/exec-pool*.nix, modules/workers/execution-pool.nix, hosts/msi-ms7758/exec-pool.nix, hosts/acer-swift/configuration.nix | none. CAREFUL DB, secrets: exec-pool-db-check, the same `sops.secrets` set (parity same) | B4, B15, B16, any acer or msi host-file PR |
 | B8 | delete exec-pool-legacy-sessions once its counters read zero on acer and msi | modules/homelab/exec-pool/ | acer, msi. CAREFUL state: the counter at zero is the precondition | B7 |
-| B9 | llm-gateway.toml rendered with `pkgs.formats.toml`; no regex secret extraction, no hand schema | modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway.toml, modules/homelab/llm-gateway-asus.nix, modules/homelab/llm-gateway-asus.toml | acer. CAREFUL secrets: llm-gateway-asus-check, the same `sops.secrets` names, then a gateway request through the edge (verify-service) | B5 |
-| B10 | adguardhome's sandbox test to a flake check | modules/homelab/adguardhome.nix, a new flake-modules check file | lenovo (system.checks leaves the toplevel). CAREFUL DNS: `just dry-activate lenovo` shows no adguardhome restart; `dig` through AdGuard after deploy | any lenovo mover |
-| B11 | journal-collector folded with journal-metrics, imported and enabled by the homelab-agent and homelab-server roles; node-exporter, nav and shunt imports likewise | modules/homelab/journal-collector.nix, modules/homelab/journal-metrics.nix, modules/roles/homelab-agent.nix, modules/roles/homelab-server.nix, five host files | none expected; import depth can reorder, parity decides | A2, every host-file PR |
+| B9 | llm-gateway.toml rendered with `pkgs.formats.toml`; no regex secret extraction, no hand schema | modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway.toml, modules/homelab/llm-gateway-asus.nix, modules/homelab/llm-gateway-asus.toml | acer. CAREFUL secrets: llm-gateway-asus-check, the same `sops.secrets` names, then a gateway request through the edge (verify-service) | B5, other acer movers |
+| B10 | adguardhome's sandbox test to a flake check | modules/homelab/adguardhome.nix, a new flake-modules check file | lenovo (system.checks leaves the toplevel). CAREFUL DNS: `just dry-activate lenovo` shows no adguardhome restart; `dig` through AdGuard after deploy | B14, C8, other lenovo movers |
+| B11 | journal-collector folded with journal-metrics, imported and enabled by the homelab-agent and homelab-server roles; node-exporter, nav and shunt imports likewise | modules/homelab/journal-collector.nix, modules/homelab/journal-metrics.nix, modules/roles/homelab-agent.nix, modules/roles/homelab-server.nix, five host files | none expected; import depth can reorder, parity decides. Runs alone (five host files) | everything |
 | B12 | native-otel-relay enable option (default from `sam.profile.nativeOtel`), credential path from `sops.secrets` | modules/homelab/native-otel-relay.nix | none. CAREFUL secrets | |
-| B13 | asus host detail into modules: NVIDIA module, Ollama assertions and GPU check into ollama-host.nix, quirks module, delete `toolModel` | hosts/asus-b460m/configuration.nix, modules/homelab/ollama-host.nix, modules/hardware | none expected | any other asus or ollama-host.nix PR |
+| B13 | asus host detail into modules: NVIDIA module, Ollama assertions and GPU check into ollama-host.nix, quirks module, delete `toolModel` | hosts/asus-b460m/configuration.nix, modules/homelab/ollama-host.nix, modules/hardware | none expected | A1, any other asus or ollama-host.nix PR |
 | B14 | lenovo DNS rewrites derived from `sam.fleet.edge` | modules/homelab/adguardhome.nix, hosts/lenovo-21CB001PMX/configuration.nix | none required. CAREFUL DNS: parity same, else stop | B10 |
+| B15 | execution-pool lane wrappers to a pkgs/ package with tests | modules/workers/execution-pool.nix, pkgs | acer, msi (guests); execution-pool-vm owed to an admitted builder | B7, B16 |
+| B16 | workers/default.nix: adapter config behind an enable; stop reading hosts/msi-ms7758/exec-pool.nix | modules/workers/default.nix, hosts/msi-ms7758 | none. CAREFUL tokens, firewall | B7, B15, B17 |
+| B17 | workers/core.nix split into five or six files by concern, no content change | modules/workers | none expected; import depth can reorder, parity decides | B15, B16, B18 |
+| B18 | codex-auth refresh program to its own Python file under ruff | modules/workers/codex-auth.nix | acer. CAREFUL secrets: one refresh run after deploy | B16, other acer movers |
 
-### Lane C: modules/homelab/monitoring, flake-modules/monitoring-check.nix, flake-modules/shipping-check.nix, flake-modules/grafana-dashboards-check.nix
+### Lane C: modules/homelab/monitoring, flake-modules (except nixos-configurations.nix and module-registry.nix), lib, flake.nix
 
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
-| C1 | prometheus.nix: ports from listeners, one static_configs builder for node and GPU jobs, shared readDir helper | modules/homelab/monitoring/prometheus.nix, modules/homelab/monitoring/dashboards.nix | none | B2 |
-| C2 | node-exporter: gpu-exporter imported explicitly; textfile writer as a oneshot unit | modules/homelab/monitoring/node-exporter.nix, modules/homelab/monitoring/gpu-exporter.nix | lenovo, acer, msi, asus, black-pi; nixos-textfile-check | B6 |
-| C3 | shipping-check cases from Nix data to rules/tests YAML | flake-modules/shipping-check.nix, modules/homelab/monitoring/rules/tests | none (checks only) | C4 |
+| C1 | prometheus.nix: ports from listeners, one static_configs builder for node and GPU jobs, shared readDir helper | modules/homelab/monitoring/prometheus.nix, modules/homelab/monitoring/dashboards.nix | none | A5 |
+| C2 | node-exporter: gpu-exporter imported explicitly; textfile writer as a oneshot unit | modules/homelab/monitoring/node-exporter.nix, modules/homelab/monitoring/gpu-exporter.nix | lenovo, acer, msi, asus, black-pi; nixos-textfile-check | B6, every other mover |
+| C3 | shipping-check cases from Nix data to rules/tests YAML | flake-modules/shipping-check.nix, modules/homelab/monitoring/rules/tests | none (checks only) | C4, C8 |
 | C4 | homelab.nix placeholder rendering replaced by generated rules as in shipping.nix | modules/homelab/monitoring/rules | black-pi; promtool tests in monitoring-check | C3 |
-| C5 | loki-rules beside modules/homelab/loki.nix | modules/homelab/monitoring/loki-rules, modules/homelab/loki.nix | none if the store directory name is kept | B1, B3 |
-| C6 | one `homelab.monitoring.server.enable` over prometheus, alertmanager, grafana | modules/homelab/monitoring/prometheus.nix, alertmanager.nix, grafana.nix, hosts/black-pi/configuration.nix | none. CAREFUL state (TSDB, Grafana): parity same is required | C1 |
-| C7 | alloy-otlp on upstream `services.alloy` | modules/homelab/monitoring/alloy-otlp.nix | acer. CAREFUL secrets, firewall: one OTLP span accepted end to end, rejected without the token | any acer mover |
+| C5 | loki-rules beside modules/homelab/loki.nix | modules/homelab/monitoring/loki-rules, modules/homelab/loki.nix | none if the store directory name is kept | B3, C11 |
+| C6 | one `homelab.monitoring.server.enable` over prometheus, alertmanager, grafana | modules/homelab/monitoring/prometheus.nix, modules/homelab/monitoring/alertmanager.nix, modules/homelab/monitoring/grafana.nix, hosts/black-pi/configuration.nix | none. CAREFUL state (TSDB, Grafana): parity same is required | C1, C11 |
+| C7 | alloy-otlp on upstream `services.alloy` | modules/homelab/monitoring/alloy-otlp.nix | acer. CAREFUL secrets, firewall: one OTLP span accepted end to end, rejected without the token | other acer movers |
+| C8 | flake-modules check scaffold: one x86 checks option, one Python script check helper | flake-modules/*-check.nix | none (checks only); about 150 lines fewer | C3, B10 |
+| C9 | lib/firewall.nix: delete the uncalled `admitsPort` | lib/firewall.nix | none. CAREFUL firewall: parity same | |
+| C10 | stylix follows root nur and flake-parts | flake.nix, flake.lock | runs alone; any host may move with the lock | everything |
+| C11 | readers of `homelab.loki.port` take `sam.fleet.loki.port`; drop the redundant option | modules/homelab/loki.nix, modules/homelab/monitoring/prometheus.nix, modules/homelab/monitoring/grafana.nix, flake-modules/monitoring-check.nix | none | B3, C1, C5, C6 |
 
 ### Lane D: modules/programs, modules/home, modules/desktop, flake-modules/nixos-configurations.nix
 
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
 | D1 | rename modules/programs/cli/claude-code/mcp.nix to `settings.nix`, one PATH-prefixed hook helper | modules/programs/cli/claude-code | none | D3 |
-| D2 | small duplicates: pi-coding-agent, `programs.fish.enable`, statix, sddm dependencies, blueman; herdr `$DRY_RUN_CMD` to `run` | modules/programs/cli/pi, modules/home/pi-harness, modules/programs/cli/claude-code/default.nix, modules/programs/cli/dev-tools, modules/programs/cli/herdr, modules/desktop/sddm, modules/desktop/common/programs/waybar | lenovo, acer, msi, asus (home-manager-path) | D1 |
+| D2 | small duplicates: pi-coding-agent, `programs.fish.enable`, statix, sddm dependencies, blueman; herdr `$DRY_RUN_CMD` to `run` | modules/programs/cli/pi, modules/home/pi-harness, modules/programs/cli/claude-code/default.nix, modules/programs/cli/dev-tools, modules/programs/cli/herdr, modules/desktop/sddm, modules/desktop/common/programs/waybar | lenovo, acer, msi, asus (home-manager-path) | D1, A8, A9, every other mover |
 | D3 | one HM wiring point: the sharedModules selection moves into modules/home/default.nix; factum, nix-audit and cli-tools fold into one module | flake-modules/nixos-configurations.nix, modules/home/default.nix, modules/programs/cli/factum.nix, modules/programs/cli/nix-audit.nix, modules/programs/cli/cli-tools | lenovo, acer, msi, asus likely (merge order, docs/flake-wiring.md); `just diff` must show order only. Runs alone | everything |
-| D4 | codex: delete the undeclared `openai_api_key` code; native-otel.nix into codex/; one gate condition | modules/programs/cli/codex, modules/programs/cli/native-otel.nix | lenovo, acer, msi, asus | D3 |
-| D5 | pi-harness into modules/programs/cli/pi, gated on `sam.profile.pi` | modules/home/pi-harness, modules/programs/cli/pi, modules/home/default.nix | msi, asus (lose pi; confirm unused there) | D3 |
-| D6 | flake-update and repo-sweep only on the coordinator host | modules/programs/cli/flake-update, modules/programs/cli/repo-sweep | acer, msi, asus. CAREFUL state: repo-sweep deletes checkouts | |
-| D7 | hyprlock target off instead of three mkForce; gtk blocks deduplicated; waybar and niri colours from Stylix | modules/desktop | lenovo, acer; owner looks at the desktop | A8, A9 |
-| D8 | desktop scripts as writeShellApplication with their runtime inputs, out of core packages | modules/desktop/common/scripts, modules/core/packages.nix | lenovo, acer | A9 |
-| D9 | agent-options.nix options into the modules that implement them | modules/core/agent-options.nix, modules/core/agent-assertions.nix, modules/programs/cli/coordinator-wakeup.nix, modules/programs/cli/claude-code, modules/programs/cli/herdr | none | D1, D3, D4 |
-
-### Lane E: modules/workers, modules/rf-lab, flake-modules check files, lib, flake.nix
-
-| # | PR | paths | drvPath | not beside |
-|---|---|---|---|---|
-| E1 | rf-capture filter passed as one quoted argument; one sudo-wrapper helper for the four rule blocks | modules/rf-lab | naked-pi. CAREFUL privilege: a filter starting with `-` or holding `-w` is refused on the board | A1, A11 |
-| E2 | rf-lab fixtures to tests/fixtures/rf-lab | modules/rf-lab/fixtures, devenv.nix, flake-modules/rf-beacons-rs.nix | none (checks only); rf-beacons-parity | E1 |
-| E3 | execution-pool lane wrappers to a pkgs/ package with tests | modules/workers/execution-pool.nix, pkgs | acer, msi (guests); execution-pool-vm owed to an admitted builder | B7 |
-| E4 | workers/default.nix: adapter config behind an enable; stop reading hosts/msi-ms7758/exec-pool.nix | modules/workers/default.nix, hosts/msi-ms7758 | none. CAREFUL tokens, firewall | B7, E5 |
-| E5 | workers/core.nix split into five or six files by concern, no content change | modules/workers | none expected; import depth can reorder, parity decides | E3, E4 |
-| E6 | codex-auth refresh program to its own Python file under ruff | modules/workers/codex-auth.nix | acer. CAREFUL secrets: one refresh run after deploy | E4 |
-| E7 | flake-modules check scaffold: one x86 checks option, one Python script check helper | flake-modules/*-check.nix | none (checks only); about 150 lines fewer | C3 |
-| E8 | lib/firewall.nix: delete the uncalled `admitsPort` | lib/firewall.nix | none. CAREFUL firewall: parity same | |
-| E9 | stylix follows root nur and flake-parts | flake.nix, flake.lock | runs alone; any host may move with the lock | everything |
+| D4 | codex: delete the undeclared `openai_api_key` code; native-otel.nix into codex/; one gate condition | modules/programs/cli/codex, modules/programs/cli/native-otel.nix | lenovo, acer, msi, asus | D3, every other mover |
+| D5 | pi-harness into modules/programs/cli/pi, gated on `sam.profile.pi` | modules/home/pi-harness, modules/programs/cli/pi, modules/home/default.nix | msi, asus (lose pi; confirm unused there) | D2, D3 |
+| D6 | flake-update and repo-sweep only on the coordinator host | modules/programs/cli/flake-update, modules/programs/cli/repo-sweep | acer, msi, asus. CAREFUL state: repo-sweep deletes checkouts | other acer, msi, asus movers |
+| D7 | hyprlock target off instead of three mkForce; gtk blocks deduplicated; waybar and niri colours from Stylix | modules/desktop | lenovo, acer; owner looks at the desktop | A8, A9, D2 |
+| D8 | desktop scripts as writeShellApplication with their runtime inputs, out of core packages | modules/desktop/common/scripts, modules/core/packages.nix | lenovo, acer | A7, A9 |
+| D9 | agent-options.nix options into the modules that implement them | modules/core/agent-options.nix, modules/core/agent-assertions.nix, modules/programs/cli/coordinator-wakeup.nix, modules/programs/cli/claude-code, modules/programs/cli/herdr | none | D1, D3, D4, any lane A PR on modules/core/agent-*.nix |
 
 ### Start order
 
-Most duplication removed for least risk first: B1, A1, C1, E8, D1 (one per lane, all drvPath none), then B2, A2, A3,
-C3, E7, E2, then the movers (A7, B3, B4, C2, D2), then the moves that can reorder merges (A4, B11, E5, D3), each alone
-in its window.
+Most duplication removed for least risk first, one PR per lane, all expected drvPath none: A1, B1, C1, D1. Then
+A3, B2, C3, D9; then A2, A5, C9, A13, B12. Then C8 (after C3). The movers (A7, B3, B4, C2, D2, D4) run one at a time
+across all lanes, since each moves most hosts. The PRs that can reorder merges or touch many host files (A4, B11,
+B17, D3) and the lock change (C10) each run alone.
 
 ## Coverage: read, and only inferred
 
-Every tracked path under modules/, hosts/, flake-modules/, lib/ and flake.nix has a row above; none is left unread.
+Every tracked path under modules/, hosts/, flake-modules/, lib/ and flake.nix is covered by a row above; what was not
+opened, or only in part, is listed below.
 
 - Read in full by a reviewer: every .nix file under modules/core, modules/roles, modules/specialisations,
   modules/themes, modules/hardware, modules/embedded, modules/workers, modules/rf-lab (except craft-fixtures.py),
