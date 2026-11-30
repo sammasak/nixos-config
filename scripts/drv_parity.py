@@ -6,7 +6,7 @@ on stdout and stderr. `just drv-paths [REF]` prints one ref's drvPaths.
 
 Hosts are the ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86). Each ref is
 evaluated in a throwaway worktree at its commit: uncommitted edits are never seen, and a checkout holding some is
-warned about. One nix process per host, under the heavy-work lock, then the light one, as scripts/pool_merge_check.py
+warned about, as is a HEAD that lacks commits of BASE (their changes would show as its own). One nix process per host, under the heavy-work lock, then the light one, as scripts/pool_merge_check.py
 evaluates a host: never beside another heavy job or a push hook's evaluation. The heavy lock is not taken again when
 this process or an ancestor holds it (`flock -o`, heavy-lock, nixos:qa's NIXOS_QA_LOCKED), as pkgs/heavy-lock judges
 it; a host without the lock files is refused. A host whose drvPath this user's eval record (scripts/eval_record.py)
@@ -209,6 +209,12 @@ def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Si
     if git(repo, "status", "--porcelain", "--untracked-files=no"):
         say("this checkout has uncommitted edits, which are not compared: commit them, then run it again")
     commits = [(r, git(repo, "rev-parse", "--verify", "--end-of-options", f"{r}^{{commit}}")) for r in refs]
+    if len(commits) == 2:
+        (base, b), (head, h) = commits
+        behind = git(repo, "rev-list", "--count", f"{h}..{b}")
+        if behind != "0":
+            say(f"{head} lacks {behind} commit(s) of {base}, whose changes show as differences: merge {base} first, or "
+                f"compare with the merge base, {git(repo, 'merge-base', b, h)[:12]}")
     trees: dict[str, tuple[str, Tree]] = {}
     sides = []
     for ref, commit in commits:

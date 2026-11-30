@@ -5,7 +5,7 @@ option of one host. Two refs with one tree exit 0 and evaluate each host once, i
 run evaluates no toplevel; the changed host alone is named as differing, on stdout and stderr, with exit 1, as is a
 host added or removed; a host that throws fails the run and is named on both, unless --skip leaves it out; a --skip
 naming no host, an unknown ref and a ref whose host names do not evaluate fail before any toplevel is evaluated;
-uncommitted edits are warned about and not compared; each evaluation waits for the heavy lock another process holds,
+uncommitted edits, and a head behind its base, are warned about; each evaluation waits for the heavy lock another process holds,
 takes only the light one when this process holds heavy, a TERM while it waits removes its worktree, and a host without
 the lock files is refused; show prints every host's drvPath; the time is printed on every exit; no worktree is left
 behind."""
@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as d:
     os.chdir(repo)
 
     rc, out, err = run("compare", "base", "HEAD")
-    check(rc == 0, f"two refs with one tree exit 0 (rc {rc})")
+    check(rc == 0 and "lacks" not in err, f"two refs with one tree exit 0, a head with every base commit unwarned ({rc})")
     check(verdicts(out) == dict.fromkeys(ALL, "same"), f"every host same, the aarch64 and dotted ones too ({out})")
     check(len(re.findall(r"evaluated in", err)) == 4 and "has the tree of base" in err and "evaluated once" in err,
           f"one tree is evaluated once, one nix process per host ({err})")
@@ -183,8 +183,9 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 1 and verdicts(out).get("gamma") == "added" and "hosts that differ:\ngamma\n" in err,
           f"a host added differs, named ({rc} {out} {err})")
     rc, out, err = run("compare", "HEAD", "HEAD~2")
-    check(rc == 1 and verdicts(out).get("gamma") == "removed" and "hosts that differ:\ngamma\n" in err,
-          f"a host removed differs, named ({rc} {out} {err})")
+    check(rc == 1 and verdicts(out).get("gamma") == "removed" and "hosts that differ:\ngamma\n" in err
+          and "HEAD~2 lacks 2 commit(s) of HEAD, whose changes show as differences" in err,
+          f"a host removed differs, named, and a head behind its base is warned about ({rc} {out} {err})")
 
     (repo / "flake.nix").write_text("{ outputs = ")
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "unparsable"], check=True)

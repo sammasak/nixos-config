@@ -26,14 +26,14 @@ the order did not move.
 
 A #295 pull request cites `just drv-parity origin/main HEAD` (`scripts/drv_parity.py compare`, after a `git fetch`):
 every `nixosConfigurations` host of either ref, the aarch64 Pis included, has its toplevel drvPath evaluated, never
-built, in a throwaway worktree at each commit, so commit first (a checkout with uncommitted edits is warned about). The
-table prints host, base drvPath, head drvPath and `same`, `differs`, `added`, `removed` or `failed`, then the seconds
-it took. It exits 0 only when every host is `same`; else it names each host that differs or failed, one per line, on
-stdout and stderr. `--skip HOST` leaves a host out on purpose and says so. Each host is one nix process under the
-heavy-work lock and then the light one, as `pool-merge-check` evaluates (an ancestor's heavy hold counts), and a
-drvPath this user's eval record (`scripts/eval_record.py`) holds for that tree is not evaluated again. `just drv-paths
-[REF]` prints one ref's drvPaths. `just parity` remains the wider check of the working tree, deploy nodes and deploy
-settings included.
+built, in a throwaway worktree at each commit, so commit first and merge main (a checkout with uncommitted edits, and a
+HEAD that lacks commits of BASE, are warned about). The table prints host, base drvPath, head drvPath and `same`,
+`differs`, `added`, `removed` or `failed`, then the seconds it took. It exits 0 only when every host is `same`; else it
+names each host that differs or failed, one per line, on stdout and stderr. `--skip HOST` leaves a host out on purpose
+and says so. Each host is one nix process under the heavy-work lock and then the light one, as `pool-merge-check`
+evaluates (an ancestor's heavy hold counts), and a drvPath this user's eval record (`scripts/eval_record.py`) holds for
+that tree is not evaluated again. `just drv-paths [REF]` prints one ref's drvPaths. `just parity` remains the wider
+check of the working tree, deploy nodes and deploy settings included.
 
 ## Known fragility
 
