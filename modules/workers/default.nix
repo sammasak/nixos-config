@@ -533,14 +533,15 @@ let
         pkgs.time
         pkgs.bc
       ];
+      # Headless, reached over ssh from the host's Herdr: no session server, no firewall behind the veth, no gpg-agent;
+      # the weekly repo-sweep would reclaim the agent's own clones.
+      networking.firewall.enable = false;
       programs = {
         # an outbound ssh session idle for minutes (a long gate) is otherwise dropped by the far end
         ssh.extraConfig = "ServerAliveInterval 15\nServerAliveCountMax 200\n";
         gnupg.agent.enable = lib.mkForce false;
         dconf.enable = lib.mkForce false;
       };
-      # Headless, reached over ssh from the host's Herdr: no session server, no firewall behind the veth, no gpg-agent
-      # (programs above); the weekly repo-sweep would reclaim the agent's own clones.
       home-manager.users.${user} = {
         systemd.user = {
           services.herdr.Install.WantedBy = lib.mkForce [ ];
@@ -563,7 +564,6 @@ let
           }
         ];
       };
-      networking.firewall.enable = false;
 
       systemd.tmpfiles.rules = [
         "d ${home}/.ssh 0700 ${user} users -"
@@ -1117,57 +1117,59 @@ in
         message = "sam.workers.jumpHosts names ${toString (lib.attrValues dev.jumpHosts)}, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the jump host.";
       }
     ]
-    ++ lib.optionals (dev.instances != { }) [
-      {
-        assertion = !lib.any reachesSshDir (lib.attrValues dev.credentials);
-        message = "sam.workers: a services.devEnvironments.credentials path is, or holds, the host user's ~/.ssh, whose private key no instance gets; GitHub goes through egress.github.";
-      }
-      {
-        assertion = lib.all (i: !onGithub i || !lib.elem "gh-hosts.yml" i.credentials) (
-          lib.attrValues dev.instances
-        );
-        message = "sam.workers: an instance with egress.github.repos gets no gh-hosts.yml.";
-      }
-      {
-        assertion = lib.all (i: !(ownRefs i && i.egress.github.graphql)) (lib.attrValues dev.instances);
-        message = "sam.workers: an instance with egress.github.ownRefs opens its pull requests over REST, which the push filter reads; GraphQL's createPullRequest it cannot hold to the task.";
-      }
-      {
-        assertion = lib.all onGithub refsHeld;
-        message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
-      }
-      {
-        assertion = cfg.codexEgress.serveFleet -> cfg.codexAuthFile != null && codexFleet.host == hostName;
-        message = "sam.workers.codexEgress.serveFleet: this host serves sam.fleet.listeners.codex-egress, signed with its own sam.workers.codexAuthFile, so it needs that and to be the listener's host.";
-      }
-      {
-        assertion =
-          lib.any (headless "codex") (lib.attrValues dev.instances)
-          -> codexForward || cfg.codexAuthFile != null;
-        message = "sam.workers: a codex instance's calls are signed from the host user's Codex login in sam.workers.codexAuthFile, which this host does not set.";
-      }
-      {
-        assertion = ghServes -> lib.any onGithub (lib.attrValues dev.instances);
-        message = "sam.workers: this host serves sam.fleet.listeners.github-egress, whose token its proxy loads only for an instance of its own with egress.github.repos (homelab.execPool.repos).";
-      }
-      {
-        assertion = monitoringFrom || !lib.any (i: i.egress.monitoring) (lib.attrValues dev.instances);
-        message = "sam.workers: an instance with egress.monitoring reads black-pi's Prometheus, Alertmanager and Loki from this host's address, which sam.fleet.listeners.{prometheus,alertmanager,loki}.from must each admit.";
-      }
-      {
-        assertion = profile.nativeOtel || !lib.any (i: i.telemetry) (lib.attrValues dev.instances);
-        message = "sam.workers: an instance with telemetry sends through this host's native-otel-relay, which runs only with sam.profile.nativeOtel (and the sops secret native_otlp_auth).";
-      }
-      {
-        assertion = lib.all (
-          i: i.paused || i.telemetry || !config.containers.${i.name}.config.sam.claude.telemetry.enable
-        ) (lib.attrValues dev.instances);
-        message = "sam.workers: a guest module turned on sam.claude.telemetry, which has no relay to send to there; set sam.workers.instances.<name>.telemetry instead.";
-      }
-      {
-        assertion = config.home-manager.users.${user}.systemd.user.services ? herdr;
-        message = "sam.workers: each instance's workspace lives in ${user}'s Herdr user service, which this host's Home Manager does not declare.";
-      }
-    ];
+    ++ lib.optionals (dev.instances != { }) (
+      lib.mapAttrsToList (n: path: {
+        assertion = !reachesSshDir path;
+        message = "sam.workers: services.devEnvironments.credentials.${n} (${path}) is in, above or a `..` path to the host user's ~/.ssh, whose keys no instance gets; GitHub goes through egress.github.";
+      }) dev.credentials
+      ++ [
+        {
+          assertion = lib.all (i: !onGithub i || !lib.elem "gh-hosts.yml" i.credentials) (
+            lib.attrValues dev.instances
+          );
+          message = "sam.workers: an instance with egress.github.repos gets no gh-hosts.yml.";
+        }
+        {
+          assertion = lib.all (i: !(ownRefs i && i.egress.github.graphql)) (lib.attrValues dev.instances);
+          message = "sam.workers: an instance with egress.github.ownRefs opens its pull requests over REST, which the push filter reads; GraphQL's createPullRequest it cannot hold to the task.";
+        }
+        {
+          assertion = lib.all onGithub refsHeld;
+          message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
+        }
+        {
+          assertion = cfg.codexEgress.serveFleet -> cfg.codexAuthFile != null && codexFleet.host == hostName;
+          message = "sam.workers.codexEgress.serveFleet: this host serves sam.fleet.listeners.codex-egress, signed with its own sam.workers.codexAuthFile, so it needs that and to be the listener's host.";
+        }
+        {
+          assertion =
+            lib.any (headless "codex") (lib.attrValues dev.instances)
+            -> codexForward || cfg.codexAuthFile != null;
+          message = "sam.workers: a codex instance's calls are signed from the host user's Codex login in sam.workers.codexAuthFile, which this host does not set.";
+        }
+        {
+          assertion = ghServes -> lib.any onGithub (lib.attrValues dev.instances);
+          message = "sam.workers: this host serves sam.fleet.listeners.github-egress, whose token its proxy loads only for an instance of its own with egress.github.repos (homelab.execPool.repos).";
+        }
+        {
+          assertion = monitoringFrom || !lib.any (i: i.egress.monitoring) (lib.attrValues dev.instances);
+          message = "sam.workers: an instance with egress.monitoring reads black-pi's Prometheus, Alertmanager and Loki from this host's address, which sam.fleet.listeners.{prometheus,alertmanager,loki}.from must each admit.";
+        }
+        {
+          assertion = profile.nativeOtel || !lib.any (i: i.telemetry) (lib.attrValues dev.instances);
+          message = "sam.workers: an instance with telemetry sends through this host's native-otel-relay, which runs only with sam.profile.nativeOtel (and the sops secret native_otlp_auth).";
+        }
+        {
+          assertion = lib.all (
+            i: i.paused || i.telemetry || !config.containers.${i.name}.config.sam.claude.telemetry.enable
+          ) (lib.attrValues dev.instances);
+          message = "sam.workers: a guest module turned on sam.claude.telemetry, which has no relay to send to there; set sam.workers.instances.<name>.telemetry instead.";
+        }
+        {
+          assertion = config.home-manager.users.${user}.systemd.user.services ? herdr;
+          message = "sam.workers: each instance's workspace lives in ${user}'s Herdr user service, which this host's Home Manager does not declare.";
+        }
+      ]
+    );
   };
 }
