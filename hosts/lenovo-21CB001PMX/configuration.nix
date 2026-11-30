@@ -72,8 +72,8 @@
       target = "asus-b460m";
     }
   ];
-  # `ssh <name>.msi` / `ssh <name>.acer` into an environment declared on that host (sam.workers.labelPrefix there).
-  sam.workers.jumpHosts = {
+  # `ssh <name>.msi` / `ssh <name>.acer` into an environment declared on that host (services.devEnvironments.prefix there).
+  services.devEnvironments.jumpHosts = {
     acer = "acer-swift";
     msi = "msi-ms7758";
     asus = "asus-b460m";

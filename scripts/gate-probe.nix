@@ -181,8 +181,9 @@ let
     worker-permissions = {
       "acer-swift/probe" =
         claudeOf
-          (extend "acer-swift" [ ({ lib, ... }: { sam.workers.instances = lib.mkForce { probe = { }; }; }) ])
-          .containers.probe.config;
+          (extend "acer-swift" [
+            ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce { probe = { }; }; })
+          ]).containers.probe.config;
       lenovo = claudeOf lenovo // {
         inherit (lenovo.sam.herdr) trustedDirs;
         wakeup = (hm lenovo).systemd.user.services.coordinator-wakeup.Service.ExecStart or null;
@@ -1043,7 +1044,9 @@ let
               )
             ]
           );
-          jumpHostRemoved = failing (extend "lenovo" [ { sam.workers.jumpHosts.old = "old-host"; } ]);
+          jumpHostRemoved = failing (
+            extend "lenovo" [ { services.devEnvironments.jumpHosts.old = "old-host"; } ]
+          );
           exporterOffFleet = failing (extend "naked-pi" [ ../modules/homelab/monitoring/node-exporter.nix ]);
           collectorOffFleet = failing (
             extend "naked-pi" [

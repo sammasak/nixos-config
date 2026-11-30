@@ -30,11 +30,11 @@ pkgs.testers.runNixOSTest {
       # no 21:00 poweroff and no Wake-on-LAN unit in the VM
       sam.powerSchedule.poweroff.enable = false;
       systemd.services.systemd-time-wait-sync.wantedBy = lib.mkForce [ ];
-      sam.workers.instances.t = {
+      services.devEnvironments.instances.t = {
         agent = "none";
         ownNixCache = true;
       };
-      sam.workers.pool.memory = "3G";
+      services.devEnvironments.pool.memory = "3G";
       virtualisation.memorySize = 4096;
       # a VM has no client key for the guest to bind (the hosts have lukas's own)
       systemd.services.stub-client-key = {
