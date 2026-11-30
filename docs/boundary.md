@@ -191,10 +191,10 @@ toplevel's closure.
 | `flake.nix`, `flake.lock` | the same input, for the module |
 | `devenv.nix` | `heavyLock` comes from the input; the `test-heavy-lock.py` line in `nixos:qa-push-test` goes. The two `exec ${lib.getExe heavyLock}` lines are unchanged. |
 | `modules/workers/core.nix` | imports the input's module instead of `modules/core/work-locks.nix`; its bind assertion reads the module's options |
-| `scripts/drv_parity.py`, `scripts/test-drv-parity.py` | `drv_parity.py` imports `heavy_lock` from `pkgs/heavy-lock` by path (`lock_id`, `holders`, `ancestor`, `descends_from_holder`), and its test patches those. The package must install the module importably, or export a `held` probe verb for drv_parity to call. This is the move's one interface decision. |
+| `scripts/drv_parity.py`, `scripts/test-drv-parity.py` | `drv_parity.py` imports `heavy_lock` from `pkgs/heavy-lock` by path (`lock_id`, `holders`, `ancestor`, `descends_from_holder`), and its test patches those. Settled: it calls the packaged `heavy-lock` binary on PATH, never an import by path, so the package gains a probe verb that answers whether this process or an ancestor holds the lock; the test stubs that binary instead. |
 | `scripts/test-qa-push.py` | uses `pkgs/heavy-lock` as the fixture for the push hook's ruff lint; it switches to another `pkgs/` unit with ruff lines |
 | `scripts/nix-audit-candidate.sh` | its comment and its user-facing message (`deploy a generation with modules/core/work-locks.nix first`) name the module's new home |
-| path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `modules/workers/execution-pool.nix` (line 121), `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `just lint-comments` fails a pointer to a deleted path, so each is reworded to name the input |
+| path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/boundary.md` (this page: the shortlist row, plan A and the Home table), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `modules/workers/execution-pool.nix` (line 121), `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `just lint-comments` fails a pointer to a deleted path, so each is reworded to name the input |
 
 The Justfile has no line that calls heavy-lock: `just heavy-busy` probes the lock with `flock`, so it stays as is.
 
@@ -212,17 +212,18 @@ bump moves no host's drvPath. `just drv-parity origin/main HEAD` showing all six
 
 **Order of PRs:**
 
-1. The owner creates the repository (an owner decision). Its first commit is the three moved paths, with
-   `package.nix` and the test running as they do here, plus `flake.nix` and `devenv.nix`.
-2. A tool PR there settles the `drv_parity` interface from the table above.
+1. The coordinator creates sammasak/agent-runtime (private) when plan A starts. Its first commit is the three moved
+   paths, with `package.nix` and the test running as they do here, plus `flake.nix` and `devenv.nix`.
+2. A tool PR there adds the probe verb `drv_parity.py` calls (the table above): the packaged binary, never an import
+   by path.
 3. One bump PR here: the inputs, the changed files above, and the deletion of `pkgs/heavy-lock/`,
    `scripts/test-heavy-lock.py` and `modules/core/work-locks.nix`. Its body carries `just drv-parity origin/main HEAD`
-   with no host moved, and it updates heavy-lock's row in the shortlist.
+   with no host moved, and it rewords every path pointer above, this page included. Plan A moves no host.
 
 **Cost.** Over 31 Oct to 30 Nov, 3 PRs touched heavy-lock (#549, #627, #871), and all 3 also touched a consumer
 (issue #295, comment 7279500797). After the move, each of those is a tool PR plus a bump PR. The one-time cost is the
-`drv_parity` interface, the `test-qa-push.py` fixture and the nine files' pointers. The standing cost is a second lock file (`devenv.lock`
-beside `flake.lock`) to bump in step.
+`drv_parity` probe verb, the `test-qa-push.py` fixture and the ten files' pointers. The standing cost is a second
+lock file (`devenv.lock` beside `flake.lock`) to bump in step.
 
 ## Worked plan B: the exec-pool family, one later move
 
@@ -256,7 +257,7 @@ check already covers `exec-pool-runner-*`, `exec-pool-push-filter`, `scheduled-g
 then the agent runtime. Its open work changes exactly the files that would move. PR 997 (open, `pkgs/exec-pool/src/bin/exec-pool.rs`,
 graded 8/10 on an older head, `0933fff6`; its head `5199c1e7` is ungraded) and issue #1006 (open, unpushed work lost at a slot reset, row 0a) both land in `pkgs/exec-pool`
 and its modules. Moving first would force each to be cut again in the new repository. The move waits until PR 997 is
-merged, #1006 is closed and the lane is released. At 76 tool PRs a month, exec-pool alone would be about 2.5 bump PRs
+merged, #1006 is closed and the lane is released: plan B stays unscheduled until then. At 76 tool PRs a month, exec-pool alone would be about 2.5 bump PRs
 here a day.
 
 ## Home: a new agent-runtime repository or devenv-platform
@@ -279,7 +280,9 @@ What the first movers are consumed by:
 | scheduled-gate | 1, nixos-config, the repository it gates | 1: acer |
 | platform-record | 1, nixos-config (`devenv.nix`, the workers, the lane wrappers, `coordinator-wakeup.nix`, two gate scripts). devenv-platform's pi-offload README uses it when it is on PATH. | 4: lenovo (the coordinator's delivery record), acer, msi and asus (the workers' records) |
 
-**Recommendation: a new agent-runtime repository.**
+**Decision (coordinator, 30 Nov 2026): the home is a new agent-runtime repository.** The coordinator creates
+sammasak/agent-runtime (private) when plan A starts. Plan A (heavy-lock) goes first; plan B (the exec-pool family)
+stays unscheduled behind PR 997 and #1006. The reasons:
 
 - Every unit in plans A and B except the heavy-lock program is a NixOS module or a package a host runs.
   devenv-platform has no flake and exports no package or module. It reaches hosts today only as Pi agent files read
@@ -293,4 +296,4 @@ What the first movers are consumed by:
   a host module, and the scheduled gate and the lane wrappers share those lanes. Splitting the lock between two
   repositories would put one protocol behind two pins.
 
-The cost of the new repository is its own devenv, gate and pin. The coordinator decides; the owner creates it.
+The cost of the new repository is its own devenv, gate and pin.
