@@ -24,8 +24,8 @@ in
 
   nix.gc = {
     automatic = true;
-    dates = "monthly";
-    options = "--delete-older-than 30d";
+    dates = lib.mkDefault "monthly";
+    options = lib.mkDefault "--delete-older-than 30d";
   };
 
   nix.optimise = {

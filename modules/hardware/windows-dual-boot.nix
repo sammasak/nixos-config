@@ -15,13 +15,14 @@ in
     }
   ];
 
-  boot.loader.systemd-boot.enable = lib.mkForce false;
+  boot.loader.systemd-boot.enable = false;
   boot.loader.grub = {
     enable = true;
     device = "nodev";
     efiSupport = true;
     useOSProber = false;
     configurationLimit = 5;
+    # mkForce: upstream grub.nix adds its own /boot entry for the "nodev" device, which the list would gain.
     mirroredBoots = lib.mkForce [
       {
         path = "/boot-nix";

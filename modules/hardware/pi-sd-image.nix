@@ -29,13 +29,13 @@
 
   # No UEFI: the Pi firmware chains U-Boot, which reads /boot/extlinux.
   # https://wiki.nixos.org/wiki/NixOS_on_ARM/Raspberry_Pi
-  boot.loader.systemd-boot.enable = lib.mkForce false;
+  boot.loader.systemd-boot.enable = false;
   boot.loader.grub.enable = false;
   boot.loader.generic-extlinux-compatible.enable = true;
 
-  # mkForce: the fleet's monthly 30-day GC (modules/core/automation.nix) can fill the SD card.
-  nix.gc.dates = lib.mkForce "weekly";
-  nix.gc.options = lib.mkForce "--delete-older-than 7d";
+  # The fleet's monthly 30-day GC (modules/core/automation.nix) can fill the SD card.
+  nix.gc.dates = "weekly";
+  nix.gc.options = "--delete-older-than 7d";
 
   # The image ships root with an empty password, and with mutableUsers a hashedPassword never reaches
   # a user the image already made: lock root at activation while still empty, closing console/serial

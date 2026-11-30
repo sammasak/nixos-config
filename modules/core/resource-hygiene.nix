@@ -1,4 +1,4 @@
-{ ... }:
+{ lib, ... }:
 {
   # A cushion before the OOM killer reaches anything important.
   zramSwap = {
@@ -7,7 +7,7 @@
   };
 
   services.journald.settings.Journal = {
-    SystemMaxUse = "500M";
+    SystemMaxUse = lib.mkDefault "500M";
     MaxRetentionSec = "1month";
   };
 

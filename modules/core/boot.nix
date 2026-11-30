@@ -21,10 +21,10 @@
       efi.efiSysMountPoint = lib.mkDefault "/boot";
       timeout = 3;
       # systemd-boot default: no core/module split to fall out of lockstep on
-      # a bootloader bump (the skew that bricked lenovo's boot). msi and asus
-      # mkForce it off for GRUB (Windows dual-boot), both Pis for extlinux.
+      # a bootloader bump (the skew that bricked lenovo's boot). windows-dual-boot.nix
+      # turns it off for GRUB (msi, asus), pi-sd-image.nix for extlinux (both Pis).
       systemd-boot = {
-        enable = true;
+        enable = lib.mkDefault true;
         configurationLimit = 4;
       };
     };
