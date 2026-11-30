@@ -113,8 +113,8 @@ reading. Change a value with a PR that quotes that row: the reading, over what p
 The rules are generated from the file (`modules/homelab/monitoring/rules/shipping.nix`). The flake check
 `shipping-rules` fails if a rule, panel or `tunedBy` names a metric the collector does not emit. Its promtool cases
 (`modules/homelab/monitoring/rules/tests/shipping/`) name the collector host and are sized for the policy values
-pinned in `sizedFor` (`flake-modules/shipping-check.nix`). Moving the collector or changing a pinned value fails
-evaluation, naming it, so a tuning PR edits the value, the cases and `sizedFor` together.
+pinned in `sizedFor` (`flake-modules/shipping-check.nix`). Moving the collector or changing a pinned value fails the
+check's evaluation, naming it, so a PR that tunes a pinned value edits it, the cases and `sizedFor` together.
 
 ## Navigation
 
