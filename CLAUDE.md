@@ -15,7 +15,7 @@ devenv tasks run nixos:qa           # every gate (= just check): lints, secrets-
 devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks, one output per nix process (a node's two deploy checks share one; a host's toplevel is evaluated inside its deploy-activate check): evaluates every output and builds every x86 check (incl. the QEMU tests; it, and so `just verify`, refuses on lenovo, which must not boot them) except one that would compile against CUDA off its own node, which is deferred to that node's gate and listed; evaluates the Pis (= just verify)
 # Hooks: the shims in .githooks/ (core.hooksPath) run prek on the checkout's .pre-commit-config.yaml,
 # which entering the devenv generates (.envrc does it on cd); without one, the main checkout's:
-#   pre-commit: lint-comments + lint-shell; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
+#   pre-commit: lint-comments, lint-nix-ratchet (statix, deadnix), lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
 #   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the fast set on the PUSHED commit in a temp
 #               worktree, at any hour: the lints, secrets-verify and nixos-push-eval (the flake check's
 #               `nix flake show --all-systems`, import-from-derivation off, ~90 s: no check's derivation, no build;
@@ -253,50 +253,47 @@ main and opens the PR for (on acer, in `devenv shell`; it refuses lenovo).
 
 ## Comment Policy
 
-Nix is declarative: the option name and value already say *what*. A comment
-earns its line only by saying something the code cannot. Write one only when it
-is one of these five:
+A comment earns its line only by saying something the code cannot. One of these five, and nothing else:
 
 | Allowed | Example |
 |---------|---------|
-| **(a) A consequence or gotcha** — what breaks, and when | `# NOT security.lockKernelModules: it breaks on-demand module loading after boot.` |
+| **(a) A consequence or gotcha** | `# NOT security.lockKernelModules: it breaks on-demand module loading after boot.` |
 | **(b) An upstream doc link** | `# https://wiki.hyprland.org/Configuring/Variables/#input` |
 | **(c) A FIXME with the specific blocker** | `# FIXME: waiting on nixpkgs#123456; the module asserts on empty extraCommands.` |
 | **(d) A one-line justification for a pin or override** | `# mkForce: the desktop module sets this too and we must win.` |
-| **(e) A file header, only when it carries a fact the path does not** | `# Port-scoping rules for the NixOS firewall, emitted for BOTH backends.` |
+| **(e) A file header carrying a fact the path does not** | `# Port-scoping rules for the NixOS firewall, emitted for BOTH backends.` |
 
-Never:
+What the checks enforce. `nixos:lint-comments` runs `scripts/nix-comment-lint.sh` (Shapes, Pointers: every
+`.nix`, `.sh` and doc, at commit too) and `scripts/lint_ratchet.py comments`; `nixos:lint-nix-ratchet` runs its
+`nix` mode. At commit the ratchet reads the staged files from the index; the gate checks every file changed since the
+merge base with origin/main. A ratchet finding prints `file:line: rule: text`, a Shapes one `rule: file:line:text`.
 
-- restate the option (`# Enable the firewall` above `firewall.enable = true`)
-- carry incident history, dates, or a ticket number used as narrative (a dated
-  *revisit trigger* — "revisit if X breaks" — is a consequence, and is fine)
-- explain how to restore something you deleted — `git log` owns that, and a
-  commit message is the right place for the why of a deletion
-- keep a commented-out config block "in case"
-- head a file with its own path (`# Boot configuration` in `core/boot.nix`)
-- label a single setting with its own name (`# Cursor` above `cursor_shape`)
+- **Ratchet** (`.nix`, `.py`, YAML, TOML; no data file): a changed file may not hold more comment lines, statix or
+  deadnix findings than its own text at the merge base (a renamed file: its old path's); a new file holds at most 3
+  comment lines and no statix or deadnix finding, so a generated file (`nixos-generate-config`'s "It was generated"
+  header and other comments, its repeated `boot.*` keys, its unused `pkgs`) is cleaned first. The comment lines of
+  all changed files (a new file within 3 counts 0) may not total more than there: moved comments count, so a new
+  file over 3 passes only while that total holds; moving into an existing file still raises that file, and moved
+  lines are added lines, so a moved long block or legacy finding is fixed on the way. Committing a merge, the hook
+  compares with the merge base of the commit merged in. Without origin/main (`LINT_RATCHET_UPSTREAM` names
+  another) the hook compares with HEAD and says so; the gate exits 2.
+- **Rules** (`.nix`, `.py`, YAML, TOML), on the lines a change adds (a long block: any of its lines):
+  `commented-out-code` (a Nix binding, a YAML `key: value` with a one-word value, Python that parses to a statement
+  with code punctuation), `path-header` (restates the file's path or name), `long-block` (over three comment lines
+  in a row), `label-comment` (its words all in the setting below; a label over four or more entries stays), `history`
+  (previously, formerly, originally, no longer, was, used to but not "is used to"; `#N` or PR N outside a FIXME or a
+  colour; a standalone date outside a revisit trigger; URLs are not read). A consequence says what breaks in the
+  present tense: "fails if the unit never started". The gate prints the repo's totals and fails a rule anywhere once
+  the merge base has none of it.
+- **Shapes** (`nix-comment-lint.sh`, `.nix` and `.sh`): decision logs, postmortems, undo or rollback instructions,
+  standalone dates (as `history`), commented-out bindings. This grep also reads `#` lines inside `''` strings; the
+  ratchet does not (nor YAML block scalars).
+- **Pointers**: a repo path in a `.nix` file, a `.sh`/`.py` comment or a doc must name a tracked file (paths in
+  other repositories go in `scripts/path-pointers.allow`, with their reason).
 
-One exception to the last point: a bare label heading **four or more** related
-entries in a long flat list (`packages.nix`'s groups) is navigation, not restatement, and stays.
-
-Long rationale goes to the knowledge vault, and the code keeps a single pointer:
-
-```nix
-# <one-line why>. See vault: <file>.md
-```
-
-The pointer must name a file that **exists**. Check before you write it; the
-board prune of 2026-08-25 left several in-code references to deleted tickets
-pointing at nothing. Inside this repo `just lint-comments` checks it: a repo path in
-a `.nix` file, a `.sh`/`.py` comment or a doc must name a tracked file (paths in
-other repositories go in `scripts/path-pointers.allow`, with their reason).
-
-Target band 7–13% comment density; `just lint-comments` is the enforced floor
-(fails any 30+ nix-code-line `.nix` file above **25%**, plus the never-allowed
-shapes, across `.nix` and `.sh` alike). `''` string bodies are out of scope —
-editing one moves the derivation and breaks `just parity`. Exemplar comments,
-the `''`-string rationale, and measurement mechanics:
-`~/knowledge/nix/comment-policy-notes.md`.
+Long rationale goes to the vault, the code keeps one pointer that must name an existing file:
+`# <one-line why>. See vault: <file>.md`. `''` string bodies are out of scope: editing one moves the derivation and
+breaks `just parity`. Exemplar comments and the `''`-string rationale: `~/knowledge/nix/comment-policy-notes.md`.
 `just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
 (as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
 origin/main) and in the working tree (tracked files incl. uncommitted edits, not

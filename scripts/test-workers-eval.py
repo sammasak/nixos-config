@@ -1503,9 +1503,12 @@ def check_runner():
     exits = re.findall(r"exit (\d+)", script.split("held=$(", 1)[0] + script.split("' bash ", 1)[-1])
     for host, unit in zip(("acer", "msi"), got.get("resetUnits") or ["", ""]):
         success = re.findall(r"^SuccessExitStatus=(.*)$", unit, re.M)
+        rundir = re.findall(r"^RuntimeDirectory(?:Preserve)?=(.*)$", unit, re.M)
         check(success == ["75"] and len(busy) == 1 and busy[0].endswith("exit 75; }") and exits.count("75") == 1
               and exits.count("1") >= 5 and set(exits) == {"1", "75"},
               f"{host}: dev-env-reset@ exits 75 when an agent runs, and its unit counts only 75 as success (SuccessExitStatus=75), so that refusal ends it inactive, not failed; its other refusals and a failed reset exit 1 and still fail it ({success}, {busy}, {exits})")
+        check(sorted(rundir) == ["dev-env-reset", "true"] and script.splitlines()[:2] == ["n=$1", "trap 'echo $? > /run/dev-env-reset/\"$n\".status' EXIT"],
+              f"{host}: dev-env-reset@ writes every exit status to /run/dev-env-reset/<name>.status, which outlives the unloaded inactive unit, for the runner to read ({rundir}, {script.splitlines()[:2]})")
     # a slot's reset restarts its container once per task turn, seconds apart in a session: the reset clears the
     # container's start limit, which still ends a guest that never gets ready
     script = got.get("reset", "")

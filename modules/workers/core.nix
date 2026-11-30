@@ -1134,12 +1134,14 @@ in
       # its agent runs or a clone in it holds work that is not pushed (retire it to discard that on purpose).
       systemd.services."dev-env-reset@" = {
         description = "Reset developer environment %i to a fresh home";
-        # a refusal for a running agent ends the unit inactive, not failed: a deploy restarts the slots' runners,
-        # whose resets race the agent, and the post-deploy check fails a host with a failed unit. Any other exit still
-        # fails it.
+        # a refusal for a running agent ends the unit inactive, not failed (a deploy's runner resets race the agent, and
+        # the post-deploy check fails a host with a failed unit); systemd then unloads it with its ExecMainStatus, so the
+        # runner reads the exit status from the preserved runtime directory. Any other exit still fails it.
         serviceConfig = {
           Type = "oneshot";
           SuccessExitStatus = toString resetExitAgentRunning;
+          RuntimeDirectory = "dev-env-reset";
+          RuntimeDirectoryPreserve = true;
         };
         scriptArgs = "%i";
         path = [
@@ -1152,6 +1154,7 @@ in
         enableStrictShellChecks = true;
         script = ''
           n=$1
+          trap 'echo $? > /run/dev-env-reset/"$n".status' EXIT
           names=${lib.escapeShellArg (lib.concatMapStringsSep " " (w: w.name) running)}
           [[ " $names " == *" $n "* ]] || { echo "$n: not a declared, unpaused instance" >&2; exit 1; }
           systemctl is-active --quiet "container@$n.service" || { echo "$n: container@$n is not running" >&2; exit 1; }

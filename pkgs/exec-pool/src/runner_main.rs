@@ -79,6 +79,7 @@ const PREPARE_TIMEOUT: Duration = Duration::from_secs(300);
 const PUSHED_TIMEOUT: Duration = Duration::from_secs(60);
 /// Beside the slot's run directories: why the slot's dock holds work that is not on its remote, while it does.
 const DOCK_BUSY: &str = "dock-busy";
+const RESET_STATUS: &str = "/run/dev-env-reset";
 /// Beside the manifest, the runner's: the transcript a session turn resumes, and the one its park keeps.
 const TRANSCRIPT_IN: &str = "transcript-in.jsonl";
 const TRANSCRIPT_OUT: &str = "transcript-out.jsonl";
@@ -160,22 +161,11 @@ fn systemctl(verb: &str, unit: &str) -> Result<(), String> {
     }
 }
 
-/// The main process's exit status of `unit`'s last run, as `systemctl show` prints it.
-fn main_status(unit: &str) -> Result<String, String> {
-    let out = Command::new("systemctl")
-        .args(["show", "-p", "ExecMainStatus", "--value", unit])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("systemctl: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    } else {
-        Err(format!(
-            "systemctl show {unit}: {} {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
+/// The exit status the reset's last run wrote to `file`: an inactive unit is unloaded at once, losing `ExecMainStatus`.
+fn main_status(file: &Path) -> Result<String, String> {
+    fs::read_to_string(file)
+        .map(|s| s.trim().to_owned())
+        .map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// A reset that ran to its end with `status`: anything but 0 is a refusal its unit counts as a success.
@@ -315,8 +305,9 @@ impl Runner {
     fn release(&self, store: &mut Store) -> bool {
         let t = Instant::now();
         let unit = format!("dev-env-reset@{}.service", self.slot.id);
+        let status = Path::new(RESET_STATUS).join(format!("{}.status", self.slot.id));
         let stuck = fs::read_to_string(self.exec_dir.join(DOCK_BUSY));
-        let last = match Self::reset(&unit) {
+        let last = match Self::reset(&unit, &status) {
             Ok(()) if stuck.is_err() => {
                 line(&json!({ "msg": "slot_reset", "slot": self.slot.id, "sanitize_ms": ms(t) }));
                 return true;
@@ -343,12 +334,13 @@ impl Runner {
     }
 
     /// `dev-env-reset@<slot>`, tried [`RESET_TRIES`] times; the last refusal. Its refusal for a running agent ends
-    /// the unit inactive, not failed, by its `SuccessExitStatus`, so a start that succeeded is read back by its main
-    /// status.
-    fn reset(unit: &str) -> Result<(), String> {
+    /// the unit inactive, not failed, by its `SuccessExitStatus`, so a start that succeeded is read back by the exit
+    /// status the reset wrote to `status`.
+    fn reset(unit: &str, status: &Path) -> Result<(), String> {
         let mut last = String::new();
         for try_ in 1..=RESET_TRIES {
-            match systemctl("start", unit).and_then(|()| reset_status(unit, &main_status(unit)?)) {
+            match systemctl("start", unit).and_then(|()| reset_status(unit, &main_status(status)?))
+            {
                 Ok(()) => return Ok(()),
                 Err(e) => last = e,
             }
@@ -3186,6 +3178,23 @@ mod tests {
                 "{status}"
             );
         }
+        let dir = std::env::temp_dir().join(format!("exec-pool-reset-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pool1.status");
+        assert!(main_status(&file).is_err_and(|e| e.contains("pool1.status")));
+        fs::write(&file, "75\n").unwrap();
+        assert_eq!(main_status(&file).as_deref(), Ok("75"));
+        assert!(
+            main_status(&file)
+                .and_then(|s| reset_status(unit, &s))
+                .is_err()
+        );
+        fs::write(&file, "0\n").unwrap();
+        assert_eq!(
+            main_status(&file).and_then(|s| reset_status(unit, &s)),
+            Ok(())
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
