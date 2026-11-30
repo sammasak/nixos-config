@@ -1,6 +1,6 @@
-# exec-pool on the queue's host over ssh as this user (modules/homelab/exec-pool.nix). Its login shell (fish) re-splits
-# one command line, so each argument goes single-quoted, refused if it holds ' or \, and the prompt goes on stdin.
-# The exit is exec-pool's, or ssh's 255 when the connection failed (the outcome is unknown).
+# exec-pool on the queue's host over ssh as this user (modules/homelab/exec-pool.nix). The login shell there (fish)
+# re-splits one command line: each argument goes single-quoted, which fish and bash read alike only without ' or \
+# (refused); the prompt goes on stdin. The exit is exec-pool's, or ssh's 255 when the connection failed (unknown).
 {
   lib,
   pkgs,

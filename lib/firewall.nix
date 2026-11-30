@@ -16,9 +16,9 @@ let
   nftSet = xs: if length xs == 1 then head xs else "{ ${concatStringsSep ", " xs} }";
 in
 {
-  # Does one rendered command let traffic in on any port? An unreadable accept target (quoted, `--jump=`, a variable)
-  # fails closed. Loopback is accepted by nixos-fw anyway, and forwarding chains and the nat, mangle and raw tables reach
-  # no listener here, so they are not read; nor are rules a unit adds at runtime.
+  # Does one rendered command let traffic in on any port? An unreadable accept target fails closed, a RETURN out of INPUT
+  # admits (its policy accepts), as does -F/-X/-P naming no chain (every chain). Loopback, forwarding chains and the nat,
+  # mangle and raw tables reach no listener here, so they are not read; nor are rules a unit adds at runtime.
   admitting =
     backend: l:
     let
