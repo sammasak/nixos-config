@@ -14,12 +14,13 @@ in
   programs.nm-applet.enable = hasDesktop;
   hardware.acpilight.enable = hasDesktop;
 
-  services.power-profiles-daemon.enable = true;
-  services.upower.enable = true;
-
-  services.libinput.touchpad = {
-    tapping = true;
-    naturalScrolling = true;
-    disableWhileTyping = true;
+  services = {
+    power-profiles-daemon.enable = true;
+    upower.enable = true;
+    libinput.touchpad = {
+      tapping = true;
+      naturalScrolling = true;
+      disableWhileTyping = true;
+    };
   };
 }
