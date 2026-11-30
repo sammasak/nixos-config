@@ -1,11 +1,6 @@
-# Self-healing for the management network. naked-pi is reachable only over
-# Ethernet or the onboard Wi-Fi; a wedged NetworkManager state (as happened
-# during DHCP work) can strand the headless box with no console. This timer
-# recovers it, but a gateway ping dropping is not proof of a lost management
-# path — ICMP may be filtered while SSH over another link is fine — so it acts
-# only when NO interface offers a usable path, prefers the gentlest fix, and
-# backs off after a bounded number of tries so a real outage cannot become a
-# NetworkManager-restart storm. See vault: homelab/runbooks/naked-pi-rf-lab.md
+# A wedged NetworkManager strands headless naked-pi. A lost gateway ping is not proof (ICMP may be filtered while SSH
+# over another link works), so this acts only when no interface offers a usable path, gentlest fix first, with bounded
+# tries so an outage cannot become a NetworkManager restart storm. See vault: homelab/runbooks/naked-pi-rf-lab.md
 {
   config,
   lib,
