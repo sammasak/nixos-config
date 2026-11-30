@@ -43,6 +43,13 @@ let
         bash scripts/nix-comment-lint.sh "$fx/rollback-pointer.nix.fixture" >/dev/null
         bash scripts/nix-comment-lint.sh "$fx/dated-link.nix.fixture" >/dev/null
         rc=0
+        out=$(bash scripts/nix-comment-lint.sh "$fx/standalone-date.nix.fixture" 2>&1) || rc=$?
+        if [ "$rc" -ne 1 ] || ! grep -q '^bare-date: ' <<<"$out"; then
+          printf '%s\n' "$out" >&2
+          echo "comment lint: $fx/standalone-date.nix.fixture was not refused by bare-date (exit $rc)" >&2
+          exit 1
+        fi
+        rc=0
         out=$(bash scripts/nix-comment-lint.sh "$fx/dangling-pointer.nix.fixture" 2>&1) || rc=$?
         if [ "$rc" -ne 1 ] || ! grep -q '^path-pointer: .*/power-windows[.]nix ' <<<"$out"; then
           printf '%s\n' "$out" >&2
@@ -62,9 +69,6 @@ let
   '';
   lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''
     python3 scripts/test-lint-ratchet.py
-  '';
-  lintBaseline = gate "nixos-lint-baseline" ratchetInputs ''
-    python3 scripts/lint_ratchet.py baseline
   '';
 
   # the flake's own formatter (nixfmt-tree, flake-modules/overlays.nix) in CI mode: it fails on any file it would
@@ -1899,13 +1903,11 @@ in
 
   tasks = {
     "nixos:lint-comments" =
-      task "Comment Policy lint: comment lines and rules per .nix, .py, YAML and TOML file held to scripts/lint-baseline.json, the touched files' total not rising; forbidden shapes; path pointers that resolve to no tracked file" lintComments;
+      task "Comment Policy lint: each changed .nix, .py, YAML and TOML file's comment lines held to its text at the merge base with origin/main, their total not rising, the comment rules on changed lines, the repo's totals; forbidden shapes; path pointers that resolve to no tracked file" lintComments;
     "nixos:lint-nix-ratchet" =
-      task "statix and deadnix findings per .nix file, held to scripts/lint-baseline.json" nixRatchet;
+      task "statix and deadnix findings of each changed .nix file held to its text at the merge base with origin/main; the repo's totals" nixRatchet;
     "nixos:lint-ratchet-test" =
       task "lint_ratchet.py: each comment rule on a bad sample and the five allowed kinds; the ratchets in a scratch repo" lintRatchetTest;
-    "nixos:lint-baseline" =
-      task "Rewrite scripts/lint-baseline.json from the tracked files: entries only go down, a deleted file's goes, a new file's is its counts" lintBaseline;
     "nixos:lint-shell" = task "shellcheck scripts/*.sh" lintShell;
     "nixos:deploy-rs-pins" =
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
@@ -2059,11 +2061,13 @@ in
 
   git-hooks.hooks = {
     nixos-lint-comments = hook "Comment Policy lint" "pre-commit" lintComments // {
+      entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe lintComments}";
       pass_filenames = true;
       require_serial = true;
     };
     nixos-lint-nix-ratchet = hook "statix and deadnix ratchet" "pre-commit" nixRatchet // {
-      files = ''\.nix$|^scripts/lint-baseline\.json$'';
+      entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe nixRatchet}";
+      files = ''\.nix$'';
       pass_filenames = true;
       require_serial = true;
       always_run = false;

@@ -1,50 +1,53 @@
 #!/usr/bin/env python3
-"""Ratchets on tracked .nix, .py, YAML and TOML files against scripts/lint-baseline.json, one entry per file.
+"""Ratchets on .nix, .py, YAML and TOML files: each file changed since the merge base with origin/main is held to
+its own text there (git's blob of the same path, or of the path it was renamed from). No data file.
 
-  lint_ratchet.py comments [FILE...]  comment lines and the comment rules below (`comments`, `shapes`)
-  lint_ratchet.py nix [FILE...]       statix and deadnix findings (`statix`, `deadnix`), .nix only
-  lint_ratchet.py baseline            rewrite the baseline: entries only go down, a deleted file's goes, a new
-                                      (or renamed) file's is its counts; with no baseline, today's counts
+  lint_ratchet.py comments [FILE...]  comment lines and the comment rules
+  lint_ratchet.py nix [FILE...]       statix and deadnix findings, .nix only
 
-A count may not exceed the file's entry; in a file the change touches, one under it fails until `baseline` lowers
-the entry (an untouched file under its entry, two merged lowerings of one file, waits for its next change). A file
-without an entry may hold NEW_FILE_COMMENTS comment lines and no finding. The baseline may not rise against the one
-at the merge base with origin/main. The comment lines of the files touched since that merge base may not total more
-than there (moved comments count: a new file over NEW_FILE_COMMENTS passes only while the total holds), and a
-comment rule finding on a line the change adds fails even within the entry. With FILE arguments (the pre-commit
-hook's staged files) only those files are checked per file; without, every tracked file, and an entry naming none
-fails.
-Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or origin/main
-cannot be read: unknown is never a pass. Standard library only, no Nix evaluation."""
+A changed file may not hold more comment lines, statix or deadnix findings than at the merge base; a new file may
+hold NEW_FILE_COMMENTS comment lines and no statix or deadnix finding. The comment lines of all changed files
+(deleted ones as 0) may not total more than there: moved comments count, so a new file over NEW_FILE_COMMENTS
+passes only while the total holds. A comment rule finding on a line the change adds (any line of a long block)
+fails. With FILE arguments, the per-file checks cover those files alone. Without arguments and outside the
+pre-commit hook (STAGED unset) it also prints the repo's totals and fails a rule finding anywhere when the merge base
+has none of that rule. The hook, without origin/main, compares with HEAD and says so; the gate exits 2.
+Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or git cannot be
+read: unknown is never a pass. Standard library only, no Nix evaluation."""
 
 import ast
 import io
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import tokenize
+from collections import Counter
 from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASELINE = "scripts/lint-baseline.json"
 NEW_FILE_COMMENTS = 3
-COVERED = ("*.nix", "*.py", "*.yaml", "*.yml", "*.toml")
-KEYS = {"comments": ("comments", "shapes"), "nix": ("statix", "deadnix")}
+COVERED = (".nix", ".py", ".yaml", ".yml", ".toml")
+STAGED = "LINT_RATCHET_STAGED"
+FOLDERS = ("modules/core", "modules/roles", "modules/hardware", "modules/homelab", "modules/homelab/monitoring",
+           "modules/workers", "modules/programs", "modules/home", "modules/desktop", "hosts", "flake-modules", "lib",
+           "scripts", "pkgs")
 PRAGMA = re.compile(r"^(noqa|type:|pragma|fmt:|pylint:|ruff:|mypy:)")
 HISTORY = re.compile(r"\b(previously|formerly|originally|no longer|was)\b|(?<!\bis )(?<!\bare )(?<!\bbe )"
                      r"(?<!\bbeen )\bused to\b", re.I)
 ISSUE = re.compile(r"(?<![\w/])#\d{1,5}\b|\b(PR|pull request|issue)\s*#?\d+", re.I)
+COLOUR = re.compile(r"\b(colou?r|background|foreground|border|theme)\b", re.I)
 DATE = re.compile(r"(?<![\w/.-])\d{4}-\d{2}-\d{2}(?![\w/-])")
+URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+")
 NIX_BINDING = re.compile(r"^(inherit( \([\w.]+\))?[\w\s'-]*;|[A-Za-z_][\w.'\"-]*\s*=\s*.*[;{\[(]|[}\]]\s*;?)$")
 BINDING = re.compile(r"^\s*(inherit\b|[\w.'\"-]+\s*[=:])")
 BLOCK_SCALAR = re.compile(r"(^\s*-|:)\s+[|>]([+-]?\d?|\d[+-])\s*$")
-YAML_KEY = re.compile(r"^-\s+[a-z_][\w.-]*:(\s.*)?$"
-                      r"|^[a-z_][\w.-]*:(\s+(true|false|null|~|-?\d[\w.:]*|\"[^\"]*\"|'[^']*'|\[.*\]|\{.*\}))?$")
+YAML_KEY = re.compile(r"^(-\s+)?[a-z_][\w.-]*:\s+(\"[^\"]*\"|'[^']*'|\[.*\]|\{.*\}|[\w./:~-]+)$")
 PY_CODE = (ast.Assign, ast.AugAssign, ast.Call, ast.Import, ast.ImportFrom, ast.Return, ast.FunctionDef,
            ast.ClassDef, ast.If, ast.For, ast.While, ast.With, ast.Raise, ast.Assert, ast.Delete)
-Counts = dict[str, int]
 
 
 class Unreadable(Exception):
@@ -60,9 +63,16 @@ class Comment:
 
 @dataclass
 class Finding:
+    """A rule's finding at line; a long block spans first..last, and an added line anywhere in it counts."""
+
     line: int
     rule: str
     text: str
+    first: int = 0
+    last: int = 0
+
+    def lines(self) -> range:
+        return range(self.first or self.line, (self.last or self.line) + 1)
 
 
 def nix_comments(src: str) -> tuple[list[Comment], int]:
@@ -94,7 +104,7 @@ def nix_comments(src: str) -> tuple[list[Comment], int]:
                         continue
                     stack.pop()
                     i += 2
-                elif pair == "$$" or char == "\\":
+                elif pair == "$$" or char == "\\" and state == "quoted":
                     i += 2
                 elif pair == "${":
                     stack.append("antiquote")
@@ -237,11 +247,16 @@ def shapes(path: str, lines: list[str], comments: list[Comment]) -> list[Finding
             found.append(Finding(c.line, "commented-out-code", c.text))
         if c.full and c.line < first_code and c.line == min(full) and said and not said - own:
             found.append(Finding(c.line, "path-header", c.text))
-        dated = DATE.search(c.text) and "revisit" not in c.text.lower()
-        if HISTORY.search(c.text) or dated or ISSUE.search(c.text) and "FIXME" not in c.text:
+        prose = URL.sub(" ", c.text)
+        dated = DATE.search(prose) and "revisit" not in prose.lower()
+        issue = ISSUE.search(prose) and "fixme" not in prose.lower() and not COLOUR.search(prose)
+        if HISTORY.search(prose) or dated or issue:
             found.append(Finding(c.line, "history", c.text))
         if c.full and {c.line - 1, c.line - 2, c.line - 3} <= full and c.line - 4 not in full:
-            found.append(Finding(c.line, "long-block", "a fourth comment line in a row"))
+            last = c.line
+            while last + 1 in full:
+                last += 1
+            found.append(Finding(c.line, "long-block", f"{last - c.line + 4} comment lines in a row", c.line - 3, last))
         lone = c.full and c.line - 1 not in full and c.line + 1 not in full and c.line < len(lines)
         named = said - FILLER
         if lone and named and named <= set(words(lines[c.line])) and entries(lines, c.line) < 4:
@@ -268,14 +283,10 @@ def read(path: str) -> str:
         raise Unreadable(f"{path}: {e}") from e
 
 
-def comment_lines(path: str, src: str) -> int:
-    return len({c.line for c in scan(path, src)[0]})
-
-
-def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False) -> str:
+def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False, stdin: str | None = None) -> str:
     """argv's stdout; a status outside ok, undecodable output, or with quiet any stderr, is Unreadable."""
     try:
-        proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+        proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, input=stdin)
     except UnicodeDecodeError as e:
         raise Unreadable(f"{' '.join(argv[:3])}: {e}") from e
     if proc.returncode not in ok or quiet and proc.stderr.strip():
@@ -283,7 +294,13 @@ def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False) -> str
     return proc.stdout
 
 
-def statix(path: str) -> list[Finding]:
+def comments_of(path: str, src: str) -> tuple[int, list[Finding]]:
+    """Comment lines and rule findings of path's text."""
+    comments = scan(path, src)[0]
+    return len({c.line for c in comments}), shapes(path, src.splitlines(), comments)
+
+
+def statix(path: str, name: str) -> list[Finding]:
     found = []
     text, i = run(["statix", "check", "-u", "-o", "json", path], ok=(0, 1), quiet=True), 0
     while text[i:].strip():
@@ -293,78 +310,77 @@ def statix(path: str) -> list[Finding]:
             where = report["diagnostics"][0]
             line = where["at"]["from"]["line"]
             if report["code"] == 0:
-                raise Unreadable(f"{path}:{line}: statix: {where['message']}")
+                raise Unreadable(f"{name}:{line}: statix: {where['message']}")
             found.append(Finding(line, f"statix-W{report['code']:02}", report["note"]))
     return found
 
 
-def deadnix(paths: list[str]) -> dict[str, list[Finding]]:
-    found: dict[str, list[Finding]] = {path: [] for path in paths}
+def deadnix(paths: dict[str, str]) -> dict[str, list[Finding]]:
+    """deadnix findings per name, for {file on disk: name}."""
+    found: dict[str, list[Finding]] = {name: [] for name in paths.values()}
     for line in run(["deadnix", "-o", "json", *paths]).splitlines() if paths else []:
         obj = json.loads(line)
+        name = paths[obj["file"]]
         for result in obj["results"]:
             if "line" not in result:
-                raise Unreadable(f"{obj['file']}: deadnix: {result['message']}")
-            found[obj["file"]].append(Finding(result["line"], "deadnix", result["message"]))
+                raise Unreadable(f"{name}: deadnix: {result['message']}")
+            found[name].append(Finding(result["line"], "deadnix", result["message"]))
     return found
 
 
-def measure(mode: str, paths: list[str]) -> dict[str, tuple[Counts, dict[str, list[Finding]]]]:
-    """Per file, its counts and its findings by key."""
-    out = {}
-    if mode == "comments":
-        for path in paths:
-            src = read(path)
-            comments = scan(path, src)[0]
-            found = shapes(path, src.splitlines(), comments)
-            out[path] = ({"comments": len({c.line for c in comments}), "shapes": len(found)}, {"shapes": found})
-        return out
-    nix = [path for path in paths if path.endswith(".nix")]
-    linted = {path: statix(path) for path in nix}
-    dead = deadnix(nix)
-    for path in nix:
-        found = {"statix": linted[path], "deadnix": dead[path]}
-        out[path] = ({key: len(value) for key, value in found.items()}, found)
+def nix_findings(texts: dict[str, str]) -> dict[str, list[Finding]]:
+    """statix and deadnix findings of {name: Nix text}, each linted as a temporary file of its own."""
+    with tempfile.TemporaryDirectory() as tmp:
+        files = {}
+        for n, (name, text) in enumerate(texts.items()):
+            files[f"{tmp}/{n}.nix"] = name
+            pathlib.Path(tmp, f"{n}.nix").write_text(text)
+        linted = {name: statix(file, name) for file, name in files.items()}
+        dead = deadnix(files)
+        return {name: linted[name] + dead[name] for name in linted}
+
+
+def git_lines(argv: list[str]) -> list[str]:
+    return [f for f in run(["git", *argv]).split("\0") if f]
+
+
+def base_ref() -> str:
+    """The merge base with origin/main. Without one: the pre-commit hook (STAGED set) compares with HEAD and says so;
+    the gate cannot tell what changed, Unreadable."""
+    probe = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    if probe.returncode == 0:
+        return probe.stdout.strip()
+    if os.environ.get(STAGED):
+        print("lint-ratchet: no merge base with origin/main, comparing the staged files with HEAD", file=sys.stderr)
+        return "HEAD"
+    raise Unreadable("no merge base with origin/main: fetch it, the ratchet compares with it")
+
+
+def changes(base: str) -> dict[str, str | None]:
+    """Each covered path changed since base (working tree, staged included) -> its path at base (None: new);
+    a deleted path maps to itself and is gone from the tree."""
+    fields = git_lines(["diff", "-z", "--name-status", "-M", base, "--"])
+    out: dict[str, str | None] = {}
+    i = 0
+    while i < len(fields):
+        status = fields[i]
+        if status.startswith(("R", "C")):
+            old, new, i = fields[i + 1], fields[i + 2], i + 3
+        else:
+            old = new = fields[i + 1]
+            i += 2
+        if new.endswith(COVERED):
+            out[new] = old if old.endswith(COVERED) and not status.startswith(("A", "C")) else None
     return out
 
 
-def tracked() -> list[str]:
-    return run(["git", "ls-files", "-z", *COVERED]).split("\0")[:-1]
+def blob(ref: str, path: str) -> str:
+    return run(["git", "show", f"{ref}:{path}"])
 
 
-def load(text: str | None) -> dict[str, Counts]:
-    try:
-        return json.loads(text) if text else {}
-    except ValueError as e:
-        raise Unreadable(f"{BASELINE}: {e}") from e
-
-
-def merge_base() -> str:
-    if subprocess.run(["git", "rev-parse", "-q", "--verify", "origin/main"], cwd=ROOT, capture_output=True).returncode:
-        raise Unreadable("no origin/main: fetch it, the ratchet compares with it")
-    return run(["git", "merge-base", "origin/main", "HEAD"]).strip()
-
-
-def at(ref: str, path: str) -> str | None:
-    """path's text at ref; None where it does not exist there."""
-    try:
-        return run(["git", "show", f"{ref}:{path}"])
-    except Unreadable:
-        if run(["git", "ls-tree", "-z", "--name-only", ref, "--", path]):
-            raise
-        return None
-
-
-def renames(base: str) -> dict[str, str]:
-    """New path -> old path, for the files renamed since base."""
-    out = {}
-    fields = run(["git", "diff", "-z", "--name-status", "-M", "--diff-filter=R", base]).split("\0")[:-1]
-    for i in range(0, len(fields), 3):
-        out[fields[i + 2]] = fields[i + 1]
-    return out
-
-
-def added_lines(base: str, path: str, old: str) -> set[int]:
+def added_lines(base: str, path: str, old: str | None) -> set[int]:
+    if old is None:
+        return set(range(1, len(read(path).splitlines()) + 1))
     diff = run(["git", "diff", "--no-ext-diff", "--no-color", "-U0", "-M", base, "--", old, path])
     added: set[int] = set()
     for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M):
@@ -373,84 +389,93 @@ def added_lines(base: str, path: str, old: str) -> set[int]:
     return added
 
 
+def tree_texts(ref: str | None) -> dict[str, str]:
+    """Every covered file's text at ref (None: the tracked files in the working tree), read in one git process."""
+    if ref is None:
+        return {path: read(path) for path in git_lines(["ls-files", "-z"])
+                if path.endswith(COVERED) and (ROOT / path).exists()}
+    paths = [p for p in git_lines(["ls-tree", "-r", "-z", "--name-only", ref]) if p.endswith(COVERED)]
+    proc = subprocess.run(["git", "cat-file", "--batch"], cwd=ROOT, capture_output=True,
+                          input="".join(f"{ref}:{p}\n" for p in paths).encode())
+    out, data, at = {}, proc.stdout, 0
+    for path in paths:
+        header_end = data.index(b"\n", at)
+        size = int(data[at:header_end].split()[2])
+        try:
+            out[path] = data[header_end + 1 : header_end + 1 + size].decode()
+        except UnicodeDecodeError as e:
+            raise Unreadable(f"{ref}:{path}: {e}") from e
+        at = header_end + 2 + size
+    return out
+
+
 def check(mode: str, files: list[str]) -> int:
-    base_sha = merge_base()
-    moved_from = renames(base_sha)
-    path = ROOT / BASELINE
-    base = load(path.read_text() if path.exists() else None)
-    then = at(base_sha, BASELINE)
-    every = tracked()
-    paths = [f for f in files if f in every] if files else every
-    if mode == "nix":
-        paths = [f for f in paths if f.endswith(".nix")]
-    problems = []
-    touched = run(["git", "diff", "-z", "--name-only", "--no-renames", base_sha, "--", *COVERED]).split("\0")[:-1]
-    moved = True
+    base = base_ref()
+    changed = changes(base)
+    gone = {path for path in changed if not (ROOT / path).exists()}
+    scope = [p for p in changed if p not in gone and (not files or p in files)]
+    problems: list[str] = []
     if mode == "comments":
-        before = sum(comment_lines(p, at(base_sha, p) or "") for p in touched)
-        after = sum(comment_lines(p, read(p)) for p in touched if (ROOT / p).exists())
+        before = sum(comments_of(old, blob(base, old))[0] for old in changed.values() if old)
+        after = sum(comments_of(path, read(path))[0] for path in changed if path not in gone)
         moved = after <= before
         if not moved:
-            problems.append(f"comment lines over the {len(touched)} file(s) touched since the merge base with "
-                            f"origin/main rise from {before} to {after}: {' '.join(touched)}")
-    for file, (counts, found) in measure(mode, paths).items():
-        entry = base.get(file) or base.get(moved_from.get(file, ""))
-        for key in KEYS[mode]:
-            cap = NEW_FILE_COMMENTS if entry is None and key == "comments" else (entry or {}).get(key, 0)
-            if counts[key] > cap and not (entry is None and key == "comments" and moved):
-                problems.append(f"{file}: {key} {counts[key]} over its limit {cap}")
-                problems += [f"{file}:{f.line}: {f.rule}: {f.text}" for f in found.get(key, [])]
-            elif entry is not None and counts[key] < cap and file in touched:
-                problems.append(f"{file}: {key} {counts[key]} under its entry {cap}: lower it, "
-                                "devenv tasks run nixos:lint-baseline")
-        if mode == "comments" and file in touched:
-            new = added_lines(base_sha, file, moved_from.get(file, file))
-            problems += [f"{file}:{f.line}: {f.rule}: {f.text} (a line this change adds)"
-                         for f in found["shapes"] if f.line in new]
-    if not files:
-        problems += [f"{p}: baseline entry names no tracked file: devenv tasks run nixos:lint-baseline"
-                     for p in sorted(set(base) - set(every))]
-    if then is None:
-        print(f"lint-ratchet: the merge base has no {BASELINE}: day one, the baseline is not compared")
+            problems.append(f"comment lines over the {len(changed)} file(s) changed since {base[:12]} rise from "
+                            f"{before} to {after}: {' '.join(changed)}")
+        for path in scope:
+            old = changed[path]
+            count, found = comments_of(path, read(path))
+            was = comments_of(old, blob(base, old))[0] if old else None
+            if was is not None and count > was:
+                problems.append(f"{path}: {count} comment lines, {was} at {base[:12]} ({old})")
+            if was is None and count > NEW_FILE_COMMENTS and not moved:
+                problems.append(f"{path}: a new file with {count} comment lines, over {NEW_FILE_COMMENTS}")
+            added = added_lines(base, path, old)
+            problems += [f"{path}:{f.line}: {f.rule}: {f.text}" for f in found if added & set(f.lines())]
     else:
-        was_base = load(then)
-        for file, entry in sorted(base.items()):
-            was_entry = was_base.get(file) or was_base.get(moved_from.get(file, ""))
-            for key in KEYS[mode]:
-                was = NEW_FILE_COMMENTS if was_entry is None and key == "comments" else (was_entry or {}).get(key, 0)
-                if entry.get(key, 0) > was and not (was_entry is None and key == "comments" and moved):
-                    problems.append(f"{BASELINE}: {file} {key} {entry.get(key, 0)} rises over {was} "
-                                    f"({'the merge base' if was_entry else 'the new-file limit'})")
+        nix = [p for p in scope if p.endswith(".nix")]
+        head = nix_findings({p: read(p) for p in nix})
+        then = nix_findings({p: blob(base, changed[p] or p) for p in nix if changed[p]})
+        for path in nix:
+            for tool in ("statix", "deadnix"):
+                now = [f for f in head[path] if (f.rule == "deadnix") == (tool == "deadnix")]
+                was = len([f for f in then.get(path, []) if (f.rule == "deadnix") == (tool == "deadnix")])
+                if len(now) > was:
+                    problems.append(f"{path}: {tool} {len(now)} finding(s), {was} at {base[:12]}")
+                    problems += [f"{path}:{f.line}: {f.rule}: {f.text}" for f in now]
+    if not files and not os.environ.get(STAGED):
+        problems += totals(mode, base)
     for line in problems:
         print(line, file=sys.stderr)
     if problems:
         print(f"lint-ratchet {mode}: {len(problems)} problem(s); the rules are in CLAUDE.md's Comment Policy",
               file=sys.stderr)
         return 1
-    print(f"lint-ratchet {mode}: {len(paths)} file(s) within {BASELINE}")
+    print(f"lint-ratchet {mode}: {len(scope)} changed file(s) checked against {base[:12]}")
     return 0
 
 
-def regenerate() -> int:
-    path = ROOT / BASELINE
-    old = load(path.read_text()) if path.exists() else None
-    every = tracked()
-    counts = {file: dict(c) for file, (c, _) in measure("comments", every).items()}
-    for file, (c, _) in measure("nix", every).items():
-        counts[file].update(c)
-    new = {}
-    for file in every:
-        prior = None if old is None else old.get(file)
-        new[file] = counts[file] if prior is None else {k: min(v, prior.get(k, 0)) for k, v in counts[file].items()}
-    body = ",\n".join(f"  {json.dumps(file)}: {json.dumps(new[file])}" for file in sorted(new))
-    path.write_text("{\n" + body + "\n}\n")
-    print(f"lint-ratchet: {BASELINE}: {len(new)} entries")
-    return 0
+def totals(mode: str, base: str) -> list[str]:
+    """Print the repo's totals for the tracker; a comment rule with no finding at base may have none now."""
+    head = tree_texts(None)
+    if mode == "nix":
+        nix = nix_findings({path: text for path, text in head.items() if path.endswith(".nix")})
+        found = Counter(f.rule == "deadnix" for fs in nix.values() for f in fs)
+        print(f"totals statix: {found[False]}\ntotals deadnix: {found[True]}")
+        return []
+    counts = {path: comments_of(path, text) for path, text in head.items()}
+    print(f"totals comment lines: {sum(n for n, _ in counts.values())}")
+    for folder in FOLDERS:
+        print(f"totals {folder}: {sum(n for p, (n, _) in counts.items() if p.startswith(folder + '/'))}")
+    now = Counter(f.rule for _, found in counts.values() for f in found)
+    was = Counter(f.rule for p, text in tree_texts(base).items() for f in comments_of(p, text)[1])
+    for rule, n in sorted(now.items()):
+        print(f"totals rule {rule}: {n} ({was[rule]} at {base[:12]})")
+    return [f"{p}:{f.line}: {f.rule}: {f.text} (none at {base[:12]}: the rule is absolute)"
+            for p, (_, found) in sorted(counts.items()) for f in found if not was[f.rule]]
 
 
 def main(argv: list[str]) -> int:
-    if argv == ["baseline"]:
-        return regenerate()
     if argv[:1] in (["comments"], ["nix"]):
         return check(argv[0], argv[1:])
     print(__doc__, file=sys.stderr)
