@@ -2,8 +2,11 @@
 {
   jsonFiles =
     dir:
-    lib.mapAttrs (
-      f: _:
-      builtins.addErrorContext "while parsing ${baseNameOf dir}/${f}" (lib.importJSON (dir + "/${f}"))
-    ) (lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".json" f) (builtins.readDir dir));
+    let
+      hasJsonName = f: _: lib.hasSuffix ".json" f;
+      parse =
+        f: _:
+        builtins.addErrorContext "while parsing ${baseNameOf dir}/${f}" (lib.importJSON (dir + "/${f}"));
+    in
+    lib.mapAttrs parse (lib.filterAttrs hasJsonName (builtins.readDir dir));
 }

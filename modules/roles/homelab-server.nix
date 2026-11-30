@@ -15,9 +15,7 @@ _: {
       enable = true;
       tls.enable = true;
     };
-
     acme.enable = true;
-
     ntfy.enable = true;
 
     # Grants non-interactive control-plane deploy, a deliberate trust choice.
@@ -25,9 +23,9 @@ _: {
     nixosRebuildTrigger.enable = true;
   };
 
-  # Self-reboot on a hang, as there is no BMC or remote power path; the timeouts are generous on purpose.
+  # Self-reboot on a hang: no BMC or remote power path. The timeouts are generous on purpose.
+  # Not systemd.watchdog.*: renamed aliases that warn on every evaluation.
   # See vault: homelab/postmortems/2026-08-26-acer-swift-hang-during-lean-pass.md
-  # Not systemd.watchdog.*: those are renamed aliases that warn on every evaluation.
   systemd.settings.Manager = {
     RuntimeWatchdogSec = "2min";
     RebootWatchdogSec = "5min";
