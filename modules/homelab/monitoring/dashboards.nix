@@ -1,9 +1,15 @@
 # The provisioned dashboards, parsed, with their host variables filled from sam.fleet.hosts: a dashboard declares
 # `{"name": "node", "type": "custom"}` and gets the fleet's hosts as its options, so no dashboard
 # lists a host by hand. `dashboards` is what grafana.nix provisions; flake-modules/grafana-dashboards-check.nix checks
-# them and seeds `render`.
+# them and seeds `render`. `jsonFiles` is shared with prometheus.nix's llm-bench scorecard.
 { lib, hosts }:
 let
+  jsonFiles =
+    dir:
+    lib.mapAttrs (
+      f: _:
+      builtins.addErrorContext "while parsing ${baseNameOf dir}/${f}" (lib.importJSON (dir + "/${f}"))
+    ) (lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".json" f) (builtins.readDir dir));
   derived = {
     node = lib.attrNames hosts;
   };
@@ -46,14 +52,6 @@ let
     };
 in
 {
-  inherit render;
-  dashboards =
-    lib.mapAttrs
-      (
-        f: _:
-        render f (
-          builtins.addErrorContext "while parsing dashboards/${f}" (lib.importJSON (./dashboards + "/${f}"))
-        )
-      )
-      (lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".json" f) (builtins.readDir ./dashboards));
+  inherit render jsonFiles;
+  dashboards = lib.mapAttrs render (jsonFiles ./dashboards);
 }
