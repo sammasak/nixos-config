@@ -1,6 +1,6 @@
 # Every installed Claude agent adapter, on each host and worker guest, may name its contract and jq files only in its
-# own store closure: a `~/` checkout or relative `agents/...` path is absent in a guest or another revision. The seeded
-# failures are unpinned adapters and a store path without context; the `cd <checkout> && devenv tasks run` form is not.
+# own store closure: a `~/` checkout or relative `agents/...` path is absent in a guest or at another revision. Seeded:
+# unpinned adapters, a store path without context. Unchecked: `cd <checkout> && devenv tasks run`, as devenv needs one.
 {
   config,
   lib,

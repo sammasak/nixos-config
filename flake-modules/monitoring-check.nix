@@ -1,6 +1,6 @@
 # black-pi's promtool, amtool and blackbox --config.check run only in its toplevel's build, on the Pi at deploy. Seeded
 # onto x86 msi, the same checked files build here, never a toplevel. The rule test feeds the rendered homelab.yaml
-# (modules/homelab/monitoring/rules/homelab.nix) the seed's targets, one case per host, covering each sleeping host.
+# (modules/homelab/monitoring/rules/homelab.nix) the seed's node-exporter targets, one per host, sleeping ones included.
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) black-pi msi-ms7758;

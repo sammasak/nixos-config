@@ -1,6 +1,6 @@
 # The local-inference benchmark (pkgs/llm-bench) and two checks. gpu-telemetry-exporter runs asus's exporter command
-# against a fake nvidia-smi answering as the 595 driver: the names the scorecard and dashboard read must appear.
-# llm-bench-scorecard renders a fixture to rules for promtool; a label outside the declared sets fails evaluation.
+# against a fake nvidia-smi answering as the 595 driver: the scorecard's and dashboard's names must appear; whether the
+# real driver accepts every field shows only live. llm-bench-scorecard's fixture rules run in promtool.
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) asus-b460m;

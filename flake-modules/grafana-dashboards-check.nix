@@ -1,6 +1,6 @@
-# black-pi's dashboards as grafana.nix provisions them: each metric a dashboard queries comes from a source read from
-# what its host runs (node-exporter on fixtures plus the textfile writers' --list names, the stack's /metrics, names
-# in host sources, rule records, alloy-otlp's allow-list). Each seeded dashboard below must fail with its own reason.
+# black-pi's dashboards as grafana.nix provisions them: each metric a dashboard queries must come from a source below,
+# read from what its host runs (node-exporter fixtures, each textfile series the repo writes, the stack's /metrics, host
+# source names, rule records, alloy-otlp's allow-list); a new series needs its source here. Seeded dashboards must fail.
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations)

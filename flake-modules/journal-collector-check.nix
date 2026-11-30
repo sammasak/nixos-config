@@ -1,6 +1,6 @@
 # black-pi's journal collector: an aarch64 host is only evaluated in nixos:qa, so its alloy-config-check never builds
-# before a deploy; this runs x86 `alloy validate` on the config black-pi renders. lenovo's ntfy receipt and fail-closed
-# stages also run in real Alloy here, which its toplevel's syntax check does not do.
+# before a deploy (x86 hosts' build theirs); this runs x86 `alloy validate` on black-pi's config. lenovo, the one ntfy
+# host, also has its receipt and fail-closed stages run in real Alloy here, beyond its toplevel's syntax check.
 { config, lib, ... }:
 let
   pi = config.flake.nixosConfigurations.black-pi.config;
