@@ -55,7 +55,8 @@ let
     ]
   );
   watchdogTopics = lib.optional (config.systemd.services ? cluster-watchdog) (
-    lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.systemd.services.cluster-watchdog.environment.NTFY_URL
+    lib.removePrefix "${config.sam.fleet.ntfy.url}/"
+      config.systemd.services.cluster-watchdog.environment.NTFY_URL or ""
   );
   pageTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
   alertTopics = lib.unique ([ pageTopic ] ++ watchdogTopics);
@@ -245,7 +246,7 @@ in
       }
     );
     default = { };
-    description = "Each `<name>` is a `<name>-failed` oneshot, the OnFailure of `unit`, that posts `message` to `url`.";
+    description = "Each `<name>` is a `<name>-failed` oneshot, the OnFailure of `unit`, that posts `message` to `url`; define no other unit of that name, or the two merge.";
   };
 
   config = lib.mkMerge [

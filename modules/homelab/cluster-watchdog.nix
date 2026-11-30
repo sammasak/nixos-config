@@ -37,7 +37,6 @@ in
       script = ''
         failures=""
 
-        # 1. Prometheus and Alertmanager ready
         if ! curl -sf -o /dev/null --max-time 10 "${prometheus}/-/ready"; then
           failures="$failures\n• Prometheus on ${listeners.prometheus.host} not ready"
         fi
@@ -45,7 +44,7 @@ in
           failures="$failures\n• Alertmanager on ${listeners.alertmanager.host} not ready"
         fi
 
-        # 2. Alertmanager's always-firing Watchdog alert is active: it goes quiet when Prometheus stops evaluating or
+        # Alertmanager's always-firing Watchdog alert is active: it goes quiet when Prometheus stops evaluating or
         # delivering, which /-/ready cannot see. Not piped: under pipefail a SIGPIPEd curl would page a healthy pipeline.
         am_alerts=$(curl -sf --max-time 10 \
           "${alertmanager}/api/v2/alerts?filter=alertname%3DWatchdog&active=true" \
