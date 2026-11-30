@@ -1,6 +1,6 @@
-# The execution pool's slots (homelab.execPool, docs/records/execution-pool-contract.md): pool1..poolN, with no agent
-# and no prompt, in the same instances as the named ones, so the core's ceiling, reserves, reset and retire apply. The
-# count changes in a reviewed deploy; a task takes a slot and dev-env-reset@<slot> releases it, switching nothing.
+# The execution pool's slots (homelab.execPool, docs/records/execution-pool-contract.md): pool1..poolN, with no
+# agent and no prompt, in the same instances as the named ones, so the core's pool ceiling, reserves, reset and retire
+# apply. The count changes in a reviewed deploy; a task takes a slot and dev-env-reset@<slot> releases it.
 {
   config,
   lib,
@@ -294,9 +294,9 @@ in
               ${config.nix.package}/bin/nix-build "''${flags[@]}" "''${drvs[@]}"
               exit
             '')
-            # devenv evaluates in-process and caches it: its eval under the lock, or a warm `shell -- true` before a task or
-            # shell, which then evaluates from that cache. No warm-up while the stamp matches warm_key (the files and env vars
-            # devenv's last evaluation read, its db, devenv); a moved key, a missing list or db, or a failed warm-up writes none.
+            # devenv evaluates in-process and caches it: its eval under the lock, or a warm `shell -- true` before a
+            # task or shell, which then reads that cache. A stamp of warm_key (the files, env vars and db its last
+            # evaluation read, devenv) skips the warm-up; a moved key, no list or db, or a failed warm-up writes none.
             (lane "devenv" devenv ''
               warm_key() {
                 local f v db=$1/nix-eval-cache.db files=()
@@ -339,9 +339,9 @@ in
               esac
             '')
           ];
-          # Not a cargo lane: in a devenv shell cargo is the profile's, ahead of this PATH. One job per reserved GiB, about
-          # a rustc's peak, keeps a slot's compile in its reserve; `-j` overrides it, and the slice's MemoryMax stays the
-          # limit. The runner's systemd-run steps run with a filtered environment, so they read DefaultEnvironment.
+          # Not a cargo lane: in a devenv shell cargo is the profile's, ahead of this PATH. One job per reserved GiB,
+          # about a rustc's peak, keeps a compile in the slot's reserve; `-j` overrides it, MemoryMax stays the limit.
+          # The runner's systemd-run steps run with a filtered environment, so they read DefaultEnvironment.
           environment.sessionVariables.CARGO_BUILD_JOBS = cargoJobs;
           # not globalEnvironment: that sets only the declared units' Environment=
           systemd.settings.Manager.DefaultEnvironment = "CARGO_BUILD_JOBS=${cargoJobs}";
