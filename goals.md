@@ -75,6 +75,7 @@ Next, in order:
 
 | # | Issue or PR | Done when |
 |---|-------------|-----------|
+| 0 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed (11:20 CET run, reopened 30 Nov) | the failed step is read, fixed forward, and the next scheduled run passes; then close |
 | 1 | [#1012](https://github.com/sammasak/nixos-config/pull/1012) parity command (PR 1; supersedes [#989](https://github.com/sammasak/nixos-config/pull/989), still open) | merged; #295 body section 5 gets the acer time (100 to 114 s per cold tree) and the exit codes |
 | 2 | [#1008](https://github.com/sammasak/nixos-config/pull/1008) #295 enforcement (E rows; runs alone on the devenv.nix lint section) | comment-line ceiling per file as a ratchet, statix and deadnix hooks on touched files, CLAUDE.md comment policy shortened; baseline 3094 comment lines, 112 statix and 2 deadnix findings (main 9e422031) |
 | 3 | #295 workers safety PR (from the 30 Nov whole-unit review of modules/workers/default.nix, 5/10) | the host user's private SSH key cannot be bound into an instance with no GitHub repos by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
@@ -178,7 +179,7 @@ names the check. The full gate runs only as the scheduled gate (acer, three a da
 
 Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`fleet-contract-test`, fixed by #974);
 29 Nov pass on `ccd37f0a` in 1540 s. 30 Nov: #991 cut the checks' evaluation from 1208 s to 699 s (one run on msi);
-the 11:20 CET gate's result: not read (neither acer's gate records nor Loki is reachable from this slot).
+the 11:20 CET gate: red (ScheduledGateRed firing since 11:59 CET, #825); its failed step not read.
 
 | Check or step | Typical minutes | Real defects caught (commit or PR) | Depends on |
 |---|---|---|---|
@@ -202,7 +203,7 @@ the 11:20 CET gate's result: not read (neither acer's gate records nor Loki is r
 | grafana-dashboards | 2.6 mean | #814 | black-pi's dashboards and rules |
 | execution-pool-vm | 6.1 to 11.7 | #795 | `modules/workers/`, `pkgs/exec-pool/` |
 | pool-merge-check host evaluation | 57 s mean | #794, #799 | the host's modules |
-| drv-parity (#989, per #295 PR) | 100 to 114 s per cold tree on acer, 4.25 GB peak | not yet counted | every host |
+| drv-parity (#1012, per #295 PR) | 100 to 114 s per cold tree on acer, 4.25 GB peak | not yet counted | every host |
 | A deploy of acer | about 50 with four slots busy | none traced | acer's closure, slot load |
 
 Cuts, slowest first: (1) host evaluation repeated by the probe, flake check, seventh-host and workers-eval: one shared
