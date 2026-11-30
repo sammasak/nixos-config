@@ -1,15 +1,13 @@
-# Always-on semantics for homelab nodes: never sleep, ignore the lid,
-# power button still works. Imported by the homelab-agent,
-# homelab-server and runtime-host roles — NOT by base (laptops in non-homelab roles keep
-# normal power behaviour).
-{ lib, ... }:
+# Always-on semantics for homelab nodes: never sleep, ignore the lid, the power
+# button powers off. Imported by the homelab-agent, homelab-server and
+# runtime-host roles, not by base.
 {
   services.logind.settings.Login = {
-    HandleLidSwitch = lib.mkForce "ignore";
-    HandleLidSwitchExternalPower = lib.mkForce "ignore";
-    HandleLidSwitchDocked = lib.mkForce "ignore";
-    IdleAction = lib.mkForce "ignore";
-    HandlePowerKey = lib.mkForce "poweroff";
+    HandleLidSwitch = "ignore";
+    HandleLidSwitchExternalPower = "ignore";
+    HandleLidSwitchDocked = "ignore";
+    IdleAction = "ignore";
+    HandlePowerKey = "poweroff";
   };
 
   systemd.targets = {
