@@ -1096,8 +1096,11 @@ let
       python3 scripts/lint-fleet-pairs.py
     '')
   ];
-  # the pre-push hook's fast set: no nix fmt (it evaluates the flake and may build the formatter)
-  pushLints = lints ++ [ secretsVerify ];
+  # the pre-push hook's fast set; nix fmt costs about 4 s, and a push without it can leave main red on the format step
+  pushLints = lints ++ [
+    fmtCheck
+    secretsVerify
+  ];
   # every pkgs/<name> given (none: every one) whose package.nix calls ruff, its lines run as its build runs them, so a
   # line the build refuses fails the push; read at run time, as devenvFresh keys only the devenv files. The ruff is
   # the pushed flake.lock's nixpkgs one, which package.nix takes from pkgs (the overlay does not override it).
