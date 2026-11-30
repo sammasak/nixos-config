@@ -20,8 +20,8 @@
       # the root filesystem (useful when sharing a small Windows ESP).
       efi.efiSysMountPoint = lib.mkDefault "/boot";
       timeout = 3;
-      # systemd-boot default: no core/module split to fall out of lockstep on a
-      # bootloader bump. A module for another loader sets it false, e.g.
+      # systemd-boot default: one EFI binary, where a bootloader bump can leave GRUB's
+      # core image and its modules out of lockstep. A module for another loader sets it false, e.g.
       # hardware/windows-dual-boot.nix (GRUB) and hardware/pi-sd-image.nix (extlinux).
       systemd-boot = {
         enable = lib.mkDefault true;

@@ -23,7 +23,7 @@ in
     useOSProber = false;
     configurationLimit = 5;
     # mkForce: upstream grub.nix adds a /boot entry for any non-empty `devices` (here "nodev"),
-    # which the list would gain.
+    # which the list would gain. `device` must stay "nodev": anything else installs GRUB to a disk.
     mirroredBoots = lib.mkForce [
       {
         path = "/boot-nix";
