@@ -274,6 +274,11 @@ with tempfile.TemporaryDirectory() as t:
          git("rev-parse", "HEAD"), "FAST+RUFF:pkgs/wmediumd/")
     git("switch", "-qc", "sgo", base)
     case("SGo a change to pkgs/default.nix alone hands the lint no package", commit({"pkgs/default.nix": "o\n"}, "overlay"), "FAST")
+    git("switch", "-qc", "sgl", base)
+    case("SGl a flake.lock change moves the lint's ruff, so every package", commit({"flake.lock": "{}\n"}, "bump"), "FAST+RUFF")
+    git("switch", "-qc", "sgq", base)
+    case("SGq a non-ASCII package dir reaches the lint unquoted", commit({"pkgs/f\u00f6o/x.py": "x\n"}, "quoted"),
+         "FAST+RUFF:pkgs/f\u00f6o/")
     git("switch", "-qc", "goals", base)
     case("SGn a goals.md change runs no ruff lint", commit({"goals.md": "g\n"}, "goals"), "LINTS")
     case("SGc nor does a code change elsewhere", commit({"flake.nix": "g\n"}, "goals and code"), "FAST")
@@ -582,7 +587,8 @@ sm = re.search(r"\n  pkgsRuffLint =\s+gate\s+\"nixos-lint-pkgs-ruff\".*?''\n(.*?
 check(sm is not None, "pkgsRuffLint found in devenv.nix")
 if sm:
     sbody = textwrap.dedent(sm.group(1)).replace("''${", "${")
-    check(re.findall(r"\$\{(?!#?lines|#?calls|argv|dir%)[^}]*\}", sbody) == [], "pkgsRuffLint has no Nix interpolation")
+    check(sbody.count("/run/work-locks/light-work.lock") == 2, "pkgsRuffLint takes the light lock by its one path")
+    check(re.findall(r"\$\{(?!#?lines|#?calls|argv|dir%|lock\[|WORK_LOCKS_HELD:-)[^}]*\}", sbody) == [], "pkgsRuffLint has no Nix interpolation")
     # its ruff is nixpkgs#ruff from the pushed flake.lock, the one package.nix gets from pkgs while no overlay sets it
     for f in ("flake-modules/overlays.nix", "pkgs/default.nix"):
         check(not re.search(r"\bruff\b", (ROOT / f).read_text()), f"{f} does not override ruff, so nixpkgs#ruff is pkgs.ruff")
@@ -599,10 +605,16 @@ if sm:
         (t / "ruffpkg/bin/ruff").write_text(
             f'#!/usr/bin/env bash\nprintf "%s %s\\n" "${{PWD#{t}/pkgs/}}" "$*" >> "{t}/ruff-log"\nexit "${{RUFF_RC:-0}}"\n')
         (t / "bin").mkdir()
-        (t / "bin/nix").write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{t}/nix-log"\necho "{t}/ruffpkg"\n')
+        # the nix build as it runs: its arguments, then whether the light lock is held and its WORK_LOCKS_HELD
+        (t / "light.lock").touch()
+        (t / "bin/nix").write_text(
+            f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{t}/nix-log"\n'
+            f'{{ flock -n "{t}/light.lock" true && echo free || echo held; echo "${{WORK_LOCKS_HELD:-}}"; }} | paste -sd" " >> "{t}/nix-lock"\n'
+            f'echo "{t}/ruffpkg"\n')
         for f in (t / "ruffpkg/bin/ruff", t / "bin/nix"):
             f.chmod(0o755)
-        (t / "lint.sh").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + sbody + "\n")
+        (t / "lint.sh").write_text("#!/usr/bin/env bash\nset -euo pipefail\n"
+                                   + sbody.replace("/run/work-locks/light-work.lock", str(t / "light.lock")) + "\n")
 
         def lint_run(*dirs, change=None, **extra):
             """the lint on a tree holding every package.nix, change mapping one name to its text (None: no dir)"""
@@ -613,6 +625,7 @@ if sm:
                     (t / "pkgs" / n / "package.nix").write_text(text)
             (t / "ruff-log").write_text("")
             (t / "nix-log").write_text("")
+            (t / "nix-lock").write_text("")
             r = subprocess.run(["bash", str(t / "lint.sh"), *dirs], cwd=t, capture_output=True, text=True,
                                env={**os.environ, "PATH": f"{t}/bin:{os.environ['PATH']}", **extra})
             ran = [(ln.split()[0], ln.split()[1:]) for ln in (t / "ruff-log").read_text().splitlines()]
@@ -621,6 +634,10 @@ if sm:
             rc, ran, nix, err = lint_run(f"pkgs/{n}/")
             check(rc == 0 and ran == [(n, a) for a in w] and nix == [NIX_ARGS],
                   f"SL {n}: its {len(w)} ruff line(s) run in its dir with its flags plus --isolated, under nixpkgs#ruff ({rc}, {ran}, {nix}, {err.strip()})")
+        check((t / "nix-lock").read_text() == "held 1\n", f"SL its nix build runs under the light lock ({(t / 'nix-lock').read_text()!r})")
+        lint_run("pkgs/heavy-lock", WORK_LOCKS_HELD="1")
+        check((t / "nix-lock").read_text() == "free 1\n",
+              f"SL with WORK_LOCKS_HELD (a caller holds it) the lock is not taken again ({(t / 'nix-lock').read_text()!r})")
         rc, ran, nix, err = lint_run()
         check(rc == 0 and ran == [(n, a) for n, w in want.items() for a in w] and nix == [NIX_ARGS],
               f"SL no argument: every package's ruff lines, ruff built once ({rc}, {len(ran)} run(s), {nix}, {err.strip()})")
@@ -642,6 +659,12 @@ if sm:
         rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first.replace("ruff check", "cd . && ruff check"))})
         check(rc == 1 and ran == [] and "2 ruff check call(s), 1 of them" in err,
               f"SL seeded: one ruff line in another shape fails the lint, not just that line unlinted ({rc}, {err.strip()})")
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    ruff \\\n      check --select B heavy_lock.py")})
+        check(rc == 0 and ran[0] == ("heavy-lock", ["check", "--isolated", "--select", "B", "heavy_lock.py"]),
+              f"SL a ruff call continued on the next line is one call, linted as the shell joins it ({rc}, {ran}, {err.strip()})")
+        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    ruff format --check heavy_lock.py")})
+        check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
+              f"SL seeded: a ruff format --check is counted, so the lint refuses it ({rc}, {err.strip()})")
         rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # ruff check runs here\n" + first)})
         check(rc == 0 and len(ran) == 2, f"SL a comment line naming ruff check is no call ({rc}, {ran}, {err.strip()})")
         rc, ran, _, _ = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py')})

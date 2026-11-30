@@ -1011,6 +1011,8 @@ let
       (with pkgs; [
         nix
         gnugrep
+        gnused
+        util-linux
       ])
       ''
         [ "$#" -gt 0 ] || set -- pkgs/*/
@@ -1018,16 +1020,28 @@ let
         for dir in "$@"; do
           dir=''${dir%/}
           [ -e "$dir/package.nix" ] || continue
-          # any ruff word with a check after it (options first, interpolated, chained) outside a comment line
-          mapfile -t calls < <(grep -vE '^[[:space:]]*#' "$dir/package.nix" \
-            | grep -E '(^|[^[:alnum:]_-])ruff([^[:alnum:]_.-].*)?[[:space:]]check([[:space:]]|$)' || true)
+          # a backslash-continued call is one line, as the shell reads it
+          text=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ta}' "$dir/package.nix")
+          # any ruff word with a check (or --check) after it, options first, interpolated or chained, outside a comment
+          mapfile -t calls < <(grep -vE '^[[:space:]]*#' <<<"$text" \
+            | grep -E '(^|[^[:alnum:]_-])ruff([^[:alnum:]_.-].*)?[[:space:]-]check([[:space:]]|$)' || true)
           [ "''${#calls[@]}" -gt 0 ] || continue
-          mapfile -t lines < <(grep -E '^[[:space:]]*ruff check ' "$dir/package.nix" || true)
+          mapfile -t lines < <(grep -E '^[[:space:]]*ruff[[:space:]]+check[[:space:]]' <<<"$text" || true)
           if [ "''${#lines[@]}" -ne "''${#calls[@]}" ]; then
             echo "nixos-lint-pkgs-ruff: $dir/package.nix has ''${#calls[@]} ruff check call(s), ''${#lines[@]} of them a plain 'ruff check' line, so the push cannot lint as its build does" >&2
             exit 1
           fi
-          [ -n "$ruff" ] || ruff=$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#ruff^out')/bin/ruff
+          if [ -z "$ruff" ]; then
+            # its build is an evaluation: the light lane, taken here so a package without ruff never waits for it
+            start=$SECONDS lock=()
+            [ -n "''${WORK_LOCKS_HELD:-}" ] || [ ! -e /run/work-locks/light-work.lock ] || lock=(flock -w 900 /run/work-locks/light-work.lock)
+            ruff=$(WORK_LOCKS_HELD=1 "''${lock[@]}" nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#ruff^out') || {
+              echo "nixos-lint-pkgs-ruff: no ruff from the flake.lock's nixpkgs (light-work.lock held over 900 s, or its build failed)" >&2
+              exit 1
+            }
+            ruff=$ruff/bin/ruff
+            echo "nixos-lint-pkgs-ruff: ruff ready after $((SECONDS - start)) s, light-work.lock wait included"
+          fi
           echo "nixos-lint-pkgs-ruff: $dir: ''${#lines[@]} ruff line(s)"
           for line in "''${lines[@]}"; do
             read -ra argv <<<"$line"
@@ -1494,12 +1508,13 @@ let
         t=$SECONDS
         ${run pushLints}
         ${lightHeld}
-        # its nix build of ruff is an evaluation; no merge-base: the changed paths are unknown, so every package
-        if [ -z "$base" ]; then
-          light_held ${lib.getExe pkgsRuffLint}
+        # every package with no merge-base (the changed paths are unknown) or a flake.lock change (it moves their ruff);
+        # -z: a quoted non-ASCII path would not match
+        if [ -z "$base" ] || ! git diff --quiet "$base" HEAD -- flake.lock; then
+          ${lib.getExe pkgsRuffLint}
         else
-          mapfile -t pkg_dirs < <(git diff --no-renames --name-only "$base" HEAD -- pkgs/ | grep -oE '^pkgs/[^/]+/' | sort -u || true)
-          [ "''${#pkg_dirs[@]}" -eq 0 ] || light_held ${lib.getExe pkgsRuffLint} "''${pkg_dirs[@]}"
+          mapfile -d "" -t pkg_dirs < <(git diff -z --no-renames --name-only "$base" HEAD -- pkgs/ | grep -zoE '^pkgs/[^/]+/' | sort -zu || true)
+          [ "''${#pkg_dirs[@]}" -eq 0 ] || ${lib.getExe pkgsRuffLint} "''${pkg_dirs[@]}"
         fi
         # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again
         if ${lib.getExe evalRecord} flake-show >/dev/null; then
