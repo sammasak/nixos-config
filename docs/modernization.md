@@ -411,8 +411,8 @@ time, outside `capped`, main `411f422c`:
 | asus-b460m | 29 |
 | one side, six toplevels | 155 |
 
-Parity evaluates each host four times (toplevel and node, base and tree), so a full run is about 10 to 11 minutes on
-this slot. No new command is needed, so the plan has no tooling PR 1: every refactor PR below carries `just parity`
+Parity evaluates each host four times (toplevel and node, base and tree), so a full run is inferred at about 10 to 11 minutes on
+this slot (4 x 155 s, plus the cheap name listings, inside `capped`); that is not a timed `just parity` run. No new command is needed, so the plan has no tooling PR 1: every refactor PR below carries `just parity`
 output in its body.
 
 Open: parity's time on acer is not measured (UNTESTED there). Owed to the first #295 session that runs on acer: run
@@ -448,7 +448,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | A8 | Stylix gated on `sam.desktop.enable` (moved to a `stylix` file in modules/desktop), one font set; drop the mkForce in runtime-host and rf-lab | modules/themes/Catppuccin, modules/desktop, modules/core/fonts.nix, modules/roles/runtime-host.nix, modules/roles/rf-lab.nix | black-pi (headless Stylix off), lenovo and acer if fonts merge | D2, D7, D8 |
 | A9 | desktop halves of core services and packages into modules/desktop/common | modules/core/services.nix, modules/core/packages.nix, modules/desktop/common | lenovo, acer, msi, asus (list order) | A7, D2, D7, D8 |
 | A10 | Wi-Fi self-heal module from acer's host file | a new `wifi-selfheal` file in modules/core, modules/roles/laptop.nix, hosts/acer-swift/configuration.nix | none expected (lenovo gains nothing while the interface option is unset) | A4, any other acer host-file PR |
-| A11 | esp32 udev to an `esp32-probes` file in modules/hardware, delete modules/embedded | modules/embedded, modules/roles/embedded.nix, modules/hardware | none | |
+| A11 | esp32 udev to an `esp32-probes` file in modules/hardware, delete modules/embedded | modules/embedded, modules/roles/embedded.nix, modules/hardware | none | B13 |
 | A12 | rf-capture filter passed as one quoted argument; one sudo-wrapper helper for the four rule blocks | modules/rf-lab | naked-pi. CAREFUL privilege: a filter starting with `-` or holding `-w` is refused on the board | other naked-pi movers |
 | A13 | rf-lab fixtures to tests/fixtures/rf-lab | modules/rf-lab/fixtures, devenv.nix, flake-modules/rf-beacons-rs.nix | none (checks only); rf-beacons-parity | A12 |
 
@@ -457,8 +457,8 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
 | B1 | readers of `homelab.ntfy.port` take `sam.fleet.ntfy.port`; drop the redundant option | modules/homelab/ntfy.nix, modules/homelab/cluster-watchdog.nix, modules/homelab/journal-collector.nix, modules/homelab/tailscale.nix | none. CAREFUL firewall (ntfy.nix opens the port): parity same | B3, B11 |
-| B2 | loopback ports from the serving module, not literals (9000, 8081, 4318, 12345). Loopback-only ports become read-only port options of their module, not `sam.fleet.listeners` entries: every listener renders a firewall rule (modules/core/network.nix). Prometheus and Alertmanager (9090, 9093) are listeners already and are read from there | modules/homelab/edge.nix, modules/homelab/open-webui.nix, modules/homelab/authentik.nix, modules/homelab/journal-metrics.nix, modules/homelab/cluster-watchdog.nix | none. CAREFUL firewall: parity same; if anything moves, stop, or compare `iptables-save` on acer and lenovo before and after deploy | B1, B3 |
-| B3 | one OnFailure pager for caddy, journal-collector and loki; tailscale and cluster-watchdog page via `sam.fleet.pageUrl` and stop importing ntfy.nix | modules/homelab/edge.nix, modules/homelab/journal-collector.nix, modules/homelab/loki.nix, modules/homelab/tailscale.nix, modules/homelab/cluster-watchdog.nix | none if unit text is kept; else acer, black-pi, lenovo. CAREFUL tailscale on lenovo: `just dry-activate lenovo` shows no tailscaled restart, then one test page | B1, B2, C5, C11 |
+| B2 | ports from their owner, not literals. 8081 is the `gateway-api` listener already: edge.nix and open-webui.nix read `sam.fleet.listeners.gateway-api.port`, and cluster-watchdog reads 9090 and 9093 from the Prometheus and Alertmanager listeners. The loopback-only ports (9000, 4318, 12345) become read-only port options of their serving module, not `sam.fleet.listeners` entries, since every listener renders a firewall rule (modules/core/network.nix). The 9090 literal in alloy-otlp.nix stays for C7 | modules/homelab/edge.nix, modules/homelab/open-webui.nix, modules/homelab/authentik.nix, modules/homelab/journal-metrics.nix, modules/homelab/cluster-watchdog.nix | none. CAREFUL firewall: parity same; if anything moves, stop, or compare `iptables-save` on acer and lenovo before and after deploy | B1, B3, C7 |
+| B3 | one OnFailure pager for caddy, journal-collector and loki; tailscale and cluster-watchdog page via `sam.fleet.pageUrl`, and tailscale stops importing ntfy.nix | modules/homelab/edge.nix, modules/homelab/journal-collector.nix, modules/homelab/loki.nix, modules/homelab/tailscale.nix, modules/homelab/cluster-watchdog.nix | none if unit text is kept; else acer, black-pi, lenovo. CAREFUL tailscale on lenovo: `just dry-activate lenovo` shows no tailscaled restart, then one test page. journal-collector's watchdog-topic regex (modules/homelab/journal-collector.nix:58-66) reads `localhost:<port>/` in cluster-watchdog's script: update it in the same PR and expect lenovo to move | B1, B2, C5, C11 |
 | B4 | one Postgres dump helper for authentik, exec-pool and the off-host pull | modules/homelab/authentik.nix, modules/homelab/exec-pool.nix, modules/homelab/authentik-offhost.nix | none if script text is kept; else acer, lenovo. CAREFUL state: authentik-backup-check, exec-pool-db-check, then `pg_restore --list` of the next dump | B7 |
 | B5 | one SQLite backup script for open-webui and llm-gateway | modules/homelab/open-webui.nix, modules/homelab/open-webui-backup.py, modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway-backup.py | acer. CAREFUL state: run both backups once and restore-compare | B9, other acer movers |
 | B6 | textfile collector helper; nav-metrics gets an enable like shunt-metrics | modules/homelab/nav-metrics.nix, modules/homelab/shunt-metrics.nix, modules/homelab/shipping-metrics.nix, modules/homelab/scheduled-gate.nix, modules/homelab/alert-investigations.nix | none expected; else lenovo, acer, msi, asus; nixos-textfile-check, grafana-dashboards-check | C2 |
@@ -468,7 +468,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | B10 | adguardhome's sandbox test to a flake check | modules/homelab/adguardhome.nix, a new flake-modules check file | lenovo (system.checks leaves the toplevel). CAREFUL DNS: `just dry-activate lenovo` shows no adguardhome restart; `dig` through AdGuard after deploy | B14, C8, other lenovo movers |
 | B11 | journal-collector folded with journal-metrics, imported and enabled by the homelab-agent and homelab-server roles; node-exporter, nav and shunt imports likewise | modules/homelab/journal-collector.nix, modules/homelab/journal-metrics.nix, modules/roles/homelab-agent.nix, modules/roles/homelab-server.nix, five host files | none expected; import depth can reorder, parity decides. Runs alone (five host files) | everything |
 | B12 | native-otel-relay enable option (default from `sam.profile.nativeOtel`), credential path from `sops.secrets` | modules/homelab/native-otel-relay.nix | none. CAREFUL secrets | |
-| B13 | asus host detail into modules: NVIDIA module, Ollama assertions and GPU check into ollama-host.nix, quirks module, delete `toolModel` | hosts/asus-b460m/configuration.nix, modules/homelab/ollama-host.nix, modules/hardware | none expected | A1, any other asus or ollama-host.nix PR |
+| B13 | asus host detail into modules: NVIDIA module, Ollama assertions and GPU check into ollama-host.nix, quirks module, delete `toolModel` | hosts/asus-b460m/configuration.nix, modules/homelab/ollama-host.nix, modules/hardware | none expected | A1, A11, any other asus or ollama-host.nix PR |
 | B14 | lenovo DNS rewrites derived from `sam.fleet.edge` | modules/homelab/adguardhome.nix, hosts/lenovo-21CB001PMX/configuration.nix | none required. CAREFUL DNS: parity same, else stop | B10 |
 | B15 | execution-pool lane wrappers to a pkgs/ package with tests | modules/workers/execution-pool.nix, pkgs | acer, msi (guests); execution-pool-vm owed to an admitted builder | B7, B16 |
 | B16 | workers/default.nix: adapter config behind an enable; stop reading hosts/msi-ms7758/exec-pool.nix | modules/workers/default.nix, hosts/msi-ms7758 | none. CAREFUL tokens, firewall | B7, B15, B17 |
@@ -495,7 +495,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
-| D1 | rename modules/programs/cli/claude-code/mcp.nix to `settings.nix`, one PATH-prefixed hook helper | modules/programs/cli/claude-code | none | D3 |
+| D1 | one PATH-prefixed hook helper inside modules/programs/cli/claude-code (no rename) | modules/programs/cli/claude-code | none | D3, D10 |
 | D2 | small duplicates: pi-coding-agent, `programs.fish.enable`, statix, sddm dependencies, blueman; herdr `$DRY_RUN_CMD` to `run` | modules/programs/cli/pi, modules/home/pi-harness, modules/programs/cli/claude-code/default.nix, modules/programs/cli/dev-tools, modules/programs/cli/herdr, modules/desktop/sddm, modules/desktop/common/programs/waybar | lenovo, acer, msi, asus (home-manager-path) | D1, A8, A9, every other mover |
 | D3 | one HM wiring point: the sharedModules selection moves into modules/home/default.nix; factum, nix-audit and cli-tools fold into one module | flake-modules/nixos-configurations.nix, modules/home/default.nix, modules/programs/cli/factum.nix, modules/programs/cli/nix-audit.nix, modules/programs/cli/cli-tools | lenovo, acer, msi, asus likely (merge order, docs/flake-wiring.md); `just diff` must show order only. Runs alone | everything |
 | D4 | codex: delete the undeclared `openai_api_key` code; native-otel.nix into codex/; one gate condition | modules/programs/cli/codex, modules/programs/cli/native-otel.nix | lenovo, acer, msi, asus | D3, every other mover |
@@ -504,13 +504,14 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | D7 | hyprlock target off instead of three mkForce; gtk blocks deduplicated; waybar and niri colours from Stylix | modules/desktop | lenovo, acer; owner looks at the desktop | A8, A9, D2 |
 | D8 | desktop scripts as writeShellApplication with their runtime inputs, out of core packages | modules/desktop/common/scripts, modules/core/packages.nix | lenovo, acer | A7, A9 |
 | D9 | agent-options.nix options into the modules that implement them | modules/core/agent-options.nix, modules/core/agent-assertions.nix, modules/programs/cli/coordinator-wakeup.nix, modules/programs/cli/claude-code, modules/programs/cli/herdr | none | D1, D3, D4, any lane A PR on modules/core/agent-*.nix |
+| D10 | rename modules/programs/cli/claude-code/mcp.nix to `settings.nix` | modules/programs/cli/claude-code, flake-modules/nixos-configurations.nix, modules/core/packages.nix, CLAUDE.md, docs/herdr.md | none expected (parity decides). Runs alone: it touches nixos-configurations.nix | everything |
 
 ### Start order
 
-Most duplication removed for least risk first, one PR per lane, all expected drvPath none: A1, B1, C1, D1. Then
-A3, B2, C3, D9; then A2, A5, C9, A13, B12. Then C8 (after C3). The movers (A7, B3, B4, C2, D2, D4) run one at a time
-across all lanes, since each moves most hosts. The PRs that can reorder merges or touch many host files (A4, B11,
-B17, D3) and the lock change (C10) each run alone.
+Most duplication removed for least risk first, one PR per lane at a time, all expected drvPath none and none CAREFUL:
+A1, B6, C1, D1. Then A3, B1 (CAREFUL firewall, parity is its check), C3, D9. Then A2, B12, C9; then A5; then A13; then
+C8 (after C3). The movers (A7, B3, B4, C2, D2, D4) run one at a time across all lanes, since each moves most hosts. The
+PRs that can reorder merges or touch many host files (A4, B11, B17, D3, D10) and the lock change (C10) each run alone.
 
 ## Coverage: read, and only inferred
 
