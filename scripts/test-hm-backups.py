@@ -1,0 +1,70 @@
+"""Each host's cleanup-hm-backups script (modules/core/automation.nix), its rendered text run under bash -e against a
+fake home: a week-old *.backup goes, a fresh one and an old non-backup stay, and the podman store (unreadable
+subuid-owned dirs under ~/.local/share/containers) is skipped, an old *.backup in it included. Seeded: an unreadable
+dir anywhere else still fails the unit. The Pis' (aarch64) scripts are compared as text with the store paths cut."""
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import time
+
+from gate_probe import check, finish, section
+
+P = section("hm-backups")
+SCRIPTS = P["run"]
+OLD = time.time() - 8 * 86400
+
+
+def touch(path, old):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x\n")
+    if old:
+        os.utime(path, (OLD, OLD))
+
+
+def run(script, unreadable_elsewhere=False):
+    with tempfile.TemporaryDirectory() as t:
+        home = pathlib.Path(t)
+        touch(home / ".config/app/settings.backup", old=True)
+        touch(home / ".bashrc.backup", old=True)
+        touch(home / ".config/app/fresh.backup", old=False)
+        touch(home / ".config/app/notes.txt", old=True)
+        store = home / ".local/share/containers/storage/overlay/abc"
+        touch(store / "diff/etc/image.backup", old=True)
+        (store / "work/work").mkdir(parents=True)
+        (store / "work/work").chmod(0)
+        locked = home / "locked"
+        if unreadable_elsewhere:
+            locked.mkdir()
+            locked.chmod(0)
+        try:
+            r = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                               env={"PATH": os.environ["PATH"], "HOME": str(home)})
+            left = {str(p.relative_to(home)) for p in home.rglob("*") if p.is_file() and os.access(p.parent, os.R_OK)}
+        finally:
+            (store / "work/work").chmod(0o700)
+            if unreadable_elsewhere:
+                locked.chmod(0o700)
+        return r.returncode, left, r.stdout + r.stderr
+
+
+check(os.geteuid() != 0, "runs as a user, so a mode-0 dir is unreadable as on the host")
+check(sorted(P["text"]) == sorted(["lenovo", "acer-swift", "msi-ms7758", "asus-b460m", "black-pi", "naked-pi"]),
+      f"every host carries the unit ({sorted(P['text'])})")
+check(sorted(SCRIPTS) == ["acer-swift", "asus-b460m", "lenovo", "msi-ms7758"], f"the x86 hosts run ({sorted(SCRIPTS)})")
+shape = {h: re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/", t) for h, t in P["text"].items()}
+check(len(set(shape.values())) == 1, f"every host's script is the same text but for its store paths ({shape})")
+for host, script in sorted(SCRIPTS.items()):
+    rc, left, out = run(script)
+    check(rc == 0, f"{host}: exits 0 past the unreadable podman store ({rc}: {out.strip()})")
+    check(".config/app/settings.backup" not in left and ".bashrc.backup" not in left,
+          f"{host}: a week-old *.backup goes ({sorted(left)})")
+    check({".config/app/fresh.backup", ".config/app/notes.txt"} <= left,
+          f"{host}: a fresh backup and an old non-backup stay ({sorted(left)})")
+    check(".local/share/containers/storage/overlay/abc/diff/etc/image.backup" in left,
+          f"{host}: the podman store is not entered ({sorted(left)})")
+    rc, _, out = run(script, unreadable_elsewhere=True)
+    check(rc != 0 and "Permission denied" in out,
+          f"seeded {host}: an unreadable dir outside the podman store still fails ({rc}: {out.strip()})")
+finish()

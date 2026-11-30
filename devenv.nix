@@ -542,6 +542,17 @@ let
         bash scripts/test-trash-sweep.sh
       '';
 
+  hmBackupsTest =
+    gate "hm-backups-test"
+      (with pkgs; [
+        nix
+        python3
+        bash
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-hm-backups.py
+      '';
+
   guestRecordsTest = gate "guest-records-test" (with pkgs; [ python3 ]) ''
     ${pkgs.python3}/bin/python scripts/test-guest-records.py
   '';
@@ -1155,6 +1166,7 @@ let
     measurementTest
     scorecardTest
     trashSweepTest
+    hmBackupsTest
     guestRecordsTest
     scheduledGateTest
     shippingMetricsTest
@@ -1833,6 +1845,8 @@ in
       task "acer's alloy-otlp unit, as evaluated, on its own Alloy: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
     "nixos:trash-sweep-test" =
       task "The environments' .trash sweep, its core.nix text run: a week-old entry goes, a fresh one and a live dir stay, a .trash that is a link, a file or another mount is refused; each timer run records its counts, never a name" trashSweepTest;
+    "nixos:hm-backups-test" =
+      task "Each host's cleanup-hm-backups script run on a fake home: a week-old *.backup goes, a fresh one stays, the unreadable podman store is skipped, an unreadable dir elsewhere still fails the unit" hmBackupsTest;
     "nixos:guest-records-test" =
       task "The host ships guest platform records on a fake Loki: each line once, also after a rewrite; host labels only; label keys, unknown kinds, oversize and too-old lines dropped; 500 per run; a link or FIFO on the spool's path refused; trashOne ships before its rename" guestRecordsTest;
     "nixos:scheduled-gate-test" =
