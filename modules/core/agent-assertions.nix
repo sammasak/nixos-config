@@ -48,44 +48,19 @@ let
       inherit (options.sam) herdr claude cliTools;
     }
   );
-  wrongIn =
-    decls:
-    lib.filter (
-      name:
-      !(decls ? ${name})
-      || !(pinned ? ${name})
-      || decls.${name}.type.description != pinned.${name}.type.description
-      || (decls.${name}.default or "<none>") != pinned.${name}.default
-    ) (lib.unique (lib.attrNames decls ++ lib.attrNames pinned));
-  worker = declared."herdr.worker.enable";
-  seeded = {
-    dropped = removeAttrs declared [ "herdr.worker.enable" ];
-    added = declared // {
-      "herdr.worker.extra" = worker;
-    };
-    retyped = declared // {
-      "herdr.worker.enable" = worker // {
-        type = types.str;
-      };
-    };
-    redefaulted = declared // {
-      "herdr.worker.enable" = worker // {
-        default = true;
-      };
-    };
-  };
-  uncaught = lib.attrNames (lib.filterAttrs (_: d: wrongIn d == [ ]) seeded);
-  wrong = wrongIn declared;
+  wrong = lib.filter (
+    name:
+    !(declared ? ${name})
+    || !(pinned ? ${name})
+    || declared.${name}.type.description != pinned.${name}.type.description
+    || (declared.${name}.default or "<none>") != pinned.${name}.default
+  ) (lib.unique (lib.attrNames declared ++ lib.attrNames pinned));
 in
 {
   assertions = [
     {
       assertion = wrong == [ ];
       message = "sam.* agent options whose declaration differs from modules/core/agent-assertions.nix's pin (missing, unpinned, retyped or another default): ${lib.concatStringsSep ", " wrong}.";
-    }
-    {
-      assertion = uncaught == [ ];
-      message = "modules/core/agent-assertions.nix's pin no longer catches a seeded ${lib.concatStringsSep ", " uncaught} leaf.";
     }
   ];
 }

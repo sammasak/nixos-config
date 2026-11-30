@@ -1,4 +1,4 @@
-# The agent options are declared beside their Home Manager modules, in ../programs/cli/*/options.nix.
+# The agent options are declared in ../programs/cli/{herdr,claude-code,cli-tools}/options.nix.
 {
   imports = [
     ../programs/cli/herdr/options.nix
