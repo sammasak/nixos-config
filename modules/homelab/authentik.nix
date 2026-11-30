@@ -106,6 +106,27 @@ let
       ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /run/${name}/prometheus";
     };
   };
+  backup = pkgs.writeShellScript "authentik-backup" ''
+    set -euo pipefail
+    dir=$1
+    out=$dir/authentik-$(date +%Y%m%d-%H%M%S).dump
+    trap 'rm -f "$out.partial"' EXIT
+    pg_dump -h /run/postgresql -Fc -f "$out.partial" authentik
+    toc=$(pg_restore --list "$out.partial")
+    if ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE DATA [^ ]+ authentik_core_user ' <<<"$toc"; then
+      echo "refusing to rotate: the dump has no authentik_core_user table (an empty or unrestored database); every kept dump stays" >&2
+      exit 1
+    fi
+    size=$(stat -c %s "$out.partial")
+    if [[ -e $dir/latest.dump ]] && ((size * 2 < $(stat -L -c %s "$dir/latest.dump"))); then
+      echo "refusing to rotate: the dump ($size bytes) is under half of latest.dump; every kept dump stays. A real shrink: move the kept dumps out of $dir" >&2
+      exit 1
+    fi
+    mv "$out.partial" "$out"
+    ln -sfn "$out" "$dir/.latest.new"
+    mv -T "$dir/.latest.new" "$dir/latest.dump"
+    ls -1t "$dir"/authentik-*.dump | tail -n +8 | xargs -r rm -f
+  '';
   # `sudo ak shell [-c CODE]`: upstream's lifecycle/ak (bin/ak re-splits its arguments) as the server unit runs,
   # with its user, environment and sandbox; systemd reads the env file, so no secret passes argv or the store
   ak =
@@ -259,6 +280,7 @@ in
           description = "Dump Authentik's database";
           after = [ "postgresql.target" ];
           requires = [ "postgresql.target" ];
+          path = [ postgres ];
           serviceConfig = {
             Type = "oneshot";
             User = "postgres";
@@ -267,16 +289,8 @@ in
             ReadWritePaths = [ backups ];
             ProtectSystem = "strict";
             PrivateTmp = true;
+            ExecStart = "${backup} ${backups}";
           };
-          script = ''
-            set -euo pipefail
-            out=${backups}/authentik-$(date +%Y%m%d-%H%M%S).dump
-            ${postgres}/bin/pg_dump -h /run/postgresql -Fc -f "$out.partial" authentik
-            ${postgres}/bin/pg_restore --list "$out.partial" >/dev/null
-            mv "$out.partial" "$out"
-            ln -sfn "$out" ${backups}/.latest.new && mv -T ${backups}/.latest.new ${backups}/latest.dump
-            ls -1t ${backups}/authentik-*.dump | tail -n +8 | xargs -r rm -f
-          '';
         };
       };
       timers.authentik-backup = {
@@ -291,7 +305,42 @@ in
     system.checks = [
       # info-level SC2012 (ls -1t for the rotation) is the only finding below warning
       (pkgs.runCommand "authentik-backup-script-check" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
-        shellcheck --severity=warning ${config.systemd.services.authentik-backup.serviceConfig.ExecStart}
+        shellcheck --severity=warning ${backup}
+        mkdir bin
+        printf '#!%s\ncp "$FIXTURE" "$5"\n' ${pkgs.runtimeShell} > bin/pg_dump
+        printf '#!%s\ncat "$2"\n' ${pkgs.runtimeShell} > bin/pg_restore
+        chmod +x bin/*
+        export PATH=$PWD/bin:$PATH
+        { echo '7; 1259 16412 TABLE DATA public authentik_core_user authentik'; printf '%4096s\n' ""; } > good
+        echo '1; 2615 2200 SCHEMA - public pg_database_owner' > empty
+        echo '7; 1259 16412 TABLE DATA public authentik_core_user authentik' > shrunk
+        seed() {
+          rm -rf b && mkdir b
+          for i in 1 2 3 4 5 6 7 8; do
+            cp good b/authentik-2026010$i-030000.dump
+            touch -d 2026-01-0$i b/authentik-2026010$i-030000.dump
+          done
+          ln -s "$PWD/b/authentik-20260108-030000.dump" b/latest.dump
+        }
+        kept() {
+          [[ $(ls b) == "$(printf 'authentik-2026010%s-030000.dump\n' 1 2 3 4 5 6 7 8; echo latest.dump)" ]] &&
+            [[ $(readlink b/latest.dump) == "$PWD/b/authentik-20260108-030000.dump" ]]
+        }
+        for f in empty shrunk; do
+          seed
+          if FIXTURE=$f ${backup} "$PWD/b"; then echo "rotated past the $f dump" >&2; exit 1; fi
+          kept || { echo "a refused $f dump changed the kept dumps" >&2; ls -l b >&2; exit 1; }
+        done
+        seed
+        FIXTURE=good ${backup} "$PWD/b"
+        [[ $(ls b/authentik-*.dump | wc -l) == 7 && ! -e b/authentik-20260101-030000.dump ]]
+        new=$(readlink b/latest.dump)
+        [[ $new != */authentik-2026010?-030000.dump ]]
+        cmp good "$new"
+        rm -rf b && mkdir b
+        if FIXTURE=empty ${backup} "$PWD/b"; then echo "kept the empty dump of a first run" >&2; exit 1; fi
+        FIXTURE=shrunk ${backup} "$PWD/b"
+        [[ $(readlink b/latest.dump) == */authentik-*.dump ]]
         touch $out
       '')
       # the worker applies blueprints only after the deploy; Authentik's own parser on the directory it is given, no database
