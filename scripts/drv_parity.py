@@ -137,14 +137,16 @@ def nix_error(stderr: str, returncode: int) -> str:
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
     starts = [i for i, line in enumerate(lines) if line.startswith("error:")]
     if not starts:
-        return lines[-1] if lines else f"exit {returncode}"
+        return f"{lines[-1]} (exit {returncode})" if lines else f"exit {returncode}"
     first, *rest = lines[starts[-1]:]
     if first == "error:" and rest:
         first, *rest = [f"error: {rest[0]}", *rest[1:]]
-    builds = [[line for line in lines[i:j] if not line.startswith(("building '", "warning:"))]
-              for i, j in itertools.pairwise(starts)
-              if lines[i].startswith(("error: Cannot build", "error: builder for")) and lines[i] != first]
-    return "\n".join([*(line for block in builds for line in block), first, *rest])
+    builds: dict[str, list[str]] = {}
+    for i, j in itertools.pairwise(starts):
+        if lines[i].startswith(("error: Cannot build", "error: builder for")) and lines[i] != first:
+            noise = ("building '", "warning:")
+            builds.setdefault(lines[i], [line for line in lines[i:j] if not line.startswith(noise)])
+    return "\n".join([*itertools.chain.from_iterable(builds.values()), first, *rest])
 
 
 def nix_eval(work: pathlib.Path, heavy: bool, attr: str, apply: str | None = None) -> Eval:
@@ -333,7 +335,8 @@ def firsts(sides: list[Side]) -> list[Side]:
 
 
 def listed(sides: list[Side], skip: set[str]) -> bool:
-    """Every tree listed, --skip checked: False when the head's hosts do not list, Refused when the base's do not."""
+    """Every tree listed: False when the head's hosts do not list; Refused when the base's do not, or --skip
+    names no host."""
     for side in firsts(sides):
         list_hosts(side.tree, side.ref)
     base = sides[0]

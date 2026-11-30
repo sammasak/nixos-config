@@ -381,6 +381,11 @@ said = dp.nix_error("error: Cannot build 'a'.\n> a log\nbuilding 'b'...\nwarning
                     "  error: Cannot build 'b'.\n", 1)
 check(said == "error: Cannot build 'a'.\n> a log\nerror: Cannot build 'b'.",
       f"progress and warning lines after a failed build are dropped ({said!r})")
+said = dp.nix_error("error: Cannot build 'a'.\n> a log\nerror: Cannot build 'a'.\n> a log\nerror:\n  error: b\n", 1)
+check(said == "error: Cannot build 'a'.\n> a log\nerror: b",
+      f"a failed build said twice by nix is said once ({said!r})")
+said = dp.nix_error("warning: ignoring untrusted flake configuration setting 'x'.\nPass --accept-flake-config\n", -9)
+check(said == "Pass --accept-flake-config (exit -9)", f"a nix killed before any error names its exit status ({said!r})")
 
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)
