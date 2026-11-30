@@ -1,7 +1,7 @@
 _: {
   xdg.portal = {
     enable = true;
-    # Keep pre-1.17 behavior: use the first portal implementation available.
+    # Sessions other than niri, whose config.niri the nixpkgs module sets, take the first portal found.
     config.common.default = "*";
   };
 
