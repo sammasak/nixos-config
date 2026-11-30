@@ -111,10 +111,11 @@ def announce(lock: pathlib.Path) -> None:
 
 @contextlib.contextmanager
 def locks(heavy: bool, waits: list[float]) -> Iterator[None]:
-    """Heavy (unless an ancestor holds it), then light, as pool_merge_check.run takes them."""
-    for lock in (LOCK, LIGHT) if heavy else (LIGHT,):
-        announce(lock)
-    with pmc.held(LOCK, waits) if heavy else contextlib.nullcontext(), pmc.held(LIGHT, waits):
+    """Heavy (unless an ancestor holds it), then light, as pool_merge_check.run takes them, each announced just before."""
+    with contextlib.ExitStack() as held:
+        for lock in (LOCK, LIGHT) if heavy else (LIGHT,):
+            announce(lock)
+            held.enter_context(pmc.held(lock, waits))
         yield
 
 
