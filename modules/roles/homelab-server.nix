@@ -11,25 +11,22 @@
     ../homelab/nixos-rebuild-trigger
   ];
 
-  homelab.dns = {
-    enable = true;
-    tls.enable = true;
+  homelab = {
+    dns = {
+      enable = true;
+      tls.enable = true;
+    };
+    acme.enable = true;
+    ntfy.enable = true;
+
+    # Grants non-interactive control-plane deploy, a deliberate trust choice.
+    # See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
+    nixosRebuildTrigger.enable = true;
   };
 
-  homelab.acme.enable = true;
-
-  homelab.ntfy.enable = true;
-
-  # Grants non-interactive control-plane deploy — a deliberate trust choice.
-  # See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
-  homelab.nixosRebuildTrigger.enable = true;
-
-  # Self-reboot on a hang: no BMC, no remote power path, so the alternative is
-  # walking to the machine. Timeouts are generous on purpose, and not set on the
-  # agent role because acer-swift is the sole worker.
+  # Self-reboot on a hang: no BMC or remote power path. The timeouts are generous on purpose.
+  # Not systemd.watchdog.*: renamed aliases that warn on every evaluation.
   # See vault: homelab/postmortems/2026-08-26-acer-swift-hang-during-lean-pass.md
-  # Canonical names — systemd.watchdog.runtimeTime / .rebootTime are
-  # mkRenamedOptionModule aliases that warn on every evaluation.
   systemd.settings.Manager = {
     RuntimeWatchdogSec = "2min";
     RebootWatchdogSec = "5min";
