@@ -58,7 +58,7 @@ let
   watchdogTopics = lib.unique (
     lib.concatLists (
       lib.filter lib.isList (
-        builtins.split "localhost:${toString config.homelab.ntfy.port}/([A-Za-z0-9_-]+)" (
+        builtins.split "localhost:${toString config.sam.fleet.ntfy.port}/([A-Za-z0-9_-]+)" (
           config.systemd.services.cluster-watchdog.script or ""
         )
       )
