@@ -1,4 +1,4 @@
-# Every host keeps the resource and kernel-hardening floor (kptr_restrict is upstream's default); three seeds prove each predicate can fail.
+# Every host keeps the resource, kernel-hardening and documentation-off floor (kptr_restrict is upstream's default); three seeds prove each predicate can fail.
 { config, lib, ... }:
 let
   hosts = config.flake.nixosConfigurations;
