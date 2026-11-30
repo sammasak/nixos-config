@@ -45,7 +45,7 @@ let
       }
     )
   );
-  # job's target on each host of hs with a `<job>-<host>` listener (fleet.nix's `scraped`). instance and node carry the
+  # one target per host in hs that has a `<job>-<host>` listener (fleet.nix's `scraped`). instance and node carry the
   # host name, as the chart's relabelling did, for the mixin and the dashboards; sleeps marks a host the fleet expects
   # off at times, which ./rules/homelab.yaml (rendered by ./rules/homelab.nix) keys on
   hostTargets =
