@@ -72,7 +72,6 @@ let
         reverse_proxy ${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}
       }
     '';
-    # /v1 alone, as the ingress served
     llm-gateway = ''
       @api path /v1 /v1/*
       handle @api {
