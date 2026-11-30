@@ -41,6 +41,9 @@ nixwork = (ROOT / "scripts/nixwork_run.py").read_text()
 check("--slice={SLICE}" in nixwork and 'SLICE = "system-nixwork.slice"' in nixwork
       and size(nixwork.split("MemoryMax=")[1].split('"')[0]) < (size(work.get("MemoryMax")) or 0),
       "the deploy recipes' unit is in that slice, under a cap below the slice's")
+over = " ".join(P["failing"]["overRam"] or [])
+check("system-nixwork.slice 6400M" in over and "nix-daemon.service" not in over,
+      "the budget counts the slice's cap and not the daemon's inside it, so the 6400M is counted once")
 # nixos-config#353: a client-side evaluation runs in the user slice, which the daemon cap does not hold
 user = P["userSlice"] or {}
 ucap, uswap = size(user.get("MemoryMax")), size(user.get("MemorySwapMax"))

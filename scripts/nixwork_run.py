@@ -4,7 +4,9 @@ builds in (hosts/lenovo-21CB001PMX/configuration.nix), so a deploy's evaluation 
 working sessions share and which killed it there. The unit is started through the deploy user's sudo on this host
 (ssh deploy@127.0.0.1, which only lenovo's key reaches: modules/homelab/deploy-target.nix), so it runs on lenovo only;
 a unit of the system manager is the only way out of user.slice, and `systemd-run --user` cannot leave it. The command
-gets the caller's user, working directory and the variables in ENV, not the whole environment; its stdin, stdout and
+gets the caller's user, working directory and the variables in ENV, not the whole environment: they travel in sudo's
+argv, which the journal logs, so ENV holds no secret (no NIX_CONFIG, the usual home of access-tokens). The command is
+resolved on the caller's PATH, and its arguments reach it as given (--expand-environment=no); its stdin, stdout and
 stderr are the command's. Its exit code is the command's, except 255 when ssh failed or the command died of a signal,
 and non-zero when the unit failed otherwise (an OOM kill); systemd-run's summary on stderr names the result and the
 memory peak. SIGINT, SIGTERM or SIGHUP stops the unit and then ends this process by the same signal, so an interrupted
@@ -14,6 +16,7 @@ deploy does not go on unwatched; a SIGKILL of this process leaves it running. Us
 import os
 import pwd
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -23,7 +26,7 @@ SLICE = "system-nixwork.slice"
 # no swap, as the Justfile's memcap; OOMScoreAdjust takes about half the slice off the deploy's OOM score, so a
 # daemon build of a process above about 1.3 GiB is killed before a 4.5 GiB evaluation
 CAP = ["-p", "MemoryMax=6G", "-p", "MemorySwapMax=0", "-p", "OOMScoreAdjust=-500"]
-ENV = ("PATH", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "NIX_CONFIG", "NIX_SSHOPTS", "NIX_PATH", "TERM")
+ENV = ("PATH", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "NIX_SSHOPTS", "NIX_PATH", "TERM")
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -31,18 +34,26 @@ def main(argv: list[str]) -> int:
     if not argv:
         print("usage: nixwork_run.py COMMAND [ARG...]", file=sys.stderr)
         return 2
+    command = shutil.which(argv[0])
+    if command is None:
+        print(f"nixwork_run: {argv[0]}: not found on PATH", file=sys.stderr)
+        return 127
     unit = f"nixwork-{os.getpid()}"
     remote = ["sudo", "systemd-run", f"--unit={unit}", f"--uid={pwd.getpwuid(os.getuid()).pw_name}",
-              f"--slice={SLICE}", "--pipe", "--wait", "--collect", *CAP, f"--working-directory={os.getcwd()}"]
+              f"--slice={SLICE}", "--pipe", "--wait", "--collect", "--expand-environment=no", *CAP, f"--working-directory={os.getcwd()}"]
     remote += [f"--setenv={k}={os.environ[k]}" for k in ENV if k in os.environ]
-    remote += ["--", *argv]
+    remote += ["--", command, *argv[1:]]
     proc = None
+    pending = []
 
     def stop(signum, _frame):
+        if proc is None:
+            # between the fork and the assignment: stopping now would leave that ssh to start the unit afterwards
+            pending.append(signum)
+            return
         for sig in SIGNALS:
             signal.signal(sig, signal.SIG_IGN)
-        if proc is not None:
-            proc.terminate()
+        proc.terminate()
         try:
             subprocess.run([*SSH, shlex.join(["sudo", "systemctl", "stop", f"{unit}.service"])], timeout=60,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
@@ -55,6 +66,8 @@ def main(argv: list[str]) -> int:
     for sig in SIGNALS:
         signal.signal(sig, stop)
     proc = subprocess.Popen([*SSH, shlex.join(remote)])
+    if pending:
+        stop(pending[0], None)
     rc = proc.wait()
     if rc == 255:
         print(f"nixwork_run: exit 255: ssh to deploy@127.0.0.1 failed (it runs on lenovo only), or the command died of "

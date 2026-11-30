@@ -49,7 +49,8 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # passes).
 # A second deploy of a HOST being deployed is refused at once, recorded
 # result=locked: a flock on $XDG_RUNTIME_DIR/deploy-HOST.lock (every checkout of
-# this user), held by the deploy's processes, so it ends when they die.
+# this user), held by the recipe and its launcher, so it ends when they die; not by deploy-rs in its nixwork unit,
+# so a SIGKILL of the recipe frees the locks while deploy-rs runs on (Ctrl-C stops the unit first).
 # Deploys of other hosts run one at a time: two deploy-rs clients and evaluations do not fit in lenovo's memory
 # (both were killed, exit 137). A second one waits on $XDG_RUNTIME_DIR/deploy.lock
 # from its system checks until the first's deploy-rs returns (the build where the host builds and a pool drain

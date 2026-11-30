@@ -15,6 +15,7 @@ import fcntl
 import json
 import os
 import pwd
+import re
 import pathlib
 import shutil
 import signal
@@ -28,7 +29,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 STUBS = {
-    "bin/systemd-run": 'echo "systemd-run $*" >> "$LOG"; while [ "${1:-}" != nix ]; do shift; done; exec "$@"',
+    "bin/systemd-run": 'echo "systemd-run $*" >> "$LOG"; while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; exec "$@"',
     # `nix run … deploy-rs -- …` is deploy-rs, which prints success over a failed dry activation
     "bin/nix": """echo "nix $*" >> "$LOG"
 case "$*" in
@@ -108,13 +109,14 @@ def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, j
 
 USER = pwd.getpwuid(os.getuid()).pw_name
 NIXWORK = (f"ssh -o StrictHostKeyChecking=yes deploy@127.0.0.1 sudo systemd-run --unit=nixwork-", f" --uid={USER} "
-           "--slice=system-nixwork.slice --pipe --wait --collect -p MemoryMax=6G -p MemorySwapMax=0 "
+           "--slice=system-nixwork.slice --pipe --wait --collect --expand-environment=no -p MemoryMax=6G -p MemorySwapMax=0 "
            "-p OOMScoreAdjust=-500 --working-directory=")
 
 
 def nixwork(log, command):
-    """the log's ssh lines that run COMMAND through nixwork_run.py"""
-    return [l for l in log.splitlines() if l.startswith(NIXWORK[0]) and NIXWORK[1] in l and l.endswith(" -- " + command)]
+    """the log's ssh lines that run COMMAND (nix …) through nixwork_run.py, nix resolved to the caller's"""
+    return [l for l in log.splitlines() if l.startswith(NIXWORK[0]) and NIXWORK[1] in l
+            and re.search(r" -- /\S+/bin/nix " + re.escape(command.removeprefix("nix ")) + "$", l)]
 
 
 rc, out, log = run("deploy")
@@ -125,6 +127,9 @@ check(rc == 0 and len(nixwork(log, "nix run --inputs-from . deploy-rs -- '.#acer
 check(all("--setenv=PATH=" in l and "--setenv=XDG_RUNTIME_DIR=" in l and "--setenv=LOG=" not in l
           for l in nixwork(log, "nix run --inputs-from . deploy-rs -- '.#acer-swift' --skip-checks")),
       "deploy: the unit gets PATH and XDG_RUNTIME_DIR from the caller, not the rest of its environment")
+check(all("NIX_CONFIG" not in l for l in run("deploy", NIX_CONFIG="access-tokens = github.com=fixture")[2].splitlines()
+          if l.startswith(NIXWORK[0])),
+      "deploy: NIX_CONFIG, where access tokens live, is not forwarded into sudo's logged argv")
 
 check("deploy-rs shared=held" in log and "post-deploy shared=free" in log,
       "deploy: the shared lock is held while deploy-rs runs and released before the post-deploy check")
@@ -365,7 +370,11 @@ with tempfile.TemporaryDirectory() as tmp:
     check(r.returncode == 7, f"nixwork_run: the command's exit status is its own ({r.returncode})")
     r = subprocess.run(launcher, env=env, capture_output=True, text=True)
     check(r.returncode == 2 and "usage" in r.stderr, f"nixwork_run: no command is a usage error ({r.returncode})")
-    odd = ["a b", "$(touch pwned)", "'q'", "x;y", "*"]
+    (tmp / "log").write_text("")
+    r = subprocess.run(launcher + ["no-such-command"], env=env, capture_output=True, text=True)
+    check(r.returncode == 127 and "not found on PATH" in r.stderr and "systemd-run" not in (tmp / "log").read_text(),
+          f"nixwork_run: a command not on the caller's PATH is refused before any unit ({r.returncode})")
+    odd = ["a b", "$(touch pwned)", "'q'", "x;y", "*", "${HOME}", "$$"]
     r = subprocess.run(launcher + ["nix", "echo", *odd], env=env, capture_output=True, text=True, cwd=tmp)
     check(r.returncode == 0 and r.stdout == "".join(f"<{a}>" for a in odd) and not (tmp / "pwned").exists(),
           f"nixwork_run: arguments with spaces, quotes and shell syntax arrive as given through ssh ({r.stdout!r})")
