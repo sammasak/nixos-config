@@ -458,13 +458,35 @@ let
       };
     };
 
-    no-suspend = {
-      hosts = lib.mapAttrs (_: h: {
-        inherit (h.config.sam.noSuspend) enable;
-        inherit (h.config.sam.profile) roles;
-        sleep = h.config.environment.etc."systemd/sleep.conf".text;
-        failing = failing h.config;
-      }) hosts;
+    power-roles = {
+      hosts = lib.mapAttrs (
+        _:
+        { config, ... }:
+        let
+          tuning = config.systemd.services.cpu-power-tuning or null;
+        in
+        {
+          inherit (config.sam.profile) roles;
+          noSuspend = config.sam.noSuspend.enable;
+          sleep = config.environment.etc."systemd/sleep.conf".text;
+          watchdog = {
+            runtime = config.systemd.settings.Manager.RuntimeWatchdogSec or null;
+            reboot = config.systemd.settings.Manager.RebootWatchdogSec or null;
+          };
+          desktop = config.sam.desktop.enable;
+          nmApplet = config.programs.nm-applet.enable;
+          powerProfiles = config.services.power-profiles-daemon.enable;
+          upower = config.services.upower.enable;
+          homeWifi = config.networking.networkmanager.ensureProfiles.profiles ? home-wifi;
+          thermal = {
+            inherit (config.sam.thermal) enable platform energyPerformancePreference;
+            thermald = config.services.thermald.enable;
+            thinkfan = config.services.thinkfan.enable;
+            tuning = if tuning == null then null else { inherit (tuning) wantedBy script; };
+          };
+          failing = failing config;
+        }
+      ) hosts;
       seeded = {
         service = failing (
           extend "acer-swift" [
@@ -506,6 +528,19 @@ let
               }
             )
           ]
+        );
+        unitsEdge = failing (
+          extend "acer-swift" [
+            {
+              systemd.units."resume-unit.service" = {
+                text = "";
+                wantedBy = [ "suspend-then-hibernate.target" ];
+              };
+            }
+          ]
+        );
+        sleepScript = failing (
+          extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
         );
         shutdownHook = failing (extend "black-pi" [ { powerManagement.powerDownCommands = "true"; } ]);
         thermalSleeps = failing (

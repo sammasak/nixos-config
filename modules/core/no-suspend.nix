@@ -23,7 +23,7 @@ let
     lib.concatMap
       (
         kind:
-        map (name: "${name}.${kind}") (
+        map (name: if kind == "unit" then name else "${name}.${kind}") (
           lib.attrNames (
             lib.filterAttrs (_: hooked: hooked) (
               lib.modules.mapAttrsOfSubmodule (
@@ -46,6 +46,7 @@ let
         "timer"
         "socket"
         "path"
+        "unit"
       ];
   hookingTargets = lib.attrNames (
     lib.filterAttrs (name: edges: edges != [ ] && lib.elem "${name}.target" sleepTargets) (
@@ -60,62 +61,40 @@ let
       ) options.systemd.targets
     )
   );
+  sleepScripts = lib.filter (lib.hasPrefix "systemd/system-sleep/") (
+    lib.concatMap (d: lib.attrNames d.value) (
+      outsideNixpkgs options.environment.etc.definitionsWithLocations
+    )
+  );
   resumeCommands = lib.filter (d: d.value != "") (
     outsideNixpkgs options.powerManagement.resumeCommands.definitionsWithLocations
   );
   dead =
     hookedUnits
     ++ map (name: "${name}.target") hookingTargets
+    ++ map (name: "environment.etc.${name}") sleepScripts
     ++ lib.optional (resumeCommands != [ ]) "powerManagement.resumeCommands";
-  watchdog = config.sam.hangWatchdog;
-  rebootTimeout = "5min";
 in
 {
-  options.sam.hangWatchdog = {
-    enable = lib.mkEnableOption "the hardware watchdog, so a host whose PID 1 hangs resets itself: the fleet has no BMC or remote power path. See vault: homelab/postmortems/2026-08-26-acer-swift-hang-during-lean-pass.md";
-    timeout = lib.mkOption {
-      type = lib.types.strMatching "([3-9][0-9]|[1-9][0-9]{2,})s|[1-9][0-9]*(min|h)" // {
-        description = ''systemd time span of at least 30s: an integer and one of s, min, h (e.g. "2min")'';
-      };
-      default = "2min";
-      description = ''
-        RuntimeWatchdogSec: how long PID 1 may go without pinging the watchdog before the board resets. Generous on
-        purpose, so a loaded host is not reset. A clean poweroff or halt disarms the watchdog (PID 1 closes it before
-        it execs systemd-shutdown), so a scheduled poweroff is never turned into a reboot; a reboot keeps it armed
-        for RebootWatchdogSec, ${rebootTimeout}. Written to systemd.settings.Manager, not the renamed
-        systemd.watchdog.* aliases, which warn on every evaluation.
-      '';
-    };
-  };
-
   options.sam.noSuspend.enable = lib.mkEnableOption ''
-    refusing every suspend and hibernate in sleep.conf, so logind ignores the lid and the sleep keys.
-    Asserts that no unit edge, sleep target edge or resumeCommands defined outside nixpkgs hangs off a sleep
-    target, which would never run; nixpkgs' own sleep hooks (thinkfan's on a ThinkPad) are not counted
+    refusing suspend and hibernation in sleep.conf, which also refuses hybrid sleep and suspend-then-hibernate, so logind
+    does not act on the lid and the sleep keys. Asserts that nothing defined outside nixpkgs hangs off a sleep target,
+    where it would never run: a unit's wantedBy, requiredBy or upheldBy, a sleep target's wants, requires or upholds, a
+    systemd/system-sleep script or resumeCommands. nixpkgs' own sleep hooks (thinkfan's on a ThinkPad) are not counted,
+    nor are [Install] sections of systemd.packages
   '';
 
-  config = lib.mkMerge [
-    (lib.mkIf config.sam.noSuspend.enable {
-      systemd.sleep.settings.Sleep = {
-        AllowSuspend = false;
-        AllowHibernation = false;
-        AllowHybridSleep = false;
-        AllowSuspendThenHibernate = false;
-      };
+  config = lib.mkIf config.sam.noSuspend.enable {
+    systemd.sleep.settings.Sleep = {
+      AllowSuspend = false;
+      AllowHibernation = false;
+    };
 
-      assertions = [
-        {
-          assertion = dead == [ ];
-          message = "sam.noSuspend: this host never sleeps, so what a module outside nixpkgs hangs off a sleep target never runs (nixpkgs' own hooks are not counted): ${lib.concatStringsSep ", " dead}.";
-        }
-      ];
-    })
-
-    (lib.mkIf watchdog.enable {
-      systemd.settings.Manager = {
-        RuntimeWatchdogSec = watchdog.timeout;
-        RebootWatchdogSec = rebootTimeout;
-      };
-    })
-  ];
+    assertions = [
+      {
+        assertion = dead == [ ];
+        message = "sam.noSuspend: this host never sleeps, so what a module outside nixpkgs hangs off a sleep target never runs (nixpkgs' own hooks are not counted): ${lib.concatStringsSep ", " dead}.";
+      }
+    ];
+  };
 }

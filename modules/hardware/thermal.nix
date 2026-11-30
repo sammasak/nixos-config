@@ -12,6 +12,8 @@ let
 in
 {
   options.sam.thermal = {
+    enable = lib.mkEnableOption "laptop fan and CPU power control: thinkfan or thermald by platform, and the EPP below";
+
     platform = lib.mkOption {
       type = lib.types.enum [
         "thinkpad"
@@ -38,7 +40,7 @@ in
     };
   };
 
-  config = {
+  config = lib.mkIf cfg.enable {
     # thermald is useful on generic Intel laptops, but on ThinkPad platforms
     # it often exits early due to platform checks and provides no control.
     services.thermald.enable = lib.mkIf (cfg.platform == "generic") true;
@@ -46,7 +48,7 @@ in
     assertions = [
       {
         assertion = cfg.energyPerformancePreference == "default" || config.sam.noSuspend.enable;
-        message = "sam.thermal.energyPerformancePreference is applied once at boot, and the kernel resets it across a suspend: set sam.noSuspend.enable, or re-apply it after resume.";
+        message = "sam.thermal.energyPerformancePreference is applied once at boot and nothing applies it again after a resume: set sam.noSuspend.enable, or re-apply it after resume.";
       }
     ];
 
@@ -57,7 +59,6 @@ in
 
       enableStrictShellChecks = true;
       script = ''
-
         applied=0
         for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
           [ -w "$f" ] || continue
@@ -65,7 +66,6 @@ in
           applied=$((applied + 1))
         done
         echo "cpu-power-tuning: EPP ${cfg.energyPerformancePreference} applied to $applied CPU(s)"
-
       '';
     };
 
@@ -92,7 +92,7 @@ in
         }
       ];
 
-      # [ level low high ]: level 0 = fan off, 7 = max, "level auto" = BIOS control.
+      # [ level low high ]: level 0 = fan off, 7 = max, "level full-speed" = the unregulated maximum.
       levels = [
         [
           0
