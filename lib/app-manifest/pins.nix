@@ -1,6 +1,6 @@
-# The app registry (apps/registry.json, written by scripts/app-bump.py), type-checked with its grants applied on any
-# use, so a bad entry fails evaluation, never a deploy. A source is fetched by rev with its narHash, the tree a flake
-# input of that rev gives; a wrong narHash fails the fetch, so the hash cannot drift from the rev.
+# The app registry (apps/registry.json, written by scripts/app-bump.py), type-checked with each app's grant and repo
+# allowlist enforced on any use, so a bad entry fails evaluation, never a deploy. A source is fetched by rev and narHash
+# (the tree a flake input of that rev gives); a wrong narHash fails the fetch, so the hash cannot drift from the rev.
 {
   lib,
   registry ? ../../apps/registry.json,

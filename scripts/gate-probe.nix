@@ -816,14 +816,9 @@ let
             )
           );
         evaluates = x: (builtins.tryEval (builtins.deepSeq x x)).success;
-        collector = extra: [
+        collector = [
           ../modules/homelab/journal-collector.nix
-          {
-            homelab.journalCollector = {
-              enable = true;
-            }
-            // extra;
-          }
+          { homelab.journalCollector.enable = true; }
         ];
       in
       {
@@ -857,7 +852,7 @@ let
           );
           nakedPi = pages (
             extend "naked-pi" (
-              collector { }
+              collector
               ++ [
                 ../modules/homelab/loki.nix
                 { homelab.loki.enable = true; }
@@ -865,9 +860,8 @@ let
             )
           );
           emptyUrl = evaluates (
-            (extend "naked-pi" (collector {
-              ntfyUrl = "";
-            })).systemd.services.journal-collector-failed.script
+            (extend "naked-pi" (collector ++ [ { homelab.failurePages.journal-collector.url = ""; } ]))
+            .systemd.services.journal-collector-failed.script
           );
           ntfyOffHost = failing (
             extend "acer-swift" [

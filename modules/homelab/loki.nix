@@ -32,6 +32,8 @@ let
   inherit (config.sam.fleet) listeners;
 in
 {
+  imports = [ ./failure-pages.nix ];
+
   options.homelab.loki = {
     enable = lib.mkEnableOption "Grafana Loki as a host service";
     listenAddress = lib.mkOption {
@@ -52,12 +54,6 @@ in
       type = lib.types.strMatching "[0-9]+[hdw]";
       default = "72h";
       description = "Default retention, at least 24h (the index period); the two agent telemetry streams and the platform records keep 720h regardless.";
-    };
-    ntfyUrl = lib.mkOption {
-      type = lib.types.strMatching "https?://.+";
-      default = config.sam.fleet.pageUrl;
-      defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
-      description = "ntfy topic URL paged when Loki fails.";
     };
     ruler.enable = lib.mkEnableOption ''
       Loki's ruler on the rules in modules/homelab/monitoring/loki-rules: alerts to sam.fleet.listeners.alertmanager,
@@ -207,7 +203,6 @@ in
     systemd.services.loki = {
       startLimitIntervalSec = 1200;
       startLimitBurst = 3;
-      onFailure = [ "loki-failed.service" ];
       environment.GOMEMLIMIT = "900MiB";
       serviceConfig = {
         # /ready waits out the WAL replay and the ingester's 15 s join; local only, like the collector's probe
@@ -249,14 +244,9 @@ in
       };
     };
 
-    systemd.services.loki-failed = {
-      serviceConfig = {
-        Type = "oneshot";
-        DynamicUser = true;
-      };
-      script = ''
-        ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-all-errors --retry-max-time 60 -H "Priority: high" -d "loki failed on ${config.networking.hostName}" ${lib.escapeShellArg cfg.ntfyUrl}
-      '';
+    homelab.failurePages.loki = {
+      unit = "loki";
+      message = "loki failed on ${config.networking.hostName}";
     };
   };
 }
