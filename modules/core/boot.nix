@@ -22,7 +22,7 @@
       timeout = 3;
       # systemd-boot default: no core/module split to fall out of lockstep on a
       # bootloader bump. A module for another loader sets it false, e.g.
-      # windows-dual-boot.nix (GRUB) and pi-sd-image.nix (extlinux).
+      # hardware/windows-dual-boot.nix (GRUB) and hardware/pi-sd-image.nix (extlinux).
       systemd-boot = {
         enable = lib.mkDefault true;
         configurationLimit = 4;
