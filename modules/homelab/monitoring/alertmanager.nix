@@ -77,139 +77,143 @@ let
       ];
 in
 {
-  services.prometheus.alertmanager = {
-    enable = true;
-    listenAddress = hosts.${config.networking.hostName}.address;
-    inherit (config.sam.fleet.listeners.alertmanager) port;
-    # one instance: no gossip listener on 9094
-    extraFlags = [ "--cluster.listen-address=" ];
-    configuration = {
-      global.resolve_timeout = "5m";
-      route = {
-        group_by = [
-          "namespace"
-          "alertname"
-          "severity"
+  imports = [ ./prometheus.nix ];
+
+  config = lib.mkIf config.homelab.monitoring.server.enable {
+    services.prometheus.alertmanager = {
+      enable = true;
+      listenAddress = hosts.${config.networking.hostName}.address;
+      inherit (config.sam.fleet.listeners.alertmanager) port;
+      # one instance: no gossip listener on 9094
+      extraFlags = [ "--cluster.listen-address=" ];
+      configuration = {
+        global.resolve_timeout = "5m";
+        route = {
+          group_by = [
+            "namespace"
+            "alertname"
+            "severity"
+          ];
+          group_wait = "30s";
+          group_interval = "5m";
+          repeat_interval = "12h";
+          receiver = "ntfy";
+          # Watchdog pages no one: lenovo's cluster-watchdog reads it from /api/v2/alerts
+          routes = [
+            {
+              receiver = "null";
+              matchers = [ ''alertname =~ "Watchdog|HostExpectedOff"'' ];
+            }
+            # a rule's notify="none" keeps it in the alert list and off the phone; so does severity="info"
+            {
+              receiver = "null";
+              matchers = [ ''notify = "none"'' ];
+            }
+            {
+              receiver = "null";
+              matchers = [ ''severity = "info"'' ];
+            }
+            # shipping alerts (rules/shipping.nix) wait for the morning; one firing then is sent when the night ends
+            {
+              receiver = "ntfy";
+              matchers = [ ''team = "shipping"'' ];
+              mute_time_intervals = [ "night" ];
+            }
+          ];
+        };
+        time_intervals = [
+          {
+            name = "night";
+            time_intervals = [ { times = night; } ];
+          }
         ];
-        group_wait = "30s";
-        group_interval = "5m";
-        repeat_interval = "12h";
-        receiver = "ntfy";
-        # Watchdog pages no one: lenovo's cluster-watchdog reads it from /api/v2/alerts
-        routes = [
+        receivers = [
+          { name = "null"; }
           {
-            receiver = "null";
-            matchers = [ ''alertname =~ "Watchdog|HostExpectedOff"'' ];
+            name = "ntfy";
+            webhook_configs = [
+              {
+                # the root URL takes a JSON publish; ntfy admits any LAN source without credentials (fleet.nix public)
+                url = "${ntfy.url}/";
+                send_resolved = true;
+                payload = {
+                  topic = lib.removePrefix "${ntfy.url}/" pageUrl;
+                  title = lib.concatStrings [
+                    "\t"
+                    ''{{ if eq .Status "resolved" }}[RESOLVED]''
+                    ''{{ else }}[{{ or .CommonLabels.severity "warning" | toUpper }}]{{ end }}''
+                    " {{ .CommonLabels.alertname }}"
+                    ''{{ if and (ne .Status "resolved") (gt (len .Alerts) 1) }} ×{{ len .Alerts }}{{ end }}''
+                  ];
+                  tags =
+                    bySeverity "[white_check_mark, green_circle]" "[rotating_light, red_circle]"
+                      "[warning, orange_circle]"
+                      "[information_source]"
+                      "[warning]";
+                  priority = bySeverity "1" "4" "3" "1" "3";
+                  # an empty render goes out as null, no link
+                  click = ''{{ if match "^https?://[[:graph:]]+$" .CommonAnnotations.runbook_url }}{{ .CommonAnnotations.runbook_url }}{{ end }}'';
+                  inherit message;
+                };
+              }
+            ];
           }
-          # a rule's notify="none" keeps it in the alert list and off the phone; so does severity="info"
+        ];
+        inhibit_rules = [
           {
-            receiver = "null";
-            matchers = [ ''notify = "none"'' ];
+            source_matchers = [ "severity = critical" ];
+            target_matchers = [ "severity =~ warning|info" ];
+            equal = [
+              "namespace"
+              "alertname"
+            ];
           }
           {
-            receiver = "null";
-            matchers = [ ''severity = "info"'' ];
+            source_matchers = [ "severity = warning" ];
+            target_matchers = [ "severity = info" ];
+            equal = [
+              "namespace"
+              "alertname"
+            ];
           }
-          # shipping alerts (rules/shipping.nix) wait for the morning; one firing then is sent when the night ends
+          # Planned power-off of a sleeping host (homelab-gitops#188): while HostExpectedOff fires for it
+          # (./rules/homelab.yaml, ./rules/homelab.nix), silence what it causes. With a host that does not sleep down, it does not fire.
+          # 1) anything labelled with that host;
           {
-            receiver = "ntfy";
-            matchers = [ ''team = "shipping"'' ];
-            mute_time_intervals = [ "night" ];
+            source_matchers = hostOff;
+            target_matchers = [ ''node =~ ".+"'' ];
+            equal = [ "node" ];
+          }
+          #    TargetDown carries no node; it leaves the host's targets out itself (./rules/general.yaml).
+          # 2) GpuTelemetryDown is the per-host page for a dead GPU exporter: its TargetDown would say it twice
+          {
+            source_matchers = [ "alertname = GpuTelemetryDown" ];
+            target_matchers = [
+              "alertname = TargetDown"
+              ''job = "nvidia-gpu"''
+            ];
+          }
+          # 3) UnitOOMKilled (Loki's ruler) names the unit NodeOOMKill only counts; NodeOOMKill's for: gives the journal
+          #    line time to arrive, and it still pages when the journal path is down
+          {
+            source_matchers = [ "alertname = UnitOOMKilled" ];
+            target_matchers = [ "alertname = NodeOOMKill" ];
+            equal = [ "node" ];
           }
         ];
       };
-      time_intervals = [
-        {
-          name = "night";
-          time_intervals = [ { times = night; } ];
-        }
-      ];
-      receivers = [
-        { name = "null"; }
-        {
-          name = "ntfy";
-          webhook_configs = [
-            {
-              # the root URL takes a JSON publish; ntfy admits any LAN source without credentials (fleet.nix public)
-              url = "${ntfy.url}/";
-              send_resolved = true;
-              payload = {
-                topic = lib.removePrefix "${ntfy.url}/" pageUrl;
-                title = lib.concatStrings [
-                  "\t"
-                  ''{{ if eq .Status "resolved" }}[RESOLVED]''
-                  ''{{ else }}[{{ or .CommonLabels.severity "warning" | toUpper }}]{{ end }}''
-                  " {{ .CommonLabels.alertname }}"
-                  ''{{ if and (ne .Status "resolved") (gt (len .Alerts) 1) }} ×{{ len .Alerts }}{{ end }}''
-                ];
-                tags =
-                  bySeverity "[white_check_mark, green_circle]" "[rotating_light, red_circle]"
-                    "[warning, orange_circle]"
-                    "[information_source]"
-                    "[warning]";
-                priority = bySeverity "1" "4" "3" "1" "3";
-                # an empty render goes out as null, no link
-                click = ''{{ if match "^https?://[[:graph:]]+$" .CommonAnnotations.runbook_url }}{{ .CommonAnnotations.runbook_url }}{{ end }}'';
-                inherit message;
-              };
-            }
-          ];
-        }
-      ];
-      inhibit_rules = [
-        {
-          source_matchers = [ "severity = critical" ];
-          target_matchers = [ "severity =~ warning|info" ];
-          equal = [
-            "namespace"
-            "alertname"
-          ];
-        }
-        {
-          source_matchers = [ "severity = warning" ];
-          target_matchers = [ "severity = info" ];
-          equal = [
-            "namespace"
-            "alertname"
-          ];
-        }
-        # Planned power-off of a sleeping host (homelab-gitops#188): while HostExpectedOff fires for it
-        # (./rules/homelab.yaml, ./rules/homelab.nix), silence what it causes. With a host that does not sleep down, it does not fire.
-        # 1) anything labelled with that host;
-        {
-          source_matchers = hostOff;
-          target_matchers = [ ''node =~ ".+"'' ];
-          equal = [ "node" ];
-        }
-        #    TargetDown carries no node; it leaves the host's targets out itself (./rules/general.yaml).
-        # 2) GpuTelemetryDown is the per-host page for a dead GPU exporter: its TargetDown would say it twice
-        {
-          source_matchers = [ "alertname = GpuTelemetryDown" ];
-          target_matchers = [
-            "alertname = TargetDown"
-            ''job = "nvidia-gpu"''
-          ];
-        }
-        # 3) UnitOOMKilled (Loki's ruler) names the unit NodeOOMKill only counts; NodeOOMKill's for: gives the journal
-        #    line time to arrive, and it still pages when the journal path is down
-        {
-          source_matchers = [ "alertname = UnitOOMKilled" ];
-          target_matchers = [ "alertname = NodeOOMKill" ];
-          equal = [ "node" ];
-        }
-      ];
     };
-  };
 
-  systemd.services.alertmanager.serviceConfig = {
-    RestartSec = 10;
-    MemoryMax = "64M";
-  };
+    systemd.services.alertmanager.serviceConfig = {
+      RestartSec = 10;
+      MemoryMax = "64M";
+    };
 
-  assertions = [
-    {
-      assertion = lib.elem "--cluster.listen-address=" config.services.prometheus.alertmanager.extraFlags;
-      message = "modules/homelab/monitoring/alertmanager.nix: Alertmanager runs unclustered; rules/alertmanager.yaml leaves out the cluster alerts, so add them back with a second instance.";
-    }
-  ];
+    assertions = [
+      {
+        assertion = lib.elem "--cluster.listen-address=" config.services.prometheus.alertmanager.extraFlags;
+        message = "modules/homelab/monitoring/alertmanager.nix: Alertmanager runs unclustered; rules/alertmanager.yaml leaves out the cluster alerts, so add them back with a second instance.";
+      }
+    ];
+  };
 }
