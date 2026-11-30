@@ -1,26 +1,27 @@
 #!/usr/bin/env python3
-"""`just drv-parity [BASE [HEAD]]`: every host's toplevel drvPath at two git refs (default origin/main as this checkout
-last fetched it, and HEAD), evaluated, no toplevel built, and compared. Exit 0 when every host of either ref has the
-same drvPath at both; 1 when a host differs, is on one side only, or does not evaluate, each named one per line on
-stdout and stderr; 2 when it could not compare (a bad ref or --skip, a ref whose hosts do not list, no lock files).
-`just drv-paths [REF]` prints one ref's `host drvPath` lines on stdout, its summary on stderr.
+"""Every host's toplevel drvPath at two git refs, evaluated (no toplevel built) and compared: the evidence a refactor
+cites that no host changed. Docs: docs/flake-wiring.md, "Proving a refactor moves no host".
 
-Hosts are the ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86). Each ref is
-evaluated in a throwaway worktree at its commit, with its flake.lock as committed (a ref whose lock does not pin every
-input fails, rather than resolve one now). Uncommitted edits and untracked .nix files are never seen and are warned
-about, as are a HEAD that lacks commits of BASE (their changes would show as its own) and two refs naming one commit.
+Usage: drv_parity.py compare [BASE [HEAD]] [--skip HOST]...    BASE origin/main as last fetched, HEAD HEAD
+       drv_parity.py show [REF] [--skip HOST]...               `host drvPath` lines on stdout, the rest on stderr
 
-One nix process per host, under the heavy-work lock, then the light one, as scripts/pool_merge_check.py evaluates a
-host: never beside another heavy job or a push hook's evaluation; listing a tree's hosts, which evaluates no host,
-takes the light one alone. A lock held by another process is named before the wait. The heavy lock is not taken again
-when this process or an ancestor holds it (`flock -o`, heavy-lock, nixos:qa's NIXOS_QA_LOCKED), as pkgs/heavy-lock
-judges it; a host without the lock files is refused. A host whose drvPath this user's eval record
-(scripts/eval_record.py) holds for the ref's tree under this nix (written here, by pool-merge-check or by the flake
-check) is not evaluated again, and each one evaluated here goes into it; two refs with one tree are evaluated once.
-`--skip HOST` leaves a host out on purpose, reported as skipped; a host left out any other way fails.
+Exit status:
+  0  every host of either ref has the same drvPath at both
+  1  a host differs, is on one side only, or does not evaluate (each named on stdout and stderr, with the side and
+     nix's error), or the head's hosts do not list (a flake.lock that does not pin an input among the causes)
+  2  it could not compare: a ref that is not a commit, a --skip naming no host, a base whose hosts do not list, no
+     lock files
 
-Usage: drv_parity.py compare [BASE [HEAD]] [--skip HOST]...
-       drv_parity.py show [REF] [--skip HOST]..."""
+What it does:
+  - Hosts are each ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86).
+  - Each ref is evaluated in a throwaway worktree at its commit, with its flake.lock as committed. Uncommitted edits
+    and untracked .nix files are never seen; with HEAD among the refs, they are warned about.
+  - One nix process per host, under the heavy-work lock and then the light one, as pool_merge_check.py evaluates;
+    listing a tree's hosts takes the light lock alone. A lock another process holds is named before the wait, and
+    one this process or an ancestor holds (`flock -o`, heavy-lock, NIXOS_QA_LOCKED) is not taken again.
+  - A drvPath this user's eval record (eval_record.py) holds for the tree is not evaluated again; each one evaluated
+    here is recorded. Two refs with one tree are evaluated once.
+  - --skip HOST leaves a host out on purpose, said in the summary; a host left out any other way fails."""
 
 from __future__ import annotations
 
@@ -47,8 +48,8 @@ import heavy_lock
 
 LOCK = pmc.LOCK
 LIGHT = pmc.LIGHT
-# pool-merge-check's evaluation, with the committed lock only. Import-from-derivation stays on: every host's evaluation
-# imports Stylix's base16-schemes, so with it off five of the six hosts fail
+# pool-merge-check's evaluation, with the committed lock only. Import-from-derivation stays on, so any IFD is built or
+# substituted during evaluation: the Stylix hosts import base16-schemes through one, and fail to evaluate without it
 EVAL = [*pmc.EVAL, "--no-update-lock-file"]
 
 
@@ -66,12 +67,13 @@ def git(repo: pathlib.Path, *args: str) -> str:
 
 @dataclass
 class Tree:
-    """One git tree, evaluated in its worktree: its host names (empty until listed), each host's drvPath, the hosts that
-    did not evaluate with nix's error, and its evaluations' seconds."""
+    """One git tree, evaluated in its worktree: its host names (empty until listed; error says why a listing failed),
+    each host's drvPath, the hosts that did not evaluate with nix's error, and its evaluations' seconds."""
 
     tree: str
     work: pathlib.Path
     hosts: list[str] = field(default_factory=list)
+    error: str | None = None
     drvs: dict[str, str] = field(default_factory=dict)
     failed: dict[str, str] = field(default_factory=dict)
     seconds: float = 0.0
@@ -111,7 +113,7 @@ def announce(lock: pathlib.Path) -> None:
 
 @contextlib.contextmanager
 def locks(heavy: bool, waits: list[float]) -> Iterator[None]:
-    """Heavy (unless an ancestor holds it), then light, as pool_merge_check.run takes them, each announced just before."""
+    """Heavy (unless an ancestor holds it), then light, as pool_merge_check.run takes them; each holder named first."""
     with contextlib.ExitStack() as held:
         for lock in (LOCK, LIGHT) if heavy else (LIGHT,):
             announce(lock)
@@ -172,7 +174,9 @@ def list_hosts(t: Tree, ref: str) -> None:
     """t's host names, under the light lock alone: no host is evaluated, so a recorded tree waits on no heavy job."""
     names, err, wait = nix_eval(t, False, "nixosConfigurations", "c: builtins.toJSON (builtins.attrNames c)")
     if names is None:
-        raise Refused(f"{ref}: listing nixosConfigurations failed: {err}")
+        t.error = f"listing nixosConfigurations failed: {err}"
+        say(f"{ref}: {t.error}")
+        return
     t.hosts = json.loads(names)
     say(f"{ref}: {len(t.hosts)} host(s) listed in {t.seconds:.0f} s (after {wait:.0f} s waiting for the locks)")
 
@@ -211,15 +215,27 @@ def skipped(skip: set[str]) -> str:
     return f"; skipped by --skip: {' '.join(sorted(skip))}" if skip else ""
 
 
+def unlisted(side: Side) -> int:
+    """A ref whose hosts do not list: said on stdout and stderr, and a failed verdict."""
+    report([f"{side.ref} {side.commit[:12]}: {side.tree.error}"], "hosts that do not list")
+    return 1
+
+
 def compare(base: Side, head: Side, skip: set[str]) -> int:
+    if head.tree.error:
+        return unlisted(head)
     b, h = base.tree, head.tree
     hosts = sorted(set(b.drvs) | set(h.drvs) | set(b.failed) | set(h.failed))
     rows = [("host", f"base {base.ref} {base.commit[:12]}", f"head {head.ref} {head.commit[:12]}", "")]
-    differ, failed = [], []
+    differ: list[str] = []
+    failed: list[str] = []
     for host in hosts:
         was, now = b.drvs.get(host), h.drvs.get(host)
-        if host in b.failed or host in h.failed:
-            failed.append(f"{host}: {b.failed.get(host) or h.failed.get(host)}")
+        errors = {side: t.failed[host] for side, t in (("base", b), ("head", h)) if host in t.failed}
+        if errors:
+            if len(errors) == 2 and errors["base"] == errors["head"]:
+                errors = {"base and head": errors["base"]}
+            failed += [f"{host} ({side}): {e}" for side, e in errors.items()]
             verdict = "failed"
         elif was == now:
             verdict = "same"
@@ -238,6 +254,8 @@ def compare(base: Side, head: Side, skip: set[str]) -> int:
 
 
 def show(side: Side, skip: set[str]) -> int:
+    if side.tree.error:
+        return unlisted(side)
     for host, drv in sorted(side.tree.drvs.items()):
         print(host, drv)
     say(f"{len(side.tree.drvs)} host(s) at {side.ref} {side.commit[:12]}{skipped(skip)}")
@@ -246,12 +264,14 @@ def show(side: Side, skip: set[str]) -> int:
 
 
 def warn_checkout(repo: pathlib.Path, commits: list[tuple[str, str]]) -> None:
-    """What this run cannot see or would misread, said before it evaluates."""
-    if git(repo, "status", "--porcelain", "--untracked-files=no"):
-        say("this checkout has uncommitted edits, which are not compared: commit them, then run it again")
-    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "--", "*.nix").split()
-    if untracked:
-        say(f"untracked .nix files, which no ref holds and so are not compared: {' '.join(untracked)}")
+    """What this run cannot see or would misread, said before it evaluates; the checkout's own state only when it is
+    one of the refs."""
+    if git(repo, "rev-parse", "HEAD") in (c for _, c in commits):
+        if git(repo, "status", "--porcelain", "--untracked-files=no"):
+            say("this checkout has uncommitted edits, which are not compared: commit them, then run it again")
+        untracked = git(repo, "ls-files", "--others", "--exclude-standard", "--", "*.nix").split()
+        if untracked:
+            say(f"untracked .nix files, which no ref holds and so are not compared: {' '.join(untracked)}")
     if len(commits) == 2:
         (base, b), (head, h) = commits
         if b == h:
@@ -264,7 +284,8 @@ def warn_checkout(repo: pathlib.Path, commits: list[tuple[str, str]]) -> None:
 
 def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Side]:
     """Each ref's side with its hosts evaluated, in order: every ref resolved, every distinct tree's host names listed,
-    --skip checked against them, then the drvPaths. Refused when a lock file, a ref, a listing or --skip is wrong."""
+    --skip checked against them, then the drvPaths. Refused when a lock file, a ref, the base's listing or --skip is
+    wrong; a head whose hosts do not list keeps its error, for the verdict."""
     repo = pathlib.Path(git(pathlib.Path.cwd(), "rev-parse", "--show-toplevel"))
     if not (LOCK.exists() and LIGHT.exists()):
         raise Refused(f"refused: it evaluates only under {LOCK} and {LIGHT}, and this host lacks one")
@@ -289,6 +310,10 @@ def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Si
         say(f"{LOCK} is held by this process or an ancestor already: only the light lock is taken")
     for ref, t in trees.values():
         list_hosts(t, ref)
+    if len(sides) == 2 and sides[0].tree.error and sides[0].tree is not sides[1].tree:
+        raise Refused(f"{sides[0].ref} is no base to compare with: {sides[0].tree.error}")
+    if any(t.error for _, t in trees.values()):
+        return sides
     unknown = skip - {h for _, t in trees.values() for h in t.hosts}
     if unknown:
         raise Refused(f"--skip names no host of {' or '.join(refs)}: {' '.join(sorted(unknown))}")
@@ -299,15 +324,16 @@ def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Si
 
 @contextlib.contextmanager
 def signals_exit() -> Iterator[None]:
-    """A TERM (a slot stopped) or HUP (a closed terminal) unwinds like an exit, so the worktrees are removed; a second
-    one is ignored until they are. The previous handlers are back afterwards."""
+    """A TERM (a slot stopped), HUP (a closed terminal) or INT (Ctrl-C) unwinds like an exit, so the worktrees are
+    removed; a second one is ignored until they are. The previous handlers are back afterwards."""
+    sigs = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
     def leave(signum: int, _frame: object) -> None:
-        for sig in (signal.SIGTERM, signal.SIGHUP):
+        for sig in sigs:
             signal.signal(sig, signal.SIG_IGN)
         sys.exit(128 + signum)
 
-    before = {sig: signal.signal(sig, leave) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    before = {sig: signal.signal(sig, leave) for sig in sigs}
     try:
         yield
     finally:
