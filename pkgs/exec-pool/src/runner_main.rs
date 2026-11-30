@@ -152,6 +152,35 @@ fn systemctl(verb: &str, unit: &str) -> Result<(), String> {
     }
 }
 
+/// The main process's exit status of `unit`'s last run, as `systemctl show` prints it.
+fn main_status(unit: &str) -> Result<String, String> {
+    let out = Command::new("systemctl")
+        .args(["show", "-p", "ExecMainStatus", "--value", unit])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("systemctl: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(format!(
+            "systemctl show {unit}: {} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// A reset that ran to its end with `status`: anything but 0 is a refusal its unit counts as a success.
+fn reset_status(unit: &str, status: &str) -> Result<(), String> {
+    if status == "0" {
+        Ok(())
+    } else {
+        Err(format!(
+            "{unit}: refused with exit status {status:?}; its journal says why"
+        ))
+    }
+}
+
 /// `systemctl start` of the oneshot helper, which returns once the helper has run, as a child to wait on.
 fn spawn_start(unit: &str) -> Result<Child, String> {
     Command::new("systemctl")
@@ -302,11 +331,13 @@ impl Runner {
         false
     }
 
-    /// `dev-env-reset@<slot>`, tried [`RESET_TRIES`] times; the last refusal.
+    /// `dev-env-reset@<slot>`, tried [`RESET_TRIES`] times; the last refusal. Its refusal for a running agent ends
+    /// the unit inactive, not failed, by its `SuccessExitStatus`, so a start that succeeded is read back by its main
+    /// status.
     fn reset(unit: &str) -> Result<(), String> {
         let mut last = String::new();
         for try_ in 1..=RESET_TRIES {
-            match systemctl("start", unit) {
+            match systemctl("start", unit).and_then(|()| reset_status(unit, &main_status(unit)?)) {
                 Ok(()) => return Ok(()),
                 Err(e) => last = e,
             }
@@ -3075,6 +3106,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reset_that_ended_in_a_nonzero_success_status_is_a_refusal() {
+        let unit = "dev-env-reset@pool1.service";
+        assert_eq!(reset_status(unit, "0"), Ok(()));
+        for status in ["75", "1", ""] {
+            assert!(
+                reset_status(unit, status).is_err_and(|e| e.contains(status)),
+                "{status}"
+            );
+        }
+    }
 
     #[test]
     fn a_memory_kill_is_counted_while_the_run_goes_on_and_once() {

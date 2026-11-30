@@ -257,6 +257,7 @@ let
     ) instances}
     exec {prepareLock}>&-
   '';
+  resetExitAgentRunning = 75;
   # its own process, so the ERR trap marks any failed step: inside an if condition bash would ignore it
   resetSteps = pkgs.writeShellScript "dev-env-reset-steps" ''
     rc=0
@@ -1133,7 +1134,13 @@ in
       # its agent runs or a clone in it holds work that is not pushed (retire it to discard that on purpose).
       systemd.services."dev-env-reset@" = {
         description = "Reset developer environment %i to a fresh home";
-        serviceConfig.Type = "oneshot";
+        # a refusal for a running agent ends the unit inactive, not failed: a deploy restarts the slots' runners,
+        # whose resets race the agent, and the post-deploy check fails a host with a failed unit. Any other exit still
+        # fails it.
+        serviceConfig = {
+          Type = "oneshot";
+          SuccessExitStatus = toString resetExitAgentRunning;
+        };
         scriptArgs = "%i";
         path = [
           pkgs.coreutils
@@ -1156,7 +1163,7 @@ in
               case $a in claude | codex | */claude | */codex | */.claude-wrapped | */.codex-wrapped | *claude-code*/cli.js) echo "$pid"; break ;; esac
             done
           done) || true
-          [[ -z $busy ]] || { echo "$n: an agent is running (pids ''${busy//$'\n'/ }); not reset" >&2; exit 1; }
+          [[ -z $busy ]] || { echo "$n: an agent is running (pids ''${busy//$'\n'/ }); not reset" >&2; exit ${toString resetExitAgentRunning}; }
           scratch=()
           case $n in
             ${lib.concatMapStrings (w: "${w.name}) scratch=(${lib.escapeShellArgs w.scratch}) ;;
