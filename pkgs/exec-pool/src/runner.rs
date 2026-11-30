@@ -59,10 +59,10 @@ pub fn oom_victims(kmsg: &str, cgroup: &str) -> Vec<String> {
         let ours = field("task_memcg=").is_some_and(|m| {
             m == cgroup || m.strip_prefix(cgroup).is_some_and(|r| r.starts_with('/'))
         });
-        if let (true, Some(task)) = (ours, field("task=")) {
-            if !names.iter().any(|n| n == task) {
-                names.push(task.to_owned());
-            }
+        if let (true, Some(task)) = (ours, field("task="))
+            && !names.iter().any(|n| n == task)
+        {
+            names.push(task.to_owned());
         }
     }
     names
