@@ -1613,8 +1613,8 @@ let
             exit
           fi
         done < <(tail -n 50 "$green" 2>/dev/null || true)
-        # Every other push gets the fast set and owes the full gate: the scheduled gate runs it on main, `just full-gate`
-        # on a branch. The record's result=owed is never a pass to deferred-checks.py, and no green tree is recorded.
+        # Every other push gets the fast set and the push gates of the tests naming a changed path, and owes the full gate:
+        # the scheduled gate runs it on main, `just full-gate` on a branch. result=owed is never a pass, nor a green tree.
         trim "$gitdir/nixos-qa-times" 2000
         t=$SECONDS
         ${run pushLints}
@@ -1637,10 +1637,18 @@ let
         fi
         ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r sha="$(git rev-parse --short HEAD)"
         [ "$r" != fail ] || { echo "nixos-qa: ${pushEval.name} failed for $(git rev-parse HEAD)" >&2; exit 1; }
-        if [ -n "$base" ] && tests_read=$(git diff --no-renames --name-only "$base" HEAD -- | grep -rlF -f - --include='test-*' scripts); then
-          mapfile -t read_by <<<"$tests_read"
-          echo "nixos-qa: $(git rev-parse --short HEAD) changes files read by ''${read_by[*]}: those tests"
-          ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
+        changed=
+        [ -z "$base" ] || changed=$(git diff --no-renames --name-only "$base" HEAD --)
+        if [ -n "$changed" ]; then
+          read_rc=0 tests_read=
+          [ ! -d scripts ] || tests_read=$(grep -rlF -f - --include='test-*' scripts <<<"$changed") || read_rc=$?
+          [ "$read_rc" -le 1 ] || { echo "nixos-qa: grep exited $read_rc reading scripts/test-* for the changed paths" >&2; exit 1; }
+          mapfile -t read_by < <(printf '%s\n' "$tests_read" "$changed" | grep -xE 'scripts/test-[^/]+' | sort -u \
+            | while read -r f; do [ ! -e "$f" ] || echo "$f"; done)
+          if [ "''${#read_by[@]}" -gt 0 ]; then
+            echo "nixos-qa: $(git rev-parse --short HEAD) changes or names a file of ''${read_by[*]}: their push gates"
+            ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
+          fi
         fi
         echo "nixos-qa: full QA not run for $(git rev-parse HEAD), owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
         PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean

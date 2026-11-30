@@ -291,7 +291,15 @@ with tempfile.TemporaryDirectory() as t:
     cr = commit({"scripts/test-mods.py": "open('modules/m.nix')\n", "modules/m.nix": "m\n"}, "a module a test reads")
     case("CR a code file a test names: the fast set, then that test, a flake check's test owed", cr,
          "FAST+--unrun-owed scripts/test-mods.py")
+    records.write_text("")
     case("CRf that test failing fails the push", cr, "FAST+--unrun-owed scripts/test-mods.py(rc=1)", DOC_RC="1")
+    check("result=owed" not in records.read_text(), "CRf a push its test failed records no owed gate")
+    git("switch", "-qc", "test-only", base)
+    case("CT a change to a test alone runs its push gate", commit({"scripts/test-keys.py": "open('docs/keys.md') or 1\n"}, "test"),
+         "FAST+--unrun-owed scripts/test-keys.py")
+    git("rm", "-q", "scripts/test-keys.py")
+    git("commit", "-qm", "drop the test")
+    case("CTd a deleted test is handed over to nothing", git("rev-parse", "HEAD"), "FAST")
     git("switch", "-q", "--orphan", "nomb")
     case("SGm no merge-base with origin/main: the changed paths are unknown, so the ruff lint runs on every package",
          commit({"flake.nix": "m\n"}, "unrelated history"), "FAST+RUFF")
