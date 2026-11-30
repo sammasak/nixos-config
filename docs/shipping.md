@@ -111,8 +111,10 @@ Every threshold, window, `for` duration, the quiet hours and the parked repos ar
 is tuned by (`tunedBy`), and the dashboard's **Policy signals** row shows the setting beside that metric's current
 reading. Change a value with a PR that quotes that row: the reading, over what period, and why the new value fits it.
 The rules are generated from the file (`modules/homelab/monitoring/rules/shipping.nix`). The flake check
-`shipping-rules` fails if a rule, panel or `tunedBy` names a metric the collector does not emit. Its promtool tests
-size their inputs from the policy, so a changed value needs no test edit.
+`shipping-rules` fails if a rule, panel or `tunedBy` names a metric the collector does not emit. Its promtool cases
+(`modules/homelab/monitoring/rules/tests/shipping/`) are sized for the collector host and the 24 policy values pinned
+in `sizedFor` (`flake-modules/shipping-check.nix`): a changed policy value fails evaluation, naming it, so a tuning PR
+edits the value, the cases and `sizedFor` together.
 
 ## Navigation
 
