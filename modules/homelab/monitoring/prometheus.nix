@@ -10,10 +10,12 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) hosts;
+  inherit (config.sam.fleet) hosts listeners;
   cfg = config.services.prometheus;
-  address = hosts.${config.networking.hostName}.address;
+  me = config.networking.hostName;
+  address = hosts.${me}.address;
   at = port: "${address}:${toString port}";
+  hostPort = e: "${hosts.${e.host}.address}:${toString e.port}";
   static = job: targets: {
     job_name = job;
     static_configs = [ { inherit targets; } ];
@@ -28,9 +30,7 @@ let
       import ../../../pkgs/llm-bench/rules.nix {
         inherit lib;
         hosts = lib.attrNames hosts;
-        results = lib.mapAttrs (f: _: lib.importJSON (scorecard + "/${f}")) (
-          lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".json" f) (builtins.readDir scorecard)
-        );
+        results = (import ./dashboards.nix { inherit lib hosts; }).jsonFiles scorecard;
       }
     )
   );
@@ -44,7 +44,18 @@ let
       }
     )
   );
-  gpuHosts = lib.filterAttrs (_: h: h.gpu == "nvidia") hosts;
+  # instance and node carry the host name, as the chart's relabelling did, for the mixin and the dashboards;
+  # sleeps marks a host the fleet expects off at times, which ./rules/homelab.yaml (rendered by ./rules/homelab.nix) keys on
+  hostTargets =
+    job: hs:
+    lib.mapAttrsToList (name: h: {
+      targets = [ (hostPort listeners."${job}-${name}") ];
+      labels = {
+        instance = name;
+        node = name;
+      }
+      // lib.optionalAttrs h.sleeps { sleeps = "true"; };
+    }) (lib.filterAttrs (name: _: listeners ? "${job}-${name}") hs);
   blackbox = cfg.exporters.blackbox;
   # the public names as a browser reaches them, through Caddy on acer. Authentik's Postgres has no exporter, so a
   # dead Postgres shows as AppDown on auth.
@@ -80,7 +91,6 @@ let
       }
     ];
   };
-  me = config.networking.hostName;
   # every inside name black-pi may reach, ntfy's too, as adguardhome.nix answers them. Left out: a udp port, a host
   # that sleeps (off by design; HostExpectedOff covers it), and a listener whose firewall admits other hosts only
   insideNames = lib.filterAttrs (
@@ -101,7 +111,7 @@ let
         && p.interface == null
       ) config.sam.fleet.public
     )
-  ) (config.sam.fleet.listeners // { inherit (config.sam.fleet) ntfy; });
+  ) (listeners // { inherit (config.sam.fleet) ntfy; });
   https = codes: {
     prober = "http";
     timeout = "10s";
@@ -147,7 +157,7 @@ in
             prober = "dns";
             timeout = "5s";
             dns = {
-              query_name = config.sam.fleet.listeners.prometheus.dnsName;
+              query_name = listeners.prometheus.dnsName;
               # the default is ANY, which 1.1.1.1 refuses (NOTIMP)
               query_type = "A";
               transport_protocol = "udp";
@@ -175,7 +185,7 @@ in
   services.prometheus = {
     enable = true;
     listenAddress = address;
-    inherit (config.sam.fleet.listeners.prometheus) port;
+    inherit (listeners.prometheus) port;
     retentionTime = "15d";
     extraFlags = [
       # the 15 d projection is 0.8 to 1.1 GB; the cap keeps the SD card's 3 GB root floor with Loki
@@ -188,7 +198,7 @@ in
       global = {
         scrape_interval = "30s";
         evaluation_interval = "30s";
-        external_labels.prometheus = config.networking.hostName;
+        external_labels.prometheus = me;
       };
       # keeps the remote-write names, e.g. claude_code_cost_usage_USD_total
       otlp.translation_strategy = "UnderscoreEscapingWithSuffixes";
@@ -209,12 +219,10 @@ in
         shipping
       ];
       alerting.alertmanagers = [
-        { static_configs = [ { targets = [ (at config.services.prometheus.alertmanager.port) ]; } ]; }
+        { static_configs = [ { targets = [ (at cfg.alertmanager.port) ]; } ]; }
       ];
       scrape_configs = [
         {
-          # instance and node carry the host name, as the chart's relabelling did, for the mixin and the dashboards;
-          # sleeps marks a host the fleet expects off at times, which ./rules/homelab.yaml (rendered by ./rules/homelab.nix) keys on
           job_name = "node-exporter";
           scrape_timeout = "30s";
           # five unit_state series per unit, one of them failed: the rest would add thousands for no panel
@@ -228,37 +236,23 @@ in
               action = "drop";
             }
           ];
-          static_configs = lib.mapAttrsToList (name: h: {
-            targets = [ "${h.address}:${toString cfg.exporters.node.port}" ];
-            labels = {
-              instance = name;
-              node = name;
-            }
-            // lib.optionalAttrs h.sleeps { sleeps = "true"; };
-          }) hosts;
+          static_configs = hostTargets "node-exporter" hosts;
         }
         {
           # 10 s: a GPU's load changes within seconds; one board is about 15 series
           job_name = "nvidia-gpu";
           scrape_interval = "10s";
           scrape_timeout = "8s";
-          static_configs = lib.mapAttrsToList (name: h: {
-            targets = [ "${h.address}:${toString cfg.exporters.nvidia-gpu.port}" ];
-            labels = {
-              instance = name;
-              node = name;
-            }
-            // lib.optionalAttrs h.sleeps { sleeps = "true"; };
-          }) gpuHosts;
+          static_configs = hostTargets "nvidia-gpu" hosts;
         }
         (static "prometheus" [ (at cfg.port) ])
         (static "alertmanager" [ (at cfg.alertmanager.port) ])
         (static "grafana" [ (at config.services.grafana.settings.server.http_port) ])
         (static "loki" [ (at config.homelab.loki.port) ])
-        # the admin listener, /metrics beside /status (modules/homelab/llm-gateway.toml)
-        (static "llm-gateway" [ "${hosts.acer-swift.address}:9091" ])
-        (static "alloy-otlp" [ "${hosts.acer-swift.address}:12346" ])
-        (static "caddy" [ (lib.removePrefix "http://" config.sam.fleet.edgeMetrics.url) ])
+        # /metrics beside /status (modules/homelab/llm-gateway.toml)
+        (static "llm-gateway" [ (hostPort listeners.gateway-admin) ])
+        (static "alloy-otlp" [ (hostPort listeners.alloy-http) ])
+        (static "caddy" [ (hostPort listeners.edge-metrics) ])
       ]
       # Authentik's loopback listeners, through the edge's metrics site (edge.nix). The embedded outpost labels its
       # request histogram with the client's HTTP method, so any client could add series: no panel reads that family,
@@ -269,7 +263,7 @@ in
             job_name = "authentik-${part}";
             metrics_path = "/authentik/${part}/metrics";
             static_configs = [
-              { targets = [ (lib.removePrefix "http://" config.sam.fleet.edgeMetrics.url) ]; }
+              { targets = [ (hostPort listeners.edge-metrics) ]; }
             ];
             sample_limit = 20000;
             metric_relabel_configs = [

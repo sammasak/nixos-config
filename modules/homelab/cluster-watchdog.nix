@@ -7,7 +7,7 @@
 }:
 
 let
-  ntfyUrl = "http://localhost:${toString config.homelab.ntfy.port}/homelab-watchdog";
+  ntfyUrl = "http://localhost:${toString config.sam.fleet.ntfy.port}/homelab-watchdog";
   blackPi = config.sam.fleet.hosts.black-pi.address;
   prometheus = "http://${blackPi}:9090";
   alertmanager = "http://${blackPi}:9093";
