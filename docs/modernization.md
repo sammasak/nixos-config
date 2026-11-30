@@ -11,29 +11,34 @@ counts, the host evaluation times and the plan are this session's. What each rev
 inferred is listed under "Coverage" at the end. No toplevel was built; the six toplevel drvPaths were evaluated one at a
 time (section 5).
 
-Grade scale: 9 or more means "approve unchanged"; eight units reach it today. Host names are short: lenovo, acer, msi,
+Grade scale: 9 or more means "approve unchanged"; six units reach it today. Host names are short: lenovo, acer, msi,
 asus, black-pi, naked-pi. "all" means imported through `modules/roles/base.nix` or
 `flake-modules/nixos-configurations.nix`. CAREFUL marks DNS/AdGuard on lenovo, secrets, firewall rules or stateful data.
 
-Summary: 175 units graded; mean 6.8. Grades: 4 (2 units), 5 (18), 6 (48), 7 (64), 8 (35), 9 (8:
-flake-modules/systems.nix, flake-modules/templates.nix, flake-modules/flake-parts-modules.nix, modules/programs/cli/tui,
-modules/programs/gui/viewers from the inventory; modules/core/resource-hygiene.nix, modules/homelab/nav-metrics.nix,
-modules/homelab/shunt-metrics.nix from PR reviews). Lowest: hosts/asus-b460m/ and modules/desktop/common/scripts/ (4
+Summary: 176 units, 175 graded (flake-modules/x86-check.nix, added by PR 1016, has per-criterion grades only); mean 6.7.
+Grades: 4 (2 units), 5 (18), 6 (50), 7 (64), 8 (35), 9 (6: flake-modules/systems.nix, flake-modules/templates.nix,
+flake-modules/flake-parts-modules.nix, modules/programs/cli/tui, modules/programs/gui/viewers from the inventory;
+modules/core/resource-hygiene.nix from a PR review). Lowest: hosts/asus-b460m/ and modules/desktop/common/scripts/ (4
 each). Done when every row reads 9 or more on an independent review of its current head.
 
-Running count, 30 Nov 2026: rows at 9 or more: 3 of 175 (modules/core/resource-hygiene.nix from PR 1014's review;
-modules/homelab/nav-metrics.nix and modules/homelab/shunt-metrics.nix from PR 1017's). A row's grade comes only from an
-independent whole-unit review of the merged head, taken from the table that a #295 PR review ends with; the inventory
-grades above do not count.
+Running count, 30 Nov 2026: rows at 9 or more: 1 of 176 (modules/core/resource-hygiene.nix, PR 1014's review: overall 9,
+no criterion under 8). A row counts only when a whole-unit review states an overall grade of 9 or more and no criterion
+is under 8; per-criterion grades with no stated overall count nothing until a review states one (pending:
+modules/homelab/nav-metrics.nix, modules/homelab/shunt-metrics.nix and the PR 1016 check files). A row's grade comes
+only from an independent whole-unit review of the merged head, taken from the table that a #295 PR review ends with; the
+inventory grades above do not count.
 
 Whole-unit reviews of the four grade-4 units (#295 comments 7276135394, 7276227389, 7276248950, 7276426767) set
 modules/workers/default.nix to 5 and flake-modules/shipping-check.nix to 7, and kept modules/desktop/common/scripts/ at
-4; hosts/asus-b460m/ keeps 4, its 5/10 being provisional. Eight #295 PRs merged (995, 999, 1000, 1001, 1002, 1003, 1014,
-1017). The reviews of #999, #1000, #1014 and #1017 graded the units they touched, section 1 carries those grades, and
-every unit under 9 names the plan row that takes it there. #995, #1001, #1002 and #1003 carried no whole-unit table:
+4; hosts/asus-b460m/ keeps 4, its 5/10 being provisional. Nine #295 PRs merged (995, 999, 1000, 1001, 1002, 1003, 1014,
+1016, 1017). The reviews of #999, #1000 and #1014 graded the units they touched with a stated overall, section 1 carries
+those grades, and every unit under 9 names the plan row that takes it there; #1017's table states no overall, so
+nav-metrics.nix and shunt-metrics.nix are pending. #995, #1001, #1002 and #1003 carried no whole-unit table:
 claude-code/ takes its grade from #999's review, shipping-check from #295 comment 7276426767, prometheus.nix and
 dashboards.nix from the coordinator's figures, and the two units of #1003 (with modules/roles/laptop.nix, A4's other
-half) keep theirs until row A22.
+half) keep theirs until row A22. PR 1016's review (comment 7278224879, head 4f7f5a76) grades the flake-modules check
+files per criterion with no overall: their rows keep the inventory grade, marked "overall not stated", until the next
+whole-unit review of flake-modules states one.
 
 Comment lines (tracked .nix and .py files), 30 Nov 2026 at main `9e422031`: 3094 (2353 in .nix, 741 in .py), from
 brief 292's "Enforcement baseline totals" comment on #295. "The enforcement PR" below is PR 1008, brief 292's PR (not
@@ -64,7 +69,7 @@ and names its plan rows).
 | modules/core/network.nix | 171 | hostname, NM, firewall rendering and audit | all | 0 | 6 | CAREFUL firewall. Audit regex-parses rendered extraCommands (:42-57); comment at :104 will go stale; SSH port written in services.nix, fleet.nix and here |
 | modules/core/packages.nix | 83 | system package set | all | 0 | 6 | Lists split around `just` only to keep drvPaths (:49-51); `git` duplicates `programs.git.enable`; about 15 desktop tools gated here, not in modules/desktop |
 | modules/core/power-schedule.nix | 190 | Wake-on-LAN waker, poweroff, night throttle | all; active lenovo, msi, asus, acer | 3 | 7 | Custom `wol-<nic>` unit beside upstream `networking.interfaces.<if>.wakeOnLan` it also sets; unit prefix re-derived in gaming.nix:80; three behaviours in one file |
-| modules/core/resource-hygiene.nix | 36 | zram, journald, oomd, sysctl | all | 0 | 9 | DONE. Whole-unit review on PR 1014's head a1a62273 (comment 7277375104): 9/9/9/8/9. Gone: the plain `SystemMaxUse` rf-lab had to force, the restating comment. Left, not blocking: several concerns with no enable option; black-pi's now-redundant `mkForce "200M"` (A21) |
+| modules/core/resource-hygiene.nix | 36 | zram, journald, oomd, sysctl | all | 0 | 9 | DONE, counts. Whole-unit review on PR 1014's head a1a62273 (comment 7277375104): 9/9/9/8/9. Gone: the plain `SystemMaxUse` rf-lab had to force, the restating comment. Left, not blocking: several concerns with no enable option; black-pi's now-redundant `mkForce "200M"` (A21) |
 | modules/core/services.nix | 61 | sshd hardening plus desktop services | all | 0 | 6 | Desktop services (pipewire, blueman, gvfs) in core behind `sam.desktop.enable`; `ports = [ 22 ]` and `PubkeyAuthentication` restate defaults |
 | modules/core/sops.nix | 80 | per-machine operator secrets | all; enabled lenovo, black-pi, acer, msi, asus | 1 | 8 | CAREFUL secrets. Reads `services.devEnvironments` without importing modules/workers; long comments that belong in secrets/.sops.yaml |
 | modules/core/ssh-known-hosts.nix | 86 | pinned host keys, StrictHostKeyChecking | all, guests | 0 | 7 | A NixOS module imports flake-modules/hosts.nix (:23), a layering inversion; regex parsing of known_hosts; fragile mkOrder/mkAfter on `extraConfig` |
@@ -123,8 +128,8 @@ and names its plan rows).
 | modules/homelab/journal-collector.nix + journal-metrics.nix | 373 | Alloy journal to Loki, delivery counters | lenovo, acer, msi, asus, black-pi | 4 | 6 | Whole-unit review on PR 1000's head 896f71ee (comment 7275259867): 8/5/6/6/6. Gone: the `homelab.ntfy.port` read. Left: 24-line header essay, journal-metrics' node-exporter dependency only asserted, lenovo's alloy swap cap in its host file (B23); regex-scrapes cluster-watchdog's script (journal-collector.nix:57-66, B22); 12345 twice (B2); imported and enabled by hand on 5 hosts (B11) |
 | modules/homelab/loki.nix | 262 | Loki via upstream services.loki | black-pi | 6 | 7 | CAREFUL state (schema periods). `port` redundant with sam.fleet.loki.port (asserted equal) yet read by prometheus.nix and grafana.nix; `ntfyUrl` never set; repeated OnFailure pager; hand-rolled retention parser |
 | modules/homelab/native-otel-relay.nix | 157 | credential-isolated OTLP nginx relay | all import; active lenovo, acer, msi, asus | 0 | 6 | CAREFUL secrets: `LoadCredential` hard-codes /run/secrets path instead of `sops.secrets.*.path`; gated on `sam.profile.nativeOtel`; heredoc nginx config |
-| modules/homelab/nav-metrics.nix | 129 | transcript nav counts to textfile | lenovo, acer, msi, asus | 1 | 9 | DONE. Whole-unit review on PR 1017's head dec51f7c (comment 7278056332): 10/9/9/8/9. Gone: active on import (now `homelab.navMetrics.enable`, default true), the unit layout copied per unit. Follow-ups, not blocking: no check sets the option false (B24); its `collector` shape differs from shunt-metrics' (B25); the textfile helper (C2b) |
-| modules/homelab/shunt-metrics.nix | 173 | shunt hook decisions to textfile | imported lenovo, acer, msi, asus; on lenovo, acer | 1 | 9 | DONE. Whole-unit review on PR 1017's head dec51f7c (comment 7278056332): 10/9/9/8/9. Gone: the ticket narrative, the per-unit serviceConfig copies. Follow-ups, not blocking: `sandboxed` holds more than sandbox keys (B25); the textfile helper (C2b) |
+| modules/homelab/nav-metrics.nix | 129 | transcript nav counts to textfile | lenovo, acer, msi, asus | 1 | 6 | Pending: PR 1017's review (comment 7278056332, head dec51f7c) gives 10/9/9/8/9 per criterion and states no overall, so the row keeps its inventory grade and does not count until a whole-unit review states one. Gone: active on import (now `homelab.navMetrics.enable`, default true), the unit layout copied per unit. Follow-ups: no check sets the option false (B24); its `collector` shape differs from shunt-metrics' (B25); the textfile helper (C2b) |
+| modules/homelab/shunt-metrics.nix | 173 | shunt hook decisions to textfile | imported lenovo, acer, msi, asus; on lenovo, acer | 1 | 6 | Pending: PR 1017's review (comment 7278056332, head dec51f7c) gives 10/9/9/8/9 per criterion and states no overall, so the row keeps its inventory grade and does not count until a whole-unit review states one. Gone: the ticket narrative, the per-unit serviceConfig copies. Follow-ups: `sandboxed` holds more than sandbox keys (B25); the textfile helper (C2b) |
 | modules/homelab/shipping-metrics.nix | 76 | GitHub/Loki shipping metrics | lenovo | 0 | 7 | Active on import, pinned by assertion; `--deploy-repo nixos-config` hard-coded; another hand-rolled textfile collector |
 | modules/homelab/ollama-host.nix (+ .sh) | 185 | Ollama tuning, power cap, pinned pulls | acer, msi, asus | 5 | 6 | Single-host options (`gpuPowerLimit`, `modelDigests` asus only, `promptCacheMiB` never set); mkForce over upstream model loader (:131) |
 | modules/homelab/paddock.nix | 186 | Paddock GPU MoE server | asus | 4 | 6 | asus facts in a reusable-looking module; shutdown unit name by splitting hostName; ad-hoc migration in pre-start |
@@ -237,27 +242,28 @@ and names its plan rows).
 | flake-modules/rf-hwsim-test.nix | 13 | QEMU proof package | outputs | 0 | 8 | Named "test", is a package |
 | flake-modules/rf-beacons-rs.nix | 69 | rf-beacons-rs package, parity check | checks | 0 | 7 | Package recipe outside pkgs/; `find \| head -1` install; issue narrative |
 | flake-modules/llm-bench.nix | 307 | llm-bench package and two checks | checks | 0 | 6 | Package and unrelated checks in one file; inline Python heredoc |
-| flake-modules/nixos-textfile-check.nix | 17 | textfile writer parity | checks | 0 | 8 | Shared x86 scaffold |
-| flake-modules/alert-investigations-check.nix | 18 | alert trigger test | checks | 0 | 8 | Shared x86 scaffold |
-| flake-modules/monitoring-baseline-check.nix | 22 | baseline script lint and test | checks | 0 | 7 | Repeats the ruff/mypy/python scaffold |
-| flake-modules/exec-pool-push-filter-check.nix | 28 | push filter through Caddy | checks | 0 | 7 | Runs Python without `-I` unlike siblings |
-| flake-modules/authentik-backup-check.nix | 33 | cross-host backup wiring | checks | 0 | 7 | `hasInfix` on script text |
-| flake-modules/journal-metrics-check.nix | 42 | journal-metrics units, script | checks | 0 | 7 | Python scaffold duplicated |
-| flake-modules/backup-metrics-check.nix | 43 | backup-metrics units, script | checks | 0 | 7 | Unit list hand-kept against modules |
-| flake-modules/backup-metrics-vm-check.nix | 77 | backup-metrics VM | checks | 0 | 7 | 37-line Python test in Nix |
+| flake-modules/nixos-textfile-check.nix | 13 | textfile writer parity | checks | 0 | 8 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: none |
+| flake-modules/alert-investigations-check.nix | 12 | alert trigger test | checks | 0 | 8 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: none |
+| flake-modules/monitoring-baseline-check.nix | 4 | baseline script lint and test | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/10/9/9. Gone: its own x86 guard and scaffold (C8). Left: the name written three times (attribute key, `pythonCheck` name, `scripts` key) |
+| flake-modules/exec-pool-push-filter-check.nix | 23 | push filter through Caddy | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: none |
+| flake-modules/authentik-backup-check.nix | 29 | cross-host backup wiring | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: none |
+| flake-modules/journal-metrics-check.nix | 39 | journal-metrics units, script | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: its shellcheck, ruff and test steps stay hand-written (it tests a .sh) |
+| flake-modules/backup-metrics-check.nix | 35 | backup-metrics units, script | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/8/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: inline shell quoting; relies on the test script creating `$out` |
+| flake-modules/backup-metrics-vm-check.nix | 74 | backup-metrics VM | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: none |
 | flake-modules/runtime-host-vm-test.nix | 44 | six VM tests | checks | 0 | 6 | Same roleModules block three times; takes msi's roles but imports only two |
-| flake-modules/authentik-task-history-check.nix | 49 | Authentik broker regression | checks | 0 | 6 | `builtins.head ...buildInputs` assumes order; python found by splitting ExecStart |
-| flake-modules/journal-collector-check.nix | 67 | Alloy validate, ntfy receipts | checks | 0 | 6 | Same writeText built three times; two owners in one file |
+| flake-modules/authentik-task-history-check.nix | 46 | Authentik broker regression | checks | 0 | 6 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: its ruff step stays hand-written (justified) |
+| flake-modules/journal-collector-check.nix | 65 | Alloy validate, ntfy receipts | checks | 0 | 6 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: none |
 | flake-modules/role-adapters-check.nix | 78 | adapters reference only their closure | checks | 0 | 6 | Re-calls skills.nix outside HM, "keep in step"; grep over markdown |
-| flake-modules/asus-capacity-check.nix | 81 | slot trial policy and preflight | checks | 0 | 6 | Hard-codes 130 and 32768 against host values; two unrelated checks |
-| flake-modules/app-manifest-check.nix | 83 | manifest admission and render | checks | 0 | 7 | Regex scrape of Caddy extraConfig; tests an empty registry |
-| flake-modules/loki-check.nix | 84 | loki module seeded on msi, ruler | checks | 0 | 7 | Assertions matched by message prefix |
-| flake-modules/llm-gateway-asus-check.nix | 132 | gateway asus fragment seeds | checks | 0 | 6 | Expectations are message substrings; 11 seeds on one assert chain |
-| flake-modules/exec-pool-db-check.nix | 155 | queue Postgres remote access | checks | 0 | 5 | One 100-line assert chain hides later failures; hard-coded "Mon-Fri 21:00" |
-| flake-modules/alert-fire-resolve-vm-check.nix | 209 | Prometheus to ntfy VM | checks | 0 | 7 | 66-line Python test in Nix; waits up to 420 s |
-| flake-modules/monitoring-check.nix | 391 | five monitoring checks | checks | 0 | 6 | Magic `substring 33`; hard-coded upstream rule file names |
-| flake-modules/grafana-dashboards-check.nix | 664 | dashboard and rule metrics traced to sources | checks | 0 | 5 | About 15 regex extractors over module sources: touching nearly any module can break it |
-| flake-modules/shipping-check.nix | 735 | shipping rules, promtool cases | checks | 0 | 7 | Whole-unit review at main 566801a5 (#295 comment 7276426767), up from 4 after C3 (PR 1001): correctness 8, readability 7, simplicity 6, reusability 6, maintainability 7; not done. (1) :10-22, :88-89: rebuilds the rule file black-pi loads and asserts the two equal, where monitoring-check.nix:58-62 restores the loaded file's context; (2) :103-113 and scripts/shipping-names.py largely repeat grafana-dashboards-check's name check; (3) :110-113: the seeded negatives check only the exit status, the panel seed is positional, `tunedBy` has no seed; (4) PrLeadTimeHigh, ReviewFirstPassLow, ShippingCollectorStale's age path and the `shipping.policy` records have no case; (5) `sizedFor` has no completeness check; (6) the x86 wrapper and `rule_files` parse repeat the siblings' (C8); (7) to (9) repeated YAML series, a case name hiding half its coverage, a 150-character header line; and the cases keep their own promtool runner (:114-120) over their 610 lines under modules/homelab/monitoring/rules/tests/shipping instead of monitoring-check's `rules/tests` loop. Unread: 17 of the 19 sibling flake-modules/*-check.nix files (monitoring-check.nix read in full, grafana-dashboards-check.nix in part), so C8's duplication claim rests on their line counts. Plan rows S1 to S4 |
+| flake-modules/asus-capacity-check.nix | 68 | slot trial policy and preflight | checks | 0 | 6 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: three `extendModules` evaluations make it costly to evaluate |
+| flake-modules/app-manifest-check.nix | 78 | manifest admission and render | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: none |
+| flake-modules/loki-check.nix | 83 | loki module seeded on msi, ruler | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/9/9/8/9. Gone: its own x86 guard and scaffold (C8). Left: none |
+| flake-modules/llm-gateway-asus-check.nix | 129 | gateway asus fragment seeds | checks | 0 | 6 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/8/8/8/9. Gone: its own x86 guard and scaffold (C8). Left: uses the host's `pkgs` (`inherit (host) pkgs`), not the entry's |
+| flake-modules/exec-pool-db-check.nix | 151 | queue Postgres remote access | checks | 0 | 5 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/8/8/8/9. Gone: its own x86 guard and scaffold (C8). Left: a 151-line inline test body |
+| flake-modules/alert-fire-resolve-vm-check.nix | 207 | Prometheus to ntfy VM | checks | 0 | 7 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/8/8/8/9. Gone: its own x86 guard and scaffold (C8). Left: a long (207-line) VM test body |
+| flake-modules/monitoring-check.nix | 392 | five monitoring checks | checks | 0 | 6 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/8/8/8/9. Gone: its own x86 guard and scaffold (C8). Left: 392 lines, large but cohesive |
+| flake-modules/grafana-dashboards-check.nix | 659 | dashboard and rule metrics traced to sources | checks | 0 | 5 | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/7/7/8/8. Gone: its own x86 guard and scaffold (C8). Left: 659 lines in one file; readability and simplicity 7 keep it under 9 even once an overall is stated (C15) |
+| flake-modules/shipping-check.nix | 730 | shipping rules, promtool cases | checks | 0 | 7 | Whole-unit review at main 566801a5 (#295 comment 7276426767), up from 4 after C3 (PR 1001): correctness 8, readability 7, simplicity 6, reusability 6, maintainability 7; not done. (1) :10-22, :85-86: rebuilds the rule file black-pi loads and asserts the two equal, where monitoring-check.nix:58-62 restores the loaded file's context; (2) :100-110 and scripts/shipping-names.py largely repeat grafana-dashboards-check's name check; (3) :107-110: the seeded negatives check only the exit status, the panel seed is positional, `tunedBy` has no seed; (4) PrLeadTimeHigh, ReviewFirstPassLow, ShippingCollectorStale's age path and the `shipping.policy` records have no case; (5) `sizedFor` has no completeness check; (6) the `rule_files` parse repeats monitoring-check.nix's (its x86 wrapper went with C8); (7) to (9) repeated YAML series, a case name hiding half its coverage, a 150-character header line; and the cases keep their own promtool runner (:111-118) over their 610 lines under modules/homelab/monitoring/rules/tests/shipping instead of monitoring-check's `rules/tests` loop. Unread: 17 of the 19 sibling flake-modules/*-check.nix files (monitoring-check.nix read in full, grafana-dashboards-check.nix in part), so C8's duplication claim rests on their line counts. Plan rows S1 to S4; PR 1016's review (comment 7278224879) gives 9/9/9/8/9 per criterion with no overall and no deficiency; the whole-unit review above stays the row's grade |
+| flake-modules/x86-check.nix | 80 | `x86Checks` option and `pythonCheck` helper for the check files | checks | 1 | n/s | PR 1016 review (comment 7278224879, head 4f7f5a76), overall not stated: 9/8/9/8/9. New in PR 1016. Left: a missing `scripts` gives a bare error; arguments are unquoted shell words and a custom `after` must create `$out`; entries get a fixed argument set; the self-test covers the system guard only. Whether it stays is C8b's call |
 | lib/exec-pool-ssh.nix | 38 | ssh wrapper to the remote pool | lenovo | 0 | 7 | A package builder in lib/, not pkgs/; refuses `'` and `\` instead of quoting |
 | lib/firewall.nix | 132 | dual-backend rules, admitting-line parser | all | 0 | 6 | CAREFUL firewall. `admitsPort` (:24-56) has no caller; regex iptables parser; bare-set form kept only for byte parity |
 | lib/users.nix | 14 | user identity | all | 0 | 8 | Header lists importers, which rots |
@@ -477,6 +483,9 @@ once, one PR per lane at a time. A PR that reaches into another lane's path name
   YAML/TOML data files that carry comments; statix and deadnix are checked by hand until the enforcement PR's hooks
   land.
 
+A PR that misses its stated purpose by as much as C8 did (about 150 lines planned, 13 saved) is held, not merged on its
+grade.
+
 CAREFUL PRs name their extra check; that check runs on the deployed host, not only in evaluation.
 
 ### Lane A: modules/core, modules/roles, modules/hardware, modules/themes, modules/specialisations, modules/embedded, modules/rf-lab
@@ -495,7 +504,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | A10 | Wi-Fi self-heal module from acer's host file | a new `wifi-selfheal` file in modules/core, modules/roles/laptop.nix, hosts/acer-swift/configuration.nix | none expected (lenovo gains nothing while the interface option is unset) | A4, any other acer host-file PR |
 | A11 | esp32 udev to an `esp32-probes` file in modules/hardware, delete modules/embedded | modules/embedded, modules/roles/embedded.nix, modules/hardware | none | AS5, AS6 (B13 is split into the AS rows) |
 | A12 | rf-capture filter passed as one quoted argument; one sudo-wrapper helper for the four rule blocks | modules/rf-lab | naked-pi. CAREFUL privilege: a filter starting with `-` or holding `-w` is refused on the board | other naked-pi movers |
-| A13 | rf-lab fixtures to tests/fixtures/rf-lab | modules/rf-lab/fixtures, devenv.nix, flake-modules/rf-beacons-rs.nix | none (checks only); rf-beacons-parity | A12 |
+| A13 | rf-lab fixtures to tests/fixtures/rf-lab | modules/rf-lab/fixtures, devenv.nix, flake-modules/rf-beacons-rs.nix | none (checks only); rf-beacons-parity | A12, C8b |
 | A15 | boot.nix and windows-dual-boot.nix reviews (PR 1014): one `configurationLimit`, not boot.nix's 4 against windows-dual-boot.nix's 5 | modules/core/boot.nix, modules/hardware/windows-dual-boot.nix | msi and asus (to 4) or the systemd-boot hosts (to 5); asus deploys only while the paddock agent is not measuring | A7, A16, A19, AS7, every other mover of those hosts |
 | A16 | boot.nix review (PR 1014): kernel and filesystem settings apart from the loader, one file per concern | modules/core/boot.nix, a new file in modules/core | none expected; import order can reorder, parity decides | A7, A15 |
 | A17 | automation.nix review (PR 1014): the Home Manager backup cleanup, which reads `home-manager.users.${username}` (:12), moves into modules/home, leaving gc and the autoUpgrade ban | modules/core/automation.nix, modules/home | none expected, parity decides | A7, D3, D5 |
@@ -563,17 +572,19 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | C5 | loki-rules beside modules/homelab/loki.nix | modules/homelab/monitoring/loki-rules, modules/homelab/loki.nix | none if the store directory name is kept | B3, C11 |
 | C6 | one `homelab.monitoring.server.enable` over prometheus, alertmanager, grafana | modules/homelab/monitoring/prometheus.nix, modules/homelab/monitoring/alertmanager.nix, modules/homelab/monitoring/grafana.nix, hosts/black-pi/configuration.nix | none. CAREFUL state (TSDB, Grafana): parity same is required | C1, C11, C13, C14 |
 | C7 | alloy-otlp on upstream `services.alloy` | modules/homelab/monitoring/alloy-otlp.nix | acer. CAREFUL secrets, firewall: one OTLP span accepted end to end, rejected without the token | other acer movers |
-| C8 | flake-modules check scaffold: one x86 checks option, one Python script check helper (shipping-check review (6) too) | flake-modules/*-check.nix | none (checks only); about 150 lines fewer | C3, B10, S1 to S4, C14 |
+| C8 | done (PR 1016), narrowed to what landed: one `x86Checks` option and one `pythonCheck` helper (flake-modules/x86-check.nix) used by the `*-check.nix` files; 13 lines fewer (+1061/-1074), against the about 150 planned | flake-modules/*-check.nix, flake-modules/x86-check.nix | none (checks only); asus-trial-preflight's drvPath moved by design (script order) | C3, B10, S1 to S4, C14 |
+| C8b | `x86Checks` and `pythonCheck` must show their benefit or be inlined again: either the remaining check files adopt them (flake-modules/runtime-host-vm-test.nix, flake-modules/rf-beacons-rs.nix, flake-modules/llm-bench.nix and any other with its own x86 guard or Python scaffold), with the line and duplication counts stated before and after (C8 planned about 150 fewer lines and saved 13), or the two helpers are inlined again. The next whole-unit review of flake-modules decides which, on those numbers | flake-modules/x86-check.nix, flake-modules/runtime-host-vm-test.nix, flake-modules/rf-beacons-rs.nix, flake-modules/llm-bench.nix, flake-modules/*-check.nix | none (checks only); parity decides | A13, C15, S1 to S4 |
 | C9 | lib/firewall.nix: delete the uncalled `admitsPort` | lib/firewall.nix | none. CAREFUL firewall: parity same | |
 | C10 | stylix follows root nur and flake-parts | flake.nix, flake.lock | runs alone; any host may move with the lock | everything |
 | C11 | readers of `homelab.loki.port` take `sam.fleet.loki.port`; drop the redundant option | modules/homelab/loki.nix, modules/homelab/monitoring/prometheus.nix, modules/homelab/monitoring/grafana.nix, flake-modules/monitoring-check.nix | none | B3, C1, C5, C6, S1 to S4, C13 |
-| S1 | shipping-check review (1, 9): read the rule file black-pi loads, picked from `rule_files` by base name with its context restored as monitoring-check.nix:58-62 does, instead of importing modules/homelab/monitoring/rules/shipping.nix again; drop the assert (:88-89) and the comment (:10); wrap the header | flake-modules/shipping-check.nix | none (check only) | S2, S3, S4, C4, C8, C11, C1 if reopened, C13 |
-| S2 | shipping-check review (2, 3), owner's choice: delete scripts/shipping-names.py and shipping-check.nix:103-113 and rely on grafana-dashboards-check (preferred); or keep the collector-only vocabulary, grep each seed's expected message, add a `tunedBy` seed, pick the seeded panel by datasource type, and say in the header why it stays | flake-modules/shipping-check.nix, scripts/shipping-names.py, docs/records/shipping-risk-tiers.md (:106-107), scripts/pool_merge_check.py if its check map changes | none | S1, S3, S4, C4, C8, C11, B6, any grafana-dashboards-check PR |
-| S3 | shipping-check review (4, 5, 7, 8): promtool cases for PrLeadTimeHigh, ReviewFirstPassLow, ShippingCollectorStale's age path and one `shipping.policy` record, their keys pinned in `sizedFor`; the build fails on an alert with no case or a policy key neither pinned nor listed as annotation-only; annotations.yaml:38 renamed; YAML anchors for alerts.yaml:356-451 optional | flake-modules/shipping-check.nix, modules/homelab/monitoring/rules/tests/shipping | none | S1, S2, S4, C4, C8, C11 |
-| S4 | shipping-check review, the C3 remainder: tests/shipping run by monitoring-check's `monitoring-rules-tests` loop (shipping.yaml and its unannotated copy rendered beside homelab.yaml), shipping-check.nix:114-120 dropped; after S1 and S3 | flake-modules/monitoring-check.nix, flake-modules/shipping-check.nix | none | S1, S2, S3, C4, C8, C11 |
+| S1 | shipping-check review (1, 9): read the rule file black-pi loads, picked from `rule_files` by base name with its context restored as monitoring-check.nix:58-62 does, instead of importing modules/homelab/monitoring/rules/shipping.nix again; drop the assert (:85-86) and the comment (:10); wrap the header | flake-modules/shipping-check.nix | none (check only) | S2, S3, S4, C4, C8, C11, C1 if reopened, C13, C8b |
+| S2 | shipping-check review (2, 3), owner's choice: delete scripts/shipping-names.py and shipping-check.nix:100-110 and rely on grafana-dashboards-check (preferred); or keep the collector-only vocabulary, grep each seed's expected message, add a `tunedBy` seed, pick the seeded panel by datasource type, and say in the header why it stays | flake-modules/shipping-check.nix, scripts/shipping-names.py, docs/records/shipping-risk-tiers.md (:106-107), scripts/pool_merge_check.py if its check map changes | none | S1, S3, S4, C4, C8, C11, B6, any grafana-dashboards-check PR, C15, C8b |
+| S3 | shipping-check review (4, 5, 7, 8): promtool cases for PrLeadTimeHigh, ReviewFirstPassLow, ShippingCollectorStale's age path and one `shipping.policy` record, their keys pinned in `sizedFor`; the build fails on an alert with no case or a policy key neither pinned nor listed as annotation-only; annotations.yaml:38 renamed; YAML anchors for alerts.yaml:356-451 optional | flake-modules/shipping-check.nix, modules/homelab/monitoring/rules/tests/shipping | none | S1, S2, S4, C4, C8, C11, C8b |
+| S4 | shipping-check review, the C3 remainder: tests/shipping run by monitoring-check's `monitoring-rules-tests` loop (shipping.yaml and its unannotated copy rendered beside homelab.yaml), shipping-check.nix:111-118 dropped; after S1 and S3 | flake-modules/monitoring-check.nix, flake-modules/shipping-check.nix | none | S1, S2, S3, C4, C8, C11, C8b |
 | C2b | textfile collector helper (B6's first half, drafted in PR 1017): one function beside node-exporter.nix that returns a collector's `--collector.textfile.directory` flag and its `d <dir> 0755 <owner> - -` tmpfiles rule from the caller's own module, so list order and drvPaths stay put; every textfile writer calls it; the test VMs that set the flag themselves (flake-modules/grafana-dashboards-check.nix, flake-modules/alert-fire-resolve-vm-check.nix, flake-modules/backup-metrics-vm-check.nix) keep their literal flag | modules/homelab/monitoring/node-exporter.nix (or a new file beside it), modules/homelab/nav-metrics.nix, modules/homelab/shunt-metrics.nix, modules/homelab/shipping-metrics.nix, modules/homelab/scheduled-gate.nix, modules/homelab/alert-investigations.nix, modules/homelab/exec-pool.nix, modules/homelab/exec-pool-legacy-sessions.nix, modules/homelab/journal-metrics.nix, modules/workers/core.nix, modules/workers/default.nix | none expected for most callers; lenovo moves if shipping-metrics gains the tmpfiles rule it lacks today (name it, or keep it rule-less); nixos-textfile-check, grafana-dashboards-check | C2, B25, every W-D row, every other PR on those files |
 | C13 | prometheus.nix review (PR 1002): the public probe names (`*.sammasak.dev`) and the auth regexp from `sam.fleet.edge`; the rule-file list from the rules directory instead of by hand | modules/homelab/monitoring/prometheus.nix | none expected (same list and names); black-pi if the order changes | C6, C11, C14, S1 |
 | C14 | dashboards.nix review (PR 1002): `jsonFiles` to a `{ lib }`-only monitoring lib file read by prometheus.nix and dashboards.nix; prometheus.nix stops importing dashboards.nix and passing `hosts`; `derived` narrowed to its one key | modules/homelab/monitoring/dashboards.nix, modules/homelab/monitoring/prometheus.nix, a new file in modules/homelab/monitoring | none | C6, C8, C13 |
+| C15 | grafana-dashboards-check.nix (659 lines, readability and simplicity 7 in PR 1016's review) split into files by concern | flake-modules/grafana-dashboards-check.nix, new files in flake-modules | none (checks only) | C8b, S2 |
 | C12 | comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/homelab/monitoring, flake-modules (except nixos-configurations.nix and module-registry.nix), lib, flake.nix | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; see Start order |
 
 ### Lane D: modules/programs, modules/home, modules/desktop, flake-modules/nixos-configurations.nix
@@ -638,18 +649,18 @@ time; every row that moves asus is deployed only while the paddock agent is not 
 ### Start order
 
 First PR 1, the parity command (brief 275). Then most duplication removed for least risk, one PR per lane at a time, all
-expected drvPath none and none CAREFUL but B1 (firewall). Merged: A1, B6, C1, D1, A3, B1, C3, D9 (PRs 1014, 1017, 1002,
-995, 1003, 1000, 1001, 999). Next A2, B12, C9; then A5; then A13; then C8. The claude-code rows: D11 first (read-only,
-any slot), then D12, D19, D15, D20, D17, D13 (after D11), D14 (after D11, CAREFUL), D16, D18 (alone), one at a time
-since all but D11 touch the same files; the unit's last of them, with D21 after it, triggers its whole-unit re-review.
-The movers (A7, B3, B4, C2, D2, D4) run one at a time across all lanes, since each moves most hosts. The PRs that can
-reorder merges or touch many host files (A4, B11, B17, D3, D10) and the lock change (C10) each run alone. Each lane's
-sweep (A14, B19, C12, D21) runs after the enforcement PR (PR 1008) has merged and after the lane's other rows on its
-files have merged, so it is the lane's last PR: each sweep lowers the ratchet baseline entries of the files it cleans,
-so the baselines must exist first. E1 runs any time after the enforcement PR, not beside D10. hosts/, scripts/, pkgs/,
-devenv.nix, tests/, templates/ and the like belong to no lane and get no sweep row: there the per-PR comment rule alone
-lowers the counts, and the two deadnix findings (two hosts' hardware-configuration.nix) go with the next PR on those
-files.
+expected drvPath none; CAREFUL only B1 (firewall), B12 (secrets) and C9 (firewall). Merged: A1, B6, C1, D1, A3, B1, C3,
+D9, C8 (PRs 1014, 1017, 1002, 995, 1003, 1000, 1001, 999, 1016). Next A2, B12, C9; then A5; then A13; then C8b. The
+claude-code rows: D11 first (read-only, any slot), then D12, D19, D15, D20, D17, D13 (after D11), D14 (after D11,
+CAREFUL), D16, D18 (alone), one at a time since all but D11 touch the same files; the unit's last of them, with D21
+after it, triggers its whole-unit re-review. The movers (A7, B3, B4, C2, D2, D4) run one at a time across all lanes,
+since each moves most hosts. The PRs that can reorder merges or touch many host files (A4, B11, B17, D3, D10) and the
+lock change (C10) each run alone. Each lane's sweep (A14, B19, C12, D21) runs after the enforcement PR (PR 1008) has
+merged and after the lane's other rows on its files have merged, so it is the lane's last PR: each sweep lowers the
+ratchet baseline entries of the files it cleans, so the baselines must exist first. E1 runs any time after the
+enforcement PR, not beside D10. hosts/, scripts/, pkgs/, devenv.nix, tests/, templates/ and the like belong to no lane
+and get no sweep row: there the per-PR comment rule alone lowers the counts, and the two deadnix findings (two hosts'
+hardware-configuration.nix) go with the next PR on those files.
 
 The review rows of 30 Nov. modules/workers/default.nix takes one PR at a time: W-D1 (PR 1013) first, then the rest in
 row order; W-D11 runs alone; B19 after the last. The asus rows one at a time, AS1 and AS2 first; the unit's next
