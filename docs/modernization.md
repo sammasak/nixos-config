@@ -457,10 +457,11 @@ once, one PR per lane at a time. A PR that reaches into another lane's path name
   (CLAUDE.md, Comment Policy), and leaves zero statix and deadnix findings in the .nix files it touches. Its reviewer
   lists every added comment line with its kind. In detail: an existing file gains no comment line, a new file holds at
   most the new-file cap the enforcement PR sets (3 comment lines and zero rule, statix or deadnix findings at its
-  current head), the total over all touched files does not go up (moved content counts), every comment added or kept
-  in a changed hunk is one of the five kinds, and the body reports each touched file's comment lines before and after.
-  The count covers .nix, .py and YAML/TOML data files that carry comments; statix and deadnix are checked by hand
-  until the enforcement PR's hooks land.
+  current head; more only for comment lines moved in from a touched file, while the PR total holds), the total over
+  all touched files does not go up (moved content counts), every comment added or kept in a changed hunk is one of the
+  five kinds, and the body reports each touched file's comment lines before and after. The count covers .nix, .py and
+  YAML/TOML data files that carry comments; statix and deadnix are checked by hand until the enforcement PR's hooks
+  land.
 
 CAREFUL PRs name their extra check; that check runs on the deployed host, not only in evaluation.
 
@@ -568,8 +569,8 @@ since each moves most hosts. The PRs that can reorder merges or touch many host 
 lock change (C10) each run alone. Each lane's sweep (A14, B19, C12, D21) runs after the enforcement PR (PR 1008) has
 merged and after the lane's other rows on its files have merged, so it is the lane's last PR: each sweep lowers the
 ratchet baseline entries of the files it cleans, so the baselines must exist first. E1 runs any time after the
-enforcement PR, not beside D10. hosts/, scripts/, pkgs/, devenv.nix, tests/ and templates/ belong to no lane and get no
-sweep row: there the per-PR comment rule alone lowers the counts, and the two deadnix findings (two hosts'
+enforcement PR, not beside D10. hosts/, scripts/, pkgs/, devenv.nix, tests/, templates/ and the like belong to no lane
+and get no sweep row: there the per-PR comment rule alone lowers the counts, and the two deadnix findings (two hosts'
 hardware-configuration.nix) go with the next PR on those files.
 
 ## Coverage: read, and only inferred
