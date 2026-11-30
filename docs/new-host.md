@@ -38,7 +38,7 @@ space, ESP size and free space, CPU, RAM, GPU, NIC, MAC, Wake-on-LAN.
 systemd-boot (the fleet default, `modules/core/boot.nix`) copies every
 generation's kernel and initrd onto the ESP. A Windows ESP of 100-260 MB holds
 too few: import `modules/hardware/windows-dual-boot.nix` in the host's
-`configuration.nix`, as msi and asus do (loader on the shared ESP mounted at `/boot`,
+`configuration.nix` and set `sam.hardware.windowsDualBoot.enable = true;`, as msi and asus do (loader on the shared ESP mounted at `/boot`,
 GRUB directory on root, hand-written Windows entry, os-prober off; it asserts that
 `/boot` is a vfat mount). GRUB's loader takes under 1 MB of the ESP.
 
@@ -131,7 +131,7 @@ scp nixos@<installer-ip>:/tmp/{esp-before-nixos.tar,efibootmgr-before.txt} .
 
 Run `nixos-generate-config --root /mnt`, replace `configuration.nix` with a
 bootstrap (an import of `windows-dual-boot.nix`, scp'd next to it from a checkout, as the
-module needs nothing else from the repo; `networking.hostName`, user `lukas` with lenovo's
+module needs nothing else from the repo, and `sam.hardware.windowsDualBoot.enable = true;`; `networking.hostName`, user `lukas` with lenovo's
 key, sshd key-only, flakes), then `nixos-install --no-root-passwd`. At the machine,
 boot both GRUB entries: NixOS, and Windows to the desktop. A missing
 `kvm-intel` in the hardware scan means VT-x is off in the firmware.

@@ -1,9 +1,4 @@
-{
-  config,
-  lib,
-  pkgs,
-  ...
-}:
+{ config, ... }:
 {
   imports = [
     ./hardware-configuration.nix
@@ -13,7 +8,6 @@
     ../../modules/homelab/ollama-host.nix
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/nav-metrics.nix
-    ../../modules/homelab/shunt-metrics.nix
     ./exec-pool.nix
   ];
 
@@ -45,22 +39,18 @@
       hostname = "msi-ms7758";
       nativeOtel = true;
     };
+    hardware.windowsDualBoot.enable = true;
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "nixos-config"
       ".cache/wt"
     ];
   };
 
-  # Off at midnight, when the fleet's GC and optimise slots fall, and the runtime-host role drops
-  # their catch-up at boot: both run inside the Mon-Fri power window instead.
-  nix.gc.dates = "Mon *-*-01..07 12:00";
-  nix.optimise.dates = lib.mkForce [ "Wed 12:00" ];
-
   # The llm-gateway's bigger tier, off with msi at 21:00 (the gateway falls back to acer).
   services.ollama = {
     enable = true;
     inherit (config.sam.fleet.listeners.ollama-msi) port;
-    # The tags (five pulled, the factum one below): the gateway's /api fails over on a failed connect, not a 404.
+    # The tags (five pulled, factum's created): the gateway's /api fails over on a failed connect, not a 404.
     # qwen2.5-coder:7b is the instruct tag's alias (same blob), Pi's name for it; qwen2.5-coder:3b is pi-harness's.
     loadModels = [
       "llama3.1:8b"
@@ -71,14 +61,11 @@
     ];
     environmentVariables.OLLAMA_CONTEXT_LENGTH = "16384";
   };
-  # factum's worker tag: the /v1 endpoint discards a request's num_ctx, so the repair loop's 8192 lives in the
-  # served model (sammasak/factum dev/ollama/Modelfile.factum-qwen2.5-coder-7b). Same weights, a manifest only.
-  systemd.services.ollama-model-loader.script = lib.mkAfter ''
-    ${lib.getExe config.services.ollama.package} create factum-qwen2.5-coder-7b:q4_K_M-ctx8192 -f ${pkgs.writeText "Modelfile.factum" ''
-      FROM qwen2.5-coder:7b-instruct-q4_K_M
-      PARAMETER num_ctx 8192
-    ''}
-  '';
+  # factum's worker tag: its repair loop needs 8192 (sammasak/factum dev/ollama/Modelfile.factum-qwen2.5-coder-7b).
+  homelab.ollama.createdModels."factum-qwen2.5-coder-7b:q4_K_M-ctx8192" = {
+    from = "qwen2.5-coder:7b-instruct-q4_K_M";
+    numCtx = 8192;
+  };
   # llama3.1:8b (4.9G) and a 16K q8_0 KV cache (about 0.9G), fit in 8G
   systemd.services.ollama.serviceConfig.MemoryMax = "8G";
 }

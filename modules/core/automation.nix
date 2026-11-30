@@ -13,6 +13,34 @@ let
       )
     )
   );
+  host = config.networking.hostName;
+  window = (config.sam.fleet.hosts.${host} or { power = null; }).power;
+  day = "(Mon|Tue|Wed|Thu|Fri|Sat|Sun)";
+  clock = "([01][0-9]|2[0-3]):([0-5][0-9])";
+  parse =
+    edge: shape: regex:
+    let
+      m = builtins.match regex window.${edge};
+      n = lib.length m;
+    in
+    if m == null then
+      throw "modules/core/automation.nix: sam.fleet.hosts.${host}.power.${edge} is \"${window.${edge}}\"; the GC and optimise slots read it as ${shape}."
+    else
+      {
+        days = lib.head m;
+        minute = lib.toIntBase10 (lib.elemAt m (n - 2)) * 60 + lib.toIntBase10 (lib.elemAt m (n - 1));
+      };
+  wake = parse "wake" "\"<weekdays> HH:MM\", e.g. \"Mon-Fri 08:30\"" "(${day}([-,]${day})*) ${clock}";
+  off = parse "off" "\"[<days> ]HH:MM\"" "(.* )?${clock}";
+  inWindow =
+    thirds: date:
+    let
+      t = wake.minute + (off.minute - wake.minute) * thirds / 3;
+    in
+    if off.minute <= wake.minute then
+      throw "modules/core/automation.nix: ${host}'s power window crosses midnight; the GC and optimise slots fall inside it on its wake days."
+    else
+      "${wake.days} ${date}${lib.fixedWidthNumber 2 (t / 60)}:${lib.fixedWidthNumber 2 (lib.mod t 60)}";
 in
 {
   assertions = [
@@ -24,13 +52,13 @@ in
 
   nix.gc = {
     automatic = true;
-    dates = lib.mkDefault "monthly";
+    dates = lib.mkDefault (if window == null then "monthly" else inWindow 1 "*-*-01..07 ");
     options = lib.mkDefault "--delete-older-than 30d";
   };
 
   nix.optimise = {
     automatic = true;
-    dates = [ "weekly" ];
+    dates = lib.mkDefault (if window == null then [ "weekly" ] else [ (inWindow 2 "") ]);
   };
 
   systemd = {
