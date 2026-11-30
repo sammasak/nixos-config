@@ -101,7 +101,7 @@ leaves), grade /10, top deficiencies (at most three).
 | modules/homelab/exec-pool.nix | 251 | pool queue: DB, migrate, metrics, backup | acer | 0 | 6 | CAREFUL DB, secrets: runner password secret declared here and in exec-pool-runner.nix:274; `users = [ "lukas" ]`; own textfile dir; duplicated pg_dump |
 | modules/homelab/exec-pool-runner.nix | 308 | per-slot runner units, drain CLI | acer, msi | 0 | 6 | Conninfo block duplicated in legacy-sessions; shutdown timer name from splitting hostName (:94, also paddock.nix:16); `containers.pool1` as the model for every slot |
 | modules/homelab/exec-pool-legacy-sessions.nix | 182 | one-off old-layout cleanup | acer, msi | 0 | 5 | Migration with no removal trigger; duplicated conninfo; 60-line bash remover writing its own textfile dir |
-| modules/homelab/journal-collector.nix + journal-metrics.nix | 373 | Alloy journal to Loki, delivery counters | lenovo, acer, msi, asus, black-pi | 4 | 6 | 24-line header essay; regex-scrapes cluster-watchdog's script, reads `homelab.ntfy.port`; imported and enabled by hand on 5 hosts; 12345 hard-coded twice |
+| modules/homelab/journal-collector.nix + journal-metrics.nix | 373 | Alloy journal to Loki, delivery counters | lenovo, acer, msi, asus, black-pi | 4 | 6 | 24-line header essay; regex-scrapes cluster-watchdog's script, reads `homelab.ntfy.port`; imported and enabled by hand on each of them; 12345 hard-coded twice |
 | modules/homelab/loki.nix | 262 | Loki via upstream services.loki | black-pi | 6 | 7 | CAREFUL state (schema periods). `port` redundant with sam.fleet.loki.port (asserted equal) yet read by prometheus.nix and grafana.nix; `ntfyUrl` never set; repeated OnFailure pager; hand-rolled retention parser |
 | modules/homelab/native-otel-relay.nix | 157 | credential-isolated OTLP nginx relay | all import; active lenovo, acer, msi, asus | 0 | 6 | CAREFUL secrets: `LoadCredential` hard-codes /run/secrets path instead of `sops.secrets.*.path`; gated on `sam.profile.nativeOtel`; heredoc nginx config |
 | modules/homelab/nav-metrics.nix | 125 | transcript nav counts to textfile | lenovo, acer, msi, asus | 0 | 6 | Active on import while its twin shunt-metrics has an enable; host+guest unit layout copied in shunt-metrics |
@@ -265,7 +265,7 @@ data lists, assertions, inline options, braces).
 | black-pi | 22 | 11 | 16 | `min-free`, `max-free`, jobs and journald to modules/hardware/pi-sd-image.nix defaults (naked-pi shares them) |
 | naked-pi | 11 | 12 | 14 | the `sops.age` block to an age-only mode of modules/core/sops.nix (CAREFUL secrets) |
 
-All hosts: modules/homelab/monitoring/node-exporter.nix and modules/homelab/journal-collector.nix (five hosts each),
+All hosts: modules/homelab/monitoring/node-exporter.nix and modules/homelab/journal-collector.nix (every host but naked-pi),
 modules/homelab/nav-metrics.nix and modules/homelab/shunt-metrics.nix (four each) are imported host by host; moving
 them into the homelab-agent and homelab-server roles drops about 18 import lines and 5 enable lines.
 
@@ -374,7 +374,7 @@ The top level and most folders stay. Moves, each its own PR (section 6):
   fleetModules) and by flake-modules/deploy.nix to deploy-rs nodes and their checks.
 - Module composition, four mechanisms: role import lists (base imports 19 modules), fleetModules (stylix, sops-nix,
   HM, disko, modules/workers, the overlay and fleetHome), host imports (about 70 lines, four modules repeated on four
-  or five hosts), and import-tree over flake-modules/ only.
+  or five of the hosts), and import-tree over flake-modules/ only.
 - flake-parts is already in use: mkFlake, perSystem, `flakeModules.modules`, a custom top-level option
   (`configurations.nixos`) and `_module.args.fleetModules`. `flake.modules` serves only as a name lookup and is stripped
   from the outputs.
@@ -479,7 +479,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | B8 | delete exec-pool-legacy-sessions once its counters read zero on acer and msi | modules/homelab/exec-pool/ | acer, msi. CAREFUL state: the counter at zero is the precondition | B7 |
 | B9 | llm-gateway.toml rendered with `pkgs.formats.toml`; no regex secret extraction, no hand schema | modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway.toml, modules/homelab/llm-gateway-asus.nix, modules/homelab/llm-gateway-asus.toml | acer. CAREFUL secrets: llm-gateway-asus-check, the same `sops.secrets` names, then a gateway request through the edge (verify-service) | B5, other acer movers |
 | B10 | adguardhome's sandbox test to a flake check | modules/homelab/adguardhome.nix, a new flake-modules check file | lenovo (system.checks leaves the toplevel). CAREFUL DNS: `just dry-activate lenovo` shows no adguardhome restart; `dig` through AdGuard after deploy | B14, C8, other lenovo movers |
-| B11 | journal-collector folded with journal-metrics, imported and enabled by the homelab-agent and homelab-server roles; node-exporter, nav and shunt imports likewise | modules/homelab/journal-collector.nix, modules/homelab/journal-metrics.nix, modules/roles/homelab-agent.nix, modules/roles/homelab-server.nix, five host files | none expected; import depth can reorder, parity decides. Runs alone (five host files) | everything |
+| B11 | journal-collector folded with journal-metrics, imported and enabled by the homelab-agent and homelab-server roles; node-exporter, nav and shunt imports likewise | modules/homelab/journal-collector.nix, modules/homelab/journal-metrics.nix, modules/roles/homelab-agent.nix, modules/roles/homelab-server.nix, the host files of every host but naked-pi | none expected; import depth can reorder, parity decides. Runs alone (those host files) | everything |
 | B12 | native-otel-relay enable option (default from `sam.profile.nativeOtel`), credential path from `sops.secrets` | modules/homelab/native-otel-relay.nix | none. CAREFUL secrets | |
 | B13 | asus host detail into modules: NVIDIA module, Ollama assertions and GPU check into ollama-host.nix, quirks module, delete `toolModel` | hosts/asus-b460m/configuration.nix, modules/homelab/ollama-host.nix, modules/hardware | none expected | A1, A11, any other asus or ollama-host.nix PR |
 | B14 | lenovo DNS rewrites derived from `sam.fleet.edge` | modules/homelab/adguardhome.nix, hosts/lenovo-21CB001PMX/configuration.nix | none required. CAREFUL DNS: parity same, else stop | B10 |

@@ -41,7 +41,9 @@ let
         lib.concatLists (
           lib.mapAttrsToList (
             n: o:
-            if lib.isOption o then
+            if lib.isOption o && (o.visible or true) == false then
+              [ ]
+            else if lib.isOption o then
               [
                 {
                   name = lib.concatStringsSep "." (path ++ [ n ]);
@@ -98,6 +100,11 @@ let
                   type = lib.types.bool;
                   default = false;
                   description = "seededOwnName";
+                };
+                options.sam.seededHidden = lib.mkOption {
+                  type = lib.types.bool;
+                  default = false;
+                  visible = false;
                 };
                 options.homelab.seededDescribed = lib.mkOption {
                   type = lib.types.attrsOf (
