@@ -1,8 +1,6 @@
-# Authentik on this host, from nixpkgs' package (unit layout after nix-community/authentik-nix's module.nix): Caddy
-# (edge.nix) reaches the server and its embedded outpost on loopback; its database and role are in the host's
-# PostgreSQL (postgresql.nix), by peer over the socket. The units start only on a restored database: an empty one
-# would come up as a fresh install with an open akadmin setup flow. Restore: pg_restore of a latest.dump (here or
-# lenovo's authentik-offhost copy) into an empty authentik database, as the authentik role.
+# Authentik from nixpkgs' package (units after nix-community/authentik-nix's module.nix), behind Caddy (edge.nix) on
+# loopback, its database in the host's PostgreSQL (postgresql.nix) by peer. The units start only on a restored database
+# (an empty one opens the akadmin setup flow): pg_restore a latest.dump, here or authentik-offhost's, as authentik.
 {
   config,
   lib,

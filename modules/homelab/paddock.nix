@@ -1,7 +1,6 @@
-# Paddock (sammasak/paddock, the asus/ssd-expert-backing serving branch) as a system service: one GGUF on the GPU
-# with its MoE experts pinned in host RAM, an OpenAI-style API on the node address. No API key: the bind is
-# non-loopback, so Paddock would mint one, and the firewall admits only sam.fleet.listeners.paddock-asus's callers
-# (acer's gateway), as for Ollama. The serving recipe: docs/ssd-expert-backing-progress.md on that branch.
+# Paddock (sammasak/paddock, branch asus/ssd-expert-backing; recipe docs/ssd-expert-backing-progress.md there): one GGUF
+# on the GPU, MoE experts pinned in host RAM, an OpenAI-style API on the node address with no key (a non-loopback bind
+# would mint one); the firewall admits only sam.fleet.listeners.paddock-asus's callers (acer's gateway).
 {
   config,
   lib,
@@ -120,8 +119,8 @@ in
         StateDirectory = "paddock";
         RuntimeDirectory = "paddock";
         WorkingDirectory = "/var/lib/paddock";
-        # 18.3 GiB of page-locked experts, 0.4 GiB anonymous; up to the cap the GGUF's page cache, reclaimable.
-        # memory.peak was 26.0 GiB under this cap; the host budgets the rest (hosts/asus-b460m/configuration.nix, the RAM assertion).
+        # 18.3 GiB page-locked experts and 0.4 GiB anonymous, the rest reclaimable GGUF page cache; memory.peak reaches
+        # 26.0 GiB under this cap, and the host budgets the rest (hosts/asus-b460m/configuration.nix, the RAM assertion)
         MemoryMax = "26G";
         MemorySwapMax = 0;
         OOMScoreAdjust = 500;

@@ -1,10 +1,6 @@
-# Path-activated, health-gated nixos-rebuild for a non-interactive deployer.
-# Enabling this grants the trigger principal CONTROL-PLANE DEPLOY: anyone who can
-# write /run/nixos-rebuild-trigger/request can deploy any pushed revision of
-# sammasak/nixos-config's `lenovo` configuration (hostAttr below) to this host. The source is a pinned 40-char SHA fetched
-# from the remote, never the local clone. Never deploy a change to THIS module
-# through the trigger itself.
-# See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
+# Path-activated, health-gated nixos-rebuild. CONTROL-PLANE DEPLOY: whoever can write /run/nixos-rebuild-trigger/request
+# deploys any pushed SHA of sammasak/nixos-config's `lenovo` (fetched from the remote) here; never this module through
+# it. See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
 {
   config,
   lib,
@@ -63,64 +59,65 @@ in
   options.homelab.nixosRebuildTrigger.enable = mkEnableOption "path-activated, health-gated nixos-rebuild for board worker";
 
   config = mkIf cfg.enable {
-    # WHO CAN TRIGGER: any member of `${triggerGroup}` — 0770 is what makes the
-    # request file writable without sudo, and it is the whole trust boundary.
-    systemd.tmpfiles.rules = [
-      "d ${triggerDir} 0770 root ${triggerGroup} -"
-      # Persistent state dir for the deploy lock (survives reboots, outside /run).
-      "d /var/lib/nixos-rebuild-trigger 0700 root root -"
-    ];
-
-    # The tmpfiles rule covers a switch too: switch-to-configuration restarts sysinit-reactivation.target, which
-    # re-runs systemd-tmpfiles-resetup, so a switch that adds the rule creates the directory
-    # (tests/rebuild-trigger-vm.nix).
-    systemd.paths.nixos-rebuild-trigger = {
-      description = "Board-worker nixos-rebuild trigger (path watch)";
-      wantedBy = [ "multi-user.target" ];
-      pathConfig.PathExists = triggerFile;
+    systemd = {
+      # WHO CAN TRIGGER: any member of `${triggerGroup}` — 0770 is what makes the
+      # request file writable without sudo, and it is the whole trust boundary.
+      tmpfiles.rules = [
+        "d ${triggerDir} 0770 root ${triggerGroup} -"
+        # Persistent state dir for the deploy lock (survives reboots, outside /run).
+        "d /var/lib/nixos-rebuild-trigger 0700 root root -"
+      ];
+      # The tmpfiles rule covers a switch too: switch-to-configuration restarts sysinit-reactivation.target, which
+      # re-runs systemd-tmpfiles-resetup, so a switch that adds the rule creates the directory
+      # (tests/rebuild-trigger-vm.nix).
+      paths.nixos-rebuild-trigger = {
+        description = "Board-worker nixos-rebuild trigger (path watch)";
+        wantedBy = [ "multi-user.target" ];
+        pathConfig.PathExists = triggerFile;
+      };
+      # Three sinks, deliberately: journald for humans, /var/log/… append-only for
+      # history, and the result file for pollers that cannot read the journal.
+      services.nixos-rebuild-trigger = {
+        description = "Pinned, health-gated nixos-rebuild (board-worker trigger)";
+        after = [
+          "nix-daemon.service"
+          "network-online.target"
+        ];
+        wants = [
+          "nix-daemon.service"
+          "network-online.target"
+        ];
+        # Without the trailing /bin: `path` runs entries through makeBinPath, so
+        # "/run/current-system/sw/bin" would render as ".../sw/bin/bin".
+        path = [ "/run/current-system/sw" ];
+        # Every name here has a matching `${NAME:?}` contract line in the scripts,
+        # and activate.sh's contract set must stay a subset of what trigger.sh
+        # forwards with --setenv. Nothing but that pairing enforces it.
+        environment = {
+          TRIGGER_DIR = triggerDir;
+          TRIGGER_FILE = triggerFile;
+          TRIGGER_GROUP = triggerGroup;
+          RESULT_FILE = resultFile;
+          AUDIT_LOG = auditLog;
+          LOCK_FILE = lockFile;
+          FLAKE_REF = flakeRef;
+          HOST_ATTR = hostAttr;
+          ACTIVATION_UNIT = activationUnit;
+          ACTIVATE_SCRIPT = lib.getExe activateScript;
+          HEALTH_TIMEOUT_SEC = toString healthTimeoutSec;
+          TRIGGER_USER = username;
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          User = "root";
+          SyslogIdentifier = "nixos-rebuild-trigger";
+          TimeoutStartSec = 3600;
+          StandardOutput = "journal";
+          StandardError = "journal";
+          ExecStart = lib.getExe triggerScript;
+        };
+      };
     };
 
-    # Three sinks, deliberately: journald for humans, /var/log/… append-only for
-    # history, and the result file for pollers that cannot read the journal.
-    systemd.services.nixos-rebuild-trigger = {
-      description = "Pinned, health-gated nixos-rebuild (board-worker trigger)";
-      after = [
-        "nix-daemon.service"
-        "network-online.target"
-      ];
-      wants = [
-        "nix-daemon.service"
-        "network-online.target"
-      ];
-      # Without the trailing /bin: `path` runs entries through makeBinPath, so
-      # "/run/current-system/sw/bin" would render as ".../sw/bin/bin".
-      path = [ "/run/current-system/sw" ];
-      # Every name here has a matching `${NAME:?}` contract line in the scripts,
-      # and activate.sh's contract set must stay a subset of what trigger.sh
-      # forwards with --setenv. Nothing but that pairing enforces it.
-      environment = {
-        TRIGGER_DIR = triggerDir;
-        TRIGGER_FILE = triggerFile;
-        TRIGGER_GROUP = triggerGroup;
-        RESULT_FILE = resultFile;
-        AUDIT_LOG = auditLog;
-        LOCK_FILE = lockFile;
-        FLAKE_REF = flakeRef;
-        HOST_ATTR = hostAttr;
-        ACTIVATION_UNIT = activationUnit;
-        ACTIVATE_SCRIPT = lib.getExe activateScript;
-        HEALTH_TIMEOUT_SEC = toString healthTimeoutSec;
-        TRIGGER_USER = username;
-      };
-      serviceConfig = {
-        Type = "oneshot";
-        User = "root";
-        SyslogIdentifier = "nixos-rebuild-trigger";
-        TimeoutStartSec = 3600;
-        StandardOutput = "journal";
-        StandardError = "journal";
-        ExecStart = lib.getExe triggerScript;
-      };
-    };
   };
 }

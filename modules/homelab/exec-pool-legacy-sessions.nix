@@ -1,8 +1,6 @@
-# The session trees of the layout before the state moved to the remote (a session's .sessions/<hex>/tree and its copy in
-# .sessions-store/<hex>): nothing reads them any more. A tree whose session is cancelled, or whose last turn's branch
-# held it whole (session_gc's handed_back: the branch head is on the remote), is moved into .trash, freed a week later;
-# any other, or one the queue does not know, is kept and counted. .sessions-store goes once nothing is left in it. The
-# list is read as exec_pool by its own unit, which has the network and the credential; root's remover has neither.
+# Unread session trees of the pre-remote layout (.sessions/<hex>/tree, .sessions-store/<hex>): a cancelled session's,
+# or one its last branch held whole (session_gc's handed_back), go to .trash for a week; any other is kept and counted.
+# The list is read as exec_pool by its own unit, which has the network and the credential; root's remover has neither.
 {
   config,
   lib,
@@ -108,74 +106,76 @@ in
 {
   config = lib.mkIf (cfg.enable && lib.elem "runner" cfg.roles) {
     services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${dir}" ];
-    # before the first run: node-exporter counts a missing directory as a textfile scrape error
-    systemd.tmpfiles.rules = [
-      "d ${dir} 0755 root root -"
-      "d ${state} 0700 root root -"
-      "d ${listDir} 0700 exec_pool exec_pool -"
-    ];
-    systemd.services.exec-pool-legacy-sessions-list = {
-      description = "List the sessions for exec-pool-legacy-sessions, as exec_pool";
-      wants = lib.optional remote "network-online.target";
-      after =
-        if remote then
-          [ "network-online.target" ]
-        else
-          [
-            "postgresql.target"
-            "exec-pool-migrate.service"
+    systemd = {
+      # before the first run: node-exporter counts a missing directory as a textfile scrape error
+      tmpfiles.rules = [
+        "d ${dir} 0755 root root -"
+        "d ${state} 0700 root root -"
+        "d ${listDir} 0700 exec_pool exec_pool -"
+      ];
+      services.exec-pool-legacy-sessions-list = {
+        description = "List the sessions for exec-pool-legacy-sessions, as exec_pool";
+        wants = lib.optional remote "network-online.target";
+        after =
+          if remote then
+            [ "network-online.target" ]
+          else
+            [
+              "postgresql.target"
+              "exec-pool-migrate.service"
+            ];
+        requires = lib.optional (!remote) "exec-pool-migrate.service";
+        serviceConfig = {
+          Type = "oneshot";
+          User = "exec_pool";
+          Group = "exec_pool";
+          ExecStart = lib.getExe lister;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          PrivateTmp = true;
+          PrivateNetwork = !remote;
+          RestrictAddressFamilies = [ "AF_UNIX" ] ++ lib.optional remote "AF_INET";
+          NoNewPrivileges = true;
+          CapabilityBoundingSet = [ "" ];
+          ReadWritePaths = [ listDir ];
+          TimeoutStartSec = 300;
+        }
+        // lib.optionalAttrs remote {
+          LoadCredential = [ "db-password:${config.sops.secrets.exec_pool_runner_password.path}" ];
+        };
+      };
+      services.exec-pool-legacy-sessions = {
+        description = "Move the old layout's session trees whose work is on the remote, or cancelled, into .trash";
+        # a fresh list each run: the lister is a oneshot that does not stay active
+        requires = [ "exec-pool-legacy-sessions-list.service" ];
+        after = [ "exec-pool-legacy-sessions-list.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = lib.getExe remover;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          PrivateTmp = true;
+          PrivateNetwork = true;
+          RestrictAddressFamilies = [ "AF_UNIX" ];
+          NoNewPrivileges = true;
+          # the renames out of the old store's 0700 directories and into root's 0700 .trash
+          CapabilityBoundingSet = [ "CAP_DAC_OVERRIDE" ];
+          # "-": a host without the state dir reaches the script's own .trash check, not a namespace failure
+          ReadWritePaths = [
+            "-${config.services.devEnvironments.stateDir}"
+            dir
+            state
+            listDir
           ];
-      requires = lib.optional (!remote) "exec-pool-migrate.service";
-      serviceConfig = {
-        Type = "oneshot";
-        User = "exec_pool";
-        Group = "exec_pool";
-        ExecStart = lib.getExe lister;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateTmp = true;
-        PrivateNetwork = !remote;
-        RestrictAddressFamilies = [ "AF_UNIX" ] ++ lib.optional remote "AF_INET";
-        NoNewPrivileges = true;
-        CapabilityBoundingSet = [ "" ];
-        ReadWritePaths = [ listDir ];
-        TimeoutStartSec = 300;
-      }
-      // lib.optionalAttrs remote {
-        LoadCredential = [ "db-password:${config.sops.secrets.exec_pool_runner_password.path}" ];
+          TimeoutStartSec = 600;
+        };
       };
-    };
-    systemd.services.exec-pool-legacy-sessions = {
-      description = "Move the old layout's session trees whose work is on the remote, or cancelled, into .trash";
-      # a fresh list each run: the lister is a oneshot that does not stay active
-      requires = [ "exec-pool-legacy-sessions-list.service" ];
-      after = [ "exec-pool-legacy-sessions-list.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = lib.getExe remover;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateTmp = true;
-        PrivateNetwork = true;
-        RestrictAddressFamilies = [ "AF_UNIX" ];
-        NoNewPrivileges = true;
-        # the renames out of the old store's 0700 directories and into root's 0700 .trash
-        CapabilityBoundingSet = [ "CAP_DAC_OVERRIDE" ];
-        # "-": a host without the state dir reaches the script's own .trash check, not a namespace failure
-        ReadWritePaths = [
-          "-${config.services.devEnvironments.stateDir}"
-          dir
-          state
-          listDir
-        ];
-        TimeoutStartSec = 600;
-      };
-    };
-    systemd.timers.exec-pool-legacy-sessions = {
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = "daily";
-        Persistent = true;
+      timers.exec-pool-legacy-sessions = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "daily";
+          Persistent = true;
+        };
       };
     };
   };

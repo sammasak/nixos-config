@@ -43,12 +43,9 @@ in
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
 
-      # Without this, a switch restarts the unit and a dead authkey or pending
-      # re-auth fails the WHOLE activation (exit 4 → the rebuild trigger rolls
-      # back), holding every deploy hostage to tailnet auth state. Unit changes
-      # apply on next boot or a manual `systemctl restart tailscale-autoconnect`
-      # — restart, not start: RemainAfterExit leaves the unit active, and start
-      # on an active unit is a no-op.
+      # a switch would restart it, and a dead authkey or pending re-auth then fails the whole activation (exit 4, a
+      # rebuild trigger rollback). Changes apply at boot or `systemctl restart tailscale-autoconnect`; start is a no-op
+      # on this active RemainAfterExit unit.
       restartIfChanged = false;
 
       serviceConfig = {
@@ -138,10 +135,8 @@ in
       "net.ipv6.conf.all.forwarding" = mkDefault 1;
     };
 
-    # Quiets `tailscale up`'s UDP-GRO warning and raises forwarded-traffic
-    # throughput. https://tailscale.com/s/ethtool-config-udp-gro
-    # Always exits 0: a wanted oneshot that fails on a driver quirk would fail
-    # whole activations, exactly like tailscale-autoconnect above.
+    # https://tailscale.com/s/ethtool-config-udp-gro: quiets `tailscale up`'s UDP-GRO warning, raises throughput.
+    # Always exits 0: a wanted oneshot failing on a driver quirk would fail activations, like tailscale-autoconnect.
     systemd.services.tailscale-gro-tune = {
       description = "Enable UDP GRO forwarding on the default-route interface";
       after = [ "network-online.target" ];

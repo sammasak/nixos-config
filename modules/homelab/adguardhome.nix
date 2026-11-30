@@ -241,7 +241,7 @@ in
           server_name = dnsDomain;
           port_https = 0;
           port_dns_over_tls = dotPort;
-          port_dns_over_quic = 0; # Disabled
+          port_dns_over_quic = 0;
           certificate_path = "/var/lib/acme/${dnsDomain}/fullchain.pem";
           private_key_path = "/var/lib/acme/${dnsDomain}/key.pem";
           allow_unencrypted_doh = false;
@@ -252,8 +252,7 @@ in
           protection_enabled = true;
           rewrites =
             map (r: {
-              domain = r.domain;
-              answer = r.answer;
+              inherit (r) domain answer;
               enabled = true;
             }) cfg.rewrites
             # each fleet host's name answers its LAN address (modules/core/fleet.nix)
@@ -286,41 +285,43 @@ in
       ) dnsPorts
     );
 
-    # AdGuard's counters for black-pi through node-exporter's textfile directory, so the control API stays on
-    # loopback and no port opens. Root, as open-webui-edge-check: the directory is root's 0755 (node-exporter.nix).
-    systemd.services.adguard-textfile = {
-      after = [ "adguardhome.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${writer} http://${webAddress} ${textfile}";
-        CapabilityBoundingSet = "";
-        ProtectSystem = "strict";
-        ReadWritePaths = [ (builtins.dirOf textfile) ];
-        ProtectHome = true;
-        PrivateTmp = true;
-        PrivateDevices = true;
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectKernelLogs = true;
-        NoNewPrivileges = true;
-        RestrictAddressFamilies = [ "AF_INET" ];
-        IPAddressAllow = "localhost";
-        IPAddressDeny = "any";
-        # soft: a MemoryMax would count in sam.memory's sum, and lenovo's caps leave no room for it (its RSS is ~23M)
-        MemoryHigh = "64M";
-        TimeoutStartSec = 30;
+    systemd = {
+      # AdGuard's counters for black-pi through node-exporter's textfile directory, so the control API stays on
+      # loopback and no port opens. Root, as open-webui-edge-check: the directory is root's 0755 (node-exporter.nix).
+      services.adguard-textfile = {
+        after = [ "adguardhome.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${writer} http://${webAddress} ${textfile}";
+          CapabilityBoundingSet = "";
+          ProtectSystem = "strict";
+          ReadWritePaths = [ (builtins.dirOf textfile) ];
+          ProtectHome = true;
+          PrivateTmp = true;
+          PrivateDevices = true;
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectKernelLogs = true;
+          NoNewPrivileges = true;
+          RestrictAddressFamilies = [ "AF_INET" ];
+          IPAddressAllow = "localhost";
+          IPAddressDeny = "any";
+          # soft: a MemoryMax would count in sam.memory's sum, and lenovo's caps leave no room for it (its RSS is ~23M)
+          MemoryHigh = "64M";
+          TimeoutStartSec = 30;
+        };
+      };
+      timers.adguard-textfile = {
+        wantedBy = [ "timers.target" ];
+        timerConfig.OnCalendar = "minutely";
+      };
+      # Without the ACME group AdGuard cannot read its own certificate.
+      services.adguardhome = mkIf cfg.tls.enable {
+        after = [ "acme-${dnsDomain}.service" ];
+        wants = [ "acme-${dnsDomain}.service" ];
+        serviceConfig.SupplementaryGroups = [ "acme" ];
       };
     };
-    systemd.timers.adguard-textfile = {
-      wantedBy = [ "timers.target" ];
-      timerConfig.OnCalendar = "minutely";
-    };
 
-    # Without the ACME group AdGuard cannot read its own certificate.
-    systemd.services.adguardhome = mkIf cfg.tls.enable {
-      after = [ "acme-${dnsDomain}.service" ];
-      wants = [ "acme-${dnsDomain}.service" ];
-      serviceConfig.SupplementaryGroups = [ "acme" ];
-    };
   };
 }

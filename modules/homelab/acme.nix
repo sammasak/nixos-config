@@ -24,12 +24,9 @@ in
         email = "admin@sammasak.dev";
         dnsProvider = "cloudflare";
 
-        # Use public DNS resolvers for SOA lookups so that cert renewal is not
-        # coupled to local DNS infrastructure (AdGuard Home via Tailscale split
-        # DNS). Without this, lego reads /etc/resolv.conf, gets Tailscale
-        # MagicDNS (100.100.100.100), which routes sammasak.dev queries to
-        # AdGuard Home (192.168.10.154). If AdGuard Home is down, lego cannot
-        # find the zone and Cloudflare API fails.
+        # public resolvers for the SOA lookup: from /etc/resolv.conf lego asks Tailscale MagicDNS (100.100.100.100),
+        # which routes sammasak.dev to AdGuard Home (192.168.10.154), so with AdGuard down lego finds no zone and
+        # Cloudflare fails
         dnsResolver = "1.1.1.1:53";
         extraLegoFlags = [
           "--dns.resolvers"

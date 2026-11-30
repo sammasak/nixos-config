@@ -1,9 +1,6 @@
-# llm-gateway as a host service. From the LAN lenovo reaches 8081, and black-pi's Prometheus and lenovo's pi-ticket
-# (/status) 9091 (sam.fleet.listeners gateway-api and gateway-admin); Caddy reaches 8081 over loopback. Any process on acer still reaches 9091 and the
-# keyless 11435 over loopback. llm-gateway.toml is the
-# one deployed config: a model or provider change lands there. Without state.sqlite3 the unit is skipped, not failed, and a
-# database restored after the switch needs `systemd-tmpfiles --create` (the Z rule below), then
-# `systemctl start llm-gateway`.
+# llm-gateway on this host, configured by llm-gateway.toml alone: lenovo reaches 8081 and 9091 (/status, as black-pi's
+# Prometheus), Caddy 8081 on loopback, any local process 9091 and the keyless 11435. Without state.sqlite3 the unit is
+# skipped; a database restored after the switch needs `systemd-tmpfiles --create` (the Z rule), then a start.
 {
   config,
   lib,
@@ -112,68 +109,69 @@ in
     restartUnits = [ "llm-gateway.service" ];
   });
 
-  # Z: a migrated database keeps the pod's uid (65532) or root's, and the gateway then cannot write it
-  systemd.tmpfiles.rules = [
-    "d ${state} 0700 llm-gateway llm-gateway -"
-    "Z ${state} - llm-gateway llm-gateway -"
-  ];
-
-  systemd.services.llm-gateway = {
-    description = "llm-gateway: OpenAI-compatible routing to models that cannot bill by usage";
-    wantedBy = [ "multi-user.target" ];
-    wants = [ "network-online.target" ];
-    after = [ "network-online.target" ];
-    unitConfig.ConditionPathExists = "${state}/state.sqlite3";
-    serviceConfig = {
-      ExecStart = "${lib.getExe pkgs.llmGateway} ${configFile}";
-      User = "llm-gateway";
-      Group = "llm-gateway";
-      Restart = "on-failure";
-      RestartSec = 5;
-      TimeoutStopSec = 60;
-      ReadWritePaths = [ state ];
-      ProtectSystem = "strict";
-      ProtectHome = true;
-      PrivateTmp = true;
-      NoNewPrivileges = true;
-      CapabilityBoundingSet = "";
-      RestrictAddressFamilies = [
-        "AF_INET"
-        "AF_INET6"
-        "AF_UNIX"
-      ];
-      # an idle start peaks at 3.3 MB; OOMScoreAdjust below Ollama's 1000, since every caller goes through it
-      MemoryMax = "256M";
-      MemorySwapMax = 0;
-      OOMScoreAdjust = -100;
+  systemd = {
+    # Z: a migrated database keeps the pod's uid (65532) or root's, and the gateway then cannot write it
+    tmpfiles.rules = [
+      "d ${state} 0700 llm-gateway llm-gateway -"
+      "Z ${state} - llm-gateway llm-gateway -"
+    ];
+    services.llm-gateway = {
+      description = "llm-gateway: OpenAI-compatible routing to models that cannot bill by usage";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      unitConfig.ConditionPathExists = "${state}/state.sqlite3";
+      serviceConfig = {
+        ExecStart = "${lib.getExe pkgs.llmGateway} ${configFile}";
+        User = "llm-gateway";
+        Group = "llm-gateway";
+        Restart = "on-failure";
+        RestartSec = 5;
+        TimeoutStopSec = 60;
+        ReadWritePaths = [ state ];
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        # an idle start peaks at 3.3 MB; OOMScoreAdjust below Ollama's 1000, since every caller goes through it
+        MemoryMax = "256M";
+        MemorySwapMax = 0;
+        OOMScoreAdjust = -100;
+      };
+    };
+    services.llm-gateway-backup = {
+      description = "Back up llm-gateway's state database, with a restore check";
+      unitConfig.ConditionPathExists = "${state}/state.sqlite3";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${lib.getExe backup} backup ${state}/state.sqlite3 /var/lib/llm-gateway-backup";
+        User = "llm-gateway";
+        Group = "llm-gateway";
+        StateDirectory = [ "llm-gateway-backup" ];
+        StateDirectoryMode = "0700";
+        PrivateNetwork = true;
+        ProtectSystem = "strict";
+        # writable on purpose: SQLite cannot open a WAL database read-only once the gateway has shut down cleanly
+        ReadWritePaths = [ state ];
+        ProtectHome = true;
+        PrivateTmp = true;
+      };
+    };
+    timers.llm-gateway-backup = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "*-*-* 03:20:00";
+        Persistent = true;
+      };
     };
   };
 
-  systemd.services.llm-gateway-backup = {
-    description = "Back up llm-gateway's state database, with a restore check";
-    unitConfig.ConditionPathExists = "${state}/state.sqlite3";
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = "${lib.getExe backup} backup ${state}/state.sqlite3 /var/lib/llm-gateway-backup";
-      User = "llm-gateway";
-      Group = "llm-gateway";
-      StateDirectory = [ "llm-gateway-backup" ];
-      StateDirectoryMode = "0700";
-      PrivateNetwork = true;
-      ProtectSystem = "strict";
-      # writable on purpose: SQLite cannot open a WAL database read-only once the gateway has shut down cleanly
-      ReadWritePaths = [ state ];
-      ProtectHome = true;
-      PrivateTmp = true;
-    };
-  };
-  systemd.timers.llm-gateway-backup = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*-*-* 03:20:00";
-      Persistent = true;
-    };
-  };
   environment.systemPackages = [ backup ];
   # ruff's pyflakes rules and syntax errors at build: the nightly timer would be the first to run it
   system.checks = [

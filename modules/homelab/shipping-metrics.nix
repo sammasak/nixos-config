@@ -1,9 +1,6 @@
-# The shipping collector (scripts/shipping-metrics.py, docs/shipping.md) on the deployer: every 30 min it reads GitHub
-# as the owner's user, whose gh login the coordinator's tasks already use (no token of its own; without one it counts
-# public repos only, says so, and measures PR lead time from the PR's open time), and the platform records in Loki, and leaves one textfile for this host's
-# node-exporter. A failed source keeps its stale timestamp, which ShippingCollectorStale alerts on; the unit has no
-# Restart, so an outage never loops. The dashboards check (flake-modules/grafana-dashboards-check.nix) takes the series
-# names from `scripts/shipping-metrics.py --list`: a series the shipping dashboard reads must be in that list.
+# The shipping collector (scripts/shipping-metrics.py, docs/shipping.md): every 30 min GitHub as the owner's gh login,
+# and the platform records in Loki, to a textfile. A failed source keeps its stale timestamp (ShippingCollectorStale);
+# no Restart, so an outage never loops. The dashboards check reads the series from `scripts/shipping-metrics.py --list`.
 {
   config,
   lib,
@@ -28,6 +25,7 @@ in
     environment.HOME = "/home/${user}";
     serviceConfig = {
       Type = "oneshot";
+      # the owner's gh login, no token of its own: without one only public repos count, and PR lead time from opening
       User = user;
       ExecStart = lib.escapeShellArgs [
         (lib.getExe pkgs.python3)

@@ -39,38 +39,40 @@ let
   };
 in
 {
-  options.homelab.ollama.cudaRuntime = lib.mkOption {
-    type = lib.types.nullOr lib.types.package;
-    readOnly = true;
-    default = lib.findFirst (p: lib.getName p == "cuda_cudart") null cfg.package.buildInputs;
-    description = "The cuda_cudart services.ollama.package links, null for a build without CUDA. A host that installs a CUDA build should fail when this is null: nixpkgs renaming the package would otherwise make the graphics assertion vacuous.";
-  };
-
-  options.homelab.ollama.gpuPowerLimit = lib.mkOption {
-    type = lib.types.nullOr lib.types.ints.positive;
-    default = null;
-    description = "Board power cap in watts that nvidia-smi -pl sets before every Ollama start; null leaves the driver default. The host asserts its card's range (nvidia-smi --query-gpu=power.min_limit,power.max_limit).";
-  };
-
-  options.homelab.ollama.parallelRequests = lib.mkOption {
-    type = lib.types.enum [
-      1
-      2
-    ];
-    default = 1;
-    description = "Parallel requests for a single resident model. Two is an opt-in capacity experiment, not a fit or quality claim; verify actual context, VRAM headroom and latency before retaining it.";
-  };
-
-  options.homelab.ollama.promptCacheMiB = lib.mkOption {
-    type = lib.types.ints.positive;
-    default = 1024;
-    description = "MiB of host RAM the runner (llama-server) may keep for finished prompts, its prompt cache (LLAMA_ARG_CACHE_RAM). Unset it is 8192, the whole MemoryMax on msi and asus and twice acer's, so about 100 distinct 4K prompts get the runner OOM-killed. At most half of ollama.service's MemoryMax.";
-  };
-
-  options.homelab.ollama.modelDigests = lib.mkOption {
-    type = lib.types.attrsOf (lib.types.strMatching "[0-9a-f]{64}");
-    default = { };
-    description = "Pins each services.ollama.loadModels tag to its registry manifest sha256 (the digest /api/tags reports). With any pin set, the loader leaves a tag already at its pin unpulled, and when the registry serves another digest it removes the tag and fails.";
+  options = {
+    homelab = {
+      ollama = {
+        cudaRuntime = lib.mkOption {
+          type = lib.types.nullOr lib.types.package;
+          readOnly = true;
+          default = lib.findFirst (p: lib.getName p == "cuda_cudart") null cfg.package.buildInputs;
+          description = "The cuda_cudart services.ollama.package links, null for a build without CUDA. A host that installs a CUDA build should fail when this is null: nixpkgs renaming the package would otherwise make the graphics assertion vacuous.";
+        };
+        gpuPowerLimit = lib.mkOption {
+          type = lib.types.nullOr lib.types.ints.positive;
+          default = null;
+          description = "Board power cap in watts that nvidia-smi -pl sets before every Ollama start; null leaves the driver default. The host asserts its card's range (nvidia-smi --query-gpu=power.min_limit,power.max_limit).";
+        };
+        parallelRequests = lib.mkOption {
+          type = lib.types.enum [
+            1
+            2
+          ];
+          default = 1;
+          description = "Parallel requests for a single resident model. Two is an opt-in capacity experiment, not a fit or quality claim; verify actual context, VRAM headroom and latency before retaining it.";
+        };
+        promptCacheMiB = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 1024;
+          description = "MiB of host RAM the runner (llama-server) may keep for finished prompts, its prompt cache (LLAMA_ARG_CACHE_RAM). Unset it is 8192, the whole MemoryMax on msi and asus and twice acer's, so about 100 distinct 4K prompts get the runner OOM-killed. At most half of ollama.service's MemoryMax.";
+        };
+        modelDigests = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.strMatching "[0-9a-f]{64}");
+          default = { };
+          description = "Pins each services.ollama.loadModels tag to its registry manifest sha256 (the digest /api/tags reports). With any pin set, the loader leaves a tag already at its pin unpulled, and when the registry serves another digest it removes the tag and fails.";
+        };
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -87,51 +89,54 @@ in
         LLAMA_ARG_CACHE_RAM = toString config.homelab.ollama.promptCacheMiB;
       };
     };
-    # The bind needs the node address: wait for it at boot, then keep retrying if it comes later
-    # (acer's is on Wi-Fi). No start limit: the model loader's restarts start this unit at once,
-    # past RestartSec, so three failed binds would otherwise leave it failed for good.
-    systemd.services.ollama = {
-      wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
-      unitConfig.StartLimitIntervalSec = 0;
-    };
-    # Wanted, not required, and ordered before Ollama: a failed cap leaves the host degraded but Ollama starts at the
-    # driver default. No RemainAfterExit, so each Ollama (re)start applies it again; multi-user.target makes a switch
-    # that adds it run it at once, without restarting Ollama.
-    systemd.services.nvidia-power-limit = lib.mkIf (config.homelab.ollama.gpuPowerLimit != null) {
-      description = "Cap the GPU's board power before Ollama starts";
-      wantedBy = [
-        "ollama.service"
-        "multi-user.target"
-      ];
-      before = [ "ollama.service" ];
-      after = [
-        "systemd-modules-load.service"
-      ]
-      ++ lib.optional config.hardware.nvidia.nvidiaPersistenced "nvidia-persistenced.service";
-      serviceConfig = {
-        Type = "oneshot";
-        # a oneshot has no start timeout by default: nvidia-smi hanging on a wedged GPU would hold Ollama's start, and
-        # a switch, forever; this turns the hang into the failed-unit case above
-        TimeoutStartSec = "30s";
-        ExecStart = "${lib.getBin config.hardware.nvidia.package}/bin/nvidia-smi -pl ${toString config.homelab.ollama.gpuPowerLimit}";
+    systemd = {
+      services = {
+        # The bind needs the node address: wait for it at boot, then keep retrying if it comes later
+        # (acer's is on Wi-Fi). No start limit: the model loader's restarts start this unit at once,
+        # past RestartSec, so three failed binds would otherwise leave it failed for good.
+        ollama = {
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" ];
+          unitConfig.StartLimitIntervalSec = 0;
+          # an OOM takes Ollama before any worker
+          serviceConfig = {
+            Restart = "on-failure";
+            RestartSec = 5;
+            MemorySwapMax = 0;
+            OOMScoreAdjust = 1000;
+          };
+        };
+        # Wanted, not required, and ordered before Ollama: a failed cap leaves the host degraded but Ollama starts at
+        # the driver default. No RemainAfterExit, so each Ollama (re)start applies it again; multi-user.target makes a
+        # switch that adds it run it at once, without restarting Ollama.
+        nvidia-power-limit = lib.mkIf (config.homelab.ollama.gpuPowerLimit != null) {
+          description = "Cap the GPU's board power before Ollama starts";
+          wantedBy = [
+            "ollama.service"
+            "multi-user.target"
+          ];
+          before = [ "ollama.service" ];
+          after = [
+            "systemd-modules-load.service"
+          ]
+          ++ lib.optional config.hardware.nvidia.nvidiaPersistenced "nvidia-persistenced.service";
+          serviceConfig = {
+            Type = "oneshot";
+            # a oneshot has no start timeout by default: nvidia-smi hanging on a wedged GPU would hold Ollama's start,
+            # and a switch, forever; this turns the hang into the failed-unit case above
+            TimeoutStartSec = "30s";
+            ExecStart = "${lib.getBin config.hardware.nvidia.package}/bin/nvidia-smi -pl ${toString config.homelab.ollama.gpuPowerLimit}";
+          };
+        };
+        # A tag already at its pin is never pulled again, so a moved upstream tag cannot replace it. Exit 3 is a moved
+        # tag, removed again: no restart, the unit stays failed and the host degraded until the pin is reviewed.
+        ollama-model-loader = lib.mkIf (pins != { }) {
+          script = lib.mkForce "exec ${lib.getExe pullPinned} ${
+            lib.escapeShellArgs (lib.mapAttrsToList (name: digest: "${name} ${digest}") pins)
+          }";
+          serviceConfig.RestartPreventExitStatus = 3;
+        };
       };
-    };
-    # an OOM takes Ollama before any worker
-    systemd.services.ollama.serviceConfig = {
-      Restart = "on-failure";
-      RestartSec = 5;
-      MemorySwapMax = 0;
-      OOMScoreAdjust = 1000;
-    };
-
-    # A tag already at its pin is never pulled again, so a moved upstream tag cannot replace it. Exit 3 is a moved
-    # tag, removed again: no restart, the unit stays failed and the host degraded until the pin is reviewed.
-    systemd.services.ollama-model-loader = lib.mkIf (pins != { }) {
-      script = lib.mkForce "exec ${lib.getExe pullPinned} ${
-        lib.escapeShellArgs (lib.mapAttrsToList (name: digest: "${name} ${digest}") pins)
-      }";
-      serviceConfig.RestartPreventExitStatus = 3;
     };
 
     assertions = [
