@@ -26,8 +26,8 @@ history and the closed issues.
 - Iterate, do not perfect. Only "unsafe" or "does not fix the problem" blocks a merge outside #295; other findings
   become follow-ups.
 - The #295 bar (stricter, it overrides the line above for #295 PRs):
-  - every host's toplevel drvPath, all six, in the PR body for base and head (`just drv-parity origin/main HEAD`, after #989);
-    a PR that moves a host names it and why and is deployed and checked;
+  - every host's toplevel drvPath, all six, in the PR body for base and head (`just drv-parity origin/main HEAD`,
+    after #1012); a PR that moves a host names it and why and is deployed and checked;
   - every reviewer finding fixed or answered in the PR;
   - an independent 9/10 on the exact head, each of the five criteria (correctness, readability, simplicity,
     reusability, maintainability) at 8 or more;
@@ -67,33 +67,33 @@ Done 30 Nov: inventory and plan [#988](https://github.com/sammasak/nixos-config/
 [#1001](https://github.com/sammasak/nixos-config/pull/1001); A3
 [#1003](https://github.com/sammasak/nixos-config/pull/1003); claude-code whole-unit row 6/10
 [#998](https://github.com/sammasak/nixos-config/pull/998); D9
-[#999](https://github.com/sammasak/nixos-config/pull/999) (12:05 CET); D11 read on #295; goals.md
-[#996](https://github.com/sammasak/nixos-config/pull/996). All drvPath none, so no deploy owed.
+[#999](https://github.com/sammasak/nixos-config/pull/999) (12:05 CET); C3 follow-up
+[#1010](https://github.com/sammasak/nixos-config/pull/1010) (12:11 CET, docs/shipping.md only); D11 read on #295;
+goals.md [#996](https://github.com/sammasak/nixos-config/pull/996). All drvPath none, so no deploy owed.
 
 Next, in order:
 
 | # | Issue or PR | Done when |
 |---|-------------|-----------|
-| 1 | [#989](https://github.com/sammasak/nixos-config/pull/989) parity command (PR 1) | merged; #295 body section 5 gets the acer time (100 to 114 s per cold tree) and the exit codes |
+| 1 | [#1012](https://github.com/sammasak/nixos-config/pull/1012) parity command (PR 1; supersedes [#989](https://github.com/sammasak/nixos-config/pull/989), still open) | merged; #295 body section 5 gets the acer time (100 to 114 s per cold tree) and the exit codes |
 | 2 | [#1008](https://github.com/sammasak/nixos-config/pull/1008) #295 enforcement (E rows; runs alone on the devenv.nix lint section) | comment-line ceiling per file as a ratchet, statix and deadnix hooks on touched files, CLAUDE.md comment policy shortened; baseline 3094 comment lines, 112 statix and 2 deadnix findings (main 9e422031) |
 | 3 | #295 workers safety PR (from the 30 Nov whole-unit review of modules/workers/default.nix, 5/10) | the host user's private SSH key cannot be bound into an instance with no GitHub repos by the option shape, and the Anthropic, OpenAI and llm-gateway routes refuse unexpected paths with a test each; acer and msi deployed and checked |
 | 3a | [#994](https://github.com/sammasak/nixos-config/pull/994) A1 and [#993](https://github.com/sammasak/nixos-config/pull/993) B6 | each merged at the #295 bar, its rows updated |
 | 4 | [#1007](https://github.com/sammasak/nixos-config/pull/1007) #295 tracker: a comment and dead-code sweep row per lane, totals in the header | docs/modernization.md and the #295 body agree |
-| 5 | [#1010](https://github.com/sammasak/nixos-config/pull/1010) #295 C3 follow-up: docs/shipping.md lines 114 and 115 | the sentence matches shipping-check after #1001 |
-| 6 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows filed on #295 on 30 Nov |
-| 7 | #295 next lane rows: B2, C8 (started 30 Nov); A2, B12, C9; then A5; A13 | start order in docs/modernization.md |
-| 8 | #295 claude-code rows D12, D19, D15, D20, D17, D13, D14, D16, D18 | one at a time after D9; the last triggers its whole-unit re-review |
-| 9 | #295 movers A7, B3, B4, C2, D2, D4; then the solo rows A4, B11, B17, D3, D10, C10 | one at a time, each deployed and checked |
-| 10 | #295 whole-unit deficiency reviews of the lowest-graded units | workers/default.nix done (5/10, 15 rows proposed); hosts/asus-b460m, desktop scripts, shipping-check.nix owed; their rows enter the tracker in one update |
+| 5 | #295 B6 follow-ups: textfile collector helper (after C2), navMetrics gate probe | the rows filed on #295 on 30 Nov |
+| 6 | #295 next lane rows: B2, C8 (started 30 Nov); A2, B12, C9; then A5; A13 | start order in docs/modernization.md |
+| 7 | #295 claude-code rows D12, D19, D15, D20, D17, D13, D14, D16, D18 | one at a time after D9; the last triggers its whole-unit re-review |
+| 8 | #295 movers A7, B3, B4, C2, D2, D4; then the solo rows A4, B11, B17, D3, D10, C10 | one at a time, each deployed and checked |
+| 9 | #295 whole-unit deficiency reviews of the lowest-graded units | posted on #295: workers/default.nix 5/10 (15 rows proposed), hosts/asus-b460m 5/10, desktop scripts 4/10, shipping-check.nix 7/10; owed: their rows enter the tracker in one update |
 
 Kept beside #295 because each #295 PR leans on them:
 
 | # | Issue | Done when |
 |---|-------|-----------|
-| 11 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed | the full gate stays well under 40 min and worker builds land in the cache; [#991](https://github.com/sammasak/nixos-config/pull/991) cut check evaluation from 1208 s to 699 s on msi |
-| 12 | [#837](https://github.com/sammasak/nixos-config/issues/837) check tuning | a scheduled run on acer (Loki read bounded since #985, deployed 30 Nov) records `step=check-tuning result=pass` and the table below is refreshed; then close |
-| 13 | [#624](https://github.com/sammasak/nixos-config/issues/624) actionable alerts | every firing alert has a delivered receipt with its cause; receipts proven on 27 Nov (#960) |
-| 14 | [#14](https://github.com/sammasak/nixos-config/issues/14) AdGuard scoped DNS ports (oldest, 3 Oct) | a tailnet client gets an answer and a source outside LAN and tailnet is refused (the live ruleset was read on 30 Nov); then close |
+| 10 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed | the full gate stays well under 40 min and worker builds land in the cache; [#991](https://github.com/sammasak/nixos-config/pull/991) cut check evaluation from 1208 s to 699 s on msi |
+| 11 | [#837](https://github.com/sammasak/nixos-config/issues/837) check tuning | a scheduled run on acer (Loki read bounded since #985, deployed 30 Nov) records `step=check-tuning result=pass` and the table below is refreshed; then close |
+| 12 | [#624](https://github.com/sammasak/nixos-config/issues/624) actionable alerts | every firing alert has a delivered receipt with its cause; receipts proven on 27 Nov (#960) |
+| 13 | [#14](https://github.com/sammasak/nixos-config/issues/14) AdGuard scoped DNS ports (oldest, 3 Oct) | a tailnet client gets an answer and a source outside LAN and tailnet is refused (the live ruleset was read on 30 Nov); then close |
 
 ## 2. paddock
 
@@ -102,10 +102,11 @@ to contribute upstream (vision.md, "4. Local inference that earns its place"). F
 truespar/paddock. Every fork PR is graded by the rubric [paddock#22](https://github.com/sammasak/paddock/issues/22);
 branches are cut from upstream main. Nothing is filed upstream without telling the owner first.
 
-Done 30 Nov: upstream v0.1.22 synced into `asus/biggest-moe` (PR 40); PR 35 (T2-1, [paddock#26](https://github.com/sammasak/paddock/issues/26), 9/10) integrated as PR 41; PR 34
-(shared-expert fix, 9/10, upstream-ready on branch `upstream/fix-shexp-rowmajor-v2`) integrated as PR 42; Inkling 2
-Mini has no path on the RTX 3070 (paddock#37); the over-window Pi stop is a Pi limitation, not Paddock's (#874,
-30 Nov). In flight: a four-agent run on asus.
+Done 30 Nov: upstream v0.1.22 synced into `asus/biggest-moe` (PR 40); PR 35 (T2-1,
+[paddock#26](https://github.com/sammasak/paddock/issues/26), 9/10) integrated as PR 41; PR 34 (shared-expert fix,
+9/10, upstream-ready on branch `upstream/fix-shexp-rowmajor-v2`) integrated as PR 42; Inkling 2 Mini has no path
+on the RTX 3070 (paddock#37); the over-window Pi stop is a Pi limitation, not Paddock's (#874, 30 Nov). In flight:
+a four-agent run on asus.
 
 Next, in order:
 
