@@ -7,14 +7,13 @@
 
   # No WWAN hardware on any worker, so ModemManager is only D-Bus attack surface
   # and another resident process on an OOM-prone node. NetworkManager pulls it in.
-  systemd.services.ModemManager.enable = lib.mkForce false;
+  systemd.services.ModemManager.enable = false;
 
   # 0 = retry forever: the default 4 ends in a secret-agent request no headless worker answers.
   networking.networkmanager.settings.connection."connection.autoconnect-retries" = lib.mkIf (
     config.networking.networkmanager.ensureProfiles.profiles ? home-wifi
   ) 0;
 
-  # A Nix trusted-user is root-equivalent. deploy-rs connects as `deploy` and
-  # becomes root locally via sudo, so the login user never needs it.
-  nix.settings.trusted-users = lib.mkForce [ "root" ];
+  # deploy-rs connects as `deploy` and becomes root via sudo, so the login user never needs it.
+  sam.trustedNixUser.enable = false;
 }

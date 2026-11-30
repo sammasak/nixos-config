@@ -50,9 +50,9 @@ in
   systemd = {
     # Without this unit time-sync.target is reached on an unsynchronised clock and a reset RTC fires every calendar timer when NTP steps it.
     additionalUpstreamSystemUnits = [ "systemd-time-wait-sync.service" ];
+
     services = {
       systemd-time-wait-sync.wantedBy = [ "sysinit.target" ];
-
       # A guest may override max-jobs and cores per build, so CPUQuota holds the 2 x 2 bound; MemoryMax fails a build, never the host's services.
       nix-daemon.serviceConfig = {
         MemoryHigh = "4G";
@@ -67,9 +67,11 @@ in
   stylix.enable = lib.mkForce desktop;
 
   # NetworkManager.conf is its restart trigger and a restart drops wifi: keep it, sysctl and modules-load the same with zero or more environments (modules/workers/core.nix).
-  networking.nat.enable = true;
+  networking = {
+    nat.enable = true;
+    networkmanager.unmanaged = [ "interface-name:ve-*" ];
+  };
   boot.enableContainers = true;
-  networking.networkmanager.unmanaged = [ "interface-name:ve-*" ];
 
   assertions =
     let
