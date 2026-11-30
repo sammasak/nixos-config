@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  utils,
   ...
 }:
 let
@@ -10,6 +11,79 @@ let
   acers = lib.concatMap (
     h: [ config.sam.fleet.hosts.${h}.address ] ++ config.sam.fleet.hosts.${h}.extraAddresses
   ) config.sam.fleet.listeners.ollama-asus.from;
+  # each device OpenRGB 1.0 detects on asus, by a part of its name (-d takes every device whose name contains it, so
+  # one entry covers both DIMMs; indices move between boots) and a mode of its controller's that takes a fixed colour
+  rgbDevices = [
+    {
+      device = "ASUS TUF GAMING B460M-PLUS";
+      mode = "Static";
+    }
+    # Custom, not Direct: Direct exists only from DIMM protocol 4; Custom is saved in the DIMM, so it boots dark too
+    {
+      device = "Corsair Vengeance RGB Pro DDR4";
+      mode = "Custom";
+    }
+    {
+      device = "Gigabyte GeForce RTX 3070 Gaming OC LHR V3";
+      mode = "Direct";
+    }
+    # Direct is its only mode; OpenRGB's exit returns it to its stored hardware effect, which only its own power-off ends
+    {
+      device = "Corsair Commander Core";
+      mode = "Direct";
+      note = ", until openrgb exits: back to its hardware effect then";
+    }
+  ];
+  # One openrgb run for every device. A name it cannot find aborts the run before anything is set, so that device is
+  # dropped and the rest run again: one more detection per absent device, never one per device. Any other failure
+  # is not retried. Each device gets a line saying what was set, or the error, and any failure exits 1.
+  rgbOff = pkgs.writeShellScript "rgb-off" ''
+    declare -A note=(${
+      lib.concatMapStrings (
+        d: lib.optionalString (d ? note) " [${lib.escapeShellArg d.device}]=${lib.escapeShellArg d.note}"
+      ) rgbDevices
+    } )
+    log=$STATE_DIRECTORY/openrgb.log
+    for ((i = 1; i <= $#; i += 6)); do
+      g=("''${@:i:6}")
+      if [ "''${#g[@]}" -ne 6 ] || [ "''${g[0]}" != -d ] || [ "''${g[2]}" != --mode ] || [ "''${g[4]}" != --color ]; then
+        echo "rgb-off: arguments are not -d NAME --mode MODE --color RRGGBB groups: $*"
+        exit 2
+      fi
+    done
+    status=0
+    while [ $# -gt 0 ]; do
+      openrgb --noautoconnect "$@" 2>&1 | tee "$log"
+      rc=''${PIPESTATUS[0]}
+      [ "$rc" -eq 0 ] && break
+      missing=$(sed -n 's/^Error: Cannot find device "\(.*\)"$/\1/p' "$log")
+      rest=()
+      for ((i = 1; i <= $#; i += 6)); do
+        g=("''${@:i:6}")
+        if [ -n "$missing" ] && [ "''${g[1]}" = "$missing" ]; then
+          echo "rgb-off: ''${g[1]}: not found, openrgb exited $rc; setting the other devices again"
+          status=1
+        else
+          rest+=("''${g[@]}")
+        fi
+      done
+      if [ "''${#rest[@]}" -eq $# ]; then
+        for ((i = 2; i <= $#; i += 6)); do echo "rgb-off: ''${!i}: not set, openrgb exited $rc"; done
+        exit 1
+      fi
+      set -- "''${rest[@]}"
+    done
+    while [ $# -gt 0 ]; do
+      if err=$(grep '^Error:' "$log" | grep -iF -- "$2"); then
+        echo "rgb-off: $2: mode $4 refused: $err"
+        status=1
+      else
+        echo "rgb-off: $2: set mode $4, color $6''${note[$2]-}"
+      fi
+      shift 6
+    done
+    exit "$status"
+  '';
   driver = config.hardware.nvidia.package.version;
   # the CUDA runtime the ollama build links, not the default cudaPackages set
   cuda =
@@ -119,17 +193,30 @@ in
   # (the xhci unbind above is what lets it). Ordered After nvidia-persistenced, so the stop runs while the GPU's I2C
   # bus is still up; bounded and non-fatal so it never holds the poweroff. Revisit if the lights still stay on: set
   # the BIOS "LED lighting" soft-off option to off instead.
+  # A mode a device lacks is not skipped: OpenRGB 1.0 prints an error and applies the device's first mode instead.
   hardware.i2c.enable = true;
   services.udev.packages = [ pkgs.openrgb ];
   systemd.services.rgb-off = {
     description = "Lights off before poweroff";
     wantedBy = [ "multi-user.target" ];
     after = [ "nvidia-persistenced.service" ];
+    path = [ pkgs.openrgb ];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = "${pkgs.coreutils}/bin/true";
-      ExecStop = "-${pkgs.openrgb}/bin/openrgb --noautoconnect --mode static --color 000000";
+      ExecStop = "-${rgbOff} ${
+        utils.escapeSystemdExecArgs (
+          lib.concatMap (d: [
+            "-d"
+            d.device
+            "--mode"
+            d.mode
+            "--color"
+            "000000"
+          ]) rgbDevices
+        )
+      }";
       TimeoutStopSec = 20;
       StateDirectory = "rgb-off";
       Environment = "HOME=/var/lib/rgb-off";

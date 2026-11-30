@@ -877,6 +877,19 @@ let
         ${pkgs.python3}/bin/python scripts/test-dual-boot.py
       '';
 
+  rgbOffTest =
+    gate "rgb-off-test"
+      (with pkgs; [
+        nix
+        python3
+        bash
+        coreutils
+        gnugrep
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-rgb-off.py
+      '';
+
   knownHostsTest =
     gate "known-hosts-test"
       (with pkgs; [
@@ -1172,6 +1185,7 @@ let
     llmBenchTest
     localLaneTest
     dualBootTest
+    rgbOffTest
     knownHostsTest
     adguardDnsTest
     powerScheduleTest
@@ -1833,6 +1847,8 @@ in
       task "The local-model lane's task gate (#807): a good result passes; a weakened check, a file out of scope, a check still failing, a long diff and a reviewer's refusal fail" localLaneTest;
     "nixos:dual-boot-test" =
       task "msi and asus GRUB from windows-dual-boot.nix: the Windows entry chainloads bootmgfw.efi, the ESP is a vfat mount, the seeded ESP breaks fail" dualBootTest;
+    "nixos:rgb-off-test" =
+      task "asus's rgb-off unit: every device OpenRGB 1.0 detects there set to black in a mode it has, a missing device or a refused mode logged per device" rgbOffTest;
     "nixos:coordinator-test" =
       task "Coordinator adapters on lenovo only; Codex agent via config_file, no model pin" coordinatorWiringTest;
     "nixos:coordinator-report-test" =
