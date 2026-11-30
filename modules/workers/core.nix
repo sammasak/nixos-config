@@ -430,12 +430,17 @@ let
               # exec-pool-exec@ starts in the guest and opens a Herdr pane on with this
               if w.sessionDock then
                 ''
-                  exec -a claude ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a /session/cur/home/.exec-pool-agent.sock -E -z -r winch"}
+                  kind=''${2-claude}
+                  case $kind in
+                    claude|codex) ;;
+                    *) echo "usage: ${cfg.unitPrefix}-${w.name} turn [claude|codex]" >&2; exit 2 ;;
+                  esac
+                  exec -a "$kind" ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a /session/cur/home/.exec-pool-agent.sock -E -z -r winch"}
                 ''
               else
                 "exit 2"
             } ;;
-          *) echo "usage: ${cfg.unitPrefix}-${w.name} wait|resumable|attach [fresh|continue]|turn" >&2; exit 2 ;;
+          *) echo "usage: ${cfg.unitPrefix}-${w.name} wait|resumable|attach [fresh|continue]|turn [claude|codex]" >&2; exit 2 ;;
         esac
       '';
     };

@@ -161,6 +161,7 @@ in
           EXEC_POOL_FIND = "${pkgs.findutils}/bin/find";
           EXEC_POOL_INSTALL = "${pkgs.coreutils}/bin/install";
           EXEC_POOL_CAT = "${pkgs.coreutils}/bin/cat";
+          EXEC_POOL_CODEX_STATE = "${pkg}/libexec/exec-pool-codex-state";
           # a session turn's agent runs in this terminal in the guest, and its pane is in the host user's Herdr,
           # attached to it by the slot's entry point (modules/workers/core.nix, `turn`)
           EXEC_POOL_DTACH = "${pkgs.dtach}/bin/dtach";
@@ -278,7 +279,10 @@ in
     };
 
     # a run's output stays on the host for review; nothing else reads it once its attempt is settled
-    systemd.tmpfiles.rules = [ "e ${execDir} - - - 30d" ];
+    systemd.tmpfiles.rules = [
+      "e ${execDir} - - - 30d"
+      "x ${execDir}/*/*/native-state/body - - - -"
+    ];
 
     security.polkit.extraConfig = ''
       polkit.addRule(function (action, subject) {
