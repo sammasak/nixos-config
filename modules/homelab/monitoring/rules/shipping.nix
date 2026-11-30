@@ -168,8 +168,8 @@ in
           { }
         )
         # 3 failing heads over a full sample is a pattern (one bad change on two hosts makes 2); the flake check counts only
-        # failures no inner check explains. It clears newFailureHours after the last failure unless the count rose since, or
-        # once a later scheduled gate on main ran that check (not deferred it), or a pass of that step or check came after.
+        # failures no inner check explains. It clears newFailureHours after the last failure unless the count rose, or once
+        # a later scheduled gate on main passed without deferring the check, or passed that step or check, red elsewhere.
         (alert "RetroDueStepFailsRepeat"
           (
             let

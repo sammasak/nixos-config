@@ -28,8 +28,8 @@ let
     }) names
   );
   window = lib.head windows;
-  # PromQL hours are UTC and the fleet's zone is UTC+1 or +2, so this is both seasons' union: from the summer off to the
-  # wake read as UTC, an hour or two after the real one, which gives the exporter time to come up.
+  # PromQL hours are UTC and the fleet's zone (Europe/Stockholm, modules/core/system.nix) is UTC+1 or +2, so this
+  # spans both seasons: the summer off to the wake read as UTC, an hour or two late, time for the exporter to come up.
   from = window.off.h - 2;
   until = window.wake;
 
