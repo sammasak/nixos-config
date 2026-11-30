@@ -13,12 +13,18 @@ let
   alertmanager = listeners.alertmanager.url;
 in
 {
+  options.homelab.clusterWatchdog.topic = lib.mkOption {
+    type = lib.types.strMatching "[A-Za-z0-9_-]+";
+    default = "homelab-watchdog";
+    description = "The ntfy topic on sam.fleet.ntfy.url that hears the watchdog's pages and heartbeat.";
+  };
+
   config = {
     systemd.services.cluster-watchdog = {
       description = "Homelab alerting pipeline watchdog";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
-      environment.NTFY_URL = "${config.sam.fleet.ntfy.url}/homelab-watchdog";
+      environment.NTFY_URL = "${config.sam.fleet.ntfy.url}/${config.homelab.clusterWatchdog.topic}";
       serviceConfig = {
         Type = "oneshot";
         User = "root";

@@ -117,7 +117,7 @@ in
 {
   imports = [
     ./acme.nix
-    ./journal-collector.nix
+    ./failure-pages.nix
   ];
 
   homelab.acme.enable = true;

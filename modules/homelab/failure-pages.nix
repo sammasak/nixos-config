@@ -1,0 +1,53 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+{
+  options.homelab.failurePages = lib.mkOption {
+    type = lib.types.attrsOf (
+      lib.types.submodule {
+        options = {
+          unit = lib.mkOption {
+            type = lib.types.str;
+            description = "The service whose failure starts the pager.";
+          };
+          message = lib.mkOption {
+            type = lib.types.strMatching ''[^"$`\\]+'';
+            description = "The page's text, quoted by the pager's script as is.";
+          };
+          url = lib.mkOption {
+            type = lib.types.strMatching "https?://.+";
+            default = config.sam.fleet.pageUrl;
+            defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
+            description = "ntfy topic URL the page posts to.";
+          };
+        };
+      }
+    );
+    default = { };
+    description = "Each `<name>` is a `<name>-failed` oneshot, the OnFailure of `unit`, that posts `message` to `url`; define no other unit of that name, or the two merge.";
+  };
+
+  config = {
+    systemd.services = lib.mkMerge (
+      lib.mapAttrsToList (name: page: {
+        ${page.unit}.onFailure = [ "${name}-failed.service" ];
+        "${name}-failed" = {
+          serviceConfig = {
+            Type = "oneshot";
+            DynamicUser = true;
+          };
+          script = ''
+            ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -d "${page.message}" ${lib.escapeShellArg page.url}
+          '';
+        };
+      }) config.homelab.failurePages
+    );
+    assertions = lib.mapAttrsToList (name: page: {
+      assertion = config.systemd.services.${page.unit}.serviceConfig ? ExecStart;
+      message = "homelab.failurePages.${name}: ${page.unit}.service has no ExecStart, so it never fails and never pages.";
+    }) config.homelab.failurePages;
+  };
+}

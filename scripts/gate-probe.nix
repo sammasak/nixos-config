@@ -864,9 +864,8 @@ let
             )
           );
           emptyUrl = evaluates (
-            (extend "naked-pi" (collector {
-              ntfyUrl = "";
-            })).systemd.services.journal-collector-failed.script
+            (extend "naked-pi" (collector { } ++ [ { homelab.failurePages.journal-collector.url = ""; } ]))
+            .systemd.services.journal-collector-failed.script
           );
           ntfyOffHost = failing (
             extend "acer-swift" [

@@ -54,10 +54,9 @@ let
       "session"
     ]
   );
-  watchdogTopics = lib.optional (config.systemd.services ? cluster-watchdog) (
-    lib.removePrefix "${config.sam.fleet.ntfy.url}/"
-      config.systemd.services.cluster-watchdog.environment.NTFY_URL or ""
-  );
+  watchdogTopics = lib.optional (
+    config.homelab ? clusterWatchdog
+  ) config.homelab.clusterWatchdog.topic;
   pageTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
   alertTopics = lib.unique ([ pageTopic ] ++ watchdogTopics);
   isAlertTopic = lib.concatMapStringsSep " " (t: "(eq .topic ${builtins.toJSON t})") alertTopics;
@@ -200,7 +199,10 @@ let
   '';
 in
 {
-  imports = [ ./journal-metrics.nix ];
+  imports = [
+    ./failure-pages.nix
+    ./journal-metrics.nix
+  ];
   options.homelab.journalCollector = {
     enable = lib.mkEnableOption "shipping this host's journal to Loki with Alloy";
     lokiUrl = lib.mkOption {
@@ -208,12 +210,6 @@ in
       default = "${config.sam.fleet.loki.url}/loki/api/v1/push";
       defaultText = lib.literalExpression ''"''${config.sam.fleet.loki.url}/loki/api/v1/push"'';
       description = "Loki push endpoint.";
-    };
-    ntfyUrl = lib.mkOption {
-      type = lib.types.strMatching "https?://.+";
-      default = config.sam.fleet.pageUrl;
-      defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
-      description = "ntfy topic URL paged when Alloy fails.";
     };
     alertTopics = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -224,108 +220,60 @@ in
     };
   };
 
-  options.homelab.failurePages = lib.mkOption {
-    type = lib.types.attrsOf (
-      lib.types.submodule {
-        options = {
-          unit = lib.mkOption {
-            type = lib.types.str;
-            description = "The service whose failure starts the pager.";
-          };
-          message = lib.mkOption {
-            type = lib.types.strMatching ''[^"$`\\]+'';
-            description = "The page's text, quoted by the pager's script as is.";
-          };
-          url = lib.mkOption {
-            type = lib.types.strMatching "https?://.+";
-            default = config.sam.fleet.pageUrl;
-            defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
-            description = "ntfy topic URL the page posts to.";
-          };
-        };
+  config = lib.mkIf cfg.enable {
+    homelab.failurePages.journal-collector = {
+      unit = "alloy";
+      message = "alloy failed on ${config.networking.hostName}";
+    };
+
+    services.alloy = {
+      enable = true;
+      configPath = configFile;
+      extraFlags = [
+        "--server.http.listen-addr=${listen}"
+        "--disable-reporting"
+      ];
+    };
+
+    system.checks = [
+      (pkgs.runCommand "alloy-config-check" { nativeBuildInputs = [ config.services.alloy.package ]; } ''
+        alloy validate ${configFile}
+        touch $out
+      '')
+    ];
+
+    assertions = [
+      {
+        # Loki admits the fleet's addresses only (sam.fleet.loki.from)
+        assertion = config.sam.fleet.hosts ? ${config.networking.hostName};
+        message = "modules/homelab/journal-collector.nix: ${config.networking.hostName} has no address in sam.fleet.hosts (modules/core/fleet.nix), so Loki would refuse its journal.";
       }
-    );
-    default = { };
-    description = "Each `<name>` is a `<name>-failed` oneshot, the OnFailure of `unit`, that posts `message` to `url`; define no other unit of that name, or the two merge.";
+      {
+        assertion =
+          !config.services.ntfy-sh.enable
+          || lib.hasPrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
+        message = "modules/homelab/journal-collector.nix: sam.fleet.pageUrl is not a topic on sam.fleet.ntfy.url, so the ntfy receipt stage would drop every page's receipt.";
+      }
+      {
+        assertion = unlisted == [ ];
+        message = "modules/homelab/journal-collector.nix: put ${toString unlisted} in privateAuthentik (never shipped) or shippedAuthentik; a new Authentik unit's lines may carry OAuth codes.";
+      }
+    ];
+
+    systemd.services.alloy = {
+      # the Go heap target under MemoryMax: a catch-up of the 72h backlog otherwise meets the cap as an OOM kill
+      environment.GOMEMLIMIT = "200MiB";
+      startLimitIntervalSec = 600;
+      startLimitBurst = 4;
+      serviceConfig = {
+        # Local only: a probe of Loki would fail the host deploy whenever Loki is away. It covers the config load;
+        # a dead journal reader shows only in the post-deploy Loki query.
+        ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 30 --retry-delay 2 --retry-connrefused --retry-max-time 60 http://${listen}/-/ready";
+        TimeoutStartSec = 90;
+        MemoryMax = "256M";
+        # mkForce: upstream's 2 s spends the start limit in seconds, so a rollback's own start could be refused.
+        RestartSec = lib.mkForce 30;
+      };
+    };
   };
-
-  config = lib.mkMerge [
-    {
-      systemd.services = lib.mkMerge (
-        lib.mapAttrsToList (name: page: {
-          ${page.unit}.onFailure = [ "${name}-failed.service" ];
-          "${name}-failed" = {
-            serviceConfig = {
-              Type = "oneshot";
-              DynamicUser = true;
-            };
-            script = ''
-              ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -d "${page.message}" ${lib.escapeShellArg page.url}
-            '';
-          };
-        }) config.homelab.failurePages
-      );
-      assertions = lib.mapAttrsToList (name: page: {
-        assertion = config.systemd.services.${page.unit}.serviceConfig ? ExecStart;
-        message = "homelab.failurePages.${name}: ${page.unit}.service has no ExecStart, so it never fails and never pages.";
-      }) config.homelab.failurePages;
-    }
-    (lib.mkIf cfg.enable {
-      homelab.failurePages.journal-collector = {
-        unit = "alloy";
-        message = "alloy failed on ${config.networking.hostName}";
-        url = cfg.ntfyUrl;
-      };
-
-      services.alloy = {
-        enable = true;
-        configPath = configFile;
-        extraFlags = [
-          "--server.http.listen-addr=${listen}"
-          "--disable-reporting"
-        ];
-      };
-
-      system.checks = [
-        (pkgs.runCommand "alloy-config-check" { nativeBuildInputs = [ config.services.alloy.package ]; } ''
-          alloy validate ${configFile}
-          touch $out
-        '')
-      ];
-
-      assertions = [
-        {
-          # Loki admits the fleet's addresses only (sam.fleet.loki.from)
-          assertion = config.sam.fleet.hosts ? ${config.networking.hostName};
-          message = "modules/homelab/journal-collector.nix: ${config.networking.hostName} has no address in sam.fleet.hosts (modules/core/fleet.nix), so Loki would refuse its journal.";
-        }
-        {
-          assertion =
-            !config.services.ntfy-sh.enable
-            || lib.all (t: builtins.match "[A-Za-z0-9_-]+" t != null) alertTopics;
-          message = "modules/homelab/journal-collector.nix: the ntfy receipt stage's alert topics ${toString alertTopics} are not all topics on sam.fleet.ntfy.url, so it would drop those alerts' receipts.";
-        }
-        {
-          assertion = unlisted == [ ];
-          message = "modules/homelab/journal-collector.nix: put ${toString unlisted} in privateAuthentik (never shipped) or shippedAuthentik; a new Authentik unit's lines may carry OAuth codes.";
-        }
-      ];
-
-      systemd.services.alloy = {
-        # the Go heap target under MemoryMax: a catch-up of the 72h backlog otherwise meets the cap as an OOM kill
-        environment.GOMEMLIMIT = "200MiB";
-        startLimitIntervalSec = 600;
-        startLimitBurst = 4;
-        serviceConfig = {
-          # Local only: a probe of Loki would fail the host deploy whenever Loki is away. It covers the config load;
-          # a dead journal reader shows only in the post-deploy Loki query.
-          ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 30 --retry-delay 2 --retry-connrefused --retry-max-time 60 http://${listen}/-/ready";
-          TimeoutStartSec = 90;
-          MemoryMax = "256M";
-          # mkForce: upstream's 2 s spends the start limit in seconds, so a rollback's own start could be refused.
-          RestartSec = lib.mkForce 30;
-        };
-      };
-    })
-  ];
 }

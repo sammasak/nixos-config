@@ -32,7 +32,7 @@ let
   inherit (config.sam.fleet) listeners;
 in
 {
-  imports = [ ./journal-collector.nix ];
+  imports = [ ./failure-pages.nix ];
 
   options.homelab.loki = {
     enable = lib.mkEnableOption "Grafana Loki as a host service";
@@ -54,12 +54,6 @@ in
       type = lib.types.strMatching "[0-9]+[hdw]";
       default = "72h";
       description = "Default retention, at least 24h (the index period); the two agent telemetry streams and the platform records keep 720h regardless.";
-    };
-    ntfyUrl = lib.mkOption {
-      type = lib.types.strMatching "https?://.+";
-      default = config.sam.fleet.pageUrl;
-      defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
-      description = "ntfy topic URL paged when Loki fails.";
     };
     ruler.enable = lib.mkEnableOption ''
       Loki's ruler on the rules in modules/homelab/monitoring/loki-rules: alerts to sam.fleet.listeners.alertmanager,
@@ -253,7 +247,6 @@ in
     homelab.failurePages.loki = {
       unit = "loki";
       message = "loki failed on ${config.networking.hostName}";
-      url = cfg.ntfyUrl;
     };
   };
 }
