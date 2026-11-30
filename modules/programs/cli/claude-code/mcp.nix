@@ -22,18 +22,20 @@ let
     ];
   spill =
     shunt && bulkReader.spillOutput && builtins.pathExists "${skillsSrc}/hooks/shunt-spill-output.sh";
-  shuntHook = name: {
+  # a skills hook run with these packages first on PATH: the user environment may lack them
+  pathHook = name: packages: timeout: {
     type = "command";
-    command = "PATH=${
-      lib.makeBinPath [
-        pkgs.jq
-        pkgs.coreutils
-        pkgs.gnugrep
-        pkgs.findutils
-      ]
-    }:$PATH ${skillsSrc}/hooks/${name}";
-    timeout = 15;
+    command = "PATH=${lib.makeBinPath packages}:$PATH ${skillsSrc}/hooks/${name}";
+    inherit timeout;
   };
+  shuntHook =
+    name:
+    pathHook name [
+      pkgs.jq
+      pkgs.coreutils
+      pkgs.gnugrep
+      pkgs.findutils
+    ] 15;
   telemetry = osConfig.sam.claude.telemetry;
   otel = telemetry.enable;
   # The sandbox posture (scrub, default mode) stays the host profile's: a guest's telemetry must not change it
@@ -43,31 +45,19 @@ let
     lib.mapAttrsToList (k: v: "${k}=${v}") telemetry.resourceAttributes
   );
   workRef = otel && builtins.pathExists "${skillsSrc}/hooks/emit-work-ref.sh";
-  workRefHook = {
-    type = "command";
-    command = "PATH=${
-      lib.makeBinPath [
-        pkgs.jq
-        pkgs.coreutils
-        pkgs.curl
-        pkgs.git
-      ]
-    }:$PATH ${skillsSrc}/hooks/emit-work-ref.sh";
-    timeout = 5;
-  };
+  workRefHook = pathHook "emit-work-ref.sh" [
+    pkgs.jq
+    pkgs.coreutils
+    pkgs.curl
+    pkgs.git
+  ] 5;
   # Claude reports user skills as custom_skill with the content flags off; this hook sends the name only
   skillUse = otel && builtins.pathExists "${skillsSrc}/hooks/emit-skill-use.sh";
-  skillUseHook = {
-    type = "command";
-    command = "PATH=${
-      lib.makeBinPath [
-        pkgs.jq
-        pkgs.coreutils
-        pkgs.curl
-      ]
-    }:$PATH ${skillsSrc}/hooks/emit-skill-use.sh";
-    timeout = 5;
-  };
+  skillUseHook = pathHook "emit-skill-use.sh" [
+    pkgs.jq
+    pkgs.coreutils
+    pkgs.curl
+  ] 5;
   deployer = osConfig.networking.hostName == osConfig.sam.fleet.deployer;
 in
 {
@@ -228,17 +218,13 @@ in
             ]
             # skills#28: a bypassPermissions worker has no classifier before `gh pr merge`; this refuses an
             # unreviewed or implementer merge (present once the skills pin carries it)
-            ++ lib.optional (worker.enable && builtins.pathExists "${skillsSrc}/hooks/check-merge.sh") {
-              type = "command";
-              command = "PATH=${
-                lib.makeBinPath [
-                  pkgs.gh
-                  pkgs.python3
-                  pkgs.coreutils
-                ]
-              }:$PATH ${skillsSrc}/hooks/check-merge.sh";
-              timeout = 30;
-            }
+            ++ lib.optional (worker.enable && builtins.pathExists "${skillsSrc}/hooks/check-merge.sh") (
+              pathHook "check-merge.sh" [
+                pkgs.gh
+                pkgs.python3
+                pkgs.coreutils
+              ] 30
+            )
             # the deployer (lenovo) must not run the heavy gates (memory); the per-recipe refusals cover only some of
             # them, so the hook refuses nixos:qa, nix flake check and the role VM test there
             ++ lib.optional deployer {
@@ -276,13 +262,8 @@ in
                   command = "${skillsSrc}/hooks/validate-nix.sh";
                   timeout = 30;
                 }
-                {
-                  # PATH prefix: shellcheck is not in the user environment, and the
-                  # hook skips silently when it cannot find the binary.
-                  type = "command";
-                  command = "PATH=${lib.makeBinPath [ pkgs.shellcheck ]}:$PATH ${skillsSrc}/hooks/validate-shell.sh";
-                  timeout = 30;
-                }
+                # shellcheck is not in the user environment, and the hook skips silently when it cannot find it
+                (pathHook "validate-shell.sh" [ pkgs.shellcheck ] 30)
               ];
             }
           ];
