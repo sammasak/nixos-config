@@ -5,13 +5,16 @@
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) black-pi msi-ms7758;
-  modules = [
-    # options only: prometheus.nix scrapes homelab.loki.port
-    ../modules/homelab/loki.nix
+  serverModules = [
     ../modules/homelab/monitoring/prometheus.nix
     ../modules/homelab/monitoring/alertmanager.nix
   ];
+  modules = serverModules ++ [ { homelab.monitoring.server.enable = true; } ];
   seeded = (msi-ms7758.extendModules { inherit modules; }).config;
+  unenabled =
+    (msi-ms7758.extendModules {
+      modules = serverModules ++ [ ../modules/homelab/monitoring/grafana.nix ];
+    }).config;
   failing = builtins.filter (a: !a.assertion) seeded.assertions;
   # a check switched off upstream or here would leave this derivation green and unchecked
   checksOn =
@@ -34,6 +37,19 @@ let
         (builtins.fromJSON (builtins.unsafeDiscardStringContext seeded.services.prometheus.configText))
         .scrape_configs
     );
+  probedSites = lib.unique (
+    map (
+      u:
+      let
+        m = builtins.match "https://([^/]+).*" u;
+      in
+      if m == null then u else lib.head m
+    ) (lib.concatMap (c: c.targets) (targetsOf "blackbox"))
+  );
+  servedSites = lib.filter (n: !lib.hasInfix "*" n && !lib.hasInfix "://" n) (
+    lib.attrNames
+      config.flake.nixosConfigurations.${seeded.sam.fleet.edge}.config.services.caddy.virtualHosts
+  );
   jobTargets = lib.genAttrs [ "node-exporter" "nvidia-gpu" ] targetsOf;
   nodeTargets = jobTargets.node-exporter;
   gpuTargets = jobTargets.nvidia-gpu;
@@ -60,6 +76,11 @@ let
       (builtins.fromJSON (
         builtins.unsafeDiscardStringContext black-pi.config.services.prometheus.configText
       )).rule_files;
+  rulesDir = builtins.readDir ../modules/homelab/monitoring/rules;
+  loadedNames = map (f: builtins.substring 33 (-1) (baseNameOf f)) loadedRules;
+  unloadedRules = lib.filter (
+    f: !lib.elem (lib.removeSuffix ".nix" (lib.removeSuffix ".yaml" f) + ".yaml") loadedNames
+  ) (lib.attrNames (lib.filterAttrs (_: t: t != "directory") rulesDir));
   ruleArg =
     f:
     let
@@ -268,6 +289,17 @@ in
       pkgs.writeText "monitoring-config-msi-ms7758" (
         assert lib.assertMsg (failing == [ ])
           "monitoring-check: the seeded msi fails ${toString (map (a: a.message) failing)}";
+        assert lib.assertMsg (
+          !unenabled.services.prometheus.enable
+          && !unenabled.services.prometheus.alertmanager.enable
+          && !unenabled.services.prometheus.exporters.blackbox.enable
+          && !unenabled.services.grafana.enable
+          && !(unenabled.sops.secrets ? "grafana/admin_user")
+        ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
+        assert lib.assertMsg (unloadedRules == [ ])
+          "monitoring-check: modules/homelab/monitoring/rules holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules} (a rules/<name>.nix must render a file named <name>.yaml; anything else belongs outside rules/)";
+        assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)
+          "monitoring-check: the blackbox job probes ${toString probedSites}, the edge serves ${toString servedSites}";
         assert lib.assertMsg (
           checksOn seeded && checksOn black-pi.config
         ) "monitoring-check: promtool, amtool or blackbox --config.check is off on black-pi or the seed";
