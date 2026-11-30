@@ -1,14 +1,20 @@
-# The provisioned dashboards, parsed, with their `node` variable filled from sam.fleet.hosts: a dashboard declares
-# `{"name": "node", "type": "custom"}` and gets the fleet's hosts as its options, so no dashboard lists a host by
-# hand. grafana.nix provisions `dashboards`; flake-modules/grafana-dashboards-check.nix checks them and seeds `render`.
+# The provisioned dashboards, parsed, with `node` filled from sam.fleet.hosts: a dashboard declares it as a custom
+# multi variable with includeAll and gets the fleet's hosts as options, so no dashboard lists a host by hand.
+# grafana.nix provisions `dashboards`; flake-modules/grafana-dashboards-check.nix renders its seed dashboards with `render`.
 { lib, hosts }:
 let
   inherit (import ./lib.nix { inherit lib; }) jsonFiles;
   hostNames = lib.attrNames hosts;
   fillHosts =
     f: v:
-    assert lib.assertMsg (v.type or null == "custom" && !(v ? query || v ? options || v ? current))
-      "dashboards/${f}: variable node is filled from sam.fleet.hosts; declare it as {\"name\": \"node\", \"type\": \"custom\"} without query, options or current";
+    assert lib.assertMsg
+      (
+        v.type or null == "custom"
+        && v.multi or false
+        && v.includeAll or false
+        && !(v ? query || v ? options || v ? current)
+      )
+      "dashboards/${f}: variable node is filled from sam.fleet.hosts; declare it as {\"name\": \"node\", \"type\": \"custom\", \"multi\": true, \"includeAll\": true} without query, options or current";
     v
     // {
       query = lib.concatStringsSep "," hostNames;
@@ -17,17 +23,10 @@ let
         value = h;
         selected = false;
       }) hostNames;
-      current =
-        if v.multi or false then
-          {
-            text = [ "All" ];
-            value = [ "$__all" ];
-          }
-        else
-          {
-            text = lib.head hostNames;
-            value = lib.head hostNames;
-          };
+      current = {
+        text = [ "All" ];
+        value = [ "$__all" ];
+      };
     };
   render =
     f: d:

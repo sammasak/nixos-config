@@ -134,6 +134,8 @@ let
         {
           name = "node";
           type = "custom";
+          multi = true;
+          includeAll = true;
         }
       ];
       panels = [
@@ -342,17 +344,35 @@ let
       reason = "duplicate uid";
     };
   };
-  # a dashboard that lists the fleet variable's hosts itself fails evaluation
-  handList = builtins.tryEval (
-    builtins.deepSeq (render "bad.json" {
-      templating.list = [
+  # a dashboard that lists the fleet variable's hosts itself, or declares it without includeAll, fails evaluation
+  badNodeEvaluated =
+    lib.any
+      (
+        v:
+        (builtins.tryEval (
+          builtins.deepSeq (render "bad.json" {
+            templating.list = [
+              (
+                {
+                  name = "node";
+                  type = "custom";
+                }
+                // v
+              )
+            ];
+          }) true
+        )).success
+      )
+      [
         {
-          name = "node";
-          type = "custom";
+          multi = true;
+          includeAll = true;
           query = "acer-swift";
         }
+        { multi = true; }
       ];
-    }) true
+  nodeVariables = lib.concatMap (d: lib.filter (v: v.name == "node") (d.templating.list or [ ])) (
+    lib.attrValues dashboards
   );
   providers = pi.services.grafana.provision.dashboards.settings.providers;
   provider = lib.head providers;
@@ -431,9 +451,16 @@ in
         )
       )
       "grafana-dashboards: black-pi's Loki (or this check's logcli), Prometheus, Alertmanager or blackbox exporter, acer's alloy-otlp, Caddy or llm-gateway is not the source this check reads";
-    assert lib.assertMsg (
-      !handList.success
-    ) "grafana-dashboards: a dashboard listing the node variable's hosts by hand evaluated";
+    assert lib.assertMsg (!badNodeEvaluated)
+      "grafana-dashboards: a dashboard listing the node variable's hosts by hand, or declaring it without includeAll, evaluated";
+    assert lib.assertMsg
+      (
+        nodeVariables != [ ]
+        && lib.all (
+          v: v.query == lib.concatStringsSep "," hosts && map (o: o.value) v.options == hosts
+        ) nodeVariables
+      )
+      "grafana-dashboards: no provisioned dashboard has a node variable, or one's query or options are not the fleet's hosts (${toString hosts})";
     assert lib.assertMsg (lib.all (c: c == "systemd") node.enabledCollectors)
       "grafana-dashboards: a collector beyond the defaults and systemd is on; the fixtures may not run it, so add its names as systemd's are";
     assert lib.assertMsg plainContext

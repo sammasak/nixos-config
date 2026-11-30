@@ -76,8 +76,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 
 `modules/homelab/monitoring/dashboards/*.json`, rendered by `dashboards.nix` and provisioned from
 `/etc/grafana-dashboards` into the Observability folder.
-- A dashboard declares `{"name": "node", "type": "custom"}`, and the fleet's hosts become its options; no dashboard
-  lists a host by hand.
+- A dashboard declares `{"name": "node", "type": "custom", "multi": true, "includeAll": true}`, and the fleet's
+  hosts become its options, all selected; no dashboard lists a host by hand.
 - Deleting a file deletes its dashboard at the next switch (`disableDeletion = false`). A dashboard edited in the UI
   cannot be saved: change the JSON.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
