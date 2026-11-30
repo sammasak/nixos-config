@@ -25,13 +25,8 @@ in
     options cfg80211 ieee80211_regdom=SE
   '';
 
-  nix.settings = {
-    min-free = 2 * 1024 * 1024 * 1024;
-    # 1 GiB: two parallel compiles OOM the board. Deploys substitute; builds are the exception.
-    max-jobs = 1;
-    cores = 1;
-  };
-  services.journald.settings.Journal.SystemMaxUse = "100M";
+  # 1 GiB: two compile threads OOM the board. Deploys substitute; builds are the exception.
+  nix.settings.cores = 1;
 
   home-manager.users.${username}.fonts.fontconfig.enable = false;
 
@@ -68,7 +63,7 @@ in
       }
       {
         assertion = config.system.activationScripts ? lockEmptyRootPassword;
-        message = "role rf-lab: the SD image ships root with an empty password; import modules/hardware/pi-sd-image.nix in the host.";
+        message = "role rf-lab: the SD image ships root with an empty password; import modules/hardware/pi-sd-image.nix in the host and set sam.hardware.piSdImage.enable = true.";
       }
       {
         assertion = heavy == [ ];

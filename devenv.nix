@@ -908,6 +908,26 @@ let
         GATE_HEAVY='${gateHeavy}' PLATFORM_RECORD=${lib.getExe record} ${pkgs.python3}/bin/python scripts/test-ollama-gpu.py
       '';
 
+  ollamaCreatedTest =
+    gate "ollama-created-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-ollama-created.py
+      '';
+
+  piSdImageTest =
+    gate "pi-sd-image-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-pi-sd-image.py
+      '';
+
   # the llm-bench harness and #492's G1 bench against the fake Ollama; no nix: the rules and the exporter are flake checks
   llmBenchTest =
     gate "llm-bench-test"
@@ -1278,6 +1298,8 @@ let
     ollamaPortforwardTest
     ollamaPullPinnedTest
     ollamaGpuTest
+    ollamaCreatedTest
+    piSdImageTest
     llmBenchTest
     localLaneTest
     dualBootTest
@@ -1981,6 +2003,10 @@ in
       task "ollama-pull-pinned: a tag at its pin is left alone, a moved tag is removed again and fails the loader" ollamaPullPinnedTest;
     "nixos:ollama-gpu-test" =
       task "A CUDA Ollama build without hardware.graphics is rejected (it would run on the CPU)" ollamaGpuTest;
+    "nixos:ollama-created-test" =
+      task "homelab.ollama.createdModels: msi's loader creates factum's tag from its Modelfile after the pulls; a tag on an unpulled model or beside modelDigests fails" ollamaCreatedTest;
+    "nixos:pi-sd-image-test" =
+      task "black-pi and naked-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits; naked-pi with it off fails" piSdImageTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): #492's G1 bench and the capacity run against the fake Ollama, the G1 import and rule, quantile floors, the MSI import, no prompt in an aggregate" llmBenchTest;
     "nixos:local-lane-test" =
