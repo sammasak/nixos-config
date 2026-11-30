@@ -180,11 +180,11 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(["git", "checkout", "-q", "flake.nix"], check=True)
     rc, out, err = run("compare", "base", "base")
     check(rc == 0 and "base and base are one commit" in err, f"two refs naming one commit are said to be one ({err})")
-    (repo / "extra.nix").write_text("{ }")
+    (repo / "extra one.nix").write_text("{ }")
     rc, out, err = run("show", "HEAD")
-    check("untracked .nix files, which no ref holds and so are not compared: extra.nix" in err,
-          f"an untracked .nix file is named ({err})")
-    (repo / "extra.nix").unlink()
+    check("untracked .nix files, which no ref holds and so are not compared: extra one.nix" in err,
+          f"an untracked .nix file is named, a space in its name kept ({err})")
+    (repo / "extra one.nix").unlink()
     check(rc == 0 and set(re.findall(r"^(\S+) /nix/store/\S+\.drv$", out, re.MULTILINE)) == ALL
           and len(out.splitlines()) == len(ALL) and TIME.search(err),
           f"show prints only `host drvPath` lines on stdout, its summary and time on stderr ({out})")
@@ -271,8 +271,10 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 2 and "--skip names no host" in err and "evaluated in" not in err and TIME.search(out),
           f"a --skip naming no host exits 2 before any toplevel is evaluated, its time printed ({rc} {err})")
     rc, out, err = run("compare", "base", "no-such-ref")
-    check(rc == 2 and "no-such-ref is not a commit" in err and "listed in" not in err and TIME.search(out),
+    check(rc == 2 and "'no-such-ref' is not a commit" in err and "listed in" not in err and TIME.search(out),
           f"an unknown ref exits 2 before any evaluation, its time printed ({rc} {err})")
+    rc, out, err = run("show", "")
+    check(rc == 2 and "'' is not a commit" in err, f"an empty ref is named as one ({rc} {err})")
     os.environ.pop("NIXOS_EVAL_RECORD")
 
     commit(repo, "BETA-CHANGED", FAILING)
@@ -281,6 +283,8 @@ with tempfile.TemporaryDirectory() as d:
             "    - second broke\n")
     check(rc == 1 and verdicts(out).get("asserts") == "failed" and gone in out and gone in err,
           f"a host failing two assertions exits 1, named with both on stdout and stderr ({out} {err})")
+    check("FAILED in 0 s: error: Failed assertions:\n    - first broke\n    - second broke\n" in err,
+          f"its progress line indents the error's later lines ({err})")
     rc, out, err = run("show", "HEAD")
     check(rc == 1 and "asserts (" not in err and "asserts: error: Failed assertions:" in err,
           f"show exits 1 on a host that does not evaluate, named ({rc} {err})")
@@ -289,6 +293,8 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 1 and "asserts (base): error: Failed assertions:\n    - first broke\n    - second broke\n" in err
           and "asserts (head): error: Failed assertions:\n    - first broke\n    - third broke\n" in err,
           f"a host failing on both sides, differently, is named with each side's error ({err})")
+    check("drv-parity: 5 host(s): 4 same, 0 differ, 1 failed\n" in out,
+          f"the summary counts that host once, as one failed host ({out})")
     rc, out, err = run("compare", "HEAD", "HEAD")
     check(rc == 1 and "asserts (base and head): error:" in err, f"one error on both sides is named once ({err})")
     rc, out, err = run("compare", "HEAD~1", "HEAD", "--skip", "asserts")
@@ -334,6 +340,39 @@ with tempfile.TemporaryDirectory() as d:
     rc, out, err = run("show", "base")
     check(rc == 2 and "refused" in err and "cached" not in err, f"a host without the lock files exits 2 ({err})")
     check(no_worktree(tmp / "t"), "no worktree or its directory is left behind")
+
+    def interrupted(*args: str) -> str:
+        raise SystemExit(130)
+
+    git, dp.git = dp.git, interrupted
+    try:
+        with contextlib.ExitStack() as stack, contextlib.redirect_stderr(io.StringIO()) as said:
+            dp.worktree(repo, "HEAD", stack)
+    except SystemExit:
+        pass
+    finally:
+        dp.git = git
+    check(no_worktree(tmp / "t") and "`git worktree prune` clears any entry" in said.getvalue(),
+          f"a signal while a worktree is added removes its directory, said ({said.getvalue()})")
+
+IFD = """building '/nix/store/aaa-dep.drv'...
+error: Cannot build '/nix/store/aaa-dep.drv'.
+       Reason: builder failed with exit code 3.
+       Last 1 log lines:
+       > dep log
+       For full logs, run:
+         nix log /nix/store/aaa-dep.drv
+error:
+       \u2026 while calling the 'import' builtin
+
+       error: Cannot build '/nix/store/bbb-ifd.drv'.
+       Reason: 1 dependency failed.
+"""
+said = dp.nix_error(IFD, 1)
+check(said.startswith("error: Cannot build '/nix/store/aaa-dep.drv'.") and "> dep log" in said
+      and "nix log /nix/store/aaa-dep.drv" in said and said.endswith("Reason: 1 dependency failed.")
+      and "while calling" not in said,
+      f"nix 2.34's IFD whose dependency fails: that build's earlier error is kept with its log, the trace not ({said})")
 
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)

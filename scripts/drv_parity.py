@@ -8,7 +8,7 @@ Usage: drv_parity.py compare [BASE [HEAD]] [--skip HOST]...    BASE origin/main 
 Exit status:
   0  every host of either ref has the same drvPath at both
   1  a host differs, is on one side only, or does not evaluate (each named on stdout and stderr, with the side and
-     nix's error), or the head's hosts do not list (a flake.lock that does not pin an input among the causes)
+     nix's error), or the head's (show's ref's) hosts do not list (a flake.lock not pinning an input among causes)
   2  it could not compare: a ref that is not a commit, a --skip naming no host, a base whose hosts do not list, no
      lock files
 
@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import itertools
 import json
 import os
 import pathlib
@@ -80,6 +81,14 @@ class Tree:
 
 
 @dataclass
+class Eval:
+    out: str | None
+    error: str
+    seconds: float
+    wait: float
+
+
+@dataclass
 class Side:
     ref: str
     commit: str
@@ -122,28 +131,29 @@ def locks(heavy: bool, waits: list[float]) -> Iterator[None]:
 
 
 def nix_error(stderr: str, returncode: int) -> str:
-    """nix's error from its last `error:` line on, a bare one joined to the message under it (a NixOS assertion's
-    `Failed assertions:` and every assertion), the trace above it dropped."""
+    """nix's last error, a bare `error:` joined to the message under it (a NixOS assertion's `Failed assertions:`),
+    after each failed build's own error (an IFD's dependency, its log lines kept); the traces dropped."""
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
-    start = max((i for i, line in enumerate(lines) if line.startswith("error:")), default=None)
-    if start is None:
+    starts = [i for i, line in enumerate(lines) if line.startswith("error:")]
+    if not starts:
         return lines[-1] if lines else f"exit {returncode}"
-    first, *rest = lines[start:]
+    builds = [lines[i:j] for i, j in itertools.pairwise(starts)
+              if lines[i].startswith(("error: Cannot build", "error: builder for"))]
+    first, *rest = lines[starts[-1]:]
     if first == "error:" and rest:
         first, *rest = [f"error: {rest[0]}", *rest[1:]]
-    return "\n".join([first, *rest])
+    return "\n".join([*(line for block in builds for line in block), first, *rest])
 
 
-def nix_eval(t: Tree, heavy: bool, attr: str, apply: str | None = None) -> tuple[str | None, str, float]:
-    """stdout of `nix eval --raw WORKTREE#ATTR` (None if it failed), nix's error, and its lock wait; its run's seconds
-    go to t.seconds."""
+def nix_eval(work: pathlib.Path, heavy: bool, attr: str, apply: str | None = None) -> Eval:
+    """`nix eval --raw WORK#ATTR`: its stdout (None if it failed), nix's error, its seconds and its lock wait."""
     waits: list[float] = []
-    argv = [*EVAL, *(["--apply", apply] if apply else []), f"{t.work}#{attr}"]
+    argv = [*EVAL, *(["--apply", apply] if apply else []), f"{work}#{attr}"]
     with locks(heavy, waits):
         start = time.monotonic()
         r = subprocess.run(argv, capture_output=True, text=True, check=False)
-        t.seconds += time.monotonic() - start
-    return (r.stdout.strip() if r.returncode == 0 else None), nix_error(r.stderr, r.returncode), sum(waits)
+        seconds = time.monotonic() - start
+    return Eval(r.stdout.strip() if r.returncode == 0 else None, nix_error(r.stderr, r.returncode), seconds, sum(waits))
 
 
 def worktree(repo: pathlib.Path, commit: str, stack: contextlib.ExitStack) -> pathlib.Path:
@@ -151,8 +161,10 @@ def worktree(repo: pathlib.Path, commit: str, stack: contextlib.ExitStack) -> pa
     work = pathlib.Path(tempfile.mkdtemp(prefix="drv-parity-"))
     try:
         git(repo, "worktree", "add", "--quiet", "--detach", str(work), commit)
-    except subprocess.CalledProcessError:
+    except BaseException as e:
         shutil.rmtree(work, ignore_errors=True)
+        if not isinstance(e, subprocess.CalledProcessError):
+            say(f"stopped while adding worktree {work}: `git worktree prune` clears any entry it left")
         raise
 
     def remove() -> None:
@@ -172,13 +184,14 @@ def nix_string(s: str) -> str:
 
 def list_hosts(t: Tree, ref: str) -> None:
     """t's host names, under the light lock alone: no host is evaluated, so a recorded tree waits on no heavy job."""
-    names, err, wait = nix_eval(t, False, "nixosConfigurations", "c: builtins.toJSON (builtins.attrNames c)")
-    if names is None:
-        t.error = f"listing nixosConfigurations failed: {err}"
-        say(f"{ref}: {t.error}")
+    e = nix_eval(t.work, False, "nixosConfigurations", "c: builtins.toJSON (builtins.attrNames c)")
+    t.seconds += e.seconds
+    if e.out is None:
+        t.error = f"listing nixosConfigurations failed: {e.error}"
+        say(f"{ref}: {indent(t.error)}")
         return
-    t.hosts = json.loads(names)
-    say(f"{ref}: {len(t.hosts)} host(s) listed in {t.seconds:.0f} s (after {wait:.0f} s waiting for the locks)")
+    t.hosts = json.loads(e.out)
+    say(f"{ref}: {len(t.hosts)} host(s) listed in {e.seconds:.0f} s (after {e.wait:.0f} s waiting for the locks)")
 
 
 def evaluate(t: Tree, ref: str, heavy: bool, skip: set[str]) -> None:
@@ -190,23 +203,25 @@ def evaluate(t: Tree, ref: str, heavy: bool, skip: set[str]) -> None:
             t.drvs[host] = recorded[host]
             say(f"{ref}: {host} cached (eval record of tree {t.tree[:12]}; NIXOS_EVAL_RECORD=0 evaluates it)")
             continue
-        start = t.seconds
-        attr = f"nixosConfigurations.{nix_string(host)}.config.system.build.toplevel.drvPath"
-        drv, err, wait = nix_eval(t, heavy, attr)
-        secs = t.seconds - start
-        if drv is None or not eval_record.DRV.fullmatch(drv):
-            t.failed[host] = err if drv is None else f"not a drvPath: {drv!r}"
-            say(f"{ref}: {host} FAILED in {secs:.0f} s: {t.failed[host]}")
+        e = nix_eval(t.work, heavy, f"nixosConfigurations.{nix_string(host)}.config.system.build.toplevel.drvPath")
+        t.seconds += e.seconds
+        if e.out is None or not eval_record.DRV.fullmatch(e.out):
+            t.failed[host] = e.error if e.out is None else f"not a drvPath: {e.out!r}"
+            say(f"{ref}: {host} FAILED in {e.seconds:.0f} s: {indent(t.failed[host])}")
             continue
-        t.drvs[host] = drv
-        eval_record.put(t.work, t.tree, tops={host: drv})
-        say(f"{ref}: {host} evaluated in {secs:.0f} s (after {wait:.0f} s waiting for the locks)")
+        t.drvs[host] = e.out
+        eval_record.put(t.work, t.tree, tops={host: e.out})
+        say(f"{ref}: {host} evaluated in {e.seconds:.0f} s (after {e.wait:.0f} s waiting for the locks)")
+
+
+def indent(text: str) -> str:
+    return text.replace("\n", "\n    ")
 
 
 def report(entries: list[str], what: str) -> None:
-    """entries under a heading on stdout and stderr, one per line; an entry's later lines (nix's error) indented."""
+    """entries under a heading on stdout and stderr, one per line."""
     if entries:
-        text = "\n".join(e.replace("\n", "\n    ") for e in entries)
+        text = "\n".join(map(indent, entries))
         for out in (sys.stdout, sys.stderr):
             print(f"drv-parity: {what}:\n{text}", file=out, flush=True)
 
@@ -229,6 +244,7 @@ def compare(base: Side, head: Side, skip: set[str]) -> int:
     rows = [("host", f"base {base.ref} {base.commit[:12]}", f"head {head.ref} {head.commit[:12]}", "")]
     differ: list[str] = []
     failed: list[str] = []
+    nfailed = 0
     for host in hosts:
         was, now = b.drvs.get(host), h.drvs.get(host)
         errors = {side: t.failed[host] for side, t in (("base", b), ("head", h)) if host in t.failed}
@@ -236,6 +252,7 @@ def compare(base: Side, head: Side, skip: set[str]) -> int:
             if len(errors) == 2 and errors["base"] == errors["head"]:
                 errors = {"base and head": errors["base"]}
             failed += [f"{host} ({side}): {e}" for side, e in errors.items()]
+            nfailed += 1
             verdict = "failed"
         elif was == now:
             verdict = "same"
@@ -243,11 +260,11 @@ def compare(base: Side, head: Side, skip: set[str]) -> int:
             differ.append(host)
             verdict = "added" if was is None else "removed" if now is None else "differs"
         rows.append((host, was or "-", now or "-", verdict))
-    widths = [max(len(r[i]) for r in rows) for i in range(3)]
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     for r in rows:
-        print("  ".join(c.ljust(w) for c, w in zip(r, widths, strict=False)), r[3])
-    print(f"drv-parity: {len(hosts)} host(s): {len(hosts) - len(differ) - len(failed)} same, {len(differ)} differ, "
-          f"{len(failed)} failed{skipped(skip)}")
+        print("  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip())
+    print(f"drv-parity: {len(hosts)} host(s): {len(hosts) - len(differ) - nfailed} same, {len(differ)} differ, "
+          f"{nfailed} failed{skipped(skip)}")
     report(differ, "hosts that differ")
     report(failed, "hosts that did not evaluate")
     return 1 if differ or failed else 0
@@ -269,7 +286,8 @@ def warn_checkout(repo: pathlib.Path, commits: list[tuple[str, str]]) -> None:
     if git(repo, "rev-parse", "HEAD") in (c for _, c in commits):
         if git(repo, "status", "--porcelain", "--untracked-files=no"):
             say("this checkout has uncommitted edits, which are not compared: commit them, then run it again")
-        untracked = git(repo, "ls-files", "--others", "--exclude-standard", "--", "*.nix").split()
+        untracked = git(repo, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.nix").split("\0")
+        untracked = [f for f in untracked if f]
         if untracked:
             say(f"untracked .nix files, which no ref holds and so are not compared: {' '.join(untracked)}")
     if len(commits) == 2:
@@ -282,43 +300,67 @@ def warn_checkout(repo: pathlib.Path, commits: list[tuple[str, str]]) -> None:
                 f"compare with the merge base, {git(repo, 'merge-base', b, h)[:12]}")
 
 
-def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Side]:
-    """Each ref's side with its hosts evaluated, in order: every ref resolved, every distinct tree's host names listed,
-    --skip checked against them, then the drvPaths. Refused when a lock file, a ref, the base's listing or --skip is
-    wrong; a head whose hosts do not list keeps its error, for the verdict."""
-    repo = pathlib.Path(git(pathlib.Path.cwd(), "rev-parse", "--show-toplevel"))
-    if not (LOCK.exists() and LIGHT.exists()):
-        raise Refused(f"refused: it evaluates only under {LOCK} and {LIGHT}, and this host lacks one")
+def resolve(repo: pathlib.Path, refs: list[str]) -> list[tuple[str, str]]:
     commits = []
     for ref in refs:
         try:
             commits.append((ref, git(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")))
         except subprocess.CalledProcessError:
-            raise Refused(f"{ref} is not a commit") from None
-    warn_checkout(repo, commits)
-    trees: dict[str, tuple[str, Tree]] = {}
+            raise Refused(f"{ref!r} is not a commit") from None
+    return commits
+
+
+def checkouts(repo: pathlib.Path, commits: list[tuple[str, str]], stack: contextlib.ExitStack) -> list[Side]:
+    trees: dict[str, Side] = {}
     sides = []
     for ref, commit in commits:
         tree = git(repo, "rev-parse", f"{commit}^{{tree}}")
         if tree in trees:
-            say(f"{ref} ({commit[:12]}) has the tree of {trees[tree][0]}, {tree[:12]}: evaluated once")
+            say(f"{ref} ({commit[:12]}) has the tree of {trees[tree].ref}, {tree[:12]}: evaluated once")
         else:
-            trees[tree] = (ref, Tree(tree, worktree(repo, commit, stack)))
-        sides.append(Side(ref, commit, trees[tree][1]))
+            trees[tree] = Side(ref, commit, Tree(tree, worktree(repo, commit, stack)))
+        sides.append(Side(ref, commit, trees[tree].tree))
+    return sides
+
+
+def firsts(sides: list[Side]) -> list[Side]:
+    seen: dict[str, Side] = {}
+    for side in sides:
+        seen.setdefault(side.tree.tree, side)
+    return list(seen.values())
+
+
+def listed(sides: list[Side], skip: set[str]) -> bool:
+    """Every tree's host names listed and --skip checked against them; False when the head's do not list, Refused
+    when the base's do not or --skip names no host."""
+    for side in firsts(sides):
+        list_hosts(side.tree, side.ref)
+    base = sides[0]
+    if len(sides) == 2 and base.tree.error and base.tree is not sides[1].tree:
+        raise Refused(f"{base.ref} is no base to compare with: {base.tree.error}")
+    if any(side.tree.error for side in sides):
+        return False
+    unknown = skip - {h for side in sides for h in side.tree.hosts}
+    if unknown:
+        raise Refused(f"--skip names no host of {' or '.join(s.ref for s in sides)}: {' '.join(sorted(unknown))}")
+    return True
+
+
+def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Side]:
+    """Each ref's side, its hosts evaluated once its checkout is warned about and every tree listed; a head whose
+    hosts do not list keeps its error, for the verdict."""
+    repo = pathlib.Path(git(pathlib.Path.cwd(), "rev-parse", "--show-toplevel"))
+    if not (LOCK.exists() and LIGHT.exists()):
+        raise Refused(f"refused: it evaluates only under {LOCK} and {LIGHT}, and this host lacks one")
+    commits = resolve(repo, refs)
+    warn_checkout(repo, commits)
+    sides = checkouts(repo, commits, stack)
     heavy = not heavy_held()
     if not heavy:
         say(f"{LOCK} is held by this process or an ancestor already: only the light lock is taken")
-    for ref, t in trees.values():
-        list_hosts(t, ref)
-    if len(sides) == 2 and sides[0].tree.error and sides[0].tree is not sides[1].tree:
-        raise Refused(f"{sides[0].ref} is no base to compare with: {sides[0].tree.error}")
-    if any(t.error for _, t in trees.values()):
-        return sides
-    unknown = skip - {h for _, t in trees.values() for h in t.hosts}
-    if unknown:
-        raise Refused(f"--skip names no host of {' or '.join(refs)}: {' '.join(sorted(unknown))}")
-    for ref, t in trees.values():
-        evaluate(t, ref, heavy, skip)
+    if listed(sides, skip):
+        for side in firsts(sides):
+            evaluate(side.tree, side.ref, heavy, skip)
     return sides
 
 
@@ -370,10 +412,7 @@ def main(argv: list[str] | None = None) -> int:
         say(f"{' '.join(e.cmd)}: {(e.stderr or '').strip() or f'exit {e.returncode}'}")
         return 2
     finally:
-        firsts: dict[str, Side] = {}
-        for x in sides:
-            firsts.setdefault(x.tree.tree, x)
-        evals = ", ".join(f"{x.ref} {x.tree.seconds:.0f} s" for x in firsts.values())
+        evals = ", ".join(f"{x.ref} {x.tree.seconds:.0f} s" for x in firsts(sides))
         print(f"drv-parity: {time.monotonic() - start:.0f} s in total" + (f" (evaluations: {evals})" if evals else ""),
               file=sys.stdout if a.cmd == "compare" else sys.stderr, flush=True)
 
