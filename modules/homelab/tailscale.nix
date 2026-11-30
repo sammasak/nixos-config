@@ -18,12 +18,7 @@ let
   ];
 in
 {
-  # ntfy.nix: so the ntfy URL below can read homelab.ntfy.port on hosts that
-  # never import the ntfy module themselves.
-  imports = [
-    ./sops.nix
-    ./ntfy.nix
-  ];
+  imports = [ ./sops.nix ];
 
   config = {
     homelab.secrets.enable = true;
@@ -98,7 +93,7 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 -X POST \
             -H "Title: Tailscale auth needs an operator" \
             -H "Tags: warning" -H "Priority: high" \
-            -d "$1" "http://localhost:${toString config.homelab.ntfy.port}/homelab-alerts" || true
+            -d "$1" "http://localhost:${toString config.sam.fleet.ntfy.port}/homelab-alerts" || true
         }
 
         # Operator-actionable auth states exit 0: a failed wanted unit is
