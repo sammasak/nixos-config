@@ -17,7 +17,6 @@
       inherit lib facts package;
       granted = admit facts registry;
     };
-  # the capabilities each admitted app gets, or a throw listing every refused rule
   admit =
     facts: registry:
     let

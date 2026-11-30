@@ -1,10 +1,6 @@
-# Port-scoping rules for the NixOS firewall, emitted for BOTH backends.
-#
-# Which option is read depends on the backend — `extraInputRules` for nftables,
-# `extraCommands` for iptables (nftables asserts that one is empty, hence the
-# guard). Writing only one is silently INERT on the other: an nftables-only SSH
-# rule once left port 22 open to anything routable, with no warning. Scoped
-# ports also stay out of `allowedTCPPorts`, which accepts from any source.
+# Port-scoping rules for the NixOS firewall, emitted for BOTH backends: nftables reads only `extraInputRules`, iptables
+# only `extraCommands` (nftables asserts it empty, hence the guard), so a rule written for one is silently inert on the
+# other. Scoped ports stay out of `allowedTCPPorts`, which accepts from any source.
 lib:
 let
   inherit (lib)
@@ -16,51 +12,13 @@ let
     optionalString
     ;
 
-  # nftables accepts `{ 22 }` too; the bare form exists only to match the
-  # hand-written rules this replaced byte for byte. Drop it when that stops mattering.
+  # A single port renders bare, not `{ 22 }`: braces would rewrite every host's firewall rules.
   nftSet = xs: if length xs == 1 then head xs else "{ ${concatStringsSep ", " xs} }";
 in
 {
-  # Does a rendered rule line admit `port` (a string)? Reads iptables `--dport`/`--dports`/multiport/ranges and
-  # nftables sets; fails closed: a port rule it cannot read (a named set, a negation) counts as admitting it.
-  admitsPort =
-    backend: port: l:
-    let
-      m = builtins.match (
-        if backend == "iptables" then ".*--dports? ([0-9:,]+).*" else ".*dport ([{][^}]*[}]|[0-9-]+).*"
-      ) l;
-      covers = lib.any (
-        item:
-        let
-          r = builtins.match "([0-9]+)[-:]([0-9]+)" item;
-        in
-        if r == null then
-          item == port
-        else
-          lib.toInt (lib.head r) <= lib.toInt port && lib.toInt port <= lib.toInt (lib.last r)
-      );
-    in
-    lib.any (w: lib.hasInfix w l) [
-      "dport"
-      "destination-port"
-      "multiport"
-    ]
-    && (
-      m == null
-      || lib.hasInfix "!" l
-      || covers (
-        lib.filter (i: i != "") (
-          lib.splitString "," (lib.replaceStrings [ " " "{" "}" ] [ "" "" "" ] (lib.head m))
-        )
-      )
-    );
-
-  # Does one rendered command (backslash continuations joined, split at ; && ||) let traffic in to this host, on any
-  # port: an accept target (quoted, `--jump=`, a variable: unreadable, so fails closed), any goto, a RETURN out of
-  # nixos-fw or INPUT (whose policy accepts), deleting a rule that names nixos-fw or one of INPUT's by number, or
-  # flushing, deleting or setting the policy of INPUT or nixos-fw (or of every chain). Loopback (`-i lo`, not
-  # negated) is accepted by nixos-fw anyway. Forwarding (networking.nat's nixos-filter-forward, the workers' dev-env-forward) and the nat, mangle
-  # and raw tables reach no listener here, so they are not read; nor are rules a unit adds at runtime.
+  # Does one rendered command let traffic in on any port? An unreadable accept target (quoted, `--jump=`, a variable)
+  # fails closed. Loopback is accepted by nixos-fw anyway, and forwarding chains and the nat, mangle and raw tables reach
+  # no listener here, so they are not read; nor are rules a unit adds at runtime.
   admitting =
     backend: l:
     let
@@ -88,10 +46,8 @@ in
       && builtins.match "(.*[[:space:];])?accept([[:space:];].*)?" l != null
       && builtins.match "[[:space:]]*iifname \"lo\" .*" l == null;
 
-  # `nftComment` and `dropOthers` land in the nftables output only, hence the name.
-  # The assert is the point of the file. `networking.firewall.backend` is
-  # `enum [ "iptables" "nftables" "firewalld" ]`; under firewalld neither output
-  # is read at all and the scoping would vanish silently.
+  # `nftComment` and `dropOthers` land in the nftables output only. The assert matters: under firewalld neither output
+  # is read and the scoping would vanish silently.
   mkDualBackendFirewall =
     {
       nftComment,
