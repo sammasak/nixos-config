@@ -25,33 +25,35 @@
     sam.gaming.streaming = false;
   };
 
-  # 15.9 GiB RAM, ~2.8G of it the host's own: a 10G pool reserves 2G each for at most 5, 3 recommended
-  # (docs/nspawn-workers.md, Sizing). No ghHostsFile: msi's lukas has no gh login (git push works over the SSH key).
-  sam.workers = {
-    retired = [
-      "research"
-      "nats"
-      "t1"
-      "m1"
-      "m2"
-    ];
-    labelPrefix = "msi";
-    pool.memory = "10G";
-  };
+  sam = {
+    # 15.9 GiB RAM, ~2.8G of it the host's own: a 10G pool reserves 2G each for at most 5, 3 recommended
+    # (docs/nspawn-workers.md, Sizing). No ghHostsFile: msi's lukas has no gh login (git push works over the SSH key).
+    workers = {
+      retired = [
+        "research"
+        "nats"
+        "t1"
+        "m1"
+        "m2"
+      ];
+      labelPrefix = "msi";
+      pool.memory = "10G";
+    };
 
-  sam.profile = {
-    username = "lukas";
-    hostname = "msi-ms7758";
-    nativeOtel = true;
+    profile = {
+      username = "lukas";
+      hostname = "msi-ms7758";
+      nativeOtel = true;
+    };
+    herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
+      "nixos-config"
+      ".cache/wt"
+    ];
   };
-  sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
-    "nixos-config"
-    ".cache/wt"
-  ];
 
   # Off at midnight, when the fleet's GC and optimise slots fall, and the runtime-host role drops
   # their catch-up at boot: both run inside the Mon-Fri power window instead.
-  nix.gc.dates = lib.mkForce "Mon *-*-01..07 12:00";
+  nix.gc.dates = "Mon *-*-01..07 12:00";
   nix.optimise.dates = lib.mkForce [ "Wed 12:00" ];
 
   # The llm-gateway's bigger tier, off with msi at 21:00 (the gateway falls back to acer).
