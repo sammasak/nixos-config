@@ -45,6 +45,7 @@
       hostname = "msi-ms7758";
       nativeOtel = true;
     };
+    hardware.windowsDualBoot.enable = true;
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "nixos-config"
       ".cache/wt"

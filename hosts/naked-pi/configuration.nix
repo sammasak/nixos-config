@@ -9,12 +9,15 @@
     ../../modules/core/wifi.nix
   ];
 
-  sam.profile = {
-    username = "lukas";
-    hostname = "naked-pi";
-    devTools = false;
+  sam = {
+    profile = {
+      username = "lukas";
+      hostname = "naked-pi";
+      devTools = false;
+    };
+    rfLab.bluetooth.enable = true;
+    hardware.piSdImage.enable = true;
   };
-  sam.rfLab.bluetooth.enable = true;
 
   # Pi 3 onboard radio is 2.4 GHz only; override the shared 5 GHz SSID. SSID is
   # public so it is fine in-repo; the PSK stays in sops.
@@ -32,6 +35,4 @@
     keyFile = "/var/lib/sops-nix/key.txt";
     generateKey = true;
   };
-
-  boot.loader.generic-extlinux-compatible.configurationLimit = 4;
 }

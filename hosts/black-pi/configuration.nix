@@ -25,21 +25,17 @@
       listenAddress = config.sam.fleet.hosts.black-pi.address;
       ruler.enable = true;
     };
-    # ships to its own LAN address, which the kernel delivers on lo (always accepted), so sam.fleet.loki.from leaves it out
+    # Its collector ships to Loki on its own LAN address, which the kernel delivers on lo, so sam.fleet.loki.from omits it.
     journalCollector.enable = true;
   };
 
-  sam.profile = {
-    username = "lukas";
-    hostname = "black-pi";
-    devTools = false;
+  sam = {
+    profile = {
+      username = "lukas";
+      hostname = "black-pi";
+      devTools = false;
+    };
+    hardware.piSdImage.enable = true;
+    hostSecrets.enable = true;
   };
-  sam.hostSecrets.enable = true;
-
-  # The 29 GB SD card also holds the observability volumes.
-  nix.settings.max-free = 8 * 1024 * 1024 * 1024;
-  services.journald.settings.Journal.SystemMaxUse = "200M";
-
-  # nodejs/neovim/herdr build on the Pi (aarch64 cache misses); 4x4 threads OOM it.
-  nix.settings.cores = 2;
 }

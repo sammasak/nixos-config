@@ -149,15 +149,18 @@ in
     ];
   };
 
-  sam.profile = {
-    username = "lukas";
-    hostname = "asus-b460m";
-    nativeOtel = true;
+  sam = {
+    profile = {
+      username = "lukas";
+      hostname = "asus-b460m";
+      nativeOtel = true;
+    };
+    hardware.windowsDualBoot.enable = true;
+    herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
+      "nixos-config"
+      ".cache/wt"
+    ];
   };
-  sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
-    "nixos-config"
-    ".cache/wt"
-  ];
 
   # Headless RTX 3070 (GA104, Ampere): videoDrivers only selects the driver, X stays off. The open modules are
   # NVIDIA's recommendation from Turing on; the console moves from nouveau to nvidia-drm's framebuffer.

@@ -1,4 +1,7 @@
 { pkgs, lib, ... }:
+let
+  generations = 4;
+in
 {
   boot = {
     supportedFilesystems = [
@@ -25,8 +28,10 @@
       # hardware/windows-dual-boot.nix (GRUB) and hardware/pi-sd-image.nix (extlinux).
       systemd-boot = {
         enable = lib.mkDefault true;
-        configurationLimit = 4;
+        configurationLimit = generations;
       };
+      grub.configurationLimit = generations;
+      generic-extlinux-compatible.configurationLimit = generations;
     };
     binfmt.registrations.appimage = {
       wrapInterpreterInShell = false;
