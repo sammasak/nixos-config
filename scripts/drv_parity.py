@@ -5,14 +5,17 @@ same drvPath at both. A host that differs, is on one side only, or does not eval
 on stdout and stderr. `just drv-paths [REF]` prints one ref's drvPaths.
 
 Hosts are the ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86). Each ref is
-evaluated in a throwaway worktree at its commit: uncommitted edits are never seen, and a checkout holding some is
-warned about, as is a HEAD that lacks commits of BASE (their changes would show as its own). One nix process per host, under the heavy-work lock, then the light one, as scripts/pool_merge_check.py
-evaluates a host: never beside another heavy job or a push hook's evaluation. The heavy lock is not taken again when
-this process or an ancestor holds it (`flock -o`, heavy-lock, nixos:qa's NIXOS_QA_LOCKED), as pkgs/heavy-lock judges
-it; a host without the lock files is refused. A host whose drvPath this user's eval record (scripts/eval_record.py)
-holds for the ref's tree under this nix is not evaluated again, and each one evaluated here goes into it; two refs with
-one tree are evaluated once. `--skip HOST` leaves a host out on purpose, reported as skipped; a host left out any other
-way fails, and a --skip naming no host of either ref fails before any host is evaluated.
+evaluated in a throwaway worktree at its commit: uncommitted edits are never seen, and a checkout holding some is warned
+about, as is a HEAD that lacks commits of BASE (their changes would show as its own). A checkout's untracked .nix files,
+which a git flake never sees, are named. One nix process per host, under the heavy-work lock, then the light one, as
+scripts/pool_merge_check.py evaluates a host: never beside another heavy job or a push hook's evaluation; listing a
+tree's hosts, which evaluates no host, takes the light one alone. The heavy lock is not taken again when this process or
+an ancestor holds it (`flock -o`, heavy-lock, nixos:qa's NIXOS_QA_LOCKED), as pkgs/heavy-lock judges it; a host without
+the lock files is refused. A host whose drvPath this user's eval record (scripts/eval_record.py) holds for the ref's
+tree under this nix (written here, by pool-merge-check or by the flake check) is not evaluated again, and each one
+evaluated here goes into it; two refs with one tree are evaluated once. `--skip HOST` leaves a host out on purpose,
+reported as skipped; a host left out any other way fails, and a --skip naming no host of either ref fails before any
+host is evaluated.
 
 Usage: drv_parity.py compare [BASE [HEAD]] [--skip HOST]...
        drv_parity.py show [REF] [--skip HOST]..."""
@@ -123,8 +126,9 @@ def worktree(repo: pathlib.Path, commit: str, stack: contextlib.ExitStack) -> pa
     return work
 
 
-def list_hosts(t: Tree, ref: str, heavy: bool) -> None:
-    names, err, wait = nix_eval(t, heavy, "nixosConfigurations", "c: builtins.toJSON (builtins.attrNames c)")
+def list_hosts(t: Tree, ref: str) -> None:
+    """t's host names, under the light lock alone: no host is evaluated, so a recorded tree waits on no heavy job."""
+    names, err, wait = nix_eval(t, False, "nixosConfigurations", "c: builtins.toJSON (builtins.attrNames c)")
     if names is None:
         t.error = f"listing nixosConfigurations failed: {err}"
         say(f"{ref}: {t.error}")
@@ -208,9 +212,14 @@ def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Si
         return None
     if git(repo, "status", "--porcelain", "--untracked-files=no"):
         say("this checkout has uncommitted edits, which are not compared: commit them, then run it again")
+    untracked = git(repo, "ls-files", "--others", "--exclude-standard", "--", "*.nix").split()
+    if untracked:
+        say(f"untracked .nix files, which no ref holds and so are not compared: {' '.join(untracked)}")
     commits = [(r, git(repo, "rev-parse", "--verify", "--end-of-options", f"{r}^{{commit}}")) for r in refs]
     if len(commits) == 2:
         (base, b), (head, h) = commits
+        if b == h:
+            say(f"{base} and {head} are one commit, {b[:12]}: every host is the same by construction")
         behind = git(repo, "rev-list", "--count", f"{h}..{b}")
         if behind != "0":
             say(f"{head} lacks {behind} commit(s) of {base}, whose changes show as differences: merge {base} first, or "
@@ -228,7 +237,7 @@ def run(refs: list[str], skip: set[str], stack: contextlib.ExitStack) -> list[Si
     if not heavy:
         say(f"{LOCK} is held by this process or an ancestor already: only the light lock is taken")
     for ref, t in trees.values():
-        list_hosts(t, ref, heavy)
+        list_hosts(t, ref)
     if any(t.error for _, t in trees.values()):
         return None
     unknown = skip - {h for _, t in trees.values() for h in t.hosts or []}
@@ -255,8 +264,10 @@ def main(argv: list[str] | None = None) -> int:
     skip = set(a.skip)
     start = time.monotonic()
     sides: list[Side] | None = None
-    # a TERM (a slot stopped while this waits on a lock) unwinds like an exit, so the worktrees are removed
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    # a TERM (a slot stopped) or HUP (a closed terminal) while this waits on a lock unwinds like an exit, so the
+    # worktrees are removed
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda signum, _: sys.exit(128 + signum))
     try:
         with contextlib.ExitStack() as stack:
             sides = run(refs, skip, stack)

@@ -244,12 +244,14 @@ pool-merge-check BRANCH:
 
 # Usage and what it reuses: docs/flake-wiring.md. ARGS are the script's own: [BASE [HEAD]] [--skip HOST]...
 [doc("Compare every host's toplevel drvPath at BASE (origin/main) and HEAD; non-zero, naming them, if any differs or fails")]
+[positional-arguments]
 drv-parity *ARGS:
-    python3 scripts/drv_parity.py compare {{ARGS}}
+    python3 scripts/drv_parity.py compare "$@"
 
 [doc("Print every host's toplevel drvPath at REF (HEAD), evaluated, not built; ARGS: [REF] [--skip HOST]...")]
+[positional-arguments]
 drv-paths *ARGS:
-    python3 scripts/drv_parity.py show {{ARGS}}
+    python3 scripts/drv_parity.py show "$@"
 
 # The lock decides, not a process name: the gate runs as nixos-qa (`pgrep 'nixos:qa'` misses it), a `flock -o` job
 # under any name. The lock is per physical host, so a guest sees its host's jobs; a holder in another PID namespace
