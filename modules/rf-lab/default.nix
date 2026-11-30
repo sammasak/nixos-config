@@ -258,7 +258,7 @@ let
   };
 
   # A bounded outage of the lab's own AP (hostapd and dnsmasq stopped, then restarted), timing the restore. It acts only
-  # on the rf-lab AP units, sends no frame, and does nothing unless sam.rfLab.ap is running.
+  # on the rf-lab AP units, sends no frame at another network, and does nothing unless sam.rfLab.ap is running.
   rfApOutage = pkgs.writeShellApplication {
     name = "rf-ap-outage";
     runtimeInputs = [
