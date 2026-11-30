@@ -385,7 +385,7 @@ The top level and most folders stay. Moves, each its own PR (section 6):
 
 ## 5. Parity tool
 
-The command exists: `just parity [BASE]` (scripts/bench.sh, `cmd_parity`). It evaluates, one nix process at a time and
+What exists today: `just parity [BASE]` (scripts/bench.sh, `cmd_parity`). It evaluates, one nix process at a time and
 never building, every host's `config.system.build.toplevel.drvPath` and deploy-rs node (profile paths as drvPaths) at
 BASE (default the merge base with origin/main) and in the working tree (tracked files with uncommitted edits, not
 untracked ones), plus `deploy` minus `nodes`. Hosts are the union of both sides' `nixosConfigurations`, so all six are
@@ -411,18 +411,23 @@ time, outside `capped`, main `411f422c`:
 | asus-b460m | 29 |
 | one side, six toplevels | 155 |
 
-Parity evaluates each host four times (toplevel and node, base and tree), so a full run is inferred at about 10 to 11 minutes on
-this slot (4 x 155 s, plus the cheap name listings, inside `capped`); that is not a timed `just parity` run. No new command is needed, so the plan has no tooling PR 1: every refactor PR below carries `just parity`
-output in its body.
+Parity evaluates each host four times (toplevel and node, base and tree), so a full run is inferred at about 10 to
+11 minutes on this slot (4 x 155 s plus the name listings, measured outside `capped`; the 7G cap's effect is not
+measured). That is not a timed `just parity` run.
 
-Open: parity's time on acer is not measured (UNTESTED there). Owed to the first #295 session that runs on acer: run
-`time flock -o /run/work-locks/heavy-work.lock just parity` on a branch one commit ahead of main and record the
-minutes in this section.
+The plan's evaluator is the parity command (brief 275), not `just parity`: one devenv task or script entry that prints
+every host's toplevel drvPath for a ref without building, compares two refs, exits non-zero and lists the differing
+hosts. Its exact command line is posted on #295 when its PR lands, and that PR is PR 1 of the plan (section 6). Every
+"parity" below means that command.
+
+Open: the parity command's time on acer is not measured (UNTESTED there). Owed to the first #295 session that runs it
+on acer, which records the minutes here.
 
 ## 6. PR plan
 
-Each PR: its narrow check on its own head, `just parity` in the body, an independent 9/10 on the exact head, then its
-inventory rows updated here. "drvPath none" means parity must print `same` for all six hosts and nodes; a PR that
+PR 1 is the parity command (brief 275); no refactor PR starts before it lands. Each PR after it: its narrow check
+on its own head, the parity command's output for base and head in the body, an independent 9/10 on the exact head, then its
+inventory rows updated here. "drvPath none" means the parity command lists no differing host; a PR that
 moves a host names it and why, and is deployed and checked. Four lanes own disjoint paths, so four sessions can run at
 once, one PR per lane at a time. A PR that reaches into another lane's path names the PRs it must wait for under
 "not beside". Rules across lanes:
@@ -457,11 +462,11 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
 | B1 | readers of `homelab.ntfy.port` take `sam.fleet.ntfy.port`; drop the redundant option | modules/homelab/ntfy.nix, modules/homelab/cluster-watchdog.nix, modules/homelab/journal-collector.nix, modules/homelab/tailscale.nix | none. CAREFUL firewall (ntfy.nix opens the port): parity same | B3, B11 |
-| B2 | ports from their owner, not literals. 8081 is the `gateway-api` listener already: edge.nix and open-webui.nix read `sam.fleet.listeners.gateway-api.port`, and cluster-watchdog reads 9090 and 9093 from the Prometheus and Alertmanager listeners. The loopback-only ports (9000, 4318, 12345) become read-only port options of their serving module, not `sam.fleet.listeners` entries, since every listener renders a firewall rule (modules/core/network.nix). The 9090 literal in alloy-otlp.nix stays for C7 | modules/homelab/edge.nix, modules/homelab/open-webui.nix, modules/homelab/authentik.nix, modules/homelab/journal-metrics.nix, modules/homelab/cluster-watchdog.nix | none. CAREFUL firewall: parity same; if anything moves, stop, or compare `iptables-save` on acer and lenovo before and after deploy | B1, B3, C7 |
+| B2 | ports from their owner, not literals. 8081 is the `gateway-api` listener already: edge.nix and open-webui.nix read `sam.fleet.listeners.gateway-api.port`, and cluster-watchdog reads 9090 and 9093 from the Prometheus and Alertmanager listeners. The loopback-only ports (9000, 4318, 12345) become read-only port options of their serving module, not `sam.fleet.listeners` entries, since every listener renders a firewall rule (modules/core/network.nix). The 9090 literal in alloy-otlp.nix stays for C7 | modules/homelab/edge.nix, modules/homelab/open-webui.nix, modules/homelab/authentik.nix, modules/homelab/journal-metrics.nix, modules/homelab/cluster-watchdog.nix | none. CAREFUL firewall: parity same; if anything moves, stop, or compare `iptables-save` on acer and lenovo before and after deploy | B1, B3 |
 | B3 | one OnFailure pager for caddy, journal-collector and loki; tailscale and cluster-watchdog page via `sam.fleet.pageUrl`, and tailscale stops importing ntfy.nix | modules/homelab/edge.nix, modules/homelab/journal-collector.nix, modules/homelab/loki.nix, modules/homelab/tailscale.nix, modules/homelab/cluster-watchdog.nix | none if unit text is kept; else acer, black-pi, lenovo. CAREFUL tailscale on lenovo: `just dry-activate lenovo` shows no tailscaled restart, then one test page. journal-collector's watchdog-topic regex (modules/homelab/journal-collector.nix:58-66) reads `localhost:<port>/` in cluster-watchdog's script: update it in the same PR and expect lenovo to move | B1, B2, C5, C11 |
 | B4 | one Postgres dump helper for authentik, exec-pool and the off-host pull | modules/homelab/authentik.nix, modules/homelab/exec-pool.nix, modules/homelab/authentik-offhost.nix | none if script text is kept; else acer, lenovo. CAREFUL state: authentik-backup-check, exec-pool-db-check, then `pg_restore --list` of the next dump | B7 |
 | B5 | one SQLite backup script for open-webui and llm-gateway | modules/homelab/open-webui.nix, modules/homelab/open-webui-backup.py, modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway-backup.py | acer. CAREFUL state: run both backups once and restore-compare | B9, other acer movers |
-| B6 | textfile collector helper; nav-metrics gets an enable like shunt-metrics | modules/homelab/nav-metrics.nix, modules/homelab/shunt-metrics.nix, modules/homelab/shipping-metrics.nix, modules/homelab/scheduled-gate.nix, modules/homelab/alert-investigations.nix | none expected; else lenovo, acer, msi, asus; nixos-textfile-check, grafana-dashboards-check | C2 |
+| B6 | textfile collector helper; nav-metrics gets an enable like shunt-metrics, defaulting to true so no host file changes | modules/homelab/nav-metrics.nix, modules/homelab/shunt-metrics.nix, modules/homelab/shipping-metrics.nix, modules/homelab/scheduled-gate.nix, modules/homelab/alert-investigations.nix | none expected; else lenovo, acer, msi, asus; nixos-textfile-check, grafana-dashboards-check | C2 |
 | B7 | exec-pool into modules/homelab/exec-pool/, one conninfo, one runner secret declaration | modules/homelab/exec-pool*.nix, modules/workers/execution-pool.nix, hosts/msi-ms7758/exec-pool.nix, hosts/acer-swift/configuration.nix | none. CAREFUL DB, secrets: exec-pool-db-check, the same `sops.secrets` set (parity same) | B4, B15, B16, any acer or msi host-file PR |
 | B8 | delete exec-pool-legacy-sessions once its counters read zero on acer and msi | modules/homelab/exec-pool/ | acer, msi. CAREFUL state: the counter at zero is the precondition | B7 |
 | B9 | llm-gateway.toml rendered with `pkgs.formats.toml`; no regex secret extraction, no hand schema | modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway.toml, modules/homelab/llm-gateway-asus.nix, modules/homelab/llm-gateway-asus.toml | acer. CAREFUL secrets: llm-gateway-asus-check, the same `sops.secrets` names, then a gateway request through the edge (verify-service) | B5, other acer movers |
@@ -504,11 +509,11 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | D7 | hyprlock target off instead of three mkForce; gtk blocks deduplicated; waybar and niri colours from Stylix | modules/desktop | lenovo, acer; owner looks at the desktop | A8, A9, D2 |
 | D8 | desktop scripts as writeShellApplication with their runtime inputs, out of core packages | modules/desktop/common/scripts, modules/core/packages.nix | lenovo, acer | A7, A9 |
 | D9 | agent-options.nix options into the modules that implement them | modules/core/agent-options.nix, modules/core/agent-assertions.nix, modules/programs/cli/coordinator-wakeup.nix, modules/programs/cli/claude-code, modules/programs/cli/herdr | none | D1, D3, D4, any lane A PR on modules/core/agent-*.nix |
-| D10 | rename modules/programs/cli/claude-code/mcp.nix to `settings.nix` | modules/programs/cli/claude-code, flake-modules/nixos-configurations.nix, modules/core/packages.nix, CLAUDE.md, docs/herdr.md | none expected (parity decides). Runs alone: it touches nixos-configurations.nix | everything |
+| D10 | rename modules/programs/cli/claude-code/mcp.nix to `settings.nix` | modules/programs/cli/claude-code, flake-modules/nixos-configurations.nix, modules/core/packages.nix, CLAUDE.md, docs/herdr.md, docs/modernization.md (its own mcp.nix pointers) | none expected (parity decides). Runs alone: it touches nixos-configurations.nix | everything |
 
 ### Start order
 
-Most duplication removed for least risk first, one PR per lane at a time, all expected drvPath none and none CAREFUL:
+First PR 1, the parity command (brief 275). Then most duplication removed for least risk, one PR per lane at a time, all expected drvPath none and none CAREFUL:
 A1, B6, C1, D1. Then A3, B1 (CAREFUL firewall, parity is its check), C3, D9. Then A2, B12, C9; then A5; then A13; then
 C8 (after C3). The movers (A7, B3, B4, C2, D2, D4) run one at a time across all lanes, since each moves most hosts. The
 PRs that can reorder merges or touch many host files (A4, B11, B17, D3, D10) and the lock change (C10) each run alone.
@@ -533,5 +538,5 @@ opened, or only in part, is listed below.
 - Inferred, not evaluated: which hosts a module is active on where that depends on option values (marked "inferred"),
   black-pi's effective Stylix state, whether upstream `wakeOnLan` makes the `wol-<nic>` unit redundant under
   NetworkManager, overlap of probe-rs-tools' udev rules with the ESP32 rules, and every "drvPath none" in section 6,
-  which is an expectation that `just parity` on each PR's head confirms or refutes.
+  which is an expectation that the parity command (brief 275) on each PR's head confirms or refutes.
 - Evaluated by this session: the six toplevel drvPaths at `411f422c`, one at a time (section 5). Nothing was built.
