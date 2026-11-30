@@ -16,8 +16,9 @@ held light lock); it waits out a running scheduled gate for as long as the gate'
 (seeded, the wait shortened). A slot's devenv warms its shell up under light only while no stamp matches what its cache
 keys on: the files its last evaluation read, the env vars it read and the db itself, the same before and after the
 warm-up (seeded: an unstamped checkout, a changed devenv.nix or imported file, a changed HOME or read env var, a
-recreated or deleted db, a file edited during the warm-up, a failed warm-up). A slot's cargo has no lane and
-CARGO_BUILD_JOBS from its reserve. The eval record (scripts/eval_record.py): a host evaluation and the flake show
+recreated or deleted db, a file edited during the warm-up, a failed warm-up); a stamp hit writes one
+devenv-warm-up-skipped record in the background, never holding up or failing the command. A slot's cargo has no lane
+and CARGO_BUILD_JOBS from its reserve. The eval record (scripts/eval_record.py): a host evaluation and the flake show
 recorded for the merge's tree under this nix are skipped, said and recorded as cached, and each that passes is recorded
 (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, a corrupt record, a dirty checkout, a failed evaluation)."""
 
@@ -306,7 +307,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (d / "stub/nix-build").write_text(f'#!/usr/bin/env bash\necho "nix-build $* $({d}/stub/state)" >>{d}/log\n'
                                       'echo /nix/store/x-out\nexit "${NB_RC:-0}"\n')
     # the spool the host ships, whatever HOME the caller has
+    # RECORD_SLEEP and RECORD_RC: a record that is slow, or cannot be written
     (d / "stub/record").write_text(f'#!/usr/bin/env bash\n[ "$PLATFORM_RECORD_SPOOL" = {d}/spool ] || exit 0\n'
+                                   'sleep "${RECORD_SLEEP:-0}"; [ -z "${RECORD_RC:-}" ] || exit "$RECORD_RC"\n'
                                    f'echo "$PLATFORM_RECORD_SHIPPER $*" >>{d}/records\n')
     for f in ("state", "nix", "nix-instantiate", "nix-build", "record"):
         (d / "stub" / f).chmod(0o755)
@@ -529,9 +532,33 @@ with tempfile.TemporaryDirectory() as tmp:
     r, _ = entered()
     check(r == [WARM, RUN], f"seeded: no input list (a .devenv devenv never wrote) warms up ({r})")
     entered()
-    (d / "records").write_text("")
-    r, _ = entered()
-    check(r == [RUN] and (d / "records").read_text() == "", f"a skipped warm-up writes no lock record ({r})")
+
+    def records_after(**extra: str) -> tuple[list[str], list[str], float]:
+        """The calls and the lock records of one entry; a stamp hit's record is written in the background."""
+        (d / "records").write_text("")
+        t0 = time.monotonic()
+        r, _ = entered(**extra)
+        took = time.monotonic() - t0
+        end = time.monotonic() + 3
+        while time.monotonic() < end and not (d / "records").read_text():
+            time.sleep(0.05)
+        time.sleep(0.3)
+        return r, (d / "records").read_text().splitlines(), took
+
+    SKIPPED = "host lock lane=light class=devenv-warm-up-skipped wait_seconds=0 seconds=0 rc=0"
+    r, rec, _ = records_after()
+    check(r == [RUN] and rec == [SKIPPED],
+          f"a stamp hit: no warm-up, no light hold, and exactly one skipped record in the spool the host ships ({r}, {rec})")
+    (co / ".devenv/light-warm").unlink()
+    r, rec, _ = records_after()
+    check(r == [WARM, RUN] and len(rec) == 1 and rec[0].startswith("host lock lane=light class=devenv-warm-up wait_seconds=")
+          and "skipped" not in rec[0], f"an unstamped checkout: its warm-up's record and no skipped one ({r}, {rec})")
+    entered()
+    r, rec, took = records_after(RECORD_SLEEP="5")
+    check(r == [RUN] and took < 2, f"a slow skipped record never holds up the command ({took:.1f} s, {r})")
+    time.sleep(5)
+    r, rec, _ = records_after(RECORD_RC="1")
+    check(r == [RUN] and rec == [], f"a skipped record that cannot be written leaves the command as it is ({r}, {rec})")
     t0 = time.monotonic()
     for _ in range(20):
         subprocess.run([str(wrappers["devenv"]), "shell", "--", "x"], cwd=co, env=env, check=False, stdout=subprocess.DEVNULL)
