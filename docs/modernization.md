@@ -573,8 +573,8 @@ lock change (C10) each run alone. Each lane's sweep (A14, B19, C12, D21) runs af
 merged and after the lane's other rows on its files have merged, so it is the lane's last PR: each sweep lowers the
 ratchet baseline entries of the files it cleans, so the baselines must exist first. E1 runs any time after the
 enforcement PR, not beside D10. hosts/, scripts/, pkgs/, devenv.nix, tests/, templates/ and the like belong to no lane
-and get no sweep row: there the per-PR comment rule alone lowers the counts, and the two deadnix findings (two hosts'
-hardware-configuration.nix) go with the next PR on those files.
+and get no sweep row: there the per-PR comment rule alone lowers the counts, and the two deadnix findings (in the
+hardware-configuration.nix of a pair of hosts) go with the next PR on those files.
 
 ## Coverage: read, and only inferred
 
