@@ -32,6 +32,8 @@ let
   inherit (config.sam.fleet) listeners;
 in
 {
+  imports = [ ./journal-collector.nix ];
+
   options.homelab.loki = {
     enable = lib.mkEnableOption "Grafana Loki as a host service";
     listenAddress = lib.mkOption {
@@ -207,7 +209,6 @@ in
     systemd.services.loki = {
       startLimitIntervalSec = 1200;
       startLimitBurst = 3;
-      onFailure = [ "loki-failed.service" ];
       environment.GOMEMLIMIT = "900MiB";
       serviceConfig = {
         # /ready waits out the WAL replay and the ingester's 15 s join; local only, like the collector's probe
@@ -249,14 +250,10 @@ in
       };
     };
 
-    systemd.services.loki-failed = {
-      serviceConfig = {
-        Type = "oneshot";
-        DynamicUser = true;
-      };
-      script = ''
-        ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-all-errors --retry-max-time 60 -H "Priority: high" -d "loki failed on ${config.networking.hostName}" ${lib.escapeShellArg cfg.ntfyUrl}
-      '';
+    homelab.failurePages.loki = {
+      unit = "loki";
+      message = "loki failed on ${config.networking.hostName}";
+      url = cfg.ntfyUrl;
     };
   };
 }

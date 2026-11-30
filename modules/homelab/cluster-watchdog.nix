@@ -8,7 +8,6 @@
 }:
 
 let
-  ntfyUrl = "http://localhost:${toString config.sam.fleet.ntfy.port}/homelab-watchdog";
   inherit (config.sam.fleet) listeners;
   prometheus = listeners.prometheus.url;
   alertmanager = listeners.alertmanager.url;
@@ -19,6 +18,7 @@ in
       description = "Homelab alerting pipeline watchdog";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
+      environment.NTFY_URL = "${config.sam.fleet.ntfy.url}/homelab-watchdog";
       serviceConfig = {
         Type = "oneshot";
         User = "root";
@@ -37,7 +37,7 @@ in
       script = ''
         failures=""
 
-        # 1. Prometheus and Alertmanager on black-pi
+        # 1. Prometheus and Alertmanager ready
         if ! curl -sf -o /dev/null --max-time 10 "${prometheus}/-/ready"; then
           failures="$failures\n• Prometheus on ${listeners.prometheus.host} not ready"
         fi
@@ -45,12 +45,8 @@ in
           failures="$failures\n• Alertmanager on ${listeners.alertmanager.host} not ready"
         fi
 
-        # 2. Alertmanager's always-firing Watchdog alert is ACTIVE. A ready
-        # Alertmanager only proves the process is up; if Prometheus has
-        # stopped evaluating rules or delivering to Alertmanager, Watchdog
-        # goes quiet and every other alert silently stops firing too. This is
-        # the one check that notices the alerting pipeline itself has died.
-        # Not piped: under pipefail a SIGPIPEd curl would page a healthy pipeline.
+        # 2. Alertmanager's always-firing Watchdog alert is active: it goes quiet when Prometheus stops evaluating or
+        # delivering, which /-/ready cannot see. Not piped: under pipefail a SIGPIPEd curl would page a healthy pipeline.
         am_alerts=$(curl -sf --max-time 10 \
           "${alertmanager}/api/v2/alerts?filter=alertname%3DWatchdog&active=true" \
           2>/dev/null) || true
@@ -78,7 +74,7 @@ in
               -H "Priority: high" \
               -H "Tags: warning,rotating_light" \
               -d "$(printf 'Health check failures:%b\n\nNode: %s\nTime: %s' "$failures" "$node" "$at")" \
-              "${ntfyUrl}"; then
+              "$NTFY_URL"; then
               printf '%s' "$failures" >"$last"
               echo "$now" >"$paged"
             fi
@@ -89,20 +85,15 @@ in
               -H "Title: Homelab alerting recovered" \
               -H "Tags: white_check_mark" \
               -d "$(printf 'All checks pass again.\n\nNode: %s\nTime: %s' "$node" "$at")" \
-              "${ntfyUrl}" && rm -f "$last" "$paged"
+              "$NTFY_URL" && rm -f "$last" "$paged"
           fi
-          # Heartbeat on a clean run. This watchdog is otherwise silent when
-          # healthy, which is indistinguishable from the watchdog being dead —
-          # a stopped timer, a broken curl or an unreachable ntfy all look
-          # exactly like "everything is fine". Publishing on success turns that
-          # silence into a signal any future observer can alert on. Priority min
-          # is delivered and retained but does not raise a notification.
+          # Heartbeat: silence would look the same as a dead watchdog. Priority min is kept but raises no notification.
           curl -sf \
             -H "Title: watchdog OK" \
             -H "Priority: min" \
             -H "Tags: heavy_check_mark" \
             -d "$(printf 'All checks passed.\n\nNode: %s\nTime: %s' "$node" "$at")" \
-            "${ntfyUrl}" || true
+            "$NTFY_URL" || true
         fi
       '';
     };

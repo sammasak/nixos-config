@@ -115,7 +115,10 @@ let
   };
 in
 {
-  imports = [ ./acme.nix ];
+  imports = [
+    ./acme.nix
+    ./journal-collector.nix
+  ];
 
   homelab.acme.enable = true;
   security.acme.certs.${domain}.extraDomainNames = [ "*.${domain}" ];
@@ -188,18 +191,10 @@ in
       };
   };
 
-  systemd.services.caddy = {
-    onFailure = [ "caddy-failed.service" ];
-    serviceConfig.RuntimeDirectory = "caddy";
-  };
-  systemd.services.caddy-failed = {
-    serviceConfig = {
-      Type = "oneshot";
-      DynamicUser = true;
-    };
-    script = ''
-      ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-all-errors --retry-max-time 60 -H "Priority: high" -d "caddy failed on ${config.networking.hostName}: every *.${domain} name is down" ${lib.escapeShellArg config.sam.fleet.pageUrl}
-    '';
+  systemd.services.caddy.serviceConfig.RuntimeDirectory = "caddy";
+  homelab.failurePages.caddy = {
+    unit = "caddy";
+    message = "caddy failed on ${config.networking.hostName}: every *.${domain} name is down";
   };
 
   assertions = [
