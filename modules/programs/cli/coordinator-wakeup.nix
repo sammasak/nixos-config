@@ -10,6 +10,7 @@
 # approval, the Coordinator's panes) ride as fixed --option flags in the timer
 # and the wrappers, and as the checkout's devenv.local.nix for interactive use.
 # The same enable schedules coord:report:daily and the bi-weekly run (coordinator-report.sh).
+# Its options (sam.herdr.coordinatorWakeup) are declared at NixOS level in herdr/options.nix.
 {
   config,
   lib,

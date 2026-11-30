@@ -1,5 +1,6 @@
 # Pins the type and default of every sam.herdr, sam.claude and sam.cliTools option, wherever agent-options.nix's imports
-# declare it: a leaf that is dropped, added, retyped or given another default fails every host and fleet guest.
+# declare it: a leaf that is dropped, added, retyped or given another default fails every host and fleet guest, so a new
+# leaf under these namespaces is pinned here too.
 {
   config,
   lib,
@@ -8,6 +9,7 @@
 }:
 let
   profile = config.sam.profile;
+  # nixpkgs' type wording: a lock bump that rewords a type description fails here; update the string, nothing else moved.
   pinned = {
     "herdr.machines" = {
       type = "list of (submodule)";

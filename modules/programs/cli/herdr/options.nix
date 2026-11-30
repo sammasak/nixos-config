@@ -99,7 +99,6 @@ in
         description = "The ssh host whose `exec-pool` CLI (modules/homelab/exec-pool.nix) holds the queue: this host gets an `exec-pool` that runs it there as the same user, and skills `coordinator.poolCommand` names it. Required with `enable`: the Coordinator dispatches only as pool sessions.";
       };
     };
-
   };
 
   config.assertions = [
