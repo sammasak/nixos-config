@@ -28,7 +28,7 @@ in
     slots = mkOption {
       type = types.ints.unsigned;
       default = 0;
-      description = "How many slots, named pool1..pool<slots>, each a reusable environment with no agent and no prompt; each reserves `slot.memory` of sam.workers.pool.memory. A slot dropped by a lower count keeps its home: retire it.";
+      description = "How many slots, named pool1..pool<slots>, each a reusable environment with no agent and no prompt; each reserves `slot.memory` of services.devEnvironments.pool.memory. A slot dropped by a lower count keeps its home: retire it.";
     };
     slot = {
       memory = mkOption {

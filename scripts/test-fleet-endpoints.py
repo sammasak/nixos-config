@@ -72,7 +72,7 @@ check(not names_gateway(some.replace(A["url"], G["url"])), "seeded: a wrapper na
 S = P["seeded"]
 pages_fleet("seeded: acer without sam.workers.ntfyUrl", S["acerWithoutWorkersUrl"], expected["acer-swift"])
 pages_fleet("seeded: naked-pi with Loki and the collector, no URL set", S["nakedPi"], ["journal-collector-failed", "loki-failed"])
-check(S["emptyUrl"] is False, "seeded: an empty homelab.journalCollector.ntfyUrl does not evaluate")
+check(S["emptyUrl"] is False, "seeded: an empty homelab.failurePages URL does not evaluate")
 check(any("sam.fleet.ntfy.host is lenovo-21CB001PMX" in m for m in S["ntfyOffHost"]),
       f"seeded: ntfy enabled on acer fails the fleet-host assertion ({S['ntfyOffHost']})")
 check(S["fleetRedefined"] is False, "seeded: a host setting sam.fleet.ntfy.port does not evaluate (read-only)")

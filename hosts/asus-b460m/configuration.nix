@@ -138,8 +138,8 @@ in
   # 32 GB RAM, the host's own use not yet measured (msi's 2.8G assumed); every instance is retired, and with Paddock on
   # the pool gets what its pinned experts and Ollama leave (the RAM assertion below). No ghHostsFile until lukas has a
   # gh login here.
-  sam.workers = {
-    labelPrefix = "asus";
+  services.devEnvironments = {
+    prefix = "asus";
     pool.memory = if config.homelab.paddock.enable then "4G" else "20G";
     # Agent work goes to acer and msi first: this host carries ollama and the heavier loads.
     retired = [
@@ -268,7 +268,7 @@ in
           19
           + lib.toInt (lib.removeSuffix "G" config.systemd.services.ollama.serviceConfig.MemoryMax)
           + 3
-          + config.sam.workers.pool.memory / 1073741824 <= 32;
+          + config.services.devEnvironments.pool.memory / 1073741824 <= 32;
       message = "hosts/asus-b460m: with homelab.paddock on, its 19G pinned, Ollama's MemoryMax, the workers' pool.memory and 3G for the host exceed the 32 GiB of RAM; an OOM would take Paddock.";
     }
     {

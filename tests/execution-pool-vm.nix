@@ -28,15 +28,15 @@ pkgs.testers.runNixOSTest {
       sam.storeCache.enable = lib.mkForce false;
       sam.powerSchedule.poweroff.enable = false;
       systemd.services.systemd-time-wait-sync.wantedBy = lib.mkForce [ ];
-      sam.workers = {
+      services.devEnvironments = {
         instances.t = {
           agent = "none";
           memory.reserved = "512M";
         };
         pool.memory = "3G";
-        # the slots' default homelab.execPool.repos need it: without one the VM fails its assertions
-        ghHostsFile = "/home/lukas/.config/gh/hosts.yml";
       };
+      # the slots' default homelab.execPool.repos need it: without one the VM fails its assertions
+      sam.workers.ghHostsFile = "/home/lukas/.config/gh/hosts.yml";
       homelab.execPool = {
         enable = true;
         slots = 2;

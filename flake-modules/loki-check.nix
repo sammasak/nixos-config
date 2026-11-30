@@ -10,10 +10,7 @@ let
       modules = [
         ../modules/homelab/loki.nix
         {
-          homelab.loki = {
-            enable = true;
-            ntfyUrl = "http://ntfy.example/loki";
-          };
+          homelab.loki.enable = true;
         }
         module
       ];
