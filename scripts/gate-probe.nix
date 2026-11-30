@@ -797,13 +797,13 @@ let
         alloyFailing = {
           noFragment = failing (
             extend "naked-pi" [
-              ../modules/homelab/alloy.nix
+              "${flake}/modules/homelab/alloy.nix"
               { services.alloy.enable = true; }
             ]
           );
           badName = failing (
             extend "naked-pi" [
-              ../modules/homelab/alloy.nix
+              "${flake}/modules/homelab/alloy.nix"
               {
                 services.alloy.enable = true;
                 homelab.alloy.fragments."a/b" = "";
@@ -812,7 +812,7 @@ let
           );
           otlpOffEdge = failing (
             extend "lenovo" [
-              ../modules/homelab/monitoring/alloy-otlp.nix
+              "${flake}/modules/homelab/monitoring/alloy-otlp.nix"
               { homelab.alloyOtlp.enable = true; }
             ]
           );
