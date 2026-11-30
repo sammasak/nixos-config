@@ -13,7 +13,11 @@ let
       c.systemd.oomd.enableSystemSlice
       || (c.systemd.slices.user.sliceConfig.ManagedOOMMemoryPressure or null) != "kill";
     journald =
-      (c.services.journald.settings.Journal.MaxRetentionSec or null) != "1month"
+      lib.elem (c.services.journald.settings.Journal.MaxRetentionSec or null) [
+        null
+        0
+        "0"
+      ]
       || (c.services.journald.settings.Journal.SystemMaxUse or null) == null;
     sysctl = lib.any (k: (c.boot.kernel.sysctl.${k} or null) != sysctls.${k}) (lib.attrNames sysctls);
     documentation = lib.any (d: c.documentation.${d}.enable) [
@@ -28,7 +32,7 @@ let
     {
       zramSwap.enable = lib.mkForce false;
       systemd.oomd.enableSystemSlice = true;
-      services.journald.settings.Journal.MaxRetentionSec = "1week";
+      services.journald.settings.Journal.MaxRetentionSec = "0";
       boot.kernel.sysctl."kernel.kptr_restrict" = lib.mkForce 0;
       documentation.info.enable = lib.mkForce true;
     }
