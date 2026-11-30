@@ -106,6 +106,9 @@ expect(lines_of("a.yaml", yaml) == [1, 5, 6, 10], f"YAML comments: {lines_of('a.
 expect(lines_of("a.yaml", "x: a ->\n  # one\n# note: |\n  # two\n") == [2, 3, 4], "YAML: a block scalar misread")
 expect(lines_of("a.yaml", "- expr: |\n    # in a block scalar\n  # one\n  for: 5m\n") == [3],
        "YAML: a list item's block scalar hides its sibling keys")
+for item in ("- &a expr: |", "- - expr: |"):
+    expect(lines_of("a.yaml", f"{item}\n      # in a block scalar\n    # one\n    for: 5m\n") == [3],
+           f"YAML: {item} hides its sibling keys")
 expect(lines_of("a.yaml", "b: !!str |\n  # in a block\nc: &a |\n  # in another\n") == [], "YAML: a tagged block scalar")
 expect(rules("a.nix", "{\n  # one\n  # two\n  # three\n  # four\n  # five\n  x = 1;\n}\n").count("long-block") == 1,
        "a five-line block reported more than once")
@@ -162,6 +165,14 @@ with tempfile.TemporaryDirectory() as tmp:
     for mode in ("comments", "nix"):
         r = lint(repo, mode)
         expect(r.returncode == 0 and "totals" in r.stdout, f"{mode} with nothing changed: {r.stdout} {r.stderr}")
+    expect("totals rule path-header: 0 (0 at" in lint(repo, "comments").stdout, "a rule at zero left out of the totals")
+    git(repo, "update-ref", "refs/remotes/upstream/trunk", "HEAD")
+    r = subprocess.run([sys.executable, "scripts/lint_ratchet.py", "comments"], cwd=repo, capture_output=True,
+                       text=True, env=CLEAN | {"LINT_RATCHET_UPSTREAM": "upstream/trunk"})
+    expect(r.returncode == 0, f"LINT_RATCHET_UPSTREAM: {r.stderr}")
+    r = subprocess.run([sys.executable, "scripts/lint_ratchet.py", "comments"], cwd=repo, capture_output=True,
+                       text=True, env=CLEAN | {"LINT_RATCHET_UPSTREAM": "upstream/none"})
+    expect(r.returncode == 2 and "upstream/none" in r.stderr, f"a missing LINT_RATCHET_UPSTREAM: {r.stderr}")
 
     case()
     (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n  # two\n  y = 2;\n  # three\n  z = 3;\n}\n")
@@ -177,11 +188,7 @@ with tempfile.TemporaryDirectory() as tmp:
     case()
     (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n  # two\n  y = 2;\n  # three\n  z = 3;\n}\n")
     git(repo, "add", "a.nix")
-    git(repo, "checkout", "-q", "origin/main", "--", "a.nix")
-    git(repo, "reset", "-q")
-    (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n  # two\n  y = 2;\n  # three\n  z = 3;\n}\n")
-    git(repo, "add", "a.nix")
-    (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n}\n")
+    (repo / "a.nix").write_text("{ ... }:\n{\n  # one\n  x = 1;\n  # two\n  y = 2;\n}\n")
     r = lint(repo, "comments", "a.nix", staged=True)
     expect(r.returncode == 1 and "a.nix: 3 comment lines, 2 at" in r.stderr,
            f"the hook reads the index, not the working tree: {r.stderr}")
@@ -291,6 +298,23 @@ with tempfile.TemporaryDirectory() as tmp:
             failures.append(f"{tool}: no Unreadable")
         except ratchet.Unreadable:
             pass
+
+    case()
+    git(repo, "checkout", "-qb", "branch")
+    (repo / "b.py").write_text("x = 2  # why\n")
+    git(repo, "commit", "-qam", "branch work")
+    git(repo, "checkout", "-q", "--detach", "origin/main")
+    (repo / "main.nix").write_text(BLOCK)
+    git(repo, "add", "main.nix")
+    git(repo, "commit", "-qm", "main gains a long block")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "checkout", "-q", "branch")
+    git(repo, "merge", "-q", "--no-commit", "--no-ff", "origin/main")
+    r = lint(repo, "comments", "main.nix", staged=True)
+    expect(r.returncode == 0, f"a merge of main, committed through the hook: {r.stderr}")
+    git(repo, "merge", "--abort")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    git(repo, "checkout", "-q", "--detach", "origin/main")
 
     case()
     (repo / "é.nix").write_text("{\n  # previously x\n  x = 1;\n}\n")

@@ -274,8 +274,9 @@ merge base with origin/main. A ratchet finding prints `file:line: rule: text`, a
   header and other comments, its repeated `boot.*` keys, its unused `pkgs`) is cleaned first. The comment lines of
   all changed files (a new file within 3 counts 0) may not total more than there: moved comments count, so a new
   file over 3 passes only while that total holds; moving into an existing file still raises that file, and moved
-  lines are added lines, so a moved long block or legacy finding is fixed on the way. Without origin/main the hook
-  compares with HEAD and says so; the gate exits 2.
+  lines are added lines, so a moved long block or legacy finding is fixed on the way. Committing a merge, the hook
+  compares with the merge base of the commit merged in. Without origin/main (`LINT_RATCHET_UPSTREAM` names
+  another) the hook compares with HEAD and says so; the gate exits 2.
 - **Rules** (`.nix`, `.py`, YAML, TOML), on the lines a change adds (a long block: any of its lines):
   `commented-out-code` (a Nix binding, a YAML `key: value` with a one-word value, Python that parses to a statement
   with code punctuation), `path-header` (restates the file's path or name), `long-block` (over three comment lines

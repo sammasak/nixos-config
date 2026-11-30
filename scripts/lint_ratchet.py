@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Ratchets on .nix, .py, YAML and TOML files: each file changed since the merge base with origin/main is held to
-its own text there (git's blob of the same path, or of the path it was renamed from). No data file.
+"""Ratchets on .nix, .py, YAML and TOML files: each file changed since the merge base with UPSTREAM
+(LINT_RATCHET_UPSTREAM, default origin/main) is held to its own text there (git's blob of the same path, or of the
+path it was renamed from). No data file.
 
   lint_ratchet.py comments [FILE...]  comment lines and the comment rules
   lint_ratchet.py nix [FILE...]       statix and deadnix findings, .nix only
@@ -12,7 +13,8 @@ a new file over NEW_FILE_COMMENTS passes only while the total holds. A comment r
 adds (any line of a long block) fails. The pre-commit hook (STAGED set) reads the index; with FILE arguments the
 per-file checks cover those files alone. Without arguments and outside the pre-commit hook (STAGED unset) it also
 prints the repo's totals and fails a rule finding anywhere when the merge base has none of that rule. The hook,
-without origin/main, compares with HEAD and says so; the gate exits 2.
+without UPSTREAM, compares with HEAD and says so; the gate exits 2. While the hook commits a merge, the base is
+the merge base with the commit merged in.
 Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or git cannot be
 read: unknown is never a pass. Standard library only, no Nix evaluation."""
 
@@ -33,6 +35,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 NEW_FILE_COMMENTS = 3
 COVERED = (".nix", ".py", ".yaml", ".yml", ".toml")
 STAGED = "LINT_RATCHET_STAGED"
+UPSTREAM = os.environ.get("LINT_RATCHET_UPSTREAM", "origin/main")
+RULES = ("commented-out-code", "path-header", "long-block", "label-comment", "history")
 FOLDERS = ("modules/core", "modules/roles", "modules/hardware", "modules/homelab", "modules/homelab/monitoring",
            "modules/workers", "modules/programs", "modules/home", "modules/desktop", "hosts", "flake-modules", "lib",
            "scripts", "pkgs")
@@ -46,7 +50,7 @@ URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+")
 NIX_BINDING = re.compile(r"^(inherit( \([\w.]+\))?[\w\s'-]*;|[A-Za-z_][\w.'\"-]*\s*=\s*.*[;{\[(]|[}\]]\s*;?)$")
 BINDING = re.compile(r"^\s*(inherit\b|[\w.'\"-]+\s*[=:])")
 BLOCK_SCALAR = re.compile(r"(^\s*-|:)\s+([!&]\S*\s+)*[|>]([+-]?\d?|\d[+-])\s*$")
-LIST_KEY = re.compile(r"^(\s*-\s+)[^\s|>!&]")
+LIST_KEY = re.compile(r"^(\s*(-\s+)+([!&]\S*\s+)*)[^\s|>!&-]")
 YAML_KEY = re.compile(r"^(-\s+)?[a-z_][\w.-]*:\s+(\"[^\"]*\"|'[^']*'|\[.*\]|\{.*\}|[\w./:~-]+)$")
 PY_CODE = (ast.Assign, ast.AugAssign, ast.Call, ast.Import, ast.ImportFrom, ast.Return, ast.FunctionDef,
            ast.ClassDef, ast.If, ast.For, ast.While, ast.With, ast.Raise, ast.Assert, ast.Delete)
@@ -356,17 +360,22 @@ def head_text(path: str) -> str:
     return run(["git", "show", f":{path}"]) if staged() else read(path)
 
 
+def verified(ref: str) -> bool:
+    return subprocess.run(["git", "rev-parse", "-q", "--verify", ref], cwd=ROOT, capture_output=True).returncode == 0
+
+
 def base_ref() -> str:
-    """The merge base with origin/main. Without one: the pre-commit hook (STAGED set) compares with HEAD (the empty
-    tree before a first commit) and says so; the gate cannot tell what changed, Unreadable."""
-    probe = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    """The merge base with UPSTREAM; while the hook commits a merge, the one with the commit being merged in, so
+    the merged branch's own changes are not this branch's. Without one: the pre-commit hook (STAGED set) compares
+    with HEAD (the empty tree before a first commit) and says so; the gate cannot tell what changed, Unreadable."""
+    tip = "MERGE_HEAD" if staged() and verified("MERGE_HEAD") else "HEAD"
+    probe = subprocess.run(["git", "merge-base", UPSTREAM, tip], cwd=ROOT, capture_output=True, text=True)
     if probe.returncode == 0:
         return probe.stdout.strip()
     if staged():
-        print("lint-ratchet: no merge base with origin/main, comparing the staged files with HEAD", file=sys.stderr)
-        head = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], cwd=ROOT, capture_output=True)
-        return "HEAD" if head.returncode == 0 else run(["git", "hash-object", "-t", "tree", "/dev/null"]).strip()
-    raise Unreadable("no merge base with origin/main: fetch it, the ratchet compares with it")
+        print(f"lint-ratchet: no merge base with {UPSTREAM}, comparing the staged files with HEAD", file=sys.stderr)
+        return "HEAD" if verified("HEAD") else run(["git", "hash-object", "-t", "tree", "/dev/null"]).strip()
+    raise Unreadable(f"no merge base with {UPSTREAM}: fetch it, the ratchet compares with it")
 
 
 def diff_args() -> list[str]:
@@ -493,8 +502,8 @@ def totals(mode: str, base: str) -> list[str]:
         print(f"totals {folder}: {sum(n for p, (n, _) in counts.items() if p.startswith(folder + '/'))}")
     now = Counter(f.rule for _, found in counts.values() for f in found)
     was = Counter(f.rule for p, text in tree_texts(base).items() for f in comments_of(p, text)[1])
-    for rule, n in sorted(now.items()):
-        print(f"totals rule {rule}: {n} ({was[rule]} at {base[:12]})")
+    for rule in RULES:
+        print(f"totals rule {rule}: {now[rule]} ({was[rule]} at {base[:12]})")
     return [f"{p}:{f.line}: {f.rule}: {f.text} (none at {base[:12]}: the rule is absolute)"
             for p, (_, found) in sorted(counts.items()) for f in found if not was[f.rule]]
 
