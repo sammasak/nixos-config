@@ -24,7 +24,8 @@
     nixosRebuildTrigger.enable = true;
   };
 
-  # Self-reboot on a hang: no BMC or remote power path. Not systemd.watchdog.*, renamed aliases that warn on every evaluation.
+  # Self-reboot on a hang: no BMC or remote power path. The timeouts are generous on purpose.
+  # Not systemd.watchdog.*: renamed aliases that warn on every evaluation.
   # See vault: homelab/postmortems/2026-08-26-acer-swift-hang-during-lean-pass.md
   systemd.settings.Manager = {
     RuntimeWatchdogSec = "2min";
