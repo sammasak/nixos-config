@@ -29,14 +29,6 @@ let
   };
 in
 {
-  x86Checks.asus-trial-preflight =
-    { pythonCheck, ... }:
-    pythonCheck "asus-trial-preflight" {
-      scripts = {
-        asus-trial-preflight = [ ];
-        asus-gpu-record = [ ];
-      };
-    };
   x86Checks.asus-capacity-policy =
     { pkgs, ... }:
     assert lib.assertMsg (
