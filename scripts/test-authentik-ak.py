@@ -1,6 +1,7 @@
 """acer's ak (modules/homelab/authentik.nix): upstream's lifecycle/ak through systemd-run as user authentik, with the
 server unit's sandbox and state directory, a memory cap, and its env file by path; the -E names are the unit's
-environment keys less the prometheus multiproc dir."""
+environment keys less the prometheus multiproc dir. Each Authentik unit's multiproc dir is one of its own
+RuntimeDirectory entries: nothing else creates it before the server starts."""
 import shlex
 
 import gate_probe
@@ -24,5 +25,9 @@ for p in ["EnvironmentFile=/run/secrets/rendered/authentik.env", "ProtectSystem=
 check("PROMETHEUS_MULTIPROC_DIR" in P["envKeys"] and "PROMETHEUS_MULTIPROC_DIR" not in text,
       "ak leaves out the server's prometheus multiproc dir")
 check(env == set(P["envKeys"]) - {"PROMETHEUS_MULTIPROC_DIR"}, f"ak's -E names are the unit's environment {sorted(env)}")
+for unit, u in P["units"].items():
+    dirs = u["runtimeDirectory"] if isinstance(u["runtimeDirectory"], list) else [u["runtimeDirectory"]]
+    check(u["multiprocDir"] in {f"/run/{d}" for d in dirs if d},
+          f"{unit}'s PROMETHEUS_MULTIPROC_DIR {u['multiprocDir']} is a RuntimeDirectory entry {dirs}")
 
 finish()
