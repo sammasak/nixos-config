@@ -1,7 +1,8 @@
 # ADR: App delivery boundary: lane 3, built as lane 1 first
 
-Status: accepted as the working decision 2026-11-19 by the coordinator on the owner's delegation; the owner may
-overrule it. Evidence read at main `4e991323` on 2026-11-18; this record written at main `9b33d6b8`. Sources: the
+Status: superseded. The registry, manifest and bump stack this record led to had no host consumer and an empty
+registry, and was deleted (#1061, row 1); a first real app brings its own registry. Accepted as the working decision
+2026-11-19 by the coordinator on the owner's delegation; the owner may overrule it. Evidence read at main `4e991323` on 2026-11-18; this record written at main `9b33d6b8`. Sources: the
 draft posted on #558 (https://github.com/sammasak/nixos-config/issues/558#issuecomment-6986629024, independent
 review 8/10 then 9/10 on the revised text) and the epic #557. No PR carried the decision; this file is its first
 copy on main.
