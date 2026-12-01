@@ -15,7 +15,7 @@ devenv tasks run nixos:qa           # every gate (= just check): lints, secrets-
 devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks, one output per nix process (a node's two deploy checks share one; a host's toplevel is evaluated inside its deploy-activate check): evaluates every output and builds every x86 check (incl. the QEMU tests; it, and so `just verify`, refuses on lenovo, which must not boot them) except one that would compile against CUDA off its own node, which is deferred to that node's gate and listed; evaluates the Pis (= just verify)
 # Hooks: the shims in .githooks/ (core.hooksPath) run prek on the checkout's .pre-commit-config.yaml,
 # which entering the devenv generates (.envrc does it on cd); without one, the main checkout's:
-#   pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
+#   pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-glue-ratchet, lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
 #   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the fast set on the PUSHED commit in a temp
 #               worktree, at any hour: the lints, nix fmt --ci, secrets-verify and nixos-push-eval (the flake check's
 #               `nix flake show --all-systems`, import-from-derivation off, ~90 s: no check's derivation, no build;
@@ -268,6 +268,9 @@ workaround to an issue labelled `comment-excuse`, the history to the commit mess
 repo path in a `.nix` file, a doc or a `.sh`/`.py` comment that names no tracked file (paths in other repositories go
 in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix-ratchet` (`scripts/lint_ratchet.py nix`) holds
 each changed `.nix` file's statix and deadnix findings to its text at the merge base; a new file holds none.
+`nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: Python statements and shell commands in
+`scripts/` and `pkgs/` (tests counted apart, not held), `writeShellScript`, `writeShellApplication` and inline-shell
+`Exec*` values in `.nix` files; an exception is a `scripts/glue-ratchet.allow` line with its count, issue and retirement.
 
 `just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
 (as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
