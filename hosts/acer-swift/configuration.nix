@@ -25,6 +25,7 @@
   ];
 
   homelab.journalCollector.enable = true;
+  homelab.alloyOtlp.enable = true;
   homelab.shuntMetrics.enable = true;
   # the always-on heavy host: msi and asus are off at night
   homelab.scheduledGate.enable = true;

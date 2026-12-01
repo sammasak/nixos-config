@@ -41,13 +41,5 @@ in
         };
       };
     };
-
-    systemd.services = lib.mapAttrs' (
-      name: _:
-      lib.nameValuePair "acme-order-renew-${name}" {
-        after = [ "sops-nix.service" ];
-        wants = [ "sops-nix.service" ];
-      }
-    ) config.security.acme.certs;
   };
 }

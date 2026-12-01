@@ -20,7 +20,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, "http.response.status_code": "401"}
             exp_annotations:
               summary: "alloy-otlp on acer-swift is answering OTLP posts with 401"
-              description: "The OTLP receiver on acer answered 5 POSTs (metrics and logs from the host relays) with HTTP 401 in the last 5 minutes, and has kept doing so for 10 minutes: those writes are lost while every scrape stays green. Run journalctl -u alloy-otlp --since -30m on acer."
+              description: "The OTLP receiver on acer answered 5 POSTs (metrics and logs from the host relays) with HTTP 401 in the last 5 minutes, and has kept doing so for 10 minutes: those writes are lost while every scrape stays green. Run journalctl -u alloy --since -30m on acer."
               query: 'sum by ("http.response.status_code") (increase({__name__="http.server.request.duration_seconds_count",job="alloy-otlp",component_id="otelcol.receiver.otlp.native","http.request.method"="POST"}[1h]))'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#otlpwritesrejected"
 
@@ -42,7 +42,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, "http.response.status_code": "400"}
             exp_annotations:
               summary: "alloy-otlp on acer-swift is answering OTLP posts with 400"
-              description: "The OTLP receiver on acer answered 10 POSTs (metrics and logs from the host relays) with HTTP 400 in the last 5 minutes, and has kept doing so for 10 minutes: those writes are lost while every scrape stays green. Run journalctl -u alloy-otlp --since -30m on acer."
+              description: "The OTLP receiver on acer answered 10 POSTs (metrics and logs from the host relays) with HTTP 400 in the last 5 minutes, and has kept doing so for 10 minutes: those writes are lost while every scrape stays green. Run journalctl -u alloy --since -30m on acer."
               query: 'sum by ("http.response.status_code") (increase({__name__="http.server.request.duration_seconds_count",job="alloy-otlp",component_id="otelcol.receiver.otlp.native","http.request.method"="POST"}[1h]))'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#otlpwritesrejected"
 

@@ -8,6 +8,8 @@ let
     after = h.config.systemd.services.journal-metrics.after;
     wants = h.config.systemd.services.journal-metrics.wants;
     flags = h.config.services.alloy.extraFlags;
+    inherit (h.config.homelab.alloy) address port url;
+    edge = h.config.networking.hostName == h.config.sam.fleet.edge;
     nodeFlags = h.config.services.prometheus.exporters.node.extraFlags;
     timer = h.config.systemd.timers.journal-metrics.timerConfig;
     wantedBy = h.config.systemd.timers.journal-metrics.wantedBy;

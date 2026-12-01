@@ -13,9 +13,9 @@ is the modules named here; this page only maps them.
 | black-pi | Loki (`loki.nix`), ruler on | fleet address :3100 | every fleet host's journal collector |
 | black-pi | blackbox exporter (in `prometheus.nix`), probes of the public names | 127.0.0.1:9115 | Prometheus |
 | every fleet host | node-exporter (`modules/homelab/monitoring/node-exporter.nix`), systemd collector and automatic service-restart counters on | fleet address :9100, black-pi alone | Prometheus |
-| every fleet host | journal collector (`journal-collector.nix`), Alloy | 127.0.0.1:12345 | nothing (it pushes to Loki) |
+| every fleet host | journal collector (`journal-collector.nix`), a fragment of the host's one Alloy (`modules/homelab/alloy.nix`) | 127.0.0.1:12345 (on acer the instance's :12346 below) | nothing (it pushes to Loki) |
 | a host with `sam.fleet` `gpu = "nvidia"` | nvidia-gpu exporter (`modules/homelab/monitoring/gpu-exporter.nix`) | fleet address, black-pi alone | Prometheus |
-| acer | alloy-otlp (`modules/homelab/monitoring/alloy-otlp.nix`), the harnesses' OTLP intake | 127.0.0.1:4318 behind otlp.sammasak.dev; metrics :12346 | Prometheus |
+| acer | alloy-otlp (`modules/homelab/monitoring/alloy-otlp.nix`, `homelab.alloyOtlp.enable`), the harnesses' OTLP intake, a fragment of acer's one Alloy | 127.0.0.1:`sam.fleet.otlpPort` (4318) behind otlp.sammasak.dev; the instance's metrics on `sam.fleet.listeners.alloy-http` (:12346), so job alloy-otlp also carries acer's journal writer | Prometheus |
 | acer | llm-gateway's admin listener | :9091 | Prometheus |
 | acer | Caddy's metrics site (`modules/homelab/edge.nix`), plain HTTP: Caddy's `/metrics` and Authentik's two loopback metrics listeners at `/authentik/{server,worker}/metrics` | :9180, black-pi alone | Prometheus (jobs `caddy`, `authentik-server`, `authentik-worker`) |
 

@@ -88,7 +88,7 @@ let
         respond 403
       }
       handle {
-        reverse_proxy 127.0.0.1:4318
+        reverse_proxy 127.0.0.1:${toString config.sam.fleet.otlpPort}
       }
     '';
     ntfy = "reverse_proxy ${hosts.${ntfy.host}.address}:${toString ntfy.port}";
