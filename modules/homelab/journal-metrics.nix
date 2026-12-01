@@ -32,7 +32,7 @@ in
       wants = [ "alloy.service" ];
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${lib.getExe helper} ${directory} http://127.0.0.1:12345/metrics";
+        ExecStart = "${lib.getExe helper} ${directory} ${config.homelab.alloy.url}/metrics";
         # A preserved DynamicUser runtime directory lives under /run/private, which node-exporter cannot traverse.
         DynamicUser = false;
         User = "journal-metrics";

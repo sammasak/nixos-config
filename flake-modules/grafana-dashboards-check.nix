@@ -439,7 +439,7 @@ in
           discard pi.services.prometheus.alertmanager.package.src.outPath
           == discard msi-ms7758.pkgs.prometheus-alertmanager.src.outPath
         && lib.hasInfix (discard "${acer-swift.pkgs.grafana-alloy}/bin/alloy") (
-          discard (toString acer.systemd.services.alloy-otlp.serviceConfig.ExecStart)
+          discard acer.systemd.services.alloy.serviceConfig.ExecStart
         )
         && lib.hasInfix (discard "${acer-swift.pkgs.caddy}/bin/caddy") (
           discard (toString acer.systemd.services.caddy.serviceConfig.ExecStart)
@@ -476,15 +476,13 @@ in
         ];
         inherit promConfig;
         amConfig = builtins.toJSON pi.services.prometheus.alertmanager.configuration;
-        # with its context: acer's own config file, token wrapper and Alloy, all x86
-        alloyExec = acer.systemd.services.alloy-otlp.serviceConfig.ExecStart;
         spec = builtins.toJSON {
           inherit dashboards hosts builtin;
           sources = lib.imap0 (i: s: {
             inherit (s) prefix strip job;
             literals = "literals-${toString i}";
           }) sources;
-          otlp_allowlist = "${../modules/homelab/monitoring/alloy-otlp.alloy}";
+          otlp_metrics = acer.homelab.alloyOtlp.metrics;
           scrape_jobs = jobs;
           loki_job_sources = [
             "${../modules/homelab/journal-collector.nix}"
@@ -630,7 +628,9 @@ in
               )
             )
           } ${msi-ms7758.pkgs.prometheus-alertmanager} "$amConfigPath" \
-          ${lib.escapeShellArg (toString pi.services.prometheus.alertmanager.extraFlags)} "$alloyExec" needs.txt
+          ${lib.escapeShellArg (toString pi.services.prometheus.alertmanager.extraFlags)} \
+          ${lib.getExe acer.services.alloy.package} ${lib.escapeShellArg (toString acer.homelab.alloy.runFlags)} \
+          ${acer.homelab.alloy.files.otlp} ${toString acer.sam.fleet.otlpPort} needs.txt
         check() {
           "$checker" -I ${../scripts/check-grafana-dashboards.py} "$1" ${pkgs.prometheus.cli}/bin/promtool \
             ${pkgs.grafana-loki}/bin/logcli "''${static[@]}" prometheus=stack/prometheus.prom \

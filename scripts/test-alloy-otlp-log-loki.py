@@ -1,5 +1,5 @@
 """alloy-otlp's log privacy (modules/homelab/monitoring/alloy-otlp.alloy), ported from homelab-gitops
-scripts/test-native-otlp-log-loki.py: acer's deployed config, run with acer's Alloy and the unit's own arguments
+scripts/test-native-otlp-log-loki.py: acer's deployed fragment, run with acer's Alloy and the instance's own flags
 (scripts/alloy_otlp_argv.py), against black-pi's Loki version. Prompts, tool output, identities and trace ids never
 reach Loki, and the stored schema is exact."""
 import json
@@ -13,7 +13,6 @@ import urllib.parse
 import urllib.request
 
 import alloy_otlp_argv
-import gate_probe
 
 
 root = Path(tempfile.mkdtemp(prefix='otlp-log-privacy-', dir=os.environ.get('TMPDIR', '/tmp')))
@@ -24,8 +23,9 @@ for unused in range(4):
         listener.bind(('127.0.0.1', 0))
         ports.append(listener.getsockname()[1])
 receiver_port, alloy_port, loki_port, grpc_port = ports
-_, loki_bin = alloy_otlp_argv.unit()
-alloy_argv = alloy_otlp_argv.overridden(f'127.0.0.1:{alloy_port}', str(root / 'alloy'), str(root / 'alloy.alloy'))
+probe = alloy_otlp_argv.probe()
+loki_bin = probe['loki']
+alloy_argv = alloy_otlp_argv.argv(f'127.0.0.1:{alloy_port}', str(root / 'alloy'), str(root / 'alloy.alloy'))
 
 
 def replace_once(text, old, new):
@@ -37,8 +37,8 @@ def replace_once(text, old, new):
 base = Path(alloy_otlp_argv.config_path()).read_text()
 assert base.count('otelcol.storage.file "native"') == 1, 'no durable queue block to cut at'
 config = base.split('otelcol.storage.file "native"')[0]
-config = replace_once(config, '127.0.0.1:4318', f'127.0.0.1:{receiver_port}')
-config = replace_once(config, gate_probe.section('alloy-otlp')['lokiUrl'], f'http://127.0.0.1:{loki_port}')
+config = replace_once(config, f"127.0.0.1:{probe['otlpPort']}", f'127.0.0.1:{receiver_port}')
+config = replace_once(config, probe['lokiUrl'], f'http://127.0.0.1:{loki_port}')
 config = replace_once(config, 'metrics = [otelcol.exporter.otlphttp.native.input]', 'metrics = []')
 (root / 'alloy.alloy').write_text(config)
 (root / 'loki.yml').write_text(f'''auth_enabled: false

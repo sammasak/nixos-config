@@ -7,7 +7,7 @@ otelcol.auth.bearer "native" {
 // loopback only: Caddy (edge.nix) on this host proxies otlp.sammasak.dev to it
 otelcol.receiver.otlp "native" {
   http {
-    endpoint               = "127.0.0.1:4318"
+    endpoint               = "@otlp@"
     auth                   = otelcol.auth.bearer.native.handler
     include_metadata       = true
     max_request_body_size = "1MiB"
@@ -56,7 +56,7 @@ otelcol.processor.filter "native_allowlist" {
   metric_conditions {
     context = "metric"
     conditions = [
-      `not IsMatch(name, "^(codex\\.(api_request|api_request\\.duration_ms|sse_event|sse_event\\.duration_ms|tool\\.call|tool\\.call\\.duration_ms|turn\\.token_usage)|claude_code\\.(token\\.usage|cost\\.usage|session\\.count|active_time\\.total|code_edit_tool\\.decision))$")`,
+      `not IsMatch(name, "^(@metrics@)$")`,
     ]
   }
 
@@ -323,7 +323,7 @@ loki.write "native" {
 
 // Durable metrics queue (#119): replaces prometheus.remote_write, whose
 // WAL watcher skips samples written before a restart. Files live under
-// the storage path (/var/lib/alloy-otlp), fsynced per write.
+// Alloy's storage path, fsynced per write.
 otelcol.storage.file "native" {
   fsync = true
 }
