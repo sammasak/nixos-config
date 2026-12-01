@@ -1,4 +1,3 @@
-# Nightly on-host SQLite backups: on the service's own disk, so they guard against a bad write or upgrade, not a dead disk.
 {
   config,
   lib,
@@ -20,9 +19,10 @@ in
   options.homelab.sqliteBackups = mkOption {
     default = { };
     description = ''
-      SQLite databases backed up nightly by unit `<name>-backup` into /var/lib/<name>-backup, as restore-checked
-      archives of which the newest 7 are kept. A copy without the tables, or with under half the rows of the newest
-      archive in them, fails the unit and removes no archive.
+      SQLite databases backed up nightly by unit `<name>-backup` into /var/lib/<name>-backup, on the service's own
+      disk, as restore-checked archives of which the newest 7 are kept. A copy without the tables, with under half
+      the rows any kept archive holds in them, or a directory absent or with under half the files any kept archive
+      holds of it, fails the unit and removes no archive (docs/adr/0045-sqlite-backup-floor.md).
     '';
     type = types.attrsOf (
       types.submodule {
@@ -33,12 +33,12 @@ in
           };
           tables = mkOption {
             type = types.nonEmptyListOf (types.strMatching "[A-Za-z_][A-Za-z0-9_]*");
-            description = "Tables the database must have; their total rows are the floor the next backup is held to.";
+            description = "Tables the database must have; half their most total rows in a kept archive is the next backup's floor.";
           };
           directories = mkOption {
             type = types.listOf absolute;
             default = [ ];
-            description = "Directories archived beside the database, their files restore-compared.";
+            description = "Directories archived beside the database, their files restore-compared and held to half the most a kept archive holds.";
           };
           user = mkOption {
             type = types.str;
@@ -65,12 +65,11 @@ in
       lib.nameValuePair (unit name) {
         description = "Back up ${name}'s SQLite database, with a restore check";
         unitConfig.ConditionPathExists = b.database;
-        serviceConfig = {
+        serviceConfig = rec {
           Type = "oneshot";
           ExecStart = lib.escapeShellArgs (
             [
               (lib.getExe tool)
-              "backup"
               "--name"
               name
               "--tables"
@@ -82,14 +81,28 @@ in
             ]) b.directories
             ++ [
               b.database
-              "/var/lib/${unit name}"
+              "/var/lib/${lib.head StateDirectory}"
             ]
           );
           User = b.user;
           StateDirectory = [ (unit name) ];
           StateDirectoryMode = "0700";
-          # writable on purpose: SQLite cannot open a WAL database read-only once its service has shut down cleanly
           ReadWritePaths = [ (dirOf b.database) ];
+          CapabilityBoundingSet =
+            if b.user == "root" then
+              [
+                "CAP_DAC_OVERRIDE"
+                "CAP_DAC_READ_SEARCH"
+              ]
+            else
+              "";
+          SystemCallFilter = [
+            "@system-service"
+            "~@privileged @resources"
+          ];
+          SystemCallErrorNumber = "EPERM";
+          SystemCallArchitectures = "native";
+          ProtectProc = "invisible";
           ProtectSystem = "strict";
           ProtectHome = true;
           PrivateTmp = true;

@@ -1,7 +1,66 @@
-# scripts/test-sqlite-backup.py: the shared backup's refusal and rotation on fixture databases, never a real one.
-_: {
+{ config, lib, ... }:
+let
+  seed =
+    entry:
+    (config.flake.nixosConfigurations.msi-ms7758.extendModules {
+      modules = [
+        ../modules/homelab/sqlite-backup.nix
+        { homelab.sqliteBackups.fx = entry; }
+      ];
+    }).config;
+  fixture = {
+    database = "/srv/fx/fx.db";
+    tables = [
+      "a"
+      "b"
+    ];
+    directories = [
+      "/srv/fx/d1"
+      "/srv/fx/d2"
+    ];
+    startAt = "*-*-* 03:00:00";
+  };
+  seeded = seed fixture;
+  unit = seeded.systemd.services.fx-backup.serviceConfig;
+  argv = lib.tail (lib.splitString " " unit.ExecStart);
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  unrooted = seed (fixture // { user = "fx-nobody"; });
+  stranger = failing unrooted;
+  expected = {
+    argv = [
+      "--name"
+      "fx"
+      "--tables"
+      "a,b"
+      "--dir"
+      "/srv/fx/d1"
+      "--dir"
+      "/srv/fx/d2"
+      "/srv/fx/fx.db"
+      "/var/lib/fx-backup"
+    ];
+    job = "scratch_restore";
+    failing = [ ];
+    stranger = [ "homelab.sqliteBackups.fx.user: no user fx-nobody is declared in users.users." ];
+    caps = [
+      "CAP_DAC_OVERRIDE"
+      "CAP_DAC_READ_SEARCH"
+    ];
+    unrootedCaps = "";
+  };
+  got = {
+    inherit argv stranger;
+    job = seeded.homelab.backupMetrics.jobs.fx-backup;
+    failing = failing seeded;
+    caps = unit.CapabilityBoundingSet;
+    unrootedCaps = unrooted.systemd.services.fx-backup.serviceConfig.CapabilityBoundingSet;
+  };
+in
+{
   x86Checks.sqlite-backup =
     { pkgs, ... }:
+    assert lib.assertMsg (got == expected)
+      "sqlite-backup: the seeded unit differs: ${builtins.toJSON got}, expected ${builtins.toJSON expected}";
     pkgs.runCommand "sqlite-backup-test"
       {
         nativeBuildInputs = [

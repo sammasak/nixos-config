@@ -6,9 +6,20 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 SCRIPT = sys.argv.pop(1)
+DROP_ON_RESTORE = """
+import os, runpy, sys, tarfile
+extractall = tarfile.TarFile.extractall
+def drop(self, path, *args, **kwargs):
+    extractall(self, path, *args, **kwargs)
+    os.remove(os.path.join(path, "uploads", "a.txt"))
+tarfile.TarFile.extractall = drop
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 
 
 class SqliteBackup(unittest.TestCase):
@@ -39,9 +50,9 @@ class SqliteBackup(unittest.TestCase):
         con.commit()
         con.close()
 
-    def run_backup(self, tables="chat,user", dirs=True):
+    def run_backup(self, tables="chat,user", dirs=True, wrap=()):
         return subprocess.run(
-            [sys.executable, "-I", SCRIPT, "backup", "--name", "open-webui", "--tables", tables,
+            [sys.executable, "-I", *wrap, SCRIPT, "--name", "open-webui", "--tables", tables,
              *(["--dir", self.uploads] if dirs else []), self.db, self.dest],
             capture_output=True, text=True,
         )
@@ -120,31 +131,67 @@ class SqliteBackup(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.archives()), 1)
 
-    def test_absent_directory(self):
+    def test_absent_directory_is_refused(self):
+        before = self.seed(7)
         shutil.rmtree(self.uploads)
         r = self.run_backup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"refusing: {self.uploads} is not a directory", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_absent_directory_on_the_first_run_is_refused(self):
+        shutil.rmtree(self.uploads)
+        r = self.run_backup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(os.listdir(self.dest), [])
+
+    def test_emptied_directory_rotates_nothing(self):
+        before = self.seed(7)
+        shutil.rmtree(self.uploads)
+        os.makedirs(self.uploads)
+        r = self.run_backup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"refusing: 0 files in {self.uploads}, under half the 2", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_directory_at_half_its_files_passes(self):
+        self.seed(1)
+        os.remove(f"{self.uploads}/sub/b.txt")
+        r = self.run_backup()
         self.assertEqual(r.returncode, 0, r.stderr)
-        with tarfile.open(f"{self.dest}/{self.archives()[0]}") as tar:
-            self.assertEqual(tar.getnames(), ["webui.db"])
+        self.assertEqual(len(self.archives()), 2)
+
+    def test_slow_shrink_is_held_to_the_largest_kept_archive(self):
+        self.seed(1)
+        largest = self.archives()[0]
+        for chats in (6, 5):
+            time.sleep(1)
+            self.fill(chats=chats)
+            r = self.run_backup()
+            self.assertEqual(r.returncode, 0, r.stderr)
+        before = self.snapshot()
+        time.sleep(1)
+        self.fill(chats=4)
+        r = self.run_backup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"under half the 10 of {self.dest}/{largest}", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_restore_mismatch_keeps_every_archive(self):
+        before = self.seed(7)
+        r = self.run_backup(wrap=("-c", DROP_ON_RESTORE))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("restore differs", r.stderr)
+        partial = sorted(set(os.listdir(self.dest)) - set(before))
+        self.assertEqual(len(partial), 1)
+        self.assertTrue(partial[0].endswith(".tar.gz.partial"))
+        self.assertEqual({n: b for n, b in self.snapshot().items() if n in before}, before)
 
     def test_no_directory_option(self):
         r = self.run_backup(dirs=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         with tarfile.open(f"{self.dest}/{self.archives()[0]}") as tar:
             self.assertEqual(tar.getnames(), ["webui.db"])
-
-    def test_floor_from_a_bare_sqlite3_dump(self):
-        src, dump = sqlite3.connect(self.db), sqlite3.connect(f"{self.dest}/open-webui-20200101-000000.sqlite3")
-        src.backup(dump)
-        dump.execute("PRAGMA journal_mode=DELETE")
-        dump.close()
-        src.close()
-        before = self.snapshot()
-        self.fill(chats=0)
-        r = self.run_backup()
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("open-webui-20200101-000000.sqlite3", r.stderr)
-        self.assertEqual(self.snapshot(), before)
 
     def test_table_added_after_the_kept_archive(self):
         self.seed(1)
@@ -178,11 +225,6 @@ class SqliteBackup(unittest.TestCase):
         r = self.run_backup()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.chats_in(self.archives()[0]), 20)
-
-    def test_counts(self):
-        r = subprocess.run([sys.executable, "-I", SCRIPT, "counts", self.db], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip(), "{'chat': 10, 'config': 1, 'user': 0}")
 
 
 if __name__ == "__main__":
