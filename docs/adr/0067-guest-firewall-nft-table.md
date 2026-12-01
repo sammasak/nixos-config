@@ -38,16 +38,17 @@ successful start.
 ## Consequence
 
 - **Restart vs reload.** Restarting or stopping the unit stops the running guests through `Requires=` (their homes are
-  bind mounts, so nothing is lost), and emptying `blockedNetworks` while guests run restarts them in that switch. Change
-  the rules with a reload.
+  bind mounts, so nothing is lost). Emptying `blockedNetworks` while guests run removes the unit, and the switch's stop
+  of it stops them the same way; start them after that switch if it did not. Change the rules with a reload.
 - **Old chains, the one-time deploy step.** The old iptables chains and their `ve-+` jumps are not removed by the new
   configuration: the new firewall scripts no longer name them. There is no migration code. On acer and msi, once
   after the first switch to this configuration, as root:
 
   ```
   iptables -D FORWARD -i ve-+ -j dev-env-forward; iptables -D INPUT -i ve-+ -j dev-env-input
-  iptables -X dev-env-forward; iptables -X dev-env-input
-  ip6tables -D FORWARD -i ve-+ -j DROP; ip6tables -D INPUT -i ve-+ -j dev-env-input; ip6tables -X dev-env-input
+  iptables -F dev-env-forward; iptables -X dev-env-forward; iptables -F dev-env-input; iptables -X dev-env-input
+  ip6tables -D FORWARD -i ve-+ -j DROP; ip6tables -D INPUT -i ve-+ -j dev-env-input
+  ip6tables -F dev-env-input; ip6tables -X dev-env-input
   ```
 
   A reboot does the same.
