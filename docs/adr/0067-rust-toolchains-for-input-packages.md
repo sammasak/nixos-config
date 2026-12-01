@@ -1,4 +1,4 @@
-# 0045: Rust input packages build on their own pin or on nixpkgs' rustc
+# 0067: Rust input packages build on their own pin or on nixpkgs' rustc
 
 ## Context
 
@@ -17,4 +17,5 @@ wasm32 target nor llvm-tools their files name.
 ## Consequence
 
 A factum toolchain bump reaches the fleet with the input pin alone. nix-audit and llm-gateway follow nixpkgs' rustc,
-so a nixpkgs bump can rebuild them and a rustc older than their `rust-version` fails their build, not a host.
+so a nixpkgs bump can rebuild them, and a rustc older than their `rust-version` fails their build, and so the
+build of every host that carries them, while evaluation still succeeds.
