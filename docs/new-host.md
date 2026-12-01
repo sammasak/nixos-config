@@ -155,7 +155,7 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
 - for a host with the `runtime-host` role:
   - its store-cache key as `storeCacheKey` on its `modules/core/fleet.nix` entry: the role enables `sam.storeCache`,
     and `modules/core/store-cache.nix` fails evaluation while the host has no key there. The key also derives the
-    `store-cache-<hostName>` listener that admits its callers to its port, and makes the host a caller of the awake caches (docs/adr/0068-store-cache-callers.md). Generate it on the host first, in a root shell (`sudo -i`), with the commands of
+    `store-cache-<hostName>` listener that admits its callers to its port, and makes the host a caller of the awake caches (docs/adr/0069-store-cache-callers.md). Generate it on the host first, in a root shell (`sudo -i`), with the commands of
     the `store-cache-key` unit (which then skips: `ConditionPathExists=!.../secret-key`), and copy `public-key`:
 
     ```sh
