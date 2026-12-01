@@ -68,7 +68,7 @@ ASSERTED = [
     ("container declared twice", "{ containers.ok.extraFlags = [ ]; }", "containers.ok is also declared elsewhere"),
     ("subnet on an interface", '{ networking.interfaces.eth0.ipv4.addresses = [ { address = "10.233.7.1"; prefixLength = 24; } ]; }', "10.233.0.0/16 holds an address of this host (10.233.7.1)"),
     ("retired and declared", '{ services.devEnvironments.retired = [ "ok" ]; }', "retired: ok is also declared in instances"),
-    ("blocked networks on nftables", '{ networking.nftables.enable = true; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks needs the iptables"),
+    ("blocked networks on nftables", '{ networking.nftables.enable = true; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
     ("no linger", "{ users.users.alice.linger = lib.mkForce false; }", "needs users.users.alice.linger = true"),
@@ -1072,6 +1072,41 @@ def check_paused():
           f"paused instances have no container, no unit of any kind, and leave the slice's MemoryLow ({facts or out.stderr.strip()[-300:]})")
 
 
+def check_blocked():
+    """blockedNetworks is one nft table of its own unit: loaded in one transaction on start and on reload, deleted on stop,
+    required by every container, scoped to the running instances' veths, and absent from the host firewall's scripts."""
+    out = nix_eval(BLOCKED_CASE % '[ "192.168.1.0/24" ]', BLOCKED_WHAT)
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    unit = got.get("unit") or {}
+    script = unit.get("script", "")
+    unit_name = "dev-environments-firewall.service"
+    check(unit.get("reload") == script and unit.get("reloadIfChanged") is True and unit.get("wantedBy") == ["multi-user.target"]
+          and unit.get("ExecStop", "").endswith("/bin/nft delete table inet dev-environments")
+          and got.get("container", {}).get("requires") == [unit_name] and unit_name in got.get("container", {}).get("after", []),
+          f"the guard reloads with the same ruleset, deletes its table on stop, and every container requires it ({got or out.stderr.strip()[-300:]})")
+    check("dev-env" not in got.get("fw", "dev-env") and "ve-+" not in script,
+          f"the host firewall's start and stop scripts leave the guests' guard alone, and no rule matches every veth ({got.get('fw', '')[:200]})")
+    ruleset = script.partition("<<'EOF'\n")[2].partition("\nEOF")[0]
+    rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
+    check(rules[:3] == ["add table inet dev-environments", "delete table inet dev-environments", "table inet dev-environments {"]
+          and rules.count('iifname != { "ve-ok" } accept') == 2 and "ip daddr 192.168.1.0/24 drop" in rules
+          and "meta nfproto ipv6 drop" in rules and rules[-3:] == ["ct state new drop", "}", "}"],
+          f"one transaction replaces the table; both chains guard only the running instance's veth, IPv6 is not forwarded ({rules})")
+    nft, unshare = shutil.which("nft"), shutil.which("unshare")
+    if nft and unshare and ruleset:
+        with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
+            f.write(ruleset)
+            f.flush()
+            res = subprocess.run([unshare, "-rn", nft, "-c", "-f", f.name], capture_output=True, text=True)
+        check(res.returncode == 0, f"nft --check accepts the ruleset ({res.stderr.strip()[-300:]})")
+    else:
+        check(False, f"nft --check accepts the ruleset (nft {nft}, unshare {unshare}, ruleset {len(ruleset)} chars)")
+    out = nix_eval(BLOCKED_CASE % "[ ]", BLOCKED_WHAT)
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    check(got.get("unit", 0) is None and got.get("container", {}).get("requires") == [] and unit_name not in got.get("container", {}).get("after", [unit_name]),
+          f"without blockedNetworks there is no guard unit, so its stop deletes the table ({got or out.stderr.strip()[-300:]})")
+
+
 def check_restart_notice(facts):
     block = facts.get("hook", "").split("[[ $mode == continue ]]; then", 1)[-1].split("\n          else", 1)[0]
     sent, marked = block.find("send "), block.rfind("restart-notice-$label")
@@ -1251,7 +1286,7 @@ def check_pool_compat():
         units = on.get("units", {})
         mine = {u for u in units if any(u.startswith(p + s) for s in names for p in ("container@", "dev-env-reset@", "worker-", "worker-herdr-"))}
         # the host's shared units list every instance, so a slot moves them; each named worker's own units stay
-        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service"}
+        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service"}
         moved = {u for u in units.keys() - mine if units[u] != absent.get("units", {}).get(u)}
         check(moved <= shared and units.keys() - mine == absent.get("units", {}).keys() and len(mine) == 3 * n
               and not any(u.startswith("worker-herdr-pool") for u in mine)
@@ -1824,9 +1859,11 @@ def check_scripts():
         check(rc == 1 and "cannot add subset=pid" in err, f"crun-subset-pid refuses a bundle it cannot rewrite ({rc}, {err.strip()})")
 
 
-BLOCKED_CASE = '{ services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; networking.nftables.enable = lib.mkForce false; %s }'
-BLOCKED_WHAT = "sys.config.networking.firewall.extraCommands"
-BLOCKED = (("", True), ("networking.enableIPv6 = false;", False))
+BLOCKED_CASE = '{ services.devEnvironments.blockedNetworks = %s; services.devEnvironments.instances.idle.paused = true; }'
+BLOCKED_WHAT = ('let u = sys.config.systemd.services; f = u.dev-environments-firewall or null; in { '
+                'unit = if f == null then null else { inherit (f) script reload reloadIfChanged wantedBy; inherit (f.serviceConfig) ExecStop; }; '
+                'container = { inherit (u."container@ok") requires after; }; '
+                'fw = sys.config.networking.firewall.extraCommands + sys.config.networking.firewall.extraStopCommands; }')
 
 
 # modules/homelab/postgresql.nix's clients on acer: lukas reaches exec_pool as exec_pool_submit through its peer map
@@ -1954,7 +1991,7 @@ def main():
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
         ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
         ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
-        *[(BLOCKED_CASE % v6, BLOCKED_WHAT) for v6, _ in BLOCKED], *[(case, OWN) for _, case, _ in ASSERTED]]])
+        *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")], *[(case, OWN) for _, case, _ in ASSERTED]]])
     prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), fleet(USER_SECRET[1]),
               NO_OTEL % {"root": json.dumps(ROOT)}, GITHUB % {"root": json.dumps(ROOT)}, TELEMETRY % {"root": json.dumps(ROOT)},
               SCRIPTS % {"root": json.dumps(ROOT)}, MONITORING % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr(),
@@ -2039,12 +2076,7 @@ def main():
     check_activation()
     check_bounded()
     check_paused()
-    for v6, want in BLOCKED:
-        out = nix_eval(BLOCKED_CASE % v6, BLOCKED_WHAT)
-        cmds = json.loads(out.stdout) if out.returncode == 0 else ""
-        check(out.returncode == 0 and ("ip6tables -w -I INPUT -i ve-+ -j dev-env-input" in cmds and "ip6tables -w -I FORWARD -i ve-+ -j DROP" in cmds
-              and "ip6tables -w -A dev-env-input -p ipv6-icmp -j RETURN" in cmds) == want and "iptables -w -I INPUT -i ve-+ -j dev-env-input" in cmds,
-              f"blockedNetworks drops new IPv6 connections from the instance interfaces: {want} ({cmds[-200:] or out.stderr.strip()[-300:]})")
+    check_blocked()
     out = nix_eval("{ }", DECLARATION)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got == {"storeFree": True, "live": True, "restarts": True},

@@ -404,6 +404,39 @@ let
   lanCaches = lib.filter (m: m != null) (
     map (builtins.match "http://([0-9.]+):([0-9]+)/?") config.nix.settings.substituters
   );
+  guarded = cfg.blockedNetworks != [ ] && running != [ ];
+  guardChain = hook: rules: ''
+    chain ${hook} {
+      type filter hook ${hook} priority filter; policy accept;
+      iifname != { ${lib.concatMapStringsSep ", " (w: ''"ve-${w.name}"'') running} } accept
+      ${lib.concatStringsSep "\n  " rules}
+    }
+  '';
+  cacheRules = map (m: "ip daddr ${lib.head m} tcp dport ${lib.last m} accept") lanCaches;
+  applyGuard = ''
+    ${lib.getExe pkgs.nftables} -f - <<'EOF'
+    add table inet dev-environments
+    delete table inet dev-environments
+    table inet dev-environments {
+    ${guardChain "forward" (
+      [
+        "meta nfproto ipv6 drop"
+        "meta l4proto { tcp, udp } th dport 53 accept"
+      ]
+      ++ cacheRules
+      ++ map (c: "ip daddr ${c} drop") cfg.blockedNetworks
+    )}
+    ${guardChain "input" (
+      [
+        "meta l4proto ipv6-icmp accept"
+        "meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 accept"
+      ]
+      ++ cacheRules
+      ++ [ "ct state new drop" ]
+    )}
+    }
+    EOF
+  '';
 
   binds =
     w:
@@ -879,7 +912,7 @@ in
       type = types.listOf cidr;
       default = [ ];
       example = [ "192.168.10.0/24" ];
-      description = "Networks the instances cannot reach through the host, and with any set not the host itself either, DNS (port 53) and the host's `http://<address>:<port>` substituters excepted; iptables firewall backend.";
+      description = "Networks the instances cannot reach through the host, and with any set not the host itself either, DNS (port 53) and the host's `http://<address>:<port>` substituters excepted; not with networking.nftables.";
     };
     jumpHosts = mkOption {
       type = types.attrsOf types.str;
@@ -1361,10 +1394,8 @@ in
             message = "${p}.retired: ${lib.concatStringsSep ", " bothRetired} is also declared in instances.";
           }
           {
-            assertion =
-              cfg.blockedNetworks == [ ]
-              || config.networking.firewall.enable && config.networking.firewall.backend == "iptables";
-            message = "${p}.blockedNetworks needs the iptables firewall backend.";
+            assertion = cfg.blockedNetworks == [ ] || !config.networking.nftables.enable;
+            message = "${p}.blockedNetworks cannot be used with networking.nftables, whose ruleset flush drops the guests' table.";
           }
           {
             assertion = reservedMem <= cfg.pool.memory;
@@ -1508,6 +1539,8 @@ in
           [
             (lib.nameValuePair "container@${w.name}" {
               wants = lib.optional (surfaced w) "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
+              requires = lib.optional guarded "dev-environments-firewall.service";
+              after = lib.optional guarded "dev-environments-firewall.service";
               reloadIfChanged = true;
               onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
               partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
@@ -1594,43 +1627,6 @@ in
           internalIPs = [ "10.233.0.0/16" ];
         };
         localCommands = "${pkgs.iproute2}/bin/ip route replace unreachable 10.233.0.0/16";
-        firewall = lib.mkIf (cfg.blockedNetworks != [ ]) {
-          extraCommands = ''
-            iptables -w -D FORWARD -i ve-+ -j dev-env-forward 2>/dev/null || true
-            iptables -w -D INPUT -i ve-+ -j dev-env-input 2>/dev/null || true
-            iptables -w -F dev-env-forward 2>/dev/null || iptables -w -N dev-env-forward
-            iptables -w -F dev-env-input 2>/dev/null || iptables -w -N dev-env-input
-            for c in dev-env-forward dev-env-input; do
-              iptables -w -A $c -p udp --dport 53 -j RETURN
-              iptables -w -A $c -p tcp --dport 53 -j RETURN
-              ${lib.concatMapStrings (
-                m: "iptables -w -A $c -d ${lib.head m} -p tcp --dport ${lib.last m} -j RETURN\n            "
-              ) lanCaches}
-            done
-            ${lib.concatMapStrings (c: "iptables -w -A dev-env-forward -d ${c} -j DROP
-") cfg.blockedNetworks}
-            iptables -w -A dev-env-input -m conntrack --ctstate NEW -j DROP
-            iptables -w -I FORWARD -i ve-+ -j dev-env-forward
-            iptables -w -I INPUT -i ve-+ -j dev-env-input
-          ''
-          + lib.optionalString config.networking.enableIPv6 ''
-            ip6tables -w -D INPUT -i ve-+ -j dev-env-input 2>/dev/null || true
-            ip6tables -w -D FORWARD -i ve-+ -j DROP 2>/dev/null || true
-            ip6tables -w -F dev-env-input 2>/dev/null || ip6tables -w -N dev-env-input
-            ip6tables -w -A dev-env-input -p ipv6-icmp -j RETURN
-            ip6tables -w -A dev-env-input -m conntrack --ctstate NEW -j DROP
-            ip6tables -w -I INPUT -i ve-+ -j dev-env-input
-            ip6tables -w -I FORWARD -i ve-+ -j DROP
-          '';
-          extraStopCommands = ''
-            iptables -w -D FORWARD -i ve-+ -j dev-env-forward 2>/dev/null || true
-            iptables -w -D INPUT -i ve-+ -j dev-env-input 2>/dev/null || true
-          ''
-          + lib.optionalString config.networking.enableIPv6 ''
-            ip6tables -w -D FORWARD -i ve-+ -j DROP 2>/dev/null || true
-            ip6tables -w -D INPUT -i ve-+ -j dev-env-input 2>/dev/null || true
-          '';
-        };
         hosts = lib.listToAttrs (
           map (
             w:
@@ -1709,6 +1705,21 @@ in
         wants = [ "dev-env-egress.service" ];
         after = [ "dev-env-egress.service" ];
       });
+    })
+
+    (lib.mkIf guarded {
+      systemd.services.dev-environments-firewall = {
+        description = "Keep the dev environments off blockedNetworks and their host";
+        wantedBy = [ "multi-user.target" ];
+        reloadIfChanged = true;
+        script = applyGuard;
+        reload = applyGuard;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStop = "${lib.getExe pkgs.nftables} delete table inet dev-environments";
+        };
+      };
     })
 
     (lib.mkIf (cfg.jumpHosts != { }) {
