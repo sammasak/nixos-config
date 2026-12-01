@@ -80,8 +80,7 @@ let
     echo "''${1##*/}: its home was made in the other id block; a slot starts from a fresh one" >&2
     exec ${resetSteps} "''${1##*/}"
   '';
-  # Retire and reset share these (with $d the state dir, $n the name), so a reset leaves exactly what a retire plus a
-  # new declaration would.
+  # Retire and reset share these ($d the state dir, $n the name): a reset leaves what a retire plus a new declaration would
   trashOne = ''
     # a rename on the state dir's filesystem, never a copy, and never through a link
     if [[ ! -L $d/$n && -d $d/$n ]]; then
@@ -618,6 +617,16 @@ let
       # take every neighbour's builds first.
       // {
         nix-daemon.serviceConfig.OOMScoreAdjust = 500;
+        # logind starts a lingering user's manager once and upstream's unit has no Restart=: a killed one leaves
+        # /run/user/<uid> with no bus, which fails the next container reload's user activation (exit 4)
+        "user@" = {
+          serviceConfig = {
+            Restart = "on-failure";
+            RestartSec = 5;
+          };
+          startLimitIntervalSec = 600;
+          startLimitBurst = 3;
+        };
       };
 
     # the guest's cgroup files read max: the host's limits, read from the units that set them. Shell key=value,
@@ -1276,8 +1285,7 @@ in
         '';
       };
 
-      # Disk bytes and counts of the session trees, parked, docked and in the store (ExecPoolSessionsLarge), and of
-      # .trash; no ids
+      # Disk bytes and counts of the session trees (parked, docked, in the store: ExecPoolSessionsLarge) and of .trash; no ids
       services.prometheus.exporters.node.extraFlags = [
         "--collector.textfile.directory=${sessionMetrics}"
       ];

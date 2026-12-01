@@ -55,6 +55,23 @@ pkgs.testers.runNixOSTest {
 
     machine.wait_for_unit("multi-user.target")
     machine.wait_for_unit("container@t.service")
+
+    # A lingering user's manager killed (the pool's OOM kill): logind starts it only once, so without a restart its
+    # /run/user/1000 stays with no bus behind it and the reload's user activation fails (exit 4), as a deploy does.
+    # The wait holds in both cases: failed with no restart, or active again after one.
+    manager = "systemctl -M t show -P {} user@1000.service"
+    machine.wait_until_succeeds("test \"$(" + manager.format("ActiveState") + ")\" = active")
+    machine.succeed("systemctl -M t kill --kill-whom=main --signal=KILL user@1000.service")
+    machine.wait_until_succeeds(
+        "test \"$(" + manager.format("SubState") + ")\" = failed"
+        + " || test \"$(" + manager.format("SubState") + ")$(" + manager.format("NRestarts") + ")\" = running1",
+        timeout=60,
+    )
+    rc, out = machine.execute("systemctl reload container@t.service 2>&1")
+    jl = machine.succeed("journalctl -u container@t.service -o cat --no-pager | tail -n 40")
+    assert rc == 0, f"the container reload failed after its user manager was killed: {out}\n{jl}"
+    assert machine.succeed(manager.format("ActiveState")).strip() == "active", "the killed user manager did not restart"
+
     machine.succeed(f"touch {home}/marker")
 
     machine.succeed(guest + "bash -c '${pkgs.git}/bin/git init -q ~/r && touch ~/r/x'")
