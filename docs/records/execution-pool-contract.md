@@ -222,9 +222,11 @@ The metrics read the 0029 columns unguarded, as they do 0021's: the queue host s
 `exec_pool_session_subagent_turns_read_total` counts the turns read, so an arm whose turns were not read is not one
 that called no subagent.
 
-**Park** (turn end, timeout, drain, cancel of the turn): after every turn whose prepare steps all ran, the agent's step
-having run or not (a verdict that saw no run of its input, as after a drain in the pause, parks too: #1006), the agent having been told on its
-first turn and after every later turn's input to commit and push before it stops or waits (`agent::SESSION_PARK`):
+**Park** (turn end, timeout, drain, cancel of the turn): after every turn whose prepare steps all ran, its agent
+reached or not (a verdict that saw no run of its input, as after a drain in the pause, parks too; one that never
+reached its agent, herdr down or its prompt refused, waits out the push's retries below before it goes back to the
+queue), the agent having been told on its first turn and after every later turn's input to commit and push before it
+stops or waits (`agent::SESSION_PARK`):
 1. the transcript is copied out by the guest as its user into the runner's runtime directory (at most 32 MiB);
 2. the helper makes a snapshot tree with git plumbing in a scratch index (`read-tree HEAD`, `add --all`,
    `write-tree`): tracked and untracked files, not ignored ones;
@@ -247,7 +249,8 @@ A park whose push did not get through is not a clean park: the turn goes to `nee
 cancelled one too, its dock stays with its work and is marked (`/var/lib/exec-pool-exec/<slot>/dock-busy`, which names
 it), and the runner quarantines the slot without starting its reset (ExecPoolParkPushFailing, ExecPoolSlotQuarantined).
 The dock is removed and its mark cleared only once the work is on the remote, or the turn's prepare steps never all
-ran. A transcript over the bound also sends the turn to review.
+ran. A transcript over the bound also sends the turn to review and keeps its dock, so a session past 32 MiB
+quarantines its slot at every turn, whatever its stage, even with its work on the remote.
 
 The snapshot ref is outside `refs/heads`: it is no branch, so it opens no pull request, starts no CI and is never
 merged; a later turn restores it as uncommitted work, which reaches a branch only through the agent's own commit and

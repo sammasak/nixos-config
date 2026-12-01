@@ -347,7 +347,6 @@ fn a_turn_reset_after_a_drain_in_its_pause_resumes_its_unpushed_and_uncommitted_
     if parks(result.stage, true) {
         assert_eq!(park(&ga, &remote, &root.join("i")), Plan::Snapshot);
     }
-    assert_eq!(dock_held(&result), None);
     fs::remove_dir_all(&a).unwrap();
     assert_eq!(
         decide_turn("t-1.a", 1, Some(&result), ""),

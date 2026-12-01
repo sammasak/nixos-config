@@ -423,8 +423,7 @@ pub const ERROR_BACKOFF_SECS: [u32; 3] = [600, 1800, 5400];
 /// neighbour's growth that is gone a couple of minutes later.
 pub const MEMORY_KILL_FIRST_BACKOFF_SECS: u32 = 120;
 
-/// The delay before the continue after the `n`th error in a row ([`unattended`]), the last one for `reason`; `None`
-/// once [`ERROR_BACKOFF_SECS`] is spent.
+/// The continue's delay after error `n` in a row ([`unattended`]), the last for `reason`; `None` past the backoffs.
 #[must_use]
 pub fn error_backoff(reason: ParkReason, n: usize) -> Option<u32> {
     match (reason, n) {
@@ -1499,6 +1498,7 @@ impl Store {
         })
     }
 
+    /// Stores the transcript a settling session turn took at `epoch`, as a park does, whatever the attempt's status.
     /// # Errors
     /// [`QueueError::Fenced`] when the attempt is at another epoch, what `put_transcript` refuses, or the database's.
     pub fn keep_transcript(

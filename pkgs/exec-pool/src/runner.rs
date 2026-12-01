@@ -1349,6 +1349,35 @@ mod tests {
     }
 
     #[test]
+    fn every_prepared_turn_parks_and_any_push_that_failed_blocks_it_in_review() {
+        assert!(parks(Stage::Prepare, true), "a verdict that saw no run");
+        assert!(parks(Stage::Run, true));
+        assert!(!parks(Stage::Prepare, false), "no tree was made");
+        let unkept = |r: ExecResult| ExecResult {
+            unkept: Some("the park's push: the remote hung up".to_owned()),
+            ..r
+        };
+        let cancelled = ExecResult {
+            cancelled: true,
+            ..result(Stage::Run, None)
+        };
+        let drained = ExecResult {
+            drained: true,
+            ..result(Stage::Prepare, None)
+        };
+        for r in [cancelled, drained, result(Stage::Prepare, Some(0))] {
+            assert_eq!(dock_held(&r), None);
+            let r = unkept(r);
+            assert!(dock_held(&r).is_some(), "{r:?}");
+            assert_eq!(
+                decide_turn("t1.a", 3, Some(&r), ""),
+                TurnSettle::Settle(Settle::NeedsReview),
+                "{r:?}"
+            );
+        }
+    }
+
+    #[test]
     fn every_end_of_a_turn_parks_the_session_and_an_unknown_one_goes_to_review() {
         let turn = |r: Option<&ExecResult>, stdout: &str| decide_turn("t1.a", 3, r, stdout);
         let ok = result(Stage::Run, Some(0));

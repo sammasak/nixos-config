@@ -169,7 +169,7 @@ fn main_status(file: &Path) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// `reset` unless the slot's dock is marked `stuck`, whose mark is then the refusal; a refusal says whether `reset` ran.
+/// `reset` unless the slot's dock is marked `stuck`, whose mark is the refusal; a refusal says whether `reset` ran.
 fn released(
     stuck: Option<String>,
     reset: impl FnOnce() -> Result<(), String>,
@@ -311,8 +311,8 @@ impl Runner {
     }
 
     /// The slot back to a fresh home, or quarantined: a reset refuses a running agent or unpushed work, a slot whose
-    /// dock holds a session tree not on its remote is not reset at all, and neither is offered again. The refused unit's
-    /// failed state is cleared, so the host is not left degraded; the marker, its queue row and the alert carry it.
+    /// dock holds a session tree not on its remote is not reset at all, and neither is offered again. The refused
+    /// unit's failed state is cleared, so the host is not degraded; the marker, its queue row and the alert say it.
     fn release(&self, store: &mut Store) -> bool {
         let t = Instant::now();
         let unit = format!("dev-env-reset@{}.service", self.slot.id);
