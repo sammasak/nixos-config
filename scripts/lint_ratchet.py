@@ -4,6 +4,7 @@
 path it was renamed from). No data file.
 
   lint_ratchet.py nix [FILE...]
+  lint_ratchet.py glue [FILE...]
 
 A changed file may not hold more statix or deadnix findings than at the merge base; a new file holds none. The
 pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked. Without arguments
@@ -11,10 +12,20 @@ and outside the pre-commit hook (STAGED unset) it also prints the repo's totals.
 with HEAD and says so; the gate exits 2. While the hook commits a merge, the base is the merge base with the commit
 merged in.
 Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or git cannot be
-read: unknown is never a pass. Standard library only, no Nix evaluation."""
+read: unknown is never a pass. Standard library only, no Nix evaluation.
 
+glue counts, per changed file and category, Python statements (ast) and shell commands (shlex, one per line plus
+each `;`, `&&` or `||`) in scripts/ and pkgs/, and in every .nix file (nix-instantiate --parse, strings stripped)
+writeShellScript and writeShellApplication calls and Exec* values running `sh -c` or `bash -c`. A category may not
+grow over the merge base; a test file (test-*, test_*, tests/) is counted apart and not held. An exception is a line of
+scripts/glue-ratchet.allow, tab-separated: path, category, the count it may reach, an issue (#N) or ADR (docs/adr/
+file) and the condition that retires it; a malformed line exits 2."""
+
+import ast
 import json
 import os
+import re
+import shlex
 import pathlib
 import subprocess
 import sys
@@ -134,7 +145,7 @@ def diff_args() -> list[str]:
     return ["diff", "--cached"] if staged() else ["diff"]
 
 
-def changes(base: str) -> tuple[dict[str, str | None], set[str]]:
+def changes(base: str, covered: tuple[str, ...] = COVERED) -> tuple[dict[str, str | None], set[str]]:
     """Each covered path changed since base (the index in the hook, else the working tree) -> its path at base
     (None: new), and the deleted ones."""
     fields = git_lines([*diff_args(), "-z", "--name-status", "-M", base, "--"])
@@ -148,8 +159,8 @@ def changes(base: str) -> tuple[dict[str, str | None], set[str]]:
         else:
             old = new = fields[i + 1]
             i += 2
-        if new.endswith(COVERED):
-            out[new] = old if old.endswith(COVERED) and not status.startswith(("A", "C")) else None
+        if new.endswith(covered):
+            out[new] = old if old.endswith(covered) and not status.startswith(("A", "C")) else None
             if status.startswith("D"):
                 gone.add(new)
     return out, gone
@@ -194,9 +205,119 @@ def check(files: list[str]) -> int:
     return 0
 
 
+GLUE_ROOTS = ("scripts/", "pkgs/")
+GLUE_COVERED = (".nix", ".py", ".sh")
+NIX_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+NIX_WRITER = re.compile(r"\b(writeShellScript|writeShellApplication)\b")
+NIX_EXEC = re.compile(r"\bExec\w+ = ")
+INLINE_SHELL = re.compile(r"\b(?:ba)?sh -c\b")
+ALLOW = "scripts/glue-ratchet.allow"
+
+
+def allowed() -> dict[tuple[str, str], int]:
+    out: dict[tuple[str, str], int] = {}
+    if not (ROOT / ALLOW).exists():
+        return out
+    for n, line in enumerate(read(ALLOW).splitlines(), 1):
+        fields = line.split("\t")
+        if len(fields) != 5 or not all(f.strip() for f in fields) or not fields[2].isdigit() or not (
+                re.fullmatch(r"#\d+", fields[3]) or fields[3].startswith("docs/adr/") and (ROOT / fields[3]).is_file()):
+            raise Unreadable(f"{ALLOW}:{n}: want path, category, count, #issue or docs/adr/ file, retire condition")
+        if (fields[0], fields[1]) in out:
+            raise Unreadable(f"{ALLOW}:{n}: {fields[0]} {fields[1]} listed twice")
+        out[(fields[0], fields[1])] = int(fields[2])
+    return out
+
+
+def is_test(path: str) -> bool:
+    name = pathlib.PurePosixPath(path)
+    return name.name.startswith(("test-", "test_")) or "tests" in name.parts
+
+
+def shell_commands(text: str) -> int:
+    count = 0
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        try:
+            tokens = list(shlex.shlex(line, posix=True, punctuation_chars=True))
+        except ValueError:
+            tokens = []
+        count += 1 + sum(t in (";", "&&", "||") for t in tokens)
+    return count
+
+
+def nix_glue(name: str, text: str) -> Counter:
+    with tempfile.TemporaryDirectory() as tmp:
+        pathlib.Path(tmp, "f.nix").write_text(text)
+        parsed = run(["nix-instantiate", "--parse", f"{tmp}/f.nix"])
+    found = Counter(m.group(1) for m in NIX_WRITER.finditer(NIX_STRING.sub('""', parsed)))
+    for m in NIX_EXEC.finditer(parsed):
+        value, depth, i = [], 0, m.end()
+        while i < len(parsed) and not (parsed[i] == ";" and depth == 0):
+            if parsed[i] == '"':
+                end = NIX_STRING.match(parsed, i)
+                if not end:
+                    raise Unreadable(f"{name}: an unterminated string in nix-instantiate --parse output")
+                value.append(end.group())
+                i = end.end()
+                continue
+            depth += parsed[i] in "([{"
+            depth -= parsed[i] in ")]}"
+            i += 1
+        found["exec-inline-shell"] += any(INLINE_SHELL.search(v) for v in value)
+    return found
+
+
+def glue(path: str, text: str) -> Counter:
+    """path's glue per category; a test's categories end in -test."""
+    top = path.split("/", 1)[0]
+    test = "-test" if is_test(path) else ""
+    if path.endswith(".nix"):
+        return nix_glue(path, text)
+    if not path.startswith(GLUE_ROOTS):
+        return Counter()
+    if path.endswith(".py"):
+        try:
+            tree = ast.parse(text, path)
+        except SyntaxError as e:
+            raise Unreadable(f"{path}: {e}") from e
+        return Counter({f"{top}-python{test}": sum(isinstance(n, ast.stmt) for n in ast.walk(tree))})
+    return Counter({f"{top}-shell{test}": shell_commands(text)})
+
+
+def glue_check(files: list[str]) -> int:
+    base = base_ref()
+    changed, gone = changes(base, GLUE_COVERED)
+    scope = [p for p in changed if p not in gone and (not files or p in files)]
+    problems: list[str] = []
+    allow = allowed()
+    for path in scope:
+        now = glue(path, head_text(path))
+        was = glue(changed[path], blob(base, changed[path])) if changed[path] else Counter()
+        problems += [f"{path}: {cat} {n}, {was[cat]} at {base[:12]}" for cat, n in sorted(now.items())
+                     if not cat.endswith("-test") and n > max(was[cat], allow.get((path, cat), 0))]
+    if not files and not staged():
+        totals: Counter = Counter()
+        for path in git_lines(["ls-files", "-z"]):
+            if path.endswith(GLUE_COVERED) and (ROOT / path).exists():
+                totals += glue(path, read(path))
+        for cat, n in sorted(totals.items()):
+            print(f"totals {cat}: {n}")
+    for line in problems:
+        print(line, file=sys.stderr)
+    if problems:
+        print(f"lint-ratchet glue: {len(problems)} problem(s)", file=sys.stderr)
+        return 1
+    print(f"lint-ratchet glue: {len(scope)} changed file(s) checked against {base[:12]}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["nix"]:
         return check(argv[1:])
+    if argv[:1] == ["glue"]:
+        return glue_check(argv[1:])
     print(__doc__, file=sys.stderr)
     return 2
 
