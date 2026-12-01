@@ -389,8 +389,9 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   environment or its host. The rules are the nft table `inet dev-environments`,
   which `dev-environments-firewall.service` replaces in one transaction on
   start and reload (a ruleset that fails to load leaves the previous one in
-  force) and deletes on stop; every instance's `container@` requires it. The
-  host firewall's reloads do not touch it.
+  force) and deletes on stop; every instance's `container@` requires it, so
+  restarting the unit, or emptying `blockedNetworks`, restarts the running
+  guests: reload it instead. The host firewall's reloads do not touch it.
 - Headless guest: no Herdr server, repo-sweep or flake-update timers,
   gpg-agent, dconf or guest firewall; `flake-registry` is empty and `nixpkgs`
   resolves to the store's.

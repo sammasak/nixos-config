@@ -920,7 +920,7 @@ in
       type = types.listOf cidr;
       default = [ ];
       example = [ "192.168.10.0/24" ];
-      description = "Networks the instances cannot reach through the host, and with any set not the host itself either, DNS (port 53) and the host's `http://<address>:<port>` substituters excepted; not with networking.nftables.";
+      description = "Networks the instances cannot reach through the host, and with any set not the host itself either, DNS (port 53) and the host's `http://<address>:<port>` substituters excepted; not with networking.nftables.flushRuleset.";
     };
     jumpHosts = mkOption {
       type = types.attrsOf types.str;
@@ -1402,8 +1402,10 @@ in
             message = "${p}.retired: ${lib.concatStringsSep ", " bothRetired} is also declared in instances.";
           }
           {
-            assertion = cfg.blockedNetworks == [ ] || !config.networking.nftables.enable;
-            message = "${p}.blockedNetworks cannot be used with networking.nftables, whose ruleset flush drops the guests' table.";
+            assertion =
+              cfg.blockedNetworks == [ ]
+              || !(config.networking.nftables.enable && config.networking.nftables.flushRuleset);
+            message = "${p}.blockedNetworks cannot be used with networking.nftables.flushRuleset, which drops the guests' table.";
           }
           {
             assertion = reservedMem <= cfg.pool.memory;

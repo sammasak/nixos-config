@@ -68,7 +68,7 @@ ASSERTED = [
     ("container declared twice", "{ containers.ok.extraFlags = [ ]; }", "containers.ok is also declared elsewhere"),
     ("subnet on an interface", '{ networking.interfaces.eth0.ipv4.addresses = [ { address = "10.233.7.1"; prefixLength = 24; } ]; }', "10.233.0.0/16 holds an address of this host (10.233.7.1)"),
     ("retired and declared", '{ services.devEnvironments.retired = [ "ok" ]; }', "retired: ok is also declared in instances"),
-    ("blocked networks on nftables", '{ networking.nftables.enable = true; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables"),
+    ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
     ("no linger", "{ users.users.alice.linger = lib.mkForce false; }", "needs users.users.alice.linger = true"),
@@ -1090,7 +1090,9 @@ def check_blocked():
     rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
     check(rules[:3] == ["add table inet dev-environments", "delete table inet dev-environments", "table inet dev-environments {"]
           and rules.count('iifname != { "ve-ok" } accept') == 2 and "ip daddr 192.168.1.0/24 drop" in rules
-          and "meta nfproto ipv6 drop" in rules and rules[-3:] == ["ct state new drop", "}", "}"],
+          and "meta nfproto ipv6 drop" in rules and rules[-3:] == ["ct state new drop", "}", "}"]
+          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != { "ve-ok" } accept'] * 2
+          and rules.index("ip daddr 192.168.1.0/24 drop") == rules.index("chain input {") - 2,
           f"one transaction replaces the table; both chains guard only the running instance's veth, IPv6 is not forwarded ({rules})")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     if nft and unshare and ruleset:
