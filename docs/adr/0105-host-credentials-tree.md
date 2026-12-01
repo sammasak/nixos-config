@@ -1,4 +1,4 @@
-# 0075: Operator credentials are per machine, apart from homelab secrets
+# 0105: Operator credentials are per machine, apart from homelab secrets
 
 ## Context
 

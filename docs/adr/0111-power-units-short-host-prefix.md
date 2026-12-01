@@ -1,4 +1,4 @@
-# 0081: Power units keep the short host prefix
+# 0111: Power units keep the short host prefix
 
 ## Context
 
