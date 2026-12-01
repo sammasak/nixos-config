@@ -12,8 +12,10 @@
 
 Four topics in the owner's order, then what is off the radar and the gaps against [vision.md](vision.md). Realigned
 on 30 Nov 2026 at 22:45 UTC (23:45 CET), main `5c05e850`, against every open issue and pull request in
-sammasak/nixos-config, sammasak/devenv-platform, sammasak/skills and the fork sammasak/paddock. Anything opened,
-merged or closed after that is not reflected. Each open nixos-config issue and pull request has exactly one linked
+sammasak/nixos-config, sammasak/devenv-platform, sammasak/skills and the fork sammasak/paddock. The nixos-config
+entries, topic 1 and "Hosts and deploys" were read again on 1 Dec 2026 at 08:08 UTC (09:08 CET), main `61348304`
+(#295 tracker batch 3); the other repositories stand as of the realignment. Anything opened, merged, closed or
+deployed after its read is not reflected. Each open nixos-config issue and pull request has exactly one linked
 entry below; other mentions are cross-references. What shipped before is in git history and the closed issues.
 
 ## Rules of the road
@@ -78,9 +80,10 @@ Unit to done (docs/modernization.md, "Unit to done"): a read-only whole-unit rev
 did not review the PR, grades a unit and lists its deficiencies; they become plan rows; PRs close the rows; an
 independent regrade on main marks the unit done only at an overall of 9 or more with no criterion under 8.
 
-Count at the read time: **confirmed 5** (modules/homelab/monitoring/lib.nix, modules/core/kernel-hardening.nix,
-modules/homelab/monitoring/dashboards.nix, resource-hygiene.nix and its check), **reviewed about 31 of 178**. The
-units in closing are restated by the next tracker PR (row 8). fleet.nix was graded 6 by R6 (rows FL-D1 to FL-D6).
+Count at the read time (docs/modernization.md, "Count"): **confirmed 4** (modules/homelab/monitoring/lib.nix,
+modules/core/kernel-hardening.nix, modules/homelab/monitoring/dashboards.nix, modules/core/resource-hygiene.nix),
+**in closing 20**, **reviewed 31 of 181**. flake-modules/resource-hygiene-check.nix had a 9 from R12, then PR 1054
+changed it, so it is in closing. fleet.nix was graded 6 by its review (#295 comment 7289114257; rows FL-D1 to FL-D10).
 
 Three drives run under #295:
 
@@ -96,42 +99,38 @@ Three drives run under #295:
   leave for agent-runtime instead. Ratchet baseline: 11,671 glue lines under `scripts/` and `pkgs/`, 30
   `writeShellScript`, 57 `writeShellApplication`, 3 inline-shell Exec lines; all four only go down.
 
-Done 30 Nov, since the 16:52 UTC read: the watchdog option
-[#1045](https://github.com/sammasak/nixos-config/pull/1045) (deployed to acer, msi, asus); dashboards D1 to D3
-[#1047](https://github.com/sammasak/nixos-config/pull/1047); resource-hygiene closing 2
-[#1049](https://github.com/sammasak/nixos-config/pull/1049); the monitoring sweep
-[#1050](https://github.com/sammasak/nixos-config/pull/1050); the rf-lab sweep
-[#1048](https://github.com/sammasak/nixos-config/pull/1048); the base.nix closing
-[#1054](https://github.com/sammasak/nixos-config/pull/1054) (black-pi deployed); the hardware and msi closing
-[#1053](https://github.com/sammasak/nixos-config/pull/1053) (black-pi deployed); the first deglue PR
-[#1064](https://github.com/sammasak/nixos-config/pull/1064); the red-main fix
-[#1062](https://github.com/sammasak/nixos-config/pull/1062); tracker
-[#1051](https://github.com/sammasak/nixos-config/pull/1051); the `/delete-comment` skill
+Done since the 30 Nov 16:52 UTC read, all merged by 1 Dec 06:39 UTC: the watchdog option #1045; dashboards D1 to D3
+#1047; resource-hygiene closing 2 #1049; the monitoring sweep #1050; the rf-lab sweep #1048; monitoring C6 with parts
+of C11 and C13 #1043; the base.nix closing #1054; the hardware and msi closing #1053; laptop closing 2 #1065
+(superseding #1046); alloy, one instance per host, #1067 (superseding #1057); one restore-checked SQLite backup #1069
+(superseding #1059); deglue #1064, #1068 (the app-manifest stack), #1070 and #1071; the red-main fix #1062; msi's
+shunt-metrics import back #1072; tracker #1051 and the realignment #1066; the `/delete-comment` skill
 [skills#185](https://github.com/sammasak/skills/pull/185). Earlier on 30 Nov: #988 to #1044, in git history.
 
 Next, in order:
 
 | # | Issue or PR | Done when |
 |---|-------------|-----------|
-| 0 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed: the 19:20 CET run on `dc758f16` was red on `nixos-fmt-check`, `qa-push-test` and `workers-eval-test`; #1062 fixed the first two | the 03:20 CET run on main is green, `workers-eval-test` included (it passes through its own task; the red reading is unexplained); then close |
-| 1 | [#1065](https://github.com/sammasak/nixos-config/pull/1065) laptop closing 2 (U1, U3, U5, U6), superseding [#1046](https://github.com/sammasak/nixos-config/pull/1046) | merged at the #295 bar; #1046 closed; lenovo, acer, msi, asus and black-pi deployed and checked; then RH2-3 (the base.nix import drop) |
-| 2 | [#1057](https://github.com/sammasak/nixos-config/pull/1057) alloy: one upstream instance per host (C7, AO-1 to AO-4) | merged at the #295 bar; acer deployed and checked |
+| 0 | acer-swift off main (no ticket): `just deploy acer-swift` of `61348304` failed and rolled back twice, 08:38 and 08:47 CET on 1 Dec; acer runs `dc758f16` | the cause read from the deploy's output and fixed or filed; acer deployed at main and its post-deploy check green |
+| 0 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed, with the alert's investigations [#826](https://github.com/sammasak/nixos-config/issues/826) (RetroDueStepFailsRepeat): the 03:20 CET run on 1 Dec, on `ae472765`, was red in 6717 s on `shunt-metrics-test` (fixed by #1072) and `workers-eval-test` (cause not found); [#1078](https://github.com/sammasak/nixos-config/pull/1078) makes a red step's failing line survive in the gate's output | #1078 merged; the next scheduled run on main green, `workers-eval-test` included; then close |
+| 1 | RH2-3: role base wired once (four roles stop importing base.nix); no PR yet | merged at the #295 bar; parity same on all six |
+| 2 | alloy-otlp PR 2 (AO-3 drop alerts, AO-4 comments), after #1067; no PR yet | merged at the #295 bar; black-pi and acer deployed and checked |
 | 3 | Comment ban, central: [devenv-platform#173](https://github.com/sammasak/devenv-platform/pull/173) (supersedes [#172](https://github.com/sammasak/devenv-platform/pull/172), reviewed 7/10) | merged at an independent 9/10; #172 closed; the skill rechecked against the merged module |
-| 4 | Comment ban, nixos-config (#1060): PR 1 categorises, deletes and moves decisions to ADRs; PR 2 bumps devenv-platform, enables the ban with its baseline and removes `lint_ratchet` comments mode and `nix-comment-lint.sh` | both merged; the lines-shed table for the three repositories is on #1060; the skills repository's own sweep merged |
-| 5 | Deglue (#1061), smallest risk first: dead overlays; spent tooling; the app-manifest stack (about 2,300 lines, no host consumer: delete); homelab systemd primitives; tailscale on lenovo; then the glue ratchet and the `/deglue` skill | each PR merged at the #295 bar with upstream source lines, the declaration before and after, and parity; the ratchet committed; #1061's table current |
-| 6 | [#1059](https://github.com/sammasak/nixos-config/pull/1059) one restore-checked SQLite backup (W1, B5, LG-1), reviewed 8/10 | a superseding PR with parity on its head and a test that fails without the fix; merged; acer deployed; one backup run with its restore check read |
+| 4 | Comment ban, nixos-config (#1060): PR 1 by directory, [#1077](https://github.com/sammasak/nixos-config/pull/1077) first (modules/workers: 134 comment lines, six ADRs, excuse issues [#1074](https://github.com/sammasak/nixos-config/issues/1074), [#1075](https://github.com/sammasak/nixos-config/issues/1075), [#1076](https://github.com/sammasak/nixos-config/issues/1076)); PR 2 bumps devenv-platform, enables the ban with its baseline and removes `lint_ratchet` comments mode and `nix-comment-lint.sh` | both merged; the lines-shed table for the three repositories is on #1060; the skills repository's own sweep merged; each excuse issue closed by its fix |
+| 5 | Deglue (#1061), smallest risk first: done #1064, #1068 (the app-manifest stack), #1070, #1071; next homelab systemd primitives; tailscale on lenovo; then the glue ratchet and the `/deglue` skill | each PR merged at the #295 bar with upstream source lines, the declaration before and after, and parity; the ratchet committed; #1061's table current |
+| 6 | One restore-checked SQLite backup, merged as #1069 (W1, B5, LG-1) | acer deployed (row 0); one run of each backup read with its restore check |
 | 7 | Sweeps: [#1056](https://github.com/sammasak/nixos-config/pull/1056) modules/homelab (B19), [#1058](https://github.com/sammasak/nixos-config/pull/1058) flake-modules (C12 part 3) | merged at the #295 bar, or closed where the comment ban's PR 1 covers the same files |
-| 8 | #295 tracker update (batch 3) | count, R11, R12 and RH2 rows, the #1045 nits and the deploy ledger in docs/modernization.md; the #295 body replaced from it |
-| 9 | [#1052](https://github.com/sammasak/nixos-config/pull/1052) monitoring: one owner for the Loki port, domain, sites and enable (C6, C11, C13 part 2); conflicts with main | restarted from main as a new PR; merged at the #295 bar; black-pi deployed |
-| 10 | Closings stocked: fleet.nix (FL-D6 and FL-D5 first, then FL-D1, FL-D2, FL-D4; FL-D3 its own daytime PR; pair rules become Nix assertions, never JSON), workers/core, ntfy (B1b) | each merged at the #295 bar and regraded |
-| 11 | #295 independent regrades of the units in closing | posted on #295 by reviewers that did not review the closing PRs; a unit at 9+ with no criterion under 8 is confirmed |
+| 8 | #295 tracker update (batch 3) | this PR merged and the #295 body replaced from it |
+| 9 | [#1052](https://github.com/sammasak/nixos-config/pull/1052) monitoring: one owner for the Loki port, domain, sites and enable (C11 and C13, the rest after #1043); conflicts with main | restarted from main as a new PR; merged at the #295 bar; black-pi deployed |
+| 10 | Closings: ntfy B20 in flight as [#1073](https://github.com/sammasak/nixos-config/pull/1073); stocked: fleet.nix (FL-D6 and FL-D5 first, then FL-D1, FL-D4, FL-D7 to FL-D9; FL-D3 with A5, its own daytime PR; pair rules become Nix assertions, never JSON), workers/core, RD-T | each merged at the #295 bar and regraded |
+| 11 | #295 independent regrades of the 20 units in closing | posted on #295 by reviewers that did not review the closing PRs; a unit at 9+ with no criterion under 8 is confirmed |
 | 12 | Legacy session trees on acer (deglue row 3): 5 kept trees hold unpushed work | metadata read; branches with commits ahead pushed as `legacy/<id>`; the rest recorded as discardable; then `exec-pool-legacy-sessions.nix` (about 268 lines) is released to deglue |
 
 Kept beside #295 because each PR leans on them:
 
 | # | Issue | Done when |
 |---|-------|-----------|
-| 13 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed; draft [#918](https://github.com/sammasak/nixos-config/pull/918) (merged as #991: proposed to close) | the full gate stays well under 40 min and worker builds land in the cache; the 19:20 CET run on 30 Nov took 87 min |
+| 13 | [#835](https://github.com/sammasak/nixos-config/issues/835) gate speed; draft [#918](https://github.com/sammasak/nixos-config/pull/918) (merged as #991: proposed to close) | the full gate stays well under 40 min and worker builds land in the cache; the 19:20 CET run on 30 Nov took 60 min (3614 s), the 03:20 CET run on 1 Dec 112 min (6717 s) |
 | 14 | [#837](https://github.com/sammasak/nixos-config/issues/837) check tuning | a scheduled run on acer records `step=check-tuning result=pass` and the table below is refreshed; then close |
 | 15 | [#624](https://github.com/sammasak/nixos-config/issues/624) actionable alerts | every firing alert has a delivered receipt with its cause; receipts proven on 27 Nov (#960) |
 | 16 | [#14](https://github.com/sammasak/nixos-config/issues/14) AdGuard scoped DNS ports (oldest, 3 Oct) | a tailnet client gets an answer and a source outside LAN and tailnet is refused; then close |
@@ -193,7 +192,7 @@ rows 1 to 4 each cost turns that night.
 |---|-------------|-----------|
 | 1 | [#1063](https://github.com/sammasak/nixos-config/issues/1063) three sessions do not fit acer's 9 GiB slice; with [#903](https://github.com/sammasak/nixos-config/issues/903) and [#827](https://github.com/sammasak/nixos-config/issues/827) | a declared night slot count of two on acer, or per-slot limits so the session that grows is the one killed; no kill of a neighbour over a night |
 | 2 | [#1011](https://github.com/sammasak/nixos-config/issues/1011) a session restarted from a PR branch cannot push to it (it cost the superseding PRs #1065, #1062's retry and devenv-platform#173) | a session started from an open PR's head pushes to that PR's branch (fast-forward only, never force), with a test |
-| 3 | [#1006](https://github.com/sammasak/nixos-config/issues/1006) unpushed work lost at a slot reset | every path that resets a slot first pushes the tree to the session's wip ref or refuses, with a test on the lost-work case |
+| 3 | [#1006](https://github.com/sammasak/nixos-config/issues/1006) unpushed work lost at a slot reset; fix in [#1079](https://github.com/sammasak/nixos-config/pull/1079) | every path that resets a slot first pushes the tree to the session's wip ref or refuses, with a test on the lost-work case |
 | 4 | Queue control (no ticket, see Gaps): no hold, no reprioritise, aging outranks a fresh higher priority, a requeue restarts from main | filed and sized; the smallest of the four shipped first |
 | 5 | [#997](https://github.com/sammasak/nixos-config/pull/997) | a pushed session with no PR is flagged on the session report; merged and deployed |
 | 6 | [#1004](https://github.com/sammasak/nixos-config/issues/1004) msi `dev-env-reset@pool2` failed after the stop at a drain | the second reset at a drain succeeds or is refused without failing the unit |
@@ -228,6 +227,9 @@ names the check. The full gate runs only as the scheduled gate (acer, three a da
 
 Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`fleet-contract-test`, fixed by #974);
 29 Nov pass on `ccd37f0a` in 1540 s. 30 Nov: #991 cut the checks' evaluation from 1208 s to 699 s (one run on msi);
+30 Nov 19:20 CET red on `dc758f16` in 3614 s and 1 Dec 03:20 CET red on `ae472765` in 6717 s (#825, topic 1 row 0),
+both the gate record's `seconds=` (Loki `{kind="gate"}`); the scheduled-gate unit's journal gives 3625 s and 6737 s,
+its wall time with setup.
 30 Nov 11:20 CET red on `fb40fbbc` in 2051 s, two steps (diagnosis on #825): nixos-flake-check's
 `dev-env-reset-vm`, a real regression from #980 (a refusal that leaves the unit inactive reads `ExecMainStatus` 0,
 not 75); readability-test, from #988 (host counts in docs/modernization.md) and #1000 (the `homelab.ntfy.port`
@@ -287,12 +289,43 @@ asus restarts `paddock.service` and resets the GPU power limit: none while the a
 
 | Host | Slots | Deployed | Owed |
 |------|-------|----------|------|
-| acer-swift | `pool2` to `pool4` in use; claude, pi, codex | 30 Nov 20:23 CET, main `dc758f16` | #1064; then #1065 and #1057 as they merge |
-| msi-ms7758 | `pool1` to `pool4`; claude; off 21:00 to 08:30 | 30 Nov 20:10 CET, main `dc758f16` | #1053, #1064 |
-| asus-b460m | none; ollama (130 W cap), `paddock.service`, agent `paddock` | 30 Nov 20:13 CET, main `dc758f16` | #1053, #1064, after the GPU gates |
-| lenovo | coordinator, AdGuard | 30 Nov 18:18 CET | #1064 (`just dry-activate lenovo` first) |
-| black-pi | monitoring | 30 Nov 23:25 CET, main `5c05e850` | nothing |
-| naked-pi | none | offline | #1053, behind [#474](https://github.com/sammasak/nixos-config/issues/474) |
+| acer-swift | `pool2` to `pool4` in use; claude, pi, codex | 30 Nov 20:23 CET, main `dc758f16`; `61348304` failed and rolled back twice on 1 Dec | #1064, #1065, #1067, #1069, #1070 (each moves acer), after the failure is understood (topic 1, row 0) |
+| msi-ms7758 | `pool1` to `pool4`; claude; off 21:00 to 08:30 | 1 Dec 08:35 CET, main `61348304` | nothing |
+| asus-b460m | none; ollama (130 W cap), `paddock.service`, agent `paddock` | 30 Nov 20:13 CET, main `dc758f16` | #1053, #1064, #1065, #1067 (each moves asus), after the GPU gates |
+| lenovo | coordinator, AdGuard | 1 Dec 08:32 CET, main `61348304` | nothing |
+| black-pi | monitoring | 1 Dec 06:06 CET, main `44012a01` | nothing (#1068 to #1072 leave it the same) |
+| naked-pi | none | offline | #1053 and earlier, behind [#474](https://github.com/sammasak/nixos-config/issues/474) |
+
+### Deploy ledger
+
+From the deploy records in Loki (`{kind="deploy"}`, written by `just deploy` on lenovo after its post-deploy check),
+30 Nov 17:00 UTC to the read time; times CET. "Confirmed" means `result=ok` with no failed unit and no rollback; it
+is not a service-level end-to-end check. No ledger was handed over for this batch, so it is read from Loki.
+
+| Host | Time (CET) | Main | Carried (merged PRs that move the host, since its previous deploy) | Result |
+|---|---|---|---|---|
+| lenovo | 30 Nov 18:18 | `79686bec` | none in this window (#1043 moves only black-pi); earlier PRs unread | confirmed |
+| black-pi | 30 Nov 18:20 | `79686bec` | #1043 (C6: the monitoring server enable) | confirmed |
+| msi-ms7758 | 30 Nov 20:11 | `dc758f16` | #1045 (hang watchdog) | confirmed; #1045's watchdog check recorded at 20:12 (shipper log) |
+| asus-b460m | 30 Nov 20:13 | `dc758f16` | #1045 | confirmed; #1045's watchdog check recorded at 20:13 (shipper log) |
+| acer-swift | 30 Nov 20:23 | `dc758f16` | #1045 | confirmed |
+| black-pi | 30 Nov 22:13 | `afec4daa` | #1054 (Stylix off on black-pi) | confirmed, one unit restarted |
+| black-pi | 30 Nov 23:24 | `5c05e850` | #1053 (Pi defaults, 4 extlinux generations) | confirmed |
+| black-pi | 1 Dec 06:06 | `44012a01` | #1065, #1067 (alloy) | confirmed |
+| lenovo | 1 Dec 08:32 | `61348304` | #1064, #1065, #1067 | confirmed, one unit restarted |
+| msi-ms7758 | 1 Dec 08:35 | `61348304` | #1053, #1064, #1065, #1067, #1070 | confirmed, two units restarted |
+| acer-swift | 1 Dec 08:38 | `61348304` | #1064, #1065, #1067, #1069, #1070 | not confirmed: deploy failed, rolled back |
+| acer-swift | 1 Dec 08:47 | `61348304` | the same | not confirmed: deploy failed, rolled back |
+
+Post-deploy checks the PRs name. Recorded: #1045's `systemctl show -p RuntimeWatchdogUSec -p RebootWatchdogUSec` on
+msi (20:12 CET) and asus (20:13 CET), from the shipper's log; lenovo owes none (PR 1045 leaves its drvPath the same).
+Owed, none recorded by the read time: #1045's check on acer; #1065's steps 1 to 6 on lenovo (CanSuspend and
+CanHibernate answer "na", `systemctl suspend` refused, the lid closed on battery and on AC with an unchanged uptime,
+the brightness keys, `systemctl --failed` empty, upower's critical action falling back to PowerOff), steps 1 and 2
+and `cpu-power-tuning` on acer, step 1 on msi, asus and black-pi; #1067 per journal host `systemctl is-active alloy`
+and its journal without permission errors (at 08:17 UTC, nine minutes after the read time, Loki held fresh
+`{job="host-journal"}` lines from lenovo, msi, black-pi, acer and asus); #1069 one run of each backup with its restore
+check, on acer once deployed.
 
 The morning batch after 08:30 CET deploys main to lenovo, acer, msi and asus, one at a time, then one full gate on
 main. A #295 PR whose parity is the same on every host owes no deploy. No slot holds a GitHub key: slots push
@@ -337,8 +370,9 @@ Nothing here is started; a session already running on one finishes and ships.
 
 ## Closed since the last realignment
 
-#898, #600, #491, #626 and #879 (nixos-config); paddock#37. To close when their row lands: #1046 (by #1065),
-devenv-platform#172 (by #173), #825 (by a green 03:20 CET run), #918 (merged as #991).
+#898, #600, #491, #626 and #879 (nixos-config); paddock#37. Since then, in nixos-config: #1046, #1057 and #1059, which
+GitHub records as merged (not closed unmerged), through the PRs that superseded them (#1065, #1067, #1069). To close when their row lands: devenv-platform#172 (by
+#173), #825 (by a green scheduled run), #918 (merged as #991).
 
 ## Gaps
 
