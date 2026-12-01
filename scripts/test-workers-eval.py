@@ -753,7 +753,7 @@ class Recorder(http.server.BaseHTTPRequestHandler):
 def check_telemetry(got, out):
     check(got.get("failing") == [], f"msi as a nativeOtel host with telemetry instances fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
     tel, plain = got.get("tel", {}), got.get("plain", {})
-    check(got.get("secret") in ({"owner": None, "mode": "0400"}, {"owner": "root", "mode": "0400"}), f"msi's native_otlp_auth is root-owned 0400, read only by the relay's LoadCredential ({got.get('secret')})")
+    check(got.get("secret") in ({"owner": None, "mode": "0400"}, {"owner": "root", "mode": "0400"}), f"msi's native_otlp_auth is root-owned 0400, read only by sops-nix rendering the relay's auth.conf ({got.get('secret')})")
     h_env = got.get("host", {}).get("env", {})
     h_left = sorted(k for k in h_env if k.startswith(("OTEL_", "HARNESS_")) or k in ("CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"))
     check(bool(h_env) and not h_left and h_env.get("DISABLE_TELEMETRY") == "1" and got.get("host", {}).get("mode") is None,

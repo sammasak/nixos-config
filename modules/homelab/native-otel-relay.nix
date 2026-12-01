@@ -65,23 +65,30 @@ in
       key = "token";
       mode = "0400";
     };
-    sops.templates."native-otel-relay-auth.conf".content =
-      "proxy_set_header Authorization \"Bearer ${config.sops.placeholder.native_otlp_auth}\";\n";
+    sops.templates."native-otel-relay-auth.conf" = {
+      content = "proxy_set_header Authorization \"Bearer ${config.sops.placeholder.native_otlp_auth}\";\n";
+      restartUnits = [ "native-otel-relay.service" ];
+    };
 
     assertions = [
       {
-        # LoadCredential reads it as root: no user process, an agent's tools included, needs the bearer token
+        # root alone reads the token and the auth.conf LoadCredential hands over: no user process, an agent's tools included, needs it
         assertion =
-          let
-            s = config.sops.secrets.native_otlp_auth;
-          in
-          builtins.elem s.owner [
-            null
-            "root"
-          ]
-          && s.uid == 0
-          && s.mode == "0400";
-        message = "sam.profile.nativeOtel: the sops secret native_otlp_auth must be owned by root with mode 0400; only root reads it: sops-nix rendering the relay's auth.conf (handed over by LoadCredential) and, on the OTLP intake, the alloy-otlp.env template.";
+          lib.all
+            (
+              s:
+              builtins.elem s.owner [
+                null
+                "root"
+              ]
+              && s.uid == 0
+              && s.mode == "0400"
+            )
+            [
+              config.sops.secrets.native_otlp_auth
+              config.sops.templates."native-otel-relay-auth.conf"
+            ];
+        message = "sam.profile.nativeOtel: the sops secret native_otlp_auth and the relay's auth.conf template must be owned by root with mode 0400; only root reads them: sops-nix rendering the template, LoadCredential handing it to the relay and, on the OTLP intake, the alloy-otlp.env template.";
       }
     ];
 
@@ -111,7 +118,7 @@ in
         ];
         RuntimeDirectoryMode = "0700";
         LoadCredential = [ "auth.conf:${config.sops.templates."native-otel-relay-auth.conf".path}" ];
-        ExecStart = "${pkgs.nginx}/bin/nginx -c ${nginxConf} -p ${runtime}/";
+        ExecStart = "${pkgs.nginx}/bin/nginx -e stderr -c ${nginxConf} -p ${runtime}/";
         Restart = "on-failure";
         RestartSec = 5;
         ProtectSystem = "strict";
