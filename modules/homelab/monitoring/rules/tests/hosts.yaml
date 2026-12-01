@@ -1,6 +1,6 @@
 # promtool test rules for TargetDown and InsideNameDown (general.yaml) and homelab.yaml's host alerts whose text
 # names their first command (flake-modules/monitoring-check.nix runs it).
-rule_files: [../general.yaml, ../homelab.yaml]
+rule_files: [../upstream/general.yaml, ../homelab.yaml]
 evaluation_interval: 1m
 tests:
   # acer-swift's exporter stops answering at 10m; lenovo keeps answering

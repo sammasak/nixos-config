@@ -77,7 +77,7 @@ let
       ];
 in
 {
-  imports = [ ./prometheus.nix ];
+  imports = [ ./server.nix ];
 
   config = lib.mkIf config.homelab.monitoring.server.enable {
     services.prometheus.alertmanager = {
@@ -184,7 +184,7 @@ in
             target_matchers = [ ''node =~ ".+"'' ];
             equal = [ "node" ];
           }
-          #    TargetDown carries no node; it leaves the host's targets out itself (./rules/general.yaml).
+          #    TargetDown carries no node; it leaves the host's targets out itself (./rules/upstream/general.yaml).
           # 2) GpuTelemetryDown is the per-host page for a dead GPU exporter: its TargetDown would say it twice
           {
             source_matchers = [ "alertname = GpuTelemetryDown" ];
@@ -212,7 +212,7 @@ in
     assertions = [
       {
         assertion = lib.elem "--cluster.listen-address=" config.services.prometheus.alertmanager.extraFlags;
-        message = "modules/homelab/monitoring/alertmanager.nix: Alertmanager runs unclustered; rules/alertmanager.yaml leaves out the cluster alerts, so add them back with a second instance.";
+        message = "modules/homelab/monitoring/alertmanager.nix: Alertmanager runs unclustered; rules/upstream/alertmanager.yaml leaves out the cluster alerts, so add them back with a second instance.";
       }
     ];
   };

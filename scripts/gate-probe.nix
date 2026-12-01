@@ -1183,6 +1183,25 @@ let
     fleet-contract =
       let
         blackPi = hosts.black-pi.config;
+        withSites =
+          host: sites:
+          let
+            fleetModule = "${flake}/modules/core/fleet.nix";
+          in
+          extend host [
+            {
+              disabledModules = [ fleetModule ];
+              imports = [
+                (
+                  args:
+                  let
+                    m = import fleetModule args;
+                  in
+                  m // { config = lib.recursiveUpdate m.config { sam.fleet = { inherit sites; }; }; }
+                )
+              ];
+            }
+          ];
         inherit (lenovo.sam) herdr;
         inherit (lenovo.sam.fleet) listeners;
         ports = i: {
@@ -1248,7 +1267,7 @@ let
           );
           prometheus = blackPi.services.prometheus.port;
           grafana = blackPi.services.grafana.settings.server.http_port;
-          loki = blackPi.homelab.loki.port;
+          loki = blackPi.services.loki.configuration.server.http_listen_port;
           ollama-msi = msi.services.ollama.port;
           ollama-asus = hosts.asus-b460m.config.services.ollama.port;
           exec-pool-db = acer.services.postgresql.settings.port;
@@ -1317,9 +1336,8 @@ let
             extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
           );
           ntfyPort = failing (extend "lenovo" [ ({ lib, ... }: { homelab.ntfy.port = lib.mkForce 2587; }) ]);
-          lokiPort = failing (
-            extend "black-pi" [ ({ lib, ... }: { homelab.loki.port = lib.mkForce 3101; }) ]
-          );
+          siteUnlisted = failing (withSites "acer-swift" (lib.remove "herman" acer.sam.fleet.sites));
+          probeExceptionUnlisted = failing (withSites "black-pi" (lib.remove "ntfy" acer.sam.fleet.sites));
           machineForgotten = failing (
             extend "lenovo" [
               (

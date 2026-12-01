@@ -34,7 +34,8 @@
         "head",
         "drv",
         "sha",
-        "wait_seconds"
+        "wait_seconds",
+        "basis"
       ]
     },
     "lock": {

@@ -669,6 +669,7 @@ in {
   msi = caddy msi;
   gateway = acer.sam.fleet.listeners.gateway-api.url;
   forward = msi.sam.fleet.listeners.codex-egress.url;
+  tokens = acer.sam.workers.codexEgress.tokens;
 }
 """
 SSH_SIBLING = '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.sib = config.services.devEnvironments.paths.home + "/.sshx/k"; }) ]; services.devEnvironments.instances.t = { }; }'
@@ -708,26 +709,31 @@ def check_token_routes():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [], f"msi with a codex slot fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
     gateway, forward = re.escape(got.get("gateway", "-")), re.escape(got.get("forward", "-"))
-    for host, route, upstream, expected in [
-        ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
-        ("acer", "llm-gateway", gateway, [("POST", "/v1/chat/completions", 200), ("GET", "/v1/models", 200)]),
-        ("acer", "openai", r"https://(chatgpt\.com|api\.openai\.com)", [("POST", "/v1/responses", 503)]),
-        ("msi", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages", 200)]),
-        ("msi", "openai", forward, [("POST", "/v1/responses", 200)]),
-    ]:
-        sites = sites_of(got.get(host, ""))
-        site = sites.get(f"bind unix//run/dev-env-egress/pool1/{route}.sock", "")
-        GitHubRecorder.seen = []
-        stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
-        threading.Thread(target=stub.serve_forever, daemon=True).start()
-        try:
-            cases = expected + [(expected[0][0], p, False) for p in ODD_PATHS]
-            wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
-        finally:
-            stub.shutdown()
-        reached = {p for p, _ in GitHubRecorder.seen}
-        check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
-              f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
+    tokens = got.get("tokens", "-")
+    with tempfile.TemporaryDirectory() as none:
+        for host, route, upstream, expected in [
+            ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
+            ("acer", "llm-gateway", gateway, [("POST", "/v1/chat/completions", 200), ("GET", "/v1/models", 200)]),
+            ("acer", "openai", r"https://(chatgpt\.com|api\.openai\.com)", [("POST", "/v1/responses", 503)]),
+            ("msi", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages", 200)]),
+            ("msi", "openai", forward, [("POST", "/v1/responses", 200)]),
+        ]:
+            sites = sites_of(got.get(host, ""))
+            site = sites.get(f"bind unix//run/dev-env-egress/pool1/{route}.sock", "")
+            if (host, route) == ("acer", "openai"):
+                check(tokens in site, f"acer's openai site reads its login from {tokens}, swapped for an empty directory so the gate host's own login does not decide the answer")
+                site = site.replace(tokens, f"{none}/tokens")
+            GitHubRecorder.seen = []
+            stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+            threading.Thread(target=stub.serve_forever, daemon=True).start()
+            try:
+                cases = expected + [(expected[0][0], p, False) for p in ODD_PATHS]
+                wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
+            finally:
+                stub.shutdown()
+            reached = {p for p, _ in GitHubRecorder.seen}
+            check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
+                  f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
 
 
 OTLP_CASES = [("POST", "/v1/metrics", True), ("POST", "/v1/logs", True), ("GET", "/v1/metrics", False), ("POST", "/v1/traces", False),
