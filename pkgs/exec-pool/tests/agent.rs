@@ -227,8 +227,11 @@ fn an_agent_on_github_is_told_the_rest_calls_for_its_own_pull_request() {
         "first line `Grade: N/10 (head <sha>)`, its findings below, last line `-- pool/t-655 reviewer`",
         "post that text unchanged with the comment call above",
         "until a 9 or more on the current head; after three rounds below 9, stop and report the open findings",
-        "odd input shapes for any parser or flag handling",
-        "docs, comments and the pull request body against the code",
+        "when the diff adds or changes a parser, flag handling or a module option, a table of the shapes you tried",
+        "at least an empty value, a wrong type, a value at the edge of the accepted form and, where a file is read, a path that is not UTF-8 or holds a newline",
+        "each row backed by a test or a command with its output",
+        "grep the repository's docs, READMEs, trackers and the pull request body for every option, file and command name the diff adds, renames or removes",
+        "list what you updated, or that none named it",
         "every sibling call site",
         "Run the task's acceptance check and put its command and output in the body",
     ] {
@@ -237,6 +240,11 @@ fn an_agent_on_github_is_told_the_rest_calls_for_its_own_pull_request() {
     assert!(
         !prompt.contains("markdown"),
         "every pull request gets the graded review, a markdown-only one too"
+    );
+    assert!(
+        !prompt.contains("odd input shapes for any parser")
+            && !prompt.contains("docs, comments and the pull request body against the code"),
+        "the two checks reviewers fail most are shown in the body, not only named: {prompt}"
     );
     let session = turn_input(&t, "go", Turn::Start).unwrap();
     assert!(session.contains("repos/sammasak/nixos-config/pulls") && session.contains("pool-wait"));
