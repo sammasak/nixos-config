@@ -102,8 +102,11 @@ let
   promDir = name: {
     environment.PROMETHEUS_MULTIPROC_DIR = "/run/${name}/prometheus";
     serviceConfig = {
-      RuntimeDirectory = name;
-      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p /run/${name}/prometheus";
+      RuntimeDirectory = [
+        name
+        "${name}/prometheus"
+      ];
+      RuntimeDirectoryMode = "0750";
     };
   };
   backup = pkgs.writeShellScript "pg-backup" ''
