@@ -1075,27 +1075,31 @@ def check_paused():
 
 
 def check_blocked():
-    """blockedNetworks is one nft table of its own unit: loaded in one transaction on start and on reload, deleted on stop,
-    required by every container, scoped to the running instances' veths, and absent from the host firewall's scripts."""
+    """blockedNetworks is one nft table of its own unit: loaded in one transaction on start and on reload, destroyed on
+    stop, required by every container, guarding every ve-* veth, and absent from the host firewall's scripts."""
     out = nix_eval(BLOCKED_CASE % '[ "192.168.1.0/24" ]', BLOCKED_WHAT)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     unit = got.get("unit") or {}
     script = unit.get("script", "")
     unit_name = "dev-environments-firewall.service"
     check(unit.get("reload") == script and unit.get("reloadIfChanged") is True and unit.get("wantedBy") == ["multi-user.target"]
-          and unit.get("ExecStop", "").endswith("/bin/nft delete table inet dev-environments")
+          and unit.get("ExecStop", "").endswith("/bin/nft destroy table inet dev-environments")
           and got.get("container", {}).get("requires") == [unit_name] and unit_name in got.get("container", {}).get("after", []),
-          f"the guard reloads with the same ruleset, deletes its table on stop, and every container requires it ({got or out.stderr.strip()[-300:]})")
+          f"the guard reloads with the same ruleset, destroys its table on stop (absent or not), and every container requires it ({got or out.stderr.strip()[-300:]})")
     check("dev-env" not in got.get("fw", "dev-env") and "ve-+" not in script,
           f"the host firewall's start and stop scripts leave the guests' guard alone, and no rule matches every veth ({got.get('fw', '')[:200]})")
     ruleset = script.partition("<<'EOF'\n")[2].partition("\nEOF")[0]
     rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
     check(rules[:3] == ["add table inet dev-environments", "delete table inet dev-environments", "table inet dev-environments {"]
-          and rules.count('iifname != { "ve-ok" } accept') == 2 and "ip daddr 192.168.1.0/24 drop" in rules
-          and "meta nfproto ipv6 drop" in rules and rules[-3:] == ["ct state new drop", "}", "}"]
-          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != { "ve-ok" } accept'] * 2
+          and "ip daddr 192.168.1.0/24 drop" in rules and rules[-3:] == ["ct state new drop", "}", "}"]
+          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != "ve-*" accept'] * 2
+          and rules[rules.index("chain forward {") + 3] == "meta nfproto ipv6 drop"
           and rules.index("ip daddr 192.168.1.0/24 drop") == rules.index("chain input {") - 2,
-          f"one transaction replaces the table; both chains guard only the running instance's veth, IPv6 is not forwarded ({rules})")
+          f"one transaction replaces the table; both chains guard every ve-* veth first, the forward chain drops IPv6 next and the blocked networks last ({rules})")
+    more = nix_eval(BLOCKED_MORE, BLOCKED_WHAT)
+    more = json.loads(more.stdout) if more.returncode == 0 else {}
+    check((more.get("unit") or {}).get("script") == script and script,
+          "a new instance is guarded before its container starts: the ruleset names no instance, so adding one changes nothing to reload")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     if nft and unshare and ruleset:
         with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
@@ -1864,6 +1868,7 @@ def check_scripts():
 
 
 BLOCKED_CASE = '{ services.devEnvironments.blockedNetworks = %s; services.devEnvironments.instances.idle.paused = true; }'
+BLOCKED_MORE = '{ services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; services.devEnvironments.instances = { idle.paused = true; extra = { }; }; }'
 BLOCKED_WHAT = ('let u = sys.config.systemd.services; f = u.dev-environments-firewall or null; in { '
                 'unit = if f == null then null else { inherit (f) script reload reloadIfChanged wantedBy; inherit (f.serviceConfig) ExecStop; }; '
                 'container = { inherit (u."container@ok") requires after; }; '
@@ -1995,7 +2000,8 @@ def main():
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
         ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
         ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
-        *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")], *[(case, OWN) for _, case, _ in ASSERTED]]])
+        *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
+        (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
     prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), *[fleet(c[1]) for c in USER_SECRETS],
               NO_OTEL % {"root": json.dumps(ROOT)}, GITHUB % {"root": json.dumps(ROOT)}, TELEMETRY % {"root": json.dumps(ROOT)},
               SCRIPTS % {"root": json.dumps(ROOT)}, MONITORING % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr(),

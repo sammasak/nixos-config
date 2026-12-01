@@ -408,7 +408,7 @@ let
   guardChain = hook: rules: ''
     chain ${hook} {
       type filter hook ${hook} priority filter; policy accept;
-      iifname != { ${lib.concatMapStringsSep ", " (w: ''"ve-${w.name}"'') running} } accept
+      iifname != "ve-*" accept
       ${lib.concatStringsSep "\n  " rules}
     }
   '';
@@ -1727,7 +1727,7 @@ in
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
-          ExecStop = "${lib.getExe pkgs.nftables} delete table inet dev-environments";
+          ExecStop = "${lib.getExe pkgs.nftables} destroy table inet dev-environments";
         };
       };
     })
