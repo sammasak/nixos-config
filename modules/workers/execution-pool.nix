@@ -101,24 +101,15 @@ in
             lib.hiPrio (
               pkgs.writeShellScriptBin name ''
                 ${refusal name}light() {
-                  # CLASS COMMAND...: no evaluation starts while the scheduled gate holds the heavy lock (#835): its
-                  # scheduled-gate.lock (pkgs/heavy-lock) is waited out first, for as long as a gate may run, then the
-                  # light lock within 900 s. One already running goes on: held shared across it, overlapping slots would
-                  # starve the gate's exclusive take. The light
+                  # CLASS COMMAND...: COMMAND under the light lock, within 900 s, and never behind the scheduled gate's
+                  # scheduled-gate.lock: a gate runs one to two hours, a turn waiting it out as long (#835). The
                   # lock is this shell's, closed in COMMAND as flock -o would; each call, a timed-out one included, is one
-                  # kind=lock record of its wait (the gate's included) apart from its hold, in the spool the host ships.
-                  local class=$1 start=$SECONDS gate=/run/work-locks/scheduled-gate.lock rc=0 fd="" held
+                  # kind=lock record of its wait apart from its hold, in the spool the host ships.
+                  local class=$1 start=$SECONDS rc=0 fd="" held
                   shift
-                  if [ -e "$gate" ] && ! ${pkgs.util-linux}/bin/flock -s -n "$gate" true; then
-                    echo "${name}: waiting for the scheduled gate, which holds /run/work-locks/heavy-work.lock" >&2
-                    ${pkgs.util-linux}/bin/flock -s -w ${gateWait} -E 75 "$gate" true || rc=$?
-                    [ "$rc" -ne 75 ] || echo "${name}: the scheduled gate still holds $gate after ${gateWait} s" >&2
-                  fi
-                  if [ "$rc" -eq 0 ]; then
-                    exec {fd}</run/work-locks/light-work.lock
-                    ${pkgs.util-linux}/bin/flock -w 900 -E 75 "$fd" || rc=$?
-                    [ "$rc" -ne 75 ] || echo "${name}: /run/work-locks/light-work.lock still held after 900 s" >&2
-                  fi
+                  exec {fd}</run/work-locks/light-work.lock
+                  ${pkgs.util-linux}/bin/flock -w 900 -E 75 "$fd" || rc=$?
+                  [ "$rc" -ne 75 ] || echo "${name}: /run/work-locks/light-work.lock still held after 900 s" >&2
                   held=$SECONDS
                   if [ "$rc" -eq 0 ]; then
                     WORK_LOCKS_HELD=1 "$@" {fd}<&-
@@ -161,7 +152,6 @@ in
               done
             '';
           record = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
-          gateWait = toString (8 * 3600);
           spool = "${config.users.users.${dev.user}.home}/.local/state/platform-records";
           cargoJobs = toString (
             lib.max 1 (dev.instances.${devEnvironment.name}.memory.reserved / 1073741824)

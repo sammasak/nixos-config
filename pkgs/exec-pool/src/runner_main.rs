@@ -92,8 +92,8 @@ const DETACH_WAIT: Duration = Duration::from_secs(15);
 /// How long a stopped step's command has after its SIGTERM before everything of it is killed.
 const STOP_WAIT: Duration = Duration::from_secs(60);
 const RESET_TRIES: u32 = 3;
-/// Held exclusively by the scheduled gate while it holds the host's heavy lock (pkgs/heavy-lock), and waited out by a
-/// slot's every evaluation (modules/workers/execution-pool.nix), so a turn behind it may wait as long as the gate runs.
+/// Held exclusively by the scheduled gate while it holds the host's heavy lock (pkgs/heavy-lock); a slot's evaluations
+/// take only the light lock beside it (modules/workers/execution-pool.nix), so a turn's commands run on through the gate.
 const GATE_MARK: &str = "/run/work-locks/scheduled-gate.lock";
 /// How many of a host's slots claim while its scheduled gate runs: the rest leave the gate their share of the host.
 /// A cap, not a CPU weight: a long gate is long for its uncached builds with cores idle, which a weight does not shorten.
