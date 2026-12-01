@@ -6,7 +6,8 @@ A host with `sam.noSuspend.enable` refuses suspend and hibernation in sleep.conf
 command hung off a sleep target there never runs. modules/core/no-suspend.nix asserts that no module outside
 nixpkgs defines one. It read the raw definitions and unwrapped `mkIf`, `mkAfter` and `mkMerge` itself, through the
 module system's `_type = "merge"` and `.content` internals, and only on a mount's edge values: an element behind
-`mkIf`, or a `where` behind `mkDefault`, went unread or broke evaluation. The regrade of the unit (#295, comment
+`mkIf` went unread, so it passed, and a system-sleep script behind `mkIf false` failed though it is never
+defined. The regrade of the unit (#295, comment
 7312476083, main 6f7d7807) held the file at 8 for that (NS-1, NS-2).
 
 ## Decision
