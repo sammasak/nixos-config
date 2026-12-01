@@ -102,10 +102,10 @@ in
               pkgs.writeShellScriptBin name ''
                 ${refusal name}light() {
                   # CLASS COMMAND...: COMMAND under the light lock, within 900 s; not on scheduled-gate.lock, which would
-                  # stall a turn for the gate's whole run, one to two hours (#835). The
-                  # lock is this shell's, closed in COMMAND as flock -o would; each call, a timed-out one included, is one
-                  # kind=lock record of its wait apart from its hold, in the spool the host ships.
-                  local class=$1 start=$SECONDS rc=0 fd="" held
+                  # stall a turn for the gate's whole run, two hours and more. The lock is this shell's, closed in COMMAND
+                  # as flock -o would; each call, a timed-out one included, is one kind=lock record of its wait apart from
+                  # its hold, in the spool the host ships.
+                  local class=$1 start=$SECONDS rc=0 fd held
                   shift
                   exec {fd}</run/work-locks/light-work.lock
                   ${pkgs.util-linux}/bin/flock -w 900 -E 75 "$fd" || rc=$?
@@ -115,7 +115,7 @@ in
                     WORK_LOCKS_HELD=1 "$@" {fd}<&-
                     rc=$?
                   fi
-                  [ -z "$fd" ] || exec {fd}<&-
+                  exec {fd}<&-
                   PLATFORM_RECORD_SHIPPER=host PLATFORM_RECORD_SPOOL=${spool} ${lib.getExe record} lock lane=light class="$class" wait_seconds=$((held - start)) seconds=$((SECONDS - held)) rc="$rc" >&2 || :
                   return "$rc"
                 }

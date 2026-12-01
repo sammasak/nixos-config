@@ -14,12 +14,13 @@ under light and builds outside it, and flake check runs under light; the command
 is one lock record of its wait apart from its hold, in the spool the host ships whatever the caller's HOME (seeded: a
 held light lock), and never waits on the scheduled gate's scheduled-gate.lock (#835). A slot's devenv warms its shell up
 under light only while no stamp matches what its cache keys on: the files its last evaluation read, the env vars it read
-and the db itself, the same before and after the warm-up (seeded: an unstamped checkout, a changed devenv.nix or imported file, a changed HOME or read env var, a
-recreated or deleted db, a file edited during the warm-up, a failed warm-up); a stamp hit writes one
-devenv-warm-up-skipped record in the background, never holding up or failing the command. A slot's cargo has no lane
-and CARGO_BUILD_JOBS from its reserve. The eval record (scripts/eval_record.py): a host evaluation and the flake show
-recorded for the merge's tree under this nix are skipped, said and recorded as cached, and each that passes is recorded
-(seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, a corrupt record, a dirty checkout, a failed evaluation)."""
+and the db itself, the same before and after the warm-up (seeded: an unstamped checkout, a changed devenv.nix or
+imported file, a changed HOME or read env var, a recreated or deleted db, a file edited during the warm-up, a failed
+warm-up); a stamp hit writes one devenv-warm-up-skipped record in the background, never holding up or failing the
+command. A slot's cargo has no lane and CARGO_BUILD_JOBS from its reserve. The eval record (scripts/eval_record.py): a
+host evaluation and the flake show recorded for the merge's tree under this nix are skipped, said and recorded as
+cached, and each that passes is recorded (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, a corrupt record, a
+dirty checkout, a failed evaluation)."""
 
 import contextlib
 import importlib.util
@@ -405,7 +406,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check(w.returncode == 0 and waited < 3 and "scheduled gate" not in w.stderr
           and (d / "log").read_text().splitlines() == ["eval --raw .#x locked"]
           and len(rec) == 1 and re.fullmatch(r"host lock lane=light class=nix-eval wait_seconds=0 seconds=[01] rc=0", rec[0]) is not None,
-          f"while the scheduled gate holds scheduled-gate.lock a slot's evaluation takes the light lock at once ({waited:.1f} s, {w.stderr.strip()!r}, {rec})")
+          f"while the scheduled gate holds scheduled-gate.lock a slot's evaluation takes the light lock at once "
+          f"({waited:.1f} s, {w.stderr.strip()!r}, {rec})")
     (d / "gate").unlink()
 
     def recorded(*argv: str, **extra: str) -> tuple[int, list[str], list[str]]:
