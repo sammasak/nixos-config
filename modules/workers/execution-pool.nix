@@ -64,7 +64,10 @@ in
       sessionDock = true;
       rootInGuest = cfg.slot.privateUsers;
       ownNixCache = true;
-      scratch = [ "attempts" ];
+      scratch = [
+        "attempts"
+        ".cache"
+      ];
       memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
       cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
     });
