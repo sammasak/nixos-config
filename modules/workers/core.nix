@@ -583,6 +583,14 @@ let
         )
         // {
           nix-daemon.serviceConfig.OOMScoreAdjust = 500;
+          "user@" = {
+            serviceConfig = {
+              Restart = "on-failure";
+              RestartSec = 5;
+            };
+            startLimitIntervalSec = 600;
+            startLimitBurst = 3;
+          };
         };
     };
     services.udisks2.enable = false;

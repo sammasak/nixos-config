@@ -40,10 +40,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_BYTES, Transcript};
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
-    PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Session, Stage, Step, TurnHint,
-    TurnSettle, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back, holds_tree,
-    oom_victims, parks_undelivered, read_bytes, read_regular, read_regular_up_to, receipt, relink,
-    remote_head, session_checkpoint, tail, tree_check, while_unavailable,
+    PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Reach, Session, Stage, Step,
+    TurnHint, TurnSettle, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back,
+    holds_tree, oom_victims, parks_undelivered, read_bytes, read_regular, read_regular_up_to,
+    receipt, relink, remote_head, session_checkpoint, tail, tree_check, while_unavailable,
 };
 use exec_pool::snapshot::{self, Git, Plan, Resume, landed, listed, plan};
 use exec_pool::task_result::TaskResult;
@@ -166,6 +166,22 @@ fn main_status(file: &Path) -> Result<String, String> {
     fs::read_to_string(file)
         .map(|s| s.trim().to_owned())
         .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Whether a park's push tries again by `waited`, after `cancelled` failures under a cancel: one more after the first.
+fn push_again(cancelled: u32, waited: Duration) -> bool {
+    waited <= PARK_PUSH_WAIT && cancelled < 2
+}
+
+/// `reset` unless the slot's dock is marked `stuck`, whose mark is the refusal; a refusal says whether `reset` ran.
+fn released(
+    stuck: Option<String>,
+    reset: impl FnOnce() -> Result<(), String>,
+) -> Result<(), (String, bool)> {
+    stuck.map_or_else(
+        || reset().map_err(|e| (e, true)),
+        |why| Err((why.trim_end().to_owned(), false)),
+    )
 }
 
 /// A reset that ran to its end with `status`: anything but 0 is a refusal its unit counts as a success.
@@ -298,22 +314,21 @@ impl Runner {
             .is_ok_and(|s| s.success())
     }
 
-    /// The slot back to a fresh home, or quarantined: a reset refuses a running agent or unpushed work, and a slot
-    /// it could not reset is not offered again, nor one whose dock still holds a session tree (its detach failed).
-    /// The refused unit's failed state is cleared, so the host is not left degraded; the marker, the queue's row and
-    /// `ExecPoolSlotQuarantined` carry it instead.
+    /// The slot back to a fresh home, or quarantined: a reset refuses a running agent or unpushed work, a slot whose
+    /// dock holds a session tree not on its remote is not reset at all, and neither is offered again. The refused
+    /// unit's failed state is cleared, so the host is not degraded; the marker, its queue row and the alert say it.
     fn release(&self, store: &mut Store) -> bool {
         let t = Instant::now();
         let unit = format!("dev-env-reset@{}.service", self.slot.id);
         let status = Path::new(RESET_STATUS).join(format!("{}.status", self.slot.id));
-        let stuck = fs::read_to_string(self.exec_dir.join(DOCK_BUSY));
-        let last = match Self::reset(&unit, &status) {
-            Ok(()) if stuck.is_err() => {
+        let stuck = fs::read_to_string(self.exec_dir.join(DOCK_BUSY)).ok();
+        let last = match released(stuck, || Self::reset(&unit, &status)) {
+            Ok(()) => {
                 line(&json!({ "msg": "slot_reset", "slot": self.slot.id, "sanitize_ms": ms(t) }));
                 return true;
             }
-            Ok(()) => stuck.unwrap_or_default().trim_end().to_owned(),
-            Err(e) => {
+            Err((why, false)) => why,
+            Err((e, true)) => {
                 if let Err(e) = systemctl("reset-failed", &unit) {
                     self.error("reset_failed", &e);
                 }
@@ -645,6 +660,12 @@ impl Runner {
         let transcript = transcript.ok().flatten();
         // a queue restarting (its host deployed) is waited out while the lease lasts; no heartbeat renews it here
         let patience = Duration::from_secs(self.lease_secs.into());
+        if let (TurnSettle::Settle(_), Some(t)) = (&to, &transcript)
+            && let Err(e) =
+                while_unavailable(patience, POLL, || store.keep_transcript(id, epoch, t))
+        {
+            self.error("transcript", &e);
+        }
         let settled = match to {
             TurnSettle::Settle(to) => while_unavailable(patience, POLL, || {
                 Self::event(store, id, epoch, Kind::Checkpoint, None)
@@ -2251,16 +2272,21 @@ impl<'a> Dock<'a> {
         (true, resume)
     }
 
-    /// After a turn its agent reached: its transcript to the runner, then its work to the remote, each into `result`
-    /// ([`ExecResult::transcript`], [`ExecResult::parked_at`]), or why not ([`ExecResult::unkept`]). The push is made
-    /// whatever became of the transcript, so the work is not left behind for it.
+    /// How far the turn got into `result` ([`Reach`]), then once its tree was made: its transcript to the runner, then
+    /// its work to the remote ([`ExecResult::transcript`], [`ExecResult::parked_at`]), or why not
+    /// ([`ExecResult::unkept`]). The push is made whatever became of the transcript, so the work is not left behind.
     fn park(
         &self,
-        (m, ws, guest): (&Manifest, &Workspace, &Guest),
+        (m, ws, guest, prepared): (&Manifest, &Workspace, &Guest, bool),
         tools: (&str, &str),
         (dir, err): (&Path, &File),
         result: &mut ExecResult,
     ) {
+        let reach = Reach::of(prepared, result.stage);
+        result.reach = Some(reach);
+        if !reach.parks() {
+            return;
+        }
         let note = |what: &str, e: &dyn std::fmt::Display| {
             let _ = io::Write::write_all(
                 &mut &*err,
@@ -2344,9 +2370,8 @@ impl<'a> Dock<'a> {
         taken.map(|()| Some(project))
     }
 
-    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause while [`PARK_PUSH_WAIT`]
-    /// lasts and no cancel names the attempt (a drain does not stop it: the work is what a drain must keep). Every
-    /// failure is noted and counted in the slot's textfile, `exec_pool_park_push_failures_total`.
+    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause by [`push_again`]; a drain
+    /// never stops it. Every failure is noted and counted in the slot's textfile, `exec_pool_park_push_failures_total`.
     fn push(
         &self,
         (m, ws, guest): (&Manifest, &Workspace, &Guest),
@@ -2355,6 +2380,7 @@ impl<'a> Dock<'a> {
     ) -> Result<ParkedAt, String> {
         let t = Instant::now();
         let mut pause = PARK_PUSH_PAUSE;
+        let mut cancelled = 0_u32;
         loop {
             let e = match Self::push_once((m, ws, guest), tools, (dir, err)) {
                 Ok(at) => return Ok(at),
@@ -2375,7 +2401,10 @@ impl<'a> Dock<'a> {
                     eprintln!("exec-pool-exec: {}: {e}", file.display());
                 }
             }
-            if guest.cancel_asked() || t.elapsed().saturating_add(pause) > PARK_PUSH_WAIT {
+            if guest.cancel_asked() {
+                cancelled = cancelled.saturating_add(1);
+            }
+            if !push_again(cancelled, t.elapsed().saturating_add(pause)) {
                 return Err(format!("the park's push: {e}"));
             }
             thread::sleep(pause);
@@ -2591,9 +2620,9 @@ impl<'a> Dock<'a> {
     }
 
     /// Once the turn's steps are gone from the guest: its wake into `result`, then the dock removed and its mark
-    /// cleared when nothing in it is missing from the remote (its park pushed, or its agent never ran). Otherwise, a
-    /// step still in the guest included, the dock is kept and marked, so the runner quarantines the slot rather than
-    /// reuse it.
+    /// cleared when nothing in it is missing from the remote (its park pushed, or its tree was never all made).
+    /// Otherwise, a step still in the guest included, the dock is kept and marked, so the runner quarantines the slot
+    /// rather than reuse it.
     fn close(
         &self,
         m: &Manifest,
@@ -2609,7 +2638,6 @@ impl<'a> Dock<'a> {
             result
                 .unkept
                 .clone()
-                .filter(|_| ran)
                 .map_or_else(|| self.on_host.clear().map_err(|e| e.to_string()), Err)
         } else {
             Err("a step of the turn is still in the guest".to_owned())
@@ -2810,9 +2838,9 @@ fn exec(slot: &str) -> Result<(), String> {
                 &mut result,
             );
         }
-        if let (Some(d), Stage::Run) = (&dock, result.stage) {
+        if let Some(d) = &dock {
             d.park(
-                (&manifest, &ws, &guest),
+                (&manifest, &ws, &guest, prepared),
                 (&git, &env),
                 (&dir, &err),
                 &mut result,
@@ -2962,9 +2990,8 @@ impl MemoryWatch {
 
 /// Names the step a run that never reached its agent failed at when no prepare step did, from `ready` (the home
 /// admitted, a session, its dock made, its remote listed): refused the home, no dock made, the remote not listed, or no
-/// steps; and counts it in the slot's textfile,
-/// `exec_pool_prepare_failures_total{step}`, if this host has one: the step is a bounded name, never the task's. A run
-/// stopped by a cancel or a drain did not fail.
+/// steps; and counts it in the slot's textfile, `exec_pool_prepare_failures_total{step}`, if this host has one: the
+/// step is a bounded name, never the task's. A run stopped by a cancel or a drain did not fail.
 fn failed_preparing(slot: &str, result: &mut ExecResult, ready: (bool, bool, bool, bool)) {
     if result.cancelled || result.drained {
         return;
@@ -3167,6 +3194,50 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_turns_park_tries_its_push_once_more_and_a_drained_one_until_the_wait_ends() {
+        let early = PARK_PUSH_PAUSE;
+        assert!(
+            push_again(1, early),
+            "a transient failure at a cancel, however late"
+        );
+        assert!(!push_again(2, early));
+        assert!(
+            push_again(0, PARK_PUSH_WAIT),
+            "a drain tries until the wait ends"
+        );
+        assert!(!push_again(
+            0,
+            PARK_PUSH_WAIT.saturating_add(Duration::from_millis(1))
+        ));
+    }
+
+    #[test]
+    fn a_slot_whose_dock_still_holds_a_session_tree_is_never_reset() {
+        let ran = std::cell::Cell::new(false);
+        let reset = || {
+            ran.set(true);
+            Ok(())
+        };
+        assert_eq!(
+            released(
+                Some("the work of task t-1's turn is in the dock\n".to_owned()),
+                reset
+            ),
+            Err((
+                "the work of task t-1's turn is in the dock".to_owned(),
+                false
+            ))
+        );
+        assert!(!ran.get(), "the reset was started on a marked dock");
+        assert_eq!(released(None, reset), Ok(()));
+        assert!(ran.get());
+        assert_eq!(
+            released(None, || Err("refused".to_owned())),
+            Err(("refused".to_owned(), true))
+        );
+    }
 
     #[test]
     fn a_reset_that_ended_in_a_nonzero_success_status_is_a_refusal() {
@@ -3832,6 +3903,104 @@ esac"#,
             "the heartbeat of a running turn queues the due timer"
         );
         assert_eq!(pg.status(&claim.attempt.id), "running");
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_turn_whose_push_failed_keeps_its_transcript_in_review_until_its_owner_cancels_it()
+     {
+        let pg = Pg::new("settle");
+        let mut store = Store::open(&pg.conninfo()).unwrap();
+        store.migrate().unwrap();
+        let slot = Slot {
+            schema_version: SchemaVersion::CURRENT,
+            host: "acer-swift".to_owned(),
+            id: "pool8".to_owned(),
+            state: exec_pool::SlotState::Idle,
+            capabilities: std::collections::BTreeSet::new(),
+            agents: [Agent::Claude, Agent::None].into(),
+            pins: exec_pool::Pins::default(),
+        };
+        let task: TaskSpec = serde_json::from_value(json!({
+            "schema_version": 1, "id": "ignored", "idempotency_key": "cli:settle",
+            "source": { "repo": "https://github.com/sammasak/nixos-config.git", "rev": "6266701" },
+            "command": { "agent": "claude", "argv": ["go", "opus"], "workdir": "pkgs/exec-pool" },
+            "capabilities": [], "resource_class": "small", "credential_class": "slot",
+            "retry": { "max_attempts": 1 }
+        }))
+        .unwrap();
+        assert!(store.claim(&slot, 60).unwrap().is_none());
+        let (task_id, _) = store.start_session(&task, 0).unwrap();
+        let claim = store.claim(&slot, 60).unwrap().unwrap();
+        let (id, epoch) = (claim.attempt.id.clone(), claim.attempt.lease_epoch);
+        store
+            .apply(
+                &id,
+                &Event {
+                    epoch,
+                    kind: Kind::Start,
+                },
+                None,
+            )
+            .unwrap();
+        let tmp = std::env::temp_dir().join(format!("exec-pool-settle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("runtime")).unwrap();
+        let body = b"{\"type\":\"user\"}\n";
+        fs::write(tmp.join("runtime").join(TRANSCRIPT_OUT), body).unwrap();
+        let runner = Runner {
+            slot,
+            lease_secs: 60,
+            runtime: tmp.join("runtime"),
+            exec_dir: tmp.join("exec"),
+            quarantine: tmp.join("pool8.quarantined"),
+            off_timer: None,
+            grace_secs: (GRACE_SECS, GRACE_SECS),
+            arm: None,
+            gate_mark: tmp.join("scheduled-gate.lock"),
+        };
+        let manifest = Manifest {
+            schema_version: SchemaVersion::CURRENT,
+            slot: runner.slot.id.clone(),
+            attempt_id: id.clone(),
+            lease_epoch: epoch,
+            task: claim.task.clone(),
+            session: session_of(&claim),
+        };
+        let result = ExecResult {
+            stage: Stage::Run,
+            cancelled: true,
+            unkept: Some("the park's push: the remote hung up".to_owned()),
+            reach: Some(Reach::Ran),
+            transcript: Some("-session-cur-work".to_owned()),
+            ..ExecResult::begun(&manifest)
+        };
+        let (to, settled) = runner.finish(&mut store, &manifest, Some(&result), "");
+        assert_eq!(
+            (to, settled),
+            (TurnSettle::Settle(Settle::NeedsReview), true)
+        );
+        assert_eq!(pg.status(&id), "needs_review", "blocked, its dock kept");
+        let kept = |pg: &Pg| -> Vec<Vec<u8>> {
+            pg.sql()
+                .query("SELECT body FROM transcripts", &[])
+                .unwrap()
+                .iter()
+                .map(|r| r.get(0))
+                .collect()
+        };
+        assert_eq!(
+            kept(&pg),
+            [body.to_vec()],
+            "the settle kept the turn's transcript"
+        );
+        store.cancel(&task_id).unwrap();
+        assert_eq!(
+            pg.status(&id),
+            "cancelled",
+            "its owner settles it once its tree is archived"
+        );
+        assert_eq!(kept(&pg), [body.to_vec()]);
         fs::remove_dir_all(&tmp).unwrap();
     }
 }
