@@ -239,12 +239,12 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
         .execute(
-            "INSERT INTO schema_migrations (version, floor) VALUES (31, 30)",
+            "INSERT INTO schema_migrations (version, floor) VALUES (32, 31)",
             &[],
         )
         .unwrap();
@@ -252,17 +252,17 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
     assert!(s.claim(&slot("s0"), 60).unwrap().is_some());
     // one this binary would misread, or one that names no floor, is refused
     pg.sql()
-        .execute("INSERT INTO schema_migrations (version) VALUES (32)", &[])
+        .execute("INSERT INTO schema_migrations (version) VALUES (33)", &[])
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(32))));
+    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(33))));
     pg.sql()
         .execute(
-            "UPDATE schema_migrations SET floor = 32 WHERE version = 32",
+            "UPDATE schema_migrations SET floor = 33 WHERE version = 33",
             &[],
         )
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(32))));
-    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(32))));
+    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(33))));
+    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(33))));
 }
 
 #[test]
@@ -3754,7 +3754,7 @@ fn the_submitter_sets_a_priority_once_and_within_its_bound() {
 }
 
 #[test]
-fn a_parked_transcript_is_bounded_kept_compressed_handed_to_the_next_turn_and_dropped_once_final() {
+fn a_parked_transcript_is_bounded_kept_compressed_handed_to_the_next_turn_and_kept_once_final() {
     let pg = Pg::new();
     let _owner = pg.migrated();
     let (mut s, id) = session(&pg);
@@ -3831,7 +3831,70 @@ fn a_parked_transcript_is_bounded_kept_compressed_handed_to_the_next_turn_and_dr
         .query_one("SELECT count(*) FROM transcripts", &[])
         .unwrap()
         .get(0);
-    assert_eq!(left, 0, "a final session is never resumed");
+    assert_eq!(
+        left, 1,
+        "a final session is never resumed, but its transcript is kept"
+    );
+}
+
+#[test]
+fn a_cancelled_turns_transcript_is_kept_14_days_for_its_audit_then_dropped() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (mut s, id) = session(&pg);
+    let mut runner = runner(&pg);
+    let (a, epoch, _) = started(&mut runner);
+    let cancelled = Transcript {
+        project: "-session-cur-work".to_owned(),
+        body: b"{\"type\":\"user\"}\n".to_vec(),
+    };
+    assert!(matches!(
+        runner.keep_transcript(&a, epoch + 1, &cancelled),
+        Err(QueueError::Fenced(_))
+    ));
+    runner.keep_transcript(&a, epoch, &cancelled).unwrap();
+    s.cancel(&id).unwrap();
+    runner
+        .apply(&a, &ev(epoch, Kind::Checkpoint), None)
+        .unwrap();
+    runner
+        .apply(&a, &ev(epoch, Kind::Settle(Settle::Cancelled)), None)
+        .unwrap();
+    let kept = |pg: &Pg| -> Vec<Vec<u8>> {
+        pg.sql()
+            .query("SELECT body FROM transcripts ORDER BY task_id", &[])
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect()
+    };
+    assert_eq!(
+        kept(&pg),
+        [cancelled.body],
+        "a cancelled session's last turn is kept for its audit"
+    );
+    let age = |task: &str, days: i32| {
+        pg.sql()
+            .batch_execute(&format!(
+                "SET session_replication_role = replica; UPDATE attempts SET changed_at = now() - \
+                 make_interval(days => {days}) WHERE task_id = '{task}'"
+            ))
+            .unwrap();
+    };
+    let mut cancel_another = |key: &str| {
+        let mut t = agent_task();
+        t["idempotency_key"] = json!(key);
+        let (other, _) = s
+            .start_session(&serde_json::from_value(t).unwrap(), 0)
+            .unwrap();
+        s.cancel(&other).unwrap();
+    };
+    age(&id, 13);
+    cancel_another("cli:other");
+    assert_eq!(kept(&pg).len(), 1, "kept 13 days after the cancel");
+    age(&id, 15);
+    cancel_another("cli:third");
+    assert!(kept(&pg).is_empty(), "dropped once 14 days have passed");
 }
 
 #[test]

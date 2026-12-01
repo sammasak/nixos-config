@@ -26,7 +26,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 30] = [
+const STEPS: [(i32, &str); 31] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -75,6 +75,10 @@ const STEPS: [(i32, &str); 30] = [
         30,
         include_str!("../migrations/0030_unpriced_sessions.up.sql"),
     ),
+    (
+        31,
+        include_str!("../migrations/0031_transcript_keep.up.sql"),
+    ),
 ];
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
@@ -94,7 +98,7 @@ const DOWN_SESSION_SUMMARIES: &str = include_str!("../migrations/0020_session_su
 const DOWN_TURN_ARM: &str = include_str!("../migrations/0021_turn_arm.down.sql");
 const DOWN_CONTINUE_BODY: &str = include_str!("../migrations/0023_continue_body.down.sql");
 const DOWN_HOLD_INPUT: &str = include_str!("../migrations/0025_hold_input.down.sql");
-const VERSION: i32 = 30;
+const VERSION: i32 = 31;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0028_requires.up.sql`).
@@ -419,8 +423,7 @@ pub const ERROR_BACKOFF_SECS: [u32; 3] = [600, 1800, 5400];
 /// neighbour's growth that is gone a couple of minutes later.
 pub const MEMORY_KILL_FIRST_BACKOFF_SECS: u32 = 120;
 
-/// The delay before the continue after the `n`th error in a row ([`unattended`]), the last one for `reason`; `None`
-/// once [`ERROR_BACKOFF_SECS`] is spent.
+/// The continue's delay after error `n` in a row ([`unattended`]), the last for `reason`; `None` past the backoffs.
 #[must_use]
 pub fn error_backoff(reason: ParkReason, n: usize) -> Option<u32> {
     match (reason, n) {
@@ -524,9 +527,8 @@ fn leave_continue(
 }
 
 /// Holds the input an undelivered turn was handed (what [`mark_read`] would mark) until the park's continue is due
-/// (`delay`), or with none left until a message comes (the queue's `release_held_input` makes it due then), so it is not
-/// queued again at once. A queue not yet
-/// at 25 has no `hold_input`: there it wakes at once, as before.
+/// (`delay`), or with none left until a message comes (the queue's `release_held_input` makes it due then), so it is
+/// not queued again at once. A queue not yet at 25 has no `hold_input`: there it wakes at once, as before.
 fn hold_input(
     tx: &mut Transaction<'_>,
     (task, attempt, epoch, upto): (&str, &str, i64, i64),
@@ -1496,6 +1498,30 @@ impl Store {
         })
     }
 
+    /// Stores the transcript a settling session turn took at `epoch`, as a park does, whatever the attempt's status.
+    /// # Errors
+    /// [`QueueError::Fenced`] when the attempt is at another epoch, what `put_transcript` refuses, or the database's.
+    pub fn keep_transcript(
+        &mut self,
+        attempt: &str,
+        epoch: u64,
+        t: &Transcript,
+    ) -> Result<(), QueueError> {
+        let epoch = i64_of("epoch", epoch)?;
+        self.tx(|tx| {
+            let task: String = tx
+                .query_opt(
+                    "SELECT task_id FROM attempts WHERE id = $1 AND lease_epoch = $2",
+                    &[&attempt, &epoch],
+                )?
+                .ok_or_else(|| {
+                    QueueError::Fenced(format!("attempt {attempt} is not at epoch {epoch}"))
+                })?
+                .try_get(0)?;
+            put_transcript(tx, &task, epoch, Some(t))
+        })
+    }
+
     /// The log of turn `turn` (from 1, in lease order, of the turns that logged; `None`: the last) of the task `id`
     /// names (its own id or its attempt's), and whether its attempt is still queued or live, so more may come.
     ///
@@ -1568,9 +1594,8 @@ impl Store {
         })
     }
 
-    /// The task `id` names, as [`Store::tasks`] shows it, with the `result` recorded at its attempt's current epoch,
-    /// or for a session at its last parked turn (`null` before one);
-    /// no prompt. `None` when no task has that id.
+    /// The task `id` names, as [`Store::tasks`] shows it, with the `result` recorded at its attempt's current epoch, or
+    /// for a session at its last parked turn (`null` before one); no prompt. `None` when no task has that id.
     ///
     /// # Errors
     /// What the database reports.

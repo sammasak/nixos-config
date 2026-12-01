@@ -465,12 +465,11 @@ pub enum TurnSettle {
 /// Where the session turn `attempt` at `epoch` goes after its run.
 ///
 /// No result (or someone else's), a guest that went away, or a turn whose work the park could not keep (its push
-/// failed, its transcript is too large), is `needs_review`, the unpushed work left in the slot's dock; a cancel is
-/// `cancelled`; a turn that never reached the agent goes back to `queued`, except one whose pane or prompt failed
-/// ([`PANE_STEPS`]), which parks as `turn_error` with its input left unread. Every end of the agent's
-/// call parks the session: `turn_timeout` for a call stopped at the time limit, `turn_end` for Claude's verdict of
-/// success, `turn_memory_kill` when the OOM killer killed a process of the slot during it, `turn_error` otherwise. A
-/// failed turn never fails the session.
+/// failed, its transcript is too large; a cancelled turn too) is `needs_review`, the work left in the slot's dock; a
+/// cancel is `cancelled`; a turn that never reached the agent goes back to `queued`, except one whose pane or prompt
+/// failed ([`PANE_STEPS`]), which parks as `turn_error` with its input left unread. Every end of the agent's call parks
+/// the session: `turn_timeout` for a call stopped at the time limit, `turn_end` for Claude's verdict of success,
+/// `turn_memory_kill` when the OOM killer killed a process of the slot during it, else `turn_error`; never a failure.
 #[must_use]
 pub fn decide_turn(
     attempt: &str,
@@ -481,11 +480,16 @@ pub fn decide_turn(
     let Some(r) = result.filter(|r| r.attempt_id == attempt && r.lease_epoch == epoch) else {
         return TurnSettle::Settle(Settle::NeedsReview);
     };
+    if r.unkept.is_some() {
+        return TurnSettle::Settle(Settle::NeedsReview);
+    }
     if r.cancelled {
         return TurnSettle::Settle(Settle::Cancelled);
     }
-    if r.stage == Stage::Prepare {
-        // before its agent ran, a drained turn's tree was neither changed nor pushed: it runs again where it may
+    if r.reach
+        .map_or(r.stage == Stage::Prepare, |x| x != Reach::Ran)
+    {
+        // its agent never ran, its tree (if made) already on the wip ref: a drained turn runs again where it may
         if r.drained {
             return TurnSettle::Settle(Settle::Drained);
         }
@@ -494,7 +498,7 @@ pub fn decide_turn(
         }
         return TurnSettle::Settle(Settle::Queued);
     }
-    if !r.container_active || r.unkept.is_some() {
+    if !r.container_active {
         return TurnSettle::Settle(Settle::NeedsReview);
     }
     if r.drained {
@@ -507,6 +511,31 @@ pub fn decide_turn(
         Outcome::Succeeded => TurnSettle::Park(ParkReason::TurnEnd),
         _ if r.oom_kills.is_some_and(|n| n > 0) => TurnSettle::Park(ParkReason::TurnMemoryKill),
         _ => TurnSettle::Park(ParkReason::TurnError),
+    }
+}
+
+/// How far a session turn got: no tree made (nothing to park), its tree made with no run its verdict saw, or a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    Unmade,
+    Made,
+    Ran,
+}
+
+impl Reach {
+    #[must_use]
+    pub const fn of(prepared: bool, stage: Stage) -> Self {
+        match (prepared, stage) {
+            (false, _) => Self::Unmade,
+            (true, Stage::Prepare) => Self::Made,
+            (true, Stage::Run) => Self::Ran,
+        }
+    }
+
+    #[must_use]
+    pub const fn parks(self) -> bool {
+        !matches!(self, Self::Unmade)
     }
 }
 
@@ -619,13 +648,15 @@ pub struct ExecResult {
     /// `turn` outside one; `None` once its agent started, or for a run stopped by a cancel or a drain.
     #[serde(default)]
     pub failed_step: Option<String>,
-    /// Where the park left a session turn's work on the remote, once its agent ran and the work got there.
+    /// Where the park left a session turn's work on the remote, once its prepare steps ran and the work got there.
     #[serde(default)]
     pub parked_at: Option<ParkedAt>,
-    /// Why the park could not keep a session turn's work (its push, or its transcript over the queue's bound): the
-    /// work stays in the slot's dock, and the turn goes to review.
+    /// Why the park could not keep a session turn's work (its push, its transcript too large): it stays in the dock.
     #[serde(default)]
     pub unkept: Option<String>,
+    /// A session turn's, set by the helper once its steps are done; `None` from one before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
     /// The directory under `~/.claude/projects` of the transcript the helper put beside the manifest for the park.
     #[serde(default)]
     pub transcript: Option<String>,
@@ -671,6 +702,7 @@ impl ExecResult {
             failed_step: None,
             parked_at: None,
             unkept: None,
+            reach: None,
             transcript: None,
             handed_back: None,
             wake: None,
@@ -1003,6 +1035,7 @@ mod tests {
             failed_step: None,
             parked_at: None,
             unkept: None,
+            reach: None,
             transcript: None,
             handed_back: None,
             wake: None,
@@ -1333,6 +1366,48 @@ mod tests {
         let m = manifest(&task()).unwrap();
         assert_ne!(m.drain_token(), m.cancel_token());
         assert!(m.drain_token().starts_with(m.cancel_token().trim_end()));
+    }
+
+    #[test]
+    fn every_prepared_turn_parks_and_any_push_that_failed_blocks_it_in_review() {
+        assert_eq!(
+            Reach::of(true, Stage::Prepare),
+            Reach::Made,
+            "a verdict that saw no run"
+        );
+        assert!(Reach::Made.parks() && Reach::Ran.parks());
+        assert!(
+            !Reach::of(false, Stage::Prepare).parks(),
+            "no tree was made"
+        );
+        let made = ExecResult {
+            reach: Some(Reach::Made),
+            ..result(Stage::Prepare, Some(0))
+        };
+        assert_eq!(
+            decide_turn("t1.a", 3, Some(&made), ""),
+            TurnSettle::Settle(Settle::Queued)
+        );
+        let unkept = |r: ExecResult| ExecResult {
+            unkept: Some("the park's push: the remote hung up".to_owned()),
+            ..r
+        };
+        let cancelled = ExecResult {
+            cancelled: true,
+            ..result(Stage::Run, None)
+        };
+        let drained = ExecResult {
+            drained: true,
+            ..result(Stage::Prepare, None)
+        };
+        for r in [cancelled, drained, result(Stage::Prepare, Some(0))] {
+            let r = unkept(r);
+            assert_eq!(
+                decide_turn("t1.a", 3, Some(&r), ""),
+                TurnSettle::Settle(Settle::NeedsReview),
+                "{r:?}"
+            );
+        }
     }
 
     #[test]
