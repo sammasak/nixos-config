@@ -1,10 +1,20 @@
 # LAN facts that more than one module reads (#291), stated once. Read-only: a host that sets any of it fails as a
 # second definition. A fact with a single reader stays in that reader (cache keys) or in its host's directory (its ssh
 # host key with the names sam.fleet does not give, as naked-pi's addresses).
-{ lib, ... }:
+{ config, lib, ... }:
 let
   inherit (lib) mkOption types;
-  ipv4 = types.strMatching "[0-9]{1,3}([.][0-9]{1,3}){3}";
+  octet = "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
+  ipv4Pattern = "${octet}([.]${octet}){3}";
+  ipv4 = types.strMatching ipv4Pattern;
+  addressInt = address: lib.foldl' (n: o: n * 256 + lib.toInt o) 0 (lib.splitString "." address);
+  inside =
+    cidr: address:
+    let
+      net = lib.splitString "/" cidr;
+      block = lib.foldl' builtins.mul 1 (lib.genList (_: 2) (32 - lib.toInt (lib.last net)));
+    in
+    addressInt address / block == addressInt (lib.head net) / block;
   hostName = fleet: types.enum (lib.attrNames fleet.hosts);
   endpointType =
     fleet:
@@ -54,12 +64,6 @@ let
         };
       }
     );
-  endpoint =
-    fleet: what:
-    mkOption {
-      description = "The ${what}: the host it runs on and its port, with the base URL derived from them.";
-      type = endpointType fleet;
-    };
   # every other host ships its journal there (journal-collector.nix)
   loki = {
     host = "black-pi";
@@ -118,11 +122,6 @@ let
     };
   };
   edge = "acer-swift";
-  edgeMetrics = {
-    host = edge;
-    port = 9180;
-    from = [ "black-pi" ];
-  };
   # black-pi's Prometheus scrapes every host's node-exporter, and nvidia-gpu where sam.fleet says gpu
   scraped =
     name: port: only:
@@ -250,11 +249,11 @@ in
           description = "The LAN's default gateway, which the Wi-Fi watchdogs ping to judge the link.";
         };
         lanCidr = mkOption {
-          type = types.str;
+          type = types.strMatching "${ipv4Pattern}/([89]|[12][0-9]|30)";
           description = "The trusted LAN as a CIDR: the firewall's and store caches' source scope, and Tailscale's advertised route.";
         };
         deployer = mkOption {
-          type = types.str;
+          type = hostName fleet.config;
           description = "networking.hostName of the host whose user key deploys every host.";
         };
         zone = mkOption {
@@ -262,7 +261,7 @@ in
           description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (prometheus.nix probes that). The outside names, <site>.sammasak.dev through the edge and Authentik, are edge.nix's.";
         };
         edge = mkOption {
-          type = types.str;
+          type = hostName fleet.config;
           description = "networking.hostName of the host that serves *.sammasak.dev (edge.nix): the DNS rewrite and the OTLP relay.";
         };
         otlpPort = mkOption {
@@ -270,8 +269,10 @@ in
           description = "The edge's loopback port of the harnesses' OTLP/HTTP receiver (alloy-otlp.nix), where its Caddy proxies otlp.sammasak.dev.";
         };
         # by LAN address: a page must not need acer's Caddy
-        ntfy = endpoint fleet.config "ntfy server every host pages";
-        loki = endpoint fleet.config "Loki every host ships its logs to";
+        ntfy = mkOption {
+          description = "The ntfy server every host pages: the host it runs on and its port, with the base URL derived from them.";
+          type = endpointType fleet.config;
+        };
         listeners = mkOption {
           description = "Every port one fleet host serves another: modules/core/network.nix renders each one's firewall rule from `from`, and fails a host whose firewall admits anything not here or in public. Its serving module takes its port from here (config.sam.fleet.listeners.<name>.port).";
           type = types.attrsOf (endpointType fleet.config);
@@ -317,7 +318,6 @@ in
             }
           );
         };
-        edgeMetrics = endpoint fleet.config "Caddy's /metrics on the edge host, for black-pi's Prometheus alone";
         pageUrl = mkOption {
           type = types.str;
           readOnly = true;
@@ -328,13 +328,33 @@ in
     });
   };
 
+  config.assertions =
+    let
+      inherit (config.sam.fleet) lanCidr gateway;
+      addresses = lib.concatMap (h: [ h.address ] ++ h.extraAddresses) (
+        lib.attrValues config.sam.fleet.hosts
+      );
+      outside = lib.filter (a: !inside lanCidr a) ([ gateway ] ++ addresses);
+      shared = lib.filter (a: lib.count (b: b == a) addresses > 1) (lib.unique addresses);
+    in
+    [
+      {
+        assertion = outside == [ ];
+        message = "sam.fleet: addresses outside lanCidr ${lanCidr}: ${lib.concatStringsSep ", " outside}; a rule scoped to lanCidr (SSH, each public `lan` entry) refuses them.";
+      }
+      {
+        assertion = shared == [ ] && !lib.elem gateway addresses;
+        message = "sam.fleet: ${
+          lib.concatStringsSep ", " (shared ++ lib.intersectLists [ gateway ] addresses)
+        } named twice among the hosts' addresses and the gateway: each source-scoped rule would admit the wrong host.";
+      }
+    ];
+
   config.sam.fleet = {
     inherit
       hosts
       night
       edge
-      loki
-      edgeMetrics
       ;
     zone = "fleet.sammasak.dev";
     otlpPort = 4318;
@@ -344,7 +364,11 @@ in
     inherit ntfy;
     listeners = {
       inherit loki;
-      edge-metrics = edgeMetrics;
+      edge-metrics = {
+        host = edge;
+        port = 9180;
+        from = [ "black-pi" ];
+      };
       alertmanager = {
         host = "black-pi";
         port = 9093;

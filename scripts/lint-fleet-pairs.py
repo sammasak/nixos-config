@@ -20,7 +20,7 @@ PAIR_ALLOWED = {
     "docs/records/": "dated records of what was run, as it was run",
     SERIES_LABELS: "Prometheus series labels: a scrape's instance is its address",
     "lib/app-manifest/golden/": "the rendered scrape config the manifest library is held to",
-    "pkgs/platform-record/platform_record.py": "a record must ship with DNS down; its default is held to sam.fleet.loki.url",
+    "pkgs/platform-record/platform_record.py": "a record must ship with DNS down; its default is held to sam.fleet.listeners.loki.url",
     "pkgs/scorecard/scorecard.py": "its defaults are held to sam.fleet's urls; scorecard reads with DNS down too",
 }
 LITERAL = re.compile(r"(?<![0-9.])([0-9]{1,3}(?:[.][0-9]{1,3}){3}:[0-9]+)(?![0-9])")

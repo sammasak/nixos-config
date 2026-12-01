@@ -702,8 +702,8 @@ in
         ''
       );
       records = {
-        inherit (config.sam.fleet.loki) url;
-        address = config.sam.fleet.hosts.${config.sam.fleet.loki.host}.address;
+        inherit (config.sam.fleet.listeners.loki) url;
+        address = config.sam.fleet.hosts.${config.sam.fleet.listeners.loki.host}.address;
         # metrics/records.json's guest kinds (scripts/test-guest-records.py holds them equal): a guest never deploys,
         # records deliveries or sweeps the host's trash, so such a line from one is not shipped
         kinds = [

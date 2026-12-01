@@ -32,9 +32,9 @@ check(sorted(ports) == ["loki", "ntfy"] and all(isinstance(p, int) for p in port
 # (path, port name, text the line must contain) -> why that one line may keep the literal
 ALLOWED = {
     ("pkgs/platform-record/platform_record.py", "loki", 'LOKI_DEFAULT = "http://'):
-        "run from the Justfile without Nix; its default is held to the evaluated sam.fleet.loki.url below",
+        "run from the Justfile without Nix; its default is held to the evaluated sam.fleet.listeners.loki.url below",
     ("pkgs/scorecard/scorecard.py", "loki", 'DEFAULT_LOKI = "http://'):
-        "devenv's nixpkgs has no evaluated fleet; its default is held to sam.fleet.loki.url below",
+        "devenv's nixpkgs has no evaluated fleet; its default is held to sam.fleet.listeners.loki.url below",
 }
 
 
@@ -69,7 +69,7 @@ for (path, name, marker), why in ALLOWED.items():
     check(len(lines) == 1 and marker in lines[0], f"allowlisted {path} names the {name} port on its one marked line only ({why})")
 helper = (ROOT / "pkgs/platform-record/platform_record.py").read_text()
 check(f'LOKI_DEFAULT = "{P["lokiUrl"]}"' in helper,
-      f"platform-record's default Loki is the evaluated sam.fleet.loki.url ({P['lokiUrl']})")
+      f"platform-record's default Loki is the evaluated sam.fleet.listeners.loki.url ({P['lokiUrl']})")
 seeded = literals(files + [("modules/homelab/x.nix", f'  listen = ":{ports["ntfy"]}";'),
                            ("pkgs/platform-record/platform_record.py", f'READY = "http://loki:{ports["loki"]}/ready"'),
                            (lint_fleet_pairs.SERIES_LABELS + "x.yaml", f'instance="loki.fleet.sammasak.dev:{ports["loki"]}"')])
@@ -91,7 +91,7 @@ F = P["failing"]
 check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
 check(any("The option definition `homelab.ntfy.port' in" in m and "Read sam.fleet.ntfy.port" in m for m in F["ntfyPort"]),
       f"seeded: homelab.ntfy.port = 2587 on lenovo fails ({F['ntfyPort']})")
-check(any("homelab.loki.port 3101 is not sam.fleet.loki.port" in m for m in F["lokiPort"]),
+check(any("homelab.loki.port 3101 is not sam.fleet.listeners.loki.port" in m for m in F["lokiPort"]),
       f"seeded: homelab.loki.port = 3101 on black-pi fails ({F['lokiPort']})")
 
 # Every host's rendered rules, read here without the Nix check (modules/core/network.nix): per listener port the
@@ -101,7 +101,7 @@ L, PUB, FW, ADDR = P["listeners"], P["public"], P["firewall"], P["addresses"]
 scorecard = (ROOT / "pkgs/scorecard/scorecard.py").read_text()
 prometheus = f"http://{ADDR[L['prometheus']['host']][0]}:{L['prometheus']['port']}"
 check(f'DEFAULT_LOKI = "{P["lokiUrl"]}"' in scorecard and f'DEFAULT_PROMETHEUS = "{prometheus}"' in scorecard,
-      f"the scorecard's defaults are the evaluated sam.fleet.loki.url and Prometheus listener "
+      f"the scorecard's defaults are the evaluated sam.fleet.listeners.loki.url and Prometheus listener "
       f"({P['lokiUrl']}, {prometheus})")
 RULE = re.compile(r"^iptables -w -A nixos-fw -s (\S+) -p (tcp|udp) --dport ([0-9]+) -j nixos-fw-accept$")
 INPUT_ACCEPT = re.compile(r"(-j|-g|--jump|--goto)(\s+|=)?(nixos-fw-accept|ACCEPT|\$)|(^|\s)(-g|--goto)(\s|=)|-[AI] +(nixos-fw|INPUT) .*-j +RETURN")
@@ -164,7 +164,7 @@ for seed, host, marker, what in [("openPort", "acer-swift", '"port":9999', "allo
                                  ("ntfyElsewhere", "msi-ms7758", f'--dport {ports["ntfy"]}', "ntfy on msi, off its public entry's host")]:
     check(any(f"{host}'s {OPENS}" in m and marker in m for m in F[seed]), f"seeded: {what} fails ({F[seed]})")
 check(any('"port":853' in m for m in F["dnsAnySource"]), f"seeded: lenovo's 853/tcp to any source is named too ({F['dnsAnySource']})")
-check(any("sam.fleet.loki is served here" in m and "loopback" in m for m in F["lokiLoopback"]),
+check(any("sam.fleet.listeners.loki is served here" in m and "loopback" in m for m in F["lokiLoopback"]),
       f"seeded: black-pi's Loki on loopback fails ({F['lokiLoopback']})")
 check(any("naked-pi has no sam.fleet listener node-exporter-naked-pi" in m for m in F["exporterOffFleet"]),
       f"seeded: node-exporter on naked-pi, which is not a fleet host, fails with node-exporter.nix's message, not an "

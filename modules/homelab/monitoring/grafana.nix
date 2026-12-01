@@ -3,7 +3,8 @@
 # sign-in. The dashboards are the host ones in ./dashboards, as ./dashboards.nix renders them.
 { config, lib, ... }:
 let
-  inherit (config.sam.fleet) hosts loki;
+  inherit (config.sam.fleet) hosts;
+  inherit (config.sam.fleet.listeners) loki;
   address = hosts.${config.networking.hostName}.address;
   inherit (config.sam.fleet.listeners.grafana) port;
   keys = [

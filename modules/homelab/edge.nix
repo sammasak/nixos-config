@@ -13,7 +13,6 @@ let
   inherit (config.sam.fleet)
     hosts
     ntfy
-    edgeMetrics
     listeners
     ;
   # Authentik's server and worker metrics listeners, on loopback (authentik.nix); black-pi reaches them through the
@@ -137,7 +136,7 @@ in
       servers :443 {
         name public
       }
-      servers :${toString edgeMetrics.port} {
+      servers :${toString listeners.edge-metrics.port} {
         name metrics
       }
     '';
@@ -174,7 +173,7 @@ in
         # plain HTTP for black-pi's scrape alone (sam.fleet.listeners.edge-metrics), on every address: bound to the DHCP Wi-Fi address,
         # a start before the address exists exits 1, which the unit never restarts (RestartPreventExitStatus), and
         # every name would stay down
-        "http://:${toString edgeMetrics.port}" = {
+        "http://:${toString listeners.edge-metrics.port}" = {
           logFormat = "output discard";
           extraConfig = ''
             metrics /metrics
@@ -206,11 +205,6 @@ in
     {
       assertion = listeners.gateway-api.host == config.networking.hostName;
       message = "modules/homelab/edge.nix: llm-gateway.${domain} proxies to the gateway-api listener on loopback, but sam.fleet.listeners.gateway-api.host is ${listeners.gateway-api.host}.";
-    }
-    {
-      # the firewall admits its `from` (black-pi) there: sam.fleet.listeners.edge-metrics, modules/core/network.nix
-      assertion = edgeMetrics.host == config.sam.fleet.edge;
-      message = "modules/homelab/edge.nix: sam.fleet.edgeMetrics must be on the edge host (${config.sam.fleet.edge}).";
     }
     {
       assertion =

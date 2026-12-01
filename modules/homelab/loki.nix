@@ -27,8 +27,8 @@ let
   probeHost = if cfg.listenAddress == "0.0.0.0" then "127.0.0.1" else cfg.listenAddress;
   probeBudget = 180;
   unit = config.systemd.services.loki;
-  # the firewall admits sam.fleet.loki's callers here (modules/core/network.nix)
-  served = config.sam.fleet.loki.host == config.networking.hostName;
+  # the firewall admits sam.fleet.listeners.loki's callers here (modules/core/network.nix)
+  served = listeners.loki.host == config.networking.hostName;
   inherit (config.sam.fleet) listeners;
 in
 {
@@ -41,14 +41,14 @@ in
       default = "127.0.0.1";
       description = ''
         IPv4 address of the HTTP API (push and query). gRPC stays on loopback. Any other address is reachable through
-        the firewall's trusted interfaces (tailscale0 where it runs) whatever sam.fleet.loki.from says.
+        the firewall's trusted interfaces (tailscale0 where it runs) whatever sam.fleet.listeners.loki.from says.
       '';
     };
     port = lib.mkOption {
       type = lib.types.port;
-      default = config.sam.fleet.loki.port;
-      defaultText = lib.literalExpression "config.sam.fleet.loki.port";
-      description = "Loki's HTTP listen port, opened to sam.fleet.loki.from only and probed for /ready at start.";
+      default = config.sam.fleet.listeners.loki.port;
+      defaultText = lib.literalExpression "config.sam.fleet.listeners.loki.port";
+      description = "Loki's HTTP listen port, opened to sam.fleet.listeners.loki.from only and probed for /ready at start.";
     };
     retention = lib.mkOption {
       type = lib.types.strMatching "[0-9]+[hdw]";
@@ -64,13 +64,13 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        # the collectors, pi-offload and alloy-otlp push to sam.fleet.loki.url
-        assertion = cfg.port == config.sam.fleet.loki.port;
-        message = "homelab.loki.port ${toString cfg.port} is not sam.fleet.loki.port ${toString config.sam.fleet.loki.port}: every pusher would miss Loki.";
+        # the collectors, pi-offload and alloy-otlp push to sam.fleet.listeners.loki.url
+        assertion = cfg.port == config.sam.fleet.listeners.loki.port;
+        message = "homelab.loki.port ${toString cfg.port} is not sam.fleet.listeners.loki.port ${toString config.sam.fleet.listeners.loki.port}: every pusher would miss Loki.";
       }
       {
         assertion = served -> !lib.hasPrefix "127." cfg.listenAddress;
-        message = "homelab.loki: sam.fleet.loki is served here, but listenAddress ${cfg.listenAddress} is loopback, so nothing the firewall admits can reach Loki.";
+        message = "homelab.loki: sam.fleet.listeners.loki is served here, but listenAddress ${cfg.listenAddress} is loopback, so nothing the firewall admits can reach Loki.";
       }
       {
         assertion = retentionHours >= 24;
