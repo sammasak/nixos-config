@@ -603,6 +603,16 @@ def eval_record_cases(d: pathlib.Path, repo: pathlib.Path, head: str, base: str,
                 and any("step=pool-merge-show" in l for l in cached) and any("check=lenovo" in l for l in cached)
                 and said.count("(eval record; NIXOS_EVAL_RECORD=0 runs it)") == 2 and DRV in said,
                 f"a hit: neither runs again, each says why and records its step as cached ({rc}, {log}, {cached}, {said!r})"))
+    seed(flake_show="basis", basis="c" * 40, flake_kinds='["checks"]', toplevel={"lenovo": DRV})
+    (repo / ".git/nixos-qa-times").write_text(
+        f"nixos-qa: full QA not run for {head} (push eval inferred from cccccccc, not run), owed to the scheduled gate on main\n")
+    rc, log, steps, said = go()
+    (repo / ".git/nixos-qa-times").unlink()
+    out.append((rc == 0 and ran(log)[0] and not any("step=pool-merge-show" in l and "result=cached" in l for l in steps.splitlines())
+                and json.loads(rec.read_text()).get("flake_show") == "ok",
+                (f"seeded: a head whose push eval was inferred from a basis (flake_show=basis, its owed line saying so): the "
+                 f"merge's flake show still runs, and its pass replaces the inferred record ({rc}, {log})")))
+    seed(**full)
     rc, log, steps, said = go(NIXOS_EVAL_RECORD="0")
     out.append((rc == 0 and ran(log) == (True, True) and "result=cached" not in steps and rec.exists(),
                 f"NIXOS_EVAL_RECORD=0: the record is not read, both run ({log})"))

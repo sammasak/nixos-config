@@ -27,7 +27,8 @@ added there is scraped, labelled `node=<hostName>` and, if it `sleeps`, `sleeps=
 
 Two name spaces, both from `sam.fleet`:
 
-- Outside: `<site>.sammasak.dev`, through Caddy on the edge, with Authentik where the site has it (`edge.nix`).
+- Outside: `<site>.sammasak.dev` for each of `sam.fleet.sites` under `sam.fleet.domain`, through Caddy on the edge, with
+  Authentik where the site has it (`edge.nix`); black-pi's blackbox probes every one (`prometheus.nix`).
 - Inside: every listener and ntfy as `<listener>.fleet.sammasak.dev` (`sam.fleet.zone`), with its port, for
   example `http://prometheus.fleet.sammasak.dev:9090`, `http://loki.fleet.sammasak.dev:3100`,
   `http://alertmanager.fleet.sammasak.dev:9093`, `http://store-cache-acer-swift.fleet.sammasak.dev:5000`. lenovo's
@@ -89,8 +90,9 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 
 ## Rules and paging
 
-- Prometheus loads `modules/homelab/monitoring/rules/*.yaml` (`homelab.yaml` rendered by `modules/homelab/monitoring/rules/homelab.nix` from the fleet's power windows), the
-  llm-bench scorecard and the shipping rules from `modules/homelab/monitoring/rules/shipping.nix` (the list is in `prometheus.nix`).
+- Prometheus loads, by directory, `modules/homelab/monitoring/rules/upstream/*.yaml` (the kube-prometheus-stack mixins)
+  and `modules/homelab/monitoring/rules/*.yaml` (`homelab.yaml` rendered by `modules/homelab/monitoring/rules/homelab.nix` from the fleet's power windows), the
+  llm-bench scorecard and the shipping rules from `modules/homelab/monitoring/rules/shipping.nix` (`prometheus.nix`).
 - Loki's ruler (`homelab.loki.ruler`) evaluates the LogQL rules in `modules/homelab/monitoring/loki-rules/fake/`: it
   remote-writes recordings to Prometheus and sends alerts to Alertmanager, both on black-pi over lo. Prometheus's
   rule view does not list them; Loki's `/prometheus/api/v1/rules` does. The `loki-ruler-black-pi` check runs them.
