@@ -253,14 +253,14 @@ in
                       options = {
                         port = mkOption {
                           type = types.port;
-                          description = "A stream port.";
+                          description = "One of Sunshine's stream ports, admitted from lanCidr in the gaming boot entry.";
                         };
                         proto = mkOption {
                           type = types.enum [
                             "tcp"
                             "udp"
                           ];
-                          description = "Its protocol.";
+                          description = "The stream port's protocol, tcp or udp.";
                         };
                       };
                     }
