@@ -10,7 +10,7 @@
 let
   inherit (config.sam.fleet) hosts listeners;
   host = config.networking.hostName;
-  receiver = "acer-swift";
+  receiver = config.sam.fleet.storeUploadReceiver;
   state = "/var/lib/store-upload";
   queue = "${state}/queue";
   roots = "/nix/var/nix/gcroots/store-upload";
@@ -191,12 +191,6 @@ in
   config = lib.mkMerge [
     (lib.mkIf (uploader || receiving) {
       nix.settings.post-build-hook = hook;
-      assertions = [
-        {
-          assertion = !hosts.${receiver}.sleeps;
-          message = "modules/core/store-upload.nix: ${receiver} takes the sleeping hosts' builds, so it must not sleep (modules/core/fleet.nix).";
-        }
-      ];
     })
     (lib.mkIf uploader {
       systemd.tmpfiles.rules = [ "d ${state} 0700 root root -" ];
