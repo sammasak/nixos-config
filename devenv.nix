@@ -526,11 +526,9 @@ let
         nginx
         nix
         python3
-        jq
       ])
       ''
-        helper=$(python3 scripts/gate_probe.py native-otel-relay | jq -r .helper)
-        ${pkgs.python3}/bin/python scripts/test-native-otel-relay.py "$helper" "${pkgs.nginx}/bin/nginx"
+        ${pkgs.python3}/bin/python scripts/test-native-otel-relay.py "${pkgs.nginx}/bin/nginx"
       '';
 
   nativeOtelFishTest =
@@ -859,6 +857,7 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
+
   tailscaleGroTest =
     gate "tailscale-gro-test"
       (with pkgs; [
