@@ -314,7 +314,7 @@ in
         };
         lanCidr = mkOption {
           type = types.strMatching "${ipv4Pattern}/([89]|[12][0-9]|30)";
-          description = "The trusted LAN as a CIDR: the firewall's and store caches' source scope, and Tailscale's advertised route.";
+          description = "The trusted LAN as a CIDR: the firewall's source scope for SSH and each lan public entry, and Tailscale's advertised route.";
         };
         deployer = mkOption {
           type = hostName fleet.config;
@@ -415,7 +415,7 @@ in
                 if v.sleeps then
                   [ fleet.config.storeUploadReceiver ]
                 else
-                  lib.unique (lib.remove h (lib.attrNames caches) ++ [ fleet.config.listeners.prometheus.host ]);
+                  lib.remove h (lib.unique (lib.attrNames caches ++ [ fleet.config.listeners.prometheus.host ]));
             }
           ) caches;
         # Moonlight runs on the TV and on laptops, which are no fleet hosts: the LAN, with Sunshine's pairing PIN

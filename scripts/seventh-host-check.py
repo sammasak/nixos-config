@@ -147,8 +147,10 @@ def derived(P):
         "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)": (
             SEED in s["fleet"]["lokiFrom"] and s["fleet"]["lokiPort"] in admitted(pi["firewall"], [ADDR]),
             admitted(pi["firewall"], [ADDR])),
-        "no store-cache caller (it holds no cache)": (
-            len(caches) >= 4 and all(s["fleet"]["storeCachePorts"][h] not in admitted(P[h]["firewall"], [ADDR]) for h in caches),
+        "no store-cache caller (it holds no cache), while the other caches are": (
+            len(caches) >= 4 and all(s["fleet"]["storeCachePorts"][P[h]["hostName"]] not in admitted(P[h]["firewall"], [ADDR]) for h in caches)
+            and s["fleet"]["storeCachePorts"]["lenovo-21CB001PMX"] in admitted(
+                P["lenovo"]["firewall"], s["fleet"]["hosts"]["acer-swift"]),
             {h: admitted(P[h]["firewall"], [ADDR]) for h in caches}),
         "not a store cache, nor any cache's substituter": (
             not s["storeCache"] and not any(ADDR in u for p in P.values() for u in p["substituters"]),

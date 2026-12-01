@@ -1,6 +1,6 @@
 # What a sleeping store cache (sam.fleet sleeps) builds survives its power-off: Nix's post-build-hook queues each built
-# output, and the host hands the queue to acer, which pulls the paths from its harmonia and keeps them under gcroots.
-# acer's hook roots its own builds the same way. Retention is by age and a size cap; both sides write gauges.
+# output, and the host hands the queue to sam.fleet.storeUploadReceiver, which pulls the paths from its harmonia and
+# keeps them under gcroots. The receiver's hook roots its own builds the same way. Retention is by age and a size cap; both sides write gauges.
 {
   config,
   lib,
@@ -21,7 +21,7 @@ let
   sleeps = (hosts.${host} or { sleeps = false; }).sleeps;
   uploader = cache && sleeps;
   receiving = cache && host == receiver;
-  # the sleeping hosts that serve a store cache; acer trusts their cache keys for the pulls alone
+  # the sleeping hosts that serve a store cache; the receiver trusts their cache keys for the pulls alone
   senders = lib.attrNames (lib.filterAttrs (_: h: h.sleeps && h.storeCacheKey != null) hosts);
   storePath = "/nix/store/[0-9a-z]{32}-[^/[:space:]]+";
 
