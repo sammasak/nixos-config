@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 DIR = pathlib.Path("/run/work-locks")
 POLL = 1.0
+UNSCOPED_SAID = False
 
 
 @dataclass(frozen=True)
@@ -76,14 +77,22 @@ def place(lane: Lane, waits: list[float], say: bool = True) -> Iterator[int]:
 
 
 def scoped(argv: list[str], lane: Lane) -> list[str]:
-    """argv in a transient user scope capped at the lane's MemoryMax, no swap: an evaluation over it is the only
-    process the kernel kills. Without a user systemd manager (a guest that runs none) argv as is, bounded by its
-    slice."""
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if not runtime or not os.path.exists(os.path.join(runtime, "systemd", "private")):
-        return argv
-    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", f"MemoryMax={lane.memory_max}",
-            "-p", "MemorySwapMax=0", "--", *argv]
+    """argv at oom_score_adj 1000, so any OOM kill (its scope's, a slot's slice or the host's) takes an evaluation
+    before a build, a guest or the runner; in a transient user scope capped at the lane's MemoryMax, no swap, under
+    eval-lane.slice, whose MemoryMax bounds the lane's evaluations together (totalMemoryMax on the host). The user
+    manager is found by uid, as a slot's agent runs without XDG_RUNTIME_DIR; without one, said once on stderr, argv
+    runs uncapped and first in line for the OOM killer."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    first = ["choom", "-n", "1000", "--", *argv]
+    if not os.path.exists(os.path.join(runtime, "systemd", "private")):
+        global UNSCOPED_SAID
+        if not UNSCOPED_SAID:
+            print(f"eval-lane: no user systemd manager at {runtime}: evaluations run without a MemoryMax, first in "
+                  "line for the OOM killer", file=sys.stderr, flush=True)
+            UNSCOPED_SAID = True
+        return first
+    return ["env", f"XDG_RUNTIME_DIR={runtime}", "systemd-run", "--user", "--scope", "--quiet", "--collect",
+            "--slice=eval-lane.slice", "-p", f"MemoryMax={lane.memory_max}", "-p", "MemorySwapMax=0", "--", *first]
 
 
 def killed(returncode: int, lane: Lane) -> str | None:

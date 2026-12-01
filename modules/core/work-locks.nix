@@ -22,7 +22,20 @@ in
     memoryMax = lib.mkOption {
       type = lib.types.strMatching "[1-9][0-9]*[KMG]";
       default = "5G";
-      description = "MemoryMax (MemorySwapMax=0) of the transient systemd scope each evaluation in the lane runs in, written after holders to /run/work-locks/eval-lane: holders times this bounds the lane, and an evaluation over it is killed alone. One host's toplevel evaluation peaks at about 4.3 GB.";
+      description = "MemoryMax (MemorySwapMax=0) of the transient systemd scope each evaluation in the lane runs in, written after holders to /run/work-locks/eval-lane: an evaluation over it is killed alone. One host's toplevel evaluation peaks at about 4.3 GB.";
+    };
+    totalMemoryMax = lib.mkOption {
+      type = lib.types.strMatching "[1-9][0-9]*[KMG]";
+      default = lane.memoryMax;
+      defaultText = lib.literalExpression "config.sam.workLocks.evalLane.memoryMax";
+      description = "MemoryMax (MemorySwapMax=0) of eval-lane.slice in every user manager of this host, which holds the scopes of the lane's evaluations run on the host itself: together they never use more than this, as much as the one evaluation the heavy lane admitted. A guest's evaluations are bounded by its pool slice instead, and every evaluation runs at oom_score_adj 1000, so an OOM kill takes one before a build, a guest or the runner.";
+    };
+  };
+
+  config.systemd.user.slices = lib.mkIf lane.enable {
+    eval-lane.sliceConfig = {
+      MemoryMax = lane.totalMemoryMax;
+      MemorySwapMax = "0";
     };
   };
 

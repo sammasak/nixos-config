@@ -70,13 +70,20 @@ def main() -> int:
         second.wait()
 
         os.environ["XDG_RUNTIME_DIR"] = str(d)
-        check(eval_lane.scoped(["nix", "eval"], lane) == ["nix", "eval"],
-              "without a user systemd manager the evaluation runs as is")
+        check(eval_lane.scoped(["nix", "eval"], lane) == ["choom", "-n", "1000", "--", "nix", "eval"],
+              "without a user systemd manager the evaluation runs uncapped, first in line for the OOM killer")
         (d / "systemd").mkdir()
         (d / "systemd" / "private").touch()
         argv = eval_lane.scoped(["nix", "eval"], lane)
-        check(argv[:3] == ["systemd-run", "--user", "--scope"] and "MemoryMax=5G" in argv and "MemorySwapMax=0" in argv
-              and argv[-3:] == ["--", "nix", "eval"], f"with one it runs in a scope of MemoryMax=5G, no swap ({argv})")
+        check(argv[:5] == ["env", f"XDG_RUNTIME_DIR={d}", "systemd-run", "--user", "--scope"]
+              and {"--slice=eval-lane.slice", "MemoryMax=5G", "MemorySwapMax=0"} <= set(argv)
+              and argv[-7:] == ["--", "choom", "-n", "1000", "--", "nix", "eval"],
+              f"with one it runs in a scope of MemoryMax=5G, no swap, under eval-lane.slice, at oom_score_adj 1000 "
+              f"({argv})")
+        del os.environ["XDG_RUNTIME_DIR"]
+        argv = eval_lane.scoped(["nix", "eval"], lane)
+        check(f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}" in argv,
+              f"without XDG_RUNTIME_DIR (a slot's agent) the manager is found by uid ({argv[:2]})")
         msg = eval_lane.killed(-9, lane) or ""
         check("MemoryMax=5G" in msg and eval_lane.killed(1, lane) is None,
               f"a SIGKILLed evaluation is named as over the MemoryMax, a failed one is not ({msg})")
