@@ -14,6 +14,7 @@
 let
   fw = config.networking.firewall;
   state = "/var/lib/llm-gateway";
+  db = "${state}/state.sqlite3";
   asusAddress = config.sam.fleet.hosts.asus-b460m.address;
   asusText = lib.replaceStrings [ "@asus@" ] [ asusAddress ] (
     builtins.readFile ./llm-gateway-asus.toml
@@ -84,19 +85,24 @@ let
       )
     )
   ) (catalog.models or [ ]);
-  backup = pkgs.writers.writePython3Bin "llm-gateway-backup" { doCheck = false; } (
-    builtins.readFile ./llm-gateway-backup.py
-  );
 in
 {
   imports = [
-    ./backup-metrics.nix
+    ./sqlite-backup.nix
     {
       options.homelab.llmGateway.asus.enable =
         lib.mkEnableOption "asus's Ollama as a tier-3 provider beside msi, a floor that may be off (llm-gateway-asus.toml)";
     }
   ];
-  homelab.backupMetrics.jobs.llm-gateway-backup = "scratch_restore";
+  homelab.sqliteBackups.llm-gateway = {
+    database = db;
+    tables = [
+      "ledger"
+      "signatures"
+    ];
+    user = "llm-gateway";
+    startAt = "*-*-* 03:20:00";
+  };
 
   # a static user: the sops secrets need an owner at activation, before the unit runs
   users.users.llm-gateway = {
@@ -123,7 +129,7 @@ in
     wantedBy = [ "multi-user.target" ];
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
-    unitConfig.ConditionPathExists = "${state}/state.sqlite3";
+    unitConfig.ConditionPathExists = db;
     serviceConfig = {
       ExecStart = "${lib.getExe pkgs.llmGateway} ${configFile}";
       User = "llm-gateway";
@@ -148,40 +154,6 @@ in
       OOMScoreAdjust = -100;
     };
   };
-
-  systemd.services.llm-gateway-backup = {
-    description = "Back up llm-gateway's state database, with a restore check";
-    unitConfig.ConditionPathExists = "${state}/state.sqlite3";
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = "${lib.getExe backup} backup ${state}/state.sqlite3 /var/lib/llm-gateway-backup";
-      User = "llm-gateway";
-      Group = "llm-gateway";
-      StateDirectory = [ "llm-gateway-backup" ];
-      StateDirectoryMode = "0700";
-      PrivateNetwork = true;
-      ProtectSystem = "strict";
-      # writable on purpose: SQLite cannot open a WAL database read-only once the gateway has shut down cleanly
-      ReadWritePaths = [ state ];
-      ProtectHome = true;
-      PrivateTmp = true;
-    };
-  };
-  systemd.timers.llm-gateway-backup = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*-*-* 03:20:00";
-      Persistent = true;
-    };
-  };
-  environment.systemPackages = [ backup ];
-  # ruff's pyflakes rules and syntax errors at build: the nightly timer would be the first to run it
-  system.checks = [
-    (pkgs.runCommand "llm-gateway-backup-ruff" { nativeBuildInputs = [ pkgs.ruff ]; } ''
-      ruff check --isolated --no-cache --select F ${./llm-gateway-backup.py}
-      touch $out
-    '')
-  ];
 
   assertions = [
     {
