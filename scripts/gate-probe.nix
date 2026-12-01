@@ -658,6 +658,22 @@ let
             }
           ]
         );
+        mountWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.automounts = [
+                  {
+                    where = "/run/resume-wrapped";
+                    wantedBy = lib.mkAfter [ "suspend.target" ];
+                  }
+                ];
+              }
+            )
+          ]
+        );
+        sleepDir = failing (extend "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]);
         sleepScript = failing (
           extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
         );

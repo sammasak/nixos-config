@@ -44,8 +44,16 @@ let
       "target"
       "slice"
     ];
-  hookedMounts = map (m: m.where) (
-    lib.filter (m: hooksSleep (lib.concatMap (edge: m.${edge} or [ ]) unitEdges)) (
+  edgeList =
+    v:
+    if lib.isList v then
+      v
+    else if v._type or null == "merge" then
+      lib.concatMap edgeList v.contents
+    else
+      edgeList (v.content or [ ]);
+  hookedMounts = map (m: if lib.isString m.where then m.where else "a computed path") (
+    lib.filter (m: hooksSleep (lib.concatMap (edge: edgeList (m.${edge} or [ ])) unitEdges)) (
       lib.concatMap (d: d.value) (
         outsideNixpkgs (
           options.systemd.mounts.definitionsWithLocations
@@ -67,11 +75,13 @@ let
       ) options.systemd.targets
     )
   );
-  sleepScripts = lib.filter (lib.hasPrefix "systemd/system-sleep/") (
-    lib.concatMap (d: lib.attrNames d.value) (
-      outsideNixpkgs options.environment.etc.definitionsWithLocations
-    )
-  );
+  sleepScripts =
+    lib.filter (n: n == "systemd/system-sleep" || lib.hasPrefix "systemd/system-sleep/" n)
+      (
+        lib.concatMap (d: lib.attrNames d.value) (
+          outsideNixpkgs options.environment.etc.definitionsWithLocations
+        )
+      );
   resumeCommands = lib.filter (d: d.value != "") (
     outsideNixpkgs options.powerManagement.resumeCommands.definitionsWithLocations
   );
@@ -84,12 +94,8 @@ let
 in
 {
   options.sam.noSuspend.enable = lib.mkEnableOption ''
-    refusing suspend and hibernation in sleep.conf, which also refuses hybrid sleep and suspend-then-hibernate, so no
-    lid close, sleep key or `systemctl suspend` can put the host to sleep. Asserts that nothing defined outside nixpkgs
-    hangs off a sleep target, where it would never run: the wantedBy, requiredBy or upheldBy of a service, socket,
-    timer, path, target, slice, mount, automount or systemd.units entry, a sleep target's wants, requires or upholds, a
-    systemd/system-sleep script or resumeCommands. nixpkgs' own sleep hooks (thinkfan's on a ThinkPad) are not counted,
-    nor are [Install] sections of systemd.packages, which NixOS does not link
+    refusing suspend and hibernation in sleep.conf, so no lid close, sleep key or `systemctl suspend` can put the
+    host to sleep; evaluation fails if a module outside nixpkgs hangs a unit, script or resume command off a sleep target
   '';
 
   config = lib.mkIf config.sam.noSuspend.enable {

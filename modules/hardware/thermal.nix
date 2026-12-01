@@ -9,10 +9,15 @@
 
 let
   cfg = config.sam.thermal;
+  fanOffUntil = 60;
+  stepDegrees = 5;
+  bandDegrees = 8;
+  noUpperBound = 32767;
+  fullSpeedFrom = 93;
 in
 {
   options.sam.thermal = {
-    enable = lib.mkEnableOption "laptop fan and CPU power control: thinkfan or thermald by platform, and the EPP below";
+    enable = lib.mkEnableOption "laptop fan and CPU power control: thinkfan or thermald by `platform`, and `energyPerformancePreference`";
 
     platform = lib.mkOption {
       type = lib.types.enum [
@@ -98,14 +103,14 @@ in
       levels =
         lib.genList (level: [
           level
-          (if level == 0 then 0 else 52 + 5 * level)
-          (60 + 5 * level)
+          (if level == 0 then 0 else fanOffUntil - bandDegrees + stepDegrees * level)
+          (fanOffUntil + stepDegrees * level)
         ]) 8
         ++ [
           [
             "level full-speed"
-            93
-            32767
+            fullSpeedFrom
+            noUpperBound
           ]
         ];
     };
