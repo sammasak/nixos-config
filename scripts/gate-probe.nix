@@ -925,6 +925,16 @@ let
     authentik = {
       ak = lib.findFirst (p: (p.name or "") == "ak") null acer.environment.systemPackages;
       envKeys = builtins.attrNames acer.systemd.services.authentik.environment;
+      units = lib.genAttrs [ "authentik" "authentik-worker" ] (n: {
+        runtimeDirectory = acer.systemd.services.${n}.serviceConfig.RuntimeDirectory or null;
+        multiprocDir = acer.systemd.services.${n}.environment.PROMETHEUS_MULTIPROC_DIR or null;
+      });
+    };
+
+    tailscale-gro = {
+      dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
+      links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
+      oneshot = lenovo.systemd.services ? tailscale-gro-tune;
     };
 
     # scripts/test-shunt-metrics.py: lenovo and acer (with its guests) run it, msi imports it off; context discarded

@@ -1,0 +1,20 @@
+"""lenovo's UDP GRO forwarding for tailscale (modules/homelab/tailscale.nix): a drop-in to udev's 99-default.link
+turns rx-udp-gro-forwarding on and rx-gro-list off, no oneshot runs ethtool, and no .link of lenovo's own sorts
+before 99-default.link, which would take the links it matches away from the drop-in."""
+import configparser
+
+import gate_probe
+from gate_probe import check, finish
+
+P = gate_probe.section("tailscale-gro")
+ini = configparser.ConfigParser()
+ini.optionxform = str
+ini.read_string(P["dropIn"] or "")
+link = dict(ini["Link"]) if ini.has_section("Link") else {}
+check(link == {"GenericReceiveOffloadUDPForwarding": "true", "GenericReceiveOffloadList": "false"},
+      f"the 99-default.link drop-in sets UDP GRO forwarding on and GRO list off, nothing else ({link})")
+check(not P["oneshot"], "no tailscale-gro-tune oneshot runs ethtool")
+early = sorted(n for n in P["links"] if n < "99-default.link")
+check(not early, f"no lenovo .link sorts before 99-default.link ({early})")
+
+finish()
