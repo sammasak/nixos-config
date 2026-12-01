@@ -22,7 +22,7 @@ let
     file:
     "+${pkgs.writeShellScript "dev-env-records-publish" ''
       set -euo pipefail
-      ${pkgs.coreutils}/bin/timeout 10 ${pkgs.coreutils}/bin/dd status=none iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} of=${recordsMetrics}/${file}.new
+      ${pkgs.coreutils}/bin/timeout 10 ${pkgs.coreutils}/bin/dd status=none iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} | ${pkgs.gawk}/bin/awk '/^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/' > ${recordsMetrics}/${file}.new
       ${pkgs.coreutils}/bin/mv -f ${recordsMetrics}/${file}.new ${recordsMetrics}/${file}
     ''}";
   workLocks = "/run/work-locks";

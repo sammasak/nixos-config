@@ -312,8 +312,8 @@ check('"${recordsState}/guest-records.prom"' in units and 'ExecStopPost = publis
       and "ReadWritePaths = [ recordsMetrics ];" not in core,
       "the timer's run writes the textfile into its own state; only root, after it, copies it into node-exporter's directory")
 check('"+${pkgs.writeShellScript' in pub and "iflag=nofollow,nonblock,fullblock bs=1M count=1" in pub
-      and "if=${recordsState}/${file} of=${recordsMetrics}/${file}.new" in pub,
-      "root copies one fixed file, never through a link, never blocking on a FIFO, at most 1 MiB, and renames it in")
+      and "if=${recordsState}/${file} | ${pkgs.gawk}/bin/awk '/^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/' > ${recordsMetrics}/${file}.new" in pub,
+      "root copies one fixed file, never through a symlink, never blocking on a FIFO, at most 1 MiB, homelab_guest_ series only, and renames it in")
 USAGE = ["homelab_guest_memory_bytes", "homelab_guest_memory_peak_bytes", "homelab_guest_slice_memory_bytes",
          "homelab_guest_slice_memory_max_bytes"]
 check(sorted(subprocess.run([sys.executable, "-I", str(SHIPPER), "--list"], capture_output=True, text=True).stdout.split())
