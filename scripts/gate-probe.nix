@@ -1151,12 +1151,7 @@ let
           ntfyOffHost = failing (
             extend "acer-swift" [
               ../modules/homelab/ntfy.nix
-              {
-                homelab.ntfy = {
-                  enable = true;
-                  baseUrl = "https://ntfy.example";
-                };
-              }
+              { homelab.ntfy.enable = true; }
             ]
           );
           fleetRedefined =
@@ -1218,6 +1213,11 @@ let
             ;
         }) listeners;
         inherit (lenovo.sam.fleet) public lanCidr;
+        ntfy = {
+          baseUrl = lenovo.services.ntfy-sh.settings.base-url;
+          options = lib.attrNames hosts.lenovo.options.homelab.ntfy;
+          inherit (lenovo.sam.fleet) domain;
+        };
         # a listener's or ntfy's address:port, which the tree names by its inside name instead
         pairs = lib.mapAttrsToList (_: e: {
           literal = "${lenovo.sam.fleet.hosts.${e.host}.address}:${toString e.port}";
@@ -1313,18 +1313,13 @@ let
           ntfyElsewhere = failing (
             extend "msi-ms7758" [
               ../modules/homelab/ntfy.nix
-              {
-                homelab.ntfy = {
-                  enable = true;
-                  baseUrl = "https://ntfy.example";
-                };
-              }
+              { homelab.ntfy.enable = true; }
             ]
           );
+          lanUnlisted = failing (extend "acer-swift" [ { sam.firewall.lanPorts = [ { port = 9998; } ]; } ]);
           lokiLoopback = failing (
             extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
           );
-          ntfyPort = failing (extend "lenovo" [ ({ lib, ... }: { homelab.ntfy.port = lib.mkForce 2587; }) ]);
           siteUnlisted = failing (withSites "acer-swift" (lib.remove "herman" acer.sam.fleet.sites));
           probeExceptionUnlisted = failing (withSites "black-pi" (lib.remove "ntfy" acer.sam.fleet.sites));
           machineForgotten = failing (
