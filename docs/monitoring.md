@@ -27,7 +27,8 @@ added there is scraped, labelled `node=<hostName>` and, if it `sleeps`, `sleeps=
 
 Two name spaces, both from `sam.fleet`:
 
-- Outside: `<site>.sammasak.dev`, through Caddy on the edge, with Authentik where the site has it (`edge.nix`).
+- Outside: `<site>.sammasak.dev` for each of `sam.fleet.sites` under `sam.fleet.domain`, through Caddy on the edge, with
+  Authentik where the site has it (`edge.nix`); black-pi's blackbox probes every one (`prometheus.nix`).
 - Inside: every listener and ntfy as `<listener>.fleet.sammasak.dev` (`sam.fleet.zone`), with its port, for
   example `http://prometheus.fleet.sammasak.dev:9090`, `http://loki.fleet.sammasak.dev:3100`,
   `http://alertmanager.fleet.sammasak.dev:9093`, `http://store-cache-acer-swift.fleet.sammasak.dev:5000`. lenovo's
