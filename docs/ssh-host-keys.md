@@ -53,7 +53,7 @@ declaring the secret on that host.
 The addresses are routing, not identity: a host's key is pinned for every
 address it is reached by (black-pi's .136 and naked-pi's .138/.180 come from
 the owner's `~/.ssh/config` aliases). Tailscale addresses and MagicDNS names
-are not pinned: only lenovo (which runs `tailscale up --ssh`) and the phone
+are not pinned: only lenovo (Tailscale SSH on, `tailscale set --ssh`) and the phone
 are on the tailnet, so a NixOS client reaching lenovo off-LAN by its MagicDNS
 name fails closed until that name is added to lenovo's entry. No Mac or CI
 runner is managed by this repository. The owner's own `~/.ssh/config` keeps

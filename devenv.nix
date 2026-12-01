@@ -859,6 +859,16 @@ let
         ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
 
+  tailscaleTest =
+    gate "tailscale-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-tailscale.py
+      '';
+
   tailscaleGroTest =
     gate "tailscale-gro-test"
       (with pkgs; [
@@ -1339,6 +1349,7 @@ let
     triggerRollbackTest
     waitMetricsTest
     authentikAkTest
+    tailscaleTest
     tailscaleGroTest
     switchSafetyTest
     rfBeaconsTest
@@ -2114,6 +2125,8 @@ in
       task "acer's slots' Codex on the ChatGPT login: /v1/responses to the backend with the token and account id per request, client values replaced, nothing added, WebSocket 426, else 403; helpers print no secret and never retry a failed refresh; codex offered only with a login; no slot names the login" codexEgressTest;
     "nixos:authentik-ak-test" =
       task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
+    "nixos:tailscale-test" =
+      task "lenovo alone runs tailscale, by homelab.tailscale.enable; route and SSH prefs through upstream extraSetFlags, the autoconnect's up repeats them, upstream's key-sending autoconnect off" tailscaleTest;
     "nixos:tailscale-gro-test" =
       task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:switch-safety-test" = task "A switch survives a bad ~/.claude.json" switchSafetyTest;
