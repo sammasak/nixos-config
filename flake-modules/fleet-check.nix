@@ -27,6 +27,7 @@ let
   failing = patch: map (a: a.message) (lib.filter (a: !a.assertion) (eval patch).assertions);
   rejected = patch: !(builtins.tryEval (builtins.deepSeq (eval patch).sam.fleet true)).success;
   expect = name: ok: lib.assertMsg ok "fleet-check: ${name}";
+  inherit ((eval { }).sam.fleet.listeners) grafana;
 in
 {
   x86Checks.fleet-types =
@@ -86,11 +87,8 @@ in
         hosts.asus-b460m.sunshine = 70000;
       });
       assert expect "two listeners on one socket pass" (
-        lib.any (lib.hasInfix "loki on black-pi:3100/tcp") (failing {
-          listeners.extra = {
-            host = "black-pi";
-            port = 3100;
-          };
+        lib.any (lib.hasInfix "grafana on ${grafana.host}:${toString grafana.port}/tcp") (failing {
+          listeners.extra = { inherit (grafana) host port; };
         })
       );
       assert expect "asus's gaming entry fails as written ${toString (gaming true)}" (gaming true == [ ]);
