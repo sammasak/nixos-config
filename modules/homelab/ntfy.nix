@@ -1,4 +1,4 @@
-# Runs on lenovo, beside AdGuard, so pages reach the phone while the other hosts are down.
+# Beside AdGuard on sam.fleet.ntfy.host, so pages reach the phone while the other hosts are down.
 { config, lib, ... }:
 
 let
@@ -25,7 +25,7 @@ in
     enable = mkEnableOption "ntfy.sh push notification server";
 
     baseUrl = mkOption {
-      type = types.strMatching "https?://[^/]+";
+      type = types.strMatching "https?://[a-zA-Z0-9.-]+(:[0-9]+)?";
       default = ntfy.url;
       defaultText = lib.literalExpression "config.sam.fleet.ntfy.url";
       example = "https://ntfy.sammasak.dev";
@@ -41,7 +41,7 @@ in
         listen-http = ":${toString ntfy.port}";
         cache-file = "/var/lib/ntfy-sh/cache.db";
         attachment-cache-dir = "/var/lib/ntfy-sh/attachments";
-        # unauthenticated: the firewall admits lanCidr and the tailnet only
+        # unauthenticated: reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix)
         auth-default-access = "read-write";
         # Caddy on acer proxies ntfy.sammasak.dev (edge.nix); a LAN client can spoof only its rate-limit key.
         behind-proxy = true;
