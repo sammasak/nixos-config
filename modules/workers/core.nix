@@ -790,7 +790,7 @@ in
     retired = mkOption {
       type = types.listOf nameType;
       default = [ ];
-      description = "Names whose home, profile and GC roots activation deletes, once their container is stopped.";
+      description = "Names whose home an activation moves to stateDir/.trash, deleted a week later, and whose profiles and GC roots it deletes. A name whose container still runs at that activation is skipped until the next one: a later switch or a boot.";
     };
     agents = mkOption {
       type = types.attrsOf (types.submodule agentModule);
@@ -823,7 +823,7 @@ in
           private = "/tmp";
         };
       };
-      description = "The guest's home, where its host credentials are bound, the host user's ssh key, and the proxy's credentials and private directory (no guest sees it).";
+      description = "Paths other modules read: `home`, the host user's home and the guest's; `creds`, where host credentials are bound in a guest; `clientKey`, the host user's ssh key; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees.";
     };
     alert = mkOption {
       type = types.nullOr types.path;
@@ -849,7 +849,7 @@ in
             usage = mkOption {
               type = types.nullOr (types.strMatching "[1-9][0-9]*(s|min)");
               default = null;
-              description = "How often dev-env-usage pushes each running instance's container cgroup counters and system, as host-made kind=usage records (nixos-config#494: per-task usage, joined to the coordinator's handoffs); null, never.";
+              description = "How often dev-env-usage pushes each running instance's container cgroup counters and system, as host-made kind=usage records, per task when joined to the coordinator's handoffs; null, never.";
             };
             fleet = mkOption {
               type = types.listOf (types.strMatching "[A-Za-z0-9][A-Za-z0-9-]*");
