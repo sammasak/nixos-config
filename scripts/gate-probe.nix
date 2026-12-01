@@ -331,9 +331,40 @@ let
               || lib.hasPrefix "store-upload." n
             ) c.systemd.units
           );
+        storeSlotsWith =
+          power:
+          let
+            c = extend "msi-ms7758" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m // { config = lib.recursiveUpdate m.config { sam.fleet.hosts.msi-ms7758 = { inherit power; }; }; }
+                  )
+                ];
+              }
+            ];
+          in
+          (builtins.tryEval (builtins.deepSeq [ c.nix.gc.dates c.nix.optimise.dates ] true)).success;
+        msiPower = lenovo.sam.fleet.hosts.msi-ms7758.power;
       in
       {
         units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
+        storeSlots = lib.mapAttrs (_: h: {
+          gc = h.config.nix.gc.dates;
+          optimise = h.config.nix.optimise.dates;
+        }) hosts;
+        storeSlotSeeds = {
+          asIs = storeSlotsWith msiPower;
+          acrossMidnight = storeSlotsWith (msiPower // { off = "Mon-Fri 07:00"; });
+          noDays = storeSlotsWith (msiPower // { wake = "08:30"; });
+          everyDay = storeSlotsWith (msiPower // { wake = "*-*-* 08:30"; });
+          seconds = storeSlotsWith (msiPower // { off = "Mon-Fri 21:00:00"; });
+        };
         # each host's systemd-shutdown hooks: name -> the script's store path, which the probe realises
         shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;
         fleet = lib.mapAttrs (_: h: { inherit (h) sleeps power quiet; }) lenovo.sam.fleet.hosts;
@@ -433,7 +464,13 @@ let
     # the dual-boot towers' GRUB (modules/hardware/windows-dual-boot.nix): the Windows entry and the ESP assertion's seeds
     dual-boot = {
       grub = lib.mapAttrs (_: h: {
-        inherit (h.config.boot.loader.grub) enable extraEntries mirroredBoots;
+        inherit (h.config.boot.loader.grub)
+          enable
+          extraEntries
+          mirroredBoots
+          configurationLimit
+          ;
+        dualBoot = h.config.sam.hardware.windowsDualBoot.enable or false;
         systemdBoot = h.config.boot.loader.systemd-boot.enable;
       }) hosts;
       failing = {
@@ -456,6 +493,71 @@ let
                 ];
               }
             )
+          ]
+        );
+      };
+    };
+
+    pi-sd-image = {
+      hosts = lib.mapAttrs (
+        _: h:
+        let
+          c = h.config;
+          extlinux = c.boot.loader.generic-extlinux-compatible;
+        in
+        {
+          enable = c.sam.hardware.piSdImage.enable or false;
+          extlinux = extlinux.enable;
+          inherit (extlinux) configurationLimit;
+          systemdBootLimit = c.boot.loader.systemd-boot.configurationLimit;
+          root = c.fileSystems."/".device or null;
+          firmware = c.hardware.enableRedistributableFirmware;
+          lock = builtins.unsafeDiscardStringContext (
+            c.system.activationScripts.lockEmptyRootPassword.text or ""
+          );
+          gc = { inherit (c.nix.gc) dates options; };
+          settings = lib.genAttrs [ "min-free" "max-free" "max-jobs" "cores" ] (
+            n: c.nix.settings.${n} or null
+          );
+          journal = c.services.journald.settings.Journal.SystemMaxUse or null;
+        }
+      ) hosts;
+      offOnNakedPi = failing (
+        extend "naked-pi" [
+          (
+            { lib, ... }:
+            {
+              sam.hardware.piSdImage.enable = lib.mkForce false;
+              nixpkgs.hostPlatform = "aarch64-linux";
+            }
+          )
+        ]
+      );
+    };
+
+    ollama-created = {
+      script = msi.systemd.services.ollama-model-loader.script;
+      created = msi.homelab.ollama.createdModels;
+      failing = {
+        msi = failing msi;
+        notLoaded = failing (
+          extend "msi-ms7758" [
+            {
+              homelab.ollama.createdModels.stray = {
+                from = "llama3.1:70b";
+                numCtx = 4096;
+              };
+            }
+          ]
+        );
+        pinned = failing (
+          extend "asus-b460m" [
+            {
+              homelab.ollama.createdModels.stray = {
+                from = "gemma4:e2b-it-qat";
+                numCtx = 4096;
+              };
+            }
           ]
         );
       };

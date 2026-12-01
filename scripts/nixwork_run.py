@@ -2,7 +2,7 @@
 """Runs a command as the caller in a transient system unit in system-nixwork.slice, the slice lenovo's nix-daemon
 builds in (hosts/lenovo-21CB001PMX/configuration.nix), so a deploy's evaluation is outside user.slice, whose cap the
 working sessions share and which killed it there. The unit is started through the deploy user's sudo on this host
-(ssh deploy@127.0.0.1, which only lenovo's key reaches: modules/homelab/deploy-target.nix), so it runs on lenovo only;
+(ssh deploy@127.0.0.1, which only lenovo's key reaches: modules/core/deploy-target.nix), so it runs on lenovo only;
 a unit of the system manager is the only way out of user.slice, and `systemd-run --user` cannot leave it. The command
 gets the caller's user, working directory and the variables in ENV, not the whole environment: they travel in sudo's
 argv, which the journal logs, so ENV holds no secret (no NIX_CONFIG, the usual home of access-tokens). The command is

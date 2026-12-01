@@ -5,8 +5,10 @@ asus alone unbinds its xHCI controller on poweroff, or it boots again.
 Both edges come from the fleet's one night (sam.fleet.night): the windows' off and wake on their days, and the quiet
 hosts' night-quiet units every night (scripts/test-night-quiet.py tests their decision). The assertions refuse a window
 on a host that is not marked sleeps, a waker on a sleeping host, a window host whose NIC's Wake-on-LAN is turned off,
-a host both windowed and quiet, a quiet Pi, and a quiet host that disables intel_pstate."""
+a host both windowed and quiet, a quiet Pi, and a quiet host that disables intel_pstate. The GC (a month's first
+week) and optimise (daily) slots fall a third and two thirds into each window on its wake days; a window they cannot be placed in fails at evaluation."""
 
+import datetime
 import os
 import re
 import subprocess
@@ -49,10 +51,10 @@ for host, us in units.items():
     else:
         check(mine == [], f"{host} has no scheduled poweroff ({mine})")
 
-def next_occurrences(calendar):
+def next_occurrences(calendar, iterations=2):
     result = subprocess.run(
         ["systemd-analyze", "calendar", "--base-time=2026-11-21 10:00:00 UTC",
-         "--iterations=2", calendar],
+         f"--iterations={iterations}", calendar],
         capture_output=True, text=True, check=True, timeout=10,
         env={**os.environ, "TZ": "UTC0", "LC_ALL": "C"},
     )
@@ -75,6 +77,30 @@ for name, window in windowed.items():
     wake_time = P["night"]["end"] + ":00"
     check(next_occurrences(window["wake"]) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)],
           f"{name} still has no automatic weekend wake")
+
+slots, seeds = P["storeSlots"], P["storeSlotSeeds"]
+for name, window in windowed.items():
+    wake, off = (window[edge].split()[-1] + ":00" for edge in ("wake", "off"))
+    runs = {}
+    for kind in ("gc", "optimise"):
+        runs[kind] = times = next_occurrences(slots[name][kind][0], 10)
+        check(len(slots[name][kind]) == 1 and len(times) == 10
+              and all(wake < t < off and datetime.date.fromisoformat(d).weekday() < 5 for d, t in times),
+              f"{name}'s {kind} runs inside its window on weekdays ({slots[name][kind]}: {times})")
+    check([d for d, _ in runs["optimise"][:5]] == ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"],
+          f"{name}'s optimise runs once on each window day ({runs['optimise'][:5]})")
+    check([d for d, _ in runs["gc"]] == ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07",
+                                         "2027-01-01", "2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07"],
+          f"{name}'s GC runs only on the window days of a month's first week ({runs['gc']})")
+    check(runs["gc"][0][1] != runs["optimise"][0][1], f"{name}'s GC and optimise start apart ({runs['gc'][0]}, {runs['optimise'][0]})")
+for name in set(slots) - set(windowed):
+    check(slots[name]["optimise"] == ["weekly"] and slots[name]["gc"] in (["monthly"], ["weekly"]),
+          f"{name} keeps the fleet's calendars ({slots[name]})")
+check(seeds["asIs"], "msi's window as it is renders its slots")
+check(not seeds["acrossMidnight"], "seeded: a window across midnight fails at evaluation")
+check(not seeds["noDays"], "seeded: a wake without its days fails at evaluation")
+check(not seeds["everyDay"], "seeded: a wake whose days are not weekdays fails at evaluation")
+check(not seeds["seconds"], "seeded: an off with seconds fails at evaluation")
 
 
 # Wake-on-LAN armed by each window host on its fleet interface, by the module; no other host has a wol unit

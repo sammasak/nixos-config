@@ -11,6 +11,7 @@ let
   cfg = config.services.ollama;
   fw = config.networking.firewall;
   pins = config.homelab.ollama.modelDigests;
+  created = config.homelab.ollama.createdModels;
   # systemd's size syntax as MiB: bytes, or a K, M, G or T suffix
   mib =
     v:
@@ -73,6 +74,25 @@ in
     description = "Pins each services.ollama.loadModels tag to its registry manifest sha256 (the digest /api/tags reports). With any pin set, the loader leaves a tag already at its pin unpulled, and when the registry serves another digest it removes the tag and fails.";
   };
 
+  options.homelab.ollama.createdModels = lib.mkOption {
+    type = lib.types.attrsOf (
+      lib.types.submodule {
+        options = {
+          from = lib.mkOption {
+            type = lib.types.str;
+            description = "The services.ollama.loadModels tag whose weights it serves (the Modelfile's FROM).";
+          };
+          numCtx = lib.mkOption {
+            type = lib.types.ints.positive;
+            description = "The context length it serves (PARAMETER num_ctx). The /v1 endpoint discards a request's num_ctx, so a client on it gets this one.";
+          };
+        };
+      }
+    );
+    default = { };
+    description = "Tags the model loader creates after its pulls, each a Modelfile over a loaded tag: the same weights, a manifest only.";
+  };
+
   config = lib.mkIf cfg.enable {
     services.ollama = {
       host = config.sam.fleet.hosts.${config.sam.profile.hostname}.address;
@@ -127,14 +147,39 @@ in
 
     # A tag already at its pin is never pulled again, so a moved upstream tag cannot replace it. Exit 3 is a moved
     # tag, removed again: no restart, the unit stays failed and the host degraded until the pin is reviewed.
-    systemd.services.ollama-model-loader = lib.mkIf (pins != { }) {
-      script = lib.mkForce "exec ${lib.getExe pullPinned} ${
-        lib.escapeShellArgs (lib.mapAttrsToList (name: digest: "${name} ${digest}") pins)
-      }";
-      serviceConfig.RestartPreventExitStatus = 3;
-    };
+    systemd.services.ollama-model-loader = lib.mkMerge [
+      (lib.mkIf (pins != { }) {
+        script = lib.mkForce "exec ${lib.getExe pullPinned} ${
+          lib.escapeShellArgs (lib.mapAttrsToList (name: digest: "${name} ${digest}") pins)
+        }";
+        serviceConfig.RestartPreventExitStatus = 3;
+      })
+      (lib.mkIf (created != { }) {
+        script = lib.mkAfter (
+          lib.concatLines (
+            lib.mapAttrsToList (
+              name: m:
+              "${lib.getExe cfg.package} create ${lib.escapeShellArg name} -f ${pkgs.writeText "Modelfile" ''
+                FROM ${m.from}
+                PARAMETER num_ctx ${toString m.numCtx}
+              ''}"
+            ) created
+          )
+        );
+      })
+    ];
 
     assertions = [
+      {
+        assertion = pins == { } || created == { };
+        message = "modules/homelab/ollama-host.nix: homelab.ollama.createdModels needs the stock loader; with homelab.ollama.modelDigests set, the pinned loader replaces its script and would create none of ${toString (lib.attrNames created)}.";
+      }
+      {
+        assertion = lib.all (m: lib.elem m.from cfg.loadModels) (lib.attrValues created);
+        message = "modules/homelab/ollama-host.nix: homelab.ollama.createdModels builds on a tag services.ollama.loadModels does not pull: ${
+          toString (lib.filter (f: !lib.elem f cfg.loadModels) (lib.catAttrs "from" (lib.attrValues created)))
+        }.";
+      }
       {
         assertion = pins == { } || lib.sort lib.lessThan cfg.loadModels == lib.attrNames pins;
         message = "modules/homelab/ollama-host.nix: with homelab.ollama.modelDigests set, pin every services.ollama.loadModels tag and nothing else; unpinned: ${toString (lib.subtractLists (lib.attrNames pins) cfg.loadModels)}, not loaded: ${toString (lib.subtractLists cfg.loadModels (lib.attrNames pins))}.";

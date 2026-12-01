@@ -99,8 +99,8 @@ The nspawn workers run in this entry as in the default boot.
 does not import that module is headless. Fonts, GUI packages, desktop services
 and the Home Manager desktop imports all key off it. Do not gate new
 desktop-only config on `programs.niri.enable` — that ties it to one
-compositor. Stylix is the exception: it comes with `base`, so a headless host
-is themed unless its role turns it off, which `runtime-host` (with an assertion) and `rf-lab` do.
+compositor. Stylix comes with `base` and follows `sam.desktop.enable` too, so a headless host
+is unthemed; `runtime-host` asserts it.
 
 ### Profile System (`sam.profile`)
 
