@@ -510,6 +510,18 @@ pub fn decide_turn(
     }
 }
 
+/// Whether the helper parks a session turn whose prepare steps all ran (`prepared`) and that ended at `stage`.
+#[must_use]
+pub const fn parks(stage: Stage, _prepared: bool) -> bool {
+    matches!(stage, Stage::Run)
+}
+
+/// Why the session turn `r`'s dock stays on the host after its park, its work not on the remote; `None`: removed.
+#[must_use]
+pub fn dock_held(r: &ExecResult) -> Option<&str> {
+    r.unkept.as_deref().filter(|_| r.stage == Stage::Run)
+}
+
 /// The ssh URL a push to an `https://github.com/<owner>/<repo>[.git]` repository goes to; `None` for any other.
 #[must_use]
 pub fn github_push_url(repo: &str) -> Option<String> {

@@ -41,9 +41,10 @@ use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_B
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
     PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Session, Stage, Step, TurnHint,
-    TurnSettle, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back, holds_tree,
-    oom_victims, parks_undelivered, read_bytes, read_regular, read_regular_up_to, receipt, relink,
-    remote_head, session_checkpoint, tail, tree_check, while_unavailable,
+    TurnSettle, claim_fits, decide, decide_turn, dock_held, drain_holds, guest_exit, handed_back,
+    holds_tree, oom_victims, parks, parks_undelivered, read_bytes, read_regular,
+    read_regular_up_to, receipt, relink, remote_head, session_checkpoint, tail, tree_check,
+    while_unavailable,
 };
 use exec_pool::snapshot::{self, Git, Plan, Resume, landed, listed, plan};
 use exec_pool::task_result::TaskResult;
@@ -2606,10 +2607,8 @@ impl<'a> Dock<'a> {
             if ran {
                 result.wake = self.take_wake(note);
             }
-            result
-                .unkept
-                .clone()
-                .filter(|_| ran)
+            dock_held(result)
+                .map(str::to_owned)
                 .map_or_else(|| self.on_host.clear().map_err(|e| e.to_string()), Err)
         } else {
             Err("a step of the turn is still in the guest".to_owned())
@@ -2810,7 +2809,7 @@ fn exec(slot: &str) -> Result<(), String> {
                 &mut result,
             );
         }
-        if let (Some(d), Stage::Run) = (&dock, result.stage) {
+        if let (Some(d), true) = (&dock, parks(result.stage, prepared)) {
             d.park(
                 (&manifest, &ws, &guest),
                 (&git, &env),
