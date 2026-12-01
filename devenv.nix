@@ -859,6 +859,15 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
+  tailscaleGroTest =
+    gate "tailscale-gro-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-tailscale-gro.py
+      '';
 
   # ~/.claude.json activation
   switchSafetyTest =
@@ -1332,6 +1341,7 @@ let
     triggerRollbackTest
     waitMetricsTest
     authentikAkTest
+    tailscaleGroTest
     switchSafetyTest
     rfBeaconsTest
     qaPushTest
@@ -2095,7 +2105,9 @@ in
     "nixos:codex-egress-test" =
       task "acer's slots' Codex on the ChatGPT login: /v1/responses to the backend with the token and account id per request, client values replaced, nothing added, WebSocket 426, else 403; helpers print no secret and never retry a failed refresh; codex offered only with a login; no slot names the login" codexEgressTest;
     "nixos:authentik-ak-test" =
-      task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path" authentikAkTest;
+      task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
+    "nixos:tailscale-gro-test" =
+      task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:switch-safety-test" = task "A switch survives a bad ~/.claude.json" switchSafetyTest;
     "nixos:qa" = task "Every gate above, in order" qa;
     "nixos:step" =
