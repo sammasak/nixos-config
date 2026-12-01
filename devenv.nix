@@ -1405,6 +1405,8 @@ let
     ++ sideBySide
     ++ tests;
   stepRun = gate "nixos-step" [ ] ''
+    # as nixos:qa: devenv tasks prints a failed task's stdout as its last 1000 lines only
+    exec 1>&2
     case ''${NIXOS_STEP:?set NIXOS_STEP to a nixos:qa step name, as its gate-step record or alert gives it} in
     ${lib.concatMapStrings (g: "  ${g.name}) exec ${lib.getExe g} ;;\n") qaSteps}
       *) echo "nixos-step: $NIXOS_STEP is no nixos:qa step: ${
