@@ -68,6 +68,7 @@ in
         "attempts"
         ".cache"
       ];
+      scratchChecked = [ ".cache/wt" ];
       memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
       cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
     });

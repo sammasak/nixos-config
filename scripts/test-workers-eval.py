@@ -9,6 +9,7 @@ import http.client
 import http.server
 import re
 import socket
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1441,7 +1442,7 @@ in {
   piActivation = acer.containers.pool1.config.home-manager.users.lukas.home.activation.piGateway.data;
   ghConfig = let hm = acer.containers.pool1.config.home-manager.users.lukas; in { dir = hm.xdg.configHome; text = hm.xdg.configFile."gh/config.yml".text; };
   scratch = acer.services.devEnvironments.instances.pool1.scratch;
-  scratches = map (c: map (n: c.services.devEnvironments.instances.${n}.scratch) (slots 4)) [ acer msi ];
+  scratches = map (c: map (n: { inherit (c.services.devEnvironments.instances.${n}) scratch scratchChecked; }) (slots 4)) [ acer msi ];
   reset = acer.systemd.services."dev-env-reset@".script;
   resetUnits = map (c: c.systemd.units."dev-env-reset@.service".text) [ acer msi ];
   polkit = acer.security.polkit.extraConfig;
@@ -1546,22 +1547,25 @@ def check_runner():
 def plant(path, state):
     """A clone at path: unpushed (a commit on no remote and a stash), dirty (an untracked file) or pushed (clean)."""
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    env = {"PATH": os.environ["PATH"], "HOME": str(path.parent), "GIT_CONFIG_NOSYSTEM": "1"}
+    run = lambda *a: subprocess.run([*git, *a], check=True, capture_output=True, env=env)
     if state == "pushed":
         origin = path.parent / (path.name + ".origin")
-        subprocess.run([*git, "init", "-q", "--bare", origin], check=True)
-        subprocess.run([*git, "clone", "-q", origin, path], check=True, capture_output=True)
-        subprocess.run([*git, "-C", path, "commit", "-q", "--allow-empty", "-m", "a"], check=True)
-        subprocess.run([*git, "-C", path, "push", "-q", "origin", "HEAD"], check=True)
+        run("init", "-q", "--bare", origin)
+        run("clone", "-q", origin, path)
+        run("-C", path, "commit", "-q", "--allow-empty", "-m", "a")
+        run("-C", path, "push", "-q", "origin", "HEAD")
         return
-    path.mkdir(parents=True, exist_ok=True)
-    subprocess.run([*git, "init", "-q", path], check=True)
+    path.mkdir(exist_ok=True)
+    run("init", "-q", path)
     (path / "f").write_text("a\n")
     if state == "dirty":
         return
-    subprocess.run([*git, "-C", path, "add", "f"], check=True)
-    subprocess.run([*git, "-C", path, "commit", "-q", "-m", "a"], check=True)
+    run("-C", path, "add", "f")
+    run("-C", path, "commit", "-q", "-m", "a")
     (path / "f").write_text("b\n")
-    subprocess.run([*git, "-C", path, "stash", "-q"], check=True)
+    run("-C", path, "stash", "-q")
 
 
 def unpushed(r):
@@ -1585,19 +1589,33 @@ SCAN_SHAPES = [
     ("unreadable dir under ~/.cache", lambda h, o: ((h / ".cache/locked").mkdir(parents=True), (h / ".cache/locked").chmod(0)), []),
     ("unreadable dir in a work dir", lambda h, o: ((h / "work/locked").mkdir(parents=True), (h / "work/locked").chmod(0)), ["paths under the home cannot be read"]),
     ("unpushed repo in ~/attempts", lambda h, o: plant(h / "attempts/x/work", "unpushed"), []),
+    ("unpushed repo under ~/.cache/uv", lambda h, o: plant(h / ".cache/uv/r", "unpushed"), []),
+    ("unpushed repo under ~/.cache/wt", lambda h, o: plant(h / ".cache/wt/r", "unpushed"), unpushed("./.cache/wt/r")),
+    ("dirty repo under ~/.cache/wt", lambda h, o: plant(h / ".cache/wt/d", "dirty"), ["./.cache/wt/d: uncommitted changes or an unreadable repository"]),
+    ("~/.cache/wt itself a repo", lambda h, o: plant(h / ".cache/wt", "unpushed"), unpushed("./.cache/wt")),
+    ("~/.cache/wtx, a name ~/.cache/wt prefixes", lambda h, o: plant(h / ".cache/wtx/r", "unpushed"), []),
+    ("~/.cache/wt a link to a dir holding a repo", lambda h, o: (plant(o / "r", "unpushed"), (h / ".cache").mkdir(), (h / ".cache/wt").symlink_to(o)), []),
+    ("~/.cache a link to a dir whose wt holds a repo", lambda h, o: (plant(o / "wt/r", "unpushed"), (h / ".cache").symlink_to(o)), unpushed("./.cache/wt/r")),
+    ("unreadable dir under ~/.cache/wt", lambda h, o: ((h / ".cache/wt/locked").mkdir(parents=True), (h / ".cache/wt/locked").chmod(0)), ["paths under the home cannot be read"]),
 ]
+LOCKED = (".cache/locked", ".cache/wt/locked", "work/locked")
 
 
 def check_reset_scan(got):
     """Runs dev-env-reset@'s guest scan, as the unit carries it, on each planted home with a slot's scratch dirs."""
-    scratches = got.get("scratches", [])
-    check(scratches == [[["attempts", ".cache"]] * 4] * 2,
-          f"every slot of acer and msi skips ~/attempts and ~/.cache in its reset's unpushed-work scan ({scratches})")
-    m = re.search(r"/bin/bash -c '(.*?)' bash \"\$\{scratch\[@\]\}\"", got.get("reset", ""), re.S)
-    if not m or not scratches:
-        check(False, "the reset's guest scan is found in dev-env-reset@'s script")
+    scratches, script = got.get("scratches", []), got.get("reset", "")
+    want = {"scratch": ["attempts", ".cache"], "scratchChecked": [".cache/wt"]}
+    check(scratches == [[want] * 4] * 2,
+          f"every slot of acer and msi skips ~/attempts and ~/.cache but ~/.cache/wt in its reset's unpushed-work scan ({scratches})")
+    line = re.search(r"^\s*pool1\) scratch=\((.*?)\)(?: checked=\((.*?)\))? ;;$", script, re.M)
+    lists = line and {"scratch": shlex.split(line[1]), "scratchChecked": shlex.split(line[2] or "")}
+    check(lists == want, f"dev-env-reset@ hands pool1's scan its scratch and checked paths ({line and line[0]})")
+    m = re.search(r"/bin/bash -c '(.*?)' bash \"\$\{scratch\[@\]\}\" -- \"\$\{checked\[@\]\}\"", script, re.S)
+    tools = {t: shutil.which(t) for t in ("git", "find")}
+    if not m or not lists or None in tools.values():
+        check(False, f"the reset's guest scan is found in dev-env-reset@'s script, and git and find on PATH ({bool(m)}, {tools})")
         return
-    body = re.sub(r"/nix/store/[^/' ]+/bin/(git|find)", lambda t: shutil.which(t[1]), m[1])
+    body = re.sub(r"/nix/store/[^/' ]+/bin/(git|find)", lambda t: tools[t[1]], m[1])
     for shape, setup, want in SCAN_SHAPES:
         if "unreadable" in shape and os.geteuid() == 0:
             print(f"SKIP: {shape}: root reads a mode 000 directory")
@@ -1606,9 +1624,9 @@ def check_reset_scan(got):
             h, o = pathlib.Path(tmp, "home"), pathlib.Path(tmp, "out")
             h.mkdir(), o.mkdir()
             setup(h, o)
-            out = subprocess.run(["bash", "-c", body, "bash", *scratches[0][0]], cwd=h, capture_output=True, text=True,
+            out = subprocess.run(["bash", "-c", body, "bash", *lists["scratch"], "--", *lists["scratchChecked"]], cwd=h, capture_output=True, text=True,
                                  env={"PATH": os.environ["PATH"], "HOME": str(h), "GIT_CONFIG_NOSYSTEM": "1"})
-            for d in (h / ".cache/locked", h / "work/locked"):
+            for d in (h / p for p in LOCKED):
                 if d.exists():
                     d.chmod(0o700)
         got_lines = sorted(out.stdout.splitlines())
