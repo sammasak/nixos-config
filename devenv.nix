@@ -459,11 +459,9 @@ let
         fi
       '';
 
-  # light_held CMD...: CMD under the light-work lane (#827) where the host has one and no caller holds it
-  # (WORK_LOCKS_HELD), the lock this shell's and closed in CMD as flock -o would. light_wait is the seconds waited for it
-  # (0 with no lock file, unknown under a caller's hold: not measured here) and light_run CMD's, for a step's record.
-  # Within 900 s, except for the scheduled gate, which waits as long as the holds take rather than go red on a slot's (a
-  # slot's own evaluations wait out its scheduled-gate.lock first: modules/workers/execution-pool.nix).
+  # light_held CMD...: CMD under the light-work lane where there is one and no caller holds it (WORK_LOCKS_HELD),
+  # closed in CMD as flock -o would, within 900 s (the scheduled gate: no cap, never red on a slot's hold). light_wait
+  # and light_run: its wait (0 with no lock file, unknown under a caller's hold) and CMD's seconds, for a step's record.
   lightHeld = ''
     light_held() {
       local fd="" rc=0 t=$SECONDS cap=(-w 900)

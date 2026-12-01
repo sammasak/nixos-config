@@ -228,8 +228,8 @@ lock file (`devenv.lock` beside `flake.lock`) to bump in step.
 ## Worked plan B: the exec-pool family, one later move
 
 These five units go together because they call each other: exec-pool's lane wrappers write platform records,
-guest-records ships the spool platform-record writes, the push filter reads the pool's slot list, and the lane wrappers
-wait on the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #295, comment
+guest-records ships the spool platform-record writes, the push filter reads the pool's slot list, and the runner
+reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #295, comment
 7279500797, except the family totals, counted here the same way.
 
 | Unit | Moves | Module options | Stays here | Lines | PRs | Both |
@@ -276,7 +276,7 @@ What the first movers are consumed by:
 | Unit | Repos | Hosts |
 |---|---|---|
 | heavy-lock (the program) | 1, nixos-config: `devenv.nix` (two gate tasks and a test) and `scripts/drv_parity.py`. factum's dogfood and evidence-matrix scripts only tell the reader to run them under the heavy-work lock. | 0 of 6: it is in no toplevel's closure |
-| the lock lanes (`work-locks.nix`) | nixos-config (heavy-lock, the lane wrappers, exec-pool's runner, which waits on `scheduled-gate.lock`, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
+| the lock lanes (`work-locks.nix`) | nixos-config (heavy-lock, the lane wrappers, exec-pool's runner, which reads `scheduled-gate.lock` to claim on fewer slots, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
 | scheduled-gate | 1, nixos-config, the repository it gates | 1: acer |
 | platform-record | 1, nixos-config (`devenv.nix`, the workers, the lane wrappers, `coordinator-wakeup.nix`, two gate scripts). devenv-platform's pi-offload README uses it when it is on PATH. | 4: lenovo (the coordinator's delivery record), acer, msi and asus (the workers' records) |
 
