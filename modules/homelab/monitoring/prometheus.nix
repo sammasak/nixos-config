@@ -12,8 +12,7 @@
 let
   inherit (config.sam.fleet) hosts listeners;
   cfg = config.services.prometheus;
-  domain = "sammasak.dev";
-  siteUrl = name: "https://${name}.${domain}";
+  siteUrl = name: "https://${name}.${config.sam.fleet.domain}";
   me = config.networking.hostName;
   address = hosts.${me}.address;
   at = port: "${address}:${toString port}";
@@ -58,30 +57,49 @@ let
       }
       // lib.optionalAttrs h.sleeps { sleeps = "true"; };
     }) (lib.filterAttrs (name: _: listeners ? "${job}-${name}") hs);
-  rulesDir = builtins.readDir ./rules;
-  plainRuleFiles = lib.mapAttrsToList (f: _: ./rules + "/${f}") (
-    lib.filterAttrs (
-      f: type:
-      type == "regular" && lib.hasSuffix ".yaml" f && !(rulesDir ? "${lib.removeSuffix ".yaml" f}.nix")
-    ) rulesDir
-  );
+  plainYaml =
+    dir:
+    let
+      files = builtins.readDir dir;
+    in
+    lib.mapAttrsToList (f: _: dir + "/${f}") (
+      lib.filterAttrs (
+        f: type:
+        type == "regular" && lib.hasSuffix ".yaml" f && !(files ? "${lib.removeSuffix ".yaml" f}.nix")
+      ) files
+    );
   blackbox = cfg.exporters.blackbox;
   # the public names as a browser reaches them, through Caddy on acer. Authentik's Postgres has no exporter, so a
   # dead Postgres shows as AppDown on auth.
-  probes = {
-    https_2xx = [
-      (siteUrl "auth")
-      (siteUrl "grafana")
-      "${siteUrl "ntfy"}/v1/health"
-      (siteUrl "herman")
-    ];
+  probeExceptions = {
+    ntfy.path = "/v1/health";
     # the ingress serves /v1 alone, behind a project key
-    https_2xx_401 = [ "${siteUrl "llm-gateway"}/v1/models" ];
+    llm-gateway = {
+      path = "/v1/models";
+      module = "https_2xx_401";
+    };
     # forward auth sends a browser without a session to Authentik
-    https_302_auth = [ (siteUrl "chat") ];
+    chat.module = "https_302_auth";
     # Caddy admits black-pi; without a bearer token Alloy refuses
-    https_401_405 = [ "${siteUrl "otlp"}/v1/logs" ];
+    otlp = {
+      path = "/v1/logs";
+      module = "https_401_405";
+    };
   };
+  probes = lib.mapAttrs (_: map (p: p.target)) (
+    lib.groupBy (p: p.module) (
+      map (
+        s:
+        let
+          e = probeExceptions.${s} or { };
+        in
+        {
+          module = e.module or "https_2xx";
+          target = siteUrl s + e.path or "";
+        }
+      ) config.sam.fleet.sites
+    )
+  );
   probeJob = job_name: static_configs: {
     inherit job_name static_configs;
     metrics_path = "/probe";
@@ -132,8 +150,7 @@ let
   };
 in
 {
-  options.homelab.monitoring.server.enable =
-    lib.mkEnableOption "the fleet's Prometheus, Alertmanager and Grafana on this host";
+  imports = [ ./server.nix ];
 
   config = lib.mkIf config.homelab.monitoring.server.enable {
     services.prometheus.exporters.blackbox = {
@@ -219,7 +236,8 @@ in
         storage.tsdb.out_of_order_time_window = "1m";
         # interpolated, not toString: the store copies are promtool's inputs
         rule_files = map (f: "${f}") (
-          plainRuleFiles
+          plainYaml ./rules/upstream
+          ++ plainYaml ./rules
           ++ [
             (import ./rules/homelab.nix { inherit lib hosts; }).file
             llmBench
@@ -331,6 +349,10 @@ in
 
     assertions = [
       {
+        assertion = lib.subtractLists config.sam.fleet.sites (lib.attrNames probeExceptions) == [ ];
+        message = "modules/homelab/monitoring/prometheus.nix: probeExceptions names ${toString (lib.subtractLists config.sam.fleet.sites (lib.attrNames probeExceptions))}, which sam.fleet.sites does not list.";
+      }
+      {
         assertion =
           let
             c = builtins.fromJSON (builtins.unsafeDiscardStringContext config.services.prometheus.configText);
@@ -358,7 +380,7 @@ in
               ]
             ) == [ ]
           ) c.scrape_configs;
-        message = "modules/homelab/monitoring/prometheus.nix: rules/prometheus.yaml leaves out the remote-write, service-discovery and target, label and body-size limit alerts; with remote_write, a discovered target or such a limit, add them back.";
+        message = "modules/homelab/monitoring/prometheus.nix: rules/upstream/prometheus.yaml leaves out the remote-write, service-discovery and target, label and body-size limit alerts; with remote_write, a discovered target or such a limit, add them back.";
       }
       {
         assertion =
