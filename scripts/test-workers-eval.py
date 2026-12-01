@@ -69,7 +69,7 @@ ASSERTED = [
     ("subnet on an interface", '{ networking.interfaces.eth0.ipv4.addresses = [ { address = "10.233.7.1"; prefixLength = 24; } ]; }', "10.233.0.0/16 holds an address of this host (10.233.7.1)"),
     ("retired and declared", '{ services.devEnvironments.retired = [ "ok" ]; }', "retired: ok is also declared in instances"),
     ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
-    ("agent started by an interpreter", '{ services.devEnvironments.agents.aider.command = [ "/usr/bin/python3" "-m" "aider" ]; }', "agents.aider.command: a reset refuses while"),
+    ("agent started by an interpreter", '{ services.devEnvironments.agents.aider.command = [ "/usr/bin/python3" "-m" "aider" ]; }', "agents.aider.command: its first element names the process a reset waits for"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
     ("no linger", "{ users.users.alice.linger = lib.mkForce false; }", "needs users.users.alice.linger = true"),
@@ -908,6 +908,8 @@ def check_busy_agents():
     for argv, want in BUSY_SHAPES:
         got = subprocess.run(["bash", "-c", test, *argv], capture_output=True, text=True).stdout.strip() == "busy"
         check(got == want, f"a reset {'refuses' if want else 'proceeds'} while {argv} runs in the guest ({m[1]})")
+
+
 ACT = "{ inherit (sys.config.services.devEnvironments) stateDir; text = sys.config.system.activationScripts.devEnvironments.text; }"
 RETIRED = '{ services.devEnvironments.retired = [ "gone" "live" "link" ]; }'
 PAUSED_ONE = '{ services.devEnvironments.instances.idle.paused = true; }'
@@ -980,6 +982,11 @@ def check_activation():
             rc2, tree2, err2 = run("fresh")
             check(rc2 == 0 and tree2 == tree, f"a second activation changes nothing and exits 0 (rc {rc2}, {err2.strip()[-300:]})")
             after = (kh.stat().st_ino, kh.read_text())
+            stale = state / "files" / ".known_hosts.Stale1"
+            stale.write_text("killed run")
+            rc4, tree4, err4 = run("fresh")
+            check(rc4 == 0 and not stale.exists() and tree4 == tree,
+                  f"a prepare that holds the lock removes a temporary known_hosts a killed run left (rc {rc4}, {stale.exists()}, {err4.strip()[-200:]})")
             check(after[0] != before[0] and after[1] == before[1] and after[1].startswith("environments.box ssh-ed25519 "),
                   f"activation replaces known_hosts by a rename, never truncating the file another slot's ssh reads ({before} to {after})")
             # dirs that exist are left as they are: owner, mode and the block their home was made in

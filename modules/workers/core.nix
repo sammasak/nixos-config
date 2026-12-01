@@ -189,10 +189,13 @@ let
   prepareDirs = ''
     install -d -m 0711 "$d"
     exec {prepareLock}>"$d/.prepare.lock"
-    ${pkgs.util-linux}/bin/flock -w 120 "$prepareLock" || echo "dev-env: another prepare held its lock for 120 s; going on" >&2
+    if ${pkgs.util-linux}/bin/flock -w 120 "$prepareLock"; then
+      rm -f "$d"/.known_hosts.*
+    else
+      echo "dev-env: another prepare held its lock for 120 s; going on" >&2
+    fi
     install -d -m 0700 -o ${user} -g ${group} "$d/.nix-cache"
     [[ -e $d/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/ssh_host_ed25519_key"
-    rm -f "$d"/.known_hosts.*
     kh=$(mktemp "$d/.known_hosts.XXXXXX") || echo "dev-env: cannot write a new $d/known_hosts; the old one stays" >&2
     echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$kh"
     ${lib.concatMapStrings (
@@ -1445,7 +1448,7 @@ in
               "python3"
               "nix"
             ];
-          message = "${p}.agents.${n}.command: a reset refuses while a process of its first element's name runs, so it starts the agent's own program, not ${lib.head a.command}.";
+          message = "${p}.agents.${n}.command: its first element names the process a reset waits for, so it must be the agent's own program, not ${lib.head a.command}.";
         }) cfg.agents
         ++ lib.concatMap (
           w:
