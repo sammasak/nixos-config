@@ -534,7 +534,8 @@ def main():
     order = [host_name[n] for n in sorted(nodes)]
     unpin = (f"modules/core/ssh-known-hosts.nix pins {' '.join(sorted(set(names) - {'asus-b460m'}))}, not the deploy nodes"
              f" of flake-modules/hosts.nix ({' '.join(order)}): another module replaced programs.ssh.knownHosts.")
-    uncache = "modules/core/store-cache.nix: black-pi serves a store cache, so its public key belongs in caches there."
+    uncache = ("modules/core/store-cache.nix: sam.storeCache.enable is true on black-pi, so "
+               "sam.fleet.hosts.black-pi.storeCacheKey must be its key (modules/core/fleet.nix).")
     F = P["failing"]
     check(unpin not in F["lenovo"] and uncache not in F["lenovo"], "lenovo fails neither fleet-list assertion")
     check(unpin in F["unpinned"], f"seeded: lenovo without asus-b460m's pin fails the deploy-node assertion ({F['unpinned']})")

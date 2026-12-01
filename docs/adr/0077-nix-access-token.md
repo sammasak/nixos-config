@@ -1,4 +1,4 @@
-# 0076: nix reads its access token from a sops secret, softly
+# 0077: nix reads its access token from a sops secret, softly
 
 ## Context
 

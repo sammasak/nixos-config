@@ -1,4 +1,4 @@
-# 0068: `sam.desktop.enable` is the one desktop signal
+# 0069: `sam.desktop.enable` is the one desktop signal
 
 ## Context
 

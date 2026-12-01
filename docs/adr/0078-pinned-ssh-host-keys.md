@@ -1,4 +1,4 @@
-# 0077: SSH host keys are pinned, never trusted on first use
+# 0078: SSH host keys are pinned, never trusted on first use
 
 ## Context
 

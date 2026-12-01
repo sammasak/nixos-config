@@ -1,4 +1,4 @@
-# 0072: A configuration that borrows a window host's name may turn its power units off
+# 0073: A configuration that borrows a window host's name may turn its power units off
 
 ## Context
 

@@ -1,4 +1,4 @@
-# 0078: SSH keeps a GitHub push connection alive
+# 0079: SSH keeps a GitHub push connection alive
 
 ## Context
 

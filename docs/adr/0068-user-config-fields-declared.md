@@ -1,4 +1,4 @@
-# 0067: Fields of the user config are declared in the profile
+# 0068: Fields of the user config are declared in the profile
 
 ## Context
 

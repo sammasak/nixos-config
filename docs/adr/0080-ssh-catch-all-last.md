@@ -1,4 +1,4 @@
-# 0079: The ssh catch-all comes after per-host exceptions
+# 0080: The ssh catch-all comes after per-host exceptions
 
 ## Context
 

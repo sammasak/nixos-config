@@ -1,4 +1,4 @@
-# 0075: Host secrets stay at sops-nix's default paths
+# 0076: Host secrets stay at sops-nix's default paths
 
 ## Context
 
