@@ -20,7 +20,7 @@ in
         "generic"
       ];
       default = "generic";
-      description = "Hardware platform for fan control";
+      description = "Fan control: `thinkpad` runs thinkfan over thinkpad_acpi with fan_control=1, `generic` runs thermald.";
     };
 
     energyPerformancePreference = lib.mkOption {
@@ -35,7 +35,8 @@ in
       description = ''
         Intel HWP Energy Performance Preference (EPP). Controls the bias between
         performance and power savings within the current governor constraints.
-        "balance_power" reduces idle frequency further without impacting throughput.
+        "balance_power" reduces idle frequency further without impacting throughput. Applied once at boot by
+        cpu-power-tuning; a desktop that activates power-profiles-daemon over D-Bus writes its profile's EPP instead.
       '';
     };
   };
@@ -92,54 +93,21 @@ in
         }
       ];
 
-      # [ level low high ]: level 0 = fan off, 7 = max, "level full-speed" = the unregulated maximum.
-      levels = [
-        [
-          0
-          0
-          60
-        ]
-        [
-          1
-          57
-          65
-        ]
-        [
-          2
-          62
-          70
-        ]
-        [
-          3
-          67
-          75
-        ]
-        [
-          4
-          72
-          80
-        ]
-        [
-          5
-          77
-          85
-        ]
-        [
-          6
-          82
-          90
-        ]
-        [
-          7
-          87
-          95
-        ]
-        [
-          "level full-speed"
-          93
-          32767
-        ]
-      ];
+      # https://github.com/vmatare/thinkfan/blob/master/examples/thinkfan.yaml
+      # [ level low high ]: level 0 = fan off, 7 = max, then "level full-speed", the unregulated maximum.
+      levels =
+        lib.genList (level: [
+          level
+          (if level == 0 then 0 else 52 + 5 * level)
+          (60 + 5 * level)
+        ]) 8
+        ++ [
+          [
+            "level full-speed"
+            93
+            32767
+          ]
+        ];
     };
 
     boot.kernelModules = lib.mkIf (cfg.platform == "thinkpad") [ "thinkpad_acpi" ];

@@ -641,6 +641,23 @@ let
             }
           ]
         );
+        targetHook = failing (
+          extend "asus-b460m" [ { systemd.targets.resume-sync.wantedBy = [ "sleep.target" ]; } ]
+        );
+        mountHook = failing (
+          extend "black-pi" [
+            {
+              systemd.mounts = [
+                {
+                  what = "tmpfs";
+                  where = "/run/resume-seed";
+                  type = "tmpfs";
+                  wantedBy = [ "hibernate.target" ];
+                }
+              ];
+            }
+          ]
+        );
         sleepScript = failing (
           extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
         );
