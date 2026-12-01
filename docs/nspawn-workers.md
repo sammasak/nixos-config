@@ -270,7 +270,7 @@ at runtime (`nixos:workers-eval-test` holds one case per line):
   without `pool.memory`;
 - a host interface address in `10.233.0.0/16`; a name both in `instances` and
   `retired`, or a `retired` name that is not a valid name; a `stateDir` outside
-  `/var/lib/<name>`; `blockedNetworks` without the iptables firewall backend;
+  `/var/lib/<name>`; `blockedNetworks` with `networking.nftables.flushRuleset`;
 - the user missing, its declared uid differing, no linger (the surface runs in
   its user manager), a guest module turning sshd off, a relative key or
   credential path;
@@ -382,10 +382,18 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   `i` hashed from the name (a collision fails eval); NAT for egress. DNS is
   the host's `resolv.conf` at start; the container waits up to 30 s for it to
   carry a nameserver. `services.devEnvironments.blockedNetworks` (the private
-  and link-local ranges on acer, msi and asus) drops forwarding from `ve-*` to those
-  networks and new connections from a guest to the host itself, DNS and the
-  fleet's store caches (port 5000) excepted: an environment reaches the
-  internet, not the LAN, another environment or its host.
+  and link-local ranges on acer, msi and asus) drops forwarding from every
+  `ve-*` interface to those networks and new connections from a guest to the
+  host itself, DNS and the fleet's store caches (port 5000) excepted: an
+  environment reaches the internet, not the LAN, another environment or its
+  host. The rules are the nft table `inet dev-environments`, which
+  `dev-environments-firewall.service` replaces in one transaction on start and
+  reload (a ruleset that fails to load leaves the previous one in force) and
+  destroys on stop; every instance's `container@` requires it, so restarting
+  the unit stops the running guests, as does emptying `blockedNetworks` (start
+  them after that switch): reload it instead. The host firewall's reloads do
+  not touch it. Decision and consequences:
+  `docs/adr/0067-guest-firewall-nft-table.md`.
 - Headless guest: no Herdr server, repo-sweep or flake-update timers,
   gpg-agent, dconf or guest firewall; `flake-registry` is empty and `nixpkgs`
   resolves to the store's.
