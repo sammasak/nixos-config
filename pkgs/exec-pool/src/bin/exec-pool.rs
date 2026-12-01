@@ -475,9 +475,7 @@ fn sessions(store: &mut Store, args: &Args) -> Result<(), Fail> {
 }
 
 /// What a report file records of one session: a bare `task` line (all a binary from before per-PR lines wrote), and
-/// a `task NUMBER COST` line per pull request reported, COST the `cost_usd` its line logged (`-` for none), and a
-/// `no_pr task` line once its pushed branch was reported with no pull request (task second: a binary before it reads
-/// a bare task `no_pr`, no session's).
+/// a `task NUMBER COST` line per pull request reported, COST the `cost_usd` its line logged (`-` for none).
 #[derive(Debug, Default, PartialEq)]
 struct Reported {
     bare: bool,
@@ -569,7 +567,6 @@ fn report_lines(
                 fields.insert("cost_shared_with".to_owned(), json!(earlier));
             }
         }
-        // the first, a no_pr line before it or not: a binary before per-PR lines reads the bare task as reported
         if earlier.is_empty() {
             records.push(task.to_owned());
         }
@@ -590,13 +587,8 @@ fn report_lines(
 }
 
 const NO_PR: &str = "no_pr";
-/// How long a session stays out of the pool, pushed and with no pull request, before the report flags it: a session
-/// parked for its own review or gate opens its pull request within this.
 const NO_PR_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_mins(30);
 
-/// The report's line for a session out of the pool since over [`NO_PR_AFTER`] at `now` whose branch the task pushed
-/// (its head recorded) and `pulls` lists no pull request of, open, merged or closed: its summary with `pr` null and
-/// `reason` `no_pr`, once. A session that pushed nothing gets none: a read-only brief opens no pull request.
 fn no_pr_line(
     summary: &Value,
     pulls: &[Value],
@@ -1305,13 +1297,11 @@ mod tests {
         assert_eq!(file, "cli-9\ncli-9 5 -\ncli-9 6 -\n");
     }
 
-    /// A session's summary as the queue gives it, `minutes` after it last changed state at the report's `now`.
     fn finished(task: &str, state: &str, minutes: i64, head: Option<&str>) -> Value {
         let now: jiff::Timestamp = NOW.parse().unwrap();
         let at = now
             .checked_sub(jiff::SignedDuration::from_mins(minutes))
             .unwrap();
-        // as to_jsonb renders a timestamptz
         let changed_at = at.display_with_offset(jiff::tz::Offset::UTC).to_string();
         json!({"task": task, "state": state, "cost_usd": 1.25, "head": head, "changed_at": changed_at})
     }
@@ -1337,7 +1327,6 @@ mod tests {
             assert_eq!(report("", &s, &[]).0.len(), 1, "{state}");
         }
 
-        // its pull request merging later logs the merged line, priced in full: the no_pr line was no pull request
         let pr = merged_pull(901, "aa");
         let (merged, file) = report(&file, &summary, std::slice::from_ref(&pr));
         assert_eq!(merged.len(), 1);
