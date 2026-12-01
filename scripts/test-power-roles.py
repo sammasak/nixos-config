@@ -5,7 +5,8 @@ sam.noSuspend (modules/core/no-suspend.nix): every host with a role that never s
 runtime-host) refuses suspend and hibernation in sleep.conf, which implies no hybrid sleep or suspend-then-hibernate;
 any other host keeps systemd's defaults. Its assertion refuses what a module outside nixpkgs hangs off a sleep target,
 where it would never run: the wantedBy, requiredBy or upheldBy of a service, socket, timer, path, target, slice, mount,
-automount or systemd.units entry (plain, or behind mkIf, mkAfter or mkMerge), a sleep target's wants, requires or
+automount or systemd.units entry, merged as the module system merges it (behind mkIf, mkAfter or mkMerge, on the
+entry or on a field; one behind mkIf false is not defined), a sleep target's wants, requires or
 upholds, a systemd/system-sleep script or the whole directory, and resumeCommands. Each kind is seeded. nixpkgs' own
 hooks are not counted, even on a unit a repo module touches (thinkfan-sleep on lenovo), nor is powerDownCommands, which
 also runs at shutdown, nor the [Install] section of a systemd.packages unit, which NixOS does not link.
@@ -70,12 +71,14 @@ for seed, unit in [("service", "resume-hook.service"), ("wrappedTimer", "resume-
                    ("unitsEdge", "resume-unit.service"), ("targetHook", "resume-sync.target"),
                    ("mountHook", "the mount on /run/resume-seed"),
                    ("mountWrapped", "the mount on /run/resume-wrapped"),
+                   ("mountElementWrapped", "the mount on /run/resume-element"),
                    ("sleepDir", "environment.etc.systemd/system-sleep."), ("targetWants", "suspend.target"),
                    ("sleepScript", "systemd/system-sleep/resume-script"),
                    ("resumeCommands", "powerManagement.resumeCommands")]:
     check(any("sam.noSuspend" in m and unit in m for m in S[seed]), f"seeded {seed}: {unit} fails ({S[seed]})")
 for seed, what in [("upstreamHookTouched", "a repo setting on nixpkgs' thinkfan-sleep"),
                    ("upstreamResume", "a resumeCommands defined inside nixpkgs"),
+                   ("sleepScriptOff", "a system-sleep script and a mount behind mkIf false"),
                    ("shutdownHook", "powerDownCommands, which also runs at shutdown")]:
     hits = [m for m in S[seed] if "sam.noSuspend" in m]
     check(hits == [], f"seeded: {what} does not fail ({hits})")

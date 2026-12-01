@@ -686,6 +686,41 @@ let
             )
           ]
         );
+        mountElementWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.mounts = [
+                  (lib.mkIf true {
+                    what = "tmpfs";
+                    where = lib.mkDefault "/run/resume-element";
+                    type = "tmpfs";
+                    requiredBy = [ "hybrid-sleep.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
+        sleepScriptOff = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                environment.etc."systemd/system-sleep/resume-off" = lib.mkIf false { text = "true"; };
+                systemd.mounts = [
+                  (lib.mkIf false {
+                    what = "tmpfs";
+                    where = "/run/resume-off";
+                    type = "tmpfs";
+                    wantedBy = [ "suspend.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
         sleepDir = failing (extend "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]);
         sleepScript = failing (
           extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
