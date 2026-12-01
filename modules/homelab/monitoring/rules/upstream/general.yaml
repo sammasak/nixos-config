@@ -5,7 +5,7 @@
 # Each alert's query (docs/alert-runbooks.md) is a copy of its expr, TargetDown's aside: change both.
 # TargetDown leaves out the targets of a node off as planned (homelab:node:off_as_planned, homelab.yaml), which
 # upstream's does not: a sleeping host powered off at night is not a target down.
-# InsideNameDown is this repo's: black-pi's inside-names probe (prometheus.nix), one per listener it may reach.
+# InsideNameDown is this repo's: black-pi's inside-names probe (modules/homelab/monitoring/blackbox.nix), one per listener it may reach.
 groups:
   - name: general.rules
     rules:
