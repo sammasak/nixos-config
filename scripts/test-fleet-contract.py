@@ -91,8 +91,10 @@ F = P["failing"]
 check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
 check(any("The option definition `homelab.ntfy.port' in" in m and "Read sam.fleet.ntfy.port" in m for m in F["ntfyPort"]),
       f"seeded: homelab.ntfy.port = 2587 on lenovo fails ({F['ntfyPort']})")
-check(any("homelab.loki.port 3101 is not sam.fleet.loki.port" in m for m in F["lokiPort"]),
-      f"seeded: homelab.loki.port = 3101 on black-pi fails ({F['lokiPort']})")
+check(any("modules/homelab/edge.nix serves" in m and "but sam.fleet.sites is" in m for m in F["siteUnlisted"]),
+      f"seeded: sam.fleet.sites without herman on acer fails edge.nix ({F['siteUnlisted']})")
+check(any("probeExceptions names ntfy, which sam.fleet.sites does not list" in m for m in F["probeExceptionUnlisted"]),
+      f"seeded: sam.fleet.sites without ntfy on black-pi fails prometheus.nix ({F['probeExceptionUnlisted']})")
 
 # Every host's rendered rules, read here without the Nix check (modules/core/network.nix): per listener port the
 # accepted sources are its callers' addresses, once each; every other accepting line is loopback or a lan public entry.

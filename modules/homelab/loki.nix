@@ -12,6 +12,7 @@
 }:
 let
   cfg = config.homelab.loki;
+  inherit (config.sam.fleet.loki) port;
   dataDir = config.services.loki.dataDir;
   retentionHours =
     let
@@ -44,12 +45,6 @@ in
         the firewall's trusted interfaces (tailscale0 where it runs) whatever sam.fleet.loki.from says.
       '';
     };
-    port = lib.mkOption {
-      type = lib.types.port;
-      default = config.sam.fleet.loki.port;
-      defaultText = lib.literalExpression "config.sam.fleet.loki.port";
-      description = "Loki's HTTP listen port, opened to sam.fleet.loki.from only and probed for /ready at start.";
-    };
     retention = lib.mkOption {
       type = lib.types.strMatching "[0-9]+[hdw]";
       default = "72h";
@@ -63,11 +58,6 @@ in
 
   config = lib.mkIf cfg.enable {
     assertions = [
-      {
-        # the collectors, pi-offload and alloy-otlp push to sam.fleet.loki.url
-        assertion = cfg.port == config.sam.fleet.loki.port;
-        message = "homelab.loki.port ${toString cfg.port} is not sam.fleet.loki.port ${toString config.sam.fleet.loki.port}: every pusher would miss Loki.";
-      }
       {
         assertion = served -> !lib.hasPrefix "127." cfg.listenAddress;
         message = "homelab.loki: sam.fleet.loki is served here, but listenAddress ${cfg.listenAddress} is loopback, so nothing the firewall admits can reach Loki.";
@@ -113,7 +103,7 @@ in
         analytics.reporting_enabled = false;
         server = {
           http_listen_address = cfg.listenAddress;
-          http_listen_port = cfg.port;
+          http_listen_port = port;
           grpc_listen_address = "127.0.0.1";
           grpc_listen_port = 9095;
           http_server_read_timeout = "600s";
@@ -206,7 +196,7 @@ in
       environment.GOMEMLIMIT = "900MiB";
       serviceConfig = {
         # /ready waits out the WAL replay and the ingester's 15 s join; local only, like the collector's probe
-        ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 90 --retry-delay 2 --retry-all-errors --retry-max-time ${toString probeBudget} http://${probeHost}:${toString cfg.port}/ready";
+        ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 90 --retry-delay 2 --retry-all-errors --retry-max-time ${toString probeBudget} http://${probeHost}:${toString port}/ready";
         TimeoutStartSec = 210;
         TimeoutStopSec = 90;
         RestartSec = 30;
