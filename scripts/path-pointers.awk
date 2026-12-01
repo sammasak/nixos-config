@@ -1,6 +1,6 @@
-# Path pointers that resolve to no tracked file, for nix-comment-lint.sh. Input: `file:line:text` lines; the tracked
-# paths (`git ls-files`) in `-v tracked=<file>`, the allowlist (`<file> <path>` lines, `#` comments) in
-# `-v allowed=<file>`. A path resolves against the naming file's directory and each one above it, the repo root,
+# Path pointers that resolve to no tracked file, for the nixos-lint-pointers gate (devenv.nix). Input: `file:line:text`
+# lines; the tracked paths (`git ls-files`) in `-v tracked=<file>`, the allowlist (`<file> <path>` lines, `#` comments)
+# in `-v allowed=<file>`. A path resolves against the naming file's directory and each one above it, the repo root,
 # modules/ (the docs' shorthand) and secrets/ (.sops.yaml's).
 BEGIN {
   while ((getline f < tracked) > 0) {
