@@ -14,7 +14,8 @@
         "head",
         "checkout",
         "deferred_checks",
-        "wait_seconds"
+        "wait_seconds",
+        "basis"
       ]
     },
     "gate-step": {

@@ -1,7 +1,3 @@
-# The execution pool's queue (pkgs/exec-pool, docs/records/execution-pool-contract.md), homelab.execPool's `queue`
-# role: its own database and role in this host's PostgreSQL (postgresql.nix, which this import turns on), reached by
-# peer over the socket and, with remoteRunners, by another host's runner over TCP as exec_pool_runner; the schema is the
-# CLI's `migrate` at start, its metrics a minutely textfile and its backup a nightly dump.
 {
   config,
   lib,
@@ -13,11 +9,9 @@ let
   pkg = pkgs.callPackage ../../pkgs/exec-pool/package.nix { };
   queue = lib.getExe pkg;
   postgres = config.services.postgresql.package;
-  # peer: the role is the unit's user
   conninfo = "host=/run/postgresql dbname=exec_pool user=exec_pool";
   dir = "/var/lib/exec-pool-metrics";
   user = config.sam.profile.username;
-  # stdout whatever the exit code (exec_pool_queue_up 0 on a failure), and the unit fails with the CLI
   metrics = pkgs.writeShellApplication {
     name = "exec-pool-metrics";
     text = ''
@@ -62,7 +56,6 @@ in
       };
       users.groups.exec_pool = { };
       environment.systemPackages = [ pkg ];
-      # `exec-pool submit | start` refuses a repository a slot could not push to; a slot host's list must not be shorter
       environment.etc."exec-pool/repos".text = lib.concatLines cfg.repos;
 
       services.postgresql = {
@@ -74,12 +67,10 @@ in
           }
         ];
       };
-      # `exec-pool submit | status | list` for these users; a worker guest's user is added here
       homelab.postgresql.clients.exec_pool_submit = {
         database = "exec_pool";
         users = [ "lukas" ];
       };
-      # declared off too: migration 0004 grants to the role
       homelab.postgresql.remoteClients.exec_pool_runner = {
         enable = cfg.remoteRunners;
         database = "exec_pool";
@@ -91,8 +82,6 @@ in
         mode = "0400";
         restartUnits = [ "exec-pool-runner-password.service" ];
       };
-      # The role's scram verifier from the sops password. psql reads the value from the credential, so it is on no
-      # command line, and the session logs no statement: a failed ALTER would otherwise print it in the server log.
       systemd.services.exec-pool-runner-password = lib.mkIf cfg.remoteRunners {
         description = "Set the exec_pool_runner role's password";
         after = [ "postgresql-setup.service" ];
@@ -126,8 +115,6 @@ in
 
       systemd.services.exec-pool-migrate = lib.recursiveUpdate unit {
         description = "Apply the execution pool queue's schema";
-        # the target: postgresql.service is up before its ensureUsers setup has run. postgresql-setup too: a switch
-        # restarts it with no job on the target, and migration 0002 grants to the role it creates.
         after = [
           "postgresql.target"
           "postgresql-setup.service"
@@ -140,17 +127,14 @@ in
         serviceConfig = {
           RemainAfterExit = true;
           ExecStart = "${queue} migrate";
-          # a held lock would otherwise stall the activation that starts it
           TimeoutStartSec = 60;
         };
       };
 
       services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${dir}" ];
-      # before the first run: node-exporter counts a missing directory as a textfile scrape error
       systemd.tmpfiles.rules = [ "d ${dir} 0755 exec_pool exec_pool -" ];
       systemd.services.exec-pool-metrics = lib.recursiveUpdate unit {
         description = "Execution pool queue metrics, for node-exporter";
-        # a run before the schema exists would fail; a failed migrate leaves the textfile to go stale
         after = [
           "postgresql.target"
           "exec-pool-migrate.service"
@@ -167,10 +151,6 @@ in
         timerConfig.OnCalendar = "minutely";
       };
 
-      # One journal line per merged pull request of a session's branch, which the pool dashboard's merged-sessions
-      # table reads from Loki: the ids stay in the line, out of every metric label. As the owner, an exec_pool_submit
-      # client whose gh login finds the pull requests; the listing in its state directory makes each pull request one
-      # line.
       systemd.services.exec-pool-session-report = {
         description = "Log each merged pull request of an execution pool session, for the dashboard";
         after = [
@@ -190,8 +170,6 @@ in
           User = user;
           ExecStart = "${lib.getExe' pkg "exec-pool"} sessions --limit 200 --report /var/lib/exec-pool-session-report/reported";
           StateDirectory = "exec-pool-session-report";
-          # one gh call per out-of-pool session of the 200, reported ones too; even at 0.77 s a call (the median gap
-          # between report lines, an upper bound) 200 take about 155 s, under a third; a stalled gh call eats it all
           TimeoutStartSec = 600;
           MemoryMax = "64M";
           Nice = 10;
@@ -209,8 +187,6 @@ in
         };
       };
 
-      # On-host only, like open-webui's: it guards against a bad write or migration, not a dead disk; lenovo pulls
-      # Authentik's dump alone (authentik-offhost.nix).
       homelab.backupMetrics.jobs.exec-pool-backup = "archive_list";
       systemd.services.exec-pool-backup = lib.recursiveUpdate unit {
         description = "Dump the execution pool queue's database";

@@ -324,7 +324,7 @@ in
                 lan = mkOption {
                   type = types.bool;
                   default = false;
-                  description = "Admitted from lanCidr by a source rule its module renders, not open to any source.";
+                  description = "Admitted from lanCidr, not open to any source: the serving module lists it in sam.firewall.lanPorts and network.nix renders the source rule.";
                 };
                 why = mkOption {
                   type = types.str;
