@@ -103,8 +103,8 @@ Three drives run under #295:
   hack gets an issue (label `comment-excuse`); a decision record moves to `docs/adr/`. The central lint is merged in
   devenv-platform (#173: `platform.commentBan`, a git hook and a task, with the estimate command) and the
   `/delete-comment` skill is aligned with it (skills#199). The ban is not yet enabled in nixos-config: that is the
-  enabling PR (row 5). nixos-config held 4424 comment lines at `61348304`; 4152 remain after #1077 and #1084 (#1060's
-  table).
+  enabling PR (row 5). nixos-config held 4424 comment lines at `61348304`; 4152 remain once #1084 merges (#1084's
+  estimate table, and #1060's comment 7304467726 of 1 Dec 07:46 UTC).
 - **Deglue** ([#1061](https://github.com/sammasak/nixos-config/issues/1061); owner, 30 Nov): unnecessary Bash and
   Python glue, imperative configuration, duplication and workarounds go, replaced by upstream modules, typed options
   and systemd primitives. The inventory (39 rows) expects about 4,400 lines removed; about 27,000 lines of apps
@@ -120,9 +120,9 @@ Next, in order:
 |---|-------------|-----------|
 | 0 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed, with [#826](https://github.com/sammasak/nixos-config/issues/826) (RetroDueStepFailsRepeat): the full gate on `e5181fe0` (acer, 09:39 to 10:27 CET, 48 min) was red on one step, `workers-eval-test`. Cause: #1032's acer openai row expects 503, but the test's local Caddy read acer's own Codex login and answered 200. #1094 (merged 11:17 CET) points the test at an empty login directory; #1078 keeps a red step's line in the journal. The scheduled run started at 11:20 CET (head not read) | a scheduled run on main green, `workers-eval-test` included; then close both |
 | 1 | [#1090](https://github.com/sammasak/nixos-config/issues/1090) a guest's user manager (user@1000) killed for memory is never restarted, and the next host deploy fails at container reload and rolls back (acer pool1 and pool4: failed deploys at 08:45 and 08:47 CET on 1 Dec; worked around by starting user@1000 by hand). A session is on it | the fix in modules/workers merged, upstream systemd directives first, with a test that kills the user manager in a guest and reloads the container; acer and msi deployed with it |
-| 2 | [#1093](https://github.com/sammasak/nixos-config/issues/1093) four of eight slots quarantined (acer pool1 and pool4, msi pool3 and pool4): the reset's unpushed-work scan reads uv's cache checkout as unpushed work. Fix [#1096](https://github.com/sammasak/nixos-config/pull/1096), graded 9/10 on `ffa26940` | #1096 merged and deployed to acer and msi; each slot released by removing its quarantine marker and one reset that succeeds |
+| 2 | [#1093](https://github.com/sammasak/nixos-config/issues/1093) four of eight slots quarantined (acer pool1 and pool4, msi pool3 and pool4): the reset's unpushed-work scan reads uv's cache checkout as unpushed work. Fix [#1096](https://github.com/sammasak/nixos-config/pull/1096), head `ffa26940`: 9/10 at 10:49 UTC, then 8/10 at 10:53 UTC on the same head (blocking: its body's per-slot release status; non-blocking: `~/.cache/wt` worktrees are now skipped by the scan, to be filed as an issue) | #1096 at an independent 9/10 on its head, merged and deployed to acer and msi; each slot still quarantined released by removing its marker and one reset that succeeds |
 | 3 | Owed deploys (details under Hosts and deploys): lenovo #1073, #1080 and #1087; asus #1080 | lenovo deployed with dry-activate first and AdGuard answering before and after, then the udev trigger and an `ethtool -k` reading; asus deployed when Paddock is idle; post-deploy readings recorded |
-| 4 | Comment ban, nixos-config PR 1 by directory: #1077 merged (modules/workers, six ADRs); part 2 [#1084](https://github.com/sammasak/nixos-config/pull/1084) modules/workers/core.nix (21 ADRs; 8/10 on `a4a285fa`, conflicting since #1086); then the other directories | each part merged at an independent 9/10; #1060's lines-shed table current |
+| 4 | Comment ban, nixos-config PR 1 by directory: #1077 merged (modules/workers, six ADRs); part 2 [#1084](https://github.com/sammasak/nixos-config/pull/1084) modules/workers/core.nix (21 ADRs; head `1e067311`, conflicting since #1086; last grade 8/10 on the earlier head `a4a285fa`, blocking: parity not stated); then the other directories | each part merged at an independent 9/10; #1060's lines-shed table current |
 | 5 | Comment ban, the enabling PR (no PR yet): bumps devenv-platform, enables `platform.commentBan` with its baseline, removes `lint_ratchet` comments mode and `nix-comment-lint.sh`, and replaces the five-kinds policy in CLAUDE.md | merged at the #295 bar; the hook refuses a new comment |
 | 6 | Comment ban, skills and devenv-platform: skills batches 1 to 4 merged (skills#200, #201, #203, #204); left: `.archived/`, `skills/`, `agents/`, `.githooks/`, `task-modules/` and the rest. [skills#205](https://github.com/sammasak/skills/issues/205): `skills:test:tasks:agent-orchestration` red on main (two dispatch fixtures cite paths outside the role's budget). devenv-platform's own sweep not started | each sweep merged; skills#205 fixed; the excuse issues below stocked |
 | 7 | Deglue (#1061), smallest risk first; merged #1064, #1068, #1070, #1071, #1080, #1087. Now [#1095](https://github.com/sammasak/nixos-config/pull/1095) row 32, the native-otel-relay config from a sops template (9/10 and 7/10 on `3f021040`). Then row 35 (Rust toolchain from the inputs), row 18 (shunt activation script, with its ShuntCollectorStale change), row 3 (`exec-pool-legacy-sessions.nix`, released on 1 Dec: the five kept trees are discardable), the glue ratchet and the `/deglue` skill | each PR merged at the #295 bar with upstream source lines, the declaration before and after, and parity; the ratchet committed; #1061's table current |
@@ -154,7 +154,8 @@ Kept beside #295 because each PR leans on them:
 End goal: Paddock on asus serves real work for the fleet's agents, and its SSD-backed MoE streaming is good enough
 to contribute upstream (vision.md, "4. Local inference that earns its place"). Fork sammasak/paddock, upstream
 truespar/paddock. Every fork PR is graded by the rubric [paddock#22](https://github.com/sammasak/paddock/issues/22);
-branches are cut from upstream main. Nothing is filed on truespar/paddock without telling the owner first.
+branches are cut from upstream main. Rule of work: nothing is filed on truespar/paddock before the owner has been
+told.
 
 State at the read time. The four strict GPU gates passed on `03338f9` (09:20 CET, 1 Dec). Track 2:
 [48](https://github.com/sammasak/paddock/pull/48) (T2-3, 9/10 on `3d26f69`, upstream-ready after a squash),
@@ -165,7 +166,7 @@ State at the read time. The four strict GPU gates passed on `03338f9` (09:20 CET
 on `7a59e06`: its GPU gate first hit an out-of-memory error in the reference arm; at the 11:18 CET rerun the host arm
 passed and the compare failed on one short prompt, so the worker sets the tolerance from measurement (head
 `ba8bfb65` at the read). Integration branch `integrate/t2-stack` takes option (a): the stack side for the disk files,
-the fork's slot-cache sizing kept. Ready to offer upstream (see Only the owner can do):
+the fork's slot-cache sizing kept. Ready to offer upstream once the owner has been told (48 too, once squashed):
 [34](https://github.com/sammasak/paddock/pull/34), [35](https://github.com/sammasak/paddock/pull/35),
 [43](https://github.com/sammasak/paddock/pull/43) and [46](https://github.com/sammasak/paddock/pull/46). Comment ban:
 estimate only (79,431 comment lines are upstream's, 115 are ours); no deletion and no ban on the fork.
@@ -344,7 +345,6 @@ acer's GitHub sidecar.
 
 ## Only the owner can do
 
-- Offering paddock PR 34, 35, 43 and 46 (and 48 once squashed) to truespar/paddock: the owner is told first.
 - #1039: giving pool slots reach to sammasak/agent-runtime is an account permission.
 - #653 slice 4: per-task tokens need a GitHub App and its key.
 - #645, #601, #474: physical (placed under Off the radar). naked-pi stays off until the owner powers it on.
