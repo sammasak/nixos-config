@@ -303,10 +303,17 @@ check(rc2 == 0 and done[f'{W}{{worker="backlog"}}'] == 0 and again[f'{W}{{worker
       f"({done}, {again})")
 units = re.search(r"services\.dev-env-records = \{(.*?)\n        \};\n", core, re.S)
 units = units.group(1) if units else ""
-check('"--metrics"' in units and 'SupplementaryGroups = [ "dev-env-records-metrics" ];' in units
+pub = re.search(r"\n  publishMetrics =\n(.*?)\n  multipliers", core, re.S)
+pub = pub.group(1) if pub else ""
+check('"${recordsState}/guest-records.prom"' in units and 'ExecStopPost = publishMetrics "guest-records.prom";' in units
       and "--collector.textfile.directory=${recordsMetrics}" in core
-      and '"d ${recordsMetrics} 0775 root dev-env-records-metrics -"' in core,
-      "the timer's run writes the textfile into node-exporter's directory for it, through its fixed group alone")
+      and '"d ${recordsMetrics} 0755 root root -"' in core and "dev-env-records-metrics" not in core.replace(
+          'recordsMetrics = "/run/dev-env-records-metrics";', "")
+      and "ReadWritePaths = [ recordsMetrics ];" not in core,
+      "the timer's run writes the textfile into its own state; only root, after it, copies it into node-exporter's directory")
+check('"+${pkgs.writeShellScript' in pub and "iflag=nofollow,nonblock,fullblock bs=1M count=1" in pub
+      and "if=${recordsState}/${file} of=${recordsMetrics}/${file}.new" in pub,
+      "root copies one fixed file, never through a link, never blocking on a FIFO, at most 1 MiB, and renames it in")
 USAGE = ["homelab_guest_memory_bytes", "homelab_guest_memory_peak_bytes", "homelab_guest_slice_memory_bytes",
          "homelab_guest_slice_memory_max_bytes"]
 check(sorted(subprocess.run([sys.executable, "-I", str(SHIPPER), "--list"], capture_output=True, text=True).stdout.split())
@@ -318,9 +325,8 @@ uu = re.search(r"\n  usageUnit =\n(.*?)\n  prepareDirs", core, re.S)
 uu = uu.group(1) if uu else ""
 check("recordsUnit names" in uu and '"--usage"' in uu and '"/sys/fs/cgroup/${slice}.slice"' in uu and '"/etc/nixos-containers"' in uu,
       "the usage unit is the shipper's own sandbox (recordsUnit), with --usage, the slice's cgroup and the containers' confs")
-check('"${recordsMetrics}/guest-usage.prom"' in uu and 'SupplementaryGroups = [ "dev-env-records-metrics" ];' in uu
-      and "ReadWritePaths = [ recordsMetrics ];" in uu,
-      "the usage unit writes its own textfile in node-exporter's directory, through the fixed group alone")
+check('"${recordsState}/guest-usage.prom"' in uu and 'ExecStopPost = publishMetrics "guest-usage.prom";' in uu,
+      "the usage unit writes its own textfile into its state, and root copies it into node-exporter's directory")
 cg, confs = tmp / "cg", tmp / "confs"
 confs.mkdir()
 SP = "/nix/store/" + "a" * 32 + "-nixos-system-acer-herman-26.11"

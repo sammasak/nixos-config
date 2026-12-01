@@ -454,8 +454,9 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   per instance and run. Progress is the last handled line's hash and time
   in the unit's StateDirectory, out of every guest's reach. It runs as a
   dynamic user with `CAP_DAC_READ_SEARCH` alone (read any home, write
-  nothing but its state and, for the timer's run, the textfile below), `IPAddressAllow` Loki's address only. The timer's run also writes
-  `/run/dev-env-records-metrics/guest-records.prom` (through the group `dev-env-records-metrics`) for node-exporter:
+  nothing but its state), `IPAddressAllow` Loki's address only. The timer's run also writes
+  `guest-records.prom` into its state; its root `ExecStopPost` copies that one file (never through a link, at most
+  1 MiB) into `/run/dev-env-records-metrics/`, a 0755 root directory no guest-parsing process can write, for node-exporter:
   per `worker`, the lines still waiting and when it last got through; GuestRecordsNotShipping
   (`docs/alert-runbooks.md`) fires when lines wait and nothing shipped for 30 minutes.
   With `records.usage` set (acer: `1min`, the #494 spike) `dev-env-usage` pushes, in the same sandbox, one

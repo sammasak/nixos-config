@@ -17,6 +17,14 @@ let
   clientKey = "${home}/.ssh/id_ed25519";
   slice = "environments";
   recordsMetrics = "/run/dev-env-records-metrics";
+  recordsState = "/var/lib/dev-env-records";
+  publishMetrics =
+    file:
+    "+${pkgs.writeShellScript "dev-env-records-publish" ''
+      set -euo pipefail
+      ${pkgs.coreutils}/bin/timeout 10 ${pkgs.coreutils}/bin/dd status=none iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} of=${recordsMetrics}/${file}.new
+      ${pkgs.coreutils}/bin/mv -f ${recordsMetrics}/${file}.new ${recordsMetrics}/${file}
+    ''}";
   workLocks = "/run/work-locks";
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
   sessionMetrics = "/run/dev-env-sessions-metrics";
@@ -176,10 +184,9 @@ let
           "--containers"
           "/etc/nixos-containers"
           "--metrics"
-          "${recordsMetrics}/guest-usage.prom"
+          "${recordsState}/guest-usage.prom"
         ];
-      SupplementaryGroups = [ "dev-env-records-metrics" ];
-      ReadWritePaths = [ recordsMetrics ];
+      ExecStopPost = publishMetrics "guest-usage.prom";
     };
   keptCache = o: c: ''
     [[ -z $(${pkgs.findutils}/bin/find "$d/${c}" -maxdepth 0 ! -user ${o.u} 2>/dev/null) ]] || mv -T --no-copy "$d/${c}" "$d/.trash/${
@@ -1068,13 +1075,12 @@ in
                 + " "
                 + lib.escapeShellArgs [
                   "--metrics"
-                  "${recordsMetrics}/guest-records.prom"
+                  "${recordsState}/guest-records.prom"
                 ];
-              SupplementaryGroups = [ "dev-env-records-metrics" ];
-              ReadWritePaths = [ recordsMetrics ];
+              ExecStopPost = publishMetrics "guest-records.prom";
             };
         };
-        tmpfiles.rules = [ "d ${recordsMetrics} 0775 root dev-env-records-metrics -" ];
+        tmpfiles.rules = [ "d ${recordsMetrics} 0755 root root -" ];
         timers.dev-env-records = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
@@ -1083,7 +1089,6 @@ in
           };
         };
       };
-      users.groups.dev-env-records-metrics = { };
       services.prometheus.exporters.node.extraFlags = [
         "--collector.textfile.directory=${recordsMetrics}"
       ];
