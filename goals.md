@@ -227,7 +227,9 @@ names the check. The full gate runs only as the scheduled gate (acer, three a da
 
 Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`fleet-contract-test`, fixed by #974);
 29 Nov pass on `ccd37f0a` in 1540 s. 30 Nov: #991 cut the checks' evaluation from 1208 s to 699 s (one run on msi);
-30 Nov 19:20 CET red on `dc758f16` in 3614 s and 1 Dec 03:20 CET red on `ae472765` in 6717 s (#825, topic 1 row 0).
+30 Nov 19:20 CET red on `dc758f16` in 3614 s and 1 Dec 03:20 CET red on `ae472765` in 6717 s (#825, topic 1 row 0),
+both the gate record's `seconds=` (Loki `{kind="gate"}`); the scheduled-gate unit's journal gives 3625 s and 6737 s,
+its wall time with setup.
 30 Nov 11:20 CET red on `fb40fbbc` in 2051 s, two steps (diagnosis on #825): nixos-flake-check's
 `dev-env-reset-vm`, a real regression from #980 (a refusal that leaves the unit inactive reads `ExecMainStatus` 0,
 not 75); readability-test, from #988 (host counts in docs/modernization.md) and #1000 (the `homelab.ntfy.port`
@@ -304,8 +306,8 @@ is not a service-level end-to-end check. No ledger was handed over for this batc
 |---|---|---|---|---|
 | lenovo | 30 Nov 18:18 | `79686bec` | none in this window (#1043 moves only black-pi); earlier PRs unread | confirmed |
 | black-pi | 30 Nov 18:20 | `79686bec` | #1043 (C6: the monitoring server enable) | confirmed |
-| msi-ms7758 | 30 Nov 20:11 | `dc758f16` | #1045 (hang watchdog) | confirmed |
-| asus-b460m | 30 Nov 20:13 | `dc758f16` | #1045 | confirmed |
+| msi-ms7758 | 30 Nov 20:11 | `dc758f16` | #1045 (hang watchdog) | confirmed; #1045's watchdog check recorded at 20:12 (shipper log) |
+| asus-b460m | 30 Nov 20:13 | `dc758f16` | #1045 | confirmed; #1045's watchdog check recorded at 20:13 (shipper log) |
 | acer-swift | 30 Nov 20:23 | `dc758f16` | #1045 | confirmed |
 | black-pi | 30 Nov 22:13 | `afec4daa` | #1054 (Stylix off on black-pi) | confirmed, one unit restarted |
 | black-pi | 30 Nov 23:24 | `5c05e850` | #1053 (Pi defaults, 4 extlinux generations) | confirmed |
@@ -315,11 +317,15 @@ is not a service-level end-to-end check. No ledger was handed over for this batc
 | acer-swift | 1 Dec 08:38 | `61348304` | #1064, #1065, #1067, #1069, #1070 | not confirmed: deploy failed, rolled back |
 | acer-swift | 1 Dec 08:47 | `61348304` | the same | not confirmed: deploy failed, rolled back |
 
-Owed post-deploy checks the PRs name, none recorded at the read time: #1045 `systemctl show -p RuntimeWatchdogUSec -p
-RebootWatchdogUSec` on lenovo, acer, msi and asus; #1065 its steps 1 to 3 (suspend refused, the lid on lenovo and
-acer); #1067 per journal host `systemctl is-active alloy` and its journal without permission errors (fresh
-`{job="host-journal"}` lines from lenovo, msi, black-pi, acer and asus were in Loki at 08:17 UTC); #1069 one run of
-each backup with its restore check, on acer once deployed.
+Post-deploy checks the PRs name. Recorded: #1045's `systemctl show -p RuntimeWatchdogUSec -p RebootWatchdogUSec` on
+msi (20:12 CET) and asus (20:13 CET), from the shipper's log; lenovo owes none (PR 1045 leaves its drvPath the same).
+Owed, none recorded by the read time: #1045's check on acer; #1065's steps 1 to 6 on lenovo (CanSuspend and
+CanHibernate answer "na", `systemctl suspend` refused, the lid closed on battery and on AC with an unchanged uptime,
+the brightness keys, `systemctl --failed` empty, upower's critical action falling back to PowerOff), steps 1 and 2
+and `cpu-power-tuning` on acer, step 1 on msi, asus and black-pi; #1067 per journal host `systemctl is-active alloy`
+and its journal without permission errors (at 08:17 UTC, nine minutes after the read time, Loki held fresh
+`{job="host-journal"}` lines from lenovo, msi, black-pi, acer and asus); #1069 one run of each backup with its restore
+check, on acer once deployed.
 
 The morning batch after 08:30 CET deploys main to lenovo, acer, msi and asus, one at a time, then one full gate on
 main. A #295 PR whose parity is the same on every host owes no deploy. No slot holds a GitHub key: slots push
@@ -364,8 +370,8 @@ Nothing here is started; a session already running on one finishes and ships.
 
 ## Closed since the last realignment
 
-#898, #600, #491, #626 and #879 (nixos-config); paddock#37. Since then, in nixos-config: #1046, #1057 and #1059,
-merged through the PRs that superseded them (#1065, #1067, #1069). To close when their row lands: devenv-platform#172 (by
+#898, #600, #491, #626 and #879 (nixos-config); paddock#37. Since then, in nixos-config: #1046, #1057 and #1059, which
+GitHub records as merged (not closed unmerged), through the PRs that superseded them (#1065, #1067, #1069). To close when their row lands: devenv-platform#172 (by
 #173), #825 (by a green scheduled run), #918 (merged as #991).
 
 ## Gaps
