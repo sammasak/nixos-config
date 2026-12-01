@@ -7,6 +7,7 @@ pub mod agent;
 pub mod pane;
 pub mod queue;
 pub mod runner;
+pub mod ship;
 pub mod snapshot;
 mod state;
 pub mod task_result;
