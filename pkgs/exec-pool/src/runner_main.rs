@@ -168,6 +168,11 @@ fn main_status(file: &Path) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// Whether a park's push that failed `tries` times tries again by `waited`: within the wait, once more after a cancel.
+const fn push_again(tries: u32, cancelled: bool, waited: Duration) -> bool {
+    waited.as_secs() <= PARK_PUSH_WAIT.as_secs() && (!cancelled || tries < 2)
+}
+
 /// `reset` unless the slot's dock is marked `stuck`, whose mark is the refusal; a refusal says whether `reset` ran.
 fn released(
     stuck: Option<String>,
@@ -2365,7 +2370,7 @@ impl<'a> Dock<'a> {
         taken.map(|()| Some(project))
     }
 
-    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause while [`PARK_PUSH_WAIT`] lasts, a cancel ends it; a drain
+    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause by [`push_again`]; a drain
     /// never stops it. Every failure is noted and counted in the slot's textfile, `exec_pool_park_push_failures_total`.
     fn push(
         &self,
@@ -2375,7 +2380,9 @@ impl<'a> Dock<'a> {
     ) -> Result<ParkedAt, String> {
         let t = Instant::now();
         let mut pause = PARK_PUSH_PAUSE;
+        let mut tries = 0_u32;
         loop {
+            tries = tries.saturating_add(1);
             let e = match Self::push_once((m, ws, guest), tools, (dir, err)) {
                 Ok(at) => return Ok(at),
                 Err(e) => e,
@@ -2395,7 +2402,11 @@ impl<'a> Dock<'a> {
                     eprintln!("exec-pool-exec: {}: {e}", file.display());
                 }
             }
-            if guest.cancel_asked() || t.elapsed().saturating_add(pause) > PARK_PUSH_WAIT {
+            if !push_again(
+                tries,
+                guest.cancel_asked(),
+                t.elapsed().saturating_add(pause),
+            ) {
                 return Err(format!("the park's push: {e}"));
             }
             thread::sleep(pause);
@@ -3185,6 +3196,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_turns_park_tries_its_push_once_more_and_a_drained_one_until_the_wait_ends() {
+        let early = PARK_PUSH_PAUSE;
+        assert!(
+            push_again(1, true, early),
+            "a transient failure at a cancel"
+        );
+        assert!(!push_again(2, true, early));
+        assert!(push_again(9, false, early));
+        assert!(!push_again(1, false, PARK_PUSH_WAIT.saturating_add(early)));
+    }
 
     #[test]
     fn a_slot_whose_dock_still_holds_a_session_tree_is_never_reset() {
