@@ -62,13 +62,14 @@ The reviews named here, all on #295: R1 is four comments, 7279160754 at main `95
 workers/core.nix, alloy-otlp and fleet.nix (7289114257, `dc758f16`) reviews and the backup and rotation inventory
 (7283324255, `36be6333`) are named by their comments.
 
-Summary: 178 units (the inventory's 176, plus modules/homelab/monitoring/lib.nix, modules/core/kernel-hardening.nix,
-flake-modules/resource-hygiene-check.nix and modules/homelab/failure-pages.nix, minus the deleted agent-options.nix and
-the laptop core module folded into modules/roles/laptop.nix); 176 graded (flake-modules/x86-check.nix has per-criterion
-grades only, failure-pages.nix no review yet); mean 6.8. Grades: 4 (1 unit), 5 (20), 6 (49), 7 (64), 8 (34), 9 (8: the
-two confirmed; modules/roles/homelab-agent.nix from PR 1029's reviewer, provisional; five from the inventory:
-flake-modules/systems.nix, flake-modules/templates.nix, flake-modules/flake-parts-modules.nix,
-modules/programs/cli/tui, modules/programs/gui/viewers). Lowest: modules/desktop/common/scripts/ (4).
+Summary: 181 units: the 178 of the last count, minus the two PR 1068 deleted (the app-manifest
+check and library), plus five new ones (modules/core/hang-watchdog.nix, modules/homelab/alloy.nix,
+modules/homelab/sqlite-backup.nix, flake-modules/rf-lab-boundary-check.nix and flake-modules/sqlite-backup-check.nix).
+174 graded (flake-modules/x86-check.nix has per-criterion grades only; failure-pages.nix and the five new units have no
+review yet); mean 6.8. Grades: 4 (1 unit), 5 (20), 6 (49), 7 (62), 8 (31), 9 (11: the four confirmed;
+flake-modules/resource-hygiene-check.nix from R12, in closing; modules/roles/homelab-agent.nix from PR 1029's reviewer,
+provisional; five from the inventory: flake-modules/systems.nix, flake-modules/templates.nix,
+flake-modules/flake-parts-modules.nix, modules/programs/cli/tui, modules/programs/gui/viewers). Lowest: modules/desktop/common/scripts/ (4).
 
 Comment lines (tracked .nix and .py files), 30 Nov 2026 at main `9e422031`: 3094 (2353 in .nix, 741 in .py), from
 brief 292's "Enforcement baseline totals" comment on #295. "The enforcement PR" below is PR 1008, brief 292's PR (not
@@ -587,7 +588,8 @@ once, one PR per lane at a time. A PR that reaches into another lane's path name
   its lane's sweep row (A14, B19, C12, D21) has also merged (a unit in no lane, under hosts/, scripts/, pkgs/ and the
   like, waits for no sweep).
 - A slot with no #295 PR to take runs a read-only whole-unit deficiency review of the lowest-graded unit not yet
-  reviewed. The four at grade 4 are done (section 1); hosts/asus-b460m/ is re-reviewed whole after its first PR.
+  reviewed. The one unit at grade 4, modules/desktop/common/scripts/, is reviewed (section 1); hosts/asus-b460m/ is
+  re-reviewed whole after its first PR.
 - Every PR leaves each touched file with fewer or equal comment lines, adds only comments of the five allowed kinds
   (CLAUDE.md, Comment Policy), and leaves zero statix and deadnix findings in the .nix files it touches. Its reviewer
   lists every added comment line with its kind. In detail: an existing file gains no comment line, a new file holds at
@@ -632,6 +634,8 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | U3 | done (PR 1065, superseding PR 1046): R1: thermal.nix's sleep-target hooks dropped | modules/hardware/thermal.nix | acer | A10, any acer mover |
 | U5 | done (PR 1065, superseding PR 1046): R1, inferred: drop `hardware.acpilight` | modules/roles/laptop.nix | lenovo, acer | as U1 |
 | U6 | done (PR 1065, superseding PR 1046): R1: no-suspend drops restated logind defaults and turns sleep off through `systemd.sleep.settings`, with an enable option | modules/core/no-suspend.nix | lenovo, acer, msi, asus, black-pi | every mover of those hosts |
+| WD-1 | done (PR 1065): PR 1045's review: the watchdog option sat in modules/core/no-suspend.nix; now modules/core/hang-watchdog.nix | modules/core/hang-watchdog.nix, modules/core/no-suspend.nix | none | |
+| WD-2 | done (PR 1065): PR 1045's review: no gate tested the watchdog values; scripts/test-power-roles.py checks them per host through the gate probe | scripts/test-power-roles.py, scripts/gate-probe.nix | none (checks only) | |
 | R8-U7 | R8 (U7, U8, U9): the cliTools options beside factum.nix and nix-audit.nix as `mkEnableOption`, the pin rows dropped, one probe check of which hosts get the tools; with D3 | modules/programs/cli/cli-tools, modules/programs/cli/factum.nix, modules/programs/cli/nix-audit.nix | none for the options; D3's reorder | D3 (owns it), D24 |
 | R8-U10 | done (PR 1053): R8 (U10, U11, U12, U14), the rest of A18: one set of Pi defaults in pi-sd-image.nix as mkDefault (`max-free`, journald, cores and `generic-extlinux-compatible.configurationLimit`, so black-pi stops keeping 20 extlinux generations on its card), `cut` by store path, `hardware.enableRedistributableFirmware` instead of the not-detected import, a probe check for both Pis | modules/hardware/pi-sd-image.nix, hosts/black-pi/configuration.nix, hosts/naked-pi/configuration.nix, a scripts/ test | black-pi (extlinux limit 20 to the default, activation script), naked-pi | A12, C6, R8-U17, other Pi movers |
 | R8-U13 | done (PR 1053: `sam.hardware.piSdImage.enable` and `sam.hardware.windowsDualBoot.enable`): R8 (U13): enable options for pi-sd-image and windows-dual-boot, set by the hosts; a change of the hardware convention | both modules, the black-pi, naked-pi, msi and asus host files, modules/roles/rf-lab.nix, scripts/test-dual-boot.py, docs/new-host.md | none expected, parity decides | A15, R8-U10, R8-U15, AS7 |
@@ -645,6 +649,19 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | RH-4 | done (PR 1049): R10 (4): base.nix's message ticket and restating comment | modules/roles/base.nix | none | RH-1 |
 | RH-5 | done (PR 1049; `documentation` moved to modules/core/packages.nix): R10 (5): `MaxRetentionSec` at mkDefault; `documentation` named where it sits | modules/core/resource-hygiene.nix | none (a priority change) | |
 | RH-6 | done (PR 1054, as RH2-4): R10 (6): deploy-target.nix out of homelab/, since every host gets it | modules/core/deploy-target.nix, modules/roles/base.nix | none expected | RH-1 |
+| RH2-1 | done (PR 1054): R12 base.nix (1): the theme enables Stylix on `sam.desktop.enable`, so no role forces it off; the mkForce in runtime-host.nix and rf-lab.nix gone | modules/themes/Catppuccin/default.nix, modules/roles/rf-lab.nix, modules/roles/runtime-host.nix | black-pi (its headless Stylix leaves); deployed 30 Nov | |
+| RH2-2 | R12 (2): the stale rows (resource-hygiene.nix, kernel-hardening.nix, resource-hygiene-check.nix, packages.nix's `documentation` block, base.nix, a row for rf-lab-boundary-check.nix): this update | docs/modernization.md | none (markdown only) | other docs/modernization.md PRs |
+| RH2-3 | R12 base.nix (3): role base wired once: the base.nix import dropped from embedded.nix, homelab-agent.nix, homelab-server.nix and runtime-host.nix (hosts.nix gives every host role base, nixos-configurations.nix asserts it) | modules/roles/embedded.nix, modules/roles/homelab-agent.nix, modules/roles/homelab-server.nix, modules/roles/runtime-host.nix | none expected (path imports are deduplicated); parity decides | D24, any other modules/roles PR |
+| RH2-4 | done (PR 1054), as RH-6: deploy-target.nix to modules/core/ | modules/core/deploy-target.nix, modules/roles/base.nix | none | |
+| RH2-5 | done (PR 1054): R12 check (5): the check refuses only an unbounded `MaxRetentionSec` (unset, zero, `infinity`), so a host may override the mkDefault; seed 1 breaks it with `infinity` | flake-modules/resource-hygiene-check.nix | none (checks only) | |
+| FL-D1 | fleet.nix review (1), narrowed by the coordinator's rule (pair rules become Nix assertions, never JSON): the raw facts in a Nix data file beside the schema, which keeps the derivations; scripts/lint-fleet-pairs.py's pair rules become assertions in fleet.nix, so nothing regex-parses its text; the seeds override the data instead of re-importing the module | modules/core/fleet.nix, a new Nix data file beside it, scripts/lint-fleet-pairs.py, scripts/test-fleet-contract.py, scripts/gate-probe.nix | none (identical values); parity decides | every other fleet.nix PR (A5, B20, W-D4, W-D9, FL-D3 to FL-D9), AS4 |
+| FL-D3 | fleet.nix review (3): each store-cache listener admits its real callers (the other cache hosts for an awake cache, the store-upload receiver for a sleeping one), and the :137-138 comment fixed | modules/core/fleet.nix, scripts/seventh-host-check.py, possibly modules/core/store-upload.nix | lenovo, acer, msi, asus (their listener rules). CAREFUL firewall: `iptables-save` before and after on the four, one substitution on lenovo from acer and one store-upload pull on acer from msi | A5 (fold in), AS4, other movers of those hosts |
+| FL-D4 | fleet.nix review (4): one Sunshine base port in fleet.nix, the public entries derived from it and one offsets list; gaming.nix sets `services.sunshine.settings.port` from it and drops its offsets and equality assertion | modules/core/fleet.nix, modules/specialisations/gaming.nix | none expected; the asus gaming entry if sunshine.conf changes | AS4, A15, other asus movers, FL-D1 |
+| FL-D5 | fleet.nix review (5): the top-level `loki` and `edgeMetrics` options dropped, readers on `listeners.loki` and `listeners.edge-metrics`, edge.nix's tautological assertion gone | modules/core/fleet.nix and their readers (loki.nix, journal-collector.nix, alloy-otlp.nix, prometheus.nix, shipping-metrics.nix, edge.nix, hosts/black-pi/configuration.nix, flake-modules/loki-check.nix, scripts/lint-fleet-pairs.py, scripts/test-fleet-contract.py) | none (identical values) | FL-D1, W-D9, B20, C11 (PR 1052) |
+| FL-D6 | fleet.nix review (6): `deployer` and `edge` typed as fleet host names, `lanCidr` a CIDR `strMatching`, the octet range tightened, and one assertion that host addresses lie inside `lanCidr` | modules/core/fleet.nix | none | FL-D1, FL-D9 |
+| FL-D7 | fleet.nix review (7): the SSH port stated once, fleet.nix's public entry and modules/core/services.nix reading one value | modules/core/fleet.nix, modules/core/services.nix | none | AS4, FL-D1 |
+| FL-D8 | fleet.nix review (8): the ticket, restating and status comments cut (:1, :63, :69-70, :137-138, :346-347, :357, :378, :402-403) | modules/core/fleet.nix | none | FL-D1 and every other fleet.nix PR |
+| FL-D9 | fleet.nix review (9): `defaultText` on the derived options; the `public` shape and `quiet` invariants as assertions beside the schema | modules/core/fleet.nix, modules/core/network.nix, modules/core/power-schedule.nix | none | AS4, FL-D1, FL-D6 |
 | A14 | in part: modules/roles (PR 1038) and modules/rf-lab (PR 1048); the lane's other folders are not swept: comment and dead-code sweep of the lane's folders: remove comments that restate code, history narration and commented-out code, keep only the five allowed kinds (CLAUDE.md, Comment Policy), fix the statix and deadnix findings of the lane's .nix files, and lower the ratchet baseline entries of the files it cleans. The lane's last row; its merge lets the lane's units be re-reviewed whole | modules/core, modules/roles, modules/hardware, modules/themes, modules/specialisations, modules/embedded, modules/rf-lab | none (comments and dead code only: the parity command must list no differing host; a real dead-code removal that moves a host names it) | every other PR on the same files, any lane's; see Start order |
 
 ### Lane B: modules/homelab (outside monitoring/), modules/workers
@@ -652,7 +669,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
 | B1 | done (PR 1000): readers of `homelab.ntfy.port` take `sam.fleet.ntfy.port`; drop the redundant option | modules/homelab/ntfy.nix, modules/homelab/cluster-watchdog.nix, modules/homelab/journal-collector.nix, modules/homelab/tailscale.nix | none. CAREFUL firewall (ntfy.nix opens the port): parity same | B3, B11 |
-| B2 | done (PR 1015: 8081, 3000, 9000, 9090 and 9093 read from their owners; the C7 PR superseding 1057: edge.nix reads `sam.fleet.otlpPort` for 4318, and 12345 is `homelab.alloy.port`, which journal-metrics reads through `homelab.alloy.url`) | modules/homelab/edge.nix, modules/homelab/open-webui.nix, modules/homelab/authentik.nix, modules/homelab/cluster-watchdog.nix | none | |
+| B2 | done (PR 1015: 8081, 3000, 9000, 9090 and 9093 read from their owners; PR 1067, the C7 PR superseding 1057: edge.nix reads `sam.fleet.otlpPort` for 4318, and 12345 is `homelab.alloy.port`, which journal-metrics reads through `homelab.alloy.url`) | modules/homelab/edge.nix, modules/homelab/open-webui.nix, modules/homelab/authentik.nix, modules/homelab/cluster-watchdog.nix | none | |
 | B3 | done (PR 1040): one OnFailure pager (`homelab.failurePages`, modules/homelab/failure-pages.nix) for caddy, journal-collector and loki; tailscale pages `sam.fleet.pageUrl`; cluster-watchdog pages its `homelab.clusterWatchdog.topic` on `sam.fleet.ntfy.url` | modules/homelab/edge.nix, modules/homelab/journal-collector.nix, modules/homelab/loki.nix, modules/homelab/tailscale.nix, modules/homelab/cluster-watchdog.nix | none if unit text is kept; else acer, black-pi, lenovo. CAREFUL tailscale on lenovo: `just dry-activate lenovo` shows no tailscaled restart, then one test page. | B1, B2, C5, C11, B20 to B23 |
 | B4 | one Postgres dump helper for authentik, exec-pool and the off-host pull | modules/homelab/authentik.nix, modules/homelab/exec-pool.nix, modules/homelab/authentik-offhost.nix | none if script text is kept; else acer, lenovo. CAREFUL state: authentik-backup-check, exec-pool-db-check, then `pg_restore --list` of the next dump | B7, C2b |
 | B5 | done (PR 1069, superseding PR 1059: modules/homelab/sqlite-backup.nix and sqlite-backup.py, with W1 and LG-1): one SQLite backup script for open-webui and llm-gateway | modules/homelab/open-webui.nix, modules/homelab/llm-gateway.nix, modules/homelab/sqlite-backup.py | acer. CAREFUL state: run both backups once and restore-compare | B9, other acer movers |
@@ -661,7 +678,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | B8 | delete exec-pool-legacy-sessions once its counters read zero on acer and msi | modules/homelab/exec-pool/ | acer, msi. CAREFUL state: the counter at zero is the precondition | B7 |
 | B9 | llm-gateway.toml rendered with `pkgs.formats.toml`; no regex secret extraction, no hand schema | modules/homelab/llm-gateway.nix, modules/homelab/llm-gateway.toml, modules/homelab/llm-gateway-asus.nix, modules/homelab/llm-gateway-asus.toml | acer. CAREFUL secrets: llm-gateway-asus-check, the same `sops.secrets` names, then a gateway request through the edge (verify-service) | B5, other acer movers, AS2 |
 | B10 | adguardhome's sandbox test to a flake check | modules/homelab/adguardhome.nix, a new flake-modules check file | lenovo (system.checks leaves the toplevel). CAREFUL DNS: `just dry-activate lenovo` shows no adguardhome restart; `dig` through AdGuard after deploy | B14, other lenovo movers, C8b |
-| B11 | in part (the C7 PR superseding 1057: the fragment and the listen port as `homelab.alloy.port`); left: journal-collector folded with journal-metrics, imported and enabled by the homelab-agent and homelab-server roles; node-exporter, nav and shunt imports likewise; the alloy listen port (12345, B2's remainder) a read-only option; under the alloy decision (C7) journal-collector's config becomes one fragment of the host's single alloy | modules/homelab/journal-collector.nix, modules/homelab/journal-metrics.nix, modules/roles/homelab-agent.nix, modules/roles/homelab-server.nix, the host files of every host but naked-pi | none expected; import depth can reorder, parity decides. Runs alone (those host files) | everything |
+| B11 | in part (PR 1067, the C7 PR superseding 1057: the fragment and the listen port as `homelab.alloy.port`); left: journal-collector folded with journal-metrics, imported and enabled by the homelab-agent and homelab-server roles; node-exporter, nav and shunt imports likewise; the alloy listen port (12345, B2's remainder) a read-only option; under the alloy decision (C7) journal-collector's config becomes one fragment of the host's single alloy | modules/homelab/journal-collector.nix, modules/homelab/journal-metrics.nix, modules/roles/homelab-agent.nix, modules/roles/homelab-server.nix, the host files of every host but naked-pi | none expected; import depth can reorder, parity decides. Runs alone (those host files) | everything |
 | B12 | native-otel-relay enable option (default from `sam.profile.nativeOtel`), credential path from `sops.secrets` | modules/homelab/native-otel-relay.nix | none. CAREFUL secrets | W-D7 |
 | B13 | split into AS2 to AS6 (the asus review): asus host detail into modules | hosts/asus-b460m/configuration.nix, modules/homelab/ollama-host.nix, modules/hardware | see AS2 to AS6 | see AS2 to AS6 |
 | B14 | lenovo DNS rewrites derived from `sam.fleet.edge` | modules/homelab/adguardhome.nix, hosts/lenovo-21CB001PMX/configuration.nix | none required. CAREFUL DNS: parity same, else stop | B10 |
@@ -746,6 +763,8 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | C-R3 | R7 (prometheus.nix 5, 6): history and ticket comments dropped; the blackbox exporter in its own file | modules/homelab/monitoring/prometheus.nix, a new file beside it | none | C6, C13, C-R2 |
 | R-D1 | done (PR 1047): R9 (1): the dashboards check asserts each rendered `node` variable against the fleet | flake-modules/grafana-dashboards-check.nix | none (checks only) | C15, R-D2 |
 | R-D2 | done (PR 1047, with R-D3): R9 (2, 3): `multi` and `includeAll` required, the single-select branch and the header wording fixed | modules/homelab/monitoring/dashboards.nix, flake-modules/grafana-dashboards-check.nix, docs/monitoring.md | none on the hosts, parity decides for black-pi | R-D1, C15, C6 |
+| R-D4 | optional (R9, R11): a direct test that a non-file `*.json` entry fails `jsonFiles`, on a fixture directory outside modules/homelab/monitoring/dashboards; or closed as not worth its cost | flake-modules/grafana-dashboards-check.nix or flake-modules/monitoring-check.nix | none (checks only) | RD-T, C15, S2, C17, C8b |
+| RD-T | R11 dashboards.nix (2): fixtures for the guard's `type != "custom"` and hand-set `options`/`current` branches; optionally the D1 assertion compares `options[].text` too | flake-modules/grafana-dashboards-check.nix | none (checks only) | R-D4, C15, S2, C17, C8b |
 | C8 | done (PR 1016), narrowed to what landed: one `x86Checks` option and one `pythonCheck` helper (flake-modules/x86-check.nix): `x86Checks` used by 20 of the 21 `*-check.nix` files (not role-adapters-check.nix), `pythonCheck` by three; 13 lines fewer (+1061/-1074), against the about 150 planned | flake-modules/*-check.nix, flake-modules/x86-check.nix | none (checks only); asus-trial-preflight's drvPath moved by design (script order) | C3, B10, S1 to S4, C14 |
 | C8b | `x86Checks` and `pythonCheck` must show their benefit or be inlined again: either the remaining check files adopt them (flake-modules/runtime-host-vm-test.nix, flake-modules/rf-beacons-rs.nix, flake-modules/llm-bench.nix and any other with its own x86 guard or Python scaffold), with the line and duplication counts stated before and after (C8 planned about 150 fewer lines and saved 13), or the two helpers are inlined again. The next whole-unit review of flake-modules decides which, on those numbers | flake-modules/x86-check.nix, flake-modules/runtime-host-vm-test.nix, flake-modules/rf-beacons-rs.nix, flake-modules/llm-bench.nix, flake-modules/*-check.nix | none (checks only); parity decides | A13, C15, S1 to S4, B10, C11, C17, D12, D13 |
 | C9 | done (PR 1041): lib/firewall.nix: delete the uncalled `admitsPort` | lib/firewall.nix | none. CAREFUL firewall: parity same | |
@@ -831,12 +850,19 @@ time; every row that moves asus is deployed only while the paddock agent is not 
 ### Start order
 
 First PR 1, the parity command (brief 275). Then most duplication removed for least risk, one PR per lane at a time, all
-expected drvPath none; CAREFUL only B1 (firewall), B12 (secrets) and C9 (firewall). Merged: A1, B6, C1, D1, A3, B1, C3,
-D9, C8 (PRs 1014, 1017, 1002, 995, 1003, 1000, 1001, 999, 1016); then A2 (PR 1029), A4 with U2 (PR 1042), B3 (PR
-1040), C14 (PRs 1020, 1028), D23 and W-D1 (PR 1032), K1 (PR 1024), R7's A-R1, the resource-hygiene check and kernel-hardening.nix (PR 1030); in part B2 (PR 1015),
-A18, A19 and A21 (PR 1022); the sweeps A14 (PR 1038), D21 (PR 1037), C12 for lib/ (PRs 1041, 1044) and B19 for
-codex-auth.nix and execution-pool.nix (PR 1036). In flight at the read time: C6, C11 and C13 (PR 1043), U1, U3, U5 and
-U6 (PR 1065, superseding PR 1046), which also moves the hang watchdog option (PR 1045) to modules/core/hang-watchdog.nix. Next B12; then A5; then A13; then C8b. The
+expected drvPath none; of its CAREFUL rows B1 (firewall, PR 1000) and C9 (firewall, PR 1041) are done and B12
+(secrets) is left. Merged: A1, B6, C1, D1, A3, B1, C3, D9, C8 (PRs 1014, 1017, 1002, 995, 1003, 1000, 1001, 999,
+1016); then A2 (PR 1029), A4 with U2 (PR 1042), B3 (PR 1040), C14 (PRs 1020, 1028), D23 and W-D1 (PR 1032), K1 (PR
+1024), R7's A-R1, the resource-hygiene check and kernel-hardening.nix (PR 1030), C9 (PR 1041); since the last read C6
+with parts of C11 and C13 (PR 1043), R-D1 to R-D3 (PR 1047), RH-1, RH-3, RH-4 and RH-5 (PR 1049), the hang watchdog
+(PR 1045), RH2-1, RH2-4 and RH2-5 (PR 1054), R8-U10, R8-U13, R8-U17, R8-U20 and R8-U23 with A15, A18 and A21 (PR
+1053; R8-U15 answered), C7, AO-1, AO-2 and B-E1 (PR 1067, superseding PR 1057), W1, B5 and LG-1 (PR 1069,
+superseding PR 1059), U1, U3, U5 and U6 with WD-1 and WD-2 (PR 1065, superseding PR 1046), and PR 1072 (msi's
+shunt-metrics import back, for #825); in part B2 (PR 1015); the sweeps in part: A14 (PRs 1038, 1048), D21 (PR 1037),
+C12 (PRs 1041, 1044, 1050) and B19 (PR 1036). Deglue (#1061) PRs 1064, 1068, 1070 and 1071 changed rows without closing
+any (acme.nix, native-otel-relay.nix, and the app-manifest rows gone). In flight at the read time: C11's and C13's
+rest (PR 1052), B19 (PR 1056 for modules/homelab, PR 1077 for modules/workers' comments), C12 (PR 1058 for
+flake-modules) and B20 (PR 1073). Not started: RH2-3, AO-3, AO-4, the FL rows, RD-T. Next B12; then A5; then A13; then C8b. The
 claude-code rows: D11 first (read-only, any slot), then D12, D19, D15, D20, D17, D13 (after D11), D14 (after D11,
 CAREFUL), D16, D18 (alone), one at a time since all but D11 touch the same files; the unit's last of them, with D21
 after it, triggers its whole-unit re-review. The movers (A7, B3, B4, C2, D2, D4) run one at a time across all lanes,
@@ -860,12 +886,13 @@ judges.
 
 The rows from the independent reviews (R1: U1 to U6, B-E1 to B-E5, W1 to W7, B-C3, B-C4, K1 to K8, N1 to N3, NS1 to
 NS3, B-S1; R7: C-R2, C-R3 and C6, C11, C13, C14; R3: LG-1 to LG-5; R4: CX-C2 to CX-C7 and D4; R7's R1 is A-R1, done (PR 1030); R8: R8-U1 to R8-U23;
-R9: R-D1 to R-D4; R10: RH-1 to RH-6; the workers/core.nix review: WC-D1 to WC-D7 and B17; the alloy-otlp review: AO-1 to
-AO-5) follow the same rules. A reviewer's row equal to an existing one is not repeated: U4 is A4, B-E3 and B-C1 are B3,
+R9: R-D1 to R-D4; R10: RH-1 to RH-6; R11: RD-T and RD-DOC (R-D4 again as RD-D4); R12: RH2-1 to RH2-5; the
+workers/core.nix review: WC-D1 to WC-D7 and B17; the alloy-otlp review: AO-1 to AO-5; the fleet.nix review: FL-D1 to
+FL-D10; PR 1045's review: WD-1 and WD-2) follow the same rules. A reviewer's row equal to an existing one is not repeated: U4 is A4, B-E3 and B-C1 are B3,
 B-C2 is B22, K2 is B4, K4 is B-E2, W3 and LG-2 are B5, LG-3 is B9, LG-5 is K5, CX-C1 is D4 widened, R8-U1 to R8-U3 are
 D23, R8-U4 to R8-U6 are D24, R8-U8 and R8-U9 are in R8-U7, R8-U11, R8-U12 and R8-U14 are in R8-U10, R8-U16 is A15,
-R8-U18 and R8-U19 are in R8-U17, R8-U21 is AS7, R-D3 is in R-D2, RH-2 and AO-5 and LG-6 and CX-C8 are this update.
-R-D4 is optional. Safety first: WC-D1 to WC-D3 before B17, D4 before CX-C2, AO-1 to AO-4 with or after C7.
+R8-U18 and R8-U19 are in R8-U17, R8-U21 is AS7, R-D3 is in R-D2, RD-D4 is R-D4, RH2-4 is RH-6, FL-D2 is A5; RH-2,
+AO-5, LG-6 and CX-C8 were the last tracker update, and RH2-2, RD-DOC and FL-D10 are this one. R-D4 is optional. Safety first: WC-D1 to WC-D3 before B17, D4 before CX-C2, AO-1 to AO-4 with or after C7.
 
 ## Coverage: read, and only inferred
 
@@ -889,3 +916,6 @@ opened, or only in part, is listed below.
   NetworkManager, overlap of probe-rs-tools' udev rules with the ESP32 rules, and every "drvPath none" in section 6,
   which is an expectation that the parity command (brief 275) on each PR's head confirms or refutes.
 - Evaluated by this session: the six toplevel drvPaths at `411f422c`, one at a time (section 5). Nothing was built.
+- Read by the tracker update at `61348304` (nothing evaluated or built): the #295 comments R11, R12 and the fleet.nix
+  review; the bodies and file lists of the PRs merged since `3c9d0220`; `wc -l` of every changed row's files; the host
+  measure, counted by a parser over the six host files that follows the definition in "Host measures".
