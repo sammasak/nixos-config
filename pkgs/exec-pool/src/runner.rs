@@ -486,7 +486,9 @@ pub fn decide_turn(
     if r.cancelled {
         return TurnSettle::Settle(Settle::Cancelled);
     }
-    if r.stage == Stage::Prepare {
+    if r.reach
+        .map_or(r.stage == Stage::Prepare, |x| x != Reach::Ran)
+    {
         // before its agent ran, a drained turn's tree was neither changed nor pushed: it runs again where it may
         if r.drained {
             return TurnSettle::Settle(Settle::Drained);
@@ -512,16 +514,29 @@ pub fn decide_turn(
     }
 }
 
-/// Whether the helper parks a session turn: one whose prepare steps all ran, whatever the verdict made of its `stage`.
-#[must_use]
-pub const fn parks(stage: Stage, prepared: bool) -> bool {
-    prepared || matches!(stage, Stage::Run)
+/// How far a session turn got: no tree made (nothing to park), its tree made with no run its verdict saw, or a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    Unmade,
+    Made,
+    Ran,
 }
 
-/// Why the session turn `r`'s dock stays on the host after its park, its work not on the remote; `None`: removed.
-#[must_use]
-pub fn dock_held(r: &ExecResult) -> Option<&str> {
-    r.unkept.as_deref()
+impl Reach {
+    #[must_use]
+    pub const fn of(prepared: bool, stage: Stage) -> Self {
+        match (prepared, stage) {
+            (false, _) => Self::Unmade,
+            (true, Stage::Prepare) => Self::Made,
+            (true, Stage::Run) => Self::Ran,
+        }
+    }
+
+    #[must_use]
+    pub const fn parks(self) -> bool {
+        !matches!(self, Self::Unmade)
+    }
 }
 
 /// The ssh URL a push to an `https://github.com/<owner>/<repo>[.git]` repository goes to; `None` for any other.
@@ -639,6 +654,9 @@ pub struct ExecResult {
     /// Why the park could not keep a session turn's work (its push, its transcript too large): it stays in the dock.
     #[serde(default)]
     pub unkept: Option<String>,
+    /// A session turn's, set by the helper once its steps are done; `None` from one before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
     /// The directory under `~/.claude/projects` of the transcript the helper put beside the manifest for the park.
     #[serde(default)]
     pub transcript: Option<String>,
@@ -684,6 +702,7 @@ impl ExecResult {
             failed_step: None,
             parked_at: None,
             unkept: None,
+            reach: None,
             transcript: None,
             handed_back: None,
             wake: None,
@@ -1016,6 +1035,7 @@ mod tests {
             failed_step: None,
             parked_at: None,
             unkept: None,
+            reach: None,
             transcript: None,
             handed_back: None,
             wake: None,
@@ -1350,9 +1370,24 @@ mod tests {
 
     #[test]
     fn every_prepared_turn_parks_and_any_push_that_failed_blocks_it_in_review() {
-        assert!(parks(Stage::Prepare, true), "a verdict that saw no run");
-        assert!(parks(Stage::Run, true));
-        assert!(!parks(Stage::Prepare, false), "no tree was made");
+        assert_eq!(
+            Reach::of(true, Stage::Prepare),
+            Reach::Made,
+            "a verdict that saw no run"
+        );
+        assert!(Reach::Made.parks() && Reach::Ran.parks());
+        assert!(
+            !Reach::of(false, Stage::Prepare).parks(),
+            "no tree was made"
+        );
+        let made = ExecResult {
+            reach: Some(Reach::Made),
+            ..result(Stage::Prepare, Some(0))
+        };
+        assert_eq!(
+            decide_turn("t1.a", 3, Some(&made), ""),
+            TurnSettle::Settle(Settle::Queued)
+        );
         let unkept = |r: ExecResult| ExecResult {
             unkept: Some("the park's push: the remote hung up".to_owned()),
             ..r
@@ -1366,9 +1401,7 @@ mod tests {
             ..result(Stage::Prepare, None)
         };
         for r in [cancelled, drained, result(Stage::Prepare, Some(0))] {
-            assert_eq!(dock_held(&r), None);
             let r = unkept(r);
-            assert!(dock_held(&r).is_some(), "{r:?}");
             assert_eq!(
                 decide_turn("t1.a", 3, Some(&r), ""),
                 TurnSettle::Settle(Settle::NeedsReview),

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use exec_pool::Settle;
-use exec_pool::runner::{ExecResult, Stage, TurnSettle, decide_turn, dock_held, parks};
+use exec_pool::runner::{ExecResult, Reach, Stage, TurnSettle, decide_turn};
 use exec_pool::snapshot::{Git, Plan, Resume, landed, listed, plan};
 
 const BRANCH: &str = "pool/t-1";
@@ -344,7 +344,7 @@ fn a_turn_reset_after_a_drain_in_its_pause_resumes_its_unpushed_and_uncommitted_
         git: "git",
         checkout: &checkout,
     };
-    if parks(result.stage, true) {
+    if Reach::of(true, result.stage).parks() {
         assert_eq!(park(&ga, &remote, &root.join("i")), Plan::Snapshot);
     }
     fs::remove_dir_all(&a).unwrap();
@@ -366,10 +366,6 @@ fn a_turn_reset_after_a_drain_in_its_pause_resumes_its_unpushed_and_uncommitted_
         unkept: Some("the park's push: the remote hung up".to_owned()),
         ..result
     };
-    assert!(
-        dock_held(&unkept).is_some(),
-        "a park that could not push keeps the dock"
-    );
     assert_eq!(
         decide_turn("t-1.a", 1, Some(&unkept), ""),
         TurnSettle::Settle(Settle::NeedsReview),

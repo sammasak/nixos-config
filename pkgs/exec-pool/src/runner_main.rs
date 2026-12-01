@@ -40,11 +40,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_BYTES, Transcript};
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
-    PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Session, Stage, Step, TurnHint,
-    TurnSettle, claim_fits, decide, decide_turn, dock_held, drain_holds, guest_exit, handed_back,
-    holds_tree, oom_victims, parks, parks_undelivered, read_bytes, read_regular,
-    read_regular_up_to, receipt, relink, remote_head, session_checkpoint, tail, tree_check,
-    while_unavailable,
+    PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Reach, Session, Stage, Step,
+    TurnHint, TurnSettle, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back,
+    holds_tree, oom_victims, parks_undelivered, read_bytes, read_regular, read_regular_up_to,
+    receipt, relink, remote_head, session_checkpoint, tail, tree_check, while_unavailable,
 };
 use exec_pool::snapshot::{self, Git, Plan, Resume, landed, listed, plan};
 use exec_pool::task_result::TaskResult;
@@ -2268,16 +2267,21 @@ impl<'a> Dock<'a> {
         (true, resume)
     }
 
-    /// After a turn whose prepare steps all ran: its transcript to the runner, then its work to the remote, each into
-    /// `result` ([`ExecResult::transcript`], [`ExecResult::parked_at`]), or why not ([`ExecResult::unkept`]). The push
-    /// is made whatever became of the transcript, so the work is not left behind for it.
+    /// How far the turn got into `result` ([`Reach`]), then once its tree was made: its transcript to the runner, then
+    /// its work to the remote ([`ExecResult::transcript`], [`ExecResult::parked_at`]), or why not
+    /// ([`ExecResult::unkept`]). The push is made whatever became of the transcript, so the work is not left behind.
     fn park(
         &self,
-        (m, ws, guest): (&Manifest, &Workspace, &Guest),
+        (m, ws, guest, prepared): (&Manifest, &Workspace, &Guest, bool),
         tools: (&str, &str),
         (dir, err): (&Path, &File),
         result: &mut ExecResult,
     ) {
+        let reach = Reach::of(prepared, result.stage);
+        result.reach = Some(reach);
+        if !reach.parks() {
+            return;
+        }
         let note = |what: &str, e: &dyn std::fmt::Display| {
             let _ = io::Write::write_all(
                 &mut &*err,
@@ -2361,9 +2365,8 @@ impl<'a> Dock<'a> {
         taken.map(|()| Some(project))
     }
 
-    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause while [`PARK_PUSH_WAIT`]
-    /// lasts and no cancel names the attempt (a drain does not stop it: the work is what a drain must keep). Every
-    /// failure is noted and counted in the slot's textfile, `exec_pool_park_push_failures_total`.
+    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause while [`PARK_PUSH_WAIT`] lasts, a cancel ends it; a drain
+    /// never stops it. Every failure is noted and counted in the slot's textfile, `exec_pool_park_push_failures_total`.
     fn push(
         &self,
         (m, ws, guest): (&Manifest, &Workspace, &Guest),
@@ -2623,8 +2626,9 @@ impl<'a> Dock<'a> {
             if ran {
                 result.wake = self.take_wake(note);
             }
-            dock_held(result)
-                .map(str::to_owned)
+            result
+                .unkept
+                .clone()
                 .map_or_else(|| self.on_host.clear().map_err(|e| e.to_string()), Err)
         } else {
             Err("a step of the turn is still in the guest".to_owned())
@@ -2825,9 +2829,9 @@ fn exec(slot: &str) -> Result<(), String> {
                 &mut result,
             );
         }
-        if let (Some(d), true) = (&dock, parks(result.stage, prepared)) {
+        if let Some(d) = &dock {
             d.park(
-                (&manifest, &ws, &guest),
+                (&manifest, &ws, &guest, prepared),
                 (&git, &env),
                 (&dir, &err),
                 &mut result,
