@@ -426,7 +426,7 @@ groups:
       - alert: OtlpMetricsDropped
         expr: |
           sum by (error_type) (
-            increase(otelcol_exporter_send_failed_metric_points_total{job="alloy-otlp",component_id="otelcol.exporter.otlphttp.native"}[15m])
+            increase(otelcol_exporter_send_failed_metric_points_total{job="alloy-otlp",component_id="otelcol.exporter.otlphttp.native",error_permanent="true"}[15m])
           ) > 0
         for: 5m
         labels:
@@ -435,7 +435,7 @@ groups:
         annotations:
           summary: "alloy-otlp on acer-swift dropped metric points Prometheus refused ({{ $labels.error_type }})"
           description: "acer's OTLP exporter to Prometheus dropped {{ $value | humanize }} metric points in the last 15 minutes with {{ $labels.error_type }}: a status it does not retry (400, 404, 500), so those points are not in Prometheus. Run journalctl -u alloy --since -30m on acer and journalctl -u prometheus --since -30m on black-pi."
-          query: 'sum by (error_type) (increase(otelcol_exporter_send_failed_metric_points_total{job="alloy-otlp",component_id="otelcol.exporter.otlphttp.native"}[1h]))'
+          query: 'sum by (error_type) (increase(otelcol_exporter_send_failed_metric_points_total{job="alloy-otlp",component_id="otelcol.exporter.otlphttp.native",error_permanent="true"}[1h]))'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#otlpmetricsdropped"
 
       - alert: OtlpSessionSumDropped

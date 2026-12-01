@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The monitoring stack's own metrics, for flake-modules/grafana-dashboards-check.nix: black-pi's Prometheus (its
 # configuration and rule files, its flags) and Alertmanager (its configuration and flags), and acer's alloy-otlp (its
-# fragment with the instance's run flags, listener and storage pointed here; fed one OTLP metric and one log on its
-# receiver port, since its receiver counters appear only with traffic), each run on loopback with no peer reachable,
+# fragment with the instance's run flags, listener and storage pointed here, its export at Alertmanager, which refuses
+# it; fed two points of one OTLP metric and one log, since its counters appear only with traffic), each on loopback,
 # and each's /metrics saved as OUT/<name>.prom once its ready endpoint answers and every name in NEEDS is in it.
 # NEEDS is `check-grafana-dashboards.py --needs` output: "JOB NAME" for a name the panels and rules select under that
 # job, "* NAME" for one only these services can provide (some appear only after a first scrape, sync or evaluation).
@@ -46,7 +46,10 @@ post() {
   curl -fsS -o /dev/null -H 'Authorization: Bearer check' -H 'Content-Type: application/json' -d "$2" \
     "http://127.0.0.1:$otlpport/v1/$1"
 }
-post metrics '{"resourceMetrics":[{'"$resource"',"scopeMetrics":[{"metrics":[{"name":"claude_code.cost.usage","unit":"USD","sum":{"aggregationTemporality":2,"isMonotonic":true,"dataPoints":[{"asDouble":1,"timeUnixNano":"'"$now"'"}]}}]}]}]}'
+for value in 1 2; do
+  post metrics '{"resourceMetrics":[{'"$resource"',"scopeMetrics":[{"metrics":[{"name":"claude_code.cost.usage","unit":"USD","sum":{"aggregationTemporality":2,"isMonotonic":true,"dataPoints":[{"asDouble":'"$value"',"startTimeUnixNano":"'"$now"'","timeUnixNano":"'"$(date +%s%N)"'"}]}}]}]}]}'
+  sleep 1
+done
 post logs '{"resourceLogs":[{'"$resource"',"scopeLogs":[{"logRecords":[{"timeUnixNano":"'"$now"'","body":{"stringValue":"check"}}]}]}]}'
 # every needed name, polled from all three until present: a name selected under a job from that job's /metrics, a
 # "*" name from any of them

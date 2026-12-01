@@ -54,9 +54,10 @@ Claude Code reports them, and unescaped, which its assertion holds to `[a-z0-9-]
 
 ## Consequence
 
-Every drop the pipeline can make is counted and alerted on black-pi: a refused post (OtlpWritesRejected), a status the
+Every delivery drop is counted and alerted on black-pi: a refused post (OtlpWritesRejected), a status the
 exporter does not retry (OtlpMetricsDropped), a session sum point (OtlpSessionSumDropped) and a harness log line
-(OtlpLogsDropped). `docs/alert-runbooks.md` holds each one's first steps.
+(OtlpLogsDropped). The intended drops are not alerted: the allowlist filter, the sanitizer's folds to `other` and
+the first point after a restart. `docs/alert-runbooks.md` holds the four alerts' first steps.
 
 The first minute of metrics after an Alloy restart is not counted, and a session silent for over 24 hours is counted
 again in full when it reports.
