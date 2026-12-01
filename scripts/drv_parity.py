@@ -16,8 +16,9 @@ What it does:
   - Hosts are each ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86).
   - Each ref is evaluated in a throwaway worktree at its commit, with its flake.lock as committed. Uncommitted edits
     and untracked .nix files are never seen; with HEAD among the refs, they are warned about.
-  - One nix process per host, under the heavy-work lock and then the light one, as pool_merge_check.py evaluates;
-    listing a tree's hosts takes the light lock alone. A lock another process holds is named before the wait, and
+  - One nix process per host, in a place of the host's counted evaluation lane (pkgs/heavy-lock/eval_lane.py: N at
+    once, each in a scope with a MemoryMax); on a host without one, under the heavy-work lock and then the light one,
+    as pool_merge_check.py evaluates, and listing a tree's hosts takes the light lock alone. A lock another process holds is named before the wait, and
     one this process or an ancestor holds (`flock -o`, heavy-lock, NIXOS_QA_LOCKED) is not taken again.
   - A drvPath this user's eval record (eval_record.py) holds for the tree is not evaluated again; each one evaluated
     here is recorded. Two refs with one tree are evaluated once.
@@ -45,8 +46,10 @@ import eval_record
 import pool_merge_check as pmc
 
 sys.path.insert(0, str(pmc.ROOT / "pkgs/heavy-lock"))
+import eval_lane
 import heavy_lock
 
+LANE = eval_lane.config()
 LOCK = pmc.LOCK
 LIGHT = pmc.LIGHT
 # pool-merge-check's evaluation, with the committed lock only. Import-from-derivation stays on, so any IFD is built or
@@ -123,7 +126,12 @@ def announce(lock: pathlib.Path) -> None:
 
 @contextlib.contextmanager
 def locks(heavy: bool, waits: list[float]) -> Iterator[None]:
-    """Heavy (unless an ancestor holds it), then light, as pool_merge_check.run takes them; each holder named first."""
+    """A place in the counted evaluation lane where the host has one; else heavy (unless an ancestor holds it), then
+    light, as pool_merge_check.run takes them; each holder named first."""
+    if LANE:
+        with eval_lane.place(LANE, waits):
+            yield
+        return
     with contextlib.ExitStack() as held:
         for lock in (LOCK, LIGHT) if heavy else (LIGHT,):
             announce(lock)
@@ -158,9 +166,11 @@ def nix_eval(work: pathlib.Path, heavy: bool, attr: str, apply: str | None = Non
     argv = [*EVAL, *(["--apply", apply] if apply else []), f"{work}#{attr}"]
     with locks(heavy, waits):
         start = time.monotonic()
-        r = subprocess.run(argv, capture_output=True, text=True, check=False)
+        r = subprocess.run(eval_lane.scoped(argv, LANE) if LANE else argv, capture_output=True, text=True, check=False)
         seconds = time.monotonic() - start
-    return Eval(r.stdout.strip() if r.returncode == 0 else None, nix_error(r.stderr, r.returncode), seconds, sum(waits))
+    error = nix_error(r.stderr, r.returncode)
+    oom = eval_lane.killed(r.returncode, LANE) if LANE else None
+    return Eval(r.stdout.strip() if r.returncode == 0 else None, f"{error}\n{oom}" if oom else error, seconds, sum(waits))
 
 
 def worktree(repo: pathlib.Path, commit: str, stack: contextlib.ExitStack) -> pathlib.Path:
@@ -365,8 +375,8 @@ def prepare(refs: list[str], stack: contextlib.ExitStack) -> list[Side]:
 
 def run(sides: list[Side], skip: set[str]) -> None:
     """Every tree's hosts evaluated once listed; a head whose hosts do not list keeps its error, for the verdict."""
-    heavy = not heavy_held()
-    if not heavy:
+    heavy = not LANE and not heavy_held()
+    if not heavy and not LANE:
         say(f"{LOCK} is held by this process or an ancestor already: only the light lock is taken")
     if listed(sides, skip):
         for side in firsts(sides):

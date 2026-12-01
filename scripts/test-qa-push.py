@@ -813,7 +813,7 @@ if sm:
         rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # ruff check runs here\n" + first)})
         check(rc == 0 and len(ran) == 2, f"SL a comment line naming ruff check is no call ({rc}, {ran}, {err.strip()})")
         rc, ran, _, _ = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py')})
-        check(rc == 0 and ran[1][1][-3:] == ['"E,F"', "*.py", "heavy_lock.py"],
+        check(rc == 0 and ran[1][1][-4:] == ['"E,F"', "*.py", "heavy_lock.py", "eval_lane.py"],
               f"SL quotes and globs reach ruff literally, never through a shell ({ran})")
         rc, ran, nix, _ = lint_run("pkgs/heavy-lock/", change={"heavy-lock": None})
         check(rc == 0 and ran == [] and nix == [], f"SL a package the push deletes has nothing to lint ({rc}, {ran})")

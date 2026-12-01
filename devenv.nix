@@ -1115,6 +1115,7 @@ let
         ${pkgs.python3}/bin/python scripts/test-prepush-one-ref.py
         ${pkgs.python3}/bin/python scripts/test-gate-steps.py
         ${pkgs.python3}/bin/python scripts/test-heavy-lock.py ${lib.getExe heavyLock}
+        ${pkgs.python3}/bin/python scripts/test-eval-lane.py
         ${pkgs.python3}/bin/python scripts/test-deferred-checks.py
         ${pkgs.python3}/bin/python scripts/test-pool-merge-check.py
         ${pkgs.python3}/bin/python scripts/test-check-tuning.py

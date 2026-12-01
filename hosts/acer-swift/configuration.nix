@@ -58,6 +58,10 @@
       )
     ];
   };
+  sam.workLocks.evalLane = {
+    enable = true;
+    holders = 3;
+  };
   sam.workers = {
     ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
     # the owner's own `codex login`; codex is offered while it holds one (docs/records/execution-pool-credentials.md)

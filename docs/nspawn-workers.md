@@ -363,8 +363,12 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   unsigned and name the derivation to build.
 - `/run/work-locks` (`modules/core/work-locks.nix`) is the host's directory,
   bound read-only into every environment: `flock -o /run/work-locks/<lane>.lock`
-  in a guest and on the host take the same lock, so one heavy job runs per
-  physical host. The price: a guest that holds a lane, or leaves a stopped
+  in a guest and on the host take the same lock, so one heavy job (a build, the
+  full gate, the flake check, an e2e test) runs per physical host. Evaluations
+  (`just drv-parity`, `pool-merge-check`'s host and check evals) do not take it
+  where the host sets `sam.workLocks.evalLane`: up to `holders` of them run at
+  once (acer 3, msi 4), each in a user scope capped at `memoryMax`
+  (`pkgs/heavy-lock/eval_lane.py`), and one over its cap is killed alone. The price: a guest that holds a lane, or leaves a stopped
   holder behind, stalls the host's heavy work and every other guest's until it
   ends. `host:locks` inside a guest sees only that guest's holders (`/proc/locks`
   is per PID namespace); run it on the host.

@@ -13,6 +13,10 @@
   ];
 
   homelab.journalCollector.enable = true;
+  sam.workLocks.evalLane = {
+    enable = true;
+    holders = 4;
+  };
 
   # Picked in the boot menu to play at the machine; the default boot stays the headless worker and inference host.
   specialisation.gaming.configuration = {
