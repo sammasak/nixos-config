@@ -16,4 +16,4 @@ sandbox.enabled stays the user's choice. podman's runtime keeps the name crun, a
 
 ## Consequence
 
-The workaround goes once guests can mount procfs (tracked as a comment-excuse issue).
+The workaround goes once guests can mount procfs (issue #1074).
