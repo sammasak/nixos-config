@@ -493,7 +493,7 @@ in
       {
         host = edge;
         port = 443;
-        why = "Caddy, the edge: every *.sammasak.dev site, each with its own auth.";
+        why = "Caddy, the edge: every *.sammasak.dev site, each with its own auth, ntfy's none (ntfy.nix).";
       }
       {
         host = edge;
