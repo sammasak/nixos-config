@@ -552,6 +552,14 @@ let
       )
       // {
         nix-daemon.serviceConfig.OOMScoreAdjust = 500;
+        "user@" = {
+          serviceConfig = {
+            Restart = "on-failure";
+            RestartSec = 5;
+          };
+          startLimitIntervalSec = 600;
+          startLimitBurst = 3;
+        };
       };
 
     environment.etc."dev-environment".text =
@@ -677,6 +685,14 @@ let
         type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+");
         default = [ ];
         description = "Directories directly under the home whose clones dev-env-reset@ trashes with the home without checking them for unpushed work.";
+      };
+      scratchChecked = mkOption {
+        type = types.listOf (
+          types.strMatching "([.]?[A-Za-z0-9_-][A-Za-z0-9_.-]*/)+[.]?[A-Za-z0-9_-][A-Za-z0-9_.-]*"
+        );
+        default = [ ];
+        example = [ ".cache/wt" ];
+        description = "Paths under a `scratch` directory, relative to the home, that dev-env-reset@ still checks for unpushed work.";
       };
       memory.reserved = mkOption {
         type = size;
@@ -1080,12 +1096,15 @@ in
             done
           done) || true
           [[ -z $busy ]] || { echo "$n: an agent is running (pids ''${busy//$'\n'/ }); not reset" >&2; exit ${toString resetExitAgentRunning}; }
-          scratch=()
+          scratch=() checked=()
           case $n in
-            ${lib.concatMapStrings (w: "${w.name}) scratch=(${lib.escapeShellArgs w.scratch}) ;;
-") (
-              lib.filter (w: w.scratch != [ ]) running
-            )}
+            ${lib.concatMapStrings (
+              w:
+              "${w.name}) scratch=(${lib.escapeShellArgs w.scratch})${
+                lib.optionalString (w.scratchChecked != [ ]) " checked=(${lib.escapeShellArgs w.scratchChecked})"
+              } ;;
+"
+            ) (lib.filter (w: w.scratch != [ ]) running)}
           esac
           # Run by the guest's own systemd as its user, inside the container's limits: git acts on the clones' config
           # (hooks, fsmonitor, filters), which must not run on the host.
@@ -1093,10 +1112,11 @@ in
           # --expand-environment=no: systemd would otherwise substitute each ''${...} in the script before bash sees it
           held=$(systemd-run -M "$n" --uid=${user} --expand-environment=no --wait --pipe --quiet -- ${pkgs.bash}/bin/bash -c '
             cd "$HOME" || { echo "the home cannot be entered"; exit 0; }
-            skip=(); for s in "$@"; do skip+=(-path "./$s" -prune -o); done
-            errs=$(${pkgs.findutils}/bin/find . -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>&1 >/dev/null)
+            skip=(); while (($#)) && [[ $1 != -- ]]; do skip+=(-path "./$1" -prune -o); shift; done; shift
+            roots=(.); for c in "$@"; do [[ -L ./$c || ! -d ./$c ]] || roots+=("./$c"); done
+            errs=$(${pkgs.findutils}/bin/find "''${roots[@]}" -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>&1 >/dev/null)
             [[ -z $errs ]] || echo "paths under the home cannot be read"
-            ${pkgs.findutils}/bin/find . -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>/dev/null | while read -r g; do
+            ${pkgs.findutils}/bin/find "''${roots[@]}" -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>/dev/null | while read -r g; do
               r=''${g%/.git}
               st=$(${pkgs.git}/bin/git -C "$r" status --porcelain 2>&1) || st="unreadable: $st"
               [[ -z $st ]] || echo "$r: uncommitted changes or an unreadable repository"
@@ -1105,7 +1125,7 @@ in
               [[ -z $(${pkgs.git}/bin/git -C "$r" stash list 2>&1) ]] || echo "$r: a stash"
             done
             exit 0
-          ' bash "''${scratch[@]}") || { echo "$n: could not check the guest for unpushed work; not reset" >&2; exit 1; }
+          ' bash "''${scratch[@]}" -- "''${checked[@]}") || { echo "$n: could not check the guest for unpushed work; not reset" >&2; exit 1; }
           [[ -z $held ]] || { printf '%s: not reset, the guest holds work that is not pushed:\n%s\n' "$n" "$held" >&2; exit 1; }
           systemctl stop "container@$n.service"
           install -d -m 0700 ${lib.escapeShellArg cfg.stateDir}/.trash

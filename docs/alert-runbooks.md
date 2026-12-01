@@ -353,7 +353,7 @@ Rollback: none; the alert clears when no attempt is left in needs_review.
 
 Fires: a slot on `host` has been in the pool host's `quarantined_slots` for 5 minutes (acer's queue holds acer's and
 msi's slots; `host` is the slot's, not the scrape's `node`): its runner's `dev-env-reset@<slot>` refused three times (an agent running in the guest, or unpushed work
-outside `~/attempts`), so the runner wrote `/var/lib/exec-pool-runner/<slot>.quarantined`, cleared the reset unit's
+outside `~/attempts` and `~/.cache`, though `~/.cache/wt` is still checked), so the runner wrote `/var/lib/exec-pool-runner/<slot>.quarantined`, cleared the reset unit's
 failed state (an agent refusal, exit 75, leaves none; the runner reads the 75 from `/run/dev-env-reset/<slot>.status`), and keeps running without claiming for that slot. Its other slots and the queue are unaffected.
 First: which slot and why: `sudo -u exec_pool psql -h /run/postgresql exec_pool -c "SELECT host, slot, reason, since
 FROM quarantined_slots"`; on that host, `journalctl -u exec-pool-runner-<slot> -u dev-env-reset@<slot>` has the
@@ -361,9 +361,9 @@ refusal. Stop the agent or push (or deliberately discard) the work in the guest,
 `sudo rm /var/lib/exec-pool-runner/<slot>.quarantined`: the runner's next pass resets the slot and deletes the row, and
 the alert clears.
 A slot quarantined for a session turn's work left in its dock (the reason names `dock-busy`, and why its push did not
-land): once nothing of the turn runs, push that work from `<stateDir>/.sessions/dock/<slot>/cur/work` to the task's
-branch or snapshot ref (or archive it), then remove `/var/lib/exec-pool-exec/<slot>/dock-busy` and the quarantine
-marker; the reason names both paths.
+land; the runner starts no reset while the mark stands): once nothing of the turn runs, push that work from
+`<stateDir>/.sessions/dock/<slot>/cur/work` to the task's branch or snapshot ref (or archive it), then remove
+`/var/lib/exec-pool-exec/<slot>/dock-busy` and the quarantine marker; the reason names both paths.
 Do not: delete the row alone while the slot exists; the runner rewrites it while its marker stands. A slot no longer
 declared (fewer slots, a renamed host) has no runner to clear it: delete its row with
 `DELETE FROM quarantined_slots WHERE host = '<host>' AND slot = '<slot>'` as `exec_pool`.
@@ -384,15 +384,17 @@ Rollback: none; the alert clears once the task is claimed or cancelled.
 ## ExecPoolParkPushFailing
 
 Fires: at least two tries to push a parked session turn's work from `node` failed within an hour, for 5 minutes
-(`exec_pool_park_push_failures_total`, each slot's exec helper's textfile). The helper keeps trying for 30 minutes; a
-park that never got its push through goes to `needs_review`, and its uncommitted work stays in the slot's dock
+(`exec_pool_park_push_failures_total`, each slot's exec helper's textfile). The helper keeps trying for 30 minutes (a
+cancelled turn: one more try after the cancel); a park that never got its push through goes to `needs_review`, a
+cancelled turn's too, and its uncommitted work stays in the slot's dock
 (`/var/lib/workers/.sessions/dock/<slot>/cur/work`), marked, with the slot quarantined.
 First: on `node`, `journalctl -u 'exec-pool-exec@*' --since -1h | grep -i 'park push'` for the git error; check the
 GitHub sidecar (`dev-env-egress` on acer, its token) and that the repository is still listed for the slots.
 Do not: `exec-pool send` the session before its dock's work is pushed: its next turn clones the remote on any host and
 would not see it.
 Rollback: none; push the dock's work by hand (or archive it), remove the dock's `dock-busy` mark and the slot's
-quarantine marker, then send the session.
+quarantine marker, then send the session; for a session its owner cancelled, `exec-pool cancel ID` instead settles it
+as `cancelled` (migration 0026 cancels a `needs_review` attempt), its transcript kept 14 days.
 
 ## ExecPoolPushesRefused
 

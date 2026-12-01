@@ -205,8 +205,8 @@ in
     enable = lib.mkEnableOption "shipping this host's journal to Loki with Alloy";
     lokiUrl = lib.mkOption {
       type = lib.types.strMatching "https?://.+";
-      default = "${config.sam.fleet.loki.url}/loki/api/v1/push";
-      defaultText = lib.literalExpression ''"''${config.sam.fleet.loki.url}/loki/api/v1/push"'';
+      default = "${config.sam.fleet.listeners.loki.url}/loki/api/v1/push";
+      defaultText = lib.literalExpression ''"''${config.sam.fleet.listeners.loki.url}/loki/api/v1/push"'';
       description = "Loki push endpoint.";
     };
     alertTopics = lib.mkOption {
@@ -224,7 +224,7 @@ in
 
     assertions = [
       {
-        # Loki admits the fleet's addresses only (sam.fleet.loki.from)
+        # Loki admits the fleet's addresses only (sam.fleet.listeners.loki.from)
         assertion = config.sam.fleet.hosts ? ${config.networking.hostName};
         message = "modules/homelab/journal-collector.nix: ${config.networking.hostName} has no address in sam.fleet.hosts (modules/core/fleet.nix), so Loki would refuse its journal.";
       }

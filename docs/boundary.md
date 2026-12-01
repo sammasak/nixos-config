@@ -194,7 +194,7 @@ toplevel's closure.
 | `scripts/drv_parity.py`, `scripts/test-drv-parity.py` | `drv_parity.py` imports `heavy_lock` from `pkgs/heavy-lock` by path (`lock_id`, `holders`, `ancestor`, `descends_from_holder`), and its test patches those. Settled: it calls the packaged `heavy-lock` binary on PATH, never an import by path. The binary takes all of argv as the command to run under the lock today, so the probe is a reserved leading flag, `heavy-lock --probe LOCKFILE`: it prints the lock's holder pids (what `announce()` names, for the heavy and the light lane) and exits 0 when this process or an ancestor holds it (what `heavy_held()` asks). The test stubs that binary instead. |
 | `scripts/test-qa-push.py` | uses `pkgs/heavy-lock` as the fixture for the push hook's ruff lint; it switches to another `pkgs/` unit with ruff lines |
 | `scripts/nix-audit-candidate.sh` | its comment and its user-facing message (`deploy a generation with modules/core/work-locks.nix first`) name the module's new home |
-| path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/boundary.md` (this page: the shortlist row, plan A and the Home table), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `modules/workers/execution-pool.nix`, `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `just lint-comments` fails a pointer to a deleted path, so each is reworded to name the input |
+| path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/boundary.md` (this page: the shortlist row, plan A and the Home table), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `modules/workers/execution-pool.nix`, `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `nixos:lint-pointers` fails a pointer to a deleted path, so each is reworded to name the input |
 
 The Justfile has no line that calls heavy-lock: `just heavy-busy` probes the lock with `flock`, so it stays as is.
 
@@ -228,8 +228,8 @@ lock file (`devenv.lock` beside `flake.lock`) to bump in step.
 ## Worked plan B: the exec-pool family, one later move
 
 These five units go together because they call each other: exec-pool's lane wrappers write platform records,
-guest-records ships the spool platform-record writes, the push filter reads the pool's slot list, and the lane wrappers
-wait on the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #295, comment
+guest-records ships the spool platform-record writes, the push filter reads the pool's slot list, and the runner
+reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #295, comment
 7279500797, except the family totals, counted here the same way.
 
 | Unit | Moves | Module options | Stays here | Lines | PRs | Both |
@@ -276,7 +276,7 @@ What the first movers are consumed by:
 | Unit | Repos | Hosts |
 |---|---|---|
 | heavy-lock (the program) | 1, nixos-config: `devenv.nix` (two gate tasks and a test) and `scripts/drv_parity.py`. factum's dogfood and evidence-matrix scripts only tell the reader to run them under the heavy-work lock. | 0 of 6: it is in no toplevel's closure |
-| the lock lanes (`work-locks.nix`) | nixos-config (heavy-lock, the lane wrappers, exec-pool's runner, which waits on `scheduled-gate.lock`, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
+| the lock lanes (`work-locks.nix`) | nixos-config (heavy-lock, the lane wrappers, exec-pool's runner, which reads `scheduled-gate.lock` to claim on fewer slots, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
 | scheduled-gate | 1, nixos-config, the repository it gates | 1: acer |
 | platform-record | 1, nixos-config (`devenv.nix`, the workers, the lane wrappers, `coordinator-wakeup.nix`, two gate scripts). devenv-platform's pi-offload README uses it when it is on PATH. | 4: lenovo (the coordinator's delivery record), acer, msi and asus (the workers' records) |
 
