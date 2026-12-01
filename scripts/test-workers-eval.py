@@ -885,6 +885,28 @@ def check_gcroots(facts):
 
 
 ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
+BUSY_CASE = '{ services.devEnvironments.agents.aider.command = [ "/opt/aider/bin/aider" "--yes" ]; }'
+BUSY = 'sys.config.systemd.services."dev-env-reset@".script'
+BUSY_SHAPES = [
+    (["claude", "--dangerously-skip-permissions"], True), (["/nix/store/x-claude-code/bin/claude"], True),
+    (["bash", "/nix/store/x-claude-code/bin/.claude-wrapped"], True), (["node", "/nix/store/x-claude-code-2/lib/cli.js"], True),
+    (["codex"], True), (["/opt/aider/bin/aider", "--yes"], True), (["python3", "/usr/bin/aider"], True),
+    (["bash", "-l"], False), (["aider-helper"], False), (["vim", "claude.md"], False), (["a", "b", "c", "claude"], False),
+]
+
+
+def check_busy_agents():
+    """Runs dev-env-reset@'s busy test, as the unit carries it, on argv shapes: every declared agent counts, not a fixed list."""
+    out = nix_eval(BUSY_CASE, BUSY)
+    script = json.loads(out.stdout) if out.returncode == 0 else ""
+    m = re.search(r"^\s*(case \$a in .*?esac)$", script, re.M)
+    if not m:
+        check(False, f"the busy test is found in dev-env-reset@'s script ({out.stderr.strip()[-300:]})")
+        return
+    test = 'for a in "${@:0:3}"; do ' + m[1].replace('echo "$pid"', "echo busy") + "; done"
+    for argv, want in BUSY_SHAPES:
+        got = subprocess.run(["bash", "-c", test, *argv], capture_output=True, text=True).stdout.strip() == "busy"
+        check(got == want, f"a reset {'refuses' if want else 'proceeds'} while {argv} runs in the guest ({m[1]})")
 ACT = "{ inherit (sys.config.services.devEnvironments) stateDir; text = sys.config.system.activationScripts.devEnvironments.text; }"
 RETIRED = '{ services.devEnvironments.retired = [ "gone" "live" "link" ]; }'
 PAUSED_ONE = '{ services.devEnvironments.instances.idle.paused = true; }'
@@ -952,8 +974,13 @@ def check_activation():
                     "ok/.id-base": ("644", "0:0")}
             bad = [p for p, w in want.items() if p and (p not in tree or any(x is not None and x != y for x, y in zip(w, tree[p])))]
             check(rc == 0 and not bad, f"a fresh host's activation exits 0 and leaves each directory with its mode and owner (rc {rc}, wrong {bad}, {err.strip()[-300:]})")
+            kh = state / "files" / "known_hosts"
+            before = (kh.stat().st_ino, kh.read_text())
             rc2, tree2, err2 = run("fresh")
             check(rc2 == 0 and tree2 == tree, f"a second activation changes nothing and exits 0 (rc {rc2}, {err2.strip()[-300:]})")
+            after = (kh.stat().st_ino, kh.read_text())
+            check(after[0] != before[0] and after[1] == before[1] and after[1].startswith("environments.box ssh-ed25519 "),
+                  f"activation replaces known_hosts by a rename, never truncating the file another slot's ssh reads ({before} to {after})")
             # dirs that exist are left as they are: owner, mode and the block their home was made in
             userns("sh", "-c", f"chmod 0750 {state}/files/ok/eval-cache && chown 1001:100 {state}/files/ok/eval-cache && echo 7 > {state}/files/ok/.id-base")
             rc3, tree3, err3 = run("fresh")
@@ -1998,7 +2025,7 @@ def main():
     # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
     prefetch([stub_expr(c, w) for c, w in [
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
-        ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
+        ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), (BUSY_CASE, BUSY), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
         ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
         (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
@@ -2084,6 +2111,7 @@ def main():
     have = dict(l.split("=", 1) for l in got.get("text", "").splitlines() if "=" in l)
     check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
     check_activation()
+    check_busy_agents()
     check_bounded()
     check_paused()
     check_blocked()
