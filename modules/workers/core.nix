@@ -20,6 +20,7 @@ let
   workLocks = "/run/work-locks";
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
   sessionMetrics = "/run/dev-env-sessions-metrics";
+  agentSocket = lib.trim (builtins.readFile ../../pkgs/exec-pool/agent-socket);
 
   multipliers = {
     "" = 1;
@@ -391,7 +392,7 @@ let
             ${
               if w.sessionDock then
                 ''
-                  exec -a claude ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a /session/cur/home/.exec-pool-agent.sock -E -z -r winch"}
+                  exec -a claude ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a ${agentSocket} -E -z -r winch"}
                 ''
               else
                 "exit 2"
