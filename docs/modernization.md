@@ -128,7 +128,8 @@ workers/core.nix: lowest 4, overall 5). The DONE rule takes the stated overall a
   shim. Left: modules/homelab/ntfy.nix's `mkRemovedOptionModule` for `homelab.ntfy.port` (:11, :19; B20), and the
   migration module modules/homelab/exec-pool-legacy-sessions.nix (B8). The backup and rotation inventory counts 3 of
   18 rows at risk (exec-pool, open-webui and llm-gateway backups): PR 1069 (W1, B5, LG-1) closes the open-webui and
-  llm-gateway ones with one restore-checked backup that refuses a copy under half the newest kept copy's rows;
+  llm-gateway ones with one restore-checked backup that refuses a copy under half the newest kept copy's rows
+  (since SB-1 and SB-2 of #295, the largest kept archive's rows and files, docs/adr/0045-sqlite-backup-floor.md);
   exec-pool's is left. K1 merged as PR 1024.
 - 15:45 CET, the instrument fix above.
 
