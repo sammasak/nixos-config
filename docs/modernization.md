@@ -590,15 +590,9 @@ once, one PR per lane at a time. A PR that reaches into another lane's path name
 - A slot with no #295 PR to take runs a read-only whole-unit deficiency review of the lowest-graded unit not yet
   reviewed. The one unit at grade 4, modules/desktop/common/scripts/, is reviewed (section 1); hosts/asus-b460m/ is
   re-reviewed whole after its first PR.
-- Every PR leaves each touched file with fewer or equal comment lines, adds only comments of the five allowed kinds
-  (CLAUDE.md, Comment Policy), and leaves zero statix and deadnix findings in the .nix files it touches. Its reviewer
-  lists every added comment line with its kind. In detail: an existing file gains no comment line, a new file holds at
-  most the new-file cap the enforcement PR sets (3 comment lines and zero rule, statix or deadnix findings at its
-  current head; more only for comment lines moved in from a touched file, while the PR total holds), the total over
-  all touched files does not go up (moved content counts), every comment added or kept in a changed hunk is one of the
-  five kinds, and the body reports each touched file's comment lines before and after. The count covers .nix, .py and
-  YAML/TOML data files that carry comments; statix and deadnix are checked by hand until the enforcement PR's hooks
-  land.
+- Every PR passes the comment ban (CLAUDE.md, Comment Ban): no file over its `comment-ban-baseline.json` entry, a
+  new file with no comment line, and the baseline lowered with `platform:comment-ban:baseline` where it deletes
+  comments. It leaves zero statix and deadnix findings in the .nix files it touches (`nixos:lint-nix-ratchet`).
 
 A PR that misses its stated purpose by as much as C8 did (about 150 lines planned, 13 saved) is held, not merged on its
 grade.

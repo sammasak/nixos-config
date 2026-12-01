@@ -4,7 +4,7 @@ inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
   platform:
-    url: git+ssh://git@github.com/sammasak/devenv-platform?rev=e0e13205e92c91c19fd32bef811015dd1991ed66
+    url: git+ssh://git@github.com/sammasak/devenv-platform?rev=2e5e1f8698503d4726ba606332f5e76f905f3e90
     flake: false
   git-hooks:
     url: github:cachix/git-hooks.nix/27555e2624241fb116b49095df4caaee85a25691

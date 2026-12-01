@@ -5,6 +5,7 @@
 # what `devenv tasks list` shows) and `git-hooks.hooks`. A new test is three hunks: its `gate` binding, its entry in
 # `tests` or `sideBySide`, and its `tasks` entry.
 {
+  config,
   pkgs,
   lib,
   inputs,
@@ -16,46 +17,42 @@ let
     name: runtimeInputs: text:
     pkgs.writeShellApplication { inherit name runtimeInputs text; };
 
-  lintComments =
-    gate "nixos-lint-comments"
+  lintComments = gate "nixos-lint-comments" [ pkgs.git ] config.tasks."platform:comment-ban".exec;
+
+  lintPointers =
+    gate "nixos-lint-pointers"
       (with pkgs; [
-        bash
         git
         gawk
         gnugrep
-        gnused
-        findutils
         coreutils
-        python3
       ])
       ''
-        bash scripts/nix-comment-lint.sh
-        python3 scripts/lint_ratchet.py comments "$@"
-        fx=scripts/fixtures/comment-lint
-        # refused by that rule, not by a missing fixture or a dead awk (exit 2)
-        rc=0
-        out=$(bash scripts/nix-comment-lint.sh "$fx/rollback-instruction.nix.fixture" 2>&1) || rc=$?
-        if [ "$rc" -ne 1 ] || ! grep -q '^rollback-instructions: ' <<<"$out"; then
+        pointers() {
+          local tracked
+          tracked=$(mktemp)
+          git ls-files >"$tracked"
+          gawk -v tracked="$tracked" -v allowed=scripts/path-pointers.allow -f scripts/path-pointers.awk
+          rm -f "$tracked"
+        }
+        mapfile -d "" nix < <(git ls-files -z '*.nix')
+        mapfile -d "" docs < <(git ls-files -z '*.md' ':!docs/records/*')
+        mapfile -d "" code < <(git ls-files -z '*.sh' '*.py')
+        out=$({
+          grep -HnE '/[A-Za-z0-9_.@+-]+\.[a-z]' "''${nix[@]}" "''${docs[@]}" || true
+          grep -HnE '^[[:space:]]*#.*/' "''${code[@]}" || true
+        } | pointers)
+        if [ -n "$out" ]; then
           printf '%s\n' "$out" >&2
-          echo "comment lint: $fx/rollback-instruction.nix.fixture was not refused by rollback-instructions (exit $rc)" >&2
+          echo "path pointers above name no tracked file; one in another repository goes in scripts/path-pointers.allow" >&2
           exit 1
         fi
-        bash scripts/nix-comment-lint.sh "$fx/rollback-pointer.nix.fixture" >/dev/null
-        bash scripts/nix-comment-lint.sh "$fx/dated-link.nix.fixture" >/dev/null
-        rc=0
-        out=$(bash scripts/nix-comment-lint.sh "$fx/standalone-date.nix.fixture" 2>&1) || rc=$?
-        if [ "$rc" -ne 1 ] || ! grep -q '^bare-date: ' <<<"$out"; then
-          printf '%s\n' "$out" >&2
-          echo "comment lint: $fx/standalone-date.nix.fixture was not refused by bare-date (exit $rc)" >&2
+        fx=scripts/fixtures/comment-lint/dangling-pointer.nix.fixture
+        if ! grep -HnE '/[A-Za-z0-9_.@+-]+\.[a-z]' "$fx" | pointers | grep -q '/power-windows[.]nix '; then
+          echo "path pointers: $fx was not refused" >&2
           exit 1
         fi
-        rc=0
-        out=$(bash scripts/nix-comment-lint.sh "$fx/dangling-pointer.nix.fixture" 2>&1) || rc=$?
-        if [ "$rc" -ne 1 ] || ! grep -q '^path-pointer: .*/power-windows[.]nix ' <<<"$out"; then
-          printf '%s\n' "$out" >&2
-          echo "comment lint: $fx/dangling-pointer.nix.fixture was not refused by path-pointer (exit $rc)" >&2
-          exit 1
-        fi
+        echo "path pointers: ''${#nix[@]} .nix, ''${#docs[@]} docs, ''${#code[@]} .sh and .py files, every pointer resolves"
       '';
 
   ratchetInputs = with pkgs; [
@@ -1125,6 +1122,7 @@ let
   run = lib.concatMapStringsSep "\n" lib.getExe;
   lints = [
     lintComments
+    lintPointers
     nixRatchet
     lintRatchetTest
     lintShell
@@ -1978,6 +1976,7 @@ in
 {
   imports = [
     "${inputs.platform}/modules/commit-conventions.nix"
+    "${inputs.platform}/modules/comment-ban.nix"
     "${inputs.platform}/modules/git-hooks-worktree.nix"
   ];
 
@@ -1992,10 +1991,13 @@ in
   ];
 
   platform.commit-conventions.enable = true;
+  platform.commentBan.enable = true;
 
   tasks = {
     "nixos:lint-comments" =
-      task "Comment Policy lint: each changed .nix, .py, YAML and TOML file's comment lines held to its text at the merge base with origin/main, their total not rising, the comment rules on changed lines, the repo's totals; forbidden shapes; path pointers that resolve to no tracked file" lintComments;
+      task "The comment ban (platform:comment-ban): no tracked file over its comment-ban-baseline.json entry, no entry or the total above the merge base with origin/main" lintComments;
+    "nixos:lint-pointers" =
+      task "Path pointers in .nix files, docs and .sh and .py comments that resolve to no tracked file" lintPointers;
     "nixos:lint-nix-ratchet" =
       task "statix and deadnix findings of each changed .nix file held to its text at the merge base with origin/main; the repo's totals" nixRatchet;
     "nixos:lint-ratchet-test" =
@@ -2158,11 +2160,7 @@ in
   };
 
   git-hooks.hooks = {
-    nixos-lint-comments = hook "Comment Policy lint" "pre-commit" lintComments // {
-      entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe lintComments}";
-      pass_filenames = true;
-      require_serial = true;
-    };
+    nixos-lint-pointers = hook "Path pointers" "pre-commit" lintPointers;
     nixos-lint-nix-ratchet = hook "statix and deadnix ratchet" "pre-commit" nixRatchet // {
       entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe nixRatchet}";
       files = ''\.nix$'';
