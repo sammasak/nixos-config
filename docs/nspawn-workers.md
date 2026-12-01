@@ -87,8 +87,9 @@ Every slot has `sessionDock` (an instance option, off for named workers): `/sess
 `<stateDir>/.sessions/dock/<slot>`, root's 0755 under `.sessions/dock` (0755) and `.sessions` (0711). The exec helper
 makes a session turn's home and checkout afresh there and removes them at the park once its work is on the remote
 (`docs/records/execution-pool-contract.md`, Session state); reset, retire, the trash sweep and records never touch
-`.sessions`, and gcroots only reads it. Under `slot.privateUsers` the dock's `home` and `work` take the slot home's
-mapped owner, as the runner makes them with the slot home's uid and gid.
+`.sessions`, and gcroots only reads it. A turn's TMPDIR under the slot home's `~/attempts` is scratch, never session
+state: the reset trashes it unchecked, so work an agent leaves there is not kept. Under `slot.privateUsers` the dock's
+`home` and `work` take the slot home's mapped owner, as the runner makes them with the slot home's uid and gid.
 
 A slot's user is in no group but its own and has no sudo (named instances keep the fleet's groups). What a slot binds
 from its host is pinned per slot by `scripts/test-workers-eval.py` (`check_slot_reach`): its home, caches and dock,
