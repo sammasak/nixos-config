@@ -257,7 +257,7 @@ GET of `/v1/logs` carries no token and is answered 401 about twice a minute all 
 `"http.request.method"="POST"` matcher; the token reading applies to POSTs only.
 Blind spot: a host relay (`native-otel-relay`) refusing a post itself (413 over `client_max_body_size 1m`, 429 from
 `limit_req`) never reaches acer and has no metric; only that host's nginx line in its journal shows it. A relay that
-fails at start with an nginx parse error in `auth.conf` has a malformed `native_otlp_auth` (a `"`, `;` or `$` in it).
+fails at start with an nginx parse error in `auth.conf` has a malformed `native_otlp_auth` (a `"` or `;` in it, or usually a `$`).
 First: on acer, `journalctl -u alloy --since -30m`; for a 401 or 413, on the sending hosts,
 `journalctl -u native-otel-relay --since -30m`.
 Do not: raise `max_request_body_size` or the relay's body limit before the journal names the sender.

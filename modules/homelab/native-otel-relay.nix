@@ -72,7 +72,7 @@ in
 
     assertions = [
       {
-        # root alone reads the token and the auth.conf LoadCredential hands over: no user process, an agent's tools included, needs it
+        # only root reads the token and the rendered auth.conf; LoadCredential hands the relay its own copy
         assertion =
           lib.all
             (
@@ -88,7 +88,7 @@ in
               config.sops.secrets.native_otlp_auth
               config.sops.templates."native-otel-relay-auth.conf"
             ];
-        message = "sam.profile.nativeOtel: the sops secret native_otlp_auth and the relay's auth.conf template must be owned by root with mode 0400; only root reads them: sops-nix rendering the template, LoadCredential handing it to the relay and, on the OTLP intake, the alloy-otlp.env template.";
+        message = "sam.profile.nativeOtel: the sops secret native_otlp_auth must be owned by root with mode 0400, and so must the relay's auth.conf template; only root reads them: sops-nix rendering the template, LoadCredential handing it to the relay and, on the OTLP intake, the alloy-otlp.env template.";
       }
     ];
 
