@@ -1,7 +1,7 @@
 import http.server
-import os
 import pathlib
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 import time
 import urllib.error
 import urllib.request
+
+import gate_probe
 
 
 token = "synthetic-test-token-123456789"
@@ -47,8 +49,23 @@ def request_status(url, data=None, headers=None):
 
 
 def main():
-    helper = pathlib.Path(sys.argv[1])
-    nginx = sys.argv[2]
+    nginx = sys.argv[1]
+    relay = gate_probe.section("native-otel-relay")
+    argv = shlex.split(relay["execStart"])
+    deployed, prefix = argv[argv.index("-c") + 1], argv[argv.index("-p") + 1].rstrip("/")
+    if not deployed.startswith("/nix/store/") or relay["execStartPre"] is not None:
+        raise AssertionError(f"the relay's nginx.conf is rendered at start, not a store file ({relay['execStartPre']})")
+    credential = dict(entry.split(":", 1) for entry in relay["loadCredential"])
+    if set(credential) != {"auth.conf"} or not credential["auth.conf"].startswith("/run/secrets/rendered/"):
+        raise AssertionError(f"the relay's one credential is not the sops-rendered auth.conf ({credential})")
+    if not re.fullmatch(r'proxy_set_header Authorization "Bearer [^"\s;]+";\n', relay["authTemplate"] or ""):
+        raise AssertionError("the auth.conf template is not the one Authorization header around the token")
+    if {f"{prefix[len('/run/'):]}/{d}" for d in ("client_body_temp", "proxy_temp")} - set(relay["runtimeDirectory"]):
+        raise AssertionError(f"nginx's temp dirs are not RuntimeDirectory entries ({relay['runtimeDirectory']})")
+    credentials_dir = "/run/credentials/native-otel-relay.service"
+    deployed_text = pathlib.Path(deployed).read_text(encoding="utf-8")
+    if f"include {credentials_dir}/auth.conf;" not in deployed_text or "Bearer" in deployed_text:
+        raise AssertionError("the store nginx.conf holds a bearer token, or does not include the credential")
     # the upstream comes up only after the relay has started, as on a host booting before the edge or the LAN
     # held bound (not listening, so a connection is refused) until the receiver binds it too: no other process takes it
     reserve = socket.socket()
@@ -65,17 +82,12 @@ def main():
             runtime = root / "runtime"
             credentials.mkdir(mode=0o700)
             runtime.mkdir(mode=0o700)
-            (credentials / "token").write_text(token + "\n", encoding="utf-8")
-            os.chmod(credentials / "token", 0o600)
-
-            environment = os.environ | {
-                "CREDENTIALS_DIRECTORY": str(credentials),
-                "RUNTIME_DIRECTORY": str(runtime),
-            }
-            subprocess.run([str(helper)], env=environment, check=True)
-            config = runtime / "nginx.conf"
-            if config.stat().st_mode & 0o777 != 0o600:
-                raise AssertionError("relay config permissions are not 0600")
+            (credentials / "auth.conf").write_text(f'proxy_set_header Authorization "Bearer {token}";\n', encoding="utf-8")
+            for d in ("client_body_temp", "proxy_temp"):
+                (runtime / d).mkdir()
+            config = root / "nginx.conf"
+            config.write_text(deployed_text.replace(prefix, str(runtime)).replace(credentials_dir, str(credentials)),
+                              encoding="utf-8")
 
             # held bound until nginx listens on it too (nginx sets SO_REUSEADDR): no other process takes it first
             relay_reserve = socket.socket()

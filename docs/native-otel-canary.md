@@ -1,6 +1,6 @@
 # Native OTLP canary
 
-lenovo, acer-swift, msi-ms7758 and asus-b460m enable native telemetry (`nativeOtel = true`). On acer, msi and asus that is the relay, its secret, host Codex metrics and their environments' telemetry: the runtime-host role's `sam.claude.telemetry.enable = false` keeps host Claude sessions as they were (no export, no change to `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` or `permissions.defaultMode`), so only lenovo's host Claude sessions report. The secret is root-owned (evaluation fails otherwise); only the relay's `LoadCredential` reads it. Traces are
+lenovo, acer-swift, msi-ms7758 and asus-b460m enable native telemetry (`nativeOtel = true`). On acer, msi and asus that is the relay, its secret, host Codex metrics and their environments' telemetry: the runtime-host role's `sam.claude.telemetry.enable = false` keeps host Claude sessions as they were (no export, no change to `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` or `permissions.defaultMode`), so only lenovo's host Claude sessions report. The secret and the relay's rendered `auth.conf` are root-owned 0400 (evaluation fails otherwise); sops-nix renders the one Authorization line and only the relay's `LoadCredential` reads it. Traces are
 disabled, Codex logs are disabled, and Claude log forwarding is limited to
 collector-sanitized tool-result events. The client configuration is gated on
 the private OTLP receiver being reviewed and live; this change does not alter
@@ -14,9 +14,9 @@ that test runs only in `nixos:qa` (the scheduled gate on main, or `just full-gat
 it refuses a dirty tree or a HEAD not on origin/main, but a host deployed with
 `DEPLOY_UNGATED=1` that is not a recipient still fails at activation. No eval-time check covers recipients:
 the #379 assertion only checks that the telemetry surfaces match the flags).
-The relay runs as a dynamic systemd user, reads the
-SOPS credential through `LoadCredential`, and creates its configuration in a
-0700 runtime directory. It accepts only `POST /v1/metrics` and `POST /v1/logs`,
+The relay runs as a dynamic systemd user with a store nginx configuration that
+includes the SOPS-rendered Authorization line from `LoadCredential`; its pid and
+temp files live in a 0700 runtime directory. It accepts only `POST /v1/metrics` and `POST /v1/logs`,
 forwards only the OTLP content/encoding/accept headers plus its bearer
 credential over verified TLS, and does not log request bodies or headers.
 Neither client nor its tool subprocesses receive the receiver credential.
