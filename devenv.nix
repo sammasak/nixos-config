@@ -1405,6 +1405,8 @@ let
     ++ sideBySide
     ++ tests;
   stepRun = gate "nixos-step" [ ] ''
+    # as nixos:qa: devenv tasks prints a failed task's stdout as its last 1000 lines only
+    exec 1>&2
     case ''${NIXOS_STEP:?set NIXOS_STEP to a nixos:qa step name, as its gate-step record or alert gives it} in
     ${lib.concatMapStrings (g: "  ${g.name}) exec ${lib.getExe g} ;;\n") qaSteps}
       *) echo "nixos-step: $NIXOS_STEP is no nixos:qa step: ${
@@ -1469,6 +1471,8 @@ let
         # scheduled: modules/homelab/scheduled-gate.nix, on a worktree it just added at origin/main
         mode=manual
         [ "''${NIXOS_QA_MODE:-}" != scheduled ] || mode=scheduled
+        # devenv tasks prints a failed task's stdout as its last 1000 lines only, its stderr whole as it comes
+        exec 1>&2
         # a manual run's green counts for the pre-push hook when the checkout was clean throughout (scripts/qa-green.sh)
         began=
         [ "$mode" != manual ] || began=$(${lib.getExe qaGreen} begin 2>/dev/null) || began=

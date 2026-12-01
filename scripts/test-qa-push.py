@@ -491,6 +491,13 @@ qm = re.search(r'\n  qa =\s+gate\s+"nixos-qa".*?\'\'\n(.*?)\n *\'\';\n', src, re
 pb = re.search(r"\n( *\$\{lightHeld\}\n *probe_out\(\).*?\n *fi\n)", qm.group(1), re.DOTALL) if qm else None
 check(tm is not None and so is not None and pb is not None and "${stepOutcomes}" in qm.group(1) and qm.group(1).rstrip().endswith("steps_end"),
       "timed, stepOutcomes and the probe step found in devenv.nix; nixos:qa defines the outcomes and ends with steps_end")
+qbody = qm.group(1) if qm else ""
+check("\nexec 1>&2\n" in textwrap.dedent(qbody) and qbody.find("exec 1>&2") < qbody.find("${stepOutcomes}"),
+      "nixos:qa sends its steps' stdout to stderr before the first step: devenv tasks keeps a failed task's last 1000 "
+      "stdout lines only, so a red step's FAIL line further up never reached the scheduled gate's journal")
+sr = re.search(r'\n  stepRun = gate "nixos-step" \[ \] \'\'\n(.*?)\n  \'\';\n', src, re.DOTALL)
+check(sr is not None and "\nexec 1>&2\n" in textwrap.dedent(sr.group(1)) and sr.group(1).find("exec 1>&2") < sr.group(1).find("case "),
+      "nixos:step (the rerun ScheduledGateRed prints) sends the step's stdout to stderr too, before it runs the step")
 if tm and so and pb:
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
