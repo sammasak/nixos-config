@@ -41,7 +41,10 @@ refused = r["refused"]
 for case, needle in [("noFragment", "with no homelab.alloy.fragments"), ("badName", "(not: a/b)"),
                      ("otlpOffEdge", "but sam.fleet.edge is acer-swift"), ("otlpOffEdge", "whose host is acer-swift")]:
     check(any(needle in msg for msg in refused[case]), f"seeded {case}: an assertion names {needle!r} {refused[case]}")
-check(r["mergedLevel"] == "experimental", f"the least stable fragment's level wins {r['mergedLevel']}")
+merged = r["merged"]
+check(merged["acerLevel"] == "experimental", f"acer: the OTLP fragment's experimental outranks public-preview {merged['acerLevel']}")
+check(merged["msi"] == {"stabilityLevel": "public-preview", "memoryMiB": 300, "address": "0.0.0.0"},
+      f"msi, two modules disagreeing: the least stable level, the largest memory, the fleet address win {merged['msi']}")
 for h in shipping:
     f = hosts.get(h, {})
     check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-check" in f.get("checks", []),

@@ -7,11 +7,14 @@
 }:
 let
   cfg = config.homelab.alloy;
-  levels = [
-    "generally-available"
-    "public-preview"
-    "experimental"
-  ];
+  widest =
+    name: values:
+    lib.mkOptionType {
+      inherit name;
+      description = "one of ${lib.concatStringsSep ", " values}, the definitions merged to the last of these any of them names";
+      check = x: lib.elem x values;
+      merge = _: defs: lib.last (lib.filter (v: lib.elem v (lib.getValues defs)) values);
+    };
   badNames = lib.filter (n: builtins.match "[a-z0-9-]+" n == null) (lib.attrNames cfg.fragments);
   configDir = pkgs.linkFarm "alloy-config" (
     lib.mapAttrsToList (name: text: {
@@ -37,17 +40,17 @@ in
       description = "The store path of each fragment's `<name>.alloy`, for a test that runs one fragment; derived, not set.";
     };
     address = lib.mkOption {
-      type = lib.types.enum [
+      type = widest "alloyAddress" [
         "127.0.0.1"
         "0.0.0.0"
       ];
       default = "127.0.0.1";
-      description = "Address of Alloy's HTTP server (/metrics, /-/ready): loopback unless a module serves its metrics to the fleet.";
+      description = "Address of Alloy's HTTP server (/metrics, /-/ready): loopback unless a fragment's module serves its metrics to the fleet, which then wins.";
     };
     port = lib.mkOption {
       type = lib.types.port;
       default = 12345;
-      description = "Port of Alloy's HTTP server.";
+      description = "Port of Alloy's HTTP server. One value: two fragment modules setting different ports conflict, since the one server listens on one port.";
     };
     url = lib.mkOption {
       type = lib.types.str;
@@ -57,19 +60,23 @@ in
       description = "Alloy's HTTP server as this host reaches it, loopback whichever `address` it binds; derived, not set.";
     };
     stabilityLevel = lib.mkOption {
-      type = lib.mkOptionType {
-        name = "alloyStabilityLevel";
-        description = "one of ${lib.concatStringsSep ", " levels}, the least stable definition winning";
-        check = x: lib.elem x levels;
-        merge = _: defs: lib.last (lib.filter (l: lib.elem l (lib.getValues defs)) levels);
-      };
+      type = widest "alloyStabilityLevel" [
+        "generally-available"
+        "public-preview"
+        "experimental"
+      ];
       default = "generally-available";
       description = "The least stable component any fragment may use (`alloy run --stability.level`); each fragment's module sets its own and the least stable wins.";
     };
     memoryMiB = lib.mkOption {
-      type = lib.types.ints.positive;
+      type = lib.mkOptionType {
+        name = "alloyMemoryMiB";
+        description = "positive integer, the largest definition winning";
+        check = x: lib.isInt x && x > 0;
+        merge = _: defs: lib.foldl' lib.max 0 (lib.getValues defs);
+      };
       default = 256;
-      description = "MemoryMax in MiB; the Go heap target GOMEMLIMIT is 25/32 of it, so a catch-up of a backlog meets the heap target before an OOM kill.";
+      description = "MemoryMax in MiB, the largest any fragment's module sets; the Go heap target GOMEMLIMIT is 25/32 of it, so a catch-up of a backlog meets the heap target before an OOM kill.";
     };
     runFlags = lib.mkOption {
       type = lib.types.listOf lib.types.str;

@@ -907,9 +907,29 @@ let
             ]
           );
         };
-        mergedLevel =
-          (extend "acer-swift" [ { homelab.alloy.stabilityLevel = "public-preview"; } ])
-          .homelab.alloy.stabilityLevel;
+        merged = {
+          acerLevel =
+            (extend "acer-swift" [ { homelab.alloy.stabilityLevel = "public-preview"; } ])
+            .homelab.alloy.stabilityLevel;
+          msi =
+            lib.getAttrs [ "stabilityLevel" "memoryMiB" "address" ]
+              (extend "msi-ms7758" [
+                {
+                  homelab.alloy = {
+                    stabilityLevel = "public-preview";
+                    memoryMiB = 300;
+                    address = "127.0.0.1";
+                  };
+                }
+                {
+                  homelab.alloy = {
+                    stabilityLevel = "generally-available";
+                    memoryMiB = 200;
+                    address = "0.0.0.0";
+                  };
+                }
+              ]).homelab.alloy;
+        };
         # the negative case: the hosts check must see the module enabled on naked-pi, the one host without it
         seeded = facts (
           extend "naked-pi" [
