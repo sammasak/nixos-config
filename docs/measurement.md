@@ -76,7 +76,6 @@ morning-wake: count_over_time((max by (node) (up{job="node-exporter"}) == 0 unle
 app-availability: avg by (instance) (avg_over_time(probe_success{job="blackbox"}[14d]))
 ```
 
-
 Prometheus keeps 15 days (`modules/homelab/monitoring/prometheus.nix`), so availability reads 14 days, not 30.
 
 ## C. nspawn sandboxes and coding harnesses
