@@ -133,40 +133,16 @@ in
       '';
     };
 
-    # Quiets `tailscale up`'s UDP-GRO warning and raises forwarded-traffic
-    # throughput. https://tailscale.com/s/ethtool-config-udp-gro
-    # Always exits 0: a wanted oneshot that fails on a driver quirk would fail
-    # whole activations, exactly like tailscale-autoconnect above.
-    systemd.services.tailscale-gro-tune = {
-      description = "Enable UDP GRO forwarding on the default-route interface";
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      wantedBy = [ "multi-user.target" ];
-
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-
-      enableStrictShellChecks = true;
-      script = ''
-        # route show, not route get: get simulates a packet through the policy
-        # rules, so tailscaled's fwmark rules can void the lookup even while
-        # the default route is live; show reads the main table directly.
-        out="$(${pkgs.iproute2}/bin/ip -o -4 route show default 2>&1)" || true
-        dev="$(printf '%s\n' "$out" \
-          | ${pkgs.gawk}/bin/awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
-        if [ -z "$dev" ]; then
-          echo "no default-route interface found; skipping GRO tuning (ip said: $out)"
-          exit 0
-        fi
-        if ${pkgs.ethtool}/bin/ethtool -K "$dev" rx-udp-gro-forwarding on rx-gro-list off; then
-          echo "GRO forwarding tuned on $dev"
-        else
-          echo "ethtool could not change features on $dev (driver limitation); leaving defaults" >&2
-        fi
-      '';
-    };
+    # https://tailscale.com/s/ethtool-config-udp-gro, as a drop-in to udev's default .link: every link it names keeps
+    # its naming policy, and a NIC that appears after boot is tuned too.
+    environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text =
+      lib.generators.toINI { }
+        {
+          Link = {
+            GenericReceiveOffloadUDPForwarding = true;
+            GenericReceiveOffloadList = false;
+          };
+        };
 
     networking.firewall = {
       trustedInterfaces = [ "tailscale0" ];

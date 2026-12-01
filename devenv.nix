@@ -859,6 +859,15 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
+  tailscaleGroTest =
+    gate "tailscale-gro-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-tailscale-gro.py
+      '';
 
   # ~/.claude.json activation
   switchSafetyTest =
@@ -1332,6 +1341,7 @@ let
     triggerRollbackTest
     waitMetricsTest
     authentikAkTest
+    tailscaleGroTest
     switchSafetyTest
     rfBeaconsTest
     qaPushTest
@@ -1405,6 +1415,8 @@ let
     ++ sideBySide
     ++ tests;
   stepRun = gate "nixos-step" [ ] ''
+    # as nixos:qa: devenv tasks prints a failed task's stdout as its last 1000 lines only
+    exec 1>&2
     case ''${NIXOS_STEP:?set NIXOS_STEP to a nixos:qa step name, as its gate-step record or alert gives it} in
     ${lib.concatMapStrings (g: "  ${g.name}) exec ${lib.getExe g} ;;\n") qaSteps}
       *) echo "nixos-step: $NIXOS_STEP is no nixos:qa step: ${
@@ -1469,6 +1481,8 @@ let
         # scheduled: modules/homelab/scheduled-gate.nix, on a worktree it just added at origin/main
         mode=manual
         [ "''${NIXOS_QA_MODE:-}" != scheduled ] || mode=scheduled
+        # devenv tasks prints a failed task's stdout as its last 1000 lines only, its stderr whole as it comes
+        exec 1>&2
         # a manual run's green counts for the pre-push hook when the checkout was clean throughout (scripts/qa-green.sh)
         began=
         [ "$mode" != manual ] || began=$(${lib.getExe qaGreen} begin 2>/dev/null) || began=
@@ -1674,15 +1688,21 @@ let
           mapfile -d "" -t pkg_dirs < <(git diff -z --no-renames --name-only "$base" HEAD -- pkgs/ | grep -zoE '^pkgs/[^/]+/' | sort -zu || true)
           [ "''${#pkg_dirs[@]}" -eq 0 ] || ${lib.getExe pkgsRuffLint} "''${pkg_dirs[@]}"
         fi
-        # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again
+        # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again, nor one
+        # whose pushed ancestor's did when since then only its UNREAD files were modified: inferred, so its owed line says so
+        basis=
         if ${lib.getExe evalRecord} flake-show >/dev/null; then
           r=cached light_run=0 light_wait=0
           echo "nixos-qa: ${pushEval.name} skipped: tree $(git rev-parse --short=12 'HEAD^{tree}') passed it before under this nix (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
+        elif basis=$(${lib.getExe evalRecord} basis); then
+          r=cached light_run=0 light_wait=0
+          echo "nixos-qa: ${pushEval.name} skipped: ''${basis:0:8} passed it under this nix and since then only files the flake show never reads as text were modified (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
         else
+          basis=
           if light_held ${lib.getExe pushEval}; then r=pass; else r=fail; fi
           echo "nixos-qa: ${pushEval.name} took $light_run s, after $light_wait s waiting for light-work.lock" | tee -a "$gitdir/nixos-qa-times"
         fi
-        ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r sha="$(git rev-parse --short HEAD)"
+        ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r ''${basis:+"basis=''${basis:0:8}"} sha="$(git rev-parse --short HEAD)"
         [ "$r" != fail ] || { echo "nixos-qa: ${pushEval.name} failed for $(git rev-parse HEAD)" >&2; exit 1; }
         changed=
         [ -z "$base" ] || changed=$(git diff --no-renames --name-only "$base" HEAD --)
@@ -1697,7 +1717,7 @@ let
             ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
           fi
         fi
-        echo "nixos-qa: full QA not run for $(git rev-parse HEAD), owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
+        echo "nixos-qa: full QA not run for $(git rev-parse HEAD)''${basis:+ (push eval inferred from ''${basis:0:8}, not run)}, owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
         PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
       '';
 
@@ -2091,7 +2111,9 @@ in
     "nixos:codex-egress-test" =
       task "acer's slots' Codex on the ChatGPT login: /v1/responses to the backend with the token and account id per request, client values replaced, nothing added, WebSocket 426, else 403; helpers print no secret and never retry a failed refresh; codex offered only with a login; no slot names the login" codexEgressTest;
     "nixos:authentik-ak-test" =
-      task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path" authentikAkTest;
+      task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
+    "nixos:tailscale-gro-test" =
+      task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:switch-safety-test" = task "A switch survives a bad ~/.claude.json" switchSafetyTest;
     "nixos:qa" = task "Every gate above, in order" qa;
     "nixos:step" =
