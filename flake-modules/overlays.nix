@@ -5,12 +5,7 @@ let
     (
       final: prev:
       let
-        factumToolchain = final.rust-bin.stable."1.99.0".default.override {
-          extensions = [
-            "clippy"
-            "rustfmt"
-          ];
-        };
+        factumToolchain = final.rust-bin.fromRustupToolchainFile "${inputs.factum}/rust-toolchain.toml";
         factumRustPlatform = final.makeRustPlatform {
           cargo = factumToolchain;
           rustc = factumToolchain;
@@ -35,11 +30,9 @@ let
           src = inputs.factum;
         };
         llmGateway = final.callPackage ../pkgs/llm-gateway/package.nix {
-          rustPlatform = factumRustPlatform;
           src = inputs.llm-gateway;
         };
         nixAudit = final.callPackage ../pkgs/nix-audit/package.nix {
-          rustPlatform = factumRustPlatform;
           src = inputs.nix-audit;
           inherit (inputs.nix-audit) rev;
         };
