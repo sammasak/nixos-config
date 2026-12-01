@@ -302,7 +302,7 @@ is not a service-level end-to-end check. No ledger was handed over for this batc
 
 | Host | Time (CET) | Main | Carried (merged PRs that move the host, since its previous deploy) | Result |
 |---|---|---|---|---|
-| lenovo | 30 Nov 18:18 | `79686bec` | #1043 and earlier | confirmed |
+| lenovo | 30 Nov 18:18 | `79686bec` | none in this window (#1043 moves only black-pi); earlier PRs unread | confirmed |
 | black-pi | 30 Nov 18:20 | `79686bec` | #1043 (C6: the monitoring server enable) | confirmed |
 | msi-ms7758 | 30 Nov 20:11 | `dc758f16` | #1045 (hang watchdog) | confirmed |
 | asus-b460m | 30 Nov 20:13 | `dc758f16` | #1045 | confirmed |
@@ -364,8 +364,8 @@ Nothing here is started; a session already running on one finishes and ships.
 
 ## Closed since the last realignment
 
-#898, #600, #491, #626 and #879 (nixos-config); paddock#37. Since then, in nixos-config: #1046 (superseded by
-#1065), #1057 (by #1067), #1059 (by #1069). To close when their row lands: devenv-platform#172 (by
+#898, #600, #491, #626 and #879 (nixos-config); paddock#37. Since then, in nixos-config: #1046, #1057 and #1059,
+merged through the PRs that superseded them (#1065, #1067, #1069). To close when their row lands: devenv-platform#172 (by
 #173), #825 (by a green scheduled run), #918 (merged as #991).
 
 ## Gaps
