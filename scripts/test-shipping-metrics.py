@@ -607,6 +607,9 @@ with tempfile.TemporaryDirectory() as tmp:
           "a merge check runs from its first record's start to its last record; a fast record from its seconds before it")
     check(pm.get('shipping_pr_gate_retries{quantile="0.5"}') == 1 and pm.get('shipping_pr_gate_retries{quantile="0.9"}') == 1,
           "a failed fast set (its push-eval step) and a failed merge check before the pass are retries; the full gate's step is not")
+    fast = f"gate=nixos-qa-push seconds=120 result=owed sha={sha(20, 1)[:8]} mode=fast head={sha(20, 1)} checkout=clean"
+    runs = [sm.gate_runs({"shas": [sha(20, 1)]}, [(5, rec(line)[1])], [], []) for line in (fast, fast.replace("mode=fast", "mode=fast basis=0123abcd"))]
+    check(runs == [[(5, 120, True)]] * 2, f"a fast record whose push eval was inferred (basis=) is a passing gate run like one evaluated {runs}")
     check(near(pm.get('shipping_pr_phase_hours{phase="merge_to_deploy",quantile="0.5"}'), 0.5)
           and pm.get('shipping_pr_phase_prs{phase="merge_to_deploy"}') == 3,
           "merge_to_deploy keeps the first good deploy of any host")

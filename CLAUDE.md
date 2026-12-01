@@ -23,7 +23,7 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #               same nix for this user, or for a pushed ancestor's with only its UNREAD files modified since (basis=; its
 #               tree is recorded as inferred, which the flake check and pool-merge-check never take for a pass):
 #               scripts/eval_record.py, NIXOS_EVAL_RECORD=0 reads none), plus, for each pkgs/<name>/ changed (every one without a merge base or with a flake.lock change), the ruff lines its package.nix runs (`nixos:lint-pkgs-ruff`). It prints `full QA not run for <sha>, owed to the scheduled gate on main`
-#               and records `gate … result=owed mode=fast`: never a pass, no green tree; `just qa-owed` lists them.
+#               and records `gate … result=owed mode=fast` (`basis=` too after a basis skip): never a pass, no green tree; `just qa-owed` lists them.
 #               Lints only when everything changed since origin/main is docs/ or a top-level *.md, plus the
 #               tests whose scripts/test-* names a changed file; also lints only for a tree a full gate passed here
 #               under the same gate and system generation, or it plus such docs. After the fast set, the gates running
@@ -297,7 +297,8 @@ either side is only reported.
   hosts in `from`); `modules/core/network.nix` renders its rule and fails any host whose firewall opens, trusts or
   accepts anything that is neither such a rule nor a `sam.fleet.public` entry with its reason (an upstream
   `openFirewall` included). The serving module takes its port from its listener
-  (`config.sam.fleet.listeners.<name>.port`), so a new listener is that one entry plus the module.
+  (`config.sam.fleet.listeners.<name>.port`), so a new listener is that one entry plus the module. A port for
+  non-fleet LAN clients is a `lan` public entry plus the module's `sam.firewall.lanPorts`, which network.nix renders.
 - **Unfree is opt-in**: `nixpkgs.config.allowUnfree` is `false`. Adding an unfree package means adding its name to `allowUnfreePredicate` in `core/system.nix` (antigravity-cli, claude-code, open-webui, unrar, and on asus the NVIDIA driver and the CUDA runtime ollama-cuda needs); otherwise eval fails and names it. Redistributable firmware is unaffected (separate nixpkgs knob).
 - **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` set `sam.trustedNixUser.enable = false`, and `core/users.nix` then fails evaluation if any `trusted-users` entry (the user, `@` one of its groups, `*`) still trusts the login user. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
 - **stateVersion**: Set to `25.11` in `core/system.nix`.

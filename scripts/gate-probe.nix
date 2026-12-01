@@ -128,7 +128,17 @@ let
       nix = (hm lenovo).xdg.configFile."nvim/nix.lua".text;
     };
 
-    native-otel-relay.helper = lenovo.systemd.services.native-otel-relay.serviceConfig.ExecStartPre;
+    native-otel-relay =
+      let
+        s = lenovo.systemd.services.native-otel-relay.serviceConfig;
+      in
+      {
+        execStart = s.ExecStart;
+        execStartPre = s.ExecStartPre or null;
+        loadCredential = s.LoadCredential;
+        runtimeDirectory = s.RuntimeDirectory;
+        authTemplate = lenovo.sops.templates."native-otel-relay-auth.conf".content or null;
+      };
 
     claude-settings = { inherit (claudeOf lenovo) home-files package; };
 
@@ -300,7 +310,7 @@ let
       inherit (acer.homelab.alloy) runFlags;
       config = acer.homelab.alloy.files.otlp;
       loki = "${hosts.lenovo.pkgs.grafana-loki}/bin/loki";
-      lokiUrl = acer.sam.fleet.loki.url;
+      lokiUrl = acer.sam.fleet.listeners.loki.url;
       inherit (acer.sam.fleet) otlpPort;
     };
 
@@ -841,8 +851,8 @@ let
       fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
       ntfyPort = acer.sam.fleet.ntfy.port;
       edgeMetrics = {
-        address = acer.sam.fleet.hosts.${acer.sam.fleet.edgeMetrics.host}.address;
-        inherit (acer.sam.fleet.edgeMetrics) port;
+        address = acer.sam.fleet.hosts.${acer.sam.fleet.listeners.edge-metrics.host}.address;
+        inherit (acer.sam.fleet.listeners.edge-metrics) port;
       };
       # what lenovo's AdGuard answers for the names, and what black-pi's blackbox probes
       rewrites = lenovo.homelab.dns.rewrites;
@@ -935,6 +945,7 @@ let
       dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
       links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
       oneshot = lenovo.systemd.services ? tailscale-gro-tune;
+      systemdVersion = lenovo.systemd.package.version;
     };
 
     # scripts/test-shunt-metrics.py: lenovo and acer (with its guests) run it, msi imports it off; context discarded
@@ -1151,12 +1162,7 @@ let
           ntfyOffHost = failing (
             extend "acer-swift" [
               ../modules/homelab/ntfy.nix
-              {
-                homelab.ntfy = {
-                  enable = true;
-                  baseUrl = "https://ntfy.example";
-                };
-              }
+              { homelab.ntfy.enable = true; }
             ]
           );
           fleetRedefined =
@@ -1205,10 +1211,10 @@ let
       {
         ports = {
           ntfy = lenovo.sam.fleet.ntfy.port;
-          loki = lenovo.sam.fleet.loki.port;
+          loki = listeners.loki.port;
         };
         # pkgs/platform-record/platform_record.py's default Loki, run without Nix, is checked against this
-        lokiUrl = lenovo.sam.fleet.loki.url;
+        lokiUrl = listeners.loki.url;
         listeners = lib.mapAttrs (_: l: {
           inherit (l)
             host
@@ -1218,6 +1224,11 @@ let
             ;
         }) listeners;
         inherit (lenovo.sam.fleet) public lanCidr;
+        ntfy = {
+          baseUrl = lenovo.services.ntfy-sh.settings.base-url;
+          options = lib.attrNames hosts.lenovo.options.homelab.ntfy;
+          inherit (lenovo.sam.fleet) domain;
+        };
         # a listener's or ntfy's address:port, which the tree names by its inside name instead
         pairs = lib.mapAttrsToList (_: e: {
           literal = "${lenovo.sam.fleet.hosts.${e.host}.address}:${toString e.port}";
@@ -1308,23 +1319,18 @@ let
             ]
           );
           lokiAnySource = failing (
-            extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ lenovo.sam.fleet.loki.port ]; } ]
+            extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ listeners.loki.port ]; } ]
           );
           ntfyElsewhere = failing (
             extend "msi-ms7758" [
               ../modules/homelab/ntfy.nix
-              {
-                homelab.ntfy = {
-                  enable = true;
-                  baseUrl = "https://ntfy.example";
-                };
-              }
+              { homelab.ntfy.enable = true; }
             ]
           );
+          lanUnlisted = failing (extend "acer-swift" [ { sam.firewall.lanPorts = [ { port = 9998; } ]; } ]);
           lokiLoopback = failing (
             extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
           );
-          ntfyPort = failing (extend "lenovo" [ ({ lib, ... }: { homelab.ntfy.port = lib.mkForce 2587; }) ]);
           siteUnlisted = failing (withSites "acer-swift" (lib.remove "herman" acer.sam.fleet.sites));
           probeExceptionUnlisted = failing (withSites "black-pi" (lib.remove "ntfy" acer.sam.fleet.sites));
           machineForgotten = failing (

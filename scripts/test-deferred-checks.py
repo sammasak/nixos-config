@@ -93,6 +93,9 @@ check(owed is not None, "qaPush writes a gate record with result=owed, mode=fast
 rc, out = run([("gate", f"gate=nixos-qa-push seconds=3 result=owed sha={H2[:7]} mode=fast head={H2} checkout=clean")])
 check(rc == 2 and "no passing gate record on a clean checkout" in out,
       f"seeded: only a push's owed record on the head: not a passing gate, cannot say, exit 2 ({rc}: {out.strip()})")
+rc, out = run([("gate", f"gate=nixos-qa-push seconds=3 result=owed sha={H2[:7]} mode=fast basis=0123abcd head={H2} checkout=clean")])
+check(rc == 2 and "no passing gate record on a clean checkout" in out,
+      f"seeded: an owed record whose push eval was inferred (basis=) is no passing gate either, exit 2 ({rc}: {out.strip()})")
 rc, out = run(BASE, "abc123")
 check(rc == 2 and "full 40-character sha" in out, f"a short sha is refused, exit 2 ({rc})")
 

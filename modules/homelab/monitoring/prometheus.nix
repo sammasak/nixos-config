@@ -274,7 +274,7 @@ in
           (static "prometheus" [ (at cfg.port) ])
           (static "alertmanager" [ (at cfg.alertmanager.port) ])
           (static "grafana" [ (at config.services.grafana.settings.server.http_port) ])
-          (static "loki" [ (hostPort config.sam.fleet.loki) ])
+          (static "loki" [ (hostPort listeners.loki) ])
           # /metrics beside /status (modules/homelab/llm-gateway.toml)
           (static "llm-gateway" [ (hostPort listeners.gateway-admin) ])
           (static "alloy-otlp" [ (hostPort listeners.alloy-http) ])

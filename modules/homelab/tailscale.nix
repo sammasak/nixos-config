@@ -133,7 +133,7 @@ in
       '';
     };
 
-    # https://tailscale.com/s/ethtool-config-udp-gro, as a drop-in to udev's default .link: every link it names keeps
+    # https://tailscale.com/s/ethtool-config-udp-gro, as a drop-in to udev's default .link: every link it matches keeps
     # its naming policy, and a NIC that appears after boot is tuned too.
     environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text =
       lib.generators.toINI { }

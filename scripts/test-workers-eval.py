@@ -139,7 +139,9 @@ def fleet_host(case):
     return case[3] if len(case) > 3 else "msi-ms7758"
 
 
-USER_SECRET = ("the relay's secret readable by a user", '{ sops.secrets.native_otlp_auth.owner = "lukas"; }', "native_otlp_auth must be owned by root with mode 0400")
+USER_SECRETS = [("the relay's secret readable by a user", '{ sops.secrets.native_otlp_auth.owner = "lukas"; }', "native_otlp_auth must be owned by root with mode 0400"),
+                ("the relay's rendered auth.conf readable by a user", '{ sops.templates."native-otel-relay-auth.conf".mode = "0444"; }',
+                 "and so must the relay's auth.conf template")]
 # asus (a host that signs its own GitHub calls) with two instances behind the GitHub proxy and one without: the proxy's
 # Caddyfile is in the store every guest reads
 GITHUB = r"""
@@ -760,7 +762,7 @@ class Recorder(http.server.BaseHTTPRequestHandler):
 def check_telemetry(got, out):
     check(got.get("failing") == [], f"msi as a nativeOtel host with telemetry instances fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
     tel, plain = got.get("tel", {}), got.get("plain", {})
-    check(got.get("secret") in ({"owner": None, "mode": "0400"}, {"owner": "root", "mode": "0400"}), f"msi's native_otlp_auth is root-owned 0400, read only by the relay's LoadCredential ({got.get('secret')})")
+    check(got.get("secret") in ({"owner": None, "mode": "0400"}, {"owner": "root", "mode": "0400"}), f"msi's native_otlp_auth is root-owned 0400, read only by sops-nix rendering the relay's auth.conf ({got.get('secret')})")
     h_env = got.get("host", {}).get("env", {})
     h_left = sorted(k for k in h_env if k.startswith(("OTEL_", "HARNESS_")) or k in ("CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"))
     check(bool(h_env) and not h_left and h_env.get("DISABLE_TELEMETRY") == "1" and got.get("host", {}).get("mode") is None,
@@ -1994,7 +1996,7 @@ def main():
         ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
         ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")], *[(case, OWN) for _, case, _ in ASSERTED]]])
-    prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), fleet(USER_SECRET[1]),
+    prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), *[fleet(c[1]) for c in USER_SECRETS],
               NO_OTEL % {"root": json.dumps(ROOT)}, GITHUB % {"root": json.dumps(ROOT)}, TELEMETRY % {"root": json.dumps(ROOT)},
               SCRIPTS % {"root": json.dumps(ROOT)}, MONITORING % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr(),
               *[fleet(case) for _, case, _ in POOL_CASES]])
@@ -2117,7 +2119,7 @@ def main():
     check(host.get("env") is None and any(r.startswith("Bash(git push") for r in host.get("deny", [])),
           f"the host keeps its Bash deny rules and its own claude without the variable ({host})")
     check_no_verify()
-    for name, case, want, host in [(*c[:3], fleet_host(c)) for c in FLEET_CASES] + [(*USER_SECRET, "msi-ms7758")]:
+    for name, case, want, host in [(*c[:3], fleet_host(c)) for c in FLEET_CASES] + [(*c, "msi-ms7758") for c in USER_SECRETS]:
         out = run_eval(fleet(case, host=host))
         check(want in out.stdout + out.stderr, f"fleet {name}: rejected with \"{want}\" ({(out.stdout + out.stderr).strip()[-300:]})")
     out = run_eval(fleet(SSH_SIBLING))

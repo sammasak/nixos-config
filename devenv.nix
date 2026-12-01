@@ -49,7 +49,7 @@ let
           echo "path pointers above name no tracked file; one in another repository goes in scripts/path-pointers.allow" >&2
           exit 1
         fi
-        fx=scripts/fixtures/comment-lint/dangling-pointer.nix.fixture
+        fx=scripts/fixtures/path-pointers/dangling-pointer.nix.fixture
         if ! grep -HnE '/[A-Za-z0-9_.@+-]+\.[a-z]' "$fx" | pointers | grep -q '/power-windows[.]nix '; then
           echo "path pointers: $fx was not refused" >&2
           exit 1
@@ -523,11 +523,9 @@ let
         nginx
         nix
         python3
-        jq
       ])
       ''
-        helper=$(python3 scripts/gate_probe.py native-otel-relay | jq -r .helper)
-        ${pkgs.python3}/bin/python scripts/test-native-otel-relay.py "$helper" "${pkgs.nginx}/bin/nginx"
+        ${pkgs.python3}/bin/python scripts/test-native-otel-relay.py "${pkgs.nginx}/bin/nginx"
       '';
 
   nativeOtelFishTest =
@@ -860,6 +858,7 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
+
   tailscaleGroTest =
     gate "tailscale-gro-test"
       (with pkgs; [
@@ -1720,7 +1719,7 @@ let
           fi
         fi
         echo "nixos-qa: full QA not run for $(git rev-parse HEAD)''${basis:+ (push eval inferred from ''${basis:0:8}, not run)}, owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
-        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
+        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast ''${basis:+"basis=''${basis:0:8}"} head="$(git rev-parse HEAD)" checkout=clean
       '';
 
   # Operator side of the naked-pi RF kit. Each SSHes the Pi (the `naked-pi` ssh
@@ -2003,7 +2002,7 @@ in
     "nixos:lint-nix-ratchet" =
       task "statix and deadnix findings of each changed .nix file held to its text at the merge base with origin/main; the repo's totals" nixRatchet;
     "nixos:lint-ratchet-test" =
-      task "lint_ratchet.py: each comment rule on a bad sample and the five allowed kinds; the ratchets in a scratch repo" lintRatchetTest;
+      task "lint_ratchet.py nix: the statix and deadnix ratchets in a scratch repo" lintRatchetTest;
     "nixos:lint-shell" = task "shellcheck scripts/*.sh" lintShell;
     "nixos:deploy-rs-pins" =
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
