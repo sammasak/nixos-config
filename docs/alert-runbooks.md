@@ -4,8 +4,7 @@ One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`, `modul
 `modules/homelab/monitoring/rules/exec-pool.yaml`, `modules/homelab/monitoring/rules/alert-investigations.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml` and Loki's ruler
 rules, `modules/homelab/monitoring/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
-The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`general.yaml`,
-`node-exporter.yaml`, `alertmanager.yaml`, `prometheus.yaml` there) keep upstream's runbook,
+The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
 TargetDown, the one of them that fires with every outage, has its own section here.
 
@@ -353,7 +352,7 @@ Rollback: none; the alert clears when no attempt is left in needs_review.
 
 Fires: a slot on `host` has been in the pool host's `quarantined_slots` for 5 minutes (acer's queue holds acer's and
 msi's slots; `host` is the slot's, not the scrape's `node`): its runner's `dev-env-reset@<slot>` refused three times (an agent running in the guest, or unpushed work
-outside `~/attempts`), so the runner wrote `/var/lib/exec-pool-runner/<slot>.quarantined`, cleared the reset unit's
+outside `~/attempts` and `~/.cache`, though `~/.cache/wt` is still checked), so the runner wrote `/var/lib/exec-pool-runner/<slot>.quarantined`, cleared the reset unit's
 failed state (an agent refusal, exit 75, leaves none; the runner reads the 75 from `/run/dev-env-reset/<slot>.status`), and keeps running without claiming for that slot. Its other slots and the queue are unaffected.
 First: which slot and why: `sudo -u exec_pool psql -h /run/postgresql exec_pool -c "SELECT host, slot, reason, since
 FROM quarantined_slots"`; on that host, `journalctl -u exec-pool-runner-<slot> -u dev-env-reset@<slot>` has the

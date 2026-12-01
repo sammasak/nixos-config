@@ -9,6 +9,7 @@ import http.client
 import http.server
 import re
 import socket
+import shlex
 import shutil
 import subprocess
 import sys
@@ -667,6 +668,7 @@ in {
   msi = caddy msi;
   gateway = acer.sam.fleet.listeners.gateway-api.url;
   forward = msi.sam.fleet.listeners.codex-egress.url;
+  tokens = acer.sam.workers.codexEgress.tokens;
 }
 """
 SSH_SIBLING = '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.sib = config.services.devEnvironments.paths.home + "/.sshx/k"; }) ]; services.devEnvironments.instances.t = { }; }'
@@ -706,26 +708,31 @@ def check_token_routes():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [], f"msi with a codex slot fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
     gateway, forward = re.escape(got.get("gateway", "-")), re.escape(got.get("forward", "-"))
-    for host, route, upstream, expected in [
-        ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
-        ("acer", "llm-gateway", gateway, [("POST", "/v1/chat/completions", 200), ("GET", "/v1/models", 200)]),
-        ("acer", "openai", r"https://(chatgpt\.com|api\.openai\.com)", [("POST", "/v1/responses", 503)]),
-        ("msi", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages", 200)]),
-        ("msi", "openai", forward, [("POST", "/v1/responses", 200)]),
-    ]:
-        sites = sites_of(got.get(host, ""))
-        site = sites.get(f"bind unix//run/dev-env-egress/pool1/{route}.sock", "")
-        GitHubRecorder.seen = []
-        stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
-        threading.Thread(target=stub.serve_forever, daemon=True).start()
-        try:
-            cases = expected + [(expected[0][0], p, False) for p in ODD_PATHS]
-            wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
-        finally:
-            stub.shutdown()
-        reached = {p for p, _ in GitHubRecorder.seen}
-        check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
-              f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
+    tokens = got.get("tokens", "-")
+    with tempfile.TemporaryDirectory() as none:
+        for host, route, upstream, expected in [
+            ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
+            ("acer", "llm-gateway", gateway, [("POST", "/v1/chat/completions", 200), ("GET", "/v1/models", 200)]),
+            ("acer", "openai", r"https://(chatgpt\.com|api\.openai\.com)", [("POST", "/v1/responses", 503)]),
+            ("msi", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages", 200)]),
+            ("msi", "openai", forward, [("POST", "/v1/responses", 200)]),
+        ]:
+            sites = sites_of(got.get(host, ""))
+            site = sites.get(f"bind unix//run/dev-env-egress/pool1/{route}.sock", "")
+            if (host, route) == ("acer", "openai"):
+                check(tokens in site, f"acer's openai site reads its login from {tokens}, swapped for an empty directory so the gate host's own login does not decide the answer")
+                site = site.replace(tokens, f"{none}/tokens")
+            GitHubRecorder.seen = []
+            stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+            threading.Thread(target=stub.serve_forever, daemon=True).start()
+            try:
+                cases = expected + [(expected[0][0], p, False) for p in ODD_PATHS]
+                wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
+            finally:
+                stub.shutdown()
+            reached = {p for p, _ in GitHubRecorder.seen}
+            check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
+                  f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
 
 
 OTLP_CASES = [("POST", "/v1/metrics", True), ("POST", "/v1/logs", True), ("GET", "/v1/metrics", False), ("POST", "/v1/traces", False),
@@ -1441,6 +1448,7 @@ in {
   piActivation = acer.containers.pool1.config.home-manager.users.lukas.home.activation.piGateway.data;
   ghConfig = let hm = acer.containers.pool1.config.home-manager.users.lukas; in { dir = hm.xdg.configHome; text = hm.xdg.configFile."gh/config.yml".text; };
   scratch = acer.services.devEnvironments.instances.pool1.scratch;
+  scratches = map (c: map (n: { inherit (c.services.devEnvironments.instances.${n}) scratch scratchChecked; }) (slots 4)) [ acer msi ];
   reset = acer.systemd.services."dev-env-reset@".script;
   resetUnits = map (c: c.systemd.units."dev-env-reset@.service".text) [ acer msi ];
   polkit = acer.security.polkit.extraConfig;
@@ -1486,8 +1494,8 @@ def check_runner():
     check(agent.get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:4100" and agent.get("CLAUDE_CODE_OAUTH_TOKEN") == "held-by-the-host"
           and "/etc/profiles/per-user/" in agent.get("PATH", "") and not {"EDITOR", "XDG_CONFIG_HOME"} & set(agent)
           and env.get("EXEC_POOL_SLOT_HOME") == "/var/lib/workers/%i/home" and env.get("EXEC_POOL_GUEST_HOME", "").startswith("/home/")
-          and got.get("scratch") == ["attempts"] and "--expand-environment=no --wait" in got.get("reset", ""),
-          f"the helper hands a step only the slot's egress variables and a PATH to the agent, admits by the host side of the slot home, and the reset trashes ~/attempts unchecked, its guest scan not expanded by systemd ({agent}, { {k: v for k, v in env.items() if 'HOME' in k} }, {got.get('scratch')})")
+          and got.get("scratch") == ["attempts", ".cache"] and "--expand-environment=no --wait" in got.get("reset", ""),
+          f"the helper hands a step only the slot's egress variables and a PATH to the agent, admits by the host side of the slot home, and the reset trashes ~/attempts and ~/.cache unchecked, its guest scan not expanded by systemd ({agent}, { {k: v for k, v in env.items() if 'HOME' in k} }, {got.get('scratch')})")
     pi_dir = agent.get("PI_CODING_AGENT_DIR")
     check(pi_dir == "/home/lukas/.pi/agent" and f'"{pi_dir}/models.json"' in got.get("piActivation", ""),
           f"a Pi step reads the guest user's Pi config, where the slot's activation writes models.json, not its attempt's empty HOME ({pi_dir}, {got.get('piActivation', '')[-200:]!r})")
@@ -1538,6 +1546,98 @@ def check_runner():
         what = "holds no GitHub credential, pushes through the GitHub proxy for its listed repos, rewritten in the system's git config"
         check(held and git.get("EXEC_POOL_GIT_NAME") == "sammasak" and git.get("EXEC_POOL_GIT_EMAIL", "").endswith("@users.noreply.github.com"),
               f"{host} {what}, and its helper commits as the owner's git identity ({ {k: v for k, v in p.items() if k != 'git'} }, { {k: v for k, v in git.items() if 'GIT_' in k} })")
+
+    check_reset_scan(got)
+
+
+def plant(path, state):
+    """A clone at path: unpushed (a commit on no remote and a stash), dirty (an untracked file) or pushed (clean)."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    env = {"PATH": os.environ["PATH"], "HOME": str(path.parent), "GIT_CONFIG_NOSYSTEM": "1"}
+    run = lambda *a: subprocess.run([*git, *a], check=True, capture_output=True, env=env)
+    if state == "pushed":
+        origin = path.parent / (path.name + ".origin")
+        run("init", "-q", "--bare", origin)
+        run("clone", "-q", origin, path)
+        run("-C", path, "commit", "-q", "--allow-empty", "-m", "a")
+        run("-C", path, "push", "-q", "origin", "HEAD")
+        return
+    path.mkdir(exist_ok=True)
+    run("init", "-q", path)
+    (path / "f").write_text("a\n")
+    if state == "dirty":
+        return
+    run("-C", path, "add", "f")
+    run("-C", path, "commit", "-q", "-m", "a")
+    (path / "f").write_text("b\n")
+    run("-C", path, "stash", "-q")
+
+
+def unpushed(r):
+    return [f"{r}: commits on no remote", f"{r}: a stash"]
+
+
+SCAN_SHAPES = [
+    ("empty home", lambda h, o: None, []),
+    ("unpushed repo only in ~/.cache", lambda h, o: plant(h / ".cache/r", "unpushed"), []),
+    ("unpushed repo in a work dir", lambda h, o: plant(h / "work/r", "unpushed"), unpushed("./work/r")),
+    ("unpushed repos in both", lambda h, o: (plant(h / ".cache/r", "unpushed"), plant(h / "work/r", "unpushed")), unpushed("./work/r")),
+    ("uv's checkout, ~/.cache/uv/sdists-v10", lambda h, o: plant(h / ".cache/uv/sdists-v10", "unpushed"), []),
+    ("~/.cache itself a repo", lambda h, o: plant(h / ".cache", "unpushed"), []),
+    ("a nested .cache in a work dir", lambda h, o: plant(h / "work/p/.cache/r", "unpushed"), unpushed("./work/p/.cache/r")),
+    ("~/.cachex, a name ~/.cache prefixes", lambda h, o: plant(h / ".cachex/r", "unpushed"), unpushed("./.cachex/r")),
+    ("dirty repo in ~/.cache", lambda h, o: plant(h / ".cache/d", "dirty"), []),
+    ("dirty repo in a work dir", lambda h, o: plant(h / "work/d", "dirty"), ["./work/d: uncommitted changes or an unreadable repository"]),
+    ("pushed clean clone in a work dir", lambda h, o: plant(h / "work/c", "pushed"), []),
+    ("~/.cache a link to a dir holding a repo", lambda h, o: (plant(o / "r", "unpushed"), (h / ".cache").symlink_to(o)), []),
+    ("a work link into ~/.cache's repo", lambda h, o: (plant(h / ".cache/r", "unpushed"), (h / "work").mkdir(), (h / "work/r").symlink_to(h / ".cache/r")), []),
+    ("unreadable dir under ~/.cache", lambda h, o: ((h / ".cache/locked").mkdir(parents=True), (h / ".cache/locked").chmod(0)), []),
+    ("unreadable dir in a work dir", lambda h, o: ((h / "work/locked").mkdir(parents=True), (h / "work/locked").chmod(0)), ["paths under the home cannot be read"]),
+    ("unpushed repo in ~/attempts", lambda h, o: plant(h / "attempts/x/work", "unpushed"), []),
+    ("unpushed repo under ~/.cache/uv", lambda h, o: plant(h / ".cache/uv/r", "unpushed"), []),
+    ("unpushed repo under ~/.cache/wt", lambda h, o: plant(h / ".cache/wt/r", "unpushed"), unpushed("./.cache/wt/r")),
+    ("dirty repo under ~/.cache/wt", lambda h, o: plant(h / ".cache/wt/d", "dirty"), ["./.cache/wt/d: uncommitted changes or an unreadable repository"]),
+    ("~/.cache/wt itself a repo", lambda h, o: plant(h / ".cache/wt", "unpushed"), unpushed("./.cache/wt")),
+    ("~/.cache/wtx, a name ~/.cache/wt prefixes", lambda h, o: plant(h / ".cache/wtx/r", "unpushed"), []),
+    ("~/.cache/wt a link to a dir holding a repo", lambda h, o: (plant(o / "r", "unpushed"), (h / ".cache").mkdir(), (h / ".cache/wt").symlink_to(o)), []),
+    ("~/.cache a link to a dir whose wt holds a repo", lambda h, o: (plant(o / "wt/r", "unpushed"), (h / ".cache").symlink_to(o)), unpushed("./.cache/wt/r")),
+    ("unreadable dir under ~/.cache/wt", lambda h, o: ((h / ".cache/wt/locked").mkdir(parents=True), (h / ".cache/wt/locked").chmod(0)), ["paths under the home cannot be read"]),
+]
+LOCKED = (".cache/locked", ".cache/wt/locked", "work/locked")
+
+
+def check_reset_scan(got):
+    """Runs dev-env-reset@'s guest scan, as the unit carries it, on each planted home with a slot's scratch dirs."""
+    scratches, script = got.get("scratches", []), got.get("reset", "")
+    want = {"scratch": ["attempts", ".cache"], "scratchChecked": [".cache/wt"]}
+    check(scratches == [[want] * 4] * 2,
+          f"every slot of acer and msi skips ~/attempts and ~/.cache but ~/.cache/wt in its reset's unpushed-work scan ({scratches})")
+    line = re.search(r"^\s*pool1\) scratch=\((.*?)\)(?: checked=\((.*?)\))? ;;$", script, re.M)
+    lists = line and {"scratch": shlex.split(line[1]), "scratchChecked": shlex.split(line[2] or "")}
+    check(lists == want, f"dev-env-reset@ hands pool1's scan its scratch and checked paths ({line and line[0]})")
+    m = re.search(r"/bin/bash -c '(.*?)' bash \"\$\{scratch\[@\]\}\" -- \"\$\{checked\[@\]\}\"", script, re.S)
+    tools = {t: shutil.which(t) for t in ("git", "find")}
+    if not m or not lists or None in tools.values():
+        check(False, f"the reset's guest scan is found in dev-env-reset@'s script, and git and find on PATH ({bool(m)}, {tools})")
+        return
+    body = re.sub(r"/nix/store/[^/' ]+/bin/(git|find)", lambda t: tools[t[1]], m[1])
+    for shape, setup, want in SCAN_SHAPES:
+        if "unreadable" in shape and os.geteuid() == 0:
+            print(f"SKIP: {shape}: root reads a mode 000 directory")
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            h, o = pathlib.Path(tmp, "home"), pathlib.Path(tmp, "out")
+            h.mkdir(), o.mkdir()
+            setup(h, o)
+            out = subprocess.run(["bash", "-c", body, "bash", *lists["scratch"], "--", *lists["scratchChecked"]], cwd=h, capture_output=True, text=True,
+                                 env={"PATH": os.environ["PATH"], "HOME": str(h), "GIT_CONFIG_NOSYSTEM": "1"})
+            for d in (h / p for p in LOCKED):
+                if d.exists():
+                    d.chmod(0o700)
+        got_lines = sorted(out.stdout.splitlines())
+        check(out.returncode == 0 and got_lines == sorted(want),
+              f"reset scan, {shape}: {'proceeds' if not want else 'refuses with ' + '; '.join(want)} ({got_lines}, rc {out.returncode}, {out.stderr.strip()[-200:]!r})")
 
 
 # modules/workers/execution-pool.nix: a slot's devenv wrapper refuses the tasks that need more than a light slot's
