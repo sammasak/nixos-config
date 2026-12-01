@@ -3901,4 +3901,102 @@ esac"#,
         assert_eq!(pg.status(&claim.attempt.id), "running");
         fs::remove_dir_all(&tmp).unwrap();
     }
+
+    #[test]
+    fn a_cancelled_turn_whose_push_failed_keeps_its_transcript_in_review_until_its_owner_cancels_it()
+     {
+        let pg = Pg::new("settle");
+        let mut store = Store::open(&pg.conninfo()).unwrap();
+        store.migrate().unwrap();
+        let slot = Slot {
+            schema_version: SchemaVersion::CURRENT,
+            host: "acer-swift".to_owned(),
+            id: "pool8".to_owned(),
+            state: exec_pool::SlotState::Idle,
+            capabilities: std::collections::BTreeSet::new(),
+            agents: [Agent::Claude, Agent::None].into(),
+            pins: exec_pool::Pins::default(),
+        };
+        let task: TaskSpec = serde_json::from_value(json!({
+            "schema_version": 1, "id": "ignored", "idempotency_key": "cli:settle",
+            "source": { "repo": "https://github.com/sammasak/nixos-config.git", "rev": "6266701" },
+            "command": { "agent": "claude", "argv": ["go", "opus"], "workdir": "pkgs/exec-pool" },
+            "capabilities": [], "resource_class": "small", "credential_class": "slot",
+            "retry": { "max_attempts": 1 }
+        }))
+        .unwrap();
+        assert!(store.claim(&slot, 60).unwrap().is_none());
+        let (task_id, _) = store.start_session(&task, 0).unwrap();
+        let claim = store.claim(&slot, 60).unwrap().unwrap();
+        let (id, epoch) = (claim.attempt.id.clone(), claim.attempt.lease_epoch);
+        store
+            .apply(
+                &id,
+                &Event {
+                    epoch,
+                    kind: Kind::Start,
+                },
+                None,
+            )
+            .unwrap();
+        let tmp = std::env::temp_dir().join(format!("exec-pool-settle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("runtime")).unwrap();
+        let body = b"{\"type\":\"user\"}\n";
+        fs::write(tmp.join("runtime").join(TRANSCRIPT_OUT), body).unwrap();
+        let runner = Runner {
+            slot,
+            lease_secs: 60,
+            runtime: tmp.join("runtime"),
+            exec_dir: tmp.join("exec"),
+            quarantine: tmp.join("pool8.quarantined"),
+            off_timer: None,
+            grace_secs: (GRACE_SECS, GRACE_SECS),
+            arm: None,
+            gate_mark: tmp.join("scheduled-gate.lock"),
+        };
+        let manifest = Manifest {
+            schema_version: SchemaVersion::CURRENT,
+            slot: runner.slot.id.clone(),
+            attempt_id: id.clone(),
+            lease_epoch: epoch,
+            task: claim.task.clone(),
+            session: session_of(&claim),
+        };
+        let result = ExecResult {
+            stage: Stage::Run,
+            cancelled: true,
+            unkept: Some("the park's push: the remote hung up".to_owned()),
+            reach: Some(Reach::Ran),
+            transcript: Some("-session-cur-work".to_owned()),
+            ..ExecResult::begun(&manifest)
+        };
+        let (to, settled) = runner.finish(&mut store, &manifest, Some(&result), "");
+        assert_eq!(
+            (to, settled),
+            (TurnSettle::Settle(Settle::NeedsReview), true)
+        );
+        assert_eq!(pg.status(&id), "needs_review", "blocked, its dock kept");
+        let kept = |pg: &Pg| -> Vec<Vec<u8>> {
+            pg.sql()
+                .query("SELECT body FROM transcripts", &[])
+                .unwrap()
+                .iter()
+                .map(|r| r.get(0))
+                .collect()
+        };
+        assert_eq!(
+            kept(&pg),
+            [body.to_vec()],
+            "the settle kept the turn's transcript"
+        );
+        store.cancel(&task_id).unwrap();
+        assert_eq!(
+            pg.status(&id),
+            "cancelled",
+            "its owner settles it once its tree is archived"
+        );
+        assert_eq!(kept(&pg), [body.to_vec()]);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
 }
