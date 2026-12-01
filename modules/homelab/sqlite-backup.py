@@ -33,9 +33,15 @@ def archives(dest, name):
 def floors(dest, name, member, tables, bases, scratch):
     best = {"rows": (0, None), **{base: (0, None) for base in bases}}
     for path in archives(dest, name):
-        with tarfile.open(path) as tar:
-            files = [m.name for m in tar.getmembers() if m.isfile() or m.islnk()]
-            tar.extract(member, f"{scratch}/kept", filter="data")
+        try:
+            with tarfile.open(path) as tar:
+                files = [m.name for m in tar.getmembers() if m.isfile() or m.islnk()]
+                tar.extract(member, f"{scratch}/kept", filter="data")
+        except (tarfile.TarError, KeyError, OSError) as e:
+            raise SystemExit(
+                f"refusing: kept archive {path} is unreadable ({e!r}); every archive is kept. Move it out of {dest} "
+                "and run again."
+            ) from e
         counts = read_back(f"{scratch}/kept/{member}", [], what=path)
         os.remove(f"{scratch}/kept/{member}")
         seen = {"rows": sum(counts.get(t, 0) for t in tables)}
@@ -113,9 +119,11 @@ def backup(name, tables, dirs, db, dest, scratch):
     os.rename(out + ".partial", out)
     print("done:", out, os.path.getsize(out), "bytes")
     kept = archives(dest, name)
-    for old in kept[KEEP:]:
+    held = {path for _, path in floor.values()}
+    retained = kept[:KEEP] + [k for k in kept[KEEP:] if k in held]
+    for old in set(kept) - set(retained):
         os.remove(old)
-    print("retained:", *kept[:KEEP], sep="\n")
+    print("retained:", *retained, sep="\n")
 
 
 def main():

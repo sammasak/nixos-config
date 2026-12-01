@@ -43,10 +43,28 @@ let
     failing = [ ];
     stranger = [ "homelab.sqliteBackups.fx.user: no user fx-nobody is declared in users.users." ];
     caps = [
+      "CAP_CHOWN"
       "CAP_DAC_OVERRIDE"
       "CAP_DAC_READ_SEARCH"
     ];
     unrootedCaps = "";
+    unrootedFilter = [
+      "@system-service"
+      "~@privileged @resources"
+    ];
+    sandbox = {
+      SystemCallFilter = [
+        "@system-service"
+        "~@privileged @resources"
+        "@chown"
+      ];
+      SystemCallErrorNumber = "EPERM";
+      SystemCallArchitectures = "native";
+      ProtectProc = "invisible";
+      PrivateNetwork = true;
+      ProtectSystem = "strict";
+      NoNewPrivileges = true;
+    };
   };
   got = {
     inherit argv stranger;
@@ -54,6 +72,8 @@ let
     failing = failing seeded;
     caps = unit.CapabilityBoundingSet;
     unrootedCaps = unrooted.systemd.services.fx-backup.serviceConfig.CapabilityBoundingSet;
+    unrootedFilter = unrooted.systemd.services.fx-backup.serviceConfig.SystemCallFilter;
+    sandbox = lib.getAttrs (lib.attrNames expected.sandbox) unit;
   };
 in
 {

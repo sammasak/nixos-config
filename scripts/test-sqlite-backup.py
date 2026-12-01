@@ -177,6 +177,35 @@ class SqliteBackup(unittest.TestCase):
         self.assertIn(f"under half the 10 of {self.dest}/{largest}", r.stderr)
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_slow_drain_keeps_the_largest_archive_and_is_refused(self):
+        for i, chats in enumerate((10, 9, 9, 8, 8, 7, 7, 6, 6)):
+            self.fill(chats=chats)
+            r = self.run_backup()
+            self.assertEqual(r.returncode, 0, r.stderr)
+            made = [n for n in self.archives() if not n.startswith("open-webui-2020")]
+            os.rename(f"{self.dest}/{made[0]}", f"{self.dest}/open-webui-20200101-0000{i:02}.tar.gz")
+        names = self.archives()
+        self.assertEqual(names[0], "open-webui-20200101-000000.tar.gz")
+        self.assertEqual(len(names), 8)
+        self.assertNotIn("open-webui-20200101-000001.tar.gz", names)
+        self.assertEqual(self.chats_in(names[0]), 10)
+        before = self.snapshot()
+        self.fill(chats=4)
+        r = self.run_backup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"under half the 10 of {self.dest}/open-webui-20200101-000000.tar.gz", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_unreadable_kept_archive_is_named(self):
+        self.seed(2)
+        with open(f"{self.dest}/open-webui-20200101-000009.tar.gz", "wb") as f:
+            f.write(b"not a tar")
+        before = self.snapshot()
+        r = self.run_backup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"refusing: kept archive {self.dest}/open-webui-20200101-000009.tar.gz is unreadable", r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
     def test_restore_mismatch_keeps_every_archive(self):
         before = self.seed(7)
         r = self.run_backup(wrap=("-c", DROP_ON_RESTORE))

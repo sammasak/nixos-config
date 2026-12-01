@@ -20,9 +20,10 @@ in
     default = { };
     description = ''
       SQLite databases backed up nightly by unit `<name>-backup` into /var/lib/<name>-backup, on the service's own
-      disk, as restore-checked archives of which the newest 7 are kept. A copy without the tables, with under half
-      the rows any kept archive holds in them, or a directory absent or with under half the files any kept archive
-      holds of it, fails the unit and removes no archive (docs/adr/0045-sqlite-backup-floor.md).
+      disk, as restore-checked archives of which the newest 7 are kept, and with them the largest. A copy without the
+      tables, with under half the rows of the largest kept archive in them, or a directory absent or with under half the
+      files of the kept archive with the most of it, fails the unit and removes no archive; after an intended shrink,
+      move the `<name>-*` archives out of the backup directory (docs/adr/0045-sqlite-backup-floor.md).
     '';
     type = types.attrsOf (
       types.submodule {
@@ -91,6 +92,7 @@ in
           CapabilityBoundingSet =
             if b.user == "root" then
               [
+                "CAP_CHOWN"
                 "CAP_DAC_OVERRIDE"
                 "CAP_DAC_READ_SEARCH"
               ]
@@ -99,7 +101,8 @@ in
           SystemCallFilter = [
             "@system-service"
             "~@privileged @resources"
-          ];
+          ]
+          ++ lib.optional (b.user == "root") "@chown";
           SystemCallErrorNumber = "EPERM";
           SystemCallArchitectures = "native";
           ProtectProc = "invisible";
