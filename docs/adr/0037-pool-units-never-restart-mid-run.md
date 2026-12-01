@@ -1,4 +1,4 @@
-# 0036: Pool units never restart mid-run
+# 0037: Pool units never restart mid-run
 
 ## Context
 
@@ -13,4 +13,5 @@ the run over. The runner's database password has no restartUnits: a rotation wai
 
 ## Consequence
 
-Deploys and secret rotations never interrupt a run.
+A switch never reruns an attempt, a restarted runner takes its run over, and a password rotation waits for an idle
+restart.

@@ -1,4 +1,4 @@
-# 0040: Merged pull requests are journal lines, not metrics
+# 0041: Merged pull requests are journal lines, not metrics
 
 ## Context
 

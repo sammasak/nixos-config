@@ -1,4 +1,4 @@
-# 0031: The pool runner holds no host privilege
+# 0032: The pool runner holds no host privilege
 
 ## Context
 

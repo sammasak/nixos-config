@@ -1,4 +1,4 @@
-# 0042: Legacy session trees go to the trash only when handed back
+# 0043: Legacy session trees go to the trash only when handed back
 
 ## Context
 

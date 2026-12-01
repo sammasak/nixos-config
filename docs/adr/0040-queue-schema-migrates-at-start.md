@@ -1,4 +1,4 @@
-# 0039: The queue's schema migrates at start, bounded
+# 0040: The queue's schema migrates at start, bounded
 
 ## Context
 

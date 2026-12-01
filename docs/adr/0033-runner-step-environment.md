@@ -1,4 +1,4 @@
-# 0032: Runner steps get a login shell's environment
+# 0033: Runner steps get a login shell's environment
 
 ## Context
 
@@ -12,4 +12,5 @@ guest stands for all), and a PATH of the wrappers, the user's per-user profile a
 
 ## Consequence
 
-A step finds the agent and its routes as a login shell in the slot would; a slot declared differently from the first would not get its own routes.
+A step finds the agent and its routes as a login shell in the slot would; a slot declared differently from the first
+would not get its own routes.
