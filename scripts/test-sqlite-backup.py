@@ -148,7 +148,10 @@ class SqliteBackup(unittest.TestCase):
 
     def test_table_added_after_the_kept_archive(self):
         self.seed(1)
-        r = self.run_backup(tables="chat,user,config")
+        con = sqlite3.connect(self.db)
+        con.execute("CREATE TABLE tag (id INTEGER PRIMARY KEY)")
+        con.close()
+        r = self.run_backup(tables="chat,user,tag")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.archives()), 2)
 
