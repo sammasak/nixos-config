@@ -388,6 +388,30 @@ in
           default = "${fleet.config.ntfy.url}/homelab-alerts";
         };
       };
+      config = {
+        listeners = lib.mapAttrs' (
+          h: _:
+          lib.nameValuePair "store-cache-${h}" {
+            host = h;
+            port = 5000;
+            from = lib.remove h (lib.attrNames hosts);
+          }
+        ) (lib.filterAttrs (_: h: h.storeCacheKey != null) fleet.config.hosts);
+        # Moonlight runs on the TV and on laptops, which are no fleet hosts: the LAN, with Sunshine's pairing PIN
+        public = lib.mkAfter (
+          lib.concatLists (
+            lib.mapAttrsToList (
+              h: v:
+              map (s: {
+                host = h;
+                inherit (s) port proto;
+                lan = true;
+                why = "Sunshine's stream ports, served in the gaming boot entry only (specialisations/gaming.nix).";
+              }) v.sunshinePorts
+            ) fleet.config.hosts
+          )
+        );
+      };
     });
   };
 
@@ -567,17 +591,7 @@ in
       };
     }
     // scraped "node-exporter" 9100 (_: true)
-    // scraped "nvidia-gpu" 9835 (h: h.gpu or null != null)
-    // lib.listToAttrs (
-      map (
-        h:
-        lib.nameValuePair "store-cache-${h}" {
-          host = h;
-          port = 5000;
-          from = lib.remove h (lib.attrNames hosts);
-        }
-      ) (lib.attrNames (lib.filterAttrs (_: h: h.storeCacheKey != null) config.sam.fleet.hosts))
-    );
+    // scraped "nvidia-gpu" 9835 (h: h.gpu or null != null);
     public = [
       {
         port = 22;
@@ -635,18 +649,6 @@ in
         proto = "udp";
         why = "Caddy, the edge: HTTP/3.";
       }
-    ]
-    # Moonlight runs on the TV and on laptops, which are no fleet hosts: the LAN, with Sunshine's pairing PIN
-    ++ lib.concatLists (
-      lib.mapAttrsToList (
-        h: v:
-        map (s: {
-          host = h;
-          inherit (s) port proto;
-          lan = true;
-          why = "Sunshine's stream ports, served in the gaming boot entry only (specialisations/gaming.nix).";
-        }) v.sunshinePorts
-      ) config.sam.fleet.hosts
-    );
+    ];
   };
 }
