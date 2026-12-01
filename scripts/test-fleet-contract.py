@@ -131,14 +131,14 @@ for host, fw in sorted(FW.items()):
     trusted = [i for i in fw["trustedInterfaces"] if i != "lo" and not any(p["port"] is None and p["interface"] == i for p in mine(host))]
     check(stray == [] and trusted == [], f"{host} opens and trusts only public entries ({opened}, {fw['trustedInterfaces']})")
 
-# AdGuard and ntfy answer the LAN and the tailnet (tailscale0, trusted) only: their ports are lan entries, rendered from lanCidr
+# lenovo's firewall admits AdGuard and ntfy from lanCidr and tailscale0 only (lan entries); ntfy's edge site is separate
 dns = {(p["port"], p["proto"]): p["lan"] for p in mine("lenovo-21CB001PMX") if p["port"] in (53, 853, ports["ntfy"])}
 dnsRules = [f"iptables -w -A nixos-fw -s {P['lanCidr']} -p {proto} --dport {port} -j nixos-fw-accept" for port, proto in dns]
 check(dns == {(53, "udp"): True, (853, "tcp"): True, (ports["ntfy"], "tcp"): True}
       and all(r in FW["lenovo-21CB001PMX"]["extraCommands"] for r in dnsRules)
       and ports["ntfy"] not in FW["lenovo-21CB001PMX"]["allowedTCPPorts"]
       and "tailscale0" in FW["lenovo-21CB001PMX"]["trustedInterfaces"],
-      f"lenovo's AdGuard and ntfy ports admit {P['lanCidr']} and tailscale0 only, no source else ({dns})")
+      f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0 only, no source else; ntfy's edge site is not this rule ({dns})")
 
 # Each serving module takes its port from its listener (or asserts it: store-cache, loki, the gateway's
 # toml), so a new listener is one edit in modules/core/fleet.nix. scripts/gate-probe.nix `bound` reads the ports it

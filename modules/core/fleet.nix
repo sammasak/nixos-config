@@ -493,7 +493,7 @@ in
       {
         host = edge;
         port = 443;
-        why = "Caddy, the edge: every *.sammasak.dev site, each with its own auth, ntfy's none (ntfy.nix).";
+        why = "Caddy, the edge: every *.sammasak.dev site; chat and grafana behind Authentik, llm-gateway and otlp keyed, herman and ntfy unauthenticated (edge.nix).";
       }
       {
         host = edge;
