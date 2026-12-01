@@ -361,7 +361,7 @@ refusal. Stop the agent or push (or deliberately discard) the work in the guest,
 `sudo rm /var/lib/exec-pool-runner/<slot>.quarantined`: the runner's next pass resets the slot and deletes the row, and
 the alert clears.
 A slot quarantined for a session turn's work left in its dock (the reason names `dock-busy`, and why its push did not
-land): once nothing of the turn runs, push that work from `<stateDir>/.sessions/dock/<slot>/cur/work` to the task's
+land; the runner starts no reset while the mark stands): once nothing of the turn runs, push that work from `<stateDir>/.sessions/dock/<slot>/cur/work` to the task's
 branch or snapshot ref (or archive it), then remove `/var/lib/exec-pool-exec/<slot>/dock-busy` and the quarantine
 marker; the reason names both paths.
 Do not: delete the row alone while the slot exists; the runner rewrites it while its marker stands. A slot no longer

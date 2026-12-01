@@ -465,12 +465,11 @@ pub enum TurnSettle {
 /// Where the session turn `attempt` at `epoch` goes after its run.
 ///
 /// No result (or someone else's), a guest that went away, or a turn whose work the park could not keep (its push
-/// failed, its transcript is too large), is `needs_review`, the unpushed work left in the slot's dock; a cancel is
-/// `cancelled`; a turn that never reached the agent goes back to `queued`, except one whose pane or prompt failed
-/// ([`PANE_STEPS`]), which parks as `turn_error` with its input left unread. Every end of the agent's
-/// call parks the session: `turn_timeout` for a call stopped at the time limit, `turn_end` for Claude's verdict of
-/// success, `turn_memory_kill` when the OOM killer killed a process of the slot during it, `turn_error` otherwise. A
-/// failed turn never fails the session.
+/// failed, its transcript is too large; a cancelled turn too) is `needs_review`, the work left in the slot's dock; a
+/// cancel is `cancelled`; a turn that never reached the agent goes back to `queued`, except one whose pane or prompt
+/// failed ([`PANE_STEPS`]), which parks as `turn_error` with its input left unread. Every end of the agent's call parks
+/// the session: `turn_timeout` for a call stopped at the time limit, `turn_end` for Claude's verdict of success,
+/// `turn_memory_kill` when the OOM killer killed a process of the slot during it, else `turn_error`; never a failure.
 #[must_use]
 pub fn decide_turn(
     attempt: &str,
@@ -481,6 +480,9 @@ pub fn decide_turn(
     let Some(r) = result.filter(|r| r.attempt_id == attempt && r.lease_epoch == epoch) else {
         return TurnSettle::Settle(Settle::NeedsReview);
     };
+    if r.unkept.is_some() {
+        return TurnSettle::Settle(Settle::NeedsReview);
+    }
     if r.cancelled {
         return TurnSettle::Settle(Settle::Cancelled);
     }
@@ -494,7 +496,7 @@ pub fn decide_turn(
         }
         return TurnSettle::Settle(Settle::Queued);
     }
-    if !r.container_active || r.unkept.is_some() {
+    if !r.container_active {
         return TurnSettle::Settle(Settle::NeedsReview);
     }
     if r.drained {
@@ -510,16 +512,16 @@ pub fn decide_turn(
     }
 }
 
-/// Whether the helper parks a session turn whose prepare steps all ran (`prepared`) and that ended at `stage`.
+/// Whether the helper parks a session turn: one whose prepare steps all ran, whatever the verdict made of its `stage`.
 #[must_use]
-pub const fn parks(stage: Stage, _prepared: bool) -> bool {
-    matches!(stage, Stage::Run)
+pub const fn parks(stage: Stage, prepared: bool) -> bool {
+    prepared || matches!(stage, Stage::Run)
 }
 
 /// Why the session turn `r`'s dock stays on the host after its park, its work not on the remote; `None`: removed.
 #[must_use]
 pub fn dock_held(r: &ExecResult) -> Option<&str> {
-    r.unkept.as_deref().filter(|_| r.stage == Stage::Run)
+    r.unkept.as_deref()
 }
 
 /// The ssh URL a push to an `https://github.com/<owner>/<repo>[.git]` repository goes to; `None` for any other.
@@ -631,11 +633,10 @@ pub struct ExecResult {
     /// `turn` outside one; `None` once its agent started, or for a run stopped by a cancel or a drain.
     #[serde(default)]
     pub failed_step: Option<String>,
-    /// Where the park left a session turn's work on the remote, once its agent ran and the work got there.
+    /// Where the park left a session turn's work on the remote, once its prepare steps ran and the work got there.
     #[serde(default)]
     pub parked_at: Option<ParkedAt>,
-    /// Why the park could not keep a session turn's work (its push, or its transcript over the queue's bound): the
-    /// work stays in the slot's dock, and the turn goes to review.
+    /// Why the park could not keep a session turn's work (its push, its transcript too large): it stays in the dock.
     #[serde(default)]
     pub unkept: Option<String>,
     /// The directory under `~/.claude/projects` of the transcript the helper put beside the manifest for the park.

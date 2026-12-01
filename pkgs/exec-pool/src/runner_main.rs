@@ -169,6 +169,17 @@ fn main_status(file: &Path) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// `reset` unless the slot's dock is marked `stuck`, whose mark is then the refusal; a refusal says whether `reset` ran.
+fn released(
+    stuck: Option<String>,
+    reset: impl FnOnce() -> Result<(), String>,
+) -> Result<(), (String, bool)> {
+    stuck.map_or_else(
+        || reset().map_err(|e| (e, true)),
+        |why| Err((why.trim_end().to_owned(), false)),
+    )
+}
+
 /// A reset that ran to its end with `status`: anything but 0 is a refusal its unit counts as a success.
 fn reset_status(unit: &str, status: &str) -> Result<(), String> {
     if status == "0" {
@@ -299,22 +310,21 @@ impl Runner {
             .is_ok_and(|s| s.success())
     }
 
-    /// The slot back to a fresh home, or quarantined: a reset refuses a running agent or unpushed work, and a slot
-    /// it could not reset is not offered again, nor one whose dock still holds a session tree (its detach failed).
-    /// The refused unit's failed state is cleared, so the host is not left degraded; the marker, the queue's row and
-    /// `ExecPoolSlotQuarantined` carry it instead.
+    /// The slot back to a fresh home, or quarantined: a reset refuses a running agent or unpushed work, a slot whose
+    /// dock holds a session tree not on its remote is not reset at all, and neither is offered again. The refused unit's
+    /// failed state is cleared, so the host is not left degraded; the marker, its queue row and the alert carry it.
     fn release(&self, store: &mut Store) -> bool {
         let t = Instant::now();
         let unit = format!("dev-env-reset@{}.service", self.slot.id);
         let status = Path::new(RESET_STATUS).join(format!("{}.status", self.slot.id));
-        let stuck = fs::read_to_string(self.exec_dir.join(DOCK_BUSY));
-        let last = match Self::reset(&unit, &status) {
-            Ok(()) if stuck.is_err() => {
+        let stuck = fs::read_to_string(self.exec_dir.join(DOCK_BUSY)).ok();
+        let last = match released(stuck, || Self::reset(&unit, &status)) {
+            Ok(()) => {
                 line(&json!({ "msg": "slot_reset", "slot": self.slot.id, "sanitize_ms": ms(t) }));
                 return true;
             }
-            Ok(()) => stuck.unwrap_or_default().trim_end().to_owned(),
-            Err(e) => {
+            Err((why, false)) => why,
+            Err((e, true)) => {
                 if let Err(e) = systemctl("reset-failed", &unit) {
                     self.error("reset_failed", &e);
                 }
@@ -646,6 +656,12 @@ impl Runner {
         let transcript = transcript.ok().flatten();
         // a queue restarting (its host deployed) is waited out while the lease lasts; no heartbeat renews it here
         let patience = Duration::from_secs(self.lease_secs.into());
+        if let (TurnSettle::Settle(_), Some(t)) = (&to, &transcript)
+            && let Err(e) =
+                while_unavailable(patience, POLL, || store.keep_transcript(id, epoch, t))
+        {
+            self.error("transcript", &e);
+        }
         let settled = match to {
             TurnSettle::Settle(to) => while_unavailable(patience, POLL, || {
                 Self::event(store, id, epoch, Kind::Checkpoint, None)
@@ -2252,9 +2268,9 @@ impl<'a> Dock<'a> {
         (true, resume)
     }
 
-    /// After a turn its agent reached: its transcript to the runner, then its work to the remote, each into `result`
-    /// ([`ExecResult::transcript`], [`ExecResult::parked_at`]), or why not ([`ExecResult::unkept`]). The push is made
-    /// whatever became of the transcript, so the work is not left behind for it.
+    /// After a turn whose prepare steps all ran: its transcript to the runner, then its work to the remote, each into
+    /// `result` ([`ExecResult::transcript`], [`ExecResult::parked_at`]), or why not ([`ExecResult::unkept`]). The push
+    /// is made whatever became of the transcript, so the work is not left behind for it.
     fn park(
         &self,
         (m, ws, guest): (&Manifest, &Workspace, &Guest),
@@ -2592,9 +2608,9 @@ impl<'a> Dock<'a> {
     }
 
     /// Once the turn's steps are gone from the guest: its wake into `result`, then the dock removed and its mark
-    /// cleared when nothing in it is missing from the remote (its park pushed, or its agent never ran). Otherwise, a
-    /// step still in the guest included, the dock is kept and marked, so the runner quarantines the slot rather than
-    /// reuse it.
+    /// cleared when nothing in it is missing from the remote (its park pushed, or its tree was never all made).
+    /// Otherwise, a step still in the guest included, the dock is kept and marked, so the runner quarantines the slot
+    /// rather than reuse it.
     fn close(
         &self,
         m: &Manifest,
@@ -2961,9 +2977,8 @@ impl MemoryWatch {
 
 /// Names the step a run that never reached its agent failed at when no prepare step did, from `ready` (the home
 /// admitted, a session, its dock made, its remote listed): refused the home, no dock made, the remote not listed, or no
-/// steps; and counts it in the slot's textfile,
-/// `exec_pool_prepare_failures_total{step}`, if this host has one: the step is a bounded name, never the task's. A run
-/// stopped by a cancel or a drain did not fail.
+/// steps; and counts it in the slot's textfile, `exec_pool_prepare_failures_total{step}`, if this host has one: the
+/// step is a bounded name, never the task's. A run stopped by a cancel or a drain did not fail.
 fn failed_preparing(slot: &str, result: &mut ExecResult, ready: (bool, bool, bool, bool)) {
     if result.cancelled || result.drained {
         return;
@@ -3166,6 +3181,32 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slot_whose_dock_still_holds_a_session_tree_is_never_reset() {
+        let ran = std::cell::Cell::new(false);
+        let reset = || {
+            ran.set(true);
+            Ok(())
+        };
+        assert_eq!(
+            released(
+                Some("the work of task t-1's turn is in the dock\n".to_owned()),
+                reset
+            ),
+            Err((
+                "the work of task t-1's turn is in the dock".to_owned(),
+                false
+            ))
+        );
+        assert!(!ran.get(), "the reset was started on a marked dock");
+        assert_eq!(released(None, reset), Ok(()));
+        assert!(ran.get());
+        assert_eq!(
+            released(None, || Err("refused".to_owned())),
+            Err(("refused".to_owned(), true))
+        );
+    }
 
     #[test]
     fn a_reset_that_ended_in_a_nonzero_success_status_is_a_refusal() {
