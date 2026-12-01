@@ -314,6 +314,34 @@ check('"${recordsState}/guest-records.prom"' in units and 'ExecStopPost = publis
 check('"+${pkgs.writeShellScript' in pub and "iflag=nofollow,nonblock,fullblock bs=1M count=1" in pub
       and "if=${recordsState}/${file} | ${pkgs.gawk}/bin/awk '/^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/' > ${recordsMetrics}/${file}.new" in pub,
       "root copies one fixed file, never through a symlink, never blocking on a FIFO, at most 1 MiB, homelab_guest_ series only, and renames it in")
+body = re.search(r"''\n(.*?)\n    ''", pub, re.S)
+body = body.group(1) if body else ""
+pst, pout = tmp / "publish-state", tmp / "publish-out"
+pst.mkdir()
+pout.mkdir()
+script = (body.replace("${pkgs.coreutils}/bin/", "").replace("${pkgs.gawk}/bin/", "")
+          .replace("${recordsState}", str(pst)).replace("${recordsMetrics}", str(pout)).replace("${file}", "$1"))
+
+
+def publish(name):
+    return subprocess.run(["bash", "-c", script, "publish", name], capture_output=True, text=True, timeout=30).returncode
+
+
+(tmp / "secret").write_text('homelab_guest_x{worker="leak"} 1\n')
+(pst / "ok.prom").write_text('# TYPE homelab_guest_x gauge\nhomelab_guest_x{worker="a"} 1\nnode_load1 9\n# TYPE node_load1 gauge\n')
+(pst / "big.prom").write_text(('homelab_guest_x{worker="b"} 1\n' * 60000))
+(pst / "link.prom").symlink_to(tmp / "secret")
+os.mkfifo(pst / "fifo.prom")
+(pout / "link.prom").write_text("kept\n")
+rcs = {n: publish(n) for n in ("ok.prom", "big.prom", "link.prom", "fifo.prom", "missing.prom")}
+out = {n: (pout / n).read_text() if (pout / n).exists() else None for n in rcs}
+check(rcs["ok.prom"] == 0 and out["ok.prom"] == '# TYPE homelab_guest_x gauge\nhomelab_guest_x{worker="a"} 1\n'
+      and rcs["big.prom"] == 0 and 0 < len(out["big.prom"]) <= 1048577
+      and rcs["link.prom"] != 0 and out["link.prom"] == "kept\n"
+      and rcs["fifo.prom"] == 0 and out["fifo.prom"] == ""
+      and rcs["missing.prom"] != 0 and out["missing.prom"] is None,
+      f"the publish script keeps homelab_guest_ lines, stops at 1 MiB (plus awk's closing newline), refuses a symlink and a missing file keeping the "
+      f"last textfile, and reads a FIFO as empty ({rcs}, {[(n, None if v is None else len(v)) for n, v in out.items()]})")
 USAGE = ["homelab_guest_memory_bytes", "homelab_guest_memory_peak_bytes", "homelab_guest_slice_memory_bytes",
          "homelab_guest_slice_memory_max_bytes"]
 check(sorted(subprocess.run([sys.executable, "-I", str(SHIPPER), "--list"], capture_output=True, text=True).stdout.split())
