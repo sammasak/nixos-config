@@ -16,7 +16,11 @@ container unit's own limit. A stop, logind's included, never restarts it.
 
 ## Consequence
 
-A user manager killed in the pool is back within seconds, so the next deploy's reload finds its bus. One that keeps
-dying stays failed after the limit (the boot's start counts), and the reload fails until
-`systemctl -M <name> reset-failed user@<uid>` and a start. A manager already dead when this is deployed is not started
-by it.
+A user manager killed in the pool is back within seconds, so the next deploy's reload finds its bus.
+
+The start limit counts the boot's start too: a manager killed a third time within 10 minutes of its first start stays
+failed with `start-limit-hit`. A plain start is then refused, nothing restarts it, and every reload of that container
+fails (exit 4) until `systemctl -M <name> reset-failed user@<uid>` and `systemctl -M <name> start user@<uid>`.
+
+A manager already dead when this is deployed is not started by it: the deploy's reload of that slot fails until the
+manager is started by hand.

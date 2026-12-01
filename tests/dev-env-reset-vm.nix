@@ -1,6 +1,5 @@
-# dev-env-reset@<name> on one environment in QEMU: it refuses while a clone holds uncommitted work and while an agent
-# process runs, and otherwise leaves a fresh home with the old one in .trash, its nix and eval caches kept and the
-# container running again.
+# dev-env-reset@<name> in QEMU: refuses on a dirty clone or a running agent, else a fresh home (the old in .trash, nix
+# and eval caches kept) and the container running again; the container reloads after its user manager is killed.
 # The runtime-host role's closure plus a guest: `nix build .#checks.x86_64-linux.dev-env-reset-vm` on msi only.
 {
   pkgs,
@@ -56,22 +55,20 @@ pkgs.testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
     machine.wait_for_unit("container@t.service")
 
-    # A lingering user's manager killed (the pool's OOM kill): logind starts it only once, so without a restart its
-    # /run/user/1000 stays with no bus behind it and the reload's user activation fails (exit 4), as a deploy does.
-    # No surface, as a pool slot has none: each ssh login's session wants user@1000 and would start it again.
-    # The wait holds in both cases: failed with no restart, or active again after one.
-    manager = "systemctl -M t show -P {} user@1000.service"
-    machine.wait_until_succeeds("test \"$(" + manager.format("ActiveState") + ")\" = active")
-    machine.succeed("systemctl stop worker-herdr-t.service")
+    def user_manager(prop):
+        return f"systemctl -M t show -P {prop} user@1000.service"
+    left_failed_without_restart = f"test \"$({user_manager('SubState')})\" = failed"
+    running_after_one_restart = f"test \"$({user_manager('SubState')}) $({user_manager('NRestarts')})\" = 'running 1'"
+    surface_whose_ssh_login_would_restart_it = "worker-herdr-t.service"
+
+    machine.wait_until_succeeds(f"test \"$({user_manager('ActiveState')})\" = active")
+    machine.succeed(f"systemctl stop {surface_whose_ssh_login_would_restart_it}")
     machine.succeed("systemctl -M t kill --kill-whom=main --signal=KILL user@1000.service")
-    machine.wait_until_succeeds(
-        "test \"$(" + manager.format("SubState") + ")\" = failed"
-        + " || test \"$(" + manager.format("SubState") + ")$(" + manager.format("NRestarts") + ")\" = running1"
-    )
+    machine.wait_until_succeeds(f"{left_failed_without_restart} || {running_after_one_restart}")
     rc, out = machine.execute("systemctl reload container@t.service 2>&1")
     jl = machine.succeed("journalctl -u container@t.service -o cat --no-pager | tail -n 40")
     assert rc == 0, f"the container reload failed after its user manager was killed: {out}\n{jl}"
-    assert machine.succeed(manager.format("ActiveState")).strip() == "active", "the killed user manager did not restart"
+    assert machine.succeed(user_manager("ActiveState")).strip() == "active", "the killed user manager did not restart"
 
     machine.succeed(f"touch {home}/marker")
 
