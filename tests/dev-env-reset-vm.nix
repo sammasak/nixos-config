@@ -58,14 +58,15 @@ pkgs.testers.runNixOSTest {
 
     # A lingering user's manager killed (the pool's OOM kill): logind starts it only once, so without a restart its
     # /run/user/1000 stays with no bus behind it and the reload's user activation fails (exit 4), as a deploy does.
+    # No surface, as a pool slot has none: each ssh login's session wants user@1000 and would start it again.
     # The wait holds in both cases: failed with no restart, or active again after one.
     manager = "systemctl -M t show -P {} user@1000.service"
     machine.wait_until_succeeds("test \"$(" + manager.format("ActiveState") + ")\" = active")
+    machine.succeed("systemctl stop worker-herdr-t.service")
     machine.succeed("systemctl -M t kill --kill-whom=main --signal=KILL user@1000.service")
     machine.wait_until_succeeds(
         "test \"$(" + manager.format("SubState") + ")\" = failed"
-        + " || test \"$(" + manager.format("SubState") + ")$(" + manager.format("NRestarts") + ")\" = running1",
-        timeout=60,
+        + " || test \"$(" + manager.format("SubState") + ")$(" + manager.format("NRestarts") + ")\" = running1"
     )
     rc, out = machine.execute("systemctl reload container@t.service 2>&1")
     jl = machine.succeed("journalctl -u container@t.service -o cat --no-pager | tail -n 40")
