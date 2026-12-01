@@ -1718,7 +1718,7 @@ let
           fi
         fi
         echo "nixos-qa: full QA not run for $(git rev-parse HEAD)''${basis:+ (push eval inferred from ''${basis:0:8}, not run)}, owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
-        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
+        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast ''${basis:+"basis=''${basis:0:8}"} head="$(git rev-parse HEAD)" checkout=clean
       '';
 
   # Operator side of the naked-pi RF kit. Each SSHes the Pi (the `naked-pi` ssh
