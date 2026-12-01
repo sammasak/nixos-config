@@ -6,37 +6,10 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) public;
   inherit (config.sam.gaming) streaming;
   host = config.networking.hostName;
-  # this host's LAN-scoped public entries (modules/core/fleet.nix)
-  stream = lib.filter (p: p.host == host && p.lan && p.port != null) public;
-  # https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html#port
-  # The web UI (base + 1) is left out: it sets the password and pairs clients, reach it through an SSH tunnel.
-  base = config.services.sunshine.settings.port;
-  offsets =
-    proto:
-    map (o: {
-      inherit proto;
-      port = base + o;
-    });
-  expected =
-    if streaming then
-      offsets "tcp" [
-        (-5)
-        0
-        21
-      ]
-      ++ offsets "udp" [
-        9
-        10
-        11
-        13
-        21
-      ]
-    else
-      [ ];
-  listed = map (p: { inherit (p) proto port; }) stream;
+  fleetHost = config.sam.fleet.hosts.${host};
+  base = fleetHost.sunshine;
 in
 {
   imports = [ ./desktop.nix ];
@@ -44,7 +17,7 @@ in
   # No default: a host importing the entry without choosing fails evaluation.
   options.sam.gaming.streaming = lib.mkOption {
     type = lib.types.bool;
-    description = "Run Sunshine for Moonlight clients on the LAN; its stream ports must then be this host's lan public entries in sam.fleet, and without it the host may have none.";
+    description = "Run Sunshine for Moonlight clients on the LAN, on the base port sam.fleet.hosts.<hostName>.sunshine states, which must then be set; without it, it must be null.";
   };
 
   config = lib.mkMerge [
@@ -83,13 +56,10 @@ in
 
       assertions = [
         {
-          assertion = lib.all (e: lib.elem e listed) expected && lib.all (l: lib.elem l expected) listed;
-          message = "modules/specialisations/gaming.nix: ${host}'s lan public entries in modules/core/fleet.nix (${builtins.toJSON listed}) are not ${
-            if streaming then
-              "Sunshine's stream ports for base port ${toString base}"
-            else
-              "empty, as sam.gaming.streaming = false needs"
-          } (${builtins.toJSON expected}).";
+          assertion = streaming == (base != null);
+          message = "modules/specialisations/gaming.nix: sam.gaming.streaming is ${lib.boolToString streaming} on ${host}, so sam.fleet.hosts.${host}.sunshine must be ${
+            if streaming then "Sunshine's base port" else "null"
+          } (modules/core/fleet.nix).";
         }
       ];
     }
@@ -97,6 +67,7 @@ in
     (lib.mkIf streaming {
       services.sunshine = {
         enable = true;
+        settings.port = base;
         # nixpkgs' cached build has no CUDA, which Sunshine's NVENC path needs with KMS capture
         package = pkgs.sunshine.override { cudaSupport = true; };
         # KMS capture: niri has no wlr-export-dmabuf, which Sunshine's wlroots capture needs
@@ -121,7 +92,7 @@ in
         user = config.sam.profile.username;
       };
 
-      sam.firewall.lanPorts = listed;
+      sam.firewall.lanPorts = map (p: { inherit (p) proto port; }) fleetHost.sunshinePorts;
     })
   ];
 }
