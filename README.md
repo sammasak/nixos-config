@@ -168,7 +168,7 @@ Use modules + roles, not ad-hoc host edits.
 ## Further Reading
 
 - [CLAUDE.md](CLAUDE.md): working rules, secrets scopes, Claude Code / Codex
-  delivery, Comment Policy and conventions.
+  delivery, Comment Ban and conventions.
 - [docs/pi.md](docs/pi.md): the Pi coding agent module (enabled on lenovo and
   acer-swift).
 - [docs/herdr.md](docs/herdr.md): persistent Herdr sessions, agent restore,
