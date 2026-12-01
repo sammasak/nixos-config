@@ -163,7 +163,6 @@
   "modules/homelab/shipping-metrics.nix": 8,
   "modules/homelab/shunt-metrics.nix": 17,
   "modules/homelab/sops.nix": 5,
-  "modules/homelab/tailscale.nix": 12,
   "modules/programs/browser/firefox/default.nix": 13,
   "modules/programs/cli/claude-code/default.nix": 9,
   "modules/programs/cli/claude-code/mcp.nix": 71,
