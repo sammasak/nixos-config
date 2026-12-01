@@ -360,7 +360,9 @@ def main() -> int:
 
 def push_eval_passed(head: str, commit: str) -> bool:
     """The merge is the branch head's own tree and this checkout's push hook passed nixos-push-eval on that head: it
-    writes `full QA not run for <head>` to nixos-qa-times only after that evaluation passed (devenv.nix)."""
+    writes `full QA not run for <head>,` to nixos-qa-times only after that evaluation passed or its tree's evaluated
+    pass was recorded (devenv.nix); one inferred from an ancestor (scripts/eval_record.py basis) writes `<head> (push
+    eval inferred ...),`, which is not taken here."""
     if git("rev-parse", f"{head}^{{tree}}") != git("rev-parse", f"{commit}^{{tree}}"):
         return False
     times = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "nixos-qa-times"
