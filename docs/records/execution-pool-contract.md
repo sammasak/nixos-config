@@ -222,11 +222,11 @@ The metrics read the 0029 columns unguarded, as they do 0021's: the queue host s
 `exec_pool_session_subagent_turns_read_total` counts the turns read, so an arm whose turns were not read is not one
 that called no subagent.
 
-**Park** (turn end, timeout, drain, cancel of the turn): after every turn whose prepare steps all ran, its agent
-reached or not (a verdict that saw no run of its input, as after a drain in the pause, parks too; one that never
-reached its agent, herdr down or its prompt refused, waits out the push's retries below before it goes back to the
-queue), the agent having been told on its first turn and after every later turn's input to commit and push before it
-stops or waits (`agent::SESSION_PARK`):
+**Park** (turn end, timeout, drain, cancel of the turn): after every turn whose prepare steps all ran, its agent reached
+or not (`runner::Reach`, recorded on the result as `reach`: `unmade`, `made` or `ran`; a verdict that saw no run of its
+input, as after a drain in the pause, parks too; one that never reached its agent, herdr down or its prompt refused,
+waits out the push's retries below before it goes back to the queue), the agent having been told on its first turn and
+after every later turn's input to commit and push before it stops or waits (`agent::SESSION_PARK`):
 1. the transcript is copied out by the guest as its user into the runner's runtime directory (at most 32 MiB);
 2. the helper makes a snapshot tree with git plumbing in a scratch index (`read-tree HEAD`, `add --all`,
    `write-tree`): tracked and untracked files, not ignored ones;
@@ -235,9 +235,9 @@ stops or waits (`agent::SESSION_PARK`):
    `refs/pool-wip/<task id>`, replacing the last park's (`+<commit>:refs/pool-wip/<task id>`). An unpushed commit
    is in the snapshot's history, so it comes back too;
 4. the push is tried again with a growing pause for up to 30 minutes (each failure counted,
-   `exec_pool_park_push_failures_total`), stopped early by a cancel, not by a drain. A push counts only once a listing
-   from outside the checkout (so its config, which the agent may have changed, does not apply) shows the ref at the
-   pushed commit, or gone after a delete;
+   `exec_pool_park_push_failures_total`), after a cancel only once more (`push_again`), never stopped by a drain. A push
+   counts only once a listing from outside the checkout (so its config, which the agent may have changed, does not
+   apply) shows the ref at the pushed commit, or gone after a delete;
 5. the runner parks with the result, the `CheckpointRef` of where the work is, and the transcript (`transcripts`,
    migration 0017: one row per session, lz4 compressed, at most 32 MiB, never older than the stored epoch). A turn that
    settles instead (a cancel, review, back to the queue) keeps the transcript it took too (`Store::keep_transcript`).
@@ -246,11 +246,12 @@ stops or waits (`agent::SESSION_PARK`):
    GitHub: it can hold tool output.
 
 A park whose push did not get through is not a clean park: the turn goes to `needs_review`, whatever its stage and a
-cancelled one too, its dock stays with its work and is marked (`/var/lib/exec-pool-exec/<slot>/dock-busy`, which names
-it), and the runner quarantines the slot without starting its reset (ExecPoolParkPushFailing, ExecPoolSlotQuarantined).
-The dock is removed and its mark cleared only once the work is on the remote, or the turn's prepare steps never all
-ran. A transcript over the bound also sends the turn to review and keeps its dock, so a session past 32 MiB
-quarantines its slot at every turn, whatever its stage, even with its work on the remote.
+cancelled one too (its owner settles that one with `exec-pool cancel ID` once the dock's work is pushed or archived),
+its dock stays with its work and is marked (`/var/lib/exec-pool-exec/<slot>/dock-busy`, which names it), and the runner
+quarantines the slot without starting its reset (ExecPoolParkPushFailing, ExecPoolSlotQuarantined). The dock is removed
+and its mark cleared only once the work is on the remote, or the turn's prepare steps never all ran. A transcript over
+the bound also sends the turn to review and keeps its dock, so a session past 32 MiB quarantines its slot at every turn,
+whatever its stage, even with its work on the remote.
 
 The snapshot ref is outside `refs/heads`: it is no branch, so it opens no pull request, starts no CI and is never
 merged; a later turn restores it as uncommitted work, which reaches a branch only through the agent's own commit and
