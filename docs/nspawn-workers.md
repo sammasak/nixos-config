@@ -316,7 +316,7 @@ Manager activates on it at every boot (collisions are kept as `*.backup`).
 | Deploy that changes nothing of it | nothing restarts |
 | Fleet-wide guest change (a module, Home Manager, nixpkgs) | `reloadIfChanged`: the stock `ExecReload` switches the running guest live; the agent keeps running |
 | Change of `memory` or `cpu` | the container unit's cgroup properties change at the daemon-reload, live |
-| The guest user's manager killed (an OOM kill in the pool) | the guest's `user@` restarts it after 5 s, at most 3 starts in 10 minutes, so the next reload's user activation finds its bus; past the limit it stays failed and the reload fails (exit 4) until `systemctl -M <name> start user@<uid>` |
+| The guest user's manager killed (an OOM kill in the pool) | the guest's `user@` restarts it after 5 s, at most 3 starts in 10 minutes, so the next reload's user activation finds its bus; past the limit it stays failed and the reload fails (exit 4) until `systemctl -M <name> reset-failed user@<uid>` and a start |
 | Change of `prompt` | nothing restarts; the prompt is only sent on a fresh start |
 | Change of `agent`, `model`, credentials or bind mounts | `worker-<name>` restarts and, through `PartOf`, the container: a restart |
 | Restart or host reboot | home kept; the workspace comes back and runs `claude --continue` when a transcript of `$HOME` exists, followed by a notice that its running work was killed, else a fresh `claude` with the prompt |
