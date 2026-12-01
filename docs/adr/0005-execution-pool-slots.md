@@ -16,8 +16,10 @@ one environments.slice and the host's heavy and light work locks.
 - Evaluations take the light lane; compiles and programs that may need more take heavy (pool-merge-check: heavy, then
   light). A caller holding its locks sets WORK_LOCKS_HELD=1. A heavy program in a light slot is refused at once with
   exit 77. A slot waits at most 900 s for the light lock, else fails its turn with rc 75; it does not wait on the
-  scheduled gate's scheduled-gate.lock (scripts/test-pool-merge-check.py). nix-build is split into nix-instantiate
-  under the lock, then a build of those drvs; devenv's evaluation is warmed under the lock and stamped by its warm key.
+  scheduled gate's scheduled-gate.lock (scripts/test-pool-merge-check.py). nix-build runs wholly under the lock,
+  its build included: splitting it meant re-parsing its arguments, and a flag the parser missed went to the wrong half
+  (#1076); a slot builds with nix build, whose evaluation alone holds the lock. devenv's evaluation is warmed under
+  the lock and stamped by its warm key.
 - CARGO_BUILD_JOBS is one per reserved GiB, about a rustc's peak, so a compile stays in the slot's reserve; `-j`
   overrides it and MemoryMax stays the hard bound. It is set in systemd's DefaultEnvironment, because the runner's
   systemd-run steps get a filtered environment and globalEnvironment sets only declared units' Environment=.

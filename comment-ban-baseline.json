@@ -316,7 +316,7 @@
   "scripts/test-ollama-gpu.py": 2,
   "scripts/test-ollama-portforward.py": 1,
   "scripts/test-platform-records.py": 7,
-  "scripts/test-pool-merge-check.py": 28,
+  "scripts/test-pool-merge-check.py": 26,
   "scripts/test-power-schedule.py": 8,
   "scripts/test-qa-push.py": 41,
   "scripts/test-readability.py": 2,
