@@ -471,7 +471,8 @@ in
       }
       {
         inherit (ntfy) host port;
-        why = "ntfy for the phone on home Wi-Fi; unauthenticated, scoping it is the owner's call.";
+        lan = true;
+        why = "ntfy, unauthenticated, for the phone on home Wi-Fi; the tailnet reaches it on tailscale0 (ntfy.nix).";
       }
       {
         host = "lenovo-21CB001PMX";
@@ -492,7 +493,7 @@ in
       {
         host = edge;
         port = 443;
-        why = "Caddy, the edge: every *.sammasak.dev site, each with its own auth.";
+        why = "Caddy, the edge: every *.sammasak.dev site; chat and grafana behind Authentik, llm-gateway and otlp keyed, herman and ntfy unauthenticated (edge.nix).";
       }
       {
         host = edge;

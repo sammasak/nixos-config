@@ -1,6 +1,4 @@
-# Self-hosted ntfy.sh notification server for the control plane.
-# Runs on lenovo, beside AdGuard, so it stays reachable when the other hosts are down.
-# Accessible on the LAN and via Tailscale for push notifications to the mobile app.
+# Beside AdGuard on sam.fleet.ntfy.host, so pages reach the phone while the other hosts are down.
 { config, lib, ... }:
 
 let
@@ -12,7 +10,7 @@ let
     types
     ;
   cfg = config.homelab.ntfy;
-  inherit (config.sam.fleet.ntfy) port;
+  inherit (config.sam.fleet) ntfy lanCidr;
 in
 {
   imports = [
@@ -27,8 +25,11 @@ in
     enable = mkEnableOption "ntfy.sh push notification server";
 
     baseUrl = mkOption {
-      type = types.str;
-      description = "Public base URL clients use to reach this server (e.g. https://ntfy.sammasak.dev).";
+      type = types.strMatching "https?://[a-zA-Z0-9.-]+(:[0-9]+)?";
+      default = ntfy.url;
+      defaultText = lib.literalExpression "config.sam.fleet.ntfy.url";
+      example = "https://ntfy.sammasak.dev";
+      description = "Base URL clients reach this server on, without a path or trailing slash (ntfy refuses a sub-path).";
     };
   };
 
@@ -37,16 +38,14 @@ in
       enable = true;
       settings = {
         base-url = cfg.baseUrl;
-        listen-http = ":${toString port}";
+        listen-http = ":${toString ntfy.port}";
         cache-file = "/var/lib/ntfy-sh/cache.db";
         attachment-cache-dir = "/var/lib/ntfy-sh/attachments";
-        # Open read-write access: fine for a LAN/Tailscale-only homelab instance.
+        # unauthenticated: reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix)
         auth-default-access = "read-write";
         # Caddy on acer proxies ntfy.sammasak.dev (edge.nix); a LAN client can spoof only its rate-limit key.
         behind-proxy = true;
-        # A per-alert receipt in Loki: message_delayed is a field of the publish handler's "Received message" event
-        # alone, whose trace form carries the message JSON (topic, title). Overrides match one field, so a topic
-        # key would also trace that topic's keepalives and stats. json keeps the indented body on one journal line.
+        # journal-collector.nix's per-alert receipts need the trace "Received message" event, on one line
         log-format = "json";
         log-level-overrides = [ "message_delayed -> trace" ];
       };
@@ -63,12 +62,20 @@ in
       };
     };
 
-    networking.firewall.allowedTCPPorts = [ port ];
+    networking.firewall = lib.getAttrs [ "extraInputRules" "extraCommands" ] (
+      (import ../../lib/firewall.nix lib).mkDualBackendFirewall {
+        nftComment = "public ${toString ntfy.port}";
+        sources = [ lanCidr ];
+        ports = [ ntfy.port ];
+        interfaces = [ ];
+        inherit (config.networking.firewall) backend;
+      }
+    );
 
     assertions = [
       {
-        assertion = config.networking.hostName == config.sam.fleet.ntfy.host;
-        message = "modules/homelab/ntfy.nix runs on ${config.networking.hostName}, but sam.fleet.ntfy.host is ${config.sam.fleet.ntfy.host}: every page would go to the wrong host.";
+        assertion = config.networking.hostName == ntfy.host;
+        message = "modules/homelab/ntfy.nix runs on ${config.networking.hostName}, but sam.fleet.ntfy.host is ${ntfy.host}: every page would go to the wrong host.";
       }
     ];
   };
