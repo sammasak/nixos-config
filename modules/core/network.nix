@@ -35,9 +35,8 @@ let
       l.proto
   ) (lib.filterAttrs (_: l: l.host == host) listeners);
   mayOpen = lib.filter (p: p.host == null || p.host == host) public;
-  lanOpen = map (
-    p: rules "public ${toString p.port}" [ config.sam.fleet.lanCidr ] [ p.port ] p.proto
-  ) (lib.unique config.sam.firewall.lanPorts);
+  lanRule = p: rules "public ${toString p.port}" [ config.sam.fleet.lanCidr ] [ p.port ] p.proto;
+  lanOpen = map lanRule (lib.unique config.sam.firewall.lanPorts);
   unlisted = lib.filter (
     o: !lib.any (p: p.lan && p.port == o.port && p.proto == o.proto) mayOpen
   ) config.sam.firewall.lanPorts;
@@ -52,14 +51,9 @@ let
       )
     )
   );
-  derived =
-    lib.concatMap (r: map lib.trim (lib.splitString "\n" (r.extraCommands + r.extraInputRules)))
-      (
-        served
-        ++ map (p: rules "public ${toString p.port}" [ config.sam.fleet.lanCidr ] [ p.port ] p.proto) (
-          lib.filter (p: p.lan && p.port != null) mayOpen
-        )
-      );
+  derived = lib.concatMap (
+    r: map lib.trim (lib.splitString "\n" (r.extraCommands + r.extraInputRules))
+  ) (served ++ map lanRule (lib.filter (p: p.lan && p.port != null) mayOpen));
   strayLines = lib.filter (l: admitting fw.backend l && !lib.elem (lib.trim l) derived) text;
   public' =
     proto: iface: port:

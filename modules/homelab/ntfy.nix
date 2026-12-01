@@ -2,11 +2,7 @@
 { config, lib, ... }:
 
 let
-  inherit (config.sam.fleet)
-    ntfy
-    sites
-    domain
-    ;
+  inherit (config.sam.fleet) ntfy domain;
 in
 {
   options.homelab.ntfy.enable = lib.mkEnableOption "ntfy.sh push notification server";
@@ -15,12 +11,12 @@ in
     services.ntfy-sh = {
       enable = true;
       settings = {
-        base-url = if lib.elem "ntfy" sites then "https://ntfy.${domain}" else ntfy.url;
+        base-url = "https://ntfy.${domain}";
         listen-http = ":${toString ntfy.port}";
         cache-file = "/var/lib/ntfy-sh/cache.db";
         # unauthenticated: reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix)
         auth-default-access = "read-write";
-        # Caddy on acer proxies ntfy.sammasak.dev (edge.nix); a LAN client can spoof only its rate-limit key.
+        # the edge's Caddy proxies ntfy.<domain> (edge.nix); a LAN client can spoof only its rate-limit key.
         behind-proxy = true;
         # journal-collector.nix's per-alert receipts need the trace "Received message" event, on one line
         log-format = "json";
