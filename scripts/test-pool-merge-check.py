@@ -9,8 +9,8 @@ and a path that feeds a flake output the push hook's nix flake show of the merge
 host; two migrations on one number, and a gap, fail). Every evaluation takes the heavy lock, then the light one the
 push hook's evaluation takes, and a build compiles under the heavy one alone; a step's record carries its wait for them
 apart from its run (seeded: a held light lock). A slot's nix wrapper, from the module's text with nix and the record
-stubbed: build --expr, --file and flake attributes evaluate under light and build outside it, nix-build instantiates
-under light and builds outside it, and flake check runs under light; the command never inherits the lock, and each hold
+stubbed: build --expr, --file and flake attributes evaluate under light and build outside it, nix-build runs wholly
+under light, and flake check runs under light; the command never inherits the lock, and each hold
 is one lock record of its wait apart from its hold, in the spool the host ships whatever the caller's HOME (seeded: a
 held light lock), and never waits on the scheduled gate's scheduled-gate.lock (#835). A slot's devenv warms its shell up
 under light only while no stamp matches what its cache keys on: the files its last evaluation read, the env vars it read
@@ -311,13 +311,7 @@ with tempfile.TemporaryDirectory() as tmp:
                                   f'flock -n {d}/light true && echo free || echo locked\n')
     (d / "stub/nix").write_text(f'#!/usr/bin/env bash\necho "$* $({d}/stub/state)" >>{d}/log\n'
                                 '[ "$1" != eval ] || [[ $* == *fn.nix* ]] || echo /nix/store/x.drv^out\nexit "${NIX_RC:-0}"\n')
-    # nix-instantiate --add-root R: two roots, the second one's output bin, as the real one prints them.
-    # A real /nix/store is not needed for readlink -f to resolve the stub's roots.
-    mock_store = d / "mock-store"
-    mock_store.mkdir()
-    (d / "stub/nix-instantiate").write_text(
-        f'#!/usr/bin/env bash\necho "instantiate $* $({d}/stub/state)" >>{d}/log\n'
-        f'[ "$1" = --add-root ] || exit 0\nln -s "{mock_store}/x.drv" "$2"; ln -s "{mock_store}/y.drv" "$2-2"; echo "$2"; echo "$2-2!bin"\n')
+    (d / "stub/nix-instantiate").write_text(f'#!/usr/bin/env bash\necho "instantiate $* $({d}/stub/state)" >>{d}/log\n')
     (d / "stub/nix-build").write_text(f'#!/usr/bin/env bash\necho "nix-build $* $({d}/stub/state)" >>{d}/log\n'
                                       'echo /nix/store/x-out\nexit "${NB_RC:-0}"\n')
     # the spool the host ships, whatever HOME the caller has
@@ -368,19 +362,18 @@ with tempfile.TemporaryDirectory() as tmp:
     r = runs("flake", "check", "--no-build")
     check(r == ["flake check --no-build locked"], f"nix flake check runs wholly under the lock ({r})")
     r = runs("-A", "x", "-o", "res", "--arg", "a", "1", "--no-out-link", "default.nix", exe="nix-build")
-    check(r == ["instantiate --add-root ROOT -A x --arg a 1 default.nix locked",
-                f"nix-build -o res --no-out-link {mock_store}/x.drv {mock_store}/y.drv!bin free"],
-          f"nix-build instantiates under the lock and builds the rooted drvs outside it, out-link flags on the build ({r})")
-    check(list((d / "tmp").iterdir()) == [], "nix-build removes its roots once built")
+    check(r == ["nix-build -A x -o res --arg a 1 --no-out-link default.nix locked"],
+          f"nix-build runs whole under the lock, its arguments unparsed and in order ({r})")
     b = subprocess.run([str(wrappers["nix-build"]), "default.nix"], env=env | {"NB_RC": "3"}, capture_output=True, text=True, check=False)
     check(b.returncode == 3 and b.stdout == "/nix/store/x-out\n", f"nix-build's exit status and stdout are the build's ({b.returncode}, {b.stdout!r})")
-    (d / "x.drv").symlink_to("/nix/store/x.drv")
-    r = runs(str(d / "x.drv"), exe="nix-build")
-    check(r == [f"nix-build {d}/x.drv free"], f"nix-build of a drv is passed through whole ({r})")
-    r = runs("default.nix", "-A", exe="nix-build")
-    check(r == ["nix-build default.nix -A free"], f"nix-build with a flag missing its value is passed through whole ({r})")
-    r = runs("--check", "default.nix", exe="nix-build")
-    check(r == ["nix-build --check default.nix free"], f"nix-build with another flag is passed through whole ({r})")
+    for argv in (["--check", "default.nix"], ["default.nix", "-A"], ["--expr", "with import <nixpkgs> { }; hello", "--option", "cores", "1"], [str(d / "x.drv")], []):
+        r = runs(*argv, exe="nix-build")
+        check(r == [f"nix-build {' '.join(argv)} locked"], f"nix-build {argv} is passed through whole under the lock ({r})")
+    (d / "records").write_text("")
+    runs("default.nix", exe="nix-build")
+    rec = (d / "records").read_text().splitlines()
+    check(len(rec) == 1 and re.fullmatch(r"host lock lane=light class=nix-build wait_seconds=[01] seconds=[01] rc=0", rec[0]) is not None,
+          f"nix-build's hold is one lock record, class nix-build ({rec})")
     r = runs("--option", "cores", "1", "eval", "--raw", ".#x")
     check(r == ["--option cores 1 eval --raw .#x locked"], f"a global option before eval: still under the lock ({r})")
     r = runs("--option", "cores", "1", "build", ".#x")
