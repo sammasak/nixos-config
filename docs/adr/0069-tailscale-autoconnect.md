@@ -17,7 +17,9 @@ explained itself in comments. The pinned nixpkgs (`fe13242281a67641c0102cdb1087f
   the key is dead. Ours waits for the backend to settle and keeps the key away when an AuthURL is pending.
   `extraUpFlags` applies only with `authKeyFile`, so it does not serve either.
 - **The `tailscale up` repeats `extraSetFlags`.** `tailscale up` refuses to run when it would silently reset a
-  preference set before, so the login passes the same list.
+  preference set before, so the login passes the same list. `extraSetFlags` therefore holds only flags `tailscale up`
+  also accepts (not `--auto-update`, `--webclient` or `--update-check`, which only `set` takes); one `up` rejects
+  would fail every key login and page "authkey rejected".
 - **Operator states exit 0.** A pending re-auth and a rejected key page `sam.fleet.pageUrl` and exit 0: a failed
   wanted unit is started by every switch, and a failure there fails the activation, which the rebuild trigger rolls
   back. The page and the journal carry the signal.
@@ -27,7 +29,8 @@ explained itself in comments. The pinned nixpkgs (`fe13242281a67641c0102cdb1087f
 
 ## Consequences
 
-- A switch that adds `tailscaled-set` does not start it; it runs with the next tailscaled start. The preferences on
-  a running node are already the ones the old autoconnect set.
+- `tailscaled-set` is a oneshot without RemainAfterExit, wanted by `tailscaled.service`; a switch may start it each
+  time it starts the active targets, and a failing `tailscale set` then fails that activation like any failed unit.
+  `just dry-activate lenovo` shows which; the flags match the preferences the old autoconnect already set.
 - The autoconnect's failure paths are those of 966a667c minus the reapply branch; `scripts/test-tailscale.py` holds
   the flags, the single `tailscale up` and the unset `authKeyFile`.

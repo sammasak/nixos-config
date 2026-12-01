@@ -12,10 +12,12 @@ on = sorted(h for h, e in P["enabled"].items() if e)
 check(on == ["lenovo"], f"only lenovo enables services.tailscale ({on})")
 check(P["option"].get("lenovo") is True, f"lenovo sets homelab.tailscale.enable ({P['option'].get('lenovo')})")
 want = [f"--advertise-routes={P['lanCidr']}", "--accept-routes", "--ssh"]
-check(P["extraSetFlags"] == want, f"extraSetFlags advertise the LAN, accept routes and serve SSH ({P['extraSetFlags']})")
-check(P["authKeyFile"] is None, "upstream authKeyFile unset, so its autoconnect never sends the key over a pending re-auth")
+check(P["extraSetFlags"] == want, f"extraSetFlags: LAN routes, accept routes, SSH ({P['extraSetFlags']})")
+check(P["authKeyFile"] is None, "upstream authKeyFile unset: its autoconnect never sends the key over a re-auth")
 check(P["restartIfChanged"] is False, f"a switch does not restart tailscale-autoconnect ({P['restartIfChanged']})")
 check(P["port"] in P["udpPorts"], f"the firewall opens tailscaled's port {P['port']} ({P['udpPorts']})")
+
+
 def words(line):
     lex = shlex.shlex(line, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
