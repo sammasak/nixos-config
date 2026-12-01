@@ -42,15 +42,11 @@ in the zone, `adguardhome.nix` on a hand-written rewrite in it, and black-pi's `
 answers one. A name in the zone with no listener falls to the `*.sammasak.dev` rewrite, the edge, which serves
 nothing there.
 
-black-pi's probes (`blackbox.nix`): each site expects a 2xx unless `probeExceptions` names its path or module:
-ntfy's `/v1/health`; llm-gateway's `/v1/models`, 200 or 401 (the ingress serves `/v1` alone, behind a project key);
-chat a 302 to Authentik (forward auth); otlp's `/v1/logs`, 401 or 405 (Alloy refuses a request without a bearer
-token). Authentik's Postgres has no exporter, so a dead Postgres shows as AppDown on auth. `inside-names` opens a TCP
-connection, through the host's resolver (lenovo's AdGuard), to every inside name whose firewall admits black-pi
-(`admits` in `lib/firewall.nix`, over the same `publicOn` and `opens` `network.nix` renders from), less UDP ports and
-hosts that sleep (HostExpectedOff covers those). `inside-names-public` asks 1.1.1.1 for `prometheus.<zone>` with an A
-query (it refuses the default ANY) and expects NXDOMAIN. The exporter logs at warn (`--log.level` and
-`--log.prober`): at info every redirect a probe follows, Authentik's login URLs included, would reach Loki.
+black-pi's probes are `blackbox.nix`: each site expects a 2xx unless `probeExceptions` names its path or module
+(docs/adr/0049-public-names-probed-as-a-browser.md); `inside-names` covers every tcp listener and ntfy on an awake host
+whose firewall admits black-pi, by `admits` in `lib/firewall.nix`, over the same `publicOn` and `opens` `network.nix`
+renders from (docs/adr/0050-inside-listener-probes.md, docs/adr/0051-inside-names-resolve-as-agents-do.md); the
+exporter logs at warn (docs/adr/0052-blackbox-logs-at-warn.md).
 
 GPU power metrics distinguish the requested software limit
 (`nvidia_smi_power_limit_watts`) from the effective enforced limit
