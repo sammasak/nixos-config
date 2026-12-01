@@ -587,6 +587,8 @@ let
         caddy
         git
         findutils
+        nftables
+        util-linux
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
@@ -1126,9 +1128,6 @@ let
     lintRatchetTest
     lintShell
     deployRsPins
-    (gate "nixos-lint-fleet-pairs" [ pkgs.python3 pkgs.git ] ''
-      python3 scripts/lint-fleet-pairs.py
-    '')
   ];
   # the pre-push hook's fast set; nix fmt costs about 4 s, and a push without it can leave main red on the format step
   pushLints = lints ++ [

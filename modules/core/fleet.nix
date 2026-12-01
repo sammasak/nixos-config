@@ -1,5 +1,5 @@
 # LAN facts that more than one module reads (#291), stated once. Read-only: a host that sets any of it fails as a
-# second definition. A fact with a single reader stays in that reader (cache keys) or in its host's directory (its ssh
+# second definition. A fact with a single reader stays in that reader or in its host's directory (its ssh
 # host key with the names sam.fleet does not give, as naked-pi's addresses).
 { config, lib, ... }:
 let
@@ -81,6 +81,7 @@ let
     # fans that stay on: throttled at night; 60 % is the measured start (acer 90->71 C, lenovo 74->59 C under a gate)
     lenovo-21CB001PMX = {
       address = "192.168.10.154";
+      storeCacheKey = "lenovo-21CB001PMX-store-1:Ifjt/zTBnDw6GFhAw6w6L0JGWHblrWr4V7L/BfphwPU=";
       quiet = {
         driver = "intel_pstate";
         maxPerfPct = 60;
@@ -88,6 +89,7 @@ let
     };
     acer-swift = {
       address = "192.168.10.110";
+      storeCacheKey = "acer-swift-store-1:iDCzz1UQib6s9pZ818Evy6d8naQ+4jaI6YYZmlGsz5A=";
       quiet = {
         driver = "intel_pstate";
         maxPerfPct = 60;
@@ -97,6 +99,7 @@ let
     msi-ms7758 = {
       address = "192.168.10.235";
       sleeps = true;
+      storeCacheKey = "msi-ms7758-store-1:xIr/Ee7u3rhCm4bhycovNFbfA2UAB6OITroVVWmv7wQ=";
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
         interface = "enp3s0";
@@ -107,7 +110,9 @@ let
     asus-b460m = {
       address = "192.168.10.113";
       sleeps = true;
+      storeCacheKey = "asus-b460m-store-1:UkdmV23WWg1N85R4uTEl0JHp5MB6Inx36T+08F/cpdg=";
       gpu = "nvidia";
+      sunshine = 47989;
       power = {
         mac = "f0:2f:74:32:6b:7f";
         interface = "eno1";
@@ -123,6 +128,20 @@ let
     };
   };
   edge = "acer-swift";
+  sunshineOffsets = {
+    tcp = [
+      (-5)
+      0
+      21
+    ];
+    udp = [
+      9
+      10
+      11
+      13
+      21
+    ];
+  };
   # black-pi's Prometheus scrapes every host's node-exporter, and nvidia-gpu where sam.fleet says gpu
   scraped =
     name: port: only:
@@ -134,14 +153,6 @@ let
         from = [ "black-pi" ];
       }
     ) (lib.filterAttrs (_: only) hosts);
-  # the hosts with sam.storeCache (lenovo, the runtime-host role; store-cache.nix asserts both ways): every other fleet
-  # host substitutes from it, worker guests through their host's NAT
-  storeCaches = [
-    "lenovo-21CB001PMX"
-    "acer-swift"
-    "msi-ms7758"
-    "asus-b460m"
-  ];
   ntfy = {
     host = "lenovo-21CB001PMX";
     port = 2586;
@@ -156,7 +167,7 @@ in
         hosts = mkOption {
           description = "The fleet's hosts, keyed by networking.hostName (not the flake attribute).";
           type = types.attrsOf (
-            types.submodule {
+            types.submodule (host: {
               options = {
                 address = mkOption {
                   type = ipv4;
@@ -226,8 +237,60 @@ in
                   description = "The host's GPU, for its telemetry (modules/homelab/monitoring/gpu-exporter.nix) and black-pi's nvidia-gpu scrape job.";
                   default = null;
                 };
+                storeCacheKey = mkOption {
+                  type = types.nullOr (types.strMatching "[A-Za-z0-9.-]+-store-1:[A-Za-z0-9+/]{43}=");
+                  default = null;
+                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store to the other fleet hosts as a signed binary cache on its store-cache-<hostName> listener, and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
+                };
+                sunshine = mkOption {
+                  type = types.nullOr types.port;
+                  default = null;
+                  description = "Sunshine's base port where the host streams to Moonlight clients (services.sunshine.settings.port, modules/specialisations/gaming.nix); its stream ports are sunshinePorts. null: the host streams nothing.";
+                };
+                sunshinePorts = mkOption {
+                  type = types.listOf (
+                    types.submodule {
+                      options = {
+                        port = mkOption {
+                          type = types.port;
+                          description = "One of Sunshine's stream ports, admitted from lanCidr in the gaming boot entry.";
+                        };
+                        proto = mkOption {
+                          type = types.enum [
+                            "tcp"
+                            "udp"
+                          ];
+                          description = "The stream port's protocol, tcp or udp.";
+                        };
+                      };
+                    }
+                  );
+                  readOnly = true;
+                  default = lib.optionals (host.config.sunshine != null) (
+                    lib.concatLists (
+                      lib.mapAttrsToList (
+                        proto:
+                        map (offset: {
+                          port = host.config.sunshine + offset;
+                          inherit proto;
+                        })
+                      ) sunshineOffsets
+                    )
+                  );
+                  defaultText = lib.literalMD "the stream ports of `sunshine`, none when it is null";
+                  description = "Sunshine's stream ports for the base port `sunshine`: base ${
+                    lib.concatStringsSep "; " (
+                      lib.mapAttrsToList (
+                        proto: offsets:
+                        "${
+                          lib.concatMapStringsSep ", " (o: if o < 0 then toString o else "+${toString o}") offsets
+                        } over ${proto}"
+                      ) sunshineOffsets
+                    )
+                  } (https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html#port); derived, not set. Each is a lan public entry, and the gaming boot entry admits exactly these (sam.firewall.lanPorts). The web UI (base +1) is left out: it sets the password and pairs clients, reached through an SSH tunnel.";
+                };
               };
-            }
+            })
           );
         };
         night = mkOption {
@@ -334,6 +397,30 @@ in
           default = "${fleet.config.ntfy.url}/homelab-alerts";
         };
       };
+      config = {
+        listeners = lib.mapAttrs' (
+          h: _:
+          lib.nameValuePair "store-cache-${h}" {
+            host = h;
+            port = 5000;
+            from = lib.remove h (lib.attrNames fleet.config.hosts);
+          }
+        ) (lib.filterAttrs (_: h: h.storeCacheKey != null) fleet.config.hosts);
+        # Moonlight runs on the TV and on laptops, which are no fleet hosts: the LAN, with Sunshine's pairing PIN
+        public = lib.mkAfter (
+          lib.concatLists (
+            lib.mapAttrsToList (
+              h: v:
+              map (s: {
+                host = h;
+                inherit (s) port proto;
+                lan = true;
+                why = "Sunshine's stream ports, served in the gaming boot entry only (specialisations/gaming.nix).";
+              }) v.sunshinePorts
+            ) fleet.config.hosts
+          )
+        );
+      };
     });
   };
 
@@ -345,6 +432,26 @@ in
       );
       outside = lib.filter (a: !inside lanCidr a) ([ gateway ] ++ addresses);
       shared = lib.filter (a: lib.count (b: b == a) addresses > 1) (lib.unique addresses);
+      socket = e: "${e.host}:${toString e.port}/${e.proto}";
+      endpoints =
+        lib.mapAttrsToList (name: e: {
+          inherit name;
+          socket = socket e;
+        }) config.sam.fleet.listeners
+        ++ [
+          {
+            name = "ntfy";
+            socket = socket config.sam.fleet.ntfy;
+          }
+        ];
+      doubled = map (e: "${e.name} on ${e.socket}") (
+        lib.filter (e: lib.count (o: o.socket == e.socket) endpoints > 1) endpoints
+      );
+      misnamed = lib.attrNames (
+        lib.filterAttrs (
+          n: h: h.storeCacheKey != null && !lib.hasPrefix "${n}-store-1:" h.storeCacheKey
+        ) config.sam.fleet.hosts
+      );
     in
     [
       {
@@ -360,6 +467,18 @@ in
         message = "sam.fleet: ${
           lib.concatStringsSep ", " (shared ++ lib.intersectLists [ gateway ] addresses)
         } listed more than once across the hosts' address, extraAddresses and the gateway: each source-scoped rule would admit the wrong host.";
+      }
+      {
+        assertion = doubled == [ ];
+        message = "sam.fleet: ${lib.concatStringsSep ", " doubled}: two endpoints on one host, port and protocol; each listener's rule and inside name must name one service.";
+      }
+      {
+        assertion = !(config.sam.fleet.listeners ? ntfy);
+        message = "sam.fleet.listeners.ntfy shadows sam.fleet.ntfy: both would answer as ntfy.${config.sam.fleet.zone}; give the listener another name.";
+      }
+      {
+        assertion = misnamed == [ ];
+        message = "sam.fleet: the storeCacheKey of ${lib.concatStringsSep ", " misnamed} is not named <hostName>-store-1, the name modules/core/store-cache.nix generates the host's key under.";
       }
     ];
 
@@ -480,17 +599,7 @@ in
       };
     }
     // scraped "node-exporter" 9100 (_: true)
-    // scraped "nvidia-gpu" 9835 (h: h.gpu or null != null)
-    // lib.listToAttrs (
-      map (
-        h:
-        lib.nameValuePair "store-cache-${h}" {
-          host = h;
-          port = 5000;
-          from = lib.remove h (lib.attrNames hosts);
-        }
-      ) storeCaches
-    );
+    // scraped "nvidia-gpu" 9835 (h: h.gpu or null != null);
     public = [
       {
         port = 22;
@@ -548,33 +657,6 @@ in
         proto = "udp";
         why = "Caddy, the edge: HTTP/3.";
       }
-    ]
-    # Moonlight runs on the TV and on laptops, which are no fleet hosts: the LAN, with Sunshine's pairing PIN
-    ++ lib.concatLists (
-      lib.mapAttrsToList
-        (
-          proto:
-          map (port: {
-            host = "asus-b460m";
-            inherit port proto;
-            lan = true;
-            why = "Sunshine's stream ports, served in the gaming boot entry only (specialisations/gaming.nix).";
-          })
-        )
-        {
-          tcp = [
-            47984
-            47989
-            48010
-          ];
-          udp = [
-            47998
-            47999
-            48000
-            48002
-            48010
-          ];
-        }
-    );
+    ];
   };
 }
