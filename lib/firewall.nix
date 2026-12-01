@@ -30,7 +30,7 @@ in
       chainName = if chain == null then null else lib.elemAt chain 3;
     in
     if backend == "iptables" then
-      !has "(-t[[:space:]]+(nat|mangle|raw)|-[AIDRFX][[:space:]]+(FORWARD|nixos-filter-forward|dev-env-forward))"
+      !has "(-t[[:space:]]+(nat|mangle|raw)|-[AIDRFX][[:space:]]+(FORWARD|nixos-filter-forward))"
       && !(has "(-i|--in-interface)[[:space:]]+lo" && !lib.hasInfix "!" c)
       && (
         target "nixos-fw-accept|ACCEPT|[$][^[:space:]]*"

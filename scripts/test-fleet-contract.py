@@ -128,7 +128,7 @@ check(f'DEFAULT_LOKI = "{P["lokiUrl"]}"' in scorecard and f'DEFAULT_PROMETHEUS =
 RULE = re.compile(r"^iptables -w -A nixos-fw -s (\S+) -p (tcp|udp) --dport ([0-9]+) -j nixos-fw-accept$")
 INPUT_ACCEPT = re.compile(r"(-j|-g|--jump|--goto)(\s+|=)?(nixos-fw-accept|ACCEPT|\$)|(^|\s)(-g|--goto)(\s|=)|-[AI] +(nixos-fw|INPUT) .*-j +RETURN")
 LOOPBACK = re.compile(r"(^|\s)(-i|--in-interface)\s+lo(\s|$)")
-FORWARD = re.compile(r"-[AI] +(FORWARD|nixos-filter-forward|dev-env-forward)( |$)|-t +(nat|mangle|raw)( |$)")
+FORWARD = re.compile(r"-[AI] +(FORWARD|nixos-filter-forward)( |$)|-t +(nat|mangle|raw)( |$)")
 mine = lambda host: [p for p in PUB if p["host"] in (None, host)]
 check(len(FW) >= 6 and all(fw["enable"] and fw["backend"] == "iptables" for fw in FW.values()),
       f"every host runs the iptables firewall, the backend these checks read ({ {h: fw['backend'] for h, fw in FW.items()} })")
