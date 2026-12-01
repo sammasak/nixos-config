@@ -1,4 +1,4 @@
-# 0067: Rust input packages build on their own pin or on nixpkgs' rustc
+# 0068: Rust input packages build on their own pin or on nixpkgs' rustc
 
 ## Context
 
