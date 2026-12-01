@@ -12,8 +12,8 @@
 //! request ([`DRAIN_REQUEST`], a deploy's) stops claims too and parks a running session turn the same way, while a
 //! one-shot run goes on: the deploy rides it through, its restarted runner adopting it. While the host's scheduled gate
 //! holds [`GATE_MARK`], only the host's first [`GATE_SLOTS`] slots claim, and a run step's time limit, a one-shot
-//! run's or a turn's, starts again from the gate's end, since the slot's evaluations wait the gate out. With a credentials
-//! directory it is a remote slot's runner, reaching the queue over TCP with the
+//! run's or a turn's, starts again from the gate's end, since a step beside the gate shares the host with it. With a
+//! credentials directory it is a remote slot's runner, reaching the queue over TCP with the
 //! `db-password` credential. Each state change is one JSON line on stdout.
 //!
 //! `exec SLOT` (root, from `exec-pool-exec@<slot>.service`) reads the manifest, admits the attempt only to a slot home
@@ -92,8 +92,8 @@ const DETACH_WAIT: Duration = Duration::from_secs(15);
 /// How long a stopped step's command has after its SIGTERM before everything of it is killed.
 const STOP_WAIT: Duration = Duration::from_secs(60);
 const RESET_TRIES: u32 = 3;
-/// Held exclusively by the scheduled gate while it holds the host's heavy lock (pkgs/heavy-lock); a slot's evaluations
-/// take only the light lock beside it (modules/workers/execution-pool.nix), so a turn's commands run on through the gate.
+/// Held exclusively by the scheduled gate while it holds the host's heavy lock (pkgs/heavy-lock); a slot's
+/// evaluations take only the light lock beside it (modules/workers/execution-pool.nix), so a turn runs on through it.
 const GATE_MARK: &str = "/run/work-locks/scheduled-gate.lock";
 /// How many of a host's slots claim while its scheduled gate runs: the rest leave the gate their share of the host.
 /// A cap, not a CPU weight: a long gate is long for its uncached builds with cores idle, which a weight does not shorten.

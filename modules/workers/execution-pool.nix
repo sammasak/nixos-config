@@ -101,8 +101,8 @@ in
             lib.hiPrio (
               pkgs.writeShellScriptBin name ''
                 ${refusal name}light() {
-                  # CLASS COMMAND...: COMMAND under the light lock, within 900 s, and never behind the scheduled gate's
-                  # scheduled-gate.lock: a gate runs one to two hours, a turn waiting it out as long (#835). The
+                  # CLASS COMMAND...: COMMAND under the light lock, within 900 s; not on scheduled-gate.lock, which would
+                  # stall a turn for the gate's whole run, one to two hours (#835). The
                   # lock is this shell's, closed in COMMAND as flock -o would; each call, a timed-out one included, is one
                   # kind=lock record of its wait apart from its hold, in the spool the host ships.
                   local class=$1 start=$SECONDS rc=0 fd="" held
