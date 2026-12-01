@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """The platform scorecard (docs/measurement.md): every metric in metrics/targets.json read from Prometheus or Loki and
-printed per area as metric, reading, target and verdict, then each record kind's freshness. A `checkout` metric is
-computed from the checkout the targets file is in (its parent's parent) instead. A metric without a query, a
-failed or empty query, or a reading that is not a number is unknown, never a pass; a metric reading a record kind that
-has gone quiet past its maximum age, or whose `fresh` query returns nothing, is stale. Exits 2 when Prometheus or Loki
-cannot be reached."""
+printed per area as metric, reading, target and verdict, then each record kind's freshness. A metric without a query,
+a failed or empty query, or a reading that is not a number is unknown, never a pass; a metric reading a record kind
+that has gone quiet past its maximum age, or whose `fresh` query returns nothing, is stale. Exits 2 when Prometheus or
+Loki cannot be reached."""
 
 from __future__ import annotations
 
@@ -13,7 +12,6 @@ import json
 import math
 import operator
 import os
-import pathlib
 import re
 import sys
 import urllib.error
@@ -32,16 +30,6 @@ TIMEOUT = 10
 OPS: dict[str, Callable[[float, float], bool]] = {"<=": operator.le, "<": operator.lt, ">=": operator.ge,
                                                   ">": operator.gt}
 BY_HAND = "by-hand"
-CHECKOUT_BACKEND = "checkout"
-OVERLAYS = "flake-modules/overlays.nix"
-# an overlay package `<attr> = final.callPackage ... {` up to its closing `};` line, and its source's two forms
-PACKAGE = re.compile(r"^\s*([\w-]+) = final\.callPackage [^\n]*\{\n(.*?)\n\s*\};", re.MULTILINE | re.DOTALL)
-FROM_INPUT = re.compile(r"\bsrc = inputs\.([\w-]+);")
-FROM_REGISTRY = re.compile(r'\bsrc = [^\n]*pins\.nix[^\n]*\.src "([\w-]+)";')
-CALL_PACKAGE = re.compile(r"\bcallPackages?\b")
-# under modules/homelab, an app built or taken outside the overlay: the reading cannot see it, so it is unknown
-OUTSIDE_OVERLAY = [re.compile(p) for p in (r"\bsrc\s*=\s*inputs\.", r"\bbuild[A-Za-z]*Package\b",
-                                           r"\binputs\.[\w-]+\.packages\b")]
 Series = list[tuple[dict[str, str], float]]
 
 
@@ -65,7 +53,6 @@ class Row:
 @dataclass
 class Backends:
     urls: dict[str, str]
-    root: pathlib.Path
     down: dict[str, str] = field(default_factory=dict)
 
     def probe(self) -> None:
@@ -119,102 +106,6 @@ def series(body: Any) -> Series:
     raise QueryFailed(f"result type {data.get('resultType')!r}, not a vector or scalar")
 
 
-def input_repo(lock: Any, name: str) -> str:
-    """`owner/repo` of a root flake input, from flake.lock's `original` (github or a GitHub git URL)."""
-    orig = lock["nodes"][lock["nodes"][lock["root"]]["inputs"][name]]["original"]
-    if orig.get("type") == "github":
-        return f"{orig['owner']}/{orig['repo']}"
-    m = re.fullmatch(r"(?:git\+)?(?:ssh://git@|https://)github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?", orig.get("url", ""))
-    if not m:
-        raise QueryFailed(f"flake.lock: input {name} is not a GitHub repository ({orig})")
-    return str(m.group(1))
-
-
-# what precedes a quoted name that makes it a string-keyed attribute access: `pkgs."x"`, `pkgs.${"x"}`, `pkgs ? "x"`,
-# `getAttr "x"`, `hasAttr "x"`, or a path list handed to an attr function (`attrByPath [ "x" ]`)
-KEYED_ACCESS = re.compile(
-    "(?:" + r"\.\s*(?:\$\{\s*)?|\$\{\s*|\?\s*|\b\w*[Aa]ttr\w*\s+|\b\w*(?:Attr|Path)\w*\s*\[[^\]]*" + ")$")
-
-
-def bare_string(text: str, m: re.Match[str]) -> bool:
-    """The mention is a whole string literal that is not a string-keyed attribute access: a repository name in a list
-    is a non-use, `pkgs."x"` and `getAttr "x" pkgs` are a use the rule cannot count, so they stay unknown."""
-    return (text[m.start() - 1:m.start()] == '"' and text[m.end():m.end() + 1] == '"'
-            and not KEYED_ACCESS.search(text[:m.start() - 1]))
-
-
-def registry_coverage(root: pathlib.Path) -> tuple[float, str]:
-    """`registry-apps`: of the apps modules/homelab runs, how many apps/registry.json delivers. An app is a package
-    flake-modules/overlays.nix builds from a pinned source repository (a flake input or a registry pin) and a module
-    under modules/homelab runs (`pkgs.<attr>` or `mkPackageOption pkgs "<attr>"`); a service nixpkgs packages is not
-    one, the registry pins app repositories. Read as text and JSON, nothing evaluated. The value is the count not in
-    the registry; a run package whose source is neither form, or no app at all, is unknown, not a pass. So is a shape
-    the text rule cannot read: a callPackage not read as an entry, an overlay attr mentioned under modules/homelab
-    other than as a use or `homelab.<attr>`, or a homelab module with `src = inputs.`, `build*Package` or
-    `inputs.<x>.packages`."""
-    try:
-        lock = json.loads((root / "flake.lock").read_text())
-        apps = json.loads((root / "apps/registry.json").read_text())["apps"]
-        pinned = {n: a["source"]["repo"] for n, a in apps.items()}
-        overlays = (root / OVERLAYS).read_text()
-        modules = {p.relative_to(root): p.read_text() for p in sorted((root / "modules/homelab").rglob("*.nix"))}
-        packages = PACKAGE.findall(overlays)
-        if len(packages) != len(calls := CALL_PACKAGE.findall(overlays)):
-            raise QueryFailed(f"{OVERLAYS}: {len(calls)} callPackage calls, {len(packages)} read as a package entry")
-        for path, text in modules.items():
-            if m := next((m for r in OUTSIDE_OVERLAY if (m := r.search(text))), None):
-                raise QueryFailed(f"{path}: {m.re.pattern} ({m.group(0)!r}), an app built or taken outside {OVERLAYS}")
-        declared: set[str] = set()
-        for attr, body in packages:
-            a = re.escape(attr)
-            # a use the reading counts, or a `homelab.<attr>` option path; any other mention of the attr is unknown
-            run = re.compile(rf'(?<![\w-])pkgs(?:\.{a}|\s+"{a}")(?![\w-])')
-            known = re.compile(rf'(?<![\w-])(?:pkgs(?:\.{a}|\s+"{a}")|homelab\.{a})(?![\w-])')
-            for path, text in modules.items():
-                spans = [m.span() for m in known.finditer(text)]
-                if any(not (any(s <= m.start() < e for s, e in spans) or bare_string(text, m))
-                       for m in re.finditer(rf"(?<![\w-]){a}(?![\w-])", text)):
-                    raise QueryFailed(f"{path}: {attr} is mentioned in a form other than pkgs.{attr}, "
-                                      f'mkPackageOption pkgs "{attr}" or homelab.{attr}')
-            if not any(run.search(text) for text in modules.values()):
-                continue
-            if m := FROM_INPUT.search(body):
-                declared.add(input_repo(lock, m.group(1)))
-            elif (m := FROM_REGISTRY.search(body)) and m.group(1) in pinned:
-                declared.add(pinned[m.group(1)])
-            else:
-                raise QueryFailed(f"{OVERLAYS}: {attr} runs under modules/homelab, its src neither inputs.<name> nor a "
-                                  "registry pin")
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as e:
-        raise QueryFailed(f"the checkout at {root}: {type(e).__name__} {e}") from None
-    if not declared:
-        raise QueryFailed(f"no app found: no {OVERLAYS} package from a pinned source runs under modules/homelab")
-    missing = sorted(r.split("/")[-1] for r in declared - set(pinned.values()))
-    reading = f"{len(declared) - len(missing)}/{len(declared)}"
-    return float(len(missing)), reading + (f"; not in the registry: {', '.join(missing)}" if missing else "")
-
-
-CHECKOUT: dict[str, Callable[[pathlib.Path], tuple[float, str]]] = {"registry_coverage": registry_coverage}
-
-
-def checkout(m: dict[str, Any], row: Row, root: pathlib.Path) -> Row:
-    read = CHECKOUT.get(m["query"])
-    if read is None:
-        row.reason = f"no checkout reading {m['query']!r}"
-        return row
-    try:
-        value, row.reading = read(root)
-    except QueryFailed as e:
-        row.reason = str(e)
-        return row
-    threshold = m["threshold"]
-    if threshold["op"] == BY_HAND:
-        row.reason = "judged by hand"
-        return row
-    row.verdict = "pass" if OPS[threshold["op"]](value, float(threshold["value"])) else "fail"
-    return row
-
-
 def kinds_of(query: str) -> list[str]:
     return sorted(set(re.findall(r'kind="([^"]+)"', query)))
 
@@ -246,8 +137,6 @@ def evaluate(m: dict[str, Any], fresh: dict[str, tuple[str, str]], backends: Bac
     if m.get("query") is None:
         row.reason = f"no query ({m['state']})"
         return row
-    if m.get("backend") == CHECKOUT_BACKEND:
-        return checkout(m, row, backends.root)
     quiet = [k for k in kinds_of(m["query"]) if fresh.get(k, ("unknown", ""))[0] != "fresh"]
     if quiet:
         stale = [k for k in quiet if fresh.get(k, ("unknown", ""))[0] == "stale"]
@@ -292,7 +181,7 @@ def cell(text: str) -> str:
 def render(targets: dict[str, Any], rows: list[Row], fresh: dict[str, tuple[str, str]], backends: Backends) -> str:
     when = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     out = [f"# Platform scorecard, {when}", "",
-           f"Prometheus {backends.urls['prometheus']}, Loki {backends.urls['loki']}, checkout {backends.root}", ""]
+           f"Prometheus {backends.urls['prometheus']}, Loki {backends.urls['loki']}", ""]
     by_id = {r.name: r for r in rows}
     for area, title in targets["areas"].items():
         out += [f"## {area}. {title}", "", "| Metric | Reading | Target | Verdict |", "|---|---|---|---|"]
@@ -320,7 +209,7 @@ def main(argv: list[str]) -> int:
     backends = Backends({
         "prometheus": os.environ.get("SCORECARD_PROMETHEUS_URL", DEFAULT_PROMETHEUS).rstrip("/"),
         "loki": os.environ.get("SCORECARD_LOKI_URL", DEFAULT_LOKI).rstrip("/"),
-    }, pathlib.Path(args.targets).resolve().parent.parent)
+    })
     backends.probe()
     fresh = freshness(targets["max_age_hours"], backends)
     rows = [evaluate(m, fresh, backends) for m in targets["metrics"]]

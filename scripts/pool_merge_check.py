@@ -23,7 +23,7 @@ A path maps to checks only where the gate's history shows what it can break (goa
                                the gate's nixos-flake-check step only after every output evaluated
   any other path               every host's evaluation, as before: a NixOS assertion (sam.memory's budget among them)
                                runs only when a host's toplevel is evaluated
-  flake.nix, flake.lock, flake-modules/, tests/, pkgs/, modules/workers/, templates/, apps/, lib/app-manifest/
+  flake.nix, flake.lock, flake-modules/, tests/, pkgs/, modules/workers/, templates/
                                also the push hook's `nix flake show` (nixos-push-eval) on the merge: what defines or
                                feeds a flake output (the VM tests read modules/workers/), where two branches that each
                                evaluate can merge into one that does not (a duplicate definition); skipped when the
@@ -89,7 +89,7 @@ GUEST_RECORDS = "scripts/test-guest-records.py"
 MIGRATION = re.compile(r"(\d{4})_([a-z0-9_]+)\.(up|down)\.sql")
 # the paths flake-modules/ builds outputs from beyond a host's own modules, which a host evaluation already covers
 FLAKE_FILES = ("flake.nix", "flake.lock")
-FLAKE_DIRS = ("flake-modules/", "tests/", "pkgs/", "modules/workers/", "templates/", "apps/", "lib/app-manifest/")
+FLAKE_DIRS = ("flake-modules/", "tests/", "pkgs/", "modules/workers/", "templates/")
 SHOW = "nixos-push-eval"
 # the paths whose change can move the test's gate-probe section; the section evaluates asus alone
 OLLAMA_GPU = ("hosts/asus-b460m/", "modules/homelab/ollama-host.nix", "modules/homelab/paddock.nix", "flake.lock")

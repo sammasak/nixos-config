@@ -799,10 +799,6 @@ let
         ${lib.getExe pkgs.mypy} --strict --cache-dir=/dev/null scripts/shunt-metrics.py
         ${pkgs.python3}/bin/python scripts/test-shunt-metrics.py
       '';
-  appBumpDryRunTest = gate "app-bump-dry-run-test" [ pkgs.python3 ] ''
-    ${pkgs.python3}/bin/python scripts/test-app-bump-dry-run.py
-    ${pkgs.python3}/bin/python scripts/test-app-bump.py
-  '';
   triggerRollbackTest =
     gate "trigger-rollback-test"
       (with pkgs; [
@@ -1333,7 +1329,6 @@ let
     shippingMetricsTest
     navMetricsTest
     shuntMetricsTest
-    appBumpDryRunTest
     triggerRollbackTest
     waitMetricsTest
     authentikAkTest
@@ -2085,8 +2080,6 @@ in
       task "Navigation collector on fixture transcripts: counts, misses and repeat reads by role, no prompt, command or path in the textfile, a thin role writes its sample size alone, a failed section is a series" navMetricsTest;
     "nixos:shunt-metrics-test" =
       task "Shunt collector on fixture hook logs: decisions by hook and result, tokens and chars seen versus returned, hook p50/p95, last-record and success timestamps; no session id, path or excerpt in the textfile; a missing log is idle, a failed run keeps its timestamps; ruff and mypy --strict; enabled on no host" shuntMetricsTest;
-    "nixos:app-bump-dry-run-test" =
-      task "App pin bump dry run on a fake GitHub: a replay is an empty diff, red, pending and unchecked heads are skipped for an older green one, narHash pending, an unallowlisted repo and a non-40-hex rev refused naming the field; the bump on stubs: only the registry entry moves, on a branch from origin/main, then commit, push and PR, refused on lenovo" appBumpDryRunTest;
     "nixos:typed-interfaces-test" =
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:system-checks-test" =
