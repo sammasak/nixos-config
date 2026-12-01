@@ -79,3 +79,71 @@ tests:
       - eval_time: 19h30m
         alertname: OtlpWritesRejected
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'otelcol_exporter_sent_metric_points_total{job="alloy-otlp",instance="192.168.10.110:12346",component_id="otelcol.exporter.otlphttp.native"}'
+        values: '0+20x40'
+      - series: 'otelcol_exporter_send_failed_metric_points_total{job="alloy-otlp",instance="192.168.10.110:12346",component_id="otelcol.exporter.otlphttp.native",error_permanent="true",error_type="InvalidArgument"}'
+        values: '0x10 3x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OtlpMetricsDropped
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: OtlpMetricsDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, error_type: InvalidArgument}
+            exp_annotations:
+              summary: "alloy-otlp on acer-swift dropped metric points Prometheus refused (InvalidArgument)"
+              description: "acer's OTLP exporter to Prometheus dropped 3 metric points in the last 15 minutes with InvalidArgument: a status it does not retry (400, 404, 500), so those points are not in Prometheus. Run journalctl -u alloy --since -30m on acer and journalctl -u prometheus --since -30m on black-pi."
+              query: 'sum by (error_type) (increase(otelcol_exporter_send_failed_metric_points_total{job="alloy-otlp",component_id="otelcol.exporter.otlphttp.native"}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#otlpmetricsdropped"
+      - eval_time: 35m
+        alertname: OtlpMetricsDropped
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'otelcol_deltatocumulative_datapoints_total{job="alloy-otlp",instance="192.168.10.110:12346",component_id="otelcol.processor.deltatocumulative.native"}'
+        values: '0+20x40'
+      - series: 'otelcol_deltatocumulative_datapoints_total{job="alloy-otlp",instance="192.168.10.110:12346",component_id="otelcol.processor.deltatocumulative.native",error="limit"}'
+        values: '0x10 2+1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OtlpSessionSumDropped
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: OtlpSessionSumDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, error: limit}
+            exp_annotations:
+              summary: "alloy-otlp on acer-swift dropped session sum points (limit)"
+              description: "acer's deltatocumulative processor dropped 7 harness metric points in the last 15 minutes with error limit: their increase is missing from the summed counters in Prometheus. Run journalctl -u alloy --since -30m on acer."
+              query: 'sum by (error) (increase(otelcol_deltatocumulative_datapoints_total{job="alloy-otlp",component_id="otelcol.processor.deltatocumulative.native",error!=""}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#otlpsessionsumdropped"
+
+  - interval: 1m
+    input_series:
+      - series: 'loki_write_dropped_entries_total{job="alloy-otlp",instance="192.168.10.110:12346",component_id="loki.write.loki",reason="ingester_error"}'
+        values: '0+1x40'
+      - series: 'loki_write_dropped_entries_total{job="alloy-otlp",instance="192.168.10.110:12346",component_id="loki.write.native",reason="rate_limited"}'
+        values: '0x40'
+      - series: 'loki_write_dropped_entries_total{job="alloy-otlp",instance="192.168.10.110:12346",component_id="loki.write.native",reason="ingester_error"}'
+        values: '0x10 4x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OtlpLogsDropped
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: OtlpLogsDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, reason: ingester_error}
+            exp_annotations:
+              summary: "alloy-otlp on acer-swift dropped harness log lines (ingester_error)"
+              description: "acer's Loki writer for the harness logs dropped 4 entries in the last 15 minutes with reason ingester_error: those lines are not in Loki. Run journalctl -u alloy --since -30m on acer and journalctl -u loki --since -30m on black-pi."
+              query: 'sum by (reason) (increase(loki_write_dropped_entries_total{job="alloy-otlp",component_id="loki.write.native"}[1h]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#otlplogsdropped"
+      - eval_time: 35m
+        alertname: OtlpLogsDropped
+        exp_alerts: []

@@ -101,6 +101,13 @@ in
       message = "alloy failed on ${config.networking.hostName}";
     };
 
+    sam.memory.caps = lib.mkIf (config.sam.memory.ram != null) {
+      "alloy.service" = {
+        max = "${toString cfg.memoryMiB}M";
+        swapMax = "${toString (cfg.memoryMiB / 4)}M";
+      };
+    };
+
     system.checks = [
       (pkgs.runCommand "alloy-config-check" { nativeBuildInputs = [ config.services.alloy.package ]; } ''
         alloy validate --stability.level=${cfg.stabilityLevel} ${configDir}
