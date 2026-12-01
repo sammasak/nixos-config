@@ -11,7 +11,8 @@ record (scripts/eval_record.py): a pushed tree whose flake show passed before un
 cached step record, still owed); the push eval and the flake check record a pass on a clean tree, the flake check reads
 it for its flake show (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, corrupt, dirty, failed). A push whose
 nearest pushed ancestor's flake show passed skips its own when only UNREAD files were modified since, naming that basis
-and recording its tree as inferred, which flake-show does not take (seeded: a .nix, also through a merge from main, an
+and recording its tree as inferred (basis= on its step and owed records), which flake-show does not take, and never
+over a tree already evaluated (seeded: a .nix, also through a merge from main, an
 added, deleted or renamed file, a *.md under modules/, a symlink, a newline or non-UTF-8 path, no or a failed basis,
 another nix, NIXOS_EVAL_RECORD=0 evaluate). A docs push's
 doc tests build no whole probe, a section alone is built under the light lock."""
@@ -504,21 +505,22 @@ with tempfile.TemporaryDirectory() as t:
         h = git("rev-parse", "HEAD")
         records.write_text(""), times.write_text("")
         got, err = gate(h, **extra)
-        step = records.read_text().partition("\n")[0]
+        step, _, owed = records.read_text().partition("\n")
         th = git("rev-parse", "HEAD^{tree}")
         if want == "PUSHLINTS":
             written = json.loads((state / f"{th}.json").read_text()) if (state / f"{th}.json").exists() else {}
             strict = subprocess.run([str(evrec), "flake-show"], cwd=repo, env=env, capture_output=True, text=True, check=False)
             check(got == want and re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=0 wait_seconds=0 result=cached basis={b[:8]} sha={h[:7]}", step)
+                  and re.fullmatch(rf"1 gate gate=nixos-qa-push seconds=\d+ result=owed sha={h[:7]} mode=fast basis={b[:8]} head={h} checkout=clean\n", owed)
                   and f"skipped: {b[:8]} passed it under this nix" in times.read_text()
                   and f"full QA not run for {h} (push eval inferred from {b[:8]}, not run), owed" in times.read_text()
                   and written == {"tree": th, "nix": NIXV, "flake_show": "basis", "basis": b, "flake_kinds": '["checks"]'}
                   and strict.returncode == 1 and strict.stdout == "",
-                  f"{what}: no push eval, a cached record naming the basis {b[:8]}, this tree recorded as inferred from it, "
+                  f"{what}: no push eval, cached and owed records naming the basis {b[:8]}, this tree recorded as inferred from it, "
                   f"which flake-show (the flake check's and pool-merge-check's reader) does not take ({got}, {step!r}, {written}, {strict.returncode})")
         else:
             named = f"not since {b[:8]}, whose flake show passed" in err
-            check(got == want and "result=pass" in step and "basis=" not in step and "Traceback" not in err
+            check(got == want and "result=pass" in step and "basis=" not in step + owed and "Traceback" not in err
                   and named == (seed_basis and rec is None and "NIXOS_EVAL_RECORD" not in extra),
                   f"{what}: {want}, the push eval runs, {'naming what changed since the basis' if named else 'no basis found'} ({got}, {step!r}; {err.strip()[-300:]})")
         return h
@@ -533,6 +535,12 @@ with tempfile.TemporaryDirectory() as t:
     got, _ = gate(git("rev-parse", "HEAD"))
     check(got == "PUSHLINTS" and f" basis={h[:8]} " in records.read_text(),
           f"BC the next push chains from the skipped one's tree record ({got}, {records.read_text()!r})")
+    th = git("rev-parse", "HEAD^{tree}")
+    seed(th, flake_kinds='["evaluated"]')
+    run = subprocess.run([str(evrec), "basis"], cwd=repo, env=env, capture_output=True, text=True, check=False)
+    kept = json.loads((state / f"{th}.json").read_text())
+    check(run.returncode == 0 and kept == {"tree": th, "nix": NIXV, "flake_show": "ok", "flake_kinds": '["evaluated"]'},
+          f"BK a basis skip over a tree already evaluated never downgrades its record to inferred ({run.returncode}, {kept})")
     basis_case("BP a modified scripts/*.py", edit("scripts/tool.py", "x = 2\n"), "PUSHLINTS")
     basis_case("BS a modified path with a space", edit(odd["space"]), "PUSHLINTS")
     basis_case("BN a modified .nix", edit("flake.nix", "other\n"), "FAST")

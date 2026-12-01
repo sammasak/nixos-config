@@ -184,6 +184,11 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, err = record(spool, url, *argv, strict=True)
         check(rc == 2 and text(spool) == before and not Loki.bodies,
               f"PLATFORM_RECORD_STRICT=1: {why} exits 2 and records nothing (rc {rc}, {err.strip()})")
+    owed = ["gate=nixos-qa-push", "seconds=3", "result=owed", "sha=abc1234", "mode=fast", "head=" + "a" * 40, "checkout=clean"]
+    gates = [record(spool, url, "gate", *owed[:5], *extra, *owed[5:], strict=True)[0]
+             for extra in ([], ["basis=0123abcd"], ["inferred=1"])]
+    check(gates == [0, 0, 2] and "mode=fast basis=0123abcd head=" in text(spool) and "inferred=1" not in text(spool),
+          f"the push hook's owed gate record passes strict mode with and without basis=, an unknown field does not ({gates})")
     rc, err = record(spool, url, "review", "repo=nixos-config", "head=abc1234", "round=1", "grade=9", "reviewer=wZ",
                      "author=w18", "seconds=600", "findings=0", strict=True)
     check(rc == 0 and "review repo=nixos-config head=abc1234 round=1 grade=9" in text(spool),
