@@ -7,6 +7,12 @@
 }:
 let
   cfg = config.homelab.alloy;
+  levels = [
+    "generally-available"
+    "public-preview"
+    "experimental"
+  ];
+  badNames = lib.filter (n: builtins.match "[a-z0-9-]+" n == null) (lib.attrNames cfg.fragments);
   configDir = pkgs.linkFarm "alloy-config" (
     lib.mapAttrsToList (name: text: {
       name = "${name}.alloy";
@@ -21,10 +27,20 @@ in
     fragments = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
-      description = "Alloy configuration, one `<name>.alloy` file per entry in one store directory: a change restarts Alloy through its readiness probe instead of a reload that keeps the last valid config. Component names must be unique across fragments.";
+      description = "Alloy configuration, one `<name>.alloy` file per entry in one store directory: a change restarts Alloy through its readiness probe instead of a reload that keeps the last valid config. Component names must be unique across fragments. The fragments share one process: a change to any of them, or a token rotation, restarts all of them.";
+    };
+    files = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      readOnly = true;
+      default = lib.mapAttrs (name: _: "${configDir}/${name}.alloy") cfg.fragments;
+      defaultText = lib.literalMD "each fragment's file in the config directory";
+      description = "The store path of each fragment's `<name>.alloy`, for a test that runs one fragment; derived, not set.";
     };
     address = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.enum [
+        "127.0.0.1"
+        "0.0.0.0"
+      ];
       default = "127.0.0.1";
       description = "Address of Alloy's HTTP server (/metrics, /-/ready): loopback unless a module serves its metrics to the fleet.";
     };
@@ -33,14 +49,22 @@ in
       default = 12345;
       description = "Port of Alloy's HTTP server.";
     };
+    url = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "http://127.0.0.1:${toString cfg.port}";
+      defaultText = lib.literalExpression ''"http://127.0.0.1:''${toString config.homelab.alloy.port}"'';
+      description = "Alloy's HTTP server as this host reaches it, loopback whichever `address` it binds; derived, not set.";
+    };
     stabilityLevel = lib.mkOption {
-      type = lib.types.enum [
-        "generally-available"
-        "public-preview"
-        "experimental"
-      ];
+      type = lib.mkOptionType {
+        name = "alloyStabilityLevel";
+        description = "one of ${lib.concatStringsSep ", " levels}, the least stable definition winning";
+        check = x: lib.elem x levels;
+        merge = _: defs: lib.last (lib.filter (l: lib.elem l (lib.getValues defs)) levels);
+      };
       default = "generally-available";
-      description = "The least stable component any fragment may use (`alloy run --stability.level`).";
+      description = "The least stable component any fragment may use (`alloy run --stability.level`); each fragment's module sets its own and the least stable wins.";
     };
     memoryMiB = lib.mkOption {
       type = lib.types.ints.positive;
@@ -83,7 +107,7 @@ in
       startLimitBurst = 4;
       serviceConfig = {
         # Local only: a probe of a peer would fail the host deploy whenever it is away. It covers the config load.
-        ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 30 --retry-delay 2 --retry-connrefused --retry-max-time 60 http://127.0.0.1:${toString cfg.port}/-/ready";
+        ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 30 --retry-delay 2 --retry-connrefused --retry-max-time 60 ${cfg.url}/-/ready";
         TimeoutStartSec = 90;
         MemoryMax = "${toString cfg.memoryMiB}M";
         # mkForce: upstream's 2 s spends the start limit in seconds, so a rollback's own start could be refused.
@@ -121,6 +145,10 @@ in
       {
         assertion = cfg.fragments != { };
         message = "modules/homelab/alloy.nix: services.alloy is on with no homelab.alloy.fragments: Alloy would run an empty config.";
+      }
+      {
+        assertion = badNames == [ ];
+        message = "modules/homelab/alloy.nix: homelab.alloy.fragments names must be [a-z0-9-]+, a file of the config directory (not: ${toString badNames}).";
       }
     ];
   };

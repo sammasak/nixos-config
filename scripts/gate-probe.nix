@@ -298,7 +298,7 @@ let
     alloy-otlp = {
       alloy = lib.getExe acer.services.alloy.package;
       inherit (acer.homelab.alloy) runFlags;
-      config = "${acer.services.alloy.configPath}/otlp.alloy";
+      config = acer.homelab.alloy.files.otlp;
       loki = "${hosts.lenovo.pkgs.grafana-loki}/bin/loki";
       lokiUrl = acer.sam.fleet.loki.url;
       inherit (acer.sam.fleet) otlpPort;
@@ -782,6 +782,32 @@ let
       {
         hosts = lib.mapAttrs (_: h: facts h.config) hosts;
         deployNodes = builtins.attrNames flake.deploy.nodes;
+        refused = {
+          noFragment = failing (
+            extend "naked-pi" [
+              ../modules/homelab/alloy.nix
+              { services.alloy.enable = true; }
+            ]
+          );
+          badName = failing (
+            extend "naked-pi" [
+              ../modules/homelab/alloy.nix
+              {
+                services.alloy.enable = true;
+                homelab.alloy.fragments."a/b" = "";
+              }
+            ]
+          );
+          otlpOffEdge = failing (
+            extend "lenovo" [
+              "${flake}/modules/homelab/monitoring/alloy-otlp.nix"
+              { homelab.alloyOtlp.enable = true; }
+            ]
+          );
+        };
+        mergedLevel =
+          (extend "acer-swift" [ { homelab.alloy.stabilityLevel = "public-preview"; } ])
+          .homelab.alloy.stabilityLevel;
         # the negative case: the hosts check must see the module enabled on naked-pi, the one host without it
         seeded = facts (
           extend "naked-pi" [
@@ -863,7 +889,7 @@ let
             )
           );
           emptyUrl = evaluates (
-            (extend "naked-pi" (collector ++ [ { homelab.failurePages.journal-collector.url = ""; } ]))
+            (extend "naked-pi" (collector ++ [ { homelab.failurePages.alloy.url = ""; } ]))
             .systemd.services.alloy-failed.script
           );
           ntfyOffHost = failing (

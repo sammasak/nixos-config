@@ -716,7 +716,7 @@ let
         [ "$r" = pass ]
       '';
 
-  # acer's Alloy, config and ExecStart from the gate probe, not devenv's packages
+  # acer's Alloy, run flags and fragment from the gate probe, not devenv's packages
   alloyOtlpTest =
     gate "alloy-otlp-test"
       (with pkgs; [
@@ -1319,7 +1319,9 @@ let
         unset GATE_PROBE
         owed=
         gates="${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}"
-        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${lib.concatMapStringsSep " " lib.getExe tests}"; }
+        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${
+          lib.concatMapStringsSep " " lib.getExe tests
+        }"; }
         full_gate() {
           local n=''${1##*/test-} py
           n=''${n%.*}

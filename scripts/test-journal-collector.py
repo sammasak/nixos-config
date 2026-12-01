@@ -37,6 +37,11 @@ shipping = sorted(set(r["deployNodes"]) - {"naked-pi"})
 check(enabled(hosts) == shipping, f"the collector and Alloy run on every host but naked-pi {enabled(hosts)}")
 seeded = enabled({**hosts, "naked-pi": r["seeded"]})
 check(seeded == sorted(shipping + ["naked-pi"]), f"negative case: enabling it on naked-pi shows in the hosts check {seeded}")
+refused = r["refused"]
+for case, needle in [("noFragment", "with no homelab.alloy.fragments"), ("badName", "(not: a/b)"),
+                     ("otlpOffEdge", "but sam.fleet.edge is acer-swift"), ("otlpOffEdge", "whose host is acer-swift")]:
+    check(any(needle in msg for msg in refused[case]), f"seeded {case}: an assertion names {needle!r} {refused[case]}")
+check(r["mergedLevel"] == "experimental", f"the least stable fragment's level wins {r['mergedLevel']}")
 for h in shipping:
     f = hosts.get(h, {})
     check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-check" in f.get("checks", []),
