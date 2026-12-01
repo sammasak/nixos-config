@@ -293,6 +293,9 @@ in
           && !unenabled.services.grafana.enable
           && !(unenabled.sops.secrets ? "grafana/admin_user")
         ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
+        assert lib.assertMsg
+          (lib.intersectLists upstreamRules (filesIn ../modules/homelab/monitoring/rules) == [ ])
+          "monitoring-check: modules/homelab/monitoring/rules and rules/upstream share file names ${toString (lib.intersectLists upstreamRules (filesIn ../modules/homelab/monitoring/rules))}; upstream= is marked by name";
         assert lib.assertMsg (unloadedRules == [ ])
           "monitoring-check: modules/homelab/monitoring/rules or rules/upstream holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules} (a rules/<name>.nix must render a file named <name>.yaml; anything else belongs outside rules/)";
         assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)

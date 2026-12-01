@@ -350,7 +350,7 @@ in
     assertions = [
       {
         assertion = lib.subtractLists config.sam.fleet.sites (lib.attrNames probeExceptions) == [ ];
-        message = "modules/homelab/monitoring/prometheus.nix: probeExceptions names ${toString (lib.attrNames probeExceptions)}, not all in sam.fleet.sites.";
+        message = "modules/homelab/monitoring/prometheus.nix: probeExceptions names ${toString (lib.subtractLists config.sam.fleet.sites (lib.attrNames probeExceptions))}, which sam.fleet.sites does not list.";
       }
       {
         assertion =
