@@ -1,9 +1,3 @@
-# The fleet's one night (sam.fleet.night, modules/core/fleet.nix), two behaviours. A host with a power window
-# (sam.fleet.hosts.<name>.power) is off: an always-on waker sends it its Wake-on-LAN packet at `wake`, and the host
-# arms Wake-on-LAN on its `interface` and powers itself off at `off`. No weekend wake fires, so a Mon-Fri window
-# stays off from Fri `off` to Mon `wake`. A quiet host (sam.fleet.hosts.<name>.quiet: fans that stay on) runs
-# throttled every night, weekends included: scripts/night-quiet.sh sets intel_pstate from the clock at boot, at a
-# deploy that changes it, and at both edges.
 {
   config,
   lib,
@@ -17,7 +11,6 @@ let
   hosts = config.sam.fleet.hosts;
   host = config.networking.hostName;
   windowed = lib.filterAttrs (_: h: h.power != null) hosts;
-  # msi-ms7758 -> msi: the unit names predate the fleet fact and stay as they were
   prefix = name: lib.head (lib.splitString "-" name);
   entry =
     hosts.${host} or {
@@ -37,13 +30,11 @@ in
 {
   options.sam.powerSchedule = {
     waker.enable = mkEnableOption "sending every host with a fleet power window its Wake-on-LAN packet (enable on an always-on host)";
-    # on by the fleet fact; off only for a configuration that borrows a window host's name, e.g. a VM test
     poweroff.enable = lib.mkOption {
       type = lib.types.bool;
       default = own != null;
       description = "This host's scheduled poweroff and Wake-on-LAN unit from its fleet power window.";
     };
-    # on by the fleet fact, like poweroff
     quiet.enable = lib.mkOption {
       type = lib.types.bool;
       default = quiet != null;
@@ -53,7 +44,6 @@ in
 
   config = mkMerge [
     {
-      # not an assertion: the VM tests that borrow msi's name set it off and must still build
       warnings =
         lib.optional (own != null && !cfg.poweroff.enable)
           "${host} has a fleet power window (modules/core/fleet.nix) but sam.powerSchedule.poweroff.enable is off: it will not power itself off at ${own.off}. Only a VM test that borrows its name should do that.";
@@ -71,7 +61,6 @@ in
           message = "modules/core/fleet.nix: ${toString both} has both a power window and a quiet night; a host is either off or throttled through the night.";
         }
         {
-          # the Pis are fanless and run no intel_pstate: neither behaviour is theirs
           assertion = !pkgs.stdenv.hostPlatform.isAarch || (own == null && quiet == null);
           message = "modules/core/fleet.nix: ${host} is an ARM board, fanless, with no Wake-on-LAN NIC or intel_pstate: it declares neither a power window nor a quiet night.";
         }
@@ -103,7 +92,6 @@ in
         name: h:
         lib.nameValuePair "${prefix name}-wake" {
           description = "Wake ${name} via Wake-on-LAN";
-          # WoL is best-effort: a failed send must not leave a failed unit around.
           serviceConfig = {
             Type = "oneshot";
             ExecStart = "${pkgs.wakeonlan}/bin/wakeonlan ${h.power.mac}";
@@ -117,8 +105,6 @@ in
           wantedBy = [ "timers.target" ];
           timerConfig = {
             OnCalendar = h.power.wake;
-            # Do NOT catch up a missed wake (e.g. a weekend boot of the control
-            # plane) — only wake at the real scheduled tick.
             Persistent = false;
           };
         }
@@ -126,7 +112,6 @@ in
     })
 
     (mkIf (quiet != null && cfg.quiet.enable) {
-      # the state at boot, and again at a deploy that changes the night or the percentage (the unit changes with them)
       systemd.services.night-quiet = {
         description = "CPU for the time of day: throttled through the fleet's night";
         wantedBy = [ "multi-user.target" ];
@@ -136,7 +121,6 @@ in
           ExecStart = nightQuiet;
         };
       };
-      # the edges; no catch-up, as night-quiet already set the state from the clock at boot
       systemd.services.night-quiet-edge = {
         description = "CPU for the time of day, at the night's start and end";
         serviceConfig = {
@@ -181,7 +165,6 @@ in
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnCalendar = own.off;
-          # No catch-up: if the host was off at `off` it is already where we want it.
           Persistent = false;
         };
       };

@@ -1,0 +1,19 @@
+# 0071: Hosts sleep or run quiet through the fleet's night
+
+## Context
+
+Some hosts are needed only in working hours, and some have fans that stay on. The fleet has one night
+(sam.fleet.night, modules/core/fleet.nix).
+
+## Decision
+
+A host with a power window (sam.fleet.hosts.<name>.power) is off outside it: an always-on waker sends its Wake-on-LAN
+packet at `wake`, best-effort (a failed send leaves no failed unit), and the host arms Wake-on-LAN on its `interface`
+and powers itself off at `off`. No weekend wake fires, so a Mon-Fri window stays off from Friday to Monday. A quiet
+host (sam.fleet.hosts.<name>.quiet) runs throttled every night: scripts/night-quiet.sh sets intel_pstate from the
+clock at boot, at a deploy that changes the night or the percentage, and at both edges. The Pis are fanless and have
+no intel_pstate, so neither applies to them.
+
+## Consequence
+
+Window hosts are off nights and weekends; a quiet host is slower at night, weekends included.
