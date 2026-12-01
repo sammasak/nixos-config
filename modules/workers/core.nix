@@ -192,7 +192,8 @@ let
     ${pkgs.util-linux}/bin/flock -w 120 "$prepareLock" || echo "dev-env: another prepare held its lock for 120 s; going on" >&2
     install -d -m 0700 -o ${user} -g ${group} "$d/.nix-cache"
     [[ -e $d/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/ssh_host_ed25519_key"
-    kh=$(mktemp "$d/.known_hosts.XXXXXX")
+    rm -f "$d"/.known_hosts.*
+    kh=$(mktemp "$d/.known_hosts.XXXXXX") || echo "dev-env: cannot write a new $d/known_hosts; the old one stays" >&2
     echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$kh"
     ${lib.concatMapStrings (
       w:
@@ -673,7 +674,7 @@ let
     options = {
       command = mkOption {
         type = types.nonEmptyListOf types.nonEmptyStr;
-        description = "argv started in the guest's login shell; it ends in that shell. A reset refuses while a process named by the base name of its first word runs.";
+        description = "argv started in the guest's login shell; it ends in that shell. A reset refuses while one of a guest process's first three argv entries is that program's base name, as a path, or its .<name>-wrapped or <name>-code*/cli.js form.";
       };
       resumeArgs = mkOption {
         type = types.listOf types.nonEmptyStr;
@@ -1432,6 +1433,20 @@ in
           assertion = builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" n != null && n != "ssh_host_ed25519_key";
           message = "${p}.credentials.${n}: a file name of [A-Za-z0-9_.-], and not the reserved ssh_host_ed25519_key.";
         }) cfg.credentials
+        ++ lib.mapAttrsToList (n: a: {
+          assertion =
+            !lib.elem (baseNameOf (lib.head a.command)) [
+              "bash"
+              "sh"
+              "fish"
+              "env"
+              "node"
+              "python"
+              "python3"
+              "nix"
+            ];
+          message = "${p}.agents.${n}.command: a reset refuses while a process of its first element's name runs, so it starts the agent's own program, not ${lib.head a.command}.";
+        }) cfg.agents
         ++ lib.concatMap (
           w:
           let

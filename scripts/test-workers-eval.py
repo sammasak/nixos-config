@@ -69,6 +69,7 @@ ASSERTED = [
     ("subnet on an interface", '{ networking.interfaces.eth0.ipv4.addresses = [ { address = "10.233.7.1"; prefixLength = 24; } ]; }', "10.233.0.0/16 holds an address of this host (10.233.7.1)"),
     ("retired and declared", '{ services.devEnvironments.retired = [ "ok" ]; }', "retired: ok is also declared in instances"),
     ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
+    ("agent started by an interpreter", '{ services.devEnvironments.agents.aider.command = [ "/usr/bin/python3" "-m" "aider" ]; }', "agents.aider.command: a reset refuses while"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
     ("no linger", "{ users.users.alice.linger = lib.mkForce false; }", "needs users.users.alice.linger = true"),
@@ -885,13 +886,13 @@ def check_gcroots(facts):
 
 
 ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
-BUSY_CASE = '{ services.devEnvironments.agents.aider.command = [ "/opt/aider/bin/aider" "--yes" ]; }'
+BUSY_CASE = '{ services.devEnvironments.agents = { aider.command = [ "/opt/aider/bin/aider" "--yes" ]; odd.command = [ "/x/it\'s|*" ]; }; }'
 BUSY = 'sys.config.systemd.services."dev-env-reset@".script'
 BUSY_SHAPES = [
     (["claude", "--dangerously-skip-permissions"], True), (["/nix/store/x-claude-code/bin/claude"], True),
     (["bash", "/nix/store/x-claude-code/bin/.claude-wrapped"], True), (["node", "/nix/store/x-claude-code-2/lib/cli.js"], True),
     (["codex"], True), (["/opt/aider/bin/aider", "--yes"], True), (["python3", "/usr/bin/aider"], True),
-    (["bash", "-l"], False), (["aider-helper"], False), (["vim", "claude.md"], False), (["a", "b", "c", "claude"], False),
+    (["/x/it's|*"], True), (["it's"], False), (["its|x"], False), (["bash", "-l"], False), (["aider-helper"], False), (["vim", "claude.md"], False), (["a", "b", "c", "claude"], False),
 ]
 
 
