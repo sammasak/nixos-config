@@ -1,5 +1,14 @@
-{ lib, ... }:
+{ config, lib, ... }:
 let
+  asus = config.flake.nixosConfigurations.asus-b460m;
+  gaming =
+    streaming:
+    map (a: a.message) (
+      lib.filter (a: !a.assertion)
+        (asus.extendModules {
+          modules = [ { specialisation.gaming.configuration.sam.gaming.streaming = lib.mkForce streaming; } ];
+        }).config.specialisation.gaming.configuration.assertions
+    );
   fleetModule = ../modules/core/fleet.nix;
   eval =
     patch:
@@ -64,6 +73,29 @@ in
         lib.any (lib.hasInfix "192.168.10.110 listed more than once") (failing {
           gateway = "192.168.10.110";
         })
+      );
+      assert expect "a storeCacheKey that is no Nix public key passes" (rejected {
+        hosts.black-pi.storeCacheKey = "black-pi-store-1:short";
+      });
+      assert expect "a storeCacheKey under another host's name passes" (
+        lib.any (lib.hasInfix "the storeCacheKey of black-pi is not named") (failing {
+          hosts.black-pi.storeCacheKey = "lenovo-21CB001PMX-store-1:Ifjt/zTBnDw6GFhAw6w6L0JGWHblrWr4V7L/BfphwPU=";
+        })
+      );
+      assert expect "a sunshine port over 65535 passes" (rejected {
+        hosts.asus-b460m.sunshine = 70000;
+      });
+      assert expect "two listeners on one socket pass" (
+        lib.any (lib.hasInfix "loki on black-pi:3100/tcp") (failing {
+          listeners.extra = {
+            host = "black-pi";
+            port = 3100;
+          };
+        })
+      );
+      assert expect "asus's gaming entry fails as written ${toString (gaming true)}" (gaming true == [ ]);
+      assert expect "asus's gaming entry without streaming passes with its sunshine port set" (
+        lib.any (lib.hasInfix "sam.fleet.hosts.asus-b460m.sunshine must be null") (gaming false)
       );
       "ok"
     );

@@ -4,11 +4,10 @@ modules/core/fleet.nix (and every file under modules/homelab/monitoring/rules/te
 port (one allowlisted line, with its reason), ntfy or Loki on a port off its sam.fleet fact fails an assertion, every
 host's rendered firewall admits each sam.fleet listener's port from exactly its callers' addresses and opens nothing
 the listeners and public entries do not list (an open port, an upstream openFirewall, a stray rule and a trusted
-interface each fail evaluation), each listener's service binds its port, the listeners' address:port pairs
-scripts/lint-fleet-pairs.py reads from fleet.nix's text are the evaluated ones, lenovo's sam.herdr.machines and jump
+interface each fail evaluation), each listener's service binds its port, no tracked file names a listener or ntfy by
+its evaluated address:port instead of its inside name <name>.<zone>:<port>, lenovo's sam.herdr.machines and jump
 hosts must be the runtime hosts of flake-modules/hosts.nix: one left out, one the table no longer has, and the table
 with asus-b460m removed each fail evaluation; a collector on a host without a fleet address fails too."""
-import importlib.util
 import os
 import pathlib
 import re
@@ -20,9 +19,14 @@ import gate_probe
 from gate_probe import check, finish
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location("lint_fleet_pairs", ROOT / "scripts" / "lint-fleet-pairs.py")
-lint_fleet_pairs = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(lint_fleet_pairs)
+SERIES_LABELS = "modules/homelab/monitoring/rules/tests/"
+PAIR_ALLOWED = {
+    "docs/records/": "dated records of what was run, as it was run",
+    SERIES_LABELS: "Prometheus series labels: a scrape's instance is its address",
+    "pkgs/platform-record/platform_record.py": "a record must ship with DNS down; its default is held to sam.fleet.listeners.loki.url",
+    "pkgs/scorecard/scorecard.py": "its defaults are held to sam.fleet's urls; scorecard reads with DNS down too",
+}
+LITERAL = re.compile(r"(?<![0-9.])([0-9]{1,3}(?:[.][0-9]{1,3}){3}:[0-9]+)(?![0-9])")
 
 
 P = gate_probe.section("fleet-contract")
@@ -42,7 +46,7 @@ def literals(files):
     """files: [(path, text)] -> [(path, line number, port name, line)] naming a fleet port outside its definition"""
     found = []
     for path, text in files:
-        if path.startswith(lint_fleet_pairs.SERIES_LABELS):
+        if path.startswith(SERIES_LABELS):
             continue
         for n, line in enumerate(text.splitlines(), 1):
             for name, port in ports.items():
@@ -72,20 +76,36 @@ check(f'LOKI_DEFAULT = "{P["lokiUrl"]}"' in helper,
       f"platform-record's default Loki is the evaluated sam.fleet.listeners.loki.url ({P['lokiUrl']})")
 seeded = literals(files + [("modules/homelab/x.nix", f'  listen = ":{ports["ntfy"]}";'),
                            ("pkgs/platform-record/platform_record.py", f'READY = "http://loki:{ports["loki"]}/ready"'),
-                           (lint_fleet_pairs.SERIES_LABELS + "x.yaml", f'instance="loki.fleet.sammasak.dev:{ports["loki"]}"')])
+                           (SERIES_LABELS + "x.yaml", f'instance="loki.fleet.sammasak.dev:{ports["loki"]}"')])
 check([(p, k) for p, _, k, _ in seeded] == [("modules/homelab/x.nix", "ntfy"), ("pkgs/platform-record/platform_record.py", "loki")],
       f"seeded: a module naming the ntfy port, and a second Loki literal in the allowlisted script, are found, a rule "
       f"test's series label is not ({seeded})")
 
-# the lint-fleet-pairs.py lint scans every tracked file for a listener's address:port on every push, reading the
-# literals from fleet.nix's text; here its parse is held to the evaluated pairs
-evaluated = sorted(P["pairs"], key=lambda p: (p["literal"], p["name"]))
-try:
-    parsed = lint_fleet_pairs.pairs(ROOT)
-except lint_fleet_pairs.Unreadable as e:
-    parsed = str(e)
-check(parsed == evaluated,
-      f"lint-fleet-pairs.py's text parse of fleet.nix yields the evaluated listener pairs ({parsed} vs {evaluated})")
+
+
+def pair_literals(files, table):
+    """files: [(path, text)] -> [(path, line number, literal, its inside name)]"""
+    found = []
+    for path, text in files:
+        if path == "flake.lock" or path.startswith(tuple(PAIR_ALLOWED)):
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            for m in LITERAL.finditer(line):
+                if m[1] in table:
+                    found.append((path, n, m[1], table[m[1]]))
+    return found
+
+
+table = {p["literal"]: p["name"] for p in P["pairs"]}
+check(len(table) >= 10 and all(".fleet." in n for n in table.values()), f"the evaluated listener pairs are read ({len(table)})")
+every = [(p, (ROOT / p).read_text(errors="ignore")) for p in tracked if (ROOT / p).is_file()]
+named = pair_literals(every, table)
+check(named == [], "no tracked file names a listener by its address:port: "
+      + "; ".join(f"{p}:{n} names {lit}, use its inside name {name}" for p, n, lit, name in named))
+lit = next(iter(table))
+seeded = pair_literals([("docs/x.md", f"curl http://{lit}/ready"), ("docs/records/x.md", f"ran http://{lit}/")], table)
+check([(p, l) for p, _, l, _ in seeded] == [("docs/x.md", lit)],
+      f"seeded: a runbook naming {lit} is found, a dated record is not ({seeded})")
 
 F = P["failing"]
 check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
