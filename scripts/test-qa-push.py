@@ -508,7 +508,7 @@ with tempfile.TemporaryDirectory() as t:
         th = git("rev-parse", "HEAD^{tree}")
         if want == "PUSHLINTS":
             written = json.loads((state / f"{th}.json").read_text()) if (state / f"{th}.json").exists() else {}
-            strict = subprocess.run([str(evrec), "flake-show"], cwd=repo, env=env, capture_output=True, text=True)
+            strict = subprocess.run([str(evrec), "flake-show"], cwd=repo, env=env, capture_output=True, text=True, check=False)
             check(got == want and re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=0 wait_seconds=0 result=cached basis={b[:8]} sha={h[:7]}", step)
                   and f"skipped: {b[:8]} passed it under this nix" in times.read_text()
                   and f"full QA not run for {h} (push eval inferred from {b[:8]}, not run), owed" in times.read_text()

@@ -628,8 +628,8 @@ def eval_record_cases(d: pathlib.Path, repo: pathlib.Path, head: str, base: str,
     (repo / ".git/nixos-qa-times").unlink()
     out.append((rc == 0 and ran(log)[0] and not any("step=pool-merge-show" in l and "result=cached" in l for l in steps.splitlines())
                 and json.loads(rec.read_text()).get("flake_show") == "ok",
-                f"seeded: a head whose push eval was inferred from a basis (flake_show=basis, its owed line saying so): the "
-                f"merge's flake show still runs, and its pass replaces the inferred record ({rc}, {log})"))
+                (f"seeded: a head whose push eval was inferred from a basis (flake_show=basis, its owed line saying so): the "
+                 f"merge's flake show still runs, and its pass replaces the inferred record ({rc}, {log})")))
     seed(**full)
     rc, log, steps, said = go(NIXOS_EVAL_RECORD="0")
     out.append((rc == 0 and ran(log) == (True, True) and "result=cached" not in steps and rec.exists(),
