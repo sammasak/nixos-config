@@ -200,10 +200,6 @@
     ];
   };
 
-  # Runs on lenovo, not the acer worker, so paging survives a worker outage. Mobile subscribes to
-  # sam.fleet.ntfy.port on the LAN or Tailscale IP; the web UI is the name below, through Caddy on acer.
-  homelab.ntfy.baseUrl = "https://ntfy.sammasak.dev";
-
   # secrets/ is edited here, where the personal age key lives (nixos-config's devenv has them too)
   environment.systemPackages = with pkgs; [
     sops
