@@ -20,7 +20,7 @@ in
 {
   inherit publicOn opens;
 
-  admits =
+  reaches =
     fleet: caller: e:
     e.host == caller
     || lib.elem caller e.from

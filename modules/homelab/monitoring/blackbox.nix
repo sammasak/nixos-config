@@ -6,7 +6,7 @@
 }:
 let
   inherit (config.sam.fleet) hosts listeners;
-  inherit (import ../../../lib/firewall.nix lib) admits;
+  inherit (import ../../../lib/firewall.nix lib) reaches;
   blackbox = config.services.prometheus.exporters.blackbox;
   me = config.networking.hostName;
   siteUrl = name: "https://${name}.${config.sam.fleet.domain}";
@@ -55,7 +55,7 @@ let
     ];
   };
   insideNames = lib.filterAttrs (
-    _: e: e.proto == "tcp" && !hosts.${e.host}.sleeps && admits config.sam.fleet me e
+    _: e: e.proto == "tcp" && !hosts.${e.host}.sleeps && reaches config.sam.fleet me e
   ) (listeners // { inherit (config.sam.fleet) ntfy; });
   https = codes: {
     prober = "http";
@@ -68,6 +68,8 @@ let
   };
 in
 {
+  imports = [ ./server.nix ];
+
   config = lib.mkIf config.homelab.monitoring.server.enable {
     services.prometheus.exporters.blackbox = {
       enable = true;
@@ -121,7 +123,7 @@ in
     };
     systemd.services.prometheus-blackbox-exporter.serviceConfig.MemoryMax = "64M";
 
-    homelab.monitoring.server.scrapeConfigs = [
+    homelab.monitoring.server.scrapeConfigs = lib.mkAfter [
       {
         job_name = "blackbox-exporter";
         static_configs = [ { targets = [ "${blackbox.listenAddress}:${toString blackbox.port}" ]; } ];

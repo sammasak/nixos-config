@@ -20,7 +20,7 @@ is the modules named here; this page only maps them.
 | acer | Caddy's metrics site (`modules/homelab/edge.nix`), plain HTTP: Caddy's `/metrics` and Authentik's two loopback metrics listeners at `/authentik/{server,worker}/metrics` | :9180, black-pi alone | Prometheus (jobs `caddy`, `authentik-server`, `authentik-worker`) |
 
 Which host may reach which port is `sam.fleet.listeners` (`modules/core/fleet.nix`); `modules/core/network.nix` turns it
-into firewall rules. The scrape jobs are in `prometheus.nix`, the probe jobs in `blackbox.nix`. The node-exporter and nvidia-gpu targets come from `sam.fleet.hosts`, so a host
+into firewall rules. The scrape jobs are in `prometheus.nix`, the probe jobs in `blackbox.nix`, both as `homelab.monitoring.server.scrapeConfigs`. The node-exporter and nvidia-gpu targets come from `sam.fleet.hosts`, so a host
 added there is scraped, labelled `node=<hostName>` and, if it `sleeps`, `sleeps="true"`.
 
 ## Inside and outside names
@@ -44,8 +44,9 @@ nothing there.
 
 black-pi's probes are `blackbox.nix`: each site expects a 2xx unless `probeExceptions` names its path or module
 (docs/adr/0049-public-names-probed-as-a-browser.md); `inside-names` covers every tcp listener and ntfy on an awake host
-whose firewall admits black-pi, by `admits` in `lib/firewall.nix`, over the same `publicOn` and `opens` `network.nix`
-renders from (docs/adr/0050-inside-listener-probes.md, docs/adr/0051-inside-names-resolve-as-agents-do.md); the
+whose firewall admits black-pi, by `reaches` in `lib/firewall.nix`: a listener's `from`, or a public entry matched by
+the `publicOn` and `opens` `network.nix` also renders from (docs/adr/0050-inside-listener-probes.md,
+docs/adr/0051-inside-names-resolve-as-agents-do.md); scripts/test-fleet-contract.py holds the job to the rendered rules; the
 exporter logs at warn (docs/adr/0052-blackbox-logs-at-warn.md).
 
 GPU power metrics distinguish the requested software limit
@@ -138,7 +139,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - The upstream rules leave out what this deployment cannot fire or deliver: the Alertmanager cluster alerts, the
   remote-write, service-discovery and target, label and body-size limit alerts, RAID and bonding (no host has either),
   and the two that only say Prometheus cannot reach Alertmanager (lenovo's watchdog pages that). Assertions in
-  `alertmanager.nix` and `prometheus.nix` keep it unclustered, static and unlimited, and name the rules to restore if
+  `alertmanager.nix` and `prometheus.nix`, and the `homelab.monitoring.server.scrapeConfigs` type in `server.nix` (every
+  scrape job, static targets and no per-job limit), keep it unclustered, static and unlimited, and name the rules to restore if
   that changes. Each rule file's header names what it leaves out.
 
 ## Build checks

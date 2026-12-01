@@ -45,6 +45,14 @@ let
       }
       // lib.optionalAttrs h.sleeps { sleeps = "true"; };
     }) (lib.filterAttrs (name: _: listeners ? "${job}-${name}") hs);
+  clean =
+    v:
+    if builtins.isAttrs v then
+      lib.mapAttrs (_: clean) (lib.filterAttrs (_: x: x != null) v)
+    else if builtins.isList v then
+      map clean v
+    else
+      v;
   plainYaml =
     dir:
     let
@@ -94,60 +102,61 @@ in
         alerting.alertmanagers = [
           { static_configs = [ { targets = [ (at cfg.alertmanager.port) ]; } ]; }
         ];
-        scrape_configs = [
-          {
-            job_name = "node-exporter";
-            scrape_timeout = "30s";
-            metric_relabel_configs = [
-              {
-                source_labels = [
-                  "__name__"
-                  "state"
-                ];
-                regex = "node_systemd_unit_state;(active|activating|deactivating|inactive)";
-                action = "drop";
-              }
-            ];
-            static_configs = hostTargets "node-exporter" hosts;
-          }
-          {
-            job_name = "nvidia-gpu";
-            scrape_interval = "10s";
-            scrape_timeout = "8s";
-            static_configs = hostTargets "nvidia-gpu" hosts;
-          }
-          (static "prometheus" [ (at cfg.port) ])
-          (static "alertmanager" [ (at cfg.alertmanager.port) ])
-          (static "grafana" [ (at config.services.grafana.settings.server.http_port) ])
-          (static "loki" [ (hostPort listeners.loki) ])
-          (static "llm-gateway" [ (hostPort listeners.gateway-admin) ])
-          (static "alloy-otlp" [ (hostPort listeners.alloy-http) ])
-          (static "caddy" [ (hostPort listeners.edge-metrics) ])
-        ]
-        ++
-          map
-            (part: {
-              job_name = "authentik-${part}";
-              metrics_path = "/authentik/${part}/metrics";
-              static_configs = [
-                { targets = [ (hostPort listeners.edge-metrics) ]; }
-              ];
-              sample_limit = 20000;
-              metric_relabel_configs = [
-                {
-                  source_labels = [ "__name__" ];
-                  regex = "authentik_outpost_.*";
-                  action = "drop";
-                }
-              ];
-            })
-            [
-              "server"
-              "worker"
-            ]
-        ++ config.homelab.monitoring.server.scrapeConfigs;
+        scrape_configs = map clean config.homelab.monitoring.server.scrapeConfigs;
       };
     };
+
+    homelab.monitoring.server.scrapeConfigs = [
+      {
+        job_name = "node-exporter";
+        scrape_timeout = "30s";
+        metric_relabel_configs = [
+          {
+            source_labels = [
+              "__name__"
+              "state"
+            ];
+            regex = "node_systemd_unit_state;(active|activating|deactivating|inactive)";
+            action = "drop";
+          }
+        ];
+        static_configs = hostTargets "node-exporter" hosts;
+      }
+      {
+        job_name = "nvidia-gpu";
+        scrape_interval = "10s";
+        scrape_timeout = "8s";
+        static_configs = hostTargets "nvidia-gpu" hosts;
+      }
+      (static "prometheus" [ (at cfg.port) ])
+      (static "alertmanager" [ (at cfg.alertmanager.port) ])
+      (static "grafana" [ (at config.services.grafana.settings.server.http_port) ])
+      (static "loki" [ (hostPort listeners.loki) ])
+      (static "llm-gateway" [ (hostPort listeners.gateway-admin) ])
+      (static "alloy-otlp" [ (hostPort listeners.alloy-http) ])
+      (static "caddy" [ (hostPort listeners.edge-metrics) ])
+    ]
+    ++
+      map
+        (part: {
+          job_name = "authentik-${part}";
+          metrics_path = "/authentik/${part}/metrics";
+          static_configs = [
+            { targets = [ (hostPort listeners.edge-metrics) ]; }
+          ];
+          sample_limit = 20000;
+          metric_relabel_configs = [
+            {
+              source_labels = [ "__name__" ];
+              regex = "authentik_outpost_.*";
+              action = "drop";
+            }
+          ];
+        })
+        [
+          "server"
+          "worker"
+        ];
 
     systemd.services.prometheus = {
       wants = [ "network-online.target" ];
@@ -175,23 +184,8 @@ in
             "label_name_length_limit"
             "label_value_length_limit"
             "body_size_limit"
-          ]
-          && lib.all (
-            s:
-            lib.attrNames (
-              removeAttrs s [
-                "job_name"
-                "scrape_interval"
-                "scrape_timeout"
-                "metrics_path"
-                "static_configs"
-                "relabel_configs"
-                "metric_relabel_configs"
-                "sample_limit"
-              ]
-            ) == [ ]
-          ) c.scrape_configs;
-        message = "modules/homelab/monitoring/prometheus.nix: rules/upstream/prometheus.yaml leaves out the remote-write, service-discovery and target, label and body-size limit alerts; with remote_write, a discovered target or such a limit, add them back.";
+          ];
+        message = "modules/homelab/monitoring/prometheus.nix: rules/upstream/prometheus.yaml leaves out the remote-write and the global target, label and body-size limit alerts; with remote_write or such a limit, add them back.";
       }
       {
         assertion =
