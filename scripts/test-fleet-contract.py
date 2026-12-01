@@ -8,6 +8,7 @@ interface each fail evaluation), each listener's service binds its port, no trac
 its evaluated address:port instead of its inside name <name>.<zone>:<port>, lenovo's sam.herdr.machines and jump
 hosts must be the runtime hosts of flake-modules/hosts.nix: one left out, one the table no longer has, and the table
 with asus-b460m removed each fail evaluation; a collector on a host without a fleet address fails too."""
+import importlib.util
 import os
 import pathlib
 import re
