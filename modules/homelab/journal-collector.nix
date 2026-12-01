@@ -25,12 +25,10 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 let
   cfg = config.homelab.journalCollector;
-  listen = "127.0.0.1:12345";
   # server and worker request lines carry OAuth codes; the assertion refuses an authentik* unit in neither list
   privateAuthentik = [
     "authentik"
@@ -110,7 +108,7 @@ let
   );
   # https://grafana.com/docs/alloy/latest/reference/components/loki/loki.source.journal/
   # max_age 72h: spans msi's weekend power-off, equals Loki's retention and stays under its 168h reject_old_samples_max_age.
-  configFile = pkgs.writeText "config.alloy" ''
+  journal = ''
     loki.relabel "journal" {
       forward_to = []
 
@@ -200,7 +198,7 @@ let
 in
 {
   imports = [
-    ./failure-pages.nix
+    ./alloy.nix
     ./journal-metrics.nix
   ];
   options.homelab.journalCollector = {
@@ -221,26 +219,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    homelab.failurePages.journal-collector = {
-      unit = "alloy";
-      message = "alloy failed on ${config.networking.hostName}";
-    };
-
-    services.alloy = {
-      enable = true;
-      configPath = configFile;
-      extraFlags = [
-        "--server.http.listen-addr=${listen}"
-        "--disable-reporting"
-      ];
-    };
-
-    system.checks = [
-      (pkgs.runCommand "alloy-config-check" { nativeBuildInputs = [ config.services.alloy.package ]; } ''
-        alloy validate ${configFile}
-        touch $out
-      '')
-    ];
+    services.alloy.enable = true;
+    homelab.alloy.fragments.journal = journal;
 
     assertions = [
       {
@@ -259,21 +239,5 @@ in
         message = "modules/homelab/journal-collector.nix: put ${toString unlisted} in privateAuthentik (never shipped) or shippedAuthentik; a new Authentik unit's lines may carry OAuth codes.";
       }
     ];
-
-    systemd.services.alloy = {
-      # the Go heap target under MemoryMax: a catch-up of the 72h backlog otherwise meets the cap as an OOM kill
-      environment.GOMEMLIMIT = "200MiB";
-      startLimitIntervalSec = 600;
-      startLimitBurst = 4;
-      serviceConfig = {
-        # Local only: a probe of Loki would fail the host deploy whenever Loki is away. It covers the config load;
-        # a dead journal reader shows only in the post-deploy Loki query.
-        ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 30 --retry-delay 2 --retry-connrefused --retry-max-time 60 http://${listen}/-/ready";
-        TimeoutStartSec = 90;
-        MemoryMax = "256M";
-        # mkForce: upstream's 2 s spends the start limit in seconds, so a rollback's own start could be refused.
-        RestartSec = lib.mkForce 30;
-      };
-    };
   };
 }

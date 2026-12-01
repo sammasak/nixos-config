@@ -716,7 +716,7 @@ let
         [ "$r" = pass ]
       '';
 
-  # acer's Alloy, config and ExecStart from the gate probe, not devenv's packages
+  # acer's Alloy, run flags and fragment from the gate probe, not devenv's packages
   alloyOtlpTest =
     gate "alloy-otlp-test"
       (with pkgs; [
@@ -2047,7 +2047,7 @@ in
     "nixos:seventh-host-test" =
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
-      task "acer's alloy-otlp unit, as evaluated, on its own Alloy: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
+      task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
     "nixos:trash-sweep-test" =
       task "The environments' .trash sweep, its core.nix text run: a week-old entry goes, a fresh one and a live dir stay, a .trash that is a link, a file or another mount is refused; each timer run records its counts, never a name" trashSweepTest;
     "nixos:hm-backups-test" =

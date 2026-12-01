@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # The monitoring stack's own metrics, for flake-modules/grafana-dashboards-check.nix: black-pi's Prometheus (its
 # configuration and rule files, its flags) and Alertmanager (its configuration and flags), and acer's alloy-otlp (its
-# unit's ExecStart as evaluated, less the token wrapper, listener and storage pointed here; fed one OTLP metric and one
-# log, since its receiver counters appear only with traffic), each run on loopback with no peer reachable, and each's
-# /metrics saved as OUT/<name>.prom once its ready endpoint answers and every name in NEEDS is in it.
+# fragment with the instance's run flags, listener and storage pointed here; fed one OTLP metric and one log on its
+# receiver port, since its receiver counters appear only with traffic), each run on loopback with no peer reachable,
+# and each's /metrics saved as OUT/<name>.prom once its ready endpoint answers and every name in NEEDS is in it.
 # NEEDS is `check-grafana-dashboards.py --needs` output: "JOB NAME" for a name the panels and rules select under that
 # job, "* NAME" for one only these services can provide (some appear only after a first scrape, sync or evaluation).
 # A service not ready, or a name still missing, after 120 s (gate load) fails the run with the missing names and logs.
-# Usage: monitoring-exposition.sh OUT PROMETHEUS PROMCONFIG 'PROMFLAGS' ALERTMANAGER AMCONFIG 'AMFLAGS' 'ALLOYEXEC' NEEDS
+# Usage: monitoring-exposition.sh OUT PROMETHEUS PROMCONFIG 'PROMFLAGS' ALERTMANAGER AMCONFIG 'AMFLAGS' ALLOY 'ALLOYFLAGS'
+#   ALLOYCONFIG OTLPPORT NEEDS
 set -eu
-out=$1 prometheus=$2 promconfig=$3 promflags=$4 alertmanager=$5 amconfig=$6 amflags=$7 alloyexec=$8 needs=$9
+out=$1 prometheus=$2 promconfig=$3 promflags=$4 alertmanager=$5 amconfig=$6 amflags=$7 alloy=$8 alloyflags=$9
+alloyconfig=${10} otlpport=${11} needs=${12}
 work=$(mktemp -d "$PWD/stack.XXXXXX")
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
@@ -31,23 +33,9 @@ pids+=($!)
 "$alertmanager/bin/alertmanager" --config.file="$amconfig" --storage.path="$work/am" \
   --web.listen-address=127.0.0.1:19093 $amflags >"$work/alertmanager.log" 2>&1 &
 pids+=($!)
-# the deployed argv, as alloy_otlp_argv.py rebuilds it for the alloy-otlp tests: each override hits one argument
-mapfile -d '' alloy < <(python3 -I - "$alloyexec" "$work/alloy" <<'EOF'
-import shlex, sys
-argv = shlex.split(sys.argv[1])
-if not (len(argv) > 3 and argv[0].endswith("-alloy-otlp-token") and argv[1].endswith("/bin/alloy") and argv[2] == "run"):
-    sys.exit(f"alloy-otlp ExecStart is not token wrapper, alloy run ...: {argv}")
-argv = argv[1:]
-for prefix, new in (("--server.http.listen-addr=", "127.0.0.1:19346"), ("--storage.path=", sys.argv[2])):
-    hits = [i for i, a in enumerate(argv) if a.startswith(prefix)]
-    if len(hits) != 1:
-        sys.exit(f"alloy-otlp ExecStart: {len(hits)} {prefix} arguments, not one: {argv}")
-    argv[hits[0]] = prefix + new
-sys.stdout.write("\0".join(argv) + "\0")
-EOF
-)
-[ "${#alloy[@]}" -gt 3 ] || exit 1
-OTLP_BEARER_TOKEN=check "${alloy[@]}" >"$work/alloy.log" 2>&1 &
+# shellcheck disable=SC2086
+OTLP_BEARER_TOKEN=check "$alloy" run $alloyflags --server.http.listen-addr=127.0.0.1:19346 --storage.path="$work/alloy" \
+  "$alloyconfig" >"$work/alloy.log" 2>&1 &
 pids+=($!)
 wait_for prometheus http://127.0.0.1:19090/-/ready
 wait_for alertmanager http://127.0.0.1:19093/-/ready
@@ -56,7 +44,7 @@ now=$(date +%s)000000000
 resource='"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"claude-code"}}]}'
 post() {
   curl -fsS -o /dev/null -H 'Authorization: Bearer check' -H 'Content-Type: application/json' -d "$2" \
-    "http://127.0.0.1:4318/v1/$1"
+    "http://127.0.0.1:$otlpport/v1/$1"
 }
 post metrics '{"resourceMetrics":[{'"$resource"',"scopeMetrics":[{"metrics":[{"name":"claude_code.cost.usage","unit":"USD","sum":{"aggregationTemporality":2,"isMonotonic":true,"dataPoints":[{"asDouble":1,"timeUnixNano":"'"$now"'"}]}}]}]}]}'
 post logs '{"resourceLogs":[{'"$resource"',"scopeLogs":[{"logRecords":[{"timeUnixNano":"'"$now"'","body":{"stringValue":"check"}}]}]}]}'

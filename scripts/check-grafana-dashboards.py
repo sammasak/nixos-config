@@ -46,10 +46,8 @@ for a in sys.argv[4:]:
         by_job.setdefault(job, set()).update(names)
 # a Go service's metric names as string literals in its source: the whole name, or the part after its namespace
 sources = [dict(s, literals=set(open(s["literals"]).read().split())) for s in spec["sources"]]
-# alloy-otlp's allow-list (codex\.(a|b)), as Prometheus names them: dots to underscores, then a unit and a suffix
-otlp = set()
-for group, alts in re.findall(r"(codex|claude_code)\\+\.\(([^)]*)\)", open(spec["otlp_allowlist"]).read()):
-    otlp |= {group + "_" + re.sub(r"\\+\.", "_", a) for a in alts.split("|")}
+# alloy-otlp's allow-list as Prometheus names them: dots to underscores, then a unit and a suffix
+otlp = {n.replace(".", "_") for n in spec["otlp_metrics"]}
 # the Loki streams the repo writes: `job = "…"`, `job: "…"`, {job="…"} and alloy-otlp's service.name values
 loki_jobs = set()
 for f in spec["loki_job_sources"]:

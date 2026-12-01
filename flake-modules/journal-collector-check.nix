@@ -31,15 +31,15 @@ in
           ];
         }
         ''
-          alloy validate ${pkgs.writeText "black-pi-config.alloy" pi.services.alloy.configPath.text}
+          alloy validate ${pkgs.writeText "black-pi-config.alloy" pi.homelab.alloy.fragments.journal}
           python3 ${../scripts/test-journal-filter-runtime.py} \
-            ${pkgs.writeText "black-pi-config.alloy" pi.services.alloy.configPath.text} \
+            ${pkgs.writeText "black-pi-config.alloy" pi.homelab.alloy.fragments.journal} \
             ${lib.getExe pkgs.grafana-alloy}
           fake=${pkgs.writeShellScript "alloy-exit-failure" ''
             exec ${pkgs.python3}/bin/python ${../scripts/fixtures/alloy-exit-failure.py} "$@"
           ''}
           if python3 ${../scripts/test-journal-filter-runtime.py} \
-            ${pkgs.writeText "black-pi-config.alloy" pi.services.alloy.configPath.text} \
+            ${pkgs.writeText "black-pi-config.alloy" pi.homelab.alloy.fragments.journal} \
             "$fake" > exit-failure.log 2>&1; then
             echo "journal-collector: runtime harness accepted an Alloy exit failure" >&2
             exit 1
@@ -57,7 +57,7 @@ in
         "journal-collector-check: black-pi's Alertmanager publishes to ntfy topics [${toString webhookTopics}], lenovo's journal collector keeps receipts of [${toString alertTopics}] (modules/homelab/journal-collector.nix alertTopics)";
       pkgs.runCommand "journal-collector-ntfy-lenovo" { nativeBuildInputs = [ pkgs.python3 ]; } ''
         python3 ${../scripts/test-journal-filter-runtime.py} \
-          ${pkgs.writeText "lenovo-config.alloy" lenovo.services.alloy.configPath.text} \
+          ${pkgs.writeText "lenovo-config.alloy" lenovo.homelab.alloy.fragments.journal} \
           ${lib.getExe pkgs.grafana-alloy} ${lib.concatStringsSep "," alertTopics}
         touch $out
       '';
