@@ -32,8 +32,10 @@ let
           local tracked
           tracked=$(mktemp)
           git ls-files >"$tracked"
-          gawk -v tracked="$tracked" -v allowed=scripts/path-pointers.allow -f scripts/path-pointers.awk
+          local rc=0
+          gawk -v tracked="$tracked" -v allowed=scripts/path-pointers.allow -f scripts/path-pointers.awk || rc=$?
           rm -f "$tracked"
+          return "$rc"
         }
         mapfile -d "" nix < <(git ls-files -z '*.nix')
         mapfile -d "" docs < <(git ls-files -z '*.md' ':!docs/records/*')
