@@ -1,4 +1,4 @@
-# 0046: sam.noSuspend reads each sleep hook as the module system merges it
+# 0069: sam.noSuspend reads each sleep hook as the module system merges it
 
 ## Context
 
