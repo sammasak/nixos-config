@@ -1,6 +1,3 @@
-# The slots' Codex on the host user's own login, sam.workers.codexAuthFile: root derives the egress proxy's credentials
-# from it, the timer lets Codex refresh it in place as that user, and nothing copies it. A reused ChatGPT refresh token
-# is lost for good (docs/records/execution-pool-credentials.md), so a failed refresh is never retried.
 {
   config,
   lib,
@@ -19,8 +16,6 @@ let
   textfile = "/run/node-exporter-textfile/codex-egress.prom";
   stateDir = "codex-egress-refresh";
 
-  # Read as its owner, so a link in the owner's home reaches nothing root alone may read. A file that does not
-  # parse (a write in flight) is read again for 10 s, then keeps the last credentials.
   derive = pkgs.writeShellApplication {
     name = "codex-egress-token";
     runtimeInputs = [
@@ -77,9 +72,6 @@ let
     '';
   };
 
-  # app-server's account/read with refreshToken forces Codex's own refresh (codex-rs account_processor.rs,
-  # refresh_token_if_requested), calling no model; success is auth.json's last_refresh moving. The failure marker is
-  # written first: a run that dies midway may have spent the refresh token, so none is retried until it changes.
   refresh = pkgs.writers.writePython3Bin "codex-egress-refresh" { doCheck = false; } ''
     import base64
     import hashlib
@@ -284,20 +276,17 @@ in
           description = "Let upstream Codex refresh sam.workers.codexAuthFile when half its access token's life is gone";
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
-          # also catches a change the path unit missed, every run
           onSuccess = [ "codex-egress-token.service" ];
           environment = {
             CODEX_EGRESS_AUTH = auth;
             CODEX_EGRESS_FAILED = "/var/lib/${stateDir}/failed";
             CODEX_EGRESS_TEXTFILE = textfile;
             CODEX_EGRESS_READ = "${asOwner} ${pkgs.coreutils}/bin/cat --";
-            # the login's own user, home and file store: Codex stays the one writer; root keeps the marker and textfile
             CODEX_EGRESS_CODEX = "${asOwner} ${pkgs.coreutils}/bin/env -i HOME=${ownerHome} CODEX_HOME=${dirOf auth} SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt ${lib.getExe pkgs.codex} -c cli_auth_credentials_store=\"file\"";
           };
           serviceConfig = {
             Type = "oneshot";
             ExecStart = "${refresh}/bin/codex-egress-refresh";
-            # the helper's own bound is 120 s; this one catches a hang outside it, and counts as no retry too
             TimeoutStartSec = 300;
             StateDirectory = stateDir;
             StateDirectoryMode = "0700";
