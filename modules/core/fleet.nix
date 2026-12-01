@@ -8,13 +8,13 @@ let
   ipv4Pattern = "${octet}([.]${octet}){3}";
   ipv4 = types.strMatching ipv4Pattern;
   addressInt = address: lib.foldl' (n: o: n * 256 + lib.toInt o) 0 (lib.splitString "." address);
-  inside =
-    cidr: address:
-    let
-      net = lib.splitString "/" cidr;
-      block = lib.foldl' builtins.mul 1 (lib.genList (_: 2) (32 - lib.toInt (lib.last net)));
-    in
-    addressInt address / block == addressInt (lib.head net) / block;
+  network = cidr: addressInt (lib.head (lib.splitString "/" cidr));
+  block =
+    cidr:
+    lib.foldl' builtins.mul 1 (
+      lib.genList (_: 2) (32 - lib.toInt (lib.last (lib.splitString "/" cidr)))
+    );
+  inside = cidr: address: addressInt address / block cidr == network cidr / block cidr;
   hostName = fleet: types.enum (lib.attrNames fleet.hosts);
   endpointType =
     fleet:
@@ -339,6 +339,10 @@ in
     in
     [
       {
+        assertion = lib.mod (network lanCidr) (block lanCidr) == 0;
+        message = "sam.fleet.lanCidr ${lanCidr} has host bits set: the firewall rules and Tailscale's route take it verbatim, so write the network address.";
+      }
+      {
         assertion = outside == [ ];
         message = "sam.fleet: addresses outside lanCidr ${lanCidr}: ${lib.concatStringsSep ", " outside}; a rule scoped to lanCidr (SSH, each public `lan` entry) refuses them.";
       }
@@ -346,7 +350,7 @@ in
         assertion = shared == [ ] && !lib.elem gateway addresses;
         message = "sam.fleet: ${
           lib.concatStringsSep ", " (shared ++ lib.intersectLists [ gateway ] addresses)
-        } named twice among the hosts' addresses and the gateway: each source-scoped rule would admit the wrong host.";
+        } listed more than once across the hosts' address, extraAddresses and the gateway: each source-scoped rule would admit the wrong host.";
       }
     ];
 

@@ -46,18 +46,23 @@ in
           hosts.black-pi.extraAddresses = [ "192.168.11.5" ];
         })
       );
-      assert expect "a gateway outside a narrower lanCidr passes" (
-        lib.any (lib.hasInfix "/25: 192.168.10.1, ") (failing {
-          lanCidr = "192.168.10.128/25";
+      assert expect "a gateway outside lanCidr passes" (
+        lib.any (lib.hasInfix "outside lanCidr 192.168.10.0/24: 192.168.11.1;") (failing {
+          gateway = "192.168.11.1";
+        })
+      );
+      assert expect "a lanCidr with host bits set passes" (
+        lib.any (lib.hasInfix "192.168.10.5/24 has host bits set") (failing {
+          lanCidr = "192.168.10.5/24";
         })
       );
       assert expect "an address two hosts share passes" (
-        lib.any (lib.hasInfix "192.168.10.110 named twice") (failing {
+        lib.any (lib.hasInfix "192.168.10.110 listed more than once") (failing {
           hosts.black-pi.extraAddresses = [ "192.168.10.110" ];
         })
       );
       assert expect "a host on the gateway's address passes" (
-        lib.any (lib.hasInfix "192.168.10.110 named twice") (failing {
+        lib.any (lib.hasInfix "192.168.10.110 listed more than once") (failing {
           gateway = "192.168.10.110";
         })
       );
