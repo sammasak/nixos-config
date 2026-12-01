@@ -703,6 +703,27 @@ let
             )
           ]
         );
+        sleepScriptTarget = failing (
+          extend "msi-ms7758" [
+            {
+              environment.etc.resume-renamed = {
+                target = "systemd/system-sleep/resume-renamed";
+                text = "true";
+              };
+            }
+          ]
+        );
+        disabledUnit = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-disabled = {
+                enable = false;
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
         sleepScriptOff = failing (
           extend "msi-ms7758" [
             (

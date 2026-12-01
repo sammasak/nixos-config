@@ -65,10 +65,10 @@ workers/core.nix, alloy-otlp and fleet.nix (7289114257, `dc758f16`) reviews and 
 Summary: 181 units: the 178 of the last count, minus the two PR 1068 deleted (the app-manifest
 check and library), plus five new ones (modules/core/hang-watchdog.nix, modules/homelab/alloy.nix,
 modules/homelab/sqlite-backup.nix, flake-modules/rf-lab-boundary-check.nix and flake-modules/sqlite-backup-check.nix).
-174 graded (flake-modules/x86-check.nix has per-criterion grades only; failure-pages.nix and the five new units have no
-review yet); mean 6.8. Grades: 4 (1 unit), 5 (20), 6 (49), 7 (62), 8 (31), 9 (11: the four confirmed;
+175 graded (flake-modules/x86-check.nix has per-criterion grades only; failure-pages.nix and four of the five new units
+have no review yet); mean 6.8. Grades: 4 (1 unit), 5 (20), 6 (49), 7 (61), 8 (32), 9 (12: the four confirmed;
 flake-modules/resource-hygiene-check.nix from R12, in closing; modules/roles/homelab-agent.nix from PR 1029's reviewer,
-provisional; five from the inventory: flake-modules/systems.nix, flake-modules/templates.nix,
+provisional; modules/core/hang-watchdog.nix from the regrade 7312476083; five from the inventory: flake-modules/systems.nix, flake-modules/templates.nix,
 flake-modules/flake-parts-modules.nix, modules/programs/cli/tui, modules/programs/gui/viewers). Lowest: modules/desktop/common/scripts/ (4).
 
 Comment lines (tracked .nix and .py files), 30 Nov 2026 at main `9e422031`: 3094 (2353 in .nix, 741 in .py), from
@@ -631,11 +631,11 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | U6 | done (PR 1065, superseding PR 1046): R1: no-suspend drops restated logind defaults and turns sleep off through `systemd.sleep.settings`, with an enable option | modules/core/no-suspend.nix | lenovo, acer, msi, asus, black-pi | every mover of those hosts |
 | WD-1 | done (PR 1065): PR 1045's review: the watchdog option sat in modules/core/no-suspend.nix; now modules/core/hang-watchdog.nix | modules/core/hang-watchdog.nix, modules/core/no-suspend.nix | none | |
 | WD-2 | done (PR 1065): PR 1045's review: no gate tested the watchdog values; scripts/test-power-roles.py checks them per host through the gate probe | scripts/test-power-roles.py, scripts/gate-probe.nix | none (checks only) | |
-| NS-1 | regrade (#295, comment 7312476083): one reader for every unit kind, mounts and etc entries, one sleep-hook predicate; the why in docs/adr/0046-no-suspend-reads-merged-definitions.md | modules/core/no-suspend.nix | none (assertion only) | |
-| NS-2 | regrade: an entry or field behind mkIf, mkAfter or mkDefault, a mount element included, merged as the module system merges it; seeds `mountElementWrapped` and `sleepScriptOff` | modules/core/no-suspend.nix, scripts/gate-probe.nix, scripts/test-power-roles.py | none | |
-| NS-3 | owner gate: the lid on lenovo and acer after the next deploy of each | docs/modernization.md | none | |
-| WD-3 | regrade: "2min" and "5min" read from one `let` in hang-watchdog.nix; the rendered description is unchanged | modules/core/hang-watchdog.nix | none | |
-| WD-4 | done: the regrade's hang-watchdog.nix score, 9, in its inventory row | docs/modernization.md | none | |
+| NS-1 | done (PR 1133): regrade (#295, comment 7312476083): one reader for every unit kind, mounts and etc entries, one sleep-hook predicate; the why in docs/adr/0046-no-suspend-reads-merged-definitions.md | modules/core/no-suspend.nix | none (assertion only) | |
+| NS-2 | done (PR 1133): regrade: an entry or field behind mkIf, mkAfter or mkDefault, a mount element included, merged as the module system merges it; seeds `mountElementWrapped`, `sleepScriptOff`, `sleepScriptTarget` and `disabledUnit`; an etc entry is matched by its `target`, a disabled unit skipped | modules/core/no-suspend.nix, scripts/gate-probe.nix, scripts/test-power-roles.py | none | |
+| NS-3 | open, owner gate: the lid on lenovo and acer after the next deploy of each | docs/modernization.md | none | |
+| WD-3 | done (PR 1133): regrade: "2min" and "5min" read from one `let` in hang-watchdog.nix; the rendered description is unchanged | modules/core/hang-watchdog.nix | none | |
+| WD-4 | done (PR 1133): the regrade's hang-watchdog.nix score, 9, in its inventory row | docs/modernization.md | none | |
 | R8-U7 | R8 (U7, U8, U9): the cliTools options beside factum.nix and nix-audit.nix as `mkEnableOption`, the pin rows dropped, one probe check of which hosts get the tools; with D3 | modules/programs/cli/cli-tools, modules/programs/cli/factum.nix, modules/programs/cli/nix-audit.nix | none for the options; D3's reorder | D3 (owns it), D24 |
 | R8-U10 | done (PR 1053): R8 (U10, U11, U12, U14), the rest of A18: one set of Pi defaults in pi-sd-image.nix as mkDefault (`max-free`, journald, cores and `generic-extlinux-compatible.configurationLimit`, so black-pi stops keeping 20 extlinux generations on its card), `cut` by store path, `hardware.enableRedistributableFirmware` instead of the not-detected import, a probe check for both Pis | modules/hardware/pi-sd-image.nix, hosts/black-pi/configuration.nix, hosts/naked-pi/configuration.nix, a scripts/ test | black-pi (extlinux limit 20 to the default, activation script), naked-pi | A12, C6, R8-U17, other Pi movers |
 | R8-U13 | done (PR 1053: `sam.hardware.piSdImage.enable` and `sam.hardware.windowsDualBoot.enable`): R8 (U13): enable options for pi-sd-image and windows-dual-boot, set by the hosts; a change of the hardware convention | both modules, the black-pi, naked-pi, msi and asus host files, modules/roles/rf-lab.nix, scripts/test-dual-boot.py, docs/new-host.md | none expected, parity decides | A15, R8-U10, R8-U15, AS7 |

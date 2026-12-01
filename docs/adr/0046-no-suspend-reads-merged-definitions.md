@@ -15,15 +15,17 @@ defined. The regrade of the unit (#295, comment
 The assertion reads, for `systemd.units`, the six named unit kinds, `systemd.mounts`, `systemd.automounts` and
 `environment.etc`, every definition whose file is outside nixpkgs (`modulesPath`), and merges each of its entries
 alone through the option's element type with `lib.modules.mergeDefinitions`, the call `attrsOf` and `listOf` make
-themselves. An entry behind `mkIf false` is not defined and is skipped; any other wrapper, on the entry or on a field,
-resolves as it does in the system. One predicate then fails an entry whose wantedBy, requiredBy or upheldBy names a
-sleep target, or a sleep target whose wants, requires or upholds is not empty. `environment.etc` entries under
-`systemd/system-sleep` and a non-empty `powerManagement.resumeCommands` outside nixpkgs fail too.
+themselves. Each definition is merged on its own: `mkIf`, `mkAfter`, `mkMerge` and `mkDefault` within it, on the
+entry or on a field, resolve as they do in the system, and an entry behind `mkIf false` or with `enable = false` (which
+NixOS does not link) is skipped. Priorities across definitions are not applied: a `mkDefault` sleep edge in one module
+that another overrides with `mkForce [ ]` still fails, which errs toward refusing. One predicate then fails an entry whose wantedBy, requiredBy or upheldBy names a
+sleep target, or a sleep target whose wants, requires or upholds is not empty. `environment.etc` entries whose `target`
+is under `systemd/system-sleep` and a non-empty `powerManagement.resumeCommands` outside nixpkgs fail too.
 
 nixpkgs' own definitions are not read, so a repo setting on a nixpkgs sleep unit (thinkfan-sleep) does not fail.
 
 ## Consequences
 
 Each repo-defined entry of those options is evaluated once more, alone; only its edges and a mount's `where` are
-forced. scripts/test-power-roles.py seeds every kind, an entry behind `mkIf true` with a `mkDefault` path, and
-entries behind `mkIf false` that must not fail.
+forced. scripts/test-power-roles.py seeds every kind, an entry behind `mkIf true` with a `mkDefault` path, an etc
+entry renamed through `target`, and entries behind `mkIf false` or disabled that must not fail.

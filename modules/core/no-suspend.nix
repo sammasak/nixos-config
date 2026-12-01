@@ -15,7 +15,7 @@ let
   ];
   outsideNixpkgs = defs: lib.filter (d: !lib.hasPrefix "${modulesPath}/" d.file) defs;
   entries =
-    v: if lib.isList v then lib.listToAttrs (lib.imap0 (i: lib.nameValuePair "${toString i}") v) else v;
+    v: if lib.isList v then lib.listToAttrs (lib.imap0 (i: lib.nameValuePair (toString i)) v) else v;
   definedOutsideNixpkgs =
     opt:
     lib.concatMap (
@@ -31,7 +31,7 @@ let
               }
             ];
           in
-          lib.optional merged.isDefined {
+          lib.optional (merged.isDefined && merged.mergedValue.enable or true) {
             inherit key;
             value = merged.mergedValue;
           }
@@ -78,7 +78,7 @@ let
     ];
   sleepScripts = lib.filter (
     n: n == "systemd/system-sleep" || lib.hasPrefix "systemd/system-sleep/" n
-  ) (map (e: e.key) (definedOutsideNixpkgs options.environment.etc));
+  ) (map (e: e.value.target) (definedOutsideNixpkgs options.environment.etc));
   resumeCommands = lib.filter (d: d.value != "") (
     outsideNixpkgs options.powerManagement.resumeCommands.definitionsWithLocations
   );
