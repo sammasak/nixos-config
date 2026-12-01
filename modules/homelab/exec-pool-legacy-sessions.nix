@@ -1,8 +1,3 @@
-# The session trees of the layout before the state moved to the remote (a session's .sessions/<hex>/tree and its copy in
-# .sessions-store/<hex>): nothing reads them any more. A tree whose session is cancelled, or whose last turn's branch
-# held it whole (session_gc's handed_back: the branch head is on the remote), is moved into .trash, freed a week later;
-# any other, or one the queue does not know, is kept and counted. .sessions-store goes once nothing is left in it. The
-# list is read as exec_pool by its own unit, which has the network and the credential; root's remover has neither.
 {
   config,
   lib,
@@ -20,7 +15,6 @@ let
       } port=${toString listener.port} dbname=exec_pool user=exec_pool_runner"
     else
       "host=/run/postgresql dbname=exec_pool user=exec_pool";
-  # root's own textfile directory and state: in exec_pool's reach a link it planted would turn root's write anywhere
   dir = "/run/exec-pool-legacy-sessions";
   state = "/var/lib/exec-pool-legacy-sessions";
   listDir = "/run/exec-pool-legacy-sessions-list";
@@ -108,7 +102,6 @@ in
 {
   config = lib.mkIf (cfg.enable && lib.elem "runner" cfg.roles) {
     services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${dir}" ];
-    # before the first run: node-exporter counts a missing directory as a textfile scrape error
     systemd.tmpfiles.rules = [
       "d ${dir} 0755 root root -"
       "d ${state} 0700 root root -"
@@ -147,7 +140,6 @@ in
     };
     systemd.services.exec-pool-legacy-sessions = {
       description = "Move the old layout's session trees whose work is on the remote, or cancelled, into .trash";
-      # a fresh list each run: the lister is a oneshot that does not stay active
       requires = [ "exec-pool-legacy-sessions-list.service" ];
       after = [ "exec-pool-legacy-sessions-list.service" ];
       serviceConfig = {
@@ -159,9 +151,7 @@ in
         PrivateNetwork = true;
         RestrictAddressFamilies = [ "AF_UNIX" ];
         NoNewPrivileges = true;
-        # the renames out of the old store's 0700 directories and into root's 0700 .trash
         CapabilityBoundingSet = [ "CAP_DAC_OVERRIDE" ];
-        # "-": a host without the state dir reaches the script's own .trash check, not a namespace failure
         ReadWritePaths = [
           "-${config.services.devEnvironments.stateDir}"
           dir
