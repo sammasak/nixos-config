@@ -1,4 +1,3 @@
-# modules/core/fleet.nix alone, its data patched: each wrong value must fail evaluation, by its type or its assertion.
 { lib, ... }:
 let
   fleetModule = ../modules/core/fleet.nix;

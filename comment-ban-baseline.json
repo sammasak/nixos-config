@@ -106,7 +106,7 @@
   "modules/homelab/authentik/blueprints/custom/embedded-outpost.yaml": 3,
   "modules/homelab/backup-metrics.nix": 2,
   "modules/homelab/cluster-watchdog.nix": 6,
-  "modules/homelab/edge.nix": 27,
+  "modules/homelab/edge.nix": 26,
   "modules/homelab/exec-pool-legacy-sessions.nix": 10,
   "modules/homelab/exec-pool-options.nix": 4,
   "modules/homelab/exec-pool-runner.nix": 43,
