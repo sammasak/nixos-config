@@ -148,7 +148,7 @@
   "modules/homelab/monitoring/rules/upstream/general.yaml": 8,
   "modules/homelab/monitoring/rules/upstream/node-exporter.yaml": 8,
   "modules/homelab/monitoring/rules/upstream/prometheus.yaml": 10,
-  "modules/homelab/native-otel-relay.nix": 7,
+  "modules/homelab/native-otel-relay.nix": 6,
   "modules/homelab/nav-metrics.nix": 17,
   "modules/homelab/nixos-rebuild-trigger/activate.sh": 23,
   "modules/homelab/nixos-rebuild-trigger/common.sh": 11,
