@@ -8,11 +8,7 @@
 let
   inherit (config.sam.gaming) streaming;
   host = config.networking.hostName;
-  fleetHost =
-    config.sam.fleet.hosts.${host} or {
-      sunshine = null;
-      sunshinePorts = [ ];
-    };
+  fleetHost = config.sam.fleet.hosts.${host};
   base = fleetHost.sunshine;
 in
 {

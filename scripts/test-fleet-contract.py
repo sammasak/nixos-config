@@ -84,7 +84,6 @@ check([(p, k) for p, _, k, _ in seeded] == [("modules/homelab/x.nix", "ntfy"), (
       f"test's series label is not ({seeded})")
 
 
-
 def pair_literals(files, table):
     """files: [(path, text)] -> [(path, line number, literal, its inside name)]"""
     found = []
@@ -98,7 +97,9 @@ def pair_literals(files, table):
     return found
 
 
-table = {p["literal"]: p["name"] for p in P["pairs"]}
+table = {}
+for p in sorted(P["pairs"], key=lambda p: p["name"]):
+    table[p["literal"]] = f'{table[p["literal"]]} or {p["name"]}' if p["literal"] in table else p["name"]
 check(len(table) >= 10 and all(".fleet." in n for n in table.values()), f"the evaluated listener pairs are read ({len(table)})")
 named = pair_literals(every, table)
 check(named == [], "no tracked file names a listener by its address:port: "

@@ -100,8 +100,18 @@ in
         !(eval { hosts.msi-ms7758.storeCacheKey = null; }).sam.fleet.listeners ? store-cache-msi-ms7758
       );
       assert expect "an explicit null sunshine still derives stream ports" (
-        !lib.any (p: p.host == "asus-b460m" && p.lan)
-          (eval { hosts.asus-b460m.sunshine = null; }).sam.fleet.public
+        !lib.any (
+          p:
+          p.host == "asus-b460m"
+          && lib.elem {
+            inherit (p) port proto;
+          } (eval { }).sam.fleet.hosts.asus-b460m.sunshinePorts
+        ) (eval { hosts.asus-b460m.sunshine = null; }).sam.fleet.public
+      );
+      assert expect "a listener named ntfy passes" (
+        lib.any (lib.hasInfix "sam.fleet.listeners.ntfy shadows sam.fleet.ntfy") (failing {
+          listeners.ntfy = { inherit (grafana) host port; };
+        })
       );
       "ok"
     );
