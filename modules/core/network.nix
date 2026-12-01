@@ -8,7 +8,12 @@ let
   profile = config.sam.profile;
   hasDesktop = config.sam.desktop.enable;
   fw = config.networking.firewall;
-  inherit (import ../../lib/firewall.nix lib) mkDualBackendFirewall admitting;
+  inherit (import ../../lib/firewall.nix lib)
+    mkDualBackendFirewall
+    admitting
+    publicOn
+    opens
+    ;
   inherit (config.sam.fleet) hosts listeners public;
   host = config.networking.hostName;
   rules =
@@ -34,12 +39,10 @@ let
       ]
       l.proto
   ) (lib.filterAttrs (_: l: l.host == host) listeners);
-  mayOpen = lib.filter (p: p.host == null || p.host == host) public;
+  mayOpen = publicOn host public;
   lanRule = p: rules "public ${toString p.port}" [ config.sam.fleet.lanCidr ] [ p.port ] p.proto;
   lanOpen = map lanRule (lib.unique config.sam.firewall.lanPorts);
-  unlisted = lib.filter (
-    o: !lib.any (p: p.lan && p.port == o.port && p.proto == o.proto) mayOpen
-  ) config.sam.firewall.lanPorts;
+  unlisted = lib.filter (o: !lib.any (p: p.lan && opens o p) mayOpen) config.sam.firewall.lanPorts;
 
   # The one check of the rendered firewall: what it opens, trusts or accepts is a listener's rule or a public entry,
   # so an upstream openFirewall, a stray allowedTCPPorts or a hand-written rule on any module fails the build.
@@ -58,7 +61,7 @@ let
   public' =
     proto: iface: port:
     lib.any (
-      p: !p.lan && p.port == port && p.proto == proto && (p.interface == null || p.interface == iface)
+      p: !p.lan && opens { inherit port proto; } p && (p.interface == null || p.interface == iface)
     ) mayOpen;
   openings = lib.concatLists (
     lib.mapAttrsToList

@@ -92,7 +92,7 @@ check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"ever
 check(any("modules/homelab/edge.nix serves" in m and "but sam.fleet.sites is" in m for m in F["siteUnlisted"]),
       f"seeded: sam.fleet.sites without herman on acer fails edge.nix ({F['siteUnlisted']})")
 check(any("probeExceptions names ntfy, which sam.fleet.sites does not list" in m for m in F["probeExceptionUnlisted"]),
-      f"seeded: sam.fleet.sites without ntfy on black-pi fails prometheus.nix ({F['probeExceptionUnlisted']})")
+      f"seeded: sam.fleet.sites without ntfy on black-pi fails blackbox.nix ({F['probeExceptionUnlisted']})")
 
 # Every host's rendered rules, read here without the Nix check (modules/core/network.nix): per listener port the
 # accepted sources are its callers' addresses, once each; every other accepting line is loopback or a lan public entry.

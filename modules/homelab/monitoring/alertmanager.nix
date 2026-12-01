@@ -176,7 +176,7 @@ in
               "alertname"
             ];
           }
-          # Planned power-off of a sleeping host (homelab-gitops#188): while HostExpectedOff fires for it
+          # Planned power-off of a sleeping host: while HostExpectedOff fires for it
           # (./rules/homelab.yaml, ./rules/homelab.nix), silence what it causes. With a host that does not sleep down, it does not fire.
           # 1) anything labelled with that host;
           {
