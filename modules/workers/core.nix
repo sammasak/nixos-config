@@ -189,7 +189,7 @@ let
   prepareDirs = ''
     install -d -m 0711 "$d"
     exec {prepareLock}>"$d/.prepare.lock"
-    ${pkgs.util-linux}/bin/flock -w 120 "$prepareLock" || echo "dev-env: another prepare held its lock for 120 s; going on" >&2
+    ${pkgs.util-linux}/bin/flock "$prepareLock"
     install -d -m 0700 -o ${user} -g ${group} "$d/.nix-cache"
     [[ -e $d/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/ssh_host_ed25519_key"
     echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$d/known_hosts"

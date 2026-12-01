@@ -954,6 +954,16 @@ def check_activation():
             check(rc == 0 and not bad, f"a fresh host's activation exits 0 and leaves each directory with its mode and owner (rc {rc}, wrong {bad}, {err.strip()[-300:]})")
             rc2, tree2, err2 = run("fresh")
             check(rc2 == 0 and tree2 == tree, f"a second activation changes nothing and exits 0 (rc {rc2}, {err2.strip()[-300:]})")
+            flocks = re.findall(r"\S*/bin/flock [^\n]*", texts["fresh"]["text"])
+            holder = subprocess.Popen([flocks[0].split()[0], "-n", str(state / "files/.prepare.lock"), "sleep", "3"]) if len(flocks) == 1 else None
+            time.sleep(1)
+            began = time.monotonic()
+            rc2, tree2, err2 = run("fresh") if holder else (None, {}, "")
+            waited = time.monotonic() - began
+            if holder:
+                holder.wait()
+            check(holder is not None and flocks == [flocks[0].split()[0] + ' "$prepareLock"'] and holder.returncode == 0 and waited >= 1.5 and rc2 == 0 and tree2 == tree,
+                  f"a prepare waits for one holding its lock, with no timeout to go on without it ({flocks}, waited {waited:.1f} s, rc {rc2}, {err2.strip()[-200:]})")
             # dirs that exist are left as they are: owner, mode and the block their home was made in
             userns("sh", "-c", f"chmod 0750 {state}/files/ok/eval-cache && chown 1001:100 {state}/files/ok/eval-cache && echo 7 > {state}/files/ok/.id-base")
             rc3, tree3, err3 = run("fresh")
