@@ -489,7 +489,7 @@ pub fn decide_turn(
     if r.reach
         .map_or(r.stage == Stage::Prepare, |x| x != Reach::Ran)
     {
-        // before its agent ran, a drained turn's tree was neither changed nor pushed: it runs again where it may
+        // its agent never ran, its tree (if made) already on the wip ref: a drained turn runs again where it may
         if r.drained {
             return TurnSettle::Settle(Settle::Drained);
         }

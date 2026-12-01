@@ -385,9 +385,9 @@ Rollback: none; the alert clears once the task is claimed or cancelled.
 
 Fires: at least two tries to push a parked session turn's work from `node` failed within an hour, for 5 minutes
 (`exec_pool_park_push_failures_total`, each slot's exec helper's textfile). The helper keeps trying for 30 minutes (a
-cancelled turn: one more try); a park that never got its push through goes to `needs_review`, a cancelled turn's too,
-and its uncommitted work stays in the slot's dock (`/var/lib/workers/.sessions/dock/<slot>/cur/work`), marked, with the
-slot quarantined.
+cancelled turn: one more try after the cancel); a park that never got its push through goes to `needs_review`, a
+cancelled turn's too, and its uncommitted work stays in the slot's dock
+(`/var/lib/workers/.sessions/dock/<slot>/cur/work`), marked, with the slot quarantined.
 First: on `node`, `journalctl -u 'exec-pool-exec@*' --since -1h | grep -i 'park push'` for the git error; check the
 GitHub sidecar (`dev-env-egress` on acer, its token) and that the repository is still listed for the slots.
 Do not: `exec-pool send` the session before its dock's work is pushed: its next turn clones the remote on any host and

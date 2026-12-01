@@ -225,8 +225,9 @@ that called no subagent.
 **Park** (turn end, timeout, drain, cancel of the turn): after every turn whose prepare steps all ran, its agent reached
 or not (`runner::Reach`, recorded on the result as `reach`: `unmade`, `made` or `ran`; a verdict that saw no run of its
 input, as after a drain in the pause, parks too; one that never reached its agent, herdr down or its prompt refused,
-waits out the push's retries below before it goes back to the queue), the agent having been told on its first turn and
-after every later turn's input to commit and push before it stops or waits (`agent::SESSION_PARK`):
+waits out the push's retries below, then goes back to the queue once its push lands, or to `needs_review` if none does),
+the agent having been told on its first turn and after every later turn's input to commit and push before it stops or
+waits (`agent::SESSION_PARK`):
 1. the transcript is copied out by the guest as its user into the runner's runtime directory (at most 32 MiB);
 2. the helper makes a snapshot tree with git plumbing in a scratch index (`read-tree HEAD`, `add --all`,
    `write-tree`): tracked and untracked files, not ignored ones;
@@ -235,9 +236,9 @@ after every later turn's input to commit and push before it stops or waits (`age
    `refs/pool-wip/<task id>`, replacing the last park's (`+<commit>:refs/pool-wip/<task id>`). An unpushed commit
    is in the snapshot's history, so it comes back too;
 4. the push is tried again with a growing pause for up to 30 minutes (each failure counted,
-   `exec_pool_park_push_failures_total`), after a cancel only once more (`push_again`), never stopped by a drain. A push
-   counts only once a listing from outside the checkout (so its config, which the agent may have changed, does not
-   apply) shows the ref at the pushed commit, or gone after a delete;
+   `exec_pool_park_push_failures_total`), one more try after the first failure a cancel sees, however late
+   (`push_again`), never stopped by a drain. A push counts only once a listing from outside the checkout (so its config,
+   which the agent may have changed, does not apply) shows the ref at the pushed commit, or gone after a delete;
 5. the runner parks with the result, the `CheckpointRef` of where the work is, and the transcript (`transcripts`,
    migration 0017: one row per session, lz4 compressed, at most 32 MiB, never older than the stored epoch). A turn that
    settles instead (a cancel, review, back to the queue) keeps the transcript it took too (`Store::keep_transcript`).
@@ -267,7 +268,9 @@ is not merged in at the resume (the checkout is the park's, so the agent's next 
 untracked nested repository is kept as a gitlink, its files lost, and a file over GitHub's 100 MB limit fails the push. Migration 0017 keeps
 floor 9: until every runner host runs this binary, an older runner that claims a session turn finds no tree for its
 checkpoint and sends the turn to review (no work lost, nothing replayed); this binary reads an older one's checkpoints
-and drops their `hosts`.
+and drops their `hosts`. The result's `reach` (#1079) is additive the same way for a newer runner, but a runner rolled
+back across it cannot parse a result a newer helper wrote: drain the session slots first, or expect turns in flight
+to go to `needs_review`, settled by `exec-pool cancel ID` or a new `exec-pool send`.
 
 Settling a one-shot run (`runner::decide`): a cancel is `cancelled`; a clone or checkout that fails never started the
 task's argv, so the attempt goes back to `queued`. A timeout, a guest that went away, or a missing result (or one for

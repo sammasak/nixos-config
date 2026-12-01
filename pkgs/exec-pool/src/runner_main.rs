@@ -168,9 +168,9 @@ fn main_status(file: &Path) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// Whether a park's push that failed `tries` times tries again by `waited`: within the wait, once more after a cancel.
-const fn push_again(tries: u32, cancelled: bool, waited: Duration) -> bool {
-    waited.as_secs() <= PARK_PUSH_WAIT.as_secs() && (!cancelled || tries < 2)
+/// Whether a park's push tries again by `waited`, after `cancelled` failures under a cancel: one more after the first.
+fn push_again(cancelled: u32, waited: Duration) -> bool {
+    waited <= PARK_PUSH_WAIT && cancelled < 2
 }
 
 /// `reset` unless the slot's dock is marked `stuck`, whose mark is the refusal; a refusal says whether `reset` ran.
@@ -2380,9 +2380,8 @@ impl<'a> Dock<'a> {
     ) -> Result<ParkedAt, String> {
         let t = Instant::now();
         let mut pause = PARK_PUSH_PAUSE;
-        let mut tries = 0_u32;
+        let mut cancelled = 0_u32;
         loop {
-            tries = tries.saturating_add(1);
             let e = match Self::push_once((m, ws, guest), tools, (dir, err)) {
                 Ok(at) => return Ok(at),
                 Err(e) => e,
@@ -2402,11 +2401,10 @@ impl<'a> Dock<'a> {
                     eprintln!("exec-pool-exec: {}: {e}", file.display());
                 }
             }
-            if !push_again(
-                tries,
-                guest.cancel_asked(),
-                t.elapsed().saturating_add(pause),
-            ) {
+            if guest.cancel_asked() {
+                cancelled = cancelled.saturating_add(1);
+            }
+            if !push_again(cancelled, t.elapsed().saturating_add(pause)) {
                 return Err(format!("the park's push: {e}"));
             }
             thread::sleep(pause);
@@ -3201,12 +3199,18 @@ mod tests {
     fn a_cancelled_turns_park_tries_its_push_once_more_and_a_drained_one_until_the_wait_ends() {
         let early = PARK_PUSH_PAUSE;
         assert!(
-            push_again(1, true, early),
-            "a transient failure at a cancel"
+            push_again(1, early),
+            "a transient failure at a cancel, however late"
         );
-        assert!(!push_again(2, true, early));
-        assert!(push_again(9, false, early));
-        assert!(!push_again(1, false, PARK_PUSH_WAIT.saturating_add(early)));
+        assert!(!push_again(2, early));
+        assert!(
+            push_again(0, PARK_PUSH_WAIT),
+            "a drain tries until the wait ends"
+        );
+        assert!(!push_again(
+            0,
+            PARK_PUSH_WAIT.saturating_add(Duration::from_millis(1))
+        ));
     }
 
     #[test]

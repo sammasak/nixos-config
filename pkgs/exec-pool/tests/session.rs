@@ -332,7 +332,7 @@ fn a_turn_reset_after_a_drain_in_its_pause_resumes_its_unpushed_and_uncommitted_
     write(&a.join("src/lib.rs"), "fn uncommitted() {}\n");
     write(&a.join("notes/todo.md"), "untracked\n");
     let (want, head) = (files(&a), git(&a, &["rev-parse", "HEAD"]));
-    let result: ExecResult = serde_json::from_value(serde_json::json!({
+    let mut result: ExecResult = serde_json::from_value(serde_json::json!({
         "schema_version": 1, "attempt_id": "t-1.a", "lease_epoch": 1, "stage": "prepare",
         "exit_code": 0, "timed_out": false, "container_active": true,
         "stdout_tail": "", "stderr_tail": "", "prepare_ms": 1, "run_ms": 1
@@ -344,7 +344,10 @@ fn a_turn_reset_after_a_drain_in_its_pause_resumes_its_unpushed_and_uncommitted_
         git: "git",
         checkout: &checkout,
     };
-    if Reach::of(true, result.stage).parks() {
+    let reach = Reach::of(true, result.stage);
+    result.reach = Some(reach);
+    assert_eq!(reach, Reach::Made, "its tree made, the verdict saw no run");
+    if reach.parks() {
         assert_eq!(park(&ga, &remote, &root.join("i")), Plan::Snapshot);
     }
     fs::remove_dir_all(&a).unwrap();
@@ -371,6 +374,23 @@ fn a_turn_reset_after_a_drain_in_its_pause_resumes_its_unpushed_and_uncommitted_
         TurnSettle::Settle(Settle::NeedsReview),
         "and blocks the session rather than queue it without its work"
     );
-    assert_eq!(unkept.stage, Stage::Prepare);
+    let drained = ExecResult {
+        drained: true,
+        ..unkept
+    };
+    assert_eq!(
+        decide_turn(
+            "t-1.a",
+            1,
+            Some(&ExecResult {
+                unkept: None,
+                ..drained.clone()
+            }),
+            ""
+        ),
+        TurnSettle::Settle(Settle::Drained),
+        "a made turn stopped by a drain runs again from the wip ref"
+    );
+    assert_eq!(drained.stage, Stage::Prepare);
     fs::remove_dir_all(&root).unwrap();
 }
