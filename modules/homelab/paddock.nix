@@ -1,4 +1,4 @@
-# Paddock (sammasak/paddock, the asus/ssd-expert-backing serving branch) as a system service: one GGUF on the GPU
+# Paddock (sammasak/paddock, the integrate/t2-stack serving branch) as a system service: one GGUF on the GPU
 # with its MoE experts pinned in host RAM, an OpenAI-style API on the node address. No API key: the bind is
 # non-loopback, so Paddock would mint one, and the firewall admits only sam.fleet.listeners.paddock-asus's callers
 # (acer's gateway), as for Ollama. The serving recipe: docs/ssd-expert-backing-progress.md on that branch.

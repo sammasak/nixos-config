@@ -456,17 +456,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1795592359,
-        "narHash": "sha256-hvScJr068VxrD3LDlHke28vhHFNkEGA9gb4LT7cwmr4=",
-        "ref": "asus/devshell-driver-lib",
-        "rev": "355df36cc5eceef56e2eb108373162a79b131579",
-        "revCount": 129,
+        "lastModified": 1796124063,
+        "narHash": "sha256-GwCFzip/BgqOi57qy0g1to1vEJCxK0RpZMZ50+1n540=",
+        "ref": "integrate/t2-stack",
+        "rev": "d7ce40f5c9a645d2098294ffd05746cd7fa0e8f4",
+        "revCount": 319,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
-        "ref": "asus/devshell-driver-lib",
-        "rev": "355df36cc5eceef56e2eb108373162a79b131579",
+        "ref": "integrate/t2-stack",
+        "rev": "d7ce40f5c9a645d2098294ffd05746cd7fa0e8f4",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }

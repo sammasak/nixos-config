@@ -45,7 +45,7 @@
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;
     # paddock-serve is the serving branch it builds the runner from (modules/homelab/paddock.nix).
-    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/devshell-driver-lib&rev=355df36cc5eceef56e2eb108373162a79b131579";
+    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=integrate/t2-stack&rev=d7ce40f5c9a645d2098294ffd05746cd7fa0e8f4";
     paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=integrate/t2-stack&rev=d7ce40f5c9a645d2098294ffd05746cd7fa0e8f4";
     paddock-serve.flake = false;
 
