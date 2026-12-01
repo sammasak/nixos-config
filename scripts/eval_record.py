@@ -13,8 +13,12 @@ another nix; a file that does not parse or holds a field in the wrong shape read
 turns every read off (the writers still write), to compare the saving or step around a bad record. A recorded drvPath
 may have been garbage collected since: a reader that builds from it must evaluate again.
 
+A push may also stand on an ancestor (basis): the nearest of the pushed commits not on origin/main whose tree's flake
+show passed, when everything since it only modifies files in UNREAD. Then this tree's flake show is recorded from it.
+
 Usage: eval_record.py tree                 this checkout's tree when it is clean, else exit 1
        eval_record.py flake-show           the recorded output kinds of this checkout's tree, else exit 1
+       eval_record.py basis                that ancestor's commit, this tree's flake show recorded from it, else exit 1
        eval_record.py put TREE [--flake-kinds JSON] [--toplevels FILE]
                                            record them for TREE, if this checkout is still TREE and clean; FILE has
                                            "host drv" lines (the flake check's NIXOS_QA_TOPLEVELS). Never fails."""
@@ -37,6 +41,16 @@ TREE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 DRV = re.compile(r"/nix/store/[0-9a-z]{32}-[^/\s]+\.drv")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 KEEP_DAYS = 30
+# Files `nix flake show` (import-from-derivation off) never reads as text: the flake only copies them as paths or
+# lists them, so modifying one cannot change whether it passes. Adding, deleting or renaming one can (readDir, paths).
+UNREAD = tuple(re.compile(p) for p in (
+    r"(?!modules/|hosts/)[^\n]*\.md",
+    r"devenv\.nix",
+    r"Justfile",
+    r"scripts/[^\n]*\.py",
+    r"pkgs/[^\n]*\.(?:rs|py)",
+))
+BASIS_DEPTH = 50
 
 
 def say(text: str) -> None:
@@ -137,6 +151,50 @@ def baselines(repo: pathlib.Path, hosts: list[str]) -> dict[str, str]:
     return tops if tops and set(hosts) <= set(tops) else {}
 
 
+def unread_only(repo: pathlib.Path, base: str) -> str | None:
+    """None when every change from base to HEAD is a regular file modified in place whose path is in UNREAD; else
+    the first one that is not, as `status path`. -z: a path is taken as git stores it, never quoted."""
+    r = subprocess.run(["git", "-C", str(repo), "diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, "HEAD", "--"],
+                       capture_output=True, check=False)
+    if r.returncode != 0:
+        return "git diff failed"
+    parts = r.stdout.split(b"\0")
+    for meta, raw in zip(parts[0:-1:2], parts[1::2]):
+        fields = meta.decode("ascii", "replace").split()
+        try:
+            path = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return f"? {raw!r}"
+        if (len(fields) != 5 or fields[4] != "M" or fields[0][1:] not in ("100644", "100755")
+                or fields[1] not in ("100644", "100755") or not any(u.fullmatch(path) for u in UNREAD)):
+            return f"{fields[4] if len(fields) == 5 else '?'} {path!r}"
+    return None
+
+
+def basis(repo: pathlib.Path) -> str | None:
+    """The nearest of HEAD's commits not on origin/main (up to BASIS_DEPTH) whose tree has a passed flake show under
+    this nix, when everything since it is unread_only; this tree's flake show is then recorded from it."""
+    if not reading():
+        say("NIXOS_EVAL_RECORD=0: no record read")
+        return None
+    tree = clean_tree(repo)
+    nix = nix_version() if tree else None
+    commits = git(repo, "rev-list", "--topo-order", f"--max-count={BASIS_DEPTH}", "HEAD", "^origin/main", "--")
+    head = (git(repo, "rev-parse", "HEAD") or "").strip()
+    if not tree or not nix or commits is None:
+        return None
+    for commit in (c for c in commits.split() if c != head):
+        rec = load((git(repo, "rev-parse", f"{commit}^{{tree}}") or "").strip(), nix)
+        if rec and rec.get("flake_show") == "ok":
+            why = unread_only(repo, commit)
+            if why:
+                say(f"not since {commit[:8]}, whose flake show passed: {why} changed")
+                return None
+            put(repo, tree, flake_kinds=rec["flake_kinds"])
+            return commit
+    return None
+
+
 def kinds_of(show: str) -> str:
     """`nix flake show --json` output's kinds as `jq -c keys` prints them."""
     return json.dumps(sorted(json.loads(show)), separators=(",", ":"))
@@ -212,6 +270,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("tree")
     sub.add_parser("flake-show")
+    sub.add_parser("basis")
     p = sub.add_parser("put")
     p.add_argument("tree")
     p.add_argument("--flake-kinds")
@@ -223,6 +282,11 @@ def main() -> int:
         if tree:
             print(tree)
         return 0 if tree else 1
+    if a.cmd == "basis":
+        commit = basis(here)
+        if commit:
+            print(commit)
+        return 0 if commit else 1
     if a.cmd == "flake-show":
         kinds = flake_show(here)
         if kinds:

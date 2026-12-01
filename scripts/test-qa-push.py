@@ -9,7 +9,10 @@ its run (seeded: a held lock). nixos:qa's step runner, seeded with two red steps
 scheduled one runs every step and ends red naming each; a step that reads a red probe is skipped, not red. The eval
 record (scripts/eval_record.py): a pushed tree whose flake show passed before under this nix skips the push eval (a
 cached step record, still owed); the push eval and the flake check record a pass on a clean tree, the flake check reads
-it for its flake show (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, corrupt, dirty, failed). A docs push's
+it for its flake show (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, corrupt, dirty, failed). A push whose
+nearest pushed ancestor's flake show passed skips its own when only UNREAD files were modified since, naming that basis
+and recording its tree (seeded: a .nix, an added, deleted or renamed file, a *.md under modules/, a symlink, a newline
+or non-UTF-8 path, no or a failed basis, another nix, NIXOS_EVAL_RECORD=0 evaluate). A docs push's
 doc tests build no whole probe, a section alone is built under the light lock."""
 import json
 import os
@@ -473,6 +476,75 @@ with tempfile.TemporaryDirectory() as t:
                 json.dumps({"tree": tree_rq, "nix": NIXV, "flake_show": "ok", "flake_kinds": "{"})):
         (state / f"{tree_rq}.json").write_text(bad)
         case(f"RC a corrupt record ({bad[:20]!r}) is a miss", rq, "FAST")
+
+    # a basis (scripts/eval_record.py basis): the nearest pushed ancestor whose tree's flake show passed, when everything
+    # since it is a modification in place of a file the flake show never reads (UNREAD); else the push eval runs
+    odd = {"space": "docs/a b.md", "newline": "docs/x\ny.md", "utf8": os.fsdecode(b"docs/\xff.md")}
+    commit({"docs/a.md": "a\n", "scripts/tool.py": "x = 1\n", **{p: "o\n" for p in odd.values()}}, "basis files")
+    (repo / "docs/link.md").symlink_to("a.md")
+    commit({}, "a symlinked doc")
+    nb = 0
+
+    def basis_case(what, act, want, seed_basis=True, rec=None, **extra):
+        """A fresh basis commit (its tree's flake show recorded unless seed_basis is false, or rec as given), then act
+        and a commit: the push of that commit is want, and on a skip its cached record names the basis."""
+        global nb
+        nb += 1
+        # only this case's basis: an earlier case's, further back, would stand or fall on another diff
+        shutil.rmtree(state, ignore_errors=True)
+        b = commit({"flake.nix": f"basis {nb}\n"}, f"basis {nb}")
+        tb = git("rev-parse", "HEAD^{tree}")
+        if rec is not None:
+            state.mkdir(parents=True, exist_ok=True)
+            (state / f"{tb}.json").write_text(json.dumps({"tree": tb, **rec}))
+        elif seed_basis:
+            seed(tb, flake_kinds='["checks"]')
+        act()
+        git("add", "-A")
+        git("commit", "-qm", what[:20])
+        h = git("rev-parse", "HEAD")
+        records.write_text(""), times.write_text("")
+        got, err = gate(h, **extra)
+        step = records.read_text().partition("\n")[0]
+        th = git("rev-parse", "HEAD^{tree}")
+        if want == "PUSHLINTS":
+            written = json.loads((state / f"{th}.json").read_text()) if (state / f"{th}.json").exists() else {}
+            check(got == want and re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=0 wait_seconds=0 result=cached basis={b[:8]} sha={h[:7]}", step)
+                  and f"skipped: {b[:8]} passed it under this nix" in times.read_text()
+                  and written.get("flake_show") == "ok" and written.get("flake_kinds") == '["checks"]',
+                  f"{what}: no push eval, a cached record naming the basis {b[:8]}, this tree recorded from it ({got}, {step!r}, {written})")
+        else:
+            named = f"not since {b[:8]}, whose flake show passed" in err
+            check(got == want and "result=pass" in step and "basis=" not in step and named == (seed_basis and rec is None and "NIXOS_EVAL_RECORD" not in extra),
+                  f"{what}: {want}, the push eval runs, {'naming what changed since the basis' if named else 'no basis found'} ({got}, {step!r}; {err.strip()[-300:]})")
+        return h
+
+    def edit(path, text="changed\n"):
+        return lambda: (repo / path).write_text(text)
+
+    basis_case("BM a modified top-level and docs/ *.md since a passed ancestor", lambda: (edit("docs/a.md")(), edit("NOTES.md")()), "PUSHLINTS")
+    h = git("rev-parse", "HEAD")
+    commit({"docs/a.md": "again\n"}, "chained")
+    records.write_text("")
+    got, _ = gate(git("rev-parse", "HEAD"))
+    check(got == "PUSHLINTS" and f" basis={h[:8]} " in records.read_text(),
+          f"BC the next push chains from the skipped one's tree record ({got}, {records.read_text()!r})")
+    basis_case("BP a modified scripts/*.py", edit("scripts/tool.py", "x = 2\n"), "PUSHLINTS")
+    basis_case("BS a modified path with a space", edit(odd["space"]), "PUSHLINTS")
+    basis_case("BN a modified .nix", edit("flake.nix", "other\n"), "FAST")
+    basis_case("BA an added .md", edit("docs/new-doc.md"), "FAST")
+    basis_case("BD a deleted allow-listed .md", lambda: (repo / "NOTES.md").unlink(), "FAST")
+    basis_case("BR a renamed allow-listed .md", lambda: (repo / "docs/a.md").rename(repo / "docs/a-moved.md"), "FAST")
+    basis_case("BU a modified *.md under modules/", edit("modules/x/notes.md"), "FAST")
+    basis_case("BL a modified symlinked .md", lambda: ((repo / "docs/link.md").unlink(), (repo / "docs/link.md").symlink_to("../NOTES.md")), "FAST")
+    basis_case("BW a modified path with a newline", edit(odd["newline"]), "FAST")
+    basis_case("BX a modified non-UTF-8 path", edit(odd["utf8"]), "FAST")
+    basis_case("B0 no passed ancestor", edit("docs/a.md", "none\n"), "FAST", seed_basis=False)
+    basis_case("BF an ancestor record without a passed flake show is no basis", edit("docs/a.md", "f\n"), "FAST",
+               rec={"nix": NIXV, "toplevel": {"lenovo": "/nix/store/" + "a" * 32 + "-nixos-system-lenovo.drv"}})
+    basis_case("BV an ancestor record of another nix is no basis", edit("docs/a.md", "v\n"), "FAST",
+               rec={"nix": "nix (Nix) 9.9", "flake_show": "ok", "flake_kinds": "[]"})
+    basis_case("BO NIXOS_EVAL_RECORD=0 reads no basis", edit("docs/a.md", "o\n"), "FAST", NIXOS_EVAL_RECORD="0")
 
     # a hook built before the pushed tree's devenv files changed (a shell entered before a merge) is refused before
     # any gate, lints-only and green paths included; it records nothing

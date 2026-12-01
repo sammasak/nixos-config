@@ -1678,15 +1678,21 @@ let
           mapfile -d "" -t pkg_dirs < <(git diff -z --no-renames --name-only "$base" HEAD -- pkgs/ | grep -zoE '^pkgs/[^/]+/' | sort -zu || true)
           [ "''${#pkg_dirs[@]}" -eq 0 ] || ${lib.getExe pkgsRuffLint} "''${pkg_dirs[@]}"
         fi
-        # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again
+        # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again, nor one
+        # whose pushed ancestor's did when since then only files the flake show never reads were modified (its UNREAD)
+        basis=
         if ${lib.getExe evalRecord} flake-show >/dev/null; then
           r=cached light_run=0 light_wait=0
           echo "nixos-qa: ${pushEval.name} skipped: tree $(git rev-parse --short=12 'HEAD^{tree}') passed it before under this nix (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
+        elif basis=$(${lib.getExe evalRecord} basis); then
+          r=cached light_run=0 light_wait=0
+          echo "nixos-qa: ${pushEval.name} skipped: ''${basis:0:8} passed it under this nix and since then only files it never reads were modified (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
         else
+          basis=
           if light_held ${lib.getExe pushEval}; then r=pass; else r=fail; fi
           echo "nixos-qa: ${pushEval.name} took $light_run s, after $light_wait s waiting for light-work.lock" | tee -a "$gitdir/nixos-qa-times"
         fi
-        ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r sha="$(git rev-parse --short HEAD)"
+        ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r ''${basis:+"basis=''${basis:0:8}"} sha="$(git rev-parse --short HEAD)"
         [ "$r" != fail ] || { echo "nixos-qa: ${pushEval.name} failed for $(git rev-parse HEAD)" >&2; exit 1; }
         changed=
         [ -z "$base" ] || changed=$(git diff --no-renames --name-only "$base" HEAD --)
