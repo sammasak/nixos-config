@@ -37,7 +37,7 @@ let
   mayOpen = lib.filter (p: p.host == null || p.host == host) public;
   lanOpen = map (
     p: rules "public ${toString p.port}" [ config.sam.fleet.lanCidr ] [ p.port ] p.proto
-  ) config.sam.firewall.lanPorts;
+  ) (lib.unique config.sam.firewall.lanPorts);
   unlisted = lib.filter (
     o: !lib.any (p: p.lan && p.port == o.port && p.proto == o.proto) mayOpen
   ) config.sam.firewall.lanPorts;
@@ -161,13 +161,13 @@ in
       hostName = profile.hostname;
       networkmanager.enable = true;
 
-      # Baseline firewall for EVERY host: SSH, the sam.fleet listeners it serves, then its lanPorts. A port open to
+      # Baseline firewall for EVERY host: its lanPorts, SSH, then the sam.fleet listeners it serves. A port open to
       # any source is a public entry there (edge.nix opens its own), so a laptop running none is SSH-only.
       #
       # Break-glass if a rule here is ever wrong: the console.
       firewall = lib.mkMerge (
         [ { enable = true; } ]
-        ++ map (r: { inherit (r) extraInputRules extraCommands; }) ([ sshRules ] ++ served ++ lanOpen)
+        ++ map (r: { inherit (r) extraInputRules extraCommands; }) (lanOpen ++ [ sshRules ] ++ served)
       );
     };
 
