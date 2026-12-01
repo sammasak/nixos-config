@@ -563,6 +563,130 @@ let
       };
     };
 
+    power-roles = {
+      hosts = lib.mapAttrs (
+        _:
+        { config, ... }:
+        let
+          tuning = config.systemd.services.cpu-power-tuning or null;
+        in
+        {
+          inherit (config.sam.profile) roles;
+          noSuspend = config.sam.noSuspend.enable;
+          sleep = config.environment.etc."systemd/sleep.conf".text;
+          watchdog = {
+            runtime = config.systemd.settings.Manager.RuntimeWatchdogSec or null;
+            reboot = config.systemd.settings.Manager.RebootWatchdogSec or null;
+          };
+          desktop = config.sam.desktop.enable;
+          nmApplet = config.programs.nm-applet.enable;
+          powerProfiles = config.services.power-profiles-daemon.enable;
+          upower = config.services.upower.enable;
+          homeWifi = config.networking.networkmanager.ensureProfiles.profiles ? home-wifi;
+          thermal = {
+            inherit (config.sam.thermal) enable platform energyPerformancePreference;
+            thermald = config.services.thermald.enable;
+            thinkfan = config.services.thinkfan.enable;
+            tuning = if tuning == null then null else { inherit (tuning) wantedBy script; };
+          };
+          failing = failing config;
+        }
+      ) hosts;
+      seeded = {
+        service = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-hook = {
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        wrappedTimer = failing (
+          extend "acer-swift" [
+            (
+              { lib, ... }:
+              {
+                systemd.timers.resume-timer = lib.mkIf true {
+                  wantedBy = lib.mkAfter [ "hibernate.target" ];
+                  timerConfig.OnActiveSec = "1";
+                };
+              }
+            )
+          ]
+        );
+        targetWants = failing (
+          extend "msi-ms7758" [ { systemd.targets.suspend.wants = [ "resume-want.service" ]; } ]
+        );
+        resumeCommands = failing (extend "black-pi" [ { powerManagement.resumeCommands = "true"; } ]);
+        upstreamHookTouched = failing (
+          extend "lenovo" [ { systemd.services.thinkfan-sleep.serviceConfig.Nice = 1; } ]
+        );
+        upstreamResume = failing (
+          extend "black-pi" [
+            (
+              { modulesPath, ... }:
+              {
+                _file = "${modulesPath}/services/hardware/seeded-upstream.nix";
+                powerManagement.resumeCommands = "true";
+              }
+            )
+          ]
+        );
+        unitsEdge = failing (
+          extend "acer-swift" [
+            {
+              systemd.units."resume-unit.service" = {
+                text = "";
+                wantedBy = [ "suspend-then-hibernate.target" ];
+              };
+            }
+          ]
+        );
+        targetHook = failing (
+          extend "asus-b460m" [ { systemd.targets.resume-sync.wantedBy = [ "sleep.target" ]; } ]
+        );
+        mountHook = failing (
+          extend "black-pi" [
+            {
+              systemd.mounts = [
+                {
+                  what = "tmpfs";
+                  where = "/run/resume-seed";
+                  type = "tmpfs";
+                  wantedBy = [ "hibernate.target" ];
+                }
+              ];
+            }
+          ]
+        );
+        mountWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.automounts = [
+                  {
+                    where = "/run/resume-wrapped";
+                    wantedBy = lib.mkAfter [ "suspend.target" ];
+                  }
+                ];
+              }
+            )
+          ]
+        );
+        sleepDir = failing (extend "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]);
+        sleepScript = failing (
+          extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
+        );
+        shutdownHook = failing (extend "black-pi" [ { powerManagement.powerDownCommands = "true"; } ]);
+        thermalSleeps = failing (
+          extend "acer-swift" [ ({ lib, ... }: { sam.noSuspend.enable = lib.mkForce false; }) ]
+        );
+      };
+    };
+
     # lenovo's AdGuard (modules/homelab/adguardhome.nix, nixos-config#503): what it answers the LAN from, and the seeds
     adguard-dns = {
       hostsfile = lenovo.services.adguardhome.settings.dns.hostsfile_enabled or null;

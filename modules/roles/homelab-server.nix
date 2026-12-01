@@ -2,7 +2,6 @@
 {
   imports = [
     ./base.nix
-    ../core/no-suspend.nix
     ../homelab/adguardhome.nix
     ../homelab/acme.nix
     ../homelab/tailscale.nix
@@ -10,6 +9,11 @@
     ../homelab/cluster-watchdog.nix
     ../homelab/nixos-rebuild-trigger
   ];
+
+  sam = {
+    noSuspend.enable = true;
+    hangWatchdog.enable = true;
+  };
 
   homelab = {
     dns = {
@@ -23,6 +27,4 @@
     # See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md
     nixosRebuildTrigger.enable = true;
   };
-
-  sam.hangWatchdog.enable = true;
 }

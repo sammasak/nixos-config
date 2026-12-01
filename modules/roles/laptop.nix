@@ -1,20 +1,12 @@
 { config, ... }:
 {
-  imports = [
-    ../core/wifi.nix
-    ../hardware/thermal.nix
-  ];
+  imports = [ ../core/wifi.nix ];
 
   programs.nm-applet.enable = config.sam.desktop.enable;
-  hardware.acpilight.enable = config.sam.desktop.enable;
+  sam.thermal.enable = true;
 
   services = {
     power-profiles-daemon.enable = true;
     upower.enable = true;
-    libinput.touchpad = {
-      tapping = true;
-      naturalScrolling = true;
-      disableWhileTyping = true;
-    };
   };
 }

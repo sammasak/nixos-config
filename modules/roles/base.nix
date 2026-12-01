@@ -17,9 +17,12 @@
     ../core/resource-hygiene.nix
     ../core/kernel-hardening.nix
     ../core/memory-budget.nix
+    ../core/hang-watchdog.nix
+    ../core/no-suspend.nix
     ../core/store-cache.nix
     ../core/store-upload.nix
     ../core/deploy-target.nix
+    ../hardware/thermal.nix
     ../homelab/native-otel-relay.nix
     ../themes/Catppuccin
   ];

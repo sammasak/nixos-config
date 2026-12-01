@@ -965,6 +965,16 @@ let
         ${pkgs.python3}/bin/python scripts/test-dual-boot.py
       '';
 
+  powerRolesTest =
+    gate "power-roles-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-power-roles.py
+      '';
+
   rgbOffTest =
     gate "rgb-off-test"
       (with pkgs; [
@@ -1293,6 +1303,7 @@ let
     llmBenchTest
     localLaneTest
     dualBootTest
+    powerRolesTest
     rgbOffTest
     knownHostsTest
     adguardDnsTest
@@ -2002,6 +2013,8 @@ in
       task "The local-model lane's task gate (#807): a good result passes; a weakened check, a file out of scope, a check still failing, a long diff and a reviewer's refusal fail" localLaneTest;
     "nixos:dual-boot-test" =
       task "msi and asus GRUB from windows-dual-boot.nix: the Windows entry chainloads bootmgfw.efi, the ESP is a vfat mount, the seeded ESP breaks fail" dualBootTest;
+    "nixos:power-roles-test" =
+      task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
     "nixos:rgb-off-test" =
       task "asus's rgb-off unit: every device OpenRGB 1.0 detects there set to black in a mode it has, a missing device or a refused mode logged per device" rgbOffTest;
     "nixos:coordinator-test" =
