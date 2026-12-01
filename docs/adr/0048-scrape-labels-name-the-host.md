@@ -1,4 +1,4 @@
-# 0047: Scrape labels name the host
+# 0048: Scrape labels name the host
 
 ## Context
 

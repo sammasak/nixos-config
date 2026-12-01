@@ -1,4 +1,4 @@
-# 0045: Prometheus's whole configuration is one text
+# 0046: Prometheus's whole configuration is one text
 
 ## Context
 

@@ -1,4 +1,4 @@
-# 0051: The blackbox exporter logs at warn
+# 0052: The blackbox exporter logs at warn
 
 ## Context
 

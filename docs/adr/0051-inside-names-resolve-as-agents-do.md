@@ -1,4 +1,4 @@
-# 0050: Inside names resolve as agents do, and not outside
+# 0051: Inside names resolve as agents do, and not outside
 
 ## Context
 

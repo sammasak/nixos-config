@@ -1,4 +1,4 @@
-# 0061: The specific alert inhibits the generic one
+# 0062: The specific alert inhibits the generic one
 
 ## Context
 

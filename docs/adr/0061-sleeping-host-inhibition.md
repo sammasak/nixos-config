@@ -1,4 +1,4 @@
-# 0060: A sleeping host's planned power-off pages nothing
+# 0061: A sleeping host's planned power-off pages nothing
 
 ## Context
 

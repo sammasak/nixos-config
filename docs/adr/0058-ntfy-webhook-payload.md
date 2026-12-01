@@ -1,9 +1,10 @@
-# 0057: Alerts reach ntfy as a JSON publish
+# 0058: Alerts reach ntfy as a JSON publish
 
 ## Context
 
 Alertmanager (0.33.1, template.DeepCopyWithTemplate) parses each rendered webhook string as YAML and sends what that
-yields unless it is a string: "[WARNING] X" becomes a list and "Disk full:\nQuery: q" an object, which ntfy refuses.
+yields unless it is a string, which is what lets the template write tags as "[a, b]" and priority as "3" and have them
+sent as a list and an int; but "[WARNING] X" becomes a list and "Disk full:\nQuery: q" an object, which ntfy refuses.
 ntfy's root URL takes a JSON publish (https://docs.ntfy.sh/publish/#publish-as-json) and admits any LAN source without
 credentials.
 
@@ -15,4 +16,4 @@ ntfy's 4096-byte limit holds only for mostly ASCII text. An empty link renders a
 
 ## Consequence
 
-Every alert reaches the phone as text; a long non-ASCII message becomes a refused attachment.
+Every alert that pages arrives as text; a long non-ASCII message becomes a refused attachment.

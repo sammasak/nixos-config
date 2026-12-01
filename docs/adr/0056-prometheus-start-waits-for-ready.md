@@ -1,4 +1,4 @@
-# 0055: Prometheus's start waits for /-/ready
+# 0056: Prometheus's start waits for /-/ready
 
 ## Context
 

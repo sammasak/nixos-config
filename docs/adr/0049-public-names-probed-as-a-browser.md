@@ -1,4 +1,4 @@
-# 0048: Public names are probed as a browser reaches them
+# 0049: Public names are probed as a browser reaches them
 
 ## Context
 

@@ -1,4 +1,4 @@
-# 0046: Rule files are plain store files
+# 0047: Rule files are plain store files
 
 ## Context
 

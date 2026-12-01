@@ -1,4 +1,4 @@
-# 0062: node-exporter listens on the fleet address
+# 0063: node-exporter listens on the fleet address
 
 ## Context
 
