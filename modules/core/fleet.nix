@@ -128,6 +128,20 @@ let
     };
   };
   edge = "acer-swift";
+  sunshineOffsets = {
+    tcp = [
+      (-5)
+      0
+      21
+    ];
+    udp = [
+      9
+      10
+      11
+      13
+      21
+    ];
+  };
   # black-pi's Prometheus scrapes every host's node-exporter, and nvidia-gpu where sam.fleet says gpu
   scraped =
     name: port: only:
@@ -153,7 +167,7 @@ in
         hosts = mkOption {
           description = "The fleet's hosts, keyed by networking.hostName (not the flake attribute).";
           type = types.attrsOf (
-            types.submodule {
+            types.submodule (host: {
               options = {
                 address = mkOption {
                   type = ipv4;
@@ -231,10 +245,43 @@ in
                 sunshine = mkOption {
                   type = types.nullOr types.port;
                   default = null;
-                  description = "Sunshine's base port where the host streams to Moonlight clients (services.sunshine.settings.port, modules/specialisations/gaming.nix). Its stream ports become lan public entries: base -5, +0 and +21 over TCP, +9, +10, +11, +13 and +21 over UDP (https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html#port). The web UI (base +1) is left out: it sets the password and pairs clients, reached through an SSH tunnel. null: the host streams nothing.";
+                  description = "Sunshine's base port where the host streams to Moonlight clients (services.sunshine.settings.port, modules/specialisations/gaming.nix); its stream ports are sunshinePorts. null: the host streams nothing.";
+                };
+                sunshinePorts = mkOption {
+                  type = types.listOf (
+                    types.submodule {
+                      options = {
+                        port = mkOption {
+                          type = types.port;
+                          description = "A stream port.";
+                        };
+                        proto = mkOption {
+                          type = types.enum [
+                            "tcp"
+                            "udp"
+                          ];
+                          description = "Its protocol.";
+                        };
+                      };
+                    }
+                  );
+                  readOnly = true;
+                  default = lib.optionals (host.config.sunshine != null) (
+                    lib.concatLists (
+                      lib.mapAttrsToList (
+                        proto:
+                        map (offset: {
+                          port = host.config.sunshine + offset;
+                          inherit proto;
+                        })
+                      ) sunshineOffsets
+                    )
+                  );
+                  defaultText = lib.literalMD "the stream ports of `sunshine`, none when it is null";
+                  description = "Sunshine's stream ports for the base port `sunshine`: base -5, +0 and +21 over TCP, +9, +10, +11, +13 and +21 over UDP (https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html#port); derived, not set. Each is a lan public entry, and the gaming boot entry admits exactly these (sam.firewall.lanPorts). The web UI (base +1) is left out: it sets the password and pairs clients, reached through an SSH tunnel.";
                 };
               };
-            }
+            })
           );
         };
         night = mkOption {
@@ -353,11 +400,20 @@ in
       outside = lib.filter (a: !inside lanCidr a) ([ gateway ] ++ addresses);
       shared = lib.filter (a: lib.count (b: b == a) addresses > 1) (lib.unique addresses);
       socket = e: "${e.host}:${toString e.port}/${e.proto}";
-      endpoints = lib.mapAttrs (_: socket) (
-        config.sam.fleet.listeners // { inherit (config.sam.fleet) ntfy; }
+      endpoints =
+        lib.mapAttrsToList (name: e: {
+          inherit name;
+          socket = socket e;
+        }) config.sam.fleet.listeners
+        ++ [
+          {
+            name = "ntfy";
+            socket = socket config.sam.fleet.ntfy;
+          }
+        ];
+      doubled = map (e: "${e.name} on ${e.socket}") (
+        lib.filter (e: lib.count (o: o.socket == e.socket) endpoints > 1) endpoints
       );
-      sockets = lib.attrValues endpoints;
-      doubled = lib.filterAttrs (_: s: lib.count (b: b == s) sockets > 1) endpoints;
       misnamed = lib.attrNames (
         lib.filterAttrs (
           n: h: h.storeCacheKey != null && !lib.hasPrefix "${n}-store-1:" h.storeCacheKey
@@ -380,9 +436,12 @@ in
         } listed more than once across the hosts' address, extraAddresses and the gateway: each source-scoped rule would admit the wrong host.";
       }
       {
-        assertion = doubled == { };
+        assertion = doubled == [ ] && !(config.sam.fleet.listeners ? ntfy);
         message = "sam.fleet: ${
-          lib.concatStringsSep ", " (lib.mapAttrsToList (n: s: "${n} on ${s}") doubled)
+          lib.concatStringsSep ", " (
+            doubled
+            ++ lib.optional (config.sam.fleet.listeners ? ntfy) "a listener named ntfy beside sam.fleet.ntfy"
+          )
         }: two endpoints on one host, port and protocol; each listener's rule and inside name must name one service.";
       }
       {
@@ -517,7 +576,7 @@ in
           port = 5000;
           from = lib.remove h (lib.attrNames hosts);
         }
-      ) (lib.attrNames (lib.filterAttrs (_: h: h ? storeCacheKey) hosts))
+      ) (lib.attrNames (lib.filterAttrs (_: h: h.storeCacheKey != null) config.sam.fleet.hosts))
     );
     public = [
       {
@@ -580,35 +639,14 @@ in
     # Moonlight runs on the TV and on laptops, which are no fleet hosts: the LAN, with Sunshine's pairing PIN
     ++ lib.concatLists (
       lib.mapAttrsToList (
-        h: base:
-        lib.concatLists (
-          lib.mapAttrsToList
-            (
-              proto:
-              map (offset: {
-                host = h;
-                port = base + offset;
-                inherit proto;
-                lan = true;
-                why = "Sunshine's stream ports, served in the gaming boot entry only (specialisations/gaming.nix).";
-              })
-            )
-            {
-              tcp = [
-                (-5)
-                0
-                21
-              ];
-              udp = [
-                9
-                10
-                11
-                13
-                21
-              ];
-            }
-        )
-      ) (lib.mapAttrs (_: h: h.sunshine) (lib.filterAttrs (_: h: h ? sunshine) hosts))
+        h: v:
+        map (s: {
+          host = h;
+          inherit (s) port proto;
+          lan = true;
+          why = "Sunshine's stream ports, served in the gaming boot entry only (specialisations/gaming.nix).";
+        }) v.sunshinePorts
+      ) config.sam.fleet.hosts
     );
   };
 }

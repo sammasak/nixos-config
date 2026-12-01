@@ -273,7 +273,8 @@ CET); every goals.md push in between was refused by the pre-push hook.
 | nixos-flake-check | 14.7 mean, 64.6 worst (to 26 Nov) | #795, #787, #931, #828, #856 | every check and x86 host |
 | workers-eval-test | 2.1 mean | #781, #736, #914 | gate probe, `modules/workers/` |
 | seventh-host-test | 3.2 mean | #885 | hosts.nix, fleet.nix, every host |
-| test-fleet-contract | under 1 with a realized probe | #947, #974 | probe, fleet.nix, journal fixtures |
+| fleet-types, fleet-gaming checks (PR 1132) | fleet-types 0.1 (fleet.nix alone); fleet-gaming 0.2 cached, about 2 cold (asus evaluated) | PR 1132's explicit-null derivation (review round 1) | fleet.nix; asus's gaming entry |
+| test-fleet-contract | under 1 with a realized probe; 3.6 on PR 1132's head | #947, #974, PR 1132 (a Loki port literal in a check seed; its own missing import) | probe, fleet.nix, journal fixtures; since PR 1132 also the listener address:port scan of every tracked file, which left the lints lane, so a docs-only push no longer runs it and the scheduled gate catches such a doc |
 | scorecard-test | 1.5 to 6.8 | #942 | `pkgs/scorecard/`, module sources |
 | `nix build .#exec-pool` | 6 to 14 | #935 | `pkgs/exec-pool/` |
 | shunt-metrics-test | 0.5 | df0f5007 (#759) | probe, `scripts/shunt-metrics.py` |

@@ -6,12 +6,14 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) public;
   inherit (config.sam.gaming) streaming;
   host = config.networking.hostName;
-  base = (config.sam.fleet.hosts.${host} or { sunshine = null; }).sunshine;
-  # this host's LAN-scoped public entries (modules/core/fleet.nix)
-  stream = lib.filter (p: p.host == host && p.lan && p.port != null) public;
+  fleetHost =
+    config.sam.fleet.hosts.${host} or {
+      sunshine = null;
+      sunshinePorts = [ ];
+    };
+  base = fleetHost.sunshine;
 in
 {
   imports = [ ./desktop.nix ];
@@ -94,7 +96,7 @@ in
         user = config.sam.profile.username;
       };
 
-      sam.firewall.lanPorts = map (p: { inherit (p) proto port; }) stream;
+      sam.firewall.lanPorts = map (p: { inherit (p) proto port; }) fleetHost.sunshinePorts;
     })
   ];
 }

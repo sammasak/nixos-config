@@ -61,9 +61,10 @@ def literals(files):
     return found
 
 
-tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files"], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
-files = [(p, (ROOT / p).read_text(errors="ignore")) for p in tracked
-         if not p.endswith(".md") and p != "flake.lock" and (ROOT / p).is_file()]
+tracked = [p for p in subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, stdout=subprocess.PIPE,
+                                     text=True).stdout.split("\0") if p]
+every = [(p, (ROOT / p).read_text(errors="ignore")) for p in tracked if (ROOT / p).is_file()]
+files = [(p, t) for p, t in every if not p.endswith(".md") and p != "flake.lock"]
 check(len(files) > 100 and any(p == "modules/core/fleet.nix" for p, _ in files), f"the tracked tree is read ({len(files)} files)")
 defined = [p for p, t in files if p == "modules/core/fleet.nix" for port in ports.values() if f"port = {port};" in t]
 check(len(defined) == 2, "modules/core/fleet.nix defines both ports")
@@ -99,7 +100,6 @@ def pair_literals(files, table):
 
 table = {p["literal"]: p["name"] for p in P["pairs"]}
 check(len(table) >= 10 and all(".fleet." in n for n in table.values()), f"the evaluated listener pairs are read ({len(table)})")
-every = [(p, (ROOT / p).read_text(errors="ignore")) for p in tracked if (ROOT / p).is_file()]
 named = pair_literals(every, table)
 check(named == [], "no tracked file names a listener by its address:port: "
       + "; ".join(f"{p}:{n} names {lit}, use its inside name {name}" for p, n, lit, name in named))

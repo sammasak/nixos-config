@@ -150,7 +150,7 @@ def derived(P):
             SEED in s["fleet"]["lokiFrom"] and s["fleet"]["lokiPort"] in admitted(pi["firewall"], [ADDR]),
             admitted(pi["firewall"], [ADDR])),
         "store-cache caller (each cache's firewall)": (
-            len(caches) >= 4 and all(5000 in admitted(P[h]["firewall"], [ADDR]) for h in caches),
+            len(caches) >= 4 and all(s["fleet"]["storeCachePorts"][h] in admitted(P[h]["firewall"], [ADDR]) for h in caches),
             {h: admitted(P[h]["firewall"], [ADDR]) for h in caches}),
         "not a store cache, nor any cache's substituter": (
             not s["storeCache"] and not any(ADDR in u for p in P.values() for u in p["substituters"]),

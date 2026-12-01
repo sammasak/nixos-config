@@ -208,7 +208,7 @@
   "modules/roles/rf-lab.nix": 8,
   "modules/roles/runtime-host.nix": 11,
   "modules/specialisations/desktop.nix": 2,
-  "modules/specialisations/gaming.nix": 15,
+  "modules/specialisations/gaming.nix": 14,
   "pkgs/alert-investigations/alert_investigations.py": 12,
   "pkgs/alert-investigations/package.nix": 2,
   "pkgs/default.nix": 1,

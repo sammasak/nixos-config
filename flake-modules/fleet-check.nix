@@ -1,29 +1,34 @@
 { config, lib, ... }:
 let
-  asus = config.flake.nixosConfigurations.asus-b460m;
-  gaming =
-    streaming:
-    map (a: a.message) (
-      lib.filter (a: !a.assertion)
-        (asus.extendModules {
-          modules = [ { specialisation.gaming.configuration.sam.gaming.streaming = lib.mkForce streaming; } ];
-        }).config.specialisation.gaming.configuration.assertions
-    );
   fleetModule = ../modules/core/fleet.nix;
+  patched =
+    patch: args:
+    let
+      m = import fleetModule args;
+    in
+    m // { config = lib.recursiveUpdate m.config { sam.fleet = patch; }; };
   eval =
     patch:
     (lib.evalModules {
       modules = [
         { options.assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; }; }
-        (
-          args:
-          let
-            m = import fleetModule args;
-          in
-          m // { config = lib.recursiveUpdate m.config { sam.fleet = patch; }; }
-        )
+        (patched patch)
       ];
     }).config;
+  gaming =
+    streaming: patch:
+    map (a: a.message) (
+      lib.filter (a: !a.assertion)
+        (config.flake.nixosConfigurations.asus-b460m.extendModules {
+          modules = [
+            {
+              disabledModules = [ fleetModule ];
+              imports = [ (patched patch) ];
+              specialisation.gaming.configuration.sam.gaming.streaming = lib.mkForce streaming;
+            }
+          ];
+        }).config.specialisation.gaming.configuration.assertions
+    );
   failing = patch: map (a: a.message) (lib.filter (a: !a.assertion) (eval patch).assertions);
   rejected = patch: !(builtins.tryEval (builtins.deepSeq (eval patch).sam.fleet true)).success;
   expect = name: ok: lib.assertMsg ok "fleet-check: ${name}";
@@ -91,9 +96,28 @@ in
           listeners.extra = { inherit (grafana) host port; };
         })
       );
-      assert expect "asus's gaming entry fails as written ${toString (gaming true)}" (gaming true == [ ]);
+      assert expect "an explicit null storeCacheKey still derives a store-cache listener" (
+        !(eval { hosts.msi-ms7758.storeCacheKey = null; }).sam.fleet.listeners ? store-cache-msi-ms7758
+      );
+      assert expect "an explicit null sunshine still derives stream ports" (
+        !lib.any (p: p.host == "asus-b460m" && p.lan)
+          (eval { hosts.asus-b460m.sunshine = null; }).sam.fleet.public
+      );
+      "ok"
+    );
+  x86Checks.fleet-gaming =
+    { pkgs, ... }:
+    pkgs.writeText "fleet-gaming" (
+      assert expect "asus's gaming entry fails as written ${toString (gaming true { })}" (
+        gaming true { } == [ ]
+      );
       assert expect "asus's gaming entry without streaming passes with its sunshine port set" (
-        lib.any (lib.hasInfix "sam.fleet.hosts.asus-b460m.sunshine must be null") (gaming false)
+        lib.any (lib.hasInfix "sam.fleet.hosts.asus-b460m.sunshine must be null") (gaming false { })
+      );
+      assert expect "asus's gaming entry streaming with no sunshine port passes" (
+        lib.any (lib.hasInfix "sam.fleet.hosts.asus-b460m.sunshine must be Sunshine's base port") (
+          gaming true { hosts.asus-b460m.sunshine = null; }
+        )
       );
       "ok"
     );
