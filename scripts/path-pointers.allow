@@ -19,10 +19,11 @@ docs/pi.md docs/pi-bench.md
 scripts/test-alloy-otlp-sanitizer.sh scripts/test-native-otlp-sanitizer.sh
 # sammasak/paddock, the asus/ssd-expert-backing branch
 modules/homelab/paddock.nix docs/ssd-expert-backing-progress.md
-# upstream sources (authentik, open-webui)
+# upstream sources (authentik, open-webui, nixpkgs)
 modules/homelab/authentik.nix ./authentik/lib/default.yml
 modules/homelab/authentik.nix ./lifecycle/gunicorn.conf.py
 modules/homelab/open-webui.nix backend/open_webui/__init__.py
+docs/adr/0069-tailscale-autoconnect.md nixos/modules/services/networking/tailscale.nix
 # devenv's per-checkout local overrides: untracked by design (.gitignore), hashed when present (devenv.nix builtFrom)
 devenv.nix ./devenv.local.nix
 devenv.nix ./devenv.local.yaml
