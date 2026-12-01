@@ -9,12 +9,18 @@ its run (seeded: a held lock). nixos:qa's step runner, seeded with two red steps
 scheduled one runs every step and ends red naming each; a step that reads a red probe is skipped, not red. The eval
 record (scripts/eval_record.py): a pushed tree whose flake show passed before under this nix skips the push eval (a
 cached step record, still owed); the push eval and the flake check record a pass on a clean tree, the flake check reads
-it for its flake show (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, corrupt, dirty, failed). A docs push's
+it for its flake show (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, corrupt, dirty, failed). A push whose
+nearest pushed ancestor's flake show passed skips its own when only UNREAD files were modified since, naming that basis
+and recording its tree as inferred (basis= on its step and owed records), which flake-show does not take, and never
+over a tree already evaluated (seeded: a .nix, also through a merge from main, an
+added, deleted or renamed file, a *.md under modules/, a symlink, a newline or non-UTF-8 path, no or a failed basis,
+another nix, NIXOS_EVAL_RECORD=0 evaluate). A docs push's
 doc tests build no whole probe, a section alone is built under the light lock."""
 import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -135,6 +141,9 @@ with tempfile.TemporaryDirectory() as t:
         return _verdict(seen).replace("RUFF", ruff[0]) if ruff else _verdict(seen)
 
     def _verdict(seen):
+        if "DOCTESTS" in seen and seen[0] == "PUSHLINTS":
+            i = seen.index("DOCTESTS")
+            return _verdict(seen[:i]) + "+" + " ".join(seen[i + 1:])
         return ("FULL" if "FULL" in seen else "LINTS" if seen == ["LINTS"] else "FAST" if seen == ["PUSHLINTS", "EVAL"]
                 else "FAST+RUFF" if seen == ["PUSHLINTS", "RUFF", "EVAL"] else "PUSHLINTS+RUFF" if seen == ["PUSHLINTS", "RUFF"]
                 else "PUSHLINTS" if seen == ["PUSHLINTS"] else "LINTS+" + " ".join(seen[2:]) if seen[:2] == ["LINTS", "DOCTESTS"] else f"?{seen}")
@@ -189,10 +198,11 @@ with tempfile.TemporaryDirectory() as t:
     case("C message amended, same tree", git("rev-parse", "HEAD"), "LINTS")
     case("D a docs-only commit on top of the green tree", commit({"docs/a.md": "a2\n"}, "docs"), "LINTS")
     e = commit({"docs/keys.md": "k2\n"}, "a doc a test reads")
-    case("E a doc that scripts/test-keys.py names, on top of a green tree", e, "FAST")
+    case("E a doc that scripts/test-keys.py names, on top of a green tree: the fast set and that test", e,
+         "FAST+--unrun-owed scripts/test-keys.py")
     greened(e)
     case("E2 that commit once green", e, "LINTS")
-    case("F another code change", commit({"flake.nix": "3\n"}, "code 2"), "FAST")
+    case("F another code change, the doc as on origin/main", commit({"flake.nix": "3\n", "docs/keys.md": "k\n"}, "code 2"), "FAST")
     g = commit({"modules/x/notes.md": "n2\n"}, "nested md")
     case("G a nested *.md on top of a green tree", g, "FAST")
     h = commit({"flake.nix": "4\n"}, "code 3")
@@ -258,7 +268,8 @@ with tempfile.TemporaryDirectory() as t:
     case("DR documentation since origin/main that a test reads runs the lints and that test, not the fast set", k,
          "LINTS+scripts/test-keys.py")
     case("DRf the doc's test failing fails the push", k, "LINTS+scripts/test-keys.py(rc=1)", DOC_RC="1")
-    case("DRc the same plus a code change is the fast set", commit({"flake.nix": "dr\n"}, "and code"), "FAST")
+    case("DRc the same plus a code change is the fast set, then the doc's test", commit({"flake.nix": "dr\n"}, "and code"),
+         "FAST+--unrun-owed scripts/test-keys.py")
     git("switch", "-qc", "sg", base)
     sg = commit({"pkgs/scheduled-gate/scheduled_gate.py": "x\n"}, "scheduled-gate code")
     case("SG a change under pkgs/scheduled-gate/: the fast set and its ruff lint", sg, "FAST+RUFF:pkgs/scheduled-gate/")
@@ -282,6 +293,27 @@ with tempfile.TemporaryDirectory() as t:
     git("switch", "-qc", "goals", base)
     case("SGn a goals.md change runs no ruff lint", commit({"goals.md": "g\n"}, "goals"), "LINTS")
     case("SGc nor does a code change elsewhere", commit({"flake.nix": "g\n"}, "goals and code"), "FAST")
+    git("switch", "-qc", "code-read", base)
+    cr = commit({"scripts/test-mods.py": "open('modules/m.nix')\n", "modules/m.nix": "m\n"}, "a module a test reads")
+    case("CR a code file a test names: the fast set, then that test, a flake check's test owed", cr,
+         "FAST+--unrun-owed scripts/test-mods.py")
+    records.write_text("")
+    case("CRf that test failing fails the push", cr, "FAST+--unrun-owed scripts/test-mods.py(rc=1)", DOC_RC="1")
+    check("result=owed" not in records.read_text(), "CRf a push its test failed records no owed gate")
+    git("switch", "-qc", "test-only", base)
+    case("CT a change to a test alone runs its push gate", commit({"scripts/test-keys.py": "open('docs/keys.md') or 1\n"}, "test"),
+         "FAST+--unrun-owed scripts/test-keys.py")
+    git("rm", "-q", "scripts/test-keys.py")
+    git("commit", "-qm", "drop the test")
+    case("CTd a deleted test is handed over to nothing", git("rev-parse", "HEAD"), "FAST")
+    git("switch", "-qc", "fixture", base)
+    fx = commit({"scripts/test-keys.json": "{}\n"}, "a test's fixture")
+    case("CTf a changed fixture scripts/test-keys.* runs scripts/test-keys.py", fx, "FAST+--unrun-owed scripts/test-keys.py")
+    (t / "grep2").mkdir()
+    (t / "grep2/grep").write_text(f'#!/usr/bin/env bash\n[[ " $* " != *" -rlF "* ]] || exit 2\nexec {shutil.which("grep")} "$@"\n')
+    (t / "grep2/grep").chmod(0o755)
+    err = case("CTg grep failing (exit 2) on the tests fails the push", fx, "FAST(rc=1)", PATH=f"{t / 'grep2'}:{env['PATH']}")
+    check("grep exited 2 reading scripts/test-*" in err, f"CTg names the grep failure ({err.strip()!r})")
     git("switch", "-q", "--orphan", "nomb")
     case("SGm no merge-base with origin/main: the changed paths are unknown, so the ruff lint runs on every package",
          commit({"flake.nix": "m\n"}, "unrelated history"), "FAST+RUFF")
@@ -447,6 +479,98 @@ with tempfile.TemporaryDirectory() as t:
         (state / f"{tree_rq}.json").write_text(bad)
         case(f"RC a corrupt record ({bad[:20]!r}) is a miss", rq, "FAST")
 
+    odd = {"space": "docs/a b.md", "newline": "docs/x\ny.md", "utf8": os.fsdecode(b"docs/\xff.md")}
+    commit({"docs/a.md": "a\n", "scripts/tool.py": "x = 1\n", **{p: "o\n" for p in odd.values()}}, "basis files")
+    (repo / "docs/link.md").symlink_to("a.md")
+    commit({}, "a symlinked doc")
+    nb = 0
+
+    def basis_case(what, act, want, seed_basis=True, rec=None, **extra):
+        """A fresh basis commit (its tree's flake show recorded unless seed_basis is false, or rec as given), then act
+        and a commit: the push of that commit is want, and on a skip its cached record names the basis. Earlier cases'
+        records are cleared first: one further back would stand or fall on another diff."""
+        global nb
+        nb += 1
+        shutil.rmtree(state, ignore_errors=True)
+        b = commit({"flake.nix": f"basis {nb}\n"}, f"basis {nb}")
+        tb = git("rev-parse", "HEAD^{tree}")
+        if rec is not None:
+            state.mkdir(parents=True, exist_ok=True)
+            (state / f"{tb}.json").write_text(json.dumps({"tree": tb, **rec}))
+        elif seed_basis:
+            seed(tb, flake_kinds='["checks"]')
+        act()
+        git("add", "-A")
+        git("commit", "-qm", what[:20])
+        h = git("rev-parse", "HEAD")
+        records.write_text(""), times.write_text("")
+        got, err = gate(h, **extra)
+        step, _, owed = records.read_text().partition("\n")
+        th = git("rev-parse", "HEAD^{tree}")
+        if want == "PUSHLINTS":
+            written = json.loads((state / f"{th}.json").read_text()) if (state / f"{th}.json").exists() else {}
+            strict = subprocess.run([str(evrec), "flake-show"], cwd=repo, env=env, capture_output=True, text=True, check=False)
+            check(got == want and re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=0 wait_seconds=0 result=cached basis={b[:8]} sha={h[:7]}", step)
+                  and re.fullmatch(rf"1 gate gate=nixos-qa-push seconds=\d+ result=owed sha={h[:7]} mode=fast basis={b[:8]} head={h} checkout=clean\n", owed)
+                  and f"skipped: {b[:8]} passed it under this nix" in times.read_text()
+                  and f"full QA not run for {h} (push eval inferred from {b[:8]}, not run), owed" in times.read_text()
+                  and written == {"tree": th, "nix": NIXV, "flake_show": "basis", "basis": b, "flake_kinds": '["checks"]'}
+                  and strict.returncode == 1 and strict.stdout == "",
+                  f"{what}: no push eval, cached and owed records naming the basis {b[:8]}, this tree recorded as inferred from it, "
+                  f"which flake-show (the flake check's and pool-merge-check's reader) does not take ({got}, {step!r}, {written}, {strict.returncode})")
+        else:
+            named = f"not since {b[:8]}, whose flake show passed" in err
+            check(got == want and "result=pass" in step and "basis=" not in step + owed and "Traceback" not in err
+                  and named == (seed_basis and rec is None and "NIXOS_EVAL_RECORD" not in extra),
+                  f"{what}: {want}, the push eval runs, {'naming what changed since the basis' if named else 'no basis found'} ({got}, {step!r}; {err.strip()[-300:]})")
+        return h
+
+    def edit(path, text="changed\n"):
+        return lambda: (repo / path).write_text(text)
+
+    basis_case("BM a modified top-level and docs/ *.md since a passed ancestor", lambda: (edit("docs/a.md")(), edit("NOTES.md")()), "PUSHLINTS")
+    h = git("rev-parse", "HEAD")
+    commit({"docs/a.md": "again\n"}, "chained")
+    records.write_text("")
+    got, _ = gate(git("rev-parse", "HEAD"))
+    check(got == "PUSHLINTS" and f" basis={h[:8]} " in records.read_text(),
+          f"BC the next push chains from the skipped one's tree record ({got}, {records.read_text()!r})")
+    th = git("rev-parse", "HEAD^{tree}")
+    seed(th, flake_kinds='["evaluated"]')
+    run = subprocess.run([str(evrec), "basis"], cwd=repo, env=env, capture_output=True, text=True, check=False)
+    kept = json.loads((state / f"{th}.json").read_text())
+    check(run.returncode == 0 and kept == {"tree": th, "nix": NIXV, "flake_show": "ok", "flake_kinds": '["evaluated"]'},
+          f"BK a basis skip over a tree already evaluated never downgrades its record to inferred ({run.returncode}, {kept})")
+    basis_case("BP a modified scripts/*.py", edit("scripts/tool.py", "x = 2\n"), "PUSHLINTS")
+    basis_case("BS a modified path with a space", edit(odd["space"]), "PUSHLINTS")
+    basis_case("BN a modified .nix", edit("flake.nix", "other\n"), "FAST")
+    basis_case("BA an added .md", edit("docs/new-doc.md"), "FAST")
+    basis_case("BD a deleted allow-listed .md", lambda: (repo / "NOTES.md").unlink(), "FAST")
+    basis_case("BR a renamed allow-listed .md", lambda: (repo / "docs/a.md").rename(repo / "docs/a-moved.md"), "FAST")
+    basis_case("BU a modified *.md under modules/", edit("modules/x/notes.md"), "FAST")
+    basis_case("BL a modified symlinked .md", lambda: ((repo / "docs/link.md").unlink(), (repo / "docs/link.md").symlink_to("../NOTES.md")), "FAST")
+    basis_case("BW a modified path with a newline", edit(odd["newline"]), "FAST")
+    basis_case("BX a modified non-UTF-8 path", edit(odd["utf8"]), "FAST")
+    basis_case("B0 no passed ancestor", edit("docs/a.md", "none\n"), "FAST", seed_basis=False)
+    basis_case("BF an ancestor record without a passed flake show is no basis", edit("docs/a.md", "f\n"), "FAST",
+               rec={"nix": NIXV, "toplevel": {"lenovo": "/nix/store/" + "a" * 32 + "-nixos-system-lenovo.drv"}})
+    basis_case("BV an ancestor record of another nix is no basis", edit("docs/a.md", "v\n"), "FAST",
+               rec={"nix": "nix (Nix) 9.9", "flake_show": "ok", "flake_kinds": "[]"})
+    basis_case("BO NIXOS_EVAL_RECORD=0 reads no basis", edit("docs/a.md", "o\n"), "FAST", NIXOS_EVAL_RECORD="0")
+
+    def merge_main():
+        """A .nix change on main merged into the branch: the merge commit's tree carries it, so it is no skip."""
+        branch = git("rev-parse", "--abbrev-ref", "HEAD")
+        git("switch", "-qc", "main-moves", "origin/main")
+        commit({"flake.nix": "main moved\n"}, "main moves")
+        git("push", "-q", "origin", "HEAD:main")
+        git("switch", "-q", branch)
+        git("fetch", "-q", "origin")
+        git("merge", "-q", "-X", "theirs", "-m", "merge main", "origin/main")
+        (repo / "docs/a.md").write_text("after the merge\n")
+
+    basis_case("BJ a .nix change arriving through a merge from main", merge_main, "FAST")
+
     # a hook built before the pushed tree's devenv files changed (a shell entered before a merge) is refused before
     # any gate, lints-only and green paths included; it records nothing
     stale = commit({"devenv.nix": "changed after entry\n"}, "stale")
@@ -464,6 +588,13 @@ qm = re.search(r'\n  qa =\s+gate\s+"nixos-qa".*?\'\'\n(.*?)\n *\'\';\n', src, re
 pb = re.search(r"\n( *\$\{lightHeld\}\n *probe_out\(\).*?\n *fi\n)", qm.group(1), re.DOTALL) if qm else None
 check(tm is not None and so is not None and pb is not None and "${stepOutcomes}" in qm.group(1) and qm.group(1).rstrip().endswith("steps_end"),
       "timed, stepOutcomes and the probe step found in devenv.nix; nixos:qa defines the outcomes and ends with steps_end")
+qbody = qm.group(1) if qm else ""
+check("\nexec 1>&2\n" in textwrap.dedent(qbody) and qbody.find("exec 1>&2") < qbody.find("${stepOutcomes}"),
+      "nixos:qa sends its steps' stdout to stderr before the first step: devenv tasks keeps a failed task's last 1000 "
+      "stdout lines only, so a red step's FAIL line further up never reached the scheduled gate's journal")
+sr = re.search(r'\n  stepRun = gate "nixos-step" \[ \] \'\'\n(.*?)\n  \'\';\n', src, re.DOTALL)
+check(sr is not None and "\nexec 1>&2\n" in textwrap.dedent(sr.group(1)) and sr.group(1).find("exec 1>&2") < sr.group(1).find("case "),
+      "nixos:step (the rerun ScheduledGateRed prints) sends the step's stdout to stderr too, before it runs the step")
 if tm and so and pb:
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
@@ -846,6 +977,49 @@ if pe and fc:
 dt = re.search(r"\n  docTests =\s+gate\s+\"nixos-doc-tests\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
 check(dt is not None and "getExe probe" not in dt.group(1) and "unset GATE_PROBE" in dt.group(1),
       "docTests builds no whole probe and leaves each test to build its own section")
+with tempfile.TemporaryDirectory() as t:
+    t = pathlib.Path(t)
+    stubs = {n: t / n for n in ("flake-check", "push-a", "push-b", "lint")}
+    for n, g in stubs.items():
+        g.write_text(f'#!/usr/bin/env bash\n# runs scripts/test-{n}.py scripts/test-shared.py\necho {n} >> "{t}/ran"\n')
+        g.chmod(0o755)
+    nixfmt_unwrapped = re.sub(r"\$\{\n\s*(.*?)\n\s*\}", r"${\1}", textwrap.dedent(dt.group(1)))
+    body = (nixfmt_unwrapped.replace("''${", "${")
+            .replace('${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}', f"{stubs['flake-check']} {stubs['push-a']} {stubs['push-b']}")
+            .replace('${lib.concatMapStringsSep " " lib.getExe tests}', f"{stubs['push-a']} {stubs['push-b']}")
+            .replace('${lib.concatMapStringsSep " " lib.getExe sideBySide}', str(stubs["flake-check"]))
+            .replace('${lib.concatMapStringsSep " " lib.getExe lints}', str(stubs["lint"])))
+    check("${lib." not in body, "docTests: every Nix interpolation of its body is replaced by a stub")
+    (t / "flake-modules").mkdir()
+    (t / "flake-modules/py-check.nix").write_text('{ pythonCheck, ... }: pythonCheck "py" {\n  scripts = {\n    py-only = [ ];\n  };\n}\n')
+    (t / "flake-modules/path-check.nix").write_text('{ runCommand }: runCommand "p" { } "python3 scripts/test-path-only.py"\n')
+    (t / "doc-tests").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
+
+    def doc_tests(*args):
+        (t / "ran").write_text("")
+        r = subprocess.run(["bash", str(t / "doc-tests"), *args], cwd=t, capture_output=True, text=True)
+        return r.returncode, (t / "ran").read_text().split(), r.stdout + r.stderr
+
+    rc, ran, out = doc_tests("scripts/test-shared.py", "scripts/test-push-a.py")
+    check(rc == 0 and ran == ["flake-check", "push-a", "push-b"], f"docTests: each gate naming a doc's test runs once ({rc} {ran})")
+    rc, ran, out = doc_tests("scripts/test-none.py")
+    check(rc == 1 and ran == [] and "no gate runs scripts/test-none.py" in out, f"docTests: a doc's test no gate runs fails ({rc} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-flake-check.py")
+    check(rc == 0 and ran == ["push-a", "push-b"] and "scripts/test-flake-check.py is run by no push gate, owed" in out,
+          f"docTests --unrun-owed: a code file's tests run but sideBySide's, which are owed ({rc} {ran} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-py-only.py", "scripts/test-path-only.py")
+    check(rc == 0 and ran == [] and out.count("owed to the full gate") == 2,
+          f"docTests --unrun-owed: a pythonCheck's test and one a flake-modules check names are owed ({rc} {out})")
+    for args in (("scripts/test-lint.py",), ("--unrun-owed", "scripts/test-lint.py")):
+        rc, ran, out = doc_tests(*args)
+        check(rc == 0 and ran == [] and "scripts/test-lint.py ran in the lints" in out,
+              f"docTests {' '.join(args)}: a test the lints ran (before it) is neither run again nor failed ({rc} {ran} {out})")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-orphan.py")
+    check(rc == 1 and ran == [] and "no gate runs scripts/test-orphan.py" in out,
+          f"docTests --unrun-owed: a code file's test no gate runs fails the push ({rc} {ran} {out})")
+    (t / "push-b").write_text("#!/usr/bin/env bash\n# scripts/test-shared.py\nexit 3\n")
+    rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py")
+    check(rc == 3, f"docTests --unrun-owed: a failing test fails the push ({rc})")
 sys.path.insert(0, str(ROOT / "scripts"))
 import gate_probe
 

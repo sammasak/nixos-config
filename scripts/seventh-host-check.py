@@ -63,14 +63,14 @@ SIX = re.compile(r"(?<![\w-])(six|6)[- ]hosts?\b", re.IGNORECASE)
 RULE = re.compile(r"^iptables -w -A nixos-fw -s (\S+) -p (tcp|udp) --dport ([0-9]+) -j nixos-fw-accept$")
 # each derived list hard-coded without the seed, as a source edit (file, from, to)
 BREAKS = [
-    ("modules/homelab/monitoring/prometheus.nix", "          }) hosts;\n", f'          }}) (removeAttrs hosts [ "{SEED}" ]);\n'),
+    ("modules/homelab/monitoring/prometheus.nix", 'hostTargets "node-exporter" hosts;', f'hostTargets "node-exporter" (removeAttrs hosts [ "{SEED}" ]);'),
     ("modules/homelab/adguardhome.nix", "            }) fleet\n", f'            }}) (removeAttrs fleet [ "{SEED}" ])\n'),
     ("flake-modules/deploy.nix", "lib.mapAttrs mkNode config.configurations.nixos;",
      f'lib.mapAttrs mkNode (removeAttrs config.configurations.nixos [ "{SEED}" ]);'),
     ("modules/core/fleet.nix", "from = lib.remove loki.host (lib.attrNames hosts);",
      f'from = lib.remove "{SEED}" (lib.remove loki.host (lib.attrNames hosts));'),
-    ("modules/core/fleet.nix", "from = lib.remove h (lib.attrNames hosts);",
-     f'from = lib.remove "{SEED}" (lib.remove h (lib.attrNames hosts));'),
+    ("modules/core/fleet.nix", "from = lib.remove h (lib.attrNames fleet.config.hosts);",
+     f'from = lib.remove "{SEED}" (lib.remove h (lib.attrNames fleet.config.hosts));'),
     ("modules/homelab/edge.nix", "otlpSources = map (h: h.address) (lib.attrValues hosts);",
      f'otlpSources = map (h: h.address) (lib.attrValues (removeAttrs hosts [ "{SEED}" ]));'),
     ("modules/core/ssh-known-hosts.nix", "programs.ssh.knownHosts = hosts;",
@@ -146,11 +146,11 @@ def derived(P):
                                           sorted(scraped(pi, "nvidia-gpu"))),
         "AdGuard rewrite (lenovo)": ({"domain": SEED, "answer": ADDR} in lenovo["rewrites"],
                                      [r for r in lenovo["rewrites"] if r["domain"] == SEED]),
-        "Loki caller (sam.fleet.loki.from, black-pi's firewall)": (
+        "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)": (
             SEED in s["fleet"]["lokiFrom"] and s["fleet"]["lokiPort"] in admitted(pi["firewall"], [ADDR]),
             admitted(pi["firewall"], [ADDR])),
         "store-cache caller (each cache's firewall)": (
-            len(caches) >= 4 and all(5000 in admitted(P[h]["firewall"], [ADDR]) for h in caches),
+            len(caches) >= 4 and all(s["fleet"]["storeCachePorts"][h] in admitted(P[h]["firewall"], [ADDR]) for h in caches),
             {h: admitted(P[h]["firewall"], [ADDR]) for h in caches}),
         "not a store cache, nor any cache's substituter": (
             not s["storeCache"] and not any(ADDR in u for p in P.values() for u in p["substituters"]),
@@ -301,7 +301,7 @@ check(not derived(gpu_seeded)["no nvidia-gpu target (no gpu)"][0],
 broke = derived(dict(P, **B))
 for name in ["deploy node", "known_hosts pin (every host, loopback on itself)", "node-exporter target (black-pi)",
              "AdGuard rewrite (lenovo)",
-             "Loki caller (sam.fleet.loki.from, black-pi's firewall)", "store-cache caller (each cache's firewall)",
+             "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)", "store-cache caller (each cache's firewall)",
              "edge OTLP source (acer)"]:
     check(not broke[name][0], f"seeded: hard-coded without the seed, {name} fails ({broke[name][1]})")
 # not vacuous: the broken copy's node-exporter job is read and lists the real hosts, only not the seed

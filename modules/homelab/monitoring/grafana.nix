@@ -3,7 +3,8 @@
 # sign-in. The dashboards are the host ones in ./dashboards, as ./dashboards.nix renders them.
 { config, lib, ... }:
 let
-  inherit (config.sam.fleet) hosts;
+  inherit (config.sam.fleet) hosts domain;
+  inherit (config.sam.fleet.listeners) loki;
   address = hosts.${config.networking.hostName}.address;
   inherit (config.sam.fleet.listeners.grafana) port;
   keys = [
@@ -14,7 +15,7 @@ let
     "secret_key"
   ];
   file = key: "$__file{${config.sops.secrets."grafana/${key}".path}}";
-  auth = "https://auth.sammasak.dev/application/o";
+  auth = "https://auth.${domain}/application/o";
   # every dashboard parses at evaluation (importJSON throws), and each datasource reference anywhere in it (panels,
   # targets, templating, annotations) is a provisioned uid or a template variable; Grafana would only log the rest
   inherit (config.homelab.grafana) dashboards;
@@ -50,6 +51,8 @@ let
   );
 in
 {
+  imports = [ ./server.nix ];
+
   options.homelab.grafana.dashboards = lib.mkOption {
     type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
     readOnly = true;
@@ -57,7 +60,7 @@ in
     description = "The provisioned dashboards by file name, host variables filled from sam.fleet.hosts; flake-modules/grafana-dashboards-check.nix checks these.";
   };
 
-  config = {
+  config = lib.mkIf config.homelab.monitoring.server.enable {
     sops.secrets = lib.genAttrs (map (k: "grafana/${k}") keys) (_: {
       sopsFile = ../../../secrets/homelab/grafana.yaml;
       owner = "grafana";
@@ -71,8 +74,8 @@ in
         server = {
           http_addr = address;
           http_port = port;
-          domain = "grafana.sammasak.dev";
-          root_url = "https://grafana.sammasak.dev";
+          domain = "grafana.${domain}";
+          root_url = "https://grafana.${domain}";
         };
         # Grafana needs an admin to start and provision; nothing can sign in as it (below)
         security = {
@@ -96,7 +99,7 @@ in
           api_url = "${auth}/userinfo/";
           # Authentik sends no email for users without one (the owner account); without a fallback Grafana probes
           # <api_url>/emails and 404s.
-          email_attribute_path = "email || join('', [preferred_username, '@users.sammasak.dev'])";
+          email_attribute_path = "email || join('', [preferred_username, '@users.${domain}'])";
           login_attribute_path = "preferred_username";
           # members of Authentik's grafana-admins group are org Admin, anyone else Viewer
           role_attribute_path = "contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'";
@@ -121,7 +124,7 @@ in
               name = "Loki";
               type = "loki";
               uid = "loki";
-              url = "http://${address}:${toString config.homelab.loki.port}";
+              inherit (loki) url;
               access = "proxy";
             }
           ];

@@ -1,10 +1,11 @@
 # ADR: App delivery boundary: lane 3, built as lane 1 first
 
-Status: accepted as the working decision 2026-11-19 by the coordinator on the owner's delegation; the owner may
-overrule it. Evidence read at main `4e991323` on 2026-11-18; this record written at main `9b33d6b8`. Sources: the
-draft posted on #558 (https://github.com/sammasak/nixos-config/issues/558#issuecomment-6986629024, independent
-review 8/10 then 9/10 on the revised text) and the epic #557. No PR carried the decision; this file is its first
-copy on main.
+Status: superseded. The registry, manifest and bump stack this record led to had no host consumer and an empty
+registry, and was deleted (#1061, row 1); a first real app brings its own registry. Before that: accepted as the
+working decision 2026-11-19 by the coordinator on the owner's delegation. Evidence read at main `4e991323` on
+2026-11-18; this record written at main `9b33d6b8`. Sources: the draft posted on #558
+(https://github.com/sammasak/nixos-config/issues/558#issuecomment-6986629024, independent review 8/10 then 9/10 on
+the revised text) and the epic #557. No PR carried the decision; this file is its first copy on main.
 
 ## Decision
 
@@ -86,7 +87,7 @@ open.
 
 | # | Under this decision |
 |---|---|
-| #559 | Done via #570: v1alpha1 manifest and lib-only admission ([../app-manifest.md](../app-manifest.md)). The artifact is derived from (repo, rev, attr), never supplied. |
+| #559 | Done via #570: v1alpha1 manifest and lib-only admission (`docs/app-manifest.md` at `d2aac1a2`, since deleted). The artifact is derived from (repo, rev, attr), never supplied. |
 | #563 | First step done via #571: edge sites and app scrapes rendered from admission. Routes stay NixOS-rendered; no admin API; a deploy-gating per-app probe is still owed. |
 | #560 | Next, the core deliverable: typed app registry plus bump command (the bump runs on acer or another gate host, never lenovo: it fetches and hashes trees; no daemon), deploy records gain the app rev. First slice in flight. |
 | #561 | "Publish" means the app flake exports a package the fleet builds and signs via harmonia; GitHub runners do not publish. First step: move `pkgs/herman-web` into herman. |

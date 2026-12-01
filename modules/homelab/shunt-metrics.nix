@@ -3,7 +3,7 @@
 # with dev environments a unit per declared instance does the same for its home, labelled worker. Every series
 # carries shunt="on|off", the declared sam.claude.bulkReader.enable of the host or that guest, so the two compare.
 # A static claude_auto_compact_window_info series per host and guest names its declared sam.claude.autoCompactWindow
-# (variant, "default" when null) and its shunt, for joining the compaction comparison (#626) without the Shunt side.
+# (variant, "default" when null) and its shunt, for joining the compaction comparison without the Shunt side.
 {
   config,
   lib,
@@ -39,6 +39,37 @@ let
       ) guests
     )
   );
+  collector =
+    {
+      out,
+      shunt,
+      args,
+    }:
+    lib.escapeShellArgs (
+      [
+        (lib.getExe pkgs.python3)
+        "-I"
+        "${../../scripts/shunt-metrics.py}"
+        "--out"
+        out
+        "--shunt"
+        (onOff shunt)
+      ]
+      ++ args
+    );
+  sandboxed = {
+    Type = "oneshot";
+    StateDirectoryMode = "0755";
+    # above the script's own 60 s deadline
+    TimeoutStartSec = 90;
+    # peaks: 23 MB on a 500-record day, 25 MB on a 64 MiB day file past the script's 200,000-record cap
+    MemoryMax = "48M";
+    Nice = 10;
+    ProtectSystem = "strict";
+    PrivateTmp = true;
+    PrivateNetwork = true;
+    NoNewPrivileges = true;
+  };
   timer = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
@@ -66,46 +97,24 @@ in
           "L+ ${dir}/claude-compaction.prom - - - - ${compactionInfo}"
         ]
         ++ lib.optional (guests != [ ]) "d ${guestDir} 0755 root root m:2d";
-        # a retired guest's file would otherwise stay frozen and fire ShuntCollectorStale until tmpfiles ages it out
-        system.activationScripts.shuntMetricsRetired = ''
-          for f in ${guestDir}/shunt-guest-*.prom; do
-            [[ -e $f ]] || continue
-            n=''${f##*/shunt-guest-}
-            case " ${lib.concatStringsSep " " guests} " in *" ''${n%.prom} "*) ;; *) rm -f "$f" ;; esac
-          done
-        '';
 
         systemd.services.shunt-metrics = {
           description = "Shunt metrics from the owner's Claude Code hook log, for node-exporter";
           environment.HOME = "/home/${user}";
-          serviceConfig = {
-            Type = "oneshot";
+          serviceConfig = sandboxed // {
             User = user;
-            ExecStart = lib.escapeShellArgs [
-              (lib.getExe pkgs.python3)
-              "-I"
-              "${../../scripts/shunt-metrics.py}"
-              "--out"
-              "${dir}/shunt.prom"
-              "--shunt"
-              (onOff config.sam.claude.bulkReader.enable)
-              "--log-dir"
-              logDir
-            ];
+            ExecStart = collector {
+              out = "${dir}/shunt.prom";
+              shunt = config.sam.claude.bulkReader.enable;
+              args = [
+                "--log-dir"
+                logDir
+              ];
+            };
             StateDirectory = "shunt-metrics";
-            StateDirectoryMode = "0755";
-            # above the script's own 60 s deadline
-            TimeoutStartSec = 90;
-            # peaks: 23 MB on a 500-record day, 25 MB on a 64 MiB day file past the script's 200,000-record cap
-            MemoryMax = "48M";
-            Nice = 10;
-            ProtectSystem = "strict";
             # an empty /home with the hook log alone bound in, read-only; "-": a host without it yet still starts
             ProtectHome = "tmpfs";
             BindReadOnlyPaths = [ "-${logDir}" ];
-            PrivateTmp = true;
-            PrivateNetwork = true;
-            NoNewPrivileges = true;
           };
         };
       }
@@ -118,35 +127,23 @@ in
             n:
             lib.nameValuePair (guestUnit n) {
               description = "Shunt metrics from dev-environment guest ${n}'s Claude Code hook log, for node-exporter";
-              serviceConfig = {
-                Type = "oneshot";
-                ExecStart = lib.escapeShellArgs [
-                  (lib.getExe pkgs.python3)
-                  "-I"
-                  "${../../scripts/shunt-metrics.py}"
-                  "--out"
-                  "${guestDir}/shunt-guest-${n}.prom"
-                  "--shunt"
-                  (onOff config.containers.${n}.config.sam.claude.bulkReader.enable)
-                  "--state-dir"
-                  envs.stateDir
-                  "--worker"
-                  n
-                ];
+              serviceConfig = sandboxed // {
+                ExecStart = collector {
+                  out = "${guestDir}/shunt-guest-${n}.prom";
+                  shunt = config.containers.${n}.config.sam.claude.bulkReader.enable;
+                  args = [
+                    "--state-dir"
+                    envs.stateDir
+                    "--worker"
+                    n
+                  ];
+                };
                 StateDirectory = "shunt-metrics-guests";
-                StateDirectoryMode = "0755";
-                TimeoutStartSec = 90;
-                MemoryMax = "48M";
-                Nice = 10;
                 # root, not DynamicUser, as nav-metrics-guest@: node-exporter must read the dir; the 0700 instance
                 # dirs and homes are read by CAP_DAC_READ_SEARCH alone
                 CapabilityBoundingSet = "CAP_DAC_READ_SEARCH";
-                NoNewPrivileges = true;
-                ProtectSystem = "strict";
                 ProtectHome = true;
-                PrivateTmp = true;
                 PrivateDevices = true;
-                PrivateNetwork = true;
               };
             }
           ) guests

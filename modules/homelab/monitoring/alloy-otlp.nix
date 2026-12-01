@@ -1,130 +1,102 @@
-# alloy-otlp on acer: the OTLP intake behind otlp.sammasak.dev (Caddy, edge.nix, reaches 4318 on loopback),
-# sanitizing the harness telemetry and sending metrics to black-pi's Prometheus through a durable queue and logs to
-# its Loki. On acer, not black-pi, so the queue sits on the far side of a black-pi outage. One
-# process by construction: the session sum (homelab-gitops#226) is per process. On nixpkgs' Alloy 1.17.1, which leaves
-# exemplars in place (./alloy-otlp.alloy); they stop at the queue, as Prometheus stores none.
-# scripts/test-alloy-otlp-*.{sh,py} run this unit's ExecStart, as evaluated, against the deployed config.
+# The harnesses' OTLP intake behind otlp.sammasak.dev, a fragment of the host's one Alloy (../alloy.nix): sanitized
+# metrics to Prometheus through a durable queue, logs to Loki. The session sum is per process.
 {
   config,
   lib,
-  pkgs,
-  utils,
   ...
 }:
 let
-  inherit (config.sam.fleet) hosts;
-  fw = config.networking.firewall;
-  alloy = pkgs.grafana-alloy;
-  otlpPort = 4318;
-  httpPort = config.sam.fleet.listeners.alloy-http.port;
-  blackPi = hosts.black-pi.address;
+  cfg = config.homelab.alloyOtlp;
+  inherit (config.sam.fleet) hosts listeners;
   unsafeNames = lib.filter (n: builtins.match "[a-z0-9-]+" (lib.toLower n) == null) (
     lib.attrNames hosts
   );
-  configFile = pkgs.writeText "alloy-otlp.alloy" (
-    lib.replaceStrings
-      [ "@prometheus@" "@loki@" "@hosts@" ]
-      [
-        "http://${blackPi}:9090"
-        config.sam.fleet.loki.url
-        # host.name is kept only for a fleet host, lower-cased as Claude Code reports it; any other becomes "other"
-        (lib.concatMapStringsSep "|" lib.toLower (lib.attrNames hosts))
-      ]
-      (builtins.readFile ./alloy-otlp.alloy)
-  );
-  stability = "--stability.level=experimental";
-  # the config reads the token from the environment; $(<) drops the newline, as the relay's cat does
-  withToken = pkgs.writeShellScript "alloy-otlp-token" ''
-    OTLP_BEARER_TOKEN="$(<"$CREDENTIALS_DIRECTORY/token")"
-    export OTLP_BEARER_TOKEN
-    exec "$@"
-  '';
-  args = [
-    withToken
-    "${alloy}/bin/alloy"
-    "run"
-    stability
-    "--disable-reporting"
-    # 0.0.0.0, not the fleet address: the one process also serves the OTLP intake, and a bind to acer's Wi-Fi address
-    # fails while its lease is missing; the firewall admits black-pi alone (sam.fleet.listeners.alloy-http)
-    "--server.http.listen-addr=0.0.0.0:${toString httpPort}"
-    "--storage.path=/var/lib/alloy-otlp"
-    configFile
-  ];
+  metrics =
+    map (n: "codex.${n}") [
+      "api_request"
+      "api_request.duration_ms"
+      "sse_event"
+      "sse_event.duration_ms"
+      "tool.call"
+      "tool.call.duration_ms"
+      "turn.token_usage"
+    ]
+    ++ map (n: "claude_code.${n}") [
+      "token.usage"
+      "cost.usage"
+      "session.count"
+      "active_time.total"
+      "code_edit_tool.decision"
+    ];
 in
 {
-  system.checks = [
-    (pkgs.runCommand "alloy-otlp-config-check" { nativeBuildInputs = [ alloy ]; } ''
-      alloy validate ${stability} ${configFile}
-      touch $out
-    '')
-  ];
+  imports = [ ../alloy.nix ];
 
-  systemd.services.alloy-otlp = {
-    description = "OTLP intake: sanitized harness telemetry to black-pi's Prometheus and Loki";
-    wantedBy = [ "multi-user.target" ];
-    wants = [ "network-online.target" ];
-    after = [
-      "network-online.target"
-      "sops-nix.service"
-    ];
-    environment.GOMEMLIMIT = "200MiB";
-    serviceConfig = {
-      ExecStart = utils.escapeSystemdExecArgs args;
-      ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 30 --retry-delay 2 --retry-connrefused --retry-max-time 60 http://127.0.0.1:${toString httpPort}/-/ready";
-      TimeoutStartSec = 90;
-      Restart = "always";
-      RestartSec = 10;
-      # systemd moves the state directory under /var/lib/private for the dynamic user
-      DynamicUser = true;
-      StateDirectory = "alloy-otlp";
-      StateDirectoryMode = "0700";
-      LoadCredential = [ "token:${config.sops.secrets.native_otlp_auth.path}" ];
-      # twice the 128MiB memory_limiter in the config
-      MemoryMax = "256M";
-      MemorySwapMax = 0;
-      CapabilityBoundingSet = "";
-      NoNewPrivileges = true;
-      ProtectSystem = "strict";
-      ProtectHome = true;
-      PrivateTmp = true;
-      PrivateDevices = true;
-      ProtectClock = true;
-      ProtectControlGroups = true;
-      ProtectHostname = true;
-      ProtectKernelLogs = true;
-      ProtectKernelModules = true;
-      ProtectKernelTunables = true;
-      ProtectProc = "invisible";
-      RestrictAddressFamilies = [
-        "AF_INET"
-        "AF_INET6"
-        "AF_UNIX"
-        "AF_NETLINK"
-      ];
-      RestrictNamespaces = true;
-      RestrictRealtime = true;
-      RestrictSUIDSGID = true;
-      LockPersonality = true;
-      SystemCallArchitectures = "native";
-      UMask = "0077";
+  options.homelab.alloyOtlp = {
+    enable = lib.mkEnableOption "the harnesses' OTLP intake on loopback, behind the edge's Caddy";
+    metrics = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      readOnly = true;
+      default = metrics;
+      defaultText = lib.literalMD "the Codex and Claude Code metrics the intake forwards";
+      description = "The OTLP metric names the intake forwards to Prometheus, every other is dropped; derived, not set.";
     };
   };
 
-  assertions = [
-    {
-      # the names go into the host.name alternation unescaped
-      assertion = unsafeNames == [ ];
-      message = "modules/homelab/monitoring/alloy-otlp.nix: every sam.fleet host name, lower-cased, is [a-z0-9-]+ (not: ${toString unsafeNames}).";
-    }
-    {
-      # declared by native-otel-relay.nix from the file acer is a recipient of; this unit adds no recipient
-      assertion = config.sops.secrets ? native_otlp_auth;
-      message = "modules/homelab/monitoring/alloy-otlp.nix: the bearer token is the relay's native_otlp_auth; set sam.profile.nativeOtel.";
-    }
-    {
-      assertion = lib.all (i: i == "lo") fw.trustedInterfaces;
-      message = "modules/homelab/monitoring/alloy-otlp.nix: trust only loopback: a trusted interface reaches the metrics port ${toString httpPort} and the OTLP intake ${toString otlpPort} whatever the firewall admits.";
-    }
-  ];
+  config = lib.mkIf cfg.enable {
+    services.alloy = {
+      enable = true;
+      environmentFile = config.sops.templates."alloy-otlp.env".path;
+    };
+
+    homelab.alloy = {
+      fragments.otlp =
+        lib.replaceStrings
+          [ "@otlp@" "@metrics@" "@prometheus@" "@loki@" "@hosts@" ]
+          [
+            "127.0.0.1:${toString config.sam.fleet.otlpPort}"
+            (lib.concatMapStringsSep "|" (lib.replaceStrings [ "." ] [ "\\\\." ]) metrics)
+            listeners.prometheus.url
+            config.sam.fleet.listeners.loki.url
+            # host.name is kept only for a fleet host, lower-cased as Claude Code reports it; any other becomes "other"
+            (lib.concatMapStringsSep "|" lib.toLower (lib.attrNames hosts))
+          ]
+          (builtins.readFile ./alloy-otlp.alloy);
+      # the fleet address would fail to bind while acer's Wi-Fi lease is missing; the firewall admits black-pi alone
+      address = "0.0.0.0";
+      inherit (listeners.alloy-http) port;
+      # otelcol.processor.deltatocumulative and otelcol.processor.interval are experimental components
+      stabilityLevel = "experimental";
+      memoryMiB = 512;
+    };
+
+    sops.templates."alloy-otlp.env" = {
+      content = "OTLP_BEARER_TOKEN=${config.sops.placeholder.native_otlp_auth}\n";
+      restartUnits = [ "alloy.service" ];
+    };
+
+    assertions = [
+      {
+        # the names go into the host.name alternation unescaped
+        assertion = unsafeNames == [ ];
+        message = "modules/homelab/monitoring/alloy-otlp.nix: every sam.fleet host name, lower-cased, is [a-z0-9-]+ (not: ${toString unsafeNames}).";
+      }
+      {
+        assertion = config.sops.secrets ? native_otlp_auth;
+        message = "modules/homelab/monitoring/alloy-otlp.nix: the bearer token is the relay's native_otlp_auth; set sam.profile.nativeOtel.";
+      }
+      {
+        assertion = config.networking.hostName == config.sam.fleet.edge;
+        message = "modules/homelab/monitoring/alloy-otlp.nix: the intake runs on ${config.networking.hostName}, but sam.fleet.edge is ${config.sam.fleet.edge}, whose Caddy proxies otlp.sammasak.dev to loopback.";
+      }
+      {
+        assertion = listeners.alloy-http.host == config.networking.hostName;
+        message = "modules/homelab/monitoring/alloy-otlp.nix: Prometheus scrapes the intake at sam.fleet.listeners.alloy-http, whose host is ${listeners.alloy-http.host}, not ${config.networking.hostName}.";
+      }
+      {
+        assertion = lib.all (i: i == "lo") config.networking.firewall.trustedInterfaces;
+        message = "modules/homelab/monitoring/alloy-otlp.nix: trust only loopback: a trusted interface reaches the metrics port ${toString listeners.alloy-http.port} and the OTLP intake ${toString config.sam.fleet.otlpPort} whatever the firewall admits.";
+      }
+    ];
+  };
 }

@@ -14,6 +14,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use exec_pool::Settle;
+use exec_pool::runner::{ExecResult, Reach, Stage, TurnSettle, decide_turn};
 use exec_pool::snapshot::{Git, Plan, Resume, landed, listed, plan};
 
 const BRANCH: &str = "pool/t-1";
@@ -304,5 +306,91 @@ fn a_push_the_checkouts_config_sends_elsewhere_is_not_taken_for_a_park() {
         !landed(&run(&g.list(&remote, BRANCH, WIP)), WIP, Some(&commit)),
         "the real remote has no snapshot: the park must fail"
     );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_turn_reset_after_a_drain_in_its_pause_resumes_its_unpushed_and_uncommitted_work_from_the_wip_ref()
+ {
+    let root = std::env::temp_dir().join(format!("exec-pool-reset-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let remote = root.join("remote.git").display().to_string();
+    run(&["git", "init", "--quiet", "--bare", "-b", "main", &remote].map(str::to_owned));
+    let seed = root.join("seed");
+    clone(&remote, &seed);
+    git(&seed, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    write(&seed.join("src/lib.rs"), "fn a() {}\n");
+    git(&seed, &["add", "--all"]);
+    git(&seed, &["commit", "--quiet", "-m", "seed"]);
+    git(&seed, &["push", "--quiet", "origin", "main"]);
+
+    let a = root.join("a");
+    assert_eq!(resume(&remote, &a), Resume::Rev);
+    write(&a.join("src/lib.rs"), "fn a() {}\nfn local() {}\n");
+    git(&a, &["commit", "--quiet", "-am", "committed, not pushed"]);
+    write(&a.join("src/lib.rs"), "fn uncommitted() {}\n");
+    write(&a.join("notes/todo.md"), "untracked\n");
+    let (want, head) = (files(&a), git(&a, &["rev-parse", "HEAD"]));
+    let mut result: ExecResult = serde_json::from_value(serde_json::json!({
+        "schema_version": 1, "attempt_id": "t-1.a", "lease_epoch": 1, "stage": "prepare",
+        "exit_code": 0, "timed_out": false, "container_active": true,
+        "stdout_tail": "", "stderr_tail": "", "prepare_ms": 1, "run_ms": 1
+    }))
+    .unwrap();
+    let checkout = a.display().to_string();
+    let ga = Git {
+        env: "env",
+        git: "git",
+        checkout: &checkout,
+    };
+    let reach = Reach::of(true, result.stage);
+    result.reach = Some(reach);
+    assert_eq!(reach, Reach::Made, "its tree made, the verdict saw no run");
+    if reach.parks() {
+        assert_eq!(park(&ga, &remote, &root.join("i")), Plan::Snapshot);
+    }
+    fs::remove_dir_all(&a).unwrap();
+    assert_eq!(
+        decide_turn("t-1.a", 1, Some(&result), ""),
+        TurnSettle::Settle(Settle::Queued)
+    );
+
+    let b = root.join("b");
+    let resumed = resume(&remote, &b);
+    assert!(
+        matches!(resumed, Resume::Snapshot(_)),
+        "the reset lost the work: the next turn resumed {resumed:?}, not the wip ref"
+    );
+    assert_eq!(files(&b), want);
+    assert_eq!(git(&b, &["rev-parse", "HEAD"]), head);
+
+    let unkept = ExecResult {
+        unkept: Some("the park's push: the remote hung up".to_owned()),
+        ..result
+    };
+    assert_eq!(
+        decide_turn("t-1.a", 1, Some(&unkept), ""),
+        TurnSettle::Settle(Settle::NeedsReview),
+        "and blocks the session rather than queue it without its work"
+    );
+    let drained = ExecResult {
+        drained: true,
+        ..unkept
+    };
+    assert_eq!(
+        decide_turn(
+            "t-1.a",
+            1,
+            Some(&ExecResult {
+                unkept: None,
+                ..drained.clone()
+            }),
+            ""
+        ),
+        TurnSettle::Settle(Settle::Drained),
+        "a made turn stopped by a drain runs again from the wip ref"
+    );
+    assert_eq!(drained.stage, Stage::Prepare);
     fs::remove_dir_all(&root).unwrap();
 }

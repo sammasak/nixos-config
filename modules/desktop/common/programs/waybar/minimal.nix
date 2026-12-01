@@ -1,4 +1,3 @@
-# Waybar's style block below is CSS, not Nix — `#battery` there is an id selector.
 { lib, pkgs, ... }:
 {
   programs.waybar = {
@@ -197,9 +196,9 @@
           critical-threshold = 85;
           format-critical = " {temperatureC}°C";
           format = " {temperatureC}°C";
-          # Use coretemp CPU package sensor (stable path across reboots)
+          # hwmon-path-abs: the hwmonN index below it changes across reboots.
           hwmon-path-abs = "/sys/devices/platform/coretemp.0/hwmon";
-          input-filename = "temp1_input"; # Package temp
+          input-filename = "temp1_input";
         };
 
         tray = {
@@ -230,7 +229,7 @@
       };
     };
 
-    # mkBefore: keep this CSS ahead of Stylix's regardless of import depth (#315)
+    # mkBefore: keep this CSS ahead of Stylix's regardless of import depth
     style = lib.mkBefore ''
       * {
         font-family: "JetBrainsMono Nerd Font";

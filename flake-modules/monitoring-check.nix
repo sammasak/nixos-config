@@ -5,13 +5,16 @@
 { config, lib, ... }:
 let
   inherit (config.flake.nixosConfigurations) black-pi msi-ms7758;
-  modules = [
-    # options only: prometheus.nix scrapes homelab.loki.port
-    ../modules/homelab/loki.nix
+  serverModules = [
     ../modules/homelab/monitoring/prometheus.nix
     ../modules/homelab/monitoring/alertmanager.nix
   ];
+  modules = serverModules ++ [ { homelab.monitoring.server.enable = true; } ];
   seeded = (msi-ms7758.extendModules { inherit modules; }).config;
+  unenabled =
+    (msi-ms7758.extendModules {
+      modules = serverModules ++ [ ../modules/homelab/monitoring/grafana.nix ];
+    }).config;
   failing = builtins.filter (a: !a.assertion) seeded.assertions;
   # a check switched off upstream or here would leave this derivation green and unchecked
   checksOn =
@@ -34,6 +37,19 @@ let
         (builtins.fromJSON (builtins.unsafeDiscardStringContext seeded.services.prometheus.configText))
         .scrape_configs
     );
+  probedSites = lib.unique (
+    map (
+      u:
+      let
+        m = builtins.match "https://([^/]+).*" u;
+      in
+      if m == null then u else lib.head m
+    ) (lib.concatMap (c: c.targets) (targetsOf "blackbox"))
+  );
+  servedSites = lib.filter (n: !lib.hasInfix "*" n && !lib.hasInfix "://" n) (
+    lib.attrNames
+      config.flake.nixosConfigurations.${seeded.sam.fleet.edge}.config.services.caddy.virtualHosts
+  );
   jobTargets = lib.genAttrs [ "node-exporter" "nvidia-gpu" ] targetsOf;
   nodeTargets = jobTargets.node-exporter;
   gpuTargets = jobTargets.nvidia-gpu;
@@ -60,17 +76,20 @@ let
       (builtins.fromJSON (
         builtins.unsafeDiscardStringContext black-pi.config.services.prometheus.configText
       )).rule_files;
+  storeName = f: builtins.substring 33 (-1) (baseNameOf f);
+  filesIn = dir: lib.attrNames (lib.filterAttrs (_: t: t != "directory") (builtins.readDir dir));
+  upstreamRules = filesIn ../modules/homelab/monitoring/rules/upstream;
+  loadedNames = map storeName loadedRules;
+  sharedRules = lib.intersectLists upstreamRules (filesIn ../modules/homelab/monitoring/rules);
+  unloadedRules = lib.filter (
+    f: !lib.elem (lib.removeSuffix ".nix" (lib.removeSuffix ".yaml" f) + ".yaml") loadedNames
+  ) (filesIn ../modules/homelab/monitoring/rules ++ upstreamRules);
   ruleArg =
     f:
     let
-      name = builtins.substring 33 (-1) (baseNameOf f);
+      name = storeName f;
     in
-    lib.optionalString (lib.elem name [
-      "general.yaml"
-      "node-exporter.yaml"
-      "alertmanager.yaml"
-      "prometheus.yaml"
-    ]) "upstream="
+    lib.optionalString (lib.elem name upstreamRules) "upstream="
     + lib.optionalString (name == "llm-bench.yaml") "records="
     + f;
   # each seed must fail scripts/check-alert-annotations.py with its reason
@@ -204,7 +223,7 @@ let
   ruleTests = {
     rule_files = [
       homelabRules.file
-      ../modules/homelab/monitoring/rules/general.yaml
+      ../modules/homelab/monitoring/rules/upstream/general.yaml
     ];
     tests =
       lib.concatMap (h: [
@@ -262,130 +281,144 @@ let
   };
 in
 {
-  perSystem =
-    { system, pkgs, ... }:
-    {
-      checks = lib.optionalAttrs (system == "x86_64-linux") {
-        monitoring-config-msi-ms7758 = pkgs.writeText "monitoring-config-msi-ms7758" (
-          assert lib.assertMsg (failing == [ ])
-            "monitoring-check: the seeded msi fails ${toString (map (a: a.message) failing)}";
-          assert lib.assertMsg (
-            checksOn seeded && checksOn black-pi.config
-          ) "monitoring-check: promtool, amtool or blackbox --config.check is off on black-pi or the seed";
-          # the strings, not the options, are what this builds: upstream moving a checked file elsewhere would leave it green
-          assert lib.assertMsg (lib.all ({ fst, snd }: lib.hasInfix snd fst) (
-            lib.zipLists units [
-              "-checkconfig-checked"
-              "-checked-config"
-              "-checked-blackbox-exporter.conf"
-            ]
-          )) "monitoring-check: a unit no longer references its checked config";
-          # --log.level alone left the per-probe logger at info: a redirect line per probe in the journal (#529)
-          assert lib.assertMsg
-            (lib.all
-              (
-                f:
-                lib.hasInfix f black-pi.config.systemd.services.prometheus-blackbox-exporter.serviceConfig.ExecStart
-              )
-              [
-                "--log.level=warn"
-                "--log.prober=warn"
-              ]
-            )
-            "monitoring-check: black-pi's blackbox exporter does not run with --log.level=warn and --log.prober=warn";
-          assert lib.assertMsg
+  x86Checks = {
+    monitoring-config-msi-ms7758 =
+      { pkgs, ... }:
+      pkgs.writeText "monitoring-config-msi-ms7758" (
+        assert lib.assertMsg (failing == [ ])
+          "monitoring-check: the seeded msi fails ${toString (map (a: a.message) failing)}";
+        assert lib.assertMsg (
+          !unenabled.services.prometheus.enable
+          && !unenabled.services.prometheus.alertmanager.enable
+          && !unenabled.services.prometheus.exporters.blackbox.enable
+          && !unenabled.services.grafana.enable
+          && !(unenabled.sops.secrets ? "grafana/admin_user")
+        ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
+        assert lib.assertMsg (sharedRules == [ ])
+          "monitoring-check: modules/homelab/monitoring/rules and rules/upstream share file names ${toString sharedRules}; upstream= is marked by name";
+        assert lib.assertMsg (unloadedRules == [ ])
+          "monitoring-check: modules/homelab/monitoring/rules or rules/upstream holds files Prometheus does not load as <name>.yaml: ${toString unloadedRules} (a rules/<name>.nix must render a file named <name>.yaml; anything else belongs outside rules/)";
+        assert lib.assertMsg (lib.sort lib.lessThan probedSites == lib.sort lib.lessThan servedSites)
+          "monitoring-check: the blackbox job probes ${toString probedSites}, the edge serves ${toString servedSites}";
+        assert lib.assertMsg (
+          checksOn seeded && checksOn black-pi.config
+        ) "monitoring-check: promtool, amtool or blackbox --config.check is off on black-pi or the seed";
+        # the strings, not the options, are what this builds: upstream moving a checked file elsewhere would leave it green
+        assert lib.assertMsg (lib.all ({ fst, snd }: lib.hasInfix snd fst) (
+          lib.zipLists units [
+            "-checkconfig-checked"
+            "-checked-config"
+            "-checked-blackbox-exporter.conf"
+          ]
+        )) "monitoring-check: a unit no longer references its checked config";
+        # --log.level alone left the per-probe logger at info: a redirect line per probe in the journal (#529)
+        assert lib.assertMsg
+          (lib.all
             (
-              seeded.services.prometheus.alertmanager.configuration
-              == black-pi.config.services.prometheus.alertmanager.configuration
-              && seeded.services.prometheus.extraFlags == black-pi.config.services.prometheus.extraFlags
+              f:
+              lib.hasInfix f black-pi.config.systemd.services.prometheus-blackbox-exporter.serviceConfig.ExecStart
             )
-            "monitoring-check: black-pi's Alertmanager configuration or Prometheus flags differ from the seed's";
-          lib.concatStringsSep "\n" units
-        );
-        monitoring-rules-sleeping-hosts =
-          assert lib.assertMsg (sleeping != [ ] && lib.sort lib.lessThan labelled == sleeping)
-            "monitoring-check: the node-exporter targets labelled sleeps (${toString labelled}) are not the fleet's sleeping hosts (${toString sleeping})";
-          pkgs.runCommand "monitoring-rules-sleeping-hosts"
-            {
-              nativeBuildInputs = [ pkgs.prometheus.cli ];
-              tests = builtins.toJSON ruleTests;
-              passAsFile = [ "tests" ];
-            }
-            ''
-              cp "$testsPath" tests.yaml
-              promtool test rules tests.yaml
-              touch $out
-            '';
-        # who an alert notifies: Alertmanager's own routing (amtool) on black-pi's configuration. HostExpectedOff, a
-        # notify="none" and an info alert reach no one; the paging temperature alert and a warning reach ntfy.
-        monitoring-alert-routes =
-          pkgs.runCommand "monitoring-alert-routes"
-            {
-              nativeBuildInputs = [ pkgs.prometheus-alertmanager ];
-              config = builtins.toJSON black-pi.config.services.prometheus.alertmanager.configuration;
-              passAsFile = [ "config" ];
-            }
-            ''
-              route() {
-                want=$1
-                shift
-                amtool config routes test --config.file="$configPath" --verify.receivers="$want" "$@"
-              }
-              route null alertname=HostExpectedOff severity=none team=homelab node=msi-ms7758
-              route null alertname=SeedAlert notify=none severity=warning team=homelab node=msi-ms7758
-              route ntfy alertname=NodeTemperatureHigh severity=warning team=homelab node=black-pi
-              route null alertname=SeedAlert severity=info node=acer-swift
-              route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
-              # seeded: without the label the same alert would notify
-              if route null alertname=SeedAlert severity=warning team=homelab node=msi-ms7758; then
-                echo "monitoring-alert-routes: the seed without notify=none reached no one" >&2
+            [
+              "--log.level=warn"
+              "--log.prober=warn"
+            ]
+          )
+          "monitoring-check: black-pi's blackbox exporter does not run with --log.level=warn and --log.prober=warn";
+        assert lib.assertMsg
+          (
+            seeded.services.prometheus.alertmanager.configuration
+            == black-pi.config.services.prometheus.alertmanager.configuration
+            && seeded.services.prometheus.extraFlags == black-pi.config.services.prometheus.extraFlags
+          )
+          "monitoring-check: black-pi's Alertmanager configuration or Prometheus flags differ from the seed's";
+        lib.concatStringsSep "\n" units
+      );
+    monitoring-rules-sleeping-hosts =
+      { pkgs, ... }:
+      assert lib.assertMsg (sleeping != [ ] && lib.sort lib.lessThan labelled == sleeping)
+        "monitoring-check: the node-exporter targets labelled sleeps (${toString labelled}) are not the fleet's sleeping hosts (${toString sleeping})";
+      pkgs.runCommand "monitoring-rules-sleeping-hosts"
+        {
+          nativeBuildInputs = [ pkgs.prometheus.cli ];
+          tests = builtins.toJSON ruleTests;
+          passAsFile = [ "tests" ];
+        }
+        ''
+          cp "$testsPath" tests.yaml
+          promtool test rules tests.yaml
+          touch $out
+        '';
+    # who an alert notifies: Alertmanager's own routing (amtool) on black-pi's configuration. HostExpectedOff, a
+    # notify="none" and an info alert reach no one; the paging temperature alert and a warning reach ntfy.
+    monitoring-alert-routes =
+      { pkgs, ... }:
+      pkgs.runCommand "monitoring-alert-routes"
+        {
+          nativeBuildInputs = [ pkgs.prometheus-alertmanager ];
+          config = builtins.toJSON black-pi.config.services.prometheus.alertmanager.configuration;
+          passAsFile = [ "config" ];
+        }
+        ''
+          route() {
+            want=$1
+            shift
+            amtool config routes test --config.file="$configPath" --verify.receivers="$want" "$@"
+          }
+          route null alertname=HostExpectedOff severity=none team=homelab node=msi-ms7758
+          route null alertname=SeedAlert notify=none severity=warning team=homelab node=msi-ms7758
+          route ntfy alertname=NodeTemperatureHigh severity=warning team=homelab node=black-pi
+          route null alertname=SeedAlert severity=info node=acer-swift
+          route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
+          # seeded: without the label the same alert would notify
+          if route null alertname=SeedAlert severity=warning team=homelab node=msi-ms7758; then
+            echo "monitoring-alert-routes: the seed without notify=none reached no one" >&2
+            exit 1
+          fi
+          touch $out
+        '';
+    # docs/alert-runbooks.md's contract on every alert Prometheus and the Loki ruler load, and each seed failing it
+    monitoring-alert-annotations =
+      { pkgs, ... }:
+      pkgs.runCommand "monitoring-alert-annotations"
+        { nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pyyaml ])) ]; }
+        ''
+          check() { python3 -I ${../scripts/check-alert-annotations.py} ${../docs} "$@"; }
+          check ${toString (map ruleArg loadedRules)} ${../modules/homelab/monitoring/loki-rules/fake/homelab.yaml}
+          ${lib.concatStrings (
+            lib.mapAttrsToList (name: s: ''
+              if check ${
+                toString (
+                  lib.imap0 (
+                    i: f:
+                    lib.optionalString (s.upstream or false) "upstream="
+                    + builtins.toFile "seed-${name}-${toString i}.json" (builtins.toJSON f)
+                  ) s.files
+                )
+              } > out.txt; then
+                echo "monitoring-alert-annotations: seed ${name} passed" >&2
                 exit 1
               fi
-              touch $out
-            '';
-        # docs/alert-runbooks.md's contract on every alert Prometheus and the Loki ruler load, and each seed failing it
-        monitoring-alert-annotations =
-          pkgs.runCommand "monitoring-alert-annotations"
-            { nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pyyaml ])) ]; }
-            ''
-              check() { python3 -I ${../scripts/check-alert-annotations.py} ${../docs} "$@"; }
-              check ${toString (map ruleArg loadedRules)} ${../modules/homelab/monitoring/loki-rules/fake/homelab.yaml}
-              ${lib.concatStrings (
-                lib.mapAttrsToList (name: s: ''
-                  if check ${
-                    toString (
-                      lib.imap0 (
-                        i: f:
-                        lib.optionalString (s.upstream or false) "upstream="
-                        + builtins.toFile "seed-${name}-${toString i}.json" (builtins.toJSON f)
-                      ) s.files
-                    )
-                  } > out.txt; then
-                    echo "monitoring-alert-annotations: seed ${name} passed" >&2
-                    exit 1
-                  fi
-                  grep -qF ${lib.escapeShellArg s.reason} out.txt || {
-                    echo "monitoring-alert-annotations: seed ${name} failed without '${s.reason}':" >&2
-                    cat out.txt >&2
-                    exit 1
-                  }
-                '') annotationSeeds
-              )}
-              touch $out
-            '';
-        # the alerts' own cases, beside the rule files they read (their rule_files path is relative); homelab.yaml as
-        # Prometheus loads it, rendered
-        monitoring-rules-tests =
-          pkgs.runCommand "monitoring-rules-tests" { nativeBuildInputs = [ pkgs.prometheus.cli ]; }
-            ''
-              cp -r ${../modules/homelab/monitoring/rules} rules
-              chmod -R u+w rules
-              cd rules
-              cp ${homelabRules.file} homelab.yaml
-              cd tests
-              for t in *.yaml; do promtool test rules "$t"; done
-              touch $out
-            '';
-      };
-    };
+              grep -qF ${lib.escapeShellArg s.reason} out.txt || {
+                echo "monitoring-alert-annotations: seed ${name} failed without '${s.reason}':" >&2
+                cat out.txt >&2
+                exit 1
+              }
+            '') annotationSeeds
+          )}
+          touch $out
+        '';
+    # the alerts' own cases, beside the rule files they read (their rule_files path is relative); homelab.yaml as
+    # Prometheus loads it, rendered
+    monitoring-rules-tests =
+      { pkgs, ... }:
+      pkgs.runCommand "monitoring-rules-tests" { nativeBuildInputs = [ pkgs.prometheus.cli ]; } ''
+        cp -r ${../modules/homelab/monitoring/rules} rules
+        chmod -R u+w rules
+        cd rules
+        cp ${homelabRules.file} homelab.yaml
+        cd tests
+        for t in *.yaml; do promtool test rules "$t"; done
+        touch $out
+      '';
+  };
 }

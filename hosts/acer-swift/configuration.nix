@@ -25,20 +25,11 @@
   ];
 
   homelab.journalCollector.enable = true;
+  homelab.alloyOtlp.enable = true;
   homelab.shuntMetrics.enable = true;
   # the always-on heavy host: msi and asus are off at night
   homelab.scheduledGate.enable = true;
   homelab.llmGateway.asus.enable = true;
-  # Shunt on for slot pool1 alone; the host and the other slots stay off, so the collector compares on and off (#625).
-  services.devEnvironments.guestModules = [
-    (
-      { devEnvironment, ... }:
-      {
-        sam.claude.bulkReader.enable = devEnvironment.name == "pool1";
-      }
-    )
-  ];
-
   sam.profile = {
     username = "lukas";
     hostname = "acer-swift";
@@ -48,16 +39,29 @@
   };
   # pool1 to pool3 reserve 2G each, light pool4 1G; 9G, not 7G: three slots alone filled 7G twice on 25 Nov
   # (docs/nspawn-workers.md, Sizing).
-  sam.workers = {
-    labelPrefix = "acer";
+  services.devEnvironments = {
+    prefix = "acer";
     pool.memory = "9G";
-    ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
-    # the owner's own `codex login`; codex is offered while it holds one (docs/records/execution-pool-credentials.md)
-    codexAuthFile = "/home/${config.sam.profile.username}/.codex/auth.json";
     retired = [
       "herman"
       "a1"
     ];
+    # cgroup counters every minute, so a short usage spike shows (scripts/guest-records.py --usage)
+    records.usage = "1min";
+    # Shunt on for slot pool1 alone; the host and the other slots stay off, so the collector compares on and off.
+    guestModules = [
+      (
+        { devEnvironment, ... }:
+        {
+          sam.claude.bulkReader.enable = devEnvironment.name == "pool1";
+        }
+      )
+    ];
+  };
+  sam.workers = {
+    ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
+    # the owner's own `codex login`; codex is offered while it holds one (docs/records/execution-pool-credentials.md)
+    codexAuthFile = "/home/${config.sam.profile.username}/.codex/auth.json";
   };
   homelab.execPool = {
     enable = true;
@@ -84,8 +88,6 @@
     ownRefsOnly = true;
     slot.privateUsers = true;
   };
-  # the #494 usage spike: the workers' cgroup counters every minute (scripts/guest-records.py --usage)
-  services.devEnvironments.records.usage = "1min";
   sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
     "claude-code-skills"
     "knowledge"
@@ -155,7 +157,8 @@
   # inside the 15.6 GiB the kernel reports
   assertions = [
     {
-      assertion = (config.sam.workers.pool.memory + 4 * 1073741824) / 1048576 + 2560 <= 15974;
+      assertion =
+        (config.services.devEnvironments.pool.memory + 4 * 1073741824) / 1048576 + 2560 <= 15974;
       message = "hosts/acer-swift: the workers' pool.memory, Ollama's 4G and 2.5G for the host exceed its 15.6 GiB of RAM.";
     }
   ];

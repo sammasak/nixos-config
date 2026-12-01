@@ -1,7 +1,6 @@
-# GPU telemetry for a host whose sam.fleet entry says gpu = "nvidia": upstream's nvidia_gpu_exporter on the fleet
-# address, for black-pi's nvidia-gpu job alone. It runs the host driver's own nvidia-smi per scrape, so it needs the
-# NVIDIA driver. The build checks the fields against the exporter and a fake nvidia-smi (flake-modules/llm-bench.nix);
-# a field the real driver refuses shows only live, as GpuTelemetryDown.
+# GPU telemetry where sam.fleet says gpu = "nvidia": upstream's nvidia_gpu_exporter on the fleet address for black-pi's
+# nvidia-gpu job. It forks the host driver's nvidia-smi per scrape; flake-modules/llm-bench.nix checks its fields
+# against a fake nvidia-smi, so a field the real driver refuses shows only live, as GpuTelemetryDown.
 { config, lib, ... }:
 let
   inherit (config.sam.fleet) hosts;

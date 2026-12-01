@@ -138,8 +138,8 @@ in
   # 32 GB RAM, the host's own use not yet measured (msi's 2.8G assumed); every instance is retired, and with Paddock on
   # the pool gets what its pinned experts and Ollama leave (the RAM assertion below). No ghHostsFile until lukas has a
   # gh login here.
-  sam.workers = {
-    labelPrefix = "asus";
+  services.devEnvironments = {
+    prefix = "asus";
     pool.memory = if config.homelab.paddock.enable then "4G" else "20G";
     # Agent work goes to acer and msi first: this host carries ollama and the heavier loads.
     retired = [
@@ -149,15 +149,18 @@ in
     ];
   };
 
-  sam.profile = {
-    username = "lukas";
-    hostname = "asus-b460m";
-    nativeOtel = true;
+  sam = {
+    profile = {
+      username = "lukas";
+      hostname = "asus-b460m";
+      nativeOtel = true;
+    };
+    hardware.windowsDualBoot.enable = true;
+    herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
+      "nixos-config"
+      ".cache/wt"
+    ];
   };
-  sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
-    "nixos-config"
-    ".cache/wt"
-  ];
 
   # Headless RTX 3070 (GA104, Ampere): videoDrivers only selects the driver, X stays off. The open modules are
   # NVIDIA's recommendation from Turing on; the console moves from nouveau to nvidia-drm's framebuffer.
@@ -268,7 +271,7 @@ in
           19
           + lib.toInt (lib.removeSuffix "G" config.systemd.services.ollama.serviceConfig.MemoryMax)
           + 3
-          + config.sam.workers.pool.memory / 1073741824 <= 32;
+          + config.services.devEnvironments.pool.memory / 1073741824 <= 32;
       message = "hosts/asus-b460m: with homelab.paddock on, its 19G pinned, Ollama's MemoryMax, the workers' pool.memory and 3G for the host exceed the 32 GiB of RAM; an OOM would take Paddock.";
     }
     {

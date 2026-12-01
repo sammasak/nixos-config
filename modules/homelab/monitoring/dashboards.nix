@@ -1,59 +1,43 @@
-# The provisioned dashboards, parsed, with their host variables filled from sam.fleet.hosts: a dashboard declares
-# `{"name": "node", "type": "custom"}` and gets the fleet's hosts as its options, so no dashboard
-# lists a host by hand. `dashboards` is what grafana.nix provisions; flake-modules/grafana-dashboards-check.nix checks
-# them and seeds `render`.
+# The provisioned dashboards, parsed, with `node` filled from sam.fleet.hosts: a dashboard declares it as a custom
+# multi variable with includeAll and gets the fleet's hosts as options, so no dashboard lists a host by hand.
+# grafana.nix provisions `dashboards`; flake-modules/grafana-dashboards-check.nix renders its seeds with `render`.
 { lib, hosts }:
 let
-  derived = {
-    node = lib.attrNames hosts;
-  };
-  fill =
+  inherit (import ./lib.nix { inherit lib; }) jsonFiles;
+  hostNames = lib.attrNames hosts;
+  fillHosts =
     f: v:
-    let
-      values = derived.${v.name};
-      multi = v.multi or false;
-      current =
-        if multi || values == [ ] then
-          {
-            text = [ "All" ];
-            value = [ "$__all" ];
-          }
-        else
-          {
-            text = lib.head values;
-            value = lib.head values;
-          };
-    in
-    assert lib.assertMsg (v.type or null == "custom" && !(v ? query || v ? options || v ? current))
-      "dashboards/${f}: variable ${v.name} is filled from sam.fleet.hosts; declare it as {\"name\": \"${v.name}\", \"type\": \"custom\"} without query, options or current";
+    assert lib.assertMsg
+      (
+        v.type or null == "custom"
+        && v.multi or false
+        && v.includeAll or false
+        && !(v ? query || v ? options || v ? current)
+      )
+      "dashboards/${f}: variable node is filled from sam.fleet.hosts; declare it as {\"name\": \"node\", \"type\": \"custom\", \"multi\": true, \"includeAll\": true} without query, options or current";
     v
     // {
-      query = lib.concatStringsSep "," values;
+      query = lib.concatStringsSep "," hostNames;
       options = map (h: {
         text = h;
         value = h;
         selected = false;
-      }) values;
-      inherit current;
+      }) hostNames;
+      current = {
+        text = [ "All" ];
+        value = [ "$__all" ];
+      };
     };
   render =
     f: d:
     d
     // lib.optionalAttrs (d ? templating) {
       templating = d.templating // {
-        list = map (v: if derived ? ${v.name} then fill f v else v) d.templating.list;
+        list = map (v: if v.name == "node" then fillHosts f v else v) d.templating.list;
       };
     };
 in
 {
   inherit render;
-  dashboards =
-    lib.mapAttrs
-      (
-        f: _:
-        render f (
-          builtins.addErrorContext "while parsing dashboards/${f}" (lib.importJSON (./dashboards + "/${f}"))
-        )
-      )
-      (lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".json" f) (builtins.readDir ./dashboards));
+  dashboards = lib.mapAttrs render (jsonFiles ./dashboards);
 }

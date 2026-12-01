@@ -38,7 +38,7 @@ space, ESP size and free space, CPU, RAM, GPU, NIC, MAC, Wake-on-LAN.
 systemd-boot (the fleet default, `modules/core/boot.nix`) copies every
 generation's kernel and initrd onto the ESP. A Windows ESP of 100-260 MB holds
 too few: import `modules/hardware/windows-dual-boot.nix` in the host's
-`configuration.nix`, as msi and asus do (loader on the shared ESP mounted at `/boot`,
+`configuration.nix` and set `sam.hardware.windowsDualBoot.enable = true;`, as msi and asus do (loader on the shared ESP mounted at `/boot`,
 GRUB directory on root, hand-written Windows entry, os-prober off; it asserts that
 `/boot` is a vfat mount). GRUB's loader takes under 1 MB of the ESP.
 
@@ -131,7 +131,7 @@ scp nixos@<installer-ip>:/tmp/{esp-before-nixos.tar,efibootmgr-before.txt} .
 
 Run `nixos-generate-config --root /mnt`, replace `configuration.nix` with a
 bootstrap (an import of `windows-dual-boot.nix`, scp'd next to it from a checkout, as the
-module needs nothing else from the repo; `networking.hostName`, user `lukas` with lenovo's
+module needs nothing else from the repo, and `sam.hardware.windowsDualBoot.enable = true;`; `networking.hostName`, user `lukas` with lenovo's
 key, sshd key-only, flakes), then `nixos-install --no-root-passwd`. At the machine,
 boot both GRUB entries: NixOS, and Windows to the desktop. A missing
 `kvm-intel` in the hardware scan means VT-x is off in the firmware.
@@ -153,8 +153,9 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
 - the host rows in `README.md` and the fleet size the docs state (`nixos:readability-test`);
 - not checked yet: the hosts `scripts/test-alloy-otlp-sanitizer.sh` feeds the relabel;
 - for a host with the `runtime-host` role:
-  - its store-cache key in `modules/core/store-cache.nix`: the role enables `sam.storeCache`, and evaluation fails
-    while the host has no key there. Generate it on the host first, in a root shell (`sudo -i`), with the commands of
+  - its store-cache key as `storeCacheKey` on its `modules/core/fleet.nix` entry: the role enables `sam.storeCache`,
+    and `modules/core/store-cache.nix` fails evaluation while the host has no key there. The key also derives the
+    `store-cache-<hostName>` listener that admits the other fleet hosts to its port. Generate it on the host first, in a root shell (`sudo -i`), with the commands of
     the `store-cache-key` unit (which then skips: `ConditionPathExists=!.../secret-key`), and copy `public-key`:
 
     ```sh
@@ -164,12 +165,10 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
       chmod 0644 public-key && mv secret-key.new secret-key
     ```
 
-  - its name in `storeCaches` in `modules/core/fleet.nix`, the listener that admits the other fleet hosts to its
-    port 5000: `modules/core/store-cache.nix` fails evaluation while it and `sam.storeCache` disagree;
-  - its `sam.herdr.machines` entry and `sam.workers.jumpHosts` name on lenovo: lenovo's evaluation fails while they
+  - its `sam.herdr.machines` entry and `services.devEnvironments.jumpHosts` name on lenovo: lenovo's evaluation fails while they
     differ from the runtime hosts of `flake-modules/hosts.nix` (and on a host's removal there until they drop it);
   - the `docs/nspawn-workers.md` row (`nixos:known-hosts-test`), its pool columns "not measured yet" until
-    step 7 sizes `sam.workers`;
+    step 7 sizes `services.devEnvironments.pool`;
 - for a host that is not always up (scheduled power-off, dual boot), `sleeps = true`
   on its `modules/core/fleet.nix` entry. That one fact keeps it out of every store
   cache's substituters and moves it from `NodeChronicNotReady` to `HostExpectedOff`;
@@ -213,5 +212,5 @@ Only after that, `just deploy <name>` from lenovo, and step 7.
 
 ## 7. Make it a worker (second PR)
 
-`sam.workers` (`docs/nspawn-workers.md`), and its fleet `power` window if it sleeps, which arms Wake-on-LAN (the
-role, its store-cache key and lenovo's `sam.herdr.machines` and `sam.workers.jumpHosts` came with step 5).
+`services.devEnvironments` (prefix, pool.memory) and, with a gh login, `sam.workers.ghHostsFile` (`docs/nspawn-workers.md`), and its fleet `power` window if it sleeps, which arms Wake-on-LAN (the
+role, its store-cache key and lenovo's `sam.herdr.machines` and `services.devEnvironments.jumpHosts` came with step 5).

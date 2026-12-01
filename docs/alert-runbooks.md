@@ -4,8 +4,7 @@ One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`, `modul
 `modules/homelab/monitoring/rules/exec-pool.yaml`, `modules/homelab/monitoring/rules/alert-investigations.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml` and Loki's ruler
 rules, `modules/homelab/monitoring/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
-The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`general.yaml`,
-`node-exporter.yaml`, `alertmanager.yaml`, `prometheus.yaml` there) keep upstream's runbook,
+The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
 TargetDown, the one of them that fires with every outage, has its own section here.
 
@@ -256,8 +255,9 @@ oversized (over 1 MiB) or malformed body, 429 or 503 Alloy's memory limiter or f
 GET of `/v1/logs` carries no token and is answered 401 about twice a minute all day: expected, and excluded by the
 `"http.request.method"="POST"` matcher; the token reading applies to POSTs only.
 Blind spot: a host relay (`native-otel-relay`) refusing a post itself (413 over `client_max_body_size 1m`, 429 from
-`limit_req`) never reaches acer and has no metric; only that host's nginx line in its journal shows it.
-First: on acer, `journalctl -u alloy-otlp --since -30m`; for a 401 or 413, on the sending hosts,
+`limit_req`) never reaches acer and has no metric; only that host's nginx line in its journal shows it. A relay that
+fails at start with an nginx parse error in `auth.conf` has a malformed `native_otlp_auth` (a `"` or `;` in it, or usually a `$`).
+First: on acer, `journalctl -u alloy --since -30m`; for a 401 or 413, on the sending hosts,
 `journalctl -u native-otel-relay --since -30m`.
 Do not: raise `max_request_body_size` or the relay's body limit before the journal names the sender.
 
@@ -300,7 +300,8 @@ Fires: on a host that enables `homelab.shuntMetrics` (lenovo, acer), `shunt-metr
 log successfully for over 45 minutes, its runs kept failing for 20 minutes, or its unit exists but has never written
 `/var/lib/shunt-metrics/shunt.prom`; with a worker label, the same for that guest's
 `shunt-metrics-guest-<worker>.service`. A sleeping or disabled host never fires: the alert reads the collector's own
-series and unit. The Shunt panels on Agent harnesses and ShuntDelegationFailing are blind while it fires.
+series and unit. A retired guest's last textfile, frozen until tmpfiles ages it out after 2 days, does not fire: its unit
+is gone. The Shunt panels on Agent harnesses and ShuntDelegationFailing are blind while it fires.
 First: on the host, `systemctl status shunt-metrics.timer shunt-metrics.service` and `journalctl -u shunt-metrics.service`
 (for a worker, `shunt-metrics-guest-<worker>`);
 the script names a failed scan's exception type there. `ls -l ~/.local/state/claude-hooks/` shows whether the hook log exists.
@@ -353,17 +354,17 @@ Rollback: none; the alert clears when no attempt is left in needs_review.
 
 Fires: a slot on `host` has been in the pool host's `quarantined_slots` for 5 minutes (acer's queue holds acer's and
 msi's slots; `host` is the slot's, not the scrape's `node`): its runner's `dev-env-reset@<slot>` refused three times (an agent running in the guest, or unpushed work
-outside `~/attempts`), so the runner wrote `/var/lib/exec-pool-runner/<slot>.quarantined`, cleared the reset unit's
-failed state (an agent refusal, exit 75, leaves none), and keeps running without claiming for that slot. Its other slots and the queue are unaffected.
+outside `~/attempts` and `~/.cache`, though `~/.cache/wt` is still checked), so the runner wrote `/var/lib/exec-pool-runner/<slot>.quarantined`, cleared the reset unit's
+failed state (an agent refusal, exit 75, leaves none; the runner reads the 75 from `/run/dev-env-reset/<slot>.status`), and keeps running without claiming for that slot. Its other slots and the queue are unaffected.
 First: which slot and why: `sudo -u exec_pool psql -h /run/postgresql exec_pool -c "SELECT host, slot, reason, since
 FROM quarantined_slots"`; on that host, `journalctl -u exec-pool-runner-<slot> -u dev-env-reset@<slot>` has the
 refusal. Stop the agent or push (or deliberately discard) the work in the guest, then on that host
 `sudo rm /var/lib/exec-pool-runner/<slot>.quarantined`: the runner's next pass resets the slot and deletes the row, and
 the alert clears.
 A slot quarantined for a session turn's work left in its dock (the reason names `dock-busy`, and why its push did not
-land): once nothing of the turn runs, push that work from `<stateDir>/.sessions/dock/<slot>/cur/work` to the task's
-branch or snapshot ref (or archive it), then remove `/var/lib/exec-pool-exec/<slot>/dock-busy` and the quarantine
-marker; the reason names both paths.
+land; the runner starts no reset while the mark stands): once nothing of the turn runs, push that work from
+`<stateDir>/.sessions/dock/<slot>/cur/work` to the task's branch or snapshot ref (or archive it), then remove
+`/var/lib/exec-pool-exec/<slot>/dock-busy` and the quarantine marker; the reason names both paths.
 Do not: delete the row alone while the slot exists; the runner rewrites it while its marker stands. A slot no longer
 declared (fewer slots, a renamed host) has no runner to clear it: delete its row with
 `DELETE FROM quarantined_slots WHERE host = '<host>' AND slot = '<slot>'` as `exec_pool`.
@@ -384,15 +385,17 @@ Rollback: none; the alert clears once the task is claimed or cancelled.
 ## ExecPoolParkPushFailing
 
 Fires: at least two tries to push a parked session turn's work from `node` failed within an hour, for 5 minutes
-(`exec_pool_park_push_failures_total`, each slot's exec helper's textfile). The helper keeps trying for 30 minutes; a
-park that never got its push through goes to `needs_review`, and its uncommitted work stays in the slot's dock
+(`exec_pool_park_push_failures_total`, each slot's exec helper's textfile). The helper keeps trying for 30 minutes (a
+cancelled turn: one more try after the cancel); a park that never got its push through goes to `needs_review`, a
+cancelled turn's too, and its uncommitted work stays in the slot's dock
 (`/var/lib/workers/.sessions/dock/<slot>/cur/work`), marked, with the slot quarantined.
 First: on `node`, `journalctl -u 'exec-pool-exec@*' --since -1h | grep -i 'park push'` for the git error; check the
 GitHub sidecar (`dev-env-egress` on acer, its token) and that the repository is still listed for the slots.
 Do not: `exec-pool send` the session before its dock's work is pushed: its next turn clones the remote on any host and
 would not see it.
 Rollback: none; push the dock's work by hand (or archive it), remove the dock's `dock-busy` mark and the slot's
-quarantine marker, then send the session.
+quarantine marker, then send the session; for a session its owner cancelled, `exec-pool cancel ID` instead settles it
+as `cancelled` (migration 0026 cancels a `needs_review` attempt), its transcript kept 14 days.
 
 ## ExecPoolPushesRefused
 

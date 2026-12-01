@@ -9,10 +9,7 @@ let
   username = config.sam.profile.username;
 in
 {
-  imports = [
-    ./base.nix
-    ../rf-lab
-  ];
+  imports = [ ../rf-lab ];
 
   sam.rfLab.enable = true;
 
@@ -20,26 +17,18 @@ in
   # or interfere; the onboard wlan0 stays managed so the host can use declarative
   # home Wi-Fi for management when Ethernet is unplugged.
   networking.networkmanager.unmanaged = [ "interface-name:wlu*" ];
-  systemd.services.ModemManager.enable = lib.mkForce false;
+  systemd.services.ModemManager.enable = false;
+  sam.trustedNixUser.enable = false;
 
   hardware.wirelessRegulatoryDatabase = true;
   boot.extraModprobeConfig = ''
     options cfg80211 ieee80211_regdom=SE
   '';
 
-  # A Nix trusted-user is root-equivalent; deploy-rs becomes root via sudo instead.
-  nix.settings.trusted-users = lib.mkForce [ "root" ];
-  # 1 GiB: two parallel compiles OOM the board. Deploys substitute; builds are the exception.
-  nix.settings = {
-    max-jobs = 1;
-    cores = 1;
-  };
-  nix.settings.min-free = 2 * 1024 * 1024 * 1024;
-  services.journald.settings.Journal.SystemMaxUse = lib.mkForce "100M";
+  # 1 GiB: two compile threads OOM the board. Deploys substitute; builds are the exception.
+  nix.settings.cores = 1;
 
-  # Headless: its Home Manager themes compile sass and libxml2 on the Pi (aarch64 cache misses).
-  stylix.enable = lib.mkForce false;
-  home-manager.users.${username}.fonts.fontconfig.enable = lib.mkForce false;
+  home-manager.users.${username}.fonts.fontconfig.enable = false;
 
   # A config that breaks one of these is fixed by walking to the board.
   assertions =
@@ -74,7 +63,7 @@ in
       }
       {
         assertion = config.system.activationScripts ? lockEmptyRootPassword;
-        message = "role rf-lab: the SD image ships root with an empty password; import modules/hardware/pi-sd-image.nix in the host.";
+        message = "role rf-lab: the SD image ships root with an empty password; import modules/hardware/pi-sd-image.nix in the host and set sam.hardware.piSdImage.enable = true.";
       }
       {
         assertion = heavy == [ ];

@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""statix and deadnix ratchet on .nix files: each file changed since the merge base with UPSTREAM
+(LINT_RATCHET_UPSTREAM, default origin/main) is held to its own text there (git's blob of the same path, or of the
+path it was renamed from). No data file.
+
+  lint_ratchet.py nix [FILE...]
+
+A changed file may not hold more statix or deadnix findings than at the merge base; a new file holds none. The
+pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked. Without arguments
+and outside the pre-commit hook (STAGED unset) it also prints the repo's totals. The hook, without UPSTREAM, compares
+with HEAD and says so; the gate exits 2. While the hook commits a merge, the base is the merge base with the commit
+merged in.
+Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or git cannot be
+read: unknown is never a pass. Standard library only, no Nix evaluation."""
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from dataclasses import dataclass
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+COVERED = (".nix",)
+STAGED = "LINT_RATCHET_STAGED"
+UPSTREAM = os.environ.get("LINT_RATCHET_UPSTREAM", "origin/main")
+
+
+class Unreadable(Exception):
+    pass
+
+
+@dataclass
+class Finding:
+    line: int
+    rule: str
+    text: str
+
+
+def read(path: str) -> str:
+    try:
+        return (ROOT / path).read_text()
+    except (OSError, UnicodeDecodeError) as e:
+        raise Unreadable(f"{path}: {e}") from e
+
+
+def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False) -> str:
+    """argv's stdout; a status outside ok, undecodable output, or with quiet any stderr, is Unreadable."""
+    try:
+        proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+    except UnicodeDecodeError as e:
+        raise Unreadable(f"{' '.join(argv[:3])}: {e}") from e
+    except FileNotFoundError as e:
+        raise Unreadable(f"{argv[0]} not found on PATH: run this inside `devenv shell`, which provides it") from e
+    if proc.returncode not in ok or quiet and proc.stderr.strip():
+        raise Unreadable(f"{' '.join(argv[:3])} exited {proc.returncode}: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def statix(path: str, name: str) -> list[Finding]:
+    found = []
+    text, i = run(["statix", "check", "-u", "-o", "json", path], ok=(0, 1), quiet=True), 0
+    while text[i:].strip():
+        i += len(text[i:]) - len(text[i:].lstrip())
+        obj, i = json.JSONDecoder().raw_decode(text, i)
+        for report in obj["report"]:
+            where = report["diagnostics"][0]
+            line = where["at"]["from"]["line"]
+            if report["code"] == 0:
+                raise Unreadable(f"{name}:{line}: statix: {where['message']}")
+            found.append(Finding(line, f"statix-W{report['code']:02}", report["note"]))
+    return found
+
+
+def deadnix(paths: dict[str, str]) -> dict[str, list[Finding]]:
+    """deadnix findings per name, for {file on disk: name}."""
+    found: dict[str, list[Finding]] = {name: [] for name in paths.values()}
+    for line in run(["deadnix", "-o", "json", *paths]).splitlines() if paths else []:
+        obj = json.loads(line)
+        name = paths[obj["file"]]
+        for result in obj["results"]:
+            if "line" not in result:
+                raise Unreadable(f"{name}: deadnix: {result['message']}")
+            found[name].append(Finding(result["line"], "deadnix", result["message"]))
+    return found
+
+
+def nix_findings(texts: dict[str, str]) -> dict[str, list[Finding]]:
+    """statix and deadnix findings of {name: Nix text}, each linted as a temporary file of its own."""
+    with tempfile.TemporaryDirectory() as tmp:
+        files = {}
+        for n, (name, text) in enumerate(texts.items()):
+            files[f"{tmp}/{n}.nix"] = name
+            pathlib.Path(tmp, f"{n}.nix").write_text(text)
+        linted = {name: statix(file, name) for file, name in files.items()}
+        dead = deadnix(files)
+        return {name: linted[name] + dead[name] for name in linted}
+
+
+def git_lines(argv: list[str]) -> list[str]:
+    return [f for f in run(["git", *argv]).split("\0") if f]
+
+
+def staged() -> bool:
+    return bool(os.environ.get(STAGED))
+
+
+def head_text(path: str) -> str:
+    """path's text as checked: in the hook (STAGED set) the index's, else the working tree's."""
+    return run(["git", "show", f":{path}"]) if staged() else read(path)
+
+
+def verified(ref: str) -> bool:
+    return subprocess.run(["git", "rev-parse", "-q", "--verify", ref], cwd=ROOT, capture_output=True).returncode == 0
+
+
+def base_ref() -> str:
+    """The merge base with UPSTREAM; while the hook commits a merge, the one with the commit being merged in, so
+    the merged branch's own changes are not this branch's. Without one: the pre-commit hook (STAGED set) compares
+    with HEAD (the empty tree before a first commit) and says so; the gate cannot tell what changed, Unreadable."""
+    tip = "MERGE_HEAD" if staged() and verified("MERGE_HEAD") else "HEAD"
+    probe = subprocess.run(["git", "merge-base", UPSTREAM, tip], cwd=ROOT, capture_output=True, text=True)
+    if probe.returncode == 0:
+        return probe.stdout.strip()
+    if staged():
+        print(f"lint-ratchet: no merge base with {UPSTREAM}, comparing the staged files with HEAD", file=sys.stderr)
+        return "HEAD" if verified("HEAD") else run(["git", "hash-object", "-t", "tree", "/dev/null"]).strip()
+    raise Unreadable(f"no merge base with {UPSTREAM}: fetch it, the ratchet compares with it")
+
+
+def diff_args() -> list[str]:
+    return ["diff", "--cached"] if staged() else ["diff"]
+
+
+def changes(base: str) -> tuple[dict[str, str | None], set[str]]:
+    """Each covered path changed since base (the index in the hook, else the working tree) -> its path at base
+    (None: new), and the deleted ones."""
+    fields = git_lines([*diff_args(), "-z", "--name-status", "-M", base, "--"])
+    out: dict[str, str | None] = {}
+    gone = set()
+    i = 0
+    while i < len(fields):
+        status = fields[i]
+        if status.startswith(("R", "C")):
+            old, new, i = fields[i + 1], fields[i + 2], i + 3
+        else:
+            old = new = fields[i + 1]
+            i += 2
+        if new.endswith(COVERED):
+            out[new] = old if old.endswith(COVERED) and not status.startswith(("A", "C")) else None
+            if status.startswith("D"):
+                gone.add(new)
+    return out, gone
+
+
+def blob(ref: str, path: str) -> str:
+    return run(["git", "show", f"{ref}:{path}"])
+
+
+def tree_texts() -> dict[str, str]:
+    """Every tracked covered file's text in the working tree."""
+    return {path: read(path) for path in git_lines(["ls-files", "-z"])
+            if path.endswith(COVERED) and (ROOT / path).exists()}
+
+
+def check(files: list[str]) -> int:
+    base = base_ref()
+    changed, gone = changes(base)
+    scope = [p for p in changed if p not in gone and (not files or p in files)]
+    unchanged = [f for f in files if f.endswith(COVERED) and f not in changed]
+    if unchanged:
+        print(f"lint-ratchet: unchanged since {base[:12]}, not checked: {' '.join(unchanged)}")
+    problems: list[str] = []
+    head = nix_findings({p: head_text(p) for p in scope})
+    then = nix_findings({p: blob(base, old) for p in scope if (old := changed[p])})
+    for path in scope:
+        for tool in ("statix", "deadnix"):
+            now = [f for f in head[path] if (f.rule == "deadnix") == (tool == "deadnix")]
+            was = len([f for f in then.get(path, []) if (f.rule == "deadnix") == (tool == "deadnix")])
+            if len(now) > was:
+                problems.append(f"{path}: {tool} {len(now)} finding(s), {was} at {base[:12]}")
+                problems += [f"{path}:{f.line}: {f.rule}: {f.text}" for f in now]
+    if not files and not staged():
+        found = Counter(f.rule == "deadnix" for fs in nix_findings(tree_texts()).values() for f in fs)
+        print(f"totals statix: {found[False]}\ntotals deadnix: {found[True]}")
+    for line in problems:
+        print(line, file=sys.stderr)
+    if problems:
+        print(f"lint-ratchet nix: {len(problems)} problem(s)", file=sys.stderr)
+        return 1
+    print(f"lint-ratchet nix: {len(scope)} changed file(s) checked against {base[:12]}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["nix"]:
+        return check(argv[1:])
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Unreadable as e:
+        print(f"lint-ratchet: {e}", file=sys.stderr)
+        sys.exit(2)

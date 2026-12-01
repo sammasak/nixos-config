@@ -5,6 +5,7 @@
 # what `devenv tasks list` shows) and `git-hooks.hooks`. A new test is three hunks: its `gate` binding, its entry in
 # `tests` or `sideBySide`, and its `tasks` entry.
 {
+  config,
   pkgs,
   lib,
   inputs,
@@ -16,37 +17,58 @@ let
     name: runtimeInputs: text:
     pkgs.writeShellApplication { inherit name runtimeInputs text; };
 
-  lintComments =
-    gate "nixos-lint-comments"
+  lintComments = gate "nixos-lint-comments" [ pkgs.git ] config.tasks."platform:comment-ban".exec;
+
+  lintPointers =
+    gate "nixos-lint-pointers"
       (with pkgs; [
-        bash
         git
         gawk
         gnugrep
-        gnused
-        findutils
         coreutils
       ])
       ''
-        bash scripts/nix-comment-lint.sh
-        fx=scripts/fixtures/comment-lint
-        # refused by that rule, not by a missing fixture or a dead awk (exit 2)
-        rc=0
-        out=$(bash scripts/nix-comment-lint.sh "$fx/rollback-instruction.nix.fixture" 2>&1) || rc=$?
-        if [ "$rc" -ne 1 ] || ! grep -q '^rollback-instructions: ' <<<"$out"; then
+        pointers() {
+          local tracked
+          tracked=$(mktemp)
+          git ls-files >"$tracked"
+          local rc=0
+          gawk -v tracked="$tracked" -v allowed=scripts/path-pointers.allow -f scripts/path-pointers.awk || rc=$?
+          rm -f "$tracked"
+          return "$rc"
+        }
+        mapfile -d "" nix < <(git ls-files -z '*.nix')
+        mapfile -d "" docs < <(git ls-files -z '*.md' ':!docs/records/*')
+        mapfile -d "" code < <(git ls-files -z '*.sh' '*.py')
+        out=$({
+          grep -HnE '/[A-Za-z0-9_.@+-]+\.[a-z]' "''${nix[@]}" "''${docs[@]}" || true
+          grep -HnE '^[[:space:]]*#.*/' "''${code[@]}" || true
+        } | pointers)
+        if [ -n "$out" ]; then
           printf '%s\n' "$out" >&2
-          echo "comment lint: $fx/rollback-instruction.nix.fixture was not refused by rollback-instructions (exit $rc)" >&2
+          echo "path pointers above name no tracked file; one in another repository goes in scripts/path-pointers.allow" >&2
           exit 1
         fi
-        bash scripts/nix-comment-lint.sh "$fx/rollback-pointer.nix.fixture" >/dev/null
-        rc=0
-        out=$(bash scripts/nix-comment-lint.sh "$fx/dangling-pointer.nix.fixture" 2>&1) || rc=$?
-        if [ "$rc" -ne 1 ] || ! grep -q '^path-pointer: .*/power-windows[.]nix ' <<<"$out"; then
-          printf '%s\n' "$out" >&2
-          echo "comment lint: $fx/dangling-pointer.nix.fixture was not refused by path-pointer (exit $rc)" >&2
+        fx=scripts/fixtures/path-pointers/dangling-pointer.nix.fixture
+        if ! grep -HnE '/[A-Za-z0-9_.@+-]+\.[a-z]' "$fx" | pointers | grep -q '/power-windows[.]nix '; then
+          echo "path pointers: $fx was not refused" >&2
           exit 1
         fi
+        echo "path pointers: ''${#nix[@]} .nix, ''${#docs[@]} docs, ''${#code[@]} .sh and .py files, every pointer resolves"
       '';
+
+  ratchetInputs = with pkgs; [
+    python3
+    git
+    statix
+    deadnix
+  ];
+  nixRatchet = gate "nixos-lint-nix-ratchet" ratchetInputs ''
+    python3 scripts/lint_ratchet.py nix "$@"
+  '';
+  lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''
+    python3 scripts/test-lint-ratchet.py
+  '';
 
   # the flake's own formatter (nixfmt-tree, flake-modules/overlays.nix) in CI mode: it fails on any file it would
   # change, so formatting fails here first, not in a late step or review. It rewrites what it would change, so a
@@ -436,11 +458,9 @@ let
         fi
       '';
 
-  # light_held CMD...: CMD under the light-work lane (#827) where the host has one and no caller holds it
-  # (WORK_LOCKS_HELD), the lock this shell's and closed in CMD as flock -o would. light_wait is the seconds waited for it
-  # (0 with no lock file, unknown under a caller's hold: not measured here) and light_run CMD's, for a step's record.
-  # Within 900 s, except for the scheduled gate, which waits as long as the holds take rather than go red on a slot's (a
-  # slot's own evaluations wait out its scheduled-gate.lock first: modules/workers/execution-pool.nix).
+  # light_held CMD...: CMD under the light-work lane where there is one and no caller holds it (WORK_LOCKS_HELD),
+  # closed in CMD as flock -o would, within 900 s (the scheduled gate: no cap, never red on a slot's hold). light_wait
+  # and light_run: its wait (0 with no lock file, unknown under a caller's hold) and CMD's seconds, for a step's record.
   lightHeld = ''
     light_held() {
       local fd="" rc=0 t=$SECONDS cap=(-w 900)
@@ -503,11 +523,9 @@ let
         nginx
         nix
         python3
-        jq
       ])
       ''
-        helper=$(python3 scripts/gate_probe.py native-otel-relay | jq -r .helper)
-        ${pkgs.python3}/bin/python scripts/test-native-otel-relay.py "$helper" "${pkgs.nginx}/bin/nginx"
+        ${pkgs.python3}/bin/python scripts/test-native-otel-relay.py "${pkgs.nginx}/bin/nginx"
       '';
 
   nativeOtelFishTest =
@@ -567,6 +585,10 @@ let
         fish
         bash
         caddy
+        git
+        findutils
+        nftables
+        util-linux
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
@@ -693,7 +715,7 @@ let
         [ "$r" = pass ]
       '';
 
-  # acer's Alloy, config and ExecStart from the gate probe, not devenv's packages
+  # acer's Alloy, run flags and fragment from the gate probe, not devenv's packages
   alloyOtlpTest =
     gate "alloy-otlp-test"
       (with pkgs; [
@@ -776,10 +798,6 @@ let
         ${lib.getExe pkgs.mypy} --strict --cache-dir=/dev/null scripts/shunt-metrics.py
         ${pkgs.python3}/bin/python scripts/test-shunt-metrics.py
       '';
-  appBumpDryRunTest = gate "app-bump-dry-run-test" [ pkgs.python3 ] ''
-    ${pkgs.python3}/bin/python scripts/test-app-bump-dry-run.py
-    ${pkgs.python3}/bin/python scripts/test-app-bump.py
-  '';
   triggerRollbackTest =
     gate "trigger-rollback-test"
       (with pkgs; [
@@ -841,6 +859,26 @@ let
         ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
 
+  tailscaleTest =
+    gate "tailscale-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-tailscale.py
+      '';
+
+  tailscaleGroTest =
+    gate "tailscale-gro-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-tailscale-gro.py
+      '';
+
   # ~/.claude.json activation
   switchSafetyTest =
     gate "switch-safety-test"
@@ -885,6 +923,26 @@ let
         GATE_HEAVY='${gateHeavy}' PLATFORM_RECORD=${lib.getExe record} ${pkgs.python3}/bin/python scripts/test-ollama-gpu.py
       '';
 
+  ollamaCreatedTest =
+    gate "ollama-created-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-ollama-created.py
+      '';
+
+  piSdImageTest =
+    gate "pi-sd-image-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-pi-sd-image.py
+      '';
+
   # the llm-bench harness and #492's G1 bench against the fake Ollama; no nix: the rules and the exporter are flake checks
   llmBenchTest =
     gate "llm-bench-test"
@@ -920,6 +978,16 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-dual-boot.py
+      '';
+
+  powerRolesTest =
+    gate "power-roles-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-power-roles.py
       '';
 
   rgbOffTest =
@@ -1027,6 +1095,18 @@ let
         PATH="$PATH:/run/current-system/sw/bin" ${pkgs.python3}/bin/python scripts/test-coordinator-delegation.py
       '';
 
+  drvParityTest =
+    gate "drv-parity-test"
+      (with pkgs; [
+        nix
+        python3
+        git
+        util-linux
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-drv-parity.py
+      '';
+
   qaPushTest =
     gate "qa-push-test"
       (with pkgs; [
@@ -1047,19 +1127,23 @@ let
         ${pkgs.python3}/bin/python scripts/test-heavy-lock.py ${lib.getExe heavyLock}
         ${pkgs.python3}/bin/python scripts/test-deferred-checks.py
         ${pkgs.python3}/bin/python scripts/test-pool-merge-check.py
+        ${pkgs.python3}/bin/python scripts/test-check-tuning.py
       '';
 
   run = lib.concatMapStringsSep "\n" lib.getExe;
   lints = [
     lintComments
+    lintPointers
+    nixRatchet
+    lintRatchetTest
     lintShell
     deployRsPins
-    (gate "nixos-lint-fleet-pairs" [ pkgs.python3 pkgs.git ] ''
-      python3 scripts/lint-fleet-pairs.py
-    '')
   ];
-  # the pre-push hook's fast set: no nix fmt (it evaluates the flake and may build the formatter)
-  pushLints = lints ++ [ secretsVerify ];
+  # the pre-push hook's fast set; nix fmt costs about 4 s, and a push without it can leave main red on the format step
+  pushLints = lints ++ [
+    fmtCheck
+    secretsVerify
+  ];
   # every pkgs/<name> given (none: every one) whose package.nix calls ruff, its lines run as its build runs them, so a
   # line the build refuses fails the push; read at run time, as devenvFresh keys only the devenv files. The ruff is
   # the pushed flake.lock's nixpkgs one, which package.nix takes from pkgs (the overlay does not override it).
@@ -1227,9 +1311,12 @@ let
     ollamaPortforwardTest
     ollamaPullPinnedTest
     ollamaGpuTest
+    ollamaCreatedTest
+    piSdImageTest
     llmBenchTest
     localLaneTest
     dualBootTest
+    powerRolesTest
     rgbOffTest
     knownHostsTest
     adguardDnsTest
@@ -1259,17 +1346,19 @@ let
     shippingMetricsTest
     navMetricsTest
     shuntMetricsTest
-    appBumpDryRunTest
     triggerRollbackTest
     waitMetricsTest
     authentikAkTest
+    tailscaleTest
+    tailscaleGroTest
     switchSafetyTest
     rfBeaconsTest
     qaPushTest
+    drvParityTest
   ];
-  # A docs-only push still runs the tests whose scripts/test-* reads a changed doc (#502): each found by its file name in
-  # the gates' own text. A reader no gate runs fails the push rather than pass unchecked. No whole probe: each test
-  # builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
+  # A push runs the tests whose scripts/test-* names a changed file, each gate naming the test run once; one no gate runs
+  # fails it. --unrun-owed (code) owes one sideBySide or a flake-modules check runs to the full gate. No whole probe: each
+  # test builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
   docTests =
     gate "nixos-doc-tests"
       (with pkgs; [
@@ -1278,17 +1367,42 @@ let
       ])
       ''
         unset GATE_PROBE
+        owed=
+        gates="${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}"
+        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${
+          lib.concatMapStringsSep " " lib.getExe tests
+        }"; }
+        full_gate() {
+          local n=''${1##*/test-} py
+          n=''${n%.*}
+          grep -qF "$1" ${lib.concatMapStringsSep " " lib.getExe sideBySide} && return
+          grep -rqF "$1" flake-modules && return
+          mapfile -t py < <(grep -lF pythonCheck flake-modules/*.nix)
+          [ "''${#py[@]}" -gt 0 ] && grep -qE "(^|[ .{])$n = \[" "''${py[@]}"
+        }
+        run=()
         for f in "$@"; do
           found=
-          for g in ${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}; do
+          for g in $gates; do
             if grep -qF "$f" "$g"; then
               found=1
-              t=$SECONDS
-              "$g"
-              echo "nixos-qa: $(basename "$g") for $f took $((SECONDS - t)) s"
+              [[ " ''${run[*]} " == *" $g "* ]] || run+=("$g")
             fi
           done
-          [ -n "$found" ] || { echo "nixos-doc-tests: no gate runs $f" >&2; exit 1; }
+          if [ -z "$found" ] && grep -qF "$f" ${lib.concatMapStringsSep " " lib.getExe lints}; then
+            echo "nixos-doc-tests: $f ran in the lints"
+          elif [ -z "$found" ]; then
+            if [ -z "$owed" ] || ! full_gate "$f"; then
+              echo "nixos-doc-tests: no gate runs $f" >&2
+              exit 1
+            fi
+            echo "nixos-doc-tests: $f is run by no push gate, owed to the full gate"
+          fi
+        done
+        for g in "''${run[@]}"; do
+          t=$SECONDS
+          "$g"
+          echo "nixos-qa: $(basename "$g") took $((SECONDS - t)) s"
         done
       '';
   sideBySide = [
@@ -1310,6 +1424,8 @@ let
     ++ sideBySide
     ++ tests;
   stepRun = gate "nixos-step" [ ] ''
+    # as nixos:qa: devenv tasks prints a failed task's stdout as its last 1000 lines only
+    exec 1>&2
     case ''${NIXOS_STEP:?set NIXOS_STEP to a nixos:qa step name, as its gate-step record or alert gives it} in
     ${lib.concatMapStrings (g: "  ${g.name}) exec ${lib.getExe g} ;;\n") qaSteps}
       *) echo "nixos-step: $NIXOS_STEP is no nixos:qa step: ${
@@ -1374,6 +1490,8 @@ let
         # scheduled: modules/homelab/scheduled-gate.nix, on a worktree it just added at origin/main
         mode=manual
         [ "''${NIXOS_QA_MODE:-}" != scheduled ] || mode=scheduled
+        # devenv tasks prints a failed task's stdout as its last 1000 lines only, its stderr whole as it comes
+        exec 1>&2
         # a manual run's green counts for the pre-push hook when the checkout was clean throughout (scripts/qa-green.sh)
         began=
         [ "$mode" != manual ] || began=$(${lib.getExe qaGreen} begin 2>/dev/null) || began=
@@ -1565,8 +1683,8 @@ let
             exit
           fi
         done < <(tail -n 50 "$green" 2>/dev/null || true)
-        # Every other push gets the fast set and owes the full gate: the scheduled gate runs it on main, `just full-gate`
-        # on a branch. The record's result=owed is never a pass to deferred-checks.py, and no green tree is recorded.
+        # Every other push gets the fast set and the push gates of the tests naming a changed path, and owes the full gate:
+        # the scheduled gate runs it on main, `just full-gate` on a branch. result=owed is never a pass, nor a green tree.
         trim "$gitdir/nixos-qa-times" 2000
         t=$SECONDS
         ${run pushLints}
@@ -1579,18 +1697,37 @@ let
           mapfile -d "" -t pkg_dirs < <(git diff -z --no-renames --name-only "$base" HEAD -- pkgs/ | grep -zoE '^pkgs/[^/]+/' | sort -zu || true)
           [ "''${#pkg_dirs[@]}" -eq 0 ] || ${lib.getExe pkgsRuffLint} "''${pkg_dirs[@]}"
         fi
-        # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again
+        # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again, nor one
+        # whose pushed ancestor's did when since then only its UNREAD files were modified: inferred, so its owed line says so
+        basis=
         if ${lib.getExe evalRecord} flake-show >/dev/null; then
           r=cached light_run=0 light_wait=0
           echo "nixos-qa: ${pushEval.name} skipped: tree $(git rev-parse --short=12 'HEAD^{tree}') passed it before under this nix (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
+        elif basis=$(${lib.getExe evalRecord} basis); then
+          r=cached light_run=0 light_wait=0
+          echo "nixos-qa: ${pushEval.name} skipped: ''${basis:0:8} passed it under this nix and since then only files the flake show never reads as text were modified (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
         else
+          basis=
           if light_held ${lib.getExe pushEval}; then r=pass; else r=fail; fi
           echo "nixos-qa: ${pushEval.name} took $light_run s, after $light_wait s waiting for light-work.lock" | tee -a "$gitdir/nixos-qa-times"
         fi
-        ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r sha="$(git rev-parse --short HEAD)"
+        ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r ''${basis:+"basis=''${basis:0:8}"} sha="$(git rev-parse --short HEAD)"
         [ "$r" != fail ] || { echo "nixos-qa: ${pushEval.name} failed for $(git rev-parse HEAD)" >&2; exit 1; }
-        echo "nixos-qa: full QA not run for $(git rev-parse HEAD), owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
-        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
+        changed=
+        [ -z "$base" ] || changed=$(git diff --no-renames --name-only "$base" HEAD --)
+        if [ -n "$changed" ]; then
+          read_rc=0 tests_read=
+          [ ! -d scripts ] || tests_read=$(grep -rlF -f - --include='test-*' scripts <<<"$changed") || read_rc=$?
+          [ "$read_rc" -le 1 ] || { echo "nixos-qa: grep exited $read_rc reading scripts/test-* for the changed paths" >&2; exit 1; }
+          mapfile -t read_by < <(printf '%s\n' "$tests_read" "$changed" | grep -xE 'scripts/test-[^/]+' | sed -E 's/\.[^.]+$//' \
+            | sort -u | while read -r f; do for x in "$f.py" "$f.sh"; do [ ! -e "$x" ] || echo "$x"; done; done)
+          if [ "''${#read_by[@]}" -gt 0 ]; then
+            echo "nixos-qa: $(git rev-parse --short HEAD) changes or names a file of ''${read_by[*]}: their push gates"
+            ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
+          fi
+        fi
+        echo "nixos-qa: full QA not run for $(git rev-parse HEAD)''${basis:+ (push eval inferred from ''${basis:0:8}, not run)}, owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
+        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast ''${basis:+"basis=''${basis:0:8}"} head="$(git rev-parse HEAD)" checkout=clean
       '';
 
   # Operator side of the naked-pi RF kit. Each SSHes the Pi (the `naked-pi` ssh
@@ -1848,6 +1985,7 @@ in
 {
   imports = [
     "${inputs.platform}/modules/commit-conventions.nix"
+    "${inputs.platform}/modules/comment-ban.nix"
     "${inputs.platform}/modules/git-hooks-worktree.nix"
   ];
 
@@ -1862,10 +2000,17 @@ in
   ];
 
   platform.commit-conventions.enable = true;
+  platform.commentBan.enable = true;
 
   tasks = {
     "nixos:lint-comments" =
-      task "Comment Policy lint (density, forbidden shapes, path pointers that resolve to no tracked file)" lintComments;
+      task "The comment ban (platform:comment-ban): no tracked file over its comment-ban-baseline.json entry, no entry or the total above the merge base with origin/main" lintComments;
+    "nixos:lint-pointers" =
+      task "Path pointers in .nix files, docs and .sh and .py comments that resolve to no tracked file" lintPointers;
+    "nixos:lint-nix-ratchet" =
+      task "statix and deadnix findings of each changed .nix file held to its text at the merge base with origin/main; the repo's totals" nixRatchet;
+    "nixos:lint-ratchet-test" =
+      task "lint_ratchet.py nix: the statix and deadnix ratchets in a scratch repo" lintRatchetTest;
     "nixos:lint-shell" = task "shellcheck scripts/*.sh" lintShell;
     "nixos:deploy-rs-pins" =
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
@@ -1886,12 +2031,18 @@ in
       task "ollama-pull-pinned: a tag at its pin is left alone, a moved tag is removed again and fails the loader" ollamaPullPinnedTest;
     "nixos:ollama-gpu-test" =
       task "A CUDA Ollama build without hardware.graphics is rejected (it would run on the CPU)" ollamaGpuTest;
+    "nixos:ollama-created-test" =
+      task "homelab.ollama.createdModels: msi's loader creates factum's tag from its Modelfile after the pulls; a tag on an unpulled model or beside modelDigests fails" ollamaCreatedTest;
+    "nixos:pi-sd-image-test" =
+      task "black-pi and naked-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits; naked-pi with it off fails" piSdImageTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): #492's G1 bench and the capacity run against the fake Ollama, the G1 import and rule, quantile floors, the MSI import, no prompt in an aggregate" llmBenchTest;
     "nixos:local-lane-test" =
       task "The local-model lane's task gate (#807): a good result passes; a weakened check, a file out of scope, a check still failing, a long diff and a reviewer's refusal fail" localLaneTest;
     "nixos:dual-boot-test" =
       task "msi and asus GRUB from windows-dual-boot.nix: the Windows entry chainloads bootmgfw.efi, the ESP is a vfat mount, the seeded ESP breaks fail" dualBootTest;
+    "nixos:power-roles-test" =
+      task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
     "nixos:rgb-off-test" =
       task "asus's rgb-off unit: every device OpenRGB 1.0 detects there set to black in a mode it has, a missing device or a refused mode logged per device" rgbOffTest;
     "nixos:coordinator-test" =
@@ -1924,6 +2075,8 @@ in
       task "nix-daemon builds are bounded (cores, jobs, MemoryHigh/Max) on lenovo and the environment hosts; lenovo's user slice has a ceiling" buildBoundsTest;
     "nixos:qa-push-test" =
       task "The pre-push hook without Nix: every push runs the fast set and records the full gate owed, never a green; a clean manual nixos:qa records its tree per gate and generation, lints only for it plus docs; a linked worktree is judged on the pushed commit; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner; pool-merge-check picks its checks from the changed paths" qaPushTest;
+    "nixos:drv-parity-test" =
+      task "drv-parity on a fixture flake (real nix): a one-host change names that host alone and exits 1; one tree evaluates once; heavy, then light, an ancestor's heavy hold counts; TERM, HUP and INT clean up; a host failing on both sides counts once; no toplevel built, the lock as committed" drvParityTest;
     "nixos:journal-collector-test" =
       task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
     "nixos:fleet-endpoints-test" =
@@ -1935,7 +2088,7 @@ in
     "nixos:seventh-host-test" =
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
-      task "acer's alloy-otlp unit, as evaluated, on its own Alloy: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
+      task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
     "nixos:trash-sweep-test" =
       task "The environments' .trash sweep, its core.nix text run: a week-old entry goes, a fresh one and a live dir stay, a .trash that is a link, a file or another mount is refused; each timer run records its counts, never a name" trashSweepTest;
     "nixos:hm-backups-test" =
@@ -1960,8 +2113,6 @@ in
       task "Navigation collector on fixture transcripts: counts, misses and repeat reads by role, no prompt, command or path in the textfile, a thin role writes its sample size alone, a failed section is a series" navMetricsTest;
     "nixos:shunt-metrics-test" =
       task "Shunt collector on fixture hook logs: decisions by hook and result, tokens and chars seen versus returned, hook p50/p95, last-record and success timestamps; no session id, path or excerpt in the textfile; a missing log is idle, a failed run keeps its timestamps; ruff and mypy --strict; enabled on no host" shuntMetricsTest;
-    "nixos:app-bump-dry-run-test" =
-      task "App pin bump dry run on a fake GitHub: a replay is an empty diff, red, pending and unchecked heads are skipped for an older green one, narHash pending, an unallowlisted repo and a non-40-hex rev refused naming the field; the bump on stubs: only the registry entry moves, on a branch from origin/main, then commit, push and PR, refused on lenovo" appBumpDryRunTest;
     "nixos:typed-interfaces-test" =
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:system-checks-test" =
@@ -1973,7 +2124,11 @@ in
     "nixos:codex-egress-test" =
       task "acer's slots' Codex on the ChatGPT login: /v1/responses to the backend with the token and account id per request, client values replaced, nothing added, WebSocket 426, else 403; helpers print no secret and never retry a failed refresh; codex offered only with a login; no slot names the login" codexEgressTest;
     "nixos:authentik-ak-test" =
-      task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path" authentikAkTest;
+      task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
+    "nixos:tailscale-test" =
+      task "lenovo alone runs tailscale, by homelab.tailscale.enable; route and SSH prefs through upstream extraSetFlags, the autoconnect's up repeats them, upstream's key-sending autoconnect off" tailscaleTest;
+    "nixos:tailscale-gro-test" =
+      task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:switch-safety-test" = task "A switch survives a bad ~/.claude.json" switchSafetyTest;
     "nixos:qa" = task "Every gate above, in order" qa;
     "nixos:step" =
@@ -2016,7 +2171,14 @@ in
   };
 
   git-hooks.hooks = {
-    nixos-lint-comments = hook "Comment Policy lint" "pre-commit" lintComments;
+    nixos-lint-pointers = hook "Path pointers" "pre-commit" lintPointers;
+    nixos-lint-nix-ratchet = hook "statix and deadnix ratchet" "pre-commit" nixRatchet // {
+      entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe nixRatchet}";
+      files = ''\.nix$'';
+      pass_filenames = true;
+      require_serial = true;
+      always_run = false;
+    };
     nixos-lint-shell = hook "shellcheck" "pre-commit" lintShell;
     nixos-deploy-rs-pins = hook "deploy-rs pins agree" "pre-commit" deployRsPins;
     nixos-qa-push = hook "Full QA on the pushed commit" "pre-push" qaPush;

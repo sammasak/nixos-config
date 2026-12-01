@@ -1,6 +1,3 @@
-# The execution pool's one option set (docs/records/execution-pool-contract.md, Turning it on). Three parts read it:
-# the slots (modules/workers/execution-pool.nix, every host), the runner (exec-pool-runner.nix) and the queue
-# (exec-pool.nix, which turns on this host's PostgreSQL and so is imported only where the queue runs).
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
@@ -28,7 +25,7 @@ in
     slots = mkOption {
       type = types.ints.unsigned;
       default = 0;
-      description = "How many slots, named pool1..pool<slots>, each a reusable environment with no agent and no prompt; each reserves `slot.memory` of sam.workers.pool.memory. A slot dropped by a lower count keeps its home: retire it.";
+      description = "How many slots, named pool1..pool<slots>, each a reusable environment with no agent and no prompt; each reserves `slot.memory` of services.devEnvironments.pool.memory. A slot dropped by a lower count keeps its home: retire it.";
     };
     slot = {
       memory = mkOption {
@@ -71,7 +68,6 @@ in
     };
     repos = mkOption {
       type = types.listOf types.str;
-      # what tasks hand back to, and nixos-config's private flake and devenv inputs for its fetch
       default = map (r: "sammasak/${r}") [
         "nixos-config"
         "skills"

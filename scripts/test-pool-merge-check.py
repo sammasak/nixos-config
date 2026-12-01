@@ -9,18 +9,18 @@ and a path that feeds a flake output the push hook's nix flake show of the merge
 host; two migrations on one number, and a gap, fail). Every evaluation takes the heavy lock, then the light one the
 push hook's evaluation takes, and a build compiles under the heavy one alone; a step's record carries its wait for them
 apart from its run (seeded: a held light lock). A slot's nix wrapper, from the module's text with nix and the record
-stubbed: build --expr, --file and flake attributes evaluate under light and build outside it, nix-build instantiates
-under light and builds outside it, and flake check runs under light; the command never inherits the lock, and each hold
+stubbed: build --expr, --file and flake attributes evaluate under light and build outside it, nix-build runs wholly
+under light, and flake check runs under light; the command never inherits the lock, and each hold
 is one lock record of its wait apart from its hold, in the spool the host ships whatever the caller's HOME (seeded: a
-held light lock); it waits out a running scheduled gate for as long as the gate's unit may run, then gives up with rc 75
-(seeded, the wait shortened). A slot's devenv warms its shell up under light only while no stamp matches what its cache
-keys on: the files its last evaluation read, the env vars it read and the db itself, the same before and after the
-warm-up (seeded: an unstamped checkout, a changed devenv.nix or imported file, a changed HOME or read env var, a
-recreated or deleted db, a file edited during the warm-up, a failed warm-up); a stamp hit writes one
-devenv-warm-up-skipped record in the background, never holding up or failing the command. A slot's cargo has no lane
-and CARGO_BUILD_JOBS from its reserve. The eval record (scripts/eval_record.py): a host evaluation and the flake show
-recorded for the merge's tree under this nix are skipped, said and recorded as cached, and each that passes is recorded
-(seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, a corrupt record, a dirty checkout, a failed evaluation)."""
+held light lock), and never waits on the scheduled gate's scheduled-gate.lock (#835). A slot's devenv warms its shell up
+under light only while no stamp matches what its cache keys on: the files its last evaluation read, the env vars it read
+and the db itself, the same before and after the warm-up (seeded: an unstamped checkout, a changed devenv.nix or
+imported file, a changed HOME or read env var, a recreated or deleted db, a file edited during the warm-up, a failed
+warm-up); a stamp hit writes one devenv-warm-up-skipped record in the background, never holding up or failing the
+command. A slot's cargo has no lane and CARGO_BUILD_JOBS from its reserve. The eval record (scripts/eval_record.py): a
+host evaluation and the flake show recorded for the merge's tree under this nix are skipped, said and recorded as
+cached, and each that passes is recorded (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, a corrupt record, a
+dirty checkout, a failed evaluation)."""
 
 import contextlib
 import importlib.util
@@ -177,7 +177,8 @@ for path in ("modules/homelab/journal-collector.nix", "scripts/test-journal-filt
 journal_checks = (HERE.parent / "flake-modules/journal-collector-check.nix").read_text()
 for target in journal_runtime:
     name = target.rsplit(".", 1)[-1]
-    check(f"\n        {name} =" in journal_checks, f"runtime selection: {name} is registered")
+    check(re.search(rf"^[ \t]*{re.escape(name)}[ \t]*=", journal_checks, re.M) is not None,
+          f"runtime selection: {name} is registered")
 pick = subprocess.run([sys.executable, str(HERE / "pool_merge_check.py"), "--runtime-plan",
                        "modules/homelab/journal-collector.nix", "scripts/post-deploy-check.sh"],
                       capture_output=True, text=True, check=False)
@@ -280,7 +281,7 @@ def lane(name: str, real: str, d: pathlib.Path, exe: str = "${nix}") -> pathlib.
     for k, v in {"${pkgs.util-linux}/bin/flock": "flock", "${lib.getExe record}": f"{d}/stub/record", "${spool}": f"{d}/spool", "/run/work-locks/light-work.lock": f"{d}/light", "/run/work-locks/scheduled-gate.lock": f"{d}/gate",
                  "${config.nix.package}/bin/nix-instantiate": f"{d}/stub/nix-instantiate",
                  "${config.nix.package}/bin/nix-build": f"{d}/stub/nix-build", "${pkgs.coreutils}/bin/": "", "${pkgs.bash}/bin/bash": "bash",
-                 "${nix}": f"{d}/stub/nix", "${devenv}": f"{d}/stub/devenv", "${gateWait}": "3", "${refusal name}": "", "${name}": name, "''$": "$"}.items():
+                 "${nix}": f"{d}/stub/nix", "${devenv}": f"{d}/stub/devenv", "${refusal name}": "", "${name}": name, "''$": "$"}.items():
         text = text.replace(k, v)
     out = d / name
     out.write_text("#!/usr/bin/env bash\n" + text + "\n")
@@ -310,13 +311,7 @@ with tempfile.TemporaryDirectory() as tmp:
                                   f'flock -n {d}/light true && echo free || echo locked\n')
     (d / "stub/nix").write_text(f'#!/usr/bin/env bash\necho "$* $({d}/stub/state)" >>{d}/log\n'
                                 '[ "$1" != eval ] || [[ $* == *fn.nix* ]] || echo /nix/store/x.drv^out\nexit "${NIX_RC:-0}"\n')
-    # nix-instantiate --add-root R: two roots, the second one's output bin, as the real one prints them.
-    # A real /nix/store is not needed for readlink -f to resolve the stub's roots.
-    mock_store = d / "mock-store"
-    mock_store.mkdir()
-    (d / "stub/nix-instantiate").write_text(
-        f'#!/usr/bin/env bash\necho "instantiate $* $({d}/stub/state)" >>{d}/log\n'
-        f'[ "$1" = --add-root ] || exit 0\nln -s "{mock_store}/x.drv" "$2"; ln -s "{mock_store}/y.drv" "$2-2"; echo "$2"; echo "$2-2!bin"\n')
+    (d / "stub/nix-instantiate").write_text(f'#!/usr/bin/env bash\necho "instantiate $* $({d}/stub/state)" >>{d}/log\n')
     (d / "stub/nix-build").write_text(f'#!/usr/bin/env bash\necho "nix-build $* $({d}/stub/state)" >>{d}/log\n'
                                       'echo /nix/store/x-out\nexit "${NB_RC:-0}"\n')
     # the spool the host ships, whatever HOME the caller has
@@ -367,19 +362,18 @@ with tempfile.TemporaryDirectory() as tmp:
     r = runs("flake", "check", "--no-build")
     check(r == ["flake check --no-build locked"], f"nix flake check runs wholly under the lock ({r})")
     r = runs("-A", "x", "-o", "res", "--arg", "a", "1", "--no-out-link", "default.nix", exe="nix-build")
-    check(r == ["instantiate --add-root ROOT -A x --arg a 1 default.nix locked",
-                f"nix-build -o res --no-out-link {mock_store}/x.drv {mock_store}/y.drv!bin free"],
-          f"nix-build instantiates under the lock and builds the rooted drvs outside it, out-link flags on the build ({r})")
-    check(list((d / "tmp").iterdir()) == [], "nix-build removes its roots once built")
+    check(r == ["nix-build -A x -o res --arg a 1 --no-out-link default.nix locked"],
+          f"nix-build runs whole under the lock, its arguments unparsed and in order ({r})")
     b = subprocess.run([str(wrappers["nix-build"]), "default.nix"], env=env | {"NB_RC": "3"}, capture_output=True, text=True, check=False)
     check(b.returncode == 3 and b.stdout == "/nix/store/x-out\n", f"nix-build's exit status and stdout are the build's ({b.returncode}, {b.stdout!r})")
-    (d / "x.drv").symlink_to("/nix/store/x.drv")
-    r = runs(str(d / "x.drv"), exe="nix-build")
-    check(r == [f"nix-build {d}/x.drv free"], f"nix-build of a drv is passed through whole ({r})")
-    r = runs("default.nix", "-A", exe="nix-build")
-    check(r == ["nix-build default.nix -A free"], f"nix-build with a flag missing its value is passed through whole ({r})")
-    r = runs("--check", "default.nix", exe="nix-build")
-    check(r == ["nix-build --check default.nix free"], f"nix-build with another flag is passed through whole ({r})")
+    for argv in (["--check", "default.nix"], ["default.nix", "-A"], ["--expr", "with import <nixpkgs> { }; hello", "--option", "cores", "1"], [str(d / "x.drv")], []):
+        r = runs(*argv, exe="nix-build")
+        check(r == [f"nix-build {' '.join(argv)} locked"], f"nix-build {argv} is passed through whole under the lock ({r})")
+    (d / "records").write_text("")
+    runs("default.nix", exe="nix-build")
+    rec = (d / "records").read_text().splitlines()
+    check(len(rec) == 1 and re.fullmatch(r"host lock lane=light class=nix-build wait_seconds=[01] seconds=[01] rc=0", rec[0]) is not None,
+          f"nix-build's hold is one lock record, class nix-build ({rec})")
     r = runs("--option", "cores", "1", "eval", "--raw", ".#x")
     check(r == ["--option cores 1 eval --raw .#x locked"], f"a global option before eval: still under the lock ({r})")
     r = runs("--option", "cores", "1", "build", ".#x")
@@ -393,39 +387,21 @@ with tempfile.TemporaryDirectory() as tmp:
     check(r == ["store gc free"], f"another subcommand runs unlocked ({r})")
 
     (d / "gate").touch()
-    w = subprocess.run([str(wrappers["nix"]), "eval", "--raw", ".#x"], env=env, capture_output=True, text=True, check=False)
-    r = (d / "log").read_text().splitlines()[-1:]
-    check(r == ["eval --raw .#x locked"] and "scheduled gate" not in w.stderr,
-          f"no scheduled gate: a slot's evaluation takes the light lock without waiting ({r}, {w.stderr.strip()!r})")
-    holder = subprocess.Popen(["flock", str(d / "gate"), "sleep", "2"])
-    while subprocess.run(["flock", "-n", str(d / "gate"), "true"], check=False).returncode == 0:
-        time.sleep(0.05)
-    (d / "log").write_text("")
-    start = time.monotonic()
-    w = subprocess.run([str(wrappers["nix"]), "eval", "--raw", ".#x"], env=env, capture_output=True, text=True, check=False)
-    waited = time.monotonic() - start
-    holder.wait()
-    check(waited >= 1.2 and "waiting for the scheduled gate" in w.stderr and (d / "log").read_text().splitlines() == ["eval --raw .#x locked"],
-          f"while the scheduled gate holds its lock a slot's evaluation waits it out, saying so ({waited:.1f} s, {w.stderr.strip()!r})")
-    rec = (d / "records").read_text().splitlines()[-1:]
-    check(rec and re.fullmatch(r"host lock lane=light class=nix-eval wait_seconds=[123] seconds=[01] rc=0", rec[0]) is not None,
-          f"its lock record counts the gate's wait as the hold's, the host shipping it ({rec})")
     holder = subprocess.Popen(["flock", str(d / "gate"), "sleep", "6"])
     while subprocess.run(["flock", "-n", str(d / "gate"), "true"], check=False).returncode == 0:
         time.sleep(0.05)
     (d / "log").write_text(""), (d / "records").write_text("")
+    start = time.monotonic()
     w = subprocess.run([str(wrappers["nix"]), "eval", "--raw", ".#x"], env=env, capture_output=True, text=True, check=False)
+    waited = time.monotonic() - start
     holder.kill(), holder.wait()
     rec = (d / "records").read_text().splitlines()
-    check(w.returncode == 75 and "still holds" in w.stderr and "after 3 s" in w.stderr and (d / "log").read_text() == ""
-          and len(rec) == 1 and re.fullmatch(r"host lock lane=light class=nix-eval wait_seconds=[345] seconds=[01] rc=75", rec[0]) is not None,
-          f"seeded: a gate held past the wait (gateWait, 3 s here): rc 75, nothing run, the wait recorded ({w.returncode}, {w.stderr.strip()!r}, {rec})")
+    check(w.returncode == 0 and waited < 3 and "scheduled gate" not in w.stderr
+          and (d / "log").read_text().splitlines() == ["eval --raw .#x locked"]
+          and len(rec) == 1 and re.fullmatch(r"host lock lane=light class=nix-eval wait_seconds=0 seconds=[01] rc=0", rec[0]) is not None,
+          f"while the scheduled gate holds scheduled-gate.lock a slot's evaluation takes the light lock at once "
+          f"({waited:.1f} s, {w.stderr.strip()!r}, {rec})")
     (d / "gate").unlink()
-    ep = (HERE.parent / "modules/workers/execution-pool.nix").read_text()
-    gw = re.search(r"gateWait = toString \((\d+) \* 3600\);", ep)
-    to = re.search(r'TimeoutStartSec = "(\d+)h";', (HERE.parent / "modules/homelab/scheduled-gate.nix").read_text())
-    check(gw is not None and to is not None and gw.group(1) == to.group(1) and ep.count("${gateWait}") == 2,
-          f"a slot waits out the scheduled gate for as long as the gate's unit may run ({gw and gw.group(0)}, {to and to.group(0)})")
 
     def recorded(*argv: str, **extra: str) -> tuple[int, list[str], list[str]]:
         (d / "records").write_text("")
@@ -620,6 +596,16 @@ def eval_record_cases(d: pathlib.Path, repo: pathlib.Path, head: str, base: str,
                 and any("step=pool-merge-show" in l for l in cached) and any("check=lenovo" in l for l in cached)
                 and said.count("(eval record; NIXOS_EVAL_RECORD=0 runs it)") == 2 and DRV in said,
                 f"a hit: neither runs again, each says why and records its step as cached ({rc}, {log}, {cached}, {said!r})"))
+    seed(flake_show="basis", basis="c" * 40, flake_kinds='["checks"]', toplevel={"lenovo": DRV})
+    (repo / ".git/nixos-qa-times").write_text(
+        f"nixos-qa: full QA not run for {head} (push eval inferred from cccccccc, not run), owed to the scheduled gate on main\n")
+    rc, log, steps, said = go()
+    (repo / ".git/nixos-qa-times").unlink()
+    out.append((rc == 0 and ran(log)[0] and not any("step=pool-merge-show" in l and "result=cached" in l for l in steps.splitlines())
+                and json.loads(rec.read_text()).get("flake_show") == "ok",
+                (f"seeded: a head whose push eval was inferred from a basis (flake_show=basis, its owed line saying so): the "
+                 f"merge's flake show still runs, and its pass replaces the inferred record ({rc}, {log})")))
+    seed(**full)
     rc, log, steps, said = go(NIXOS_EVAL_RECORD="0")
     out.append((rc == 0 and ran(log) == (True, True) and "result=cached" not in steps and rec.exists(),
                 f"NIXOS_EVAL_RECORD=0: the record is not read, both run ({log})"))

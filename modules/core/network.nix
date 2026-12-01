@@ -35,6 +35,11 @@ let
       l.proto
   ) (lib.filterAttrs (_: l: l.host == host) listeners);
   mayOpen = lib.filter (p: p.host == null || p.host == host) public;
+  lanRule = p: rules "public ${toString p.port}" [ config.sam.fleet.lanCidr ] [ p.port ] p.proto;
+  lanOpen = map lanRule (lib.unique config.sam.firewall.lanPorts);
+  unlisted = lib.filter (
+    o: !lib.any (p: p.lan && p.port == o.port && p.proto == o.proto) mayOpen
+  ) config.sam.firewall.lanPorts;
 
   # The one check of the rendered firewall: what it opens, trusts or accepts is a listener's rule or a public entry,
   # so an upstream openFirewall, a stray allowedTCPPorts or a hand-written rule on any module fails the build.
@@ -46,14 +51,9 @@ let
       )
     )
   );
-  derived =
-    lib.concatMap (r: map lib.trim (lib.splitString "\n" (r.extraCommands + r.extraInputRules)))
-      (
-        served
-        ++ map (p: rules "public ${toString p.port}" [ config.sam.fleet.lanCidr ] [ p.port ] p.proto) (
-          lib.filter (p: p.lan && p.port != null) mayOpen
-        )
-      );
+  derived = lib.concatMap (
+    r: map lib.trim (lib.splitString "\n" (r.extraCommands + r.extraInputRules))
+  ) (served ++ map lanRule (lib.filter (p: p.lan && p.port != null) mayOpen));
   strayLines = lib.filter (l: admitting fw.backend l && !lib.elem (lib.trim l) derived) text;
   public' =
     proto: iface: port:
@@ -127,45 +127,74 @@ let
       };
 in
 {
-  networking = {
-    hostName = profile.hostname;
-    networkmanager.enable = true;
-
-    # Baseline firewall for EVERY host: SSH, then the sam.fleet listeners it serves. A port open to any source is a
-    # public entry there (edge.nix opens its own), so a laptop running none is SSH-only.
-    #
-    # Break-glass if a rule here is ever wrong: the console.
-    firewall = lib.mkMerge (
-      [ { enable = true; } ]
-      ++ map (r: { inherit (r) extraInputRules extraCommands; }) ([ sshRules ] ++ served)
+  options.sam.firewall.lanPorts = lib.mkOption {
+    type = lib.types.listOf (
+      lib.types.submodule {
+        options = {
+          port = lib.mkOption {
+            type = lib.types.port;
+            description = "The port admitted from lanCidr.";
+          };
+          proto = lib.mkOption {
+            type = lib.types.enum [
+              "tcp"
+              "udp"
+            ];
+            default = "tcp";
+            description = "The port's protocol.";
+          };
+        };
+      }
     );
+    default = [ ];
+    description = "Ports this host admits from sam.fleet.lanCidr, each a `lan` entry of sam.fleet.public for this host; modules/core/network.nix renders their rules for both firewall backends.";
   };
 
-  services.openssh.openFirewall = false;
+  config = {
+    networking = {
+      hostName = profile.hostname;
+      networkmanager.enable = true;
 
-  # A shell error in extraCommands otherwise surfaces at activation (at boot on the Pis), and nftables.checkRuleset
-  # is inert on the iptables backend
-  system.checks = lib.optional (fw.enable && fw.backend == "iptables") (
-    pkgs.runCommand "firewall-scripts-syntax-check" { } ''
-      ${lib.concatMapStrings (script: "${pkgs.bash}/bin/bash -n ${script}\n") firewallScripts}
-      touch $out
-    ''
-  );
+      # Baseline firewall for EVERY host: its lanPorts, SSH, then the sam.fleet listeners it serves. A port open to
+      # any source is a public entry there (edge.nix opens its own), so a laptop running none is SSH-only.
+      #
+      # Break-glass if a rule here is ever wrong: the console.
+      firewall = lib.mkMerge (
+        [ { enable = true; } ]
+        ++ map (r: { inherit (r) extraInputRules extraCommands; }) (lanOpen ++ [ sshRules ] ++ served)
+      );
+    };
 
-  assertions = [
-    {
-      assertion = served != [ ] -> fw.enable;
-      message = "modules/core/network.nix: ${host} serves sam.fleet listeners, which have no authentication of their own; keep networking.firewall.enable.";
-    }
-    {
-      assertion = shapeless == [ ];
-      message = "modules/core/fleet.nix: a public entry without a port names a trusted interface, and is not lan: ${builtins.toJSON shapeless}.";
-    }
-    {
-      assertion = !fw.enable || strayPorts == [ ] && strayTrusted == [ ] && strayLines == [ ];
-      message = "modules/core/network.nix: ${host}'s firewall opens what sam.fleet does not list (modules/core/fleet.nix): ports to any source ${builtins.toJSON strayPorts}, trusted interfaces ${builtins.toJSON strayTrusted}, accept rules ${builtins.toJSON strayLines}. Add a listener with its callers in `from`, or a public entry with its reason; an upstream openFirewall admits any source.";
-    }
-  ];
+    services.openssh.openFirewall = false;
 
-  environment.systemPackages = lib.optionals hasDesktop [ pkgs.networkmanagerapplet ];
+    # A shell error in extraCommands otherwise surfaces at activation (at boot on the Pis), and nftables.checkRuleset
+    # is inert on the iptables backend
+    system.checks = lib.optional (fw.enable && fw.backend == "iptables") (
+      pkgs.runCommand "firewall-scripts-syntax-check" { } ''
+        ${lib.concatMapStrings (script: "${pkgs.bash}/bin/bash -n ${script}\n") firewallScripts}
+        touch $out
+      ''
+    );
+
+    assertions = [
+      {
+        assertion = served != [ ] -> fw.enable;
+        message = "modules/core/network.nix: ${host} serves sam.fleet listeners, which have no authentication of their own; keep networking.firewall.enable.";
+      }
+      {
+        assertion = unlisted == [ ];
+        message = "modules/core/network.nix: sam.firewall.lanPorts on ${host} names ${builtins.toJSON unlisted}, which is no `lan` entry of sam.fleet.public for this host (modules/core/fleet.nix).";
+      }
+      {
+        assertion = shapeless == [ ];
+        message = "modules/core/fleet.nix: a public entry without a port names a trusted interface, and is not lan: ${builtins.toJSON shapeless}.";
+      }
+      {
+        assertion = !fw.enable || strayPorts == [ ] && strayTrusted == [ ] && strayLines == [ ];
+        message = "modules/core/network.nix: ${host}'s firewall opens what sam.fleet does not list (modules/core/fleet.nix): ports to any source ${builtins.toJSON strayPorts}, trusted interfaces ${builtins.toJSON strayTrusted}, accept rules ${builtins.toJSON strayLines}. Add a listener with its callers in `from`, or a public entry with its reason; an upstream openFirewall admits any source.";
+      }
+    ];
+
+    environment.systemPackages = lib.optionals hasDesktop [ pkgs.networkmanagerapplet ];
+  };
 }

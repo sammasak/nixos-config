@@ -12,6 +12,7 @@
 }:
 let
   cfg = config.homelab.loki;
+  inherit (config.sam.fleet.listeners.loki) port;
   dataDir = config.services.loki.dataDir;
   retentionHours =
     let
@@ -27,11 +28,13 @@ let
   probeHost = if cfg.listenAddress == "0.0.0.0" then "127.0.0.1" else cfg.listenAddress;
   probeBudget = 180;
   unit = config.systemd.services.loki;
-  # the firewall admits sam.fleet.loki's callers here (modules/core/network.nix)
-  served = config.sam.fleet.loki.host == config.networking.hostName;
+  # the firewall admits sam.fleet.listeners.loki's callers here (modules/core/network.nix)
+  served = listeners.loki.host == config.networking.hostName;
   inherit (config.sam.fleet) listeners;
 in
 {
+  imports = [ ./failure-pages.nix ];
+
   options.homelab.loki = {
     enable = lib.mkEnableOption "Grafana Loki as a host service";
     listenAddress = lib.mkOption {
@@ -39,25 +42,13 @@ in
       default = "127.0.0.1";
       description = ''
         IPv4 address of the HTTP API (push and query). gRPC stays on loopback. Any other address is reachable through
-        the firewall's trusted interfaces (tailscale0 where it runs) whatever sam.fleet.loki.from says.
+        the firewall's trusted interfaces (tailscale0 where it runs) whatever sam.fleet.listeners.loki.from says.
       '';
-    };
-    port = lib.mkOption {
-      type = lib.types.port;
-      default = config.sam.fleet.loki.port;
-      defaultText = lib.literalExpression "config.sam.fleet.loki.port";
-      description = "Loki's HTTP listen port, opened to sam.fleet.loki.from only and probed for /ready at start.";
     };
     retention = lib.mkOption {
       type = lib.types.strMatching "[0-9]+[hdw]";
       default = "72h";
       description = "Default retention, at least 24h (the index period); the two agent telemetry streams and the platform records keep 720h regardless.";
-    };
-    ntfyUrl = lib.mkOption {
-      type = lib.types.strMatching "https?://.+";
-      default = config.sam.fleet.pageUrl;
-      defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
-      description = "ntfy topic URL paged when Loki fails.";
     };
     ruler.enable = lib.mkEnableOption ''
       Loki's ruler on the rules in modules/homelab/monitoring/loki-rules: alerts to sam.fleet.listeners.alertmanager,
@@ -68,13 +59,8 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        # the collectors, pi-offload and alloy-otlp push to sam.fleet.loki.url
-        assertion = cfg.port == config.sam.fleet.loki.port;
-        message = "homelab.loki.port ${toString cfg.port} is not sam.fleet.loki.port ${toString config.sam.fleet.loki.port}: every pusher would miss Loki.";
-      }
-      {
         assertion = served -> !lib.hasPrefix "127." cfg.listenAddress;
-        message = "homelab.loki: sam.fleet.loki is served here, but listenAddress ${cfg.listenAddress} is loopback, so nothing the firewall admits can reach Loki.";
+        message = "homelab.loki: sam.fleet.listeners.loki is served here, but listenAddress ${cfg.listenAddress} is loopback, so nothing the firewall admits can reach Loki.";
       }
       {
         assertion = retentionHours >= 24;
@@ -117,7 +103,7 @@ in
         analytics.reporting_enabled = false;
         server = {
           http_listen_address = cfg.listenAddress;
-          http_listen_port = cfg.port;
+          http_listen_port = port;
           grpc_listen_address = "127.0.0.1";
           grpc_listen_port = 9095;
           http_server_read_timeout = "600s";
@@ -207,11 +193,10 @@ in
     systemd.services.loki = {
       startLimitIntervalSec = 1200;
       startLimitBurst = 3;
-      onFailure = [ "loki-failed.service" ];
       environment.GOMEMLIMIT = "900MiB";
       serviceConfig = {
         # /ready waits out the WAL replay and the ingester's 15 s join; local only, like the collector's probe
-        ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 90 --retry-delay 2 --retry-all-errors --retry-max-time ${toString probeBudget} http://${probeHost}:${toString cfg.port}/ready";
+        ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 90 --retry-delay 2 --retry-all-errors --retry-max-time ${toString probeBudget} http://${probeHost}:${toString port}/ready";
         TimeoutStartSec = 210;
         TimeoutStopSec = 90;
         RestartSec = 30;
@@ -249,14 +234,9 @@ in
       };
     };
 
-    systemd.services.loki-failed = {
-      serviceConfig = {
-        Type = "oneshot";
-        DynamicUser = true;
-      };
-      script = ''
-        ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-all-errors --retry-max-time 60 -H "Priority: high" -d "loki failed on ${config.networking.hostName}" ${lib.escapeShellArg cfg.ntfyUrl}
-      '';
+    homelab.failurePages.loki = {
+      unit = "loki";
+      message = "loki failed on ${config.networking.hostName}";
     };
   };
 }

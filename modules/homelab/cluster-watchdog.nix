@@ -1,23 +1,30 @@
-# Alerting-pipeline watchdog on lenovo: it checks black-pi's Prometheus and Alertmanager from another host, and
-# publishes on success as well as failure — see the heartbeat comment below.
+# Alerting-pipeline watchdog on lenovo: it checks the Prometheus and Alertmanager listeners from another host, and
+# publishes on success as well as failure; see the heartbeat comment below.
 {
   config,
+  lib,
   pkgs,
   ...
 }:
 
 let
-  ntfyUrl = "http://localhost:${toString config.homelab.ntfy.port}/homelab-watchdog";
-  blackPi = config.sam.fleet.hosts.black-pi.address;
-  prometheus = "http://${blackPi}:9090";
-  alertmanager = "http://${blackPi}:9093";
+  inherit (config.sam.fleet) listeners;
+  prometheus = listeners.prometheus.url;
+  alertmanager = listeners.alertmanager.url;
 in
 {
+  options.homelab.clusterWatchdog.topic = lib.mkOption {
+    type = lib.types.strMatching "[A-Za-z0-9_-]{1,64}";
+    default = "homelab-watchdog";
+    description = "The ntfy topic on sam.fleet.ntfy.url that hears the watchdog's pages and heartbeat.";
+  };
+
   config = {
     systemd.services.cluster-watchdog = {
       description = "Homelab alerting pipeline watchdog";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
+      environment.NTFY_URL = "${config.sam.fleet.ntfy.url}/${config.homelab.clusterWatchdog.topic}";
       serviceConfig = {
         Type = "oneshot";
         User = "root";
@@ -36,20 +43,15 @@ in
       script = ''
         failures=""
 
-        # 1. Prometheus and Alertmanager on black-pi
         if ! curl -sf -o /dev/null --max-time 10 "${prometheus}/-/ready"; then
-          failures="$failures\n• Prometheus on black-pi not ready"
+          failures="$failures\n• Prometheus on ${listeners.prometheus.host} not ready"
         fi
         if ! curl -sf -o /dev/null --max-time 10 "${alertmanager}/-/ready"; then
-          failures="$failures\n• Alertmanager on black-pi not ready"
+          failures="$failures\n• Alertmanager on ${listeners.alertmanager.host} not ready"
         fi
 
-        # 2. Alertmanager's always-firing Watchdog alert is ACTIVE. A ready
-        # Alertmanager only proves the process is up; if Prometheus has
-        # stopped evaluating rules or delivering to Alertmanager, Watchdog
-        # goes quiet and every other alert silently stops firing too. This is
-        # the one check that notices the alerting pipeline itself has died.
-        # Not piped: under pipefail a SIGPIPEd curl would page a healthy pipeline.
+        # Alertmanager's always-firing Watchdog alert is active: it goes quiet when Prometheus stops evaluating or
+        # delivering, which /-/ready cannot see. Not piped: under pipefail a SIGPIPEd curl would page a healthy pipeline.
         am_alerts=$(curl -sf --max-time 10 \
           "${alertmanager}/api/v2/alerts?filter=alertname%3DWatchdog&active=true" \
           2>/dev/null) || true
@@ -77,7 +79,7 @@ in
               -H "Priority: high" \
               -H "Tags: warning,rotating_light" \
               -d "$(printf 'Health check failures:%b\n\nNode: %s\nTime: %s' "$failures" "$node" "$at")" \
-              "${ntfyUrl}"; then
+              "$NTFY_URL"; then
               printf '%s' "$failures" >"$last"
               echo "$now" >"$paged"
             fi
@@ -88,20 +90,15 @@ in
               -H "Title: Homelab alerting recovered" \
               -H "Tags: white_check_mark" \
               -d "$(printf 'All checks pass again.\n\nNode: %s\nTime: %s' "$node" "$at")" \
-              "${ntfyUrl}" && rm -f "$last" "$paged"
+              "$NTFY_URL" && rm -f "$last" "$paged"
           fi
-          # Heartbeat on a clean run. This watchdog is otherwise silent when
-          # healthy, which is indistinguishable from the watchdog being dead —
-          # a stopped timer, a broken curl or an unreachable ntfy all look
-          # exactly like "everything is fine". Publishing on success turns that
-          # silence into a signal any future observer can alert on. Priority min
-          # is delivered and retained but does not raise a notification.
+          # Heartbeat: silence would look the same as a dead watchdog. Priority min is kept but raises no notification.
           curl -sf \
             -H "Title: watchdog OK" \
             -H "Priority: min" \
             -H "Tags: heavy_check_mark" \
             -d "$(printf 'All checks passed.\n\nNode: %s\nTime: %s' "$node" "$at")" \
-            "${ntfyUrl}" || true
+            "$NTFY_URL" || true
         fi
       '';
     };
@@ -114,5 +111,15 @@ in
         Persistent = true;
       };
     };
+
+    assertions = [
+      {
+        assertion = lib.all (l: lib.elem config.networking.hostName l.from) [
+          listeners.prometheus
+          listeners.alertmanager
+        ];
+        message = "modules/homelab/cluster-watchdog.nix: ${config.networking.hostName} must be in the `from` of sam.fleet.listeners.prometheus and .alertmanager, or their firewall drops its checks and it pages for a healthy pipeline.";
+      }
+    ];
   };
 }

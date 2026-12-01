@@ -8,10 +8,9 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) hosts;
+  inherit (config.sam.fleet) hosts listeners;
   host = config.networking.hostName;
   receiver = "acer-swift";
-  port = 5000;
   state = "/var/lib/store-upload";
   queue = "${state}/queue";
   roots = "/nix/var/nix/gcroots/store-upload";
@@ -23,7 +22,7 @@ let
   uploader = cache && sleeps;
   receiving = cache && host == receiver;
   # the sleeping hosts that serve a store cache; acer trusts their cache keys for the pulls alone
-  senders = lib.filter (n: hosts.${n}.sleeps) (lib.attrNames config.sam.storeCache.keys);
+  senders = lib.attrNames (lib.filterAttrs (_: h: h.sleeps && h.storeCacheKey != null) hosts);
   storePath = "/nix/store/[0-9a-z]{32}-[^/[:space:]]+";
 
   # a failing post-build-hook fails the build it follows, and the daemon waits for it: append and never exit non-zero
@@ -231,7 +230,7 @@ in
     })
     (lib.mkIf receiving {
       nix.settings = {
-        trusted-public-keys = map (n: config.sam.storeCache.keys.${n}) senders;
+        trusted-public-keys = map (n: hosts.${n}.storeCacheKey) senders;
         allowed-users = [ "store-upload" ];
       };
       users.groups.store-upload = { };
@@ -244,9 +243,9 @@ in
         # each sender logs in with its ssh host key, from its own address, and runs nothing but the pull from itself
         openssh.authorizedKeys.keys = map (
           n:
-          ''restrict,from="${hosts.${n}.address}",command="${lib.getExe receive} ${n} http://${hosts.${n}.address}:${toString port}" ${
-            config.programs.ssh.knownHosts.${n}.publicKey
-          }''
+          ''restrict,from="${hosts.${n}.address}",command="${lib.getExe receive} ${n} ${
+            listeners."store-cache-${n}".url
+          }" ${config.programs.ssh.knownHosts.${n}.publicKey}''
         ) senders;
       };
       services.openssh.settings.AllowUsers = [ "store-upload" ];

@@ -15,17 +15,19 @@ devenv tasks run nixos:qa           # every gate (= just check): lints, secrets-
 devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks, one output per nix process (a node's two deploy checks share one; a host's toplevel is evaluated inside its deploy-activate check): evaluates every output and builds every x86 check (incl. the QEMU tests; it, and so `just verify`, refuses on lenovo, which must not boot them) except one that would compile against CUDA off its own node, which is deferred to that node's gate and listed; evaluates the Pis (= just verify)
 # Hooks: the shims in .githooks/ (core.hooksPath) run prek on the checkout's .pre-commit-config.yaml,
 # which entering the devenv generates (.envrc does it on cd); without one, the main checkout's:
-#   pre-commit: lint-comments + lint-shell; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
+#   pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
 #   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the fast set on the PUSHED commit in a temp
-#               worktree, at any hour: the lints, secrets-verify and nixos-push-eval (the flake check's
+#               worktree, at any hour: the lints, nix fmt --ci, secrets-verify and nixos-push-eval (the flake check's
 #               `nix flake show --all-systems`, import-from-derivation off, ~90 s: no check's derivation, no build;
 #               its own gate-step record; skipped, result=cached, for a tree whose flake show passed before under the
-#               same nix for this user: scripts/eval_record.py, NIXOS_EVAL_RECORD=0 reads none), plus, for each pkgs/<name>/ changed (every one without a merge base or with a flake.lock change), the ruff lines its package.nix runs (`nixos:lint-pkgs-ruff`). It prints `full QA not run for <sha>, owed to the scheduled gate on main`
-#               and records `gate … result=owed mode=fast`: never a pass, no green tree; `just qa-owed` lists them.
+#               same nix for this user, or for a pushed ancestor's with only its UNREAD files modified since (basis=; its
+#               tree is recorded as inferred, which the flake check and pool-merge-check never take for a pass):
+#               scripts/eval_record.py, NIXOS_EVAL_RECORD=0 reads none), plus, for each pkgs/<name>/ changed (every one without a merge base or with a flake.lock change), the ruff lines its package.nix runs (`nixos:lint-pkgs-ruff`). It prints `full QA not run for <sha>, owed to the scheduled gate on main`
+#               and records `gate … result=owed mode=fast` (`basis=` too after a basis skip): never a pass, no green tree; `just qa-owed` lists them.
 #               Lints only when everything changed since origin/main is docs/ or a top-level *.md, plus the
 #               tests whose scripts/test-* names a changed file; also lints only for a tree a full gate passed here
-#               under the same gate and system generation, or it plus such docs. Other changed paths map to no
-#               single check cheaply (the tests read the hosts through the probe, a full evaluation), so none run.
+#               under the same gate and system generation, or it plus such docs. After the fast set, the gates running
+#               a changed scripts/test-*, or one naming a changed path, run once each; one only sideBySide or a flake check runs is owed.
 #               nixos:qa runs scripts/test-qa-push.py on the hook's own text, without Nix.
 #   The full gate: `scheduled-gate.timer` on acer (modules/homelab/scheduled-gate.nix, three times a day) runs
 #               nixos:qa on origin/main in a fresh worktree when main has moved, mode=scheduled, under the heavy
@@ -247,56 +249,26 @@ runbook above — never rotate the authkey while an auth URL is pending.
 ### Key Inputs
 
 See `flake.nix`. factum, nix-audit, llm-gateway, rf-proto and herman are pinned by `?rev=` in their URL, so `nix flake update`
-does not move them: edit the rev. An app can instead be pinned in `apps/registry.json` (none is today), by rev and narHash
-(checked and fetched by `lib/app-manifest/pins.nix`), which `scripts/app-bump.py APP` moves to the app's newest green
-main and opens the PR for (on acer, in `devenv shell`; it refuses lenovo).
+does not move them: edit the rev.
 
-## Comment Policy
+## Comment Ban
 
-Nix is declarative: the option name and value already say *what*. A comment
-earns its line only by saying something the code cannot. Write one only when it
-is one of these five:
+New code carries no comments. `platform.commentBan` (devenv-platform's comment-ban module) counts the comment lines
+of every tracked code file (Nix, Python, shell, Rust, JavaScript, YAML, TOML, jq; a `#` inside a Nix `''` string is
+not one) and fails when a file holds more than its entry in `comment-ban-baseline.json` (a file with no entry, a new
+one included, holds zero), or when an entry or the total rises over the merge base with origin/main. Text a tool
+reads is not a comment: shebangs, lint and type directives, Python docstrings on public API, Nix option descriptions.
+The pre-commit hook `comment-ban` checks the staged files against HEAD; `nixos:lint-comments` (in `nixos:qa` and the
+push's fast set) runs `platform:comment-ban` against the merge base. Deleting comments, lower the baseline with
+`devenv tasks run platform:comment-ban:baseline` (it never raises or adds an entry) and commit it;
+`devenv tasks run platform:comment-ban:estimate` prints the counts per file and language.
 
-| Allowed | Example |
-|---------|---------|
-| **(a) A consequence or gotcha** — what breaks, and when | `# NOT security.lockKernelModules: it breaks on-demand module loading after boot.` |
-| **(b) An upstream doc link** | `# https://wiki.hyprland.org/Configuring/Variables/#input` |
-| **(c) A FIXME with the specific blocker** | `# FIXME: waiting on nixpkgs#123456; the module asserts on empty extraCommands.` |
-| **(d) A one-line justification for a pin or override** | `# mkForce: the desktop module sets this too and we must win.` |
-| **(e) A file header, only when it carries a fact the path does not** | `# Port-scoping rules for the NixOS firewall, emitted for BOTH backends.` |
+What a comment would have said goes elsewhere: a decision to an ADR in `docs/adr/` (`NNNN-title`, Markdown), a hack or
+workaround to an issue labelled `comment-excuse`, the history to the commit message. `nixos:lint-pointers` fails a
+repo path in a `.nix` file, a doc or a `.sh`/`.py` comment that names no tracked file (paths in other repositories go
+in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix-ratchet` (`scripts/lint_ratchet.py nix`) holds
+each changed `.nix` file's statix and deadnix findings to its text at the merge base; a new file holds none.
 
-Never:
-
-- restate the option (`# Enable the firewall` above `firewall.enable = true`)
-- carry incident history, dates, or a ticket number used as narrative (a dated
-  *revisit trigger* — "revisit if X breaks" — is a consequence, and is fine)
-- explain how to restore something you deleted — `git log` owns that, and a
-  commit message is the right place for the why of a deletion
-- keep a commented-out config block "in case"
-- head a file with its own path (`# Boot configuration` in `core/boot.nix`)
-- label a single setting with its own name (`# Cursor` above `cursor_shape`)
-
-One exception to the last point: a bare label heading **four or more** related
-entries in a long flat list (`packages.nix`'s groups) is navigation, not restatement, and stays.
-
-Long rationale goes to the knowledge vault, and the code keeps a single pointer:
-
-```nix
-# <one-line why>. See vault: <file>.md
-```
-
-The pointer must name a file that **exists**. Check before you write it; the
-board prune of 2026-08-25 left several in-code references to deleted tickets
-pointing at nothing. Inside this repo `just lint-comments` checks it: a repo path in
-a `.nix` file, a `.sh`/`.py` comment or a doc must name a tracked file (paths in
-other repositories go in `scripts/path-pointers.allow`, with their reason).
-
-Target band 7–13% comment density; `just lint-comments` is the enforced floor
-(fails any 30+ nix-code-line `.nix` file above **25%**, plus the never-allowed
-shapes, across `.nix` and `.sh` alike). `''` string bodies are out of scope —
-editing one moves the derivation and breaks `just parity`. Exemplar comments,
-the `''`-string rationale, and measurement mechanics:
-`~/knowledge/nix/comment-policy-notes.md`.
 `just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
 (as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
 origin/main) and in the working tree (tracked files incl. uncommitted edits, not
@@ -309,8 +281,7 @@ either side is only reported.
 ## Conventions
 
 - **Namespace boundary**: `homelab.*` is a homelab service capability, mostly
-  turned on by a role (dns, acme, ntfy, the rebuild trigger;
-  tailscale has no option, importing its module turns it on);
+  turned on by a role (dns, acme, ntfy, tailscale, the rebuild trigger);
   `sam.*` is host identity and personal-machine concern (profile, desktop,
   thermal, hostSecrets). When both scopes need the same noun, the leaf
   states its scope — `homelab.secrets` (homelab services) vs `sam.hostSecrets` (machine)
@@ -325,9 +296,10 @@ either side is only reported.
   hosts in `from`); `modules/core/network.nix` renders its rule and fails any host whose firewall opens, trusts or
   accepts anything that is neither such a rule nor a `sam.fleet.public` entry with its reason (an upstream
   `openFirewall` included). The serving module takes its port from its listener
-  (`config.sam.fleet.listeners.<name>.port`), so a new listener is that one entry plus the module.
+  (`config.sam.fleet.listeners.<name>.port`), so a new listener is that one entry plus the module. A port for
+  non-fleet LAN clients is a `lan` public entry plus the module's `sam.firewall.lanPorts`, which network.nix renders.
 - **Unfree is opt-in**: `nixpkgs.config.allowUnfree` is `false`. Adding an unfree package means adding its name to `allowUnfreePredicate` in `core/system.nix` (antigravity-cli, claude-code, open-webui, unrar, and on asus the NVIDIA driver and the CUDA runtime ollama-cuda needs); otherwise eval fails and names it. Redistributable firmware is unaffected (separate nixpkgs knob).
-- **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` force `nix.settings.trusted-users = [ "root" ]`. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
+- **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` set `sam.trustedNixUser.enable = false`, and `core/users.nix` then fails evaluation if any `trusted-users` entry (the user, `@` one of its groups, `*`) still trusts the login user. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
 - **stateVersion**: Set to `25.11` in `core/system.nix`.
 - **Check reporting**: every session reply states the minutes of each check it ran and what any failure caught; an
   escape gets a row in goals.md's Check tuning section and a narrow check, not a longer gate.
@@ -352,9 +324,9 @@ either side is only reported.
   recipient, both also in `scripts/test-ssh-known-hosts.py`;
 - its rows in this file's deploy block and hostnames, `docs/architecture.md`, and for a runtime host
   `docs/nspawn-workers.md` (checked by the same test);
-- a host with `sam.storeCache.enable` (runtime-host and lenovo): its key in `modules/core/store-cache.nix` and its name in
-  `storeCaches` in `modules/core/fleet.nix`, which admits every other fleet host to its port (both asserted);
-- a runtime host: its `sam.herdr.machines` entry and `sam.workers.jumpHosts` name on lenovo (asserted against
+- a host with `sam.storeCache.enable` (runtime-host and lenovo): its key as `storeCacheKey` on its `modules/core/fleet.nix`
+  entry, which derives the listener admitting every other fleet host to its port (asserted both ways);
+- a runtime host: its `sam.herdr.machines` entry and `services.devEnvironments.jumpHosts` name on lenovo (asserted against
   this table, so adding or removing a runtime host without them fails lenovo's evaluation);
 - its LAN address in `modules/core/fleet.nix` if another module reads it or it ships its journal (black-pi's Loki
   admits the fleet's addresses; asserted), and `sleeps = true` there if it

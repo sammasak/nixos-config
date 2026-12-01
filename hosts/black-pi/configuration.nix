@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, ... }:
 {
   imports = [
     ./hardware-configuration.nix
@@ -9,7 +9,6 @@
 
     ../../modules/hardware/pi-sd-image.nix
 
-    # The fleet's monitoring (nixos-config#414); alloy-otlp, its OTLP intake, runs on acer.
     ../../modules/homelab/monitoring/prometheus.nix
     ../../modules/homelab/monitoring/alertmanager.nix
     ../../modules/homelab/monitoring/grafana.nix
@@ -18,32 +17,25 @@
     ../../modules/homelab/journal-collector.nix
   ];
 
-  # Unauthenticated, per #302: the journal collectors and pi-offload push, Grafana here reads on loopback.
-  # A fresh store; the chart's volume stays on disk.
-  homelab.loki = {
-    enable = true;
-    listenAddress = config.sam.fleet.hosts.black-pi.address;
-    ruler.enable = true;
+  homelab = {
+    monitoring.server.enable = true;
+    # Unauthenticated: the journal collectors and pi-offload push to it.
+    loki = {
+      enable = true;
+      listenAddress = config.sam.fleet.hosts.black-pi.address;
+      ruler.enable = true;
+    };
+    # Its collector ships to Loki on its own LAN address, which the kernel delivers on lo, always accepted, so sam.fleet.listeners.loki.from omits it.
+    journalCollector.enable = true;
   };
 
-  # to its own LAN address, which the kernel delivers on lo (always accepted), so sam.fleet.loki.from leaves it out
-  homelab.journalCollector.enable = true;
-
-  sam.profile = {
-    username = "lukas";
-    hostname = "black-pi";
-    devTools = false;
-  };
-  sam.hostSecrets.enable = true;
-
-  # The 29 GB SD card also holds the observability volumes; min-free makes nix GC itself during builds.
-  nix.settings.min-free = 3 * 1024 * 1024 * 1024;
-  nix.settings.max-free = 8 * 1024 * 1024 * 1024;
-  services.journald.settings.Journal.SystemMaxUse = lib.mkForce "200M";
-
-  # nodejs/neovim/herdr build on the Pi (aarch64 cache misses); 4x4 threads OOM it.
-  nix.settings = {
-    max-jobs = 1;
-    cores = 2;
+  sam = {
+    profile = {
+      username = "lukas";
+      hostname = "black-pi";
+      devTools = false;
+    };
+    hardware.piSdImage.enable = true;
+    hostSecrets.enable = true;
   };
 }

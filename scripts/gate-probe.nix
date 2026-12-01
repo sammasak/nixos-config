@@ -31,8 +31,8 @@ let
     services = builtins.attrNames (hm c).systemd.user.services;
   };
 
-  # every sam.* and homelab.* option leaf a host declares, submodule sub-options included (named by the parent's path,
-  # no attrsOf key: sam.fleet.hosts.address), with its description (null if none) and the files declaring it
+  # every visible sam.* and homelab.* option leaf a host declares, submodule sub-options included (named by the
+  # parent's path, no attrsOf key: sam.fleet.hosts.address), with its description (null if none) and declaring files
   optionLeaves =
     options:
     let
@@ -41,7 +41,9 @@ let
         lib.concatLists (
           lib.mapAttrsToList (
             n: o:
-            if lib.isOption o then
+            if lib.isOption o && (o.visible or true) == false then
+              [ ]
+            else if lib.isOption o then
               [
                 {
                   name = lib.concatStringsSep "." (path ++ [ n ]);
@@ -99,6 +101,11 @@ let
                   default = false;
                   description = "seededOwnName";
                 };
+                options.sam.seededHidden = lib.mkOption {
+                  type = lib.types.bool;
+                  default = false;
+                  visible = false;
+                };
                 options.homelab.seededDescribed = lib.mkOption {
                   type = lib.types.attrsOf (
                     lib.types.submodule { options.port = lib.mkOption { type = lib.types.port; }; }
@@ -121,7 +128,17 @@ let
       nix = (hm lenovo).xdg.configFile."nvim/nix.lua".text;
     };
 
-    native-otel-relay.helper = lenovo.systemd.services.native-otel-relay.serviceConfig.ExecStartPre;
+    native-otel-relay =
+      let
+        s = lenovo.systemd.services.native-otel-relay.serviceConfig;
+      in
+      {
+        execStart = s.ExecStart;
+        execStartPre = s.ExecStartPre or null;
+        loadCredential = s.LoadCredential;
+        runtimeDirectory = s.RuntimeDirectory;
+        authTemplate = lenovo.sops.templates."native-otel-relay-auth.conf".content or null;
+      };
 
     claude-settings = { inherit (claudeOf lenovo) home-files package; };
 
@@ -174,8 +191,9 @@ let
     worker-permissions = {
       "acer-swift/probe" =
         claudeOf
-          (extend "acer-swift" [ ({ lib, ... }: { sam.workers.instances = lib.mkForce { probe = { }; }; }) ])
-          .containers.probe.config;
+          (extend "acer-swift" [
+            ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce { probe = { }; }; })
+          ]).containers.probe.config;
       lenovo = claudeOf lenovo // {
         inherit (lenovo.sam.herdr) trustedDirs;
         wakeup = (hm lenovo).systemd.user.services.coordinator-wakeup.Service.ExecStart or null;
@@ -285,12 +303,15 @@ let
       inherit skills;
     };
 
-    # acer's unit as deployed: its ExecStart realises acer's Alloy, the wrapper and the rendered config; Loki is
-    # black-pi's version from an x86 package set (lenovo's, the same nixpkgs)
+    # acer's OTLP fragment as deployed, with its Alloy and run flags; Loki is black-pi's version from an x86 package
+    # set (lenovo's, the same nixpkgs)
     alloy-otlp = {
-      execStart = acer.systemd.services.alloy-otlp.serviceConfig.ExecStart or null;
+      alloy = lib.getExe acer.services.alloy.package;
+      inherit (acer.homelab.alloy) runFlags;
+      config = acer.homelab.alloy.files.otlp;
       loki = "${hosts.lenovo.pkgs.grafana-loki}/bin/loki";
-      lokiUrl = acer.sam.fleet.loki.url;
+      lokiUrl = acer.sam.fleet.listeners.loki.url;
+      inherit (acer.sam.fleet) otlpPort;
     };
 
     # each host's cleanup-hm-backups script (modules/core/automation.nix): an x86 host's realised to run, a Pi's
@@ -320,9 +341,40 @@ let
               || lib.hasPrefix "store-upload." n
             ) c.systemd.units
           );
+        storeSlotsWith =
+          power:
+          let
+            c = extend "msi-ms7758" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m // { config = lib.recursiveUpdate m.config { sam.fleet.hosts.msi-ms7758 = { inherit power; }; }; }
+                  )
+                ];
+              }
+            ];
+          in
+          (builtins.tryEval (builtins.deepSeq [ c.nix.gc.dates c.nix.optimise.dates ] true)).success;
+        msiPower = lenovo.sam.fleet.hosts.msi-ms7758.power;
       in
       {
         units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
+        storeSlots = lib.mapAttrs (_: h: {
+          gc = h.config.nix.gc.dates;
+          optimise = h.config.nix.optimise.dates;
+        }) hosts;
+        storeSlotSeeds = {
+          asIs = storeSlotsWith msiPower;
+          acrossMidnight = storeSlotsWith (msiPower // { off = "Mon-Fri 07:00"; });
+          noDays = storeSlotsWith (msiPower // { wake = "08:30"; });
+          everyDay = storeSlotsWith (msiPower // { wake = "*-*-* 08:30"; });
+          seconds = storeSlotsWith (msiPower // { off = "Mon-Fri 21:00:00"; });
+        };
         # each host's systemd-shutdown hooks: name -> the script's store path, which the probe realises
         shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;
         fleet = lib.mapAttrs (_: h: { inherit (h) sleeps power quiet; }) lenovo.sam.fleet.hosts;
@@ -422,7 +474,13 @@ let
     # the dual-boot towers' GRUB (modules/hardware/windows-dual-boot.nix): the Windows entry and the ESP assertion's seeds
     dual-boot = {
       grub = lib.mapAttrs (_: h: {
-        inherit (h.config.boot.loader.grub) enable extraEntries mirroredBoots;
+        inherit (h.config.boot.loader.grub)
+          enable
+          extraEntries
+          mirroredBoots
+          configurationLimit
+          ;
+        dualBoot = h.config.sam.hardware.windowsDualBoot.enable or false;
         systemdBoot = h.config.boot.loader.systemd-boot.enable;
       }) hosts;
       failing = {
@@ -446,6 +504,195 @@ let
               }
             )
           ]
+        );
+      };
+    };
+
+    pi-sd-image = {
+      hosts = lib.mapAttrs (
+        _: h:
+        let
+          c = h.config;
+          extlinux = c.boot.loader.generic-extlinux-compatible;
+        in
+        {
+          enable = c.sam.hardware.piSdImage.enable or false;
+          extlinux = extlinux.enable;
+          inherit (extlinux) configurationLimit;
+          systemdBootLimit = c.boot.loader.systemd-boot.configurationLimit;
+          root = c.fileSystems."/".device or null;
+          firmware = c.hardware.enableRedistributableFirmware;
+          lock = builtins.unsafeDiscardStringContext (
+            c.system.activationScripts.lockEmptyRootPassword.text or ""
+          );
+          gc = { inherit (c.nix.gc) dates options; };
+          settings = lib.genAttrs [ "min-free" "max-free" "max-jobs" "cores" ] (
+            n: c.nix.settings.${n} or null
+          );
+          journal = c.services.journald.settings.Journal.SystemMaxUse or null;
+        }
+      ) hosts;
+      offOnNakedPi = failing (
+        extend "naked-pi" [
+          (
+            { lib, ... }:
+            {
+              sam.hardware.piSdImage.enable = lib.mkForce false;
+              nixpkgs.hostPlatform = "aarch64-linux";
+            }
+          )
+        ]
+      );
+    };
+
+    ollama-created = {
+      script = msi.systemd.services.ollama-model-loader.script;
+      created = msi.homelab.ollama.createdModels;
+      failing = {
+        msi = failing msi;
+        notLoaded = failing (
+          extend "msi-ms7758" [
+            {
+              homelab.ollama.createdModels.stray = {
+                from = "llama3.1:70b";
+                numCtx = 4096;
+              };
+            }
+          ]
+        );
+        pinned = failing (
+          extend "asus-b460m" [
+            {
+              homelab.ollama.createdModels.stray = {
+                from = "gemma4:e2b-it-qat";
+                numCtx = 4096;
+              };
+            }
+          ]
+        );
+      };
+    };
+
+    power-roles = {
+      hosts = lib.mapAttrs (
+        _:
+        { config, ... }:
+        let
+          tuning = config.systemd.services.cpu-power-tuning or null;
+        in
+        {
+          inherit (config.sam.profile) roles;
+          noSuspend = config.sam.noSuspend.enable;
+          sleep = config.environment.etc."systemd/sleep.conf".text;
+          watchdog = {
+            runtime = config.systemd.settings.Manager.RuntimeWatchdogSec or null;
+            reboot = config.systemd.settings.Manager.RebootWatchdogSec or null;
+          };
+          desktop = config.sam.desktop.enable;
+          nmApplet = config.programs.nm-applet.enable;
+          powerProfiles = config.services.power-profiles-daemon.enable;
+          upower = config.services.upower.enable;
+          homeWifi = config.networking.networkmanager.ensureProfiles.profiles ? home-wifi;
+          thermal = {
+            inherit (config.sam.thermal) enable platform energyPerformancePreference;
+            thermald = config.services.thermald.enable;
+            thinkfan = config.services.thinkfan.enable;
+            tuning = if tuning == null then null else { inherit (tuning) wantedBy script; };
+          };
+          failing = failing config;
+        }
+      ) hosts;
+      seeded = {
+        service = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-hook = {
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        wrappedTimer = failing (
+          extend "acer-swift" [
+            (
+              { lib, ... }:
+              {
+                systemd.timers.resume-timer = lib.mkIf true {
+                  wantedBy = lib.mkAfter [ "hibernate.target" ];
+                  timerConfig.OnActiveSec = "1";
+                };
+              }
+            )
+          ]
+        );
+        targetWants = failing (
+          extend "msi-ms7758" [ { systemd.targets.suspend.wants = [ "resume-want.service" ]; } ]
+        );
+        resumeCommands = failing (extend "black-pi" [ { powerManagement.resumeCommands = "true"; } ]);
+        upstreamHookTouched = failing (
+          extend "lenovo" [ { systemd.services.thinkfan-sleep.serviceConfig.Nice = 1; } ]
+        );
+        upstreamResume = failing (
+          extend "black-pi" [
+            (
+              { modulesPath, ... }:
+              {
+                _file = "${modulesPath}/services/hardware/seeded-upstream.nix";
+                powerManagement.resumeCommands = "true";
+              }
+            )
+          ]
+        );
+        unitsEdge = failing (
+          extend "acer-swift" [
+            {
+              systemd.units."resume-unit.service" = {
+                text = "";
+                wantedBy = [ "suspend-then-hibernate.target" ];
+              };
+            }
+          ]
+        );
+        targetHook = failing (
+          extend "asus-b460m" [ { systemd.targets.resume-sync.wantedBy = [ "sleep.target" ]; } ]
+        );
+        mountHook = failing (
+          extend "black-pi" [
+            {
+              systemd.mounts = [
+                {
+                  what = "tmpfs";
+                  where = "/run/resume-seed";
+                  type = "tmpfs";
+                  wantedBy = [ "hibernate.target" ];
+                }
+              ];
+            }
+          ]
+        );
+        mountWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.automounts = [
+                  {
+                    where = "/run/resume-wrapped";
+                    wantedBy = lib.mkAfter [ "suspend.target" ];
+                  }
+                ];
+              }
+            )
+          ]
+        );
+        sleepDir = failing (extend "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]);
+        sleepScript = failing (
+          extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
+        );
+        shutdownHook = failing (extend "black-pi" [ { powerManagement.powerDownCommands = "true"; } ]);
+        thermalSleeps = failing (
+          extend "acer-swift" [ ({ lib, ... }: { sam.noSuspend.enable = lib.mkForce false; }) ]
         );
       };
     };
@@ -604,8 +851,8 @@ let
       fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
       ntfyPort = acer.sam.fleet.ntfy.port;
       edgeMetrics = {
-        address = acer.sam.fleet.hosts.${acer.sam.fleet.edgeMetrics.host}.address;
-        inherit (acer.sam.fleet.edgeMetrics) port;
+        address = acer.sam.fleet.hosts.${acer.sam.fleet.listeners.edge-metrics.host}.address;
+        inherit (acer.sam.fleet.listeners.edge-metrics) port;
       };
       # what lenovo's AdGuard answers for the names, and what black-pi's blackbox probes
       rewrites = lenovo.homelab.dns.rewrites;
@@ -688,6 +935,29 @@ let
     authentik = {
       ak = lib.findFirst (p: (p.name or "") == "ak") null acer.environment.systemPackages;
       envKeys = builtins.attrNames acer.systemd.services.authentik.environment;
+      units = lib.genAttrs [ "authentik" "authentik-worker" ] (n: {
+        runtimeDirectory = acer.systemd.services.${n}.serviceConfig.RuntimeDirectory or null;
+        multiprocDir = acer.systemd.services.${n}.environment.PROMETHEUS_MULTIPROC_DIR or null;
+      });
+    };
+
+    tailscale = {
+      enabled = lib.mapAttrs (_: h: h.config.services.tailscale.enable) hosts;
+      option = lib.mapAttrs (_: h: h.config.homelab.tailscale.enable or null) hosts;
+      inherit (lenovo.sam.fleet) lanCidr;
+      inherit (lenovo.services.tailscale) extraSetFlags authKeyFile port;
+      udpPorts = lenovo.networking.firewall.allowedUDPPorts;
+      restartIfChanged = lenovo.systemd.services.tailscale-autoconnect.restartIfChanged or null;
+      script = builtins.unsafeDiscardStringContext (
+        lenovo.systemd.services.tailscale-autoconnect.script or ""
+      );
+    };
+
+    tailscale-gro = {
+      dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
+      links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
+      oneshot = lenovo.systemd.services ? tailscale-gro-tune;
+      systemdVersion = lenovo.systemd.package.version;
     };
 
     # scripts/test-shunt-metrics.py: lenovo and acer (with its guests) run it, msi imports it off; context discarded
@@ -746,7 +1016,7 @@ let
                 enable = c.homelab.journalCollector.enable or false;
                 hostName = c.networking.hostName;
                 alloy = c.services.alloy.enable;
-                config = c.services.alloy.configPath.text or null;
+                config = c.homelab.alloy.fragments.journal or null;
                 execStart = c.systemd.services.alloy.serviceConfig.ExecStart or null;
                 checks = map (d: d.name) c.system.checks;
                 flags = c.services.alloy.extraFlags;
@@ -763,7 +1033,7 @@ let
                   "LoadCredential"
                   "EnvironmentFile"
                 ] (n: c.systemd.services.alloy.serviceConfig.${n} or null);
-                failed = c.systemd.services.journal-collector-failed.script or null;
+                failed = c.systemd.services.alloy-failed.script or null;
               }
             )
           );
@@ -771,6 +1041,52 @@ let
       {
         hosts = lib.mapAttrs (_: h: facts h.config) hosts;
         deployNodes = builtins.attrNames flake.deploy.nodes;
+        refused = {
+          noFragment = failing (
+            extend "naked-pi" [
+              ../modules/homelab/alloy.nix
+              { services.alloy.enable = true; }
+            ]
+          );
+          badName = failing (
+            extend "naked-pi" [
+              ../modules/homelab/alloy.nix
+              {
+                services.alloy.enable = true;
+                homelab.alloy.fragments."a/b" = "";
+              }
+            ]
+          );
+          otlpOffEdge = failing (
+            extend "lenovo" [
+              "${flake}/modules/homelab/monitoring/alloy-otlp.nix"
+              { homelab.alloyOtlp.enable = true; }
+            ]
+          );
+        };
+        merged = {
+          acerLevel =
+            (extend "acer-swift" [ { homelab.alloy.stabilityLevel = "public-preview"; } ])
+            .homelab.alloy.stabilityLevel;
+          msi =
+            lib.getAttrs [ "stabilityLevel" "memoryMiB" "address" ]
+              (extend "msi-ms7758" [
+                {
+                  homelab.alloy = {
+                    stabilityLevel = "public-preview";
+                    memoryMiB = 300;
+                    address = "127.0.0.1";
+                  };
+                }
+                {
+                  homelab.alloy = {
+                    stabilityLevel = "generally-available";
+                    memoryMiB = 200;
+                    address = "0.0.0.0";
+                  };
+                }
+              ]).homelab.alloy;
+        };
         # the negative case: the hosts check must see the module enabled on naked-pi, the one host without it
         seeded = facts (
           extend "naked-pi" [
@@ -797,7 +1113,7 @@ let
             builtins.unsafeDiscardStringContext (
               builtins.toJSON (
                 lib.filterAttrs (_: v: v != null) (
-                  lib.genAttrs [ "caddy-failed" "journal-collector-failed" "loki-failed" ] (
+                  lib.genAttrs [ "caddy-failed" "alloy-failed" "loki-failed" ] (
                     n: c.systemd.services.${n}.script or null
                   )
                 )
@@ -808,14 +1124,9 @@ let
             )
           );
         evaluates = x: (builtins.tryEval (builtins.deepSeq x x)).success;
-        collector = extra: [
+        collector = [
           ../modules/homelab/journal-collector.nix
-          {
-            homelab.journalCollector = {
-              enable = true;
-            }
-            // extra;
-          }
+          { homelab.journalCollector.enable = true; }
         ];
       in
       {
@@ -849,7 +1160,7 @@ let
           );
           nakedPi = pages (
             extend "naked-pi" (
-              collector { }
+              collector
               ++ [
                 ../modules/homelab/loki.nix
                 { homelab.loki.enable = true; }
@@ -857,19 +1168,13 @@ let
             )
           );
           emptyUrl = evaluates (
-            (extend "naked-pi" (collector {
-              ntfyUrl = "";
-            })).systemd.services.journal-collector-failed.script
+            (extend "naked-pi" (collector ++ [ { homelab.failurePages.alloy.url = ""; } ]))
+            .systemd.services.alloy-failed.script
           );
           ntfyOffHost = failing (
             extend "acer-swift" [
               ../modules/homelab/ntfy.nix
-              {
-                homelab.ntfy = {
-                  enable = true;
-                  baseUrl = "https://ntfy.example";
-                };
-              }
+              { homelab.ntfy.enable = true; }
             ]
           );
           fleetRedefined =
@@ -885,6 +1190,25 @@ let
     fleet-contract =
       let
         blackPi = hosts.black-pi.config;
+        withSites =
+          host: sites:
+          let
+            fleetModule = "${flake}/modules/core/fleet.nix";
+          in
+          extend host [
+            {
+              disabledModules = [ fleetModule ];
+              imports = [
+                (
+                  args:
+                  let
+                    m = import fleetModule args;
+                  in
+                  m // { config = lib.recursiveUpdate m.config { sam.fleet = { inherit sites; }; }; }
+                )
+              ];
+            }
+          ];
         inherit (lenovo.sam) herdr;
         inherit (lenovo.sam.fleet) listeners;
         ports = i: {
@@ -899,10 +1223,10 @@ let
       {
         ports = {
           ntfy = lenovo.sam.fleet.ntfy.port;
-          loki = lenovo.sam.fleet.loki.port;
+          loki = listeners.loki.port;
         };
         # pkgs/platform-record/platform_record.py's default Loki, run without Nix, is checked against this
-        lokiUrl = lenovo.sam.fleet.loki.url;
+        lokiUrl = listeners.loki.url;
         listeners = lib.mapAttrs (_: l: {
           inherit (l)
             host
@@ -912,6 +1236,11 @@ let
             ;
         }) listeners;
         inherit (lenovo.sam.fleet) public lanCidr;
+        ntfy = {
+          baseUrl = lenovo.services.ntfy-sh.settings.base-url;
+          options = lib.attrNames hosts.lenovo.options.homelab.ntfy;
+          inherit (lenovo.sam.fleet) domain;
+        };
         # a listener's or ntfy's address:port, which the tree names by its inside name instead
         pairs = lib.mapAttrsToList (_: e: {
           literal = "${lenovo.sam.fleet.hosts.${e.host}.address}:${toString e.port}";
@@ -950,15 +1279,11 @@ let
           );
           prometheus = blackPi.services.prometheus.port;
           grafana = blackPi.services.grafana.settings.server.http_port;
-          loki = blackPi.homelab.loki.port;
+          loki = blackPi.services.loki.configuration.server.http_listen_port;
           ollama-msi = msi.services.ollama.port;
           ollama-asus = hosts.asus-b460m.config.services.ollama.port;
           exec-pool-db = acer.services.postgresql.settings.port;
-          alloy-http = lib.head (
-            builtins.match ".*--server[.]http[.]listen-addr=[^ ]*:([0-9]+).*" (
-              builtins.unsafeDiscardStringContext acer.systemd.services.alloy-otlp.serviceConfig.ExecStart
-            )
-          );
+          alloy-http = acer.homelab.alloy.port;
         }
         // lib.mapAttrs' (
           _: h:
@@ -1006,26 +1331,20 @@ let
             ]
           );
           lokiAnySource = failing (
-            extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ lenovo.sam.fleet.loki.port ]; } ]
+            extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ listeners.loki.port ]; } ]
           );
           ntfyElsewhere = failing (
             extend "msi-ms7758" [
               ../modules/homelab/ntfy.nix
-              {
-                homelab.ntfy = {
-                  enable = true;
-                  baseUrl = "https://ntfy.example";
-                };
-              }
+              { homelab.ntfy.enable = true; }
             ]
           );
+          lanUnlisted = failing (extend "acer-swift" [ { sam.firewall.lanPorts = [ { port = 9998; } ]; } ]);
           lokiLoopback = failing (
             extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
           );
-          ntfyPort = failing (extend "lenovo" [ ({ lib, ... }: { homelab.ntfy.port = lib.mkForce 2587; }) ]);
-          lokiPort = failing (
-            extend "black-pi" [ ({ lib, ... }: { homelab.loki.port = lib.mkForce 3101; }) ]
-          );
+          siteUnlisted = failing (withSites "acer-swift" (lib.remove "herman" acer.sam.fleet.sites));
+          probeExceptionUnlisted = failing (withSites "black-pi" (lib.remove "ntfy" acer.sam.fleet.sites));
           machineForgotten = failing (
             extend "lenovo" [
               (
@@ -1036,7 +1355,9 @@ let
               )
             ]
           );
-          jumpHostRemoved = failing (extend "lenovo" [ { sam.workers.jumpHosts.old = "old-host"; } ]);
+          jumpHostRemoved = failing (
+            extend "lenovo" [ { services.devEnvironments.jumpHosts.old = "old-host"; } ]
+          );
           exporterOffFleet = failing (extend "naked-pi" [ ../modules/homelab/monitoring/node-exporter.nix ]);
           collectorOffFleet = failing (
             extend "naked-pi" [

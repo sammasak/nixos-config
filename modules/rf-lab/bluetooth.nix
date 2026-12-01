@@ -1,9 +1,5 @@
-# Owned Bluetooth chaos experiments (#39): disconnect/reconnect and local-adapter
-# outage for a device PAIRED TO THIS Pi, via BlueZ. Opt-in, off by default. These
-# act only through our own controller on an enrolled paired device — never a
-# capability to disconnect arbitrary nearby Bluetooth devices. Physical use is
-# gated on a working controller; naked-pi's onboard hci0 is undervoltage-flaky,
-# so the wrappers fail closed when it is down.
+# Opt-in BlueZ chaos through this Pi's own controller: disconnect of an enrolled paired device only, and an outage of
+# the adapter itself. naked-pi's onboard hci0 is undervoltage-flaky, so the wrappers fail closed while it is down.
 {
   config,
   lib,

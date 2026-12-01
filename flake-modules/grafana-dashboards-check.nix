@@ -118,11 +118,13 @@ let
       )
     )
   );
-  render =
+  inherit
     (import ../modules/homelab/monitoring/dashboards.nix {
       inherit lib;
       inherit (pi.sam.fleet) hosts;
-    }).render;
+    })
+    render
+    ;
   seed =
     expr: ds:
     render "seed.json" {
@@ -132,6 +134,8 @@ let
         {
           name = "node";
           type = "custom";
+          multi = true;
+          includeAll = true;
         }
       ];
       panels = [
@@ -335,22 +339,38 @@ let
     };
     duplicate-uid = {
       dashboard = seed "up" "prometheus" // {
-        uid = (lib.head (lib.attrValues dashboards)).uid;
+        inherit (lib.head (lib.attrValues dashboards)) uid;
       };
       reason = "duplicate uid";
     };
   };
-  # a dashboard that lists the fleet variable's hosts itself fails evaluation
-  handList = builtins.tryEval (
-    builtins.deepSeq (render "bad.json" {
-      templating.list = [
-        {
-          name = "node";
-          type = "custom";
-          query = "acer-swift";
-        }
-      ];
-    }) true
+  renders =
+    v:
+    (builtins.tryEval (
+      builtins.deepSeq (render "bad.json" {
+        templating.list = [
+          (
+            {
+              name = "node";
+              type = "custom";
+            }
+            // v
+          )
+        ];
+      }) true
+    )).success;
+  # a dashboard listing the node variable's hosts itself, or declaring it without multi or includeAll, fails evaluation
+  badNodeEvaluated = lib.any renders [
+    {
+      multi = true;
+      includeAll = true;
+      query = "acer-swift";
+    }
+    { multi = true; }
+    { includeAll = true; }
+  ];
+  nodeVariables = lib.concatMap (d: lib.filter (v: v.name == "node") (d.templating.list or [ ])) (
+    lib.attrValues dashboards
   );
   providers = pi.services.grafana.provision.dashboards.settings.providers;
   provider = lib.head providers;
@@ -362,13 +382,8 @@ let
   );
 in
 {
-  perSystem =
-    {
-      system,
-      pkgs,
-      self',
-      ...
-    }:
+  x86Checks.grafana-dashboards =
+    { pkgs, self', ... }:
     let
       toplevel =
         name:
@@ -391,274 +406,282 @@ in
           ];
         };
     in
-    lib.optionalAttrs (system == "x86_64-linux") {
-      checks.grafana-dashboards =
-        assert lib.assertMsg (nodesOf "node-exporter" == hosts)
-          "grafana-dashboards: the node-exporter targets (${toString (nodesOf "node-exporter")}) are not the fleet's hosts (${toString hosts}), which the node variable lists";
-        assert lib.assertMsg
-          (
-            lib.all (n: exporterHosts ? ${n}) [
-              "black-pi"
-              "msi-ms7758"
-            ]
-            && lib.all (h: flagsOf h.config == flagsOf msi-ms7758.config) (lib.attrValues exporterHosts)
-          )
-          "grafana-dashboards: the hosts' node-exporter flags differ, so msi's output does not stand for every host";
-        assert lib.assertMsg (lib.hasPrefix "${discard "${pkgs.prometheus-node-exporter}"}/bin/" (
-          lib.trim exec
-        )) "grafana-dashboards: msi's node-exporter is not this check's prometheus-node-exporter";
-        assert lib.assertMsg
-          (otlp && lib.all (j: lib.elem j jobs) ([ "llm-gateway" ] ++ map (s: s.job) sources))
-          "grafana-dashboards: a metric source names a job black-pi does not scrape, or its OTLP receiver is off";
-        assert lib.assertMsg
-          (
-            discard pi.services.loki.package.src.outPath == discard msi-ms7758.pkgs.grafana-loki.src.outPath
-            && lib.hasPrefix (discard "${black-pi.pkgs.prometheus-blackbox-exporter}/bin/") (
-              discard pi.systemd.services.prometheus-blackbox-exporter.serviceConfig.ExecStart
+    assert lib.assertMsg (nodesOf "node-exporter" == hosts)
+      "grafana-dashboards: the node-exporter targets (${toString (nodesOf "node-exporter")}) are not the fleet's hosts (${toString hosts}), which the node variable lists";
+    assert lib.assertMsg
+      (
+        lib.all (n: exporterHosts ? ${n}) [
+          "black-pi"
+          "msi-ms7758"
+        ]
+        && lib.all (h: flagsOf h.config == flagsOf msi-ms7758.config) (lib.attrValues exporterHosts)
+      )
+      "grafana-dashboards: the hosts' node-exporter flags differ, so msi's output does not stand for every host";
+    assert lib.assertMsg (lib.hasPrefix "${discard "${pkgs.prometheus-node-exporter}"}/bin/" (
+      lib.trim exec
+    )) "grafana-dashboards: msi's node-exporter is not this check's prometheus-node-exporter";
+    assert lib.assertMsg
+      (otlp && lib.all (j: lib.elem j jobs) ([ "llm-gateway" ] ++ map (s: s.job) sources))
+      "grafana-dashboards: a metric source names a job black-pi does not scrape, or its OTLP receiver is off";
+    assert lib.assertMsg
+      (
+        discard pi.services.loki.package.src.outPath == discard msi-ms7758.pkgs.grafana-loki.src.outPath
+        && lib.hasPrefix (discard "${black-pi.pkgs.prometheus-blackbox-exporter}/bin/") (
+          discard pi.systemd.services.prometheus-blackbox-exporter.serviceConfig.ExecStart
+        )
+        &&
+          discard black-pi.pkgs.prometheus-blackbox-exporter.src.outPath
+          == discard msi-ms7758.pkgs.prometheus-blackbox-exporter.src.outPath
+        && discard pkgs.grafana-loki.src.outPath == discard msi-ms7758.pkgs.grafana-loki.src.outPath
+        &&
+          discard pi.services.prometheus.package.src.outPath == discard msi-ms7758.pkgs.prometheus.src.outPath
+        &&
+          discard pi.services.prometheus.alertmanager.package.src.outPath
+          == discard msi-ms7758.pkgs.prometheus-alertmanager.src.outPath
+        && lib.hasInfix (discard "${acer-swift.pkgs.grafana-alloy}/bin/alloy") (
+          discard acer.systemd.services.alloy.serviceConfig.ExecStart
+        )
+        && lib.hasInfix (discard "${acer-swift.pkgs.caddy}/bin/caddy") (
+          discard (toString acer.systemd.services.caddy.serviceConfig.ExecStart)
+        )
+        && lib.hasInfix (discard "${acer-swift.pkgs.llmGateway}/bin/") (
+          discard acer.systemd.services.llm-gateway.serviceConfig.ExecStart
+        )
+      )
+      "grafana-dashboards: black-pi's Loki (or this check's logcli), Prometheus, Alertmanager or blackbox exporter, acer's alloy-otlp, Caddy or llm-gateway is not the source this check reads";
+    assert lib.assertMsg (!badNodeEvaluated)
+      "grafana-dashboards: a dashboard listing the node variable's hosts by hand, or declaring it without multi or includeAll, evaluated";
+    assert lib.assertMsg
+      (
+        nodeVariables != [ ]
+        && lib.all (
+          v:
+          v.query == lib.concatStringsSep "," hosts
+          && map (o: o.value) v.options == hosts
+          && v.current.value == [ "$__all" ]
+        ) nodeVariables
+      )
+      "grafana-dashboards: no provisioned dashboard has a node variable, or one's query or options are not the fleet's hosts or its current is not All (${toString hosts})";
+    assert lib.assertMsg (lib.all (c: c == "systemd") node.enabledCollectors)
+      "grafana-dashboards: a collector beyond the defaults and systemd is on; the fixtures may not run it, so add its names as systemd's are";
+    assert lib.assertMsg plainContext
+      "grafana-dashboards: black-pi's Prometheus configuration names a derivation";
+    pkgs.runCommand "grafana-dashboards"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+          pkgs.prometheus-node-exporter
+          pkgs.ripgrep
+        ];
+        inherit promConfig;
+        amConfig = builtins.toJSON pi.services.prometheus.alertmanager.configuration;
+        spec = builtins.toJSON {
+          inherit dashboards hosts builtin;
+          sources = lib.imap0 (i: s: {
+            inherit (s) prefix strip job;
+            literals = "literals-${toString i}";
+          }) sources;
+          otlp_metrics = acer.homelab.alloyOtlp.metrics;
+          scrape_jobs = jobs;
+          loki_job_sources = [
+            "${../modules/homelab/journal-collector.nix}"
+            "${../modules/homelab/loki.nix}"
+            "${../pkgs/platform-record/platform_record.py}"
+            "${../modules/homelab/monitoring/alloy-otlp.alloy}"
+          ];
+          # and the Loki ruler's records, which it remote-writes to Prometheus (their LogQL is loki-check's)
+          rule_files = prom.rule_files ++ [ "${../modules/homelab/monitoring/loki-rules/fake/homelab.yaml}" ];
+          # black-pi's alert and recording rules, held to the same names and jobs as the panels
+          alert_rules = prom.rule_files;
+          record_sources = [ "${../pkgs/llm-bench/rules.nix}" ];
+        };
+        seeds = builtins.toJSON seeds;
+        passAsFile = [
+          "promConfig"
+          "amConfig"
+          "spec"
+          "seeds"
+        ];
+      }
+      ''
+        src=${pkgs.prometheus-node-exporter.src}
+        cp -r $src/collector/fixtures fixtures
+        chmod -R u+w fixtures
+        bash $src/ttar -C fixtures -x -f fixtures/sys.ttar
+        bash $src/ttar -C fixtures -x -f fixtures/udev.ttar
+        # the fixture predates Linux 3.14, which every host's kernel adds this line from
+        echo 'MemAvailable:    1200000 kB' >> fixtures/proc/meminfo
+        # the generation file every host writes at activation: deploy-rs's profile holds its activatable buildEnv
+        # around the toplevel, so generation 27 must be found through it (the exporter reads this one)
+        mkdir -p profiles
+        ln -s ${activatable fakeSystem} profiles/system-27-link
+        ln -s ${activatable otherSystem} profiles/system-26-link
+        ln -s system-27-link profiles/system
+        ${textfileWriter} textfile ${fakeSystem} profiles
+        # nixos-rebuild's profile holds the toplevel; booted into 3 while the profile is at 4
+        mkdir -p rebuild booted
+        ln -s ${fakeSystem} rebuild/system-3-link
+        ln -s ${otherSystem} rebuild/system-4-link
+        ln -s system-4-link rebuild/system
+        ${textfileWriter} booted ${fakeSystem} rebuild
+        grep -qx 'homelab_nixos_generation 3' booted/nixos.prom || {
+          cat booted/nixos.prom
+          echo "grafana-dashboards: booted into generation 3, the writer did not say so" >&2
+          exit 1
+        }
+        # systemd needs D-Bus, which the sandbox lacks: its names come from this version's collector source and flags
+        python3 -I ${../scripts/node-exporter-collector-names.py} $src systemd ${
+          lib.replaceStrings [ "\\\n" "\n" ] [ " " " " ] exec
+        } > systemd.prom
+        grep -q '^node_systemd_units ' systemd.prom
+        grep -q '^node_systemd_service_restart_total ' systemd.prom
+        # timex needs adjtimex, which the sandbox may refuse
+        python3 -I ${../scripts/node-exporter-collector-names.py} $src timex >> systemd.prom
+        # what the repo's own textfile writers print (open-webui's edge check, the generation file)
+        cp ${pkgs.writeText "writers.prom" writers} writers.prom
+        # the deployed command line, with only the listener, the textfile directory and the fixture roots swapped
+        ${
+          lib.replaceStrings
+            [ "${node.listenAddress}:" "/run/node-exporter-textfile" ]
+            [ "127.0.0.1:" "$PWD/textfile" ]
+            (lib.replaceStrings [ "\\\n" "\n" ] [ " " " " ] exec)
+        } --path.procfs=fixtures/proc --path.sysfs=fixtures/sys --path.udev.data=fixtures/udev/data > exporter.log 2>&1 &
+        exporter=$!
+        # bounded, and a clear failure: a slow start under gate load once left a scrape the check read as metrics
+        # provided by nothing (scripts/wait-metrics.sh)
+        bash ${../scripts/wait-metrics.sh} node-exporter http://127.0.0.1:${toString node.port}/metrics node.prom \
+          exporter.log "$exporter" 120 '^node_cpu_seconds_total{' '^homelab_nixos_generation '
+        kill "$exporter"
+        grep -qx 'homelab_nixos_generation 27' node.prom || {
+          cat textfile/nixos.prom
+          echo "grafana-dashboards: the exporter does not report generation 27 through deploy-rs's profile" >&2
+          exit 1
+        }
+        grep -q '^node_cpu_seconds_total{' node.prom || {
+          cat exporter.log
+          echo "grafana-dashboards: node-exporter gave no CPU metrics on the fixtures" >&2
+          exit 1
+        }
+        ${lib.concatImapStrings (i: s: ''
+          rg --no-filename -o -g '*.go' -g '!*_test.go' -g '!vendor/' '"[a-z][a-z0-9_]*"' ${s.src} \
+            | tr -d '"' | sort -u > literals-${toString (i - 1)}
+        '') sources}
+        python3 -I ${../scripts/llm-gateway-metric-names.py} ${acer-swift.pkgs.llmGateway.src} > llm-gateway.prom
+        # lenovo's shipping textfile (modules/homelab/shipping-metrics.nix): the names its collector emits
+        python3 -I ${../scripts/shipping-metrics.py} --list > shipping.prom
+        # the devTools hosts' navigation textfile (modules/homelab/nav-metrics.nix)
+        python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
+        # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
+        python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
+        # the dev environment hosts' record shipper textfile (modules/workers/core.nix's dev-env-records)
+        python3 -I ${../scripts/guest-records.py} --list > guest-records.prom
+        # lenovo's alert investigation textfile (modules/homelab/alert-investigations.nix)
+        ${
+          lib.getExe (pkgs.callPackage ../pkgs/alert-investigations/package.nix { })
+        } --list > alert-investigations.prom
+        # acer's scheduled full gate textfile (modules/homelab/scheduled-gate.nix)
+        python3 -I ${../pkgs/scheduled-gate/scheduled_gate.py} --list > scheduled-gate.prom
+        # acer's execution pool textfile (modules/homelab/exec-pool.nix): every series its renderer types, a
+        # histogram's with its _bucket, _sum and _count
+        rg --no-filename -o '# TYPE exec_pool_[a-z_]+ [a-z]+' ${../pkgs/exec-pool/src} \
+          | awk '{ print $3 } $4 == "histogram" { print $3 "_bucket"; print $3 "_sum"; print $3 "_count" }' \
+          > exec-pool.prom
+        # and the slot counters textfile::bump types from runner.rs's (name, help) pairs, with no TYPE literal
+        rg --no-filename -o '^ +"exec_pool_[a-z_]+_total",$' ${../pkgs/exec-pool/src/runner.rs} | tr -d ' ",' >> exec-pool.prom
+        sort -u -o exec-pool.prom exec-pool.prom
+        grep -qx exec_pool_memory_kills_total exec-pool.prom
+        grep -qx exec_pool_queue_up exec-pool.prom
+        # acer's Codex login textfile, written by the inline script in modules/workers/codex-auth.nix
+        rg --no-filename -o 'f"codex_egress_[a-z_]+ ' ${../modules/workers/codex-auth.nix} | sed 's/^f"//; s/ $//' | sort -u > codex-egress.prom
+        grep -qx codex_egress_login_present codex-egress.prom
+        # the store-upload textfile both its sides write (modules/core/store-upload.nix): its sample lines, typed or not
+        rg --no-filename -o '^\s*(echo ")?store_upload_[a-z_]+' ${../modules/core/store-upload.nix} | sed 's/^ *\(echo "\)\?//' | sort -u > store-upload.prom
+        grep -qx store_upload_roots_cap_bytes store-upload.prom
+        grep -qx store_upload_last_success_timestamp_seconds store-upload.prom
+        # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
+        ${
+          lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
+        } --list > push-filter.prom
+        # Authentik's names from the Python package and the Go server acer runs
+        python3 -I ${../scripts/authentik-metric-names.py} ${acer.systemd.services.authentik-worker.environment.PYTHONPATH} \
+          ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
+        checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
+        static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
+          node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=guest-records.prom node-exporter=scheduled-gate.prom node-exporter=exec-pool.prom node-exporter=codex-egress.prom node-exporter=store-upload.prom node-exporter=push-filter.prom
+          node-exporter=alert-investigations.prom
+          node-exporter=${compactionInfo}
+          llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
+          nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \
+            node-exporter=${self'.checks.backup-metrics}/backup.prom
+            node-exporter=${self'.checks.journal-metrics}/journal.prom)
+        # what the stack run below must export before it is read: the panels' and rules' own names
+        "$checker" -I ${../scripts/check-grafana-dashboards.py} --needs "$specPath" prometheus,alertmanager,alloy-otlp \
+          "''${static[@]}" > needs.txt
+        mkdir stack
+        bash ${../scripts/monitoring-exposition.sh} stack ${msi-ms7758.pkgs.prometheus} "$promConfigPath" \
+          ${
+            lib.escapeShellArg (
+              toString (
+                pi.services.prometheus.extraFlags
+                ++ [ "--storage.tsdb.retention.time=${pi.services.prometheus.retentionTime}" ]
+              )
             )
-            &&
-              discard black-pi.pkgs.prometheus-blackbox-exporter.src.outPath
-              == discard msi-ms7758.pkgs.prometheus-blackbox-exporter.src.outPath
-            && discard pkgs.grafana-loki.src.outPath == discard msi-ms7758.pkgs.grafana-loki.src.outPath
-            &&
-              discard pi.services.prometheus.package.src.outPath == discard msi-ms7758.pkgs.prometheus.src.outPath
-            &&
-              discard pi.services.prometheus.alertmanager.package.src.outPath
-              == discard msi-ms7758.pkgs.prometheus-alertmanager.src.outPath
-            && lib.hasInfix (discard "${acer-swift.pkgs.grafana-alloy}/bin/alloy") (
-              discard (toString acer.systemd.services.alloy-otlp.serviceConfig.ExecStart)
-            )
-            && lib.hasInfix (discard "${acer-swift.pkgs.caddy}/bin/caddy") (
-              discard (toString acer.systemd.services.caddy.serviceConfig.ExecStart)
-            )
-            && lib.hasInfix (discard "${acer-swift.pkgs.llmGateway}/bin/") (
-              discard acer.systemd.services.llm-gateway.serviceConfig.ExecStart
-            )
-          )
-          "grafana-dashboards: black-pi's Loki (or this check's logcli), Prometheus, Alertmanager or blackbox exporter, acer's alloy-otlp, Caddy or llm-gateway is not the source this check reads";
-        assert lib.assertMsg (
-          !handList.success
-        ) "grafana-dashboards: a dashboard listing the node variable's hosts by hand evaluated";
-        assert lib.assertMsg (lib.all (c: c == "systemd") node.enabledCollectors)
-          "grafana-dashboards: a collector beyond the defaults and systemd is on; the fixtures may not run it, so add its names as systemd's are";
-        assert lib.assertMsg plainContext
-          "grafana-dashboards: black-pi's Prometheus configuration names a derivation";
-        pkgs.runCommand "grafana-dashboards"
-          {
-            nativeBuildInputs = [
-              pkgs.python3
-              pkgs.curl
-              pkgs.prometheus-node-exporter
-              pkgs.ripgrep
-            ];
-            inherit promConfig;
-            amConfig = builtins.toJSON pi.services.prometheus.alertmanager.configuration;
-            # with its context: acer's own config file, token wrapper and Alloy, all x86
-            alloyExec = acer.systemd.services.alloy-otlp.serviceConfig.ExecStart;
-            spec = builtins.toJSON {
-              inherit dashboards hosts builtin;
-              sources = lib.imap0 (i: s: {
-                inherit (s) prefix strip job;
-                literals = "literals-${toString i}";
-              }) sources;
-              otlp_allowlist = "${../modules/homelab/monitoring/alloy-otlp.alloy}";
-              scrape_jobs = jobs;
-              loki_job_sources = [
-                "${../modules/homelab/journal-collector.nix}"
-                "${../modules/homelab/loki.nix}"
-                "${../pkgs/platform-record/platform_record.py}"
-                "${../modules/homelab/monitoring/alloy-otlp.alloy}"
-              ];
-              # and the Loki ruler's records, which it remote-writes to Prometheus (their LogQL is loki-check's)
-              rule_files = prom.rule_files ++ [ "${../modules/homelab/monitoring/loki-rules/fake/homelab.yaml}" ];
-              # black-pi's alert and recording rules, held to the same names and jobs as the panels
-              alert_rules = prom.rule_files;
-              record_sources = [ "${../pkgs/llm-bench/rules.nix}" ];
-            };
-            seeds = builtins.toJSON seeds;
-            passAsFile = [
-              "promConfig"
-              "amConfig"
-              "spec"
-              "seeds"
-            ];
+          } ${msi-ms7758.pkgs.prometheus-alertmanager} "$amConfigPath" \
+          ${lib.escapeShellArg (toString pi.services.prometheus.alertmanager.extraFlags)} \
+          ${lib.getExe acer.services.alloy.package} ${lib.escapeShellArg (toString acer.homelab.alloy.runFlags)} \
+          ${acer.homelab.alloy.files.otlp} ${toString acer.sam.fleet.otlpPort} needs.txt
+        check() {
+          "$checker" -I ${../scripts/check-grafana-dashboards.py} "$1" ${pkgs.prometheus.cli}/bin/promtool \
+            ${pkgs.grafana-loki}/bin/logcli "''${static[@]}" prometheus=stack/prometheus.prom \
+            alertmanager=stack/alertmanager.prom alloy-otlp=stack/alloy.prom
+        }
+        check "$specPath"
+        python3 -I ${../scripts/seed-grafana-dashboards.py} "$specPath" "$seedsPath"
+        for s in seed-*.json; do
+          reason=$(cat "''${s%.json}.reason")
+          if check "$s" > "$s.out"; then
+            echo "grafana-dashboards: $s passed" >&2
+            exit 1
+          fi
+          grep -qF -- "$reason" "$s.out" || {
+            cat "$s.out"
+            echo "grafana-dashboards: $s failed, but not for: $reason" >&2
+            exit 1
           }
-          ''
-            src=${pkgs.prometheus-node-exporter.src}
-            cp -r $src/collector/fixtures fixtures
-            chmod -R u+w fixtures
-            bash $src/ttar -C fixtures -x -f fixtures/sys.ttar
-            bash $src/ttar -C fixtures -x -f fixtures/udev.ttar
-            # the fixture predates Linux 3.14, which every host's kernel adds this line from
-            echo 'MemAvailable:    1200000 kB' >> fixtures/proc/meminfo
-            # the generation file every host writes at activation: deploy-rs's profile holds its activatable buildEnv
-            # around the toplevel, so generation 27 must be found through it (the exporter reads this one)
-            mkdir -p profiles
-            ln -s ${activatable fakeSystem} profiles/system-27-link
-            ln -s ${activatable otherSystem} profiles/system-26-link
-            ln -s system-27-link profiles/system
-            ${textfileWriter} textfile ${fakeSystem} profiles
-            # nixos-rebuild's profile holds the toplevel; booted into 3 while the profile is at 4
-            mkdir -p rebuild booted
-            ln -s ${fakeSystem} rebuild/system-3-link
-            ln -s ${otherSystem} rebuild/system-4-link
-            ln -s system-4-link rebuild/system
-            ${textfileWriter} booted ${fakeSystem} rebuild
-            grep -qx 'homelab_nixos_generation 3' booted/nixos.prom || {
-              cat booted/nixos.prom
-              echo "grafana-dashboards: booted into generation 3, the writer did not say so" >&2
-              exit 1
-            }
-            # systemd needs D-Bus, which the sandbox lacks: its names come from this version's collector source and flags
-            python3 -I ${../scripts/node-exporter-collector-names.py} $src systemd ${
-              lib.replaceStrings [ "\\\n" "\n" ] [ " " " " ] exec
-            } > systemd.prom
-            grep -q '^node_systemd_units ' systemd.prom
-            grep -q '^node_systemd_service_restart_total ' systemd.prom
-            # timex needs adjtimex, which the sandbox may refuse
-            python3 -I ${../scripts/node-exporter-collector-names.py} $src timex >> systemd.prom
-            # what the repo's own textfile writers print (open-webui's edge check, the generation file)
-            cp ${pkgs.writeText "writers.prom" writers} writers.prom
-            # the deployed command line, with only the listener, the textfile directory and the fixture roots swapped
-            ${
-              lib.replaceStrings
-                [ "${node.listenAddress}:" "/run/node-exporter-textfile" ]
-                [ "127.0.0.1:" "$PWD/textfile" ]
-                (lib.replaceStrings [ "\\\n" "\n" ] [ " " " " ] exec)
-            } --path.procfs=fixtures/proc --path.sysfs=fixtures/sys --path.udev.data=fixtures/udev/data > exporter.log 2>&1 &
-            exporter=$!
-            # bounded, and a clear failure: a slow start under gate load once left a scrape the check read as metrics
-            # provided by nothing (scripts/wait-metrics.sh)
-            bash ${../scripts/wait-metrics.sh} node-exporter http://127.0.0.1:${toString node.port}/metrics node.prom \
-              exporter.log "$exporter" 120 '^node_cpu_seconds_total{' '^homelab_nixos_generation '
-            kill "$exporter"
-            grep -qx 'homelab_nixos_generation 27' node.prom || {
-              cat textfile/nixos.prom
-              echo "grafana-dashboards: the exporter does not report generation 27 through deploy-rs's profile" >&2
-              exit 1
-            }
-            grep -q '^node_cpu_seconds_total{' node.prom || {
-              cat exporter.log
-              echo "grafana-dashboards: node-exporter gave no CPU metrics on the fixtures" >&2
-              exit 1
-            }
-            ${lib.concatImapStrings (i: s: ''
-              rg --no-filename -o -g '*.go' -g '!*_test.go' -g '!vendor/' '"[a-z][a-z0-9_]*"' ${s.src} \
-                | tr -d '"' | sort -u > literals-${toString (i - 1)}
-            '') sources}
-            python3 -I ${../scripts/llm-gateway-metric-names.py} ${acer-swift.pkgs.llmGateway.src} > llm-gateway.prom
-            # lenovo's shipping textfile (modules/homelab/shipping-metrics.nix): the names its collector emits
-            python3 -I ${../scripts/shipping-metrics.py} --list > shipping.prom
-            # the devTools hosts' navigation textfile (modules/homelab/nav-metrics.nix)
-            python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
-            # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
-            python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
-            # the dev environment hosts' record shipper textfile (modules/workers/core.nix's dev-env-records)
-            python3 -I ${../scripts/guest-records.py} --list > guest-records.prom
-            # lenovo's alert investigation textfile (modules/homelab/alert-investigations.nix)
-            ${
-              lib.getExe (pkgs.callPackage ../pkgs/alert-investigations/package.nix { })
-            } --list > alert-investigations.prom
-            # acer's scheduled full gate textfile (modules/homelab/scheduled-gate.nix)
-            python3 -I ${../pkgs/scheduled-gate/scheduled_gate.py} --list > scheduled-gate.prom
-            # acer's execution pool textfile (modules/homelab/exec-pool.nix): every series its renderer types, a
-            # histogram's with its _bucket, _sum and _count
-            rg --no-filename -o '# TYPE exec_pool_[a-z_]+ [a-z]+' ${../pkgs/exec-pool/src} \
-              | awk '{ print $3 } $4 == "histogram" { print $3 "_bucket"; print $3 "_sum"; print $3 "_count" }' \
-              > exec-pool.prom
-            # and the slot counters textfile::bump types from runner.rs's (name, help) pairs, with no TYPE literal
-            rg --no-filename -o '^ +"exec_pool_[a-z_]+_total",$' ${../pkgs/exec-pool/src/runner.rs} | tr -d ' ",' >> exec-pool.prom
-            sort -u -o exec-pool.prom exec-pool.prom
-            grep -qx exec_pool_memory_kills_total exec-pool.prom
-            grep -qx exec_pool_queue_up exec-pool.prom
-            # acer's Codex login textfile, written by the inline script in modules/workers/codex-auth.nix
-            rg --no-filename -o 'f"codex_egress_[a-z_]+ ' ${../modules/workers/codex-auth.nix} | sed 's/^f"//; s/ $//' | sort -u > codex-egress.prom
-            grep -qx codex_egress_login_present codex-egress.prom
-            # the store-upload textfile both its sides write (modules/core/store-upload.nix): its sample lines, typed or not
-            rg --no-filename -o '^\s*(echo ")?store_upload_[a-z_]+' ${../modules/core/store-upload.nix} | sed 's/^ *\(echo "\)\?//' | sort -u > store-upload.prom
-            grep -qx store_upload_roots_cap_bytes store-upload.prom
-            grep -qx store_upload_last_success_timestamp_seconds store-upload.prom
-            # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
-            ${
-              lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
-            } --list > push-filter.prom
-            # Authentik's names from the Python package and the Go server acer runs
-            python3 -I ${../scripts/authentik-metric-names.py} ${acer.systemd.services.authentik-worker.environment.PYTHONPATH} \
-              ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
-            checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
-            static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-              node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=guest-records.prom node-exporter=scheduled-gate.prom node-exporter=exec-pool.prom node-exporter=codex-egress.prom node-exporter=store-upload.prom node-exporter=push-filter.prom
-              node-exporter=alert-investigations.prom
-              node-exporter=${compactionInfo}
-              llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
-              nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \
-                node-exporter=${self'.checks.backup-metrics}/backup.prom
-                node-exporter=${self'.checks.journal-metrics}/journal.prom)
-            # what the stack run below must export before it is read: the panels' and rules' own names
-            "$checker" -I ${../scripts/check-grafana-dashboards.py} --needs "$specPath" prometheus,alertmanager,alloy-otlp \
-              "''${static[@]}" > needs.txt
-            mkdir stack
-            bash ${../scripts/monitoring-exposition.sh} stack ${msi-ms7758.pkgs.prometheus} "$promConfigPath" \
-              ${
-                lib.escapeShellArg (
-                  toString (
-                    pi.services.prometheus.extraFlags
-                    ++ [ "--storage.tsdb.retention.time=${pi.services.prometheus.retentionTime}" ]
-                  )
-                )
-              } ${msi-ms7758.pkgs.prometheus-alertmanager} "$amConfigPath" \
-              ${lib.escapeShellArg (toString pi.services.prometheus.alertmanager.extraFlags)} "$alloyExec" needs.txt
-            check() {
-              "$checker" -I ${../scripts/check-grafana-dashboards.py} "$1" ${pkgs.prometheus.cli}/bin/promtool \
-                ${pkgs.grafana-loki}/bin/logcli "''${static[@]}" prometheus=stack/prometheus.prom \
-                alertmanager=stack/alertmanager.prom alloy-otlp=stack/alloy.prom
-            }
-            check "$specPath"
-            python3 -I ${../scripts/seed-grafana-dashboards.py} "$specPath" "$seedsPath"
-            for s in seed-*.json; do
-              reason=$(cat "''${s%.json}.reason")
-              if check "$s" > "$s.out"; then
-                echo "grafana-dashboards: $s passed" >&2
-                exit 1
-              fi
-              grep -qF -- "$reason" "$s.out" || {
-                cat "$s.out"
-                echo "grafana-dashboards: $s failed, but not for: $reason" >&2
-                exit 1
-              }
-              echo "$s fails: $reason"
-            done > $out
-            cat $out
-          '';
-      # a dashboard file dropped from the repo leaves /etc/grafana-dashboards at the next switch, and Grafana, as
-      # black-pi configures its provider, deletes the dashboard; the seeded disableDeletion = true must keep it
-      checks.grafana-dashboard-removal =
-        assert lib.assertMsg
-          (
-            lib.length providers == 1
-            && provider.options.path == "/etc/grafana-dashboards"
-            && etcDashboards == map (f: "grafana-dashboards/${f}") (lib.attrNames dashboards)
-          )
-          "grafana-dashboard-removal: black-pi's provider does not read exactly its dashboards from /etc/grafana-dashboards";
-        assert lib.assertMsg (pi.services.grafana.package.version == pkgs.grafana.version)
-          "grafana-dashboard-removal: black-pi runs Grafana ${pi.services.grafana.package.version}, this check ${pkgs.grafana.version}";
-        pkgs.runCommand "grafana-dashboard-removal"
-          {
-            nativeBuildInputs = [
-              pkgs.python3
-              pkgs.curl
-            ];
-            deployed = builtins.toJSON provider;
-            seeded = builtins.toJSON (provider // { disableDeletion = true; });
-            passAsFile = [
-              "deployed"
-              "seeded"
-            ];
-          }
-          ''
-            bash ${../scripts/test-grafana-dashboard-removal.sh} ${pkgs.grafana} "$deployedPath" gone > $out
-            bash ${../scripts/test-grafana-dashboard-removal.sh} ${pkgs.grafana} "$seededPath" kept >> $out
-            cat $out
-          '';
-    };
+          echo "$s fails: $reason"
+        done > $out
+        cat $out
+      '';
+  # a dashboard file dropped from the repo leaves /etc/grafana-dashboards at the next switch, and Grafana, as
+  # black-pi configures its provider, deletes the dashboard; the seeded disableDeletion = true must keep it
+  x86Checks.grafana-dashboard-removal =
+    { pkgs, ... }:
+    assert lib.assertMsg
+      (
+        lib.length providers == 1
+        && provider.options.path == "/etc/grafana-dashboards"
+        && etcDashboards == map (f: "grafana-dashboards/${f}") (lib.attrNames dashboards)
+      )
+      "grafana-dashboard-removal: black-pi's provider does not read exactly its dashboards from /etc/grafana-dashboards";
+    assert lib.assertMsg (pi.services.grafana.package.version == pkgs.grafana.version)
+      "grafana-dashboard-removal: black-pi runs Grafana ${pi.services.grafana.package.version}, this check ${pkgs.grafana.version}";
+    pkgs.runCommand "grafana-dashboard-removal"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+        deployed = builtins.toJSON provider;
+        seeded = builtins.toJSON (provider // { disableDeletion = true; });
+        passAsFile = [
+          "deployed"
+          "seeded"
+        ];
+      }
+      ''
+        bash ${../scripts/test-grafana-dashboard-removal.sh} ${pkgs.grafana} "$deployedPath" gone > $out
+        bash ${../scripts/test-grafana-dashboard-removal.sh} ${pkgs.grafana} "$seededPath" kept >> $out
+        cat $out
+      '';
 }

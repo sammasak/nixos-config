@@ -10,7 +10,11 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) hosts ntfy edgeMetrics;
+  inherit (config.sam.fleet)
+    hosts
+    ntfy
+    listeners
+    ;
   # Authentik's server and worker metrics listeners, on loopback (authentik.nix); black-pi reaches them through the
   # metrics site below
   authentikMetrics = {
@@ -21,7 +25,7 @@ let
         )).listen.metrics;
     worker = config.systemd.services.authentik-worker.environment.AUTHENTIK_LISTEN__METRICS;
   };
-  domain = "sammasak.dev";
+  inherit (config.sam.fleet) domain;
   caddy = config.services.caddy;
   # every name Caddy serves or ACME certifies, in sam.fleet.zone: a route or certificate would reach the inside names
   # from wherever the edge is reachable, without Authentik
@@ -39,8 +43,7 @@ let
     )
   );
   adminSocket = "unix//run/caddy/admin.sock|0200";
-  # the native server and its embedded outpost (authentik.nix)
-  authentik = "127.0.0.1:9000";
+  authentik = "127.0.0.1:${toString config.homelab.authentik.port}";
   # the only OTLP pushers: each host's native-otel-relay, and black-pi's blackbox probe
   otlpSources = map (h: h.address) (lib.attrValues hosts);
   # Authentik's embedded outpost labels its metrics with the Host it gets (X-Forwarded-Host first), and any client can
@@ -65,14 +68,13 @@ let
     grafana = ''
       route {
         import authentik
-        reverse_proxy ${hosts.black-pi.address}:3000
+        reverse_proxy ${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}
       }
     '';
-    # the gateway's API listener (llm-gateway.nix); /v1 alone, as the ingress served
     llm-gateway = ''
       @api path /v1 /v1/*
       handle @api {
-        reverse_proxy 127.0.0.1:8081
+        reverse_proxy 127.0.0.1:${toString listeners.gateway-api.port}
       }
       handle {
         respond 404
@@ -85,7 +87,7 @@ let
         respond 403
       }
       handle {
-        reverse_proxy 127.0.0.1:4318
+        reverse_proxy 127.0.0.1:${toString config.sam.fleet.otlpPort}
       }
     '';
     ntfy = "reverse_proxy ${hosts.${ntfy.host}.address}:${toString ntfy.port}";
@@ -112,7 +114,10 @@ let
   };
 in
 {
-  imports = [ ./acme.nix ];
+  imports = [
+    ./acme.nix
+    ./failure-pages.nix
+  ];
 
   homelab.acme.enable = true;
   security.acme.certs.${domain}.extraDomainNames = [ "*.${domain}" ];
@@ -131,7 +136,7 @@ in
       servers :443 {
         name public
       }
-      servers :${toString edgeMetrics.port} {
+      servers :${toString listeners.edge-metrics.port} {
         name metrics
       }
     '';
@@ -168,7 +173,7 @@ in
         # plain HTTP for black-pi's scrape alone (sam.fleet.listeners.edge-metrics), on every address: bound to the DHCP Wi-Fi address,
         # a start before the address exists exits 1, which the unit never restarts (RestartPreventExitStatus), and
         # every name would stay down
-        "http://:${toString edgeMetrics.port}" = {
+        "http://:${toString listeners.edge-metrics.port}" = {
           logFormat = "output discard";
           extraConfig = ''
             metrics /metrics
@@ -185,30 +190,25 @@ in
       };
   };
 
-  systemd.services.caddy = {
-    onFailure = [ "caddy-failed.service" ];
-    serviceConfig.RuntimeDirectory = "caddy";
-  };
-  systemd.services.caddy-failed = {
-    serviceConfig = {
-      Type = "oneshot";
-      DynamicUser = true;
-    };
-    script = ''
-      ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-all-errors --retry-max-time 60 -H "Priority: high" -d "caddy failed on ${config.networking.hostName}: every *.${domain} name is down" ${lib.escapeShellArg config.sam.fleet.pageUrl}
-    '';
+  systemd.services.caddy.serviceConfig.RuntimeDirectory = "caddy";
+  homelab.failurePages.caddy = {
+    unit = "caddy";
+    message = "caddy failed on ${config.networking.hostName}: every *.${domain} name is down";
   };
 
   assertions = [
+    {
+      assertion = lib.attrNames sites == lib.sort lib.lessThan config.sam.fleet.sites;
+      message = "modules/homelab/edge.nix serves ${toString (lib.attrNames sites)}, but sam.fleet.sites is ${toString config.sam.fleet.sites}: black-pi probes sam.fleet.sites.";
+    }
     {
       # lenovo's *.sammasak.dev rewrite and every OTLP relay send here by sam.fleet.edge
       assertion = config.networking.hostName == config.sam.fleet.edge;
       message = "modules/homelab/edge.nix runs on ${config.networking.hostName}, but sam.fleet.edge is ${config.sam.fleet.edge}: the DNS rewrite and the OTLP relays would point at the wrong host.";
     }
     {
-      # the firewall admits its `from` (black-pi) there: sam.fleet.listeners.edge-metrics, modules/core/network.nix
-      assertion = edgeMetrics.host == config.sam.fleet.edge;
-      message = "modules/homelab/edge.nix: sam.fleet.edgeMetrics must be on the edge host (${config.sam.fleet.edge}).";
+      assertion = listeners.gateway-api.host == config.networking.hostName;
+      message = "modules/homelab/edge.nix: llm-gateway.${domain} proxies to the gateway-api listener on loopback, but sam.fleet.listeners.gateway-api.host is ${listeners.gateway-api.host}.";
     }
     {
       assertion =

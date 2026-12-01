@@ -1,6 +1,3 @@
-# Declared developer environments, free of this fleet (modules/workers/default.nix is its adapter): each
-# `services.devEnvironments.instances.<name>` is a stock `containers.<name>` with an ephemeral root, a persistent home
-# and an agent reached over ssh; an instance moved to `retired` has its home trashed for a week.
 {
   config,
   lib,
@@ -11,7 +8,7 @@
 let
   inherit (lib) mkOption types;
   cfg = config.services.devEnvironments;
-  user = cfg.user;
+  inherit (cfg) user;
   hostUser = config.users.users.${user} or { };
   home = hostUser.home or "/home/${user}";
   group = hostUser.group or "users";
@@ -19,11 +16,8 @@ let
   creds = "/var/lib/host-credentials";
   clientKey = "${home}/.ssh/id_ed25519";
   slice = "environments";
-  # the dynamic shipper's textfile: node-exporter cannot traverse /run/private, so a fixed group writes here. A
-  # shipper subverted by a guest's bytes could add .prom files the host's scrape then reads; it could not before
   recordsMetrics = "/run/dev-env-records-metrics";
   workLocks = "/run/work-locks";
-  # a parked or docked session's devenv roots: it is no instance, so it has no per-container dir
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
   sessionMetrics = "/run/dev-env-sessions-metrics";
 
@@ -46,13 +40,9 @@ let
   cidr = types.strMatching "${octet}\\.${octet}\\.${octet}\\.${octet}/([0-9]|[12][0-9]|3[0-2])";
   nameType = types.strMatching "[a-z][a-z0-9-]{0,10}";
   keyAlias = "environments.${cfg.prefix}";
-  # 0x70000000, above nspawn's `pick` range (0x80000 to 0x6fff0000): instance index i (1 to 254) owns the 65536 ids
-  # from uidBase + i * 65536, below 2^31
   uidBase = 1879048192;
   baseOf = w: uidBase + w.index * 65536;
   gid = config.users.groups.${group}.gid;
-  # Under rootInGuest the writable binds are not id-mapped: on disk they belong to the guest user's mapped ids, so guest
-  # root writes as baseOf w, never as a host user; its own host key and alias keep it from posing as another instance.
   owner =
     w:
     if w.rootInGuest then
@@ -65,23 +55,17 @@ let
         u = user;
         g = group;
       };
-  # The block an instance's dirs were made in (0: the host's ids) is written once, with them; an instance whose
-  # rootInGuest changed would start on a home of the other block, so it does not start. Nothing is chowned.
   idCheck = pkgs.writeShellScript "dev-env-id-check" ''
     have=$(cat "$1/.id-base" 2>/dev/null || true)
     [[ ''${have:-0} == "$2" ]] && exit 0
     echo "''${1##*/}: rootInGuest was toggled on an existing environment; retire it (or declare it under a new name) so it starts from a fresh home" >&2
     exit 1
   '';
-  # A docked slot's home holds nothing past a turn (its session is on the remote and in the queue): one made in the other
-  # block is reset where a named instance's is refused, so toggling a pool's privateUsers takes one deploy.
   freshOnToggle = pkgs.writeShellScript "dev-env-fresh-on-toggle" ''
     ${idCheck} "$1" "$2" 2>/dev/null && exit 0
     echo "''${1##*/}: its home was made in the other id block; a slot starts from a fresh one" >&2
     exec ${resetSteps} "''${1##*/}"
   '';
-  # Retire and reset share these (with $d the state dir, $n the name), so a reset leaves exactly what a retire plus a
-  # new declaration would.
   trashOne = ''
     # a rename on the state dir's filesystem, never a copy, and never through a link
     if [[ ! -L $d/$n && -d $d/$n ]]; then
@@ -100,11 +84,6 @@ let
     fi
     rm -rf --one-file-system "/nix/var/nix/profiles/per-container/$n" "/nix/var/nix/gcroots/per-container/$n"
   '';
-  # Aged by when it was trashed (the rename sets the entry's ctime), not by tmpfiles: that ages each file by its own
-  # times, so a retired home's old files would go at its next clean. A .trash that is a link or another mount would
-  # put a live home in reach: refused. A second argument, the recorder (platform-record), gets one trash-sweep record
-  # of counts alone (entries seen, deleted, the bytes of their files and links), never a name; the activation passes
-  # none, so it never waits on Loki.
   trashSweep = pkgs.writeShellApplication {
     name = "dev-env-trash-sweep";
     runtimeInputs = [
@@ -139,8 +118,6 @@ let
       [[ $result == ok ]]
     '';
   };
-  # A dynamic user with CAP_DAC_READ_SEARCH alone: it reads every home whoever owns it, writes only its
-  # StateDirectory (and the timer's unit recordsMetrics) and reaches only Loki. The timer's unit and the per-instance one share the user, so the state.
   recordsUnit = names: timeout: {
     Type = "oneshot";
     ExecStart = lib.escapeShellArgs (
@@ -182,7 +159,6 @@ let
     IPAddressAllow = cfg.records.address;
     MemoryMax = "128M";
   };
-  # the shipper's sandbox, pushing usage instead of the spools: cgroup files and the containers' confs are world-readable
   usageUnit =
     names:
     let
@@ -205,23 +181,23 @@ let
       SupplementaryGroups = [ "dev-env-records-metrics" ];
       ReadWritePaths = [ recordsMetrics ];
     };
-  # A reset between an activation that moved the instance's id block and its container's restart keeps a cache the new
-  # uid cannot write: trashed, so the next line makes it afresh.
   keptCache = o: c: ''
     [[ -z $(${pkgs.findutils}/bin/find "$d/${c}" -maxdepth 0 ! -user ${o.u} 2>/dev/null) ]] || mv -T --no-copy "$d/${c}" "$d/.trash/${
       lib.replaceStrings [ "/" ] [ "-" ] c
     }-$(date +%Y%m%d-%H%M%S)"
   '';
-  # The activation and every slot's reset each prepare all instances: two at once both write a trashed home's
-  # .id-base.new and one mv finds it gone, failing that reset and with it a deploy. Bounded, never failing.
   prepareDirs = ''
     install -d -m 0711 "$d"
     exec {prepareLock}>"$d/.prepare.lock"
-    ${pkgs.util-linux}/bin/flock -w 120 "$prepareLock" || echo "dev-env: another prepare held its lock for 120 s; going on" >&2
+    if ${pkgs.util-linux}/bin/flock -w 120 "$prepareLock"; then
+      rm -f "$d"/.known_hosts.*
+    else
+      echo "dev-env: another prepare held its lock for 120 s; going on" >&2
+    fi
     install -d -m 0700 -o ${user} -g ${group} "$d/.nix-cache"
     [[ -e $d/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/ssh_host_ed25519_key"
-    echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$d/known_hosts"
-    chmod 0644 "$d/known_hosts"
+    kh=$(mktemp "$d/.known_hosts.XXXXXX") || echo "dev-env: cannot write a new $d/known_hosts; the old one stays" >&2
+    echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$kh"
     ${lib.concatMapStrings (
       w:
       let
@@ -240,7 +216,6 @@ let
         ${keptCache o "${w.name}/eval-cache"}
         [[ -d $d/${w.name}/eval-cache ]] || install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/eval-cache"
       ''
-      # root's at every level, so the guest cannot swap the dir its tree is renamed into
       + lib.optionalString w.sessionDock ''
         install -d -m 0711 "$d/.sessions"
         install -d -m 0755 "$d/.sessions/dock" "$d/.sessions/dock/${w.name}"
@@ -252,13 +227,20 @@ let
       + lib.optionalString w.rootInGuest ''
         [[ -e $d/${w.name}/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/${w.name}/ssh_host_ed25519_key"
         chown ${toString (baseOf w)}:${toString (baseOf w)} "$d/${w.name}/ssh_host_ed25519_key"
-        echo "${aliasOf w} $(cut -d' ' -f1,2 "$d/${w.name}/ssh_host_ed25519_key.pub")" >> "$d/known_hosts"
+        echo "${aliasOf w} $(cut -d' ' -f1,2 "$d/${w.name}/ssh_host_ed25519_key.pub")" >> "$kh"
       ''
     ) instances}
+    chmod 0644 "$kh" && mv -f "$kh" "$d/known_hosts"
     exec {prepareLock}>&-
   '';
   resetExitAgentRunning = 75;
-  # its own process, so the ERR trap marks any failed step: inside an if condition bash would ignore it
+  agentProcesses = lib.concatMapStringsSep " | " (
+    b:
+    let
+      q = lib.escapeShellArg b;
+    in
+    "${q} | */${q} | */.${q}-wrapped | *${q}-code*/cli.js"
+  ) (lib.unique (map (a: baseNameOf (lib.head a.command)) (lib.attrValues cfg.agents)));
   resetSteps = pkgs.writeShellScript "dev-env-reset-steps" ''
     rc=0
     trap rc=1 ERR
@@ -269,7 +251,6 @@ let
     exit "$rc"
   '';
   ownCache = w: w.rootInGuest || w.ownNixCache;
-  # a docked instance's sessions get their pane from whoever moves them in, per turn: a standing one would sit empty
   surfaced = w: cfg.sessionSurface != null && !w.sessionDock;
   aliasOf = w: if w.rootInGuest then "${w.name}.${keyAlias}" else keyAlias;
   hostKeyOf =
@@ -278,14 +259,12 @@ let
       "${cfg.stateDir}/${w.name}/ssh_host_ed25519_key"
     else
       "${cfg.stateDir}/ssh_host_ed25519_key";
-  # a fish single-quoted word reads \\ and \' as escapes, a POSIX one does not
   escape =
     if cfg.shell == "fish" then
       s: "'" + lib.replaceStrings [ "\\" "'" ] [ "\\\\" "\\'" ] s + "'"
     else
       lib.escapeShellArg;
 
-  # From the name alone, so declaring or removing another instance never renumbers (and restarts) this one.
   indexOf =
     name: lib.mod (lib.fromHexString (lib.substring 0 4 (builtins.hashString "sha256" name))) 254 + 1;
 
@@ -301,15 +280,12 @@ let
     }
   ) cfg.instances;
 
-  # a paused instance is declared nowhere but here: its units go as a retired one's do, and nothing removes what it holds
   running = lib.filter (w: !w.paused) instances;
   reservedMem = lib.foldl' (s: w: s + w.memory.reserved) 0 running;
 
-  # The credential proxy: a socket directory per instance (its identity), secrets as unit credentials, never in the store.
   egressDir = "/run/dev-env-egress";
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
   egressOf = w: lib.filter (s: s.for w) egressAll;
-  # the host credentials bound into an instance: the guest links exactly these (devEnvironment.credentials)
   boundOf =
     w: lib.filterAttrs (n: _: w.credentials == null || lib.elem n w.credentials) cfg.credentials;
   egressed = lib.filter (w: egressOf w != [ ]) running;
@@ -349,7 +325,6 @@ let
       "--model"
       w.model
     ];
-  # The agent's command line as a file the guest's login shell sources: no user string is ever quoted for ssh.
   agentScript =
     w: resume:
     pkgs.writeText "${w.hostName}-${if resume then "continue" else "start"}.${cfg.shell}" ''
@@ -381,7 +356,6 @@ let
     "ssh ${opts} ${
       lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "-o ${k}=${v}") (hostOptions w))
     } ${user}@${w.address}";
-  # The instance's one entry point on the host: a session surface (or a person) runs `attach` in a terminal.
   ctl =
     w:
     pkgs.writeShellApplication {
@@ -427,8 +401,6 @@ let
             } ;;
           turn)
             ${
-              # the session turn's agent terminal (agent::AGENT_SOCKET in pkgs/exec-pool/src/agent.rs), which
-              # exec-pool-exec@ starts in the guest and opens a Herdr pane on with this
               if w.sessionDock then
                 ''
                   exec -a claude ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a /session/cur/home/.exec-pool-agent.sock -E -z -r winch"}
@@ -441,11 +413,42 @@ let
       '';
     };
 
-  # A guest's nix asks its substituters itself as well as through the daemon (devenv does): one it cannot reach
-  # costs every such command the connect timeout, so those at a LAN address stay reachable.
   lanCaches = lib.filter (m: m != null) (
     map (builtins.match "http://([0-9.]+):([0-9]+)/?") config.nix.settings.substituters
   );
+  guarded = cfg.blockedNetworks != [ ] && running != [ ];
+  guardChain = hook: rules: ''
+    chain ${hook} {
+      type filter hook ${hook} priority filter; policy accept;
+      iifname != "ve-*" accept
+      ${lib.concatStringsSep "\n  " rules}
+    }
+  '';
+  cacheRules = map (m: "ip daddr ${lib.head m} tcp dport ${lib.last m} accept") lanCaches;
+  applyGuard = ''
+    ${lib.getExe pkgs.nftables} -f - <<'EOF'
+    add table inet dev-environments
+    delete table inet dev-environments
+    table inet dev-environments {
+    ${guardChain "forward" (
+      [
+        "meta nfproto ipv6 drop"
+        "meta l4proto { tcp, udp } th dport 53 accept"
+      ]
+      ++ cacheRules
+      ++ map (c: "ip daddr ${c} drop") cfg.blockedNetworks
+    )}
+    ${guardChain "input" (
+      [
+        "meta l4proto ipv6-icmp accept"
+        "meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 accept"
+      ]
+      ++ cacheRules
+      ++ [ "ct state new drop" ]
+    )}
+    }
+    EOF
+  '';
 
   binds =
     w:
@@ -454,21 +457,15 @@ let
         hostPath = "${cfg.stateDir}/${w.name}/home";
         isReadOnly = false;
       };
-      # Nix's per-user fetcher and tarball caches, one per host: a fresh home re-downloads and re-unpacks every flake
-      # input the store already holds (31 s against 7 s for the first devenv shell on acer).
-      # ownNixCache: its own, so it plants no entry a neighbour reads, and under rootInGuest none a neighbour cannot use
       "${home}/.cache/nix" = {
         hostPath =
           if ownCache w then "${cfg.stateDir}/${w.name}/nix-cache" else "${cfg.stateDir}/.nix-cache";
         isReadOnly = false;
       };
-      # Not the evaluation cache in it: its rows are unsigned, so a neighbour could plant the derivation another
-      # environment then builds. The name is Nix's: workers-eval-test fails when the guest's Nix names it otherwise.
       "${home}/.cache/nix/eval-cache-v6" = {
         hostPath = "${cfg.stateDir}/${w.name}/eval-cache";
         isReadOnly = false;
       };
-      # read-only, so a guest cannot create a lock file there: work-locks.nix makes them on the host
       ${workLocks} = {
         hostPath = workLocks;
         isReadOnly = true;
@@ -508,8 +505,6 @@ let
       inherit (w) name hostName address;
       credentials = lib.attrNames (boundOf w);
     };
-    # the host user's uid: its credential files and nix daemon identity
-    # sudo is root of this namespace only; subordinate ids must fit the guest's 65536, or rootless podman fails
     users.users.${user} = {
       isNormalUser = true;
       inherit (cfg) uid;
@@ -531,15 +526,16 @@ let
       ];
     };
     security.sudo.wheelNeedsPassword = lib.mkIf w.rootInGuest false;
-    networking.hostName = w.hostName;
-    networking.useHostResolvConf = lib.mkIf (cfg.nameservers != [ ]) false;
-    networking.nameservers = cfg.nameservers;
+    networking = {
+      inherit (w) hostName;
+      useHostResolvConf = lib.mkIf (cfg.nameservers != [ ]) false;
+      inherit (cfg) nameservers;
+    };
     programs.fish.enable = lib.mkIf (cfg.shell == "fish") true;
 
     services.openssh = {
       enable = true;
       startWhenNeeded = false;
-      # one key per host, generated at activation under stateDir and bound read-only: never the host's own sshd key
       hostKeys = [
         {
           path = "${creds}/ssh_host_ed25519_key";
@@ -555,85 +551,79 @@ let
       };
     };
 
-    # the default NIX_PATH names root's channels, which a guest has none of: every nix command warned on stderr
-    nix.channel.enable = false;
-    nix.nixPath = [ "nixpkgs=${pkgs.path}" ];
-    nix.registry.nixpkgs.to = {
-      type = "path";
-      path = pkgs.path;
+    nix = {
+      channel.enable = false;
+      nixPath = [ "nixpkgs=${pkgs.path}" ];
+      registry.nixpkgs.to = {
+        type = "path";
+        inherit (pkgs) path;
+      };
+      settings = {
+        flake-registry = "";
+        inherit (config.nix.settings) max-jobs cores;
+        substituters = lib.mkForce config.nix.settings.substituters;
+        trusted-public-keys = lib.mkForce config.nix.settings.trusted-public-keys;
+      }
+      // lib.intersectAttrs {
+        connect-timeout = null;
+        fallback = null;
+      } config.nix.settings;
     };
-
-    # The guest's nix is a client of the host's daemon, which takes a client's substituters (when it trusts each of
-    # them), max-jobs and cores over its own: the guest's defaults skipped the fleet's store caches and lifted the
-    # host's build bounds. An empty flake-registry fetched the global one on every cold cache.
-    # mkForce: the guest's own defaults would list again what the host's already holds
-    nix.settings = {
-      flake-registry = "";
-      inherit (config.nix.settings) max-jobs cores;
-      substituters = lib.mkForce config.nix.settings.substituters;
-      trusted-public-keys = lib.mkForce config.nix.settings.trusted-public-keys;
-    }
-    # the host's two answers to a dead store cache, where it sets them (store-cache.nix)
-    // lib.intersectAttrs {
-      connect-timeout = null;
-      fallback = null;
-    } config.nix.settings;
-
-    # lean: the boot is the start latency
     documentation.enable = false;
-    # watches no cgroup in a guest: the kernel kills at the pool limit
-    systemd.oomd.enable = false;
-    services.udisks2.enable = false;
-    xdg.sounds.enable = false;
-
-    # the guest holds placeholders, not the tokens: the proxy adds the login to each call
-    environment.variables = lib.mkMerge (map (s: s.guest.env) (egressOf w));
-    # platform-record keeps its records in the spool the host ships: a push of its own could never reach Loki.
-    # sessionVariables: also the user manager's, so a guest user unit that records gets it too
-    environment.sessionVariables = lib.mkIf (cfg.records != null) { PLATFORM_RECORD_SHIPPER = "host"; };
-    systemd.sockets = lib.listToAttrs (
-      map (
-        s:
-        lib.nameValuePair "${s.name}-egress" {
-          wantedBy = [ "sockets.target" ];
-          listenStreams = [ "127.0.0.1:${toString s.port}" ];
-        }
-      ) (egressOf w)
-    );
-    systemd.services =
-      lib.listToAttrs (
+    systemd = {
+      oomd.enable = false;
+      sockets = lib.listToAttrs (
         map (
           s:
           lib.nameValuePair "${s.name}-egress" {
-            serviceConfig = {
-              User = user;
-              ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${s.socket}";
-            };
+            wantedBy = [ "sockets.target" ];
+            listenStreams = [ "127.0.0.1:${toString s.port}" ];
           }
         ) (egressOf w)
-      )
-      # At the pool limit the kernel kills the largest process in the whole slice: a gate's builds run as many
-      # mid-sized ones, an agent as one big one. Every build forks from the daemon and inherits this, so it goes before
-      # a session (0) unless the session outgrows it by half the pool. Not 1000: a runaway in a session would then
-      # take every neighbour's builds first.
-      // {
-        nix-daemon.serviceConfig.OOMScoreAdjust = 500;
-      };
+      );
+      services =
+        lib.listToAttrs (
+          map (
+            s:
+            lib.nameValuePair "${s.name}-egress" {
+              serviceConfig = {
+                User = user;
+                ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${s.socket}";
+              };
+            }
+          ) (egressOf w)
+        )
+        // {
+          nix-daemon.serviceConfig.OOMScoreAdjust = 500;
+          "user@" = {
+            serviceConfig = {
+              Restart = "on-failure";
+              RestartSec = 5;
+            };
+            startLimitIntervalSec = 600;
+            startLimitBurst = 3;
+          };
+        };
+    };
+    services.udisks2.enable = false;
+    xdg.sounds.enable = false;
 
-    # the guest's cgroup files read max: the host's limits, read from the units that set them. Shell key=value,
-    # so a job sources it (`. /etc/dev-environment`) or greps it without a parser; sizes in bytes.
-    environment.etc."dev-environment".text =
-      let
-        unit = config.systemd.services."container@${w.name}".serviceConfig;
-      in
-      ''
-        memory_reserved=${toString unit.MemoryMin}
-        pool_memory=${toString config.systemd.slices.${slice}.sliceConfig.MemoryMax}
-        pool_swap=${toString config.systemd.slices.${slice}.sliceConfig.MemorySwapMax}
-        cpu_weight=${toString unit.CPUWeight}
-        nix_max_jobs=${toString config.nix.settings.max-jobs}
-        nix_cores=${toString config.nix.settings.cores}
-      '';
+    environment = {
+      variables = lib.mkMerge (map (s: s.guest.env) (egressOf w));
+      sessionVariables = lib.mkIf (cfg.records != null) { PLATFORM_RECORD_SHIPPER = "host"; };
+      etc."dev-environment".text =
+        let
+          unit = config.systemd.services."container@${w.name}".serviceConfig;
+        in
+        ''
+          memory_reserved=${toString unit.MemoryMin}
+          pool_memory=${toString config.systemd.slices.${slice}.sliceConfig.MemoryMax}
+          pool_swap=${toString config.systemd.slices.${slice}.sliceConfig.MemorySwapMax}
+          cpu_weight=${toString unit.CPUWeight}
+          nix_max_jobs=${toString config.nix.settings.max-jobs}
+          nix_cores=${toString config.nix.settings.cores}
+        '';
+    };
   };
 
   egressModule = { name, ... }: {
@@ -687,7 +677,7 @@ let
     options = {
       command = mkOption {
         type = types.nonEmptyListOf types.nonEmptyStr;
-        description = "argv started in the guest's login shell; it ends in that shell.";
+        description = "argv started in the guest's login shell; it ends in that shell. A reset refuses while one of a guest process's first three argv entries is that program's base name, as a path, or its .<name>-wrapped or <name>-code*/cli.js form.";
       };
       resumeArgs = mkOption {
         type = types.listOf types.nonEmptyStr;
@@ -745,6 +735,14 @@ let
         type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+");
         default = [ ];
         description = "Directories directly under the home whose clones dev-env-reset@ trashes with the home without checking them for unpushed work.";
+      };
+      scratchChecked = mkOption {
+        type = types.listOf (
+          types.strMatching "([.]?[A-Za-z0-9_-][A-Za-z0-9_.-]*/)+[.]?[A-Za-z0-9_-][A-Za-z0-9_.-]*"
+        );
+        default = [ ];
+        example = [ ".cache/wt" ];
+        description = "Paths under a `scratch` directory, relative to the home, that dev-env-reset@ still checks for unpushed work.";
       };
       memory.reserved = mkOption {
         type = size;
@@ -934,7 +932,7 @@ in
       type = types.listOf cidr;
       default = [ ];
       example = [ "192.168.10.0/24" ];
-      description = "Networks the instances cannot reach through the host, and with any set not the host itself either, DNS (port 53) and the host's `http://<address>:<port>` substituters excepted; iptables firewall backend.";
+      description = "Networks the instances cannot reach through the host, and with any set not the host itself either, DNS (port 53) and the host's `http://<address>:<port>` substituters excepted; not with networking.nftables.flushRuleset.";
     };
     jumpHosts = mkOption {
       type = types.attrsOf types.str;
@@ -961,7 +959,6 @@ in
               "--dangerously-skip-permissions"
             ];
             resumeArgs = lib.mkDefault [ "--continue" ];
-            # Claude Code keeps a session's transcript under the project dir of the cwd it started in, the home here
             resumeWhen = lib.mkDefault ".claude/projects/${lib.replaceStrings [ "/" ] [ "-" ] home}/*.jsonl";
             readyText = lib.mkDefault "bypass permissions on";
           };
@@ -973,9 +970,6 @@ in
         };
       };
 
-      # Guest root writes as host root where nixpkgs' container module id-maps a writable bind (its per-container
-      # profiles and roots): no setuid or device there, nor in the state dir. Not only while a rootInGuest instance
-      # runs: what one planted would turn live once it is paused; retiring deletes its per-container dirs.
       fileSystems = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) (
         lib.genAttrs
           [ cfg.stateDir "/nix/var/nix/profiles/per-container" "/nix/var/nix/gcroots/per-container" ]
@@ -992,7 +986,6 @@ in
           })
       );
 
-      # Trashes only what `retired` names: a rollback or an older checkout that lacks an instance just stops it.
       system.activationScripts.devEnvironments = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) {
         deps = [ "users" ];
         text = ''
@@ -1008,7 +1001,6 @@ in
         '';
       };
 
-      # daily, not only at an activation: a reset trashes a home with no deploy
       systemd.services.dev-environments-trash = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) {
         description = "Delete the developer environments' homes trashed over a week ago";
         onFailure = lib.optional (cfg.instances != { } && cfg.alert != null) "dev-env-alert@%n.service";
@@ -1027,7 +1019,6 @@ in
           ProtectSystem = "strict";
           ReadWritePaths = [ cfg.stateDir ];
         }
-        # with no records it records nothing, so it reaches nothing
         // (
           if cfg.records == null then
             { PrivateNetwork = true; }
@@ -1035,7 +1026,6 @@ in
             {
               IPAddressDeny = "any";
               IPAddressAllow = cfg.records.address;
-              # platform-record's spool and Loki-down marker: the only writable place under strict besides the state dir
               StateDirectory = "dev-environments-trash";
               StateDirectoryMode = "0700";
               Environment = [
@@ -1054,13 +1044,11 @@ in
       };
     }
 
-    # the guest cannot reach Loki (blockedNetworks), and a push of its own could carry any labels
     (lib.mkIf ((cfg.instances != { } || cfg.retired != [ ]) && cfg.records != null) {
       systemd.services."dev-env-records@" = {
         description = "Ship developer environment %i's platform records to Loki";
         serviceConfig = recordsUnit [ "%i" ] "25s";
       };
-      # a guest's stream is host=<prefix>-<name>, and `just deferred-checks` trusts a fleet host's stream as that host's
       assertions =
         let
           fleet = map lib.toLower cfg.records.fleet;
@@ -1078,38 +1066,39 @@ in
         ];
     })
     (lib.mkIf (cfg.instances != { } && cfg.records != null) {
-      systemd.services.dev-env-records = {
-        description = "Ship the developer environments' platform records to Loki";
-        serviceConfig =
-          let
-            u = recordsUnit (map (w: w.name) instances) "2min";
-          in
-          u
-          // {
-            ExecStart =
-              u.ExecStart
-              + " "
-              + lib.escapeShellArgs [
-                "--metrics"
-                "${recordsMetrics}/guest-records.prom"
-              ];
-            SupplementaryGroups = [ "dev-env-records-metrics" ];
-            ReadWritePaths = [ recordsMetrics ];
+      systemd = {
+        services.dev-env-records = {
+          description = "Ship the developer environments' platform records to Loki";
+          serviceConfig =
+            let
+              u = recordsUnit (map (w: w.name) instances) "2min";
+            in
+            u
+            // {
+              ExecStart =
+                u.ExecStart
+                + " "
+                + lib.escapeShellArgs [
+                  "--metrics"
+                  "${recordsMetrics}/guest-records.prom"
+                ];
+              SupplementaryGroups = [ "dev-env-records-metrics" ];
+              ReadWritePaths = [ recordsMetrics ];
+            };
+        };
+        tmpfiles.rules = [ "d ${recordsMetrics} 0775 root dev-env-records-metrics -" ];
+        timers.dev-env-records = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "*:0/5";
+            Persistent = true;
           };
+        };
       };
       users.groups.dev-env-records-metrics = { };
       services.prometheus.exporters.node.extraFlags = [
         "--collector.textfile.directory=${recordsMetrics}"
       ];
-      # before the first run: node-exporter counts a missing directory as a textfile scrape error
-      systemd.tmpfiles.rules = [ "d ${recordsMetrics} 0775 root dev-env-records-metrics -" ];
-      systemd.timers.dev-env-records = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = "*:0/5";
-          Persistent = true;
-        };
-      };
     })
     (lib.mkIf (running != [ ] && cfg.records != null && cfg.records.usage != null) {
       systemd.services.dev-env-usage = {
@@ -1126,219 +1115,215 @@ in
       };
     })
 
-    # The host's daemon registers an environment's devenv roots under the guest's path, which dangles on the
-    # host: without this the host's collection deletes every environment's built shells. The daemon also collects
-    # on its own when min-free is set, so the timer refreshes the roots between the scheduled runs too.
     (lib.mkIf (cfg.instances != { }) {
-      # `systemctl start dev-env-reset@<name>`: a fresh home for a declared instance without a deploy, refused while
-      # its agent runs or a clone in it holds work that is not pushed (retire it to discard that on purpose).
-      systemd.services."dev-env-reset@" = {
-        description = "Reset developer environment %i to a fresh home";
-        # a refusal for a running agent ends the unit inactive, not failed: a deploy restarts the slots' runners,
-        # whose resets race the agent, and the post-deploy check fails a host with a failed unit. Any other exit still
-        # fails it.
-        serviceConfig = {
-          Type = "oneshot";
-          SuccessExitStatus = toString resetExitAgentRunning;
-        };
-        scriptArgs = "%i";
-        path = [
-          pkgs.coreutils
-          pkgs.findutils
-          pkgs.gnugrep
-          pkgs.util-linux
-          config.systemd.package
-        ];
-        enableStrictShellChecks = true;
-        script = ''
-          n=$1
-          names=${lib.escapeShellArg (lib.concatMapStringsSep " " (w: w.name) running)}
-          [[ " $names " == *" $n "* ]] || { echo "$n: not a declared, unpaused instance" >&2; exit 1; }
-          systemctl is-active --quiet "container@$n.service" || { echo "$n: container@$n is not running" >&2; exit 1; }
-          # A real agent arrives over the guest's sshd, so it runs in the container unit's cgroup.
-          cg=/sys/fs/cgroup$(systemctl show -p ControlGroup --value "container@$n.service")
-          busy=$(find "$cg" -name cgroup.procs -exec cat {} + | while read -r pid; do
-            mapfile -d ''' -t argv < "/proc/$pid/cmdline" 2>/dev/null || continue
-            for a in "''${argv[@]:0:3}"; do
-              case $a in claude | codex | */claude | */codex | */.claude-wrapped | */.codex-wrapped | *claude-code*/cli.js) echo "$pid"; break ;; esac
-            done
-          done) || true
-          [[ -z $busy ]] || { echo "$n: an agent is running (pids ''${busy//$'\n'/ }); not reset" >&2; exit ${toString resetExitAgentRunning}; }
-          scratch=()
-          case $n in
-            ${lib.concatMapStrings (w: "${w.name}) scratch=(${lib.escapeShellArgs w.scratch}) ;;
-") (
-              lib.filter (w: w.scratch != [ ]) running
-            )}
-          esac
-          # Run by the guest's own systemd as its user, inside the container's limits: git acts on the clones' config
-          # (hooks, fsmonitor, filters), which must not run on the host.
-          # shellcheck disable=SC2016 # the script expands inside the guest
-          # --expand-environment=no: systemd would otherwise substitute each ''${...} in the script before bash sees it
-          held=$(systemd-run -M "$n" --uid=${user} --expand-environment=no --wait --pipe --quiet -- ${pkgs.bash}/bin/bash -c '
-            cd "$HOME" || { echo "the home cannot be entered"; exit 0; }
-            skip=(); for s in "$@"; do skip+=(-path "./$s" -prune -o); done
-            errs=$(${pkgs.findutils}/bin/find . -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>&1 >/dev/null)
-            [[ -z $errs ]] || echo "paths under the home cannot be read"
-            ${pkgs.findutils}/bin/find . -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>/dev/null | while read -r g; do
-              r=''${g%/.git}
-              st=$(${pkgs.git}/bin/git -C "$r" status --porcelain 2>&1) || st="unreadable: $st"
-              [[ -z $st ]] || echo "$r: uncommitted changes or an unreadable repository"
-              head=; ${pkgs.git}/bin/git -C "$r" rev-parse -q --verify HEAD >/dev/null && head=HEAD
-              [[ -z $(${pkgs.git}/bin/git -C "$r" log --branches $head --not --remotes --oneline 2>&1) ]] || echo "$r: commits on no remote"
-              [[ -z $(${pkgs.git}/bin/git -C "$r" stash list 2>&1) ]] || echo "$r: a stash"
-            done
-            exit 0
-          ' bash "''${scratch[@]}") || { echo "$n: could not check the guest for unpushed work; not reset" >&2; exit 1; }
-          [[ -z $held ]] || { printf '%s: not reset, the guest holds work that is not pushed:\n%s\n' "$n" "$held" >&2; exit 1; }
-          systemctl stop "container@$n.service"
-          install -d -m 0700 ${lib.escapeShellArg cfg.stateDir}/.trash
-          # a pool slot is reset every task turn, seconds apart in a session: without this the container's start limit
-          # (startLimitBurst below) fails it on the fourth turn in ten minutes
-          systemctl reset-failed "container@$n.service"
-          if ! ${resetSteps} "$n" caches; then
-            systemctl start "container@$n.service" || true
-            echo "$n: the reset failed after the stop; the container was started again on what is left" >&2
-            exit 1
-          fi
-          systemctl start "container@$n.service"
-          echo "$n: reset; the old home is in ${cfg.stateDir}/.trash for a week"
-        '';
-      };
-
-      systemd.timers.dev-environments-gcroots = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "2min";
-          OnUnitActiveSec = "15min";
-        };
-      };
-      systemd.services.dev-environments-gcroots = {
-        description = "Root the developer environments' devenv closures before garbage collection";
-        requiredBy = lib.optionals config.nix.gc.automatic [ "nix-gc.service" ];
-        before = lib.optionals config.nix.gc.automatic [ "nix-gc.service" ];
-        serviceConfig.Type = "oneshot";
-        enableStrictShellChecks = true;
-        script = ''
-          rc=0
-          # refresh <tree> <roots>: a root in <roots> for each devenv link under <tree>
-          refresh() {
-            local home=$1 roots=$2 ok=1 found l t name r
-            rm -f "$roots"/.home-*
-            found=$(find "$home" -ignore_readdir_race \( -name node_modules -o -name target -o -name .git \) -prune \
-              -o -path '*/.devenv/gc/*' -type l -print) || { ok=0; rc=1; }
-            local -A keep=()
-            while IFS= read -r l; do
-              t=$(readlink "$l") || continue
-              [[ $t == /nix/store/* && $t != *..* && -e $t ]] || continue
-              name=home-$(echo -n "$l" | sha1sum | cut -c1-16)
-              ln -sfn "$t" "$roots/.$name" && mv -T "$roots/.$name" "$roots/$name" || rc=1
-              keep[$name]=1
-            done <<< "$found"
-            # only a complete scan may drop a root; a failed one keeps what it had and fails the unit, and with it nix-gc
-            if (( ok )); then
-              for r in "$roots"/home-*; do
-                if [[ -L $r && -z ''${keep[''${r##*/}]-} ]]; then rm -f "$r"; fi
-              done
-            fi
-          }
-          for home in ${lib.escapeShellArg cfg.stateDir}/*/home; do
-            n=''${home%/home}; n=''${n##*/}
-            roots=/nix/var/nix/gcroots/per-container/$n
-            [[ -d $roots ]] || continue
-            refresh "$home" "$roots"
-          done
-          # A session's work tree, parked (.sessions/<id>/tree) or docked in a slot (.sessions/dock/<slot>/cur), each
-          # under its own roots dir, parked/<id> or dock/<slot>. A dock or park moves the tree between two keys, possibly in the middle of this
-          # run, so a key no longer found keeps its roots for an hour (each refresh rewrites a live key's dir).
-          s=${lib.escapeShellArg cfg.stateDir}/.sessions
-          if [[ -d $s ]]; then
-            install -d -m 0755 ${sessionRoots}
-            declare -A live=()
-            for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do
-              [[ -d $home && ! -L $home ]] || continue
-              case $home in
-                "$s"/dock/*) k=''${home#"$s"/dock/} k=dock/''${k%/cur/work} ;;
-                *) k=''${home#"$s"/} k=parked/''${k%/tree/work} ;;
+      systemd = {
+        services = {
+          "dev-env-reset@" = {
+            description = "Reset developer environment %i to a fresh home";
+            serviceConfig = {
+              Type = "oneshot";
+              SuccessExitStatus = toString resetExitAgentRunning;
+              RuntimeDirectory = "dev-env-reset";
+              RuntimeDirectoryPreserve = true;
+            };
+            scriptArgs = "%i";
+            path = [
+              pkgs.coreutils
+              pkgs.findutils
+              pkgs.gnugrep
+              pkgs.util-linux
+              config.systemd.package
+            ];
+            enableStrictShellChecks = true;
+            script = ''
+              n=$1
+              trap 'echo $? > /run/dev-env-reset/"$n".status' EXIT
+              names=${lib.escapeShellArg (lib.concatMapStringsSep " " (w: w.name) running)}
+              [[ " $names " == *" $n "* ]] || { echo "$n: not a declared, unpaused instance" >&2; exit 1; }
+              systemctl is-active --quiet "container@$n.service" || { echo "$n: container@$n is not running" >&2; exit 1; }
+              # A real agent arrives over the guest's sshd, so it runs in the container unit's cgroup.
+              cg=/sys/fs/cgroup$(systemctl show -p ControlGroup --value "container@$n.service")
+              busy=$(find "$cg" -name cgroup.procs -exec cat {} + | while read -r pid; do
+                mapfile -d ''' -t argv < "/proc/$pid/cmdline" 2>/dev/null || continue
+                for a in "''${argv[@]:0:3}"; do
+                  case $a in ${agentProcesses}) echo "$pid"; break ;; esac
+                done
+              done) || true
+              [[ -z $busy ]] || { echo "$n: an agent is running (pids ''${busy//$'\n'/ }); not reset" >&2; exit ${toString resetExitAgentRunning}; }
+              scratch=() checked=()
+              case $n in
+                ${lib.concatMapStrings (
+                  w:
+                  "${w.name}) scratch=(${lib.escapeShellArgs w.scratch})${
+                    lib.optionalString (w.scratchChecked != [ ]) " checked=(${lib.escapeShellArgs w.scratchChecked})"
+                  } ;;
+"
+                ) (lib.filter (w: w.scratch != [ ]) running)}
               esac
-              install -d -m 0755 "${sessionRoots}/''${k%/*}" "${sessionRoots}/$k"
-              refresh "$home" "${sessionRoots}/$k"
-              live[$k]=1
-            done
-            for r in ${sessionRoots}/{parked,dock}/*; do
-              if [[ -d $r && ! -L $r && -z ''${live[''${r#${sessionRoots}/}]-} && -n $(find "$r" -maxdepth 0 -mmin +60) ]]; then rm -rf "$r"; fi
-            done
-          fi
-          exit $rc
-        '';
+              # Run by the guest's own systemd as its user, inside the container's limits: git acts on the clones' config
+              # (hooks, fsmonitor, filters), which must not run on the host.
+              # shellcheck disable=SC2016 # the script expands inside the guest
+              # --expand-environment=no: systemd would otherwise substitute each ''${...} in the script before bash sees it
+              held=$(systemd-run -M "$n" --uid=${user} --expand-environment=no --wait --pipe --quiet -- ${pkgs.bash}/bin/bash -c '
+                cd "$HOME" || { echo "the home cannot be entered"; exit 0; }
+                skip=(); while (($#)) && [[ $1 != -- ]]; do skip+=(-path "./$1" -prune -o); shift; done; shift
+                roots=(.); for c in "$@"; do [[ -L ./$c || ! -d ./$c ]] || roots+=("./$c"); done
+                errs=$(${pkgs.findutils}/bin/find "''${roots[@]}" -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>&1 >/dev/null)
+                [[ -z $errs ]] || echo "paths under the home cannot be read"
+                ${pkgs.findutils}/bin/find "''${roots[@]}" -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>/dev/null | while read -r g; do
+                  r=''${g%/.git}
+                  st=$(${pkgs.git}/bin/git -C "$r" status --porcelain 2>&1) || st="unreadable: $st"
+                  [[ -z $st ]] || echo "$r: uncommitted changes or an unreadable repository"
+                  head=; ${pkgs.git}/bin/git -C "$r" rev-parse -q --verify HEAD >/dev/null && head=HEAD
+                  [[ -z $(${pkgs.git}/bin/git -C "$r" log --branches $head --not --remotes --oneline 2>&1) ]] || echo "$r: commits on no remote"
+                  [[ -z $(${pkgs.git}/bin/git -C "$r" stash list 2>&1) ]] || echo "$r: a stash"
+                done
+                exit 0
+              ' bash "''${scratch[@]}" -- "''${checked[@]}") || { echo "$n: could not check the guest for unpushed work; not reset" >&2; exit 1; }
+              [[ -z $held ]] || { printf '%s: not reset, the guest holds work that is not pushed:\n%s\n' "$n" "$held" >&2; exit 1; }
+              systemctl stop "container@$n.service"
+              install -d -m 0700 ${lib.escapeShellArg cfg.stateDir}/.trash
+              # a pool slot is reset every task turn, seconds apart in a session: without this the container's start limit
+              # (startLimitBurst below) fails it on the fourth turn in ten minutes
+              systemctl reset-failed "container@$n.service"
+              if ! ${resetSteps} "$n" caches; then
+                systemctl start "container@$n.service" || true
+                echo "$n: the reset failed after the stop; the container was started again on what is left" >&2
+                exit 1
+              fi
+              systemctl start "container@$n.service"
+              echo "$n: reset; the old home is in ${cfg.stateDir}/.trash for a week"
+            '';
+          };
+          dev-environments-gcroots = {
+            description = "Root the developer environments' devenv closures before garbage collection";
+            requiredBy = lib.optionals config.nix.gc.automatic [ "nix-gc.service" ];
+            before = lib.optionals config.nix.gc.automatic [ "nix-gc.service" ];
+            serviceConfig.Type = "oneshot";
+            enableStrictShellChecks = true;
+            script = ''
+              rc=0
+              # refresh <tree> <roots>: a root in <roots> for each devenv link under <tree>
+              refresh() {
+                local home=$1 roots=$2 ok=1 found l t name r
+                rm -f "$roots"/.home-*
+                found=$(find "$home" -ignore_readdir_race \( -name node_modules -o -name target -o -name .git \) -prune \
+                  -o -path '*/.devenv/gc/*' -type l -print) || { ok=0; rc=1; }
+                local -A keep=()
+                while IFS= read -r l; do
+                  t=$(readlink "$l") || continue
+                  [[ $t == /nix/store/* && $t != *..* && -e $t ]] || continue
+                  name=home-$(echo -n "$l" | sha1sum | cut -c1-16)
+                  ln -sfn "$t" "$roots/.$name" && mv -T "$roots/.$name" "$roots/$name" || rc=1
+                  keep[$name]=1
+                done <<< "$found"
+                # only a complete scan may drop a root; a failed one keeps what it had and fails the unit, and with it nix-gc
+                if (( ok )); then
+                  for r in "$roots"/home-*; do
+                    if [[ -L $r && -z ''${keep[''${r##*/}]-} ]]; then rm -f "$r"; fi
+                  done
+                fi
+              }
+              for home in ${lib.escapeShellArg cfg.stateDir}/*/home; do
+                n=''${home%/home}; n=''${n##*/}
+                roots=/nix/var/nix/gcroots/per-container/$n
+                [[ -d $roots ]] || continue
+                refresh "$home" "$roots"
+              done
+              # A session's work tree, parked (.sessions/<id>/tree) or docked in a slot (.sessions/dock/<slot>/cur), each
+              # under its own roots dir, parked/<id> or dock/<slot>. A dock or park moves the tree between two keys, possibly in the middle of this
+              # run, so a key no longer found keeps its roots for an hour (each refresh rewrites a live key's dir).
+              s=${lib.escapeShellArg cfg.stateDir}/.sessions
+              if [[ -d $s ]]; then
+                install -d -m 0755 ${sessionRoots}
+                declare -A live=()
+                for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do
+                  [[ -d $home && ! -L $home ]] || continue
+                  case $home in
+                    "$s"/dock/*) k=''${home#"$s"/dock/} k=dock/''${k%/cur/work} ;;
+                    *) k=''${home#"$s"/} k=parked/''${k%/tree/work} ;;
+                  esac
+                  install -d -m 0755 "${sessionRoots}/''${k%/*}" "${sessionRoots}/$k"
+                  refresh "$home" "${sessionRoots}/$k"
+                  live[$k]=1
+                done
+                for r in ${sessionRoots}/{parked,dock}/*; do
+                  if [[ -d $r && ! -L $r && -z ''${live[''${r#${sessionRoots}/}]-} && -n $(find "$r" -maxdepth 0 -mmin +60) ]]; then rm -rf "$r"; fi
+                done
+              fi
+              exit $rc
+            '';
+          };
+          dev-env-sessions-metrics = {
+            description = "Size the developer environments' session docks, for node-exporter";
+            path = [ pkgs.coreutils ];
+            enableStrictShellChecks = true;
+            serviceConfig = {
+              Type = "oneshot";
+              CapabilityBoundingSet = [ "CAP_DAC_READ_SEARCH" ];
+              NoNewPrivileges = true;
+              ProtectSystem = "strict";
+              ProtectHome = true;
+              PrivateTmp = true;
+              PrivateNetwork = true;
+              ReadWritePaths = [ sessionMetrics ];
+              Nice = 19;
+              IOSchedulingClass = "idle";
+            };
+            script = ''
+              d=${lib.escapeShellArg cfg.stateDir}
+              shopt -s nullglob
+              # total <path>...: their disk bytes; a file a turn deletes mid-walk fails du, the total still counts the rest
+              total() {
+                local b=0
+                (( $# == 0 )) || b=$({ du -scxB1 -- "$@" 2>/dev/null || true; } | tail -n 1 | cut -f1)
+                [[ $b =~ ^[0-9]+$ ]] || { echo "du gave no total for $*" >&2; return 1; }
+                echo "$b"
+              }
+              # emit <kind> <tree>...
+              emit() {
+                local kind=$1 b
+                shift
+                b=$(total "$@")
+                printf 'homelab_dev_env_sessions_bytes{kind="%s"} %s\n' "$kind" "$b"
+                printf 'homelab_dev_env_session_trees{kind="%s"} %s\n' "$kind" "$#"
+              }
+              trash=("$d"/.trash/*)
+              tb=$(total "''${trash[@]}")
+              fs=$(df -B1 --output=size "$d" | tail -n 1 | tr -d ' ')
+              [[ $fs =~ ^[0-9]+$ ]] || { echo "df gave no size for $d" >&2; exit 1; }
+              {
+                emit docked "$d"/.sessions/dock/*/cur
+                # retired homes and removed sessions, freed a week after they were moved there
+                printf 'homelab_dev_env_trash_bytes %s\n' "$tb"
+                printf 'homelab_dev_env_trash_entries %s\n' "''${#trash[@]}"
+                printf 'homelab_dev_env_sessions_filesystem_bytes %s\n' "$fs"
+              } > ${sessionMetrics}/sessions.prom.tmp
+              mv ${sessionMetrics}/sessions.prom.tmp ${sessionMetrics}/sessions.prom
+            '';
+          };
+        };
+        timers.dev-environments-gcroots = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "2min";
+            OnUnitActiveSec = "15min";
+          };
+        };
+        tmpfiles.rules = [ "d ${sessionMetrics} 0755 root root -" ];
+        timers.dev-env-sessions-metrics = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "5min";
+            OnUnitActiveSec = "15min";
+          };
+        };
       };
-
-      # Disk bytes and counts of the session trees, parked, docked and in the store (ExecPoolSessionsLarge), and of
-      # .trash; no ids
       services.prometheus.exporters.node.extraFlags = [
         "--collector.textfile.directory=${sessionMetrics}"
       ];
-      systemd.tmpfiles.rules = [ "d ${sessionMetrics} 0755 root root -" ];
-      systemd.timers.dev-env-sessions-metrics = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "5min";
-          OnUnitActiveSec = "15min";
-        };
-      };
-      systemd.services.dev-env-sessions-metrics = {
-        description = "Size the developer environments' session docks, for node-exporter";
-        path = [ pkgs.coreutils ];
-        enableStrictShellChecks = true;
-        # root that only reads past the guests' modes and writes its own textfile
-        serviceConfig = {
-          Type = "oneshot";
-          CapabilityBoundingSet = [ "CAP_DAC_READ_SEARCH" ];
-          NoNewPrivileges = true;
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          PrivateTmp = true;
-          PrivateNetwork = true;
-          ReadWritePaths = [ sessionMetrics ];
-          Nice = 19;
-          IOSchedulingClass = "idle";
-        };
-        script = ''
-          d=${lib.escapeShellArg cfg.stateDir}
-          shopt -s nullglob
-          # total <path>...: their disk bytes; a file a turn deletes mid-walk fails du, the total still counts the rest
-          total() {
-            local b=0
-            (( $# == 0 )) || b=$({ du -scxB1 -- "$@" 2>/dev/null || true; } | tail -n 1 | cut -f1)
-            [[ $b =~ ^[0-9]+$ ]] || { echo "du gave no total for $*" >&2; return 1; }
-            echo "$b"
-          }
-          # emit <kind> <tree>...
-          emit() {
-            local kind=$1 b
-            shift
-            b=$(total "$@")
-            printf 'homelab_dev_env_sessions_bytes{kind="%s"} %s\n' "$kind" "$b"
-            printf 'homelab_dev_env_session_trees{kind="%s"} %s\n' "$kind" "$#"
-          }
-          trash=("$d"/.trash/*)
-          tb=$(total "''${trash[@]}")
-          fs=$(df -B1 --output=size "$d" | tail -n 1 | tr -d ' ')
-          [[ $fs =~ ^[0-9]+$ ]] || { echo "df gave no size for $d" >&2; exit 1; }
-          {
-            emit docked "$d"/.sessions/dock/*/cur
-            # retired homes and removed sessions, freed a week after they were moved there
-            printf 'homelab_dev_env_trash_bytes %s\n' "$tb"
-            printf 'homelab_dev_env_trash_entries %s\n' "''${#trash[@]}"
-            printf 'homelab_dev_env_sessions_filesystem_bytes %s\n' "$fs"
-          } > ${sessionMetrics}/sessions.prom.tmp
-          mv ${sessionMetrics}/sessions.prom.tmp ${sessionMetrics}/sessions.prom
-        '';
-      };
     })
 
-    # A kernel kill or a full disk has no unit to fail: a timer reads the counter and df, so an alert is up to 2 minutes
-    # late, a disk one at most hourly. State follows a sent alert, so a failed send is retried.
     (lib.mkIf (cfg.instances != { } && cfg.alert != null) (
       let
         sandboxed = {
@@ -1348,49 +1333,51 @@ in
         };
       in
       {
-        systemd.services."dev-env-alert@" = {
-          serviceConfig = sandboxed // {
-            Type = "oneshot";
+        systemd = {
+          services."dev-env-alert@" = {
+            serviceConfig = sandboxed // {
+              Type = "oneshot";
+            };
+            scriptArgs = "%i";
+            enableStrictShellChecks = true;
+            script = ''${cfg.alert} "$1 failed on ${hostName}"'';
           };
-          scriptArgs = "%i";
-          enableStrictShellChecks = true;
-          script = ''${cfg.alert} "$1 failed on ${hostName}"'';
-        };
-        systemd.services.dev-env-watch = {
-          serviceConfig = sandboxed // {
-            Type = "oneshot";
-            StateDirectory = "dev-env-watch";
+          services.dev-env-watch = {
+            serviceConfig = sandboxed // {
+              Type = "oneshot";
+              StateDirectory = "dev-env-watch";
+            };
+            path = [
+              pkgs.coreutils
+              pkgs.gawk
+            ];
+            enableStrictShellChecks = true;
+            script = ''
+              rc=0
+              # no cgroup file (the slice has no unit yet) leaves now empty: skip the OOM check, still check the disks
+              now=$(awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/${slice}.slice/memory.events 2>/dev/null) || now=
+              if [[ -n $now ]]; then
+                was=$(cat "$STATE_DIRECTORY/oom_kill" 2>/dev/null || echo "$now")
+                (( now >= was )) || was=0
+                if (( now == was )) || ${cfg.alert} "$((now - was)) process(es) in ${hostName}'s pool killed by the OOM killer"; then echo "$now" > "$STATE_DIRECTORY/oom_kill"; else rc=1; fi
+              fi
+              for dir in ${lib.escapeShellArg cfg.stateDir} /nix; do
+                # a failed df leaves free empty: skip this directory, still check the next
+                free=$(df --output=avail -BG "$dir" | tail -1 | tr -dc 0-9) || free=
+                seen="$STATE_DIRECTORY/disk-$(echo "$dir" | tr / _)"
+                if [[ -z $free ]] || ! (( free < 10 )); then continue; fi
+                [[ -e $seen ]] && (( $(date +%s) - $(stat -c %Y "$seen") < 3600 )) && continue
+                if ${cfg.alert} "${hostName}: $dir has ''${free}G free"; then touch "$seen"; else rc=1; fi
+              done
+              exit $rc
+            '';
           };
-          path = [
-            pkgs.coreutils
-            pkgs.gawk
-          ];
-          enableStrictShellChecks = true;
-          script = ''
-            rc=0
-            # no cgroup file (the slice has no unit yet) leaves now empty: skip the OOM check, still check the disks
-            now=$(awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/${slice}.slice/memory.events 2>/dev/null) || now=
-            if [[ -n $now ]]; then
-              was=$(cat "$STATE_DIRECTORY/oom_kill" 2>/dev/null || echo "$now")
-              (( now >= was )) || was=0
-              if (( now == was )) || ${cfg.alert} "$((now - was)) process(es) in ${hostName}'s pool killed by the OOM killer"; then echo "$now" > "$STATE_DIRECTORY/oom_kill"; else rc=1; fi
-            fi
-            for dir in ${lib.escapeShellArg cfg.stateDir} /nix; do
-              # a failed df leaves free empty: skip this directory, still check the next
-              free=$(df --output=avail -BG "$dir" | tail -1 | tr -dc 0-9) || free=
-              seen="$STATE_DIRECTORY/disk-$(echo "$dir" | tr / _)"
-              if [[ -z $free ]] || ! (( free < 10 )); then continue; fi
-              [[ -e $seen ]] && (( $(date +%s) - $(stat -c %Y "$seen") < 3600 )) && continue
-              if ${cfg.alert} "${hostName}: $dir has ''${free}G free"; then touch "$seen"; else rc=1; fi
-            done
-            exit $rc
-          '';
-        };
-        systemd.timers.dev-env-watch = {
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnBootSec = "2min";
-            OnUnitActiveSec = "2min";
+          timers.dev-env-watch = {
+            wantedBy = [ "timers.target" ];
+            timerConfig = {
+              OnBootSec = "2min";
+              OnUnitActiveSec = "2min";
+            };
           };
         };
       }
@@ -1429,8 +1416,8 @@ in
           {
             assertion =
               cfg.blockedNetworks == [ ]
-              || config.networking.firewall.enable && config.networking.firewall.backend == "iptables";
-            message = "${p}.blockedNetworks needs the iptables firewall backend.";
+              || !(config.networking.nftables.enable && config.networking.nftables.flushRuleset);
+            message = "${p}.blockedNetworks cannot be used with networking.nftables.flushRuleset, which drops the guests' table.";
           }
           {
             assertion = reservedMem <= cfg.pool.memory;
@@ -1449,6 +1436,20 @@ in
           assertion = builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" n != null && n != "ssh_host_ed25519_key";
           message = "${p}.credentials.${n}: a file name of [A-Za-z0-9_.-], and not the reserved ssh_host_ed25519_key.";
         }) cfg.credentials
+        ++ lib.mapAttrsToList (n: a: {
+          assertion =
+            !lib.elem (baseNameOf (lib.head a.command)) [
+              "bash"
+              "sh"
+              "fish"
+              "env"
+              "node"
+              "python"
+              "python3"
+              "nix"
+            ];
+          message = "${p}.agents.${n}.command: its first element names the process a reset waits for, so it must be the agent's own program, not ${lib.head a.command}.";
+        }) cfg.agents
         ++ lib.concatMap (
           w:
           let
@@ -1532,9 +1533,6 @@ in
           )
         ) instances;
 
-      # The daemon sees the guest user as the mapped uid, which machined names vu-<machine>-<uid>; neither guest root nor
-      # a trusted user. While machined cannot resolve it (a guest booting, a host switch) the daemon compares the bare
-      # uid: unlisted, the guest's home-manager unit fails, and so the deploy's container reload (exit 4).
       nix.settings.allowed-users = lib.mkIf (lib.any (w: w.rootInGuest) running) (
         lib.concatMap (w: [
           "vu-${w.name}-${toString cfg.uid}"
@@ -1551,13 +1549,8 @@ in
             privateNetwork = true;
             inherit (w) hostAddress;
             localAddress = w.address;
-            # above nspawn's `pick` range (0x80000 to 0x6fff0000), one 65536 block per index: fixed, so a host check can name it
             privateUsers = if w.rootInGuest then baseOf w else "no";
-            # A numeric base implies --private-users-ownership=off (only `pick` implies auto): the ephemeral root stays the
-            # host root's, nobody in the guest, and stage 2 can write neither /etc nor /bin. auto id-maps the root, which
-            # needs idmapped-mount support from its filesystem (tmpfs, Linux 6.3 and later), and else chowns it.
             extraFlags = lib.optional w.rootInGuest "--private-users-ownership=auto";
-            # Only read-only binds are id-mapped (identity: host 1000 is guest 1000); the host key is the guest root's own.
             bindMounts = lib.mapAttrs (
               n: b:
               b
@@ -1573,11 +1566,6 @@ in
       systemd.slices.${slice}.sliceConfig = {
         MemoryMax = cfg.pool.memory;
         MemoryLow = reservedMem;
-        # The limit is the pool's, an instance has only its reserve: under an instance MemoryMax the kernel killed a
-        # build at 6G in a 10G pool with one instance running. Past the pool and its swap it kills the largest process
-        # in the slice. NOT MemoryHigh: a runaway then never reaches the limit and stalls the whole pool instead.
-        # zram is charged to no cgroup and holds incompressible pages in RAM at full size: at half the pool a runaway
-        # took msi (16G, 10G pool) into a host-wide OOM
         MemorySwapMax = cfg.pool.memory / 4;
       };
 
@@ -1587,26 +1575,18 @@ in
           [
             (lib.nameValuePair "container@${w.name}" {
               wants = lib.optional (surfaced w) "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
-              # A changed guest (any guest module, nixpkgs) switches live through the stock ExecReload, which runs the new
-              # system's switch-to-configuration inside: the agent's ssh session keeps running. Changed memory and CPU
-              # properties take effect at the daemon-reload, also without a restart.
+              requires = lib.optional guarded "dev-environments-firewall.service";
+              after = lib.optional guarded "dev-environments-firewall.service";
               reloadIfChanged = true;
               onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
               partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
-              # Restart=on-failure and a guest that never gets ready cost a TimeoutStartSec per cycle, so the default limit (5 starts
-              # in 10 s) never trips and the loop holds every job of the switch (the session, machines.target) open for good: 3 starts
-              # in 10 minutes end it, and the unit stays failed until started by hand.
               startLimitIntervalSec = 600;
               startLimitBurst = 3;
               serviceConfig = {
-                # mkForce: the stock unit puts every container in machine.slice
                 Slice = lib.mkForce "${slice}.slice";
                 MemoryLow = w.memory.reserved;
-                # MemoryLow alone is given up once a neighbour has nothing left to reclaim: it took an idle instance to 59M
                 MemoryMin = w.memory.reserved;
                 CPUWeight = lib.min 10000 (100 * w.cpu.reserved);
-                # Without nameservers the stock pre-start's copy of the host's resolv.conf is the guest's only DNS: at
-                # boot or while a switch restarts NetworkManager it can have no nameserver yet.
                 ExecStartPre = lib.mkBefore (
                   lib.optional (cfg.nameservers == [ ])
                     "-${pkgs.writeShellScript "worker-wait-resolv-conf" ''
@@ -1620,9 +1600,6 @@ in
                 );
               };
             })
-            # A change of this unit file restarts it and so (PartOf) the container and its agent: it holds only what a
-            # running container cannot take live, and no store path, which every nixpkgs bump would move (restartTriggers
-            # is one too).
             (lib.nameValuePair "${cfg.unitPrefix}-${w.name}" {
               description = "Declaration of developer environment ${w.name}";
               wantedBy = [ "machines.target" ];
@@ -1650,24 +1627,19 @@ in
                 description = "Session surface of developer environment ${w.name}";
                 bindsTo = [ "container@${w.name}.service" ];
                 wants = [ "user@${toString cfg.uid}.service" ];
-                # after user@: on shutdown it stops first, so the user's session server is still there to close it
                 after = [
                   "container@${w.name}.service"
                   "user@${toString cfg.uid}.service"
                 ];
                 environment.XDG_RUNTIME_DIR = "/run/user/${toString cfg.uid}";
-                # a restart would kill the running agent (its ssh): a deploy that only changes the surface leaves it be,
-                # and a restart of the container brings it back
                 restartIfChanged = false;
                 onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
                 serviceConfig = {
-                  # simple, not oneshot: a deploy that adds an instance does not wait for its agent to come up
                   Type = "simple";
                   RemainAfterExit = true;
                   User = user;
-                  # at a cold boot the user's session server can come up after the start gave up waiting for it
                   Restart = "on-failure";
-                  RestartPreventExitStatus = 2; # the guest's home setup failed: a retry would start the agent on a first-run screen
+                  RestartPreventExitStatus = 2;
                   RestartSec = 10;
                   ExecStart = "${lib.getExe surface} start";
                   ExecStop = "${lib.getExe surface} stop";
@@ -1685,62 +1657,22 @@ in
         )
       );
 
-      # egress for the instances' /16; an address with no running instance fails at once, not on a timeout
-      networking.nat = {
-        enable = true;
-        internalIPs = [ "10.233.0.0/16" ];
+      networking = {
+        nat = {
+          enable = true;
+          internalIPs = [ "10.233.0.0/16" ];
+        };
+        localCommands = "${pkgs.iproute2}/bin/ip route replace unreachable 10.233.0.0/16";
+        hosts = lib.listToAttrs (
+          map (
+            w:
+            lib.nameValuePair w.address [
+              w.name
+              "${w.name}.${cfg.prefix}"
+            ]
+          ) instances
+        );
       };
-      networking.localCommands = "${pkgs.iproute2}/bin/ip route replace unreachable 10.233.0.0/16";
-      networking.firewall = lib.mkIf (cfg.blockedNetworks != [ ]) {
-        # INPUT too: a guest's connection to one of the host's own addresses (sshd, say) is never forwarded.
-        # IPv6 is link-local only (no router advertises a prefix): the host's fe80 address answers ping and some ports
-        # from the guest, so the same chain drops new connections there, with ICMPv6 left for neighbour discovery.
-        extraCommands = ''
-          iptables -w -D FORWARD -i ve-+ -j dev-env-forward 2>/dev/null || true
-          iptables -w -D INPUT -i ve-+ -j dev-env-input 2>/dev/null || true
-          iptables -w -F dev-env-forward 2>/dev/null || iptables -w -N dev-env-forward
-          iptables -w -F dev-env-input 2>/dev/null || iptables -w -N dev-env-input
-          for c in dev-env-forward dev-env-input; do
-            iptables -w -A $c -p udp --dport 53 -j RETURN
-            iptables -w -A $c -p tcp --dport 53 -j RETURN
-            ${lib.concatMapStrings (
-              m: "iptables -w -A $c -d ${lib.head m} -p tcp --dport ${lib.last m} -j RETURN\n            "
-            ) lanCaches}
-          done
-          ${lib.concatMapStrings (c: "iptables -w -A dev-env-forward -d ${c} -j DROP
-") cfg.blockedNetworks}
-          iptables -w -A dev-env-input -m conntrack --ctstate NEW -j DROP
-          iptables -w -I FORWARD -i ve-+ -j dev-env-forward
-          iptables -w -I INPUT -i ve-+ -j dev-env-input
-        ''
-        + lib.optionalString config.networking.enableIPv6 ''
-          ip6tables -w -D INPUT -i ve-+ -j dev-env-input 2>/dev/null || true
-          ip6tables -w -D FORWARD -i ve-+ -j DROP 2>/dev/null || true
-          ip6tables -w -F dev-env-input 2>/dev/null || ip6tables -w -N dev-env-input
-          ip6tables -w -A dev-env-input -p ipv6-icmp -j RETURN
-          ip6tables -w -A dev-env-input -m conntrack --ctstate NEW -j DROP
-          ip6tables -w -I INPUT -i ve-+ -j dev-env-input
-          ip6tables -w -I FORWARD -i ve-+ -j DROP
-        '';
-        extraStopCommands = ''
-          iptables -w -D FORWARD -i ve-+ -j dev-env-forward 2>/dev/null || true
-          iptables -w -D INPUT -i ve-+ -j dev-env-input 2>/dev/null || true
-        ''
-        + lib.optionalString config.networking.enableIPv6 ''
-          ip6tables -w -D FORWARD -i ve-+ -j DROP 2>/dev/null || true
-          ip6tables -w -D INPUT -i ve-+ -j dev-env-input 2>/dev/null || true
-        '';
-      };
-
-      networking.hosts = lib.listToAttrs (
-        map (
-          w:
-          lib.nameValuePair w.address [
-            w.name
-            "${w.name}.${cfg.prefix}"
-          ]
-        ) instances
-      );
       programs.ssh.extraConfig = lib.concatMapStrings (
         w:
         ''
@@ -1783,9 +1715,7 @@ in
               (baseNameOf egressDir)
             ]
             ++ map (w: "${baseNameOf egressDir}/${w.name}") egressed;
-            # the guests bind this directory: removed at a restart, they would keep the old, empty one
             RuntimeDirectoryPreserve = true;
-            # it parses the guests' requests as the host user: keep that user's other secrets and the guests' homes from it
             InaccessiblePaths = cfg.egressInaccessible ++ [ cfg.stateDir ];
             Restart = "on-failure";
             PrivateTmp = true;
@@ -1808,10 +1738,24 @@ in
         };
       }
       // lib.genAttrs (map (w: "container@${w.name}") egressed) (_: {
-        # the bind's source must exist when the container starts
         wants = [ "dev-env-egress.service" ];
         after = [ "dev-env-egress.service" ];
       });
+    })
+
+    (lib.mkIf guarded {
+      systemd.services.dev-environments-firewall = {
+        description = "Keep the dev environments off blockedNetworks and their host";
+        wantedBy = [ "multi-user.target" ];
+        reloadIfChanged = true;
+        script = applyGuard;
+        reload = applyGuard;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStop = "${lib.getExe pkgs.nftables} destroy table inet dev-environments";
+        };
+      };
     })
 
     (lib.mkIf (cfg.jumpHosts != { }) {
@@ -1821,9 +1765,6 @@ in
           && lib.elem host (lib.concatMap (k: k.hostNames) (lib.attrValues config.programs.ssh.knownHosts));
         message = "services.devEnvironments.jumpHosts.${prefix}: the prefix is [a-z][a-z0-9-]*, and ${host} must be pinned in programs.ssh.knownHosts.";
       }) cfg.jumpHosts;
-      # The environments' keys are generated on their host, so they cannot be pinned here: each name's is trusted on
-      # first use, over a jump through the pinned host, kept apart from known_hosts. One entry per name, not one alias
-      # per host: a rootInGuest instance has a key of its own, which this host cannot know of.
       programs.ssh.extraConfig = lib.concatStrings (
         lib.mapAttrsToList (prefix: host: ''
           Host *.${prefix}

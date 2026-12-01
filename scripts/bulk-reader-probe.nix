@@ -6,7 +6,7 @@ let
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
   acer = extend "acer-swift" [
     ({ lib, ... }: {
-      sam.workers.instances = lib.mkForce {
+      services.devEnvironments.instances = lib.mkForce {
         probe = { };
         other = { };
       };

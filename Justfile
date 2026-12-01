@@ -39,7 +39,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
     scripts/nix-audit-candidate.sh {{HOST}} {{TARGET}}
 
 # Run from lenovo; logs in as `deploy` (key-only, passwordless sudo, so no
-# prompt; modules/homelab/deploy-target.nix). Rollback settings come from the node
+# prompt; modules/core/deploy-target.nix). Rollback settings come from the node
 # (flake-modules/deploy.nix); the host list is the table in
 # flake-modules/hosts.nix, read by scripts/hosts-table.sh, whose check refuses any other name. --skip-checks:
 # otherwise deploy-rs runs the full flake check first, building every x86 host
@@ -241,6 +241,18 @@ full-gate REF="HEAD":
 pool-merge-check BRANCH:
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "pool-merge-check: run it on acer, not lenovo" >&2; exit 1; }; \
       python3 scripts/pool_merge_check.py {{quote(BRANCH)}}
+
+[doc("Compare every host's toplevel drvPath at BASE (origin/main) and HEAD; non-zero, naming them, if any differs or fails; ARGS: [BASE [HEAD]] [--skip HOST]...; docs/flake-wiring.md")]
+[positional-arguments]
+drv-parity *ARGS:
+    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
+      python3 scripts/drv_parity.py compare "$@"
+
+[doc("Print every host's toplevel drvPath at REF (HEAD), evaluated, no toplevel built; ARGS: [REF] [--skip HOST]...")]
+[positional-arguments]
+drv-paths *ARGS:
+    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-paths: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
+      python3 scripts/drv_parity.py show "$@"
 
 # The lock decides, not a process name: the gate runs as nixos-qa (`pgrep 'nixos:qa'` misses it), a `flock -o` job
 # under any name. The lock is per physical host, so a guest sees its host's jobs; a holder in another PID namespace

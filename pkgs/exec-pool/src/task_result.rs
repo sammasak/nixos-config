@@ -232,6 +232,7 @@ mod tests {
             failed_step: None,
             parked_at: None,
             unkept: None,
+            reach: None,
             transcript: None,
             handed_back: None,
             wake: None,

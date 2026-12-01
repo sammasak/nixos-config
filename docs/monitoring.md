@@ -13,9 +13,9 @@ is the modules named here; this page only maps them.
 | black-pi | Loki (`loki.nix`), ruler on | fleet address :3100 | every fleet host's journal collector |
 | black-pi | blackbox exporter (in `prometheus.nix`), probes of the public names | 127.0.0.1:9115 | Prometheus |
 | every fleet host | node-exporter (`modules/homelab/monitoring/node-exporter.nix`), systemd collector and automatic service-restart counters on | fleet address :9100, black-pi alone | Prometheus |
-| every fleet host | journal collector (`journal-collector.nix`), Alloy | 127.0.0.1:12345 | nothing (it pushes to Loki) |
+| every fleet host | journal collector (`journal-collector.nix`), a fragment of the host's one Alloy (`modules/homelab/alloy.nix`) | 127.0.0.1:12345 (on acer the instance's :12346 below) | nothing (it pushes to Loki) |
 | a host with `sam.fleet` `gpu = "nvidia"` | nvidia-gpu exporter (`modules/homelab/monitoring/gpu-exporter.nix`) | fleet address, black-pi alone | Prometheus |
-| acer | alloy-otlp (`modules/homelab/monitoring/alloy-otlp.nix`), the harnesses' OTLP intake | 127.0.0.1:4318 behind otlp.sammasak.dev; metrics :12346 | Prometheus |
+| acer | alloy-otlp (`modules/homelab/monitoring/alloy-otlp.nix`, `homelab.alloyOtlp.enable`), the harnesses' OTLP intake, a fragment of acer's one Alloy | 127.0.0.1:`sam.fleet.otlpPort` (4318) behind otlp.sammasak.dev; the instance's metrics on `sam.fleet.listeners.alloy-http` (:12346), so job alloy-otlp also carries acer's journal writer | Prometheus |
 | acer | llm-gateway's admin listener | :9091 | Prometheus |
 | acer | Caddy's metrics site (`modules/homelab/edge.nix`), plain HTTP: Caddy's `/metrics` and Authentik's two loopback metrics listeners at `/authentik/{server,worker}/metrics` | :9180, black-pi alone | Prometheus (jobs `caddy`, `authentik-server`, `authentik-worker`) |
 
@@ -27,7 +27,8 @@ added there is scraped, labelled `node=<hostName>` and, if it `sleeps`, `sleeps=
 
 Two name spaces, both from `sam.fleet`:
 
-- Outside: `<site>.sammasak.dev`, through Caddy on the edge, with Authentik where the site has it (`edge.nix`).
+- Outside: `<site>.sammasak.dev` for each of `sam.fleet.sites` under `sam.fleet.domain`, through Caddy on the edge, with
+  Authentik where the site has it (`edge.nix`); black-pi's blackbox probes every one (`prometheus.nix`).
 - Inside: every listener and ntfy as `<listener>.fleet.sammasak.dev` (`sam.fleet.zone`), with its port, for
   example `http://prometheus.fleet.sammasak.dev:9090`, `http://loki.fleet.sammasak.dev:3100`,
   `http://alertmanager.fleet.sammasak.dev:9093`, `http://store-cache-acer-swift.fleet.sammasak.dev:5000`. lenovo's
@@ -76,8 +77,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 
 `modules/homelab/monitoring/dashboards/*.json`, rendered by `dashboards.nix` and provisioned from
 `/etc/grafana-dashboards` into the Observability folder.
-- A dashboard declares `{"name": "node", "type": "custom"}`, and the fleet's hosts become its options; no dashboard
-  lists a host by hand.
+- A dashboard declares `{"name": "node", "type": "custom", "multi": true, "includeAll": true}`, and the fleet's
+  hosts become its options, all selected; no dashboard lists a host by hand.
 - Deleting a file deletes its dashboard at the next switch (`disableDeletion = false`). A dashboard edited in the UI
   cannot be saved: change the JSON.
 - Agent harnesses, "On versus off": the table gives each host/worker's Shunt and window; compare per Bash call or
@@ -89,8 +90,9 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 
 ## Rules and paging
 
-- Prometheus loads `modules/homelab/monitoring/rules/*.yaml` (`homelab.yaml` rendered by `modules/homelab/monitoring/rules/homelab.nix` from the fleet's power windows), the
-  llm-bench scorecard and the shipping rules from `modules/homelab/monitoring/rules/shipping.nix` (the list is in `prometheus.nix`).
+- Prometheus loads, by directory, `modules/homelab/monitoring/rules/upstream/*.yaml` (the kube-prometheus-stack mixins)
+  and `modules/homelab/monitoring/rules/*.yaml` (`homelab.yaml` rendered by `modules/homelab/monitoring/rules/homelab.nix` from the fleet's power windows), the
+  llm-bench scorecard and the shipping rules from `modules/homelab/monitoring/rules/shipping.nix` (`prometheus.nix`).
 - Loki's ruler (`homelab.loki.ruler`) evaluates the LogQL rules in `modules/homelab/monitoring/loki-rules/fake/`: it
   remote-writes recordings to Prometheus and sends alerts to Alertmanager, both on black-pi over lo. Prometheus's
   rule view does not list them; Loki's `/prometheus/api/v1/rules` does. The `loki-ruler-black-pi` check runs them.

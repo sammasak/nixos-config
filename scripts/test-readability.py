@@ -75,7 +75,7 @@ seeded = poor_leaves(P["seeded"])
 check({k: v.split()[0] for k, v in seeded.items()} == {
     "sam.seededUndescribed": "none", "sam.seededEmpty": "blank", "sam.seededTodo": "placeholder",
     "sam.seededOwnName": "placeholder", "homelab.seededDescribed.port": "none"},
-      f"seeded: a missing, blank, TODO and own-name description, top level and in a submodule, are reported ({seeded})")
+      f"seeded: a missing, blank, TODO and own-name description, top level and in a submodule, are reported, a hidden option is not ({seeded})")
 leaves = {leaf["name"]: leaf for ls in P["hosts"].values() for leaf in ls}
 missing = poor_leaves(leaves.values())
 check(len(leaves) > 100 and not missing,

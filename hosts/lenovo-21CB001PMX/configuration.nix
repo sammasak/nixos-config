@@ -72,8 +72,8 @@
       target = "asus-b460m";
     }
   ];
-  # `ssh <name>.msi` / `ssh <name>.acer` into an environment declared on that host (sam.workers.labelPrefix there).
-  sam.workers.jumpHosts = {
+  # `ssh <name>.msi` / `ssh <name>.acer` into an environment declared on that host (services.devEnvironments.prefix there).
+  services.devEnvironments.jumpHosts = {
     acer = "acer-swift";
     msi = "msi-ms7758";
     asus = "asus-b460m";
@@ -199,10 +199,6 @@
       } # AdGuard Home on host
     ];
   };
-
-  # Runs on lenovo, not the acer worker, so paging survives a worker outage. Mobile subscribes to
-  # sam.fleet.ntfy.port on the LAN or Tailscale IP; the web UI is the name below, through Caddy on acer.
-  homelab.ntfy.baseUrl = "https://ntfy.sammasak.dev";
 
   # secrets/ is edited here, where the personal age key lives (nixos-config's devenv has them too)
   environment.systemPackages = with pkgs; [

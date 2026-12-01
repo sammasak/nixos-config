@@ -9,6 +9,7 @@ import http.client
 import http.server
 import re
 import socket
+import shlex
 import shutil
 import subprocess
 import sys
@@ -67,7 +68,8 @@ ASSERTED = [
     ("container declared twice", "{ containers.ok.extraFlags = [ ]; }", "containers.ok is also declared elsewhere"),
     ("subnet on an interface", '{ networking.interfaces.eth0.ipv4.addresses = [ { address = "10.233.7.1"; prefixLength = 24; } ]; }', "10.233.0.0/16 holds an address of this host (10.233.7.1)"),
     ("retired and declared", '{ services.devEnvironments.retired = [ "ok" ]; }', "retired: ok is also declared in instances"),
-    ("blocked networks on nftables", '{ networking.nftables.enable = true; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks needs the iptables"),
+    ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
+    ("agent started by an interpreter", '{ services.devEnvironments.agents.aider.command = [ "/usr/bin/python3" "-m" "aider" ]; }', "agents.aider.command: its first element names the process a reset waits for"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
     ("no linger", "{ users.users.alice.linger = lib.mkForce false; }", "needs users.users.alice.linger = true"),
@@ -104,46 +106,56 @@ FLEET = r"""
 let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.%(host)s.extendModules { modules = [ ({ lib, ... }: %(case)s) ]; }).config;
 in map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions)
 """
-FLEET_INSTANCE = "{ sam.workers.instances.t = { }; }"
+FLEET_INSTANCE = "{ services.devEnvironments.instances.t = { }; }"
 # an instance that sets nothing, on a host without nativeOtel: the default must be off there
 NO_OTEL = r"""
-let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ ({ lib, ... }: { sam.profile.nativeOtel = lib.mkForce false; sam.workers.instances.t = { }; }) ]; }).config;
+let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ ({ lib, ... }: { sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t = { }; }) ]; }).config;
 in { failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions); guest = c.containers.t.config.sam.claude.telemetry.enable; sockets = builtins.attrNames c.containers.t.config.systemd.sockets; }
 """
 FLEET_CASES = [
-    ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; sam.workers.instances.t = { }; }", "claude instance's calls are signed with the host's sops secret"),
+    ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; services.devEnvironments.instances.t = { }; }", "claude instance's calls are signed with the host's sops secret"),
     # asus signs its own GitHub calls; msi forwards them to acer's sidecar (FORWARD)
-    ("github without a gh login", '{ sam.workers.instances.t.egress.github.repos = [ "o/r" ]; }', "signed with the token in sam.workers.ghHostsFile", "asus-b460m"),
-    ("github keeping the ssh key", '{ sam.workers = { ghHostsFile = "/home/lukas/hosts.yml"; instances.t = { egress.github.repos = [ "o/r" ]; credentials = [ "id_ed25519" ]; }; }; }',
-     "gets neither id_ed25519 nor gh-hosts.yml"),
-    ("own refs with GraphQL", '{ sam.workers = { ghHostsFile = "/home/lukas/hosts.yml"; instances.t.egress.github = { repos = [ "o/r" ]; graphql = true; ownRefs = "/run/m.json"; }; }; }',
+    ("github without a gh login", '{ services.devEnvironments.instances.t.egress.github.repos = [ "o/r" ]; }', "signed with the token in sam.workers.ghHostsFile", "asus-b460m"),
+    ("github keeping the gh login", '{ sam.workers.ghHostsFile = "/home/lukas/hosts.yml"; services.devEnvironments.instances.t = { egress.github.repos = [ "o/r" ]; credentials = [ "gh-hosts.yml" ]; }; }',
+     "gets no gh-hosts.yml"),
+    ("an instance naming the private ssh key", '{ services.devEnvironments.instances.t.credentials = [ "id_ed25519" ]; }', "credentials names one that"),
+    ("the private ssh key as a credential, spelled oddly",
+     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.key = builtins.replaceStrings [ "/.ssh/" ] [ "/./.ssh//" ] config.services.devEnvironments.paths.clientKey; }) ]; services.devEnvironments.instances.t = { }; }',
+     "credentials.key ("),
+    ("the home holding the private ssh key as a credential",
+     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.home = config.services.devEnvironments.paths.home; }) ]; services.devEnvironments.instances.t = { }; }',
+     "credentials.home ("),
+    ("a .. path to the private ssh key as a credential",
+     '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.up = config.services.devEnvironments.paths.home + "/x/../.ssh/id_ed25519"; }) ]; services.devEnvironments.instances.t = { }; }',
+     "credentials.up ("),
+    ("own refs with GraphQL", '{ sam.workers.ghHostsFile = "/home/lukas/hosts.yml"; services.devEnvironments.instances.t.egress.github = { repos = [ "o/r" ]; graphql = true; ownRefs = "/run/m.json"; }; }',
      "GraphQL's createPullRequest it cannot hold to the task", "asus-b460m"),
-    ("telemetry without nativeOtel", "{ sam.profile.nativeOtel = lib.mkForce false; sam.workers.instances.t.telemetry = true; }", "runs only with sam.profile.nativeOtel"),
-    ("telemetry from a guest module", "{ sam.workers.instances.t.telemetry = false; services.devEnvironments.guestModules = [ { sam.claude.telemetry.enable = true; } ]; }",
+    ("telemetry without nativeOtel", "{ sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t.telemetry = true; }", "runs only with sam.profile.nativeOtel"),
+    ("telemetry from a guest module", "{ services.devEnvironments.instances.t.telemetry = false; services.devEnvironments.guestModules = [ { sam.claude.telemetry.enable = true; } ]; }",
      "a guest module turned on sam.claude.telemetry"),
-    ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; sam.workers.instances.pi = { }; }',
+    ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; services.devEnvironments.instances.pi = { }; }',
      "the record stream of black-pi would equal a fleet host's name"),
 ]
 def fleet_host(case):
     return case[3] if len(case) > 3 else "msi-ms7758"
 
 
-USER_SECRET = ("the relay's secret readable by a user", '{ sops.secrets.native_otlp_auth.owner = "lukas"; }', "native_otlp_auth must be owned by root with mode 0400")
+USER_SECRETS = [("the relay's secret readable by a user", '{ sops.secrets.native_otlp_auth.owner = "lukas"; }', "native_otlp_auth must be owned by root with mode 0400"),
+                ("the relay's rendered auth.conf readable by a user", '{ sops.templates."native-otel-relay-auth.conf".mode = "0444"; }',
+                 "and so must the relay's auth.conf template")]
 # asus (a host that signs its own GitHub calls) with two instances behind the GitHub proxy and one without: the proxy's
 # Caddyfile is in the store every guest reads
 GITHUB = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
   c = (flake.nixosConfigurations.asus-b460m.extendModules { modules = [ ({ lib, ... }: {
-    sam.workers = {
-      ghHostsFile = "/home/lukas/hosts.yml";
-      # 1G each: with Paddock on, asus's pool.memory is 4G
-      instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
-        gh.egress.github.repos = [ "o/r.s" ];
-        gh2.egress.github.repos = [ "x/y" ];
-        plain = { };
-      });
-    };
+    sam.workers.ghHostsFile = "/home/lukas/hosts.yml";
+    # 1G each: with Paddock on, asus's pool.memory is 4G
+    services.devEnvironments.instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
+      gh.egress.github.repos = [ "o/r.s" ];
+      gh2.egress.github.repos = [ "x/y" ];
+      plain = { };
+    });
   }) ]; }).config;
   config = flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " c.systemd.services.dev-env-egress.serviceConfig.ExecStart);
 in {
@@ -163,7 +175,7 @@ TELEMETRY = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
   c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ ({ lib, ... }: {
-    sam.workers.instances = lib.mkForce { tel = { }; cdx.agent = "codex"; plain.telemetry = false; };
+    services.devEnvironments.instances = lib.mkForce { tel = { }; cdx.agent = "codex"; plain.telemetry = false; };
   }) ]; }).config;
   egress = c.systemd.services.dev-env-egress.serviceConfig;
   guest = n: let g = c.containers.${n}.config; hm = g.home-manager.users.lukas; s = hm.programs.claude-code.settings; in {
@@ -199,7 +211,7 @@ in {
 # files; the assertions ride along so one evaluation serves both checks
 FLEET_FACTS = r"""
 let
-  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t = { prompt = builtins.fromJSON ''%(prompt)s''; }; } ]; }).config;
+  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { prompt = builtins.fromJSON ''%(prompt)s''; }; } ]; }).config;
   g = c.containers.t.config;
   d = builtins.unsafeDiscardStringContext;
   ex = c.systemd.services."worker-herdr-t".serviceConfig.ExecStart;
@@ -384,6 +396,10 @@ GITHUB_CASES = [
 GITHUB_SIGNED = {"/o/r.s/info/refs": True, "/o/r.s.git/git-receive-pack": True, "/x/pub/info/refs": False, "/x/pub.git/git-upload-pack": False}
 
 
+def sites_of(caddyfile):
+    return {b.split("\n", 2)[1].strip(): b for b in caddyfile.split("http:// {")[1:]}
+
+
 def site_wrong(site, upstream, cases, to="http://127.0.0.1:1"):
     """Runs the generated site of one instance in Caddy with its upstreams pointed at to (a closed port): no network is
     needed. The requests of cases that are not 403 exactly when they should be allowed, or None without caddy."""
@@ -457,7 +473,7 @@ def check_github_forward():
     out = run_eval(FORWARD % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     l, msi, acer = got.get("listener", {}), got.get("msi", {}), got.get("acer", {})
-    sites = {b.split("\n", 2)[1].strip(): b for b in msi.get("caddy", "").split("http:// {")[1:]}
+    sites = sites_of(msi.get("caddy", ""))
     slots = [sites.get(f"bind unix//run/dev-env-egress/pool{n}/github.sock", "") for n in (1, 2)]
     check(l.get("host") == "acer-swift" and l.get("from") == ["msi-ms7758"]
           and all(f"reverse_proxy {l.get('url')} {{" in s and "Authorization" not in s for s in slots)
@@ -504,7 +520,7 @@ def check_push_filter(acer, msi, forward):
           f"acer's filter counts its pushes in a textfile of its own directory, which node-exporter reads ({ {k: f.get(k) for k in ('textfile', 'ReadWritePaths')} })")
     for host, caddy, upstream in [("acer", acer.get("caddy", ""), r"https://(api\.)?github\.com"),
                                   ("msi", msi.get("caddy", ""), re.escape(forward or "-"))]:
-        sites = {b.split("\n", 2)[1].strip(): b for b in caddy.split("http:// {")[1:]}
+        sites = sites_of(caddy)
         for n in slots:
             site = sites.get(f"bind unix//run/dev-env-egress/{n}/github.sock", "")
             if host == "acer":
@@ -643,6 +659,23 @@ MONITORING_CASES = {
         ("GET", "/loki/api/v1/push/../labels", False), ("POST", "/loki/api/v1/query", 413, {}, (1 << 20) + 1),
     ],
 }
+TOKEN_ROUTES = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  caddy = c: builtins.readFile (flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " c.systemd.services.dev-env-egress.serviceConfig.ExecStart));
+  acer = flake.nixosConfigurations.acer-swift.config;
+  msi = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.agents = [ "claude" "codex" ]; } ]; }).config;
+in {
+  failing = map (a: a.message) (builtins.filter (a: !a.assertion) msi.assertions);
+  acer = caddy acer;
+  msi = caddy msi;
+  gateway = acer.sam.fleet.listeners.gateway-api.url;
+  forward = msi.sam.fleet.listeners.codex-egress.url;
+  tokens = acer.sam.workers.codexEgress.tokens;
+}
+"""
+SSH_SIBLING = '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.sib = config.services.devEnvironments.paths.home + "/.sshx/k"; }) ]; services.devEnvironments.instances.t = { }; }'
+ODD_PATHS = ["/V1/messages", "/x/v1/messages", "/v1//messages", "/v1/%6dessages", "/v1/messages/../models", "/v1/messages%2f..%2fmodels", "/v1/messages\\..\\models", "/v1/./messages"]
 MONITORING_ENV = {"PROMETHEUS_URL": "http://127.0.0.1:4105", "ALERTMANAGER_URL": "http://127.0.0.1:4106", "LOKI_ADDR": "http://127.0.0.1:4107"}
 
 
@@ -650,7 +683,7 @@ def check_monitoring():
     out = run_eval(MONITORING % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     acer, msi, off, urls = got.get("acer", {}), got.get("msi", {}), got.get("off", {}), got.get("urls", {})
-    sites = {b.split("\n", 2)[1].strip(): b for b in acer.get("caddy", "").split("http:// {")[1:]}
+    sites = sites_of(acer.get("caddy", ""))
     check(all({k: h.get("env", {}).get(k) for k in MONITORING_ENV} == MONITORING_ENV for h in (acer, msi))
           and not any(k in off.get("env", {}) for k in MONITORING_ENV) and not any(f"/{n}.sock" in off.get("caddy", "") for n in MONITORING_CASES),
           f"acer's and msi's slots get PROMETHEUS_URL, ALERTMANAGER_URL and LOKI_ADDR on their loopback; msi with the switch off, no route ({out.stderr.strip()[-300:]})")
@@ -671,6 +704,38 @@ def check_monitoring():
         allowed = {p for _, p, a, *_ in cases if a is True or a == 413}
         check(wrong is None or ({p for p, _ in seen} == allowed and not any(auth for _, auth in seen)),
               f"what reaches {name} is the allowed paths alone, with the guest's Authorization dropped ({seen})")
+
+
+def check_token_routes():
+    out = run_eval(TOKEN_ROUTES % {"root": json.dumps(ROOT)})
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    check(got.get("failing") == [], f"msi with a codex slot fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
+    gateway, forward = re.escape(got.get("gateway", "-")), re.escape(got.get("forward", "-"))
+    tokens = got.get("tokens", "-")
+    with tempfile.TemporaryDirectory() as none:
+        for host, route, upstream, expected in [
+            ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
+            ("acer", "llm-gateway", gateway, [("POST", "/v1/chat/completions", 200), ("GET", "/v1/models", 200)]),
+            ("acer", "openai", r"https://(chatgpt\.com|api\.openai\.com)", [("POST", "/v1/responses", 503)]),
+            ("msi", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages", 200)]),
+            ("msi", "openai", forward, [("POST", "/v1/responses", 200)]),
+        ]:
+            sites = sites_of(got.get(host, ""))
+            site = sites.get(f"bind unix//run/dev-env-egress/pool1/{route}.sock", "")
+            if (host, route) == ("acer", "openai"):
+                check(tokens in site, f"acer's openai site reads its login from {tokens}, swapped for an empty directory so the gate host's own login does not decide the answer")
+                site = site.replace(tokens, f"{none}/tokens")
+            GitHubRecorder.seen = []
+            stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+            threading.Thread(target=stub.serve_forever, daemon=True).start()
+            try:
+                cases = expected + [(expected[0][0], p, False) for p in ODD_PATHS]
+                wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
+            finally:
+                stub.shutdown()
+            reached = {p for p, _ in GitHubRecorder.seen}
+            check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
+                  f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
 
 
 OTLP_CASES = [("POST", "/v1/metrics", True), ("POST", "/v1/logs", True), ("GET", "/v1/metrics", False), ("POST", "/v1/traces", False),
@@ -698,7 +763,7 @@ class Recorder(http.server.BaseHTTPRequestHandler):
 def check_telemetry(got, out):
     check(got.get("failing") == [], f"msi as a nativeOtel host with telemetry instances fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
     tel, plain = got.get("tel", {}), got.get("plain", {})
-    check(got.get("secret") in ({"owner": None, "mode": "0400"}, {"owner": "root", "mode": "0400"}), f"msi's native_otlp_auth is root-owned 0400, read only by the relay's LoadCredential ({got.get('secret')})")
+    check(got.get("secret") in ({"owner": None, "mode": "0400"}, {"owner": "root", "mode": "0400"}), f"msi's native_otlp_auth is root-owned 0400, read only by sops-nix rendering the relay's auth.conf ({got.get('secret')})")
     h_env = got.get("host", {}).get("env", {})
     h_left = sorted(k for k in h_env if k.startswith(("OTEL_", "HARNESS_")) or k in ("CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"))
     check(bool(h_env) and not h_left and h_env.get("DISABLE_TELEMETRY") == "1" and got.get("host", {}).get("mode") is None,
@@ -735,7 +800,7 @@ def check_telemetry(got, out):
           f"a guest with telemetry = false, on that nativeOtel host, gets none of it, for Claude or Codex ({left}, {plain.get('codex_otel')}, {plain.get('codex_wrappers')})")
     posture = lambda g: (g.get("env", {}).get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"), g.get("mode"))
     check(bool(env) and posture(tel) == posture(plain) == (None, None), f"telemetry leaves a guest's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and defaultMode as they are without it ({posture(tel)} vs {posture(plain)})")
-    sites = {b.split("\n", 2)[1].strip(): b for b in got.get("caddy", "").split("http:// {")[1:]}
+    sites = sites_of(got.get("caddy", ""))
     site = sites.get("bind unix//run/dev-env-egress/tel/otlp.sock", "")
     check(bool(site) and "bind unix//run/dev-env-egress/plain/otlp.sock" not in sites and "reverse_proxy http://127.0.0.1:4319" in site
           and "request_header X-Otel-Worker tel\n" in site and "max_size 1MiB" in site,
@@ -821,6 +886,30 @@ def check_gcroots(facts):
 
 
 ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
+BUSY_CASE = '{ services.devEnvironments.agents = { aider.command = [ "/opt/aider/bin/aider" "--yes" ]; odd.command = [ "/x/it\'s|*" ]; }; }'
+BUSY = 'sys.config.systemd.services."dev-env-reset@".script'
+BUSY_SHAPES = [
+    (["claude", "--dangerously-skip-permissions"], True), (["/nix/store/x-claude-code/bin/claude"], True),
+    (["bash", "/nix/store/x-claude-code/bin/.claude-wrapped"], True), (["node", "/nix/store/x-claude-code-2/lib/cli.js"], True),
+    (["codex"], True), (["/opt/aider/bin/aider", "--yes"], True), (["python3", "/usr/bin/aider"], True),
+    (["/x/it's|*"], True), (["it's"], False), (["its|x"], False), (["bash", "-l"], False), (["aider-helper"], False), (["vim", "claude.md"], False), (["a", "b", "c", "claude"], False),
+]
+
+
+def check_busy_agents():
+    """Runs dev-env-reset@'s busy test, as the unit carries it, on argv shapes: every declared agent counts, not a fixed list."""
+    out = nix_eval(BUSY_CASE, BUSY)
+    script = json.loads(out.stdout) if out.returncode == 0 else ""
+    m = re.search(r"^\s*(case \$a in .*?esac)$", script, re.M)
+    if not m:
+        check(False, f"the busy test is found in dev-env-reset@'s script ({out.stderr.strip()[-300:]})")
+        return
+    test = 'for a in "${@:0:3}"; do ' + m[1].replace('echo "$pid"', "echo busy") + "; done"
+    for argv, want in BUSY_SHAPES:
+        got = subprocess.run(["bash", "-c", test, *argv], capture_output=True, text=True).stdout.strip() == "busy"
+        check(got == want, f"a reset {'refuses' if want else 'proceeds'} while {argv} runs in the guest ({m[1]})")
+
+
 ACT = "{ inherit (sys.config.services.devEnvironments) stateDir; text = sys.config.system.activationScripts.devEnvironments.text; }"
 RETIRED = '{ services.devEnvironments.retired = [ "gone" "live" "link" ]; }'
 PAUSED_ONE = '{ services.devEnvironments.instances.idle.paused = true; }'
@@ -888,8 +977,18 @@ def check_activation():
                     "ok/.id-base": ("644", "0:0")}
             bad = [p for p, w in want.items() if p and (p not in tree or any(x is not None and x != y for x, y in zip(w, tree[p])))]
             check(rc == 0 and not bad, f"a fresh host's activation exits 0 and leaves each directory with its mode and owner (rc {rc}, wrong {bad}, {err.strip()[-300:]})")
+            kh = state / "files" / "known_hosts"
+            before = (kh.stat().st_ino, kh.read_text())
             rc2, tree2, err2 = run("fresh")
             check(rc2 == 0 and tree2 == tree, f"a second activation changes nothing and exits 0 (rc {rc2}, {err2.strip()[-300:]})")
+            after = (kh.stat().st_ino, kh.read_text())
+            stale = state / "files" / ".known_hosts.Stale1"
+            stale.write_text("killed run")
+            rc4, tree4, err4 = run("fresh")
+            check(rc4 == 0 and not stale.exists() and tree4 == tree,
+                  f"a prepare that holds the lock removes a temporary known_hosts a killed run left (rc {rc4}, {stale.exists()}, {err4.strip()[-200:]})")
+            check(after[0] != before[0] and after[1] == before[1] and after[1].startswith("environments.box ssh-ed25519 "),
+                  f"activation replaces known_hosts by a rename, never truncating the file another slot's ssh reads ({before} to {after})")
             # dirs that exist are left as they are: owner, mode and the block their home was made in
             userns("sh", "-c", f"chmod 0750 {state}/files/ok/eval-cache && chown 1001:100 {state}/files/ok/eval-cache && echo 7 > {state}/files/ok/.id-base")
             rc3, tree3, err3 = run("fresh")
@@ -1010,6 +1109,47 @@ def check_paused():
           f"paused instances have no container, no unit of any kind, and leave the slice's MemoryLow ({facts or out.stderr.strip()[-300:]})")
 
 
+def check_blocked():
+    """blockedNetworks is one nft table of its own unit: loaded in one transaction on start and on reload, destroyed on
+    stop, required by every container, guarding every ve-* veth, and absent from the host firewall's scripts."""
+    out = nix_eval(BLOCKED_CASE % '[ "192.168.1.0/24" ]', BLOCKED_WHAT)
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    unit = got.get("unit") or {}
+    script = unit.get("script", "")
+    unit_name = "dev-environments-firewall.service"
+    check(unit.get("reload") == script and unit.get("reloadIfChanged") is True and unit.get("wantedBy") == ["multi-user.target"]
+          and unit.get("ExecStop", "").endswith("/bin/nft destroy table inet dev-environments")
+          and got.get("container", {}).get("requires") == [unit_name] and unit_name in got.get("container", {}).get("after", []),
+          f"the guard reloads with the same ruleset, destroys its table on stop (absent or not), and every container requires it ({got or out.stderr.strip()[-300:]})")
+    check("dev-env" not in got.get("fw", "dev-env") and "ve-+" not in script,
+          f"the host firewall's start and stop scripts leave the guests' guard alone, and no rule matches every veth ({got.get('fw', '')[:200]})")
+    ruleset = script.partition("<<'EOF'\n")[2].partition("\nEOF")[0]
+    rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
+    check(rules[:3] == ["add table inet dev-environments", "delete table inet dev-environments", "table inet dev-environments {"]
+          and "ip daddr 192.168.1.0/24 drop" in rules and rules[-3:] == ["ct state new drop", "}", "}"]
+          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != "ve-*" accept'] * 2
+          and rules[rules.index("chain forward {") + 3] == "meta nfproto ipv6 drop"
+          and rules.index("ip daddr 192.168.1.0/24 drop") == rules.index("chain input {") - 2,
+          f"one transaction replaces the table; both chains guard every ve-* veth first, the forward chain drops IPv6 next and the blocked networks last ({rules})")
+    more = nix_eval(BLOCKED_MORE, BLOCKED_WHAT)
+    more = json.loads(more.stdout) if more.returncode == 0 else {}
+    check((more.get("unit") or {}).get("script") == script and script,
+          "a new instance is guarded before its container starts: the ruleset names no instance, so adding one changes nothing to reload")
+    nft, unshare = shutil.which("nft"), shutil.which("unshare")
+    if nft and unshare and ruleset:
+        with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
+            f.write(ruleset)
+            f.flush()
+            res = subprocess.run([unshare, "-rn", nft, "-c", "-f", f.name], capture_output=True, text=True)
+        check(res.returncode == 0, f"nft --check accepts the ruleset ({res.stderr.strip()[-300:]})")
+    else:
+        check(False, f"nft --check accepts the ruleset (nft {nft}, unshare {unshare}, ruleset {len(ruleset)} chars)")
+    out = nix_eval(BLOCKED_CASE % "[ ]", BLOCKED_WHAT)
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    check(got.get("unit", 0) is None and got.get("container", {}).get("requires") == [] and unit_name not in got.get("container", {}).get("after", [unit_name]),
+          f"without blockedNetworks there is no guard unit, so its stop deletes the table ({got or out.stderr.strip()[-300:]})")
+
+
 def check_restart_notice(facts):
     block = facts.get("hook", "").split("[[ $mode == continue ]]; then", 1)[-1].split("\n          else", 1)[0]
     sent, marked = block.find("send "), block.rfind("restart-notice-$label")
@@ -1094,7 +1234,7 @@ in {
   toplevel = %(toplevel)s;
   units = lib.mapAttrs (_: u: u.unit.drvPath) (lib.filterAttrs (n: _: builtins.match "(container@|worker|dev-env).*" n != null) c.systemd.units);
   containers = lib.mapAttrs (_: x: x.path.drvPath or x.path) c.containers;
-  instances = builtins.attrNames c.sam.workers.instances;
+  instances = builtins.attrNames c.services.devEnvironments.instances;
   declared = builtins.attrNames dev.instances;
   agents = builtins.attrNames (lib.filterAttrs (_: i: i.agent != "none") dev.instances);
   herdr = builtins.filter (lib.hasPrefix "worker-herdr-") (builtins.attrNames c.systemd.services);
@@ -1110,7 +1250,7 @@ in {
 }
 """
 POOL_ON = "{ homelab.execPool = { enable = true; slots = %d; }; }"
-NAMED = '{ sam.workers.instances.t = { }; sam.workers.shutdownNotice = "Mon-Fri 20:40"; }'
+NAMED = '{ services.devEnvironments.instances.t = { }; sam.workers.shutdownNotice = "Mon-Fri 20:40"; }'
 
 
 def without_msi_pool(case):
@@ -1124,9 +1264,9 @@ def without_msi_pool(case):
 # (name, module, expected message substring) on msi with the pool on; each must fail an assertion
 POOL_CASES = [(name, without_msi_pool(case), want) for name, case, want in [
     ("slots above the pool", "{ homelab.execPool = { enable = true; slots = 6; }; }", "their memory.reserved adds up to 12288M, more than pool.memory 10240M"),
-    ("a slot's name declared by hand", "{ homelab.execPool = { enable = true; slots = 1; }; sam.workers.instances.pool1 = { }; }", "pool1 is a pool slot's name"),
+    ("a slot's name declared by hand", "{ homelab.execPool = { enable = true; slots = 1; }; services.devEnvironments.instances.pool1 = { }; }", "pool1 is a pool slot's name"),
     ("a slot's name declared in the core", "{ homelab.execPool = { enable = true; slots = 1; }; services.devEnvironments.instances.pool1 = { }; }", "pool1 is a pool slot's name"),
-    ("a slot's name retired", '{ homelab.execPool = { enable = true; slots = 1; }; sam.workers.retired = [ "pool1" ]; }', "pool1 is a pool slot's name"),
+    ("a slot's name retired", '{ homelab.execPool = { enable = true; slots = 1; }; services.devEnvironments.retired = [ "pool1" ]; }', "pool1 is a pool slot's name"),
     ("pi on a host without the Pi key", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; }', "signed with the sops secret llm_gateway_pi_key"),
 ]]
 # acer (a pi host, the gateway's own) with every agent: one proxy route each, placeholders in the guest, no credential bound
@@ -1172,7 +1312,7 @@ def check_pool_compat():
     named = ["t"]
     check(absent.get("instances") == absent.get("declared") == absent.get("agents") == named
           and absent.get("herdr") == [f"worker-herdr-{n}" for n in named] and not absent.get("inventory"),
-          f"msi's sam.workers.instances are {named}, each one worker-herdr-<name> unit, and no pool inventory ({ {k: absent.get(k) for k in ('instances', 'declared', 'agents', 'herdr', 'inventory')} })")
+          f"msi's services.devEnvironments.instances are {named}, each one worker-herdr-<name> unit, and no pool inventory ({ {k: absent.get(k) for k in ('instances', 'declared', 'agents', 'herdr', 'inventory')} })")
     for n in range(3):
         on = pool_eval(POOL_ON % n)
         names = [f"pool{i}" for i in range(1, n + 1)]
@@ -1189,7 +1329,7 @@ def check_pool_compat():
         units = on.get("units", {})
         mine = {u for u in units if any(u.startswith(p + s) for s in names for p in ("container@", "dev-env-reset@", "worker-", "worker-herdr-"))}
         # the host's shared units list every instance, so a slot moves them; each named worker's own units stay
-        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service"}
+        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service"}
         moved = {u for u in units.keys() - mine if units[u] != absent.get("units", {}).get(u)}
         check(moved <= shared and units.keys() - mine == absent.get("units", {}).keys() and len(mine) == 3 * n
               and not any(u.startswith("worker-herdr-pool") for u in mine)
@@ -1228,7 +1368,7 @@ def check_pool_compat():
 DOCK = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
-  named = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t = { }; } ]; }).config;
+  named = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config;
   of = c: n: {
     dock = c.services.devEnvironments.instances.${n}.sessionDock;
     bind = let b = c.containers.${n}.bindMounts."/session" or null; in
@@ -1371,7 +1511,7 @@ let
     reset = s."dev-env-reset@".unitConfig.StartLimitIntervalSec or null;
   };
   # neither host declares a named worker: msi with one, `t`
-  named = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t = { }; } ]; }).config.systemd.services."container@t".unitConfig;
+  named = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config.systemd.services."container@t".unitConfig;
 in {
   acer = units acer;
   msi = units flake.nixosConfigurations.msi-ms7758.config;
@@ -1386,6 +1526,7 @@ in {
   piActivation = acer.containers.pool1.config.home-manager.users.lukas.home.activation.piGateway.data;
   ghConfig = let hm = acer.containers.pool1.config.home-manager.users.lukas; in { dir = hm.xdg.configHome; text = hm.xdg.configFile."gh/config.yml".text; };
   scratch = acer.services.devEnvironments.instances.pool1.scratch;
+  scratches = map (c: map (n: { inherit (c.services.devEnvironments.instances.${n}) scratch scratchChecked; }) (slots 4)) [ acer msi ];
   reset = acer.systemd.services."dev-env-reset@".script;
   resetUnits = map (c: c.systemd.units."dev-env-reset@.service".text) [ acer msi ];
   polkit = acer.security.polkit.extraConfig;
@@ -1431,8 +1572,8 @@ def check_runner():
     check(agent.get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:4100" and agent.get("CLAUDE_CODE_OAUTH_TOKEN") == "held-by-the-host"
           and "/etc/profiles/per-user/" in agent.get("PATH", "") and not {"EDITOR", "XDG_CONFIG_HOME"} & set(agent)
           and env.get("EXEC_POOL_SLOT_HOME") == "/var/lib/workers/%i/home" and env.get("EXEC_POOL_GUEST_HOME", "").startswith("/home/")
-          and got.get("scratch") == ["attempts"] and "--expand-environment=no --wait" in got.get("reset", ""),
-          f"the helper hands a step only the slot's egress variables and a PATH to the agent, admits by the host side of the slot home, and the reset trashes ~/attempts unchecked, its guest scan not expanded by systemd ({agent}, { {k: v for k, v in env.items() if 'HOME' in k} }, {got.get('scratch')})")
+          and got.get("scratch") == ["attempts", ".cache"] and "--expand-environment=no --wait" in got.get("reset", ""),
+          f"the helper hands a step only the slot's egress variables and a PATH to the agent, admits by the host side of the slot home, and the reset trashes ~/attempts and ~/.cache unchecked, its guest scan not expanded by systemd ({agent}, { {k: v for k, v in env.items() if 'HOME' in k} }, {got.get('scratch')})")
     pi_dir = agent.get("PI_CODING_AGENT_DIR")
     check(pi_dir == "/home/lukas/.pi/agent" and f'"{pi_dir}/models.json"' in got.get("piActivation", ""),
           f"a Pi step reads the guest user's Pi config, where the slot's activation writes models.json, not its attempt's empty HOME ({pi_dir}, {got.get('piActivation', '')[-200:]!r})")
@@ -1451,9 +1592,12 @@ def check_runner():
     exits = re.findall(r"exit (\d+)", script.split("held=$(", 1)[0] + script.split("' bash ", 1)[-1])
     for host, unit in zip(("acer", "msi"), got.get("resetUnits") or ["", ""]):
         success = re.findall(r"^SuccessExitStatus=(.*)$", unit, re.M)
+        rundir = re.findall(r"^RuntimeDirectory(?:Preserve)?=(.*)$", unit, re.M)
         check(success == ["75"] and len(busy) == 1 and busy[0].endswith("exit 75; }") and exits.count("75") == 1
               and exits.count("1") >= 5 and set(exits) == {"1", "75"},
               f"{host}: dev-env-reset@ exits 75 when an agent runs, and its unit counts only 75 as success (SuccessExitStatus=75), so that refusal ends it inactive, not failed; its other refusals and a failed reset exit 1 and still fail it ({success}, {busy}, {exits})")
+        check(sorted(rundir) == ["dev-env-reset", "true"] and script.splitlines()[:2] == ["n=$1", "trap 'echo $? > /run/dev-env-reset/\"$n\".status' EXIT"],
+              f"{host}: dev-env-reset@ writes every exit status to /run/dev-env-reset/<name>.status, which outlives the unloaded inactive unit, for the runner to read ({rundir}, {script.splitlines()[:2]})")
     # a slot's reset restarts its container once per task turn, seconds apart in a session: the reset clears the
     # container's start limit, which still ends a guest that never gets ready
     script = got.get("reset", "")
@@ -1480,6 +1624,98 @@ def check_runner():
         what = "holds no GitHub credential, pushes through the GitHub proxy for its listed repos, rewritten in the system's git config"
         check(held and git.get("EXEC_POOL_GIT_NAME") == "sammasak" and git.get("EXEC_POOL_GIT_EMAIL", "").endswith("@users.noreply.github.com"),
               f"{host} {what}, and its helper commits as the owner's git identity ({ {k: v for k, v in p.items() if k != 'git'} }, { {k: v for k, v in git.items() if 'GIT_' in k} })")
+
+    check_reset_scan(got)
+
+
+def plant(path, state):
+    """A clone at path: unpushed (a commit on no remote and a stash), dirty (an untracked file) or pushed (clean)."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    env = {"PATH": os.environ["PATH"], "HOME": str(path.parent), "GIT_CONFIG_NOSYSTEM": "1"}
+    run = lambda *a: subprocess.run([*git, *a], check=True, capture_output=True, env=env)
+    if state == "pushed":
+        origin = path.parent / (path.name + ".origin")
+        run("init", "-q", "--bare", origin)
+        run("clone", "-q", origin, path)
+        run("-C", path, "commit", "-q", "--allow-empty", "-m", "a")
+        run("-C", path, "push", "-q", "origin", "HEAD")
+        return
+    path.mkdir(exist_ok=True)
+    run("init", "-q", path)
+    (path / "f").write_text("a\n")
+    if state == "dirty":
+        return
+    run("-C", path, "add", "f")
+    run("-C", path, "commit", "-q", "-m", "a")
+    (path / "f").write_text("b\n")
+    run("-C", path, "stash", "-q")
+
+
+def unpushed(r):
+    return [f"{r}: commits on no remote", f"{r}: a stash"]
+
+
+SCAN_SHAPES = [
+    ("empty home", lambda h, o: None, []),
+    ("unpushed repo only in ~/.cache", lambda h, o: plant(h / ".cache/r", "unpushed"), []),
+    ("unpushed repo in a work dir", lambda h, o: plant(h / "work/r", "unpushed"), unpushed("./work/r")),
+    ("unpushed repos in both", lambda h, o: (plant(h / ".cache/r", "unpushed"), plant(h / "work/r", "unpushed")), unpushed("./work/r")),
+    ("uv's checkout, ~/.cache/uv/sdists-v10", lambda h, o: plant(h / ".cache/uv/sdists-v10", "unpushed"), []),
+    ("~/.cache itself a repo", lambda h, o: plant(h / ".cache", "unpushed"), []),
+    ("a nested .cache in a work dir", lambda h, o: plant(h / "work/p/.cache/r", "unpushed"), unpushed("./work/p/.cache/r")),
+    ("~/.cachex, a name ~/.cache prefixes", lambda h, o: plant(h / ".cachex/r", "unpushed"), unpushed("./.cachex/r")),
+    ("dirty repo in ~/.cache", lambda h, o: plant(h / ".cache/d", "dirty"), []),
+    ("dirty repo in a work dir", lambda h, o: plant(h / "work/d", "dirty"), ["./work/d: uncommitted changes or an unreadable repository"]),
+    ("pushed clean clone in a work dir", lambda h, o: plant(h / "work/c", "pushed"), []),
+    ("~/.cache a link to a dir holding a repo", lambda h, o: (plant(o / "r", "unpushed"), (h / ".cache").symlink_to(o)), []),
+    ("a work link into ~/.cache's repo", lambda h, o: (plant(h / ".cache/r", "unpushed"), (h / "work").mkdir(), (h / "work/r").symlink_to(h / ".cache/r")), []),
+    ("unreadable dir under ~/.cache", lambda h, o: ((h / ".cache/locked").mkdir(parents=True), (h / ".cache/locked").chmod(0)), []),
+    ("unreadable dir in a work dir", lambda h, o: ((h / "work/locked").mkdir(parents=True), (h / "work/locked").chmod(0)), ["paths under the home cannot be read"]),
+    ("unpushed repo in ~/attempts", lambda h, o: plant(h / "attempts/x/work", "unpushed"), []),
+    ("unpushed repo under ~/.cache/uv", lambda h, o: plant(h / ".cache/uv/r", "unpushed"), []),
+    ("unpushed repo under ~/.cache/wt", lambda h, o: plant(h / ".cache/wt/r", "unpushed"), unpushed("./.cache/wt/r")),
+    ("dirty repo under ~/.cache/wt", lambda h, o: plant(h / ".cache/wt/d", "dirty"), ["./.cache/wt/d: uncommitted changes or an unreadable repository"]),
+    ("~/.cache/wt itself a repo", lambda h, o: plant(h / ".cache/wt", "unpushed"), unpushed("./.cache/wt")),
+    ("~/.cache/wtx, a name ~/.cache/wt prefixes", lambda h, o: plant(h / ".cache/wtx/r", "unpushed"), []),
+    ("~/.cache/wt a link to a dir holding a repo", lambda h, o: (plant(o / "r", "unpushed"), (h / ".cache").mkdir(), (h / ".cache/wt").symlink_to(o)), []),
+    ("~/.cache a link to a dir whose wt holds a repo", lambda h, o: (plant(o / "wt/r", "unpushed"), (h / ".cache").symlink_to(o)), unpushed("./.cache/wt/r")),
+    ("unreadable dir under ~/.cache/wt", lambda h, o: ((h / ".cache/wt/locked").mkdir(parents=True), (h / ".cache/wt/locked").chmod(0)), ["paths under the home cannot be read"]),
+]
+LOCKED = (".cache/locked", ".cache/wt/locked", "work/locked")
+
+
+def check_reset_scan(got):
+    """Runs dev-env-reset@'s guest scan, as the unit carries it, on each planted home with a slot's scratch dirs."""
+    scratches, script = got.get("scratches", []), got.get("reset", "")
+    want = {"scratch": ["attempts", ".cache"], "scratchChecked": [".cache/wt"]}
+    check(scratches == [[want] * 4] * 2,
+          f"every slot of acer and msi skips ~/attempts and ~/.cache but ~/.cache/wt in its reset's unpushed-work scan ({scratches})")
+    line = re.search(r"^\s*pool1\) scratch=\((.*?)\)(?: checked=\((.*?)\))? ;;$", script, re.M)
+    lists = line and {"scratch": shlex.split(line[1]), "scratchChecked": shlex.split(line[2] or "")}
+    check(lists == want, f"dev-env-reset@ hands pool1's scan its scratch and checked paths ({line and line[0]})")
+    m = re.search(r"/bin/bash -c '(.*?)' bash \"\$\{scratch\[@\]\}\" -- \"\$\{checked\[@\]\}\"", script, re.S)
+    tools = {t: shutil.which(t) for t in ("git", "find")}
+    if not m or not lists or None in tools.values():
+        check(False, f"the reset's guest scan is found in dev-env-reset@'s script, and git and find on PATH ({bool(m)}, {tools})")
+        return
+    body = re.sub(r"/nix/store/[^/' ]+/bin/(git|find)", lambda t: tools[t[1]], m[1])
+    for shape, setup, want in SCAN_SHAPES:
+        if "unreadable" in shape and os.geteuid() == 0:
+            print(f"SKIP: {shape}: root reads a mode 000 directory")
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            h, o = pathlib.Path(tmp, "home"), pathlib.Path(tmp, "out")
+            h.mkdir(), o.mkdir()
+            setup(h, o)
+            out = subprocess.run(["bash", "-c", body, "bash", *lists["scratch"], "--", *lists["scratchChecked"]], cwd=h, capture_output=True, text=True,
+                                 env={"PATH": os.environ["PATH"], "HOME": str(h), "GIT_CONFIG_NOSYSTEM": "1"})
+            for d in (h / p for p in LOCKED):
+                if d.exists():
+                    d.chmod(0o700)
+        got_lines = sorted(out.stdout.splitlines())
+        check(out.returncode == 0 and got_lines == sorted(want),
+              f"reset scan, {shape}: {'proceeds' if not want else 'refuses with ' + '; '.join(want)} ({got_lines}, rc {out.returncode}, {out.stderr.strip()[-200:]!r})")
 
 
 # modules/workers/execution-pool.nix: a slot's devenv wrapper refuses the tasks that need more than a light slot's
@@ -1542,7 +1778,7 @@ def check_nested(facts):
 GUARD = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
-  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t = { }; } ]; }).config;
+  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config;
   hooks = builtins.concatMap (e: e.hooks) c.containers.t.config.home-manager.users.lukas.programs.claude-code.settings.hooks.PreToolUse;
 in flake.nixosConfigurations.msi-ms7758.pkgs.writeText "guest-pretooluse" (builtins.concatStringsSep "\n" (map (h: h.command) hooks))
 """
@@ -1568,13 +1804,13 @@ def check_no_verify():
 IDCHECK_BUILD = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
-  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { sam.workers.instances.t.rootInGuest = true; } ]; }).config;
+  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t.rootInGuest = true; } ]; }).config;
 in flake.nixosConfigurations.msi-ms7758.pkgs.writeText "pre" (builtins.concatStringsSep "\n" c.systemd.services."container@t".serviceConfig.ExecStartPre)
 """
 
 
 def host_network_expr():
-    return ('let b = (builtins.getFlake %s).nixosConfigurations.acer-swift; f = i: (b.extendModules { modules = [ ({ lib, ... }: { sam.workers.instances = lib.mkForce i; }) ]; }).config; '
+    return ('let b = (builtins.getFlake %s).nixosConfigurations.acer-swift; f = i: (b.extendModules { modules = [ ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce i; }) ]; }).config; '
             'g = c: map (n: c.environment.etc.${n}.source.outPath) [ "NetworkManager/NetworkManager.conf" "sysctl.d/60-nixos.conf" "modules-load.d/nixos.conf" ] ++ [ c.systemd.units."NetworkManager.service".unit.outPath ]; in [ (g (f { })) (g (f { x = { }; })) ]' % nix_string(ROOT))
 
 
@@ -1666,9 +1902,12 @@ def check_scripts():
         check(rc == 1 and "cannot add subset=pid" in err, f"crun-subset-pid refuses a bundle it cannot rewrite ({rc}, {err.strip()})")
 
 
-BLOCKED_CASE = '{ services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; networking.nftables.enable = lib.mkForce false; %s }'
-BLOCKED_WHAT = "sys.config.networking.firewall.extraCommands"
-BLOCKED = (("", True), ("networking.enableIPv6 = false;", False))
+BLOCKED_CASE = '{ services.devEnvironments.blockedNetworks = %s; services.devEnvironments.instances.idle.paused = true; }'
+BLOCKED_MORE = '{ services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; services.devEnvironments.instances = { idle.paused = true; extra = { }; }; }'
+BLOCKED_WHAT = ('let u = sys.config.systemd.services; f = u.dev-environments-firewall or null; in { '
+                'unit = if f == null then null else { inherit (f) script reload reloadIfChanged wantedBy; inherit (f.serviceConfig) ExecStop; }; '
+                'container = { inherit (u."container@ok") requires after; }; '
+                'fw = sys.config.networking.firewall.extraCommands + sys.config.networking.firewall.extraStopCommands; }')
 
 
 # modules/homelab/postgresql.nix's clients on acer: lukas reaches exec_pool as exec_pool_submit through its peer map
@@ -1794,12 +2033,13 @@ def main():
     # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
     prefetch([stub_expr(c, w) for c, w in [
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
-        ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
+        ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), (BUSY_CASE, BUSY), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
         ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
-        *[(BLOCKED_CASE % v6, BLOCKED_WHAT) for v6, _ in BLOCKED], *[(case, OWN) for _, case, _ in ASSERTED]]])
-    prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(USER_SECRET[1]),
+        *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
+        (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
+    prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), *[fleet(c[1]) for c in USER_SECRETS],
               NO_OTEL % {"root": json.dumps(ROOT)}, GITHUB % {"root": json.dumps(ROOT)}, TELEMETRY % {"root": json.dumps(ROOT)},
-              SCRIPTS % {"root": json.dumps(ROOT)}, MONITORING % {"root": json.dumps(ROOT)}, host_network_expr(),
+              SCRIPTS % {"root": json.dumps(ROOT)}, MONITORING % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr(),
               *[fleet(case) for _, case, _ in POOL_CASES]])
     out = nix_eval("{ }")
     check(out.returncode == 0 and json.loads(out.stdout) == [], f"a valid host fails no assertion ({out.stdout.strip() or out.stderr.strip()[-600:]})")
@@ -1879,14 +2119,10 @@ def main():
     have = dict(l.split("=", 1) for l in got.get("text", "").splitlines() if "=" in l)
     check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
     check_activation()
+    check_busy_agents()
     check_bounded()
     check_paused()
-    for v6, want in BLOCKED:
-        out = nix_eval(BLOCKED_CASE % v6, BLOCKED_WHAT)
-        cmds = json.loads(out.stdout) if out.returncode == 0 else ""
-        check(out.returncode == 0 and ("ip6tables -w -I INPUT -i ve-+ -j dev-env-input" in cmds and "ip6tables -w -I FORWARD -i ve-+ -j DROP" in cmds
-              and "ip6tables -w -A dev-env-input -p ipv6-icmp -j RETURN" in cmds) == want and "iptables -w -I INPUT -i ve-+ -j dev-env-input" in cmds,
-              f"blockedNetworks drops new IPv6 connections from the instance interfaces: {want} ({cmds[-200:] or out.stderr.strip()[-300:]})")
+    check_blocked()
     out = nix_eval("{ }", DECLARATION)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got == {"storeFree": True, "live": True, "restarts": True},
@@ -1925,9 +2161,11 @@ def main():
     check(host.get("env") is None and any(r.startswith("Bash(git push") for r in host.get("deny", [])),
           f"the host keeps its Bash deny rules and its own claude without the variable ({host})")
     check_no_verify()
-    for name, case, want, host in [(*c[:3], fleet_host(c)) for c in FLEET_CASES] + [(*USER_SECRET, "msi-ms7758")]:
+    for name, case, want, host in [(*c[:3], fleet_host(c)) for c in FLEET_CASES] + [(*c, "msi-ms7758") for c in USER_SECRETS]:
         out = run_eval(fleet(case, host=host))
         check(want in out.stdout + out.stderr, f"fleet {name}: rejected with \"{want}\" ({(out.stdout + out.stderr).strip()[-300:]})")
+    out = run_eval(fleet(SSH_SIBLING))
+    check(out.returncode == 0 and json.loads(out.stdout) == [], f"a credential at ~/.sshx, beside ~/.ssh, fails no assertion ({out.stdout.strip() or out.stderr.strip()[-300:]})")
     out = run_eval(NO_OTEL % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [] and got.get("guest") is False and "otlp-egress" not in got.get("sockets", ["otlp-egress"]),
@@ -1937,8 +2175,8 @@ def main():
     check(got.get("failing") == [], f"asus-b460m with an egress.github instance and a gh login fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
     binds = got.get("binds", {})
     creds = {"/var/lib/host-credentials/id_ed25519", "/var/lib/host-credentials/gh-hosts.yml"}
-    check(not creds & set(binds.get("gh", creds)) and "/run/egress" in binds.get("gh", []) and creds <= set(binds.get("plain", [])),
-          f"an egress.github instance binds its egress directory and no GitHub credential; one without keeps both ({binds})")
+    check(not creds & set(binds.get("gh", creds)) and "/run/egress" in binds.get("gh", []) and creds & set(binds.get("plain", [])) == {"/var/lib/host-credentials/gh-hosts.yml"},
+          f"an egress.github instance binds its egress directory and no GitHub credential; one without keeps the gh login and never the private ssh key ({binds})")
     egress = got.get("egress", {})
     check(egress != {} and all(path == f"/run/dev-env-egress/{n}" for n, path in egress.items()),
           f"each instance's /run/egress is its own /run/dev-env-egress/<name> ({egress})")
@@ -1946,9 +2184,9 @@ def main():
     check(set(locks) == {"gh", "gh2", "plain"} and all(v == ["/run/work-locks", True] for v in locks.values()),
           f"every guest binds the host's /run/work-locks read-only, so its flock and the host's take one inode ({locks})")
     links = got.get("links", {})
-    check(links.get("gh") == [] and links.get("gh2") == [] and links.get("plain"), f"only the guest without egress.github links id_ed25519 ({links})")
+    check(set(links) == {"gh", "gh2", "plain"} and not any(links.values()), f"no guest links id_ed25519 ({links})")
     caddy = got.get("caddy", "")
-    sites = {b.split("\n", 2)[1].strip(): b for b in caddy.split("http:// {")[1:]}
+    sites = sites_of(caddy)
     gh = sites.get("bind unix//run/dev-env-egress/gh/github.sock", "")
     want = [r"path_regexp ^/repos/(?i:o/r\.s)(/.*)?$", r"path_regexp ^/(?i:o/r\.s)(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$",
             "@admin path_regexp (?i)^/repos/[^/]+/[^/]+/(rulesets|", "handle @admin {", "handle @odd {", "respond 403"]
@@ -1958,6 +2196,7 @@ def main():
     check_github_proxy(gh)
     check_github_forward()
     check_monitoring()
+    check_token_routes()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,
           f"the proxy's Caddyfile ({got.get('config')}) names no path under /run/secrets")
     out = run_eval(TELEMETRY % {"root": json.dumps(ROOT)})

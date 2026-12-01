@@ -1,7 +1,3 @@
-# The execution pool's slots (homelab.execPool, docs/records/execution-pool-contract.md): `slots` reusable environments pool1..poolN with
-# no agent and no prompt, generated into the same instances as the named ones, so the core's pool ceiling, reserves,
-# rootInGuest, reset and retire apply to them unchanged. The count changes in a reviewed deploy; a task is assigned to
-# a slot and released by dev-env-reset@<slot>, which switches nothing.
 {
   config,
   lib,
@@ -15,7 +11,6 @@ let
   slotNames = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
   lightSlots = lib.drop (cfg.slots - cfg.light.slots) slotNames;
   isLight = n: lib.elem n lightSlots;
-  # names any other module declares in instances (sam.workers.instances is an alias of it)
   declaredElsewhere = lib.unique (
     lib.concatMap (d: lib.attrNames d.value) (
       lib.filter (
@@ -24,12 +19,10 @@ let
     )
   );
   collisions = lib.intersectLists slotNames (declaredElsewhere ++ dev.retired);
-  # pool-wait alone on the guests' PATH, not the queue's and runner's binaries
   poolWait = pkgs.runCommand "pool-wait" { } ''
     install -D ${pkgs.callPackage ../../pkgs/exec-pool/package.nix { }}/bin/pool-wait $out/bin/pool-wait
   '';
 
-  # State, closure and limits from the units and the container's conf, not a roster; the slot names are this generation's.
   inventory = pkgs.writeShellApplication {
     name = "worker-pool-inventory";
     runtimeInputs = [
@@ -61,23 +54,24 @@ in
   config = lib.mkIf cfg.enable {
     services.devEnvironments.instances = lib.genAttrs slotNames (n: {
       agent = "none";
-      # the slots' headless Claude reports its compactions and tokens per slot (worker), which #626 compares
       telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
       headlessAgents = cfg.agents;
-      egress.github.repos = cfg.repos;
-      egress.monitoring = cfg.monitoring;
-      # the runner's runtime directory (exec-pool-runner.nix)
-      egress.github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
+      egress = {
+        github.repos = cfg.repos;
+        github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
+        inherit (cfg) monitoring;
+      };
       sessionDock = true;
       rootInGuest = cfg.slot.privateUsers;
-      # a task's fetches never read entries an earlier task in any slot planted
       ownNixCache = true;
-      # each attempt's workspace (pkgs/exec-pool/src/workspace.rs): throwaway, so its checkout never holds the reset
-      scratch = [ "attempts" ];
+      scratch = [
+        "attempts"
+        ".cache"
+      ];
+      scratchChecked = [ ".cache/wt" ];
       memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
       cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
     });
-    # only a declared, running slot: a paused or forced-out one would get a unit with a quota and no ExecStart
     systemd.services =
       lib.genAttrs
         (map (n: "container@${n}") (
@@ -87,9 +81,6 @@ in
           serviceConfig.CPUQuota = cfg.light.cpuQuota;
         });
 
-    # A slot's reset runs once per task turn, seconds apart in a session; under systemd's default limit a burst of
-    # refused resets (the runner retries each) fails the unit. A drop-in of the shared template's own instance: a
-    # systemd.services one would also set its PATH.
     systemd.units = lib.genAttrs (map (n: "dev-env-reset@${n}.service") slotNames) (_: {
       overrideStrategy = "asDropin";
       text = ''
@@ -109,38 +100,26 @@ in
           ...
         }:
         let
-          # The slots share one environments.slice (#827): a task's own evaluation takes the light-work lane the push
-          # hook's takes, and never a compile or a program that may take heavy (pool-merge-check: heavy, then light).
-          # A caller already holding its locks sets WORK_LOCKS_HELD=1 (pool_merge_check.py), or it waits on itself.
           lane =
             name: real: text:
             lib.hiPrio (
               pkgs.writeShellScriptBin name ''
                 ${refusal name}light() {
-                  # CLASS COMMAND...: no evaluation starts while the scheduled gate holds the heavy lock (#835): its
-                  # scheduled-gate.lock (pkgs/heavy-lock) is waited out first, for as long as a gate may run, then the
-                  # light lock within 900 s. One already running goes on: held shared across it, overlapping slots would
-                  # starve the gate's exclusive take. The light
-                  # lock is this shell's, closed in COMMAND as flock -o would; each call, a timed-out one included, is one
-                  # kind=lock record of its wait (the gate's included) apart from its hold, in the spool the host ships.
-                  local class=$1 start=$SECONDS gate=/run/work-locks/scheduled-gate.lock rc=0 fd="" held
+                  # CLASS COMMAND...: COMMAND under the light lock, within 900 s; not on scheduled-gate.lock, which would
+                  # stall a turn for the gate's whole run, two hours and more. The lock is this shell's, closed in COMMAND
+                  # as flock -o would; each call, a timed-out one included, is one kind=lock record of its wait apart from
+                  # its hold, in the spool the host ships.
+                  local class=$1 start=$SECONDS rc=0 fd held
                   shift
-                  if [ -e "$gate" ] && ! ${pkgs.util-linux}/bin/flock -s -n "$gate" true; then
-                    echo "${name}: waiting for the scheduled gate, which holds /run/work-locks/heavy-work.lock" >&2
-                    ${pkgs.util-linux}/bin/flock -s -w ${gateWait} -E 75 "$gate" true || rc=$?
-                    [ "$rc" -ne 75 ] || echo "${name}: the scheduled gate still holds $gate after ${gateWait} s" >&2
-                  fi
-                  if [ "$rc" -eq 0 ]; then
-                    exec {fd}</run/work-locks/light-work.lock
-                    ${pkgs.util-linux}/bin/flock -w 900 -E 75 "$fd" || rc=$?
-                    [ "$rc" -ne 75 ] || echo "${name}: /run/work-locks/light-work.lock still held after 900 s" >&2
-                  fi
+                  exec {fd}</run/work-locks/light-work.lock
+                  ${pkgs.util-linux}/bin/flock -w 900 -E 75 "$fd" || rc=$?
+                  [ "$rc" -ne 75 ] || echo "${name}: /run/work-locks/light-work.lock still held after 900 s" >&2
                   held=$SECONDS
                   if [ "$rc" -eq 0 ]; then
                     WORK_LOCKS_HELD=1 "$@" {fd}<&-
                     rc=$?
                   fi
-                  [ -z "$fd" ] || exec {fd}<&-
+                  exec {fd}<&-
                   PLATFORM_RECORD_SHIPPER=host PLATFORM_RECORD_SPOOL=${spool} ${lib.getExe record} lock lane=light class="$class" wait_seconds=$((held - start)) seconds=$((SECONDS - held)) rc="$rc" >&2 || :
                   return "$rc"
                 }
@@ -152,13 +131,10 @@ in
             );
           nix = lib.getExe config.nix.package;
           devenv = lib.getExe pkgs.devenv;
-          # each task's measured need, which no light slot's reserve covers
           heavyTasks = {
             "nixos:seventh-host-test" = "5.6 GB (its slot's peak, one host's evaluation 4.8 GiB)";
             "nixos:qa" = "the 5.6 GB of nixos:seventh-host-test, one of its gates";
           };
-          # The slots share environments.slice (#827): in a light slot one of these is refused at once, not killed
-          # there by the kernel minutes in; whatever locks the caller holds. Exit 77, not a test's failure.
           refusal =
             name:
             lib.optionalString (name == "devenv" && isLight devEnvironment.name) ''
@@ -180,11 +156,6 @@ in
               done
             '';
           record = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
-          # the scheduled gate's worst case, modules/homelab/scheduled-gate.nix's TimeoutStartSec (8 h; held equal by
-          # scripts/test-pool-merge-check.py): a slot waiting less fails its turn with rc 75 while a gate runs
-          gateWait = toString (8 * 3600);
-          # the spool the host ships is the guest user's own (scripts/guest-records.py), not the HOME a runner step gets
-          # (an attempt's under attempts/, a session turn's /session/cur/home: pkgs/exec-pool/src/workspace.rs)
           spool = "${config.users.users.${dev.user}.home}/.local/state/platform-records";
           cargoJobs = toString (
             lib.max 1 (dev.instances.${devEnvironment.name}.memory.reserved / 1073741824)
@@ -258,48 +229,9 @@ in
             (lane "nix-instantiate" "${config.nix.package}/bin/nix-instantiate" ''
               light nix-instantiate ${config.nix.package}/bin/nix-instantiate "$@"; exit
             '')
-            # its drvs instantiated under the lock, then nix-build on them: the same out-links and output paths. --add-root
-            # only silences nix-instantiate's warning (a guest's roots dangle on the host); it prints the roots, a
-            # drv!output for an output not out
             (lane "nix-build" "${config.nix.package}/bin/nix-build" ''
-              inst=() flags=()
-              for ((i = 1; i <= $#; i++)); do
-                j=$((i + 1)) k=$((i + 2))
-                # a value missing: nix-build's own refusal
-                case ''${!i} in
-                  -A | --attr | -I | --include | -o | --out-link | -j | --max-jobs | --cores) [ "$j" -le $# ] || exec ${config.nix.package}/bin/nix-build "$@" ;;&
-                  --arg | --argstr | --option) [ "$k" -le $# ] || exec ${config.nix.package}/bin/nix-build "$@" ;;&
-                  -A | --attr | -I | --include) inst+=("''${!i}" "''${!j:-}"); i=$j ;;
-                  --arg | --argstr) inst+=("''${!i}" "''${!j:-}" "''${!k:-}"); i=$k ;;
-                  --option) inst+=("''${!i}" "''${!j:-}" "''${!k:-}"); flags+=("''${!i}" "''${!j:-}" "''${!k:-}"); i=$k ;;
-                  -o | --out-link | -j | --max-jobs | --cores) flags+=("''${!i}" "''${!j:-}"); i=$j ;;
-                  -E | --expr | --show-trace | --impure) inst+=("''${!i}") ;;
-                  --no-out-link | -Q | --no-build-output | -K | --keep-failed | -k | --keep-going | -L | --print-build-logs | --dry-run) flags+=("''${!i}") ;;
-                  # a drv, or a link to one, nix-build builds as it is
-                  -* | *.drv | *.drv!*) exec ${config.nix.package}/bin/nix-build "$@" ;;
-                  *) [[ $(${pkgs.coreutils}/bin/readlink -f -- "''${!i}") != /nix/store/*.drv ]] || exec ${config.nix.package}/bin/nix-build "$@"; inst+=("''${!i}") ;;
-                esac
-              done
-              roots=$(${pkgs.coreutils}/bin/mktemp -d) || exit
-              trap '${pkgs.coreutils}/bin/rm -rf "$roots"' EXIT
-              out=$(light nix-build-instantiate ${config.nix.package}/bin/nix-instantiate --add-root "$roots/drv" "''${inst[@]}") || exit
-              [ -n "$out" ] || exit 0
-              drvs=()
-              while IFS= read -r p; do
-                o=
-                case $p in *!*) o=!''${p##*!} p=''${p%!*} ;; esac
-                drvs+=("$(${pkgs.coreutils}/bin/readlink -f "$p")$o")
-              done <<<"$out"
-              ${config.nix.package}/bin/nix-build "''${flags[@]}" "''${drvs[@]}"
-              exit
+              light nix-build ${config.nix.package}/bin/nix-build "$@"; exit
             '')
-            # devenv evaluates in-process and caches it: under the lock its eval, or a warm `shell -- true` for a
-            # command that runs a task or a shell, whose shell then evaluates from that cache. No warm-up while the stamp
-            # matches what devenv's cache keys on: the files its last evaluation read (.devenv/input-paths.txt, its
-            # direnv watch list: devenv.nix, .yaml, .lock, the local overrides and every file they import), the env
-            # vars it read (eval_env_input in its db, and those this repo's cache holds), the db itself (a deleted or
-            # recreated one is cold) and devenv. A key that moved during the warm-up, a missing list or db or a failed
-            # warm-up writes no stamp, so the next call warms up again.
             (lane "devenv" devenv ''
               warm_key() {
                 local f v db=$1/nix-eval-cache.db files=()
@@ -342,25 +274,16 @@ in
               esac
             '')
           ];
-          # Not a cargo lane: in a devenv shell cargo is the profile's, ahead of this PATH, and every cargo reads this.
-          # About a GiB a rustc: a slot compiles within its reserve, and the reserves fit the shared slice (#827). A
-          # best effort (`-j` overrides it); the slice's MemoryMax stays the limit. Logins read sessionVariables; the
-          # runner's steps are transient systemd-run units with a filtered environment, which get the manager's
-          # DefaultEnvironment (not globalEnvironment: that is only the declared units' Environment=).
           environment.sessionVariables.CARGO_BUILD_JOBS = cargoJobs;
           systemd.settings.Manager.DefaultEnvironment = "CARGO_BUILD_JOBS=${cargoJobs}";
-          # A slot runs task text: none of the host user's groups (wheel, kvm, input) and no sudo, whose setuid
-          # wrapper is host root's in a slot without privateUsers. mkForce: core/users.nix and rootInGuest add them.
           users.users.${dev.user}.extraGroups = lib.mkForce [ ];
           security.sudo.enable = false;
         }
       )
     ];
 
-    # over-reservation is the core's assertion (pool.memory), slots included
     assertions = [
       {
-        # a host's own forced instances may drop the slots
         assertion = lib.all (i: !lib.elem "id_ed25519" i.credentials && i.egress.github.repos != [ ]) (
           lib.attrValues (
             lib.getAttrs (lib.intersectLists slotNames (lib.attrNames dev.instances)) dev.instances
@@ -374,7 +297,7 @@ in
       }
       {
         assertion = collisions == [ ];
-        message = "homelab.execPool: ${lib.concatStringsSep ", " collisions} is a pool slot's name, also declared in sam.workers.instances or retired.";
+        message = "homelab.execPool: ${lib.concatStringsSep ", " collisions} is a pool slot's name, also declared in services.devEnvironments.instances or retired.";
       }
     ];
   };

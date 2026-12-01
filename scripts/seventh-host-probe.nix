@@ -103,8 +103,11 @@ in
 
   fleet = {
     hosts = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) c.sam.fleet.hosts;
-    lokiFrom = c.sam.fleet.loki.from;
-    lokiPort = c.sam.fleet.loki.port;
+    lokiFrom = c.sam.fleet.listeners.loki.from;
+    lokiPort = c.sam.fleet.listeners.loki.port;
+    storeCachePorts = lib.mapAttrs' (
+      n: l: lib.nameValuePair (lib.removePrefix "store-cache-" n) l.port
+    ) (lib.filterAttrs (n: _: lib.hasPrefix "store-cache-" n) c.sam.fleet.listeners);
   };
   deployNodes = lib.mapAttrs (_: n: {
     inherit (n) hostname;

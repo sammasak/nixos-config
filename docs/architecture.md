@@ -20,7 +20,6 @@
 - `journal-collector-check.nix`: `alloy validate` on the config black-pi's journal collector renders (an aarch64 host is only evaluated)
 - `llm-bench.nix`: the local-inference benchmark package and its `gpu-telemetry-exporter` and `llm-bench-scorecard` checks
 - `monitoring-check.nix`: black-pi's promtool, amtool and blackbox config checks seeded onto an x86 host, plus the per-host rule test
-- `app-manifest-check.nix`: the `app-manifest` check, app manifest admission and its edge-site and scrape rendering (`lib/app-manifest`, no host imports it) over its fixtures against the fleet's facts, the rendering compared with golden files and checked by caddy and promtool; see `docs/app-manifest.md`
 - `shipping-check.nix`: the shipping rules and dashboard against the metric names emitted or recorded, and promtool alert tests
 - `deploy.nix`: deploy-rs push targets, one node per hosts table entry
 - `hosts.nix`: the hosts table (roles, `hostDir`, `deploy.hostname`, `deploy.remoteBuild`)
@@ -99,8 +98,8 @@ The nspawn workers run in this entry as in the default boot.
 does not import that module is headless. Fonts, GUI packages, desktop services
 and the Home Manager desktop imports all key off it. Do not gate new
 desktop-only config on `programs.niri.enable` — that ties it to one
-compositor. Stylix is the exception: it comes with `base`, so a headless host
-is themed unless its role turns it off, which `runtime-host` (with an assertion) and `rf-lab` do.
+compositor. Stylix comes with `base` and follows `sam.desktop.enable` too, so a headless host
+is unthemed; `runtime-host` asserts it.
 
 ### Profile System (`sam.profile`)
 
@@ -120,7 +119,7 @@ Sibling options, outside the profile:
 - `sam.thermal.*` — fan/CPU thermal policy, see `modules/hardware/thermal.nix`
 - `sam.hostSecrets.enable` (bool) — per-machine operator credentials, see `modules/core/sops.nix`
 - `sam.cliTools.factum.enable`, `sam.cliTools.nixAudit.enable` (bool, default false): CLI tools in the user's Home Manager profile (factum on lenovo; nixAudit on lenovo and by the runtime-host role); outside the profile because a developer environment's guest copies its host's profile
-- `sam.fleet` (read-only, set in `modules/core/fleet.nix`): LAN facts more than one module reads, `hosts.<hostName>.address` and `gateway` (IPv4), per host `extraAddresses` (other NIC addresses, for source-scoped rules), `sleeps` (may be off: store caches skip it, alerts expect it), `power` (work-hours window: `mac`, `interface`, `wake`, `off`; `modules/core/power-schedule.nix`) and `gpu` (`"nvidia"`, for its telemetry); fleet-wide `edge`, the hostName that serves `*.sammasak.dev`, `lanCidr`, the trusted LAN subnet of the firewall rules, `deployer`, the hostName whose key `deploy-target.nix` accepts and that refuses developer environments, and `ntfy`/`loki` (`host`, `port`, and the derived `url`) with `pageUrl`, the ntfy topic every failed service pages and the default of each module's page URL; a host that sets it fails evaluation
+- `sam.fleet` (read-only, set in `modules/core/fleet.nix`): LAN facts more than one module reads, `hosts.<hostName>.address` and `gateway` (IPv4), per host `extraAddresses` (other NIC addresses, for source-scoped rules), `sleeps` (may be off: store caches skip it, alerts expect it), `power` (work-hours window: `mac`, `interface`, `wake`, `off`; `modules/core/power-schedule.nix`) and `gpu` (`"nvidia"`, for its telemetry); fleet-wide `edge`, the fleet hostName that serves `*.<domain>`, `domain` (`sammasak.dev`) and `sites`, the names it serves there, `lanCidr`, the trusted LAN subnet of the firewall rules as a CIDR (every address and the gateway asserted inside it, none listed twice), `deployer`, the fleet hostName whose key `deploy-target.nix` accepts and that refuses developer environments, `listeners` (each port one host serves another, `loki` and `edge-metrics` among them: `host`, `port`, `from`, and the derived `url`), and `ntfy` (`host`, `port`, `url`) with `pageUrl`, the ntfy topic every failed service pages and the default of each module's page URL; a host that sets it fails evaluation
 
 Everything this repo defines lives under `sam.*` or `homelab.*` so it is never
 confused with an upstream NixOS option. Which of the two is the Namespace
@@ -129,12 +128,12 @@ Boundary rule in Conventions.
 ### Roles (`modules/roles/`)
 
 Composable role modules assigned per host in `flake-modules/hosts.nix`:
-- **base**: required on every host (enforced by assertion); imports the `modules/core/` baseline (not `laptop`, `wifi`, `always-on`), the deploy-rs target and the native-otel relay
-- **laptop** — laptop-specific overrides
-- **homelab-agent** — always-on fleet host that is not the control host; disables sleep/suspend, ModemManager and Nix trust for the login user
-- **homelab-server** — the control host (lenovo); turns on dns (with TLS), acme, ntfy and the rebuild trigger, and
+- **base**: required on every host (enforced by assertion); imports the `modules/core/` baseline (not `wifi`; `no-suspend`, `hang-watchdog` and `hardware/thermal.nix` are off until a role sets `sam.noSuspend.enable`, `sam.hangWatchdog.enable` or `sam.thermal.enable`), the deploy-rs target and the native-otel relay
+- **laptop**: laptop power (power-profiles-daemon, upower) and tray; imports `wifi` and turns on the thermal module (`sam.thermal.enable`)
+- **homelab-agent**: never-suspending fleet host that is not the control host; disables sleep/suspend, ModemManager and Nix trust for the login user
+- **homelab-server**: the control host (lenovo); turns on dns (with TLS), acme, ntfy and the rebuild trigger, and
   imports AdGuard Home, tailscale and the alerting watchdog
-- **runtime-host** — headless worker host, msi-ms7758, asus-b460m and acer-swift, running the declared nspawn developer environments
+- **runtime-host**: headless worker host, msi-ms7758, asus-b460m and acer-swift, running the declared nspawn developer environments
   (`sam.workers`, docs/nspawn-workers.md): the run credential, no Stylix outside a
   desktop specialisation, and nix-gc / nix-optimise that wait for a synchronised clock
   (`systemd-time-wait-sync`), never catch up at boot and run one at a time

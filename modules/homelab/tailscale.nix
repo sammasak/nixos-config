@@ -1,5 +1,3 @@
-# Tailscale subnet router: advertising the LAN CIDR is what makes every box on
-# the LAN reachable from outside through a single node.
 {
   config,
   lib,
@@ -8,24 +6,17 @@
 }:
 
 let
-  inherit (lib) escapeShellArgs mkDefault;
+  inherit (lib) escapeShellArg escapeShellArgs;
+  cfg = config.services.tailscale;
+  tailscale = lib.getExe cfg.package;
   authKeyFile = config.sops.secrets."tailscale/authkey".path;
-
-  upFlags = [
-    "--advertise-routes=${config.sam.fleet.lanCidr}"
-    "--accept-routes"
-    "--ssh"
-  ];
 in
 {
-  # ntfy.nix: so the ntfy URL below can read homelab.ntfy.port on hosts that
-  # never import the ntfy module themselves.
-  imports = [
-    ./sops.nix
-    ./ntfy.nix
-  ];
+  imports = [ ./sops.nix ];
 
-  config = {
+  options.homelab.tailscale.enable = lib.mkEnableOption "the Tailscale subnet router advertising the LAN to the tailnet";
+
+  config = lib.mkIf config.homelab.tailscale.enable {
     homelab.secrets.enable = true;
 
     sops.secrets."tailscale/authkey" = {
@@ -37,6 +28,12 @@ in
     services.tailscale = {
       enable = true;
       useRoutingFeatures = "server";
+      openFirewall = true;
+      extraSetFlags = [
+        "--advertise-routes=${config.sam.fleet.lanCidr}"
+        "--accept-routes"
+        "--ssh"
+      ];
     };
 
     systemd.services.tailscale-autoconnect = {
@@ -47,41 +44,25 @@ in
       ];
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
-
-      # Without this, a switch restarts the unit and a dead authkey or pending
-      # re-auth fails the WHOLE activation (exit 4 → the rebuild trigger rolls
-      # back), holding every deploy hostage to tailnet auth state. Unit changes
-      # apply on next boot or a manual `systemctl restart tailscale-autoconnect`
-      # — restart, not start: RemainAfterExit leaves the unit active, and start
-      # on an active unit is a no-op.
       restartIfChanged = false;
 
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        # A wedged tailscaled must not leave this unit stuck in "activating".
         TimeoutStartSec = "5min";
       };
 
       enableStrictShellChecks = true;
       script = ''
-        # Wait for tailscaled's LocalAPI (bounded — see TimeoutStartSec).
-        # --json: the plain form exits 1 while merely logged out, which reads
-        # as "daemon not up" and burns the whole loop before every re-auth.
         for _ in $(seq 1 60); do
-          ${pkgs.tailscale}/bin/tailscale status --json &>/dev/null && break
+          ${tailscale} status --json &>/dev/null && break
           echo "Waiting for tailscaled to start..."
           sleep 2
         done
 
-        # The LocalAPI answers before the control round trip that mints an
-        # AuthURL on node-key expiry; snapshotting too early misses the URL and
-        # the stored key then stomps the pending re-auth. Wait for the backend
-        # to settle, and give NeedsLogin a bounded window to produce its URL —
-        # a never-registered node stays URL-less and falls through to the key.
         state=""; authUrl=""
         for _ in $(seq 1 15); do
-          status="$(${pkgs.tailscale}/bin/tailscale status --json)"
+          status="$(${tailscale} status --json)"
           state="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.BackendState')"
           authUrl="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.AuthURL // ""')"
           case "$state" in
@@ -91,98 +72,45 @@ in
           sleep 1
         done
 
-        upFlags=( ${escapeShellArgs upFlags} )
-        usedAuthKey=""
-
         notify() {
           ${pkgs.curl}/bin/curl -fsS -m 10 -X POST \
             -H "Title: Tailscale auth needs an operator" \
             -H "Tags: warning" -H "Priority: high" \
-            -d "$1" "http://localhost:${toString config.homelab.ntfy.port}/homelab-alerts" || true
+            -d "$1" ${escapeShellArg config.sam.fleet.pageUrl} || true
         }
 
-        # Operator-actionable auth states exit 0: a failed wanted unit is
-        # started (not restarted, so restartIfChanged cannot help) by every
-        # switch, so exiting 1 here fails whole activations (exit 4 → the
-        # rebuild trigger rolls back) until a human re-auths. The page below
-        # and the journal carry the signal instead.
         if [ "$state" = "Running" ]; then
-          echo "Already authenticated. Reapplying preferences..."
+          echo "Already authenticated; tailscaled-set applies the preferences."
+          exit 0
         elif [ -n "$authUrl" ]; then
           echo "Interactive re-auth already pending; not passing the stored authkey." >&2
           echo "Finish the login in a browser: $authUrl" >&2
           notify "${config.networking.hostName}: interactive tailscale re-auth pending: $authUrl"
           exit 0
-        else
-          echo "Authenticating with Tailscale..."
-          upFlags+=( --authkey=file:${authKeyFile} )
-          usedAuthKey=1
         fi
 
-        if ! ${pkgs.tailscale}/bin/tailscale up "''${upFlags[@]}"; then
-          if [ -n "$usedAuthKey" ]; then
-            echo "tailscale up failed (BackendState=$state). The likeliest cause is" >&2
-            echo "that the authkey in ${authKeyFile} has expired, or was" >&2
-            echo "single-use and is already consumed. Mint a fresh key in the" >&2
-            echo "Tailscale admin console, update secrets/homelab/tailscale.yaml," >&2
-            echo "rebuild, then run:" >&2
-            echo "  systemctl restart tailscale-autoconnect" >&2
-            notify "${config.networking.hostName}: tailscale authkey rejected (BackendState=$state); node logged out until re-auth"
-            exit 0
-          else
-            echo "tailscale up failed while reapplying preferences; no authkey was" >&2
-            echo "involved. Inspect 'tailscale status' and 'journalctl -u tailscaled'." >&2
-            exit 1
-          fi
+        echo "Authenticating with Tailscale..."
+        if ! ${tailscale} up --authkey=file:${authKeyFile} ${escapeShellArgs cfg.extraSetFlags}; then
+          echo "tailscale up failed (BackendState=$state). The likeliest cause is" >&2
+          echo "that the authkey in ${authKeyFile} has expired, or was" >&2
+          echo "single-use and is already consumed. Mint a fresh key in the" >&2
+          echo "Tailscale admin console, update secrets/homelab/tailscale.yaml," >&2
+          echo "rebuild, then run:" >&2
+          echo "  systemctl restart tailscale-autoconnect" >&2
+          notify "${config.networking.hostName}: tailscale authkey rejected (BackendState=$state); node logged out until re-auth"
         fi
       '';
     };
 
-    boot.kernel.sysctl = {
-      "net.ipv4.ip_forward" = mkDefault 1;
-      "net.ipv6.conf.all.forwarding" = mkDefault 1;
-    };
+    environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text =
+      lib.generators.toINI { }
+        {
+          Link = {
+            GenericReceiveOffloadUDPForwarding = true;
+            GenericReceiveOffloadList = false;
+          };
+        };
 
-    # Quiets `tailscale up`'s UDP-GRO warning and raises forwarded-traffic
-    # throughput. https://tailscale.com/s/ethtool-config-udp-gro
-    # Always exits 0: a wanted oneshot that fails on a driver quirk would fail
-    # whole activations, exactly like tailscale-autoconnect above.
-    systemd.services.tailscale-gro-tune = {
-      description = "Enable UDP GRO forwarding on the default-route interface";
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      wantedBy = [ "multi-user.target" ];
-
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-
-      enableStrictShellChecks = true;
-      script = ''
-        # route show, not route get: get simulates a packet through the policy
-        # rules, so tailscaled's fwmark rules can void the lookup even while
-        # the default route is live; show reads the main table directly.
-        out="$(${pkgs.iproute2}/bin/ip -o -4 route show default 2>&1)" || true
-        dev="$(printf '%s\n' "$out" \
-          | ${pkgs.gawk}/bin/awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
-        if [ -z "$dev" ]; then
-          echo "no default-route interface found; skipping GRO tuning (ip said: $out)"
-          exit 0
-        fi
-        if ${pkgs.ethtool}/bin/ethtool -K "$dev" rx-udp-gro-forwarding on rx-gro-list off; then
-          echo "GRO forwarding tuned on $dev"
-        else
-          echo "ethtool could not change features on $dev (driver limitation); leaving defaults" >&2
-        fi
-      '';
-    };
-
-    networking.firewall = {
-      trustedInterfaces = [ "tailscale0" ];
-
-      # 41641 is tailscaled's default UDP port.
-      allowedUDPPorts = [ config.services.tailscale.port ];
-    };
+    networking.firewall.trustedInterfaces = [ cfg.interfaceName ];
   };
 }

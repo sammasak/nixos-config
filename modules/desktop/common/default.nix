@@ -1,13 +1,11 @@
-# Shared desktop services (system-wide): xdg portal, thunar file manager, gvfs.
-{ ... }:
-{
-  config = {
-    xdg.portal.enable = true;
-    # Keep pre-1.17 behavior: use the first portal implementation available.
-    xdg.portal.config.common.default = "*";
-
-    programs.thunar.enable = true;
-    programs.xfconf.enable = true;
-    services.gvfs.enable = true;
+_: {
+  xdg.portal = {
+    enable = true;
+    # Sessions other than niri, whose config.niri the nixpkgs module sets, take the first portal found.
+    config.common.default = "*";
   };
+
+  programs.thunar.enable = true;
+  programs.xfconf.enable = true;
+  services.gvfs.enable = true;
 }

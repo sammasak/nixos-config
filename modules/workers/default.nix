@@ -1,5 +1,3 @@
-# The fleet's adapter of the developer environments (core.nix, docs/nspawn-workers.md): `sam.workers.*` names, the
-# fleet's guest modules and credentials, and each instance's workspace in the host's own Herdr.
 {
   config,
   lib,
@@ -15,18 +13,21 @@ let
   user = profile.username;
   inherit (dev.paths) home creds;
   onGithub = i: i.egress.github.repos != [ ];
+  segments = p: lib.filter (s: s != "" && s != ".") (lib.splitString "/" (toString p));
+  sshDir = segments (dirOf dev.paths.clientKey);
+  reachesSshDir =
+    p:
+    let
+      s = segments p;
+    in
+    lib.elem ".." s || lib.lists.hasPrefix s sshDir || lib.lists.hasPrefix sshDir s;
   ownRefs = i: i.egress.github.ownRefs or null != null;
   refsHeld = lib.filter ownRefs (lib.attrValues dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
-  # its own directory: the filter runs as the proxy's user, and node-exporter's shared one is root's
   filterMetrics = "/run/exec-pool-push-filter-metrics";
-  # in the proxy's runtime directory, which no guest binds whole; no instance name starts with a dot
   pushSocket = "/run/dev-env-egress/.push.sock";
-  repoRegex = repos: "(?i:${lib.concatMapStringsSep "|" (lib.escapeRegex) repos})";
-  # the ref updates and a pull request's head are in the body, which Caddy cannot read: every receive-pack, and every
-  # pull request creation on a listed repository, however spelled, goes to the filter, which passes the slot's own
-  # task's on to the push site below
+  repoRegex = repos: "(?i:${lib.concatMapStringsSep "|" lib.escapeRegex repos})";
   filterRoute =
     i:
     lib.optionalString (ownRefs i) (
@@ -59,8 +60,6 @@ let
         ${graphqlRoute i.name}
       ''
     );
-  # GraphQL names no repository in its path: the filter passes one mutation of it, a ready mark of the slot's own
-  # task's pull request, and every other GraphQL call stays refused
   graphqlRoute = slot: ''
     @graphql {
       path /graphql
@@ -72,7 +71,6 @@ let
       }
     }
   '';
-  # The tokens are read at request time from the unit's credential and its private directory.
   githubToken = "${dev.paths.egress.private}/github-token";
   githubRewrite."http://127.0.0.1:${toString dev.egress.github.port}/".insteadOf = [
     "https://github.com/"
@@ -80,16 +78,13 @@ let
     "ssh://git@github.com/"
   ];
   gateway = config.sam.fleet.listeners.gateway-api;
-  # msi's slots reach GitHub through acer's sidecar (sam.fleet.listeners.github-egress): this host holds no token
   ghFleet = config.sam.fleet.listeners.github-egress;
   hostName = config.networking.hostName;
   ghForward = ghFleet.host != hostName && lib.elem hostName ghFleet.from;
   ghServes = ghFleet.host == hostName;
-  # the hosts' own pool files, not their configs, which no host reads; scripts/test-workers-eval.py holds the sum to msi's
   fleetSlots = lib.foldl' (
     n: h: n + (import ../../hosts/${h}/exec-pool.nix).homelab.execPool.slots
   ) 0 ghFleet.from;
-  # msi's slots' Codex through acer's route (sam.fleet.listeners.codex-egress): this host holds no login
   codexFleet = config.sam.fleet.listeners.codex-egress;
   codexForward = codexFleet.host != hostName && lib.elem hostName codexFleet.from;
   codexServes = codexFleet.host == hostName && cfg.codexEgress.serveFleet;
@@ -107,7 +102,6 @@ let
     }
   '';
   oddMatcher = "@odd vars_regexp {http.request.orig_uri} (?i)%(2f|5c|2e|25)|(^|/)\\.\\.?(/|\\?|$)|//|\\\\";
-  # GraphQL names no repository in its path, so it cannot be held to the list: off unless asked for.
   githubSite =
     i:
     let
@@ -185,8 +179,6 @@ let
         respond 403
       }
     '';
-  # black-pi's monitoring APIs for homelab.execPool.monitoring, read only: the query endpoints by path and method
-  # (`read` GET or POST, `get` GET alone), never an admin, write, silence or lifecycle path
   monitoring = {
     prometheus = {
       listener = config.sam.fleet.listeners.prometheus;
@@ -202,7 +194,6 @@ let
       read = null;
       get = "^/api/v2/alerts$";
     };
-    # logcli reads LOKI_ADDR
     loki = {
       listener = config.sam.fleet.listeners.loki;
       port = 4107;
@@ -212,8 +203,11 @@ let
     };
   };
   monitoringFrom = lib.all (m: lib.elem hostName m.listener.from) (lib.attrValues monitoring);
-  # Caddy matches the decoded path and the upstream reads the raw one: an escape, dot segment or doubled slash in the
-  # path is refused. The query string is passed as it is.
+  refuseOddPath = ''
+    @odd vars_regexp {http.request.orig_uri} ^[^?]*(%|//|\\|/\.\.?(/|\?|$))
+    handle @odd {
+      respond 403
+    }'';
   monitoringSite =
     m:
     let
@@ -232,10 +226,7 @@ let
       '';
     in
     ''
-      @odd vars_regexp {http.request.orig_uri} ^[^?]*(%|//|\\|/\.\.?(/|\?|$))
-      handle @odd {
-        respond 403
-      }
+      ${refuseOddPath}
       request_body {
         max_size 1MiB
       }
@@ -268,7 +259,6 @@ let
     }
   '';
   headless = a: i: lib.elem a i.headlessAgents;
-  # the hosts.nix entries with the runtime-host role, by hostName (as ssh-known-hosts.nix reads the table)
   runtimeHosts = lib.sort lib.lessThan (
     lib.mapAttrsToList (name: h: h.hostDir or name) (
       lib.filterAttrs (_: h: lib.elem "runtime-host" h.roles)
@@ -284,8 +274,6 @@ let
       flush_interval -1
     }
   '';
-  # gh keeps the token in hosts.yml (no keyring on the hosts); the proxy takes it from there at each start.
-  # Without one the Claude proxy still starts, and GitHub answers 401.
   githubTokenFromHosts = pkgs.writeShellApplication {
     name = "dev-env-egress-github-token";
     runtimeInputs = [
@@ -302,13 +290,12 @@ let
   };
 
   inherit (cfg.codexEgress) tokens;
-  # The slots' Codex, signed from sam.workers.codexAuthFile (codex-auth.nix) with what was derived from it, read per
-  # request: a ChatGPT login goes to the ChatGPT backend with the client's own token and account id replaced and no
-  # header added that the slot did not send; an API key to api.openai.com. A 429 (the plan's usage limit) is
-  # passed through as it is: Caddy retries no POST.
-  # The built-in provider cannot turn its WebSocket off: 426 sends Codex to HTTP at once (codex-rs core/src/client.rs,
-  # UPGRADE_REQUIRED), where any other refusal costs it five retries first. It fetches no model list with a base_url.
   codexSite = ''
+    ${refuseOddPath}
+    @other not path_regexp ^/v1/
+    handle @other {
+      respond 403
+    }
     @chatgpt file {
       root /
       try_files ${tokens}/account-id
@@ -321,8 +308,6 @@ let
       ${chatgptRoute}
     }
     handle @apikey {
-      @other not path /v1/*
-      respond @other 403
       ${upstream "https://api.openai.com" "Bearer {file.${tokens}/openai-key}"}
     }
     handle {
@@ -331,14 +316,14 @@ let
   '';
   chatgptRoute = ''
     @websocket {
-      path /v1/responses
+      path_regexp ^/v1/responses$
       header Upgrade *
     }
     handle @websocket {
       respond 426
     }
     @responses {
-      path /v1/responses
+      path_regexp ^/v1/responses$
       method POST
     }
     handle @responses {
@@ -363,8 +348,6 @@ let
     }
   '';
 
-  # validate-bash refuses force pushes; a hook skip was refused only by the deny rules a guest drops. Quoted spans
-  # go first, as there, so a mention in a commit message is not a push.
   noVerifyGuard = pkgs.writeShellApplication {
     name = "no-verify-guard";
     runtimeInputs = [
@@ -460,7 +443,9 @@ let
     {
       imports = [
         ../core/system.nix
-        ../core/agent-options.nix
+        ../programs/cli/herdr/options.nix
+        ../programs/cli/claude-code/options.nix
+        ../programs/cli/cli-tools/options.nix
         ../core/agent-assertions.nix
         ../core/users.nix
         ../core/packages.nix
@@ -469,11 +454,6 @@ let
       ]
       ++ cfg.guestModules;
 
-      # The guest evaluates on the host's nixpkgs instance (nixpkgs.pkgs would refuse core/system.nix's nixpkgs.config
-      # and re-instantiate under overlays). A guest-side nixpkgs.overlays or nixpkgs.config is ignored: the assertion
-      # catches overlays; config is the host's core/system.nix.
-      # claude-code guestClaude (the stable channel) in guests only, the first to read
-      # CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS; an assertion below fails once the pinned nixpkgs carries it.
       _module.args.pkgs = lib.mkForce (
         pkgs
         // {
@@ -498,32 +478,41 @@ let
           message = "The pinned nixpkgs carries claude-code ${pkgs.claude-code.version}, at or past the guests' ${guestClaude}: drop the guest claude-code override in modules/workers/default.nix.";
         }
       ];
-      # nativeOtel off: the guest has neither the relay nor its secret; sam.workers.instances.<name>.telemetry is its way in
-      sam.profile = profile // {
-        hostname = devEnvironment.hostName;
-        roles = [ "base" ];
-        pi = false;
-        nativeOtel = false;
+      sam = {
+        profile = profile // {
+          hostname = devEnvironment.hostName;
+          roles = [ "base" ];
+          pi = false;
+          nativeOtel = false;
+        };
+        inherit (config.sam) userConfig;
+        herdr = {
+          worker.enable = true;
+          trustedDirs = map (d: "${home}/${d}") [
+            "claude-code-skills"
+            "knowledge"
+            "nixos-config"
+            ".cache/wt"
+          ];
+        };
       };
-      sam.userConfig = config.sam.userConfig;
 
       environment.systemPackages = [
         pkgs.time
         pkgs.bc
       ];
-      # a pre-push gate runs for minutes with the connection idle, and GitHub drops it
-      programs.ssh.extraConfig = "ServerAliveInterval 15\nServerAliveCountMax 200\n";
-      sam.herdr.worker.enable = true;
-      # Headless, reached over ssh from the host's Herdr: no session server, no firewall behind the veth, no gpg-agent
-      # in front of the ssh key; the weekly repo-sweep would reclaim the agent's own clones.
+      networking.firewall.enable = false;
+      programs = {
+        ssh.extraConfig = "ServerAliveInterval 15\nServerAliveCountMax 200\n";
+        gnupg.agent.enable = lib.mkForce false;
+        dconf.enable = lib.mkForce false;
+      };
       home-manager.users.${user} = {
         systemd.user = {
           services.herdr.Install.WantedBy = lib.mkForce [ ];
           timers.repo-sweep.Install.WantedBy = lib.mkForce [ ];
           timers.nixos-config-flake-update.Install.WantedBy = lib.mkForce [ ];
         };
-        # mkForce []: any Bash deny rule turns the variable below off. The guest is the boundary; force pushes still
-        # meet validate-bash and the pre-push guard; the rest is in docs/nspawn-workers.md, Permissions.
         programs.claude-code.settings.permissions.deny = lib.mkForce [ ];
         programs.claude-code.settings.hooks.PreToolUse = [
           {
@@ -538,25 +527,12 @@ let
           }
         ];
       };
-      programs.gnupg.agent.enable = lib.mkForce false;
-      programs.dconf.enable = lib.mkForce false;
-      networking.firewall.enable = false;
-      sam.herdr.trustedDirs = map (d: "${home}/${d}") [
-        "claude-code-skills"
-        "knowledge"
-        "nixos-config"
-        ".cache/wt"
-      ];
 
       systemd.tmpfiles.rules = [
         "d ${home}/.ssh 0700 ${user} users -"
         "d ${home}/.config 0700 ${user} users -"
-        # where the agent logs friction with the environment (docs/environments-feedback.md)
         "f ${home}/ENV-FEEDBACK.md 0644 ${user} users -"
       ]
-      # the host's credentials bound into this guest, read-only under ${creds}, linked where the host's own tools look
-      # for them: from the bound list itself, so no link can point at a credential the instance does not get
-      ++ lib.optional (bound "id_ed25519") "L+ ${home}/.ssh/id_ed25519 - - - - ${creds}/id_ed25519"
       ++ lib.optionals (bound "gh-hosts.yml") [
         "d ${home}/.config/gh 0700 ${user} users -"
         "L+ ${home}/.config/gh/hosts.yml - - - - ${creds}/gh-hosts.yml"
@@ -564,49 +540,51 @@ let
     };
 
   instanceModule = { config, ... }: {
-    options.egress.github = {
-      repos = mkOption {
-        type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
-        default = [ ];
-        example = [ "sammasak/nixos-config" ];
-        description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; non-empty, the guest holds no GitHub credential.";
+    options = {
+      egress.github = {
+        repos = mkOption {
+          type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
+          default = [ ];
+          example = [ "sammasak/nixos-config" ];
+          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; non-empty, the guest holds no GitHub credential.";
+        };
+        graphql = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Also pass GitHub's GraphQL API, which no repository list can bound; most gh pr and issue commands need it.";
+        };
+        ownRefs = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "/run/exec-pool-runner/pool1/manifest.json";
+          description = "A host file whose JSON `.task.id` names the instance's task: its git pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>` (pkgs/exec-pool-push-filter), and with no such file none. Null, a push may update any ref of a listed repository.";
+        };
       };
-      graphql = mkOption {
+      egress.monitoring = mkOption {
         type = types.bool;
         default = false;
-        description = "Also pass GitHub's GraphQL API, which no repository list can bound; most gh pr and issue commands need it.";
+        description = "Read-only query access to black-pi's Prometheus, Alertmanager and Loki through the host's proxy, which holds the routes to sam.fleet.listeners.{prometheus,alertmanager,loki}; this host must be in each one's `from`.";
       };
-      ownRefs = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        example = "/run/exec-pool-runner/pool1/manifest.json";
-        description = "A host file whose JSON `.task.id` names the instance's task: its git pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>` (pkgs/exec-pool-push-filter), and with no such file none. Null, a push may update any ref of a listed repository.";
+      headlessAgents = mkOption {
+        type = types.listOf (
+          types.enum [
+            "claude"
+            "codex"
+            "pi"
+          ]
+        );
+        default = [ ];
+        description = "Agents something other than the session surface starts in the instance, beside `agent`: each gets the egress route an instance with that `agent` does, and no session.";
       };
-    };
-    options.egress.monitoring = mkOption {
-      type = types.bool;
-      default = false;
-      description = "Read-only query access to black-pi's Prometheus, Alertmanager and Loki through the host's proxy, which holds the routes to sam.fleet.listeners.{prometheus,alertmanager,loki}; this host must be in each one's `from`.";
-    };
-    options.headlessAgents = mkOption {
-      type = types.listOf (
-        types.enum [
-          "claude"
-          "codex"
-          "pi"
-        ]
-      );
-      default = [ ];
-      description = "Agents something other than the session surface starts in the instance, beside `agent`: each gets the egress route an instance with that `agent` does, and no session.";
-    };
-    options.telemetry = mkOption {
-      type = types.bool;
-      default = profile.nativeOtel;
-      defaultText = lib.literalExpression "config.sam.profile.nativeOtel";
-      description = "The guest's Claude Code (sam.claude.telemetry) and Codex export OTLP metrics, and Claude its events, through the proxy to this host's native-otel-relay, which needs sam.profile.nativeOtel here; the guest holds no token. The proxy's X-Otel-Worker stamp names the worker on logs and metric points.";
+      telemetry = mkOption {
+        type = types.bool;
+        default = profile.nativeOtel;
+        defaultText = lib.literalExpression "config.sam.profile.nativeOtel";
+        description = "The guest's Claude Code (sam.claude.telemetry) and Codex export OTLP metrics, and Claude its events, through the proxy to this host's native-otel-relay, which needs sam.profile.nativeOtel here; the guest holds no token. The proxy's X-Otel-Worker stamp names the worker on logs and metric points.";
+      };
     };
     config.credentials = lib.mkIf (onGithub config) (
-      lib.subtractLists [ "id_ed25519" "gh-hosts.yml" ] (lib.attrNames dev.credentials)
+      lib.remove "gh-hosts.yml" (lib.attrNames dev.credentials)
     );
   };
 in
@@ -615,20 +593,6 @@ in
     ./core.nix
     ./execution-pool.nix
     ./codex-auth.nix
-    (lib.mkAliasOptionModule
-      [ "sam" "workers" "instances" ]
-      [ "services" "devEnvironments" "instances" ]
-    )
-    (lib.mkAliasOptionModule [ "sam" "workers" "retired" ] [ "services" "devEnvironments" "retired" ])
-    (lib.mkAliasOptionModule
-      [ "sam" "workers" "labelPrefix" ]
-      [ "services" "devEnvironments" "prefix" ]
-    )
-    (lib.mkAliasOptionModule [ "sam" "workers" "pool" ] [ "services" "devEnvironments" "pool" ])
-    (lib.mkAliasOptionModule
-      [ "sam" "workers" "jumpHosts" ]
-      [ "services" "devEnvironments" "jumpHosts" ]
-    )
   ];
 
   options.services.devEnvironments.instances = mkOption {
@@ -669,13 +633,11 @@ in
   config = {
     services.devEnvironments = {
       inherit user;
-      # mutableUsers leaves the host's uid undeclared; the first normal user is allocated 1000
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;
       shell = "fish";
       unitPrefix = "worker";
       stateDir = "/var/lib/workers";
       guestModules = [ fleetGuest ];
-      # the LAN's resolver, sam.fleet.public's DNS entry: msi's own resolv.conf can hold only an IPv6 RA server
       nameservers = [
         config.sam.fleet.hosts.${
           (lib.findFirst (
@@ -683,13 +645,7 @@ in
           ) (throw "sam.workers: no DNS host in sam.fleet.public") config.sam.fleet.public).host
         }.address
       ];
-      credentials = {
-        # the host user's own key is also the environment's, for `git push`
-        id_ed25519 = dev.paths.clientKey;
-      }
-      // lib.optionalAttrs (cfg.ghHostsFile != null) {
-        "gh-hosts.yml" = cfg.ghHostsFile;
-      };
+      credentials = lib.optionalAttrs (cfg.ghHostsFile != null) { "gh-hosts.yml" = cfg.ghHostsFile; };
       sessionSurface = {
         name = "herdr";
         script = hook;
@@ -700,10 +656,8 @@ in
         ''
       );
       records = {
-        inherit (config.sam.fleet.loki) url;
-        address = config.sam.fleet.hosts.${config.sam.fleet.loki.host}.address;
-        # metrics/records.json's guest kinds (scripts/test-guest-records.py holds them equal): a guest never deploys,
-        # records deliveries or sweeps the host's trash, so such a line from one is not shipped
+        inherit (config.sam.fleet.listeners.loki) url;
+        address = config.sam.fleet.hosts.${config.sam.fleet.listeners.loki.host}.address;
         kinds = [
           "gate"
           "gate-step"
@@ -717,10 +671,7 @@ in
         ];
         fleet = lib.attrNames config.sam.fleet.hosts;
       };
-      egressInaccessible = [ "/run/secrets.d" ]; # sops-nix: every host secret; the proxy gets its own as a credential
-      # every address, so an early start is no bind failure: the firewall admits only `from` (modules/core/network.nix),
-      # and remote_ip holds the site to it too
-      # the filter's upstream: a receive-pack or pull request it passed, signed here or forwarded to the fleet's sidecar
+      egressInaccessible = [ "/run/secrets.d" ];
       egressSites =
         lib.optionalString (refsHeld != [ ]) ''
           http:// {
@@ -792,7 +743,8 @@ in
         anthropic = {
           for = i: i.agent == "claude" || headless "claude" i;
           site = _: ''
-            @other not path /v1/*
+            ${refuseOddPath}
+            @other not path_regexp ^/v1/
             respond @other 403
             reverse_proxy https://api.anthropic.com {
               header_up Host {upstream_hostport}
@@ -812,7 +764,6 @@ in
             ANTHROPIC_BASE_URL = "http://127.0.0.1:${toString dev.egress.anthropic.port}";
             CLAUDE_CODE_OAUTH_TOKEN = "held-by-the-host";
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
-            # bypassPermissions alone still stops at "Dangerous rm operation": an unattended worker would wait there
             CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1";
           };
         };
@@ -824,7 +775,6 @@ in
               if ownRefs i then
                 lib.removePrefix "\n" (filterRoute i) + "\nhandle {\n" + forwardSite + "}\n"
               else
-                # acer's sidecar passes a ready mark of any task's pull request, which only a slot's filter holds to its own
                 "@graphql path /graphql\nhandle @graphql {\nrespond 403\n}\nhandle {\n" + forwardSite + "}\n"
             else
               githubSite;
@@ -834,16 +784,13 @@ in
           prepare = lib.optional (!ghForward) (lib.getExe githubTokenFromHosts);
           guest.env = {
             GH_TOKEN = "held-by-the-host";
-            # a pool attempt's HOME is its own, empty one: without this gh finds no socket and sends GH_TOKEN to GitHub
             GH_CONFIG_DIR = "${home}/.config/gh";
           };
           guest.config = {
-            # also the system's: a pool attempt's HOME holds no Home Manager files, and its push URL is ssh
             programs.git = {
               enable = true;
               config.url = githubRewrite;
             };
-            # mkForce: the fleet's git sends sammasak's repos to ssh, and git applies only the longest rewrite
             home-manager.users.${user} = {
               programs.git.settings.url = lib.mkForce githubRewrite;
               xdg.configFile."gh/config.yml".text = "http_unix_socket: ${dev.egress.github.socket}\n";
@@ -856,6 +803,9 @@ in
             _:
             if codexForward then
               ''
+                ${refuseOddPath}
+                @other not path_regexp ^/v1/
+                respond @other 403
                 reverse_proxy ${codexFleet.url} {
                   header_up Host {upstream_hostport}
                   header_up -Authorization
@@ -867,10 +817,6 @@ in
           port = 4103;
           missing = "sam.workers: the codex route loads no proxy credential.";
           guest.env.CODEX_API_KEY = "held-by-the-host";
-          # /etc, not ~/.codex: a pool attempt runs Codex in its own, empty HOME. A custom provider, as the built-in
-          # openai one speaks WebSocket to api.openai.com whatever openai_base_url says; no retries, so a 429 is asked
-          # once. The web search tool (/v1/alpha/search) has no route on the ChatGPT backend, and analytics would go
-          # to chatgpt.com unsigned.
           guest.config.environment.etc."codex/config.toml".text = ''
             model_provider = "host-proxy"
             web_search = "disabled"
@@ -889,11 +835,11 @@ in
             enabled = false
           '';
         };
-        # Pi's own route: the gateway holds the provider keys, the proxy the host's project key.
         llm-gateway = {
           for = headless "pi";
           site = _: ''
-            @other not path /v1/*
+            ${refuseOddPath}
+            @other not path_regexp ^/v1/
             respond @other 403
             ${upstream gateway.url "Bearer {file.${dev.paths.egress.credentials}/llm_gateway_pi_key}"}
           '';
@@ -908,7 +854,6 @@ in
               null;
           missing = "sam.workers: a pi instance's calls are signed with the sops secret llm_gateway_pi_key (sam.profile.pi) and go to sam.fleet.listeners.gateway-api, which must admit this host.";
           guest.env = {
-            # a pool attempt's HOME is its own, empty one: without this Pi finds no homelab provider there
             PI_CODING_AGENT_DIR = "${home}/.pi/agent";
             PI_SKIP_VERSION_CHECK = "1";
             PI_TELEMETRY = "0";
@@ -928,8 +873,6 @@ in
                 builtins.toJSON {
                   defaultProvider = "homelab";
                   defaultModel = "auto";
-                  # the 32K `local` model: Pi's default 20000 kept tokens re-prefilled cold after each of 7 compactions
-                  # on asus; with these, 1 (sammasak/paddock asus/ssd-expert-backing, "Pi on the pinned serve")
                   compaction = {
                     reserveTokens = 6144;
                     keepRecentTokens = 8000;
@@ -940,7 +883,6 @@ in
             in
             {
               home.packages = [ pkgs.pi-coding-agent ];
-              # copies, not store links: Pi rewrites its settings
               home.activation.piGateway = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
                 run install -D -m 0644 ${models} "${dev.egress.llm-gateway.guest.env.PI_CODING_AGENT_DIR}/models.json"
                 run install -D -m 0644 ${settings} "${dev.egress.llm-gateway.guest.env.PI_CODING_AGENT_DIR}/settings.json"
@@ -955,11 +897,8 @@ in
         guest.env.${m.env} = "http://127.0.0.1:${toString m.port}";
       }) monitoring
       // {
-        # A path to the host's relay, which adds the token; the guest's Claude and Codex send to the same 127.0.0.1:4319.
         otlp = {
           for = i: i.telemetry;
-          # The exact path: Caddy's path matcher ignores case and merges slashes. The relay keys its rate limit, and
-          # the gateway the worker of logs and metric points, on the stamped header, never the guest's.
           site = i: ''
             @other not {
               method POST
@@ -1011,7 +950,6 @@ in
         };
       })
       (lib.mkIf (refsHeld != [ ]) {
-        # before the filter's first write: node-exporter counts a missing directory as a textfile scrape error
         tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
         services.exec-pool-push-filter = {
           description = "Holds the instances' git pushes to their own task's refs";
@@ -1044,14 +982,11 @@ in
                 )
               )
             } ${filterMetrics}/push-filter.prom";
-            # the proxy's user: each connects to the other's socket, which only its owner may
             User = user;
             RuntimeDirectory = baseNameOf (dirOf filterSocket);
-            # "-": a missing directory loses the count, never the filter and so every slot's push
             ReadWritePaths = [ "-${filterMetrics}" ];
             Restart = "always";
             RestartSec = 2;
-            # unix sockets on the file system only: no network of its own
             PrivateNetwork = true;
             RestrictAddressFamilies = [ "AF_UNIX" ];
             InaccessiblePaths = dev.egressInaccessible ++ [ dev.stateDir ];
@@ -1071,7 +1006,6 @@ in
         };
       })
       (lib.mkIf (!ghForward && lib.any onGithub (lib.attrValues dev.instances)) {
-        # gh rewrites hosts.yml on a login or refresh; the token is read at start
         services.dev-env-egress-gh = {
           serviceConfig.Type = "oneshot";
           enableStrictShellChecks = true;
@@ -1084,7 +1018,6 @@ in
       })
     ];
 
-    # LoadCredential copies the token at start. Not on the secret's presence: that reads sops.secrets, which this defines.
     sops.secrets = lib.mkIf (
       lib.any dev.egress.anthropic.for (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
     ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; };
@@ -1099,61 +1032,62 @@ in
       }
       {
         assertion = dev.jumpHosts != { } -> sameHosts (lib.attrValues dev.jumpHosts);
-        message = "sam.workers.jumpHosts names ${toString (lib.attrValues dev.jumpHosts)}, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the jump host.";
+        message = "services.devEnvironments.jumpHosts names ${toString (lib.attrValues dev.jumpHosts)}, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the jump host.";
       }
     ]
-    ++ lib.optionals (dev.instances != { }) [
-      {
-        # modules/homelab/deploy-target.nix: that key, from that host's address (a guest's traffic leaves by it), is root fleet-wide
-        assertion = profile.hostname != config.sam.fleet.deployer;
-        message = "sam.workers: an instance holds the host user's SSH key, and this host's is the fleet's deploy key.";
-      }
-      {
-        assertion = lib.all (
-          i: !onGithub i || !lib.elem "id_ed25519" i.credentials && !lib.elem "gh-hosts.yml" i.credentials
-        ) (lib.attrValues dev.instances);
-        message = "sam.workers: an instance with egress.github.repos gets neither id_ed25519 nor gh-hosts.yml.";
-      }
-      {
-        assertion = lib.all (i: !(ownRefs i && i.egress.github.graphql)) (lib.attrValues dev.instances);
-        message = "sam.workers: an instance with egress.github.ownRefs opens its pull requests over REST, which the push filter reads; GraphQL's createPullRequest it cannot hold to the task.";
-      }
-      {
-        assertion = lib.all onGithub refsHeld;
-        message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
-      }
-      {
-        assertion = cfg.codexEgress.serveFleet -> cfg.codexAuthFile != null && codexFleet.host == hostName;
-        message = "sam.workers.codexEgress.serveFleet: this host serves sam.fleet.listeners.codex-egress, signed with its own sam.workers.codexAuthFile, so it needs that and to be the listener's host.";
-      }
-      {
-        assertion =
-          lib.any (headless "codex") (lib.attrValues dev.instances)
-          -> codexForward || cfg.codexAuthFile != null;
-        message = "sam.workers: a codex instance's calls are signed from the host user's Codex login in sam.workers.codexAuthFile, which this host does not set.";
-      }
-      {
-        assertion = ghServes -> lib.any onGithub (lib.attrValues dev.instances);
-        message = "sam.workers: this host serves sam.fleet.listeners.github-egress, whose token its proxy loads only for an instance of its own with egress.github.repos (homelab.execPool.repos).";
-      }
-      {
-        assertion = monitoringFrom || !lib.any (i: i.egress.monitoring) (lib.attrValues dev.instances);
-        message = "sam.workers: an instance with egress.monitoring reads black-pi's Prometheus, Alertmanager and Loki from this host's address, which sam.fleet.listeners.{prometheus,alertmanager,loki}.from must each admit.";
-      }
-      {
-        assertion = profile.nativeOtel || !lib.any (i: i.telemetry) (lib.attrValues dev.instances);
-        message = "sam.workers: an instance with telemetry sends through this host's native-otel-relay, which runs only with sam.profile.nativeOtel (and the sops secret native_otlp_auth).";
-      }
-      {
-        assertion = lib.all (
-          i: i.paused || i.telemetry || !config.containers.${i.name}.config.sam.claude.telemetry.enable
-        ) (lib.attrValues dev.instances);
-        message = "sam.workers: a guest module turned on sam.claude.telemetry, which has no relay to send to there; set sam.workers.instances.<name>.telemetry instead.";
-      }
-      {
-        assertion = config.home-manager.users.${user}.systemd.user.services ? herdr;
-        message = "sam.workers: each instance's workspace lives in ${user}'s Herdr user service, which this host's Home Manager does not declare.";
-      }
-    ];
+    ++ lib.optionals (dev.instances != { }) (
+      lib.mapAttrsToList (n: path: {
+        assertion = !reachesSshDir path;
+        message = "sam.workers: services.devEnvironments.credentials.${n} (${path}) is in or above the host user's ~/.ssh, whose keys no instance gets, or has a `..` segment; GitHub goes through egress.github.";
+      }) dev.credentials
+      ++ [
+        {
+          assertion = lib.all (i: !onGithub i || !lib.elem "gh-hosts.yml" i.credentials) (
+            lib.attrValues dev.instances
+          );
+          message = "sam.workers: an instance with egress.github.repos gets no gh-hosts.yml.";
+        }
+        {
+          assertion = lib.all (i: !(ownRefs i && i.egress.github.graphql)) (lib.attrValues dev.instances);
+          message = "sam.workers: an instance with egress.github.ownRefs opens its pull requests over REST, which the push filter reads; GraphQL's createPullRequest it cannot hold to the task.";
+        }
+        {
+          assertion = lib.all onGithub refsHeld;
+          message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
+        }
+        {
+          assertion = cfg.codexEgress.serveFleet -> cfg.codexAuthFile != null && codexFleet.host == hostName;
+          message = "sam.workers.codexEgress.serveFleet: this host serves sam.fleet.listeners.codex-egress, signed with its own sam.workers.codexAuthFile, so it needs that and to be the listener's host.";
+        }
+        {
+          assertion =
+            lib.any (headless "codex") (lib.attrValues dev.instances)
+            -> codexForward || cfg.codexAuthFile != null;
+          message = "sam.workers: a codex instance's calls are signed from the host user's Codex login in sam.workers.codexAuthFile, which this host does not set.";
+        }
+        {
+          assertion = ghServes -> lib.any onGithub (lib.attrValues dev.instances);
+          message = "sam.workers: this host serves sam.fleet.listeners.github-egress, whose token its proxy loads only for an instance of its own with egress.github.repos (homelab.execPool.repos).";
+        }
+        {
+          assertion = monitoringFrom || !lib.any (i: i.egress.monitoring) (lib.attrValues dev.instances);
+          message = "sam.workers: an instance with egress.monitoring reads black-pi's Prometheus, Alertmanager and Loki from this host's address, which sam.fleet.listeners.{prometheus,alertmanager,loki}.from must each admit.";
+        }
+        {
+          assertion = profile.nativeOtel || !lib.any (i: i.telemetry) (lib.attrValues dev.instances);
+          message = "sam.workers: an instance with telemetry sends through this host's native-otel-relay, which runs only with sam.profile.nativeOtel (and the sops secret native_otlp_auth).";
+        }
+        {
+          assertion = lib.all (
+            i: i.paused || i.telemetry || !config.containers.${i.name}.config.sam.claude.telemetry.enable
+          ) (lib.attrValues dev.instances);
+          message = "sam.workers: a guest module turned on sam.claude.telemetry, which has no relay to send to there; set services.devEnvironments.instances.<name>.telemetry instead.";
+        }
+        {
+          assertion = config.home-manager.users.${user}.systemd.user.services ? herdr;
+          message = "sam.workers: each instance's workspace lives in ${user}'s Herdr user service, which this host's Home Manager does not declare.";
+        }
+      ]
+    );
   };
 }

@@ -4,8 +4,8 @@ modules/core/fleet.nix (and every file under modules/homelab/monitoring/rules/te
 port (one allowlisted line, with its reason), ntfy or Loki on a port off its sam.fleet fact fails an assertion, every
 host's rendered firewall admits each sam.fleet listener's port from exactly its callers' addresses and opens nothing
 the listeners and public entries do not list (an open port, an upstream openFirewall, a stray rule and a trusted
-interface each fail evaluation), each listener's service binds its port, the listeners' address:port pairs
-scripts/lint-fleet-pairs.py reads from fleet.nix's text are the evaluated ones, lenovo's sam.herdr.machines and jump
+interface each fail evaluation), each listener's service binds its port, no tracked file names a listener or ntfy by
+its evaluated address:port instead of its inside name <name>.<zone>:<port>, lenovo's sam.herdr.machines and jump
 hosts must be the runtime hosts of flake-modules/hosts.nix: one left out, one the table no longer has, and the table
 with asus-b460m removed each fail evaluation; a collector on a host without a fleet address fails too."""
 import importlib.util
@@ -20,9 +20,14 @@ import gate_probe
 from gate_probe import check, finish
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location("lint_fleet_pairs", ROOT / "scripts" / "lint-fleet-pairs.py")
-lint_fleet_pairs = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(lint_fleet_pairs)
+SERIES_LABELS = "modules/homelab/monitoring/rules/tests/"
+PAIR_ALLOWED = {
+    "docs/records/": "dated records of what was run, as it was run",
+    SERIES_LABELS: "Prometheus series labels: a scrape's instance is its address",
+    "pkgs/platform-record/platform_record.py": "a record must ship with DNS down; its default is held to sam.fleet.listeners.loki.url",
+    "pkgs/scorecard/scorecard.py": "its defaults are held to sam.fleet's urls; scorecard reads with DNS down too",
+}
+LITERAL = re.compile(r"(?<![0-9.])([0-9]{1,3}(?:[.][0-9]{1,3}){3}:[0-9]+)(?![0-9])")
 
 
 P = gate_probe.section("fleet-contract")
@@ -32,9 +37,9 @@ check(sorted(ports) == ["loki", "ntfy"] and all(isinstance(p, int) for p in port
 # (path, port name, text the line must contain) -> why that one line may keep the literal
 ALLOWED = {
     ("pkgs/platform-record/platform_record.py", "loki", 'LOKI_DEFAULT = "http://'):
-        "run from the Justfile without Nix; its default is held to the evaluated sam.fleet.loki.url below",
+        "run from the Justfile without Nix; its default is held to the evaluated sam.fleet.listeners.loki.url below",
     ("pkgs/scorecard/scorecard.py", "loki", 'DEFAULT_LOKI = "http://'):
-        "devenv's nixpkgs has no evaluated fleet; its default is held to sam.fleet.loki.url below",
+        "devenv's nixpkgs has no evaluated fleet; its default is held to sam.fleet.listeners.loki.url below",
 }
 
 
@@ -42,7 +47,7 @@ def literals(files):
     """files: [(path, text)] -> [(path, line number, port name, line)] naming a fleet port outside its definition"""
     found = []
     for path, text in files:
-        if path.startswith(lint_fleet_pairs.SERIES_LABELS):
+        if path.startswith(SERIES_LABELS):
             continue
         for n, line in enumerate(text.splitlines(), 1):
             for name, port in ports.items():
@@ -56,9 +61,10 @@ def literals(files):
     return found
 
 
-tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files"], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
-files = [(p, (ROOT / p).read_text(errors="ignore")) for p in tracked
-         if not p.endswith(".md") and p != "flake.lock" and (ROOT / p).is_file()]
+tracked = [p for p in subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, stdout=subprocess.PIPE,
+                                     text=True).stdout.split("\0") if p]
+every = [(p, (ROOT / p).read_text(errors="ignore")) for p in tracked if (ROOT / p).is_file()]
+files = [(p, t) for p, t in every if not p.endswith(".md") and p != "flake.lock"]
 check(len(files) > 100 and any(p == "modules/core/fleet.nix" for p, _ in files), f"the tracked tree is read ({len(files)} files)")
 defined = [p for p, t in files if p == "modules/core/fleet.nix" for port in ports.values() if f"port = {port};" in t]
 check(len(defined) == 2, "modules/core/fleet.nix defines both ports")
@@ -69,30 +75,46 @@ for (path, name, marker), why in ALLOWED.items():
     check(len(lines) == 1 and marker in lines[0], f"allowlisted {path} names the {name} port on its one marked line only ({why})")
 helper = (ROOT / "pkgs/platform-record/platform_record.py").read_text()
 check(f'LOKI_DEFAULT = "{P["lokiUrl"]}"' in helper,
-      f"platform-record's default Loki is the evaluated sam.fleet.loki.url ({P['lokiUrl']})")
+      f"platform-record's default Loki is the evaluated sam.fleet.listeners.loki.url ({P['lokiUrl']})")
 seeded = literals(files + [("modules/homelab/x.nix", f'  listen = ":{ports["ntfy"]}";'),
                            ("pkgs/platform-record/platform_record.py", f'READY = "http://loki:{ports["loki"]}/ready"'),
-                           (lint_fleet_pairs.SERIES_LABELS + "x.yaml", f'instance="loki.fleet.sammasak.dev:{ports["loki"]}"')])
+                           (SERIES_LABELS + "x.yaml", f'instance="loki.fleet.sammasak.dev:{ports["loki"]}"')])
 check([(p, k) for p, _, k, _ in seeded] == [("modules/homelab/x.nix", "ntfy"), ("pkgs/platform-record/platform_record.py", "loki")],
       f"seeded: a module naming the ntfy port, and a second Loki literal in the allowlisted script, are found, a rule "
       f"test's series label is not ({seeded})")
 
-# the lint-fleet-pairs.py lint scans every tracked file for a listener's address:port on every push, reading the
-# literals from fleet.nix's text; here its parse is held to the evaluated pairs
-evaluated = sorted(P["pairs"], key=lambda p: (p["literal"], p["name"]))
-try:
-    parsed = lint_fleet_pairs.pairs(ROOT)
-except lint_fleet_pairs.Unreadable as e:
-    parsed = str(e)
-check(parsed == evaluated,
-      f"lint-fleet-pairs.py's text parse of fleet.nix yields the evaluated listener pairs ({parsed} vs {evaluated})")
+
+def pair_literals(files, table):
+    """files: [(path, text)] -> [(path, line number, literal, its inside name)]"""
+    found = []
+    for path, text in files:
+        if path == "flake.lock" or path.startswith(tuple(PAIR_ALLOWED)):
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            for m in LITERAL.finditer(line):
+                if m[1] in table:
+                    found.append((path, n, m[1], table[m[1]]))
+    return found
+
+
+table = {}
+for p in sorted(P["pairs"], key=lambda p: p["name"]):
+    table[p["literal"]] = f'{table[p["literal"]]} or {p["name"]}' if p["literal"] in table else p["name"]
+check(len(table) >= 10 and all(".fleet." in n for n in table.values()), f"the evaluated listener pairs are read ({len(table)})")
+named = pair_literals(every, table)
+check(named == [], "no tracked file names a listener by its address:port: "
+      + "; ".join(f"{p}:{n} names {lit}, use its inside name {name}" for p, n, lit, name in named))
+lit = next(iter(table))
+seeded = pair_literals([("docs/x.md", f"curl http://{lit}/ready"), ("docs/records/x.md", f"ran http://{lit}/")], table)
+check([(p, l) for p, _, l, _ in seeded] == [("docs/x.md", lit)],
+      f"seeded: a runbook naming {lit} is found, a dated record is not ({seeded})")
 
 F = P["failing"]
 check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
-check(any("homelab.ntfy.port 2587 is not sam.fleet.ntfy.port" in m for m in F["ntfyPort"]),
-      f"seeded: homelab.ntfy.port = 2587 on lenovo fails ({F['ntfyPort']})")
-check(any("homelab.loki.port 3101 is not sam.fleet.loki.port" in m for m in F["lokiPort"]),
-      f"seeded: homelab.loki.port = 3101 on black-pi fails ({F['lokiPort']})")
+check(any("modules/homelab/edge.nix serves" in m and "but sam.fleet.sites is" in m for m in F["siteUnlisted"]),
+      f"seeded: sam.fleet.sites without herman on acer fails edge.nix ({F['siteUnlisted']})")
+check(any("probeExceptions names ntfy, which sam.fleet.sites does not list" in m for m in F["probeExceptionUnlisted"]),
+      f"seeded: sam.fleet.sites without ntfy on black-pi fails prometheus.nix ({F['probeExceptionUnlisted']})")
 
 # Every host's rendered rules, read here without the Nix check (modules/core/network.nix): per listener port the
 # accepted sources are its callers' addresses, once each; every other accepting line is loopback or a lan public entry.
@@ -101,12 +123,12 @@ L, PUB, FW, ADDR = P["listeners"], P["public"], P["firewall"], P["addresses"]
 scorecard = (ROOT / "pkgs/scorecard/scorecard.py").read_text()
 prometheus = f"http://{ADDR[L['prometheus']['host']][0]}:{L['prometheus']['port']}"
 check(f'DEFAULT_LOKI = "{P["lokiUrl"]}"' in scorecard and f'DEFAULT_PROMETHEUS = "{prometheus}"' in scorecard,
-      f"the scorecard's defaults are the evaluated sam.fleet.loki.url and Prometheus listener "
+      f"the scorecard's defaults are the evaluated sam.fleet.listeners.loki.url and Prometheus listener "
       f"({P['lokiUrl']}, {prometheus})")
 RULE = re.compile(r"^iptables -w -A nixos-fw -s (\S+) -p (tcp|udp) --dport ([0-9]+) -j nixos-fw-accept$")
 INPUT_ACCEPT = re.compile(r"(-j|-g|--jump|--goto)(\s+|=)?(nixos-fw-accept|ACCEPT|\$)|(^|\s)(-g|--goto)(\s|=)|-[AI] +(nixos-fw|INPUT) .*-j +RETURN")
 LOOPBACK = re.compile(r"(^|\s)(-i|--in-interface)\s+lo(\s|$)")
-FORWARD = re.compile(r"-[AI] +(FORWARD|nixos-filter-forward|dev-env-forward)( |$)|-t +(nat|mangle|raw)( |$)")
+FORWARD = re.compile(r"-[AI] +(FORWARD|nixos-filter-forward)( |$)|-t +(nat|mangle|raw)( |$)")
 mine = lambda host: [p for p in PUB if p["host"] in (None, host)]
 check(len(FW) >= 6 and all(fw["enable"] and fw["backend"] == "iptables" for fw in FW.values()),
       f"every host runs the iptables firewall, the backend these checks read ({ {h: fw['backend'] for h, fw in FW.items()} })")
@@ -131,13 +153,14 @@ for host, fw in sorted(FW.items()):
     trusted = [i for i in fw["trustedInterfaces"] if i != "lo" and not any(p["port"] is None and p["interface"] == i for p in mine(host))]
     check(stray == [] and trusted == [], f"{host} opens and trusts only public entries ({opened}, {fw['trustedInterfaces']})")
 
-# AdGuard answers the LAN and the tailnet (tailscale0, trusted) only: its ports are lan entries, rendered from lanCidr
-dns = {(p["port"], p["proto"]): p["lan"] for p in mine("lenovo-21CB001PMX") if p["port"] in (53, 853)}
+# lenovo's firewall admits AdGuard and ntfy from lanCidr and tailscale0 only (lan entries); ntfy's edge site is separate
+dns = {(p["port"], p["proto"]): p["lan"] for p in mine("lenovo-21CB001PMX") if p["port"] in (53, 853, ports["ntfy"])}
 dnsRules = [f"iptables -w -A nixos-fw -s {P['lanCidr']} -p {proto} --dport {port} -j nixos-fw-accept" for port, proto in dns]
-check(dns == {(53, "udp"): True, (853, "tcp"): True}
+check(dns == {(53, "udp"): True, (853, "tcp"): True, (ports["ntfy"], "tcp"): True}
       and all(r in FW["lenovo-21CB001PMX"]["extraCommands"] for r in dnsRules)
+      and ports["ntfy"] not in FW["lenovo-21CB001PMX"]["allowedTCPPorts"]
       and "tailscale0" in FW["lenovo-21CB001PMX"]["trustedInterfaces"],
-      f"lenovo's AdGuard ports admit {P['lanCidr']} and tailscale0 only, no source else ({dns})")
+      f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0 only, no source else; ntfy's edge site is not this rule ({dns})")
 
 # Each serving module takes its port from its listener (or asserts it: store-cache, loki, the gateway's
 # toml), so a new listener is one edit in modules/core/fleet.nix. scripts/gate-probe.nix `bound` reads the ports it
@@ -160,10 +183,20 @@ for seed, host, marker, what in [("openPort", "acer-swift", '"port":9999', "allo
                                  ("trusted", "black-pi", "eth0", "trustedInterfaces = [ eth0 ] on black-pi"),
                                  ("dnsAnySource", "lenovo-21CB001PMX", '"port":53', "AdGuard's 53/udp and 853/tcp to any source on lenovo"),
                                  ("lokiAnySource", "black-pi", f'"port":{ports["loki"]}', "Loki in black-pi's allowedTCPPorts"),
-                                 ("ntfyElsewhere", "msi-ms7758", f'"port":{ports["ntfy"]}', "ntfy on msi, off its public entry's host")]:
+                                 ("ntfyElsewhere", "msi-ms7758", f'--dport {ports["ntfy"]}', "ntfy on msi, off its public entry's host")]:
     check(any(f"{host}'s {OPENS}" in m and marker in m for m in F[seed]), f"seeded: {what} fails ({F[seed]})")
 check(any('"port":853' in m for m in F["dnsAnySource"]), f"seeded: lenovo's 853/tcp to any source is named too ({F['dnsAnySource']})")
-check(any("sam.fleet.loki is served here" in m and "loopback" in m for m in F["lokiLoopback"]),
+check(any("sam.firewall.lanPorts on acer-swift names" in m and '"port":9998' in m for m in F["lanUnlisted"])
+      and any(f"acer-swift's {OPENS}" in m and "--dport 9998" in m for m in F["lanUnlisted"]),
+      f"seeded: sam.firewall.lanPorts = [ 9998 ] on acer, no lan public entry, fails ({F['lanUnlisted']})")
+renderers = sorted(f for f in subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "mkDualBackendFirewall", "--", "*.nix"],
+                                             capture_output=True, text=True, check=True).stdout.split())
+check(renderers == ["lib/firewall.nix", "modules/core/network.nix"],
+      f"only network.nix renders firewall rules; a module opening a lan port sets sam.firewall.lanPorts ({renderers})")
+N = P["ntfy"]
+check(N["options"] == ["enable"] and N["baseUrl"] == f"https://ntfy.{N['domain']}",
+      f"homelab.ntfy declares only enable, no removed-option shim, and lenovo's base-url is the edge site's ({N})")
+check(any("sam.fleet.listeners.loki is served here" in m and "loopback" in m for m in F["lokiLoopback"]),
       f"seeded: black-pi's Loki on loopback fails ({F['lokiLoopback']})")
 check(any("naked-pi has no sam.fleet listener node-exporter-naked-pi" in m for m in F["exporterOffFleet"]),
       f"seeded: node-exporter on naked-pi, which is not a fleet host, fails with node-exporter.nix's message, not an "
@@ -183,7 +216,7 @@ check(sorted(P["machines"]) == runtime and sorted(P["jumpHosts"].values()) == ru
       f"lenovo's machines and jump hosts are the runtime hosts ({P['machines']}, {P['jumpHosts']})")
 check(any("sam.herdr.machines targets acer-swift msi-ms7758, not the runtime hosts" in m for m in F["machineForgotten"]),
       f"seeded: a runtime host left out of sam.herdr.machines fails ({F['machineForgotten']})")
-check(any("sam.workers.jumpHosts names" in m and "old-host" in m for m in F["jumpHostRemoved"]),
+check(any("services.devEnvironments.jumpHosts names" in m and "old-host" in m for m in F["jumpHostRemoved"]),
       f"seeded: a jump host hosts.nix does not have fails ({F['jumpHostRemoved']})")
 
 # The table itself with asus-b460m removed: lenovo still lists it, so both of its assertions fail.
@@ -204,7 +237,7 @@ with tempfile.TemporaryDirectory() as tmp:
                        env=dict(os.environ))
     out = r.stdout + r.stderr
     check(r.returncode == 0 and "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m, not the runtime hosts" in out
-          and "sam.workers.jumpHosts names" in out,
+          and "services.devEnvironments.jumpHosts names" in out,
           f"seeded: asus-b460m removed from hosts.nix fails lenovo's machines and jump-host assertions ({out[-400:]!r})")
 
 finish()

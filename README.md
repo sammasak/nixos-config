@@ -120,7 +120,7 @@ Policy lives in `modules/core/services.nix`, `network.nix` and `users.nix`:
 - Key-only SSH auth (`PasswordAuthentication = false`)
 - No root SSH login (`PermitRootLogin = "no"`)
 - Allowed SSH users are explicit (`AllowUsers = [ username ]`, plus `deploy` on every host from
-  `modules/homelab/deploy-target.nix`, whose key is accepted only from lenovo)
+  `modules/core/deploy-target.nix`, whose key is accepted only from lenovo)
 - SSH firewall policy allows only LAN CIDR + loopback; keys come from `lib/users.nix`
 
 Apply an SSH policy change with `just deploy HOST`: magic rollback should revert a host the
@@ -131,7 +131,7 @@ first.
 
 ## Automation
 
-No host upgrades itself: every host asserts `system.autoUpgrade` off, so it changes only through `just deploy HOST`. By default every host runs garbage collection monthly and optimises the store weekly; the Pis (weekly, 7-day retention, in `modules/hardware/pi-sd-image.nix`) and msi-ms7758 override the GC schedule. The defaults are in `modules/core/automation.nix`.
+No host upgrades itself: every host asserts `system.autoUpgrade` off, so it changes only through `just deploy HOST`. By default every host runs garbage collection monthly and optimises the store weekly; a host with a fleet power window (`sam.fleet.hosts.<host>.power`: msi-ms7758, asus-b460m) does both inside the window on its wake days instead, and the Pis collect weekly with 7-day retention (`modules/hardware/pi-sd-image.nix`). The defaults are in `modules/core/automation.nix`.
 
 ## Adding a New Host
 
@@ -144,7 +144,7 @@ follows), the `just deploy` pattern, its known-hosts key and sops recipient
 Use modules + roles, not ad-hoc host edits.
 
 1. Create a module in `modules/<domain>/<service>.nix`. Most homelab modules are on wherever they are imported
-   (`modules/homelab/monitoring/grafana.nix`); give it an enable option (`mkEnableOption` + `mkIf`) only when a role
+   (`modules/homelab/edge.nix`); give it an enable option (`mkEnableOption` + `mkIf`) only when a role
    or several hosts switch it (`modules/homelab/ntfy.nix`). Copy the one of the same shape.
 2. A port another fleet host calls is a `sam.fleet.listeners` entry in `modules/core/fleet.nix` (host, port, the
    calling hosts in `from`), and the module takes its port from that entry; anything open wider is
@@ -168,7 +168,7 @@ Use modules + roles, not ad-hoc host edits.
 ## Further Reading
 
 - [CLAUDE.md](CLAUDE.md): working rules, secrets scopes, Claude Code / Codex
-  delivery, Comment Policy and conventions.
+  delivery, Comment Ban and conventions.
 - [docs/pi.md](docs/pi.md): the Pi coding agent module (enabled on lenovo and
   acer-swift).
 - [docs/herdr.md](docs/herdr.md): persistent Herdr sessions, agent restore,
