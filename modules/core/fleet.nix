@@ -471,7 +471,8 @@ in
       }
       {
         inherit (ntfy) host port;
-        why = "ntfy for the phone on home Wi-Fi; unauthenticated, scoping it is the owner's call.";
+        lan = true;
+        why = "ntfy, unauthenticated, for the phone on home Wi-Fi; the tailnet reaches it on tailscale0 (ntfy.nix).";
       }
       {
         host = "lenovo-21CB001PMX";
