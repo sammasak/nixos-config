@@ -103,8 +103,8 @@ in
 
   fleet = {
     hosts = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) c.sam.fleet.hosts;
-    lokiFrom = c.sam.fleet.loki.from;
-    lokiPort = c.sam.fleet.loki.port;
+    lokiFrom = c.sam.fleet.listeners.loki.from;
+    lokiPort = c.sam.fleet.listeners.loki.port;
   };
   deployNodes = lib.mapAttrs (_: n: {
     inherit (n) hostname;

@@ -12,7 +12,7 @@
 }:
 let
   cfg = config.homelab.loki;
-  inherit (config.sam.fleet.loki) port;
+  inherit (config.sam.fleet.listeners.loki) port;
   dataDir = config.services.loki.dataDir;
   retentionHours =
     let
@@ -28,8 +28,8 @@ let
   probeHost = if cfg.listenAddress == "0.0.0.0" then "127.0.0.1" else cfg.listenAddress;
   probeBudget = 180;
   unit = config.systemd.services.loki;
-  # the firewall admits sam.fleet.loki's callers here (modules/core/network.nix)
-  served = config.sam.fleet.loki.host == config.networking.hostName;
+  # the firewall admits sam.fleet.listeners.loki's callers here (modules/core/network.nix)
+  served = listeners.loki.host == config.networking.hostName;
   inherit (config.sam.fleet) listeners;
 in
 {
@@ -42,7 +42,7 @@ in
       default = "127.0.0.1";
       description = ''
         IPv4 address of the HTTP API (push and query). gRPC stays on loopback. Any other address is reachable through
-        the firewall's trusted interfaces (tailscale0 where it runs) whatever sam.fleet.loki.from says.
+        the firewall's trusted interfaces (tailscale0 where it runs) whatever sam.fleet.listeners.loki.from says.
       '';
     };
     retention = lib.mkOption {
@@ -60,7 +60,7 @@ in
     assertions = [
       {
         assertion = served -> !lib.hasPrefix "127." cfg.listenAddress;
-        message = "homelab.loki: sam.fleet.loki is served here, but listenAddress ${cfg.listenAddress} is loopback, so nothing the firewall admits can reach Loki.";
+        message = "homelab.loki: sam.fleet.listeners.loki is served here, but listenAddress ${cfg.listenAddress} is loopback, so nothing the firewall admits can reach Loki.";
       }
       {
         assertion = retentionHours >= 24;

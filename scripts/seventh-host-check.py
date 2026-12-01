@@ -146,7 +146,7 @@ def derived(P):
                                           sorted(scraped(pi, "nvidia-gpu"))),
         "AdGuard rewrite (lenovo)": ({"domain": SEED, "answer": ADDR} in lenovo["rewrites"],
                                      [r for r in lenovo["rewrites"] if r["domain"] == SEED]),
-        "Loki caller (sam.fleet.loki.from, black-pi's firewall)": (
+        "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)": (
             SEED in s["fleet"]["lokiFrom"] and s["fleet"]["lokiPort"] in admitted(pi["firewall"], [ADDR]),
             admitted(pi["firewall"], [ADDR])),
         "store-cache caller (each cache's firewall)": (
@@ -301,7 +301,7 @@ check(not derived(gpu_seeded)["no nvidia-gpu target (no gpu)"][0],
 broke = derived(dict(P, **B))
 for name in ["deploy node", "known_hosts pin (every host, loopback on itself)", "node-exporter target (black-pi)",
              "AdGuard rewrite (lenovo)",
-             "Loki caller (sam.fleet.loki.from, black-pi's firewall)", "store-cache caller (each cache's firewall)",
+             "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)", "store-cache caller (each cache's firewall)",
              "edge OTLP source (acer)"]:
     check(not broke[name][0], f"seeded: hard-coded without the seed, {name} fails ({broke[name][1]})")
 # not vacuous: the broken copy's node-exporter job is read and lists the real hosts, only not the seed

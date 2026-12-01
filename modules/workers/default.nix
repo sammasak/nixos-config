@@ -656,8 +656,8 @@ in
         ''
       );
       records = {
-        inherit (config.sam.fleet.loki) url;
-        address = config.sam.fleet.hosts.${config.sam.fleet.loki.host}.address;
+        inherit (config.sam.fleet.listeners.loki) url;
+        address = config.sam.fleet.hosts.${config.sam.fleet.listeners.loki.host}.address;
         kinds = [
           "gate"
           "gate-step"

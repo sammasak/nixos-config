@@ -106,7 +106,7 @@
   "modules/homelab/authentik/blueprints/custom/embedded-outpost.yaml": 3,
   "modules/homelab/backup-metrics.nix": 2,
   "modules/homelab/cluster-watchdog.nix": 6,
-  "modules/homelab/edge.nix": 27,
+  "modules/homelab/edge.nix": 26,
   "modules/homelab/journal-collector.nix": 35,
   "modules/homelab/journal-metrics.nix": 1,
   "modules/homelab/llm-gateway-asus.nix": 6,

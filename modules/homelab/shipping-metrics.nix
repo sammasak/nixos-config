@@ -11,7 +11,8 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) deployer hosts loki;
+  inherit (config.sam.fleet) deployer hosts;
+  inherit (config.sam.fleet.listeners) loki;
   dir = "/var/lib/shipping-metrics";
   user = config.sam.profile.username;
 in
