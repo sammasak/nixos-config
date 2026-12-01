@@ -167,7 +167,7 @@ is the remaining exposure.
 Across hosts, lenovo, acer, msi and asus each serve their store as a
 binary cache (`modules/core/store-cache.nix`, harmonia on port 5000; the `store-cache-<host>`
 listeners in `modules/core/fleet.nix` admit its callers: the other cache hosts and black-pi's probe to an awake cache,
-the store-upload receiver alone to a sleeping one, docs/adr/0069-store-cache-callers.md) and
+the store-upload receiver alone to a sleeping one, docs/adr/0084-store-cache-callers.md) and
 substitute from the always-on ones ahead of cache.nixos.org: what one machine
 built the others download. msi and asus (both `sleeps` in
 `modules/core/fleet.nix`) serve their store while up but nobody substitutes

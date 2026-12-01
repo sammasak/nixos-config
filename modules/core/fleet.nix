@@ -240,7 +240,7 @@ in
                 storeCacheKey = mkOption {
                   type = types.nullOr (types.strMatching "[A-Za-z0-9.-]+-store-1:[A-Za-z0-9+/]{43}=");
                   default = null;
-                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0069-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
+                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0084-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
                 };
                 sunshine = mkOption {
                   type = types.nullOr types.port;
