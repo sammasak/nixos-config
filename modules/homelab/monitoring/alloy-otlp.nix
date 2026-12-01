@@ -57,7 +57,7 @@ in
             "127.0.0.1:${toString config.sam.fleet.otlpPort}"
             (lib.concatMapStringsSep "|" (lib.replaceStrings [ "." ] [ "\\\\." ]) metrics)
             listeners.prometheus.url
-            config.sam.fleet.loki.url
+            config.sam.fleet.listeners.loki.url
             # host.name is kept only for a fleet host, lower-cased as Claude Code reports it; any other becomes "other"
             (lib.concatMapStringsSep "|" lib.toLower (lib.attrNames hosts))
           ]

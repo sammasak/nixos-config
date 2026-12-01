@@ -300,7 +300,7 @@ let
       inherit (acer.homelab.alloy) runFlags;
       config = acer.homelab.alloy.files.otlp;
       loki = "${hosts.lenovo.pkgs.grafana-loki}/bin/loki";
-      lokiUrl = acer.sam.fleet.loki.url;
+      lokiUrl = acer.sam.fleet.listeners.loki.url;
       inherit (acer.sam.fleet) otlpPort;
     };
 
@@ -841,8 +841,8 @@ let
       fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
       ntfyPort = acer.sam.fleet.ntfy.port;
       edgeMetrics = {
-        address = acer.sam.fleet.hosts.${acer.sam.fleet.edgeMetrics.host}.address;
-        inherit (acer.sam.fleet.edgeMetrics) port;
+        address = acer.sam.fleet.hosts.${acer.sam.fleet.listeners.edge-metrics.host}.address;
+        inherit (acer.sam.fleet.listeners.edge-metrics) port;
       };
       # what lenovo's AdGuard answers for the names, and what black-pi's blackbox probes
       rewrites = lenovo.homelab.dns.rewrites;
@@ -1205,10 +1205,10 @@ let
       {
         ports = {
           ntfy = lenovo.sam.fleet.ntfy.port;
-          loki = lenovo.sam.fleet.loki.port;
+          loki = listeners.loki.port;
         };
         # pkgs/platform-record/platform_record.py's default Loki, run without Nix, is checked against this
-        lokiUrl = lenovo.sam.fleet.loki.url;
+        lokiUrl = listeners.loki.url;
         listeners = lib.mapAttrs (_: l: {
           inherit (l)
             host
@@ -1308,7 +1308,7 @@ let
             ]
           );
           lokiAnySource = failing (
-            extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ lenovo.sam.fleet.loki.port ]; } ]
+            extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ listeners.loki.port ]; } ]
           );
           ntfyElsewhere = failing (
             extend "msi-ms7758" [

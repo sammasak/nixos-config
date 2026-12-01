@@ -113,7 +113,7 @@ let
 
   # Loki on black-pi. Baked into the wrappers so non-login shells and timers get it too.
   lokiDefault = ''
-    export PI_OFFLOAD_LOKI_URL="''${PI_OFFLOAD_LOKI_URL:-${osConfig.sam.fleet.loki.url}}"
+    export PI_OFFLOAD_LOKI_URL="''${PI_OFFLOAD_LOKI_URL:-${osConfig.sam.fleet.listeners.loki.url}}"
   '';
 
   piOffload = pkgs.writeShellApplication {

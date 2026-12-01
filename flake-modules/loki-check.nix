@@ -33,7 +33,7 @@ let
     name: c: prefix:
     lib.assertMsg (lib.any (lib.hasPrefix prefix) (failing c)) "loki-check: ${name} passes the assertion ${prefix}";
   lan = seed { homelab.loki.listenAddress = "192.0.2.10"; };
-  # a retention under 24h; loopback on the host sam.fleet.loki names is seeded in the probe (scripts/gate-probe.nix)
+  # a retention under 24h; loopback on the host sam.fleet.listeners.loki names is seeded in the probe (scripts/gate-probe.nix)
   local = seed { homelab.loki.retention = "12h"; };
   # msi serves neither Alertmanager nor Prometheus
   offHost = seed { homelab.loki.ruler.enable = true; };

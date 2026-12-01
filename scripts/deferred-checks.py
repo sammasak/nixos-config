@@ -31,7 +31,7 @@ WRITER = "pkgs/platform-record/platform_record.py"
 
 def default_loki():
     """PLATFORM_LOKI_URL, else pkgs/platform-record/platform_record.py's own default: the one place outside fleet.nix that may
-    name Loki's address (scripts/test-fleet-contract.py holds it to the evaluated sam.fleet.loki.url)."""
+    name Loki's address (scripts/test-fleet-contract.py holds it to the evaluated sam.fleet.listeners.loki.url)."""
     if os.environ.get("PLATFORM_LOKI_URL"):
         return os.environ["PLATFORM_LOKI_URL"]
     m = re.search(r'^LOKI_DEFAULT = "(https?://[^"]+)"$', (ROOT / WRITER).read_text(), re.M)
