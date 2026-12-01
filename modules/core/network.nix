@@ -139,7 +139,7 @@ in
         options = {
           port = lib.mkOption {
             type = lib.types.port;
-            description = "The port.";
+            description = "The port admitted from lanCidr.";
           };
           proto = lib.mkOption {
             type = lib.types.enum [
