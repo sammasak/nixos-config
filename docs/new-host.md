@@ -153,8 +153,9 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
 - the host rows in `README.md` and the fleet size the docs state (`nixos:readability-test`);
 - not checked yet: the hosts `scripts/test-alloy-otlp-sanitizer.sh` feeds the relabel;
 - for a host with the `runtime-host` role:
-  - its store-cache key in `modules/core/store-cache.nix`: the role enables `sam.storeCache`, and evaluation fails
-    while the host has no key there. Generate it on the host first, in a root shell (`sudo -i`), with the commands of
+  - its store-cache key as `storeCacheKey` on its `modules/core/fleet.nix` entry: the role enables `sam.storeCache`,
+    and `modules/core/store-cache.nix` fails evaluation while the host has no key there. The key also derives the
+    `store-cache-<hostName>` listener that admits the other fleet hosts to its port. Generate it on the host first, in a root shell (`sudo -i`), with the commands of
     the `store-cache-key` unit (which then skips: `ConditionPathExists=!.../secret-key`), and copy `public-key`:
 
     ```sh
@@ -164,8 +165,6 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
       chmod 0644 public-key && mv secret-key.new secret-key
     ```
 
-  - its name in `storeCaches` in `modules/core/fleet.nix`, the listener that admits the other fleet hosts to its
-    port 5000: `modules/core/store-cache.nix` fails evaluation while it and `sam.storeCache` disagree;
   - its `sam.herdr.machines` entry and `services.devEnvironments.jumpHosts` name on lenovo: lenovo's evaluation fails while they
     differ from the runtime hosts of `flake-modules/hosts.nix` (and on a host's removal there until they drop it);
   - the `docs/nspawn-workers.md` row (`nixos:known-hosts-test`), its pool columns "not measured yet" until
