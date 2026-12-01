@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """scripts/lint_ratchet.py nix in a scratch repo whose origin/main is its first commit, statix and deadnix real (from
 PATH), each case from that commit: statix and deadnix findings against the base blob (one fewer passes, one more
-fails, a new file needs none), a rename, the hook reading the index, the gate's totals, LINT_RATCHET_UPSTREAM, the
-hook's HEAD fallback without origin/main against the gate's exit 2, a merge committed through the hook, statix or
-deadnix missing from PATH (one line, exit 2), a syntax error, a non-ASCII name, the hook before a first commit, and
-the retired comments mode refused."""
+fails, a new file needs none), a deleted file, a rename, the hook reading the index, the gate's totals,
+LINT_RATCHET_UPSTREAM, the hook's HEAD fallback without origin/main against the gate's exit 2, a merge committed
+through the hook, statix or deadnix missing from PATH (one line, exit 2), a syntax error, a non-ASCII name, the hook
+before a first commit, and the retired comments mode refused."""
 
 import importlib.util
 import os
@@ -108,6 +108,14 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "u.nix").write_text(UNUSED.replace("x = 1", "x = 2"))
     r = lint(repo, "nix", "u.nix", "w.nix")
     expect(r.returncode == 0 and "not checked: w.nix" in r.stdout, f"deadnix, an old finding kept: {r.stderr}")
+
+    case()
+    git(repo, "rm", "-qf", "w.nix")
+    r = lint(repo, "nix")
+    expect(r.returncode == 0, f"a deleted .nix file: {r.returncode} {r.stderr}")
+    git(repo, "commit", "-qm", "drop w.nix")
+    r = lint(repo, "nix", "w.nix", staged=True)
+    expect(r.returncode == 0, f"a deleted .nix file named to the hook: {r.returncode} {r.stderr}")
 
     case()
     git(repo, "mv", "w.nix", "w2.nix")
