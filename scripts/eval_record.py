@@ -15,6 +15,9 @@ may have been garbage collected since: a reader that builds from it must evaluat
 
 A push may also stand on an ancestor (basis): the nearest of the pushed commits not on origin/main whose tree's flake
 show passed, when everything since it only modifies files in UNREAD. Then this tree's flake show is recorded from it.
+A path qualifies for UNREAD when `nix flake show` (import-from-derivation off) never reads it as text: the flake only
+copies it as a path or lists it, so modifying it cannot change whether the show passes; adding, deleting or renaming
+one can (readDir, path references), and is never skipped.
 
 Usage: eval_record.py tree                 this checkout's tree when it is clean, else exit 1
        eval_record.py flake-show           the recorded output kinds of this checkout's tree, else exit 1
@@ -41,8 +44,6 @@ TREE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 DRV = re.compile(r"/nix/store/[0-9a-z]{32}-[^/\s]+\.drv")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 KEEP_DAYS = 30
-# Files `nix flake show` (import-from-derivation off) never reads as text: the flake only copies them as paths or
-# lists them, so modifying one cannot change whether it passes. Adding, deleting or renaming one can (readDir, paths).
 UNREAD = tuple(re.compile(p) for p in (
     r"(?!modules/|hosts/)[^\n]*\.md",
     r"devenv\.nix",

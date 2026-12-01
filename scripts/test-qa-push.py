@@ -477,8 +477,6 @@ with tempfile.TemporaryDirectory() as t:
         (state / f"{tree_rq}.json").write_text(bad)
         case(f"RC a corrupt record ({bad[:20]!r}) is a miss", rq, "FAST")
 
-    # a basis (scripts/eval_record.py basis): the nearest pushed ancestor whose tree's flake show passed, when everything
-    # since it is a modification in place of a file the flake show never reads (UNREAD); else the push eval runs
     odd = {"space": "docs/a b.md", "newline": "docs/x\ny.md", "utf8": os.fsdecode(b"docs/\xff.md")}
     commit({"docs/a.md": "a\n", "scripts/tool.py": "x = 1\n", **{p: "o\n" for p in odd.values()}}, "basis files")
     (repo / "docs/link.md").symlink_to("a.md")
@@ -487,10 +485,10 @@ with tempfile.TemporaryDirectory() as t:
 
     def basis_case(what, act, want, seed_basis=True, rec=None, **extra):
         """A fresh basis commit (its tree's flake show recorded unless seed_basis is false, or rec as given), then act
-        and a commit: the push of that commit is want, and on a skip its cached record names the basis."""
+        and a commit: the push of that commit is want, and on a skip its cached record names the basis. Earlier cases'
+        records are cleared first: one further back would stand or fall on another diff."""
         global nb
         nb += 1
-        # only this case's basis: an earlier case's, further back, would stand or fall on another diff
         shutil.rmtree(state, ignore_errors=True)
         b = commit({"flake.nix": f"basis {nb}\n"}, f"basis {nb}")
         tb = git("rev-parse", "HEAD^{tree}")
