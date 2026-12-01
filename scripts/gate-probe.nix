@@ -724,6 +724,29 @@ let
             }
           ]
         );
+        splitEnable = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                systemd.services.resume-split = {
+                  enable = lib.mkDefault false;
+                  wantedBy = [ "suspend.target" ];
+                  script = "true";
+                };
+                environment.etc.resume-split-script = {
+                  enable = lib.mkDefault false;
+                  target = "systemd/system-sleep/resume-split-script";
+                  text = "true";
+                };
+              }
+            )
+            {
+              systemd.services.resume-split.enable = true;
+              environment.etc.resume-split-script.enable = true;
+            }
+          ]
+        );
         sleepScriptOff = failing (
           extend "msi-ms7758" [
             (

@@ -31,7 +31,7 @@ let
               }
             ];
           in
-          lib.optional (merged.isDefined && merged.mergedValue.enable or true) {
+          lib.optional merged.isDefined {
             inherit key;
             value = merged.mergedValue;
           }
@@ -76,14 +76,27 @@ let
       options.systemd.mounts
       options.systemd.automounts
     ];
+  linkedEtc = lib.filter (key: config.environment.etc.${key}.enable or false) (
+    lib.unique (
+      lib.concatMap (d: lib.attrNames d.value) (
+        outsideNixpkgs options.environment.etc.definitionsWithLocations
+      )
+    )
+  );
   sleepScripts = lib.filter (
-    n: n == "systemd/system-sleep" || lib.hasPrefix "systemd/system-sleep/" n
-  ) (map (e: e.value.target) (definedOutsideNixpkgs options.environment.etc));
+    key:
+    let
+      target = config.environment.etc.${key}.target;
+    in
+    target == "systemd/system-sleep" || lib.hasPrefix "systemd/system-sleep/" target
+  ) linkedEtc;
   resumeCommands = lib.filter (d: d.value != "") (
     outsideNixpkgs options.powerManagement.resumeCommands.definitionsWithLocations
   );
   dead =
-    map (u: u.name) (lib.filter hooksSleep units)
+    map (u: u.name) (
+      lib.filter (u: hooksSleep u && config.systemd.units.${u.name}.enable or true) units
+    )
     ++ map (name: "environment.etc.${name}") sleepScripts
     ++ lib.optional (resumeCommands != [ ]) "powerManagement.resumeCommands";
 in

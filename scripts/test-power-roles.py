@@ -6,9 +6,10 @@ runtime-host) refuses suspend and hibernation in sleep.conf, which implies no hy
 any other host keeps systemd's defaults. Its assertion refuses what a module outside nixpkgs hangs off a sleep target,
 where it would never run: the wantedBy, requiredBy or upheldBy of a service, socket, timer, path, target, slice, mount,
 automount or systemd.units entry, each definition merged on its own through the option's type (mkIf, mkAfter or
-mkMerge on the entry or a field resolve; an entry behind mkIf false or with enable = false is skipped; a mkForce in
-another definition is not applied, so it still fails), a sleep target's wants, requires or upholds, an etc entry whose
-target is a systemd/system-sleep script or the whole directory, and resumeCommands. Each kind is seeded. nixpkgs' own
+mkMerge on the entry or a field resolve; an entry behind mkIf false is skipped; a mkForce in another definition is not
+applied, so it still fails; a unit the system leaves with enable = false is skipped, wherever enable is set), a sleep
+target's wants, requires or upholds, an etc entry defined outside nixpkgs that the system links to a
+systemd/system-sleep target or the whole directory, and resumeCommands. Each kind is seeded. nixpkgs' own
 hooks are not counted, even on a unit a repo module touches (thinkfan-sleep on lenovo), nor is powerDownCommands, which
 also runs at shutdown, nor the [Install] section of a systemd.packages unit, which NixOS does not link.
 
@@ -75,7 +76,8 @@ for seed, unit in [("service", "resume-hook.service"), ("wrappedTimer", "resume-
                    ("mountElementWrapped", "the mount on /run/resume-element"),
                    ("sleepDir", "environment.etc.systemd/system-sleep."), ("targetWants", "suspend.target"),
                    ("sleepScript", "systemd/system-sleep/resume-script"),
-                   ("sleepScriptTarget", "environment.etc.systemd/system-sleep/resume-renamed"),
+                   ("sleepScriptTarget", "environment.etc.resume-renamed"),
+                   ("splitEnable", "resume-split.service"), ("splitEnable", "environment.etc.resume-split-script"),
                    ("resumeCommands", "powerManagement.resumeCommands")]:
     check(any("sam.noSuspend" in m and unit in m for m in S[seed]), f"seeded {seed}: {unit} fails ({S[seed]})")
 for seed, what in [("upstreamHookTouched", "a repo setting on nixpkgs' thinkfan-sleep"),

@@ -12,20 +12,28 @@ defined. The regrade of the unit (#295, comment
 
 ## Decision
 
-The assertion reads, for `systemd.units`, the six named unit kinds, `systemd.mounts`, `systemd.automounts` and
-`environment.etc`, every definition whose file is outside nixpkgs (`modulesPath`), and merges each of its entries
-alone through the option's element type with `lib.modules.mergeDefinitions`, the call `attrsOf` and `listOf` make
-themselves. Each definition is merged on its own: `mkIf`, `mkAfter`, `mkMerge` and `mkDefault` within it, on the
-entry or on a field, resolve as they do in the system, and an entry behind `mkIf false` or with `enable = false` (which
-NixOS does not link) is skipped. Priorities across definitions are not applied: a `mkDefault` sleep edge in one module
-that another overrides with `mkForce [ ]` still fails, which errs toward refusing. One predicate then fails an entry whose wantedBy, requiredBy or upheldBy names a
-sleep target, or a sleep target whose wants, requires or upholds is not empty. `environment.etc` entries whose `target`
-is under `systemd/system-sleep` and a non-empty `powerManagement.resumeCommands` outside nixpkgs fail too.
+The assertion reads, for `systemd.units`, the six named unit kinds, `systemd.mounts` and `systemd.automounts`, every
+definition whose file is outside nixpkgs (`modulesPath`), and merges each of its entries alone through the option's
+element type with `lib.modules.mergeDefinitions`, the call `attrsOf` and `listOf` make themselves. Each definition is
+merged on its own: `mkIf`, `mkAfter`, `mkMerge` and `mkDefault` within it, on the entry or on a field, resolve as they
+do in the system, and an entry behind `mkIf false` is skipped. Priorities across definitions are not applied: a
+`mkDefault` sleep edge in one module that another overrides with `mkForce [ ]` still fails, which errs toward refusing.
 
-nixpkgs' own definitions are not read, so a repo setting on a nixpkgs sleep unit (thinkfan-sleep) does not fail.
+One predicate then fails an entry whose wantedBy, requiredBy or upheldBy names a sleep target, or a sleep target whose
+wants, requires or upholds is not empty, unless the system's merged `systemd.units.<name>.enable` is false: whether a
+unit is linked is read from the system, wherever that `enable` is set, so a module enabling a unit another module
+disabled is still counted.
+
+`environment.etc` entries are read from the system's merged `environment.etc`, by the keys a module outside nixpkgs
+defines: one enabled with its `target` under `systemd/system-sleep` fails, reported by its key. A non-empty
+`powerManagement.resumeCommands` outside nixpkgs fails too.
+
+nixpkgs' own unit definitions are not read, so a repo setting on a nixpkgs sleep unit (thinkfan-sleep) does not
+fail. An etc key a repo module sets on a nixpkgs system-sleep entry does fail, which errs toward refusing.
 
 ## Consequences
 
 Each repo-defined entry of those options is evaluated once more, alone; only its edges and a mount's `where` are
 forced. scripts/test-power-roles.py seeds every kind, an entry behind `mkIf true` with a `mkDefault` path, an etc
-entry renamed through `target`, and entries behind `mkIf false` or disabled that must not fail.
+entry renamed through `target`, a unit and an etc entry disabled in one module and enabled in another (they fail),
+and entries behind `mkIf false` or disabled that must not fail.
