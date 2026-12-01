@@ -89,8 +89,6 @@ check(parsed == evaluated,
 
 F = P["failing"]
 check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
-check(any("The option definition `homelab.ntfy.port' in" in m and "Read sam.fleet.ntfy.port" in m for m in F["ntfyPort"]),
-      f"seeded: homelab.ntfy.port = 2587 on lenovo fails ({F['ntfyPort']})")
 check(any("modules/homelab/edge.nix serves" in m and "but sam.fleet.sites is" in m for m in F["siteUnlisted"]),
       f"seeded: sam.fleet.sites without herman on acer fails edge.nix ({F['siteUnlisted']})")
 check(any("probeExceptions names ntfy, which sam.fleet.sites does not list" in m for m in F["probeExceptionUnlisted"]),
@@ -166,6 +164,16 @@ for seed, host, marker, what in [("openPort", "acer-swift", '"port":9999', "allo
                                  ("ntfyElsewhere", "msi-ms7758", f'--dport {ports["ntfy"]}', "ntfy on msi, off its public entry's host")]:
     check(any(f"{host}'s {OPENS}" in m and marker in m for m in F[seed]), f"seeded: {what} fails ({F[seed]})")
 check(any('"port":853' in m for m in F["dnsAnySource"]), f"seeded: lenovo's 853/tcp to any source is named too ({F['dnsAnySource']})")
+check(any("sam.firewall.lanPorts on acer-swift names" in m and '"port":9998' in m for m in F["lanUnlisted"])
+      and any(f"acer-swift's {OPENS}" in m and "--dport 9998" in m for m in F["lanUnlisted"]),
+      f"seeded: sam.firewall.lanPorts = [ 9998 ] on acer, no lan public entry, fails ({F['lanUnlisted']})")
+renderers = sorted(f for f in subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "mkDualBackendFirewall", "--", "*.nix"],
+                                             capture_output=True, text=True, check=True).stdout.split())
+check(renderers == ["lib/firewall.nix", "modules/core/network.nix"],
+      f"only network.nix renders firewall rules; a module opening a lan port sets sam.firewall.lanPorts ({renderers})")
+N = P["ntfy"]
+check(N["options"] == ["enable"] and N["baseUrl"] == f"https://ntfy.{N['domain']}",
+      f"homelab.ntfy declares only enable, no removed-option shim, and lenovo's base-url is the edge site's ({N})")
 check(any("sam.fleet.listeners.loki is served here" in m and "loopback" in m for m in F["lokiLoopback"]),
       f"seeded: black-pi's Loki on loopback fails ({F['lokiLoopback']})")
 check(any("naked-pi has no sam.fleet listener node-exporter-naked-pi" in m for m in F["exporterOffFleet"]),
