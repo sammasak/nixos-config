@@ -1697,8 +1697,8 @@ fn slot_order(names: &mut [std::ffi::OsString]) {
     });
 }
 
-/// `watched`, but a poll while the scheduled gate holds its marker counts as idle unless it asks to stop: the slot's
-/// evaluations wait the gate out, so both of [`limit`]'s clocks start again from its end, a gate as long as
+/// `watched`, but a poll while the scheduled gate holds its marker counts as idle unless it asks to stop: a step shares
+/// the host with the gate, so both of [`limit`]'s clocks start again from its end, a gate as long as
 /// [`PROGRESS_BOUND`] times the limit included. A step's limit then counts from the gate's end, up to the gate's own.
 fn behind_gate(watched: Watch, held: impl FnOnce() -> bool) -> Watch {
     if watched != Watch::Stop && held() {
