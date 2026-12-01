@@ -27,7 +27,6 @@ let
     }
     model=${lib.escapeShellArg cfg.model}
     source=${lib.escapeShellArg (toString cfg.modelSource)}
-    install -d -m 0755 "$(dirname "$model")"
     if [ ! -e "$model" ]; then
       if [ -z "$source" ] || [ ! -f "$source" ]; then
         echo "paddock: $model is missing and homelab.paddock.modelSource ('$source') is not a file; stage the GGUF" >&2

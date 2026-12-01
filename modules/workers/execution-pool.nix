@@ -1,6 +1,3 @@
-# The execution pool's slots (homelab.execPool, docs/records/execution-pool-contract.md): pool1..poolN, with no
-# agent and no prompt, in the same instances as the named ones, so the core's pool ceiling, reserves, reset and retire
-# apply. The count changes in a reviewed deploy; a task takes a slot and dev-env-reset@<slot> releases it.
 {
   config,
   lib,
@@ -14,7 +11,6 @@ let
   slotNames = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
   lightSlots = lib.drop (cfg.slots - cfg.light.slots) slotNames;
   isLight = n: lib.elem n lightSlots;
-  # names any other module declares in services.devEnvironments.instances
   declaredElsewhere = lib.unique (
     lib.concatMap (d: lib.attrNames d.value) (
       lib.filter (
@@ -23,12 +19,10 @@ let
     )
   );
   collisions = lib.intersectLists slotNames (declaredElsewhere ++ dev.retired);
-  # pool-wait alone on the guests' PATH, not the queue's and runner's binaries
   poolWait = pkgs.runCommand "pool-wait" { } ''
     install -D ${pkgs.callPackage ../../pkgs/exec-pool/package.nix { }}/bin/pool-wait $out/bin/pool-wait
   '';
 
-  # State, closure and limits from the units and the container's conf, not a roster; the slot names are this generation's.
   inventory = pkgs.writeShellApplication {
     name = "worker-pool-inventory";
     runtimeInputs = [
@@ -60,25 +54,20 @@ in
   config = lib.mkIf cfg.enable {
     services.devEnvironments.instances = lib.genAttrs slotNames (n: {
       agent = "none";
-      # each slot's Claude events per worker, for ClaudeCompactionLoop (modules/homelab/monitoring/rules/homelab.yaml)
       telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
       headlessAgents = cfg.agents;
       egress = {
         github.repos = cfg.repos;
-        # the runner's runtime directory (modules/homelab/exec-pool-runner.nix)
         github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
         inherit (cfg) monitoring;
       };
       sessionDock = true;
       rootInGuest = cfg.slot.privateUsers;
-      # a task's fetches never read entries an earlier task in any slot planted
       ownNixCache = true;
-      # each attempt's workspace (pkgs/exec-pool/src/workspace.rs): throwaway, so its checkout never holds the reset
       scratch = [ "attempts" ];
       memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
       cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
     });
-    # only a declared, running slot: a paused or forced-out one would get a unit with a quota and no ExecStart
     systemd.services =
       lib.genAttrs
         (map (n: "container@${n}") (
@@ -88,9 +77,6 @@ in
           serviceConfig.CPUQuota = cfg.light.cpuQuota;
         });
 
-    # A slot's reset runs once per task turn, seconds apart in a session; under systemd's default limit a burst of
-    # refused resets (the runner retries each) fails the unit. A drop-in of the shared template's own instance: a
-    # systemd.services one would also set its PATH.
     systemd.units = lib.genAttrs (map (n: "dev-env-reset@${n}.service") slotNames) (_: {
       overrideStrategy = "asDropin";
       text = ''
@@ -110,9 +96,6 @@ in
           ...
         }:
         let
-          # The slots share one environments.slice: a task's own evaluation takes the light-work lane the push
-          # hook's takes, and never a compile or a program that may take heavy (pool-merge-check: heavy, then light).
-          # A caller already holding its locks sets WORK_LOCKS_HELD=1 (pool_merge_check.py), or it waits on itself.
           lane =
             name: real: text:
             lib.hiPrio (
@@ -153,13 +136,10 @@ in
             );
           nix = lib.getExe config.nix.package;
           devenv = lib.getExe pkgs.devenv;
-          # each task's measured need, which no light slot's reserve covers
           heavyTasks = {
             "nixos:seventh-host-test" = "5.6 GB (its slot's peak, one host's evaluation 4.8 GiB)";
             "nixos:qa" = "the 5.6 GB of nixos:seventh-host-test, one of its gates";
           };
-          # in a light slot of the shared slice one of these is refused at once, not killed by the kernel minutes in,
-          # whatever locks the caller holds; exit 77, not a test's failure
           refusal =
             name:
             lib.optionalString (name == "devenv" && isLight devEnvironment.name) ''
@@ -181,11 +161,7 @@ in
               done
             '';
           record = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
-          # the scheduled gate's worst case, modules/homelab/scheduled-gate.nix's TimeoutStartSec (8 h; held equal by
-          # scripts/test-pool-merge-check.py): a slot waiting less fails its turn with rc 75 while a gate runs
           gateWait = toString (8 * 3600);
-          # the spool the host ships is the guest user's own (scripts/guest-records.py), not the HOME a runner step gets
-          # (an attempt's under attempts/, a session turn's /session/cur/home: pkgs/exec-pool/src/workspace.rs)
           spool = "${config.users.users.${dev.user}.home}/.local/state/platform-records";
           cargoJobs = toString (
             lib.max 1 (dev.instances.${devEnvironment.name}.memory.reserved / 1073741824)
@@ -259,9 +235,6 @@ in
             (lane "nix-instantiate" "${config.nix.package}/bin/nix-instantiate" ''
               light nix-instantiate ${config.nix.package}/bin/nix-instantiate "$@"; exit
             '')
-            # its drvs instantiated under the lock, then nix-build on them: the same out-links and output paths. --add-root
-            # only silences nix-instantiate's warning (a guest's roots dangle on the host); it prints the roots, a
-            # drv!output for an output not out
             (lane "nix-build" "${config.nix.package}/bin/nix-build" ''
               inst=() flags=()
               for ((i = 1; i <= $#; i++)); do
@@ -294,9 +267,6 @@ in
               ${config.nix.package}/bin/nix-build "''${flags[@]}" "''${drvs[@]}"
               exit
             '')
-            # devenv evaluates in-process and caches it: its eval under the lock, or a warm `shell -- true` before a
-            # task or shell, which then reads that cache. A stamp of warm_key (the files, env vars and db its last
-            # evaluation read, devenv) skips the warm-up; a moved key, no list or db, or a failed warm-up writes none.
             (lane "devenv" devenv ''
               warm_key() {
                 local f v db=$1/nix-eval-cache.db files=()
@@ -339,24 +309,16 @@ in
               esac
             '')
           ];
-          # Not a cargo lane: in a devenv shell cargo is the profile's, ahead of this PATH. One job per reserved GiB,
-          # about a rustc's peak, keeps a compile in the slot's reserve; `-j` overrides it, MemoryMax stays the limit.
-          # The runner's systemd-run steps run with a filtered environment, so they read DefaultEnvironment.
           environment.sessionVariables.CARGO_BUILD_JOBS = cargoJobs;
-          # not globalEnvironment: that sets only the declared units' Environment=
           systemd.settings.Manager.DefaultEnvironment = "CARGO_BUILD_JOBS=${cargoJobs}";
-          # A slot runs task text: none of the host user's groups (wheel, kvm, input) and no sudo, whose setuid
-          # wrapper is host root's in a slot without privateUsers. mkForce: core/users.nix and rootInGuest add them.
           users.users.${dev.user}.extraGroups = lib.mkForce [ ];
           security.sudo.enable = false;
         }
       )
     ];
 
-    # over-reservation is the core's assertion (pool.memory), slots included
     assertions = [
       {
-        # a host's own forced instances may drop the slots
         assertion = lib.all (i: !lib.elem "id_ed25519" i.credentials && i.egress.github.repos != [ ]) (
           lib.attrValues (
             lib.getAttrs (lib.intersectLists slotNames (lib.attrNames dev.instances)) dev.instances

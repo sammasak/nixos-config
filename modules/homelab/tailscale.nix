@@ -8,7 +8,7 @@
 }:
 
 let
-  inherit (lib) escapeShellArg escapeShellArgs mkDefault;
+  inherit (lib) escapeShellArg escapeShellArgs;
   authKeyFile = config.sops.secrets."tailscale/authkey".path;
 
   upFlags = [
@@ -131,11 +131,6 @@ in
           fi
         fi
       '';
-    };
-
-    boot.kernel.sysctl = {
-      "net.ipv4.ip_forward" = mkDefault 1;
-      "net.ipv6.conf.all.forwarding" = mkDefault 1;
     };
 
     # Quiets `tailscale up`'s UDP-GRO warning and raises forwarded-traffic
