@@ -474,17 +474,17 @@
     "paddock-serve": {
       "flake": false,
       "locked": {
-        "lastModified": 1795620819,
-        "narHash": "sha256-cPBb06Q0yCp2u0M3AwprOOrlN9nBQ4PRqR6bDFZNHNM=",
-        "ref": "asus/ssd-expert-backing",
-        "rev": "11d7253b8921884d62fa27cbc4d2dbb8864ec4ef",
-        "revCount": 180,
+        "lastModified": 1796124063,
+        "narHash": "sha256-GwCFzip/BgqOi57qy0g1to1vEJCxK0RpZMZ50+1n540=",
+        "ref": "integrate/t2-stack",
+        "rev": "d7ce40f5c9a645d2098294ffd05746cd7fa0e8f4",
+        "revCount": 319,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
-        "ref": "asus/ssd-expert-backing",
-        "rev": "11d7253b8921884d62fa27cbc4d2dbb8864ec4ef",
+        "ref": "integrate/t2-stack",
+        "rev": "d7ce40f5c9a645d2098294ffd05746cd7fa0e8f4",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
