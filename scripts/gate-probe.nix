@@ -128,7 +128,17 @@ let
       nix = (hm lenovo).xdg.configFile."nvim/nix.lua".text;
     };
 
-    native-otel-relay.helper = lenovo.systemd.services.native-otel-relay.serviceConfig.ExecStartPre;
+    native-otel-relay =
+      let
+        s = lenovo.systemd.services.native-otel-relay.serviceConfig;
+      in
+      {
+        execStart = s.ExecStart;
+        execStartPre = s.ExecStartPre or null;
+        loadCredential = s.LoadCredential;
+        runtimeDirectory = s.RuntimeDirectory;
+        authTemplate = lenovo.sops.templates."native-otel-relay-auth.conf".content or null;
+      };
 
     claude-settings = { inherit (claudeOf lenovo) home-files package; };
 
@@ -935,6 +945,7 @@ let
       dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
       links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
       oneshot = lenovo.systemd.services ? tailscale-gro-tune;
+      systemdVersion = lenovo.systemd.package.version;
     };
 
     # scripts/test-shunt-metrics.py: lenovo and acer (with its guests) run it, msi imports it off; context discarded
