@@ -955,8 +955,11 @@ def check_activation():
             rc2, tree2, err2 = run("fresh")
             check(rc2 == 0 and tree2 == tree, f"a second activation changes nothing and exits 0 (rc {rc2}, {err2.strip()[-300:]})")
             flocks = re.findall(r"\S*/bin/flock [^\n]*", texts["fresh"]["text"])
-            holder = subprocess.Popen([flocks[0].split()[0], "-n", str(state / "files/.prepare.lock"), "sleep", "3"]) if len(flocks) == 1 else None
-            time.sleep(1)
+            lock = str(state / "files/.prepare.lock")
+            holder = subprocess.Popen([flocks[0].split()[0], lock, "sleep", "3"]) if len(flocks) == 1 else None
+            deadline = time.monotonic() + 30
+            while holder and time.monotonic() < deadline and subprocess.run([flocks[0].split()[0], "-n", lock, "true"]).returncode == 0:
+                time.sleep(0.1)
             began = time.monotonic()
             rc2, tree2, err2 = run("fresh") if holder else (None, {}, "")
             waited = time.monotonic() - began
