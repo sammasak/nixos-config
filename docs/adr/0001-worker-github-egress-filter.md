@@ -17,8 +17,7 @@ a pull request's head travel in the request body, which Caddy cannot read, and G
   filter's first write: a missing one is a textfile scrape error; one lost at runtime loses the count, never the push.
 - msi's slots reach GitHub through acer's sidecar (sam.fleet.listeners.github-egress): msi holds no token.
 - gh keeps the token in hosts.yml (no keyring on the hosts); the proxy reads it at each start, as gh rewrites the file
-  on a login or refresh. Without one the Claude proxy still starts and GitHub answers 401. LoadCredential is not keyed
-  on the secret's presence: that would read sops.secrets, which this module defines.
+  on a login or refresh. Without one the Claude proxy still starts and GitHub answers 401.
 - A pool attempt's HOME is its own and empty: gh is pointed at the socket (else it sends GH_TOKEN to GitHub), the git
   config is the system's, and a mkForce wins over the fleet's ssh rewrite, as git applies only the longest one.
 
