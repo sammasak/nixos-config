@@ -590,6 +590,8 @@ let
         fish
         bash
         caddy
+        git
+        findutils
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
