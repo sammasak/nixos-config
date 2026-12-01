@@ -228,10 +228,10 @@ fn an_agent_on_github_is_told_the_rest_calls_for_its_own_pull_request() {
         "post that text unchanged with the comment call above",
         "until a 9 or more on the current head; after three rounds below 9, stop and report the open findings",
         "when the diff adds or changes a parser, flag handling or a module option, a table of the shapes you tried",
-        "at least an empty value, a wrong type, a value at the edge of the accepted form and, where a file is read, a path that is not UTF-8 or holds a newline",
-        "each row backed by a test or a command with its output",
+        "at least an empty value, a wrong type, the smallest and largest accepted value and, where a file is read, a path that is not UTF-8 or holds a newline",
+        "each row backed by a test or a command with its output; otherwise one line saying the diff adds none",
         "grep the repository's docs, READMEs, trackers and the pull request body for every option, file and command name the diff adds, renames or removes",
-        "list what you updated, or that none named it",
+        "list what you updated, or that none named it; then read each comment and doc line about the code you changed against what it now does",
         "every sibling call site",
         "Run the task's acceptance check and put its command and output in the body",
     ] {
