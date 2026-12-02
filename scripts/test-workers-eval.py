@@ -2047,8 +2047,9 @@ def check_shipper():
     check(cfg.get("hosts") == ["acer-swift", "asus-b460m", "black-pi", "lenovo", "msi-ms7758", "naked-pi"]
           and all(re.fullmatch(r"[a-z][a-z0-9-]{0,62}", h) for h in cfg.get("hosts", ["X"]))
           and set(cfg.get("stages", {}).values()) == {"dry-run"} and len(cfg.get("stages", {})) == 7
-          and cfg.get("repos") and cfg.get("sweepSecs") == 60 and cfg.get("maxRounds") == 3,
-          f"its config names the flake's hosts as parity prints them, every stage dry-run by default ({cfg})")
+          and cfg.get("repos") and cfg.get("sweepSecs") == 60 and cfg.get("maxRounds") == 3
+          and cfg.get("refill") == {"label": "agent:pool-ready", "epics": [], "sessionsPerHost": {}, "basePriority": 10},
+          f"its config names the flake's hosts as parity prints them, every stage dry-run and refill with no epic by default ({cfg})")
     off = [u for u in got.get("off", []) if u.get("name") == "exec_pool_shipper"]
     check(off != [] and all(u.get("ensureClauses", {}).get("login") is False for u in off),
           f"with the shipper off, exec_pool_shipper stays NOLOGIN ({off})")

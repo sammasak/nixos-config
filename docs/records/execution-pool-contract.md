@@ -489,7 +489,7 @@ while the writer has an unread message, and a mergeable-unknown ask goes out at 
 Seven stages, each `off`, `dry-run` or `on` (`homelab.execPool.shipper.stages`, default `dry-run`): `evidence`
 (read the pool-evidence block), `sendBack` (evidence, conflict and findings messages), `review` (queue the
 reviewer), `post` (the review comment and the park label), `merge` (merge, and the owed deploys after any merge),
-`close` (the issue, the done label, the writer's cancel) and `refill` (not acted on yet). A `ship_switches` row
+`close` (the issue, the done label, the writer's cancel) and `refill` (start sessions for ready issues, below). A `ship_switches` row
 lowers a stage to `off` or `dry-run` at runtime and never raises it. Its `stage` is the ledger stage, not the option
 name: `evidence_ok`, `sent_back`, `review_queued`, `posted`, `merged`, `issue_closed`, `refill`. `exec_pool_submit`
 may insert one; removing one (`DELETE ... WHERE stage = ...` also needs SELECT, which 0032 does not grant) is for
@@ -497,6 +497,21 @@ the `postgres` superuser until that grant lands.
 `dry-run` records the event it would write, with `dry_run = true`, once, and changes nothing else. A dry-run review
 stage reads the newest `Grade:` comment on the PR head as a stand-in verdict; an action that consumes such a verdict
 runs dry whatever its own stage says.
+
+### Refill
+
+After each sweep `refill` keeps the slots busy with ready work, with no agent in the loop. It wants, for each host
+whose slots were seen in the last five minutes, its `refill.sessionsPerHost` sessions, and starts as many as that
+total exceeds the enrolled writer sessions queued or running. Candidates are the open issues of
+`homelab.execPool.repos` labelled `refill.label` (`agent:pool-ready`) whose body says `Part of #E` for an epic in
+`refill.epics` (the first such line counts), not pull requests and not already enrolled; they go by epic order, then
+issue number. A session's key is `issue-<owner>-<repo>-<N>`, so a second start of one issue is a duplicate, never a
+second session; its priority is `refill.basePriority` plus one per epic after its own, at most 19; its prompt is the
+issue's title and body and the `closes: #N` line its evidence block needs. On a start the shipper enrols it with its
+issue, records a `refill` event and moves the label from ready to `agent:pool-running` (an unknown label write is read
+back and logged). An issue whose body is over 64 KiB is refused, logged once per start of the shipper. A label
+removed between the listing and the start does not stop that start. In dry-run, refill logs what it would start:
+a `ship_events` row needs an enrolled task, which a dry run does not make. No epic configured starts nothing.
 
 ### Credentials
 
