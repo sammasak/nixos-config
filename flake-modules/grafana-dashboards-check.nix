@@ -582,7 +582,7 @@ in
         python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
         # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
         python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
-        # the dev environment hosts' record shipper textfile (modules/workers/core.nix's dev-env-records)
+        # the dev environment hosts' record shipper textfile (modules/workers/core/records.nix's dev-env-records)
         python3 -I ${../scripts/guest-records.py} --list > guest-records.prom
         # lenovo's alert investigation textfile (modules/homelab/alert-investigations.nix)
         ${

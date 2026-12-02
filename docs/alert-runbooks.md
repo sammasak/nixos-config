@@ -561,7 +561,7 @@ the alert's module name it; the report says it is fixed on main, names the pull 
 
 Fires: on a pool host (acer, msi), the slots' session docks (`/var/lib/workers/.sessions/dock/<slot>/cur`, one session
 turn's checkout and home each, made afresh every turn) have held over 70% of the workers' state filesystem for 30
-minutes. `dev-env-sessions-metrics` (`modules/workers/core.nix`) writes the bytes every 15 minutes, with no ids. A dock
+minutes. `dev-env-sessions-metrics` (`modules/workers/core/records.nix`) writes the bytes every 15 minutes, with no ids. A dock
 is removed at its park once the work is on the remote; one kept after a failed park push stays (ExecPoolParkPushFailing).
 First: `sudo du -sh /var/lib/workers/.sessions/dock/*` names the largest; a running turn's build outputs shrink at its
 park.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The host's shipper of guest platform records (scripts/guest-records.py, core.nix's dev-env-records units), run on
+"""The host's shipper of guest platform records (scripts/guest-records.py, core/records.nix's dev-env-records units), run on
 a temp state dir against a fake Loki: each line once, also after the spool is rewritten; labels set by the host
 alone; a line naming a label key, an unknown kind, an oversize or too old line dropped; the per-run cap; a link or
 FIFO anywhere on the spool's path refused; progress kept outside the guest's home. Its allow-list is
@@ -38,6 +38,7 @@ check(len(schema) >= 10 and sorted(kinds) == guest_kinds and not {"deploy", "del
 FLEET = ["acer-swift", "asus-b460m", "black-pi", OWNER_HOST, "msi-ms7758", "naked-pi"]
 
 core = CORE.read_text()
+records = (CORE.parent / "core/records.nix").read_text()
 trash = re.search(r"\n  trashOne = ''\n(.*?)\n  '';\n", core, re.S)
 body = trash.group(1) if trash else ""
 ship = re.search(r'^\s*\S*timeout 30 \S*systemctl start "dev-env-records@\$n\.service" \|\| true$', body, re.M)
@@ -45,7 +46,7 @@ mv = re.search(r'^\s*mv -T --no-copy "\$d/\$n"', body, re.M)
 guard = re.search(r"^\s*if \[\[ ! -L \$d/\$n && -d \$d/\$n \]\]; then$", body, re.M)
 check(bool(ship and mv and guard) and guard.start() < ship.start() < mv.start(),
       "trashOne ships the instance's records (timeout 30, || true) before its rename, inside the not-a-link guard")
-unit = re.search(r"\n  recordsUnit = names: timeout: \{\n(.*?)\n  \};\n", core, re.S)
+unit = re.search(r"\n  recordsUnit = names: timeout: \{\n(.*?)\n  \};\n", records, re.S)
 u = unit.group(1) if unit else ""
 want = ['"-I"', "DynamicUser = true;", 'CapabilityBoundingSet = [ "CAP_DAC_READ_SEARCH" ];',
         'AmbientCapabilities = [ "CAP_DAC_READ_SEARCH" ];', 'IPAddressDeny = "any";',
@@ -302,11 +303,11 @@ check(rc2 == 0 and done[f'{W}{{worker="backlog"}}'] == 0 and again[f'{W}{{worker
       and again[f'{T}{{worker="backlog"}}'] == done[f'{T}{{worker="backlog"}}'] >= part[f'{T}{{worker="backlog"}}'],
       f"a drained instance waits for nothing; a failed run leaves its new line waiting and keeps the last shipped time "
       f"({done}, {again})")
-units = re.search(r"services\.dev-env-records = \{(.*?)\n        \};\n", core, re.S)
+units = re.search(r"services\.dev-env-records = \{(.*?)\n        \};\n", records, re.S)
 units = units.group(1) if units else ""
 check('"--metrics"' in units and 'SupplementaryGroups = [ "dev-env-records-metrics" ];' in units
-      and "--collector.textfile.directory=${recordsMetrics}" in core
-      and '"d ${recordsMetrics} 0775 root dev-env-records-metrics -"' in core,
+      and "--collector.textfile.directory=${recordsMetrics}" in records
+      and '"d ${recordsMetrics} 0775 root dev-env-records-metrics -"' in records,
       "the timer's run writes the textfile into node-exporter's directory for it, through its fixed group alone")
 USAGE = ["homelab_guest_memory_bytes", "homelab_guest_memory_peak_bytes", "homelab_guest_slice_memory_bytes",
          "homelab_guest_slice_memory_max_bytes"]
@@ -315,9 +316,9 @@ check(sorted(subprocess.run([sys.executable, "-I", str(SHIPPER), "--list"], capt
 
 # --usage (#494): host-made kind=usage lines from the container cgroups and confs, never from a guest file
 check("usage" not in kinds, f"usage is not a guest kind: a guest cannot write one ({kinds})")
-uu = re.search(r"\n  usageUnit =\n(.*?)\n  prepareDirs", core, re.S)
+uu = re.search(r"\n  usageUnit =\n(.*?)\nin\n", records, re.S)
 uu = uu.group(1) if uu else ""
-check("recordsUnit names" in uu and '"--usage"' in uu and '"/sys/fs/cgroup/${slice}.slice"' in uu and '"/etc/nixos-containers"' in uu,
+check("recordsUnit names" in uu and '"--usage"' in uu and 'cfg.paths.cgroup' in uu and '"/sys/fs/cgroup/${slice}.slice"' in core and '"/etc/nixos-containers"' in uu,
       "the usage unit is the shipper's own sandbox (recordsUnit), with --usage, the slice's cgroup and the containers' confs")
 check('"${recordsMetrics}/guest-usage.prom"' in uu and 'SupplementaryGroups = [ "dev-env-records-metrics" ];' in uu
       and "ReadWritePaths = [ recordsMetrics ];" in uu,
