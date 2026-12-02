@@ -466,6 +466,76 @@ wrapper above (`start`, `send`, `submit`, `wait`, `status`, `result`).
 - A review of an unreviewed PR head is a one-shot `pool:submit` at that head. A pool task cannot merge; a head graded
   9 or more is reported as ready to merge, and the interactive coordinator session merges it.
 
+## Shipping
+
+The shipper (`exec-pool-shipper`, #1137) takes an enrolled session from its parked turn to a merged pull request
+without a coordinator turn. It runs on the queue host as `exec-pool-shipper.service`
+(`modules/homelab/exec-pool-shipper.nix`, `homelab.execPool.shipper`, off by default). It wakes on the queue's
+`exec_pool_ship` NOTIFY (a park or settle) and every 60 s. On each wake it reads `ship_pending()`, builds a snapshot
+of each session from the queue, the ledger and GitHub, asks `ship::decide` for one action and executes it. Every
+executed action is one `ship_events` row with its `wait_ms`.
+
+### States
+
+A session's `ship_tasks.state` moves `running` → `sent_back` (evidence, conflict or findings sent) or
+`review_queued` → `merge_ready` or `merging` → `merged` → `done`, with `parked` (the last review round failed) and
+`exception` (anything the rule table cannot settle) as the two states that wait for a person. The shipper skips a
+task in `parked`, `exception` or `done`. The rule table is `ship::decide` (first match wins, one test row per rule);
+the daemon adds three rules of its own: a review is posted before the action that follows it, nothing is sent again
+while the writer has an unread message, and a mergeable-unknown ask goes out at most once a minute.
+
+### Stages and modes
+
+Seven stages, each `off`, `dry-run` or `on` (`homelab.execPool.shipper.stages`, default `dry-run`): `evidence`
+(read the pool-evidence block), `sendBack` (evidence, conflict and findings messages), `review` (queue the
+reviewer), `post` (the review comment and the park label), `merge` (merge, and the owed deploys after any merge),
+`close` (the issue, the done label, the writer's cancel) and `refill` (not acted on yet). A `ship_switches` row
+lowers a stage to `off` or `dry-run` at runtime and never raises it. Its `stage` is the ledger stage, not the option
+name: `evidence_ok`, `sent_back`, `review_queued`, `posted`, `merged`, `issue_closed`, `refill`. `exec_pool_submit`
+may insert one; removing one (`DELETE ... WHERE stage = ...` also needs SELECT, which 0032 does not grant) is for
+the `postgres` superuser until that grant lands.
+`dry-run` records the event it would write, with `dry_run = true`, once, and changes nothing else. A dry-run review
+stage reads the newest `Grade:` comment on the PR head as a stand-in verdict; an action that consumes such a verdict
+runs dry whatever its own stage says.
+
+### Credentials
+
+The shipper logs in to the queue as `exec_pool_shipper` by peer, as the system user `exec-pool-shipper`; the role is
+NOLOGIN while the shipper is off. Migration 0032 grants it reading the queue and writing the ship tables; its
+membership in `exec_pool_submit` (send, cancel, submit) comes from the queue module's `postgresql-setup` step. GitHub
+is reached with the token in `sam.workers.ghHostsFile`, passed as the unit credential `gh-hosts.yml` and to `gh` in
+`GH_TOKEN` only, on `homelab.execPool.repos` only. A `hosts.yml` with no `github.com` token makes the `post`, `merge`
+and `close` stages run dry, with one exception recorded per start; a missing file fails the unit before the daemon
+starts. A refreshed token is read at the next restart. A config the daemon refuses exits 78, which the unit does not
+restart. Issue #1172 adds the two grants the coordinator's clears below still lack.
+
+### Merge is the owner's
+
+A live `merge` stage is a new privileged remote action: the host merges with its own token. It stays `dry-run` until
+the owner turns it on for a host. While it is not on, a passing head becomes `merge_ready` with an exception record
+`merge_ready PR <n> head <sha>`, and the coordinator merges it as before. The open gate:
+
+```
+Proposed: hosts/acer-swift/configuration.nix `homelab.execPool.shipper = { enable = true; stages.merge = "on"; };`
+needs the owner's decision (new privileged remote action: host-side merge with acer's gh token).
+```
+
+### Reading it
+
+As `exec_pool_submit` on the queue host (`psql -d exec_pool`): `ship_events` for what happened (an `exception` row's
+`detail` says why; `merge_ready PR <n> head <sha>` is a head waiting for its merge), and `ship_owed WHERE cleared_at
+IS NULL` for the deploys a merge left owed, one row per moved host. The coordinator deploys those. Clearing one
+(`Store::ship_clear_owed`) is an UPDATE, which 0032 grants the shipper and not `exec_pool_submit`: until a grant
+lands, a cleared row is set by the `postgres` superuser.
+
+### Restarts
+
+ADR 0037 keeps runner units from restarting mid-run because a run's effects outlive its process. The shipper has
+no such run: each action is either one database transaction (a send, a review submission, an owed record, a state
+change) or a GitHub call that is reconciled by reading GitHub before it is made again (the review marker, the
+pull request's `merged`, the issue's state). A restart between a GitHub write and its ledger row repeats nothing,
+so the unit restarts on failure after 10 s.
+
 ## Phase gates (detail in #646)
 
 - **v0.1 local reuse:** one opt-in host, N declared slots (#650), a durable queue (#651), a runner (#652) and
