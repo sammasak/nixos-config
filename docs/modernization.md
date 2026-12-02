@@ -93,7 +93,7 @@ same comment.
    to 2.
 
 The instrument fix (the owner's rubric of 30 Nov, 15:45 CET): a PR's reviewer grades the diff only, never the whole
-unit; each grade names the rubric anchor (the caps below) it applies; and only the independent regrade decides a
+unit; each grade names the rubric anchor (docs/review-rubric.md's caps) it applies; and only the independent regrade decides a
 unit's grade and its DONE. The whole-unit grades PR reviewers gave before the fix (PRs 999, 1000, 1002, 1014, 1016,
 1017, 1020, 1021, 1022, 1029) are provisional and never count: R7, R8 and R10 put units at 5 to 8 that those
 reviewers had given 9. The grade column holds a unit's latest independent grade where one exists, and otherwise its
@@ -101,20 +101,9 @@ latest provisional or inventory grade.
 
 ### Review rubric: caps
 
-The shared rubric (`~/.cache/unit-review-rubric.md` on lenovo, its text in each reviewer's brief) caps a criterion when
-the unit has a listed defect; a reviewer may grade lower, never higher. The caps as the reviews of 30 Nov applied them:
-
-| defect | criterion | cap |
-|---|---|---|
-| a secret exposed past its consumer | correctness | 5 |
-| a path that deletes good state (a backup rotated away, an unowned `rm -rf`) | correctness | 6 |
-| essay, history or ticket-number comments | readability | 7, one lower for a wrong comment |
-| a duplicated block | simplicity | 7 |
-| a port or host name another module owns, as a literal | reusability | 7 |
-| no enable option: on by import | reusability | 7 |
-| regex scraping, or a hand-kept list that must match another file | maintainability | 6 |
-| no check fails when the unit's behaviour breaks | maintainability | 7 |
-| a stale or missing inventory row | maintainability | 8 |
+The shared rubric caps a criterion when the unit has a listed defect; a reviewer may grade lower, never higher. Its
+text, with the caps as the reviews of 30 Nov applied them, is [docs/review-rubric.md](review-rubric.md), which each
+reviewer reads.
 
 R3, R4, R7 and R8 state the overall as the lowest criterion, R9 and R10 mostly so; R1 and the workers/core.nix review
 state one above it or more (always-on.nix: lowest 6, overall 7; edge.nix and open-webui.nix: lowest 5, overall 7;
@@ -225,7 +214,7 @@ and names its plan rows).
 | modules/homelab/authentik-offhost.nix | 45 | lenovo pulls acer's Authentik dump | lenovo | 0 | 7 | CAREFUL backups. Active on import; verify/rotate script repeats authentik.nix:258-266 and exec-pool.nix:201-209; separate postgresql_16 pin |
 | modules/homelab/backup-metrics.nix | 81 | backup timestamps to the textfile | lenovo, acer (inferred) | 1 | 8 | A job-name typo silently creates a stub service (:34); asserts node-exporter without importing it |
 | modules/homelab/adguardhome.nix | 312 | AdGuard DNS/DoT, rewrites, textfile, sandbox test | lenovo | 5 | 6 | CAREFUL DNS, firewall. 70-line runtime sandbox test (:150-203) inside the service module; file name vs `homelab.dns`; `tls.domain` only ever its default |
-| modules/homelab/tailscale.nix | 154 | subnet router, autoconnect | lenovo | 0 | 6 | CAREFUL secrets, firewall. Whole-unit review on PR 1000's head 896f71ee (comment 7275259867): 8/6/6/5/7. Gone: the ntfy.nix import. Left: no enable; a 70-line bash autoconnect beside upstream `authKeyFile`/`extraUpFlags`; essay comments (:46-51, :72-76, :99-103); `restartIfChanged = false` (B21) |
+| modules/homelab/tailscale.nix | 116 | subnet router, autoconnect | lenovo | 0 | 6 | CAREFUL secrets, firewall. Whole-unit review on PR 1000's head 896f71ee (comment 7275259867): 8/6/6/5/7. Gone: the ntfy.nix import; with #1115 (B21) the missing enable, the route and SSH prefs (upstream `extraSetFlags`) and the comments (ADR 0069). Left: the bash auth branch beside upstream `authKeyFile`, kept by ADR 0069 |
 | modules/homelab/cluster-watchdog.nix | 125 | off-host Prometheus/Alertmanager check | lenovo | 0 | 6 | In closing: R1 (comment 7279360923, main 62c842cf): 8/6/7/5/6, overall 6; PR 1040 (B3) changed it since, so the regrade is owed. Gone (B2, PR 1015; B3, PR 1040): the :9090/:9093 literals, the `localhost` page URL (now its `homelab.clusterWatchdog` topic option). Left: no enable and essay comments (B22); a heartbeat nothing reads (B-C3); root with no sandbox (B-C4) |
 | modules/homelab/failure-pages.nix | 53 | `homelab.failurePages`: one OnFailure pager for caddy, journal-collector and loki | acer, lenovo, black-pi | n/c | n/r | New in PR 1040 (B3); no whole-unit review yet. Not counted in the graded units |
 | modules/homelab/sqlite-backup.nix (+ sqlite-backup.py) | 286 (142 + 144) | `homelab.sqliteBackups.<name>`: a nightly restore-checked SQLite backup unit and timer per service, refusing a copy under half the rows or a directory under half the files of the largest kept archive (kept past the 7), or an absent directory (docs/adr/0045-sqlite-backup-floor.md) | acer (open-webui, llm-gateway) | n/c | 7 | In closing: regrade (#295 comment 7312476083, main 6f7d7807): 7/8/8/8/8, overall 7. Checked by flake-modules/sqlite-backup-check.nix (the seeded unit's argv, job and assertion) and scripts/test-sqlite-backup.py (18 fixture cases). Closing PR (this row's update): SB-1 (an absent or emptied directory refused), SB-2 (the floor from the largest kept archive, which rotation keeps past the 7, so a slow drain of any rate is refused at half the high-water mark), SB-3 (the eval check), SB-4 (`counts`, the `.sqlite3` floor and the doubled dest gone), SB-5 (the restore-mismatch test; CapabilityBoundingSet, SystemCallFilter and ProtectProc; the contract in the ADR, not the vault, which a pool slot cannot reach), SB-6. Left: the regrade of the merged head |
@@ -682,7 +671,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | B17 | workers/core.nix split into five or six files by concern, no content change; after WC-D1 to WC-D3 | modules/workers | none expected; import depth can reorder, parity decides | B15, B16, B18, W-D3, W-D6, C2b, every WC row |
 | B18 | codex-auth refresh program to its own Python file under ruff | modules/workers/codex-auth.nix | acer. CAREFUL secrets: one refresh run after deploy | B16, other acer movers, W-D1, W-D2, W-D8 |
 | B20 | done (PR 1073; the remainder NT-1 to NT-5 in the ntfy closing PR): ntfy.nix review (PR 1000): the port as a `sam.fleet.listeners` entry (a scoped rule) instead of `allowedTCPPorts` on every interface, with `auth-default-access` stated or tightened; `baseUrl` defaulted from `sam.fleet.ntfy.url`; the header and log-override comment trimmed | modules/homelab/ntfy.nix, modules/core/fleet.nix | lenovo (firewall rule). CAREFUL firewall: `iptables-save` on lenovo before and after, then one page each from acer and black-pi | B3, A5, AS4, W-D9, other lenovo movers |
-| B21 | tailscale.nix review (PR 1000): an enable option (import no longer turns it on); the bash autoconnect onto upstream `authKeyFile`/`extraUpFlags` where they serve; `restartIfChanged = false` stated or dropped; the essay comments cut | modules/homelab/tailscale.nix, modules/roles/homelab-server.nix | lenovo. CAREFUL secrets, firewall, tailscale on lenovo: `just dry-activate lenovo` shows what restarts, and the tailnet answers after deploy | B3, B11, B22, other lenovo movers |
+| B21 | done (#1115; lenovo dry-activate and deploy owed): tailscale.nix review (PR 1000): an enable option (import no longer turns it on); the bash autoconnect onto upstream `authKeyFile`/`extraUpFlags` where they serve; `restartIfChanged = false` stated or dropped; the essay comments cut | modules/homelab/tailscale.nix, modules/roles/homelab-server.nix | lenovo. CAREFUL secrets, firewall, tailscale on lenovo: `just dry-activate lenovo` shows what restarts, and the tailnet answers after deploy | B3, B11, B22, other lenovo movers |
 | B22 | cluster-watchdog.nix and journal-collector reviews (PR 1000): cluster-watchdog gets an enable; its topic option `homelab.clusterWatchdog.topic` (B3) under that enable | modules/homelab/cluster-watchdog.nix, modules/homelab/journal-collector.nix, modules/roles/homelab-server.nix | lenovo (journal-collector config) | B2, B3 first; B11, B21, B23 |
 | B23 | journal-collector review (PR 1000): the 24-line header cut to the allowed kinds; lenovo's alloy swap cap and its assertion (hosts/lenovo-21CB001PMX/configuration.nix:30, :162) into journal-collector.nix; journal-metrics imports node-exporter instead of only asserting it | modules/homelab/journal-collector.nix, modules/homelab/journal-metrics.nix, hosts/lenovo-21CB001PMX/configuration.nix | none expected, parity decides | B2, B3, B11, B22, any other lenovo host-file PR, C2b |
 | B24 | nav-metrics review (PR 1017, finding 2): a gate-probe case with `homelab.navMetrics.enable = false` | scripts/gate-probe.nix and scripts/test-nav-metrics.py, as scripts/test-shunt-metrics.py reads `shuntMetrics.enable` (gate-probe.nix:723-733) | none (checks only) | any other gate-probe PR |

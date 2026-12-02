@@ -7,6 +7,7 @@ pub mod agent;
 pub mod pane;
 pub mod queue;
 pub mod runner;
+pub mod ship;
 pub mod snapshot;
 mod state;
 pub mod task_result;
@@ -112,6 +113,8 @@ pub enum Error {
     IdempotencyConflict(String),
     #[error("slot {slot} does not offer capability {capability:?}")]
     SlotCapability { slot: String, capability: String },
+    #[error("slot {slot} is reserved for tasks requiring {capability:?}")]
+    SlotReserved { slot: String, capability: String },
     #[error("slot {slot} cannot run agent {agent:?}")]
     Agent { slot: String, agent: Agent },
     #[error("{field} is {wanted:?} on the task, {offered:?} on the slot")]
@@ -293,6 +296,9 @@ pub struct Slot {
     pub agents: BTreeSet<Agent>,
     #[serde(default)]
     pub pins: Pins,
+    /// The one capability a task must require to claim this slot; none, any task that fits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved: Option<String>,
 }
 
 /// An opaque, versioned pointer to a checkpoint manifest; its contents are not part of this contract yet.
@@ -395,7 +401,8 @@ impl TaskSpec {
             .map_or(Ok(()), |c| Err(Error::Capability(c.clone())))
     }
 
-    /// Whether `slot` may run this task now: idle, offering the agent, every capability and every pin the task sets.
+    /// Whether `slot` may run this task now: idle, offering the agent, every capability and every pin the task sets,
+    /// and requiring the capability the slot is reserved for.
     ///
     /// # Errors
     /// The first unmet requirement.
@@ -416,6 +423,16 @@ impl TaskSpec {
             return Err(Error::SlotCapability {
                 slot: slot.id.clone(),
                 capability: c.clone(),
+            });
+        }
+        if let Some(r) = slot
+            .reserved
+            .as_ref()
+            .filter(|r| !self.capabilities.contains(*r))
+        {
+            return Err(Error::SlotReserved {
+                slot: slot.id.clone(),
+                capability: r.clone(),
             });
         }
         for ((field, wanted), (_, offered)) in
@@ -501,10 +518,22 @@ impl Slot {
     }
 
     /// # Errors
-    /// An empty `host` or `id`.
+    /// An empty `host`, `id` or `reserved`, or a `reserved` the slot does not offer.
     pub fn validate(&self) -> Result<(), Error> {
         non_empty("host", &self.host)?;
-        non_empty("id", &self.id)
+        non_empty("id", &self.id)?;
+        let Some(r) = &self.reserved else {
+            return Ok(());
+        };
+        non_empty("reserved", r)?;
+        if self.capabilities.contains(r) {
+            Ok(())
+        } else {
+            Err(Error::SlotCapability {
+                slot: self.id.clone(),
+                capability: r.clone(),
+            })
+        }
     }
 }
 
