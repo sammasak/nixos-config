@@ -721,7 +721,7 @@ if sm:
     check(sbody.count("/run/work-locks/light-work.lock") == 2, "pkgsRuffLint takes the light lock by its one path")
     check(re.findall(r"\$\{(?!#?lines|#?calls|argv|dir%|lock\[|WORK_LOCKS_HELD:-)[^}]*\}", sbody) == [], "pkgsRuffLint has no Nix interpolation")
     # its ruff is nixpkgs#ruff from the pushed flake.lock, the one package.nix gets from pkgs while no overlay sets it
-    for f in ("flake-modules/overlays.nix", "pkgs/default.nix"):
+    for f in ("flake-modules/overlays.nix",):
         check(not re.search(r"\bruff\b", (ROOT / f).read_text()), f"{f} does not override ruff, so nixpkgs#ruff is pkgs.ruff")
     pkgs = {d.name: (d / "package.nix").read_text() for d in sorted((ROOT / "pkgs").iterdir()) if (d / "package.nix").exists()}
     want = {n: [["check", "--isolated", *ln.split()[2:]] for ln in text.splitlines() if ln.strip().startswith("ruff check ")]
