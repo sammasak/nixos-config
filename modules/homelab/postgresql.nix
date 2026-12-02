@@ -44,7 +44,7 @@ let
   );
   owners = map (u: u.name) (lib.filter (u: u.ensureDBOwnership) pg.ensureUsers);
   roles = lib.filter (n: n != "postgres" && !(lib.hasAttr n clients) && !(lib.hasAttr n declared)) (
-    map (u: u.name) (lib.filter (u: u.ensureClauses.login or true) pg.ensureUsers)
+    map (u: u.name) (lib.filter (u: (u.ensureClauses.login or true) != false) pg.ensureUsers)
   );
 in
 {
@@ -128,7 +128,7 @@ in
       assertion =
         lib.all (db: lib.elem db owners) pg.ensureDatabases
         && lib.all (r: lib.elem r pg.ensureDatabases) roles;
-      message = "modules/homelab/postgresql.nix: every database in ensureDatabases needs an ensureUsers entry of the same name with ensureDBOwnership, and every role a database of its name: the peer rules admit only those pairs.";
+      message = "modules/homelab/postgresql.nix: every database in ensureDatabases needs an ensureUsers entry of the same name with ensureDBOwnership, and every role but a NOLOGIN one (ensureClauses.login = false) a database of its name: the peer rules admit only those pairs.";
     }
     {
       assertion = lib.all (
