@@ -41,7 +41,7 @@ Per-call tables for each session are in `runs/<name>/calls.md`. Examples from ta
 - **Speed while the context only grows.** Ollama's KV cache reuses the shared prefix on nearly every call, typically 90–99 % of the context. Typical calls get their first token in **0.05–0.3 s**; a 100–300-line file read costs **0.5–1.3 s**. A whole turn, a short reply plus a tool call, takes **1.5–4 s**. A 10-turn session is about a minute of wall time.
 - **Decode slows as the context fills:** e4b from 85–88 tok/s at 3K to about 60 tok/s at 30K; e2b from 133 to 117 tok/s at 14K.
 - **Tool calling through `/v1` works for gemma4 with thinking off.** It produces structured calls for `read`, `bash`, `edit` and `write`. (qwen2.5-coder doesn't; see the earlier ctx result.)
-- **Reading and explaining.** Task 3's explanation of `ollama-g1-table.py`, including how the G1 verdict is decided, was accurate and concise. Task 4 with compaction off summarised 17 modules correctly in its answer.
+- **Reading and explaining.** Task 3's explanation of `a63de0fb:scripts/ollama-g1-table.py`, including how the G1 verdict is decided, was accurate and concise. Task 4 with compaction off summarised 17 modules correctly in its answer.
 - **Heat and noise at 130 W under real use:** 712 one-second samples across the sessions. Power held at the cap (p50 and p95 130 W, max 131 W), temperature p50 57 °C and at most 60 °C, fan p50 62 % and at most 66 %, GPU utilisation 88–96 % while generating.
 
 ## What breaks
@@ -92,7 +92,7 @@ PI_CODING_AGENT_DIR=~/pi-asus pi -p --mode json --model asus-ollama/gemma4:e4b-i
 **The tasks** (prompts in `~/.cache/pi32k/prompts/`):
 1. **Seeded bug:** capacity key `decode_tps_per_agent_min` renamed to `decode_tps_agent_min` in `pkgs/llm-bench/thresholds.json`. `scripts/test-llm-bench.py` then fails with a KeyError raised in `llm_bench.py`.
 2. **Validation:** add validation to `thresholds()` and a test for it.
-3. **Refactor:** explain `scripts/ollama-g1-table.py`, then refactor out `g1_verdict()` with byte-identical output.
+3. **Refactor:** explain `a63de0fb:scripts/ollama-g1-table.py`, then refactor out `g1_verdict()` with byte-identical output.
 4. **Inventory:** read all 17 `modules/homelab/*.nix` files (about 99 KB) and write `INVENTORY.md`.
 
 **Judges** (`~/.cache/pi32k/judge-t*.sh`):
