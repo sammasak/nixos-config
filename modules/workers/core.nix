@@ -195,14 +195,18 @@ let
       lib.replaceStrings [ "/" ] [ "-" ] c
     }-$(date +%Y%m%d-%H%M%S)"
   '';
-  prepareDirs = ''
+  prepareLocked = body: ''
     install -d -m 0711 "$d"
     exec {prepareLock}>"$d/.prepare.lock"
     if ${pkgs.util-linux}/bin/flock -w 120 "$prepareLock"; then
       rm -f "$d"/.known_hosts.*
     else
-      echo "dev-env: another prepare held its lock for 120 s; going on" >&2
+      echo "dev-env: another prepare or reset held its lock for 120 s; going on" >&2
     fi
+    ${body}
+    exec {prepareLock}>&-
+  '';
+  prepareDirs = ''
     install -d -m 0700 -o ${user} -g ${group} "$d/.nix-cache"
     ${keygen "$d"}
     kh=$(mktemp "$d/.known_hosts.XXXXXX") || echo "dev-env: cannot write a new $d/known_hosts; the old one stays" >&2
@@ -238,7 +242,6 @@ let
       ''
     ) instances}
     chmod 0644 "$kh" && mv -f "$kh" "$d/known_hosts"
-    exec {prepareLock}>&-
   '';
   resetExitAgentRunning = 75;
   agentProcesses = lib.concatMapStringsSep " | " (
@@ -252,9 +255,11 @@ let
     rc=0
     trap rc=1 ERR
     d=${lib.escapeShellArg cfg.stateDir} n=$1 keep=''${2:-}
-    ${trashOne}
-    [[ ! -L $d/$n && -z $(${pkgs.findutils}/bin/find "$d/$n" -mindepth 1 -maxdepth 1 ! -name nix-cache ! -name eval-cache 2>/dev/null) ]] || rc=1
-    ${prepareDirs}
+    ${prepareLocked ''
+      ${trashOne}
+      [[ ! -L $d/$n && -z $(${pkgs.findutils}/bin/find "$d/$n" -mindepth 1 -maxdepth 1 ! -name nix-cache ! -name eval-cache 2>/dev/null) ]] || rc=1
+      ${prepareDirs}
+    ''}
     exit "$rc"
   '';
   ownCache = w: w.rootInGuest || w.ownNixCache;
@@ -1010,12 +1015,14 @@ in
             rc=0
             trap rc=1 ERR
             d=${lib.escapeShellArg cfg.stateDir}
-            [[ -d $d ]] && install -d -m 0700 "$d/.trash"
-            for n in ${lib.escapeShellArgs cfg.retired}; do
-              ${config.systemd.package}/bin/systemctl is-active --quiet "container@$n.service" && continue
-              ${trashOne}
-            done
-            ${prepareDirs}
+            ${prepareLocked ''
+              install -d -m 0700 "$d/.trash"
+              for n in ${lib.escapeShellArgs cfg.retired}; do
+                ${config.systemd.package}/bin/systemctl is-active --quiet "container@$n.service" && continue
+                ${trashOne}
+              done
+              ${prepareDirs}
+            ''}
             exit "$rc"
           '';
         };
@@ -1138,6 +1145,7 @@ in
         services = {
           "dev-env-reset@" = {
             description = "Reset developer environment %i to a fresh home";
+            after = [ "dev-environments-prepare.service" ];
             serviceConfig = {
               Type = "oneshot";
               SuccessExitStatus = toString resetExitAgentRunning;

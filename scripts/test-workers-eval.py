@@ -1,6 +1,7 @@
 """The developer-environment core (modules/workers/core.nix) rejects a wrong configuration at evaluation: each case is
 one small NixOS evaluation of only that module on a stub host. A valid host passes, and the agent's command line
 survives quotes, backslashes and newlines through the guest's login shell (fish and bash)."""
+import fcntl
 import hashlib
 import json
 import os
@@ -921,7 +922,7 @@ def check_busy_agents():
 ACT = ('let u = sys.config.systemd.services; in { inherit (sys.config.services.devEnvironments) stateDir; text = u.dev-environments-prepare.script; '
        'activation = sys.config.system.activationScripts ? devEnvironments; inherit (u.dev-environments-prepare) wantedBy; '
        'mounts = u.dev-environments-prepare.unitConfig.RequiresMountsFor; type = u.dev-environments-prepare.serviceConfig; '
-       'okAfter = u."container@ok".after or [ ]; okWants = u."container@ok".wants or [ ]; tmpfiles = sys.config.systemd.tmpfiles.rules; }')
+       'okAfter = u."container@ok".after or [ ]; resetAfter = u."dev-env-reset@".after or [ ]; okWants = u."container@ok".wants or [ ]; tmpfiles = sys.config.systemd.tmpfiles.rules; }')
 RETIRED = '{ services.devEnvironments.retired = [ "gone" "live" "link" ]; }'
 PAUSED_ONE = '{ services.devEnvironments.instances.idle.paused = true; }'
 PAUSED = '{ services.devEnvironments.instances = { a = { }; b = { }; c.paused = true; d.paused = true; }; }'
@@ -938,11 +939,12 @@ def userns(*argv, **kw):
                           env={**os.environ, "PATH": f"/run/wrappers/bin:{os.environ['PATH']}"}, **kw)
 
 
-def activation_run(text, state, active=()):
+def activation_run(text, state, active=(), held=None):
     """Runs dev-environments-prepare's script (its own ERR trap marks a failed step and the run goes on) as root in
     a user namespace with the subuid range mapped, so the instance's user is a second uid that root-only directories
     shut out, under umask 077 (what `devenv tasks run` inherits on msi): a mode left to the umask fails on every host.
-    Returns the exit status and a listing of what is under the state directory: path, mode, uid:gid."""
+    Returns the exit status and a listing of what is under the state directory: path, mode, uid:gid. With held, the
+    state directory's .prepare.lock is held for two seconds after the start and held() is called before it is let go."""
     stubs = pathlib.Path(state, "stubs")
     stubs.mkdir(exist_ok=True)
     stubs.joinpath("active").write_text("".join(f"container@{n}.service\n" for n in active))
@@ -953,7 +955,17 @@ def activation_run(text, state, active=()):
     text = text.replace("/nix/var/nix/profiles/per-container", f"{state}/profiles").replace("/nix/var/nix/gcroots/per-container", f"{state}/gcroots")
     text = re.sub(r"-o \S+ -g \S+", "-o 1000 -g 100", re.sub(r"chown -h \S+:\S+", "chown -h 1000:100", text))
     harness = f"umask 077\n(\n{text}\n)\nrc=$?; cd {state}/files && find . -mindepth 1 -printf '%P %m %U:%G\\n' | sort; exit $rc"
-    run = userns("bash", "-c", harness)
+    if held is None:
+        run = userns("bash", "-c", harness)
+    else:
+        with open(pathlib.Path(state, "files", ".prepare.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            proc = subprocess.Popen(["unshare", "-r", "--map-auto", "bash", "-c", harness], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    env={**os.environ, "PATH": f"/run/wrappers/bin:{os.environ['PATH']}"})
+            time.sleep(2)
+            held()
+        out, err = proc.communicate(timeout=120)
+        run = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
     return run.returncode, dict((line.split()[0], tuple(line.split()[1:])) for line in run.stdout.splitlines() if line), run.stderr
 
 
@@ -966,6 +978,13 @@ def check_activation():
         if texts[key] is None:
             check(False, f"dev-environments-prepare evaluates ({out.stderr.strip()[-300:]})")
             return
+    out = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "--expr",
+                          stub_expr("{ }", 'sys.pkgs.writeText "reset" sys.config.systemd.services."dev-env-reset@".script')], capture_output=True, text=True)
+    steps = re.search(r"/nix/store/\S+-dev-env-reset-steps", pathlib.Path(out.stdout.strip()).read_text()) if out.returncode == 0 else None
+    if steps is None:
+        check(False, f"dev-env-reset@ runs dev-env-reset-steps ({out.stderr.strip()[-300:]})")
+        return
+    texts["reset"] = {"stateDir": texts["fresh"]["stateDir"], "text": "set -- ok caches\n" + pathlib.Path(steps[0]).read_text()}
     f = texts["fresh"]
     check(f["activation"] is False and f["wantedBy"] == ["multi-user.target"] and f["type"].get("Type") == "oneshot"
           and f["type"].get("RemainAfterExit") is True and f["type"].get("ProtectSystem") == "strict" and f["type"].get("ReadWritePaths") == f["mounts"]
@@ -973,6 +992,8 @@ def check_activation():
           and "dev-environments-prepare.service" in f["okAfter"] and "dev-environments-prepare.service" in f["okWants"]
           and "dev-env-trash-sweep" not in f["text"],
           f"retire and prepare run in dev-environments-prepare, not the activation: a oneshot at boot, after the state mounts, each container ordered after it; the trash sweep is left to its timer ({ {k: v for k, v in f.items() if k != 'text'} })")
+    check("dev-environments-prepare.service" in f["resetAfter"],
+          f"dev-env-reset@ is ordered after dev-environments-prepare: a reset started while a switch runs prepare waits for it ({f['resetAfter']})")
     made = {r.split()[1] for r in f["tmpfiles"] if r.split()[0] == "d"}
     check(set(f["mounts"]) <= made and f"d {f['stateDir']} 0711 root root -" in f["tmpfiles"],
           f"tmpfiles makes every ReadWritePaths entry of prepare: one missing fails its namespace (226/NAMESPACE) where no mount made it, as in a VM test ({sorted(set(f['mounts']) - made)})")
@@ -1047,6 +1068,23 @@ def check_activation():
                   f"a retired home moves to the trash and its profiles go, unless its container is active; a symlink is left (rc {rc}, {sorted(tree)}, {err.strip()[-200:]})")
             rc2, tree2, err2 = run("retired", active=["live"])
             check(rc2 == 0 and tree2 == tree, f"retiring again changes nothing and exits 0 (rc {rc2}, {err2.strip()[-200:]})")
+
+            files = pathlib.Path(fresh_state())
+            (files / "gone" / "home").mkdir(parents=True)
+            seen = {}
+            rc, tree, err = run("retired", held=lambda: seen.update(gone=(files / "gone").is_dir()))
+            check(rc == 0 and seen == {"gone": True} and "gone" not in tree and "ok/home" in tree,
+                  f"prepare retires a home only once it holds .prepare.lock, so it waits out a reset of a slot (rc {rc}, {seen}, {sorted(tree)}, {err.strip()[-200:]})")
+
+            files = pathlib.Path(fresh_state())
+            (files / ".trash").mkdir()
+            (files / "ok" / "home").mkdir(parents=True)
+            (files / "ok" / "home" / "work").write_text("unpushed")
+            seen = {}
+            rc, tree, err = run("reset", held=lambda: seen.update(home=(files / "ok" / "home" / "work").is_file()))
+            trash = [p for p in tree if p.startswith(".trash/ok-") and p.endswith("/home/work")]
+            check(rc == 0 and seen == {"home": True} and len(trash) == 1 and "ok/home" in tree and "ok/home/work" not in tree,
+                  f"a reset moves the slot's home only once it holds .prepare.lock, so a prepare cannot remake the home between its move and its check (rc {rc}, {seen}, {sorted(tree)}, {err.strip()[-200:]})")
 
             files = pathlib.Path(fresh_state())
             (files / "idle" / "home").mkdir(parents=True)
