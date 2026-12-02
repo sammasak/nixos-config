@@ -10,6 +10,24 @@ let
     group = "root";
   };
   lane = config.sam.workLocks.evalLane;
+  size =
+    v:
+    let
+      m = builtins.match "([1-9][0-9]*)([KMG])" v;
+      n = lib.toInt (builtins.elemAt m 0);
+      unit = builtins.elemAt m 1;
+    in
+    {
+      inherit n unit;
+      bytes =
+        n
+        * {
+          K = 1024;
+          M = 1048576;
+          G = 1073741824;
+        }
+        .${unit};
+    };
 in
 {
   options.sam.workLocks.evalLane = {
@@ -26,40 +44,47 @@ in
     };
     totalMemoryMax = lib.mkOption {
       type = lib.types.strMatching "[1-9][0-9]*[KMG]";
-      default = lane.memoryMax;
-      defaultText = lib.literalExpression "config.sam.workLocks.evalLane.memoryMax";
-      description = "MemoryMax (MemorySwapMax=0) of eval-lane.slice in every user manager of this host, which holds the scopes of the lane's evaluations run on the host itself: together they never use more than this, as much as the one evaluation the heavy lane admitted. A guest's evaluations are bounded by its pool slice instead, and every evaluation runs at oom_score_adj 1000, so an OOM kill takes one before a build, a guest or the runner.";
+      default = "${toString (lane.holders * (size lane.memoryMax).n)}${(size lane.memoryMax).unit}";
+      defaultText = lib.literalExpression "holders times memoryMax";
+      description = "MemoryMax (MemorySwapMax=0) of eval-lane.slice, per user manager of this host: it holds the scopes of the evaluations that user runs on the host itself, so every place at its own memoryMax fits (asserted: at least holders times memoryMax). The bound is per user, not per host: on acer-swift and msi-ms7758 parity runs as the host's lukas, whose slice this is, and as each guest's lukas, whose evaluations are bounded by the pool's slice instead; the deploy user runs none. Host RAM is guarded by oom_score_adj 1000 on every evaluation, so an OOM kill takes one before a build, a guest or the runner.";
     };
   };
 
-  config.systemd.user.slices = lib.mkIf lane.enable {
-    eval-lane.sliceConfig = {
-      MemoryMax = lane.totalMemoryMax;
-      MemorySwapMax = "0";
+  config = {
+    assertions = lib.optional lane.enable {
+      assertion = (size lane.totalMemoryMax).bytes >= lane.holders * (size lane.memoryMax).bytes;
+      message = "sam.workLocks.evalLane.totalMemoryMax (${lane.totalMemoryMax}) must hold holders (${toString lane.holders}) times memoryMax (${lane.memoryMax}), or a full lane's evaluations are killed at the slice although each is under its own cap.";
     };
-  };
 
-  config.systemd.tmpfiles.settings.work-locks = {
-    "/run/work-locks".d = {
-      mode = "0755";
-      user = "root";
-      group = "root";
-    };
-    "/run/work-locks/heavy-work.lock".f = file;
-    "/run/work-locks/light-work.lock".f = file;
-    # held by the scheduled gate beside heavy-work.lock (pkgs/heavy-lock): the pool runner tells it from other holders
-    "/run/work-locks/scheduled-gate.lock".f = file;
-  }
-  // lib.optionalAttrs lane.enable (
-    lib.listToAttrs (
-      lib.genList (
-        i: lib.nameValuePair "/run/work-locks/eval-lane-${toString i}.lock" { f = file; }
-      ) lane.holders
-    )
-    // {
-      "/run/work-locks/eval-lane".F = file // {
-        argument = "${toString lane.holders} ${lane.memoryMax}";
+    systemd.user.slices = lib.mkIf lane.enable {
+      eval-lane.sliceConfig = {
+        MemoryMax = lane.totalMemoryMax;
+        MemorySwapMax = "0";
       };
+    };
+
+    systemd.tmpfiles.settings.work-locks = {
+      "/run/work-locks".d = {
+        mode = "0755";
+        user = "root";
+        group = "root";
+      };
+      "/run/work-locks/heavy-work.lock".f = file;
+      "/run/work-locks/light-work.lock".f = file;
+      # held by the scheduled gate beside heavy-work.lock (pkgs/heavy-lock): the pool runner tells it from other holders
+      "/run/work-locks/scheduled-gate.lock".f = file;
     }
-  );
+    // lib.optionalAttrs lane.enable (
+      lib.listToAttrs (
+        lib.genList (
+          i: lib.nameValuePair "/run/work-locks/eval-lane-${toString i}.lock" { f = file; }
+        ) lane.holders
+      )
+      // {
+        "/run/work-locks/eval-lane".F = file // {
+          argument = "${toString lane.holders} ${lane.memoryMax}";
+        };
+      }
+    );
+  };
 }
