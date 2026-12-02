@@ -269,17 +269,18 @@ repo path in a `.nix` file, a doc or a `.sh`/`.py` comment that names no tracked
 in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix-ratchet` (`scripts/lint_ratchet.py nix`) holds
 each changed `.nix` file's statix and deadnix findings to its text at the merge base; a new file holds none.
 `nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: `python` statements (ast) and `shell`
-commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file wherever it moves, and in `.nix` files
+commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file, and any other with a `sh`, `bash`
+or `python` shebang, wherever it moves, and in `.nix` files
 (`nix-instantiate --parse`, strings stripped) the `writeShellScript` and `writeShellApplication` names and `Exec*`
 values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
-from a non-test; a `.py` or `.sh` renamed to another extension fails; totals split by top-level directory (`scripts/`
+from a non-test, and one new or grown in a diff where held glue of its language shrank (a move into a test; its exception's category is `python-test` or `shell-test`); a held
+file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`
 build tooling, `pkgs/` and `modules/` application code). An exception is a tab-separated `scripts/glue-ratchet.allow`
 line: path, category, ceiling, `#issue` or a `docs/adr/` file, retirement condition (malformed: exit 2); its ceiling
 must equal the file's count and sit above the count at the merge base, so it ratchets down with the file.
 The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
-Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call.
-Known gap (#1153): a rename git sees as delete plus add (grown past 50% similarity) escapes into a test or
-extensionless name.
+Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call; the pre-commit hook
+sees an extensionless script only when it is executable (the gate reads every one).
 
 `just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
 (as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
