@@ -1,5 +1,3 @@
-# The harnesses' OTLP intake behind otlp.sammasak.dev, a fragment of the host's one Alloy (../alloy.nix): sanitized
-# metrics to Prometheus through a durable queue, logs to Loki. The session sum is per process.
 {
   config,
   lib,
@@ -52,20 +50,31 @@ in
     homelab.alloy = {
       fragments.otlp =
         lib.replaceStrings
-          [ "@otlp@" "@metrics@" "@prometheus@" "@loki@" "@hosts@" ]
+          [
+            "@otlp@"
+            "@metrics@"
+            "@prometheus@"
+            "@loki@"
+            "@hosts@"
+            "@worker@"
+            "@vcs@"
+            "@label@"
+            "@tools@"
+          ]
           [
             "127.0.0.1:${toString config.sam.fleet.otlpPort}"
             (lib.concatMapStringsSep "|" (lib.replaceStrings [ "." ] [ "\\\\." ]) metrics)
             listeners.prometheus.url
             config.sam.fleet.listeners.loki.url
-            # host.name is kept only for a fleet host, lower-cased as Claude Code reports it; any other becomes "other"
             (lib.concatMapStringsSep "|" lib.toLower (lib.attrNames hosts))
+            "^[a-z][a-z0-9-]{0,31}$"
+            "^[A-Za-z0-9_.-]{1,100}$"
+            "^[A-Za-z0-9_.:/@ -]{1,80}$"
+            "Bash|Read|Edit|Write|Grep|Glob|Agent|Skill|WebFetch|WebSearch|NotebookEdit|TodoWrite"
           ]
           (builtins.readFile ./alloy-otlp.alloy);
-      # the fleet address would fail to bind while acer's Wi-Fi lease is missing; the firewall admits black-pi alone
       address = "0.0.0.0";
       inherit (listeners.alloy-http) port;
-      # otelcol.processor.deltatocumulative and otelcol.processor.interval are experimental components
       stabilityLevel = "experimental";
       memoryMiB = 512;
     };
@@ -77,7 +86,6 @@ in
 
     assertions = [
       {
-        # the names go into the host.name alternation unescaped
         assertion = unsafeNames == [ ];
         message = "modules/homelab/monitoring/alloy-otlp.nix: every sam.fleet host name, lower-cased, is [a-z0-9-]+ (not: ${toString unsafeNames}).";
       }

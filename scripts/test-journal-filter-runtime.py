@@ -17,7 +17,32 @@ import urllib.request
 config_path, binary, *topics = sys.argv[1:]
 alert_topics = topics[0].split(',') if topics else None
 raw = pathlib.Path(config_path).read_text()
-process = re.search(r'^loki[.]process "drop" \{.*?^\}', raw, re.S | re.M).group(0)
+
+
+def block(text, head):
+    start = text.index(head)
+    depth, quote, escaped, comment = 0, None, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if comment:
+            comment = c != '\n'
+        elif escaped:
+            escaped = False
+        elif quote:
+            escaped = quote == '"' and c == '\\'
+            quote = None if c == quote else quote
+        elif c in '"`':
+            quote = c
+        elif text.startswith('//', i):
+            comment = True
+        elif c in '{}':
+            depth += 1 if c == '{' else -1
+            if depth == 0:
+                return text[start:i + 1]
+    raise ValueError(f'{head} is not closed')
+
+
+process = block(raw, 'loki.process "drop" {')
 process = process.replace('loki.write.loki.receiver', 'loki.echo.capture.receiver')
 with socket.socket() as sock:
     sock.bind(('127.0.0.1', 0))

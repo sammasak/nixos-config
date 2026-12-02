@@ -45,6 +45,11 @@ merged = r["merged"]
 check(merged["acerLevel"] == "experimental", f"acer: the OTLP fragment's experimental outranks public-preview {merged['acerLevel']}")
 check(merged["msi"] == {"stabilityLevel": "public-preview", "memoryMiB": 300, "address": "0.0.0.0"},
       f"msi, two modules disagreeing: the least stable level, the largest memory, the fleet address win {merged['msi']}")
+check(merged["budgeted"] == {"MemoryMax": "300M", "MemorySwapMax": "75M"},
+      f"msi with a memory budget: Alloy's MemorySwapMax is a quarter of its MemoryMax {merged['budgeted']}")
+swaps = {h: (hosts.get(h, {}).get("service") or {}).get("MemorySwapMax") for h in shipping}
+check(swaps == {h: "64M" if h == "lenovo" else None for h in shipping},
+      f"only lenovo, the host with a memory budget, caps Alloy's swap {swaps}")
 for h in shipping:
     f = hosts.get(h, {})
     check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-check" in f.get("checks", []),

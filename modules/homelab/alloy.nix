@@ -101,6 +101,13 @@ in
       message = "alloy failed on ${config.networking.hostName}";
     };
 
+    sam.memory.caps = lib.mkIf (config.sam.memory.ram != null) {
+      "alloy.service" = {
+        max = "${toString cfg.memoryMiB}M";
+        swapMax = "${toString (cfg.memoryMiB / 4)}M";
+      };
+    };
+
     system.checks = [
       (pkgs.runCommand "alloy-config-check" { nativeBuildInputs = [ config.services.alloy.package ]; } ''
         alloy validate --stability.level=${cfg.stabilityLevel} ${configDir}
@@ -116,7 +123,7 @@ in
         # Local only: a probe of a peer would fail the host deploy whenever it is away. It covers the config load.
         ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 30 --retry-delay 2 --retry-connrefused --retry-max-time 60 ${cfg.url}/-/ready";
         TimeoutStartSec = 90;
-        MemoryMax = "${toString cfg.memoryMiB}M";
+        MemoryMax = lib.mkIf (config.sam.memory.ram == null) "${toString cfg.memoryMiB}M";
         # mkForce: upstream's 2 s spends the start limit in seconds, so a rollback's own start could be refused.
         RestartSec = lib.mkForce 30;
         StateDirectoryMode = "0700";
