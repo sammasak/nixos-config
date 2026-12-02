@@ -161,7 +161,7 @@
   "modules/homelab/postgresql.nix": 14,
   "modules/homelab/scheduled-gate.nix": 12,
   "modules/homelab/shipping-metrics.nix": 8,
-  "modules/homelab/shunt-metrics.nix": 17,
+  "modules/homelab/shunt-metrics.nix": 16,
   "modules/homelab/sops.nix": 5,
   "modules/programs/browser/firefox/default.nix": 13,
   "modules/programs/cli/claude-code/default.nix": 9,
