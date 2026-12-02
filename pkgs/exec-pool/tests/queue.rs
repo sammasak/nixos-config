@@ -164,6 +164,7 @@ fn slot(id: &str) -> Slot {
         capabilities: BTreeSet::from(["read_only".to_owned()]),
         agents: BTreeSet::from([Agent::None]),
         pins: Pins::default(),
+        reserved: None,
     }
 }
 
