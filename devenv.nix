@@ -2168,7 +2168,11 @@ in
     };
     nixos-lint-glue-ratchet = hook "glue ratchet" "pre-commit" glueRatchet // {
       entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe glueRatchet}";
-      files = ''\.(nix|py|sh)$'';
+      types_or = [
+        "nix"
+        "python"
+        "shell"
+      ];
       pass_filenames = true;
       require_serial = true;
       always_run = false;
