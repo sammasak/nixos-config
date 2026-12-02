@@ -281,8 +281,7 @@ either side is only reported.
 ## Conventions
 
 - **Namespace boundary**: `homelab.*` is a homelab service capability, mostly
-  turned on by a role (dns, acme, ntfy, the rebuild trigger;
-  tailscale has no option, importing its module turns it on);
+  turned on by a role (dns, acme, ntfy, tailscale, the rebuild trigger);
   `sam.*` is host identity and personal-machine concern (profile, desktop,
   thermal, hostSecrets). When both scopes need the same noun, the leaf
   states its scope — `homelab.secrets` (homelab services) vs `sam.hostSecrets` (machine)

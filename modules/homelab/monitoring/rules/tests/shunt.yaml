@@ -42,6 +42,10 @@ tests:
         values: '0+60x10 600x50'
       - series: 'shunt_collector_failed{job="node-exporter",node="msi-ms7758"}'
         values: '0x10 1x50'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="shunt-metrics.service",state="failed"}'
+        values: '0x60'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="msi-ms7758",name="shunt-metrics.service",state="failed"}'
+        values: '0x60'
     alert_rule_test:
       - eval_time: 25m
         alertname: ShuntCollectorStale
@@ -275,3 +279,26 @@ tests:
               description: "Over the last 24 h, Shunt's own Bash hooks (shunt-bash, shunt-spill) on acer-swift worker pool1 ran 120 ms per Bash call, over 100 ms and at least 50 calls; that is latency on every agent call. Compare the hooks' p95 in the query with validate-bash's time per call on an off worker; jq -c 'select(.hook | startswith(\"shunt-\")) | {ts, hook, result, duration_ms}' /var/lib/workers/pool1/home/.local/state/claude-hooks/$(date -u +%F).jsonl | tail on acer-swift as root shows the latest calls. Rollback: set sam.claude.bulkReader.enable false for it and switch, or SHUNT_DISABLE=1 where its sessions start. The count is a 24 h window, so it can stay firing up to 24 h after a fix."
               query: 'shunt_hook_duration_ms{job="node-exporter",node="acer-swift",worker="pool1",quantile="0.95"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#shunthookoverhead"
+
+  - interval: 1m
+    input_series:
+      - series: 'shunt_collector_success_timestamp_seconds{job="node-exporter",node="acer-swift",worker="old",shunt="on"}'
+        values: '0x90'
+      - series: 'shunt_collector_failed{job="node-exporter",node="acer-swift",worker="old",shunt="on"}'
+        values: '1x90'
+      - series: 'shunt_collector_success_timestamp_seconds{job="node-exporter",node="acer-swift",worker="live",shunt="on"}'
+        values: '0x90'
+      - series: 'shunt_collector_failed{job="node-exporter",node="acer-swift",worker="live",shunt="on"}'
+        values: '0x90'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="shunt-metrics-guest-live.service",state="failed"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ShuntCollectorStale
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift, worker: live}
+            exp_annotations:
+              summary: "The Shunt collector on acer-swift for worker live is stale"
+              description: "shunt-metrics-guest-live on acer-swift has not read the hook log successfully for over 45 minutes, its runs keep failing, or it has never written its textfile, so the Shunt panels and ShuntDelegationFailing are blind there. Run systemctl status shunt-metrics-guest-live.service and journalctl -u shunt-metrics-guest-live.service there."
+              query: 'time() - shunt_collector_success_timestamp_seconds{job="node-exporter",node="acer-swift",worker="live"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#shuntcollectorstale"

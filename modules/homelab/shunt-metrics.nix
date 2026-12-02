@@ -97,14 +97,6 @@ in
           "L+ ${dir}/claude-compaction.prom - - - - ${compactionInfo}"
         ]
         ++ lib.optional (guests != [ ]) "d ${guestDir} 0755 root root m:2d";
-        # a retired guest's file would otherwise stay frozen and fire ShuntCollectorStale until tmpfiles ages it out
-        system.activationScripts.shuntMetricsRetired = ''
-          for f in ${guestDir}/shunt-guest-*.prom; do
-            [[ -e $f ]] || continue
-            n=''${f##*/shunt-guest-}
-            case " ${lib.concatStringsSep " " guests} " in *" ''${n%.prom} "*) ;; *) rm -f "$f" ;; esac
-          done
-        '';
 
         systemd.services.shunt-metrics = {
           description = "Shunt metrics from the owner's Claude Code hook log, for node-exporter";
