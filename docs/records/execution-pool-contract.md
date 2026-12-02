@@ -490,7 +490,10 @@ Seven stages, each `off`, `dry-run` or `on` (`homelab.execPool.shipper.stages`, 
 (read the pool-evidence block), `sendBack` (evidence, conflict and findings messages), `review` (queue the
 reviewer), `post` (the review comment and the park label), `merge` (merge, and the owed deploys after any merge),
 `close` (the issue, the done label, the writer's cancel) and `refill` (not acted on yet). A `ship_switches` row
-(`exec_pool_submit` may insert and delete one) lowers a stage to `off` or `dry-run` at runtime and never raises it.
+lowers a stage to `off` or `dry-run` at runtime and never raises it. Its `stage` is the ledger stage, not the option
+name: `evidence_ok`, `sent_back`, `review_queued`, `posted`, `merged`, `issue_closed`, `refill`. `exec_pool_submit`
+may insert one; removing one (`DELETE ... WHERE stage = ...` also needs SELECT, which 0032 does not grant) is for
+the `postgres` superuser until that grant lands.
 `dry-run` records the event it would write, with `dry_run = true`, once, and changes nothing else. A dry-run review
 stage reads the newest `Grade:` comment on the PR head as a stand-in verdict; an action that consumes such a verdict
 runs dry whatever its own stage says.
@@ -498,10 +501,12 @@ runs dry whatever its own stage says.
 ### Credentials
 
 The shipper logs in to the queue as `exec_pool_shipper` by peer, as the system user `exec-pool-shipper`; the role is
-NOLOGIN while the shipper is off. Its grants are migration 0032's: read the queue, write the ship tables, and
-through `exec_pool_submit` send, cancel and submit. GitHub is reached with the token in `sam.workers.ghHostsFile`,
+NOLOGIN while the shipper is off. Migration 0032 grants it reading the queue and writing the ship tables; its
+membership in `exec_pool_submit` (send, cancel, submit) comes from the queue module's `postgresql-setup` step. GitHub is reached with the token in `sam.workers.ghHostsFile`,
 passed as the unit credential `gh-hosts.yml` and to `gh` in `GH_TOKEN` only, on `homelab.execPool.repos` only.
-Without a token the `post`, `merge` and `close` stages run dry and one exception is recorded per start.
+A `hosts.yml` with no `github.com` token makes the `post`, `merge` and `close` stages run dry, with one exception
+recorded per start; a missing file fails the unit before the daemon starts. A refreshed token is read at the next
+restart. A config the daemon refuses exits 78, which the unit does not restart.
 
 ### Merge is the owner's
 
@@ -518,8 +523,9 @@ needs the owner's decision (new privileged remote action: host-side merge with a
 
 As `exec_pool_submit` on the queue host (`psql -d exec_pool`): `ship_events` for what happened (an `exception` row's
 `detail` says why; `merge_ready PR <n> head <sha>` is a head waiting for its merge), and `ship_owed WHERE cleared_at
-IS NULL` for the deploys a merge left owed, one row per moved host. The coordinator deploys those and clears them
-(`Store::ship_clear_owed`).
+IS NULL` for the deploys a merge left owed, one row per moved host. The coordinator deploys those. Clearing one
+(`Store::ship_clear_owed`) is an UPDATE, which 0032 grants the shipper and not `exec_pool_submit`: until a grant
+lands, a cleared row is set by the `postgres` superuser.
 
 ### Restarts
 

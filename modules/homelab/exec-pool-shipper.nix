@@ -77,6 +77,10 @@ in
         message = "homelab.execPool.shipper: the shipper runs beside the queue; enable it on the host with homelab.execPool.roles containing \"queue\".";
       }
       {
+        assertion = pool.repos != [ ];
+        message = "homelab.execPool.shipper: the shipper acts on homelab.execPool.repos, which is empty.";
+      }
+      {
         assertion = config.sam.workers.ghHostsFile != null;
         message = "homelab.execPool.shipper: the shipper reads and writes GitHub with the token in sam.workers.ghHostsFile, which this host does not set.";
       }
@@ -118,6 +122,7 @@ in
         RuntimeDirectory = "exec-pool-shipper";
         Restart = "on-failure";
         RestartSec = 10;
+        RestartPreventExitStatus = [ 78 ];
         MemoryMax = "256M";
         NoNewPrivileges = true;
         ProtectSystem = "strict";
