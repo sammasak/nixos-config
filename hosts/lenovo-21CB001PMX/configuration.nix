@@ -23,6 +23,7 @@
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/alert-investigations.nix
+    ./exec-pool.nix
   ];
 
   # a quarter of the collector's 256M MemoryMax, as the daemon and the user slice: zram is charged to no cgroup
@@ -152,6 +153,8 @@
       "sshd.service" = "64M";
     };
   };
+  systemd.services.adguardhome.serviceConfig.OOMScoreAdjust = -900;
+  systemd.services.sshd.serviceConfig.OOMScoreAdjust = -900;
 
   assertions =
     let

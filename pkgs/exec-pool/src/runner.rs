@@ -818,19 +818,31 @@ pub fn receipt(task_id: &str, attempt_id: &str, lease_epoch: u64, to: Settle) ->
 /// # Errors
 /// A timer that is not loaded, or output this does not read: the runner claims nothing then.
 pub fn claim_fits(now: u64, hold_secs: u32, show: &str) -> Result<bool, String> {
+    next_elapse(show).map(|off| now.saturating_add(u64::from(hold_secs)) <= off)
+}
+
+/// Whether the claim window is open: its closing timer fires before its opening one next, as both `systemctl show`
+/// outputs read ([`claim_fits`]); a host restarted inside the window finds it open.
+///
+/// # Errors
+/// Either timer not loaded or unread: the runner claims nothing then.
+pub fn window_open(close_show: &str, open_show: &str) -> Result<bool, String> {
+    Ok(next_elapse(close_show)? < next_elapse(open_show)?)
+}
+
+fn next_elapse(show: &str) -> Result<u64, String> {
     let field = |k: &str| {
         show.lines()
             .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
     };
     if field("LoadState") != Some("loaded") {
-        return Err(format!("off timer not loaded: {show:?}"));
+        return Err(format!("timer not loaded: {show:?}"));
     }
     let next = field("NextElapseUSecRealtime")
-        .ok_or_else(|| format!("off timer's next elapse missing: {show:?}"))?;
+        .ok_or_else(|| format!("timer's next elapse missing: {show:?}"))?;
     next.strip_prefix('@')
         .and_then(|n| n.parse::<u64>().ok())
-        .map(|off| now.saturating_add(u64::from(hold_secs)) <= off)
-        .ok_or_else(|| format!("off timer's next elapse unread: {next:?}"))
+        .ok_or_else(|| format!("timer's next elapse unread: {next:?}"))
 }
 
 /// The host's drain request, beside each slot's runtime directory: root writes it (`exec-pool-drain on`,
@@ -1015,6 +1027,29 @@ mod tests {
         ] {
             assert!(claim_fits(0, 3000, &bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_claim_window_is_open_while_it_closes_before_it_opens_again() {
+        let show = |next: &str| format!("LoadState=loaded\nNextElapseUSecRealtime={next}\n");
+        let (close_at_0830, open_at_2100) = (1_764_052_200, 1_764_097_200);
+        assert_eq!(
+            window_open(
+                &show(&format!("@{close_at_0830}")),
+                &show(&format!("@{open_at_2100}"))
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            window_open(
+                &show(&format!("@{}", close_at_0830 + 86_400)),
+                &show(&format!("@{open_at_2100}"))
+            ),
+            Ok(false)
+        );
+        let stopped = "LoadState=loaded\nNextElapseUSecRealtime=\n";
+        assert!(window_open(stopped, &show(&format!("@{open_at_2100}"))).is_err());
+        assert!(window_open(&show(&format!("@{close_at_0830}")), "LoadState=not-found\n").is_err());
     }
 
     fn d(attempt: &str, epoch: u64, r: Option<&ExecResult>) -> Settle {
