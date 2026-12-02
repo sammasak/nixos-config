@@ -46,10 +46,7 @@ post() {
   curl -fsS -o /dev/null -H 'Authorization: Bearer check' -H 'Content-Type: application/json' -d "$2" \
     "http://127.0.0.1:$otlpport/v1/$1"
 }
-for value in 1 2; do
-  post metrics '{"resourceMetrics":[{'"$resource"',"scopeMetrics":[{"metrics":[{"name":"claude_code.cost.usage","unit":"USD","sum":{"aggregationTemporality":2,"isMonotonic":true,"dataPoints":[{"asDouble":'"$value"',"startTimeUnixNano":"'"$now"'","timeUnixNano":"'"$(date +%s%N)"'"}]}}]}]}]}'
-  sleep 1
-done
+post metrics '{"resourceMetrics":[{'"$resource"',"scopeMetrics":[{"metrics":[{"name":"claude_code.cost.usage","unit":"USD","sum":{"aggregationTemporality":2,"isMonotonic":true,"dataPoints":[{"asDouble":1,"startTimeUnixNano":"'"$now"'","timeUnixNano":"'"$((now + 1000000000))"'"},{"asDouble":2,"startTimeUnixNano":"'"$now"'","timeUnixNano":"'"$((now + 2000000000))"'"}]}}]}]}]}'
 post logs '{"resourceLogs":[{'"$resource"',"scopeLogs":[{"logRecords":[{"timeUnixNano":"'"$now"'","body":{"stringValue":"check"}}]}]}]}'
 # every needed name, polled from all three until present: a name selected under a job from that job's /metrics, a
 # "*" name from any of them

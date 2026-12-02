@@ -501,7 +501,7 @@ groups:
           query: 'homelab_edge_socket_listening or time() - node_textfile_mtime_seconds{file=~".*/open-webui-edge[.]prom"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#edgesocketdown"
 
-      # The two below come from black-pi's probes of the public names through Caddy (../prometheus.nix).
+      # The two below come from black-pi's probes of the public names through Caddy (../blackbox.nix).
       - alert: AppDown
         expr: probe_success{job="blackbox"} == 0
         for: 5m

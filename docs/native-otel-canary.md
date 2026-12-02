@@ -8,7 +8,8 @@ subscriptions, API credentials, or inference routing.
 
 Claude and Codex both export through a localhost-only Nginx relay on
 `127.0.0.1:4319` (`modules/homelab/native-otel-relay.nix`, on every host with
-`nativeOtel = true`, which also declares its `native_otlp_auth` secret;
+`nativeOtel = true`, which also declares its `native_otlp_auth` secret, a token of `[A-Za-z0-9._~+/=-]` only,
+such as `openssl rand -hex 32`, since the relay's nginx reads it inside a quoted header;
 `nixos:known-hosts-test` fails if that host is not a recipient of the file;
 that test runs only in `nixos:qa` (the scheduled gate on main, or `just full-gate`), and `just deploy` skips checks;
 it refuses a dirty tree or a HEAD not on origin/main, but a host deployed with
