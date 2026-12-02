@@ -1,4 +1,4 @@
-# 0110: The ssh catch-all comes after per-host exceptions
+# 0083: The ssh catch-all comes after per-host exceptions
 
 ## Context
 

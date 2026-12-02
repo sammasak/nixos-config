@@ -1,4 +1,4 @@
-# 0108: SSH host keys are pinned, never trusted on first use
+# 0081: SSH host keys are pinned, never trusted on first use
 
 ## Context
 

@@ -1,4 +1,4 @@
-# 0100: Deploy closures are signed by lenovo's key
+# 0073: Deploy closures are signed by lenovo's key
 
 ## Context
 
