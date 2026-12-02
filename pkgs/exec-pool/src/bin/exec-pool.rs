@@ -1,7 +1,7 @@
 //! `exec-pool`: submit an agent task to the queue and watch it, for a user `homelab.postgresql.clients` lets log in
 //! as `exec_pool_submit`, whose grants (migrations 0002 and 0005) allow queueing a task through `submit_task`,
 //! cancelling one it queued through `cancel_task`, starting a session through `start_session` and messaging it through
-//! `send_message` (migration 0009) and `send_timer` (0014), and reading the queue without its prompts, nothing else. It reaches the queue over the Unix socket in `EXEC_POOL_DB`, by default [`DB`], or, with a unit's `db-password` credential, over TCP. Exit codes are
+//! `send_message` (migration 0009) and `send_timer` (0014), and reading the queue without its prompts, nothing else; `ship` reads and writes the shipper's ledger (0032) as far as its grants allow. It reaches the queue over the Unix socket in `EXEC_POOL_DB`, by default [`DB`], or, with a unit's `db-password` credential, over TCP. Exit codes are
 //! `exec-pool-queue`'s: 0 done, 1 refused, 2 usage, 3 outcome unknown (run `status` before submitting again), 75
 //! database unavailable; `wait` adds 124, not settled by its timeout.
 
@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use exec_pool::queue::{QueueError, Store};
+use exec_pool::ship::ledger::{Mode, ShipEventRow, ShipStage, ShipTask};
 use exec_pool::{Agent, Command, Pins, RelPath, RetryPolicy, SchemaVersion, Source, TaskSpec};
 use exec_pool::{pane, wake};
 use jiff::ZonedDateTime;
@@ -70,13 +71,31 @@ const USAGE: &str = "usage: exec-pool COMMAND
                     all, with pr null and reason no_pr
   cancel ID         cancels a task you submitted: a queued one, or one in needs_review, at once; a running one is
                     stopped by its runner within seconds and settles cancelled (follow it with wait). Prints the
-                    attempt and its status after";
+                    attempt and its status after
+  ship enrol ID [--issue N]
+                    enrols the session ID, live (not succeeded, failed or cancelled) and of a repository on the pool's
+                    list, for the shipper, in state running; again, it prints the row it has (refused for another N).
+                    N is the issue it works on
+  ship events [ID] [--exceptions] [--limit N]
+                    the shipper's events (of ID), newest first, N of them (20, at most 1000); --exceptions: only the
+                    open ones: each session in state exception or merge_ready, its latest event with its state
+  ship owed [--all] | ship owed --clear ID
+                    the deploys owed after a merge, one line per host, each with its id, task, pull request and head;
+                    --all: the cleared ones too. --clear ID: marks one done; one cleared already is refused
+  ship pause STAGE [--note TEXT] [--off] | ship resume STAGE
+                    forces STAGE (evidence_ok, sent_back, review_queued, posted, merged, issue_closed or refill) to a
+                    dry run, or with --off off, at once and with no deploy; one already paused, or by a role that could
+                    not resume it, is refused.
+                    resume STAGE removes the switch (resumed false: there was none); the stage runs as Nix sets it
+  ship summary [--since HH:MM|RFC3339]
+                    events per stage (dry runs included), and of live events the median review wait and the median
+                    rounds of merged pull requests, since then (HH:MM: the last one, local time) or ever";
 /// What `attach` tells the session it wakes.
 const ATTACH_PROMPT: &str = "The owner opened this session in its pane to work with you: say in one line where you \
 are, then wait for their input.";
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(600);
 /// Flags that take no value.
-const SWITCHES: [&str; 2] = ["follow", "merged"];
+const SWITCHES: [&str; 5] = ["follow", "merged", "exceptions", "all", "off"];
 /// Flags that may be given more than once, each value kept.
 const REPEATED: [&str; 1] = ["requires"];
 /// How often `logs -f` reads the queue.
@@ -95,6 +114,7 @@ const SETTLED: [&str; 5] = [
 
 enum Fail {
     Usage(String),
+    Refused(String),
     Queue(QueueError),
     TimedOut(Value),
 }
@@ -312,11 +332,8 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
     match cmd {
         "submit" | "start" => {
             let task = task_spec(cmd, args)?;
-            let repos = std::env::var("EXEC_POOL_REPOS").unwrap_or_else(|_| REPOS.to_owned());
-            match std::fs::read_to_string(&repos) {
-                Ok(list) => listed(&task.source.repo, &list).map_err(Fail::Usage)?,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(Fail::Usage(format!("{repos}: {e}"))),
+            if let Some(list) = repo_list()? {
+                listed(&task.source.repo, &list).map_err(Fail::Usage)?;
             }
             let priority = args.opt("priority").map_or(Ok(0), |n| {
                 n.parse::<i32>()
@@ -403,9 +420,396 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
             let (attempt, status) = store.cancel(id(args)?)?;
             println!("{}", json!({ "attempt": attempt, "status": status }));
         }
+        "ship" => ship(store, args)?.iter().for_each(|l| println!("{l}")),
         other => return Err(Fail::Usage(format!("unknown command {other:?}"))),
     }
     Ok(())
+}
+
+fn repo_list() -> Result<Option<String>, Fail> {
+    let repos = std::env::var("EXEC_POOL_REPOS").unwrap_or_else(|_| REPOS.to_owned());
+    match std::fs::read_to_string(&repos) {
+        Ok(list) => Ok(Some(list)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Fail::Usage(format!("{repos}: {e}"))),
+    }
+}
+
+const PAUSABLE: [ShipStage; 7] = [
+    ShipStage::EvidenceOk,
+    ShipStage::SentBack,
+    ShipStage::ReviewQueued,
+    ShipStage::Posted,
+    ShipStage::Merged,
+    ShipStage::IssueClosed,
+    ShipStage::Refill,
+];
+const SHIP_EVENTS_MAX: u32 = 1000;
+const NOTE_BYTES: usize = 4096;
+
+#[derive(Debug, PartialEq)]
+enum Ship<'a> {
+    Enrol {
+        id: &'a str,
+        issue: Option<u32>,
+    },
+    Events {
+        id: Option<&'a str>,
+        exceptions: bool,
+        limit: u32,
+    },
+    Owed {
+        all: bool,
+    },
+    Clear(i64),
+    Pause {
+        stage: ShipStage,
+        mode: Mode,
+        note: Option<&'a str>,
+    },
+    Resume(ShipStage),
+    Summary {
+        since: Option<jiff::Timestamp>,
+    },
+}
+
+fn ship_cmd<'a>(args: &'a Args, now: &ZonedDateTime) -> Result<Ship<'a>, Fail> {
+    let sub = args.positional.first().map_or("", String::as_str);
+    let cmd = format!("ship {sub}");
+    let arg = args.positional.get(1).map(String::as_str);
+    let needed = || arg.ok_or_else(|| Fail::Usage(format!("{cmd} needs its argument")));
+    let positive = |flag: &str| {
+        args.opt(flag)
+            .map(|n| {
+                n.parse::<i64>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| Fail::Usage(format!("--{flag} must be a positive number")))
+            })
+            .transpose()
+    };
+    let stage = || {
+        let s = needed()?;
+        PAUSABLE
+            .into_iter()
+            .find(|p| p.as_str() == s)
+            .ok_or_else(|| {
+                let names: Vec<&str> = PAUSABLE.iter().map(|p| p.as_str()).collect();
+                Fail::Usage(format!("{cmd}: {s:?} is not one of {}", names.join(", ")))
+            })
+    };
+    Ok(match sub {
+        "enrol" => {
+            args.only(&cmd, &["issue"], 2)?;
+            let issue = positive("issue")?
+                .map(|n| {
+                    u32::try_from(n)
+                        .ok()
+                        .filter(|n| i32::try_from(*n).is_ok())
+                        .ok_or_else(|| Fail::Usage(format!("--issue {n} is out of range")))
+                })
+                .transpose()?;
+            Ship::Enrol {
+                id: needed()?,
+                issue,
+            }
+        }
+        "events" => {
+            args.only(&cmd, &["exceptions", "limit"], 2)?;
+            Ship::Events {
+                id: arg,
+                exceptions: args.opt("exceptions").is_some(),
+                limit: positive("limit")?.map_or(20, |n| {
+                    u32::try_from(n).map_or(SHIP_EVENTS_MAX, |n| n.min(SHIP_EVENTS_MAX))
+                }),
+            }
+        }
+        "owed" => {
+            args.only(&cmd, &["all", "clear"], 1)?;
+            match (args.opt("clear"), args.opt("all")) {
+                (Some(_), Some(_)) => return Err(Fail::Usage("--clear takes no --all".to_owned())),
+                (Some(id), None) => Ship::Clear(
+                    id.parse()
+                        .map_err(|_| Fail::Usage("--clear takes an owed deploy's id".to_owned()))?,
+                ),
+                (None, all) => Ship::Owed { all: all.is_some() },
+            }
+        }
+        "pause" => {
+            args.only(&cmd, &["note", "off"], 2)?;
+            let note = args.opt("note");
+            if note.is_some_and(|n| n.is_empty() || n.len() > NOTE_BYTES) {
+                return Err(Fail::Usage(format!("--note is 1 to {NOTE_BYTES} bytes")));
+            }
+            Ship::Pause {
+                stage: stage()?,
+                mode: if args.opt("off").is_some() {
+                    Mode::Off
+                } else {
+                    Mode::DryRun
+                },
+                note,
+            }
+        }
+        "resume" => {
+            args.only(&cmd, &[], 2)?;
+            Ship::Resume(stage()?)
+        }
+        "summary" => {
+            args.only(&cmd, &["since"], 1)?;
+            Ship::Summary {
+                since: args
+                    .opt("since")
+                    .map(|s| since(s, now).map_err(|e| Fail::Usage(format!("--since {s:?}: {e}"))))
+                    .transpose()?,
+            }
+        }
+        _ => {
+            return Err(Fail::Usage(format!(
+                "{sub:?}: ship takes enrol, events, owed, pause, resume or summary"
+            )));
+        }
+    })
+}
+
+fn since(spec: &str, now: &ZonedDateTime) -> Result<jiff::Timestamp, String> {
+    if spec.len() != 5 || spec.as_bytes().get(2) != Some(&b':') {
+        return spec
+            .parse()
+            .map_err(|_| "neither HH:MM nor RFC 3339 with an offset".to_owned());
+    }
+    let t = jiff::civil::Time::strptime("%H:%M", spec).map_err(|e| e.to_string())?;
+    let zoned = |d: jiff::civil::Date| {
+        d.at(t.hour(), t.minute(), 0, 0)
+            .to_zoned_datetime(now.time_zone().clone())
+            .map(|z| z.timestamp())
+            .map_err(|e| e.to_string())
+    };
+    let today = zoned(now.date())?;
+    if today <= now.timestamp() {
+        return Ok(today);
+    }
+    zoned(now.date().yesterday().map_err(|e| e.to_string())?)
+}
+
+fn ship(store: &mut Store, args: &Args) -> Result<Vec<Value>, Fail> {
+    let cmd = ship_cmd(args, &ZonedDateTime::now())?;
+    let repos = match cmd {
+        Ship::Enrol { .. } => repo_list()?,
+        _ => None,
+    };
+    run_ship(store, &cmd, repos.as_deref())
+}
+
+fn run_ship(store: &mut Store, cmd: &Ship<'_>, repos: Option<&str>) -> Result<Vec<Value>, Fail> {
+    ledger(store, cmd, repos).map_err(|e| match e {
+        Fail::Queue(QueueError::Db { code, message }) if code == "42501" => Fail::Refused(format!(
+            "{message}: the role this connects as lacks the ledger grant this needs"
+        )),
+        e => e,
+    })
+}
+
+fn ledger(store: &mut Store, cmd: &Ship<'_>, repos: Option<&str>) -> Result<Vec<Value>, Fail> {
+    let ledger = store.tx(|tx| {
+        Ok(tx
+            .query_one("SELECT to_regclass('ship_switches') IS NOT NULL", &[])?
+            .try_get::<_, bool>(0)?)
+    })?;
+    if !ledger {
+        return Err(Fail::Refused(
+            "the queue has no shipper tables (migration 32)".to_owned(),
+        ));
+    }
+    Ok(match *cmd {
+        Ship::Enrol { id, issue } => vec![enrol(store, id, issue, repos)?],
+        Ship::Events {
+            id,
+            exceptions: false,
+            limit,
+        } => store.ship_events(id, limit)?.iter().map(event).collect(),
+        Ship::Events { id, limit, .. } => open_events(store, id, limit)?,
+        Ship::Owed { all } => {
+            let mut hosts: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+            for o in store.ship_owed(!all)? {
+                hosts.entry(o.host).or_default().push(json!({
+                    "id": o.id, "at": o.at, "task": o.task_id, "pr": o.pr, "head": o.head, "cleared": o.cleared,
+                }));
+            }
+            hosts
+                .into_iter()
+                .map(|(host, owed)| json!({ "host": host, "owed": owed }))
+                .collect()
+        }
+        Ship::Clear(id) => {
+            if !store.ship_clear_owed(id)? {
+                return Err(Fail::Refused(format!(
+                    "no owed deploy {id} still open: none, or cleared already"
+                )));
+            }
+            vec![json!({ "cleared": id })]
+        }
+        Ship::Pause { stage, mode, note } => {
+            let paused = store.tx(|tx| {
+                let resumable: bool = tx
+                    .query_one(
+                        "SELECT has_table_privilege('ship_switches', 'SELECT') \
+                         AND has_table_privilege('ship_switches', 'DELETE')",
+                        &[],
+                    )?
+                    .try_get(0)?;
+                if !resumable {
+                    return Ok(false);
+                }
+                tx.execute(
+                    "INSERT INTO ship_switches (stage, mode, note) VALUES ($1, $2, $3)",
+                    &[&stage.as_str(), &mode.as_str(), &note],
+                )?;
+                Ok(true)
+            });
+            match paused {
+                Ok(false) => {
+                    return Err(Fail::Refused(format!(
+                        "{} not paused: the role this connects as could not resume it (it lacks SELECT or DELETE \
+                         on ship_switches)",
+                        stage.as_str()
+                    )));
+                }
+                Err(QueueError::Db { code, .. }) if code == "23505" => {
+                    return Err(Fail::Refused(format!(
+                        "{} is paused already: resume it first",
+                        stage.as_str()
+                    )));
+                }
+                r => r?,
+            };
+            vec![json!({ "stage": stage.as_str(), "mode": mode.as_str(), "note": note })]
+        }
+        Ship::Resume(stage) => {
+            let removed = store.tx(|tx| {
+                Ok(tx.execute(
+                    "DELETE FROM ship_switches WHERE stage = $1",
+                    &[&stage.as_str()],
+                )?)
+            })?;
+            vec![json!({ "stage": stage.as_str(), "resumed": removed == 1 })]
+        }
+        Ship::Summary { since } => vec![summary(store, since)?],
+    })
+}
+
+fn enrol(
+    store: &mut Store,
+    id: &str,
+    issue: Option<u32>,
+    repos: Option<&str>,
+) -> Result<Value, Fail> {
+    let task = store
+        .task(id)?
+        .ok_or_else(|| QueueError::NotFound(id.to_owned()))?;
+    let field = |k: &str| task.get(k).and_then(Value::as_str);
+    let (Some(task_id), Some(url)) = (field("task"), field("repo")) else {
+        return Err(Fail::Refused(format!(
+            "{id}: the queue shows no task and repository"
+        )));
+    };
+    if task.get("session") != Some(&Value::Bool(true)) {
+        return Err(Fail::Refused(format!(
+            "{task_id} is a one-shot task: only a session is enrolled"
+        )));
+    }
+    if let Some(settled @ ("succeeded" | "failed" | "cancelled")) = field("status") {
+        return Err(Fail::Refused(format!(
+            "{task_id} is {settled}: only a live session is enrolled"
+        )));
+    }
+    if let Some(list) = repos {
+        listed(url, list).map_err(Fail::Refused)?;
+    }
+    let (owner, name) = github_repo(url)
+        .ok_or_else(|| Fail::Refused(format!("{url:?} is not a GitHub repository")))?;
+    let row = store.ship_enrol(task_id, &format!("{owner}/{name}"), issue)?;
+    if issue.is_some() && row.issue != issue {
+        return Err(Fail::Refused(format!(
+            "{task_id} is enrolled already for {}, not {}",
+            issue_name(row.issue),
+            issue_name(issue)
+        )));
+    }
+    Ok(ship_task(&row))
+}
+
+fn summary(store: &mut Store, since: Option<jiff::Timestamp>) -> Result<Value, Fail> {
+    let from = since.map_or_else(|| "-infinity".to_owned(), |t| t.to_string());
+    let row = store.tx(|tx| {
+        Ok(tx.query_one(
+            "SELECT \
+               (SELECT coalesce(jsonb_object_agg(stage, n), '{}') FROM \
+                 (SELECT stage, count(*) AS n FROM ship_events WHERE at >= $1::text::timestamptz GROUP BY stage) c), \
+               (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY wait_ms) / 1000 FROM ship_events \
+                 WHERE stage = 'review_started' AND NOT dry_run AND at >= $1::text::timestamptz), \
+               (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY coalesce(e.round, (SELECT max(p.round) \
+                 FROM ship_events p WHERE p.task_id = e.task_id AND p.id < e.id), 0)) FROM ship_events e \
+                 WHERE e.stage = 'merged' AND NOT e.dry_run AND e.at >= $1::text::timestamptz)",
+            &[&from],
+        )?)
+    })?;
+    let col = |i: usize| row.try_get::<_, Option<Value>>(i).map_err(QueueError::from);
+    let num = |i: usize| row.try_get::<_, Option<f64>>(i).map_err(QueueError::from);
+    Ok(json!({
+        "since": since.map(|t| t.to_string()),
+        "events": col(0)?,
+        "review_wait_median_s": num(1)?,
+        "merged_rounds_median": num(2)?,
+    }))
+}
+
+fn issue_name(issue: Option<u32>) -> String {
+    issue.map_or_else(|| "no issue".to_owned(), |n| format!("issue {n}"))
+}
+
+fn open_events(store: &mut Store, id: Option<&str>, limit: u32) -> Result<Vec<Value>, Fail> {
+    let open: Vec<(String, String)> = store.tx(|tx| {
+        tx.query(
+            "SELECT task_id, state FROM ship_tasks WHERE state IN ('exception', 'merge_ready') \
+             AND ($1::text IS NULL OR task_id = $1)",
+            &[&id],
+        )?
+        .iter()
+        .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
+        .collect()
+    })?;
+    let mut latest = Vec::new();
+    for (task, state) in open {
+        for row in store.ship_events(Some(&task), 1)? {
+            let mut line = event(&row);
+            if let Some(fields) = line.as_object_mut() {
+                fields.insert("state".to_owned(), json!(state));
+            }
+            latest.push((row.id, line));
+        }
+    }
+    latest.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+    Ok(latest
+        .into_iter()
+        .take(usize::try_from(limit).unwrap_or(usize::MAX))
+        .map(|(_, line)| line)
+        .collect())
+}
+
+fn event(e: &ShipEventRow) -> Value {
+    json!({
+        "id": e.id, "at": e.at, "task": e.task_id, "stage": e.stage.as_str(), "pr": e.pr, "head": e.head,
+        "round": e.round, "grade": e.grade, "criteria": e.criteria, "detail": e.detail, "dry_run": e.dry_run,
+        "wait_ms": e.wait_ms,
+    })
+}
+
+fn ship_task(t: &ShipTask) -> Value {
+    json!({
+        "task": t.task_id, "repo": t.repo, "issue": t.issue, "state": t.state.as_str(), "round": t.round,
+        "pr": t.pr, "head": t.head,
+    })
 }
 
 /// `sessions`: the queue's summaries, each with its pull request, filtered and recorded as its flags ask.
@@ -929,6 +1333,10 @@ fn main() -> ExitCode {
             eprintln!("exec-pool: {m}\n{USAGE}");
             ExitCode::from(2)
         }
+        Err(Fail::Refused(m)) => {
+            eprintln!("exec-pool: {m}");
+            ExitCode::from(1)
+        }
         Err(Fail::TimedOut(last)) => {
             println!("{last}");
             eprintln!("exec-pool: not settled by --timeout");
@@ -950,6 +1358,8 @@ mod tests {
     #![allow(
         clippy::unwrap_used,
         clippy::panic,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
         reason = "a failure is the test failing"
     )]
 
@@ -962,7 +1372,7 @@ mod tests {
 
     fn spec(a: &[&str]) -> Result<TaskSpec, String> {
         task_spec("submit", &args(a)).map_err(|e| match e {
-            Fail::Usage(m) => m,
+            Fail::Usage(m) | Fail::Refused(m) => m,
             Fail::Queue(e) => e.to_string(),
             Fail::TimedOut(v) => v.to_string(),
         })
@@ -1389,6 +1799,516 @@ mod tests {
             let got = spec(&bad).unwrap_err();
             assert!(got.contains(want), "{v:?}: {got}");
             bad[i] = old;
+        }
+    }
+
+    fn ship_parse(a: &[&str]) -> Result<Ship<'static>, String> {
+        let a: &'static Args = Box::leak(Box::new(args(a)));
+        let now = "2026-12-02T07:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(1)));
+        ship_cmd(a, &now).map_err(|e| match e {
+            Fail::Usage(m) => format!("usage: {m}"),
+            _ => "not a usage error".to_owned(),
+        })
+    }
+
+    #[test]
+    fn ship_flags_are_checked_before_the_queue_is_asked() {
+        assert_eq!(
+            ship_parse(&["events", "--limit", "100000"]),
+            Ok(Ship::Events {
+                id: None,
+                exceptions: false,
+                limit: 1000
+            })
+        );
+        assert_eq!(
+            ship_parse(&["events", "t1", "--exceptions"]),
+            Ok(Ship::Events {
+                id: Some("t1"),
+                exceptions: true,
+                limit: 20
+            })
+        );
+        assert_eq!(
+            ship_parse(&["pause", "merged", "--off", "--note", "owner gate"]),
+            Ok(Ship::Pause {
+                stage: ShipStage::Merged,
+                mode: Mode::Off,
+                note: Some("owner gate")
+            })
+        );
+        assert_eq!(
+            ship_parse(&["pause", "refill"]),
+            Ok(Ship::Pause {
+                stage: ShipStage::Refill,
+                mode: Mode::DryRun,
+                note: None
+            })
+        );
+        assert_eq!(ship_parse(&["owed", "--clear", "7"]), Ok(Ship::Clear(7)));
+        assert_eq!(ship_parse(&["owed", "--all"]), Ok(Ship::Owed { all: true }));
+        assert_eq!(
+            ship_parse(&["enrol", "t1", "--issue", "2147483647"]),
+            Ok(Ship::Enrol {
+                id: "t1",
+                issue: Some(2_147_483_647)
+            })
+        );
+        let note = "x".repeat(NOTE_BYTES + 1);
+        for (a, want) in [
+            (
+                vec!["pause", "merge"],
+                "is not one of evidence_ok, sent_back",
+            ),
+            (vec!["pause", "enrolled"], "is not one of"),
+            (vec!["resume", ""], "is not one of"),
+            (vec!["pause"], "needs its argument"),
+            (vec!["events", "--limit", "0"], "--limit must be a positive"),
+            (vec!["events", "--limit", "x"], "--limit must be a positive"),
+            (vec!["events", "--limit", ""], "--limit must be a positive"),
+            (vec!["summary", "--since", "25:00"], "--since \"25:00\""),
+            (vec!["summary", "--since", ""], "neither HH:MM nor RFC 3339"),
+            (
+                vec!["summary", "--since", "2026-12-01T10:00:00"],
+                "neither HH:MM",
+            ),
+            (
+                vec!["enrol", "t1", "--issue", "0"],
+                "--issue must be a positive",
+            ),
+            (vec!["enrol", "t1", "--issue", "2147483648"], "out of range"),
+            (vec!["enrol"], "needs its argument"),
+            (vec!["owed", "--clear", "x"], "owed deploy's id"),
+            (
+                vec!["owed", "--clear", "1", "--all"],
+                "--clear takes no --all",
+            ),
+            (vec!["owed", "x"], "unexpected"),
+            (vec!["pause", "merged", "--note", ""], "--note is 1 to 4096"),
+            (
+                vec!["pause", "merged", "--note", &note],
+                "--note is 1 to 4096",
+            ),
+            (vec!["events", "--off"], "ship events takes no --off"),
+            (vec!["ship"], "ship takes enrol"),
+            (vec![], "ship takes enrol"),
+        ] {
+            let got = ship_parse(&a).unwrap_err();
+            assert!(
+                got.starts_with("usage: ") && got.contains(want),
+                "{a:?}: {got}"
+            );
+        }
+    }
+
+    #[test]
+    fn since_hh_mm_is_the_last_such_time_and_rfc_3339_is_taken_as_given() {
+        let since = |s: &str| ship_parse(&["summary", "--since", s]).unwrap();
+        let at = |t: &str| Ship::Summary {
+            since: Some(t.parse().unwrap()),
+        };
+        assert_eq!(since("07:30"), at("2026-12-02T06:30:00Z"));
+        assert_eq!(since("08:00"), at("2026-12-02T07:00:00Z"));
+        assert_eq!(since("23:59"), at("2026-12-01T22:59:00Z"), "yesterday's");
+        assert_eq!(
+            since("2026-11-30T12:00:00+05:00"),
+            at("2026-11-30T07:00:00Z")
+        );
+        assert_eq!(ship_parse(&["summary"]), Ok(Ship::Summary { since: None }));
+    }
+
+    struct Pg {
+        root: std::path::PathBuf,
+        server: std::process::Child,
+    }
+
+    impl Pg {
+        fn new(name: &str) -> Self {
+            use std::process::{Command as Run, Stdio};
+            let root =
+                std::env::temp_dir().join(format!("exec-pool-cli-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let data = root.join("data");
+            let ok = Run::new("initdb")
+                .args([
+                    "-U",
+                    "exec_pool",
+                    "--auth=trust",
+                    "--no-sync",
+                    "-E",
+                    "UTF8",
+                    "--locale=C",
+                    "-D",
+                ])
+                .arg(&data)
+                .stdout(Stdio::null())
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "initdb failed");
+            let server = Run::new("postgres")
+                .arg("-D")
+                .arg(&data)
+                .arg("-k")
+                .arg(&root)
+                .args(["-c", "listen_addresses=", "-c", "fsync=off"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let pg = Self { root, server };
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while pg.sql("exec_pool").is_err() {
+                assert!(Instant::now() < deadline, "postgres did not start");
+                thread::sleep(Duration::from_millis(50));
+            }
+            pg.sql("exec_pool")
+                .unwrap()
+                .batch_execute(
+                    "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; \
+                     CREATE ROLE exec_pool_shipper NOLOGIN",
+                )
+                .unwrap();
+            pg
+        }
+
+        fn conninfo(&self, user: &str) -> String {
+            format!("host={} dbname=postgres user={user}", self.root.display())
+        }
+
+        fn sql(&self, user: &str) -> Result<postgres::Client, postgres::Error> {
+            postgres::Client::connect(&self.conninfo(user), postgres::NoTls)
+        }
+
+        fn store(&self, user: &str) -> Store {
+            Store::open(&self.conninfo(user)).unwrap()
+        }
+
+        fn ready(&self) -> Store {
+            let mut s = self.store("exec_pool");
+            s.migrate().unwrap();
+            let slot = exec_pool::Slot {
+                schema_version: SchemaVersion::CURRENT,
+                host: "acer-swift".to_owned(),
+                id: "pool1".to_owned(),
+                state: exec_pool::SlotState::Idle,
+                capabilities: BTreeSet::new(),
+                agents: BTreeSet::from([Agent::Claude]),
+                pins: Pins::default(),
+                reserved: None,
+            };
+            assert!(s.claim(&slot, 60).unwrap().is_none());
+            s
+        }
+    }
+
+    impl Drop for Pg {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("pg_ctl")
+                .args(["-m", "immediate", "-w", "stop", "-D"])
+                .arg(self.root.join("data"))
+                .stdout(std::process::Stdio::null())
+                .status();
+            let _ = self.server.wait();
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn ship_on(
+        store: &mut Store,
+        a: &[&str],
+        repos: Option<&str>,
+    ) -> Result<Vec<Value>, (u8, String)> {
+        let cmd = ship_parse(a).map_err(|m| (2, m))?;
+        run_ship(store, &cmd, repos).map_err(|e| match e {
+            Fail::Refused(m) => (1, m),
+            Fail::Queue(QueueError::Db { code, message }) => (1, format!("{code}: {message}")),
+            Fail::Queue(e @ QueueError::Unavailable(_)) => (75, e.to_string()),
+            Fail::Queue(e @ QueueError::OutcomeUnknown(_)) => (3, e.to_string()),
+            Fail::Queue(e) => (1, e.to_string()),
+            Fail::Usage(m) => (2, m),
+            Fail::TimedOut(v) => (124, v.to_string()),
+        })
+    }
+
+    const LIST: &str = "sammasak/nixos-config\n";
+
+    #[test]
+    fn a_queue_before_migration_32_has_no_ship_commands() {
+        let pg = Pg::new("pre32");
+        let mut s = pg.ready();
+        s.migrate_down().unwrap();
+        for a in [
+            &["enrol", "t1"][..],
+            &["events"],
+            &["owed"],
+            &["owed", "--clear", "1"],
+            &["pause", "merged"],
+            &["resume", "merged"],
+            &["summary"],
+        ] {
+            assert_eq!(
+                ship_on(&mut s, a, None),
+                Err((
+                    1,
+                    "the queue has no shipper tables (migration 32)".to_owned()
+                )),
+                "{a:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_session_of_a_listed_repository_is_enrolled() {
+        let pg = Pg::new("enrol");
+        let mut s = pg.ready();
+        let session = s
+            .start_session(
+                &task_spec("start", &args(&BASE)).unwrap_or_else(|_| panic!("spec")),
+                0,
+            )
+            .unwrap()
+            .0;
+        let one_shot = s.submit_task(&spec(&BASE).unwrap(), 0).unwrap().0;
+        let want = json!({"task": session, "repo": "sammasak/nixos-config", "issue": 1137, "state": "running",
+            "round": 0, "pr": null, "head": null});
+        let enrol = ["enrol", session.as_str(), "--issue", "1137"];
+        assert_eq!(ship_on(&mut s, &enrol, Some(LIST)), Ok(vec![want.clone()]));
+        assert_eq!(
+            ship_on(&mut s, &["enrol", &session], None),
+            Ok(vec![want]),
+            "again: the row it has"
+        );
+        let (code, m) = ship_on(&mut s, &["enrol", &one_shot], Some(LIST)).unwrap_err();
+        assert!(code == 1 && m.contains("is a one-shot task"), "{m}");
+        let (code, m) = ship_on(&mut s, &["enrol", "cli-none"], Some(LIST)).unwrap_err();
+        assert!(code == 1 && m.contains("cli-none"), "{m}");
+        let other = s
+            .start_session(
+                &task_spec("start", &args(&with(&["--key", "k2"])))
+                    .unwrap_or_else(|_| panic!("spec")),
+                0,
+            )
+            .unwrap()
+            .0;
+        let (code, m) =
+            ship_on(&mut s, &["enrol", &other], Some("sammasak/pi-harness\n")).unwrap_err();
+        assert!(code == 1 && m.contains("homelab.execPool.repos"), "{m}");
+        let (code, m) = ship_on(&mut s, &["enrol", &session, "--issue", "7"], None).unwrap_err();
+        assert!(
+            code == 1 && m.contains("enrolled already for issue 1137, not issue 7"),
+            "{m}"
+        );
+        s.cancel(&other).unwrap();
+        let (code, m) = ship_on(&mut s, &["enrol", &other], Some(LIST)).unwrap_err();
+        assert!(code == 1 && m.contains("is cancelled"), "{m}");
+    }
+
+    fn seeded(pg: &Pg) -> (Store, String) {
+        let mut s = pg.ready();
+        let id = s
+            .start_session(
+                &task_spec("start", &args(&BASE)).unwrap_or_else(|_| panic!("spec")),
+                0,
+            )
+            .unwrap()
+            .0;
+        s.ship_enrol(&id, "sammasak/nixos-config", None).unwrap();
+        pg.sql("exec_pool")
+            .unwrap()
+            .execute(
+                "INSERT INTO ship_events (task_id, stage, round, dry_run, wait_ms) VALUES \
+                 ($1, 'review_queued', 0, false, 0), ($1, 'review_started', 0, false, 60000), \
+                 ($1, 'merge_ready', 1, false, 0), ($1, 'review_started', 1, false, 180000), \
+                 ($1, 'exception', 1, false, 5), ($1, 'review_started', 1, true, 999999), \
+                 ($1, 'merge_ready', 2, false, 0), ($1, 'merged', 9, true, 0), ($1, 'merged', 2, false, 0)",
+                &[&id],
+            )
+            .unwrap();
+        (s, id)
+    }
+
+    #[test]
+    fn events_are_newest_first_and_exceptions_only_the_open_ones() {
+        let pg = Pg::new("events");
+        let (mut s, id) = seeded(&pg);
+        let stages = |lines: Vec<Value>| -> Vec<String> {
+            lines
+                .iter()
+                .map(|l| l["stage"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let all = ship_on(&mut s, &["events", &id], None).unwrap();
+        assert_eq!(stages(all.clone()).len(), 9);
+        assert_eq!(all[0]["stage"], "merged");
+        assert_eq!(all[0]["task"], id.as_str());
+        assert_eq!(all[0]["round"], 2);
+        assert_eq!(all[0]["dry_run"], false);
+        assert_eq!(
+            stages(ship_on(&mut s, &["events", "--limit", "2"], None).unwrap()),
+            ["merged", "merged"]
+        );
+        assert!(
+            ship_on(&mut s, &["events", "cli-none"], None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            ship_on(&mut s, &["events", "--exceptions"], None)
+                .unwrap()
+                .is_empty(),
+            "the task is running"
+        );
+        let mut db = pg.sql("exec_pool").unwrap();
+        db.execute("UPDATE ship_tasks SET state = 'merge_ready'", &[])
+            .unwrap();
+        let open = ship_on(&mut s, &["events", "--exceptions"], None).unwrap();
+        assert_eq!(
+            stages(open.clone()),
+            ["merged"],
+            "its latest event, whatever its stage"
+        );
+        assert_eq!(open[0]["state"], "merge_ready");
+        assert_eq!(open[0]["dry_run"], false);
+        db.execute("UPDATE ship_tasks SET state = 'exception'", &[])
+            .unwrap();
+        let open = ship_on(&mut s, &["events", &id, "--exceptions"], None).unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["state"], "exception");
+        assert!(
+            ship_on(&mut s, &["events", "cli-none", "--exceptions"], None)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn owed_deploys_list_by_host_and_clear_once() {
+        let pg = Pg::new("owed");
+        let (mut s, id) = seeded(&pg);
+        pg.sql("exec_pool")
+            .unwrap()
+            .execute(
+                "INSERT INTO ship_owed (task_id, pr, head, host) VALUES ($1, 1145, $2, 'msi-ms7758'), \
+                 ($1, 1145, $2, 'acer-swift'), ($1, 1150, $2, 'acer-swift')",
+                &[&id, &"0123456789abcdef0123456789abcdef01234567"],
+            )
+            .unwrap();
+        let owed = ship_on(&mut s, &["owed"], None).unwrap();
+        assert_eq!(owed.len(), 2);
+        assert_eq!(owed[0]["host"], "acer-swift");
+        assert_eq!(owed[0]["owed"].as_array().unwrap().len(), 2);
+        assert_eq!(owed[0]["owed"][1]["pr"], 1150);
+        assert_eq!(
+            owed[1]["owed"][0]["head"],
+            "0123456789abcdef0123456789abcdef01234567"
+        );
+        let first = owed[0]["owed"][0]["id"].as_i64().unwrap().to_string();
+        assert_eq!(
+            ship_on(&mut s, &["owed", "--clear", &first], None).unwrap()[0]["cleared"],
+            json!(first.parse::<i64>().unwrap())
+        );
+        let (code, m) = ship_on(&mut s, &["owed", "--clear", &first], None).unwrap_err();
+        assert!(code == 1 && m.contains("cleared already"), "{m}");
+        assert_eq!(
+            ship_on(&mut s, &["owed", "--clear", "999"], None)
+                .unwrap_err()
+                .0,
+            1
+        );
+        assert_eq!(
+            ship_on(&mut s, &["owed"], None).unwrap()[0]["owed"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let every = ship_on(&mut s, &["owed", "--all"], None).unwrap();
+        assert_eq!(every[0]["owed"][0]["cleared"], true);
+    }
+
+    #[test]
+    fn pause_writes_a_switch_the_shipper_reads_and_resume_removes_it() {
+        let pg = Pg::new("pause");
+        let mut s = pg.ready();
+        assert_eq!(
+            ship_on(&mut s, &["pause", "merged", "--note", "owner gate"], None),
+            Ok(vec![
+                json!({"stage": "merged", "mode": "dry-run", "note": "owner gate"})
+            ])
+        );
+        assert_eq!(
+            s.ship_switch(ShipStage::Merged).unwrap(),
+            Some(Mode::DryRun)
+        );
+        let (code, m) = ship_on(&mut s, &["pause", "merged", "--off"], None).unwrap_err();
+        assert!(code == 1 && m.contains("paused already"), "{m}");
+        assert_eq!(
+            ship_on(&mut s, &["resume", "merged"], None),
+            Ok(vec![json!({"stage": "merged", "resumed": true})])
+        );
+        assert_eq!(s.ship_switch(ShipStage::Merged).unwrap(), None);
+        assert_eq!(
+            ship_on(&mut s, &["resume", "merged"], None),
+            Ok(vec![json!({"stage": "merged", "resumed": false})])
+        );
+        ship_on(&mut s, &["pause", "refill", "--off"], None).unwrap();
+        assert_eq!(s.ship_switch(ShipStage::Refill).unwrap(), Some(Mode::Off));
+    }
+
+    #[test]
+    fn the_summary_counts_stages_and_takes_medians() {
+        let pg = Pg::new("summary");
+        let (mut s, _) = seeded(&pg);
+        let got = ship_on(&mut s, &["summary"], None).unwrap();
+        assert_eq!(
+            got,
+            [
+                json!({"since": null, "review_wait_median_s": 120.0, "merged_rounds_median": 2.0, "events":
+                {"review_queued": 1, "review_started": 3, "merge_ready": 2, "exception": 1, "merged": 2}})
+            ]
+        );
+        let later = ship_on(
+            &mut s,
+            &["summary", "--since", "2999-01-01T00:00:00Z"],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            later,
+            [
+                json!({"since": "2999-01-01T00:00:00Z", "events": {}, "review_wait_median_s": null,
+                "merged_rounds_median": null})
+            ]
+        );
+    }
+
+    #[test]
+    fn the_submitter_role_reads_and_pauses_nothing_it_could_not_resume() {
+        let pg = Pg::new("grants");
+        let (mut owner, id) = seeded(&pg);
+        let mut submit = pg.store("exec_pool_submit");
+        for a in [&["events"][..], &["owed"], &["summary"]] {
+            assert!(ship_on(&mut submit, a, None).is_ok(), "{a:?}");
+        }
+        let (code, m) = ship_on(&mut submit, &["pause", "posted"], None).unwrap_err();
+        assert!(code == 1 && m.contains("could not resume it"), "{m}");
+        assert_eq!(owner.ship_switch(ShipStage::Posted).unwrap(), None);
+        for a in [
+            &["enrol", id.as_str()][..],
+            &["events", "--exceptions"],
+            &["owed", "--clear", "1"],
+            &["resume", "posted"],
+        ] {
+            let (code, m) = ship_on(&mut submit, a, None).unwrap_err();
+            assert!(
+                code == 1 && m.contains("lacks the ledger grant"),
+                "{a:?}: {m}"
+            );
         }
     }
 }
