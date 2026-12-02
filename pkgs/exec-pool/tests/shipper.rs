@@ -1027,3 +1027,59 @@ fn a_body_without_the_block_is_sent_back_once_and_no_reviewer_is_queued() {
     assert_eq!(pg.count("SELECT count(*) FROM ship_reviews"), 0);
     assert_eq!(state(&pg, &w.id), "sent_back");
 }
+
+#[test]
+fn a_dry_run_send_moves_no_round() {
+    let pg = Pg::new();
+    let w = parked(&pg);
+    let fake = Fake::new(HEAD);
+    let mut c = cfg("on", 60);
+    c.stages.send_back = StageMode::DryRun;
+    let mut s = ship(&pg, &fake, c, true);
+    s.sweep().unwrap();
+    finish_review(&pg, &w.id, &reply(HEAD, 6));
+    for _ in 0..4 {
+        s.sweep().unwrap();
+    }
+    let round: i32 = pg
+        .root()
+        .query_one("SELECT round FROM ship_tasks", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(round, 0, "a dry findings round is not counted");
+    assert_eq!(pg.count("SELECT count(*) FROM inbox"), 0);
+    assert_eq!(
+        pg.count("SELECT count(*) FROM ship_events WHERE stage = 'sent_back' AND dry_run"),
+        1
+    );
+    assert!(!stages(&pg).iter().any(|(st, _, _)| st == "parked"));
+}
+
+#[test]
+fn with_merge_off_a_hand_merge_still_records_owed_and_closes() {
+    let pg = Pg::new();
+    let w = parked(&pg);
+    let fake = Fake::new(HEAD);
+    let mut c = cfg("on", 60);
+    c.stages.merge = StageMode::Off;
+    let mut s = ship(&pg, &fake, c, true);
+    to_pass(&pg, &w, &mut s);
+    s.sweep().unwrap();
+    assert_eq!(state(&pg, &w.id), "merge_ready");
+    s.sweep().unwrap();
+    assert_eq!(
+        pg.count("SELECT count(*) FROM ship_events WHERE detail LIKE 'merge_ready%'"),
+        1,
+        "the hand-off is recorded once"
+    );
+    fake.with(|world| world.pr = Some(merged(HEAD)));
+    s.sweep().unwrap();
+    s.sweep().unwrap();
+    assert_eq!(state(&pg, &w.id), "done");
+    assert_eq!(pg.count("SELECT count(*) FROM ship_owed"), 2);
+    assert!(!fake.writes().iter().any(|w| w.starts_with("merge ")));
+    assert!(
+        fake.writes()
+            .contains(&"set_issue 1137 +[] -[] close=true".to_owned())
+    );
+}

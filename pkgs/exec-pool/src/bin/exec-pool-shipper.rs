@@ -359,9 +359,12 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
     }
 
     fn woken(&mut self) -> bool {
+        if self.db.is_closed() {
+            return true;
+        }
         let mut n = self.db.notifications();
         let first = n.timeout_iter(POLL).next();
-        let mut woke = matches!(first, Ok(Some(_)));
+        let mut woke = !matches!(first, Ok(None));
         while let Ok(Some(_)) = n.iter().next() {
             woke = true;
         }
@@ -415,13 +418,20 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         let Some(facts) = self.facts(p)? else {
             return Ok(());
         };
-        self.shadow = facts.review.as_ref().is_some_and(|r| r.shadow);
         let snap = snapshot(p, &facts);
         let rules = Rules {
             max_rounds: self.cfg.max_rounds,
             ..Rules::default()
         };
         let action = decide(&snap, &rules);
+        self.shadow = facts.review.as_ref().is_some_and(|r| r.shadow)
+            && matches!(
+                action,
+                Action::SendFindings { .. }
+                    | Action::Park { .. }
+                    | Action::Merge { .. }
+                    | Action::AskMergeableLater
+            );
         if let Some(review) = &facts.review
             && let Some(pr) = &facts.pr
             && !facts.posted
@@ -471,9 +481,12 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             }
         };
         let head = pr.as_ref().map_or("", |pr| pr.head_sha.as_str()).to_owned();
-        let files = pr
-            .as_ref()
-            .and_then(|pr| self.gh.pr_files(&t.repo, pr.number).ok());
+        let files = pr.as_ref().and_then(|pr| {
+            self.gh
+                .pr_files(&t.repo, pr.number)
+                .map_err(|e| log(&t.task_id, "read_files_failed", false, &format!("{e:?}")))
+                .ok()
+        });
         let (evidence, review) = match &pr {
             Some(pr) => (self.evidence(p, pr, files.as_ref())?, self.review(p, pr)?),
             None => (None, None),
@@ -653,11 +666,12 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             return Ok(());
         }
         let (to, actions) = if ev.dry_run {
+            ev.round = None;
             (p.task.state, &[][..])
         } else {
             (to, actions)
         };
-        ev.epoch = Some(p.lease_epoch);
+        ev.epoch = (!ev.dry_run).then_some(p.lease_epoch);
         match self
             .store
             .ship_transition(id, p.task.state, to, &ev, actions)?
@@ -761,6 +775,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
                 }
                 let mut ev = event(ShipStage::Graded, pr);
                 ev.detail = Some("mergeable_unknown".to_owned());
+                ev.dry_run = self.mode(Stage::Merge)? != StageMode::On;
                 self.record(p, p.task.state, &ev, &[])
             }
             Action::RecordOwed(hosts) => self.owed(p, pr, &hosts),
@@ -875,6 +890,12 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
     fn merge(&mut self, p: &ShipPending, pr: &Pr, head: &str) -> Result<(), QueueError> {
         let mode = self.mode(Stage::Merge)?;
         let mut ev = event(ShipStage::Merged, pr);
+        if mode == StageMode::On && self.mode(Stage::Evidence)? == StageMode::Off {
+            return self.exception(
+                p,
+                "no merge: the evidence stage is off, so the owed hosts are unknown",
+            );
+        }
         if mode != StageMode::On {
             if p.task.state == ShipState::MergeReady {
                 return Ok(());
@@ -903,9 +924,6 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
 
     fn owed(&mut self, p: &ShipPending, pr: &Pr, hosts: &[String]) -> Result<(), QueueError> {
         let mode = self.mode(Stage::Merge)?;
-        if mode == StageMode::Off {
-            return Ok(());
-        }
         if self.mode(Stage::Evidence)? == StageMode::Off {
             return self.exception(p, "owed unknown: the evidence stage is off");
         }
