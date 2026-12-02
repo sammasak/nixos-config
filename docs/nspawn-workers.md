@@ -6,8 +6,8 @@ acer-swift, msi-ms7758 or asus-b460m with the fleet's tooling (Claude Code, Code
 devenv), its own persistent home, and a workspace in the host's Herdr with the
 agent running in it. It runs while declared; its home is deleted only once its
 name is in `retired`, or replaced by a fresh one with `dev-env-reset@<name>` (Reset, below). Modules:
-`modules/workers/core.nix` (`services.devEnvironments`, nothing of this
-fleet: the part meant for publishing) and `modules/workers/default.nix`, the
+`modules/workers/core.nix` with the files of `modules/workers/core/` it imports
+(`services.devEnvironments`, nothing of this fleet: the part meant for publishing) and `modules/workers/default.nix`, the
 fleet adapter (`sam.workers.*`, the fleet's guest modules, credentials and the
 Herdr workspace as the session surface).
 

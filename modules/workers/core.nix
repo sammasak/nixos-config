@@ -788,6 +788,13 @@ in
       default = "bash";
       description = "The guest login shell the agent starts in.";
     };
+    running = mkOption {
+      type = types.listOf types.str;
+      internal = true;
+      readOnly = true;
+      default = map (w: w.name) running;
+      description = "The names of the instances that are not paused.";
+    };
     paths = mkOption {
       type = types.attrsOf (types.either types.str (types.attrsOf types.str));
       internal = true;

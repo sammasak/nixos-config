@@ -7,13 +7,12 @@
 let
   inherit (lib) mkOption types;
   cfg = config.services.devEnvironments;
-  running = lib.filter (n: !cfg.instances.${n}.paused) (lib.attrNames cfg.instances);
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   cidr = types.strMatching "${octet}\\.${octet}\\.${octet}\\.${octet}/([0-9]|[12][0-9]|3[0-2])";
   lanCaches = lib.filter (m: m != null) (
     map (builtins.match "http://([0-9.]+):([0-9]+)/?") config.nix.settings.substituters
   );
-  guarded = cfg.blockedNetworks != [ ] && running != [ ];
+  guarded = cfg.blockedNetworks != [ ] && cfg.running != [ ];
   guardChain = hook: rules: ''
     chain ${hook} {
       type filter hook ${hook} priority filter; policy accept;
@@ -81,7 +80,7 @@ in
           };
         };
       }
-      // lib.genAttrs (map (n: "container@${n}") running) (_: {
+      // lib.genAttrs (map (n: "container@${n}") cfg.running) (_: {
         requires = [ "dev-environments-firewall.service" ];
         after = [ "dev-environments-firewall.service" ];
       });

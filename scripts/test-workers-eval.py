@@ -53,7 +53,7 @@ FAILING = "map (a: a.message) (builtins.filter (a: !a.assertion) sys.config.asse
 # the same, of the module under test only: every message ASSERTED expects is its own, and the host's other
 # assertions are what make a case cost seconds
 OWN = ('map (a: a.message) (builtins.filter (a: !a.assertion) (builtins.concatMap (d: d.value) (builtins.filter '
-       '(d: builtins.match ".*/modules/workers/core(/[a-z-]+)?[.]nix" d.file != null) sys.options.assertions.definitionsWithLocations)))')
+       '(d: builtins.match ".*/modules/workers/core(/[a-z0-9/-]+)?[.]nix" d.file != null) sys.options.assertions.definitionsWithLocations)))')
 
 # (name, module, expected message substring); each must fail an assertion
 ASSERTED = [
