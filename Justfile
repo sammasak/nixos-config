@@ -197,14 +197,6 @@ check:
 # One evaluation run in a transient user unit under a 7G memory cap, no swap.
 capped := "systemd-run --user --wait --collect --pipe -q " + memcap + " --working-directory=" + quote(justfile_directory())
 
-# Measure eval time + static readability metrics, append to metrics/history.jsonl
-bench:
-    bash scripts/bench.sh bench
-
-# Delta table between the last two metrics/history.jsonl entries
-bench-diff:
-    bash scripts/bench.sh diff
-
 # Each check a passing gate deferred to its owning host on HEAD (a full sha), and whether that owner has a built,
 # present or expected-fail record for the check's derivation; exits 1 while one waits, 2 when the records cannot say.
 # Read-only: the platform records in Loki.
