@@ -602,3 +602,80 @@ tests:
       - eval_time: 40m
         alertname: ExecPoolReplyUnread
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="acer-swift",state="review_queued"}'
+        values: '0+60x40'
+      - series: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="msi-ms7758",state="review_queued"}'
+        values: '0+60x18 0x22'
+      - series: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="acer-swift",state="reviewing"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ExecPoolReviewWaitLong
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: ExecPoolReviewWaitLong
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "A pool pull request on acer-swift has waited over 20 minutes for its reviewer"
+              description: "The oldest shipped session in review_queued on acer-swift's queue has waited 26m 0s for its reviewer task to start. Run exec-pool ship events --exceptions there, then exec-pool list for the reviewer's state: a full pool, or a reviewer that failed to submit (runbook)."
+              query: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="acer-swift",state="review_queued"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolreviewwaitlong"
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="acer-swift",state="exception"}'
+        values: '0+60x30'
+      - series: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="msi-ms7758",state="exception"}'
+        values: '0+60x9 0x21'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: ExecPoolShipException
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ExecPoolShipException
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "A shipped pool session on acer-swift has been in exception for over 10 minutes"
+              description: "The shipper put a session in exception on acer-swift's queue 12m 0s ago and nothing moved it since: it needs the coordinator. Run exec-pool ship events --exceptions there for its reason and pull request (runbook)."
+              query: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="acer-swift",state="exception"} or exec_pool_ship_exceptions_open{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolshipexception"
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_ship_events_total{job="node-exporter",node="acer-swift",stage="graded",dry_run="false"}'
+        values: '0+1x60 60x140'
+      - series: 'exec_pool_session_turns_total{job="node-exporter",node="acer-swift",host="acer-swift",reason="turn_end"}'
+        values: '0+1x200'
+      - series: 'exec_pool_ship_events_total{job="node-exporter",node="msi-ms7758",stage="graded",dry_run="false"}'
+        values: '0x200'
+      - series: 'exec_pool_session_turns_total{job="node-exporter",node="msi-ms7758",host="msi-ms7758",reason="turn_end"}'
+        values: '0+1x200'
+    alert_rule_test:
+      - eval_time: 170m
+        alertname: ExecPoolShipperDown
+        exp_alerts: []
+      - eval_time: 195m
+        alertname: ExecPoolShipperDown
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "The pool shipper on acer-swift has recorded nothing for 2 hours while sessions park"
+              description: "No shipper ledger event on acer-swift's queue in 2 hours, though the shipper has run there before and session turns kept parking: the shipper is down or stuck, and parked work waits for no one. Run exec-pool ship events --exceptions there and the shipper unit's status (runbook)."
+              query: 'increase(exec_pool_ship_events_total{job="node-exporter",node="acer-swift"}[2h])'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolshipperdown"
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_ship_events_total{job="node-exporter",node="acer-swift",stage="graded",dry_run="false"}'
+        values: '5x200'
+      - series: 'exec_pool_session_turns_total{job="node-exporter",node="acer-swift",host="acer-swift",reason="turn_end"}'
+        values: '7x200'
+    alert_rule_test:
+      - eval_time: 195m
+        alertname: ExecPoolShipperDown
+        exp_alerts: []

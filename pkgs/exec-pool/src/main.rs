@@ -188,7 +188,10 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
             result(&json!({ "expired": changes.len() }));
         }
         // main prints METRICS_UNAVAILABLE on any failure, opening the store included
-        "metrics" => print!("{}", store.metrics()?),
+        "metrics" => {
+            let queue = store.metrics()?;
+            print!("{queue}{}", store.ship_metrics()?);
+        }
         other => return Err(Fail::Usage(format!("unknown command {other:?}"))),
     }
     Ok(())
