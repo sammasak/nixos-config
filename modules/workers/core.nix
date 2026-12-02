@@ -24,6 +24,17 @@ let
       builtins.match "(dev-env-|dev-environments-|exec-pool-|${cfg.unitPrefix}-|shunt-metrics-guest-|nav-metrics-guest@).*" name
       != null;
   recordsMetrics = "/run/dev-env-records-metrics";
+  recordsState = "/var/lib/dev-env-records";
+  publishMetrics =
+    file:
+    let
+      out = "${recordsMetrics}/${file}";
+    in
+    [
+      "+${pkgs.coreutils}/bin/timeout 10 ${pkgs.coreutils}/bin/dd status=none iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} of=${out}.raw"
+      "+${pkgs.gawk}/bin/awk 'BEGIN { printf \"\" > \"${out}.new\" } /^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/ { print > \"${out}.new\" }' ${out}.raw"
+      "+${pkgs.coreutils}/bin/mv -f ${out}.new ${out}"
+    ];
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
   sessionMetrics = "/run/dev-env-sessions-metrics";
 
@@ -42,8 +53,6 @@ let
     lib.toInt (lib.head m) * multipliers.${lib.elemAt m 1};
   size = types.coercedTo (types.strMatching "[1-9][0-9]*[KMGT]?") parseSize types.ints.positive;
   showSize = b: "${toString (b / 1048576)}M";
-  octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
-  cidr = types.strMatching "${octet}\\.${octet}\\.${octet}\\.${octet}/([0-9]|[12][0-9]|3[0-2])";
   nameType = types.strMatching "[a-z][a-z0-9-]{0,10}";
   keyAlias = "environments.${cfg.prefix}";
   uidBase = 1879048192;
@@ -194,10 +203,9 @@ let
           "--containers"
           "/etc/nixos-containers"
           "--metrics"
-          "${recordsMetrics}/guest-usage.prom"
+          "${recordsState}/guest-usage.prom"
         ];
-      SupplementaryGroups = [ "dev-env-records-metrics" ];
-      ReadWritePaths = [ recordsMetrics ];
+      ExecStopPost = publishMetrics "guest-usage.prom";
     };
   keptCache = o: c: ''
     [[ -z $(${pkgs.findutils}/bin/find "$d/${c}" -maxdepth 0 ! -user ${o.u} 2>/dev/null) ]] || mv -T --no-copy "$d/${c}" "$d/.trash/${
@@ -428,43 +436,6 @@ let
         esac
       '';
     };
-
-  lanCaches = lib.filter (m: m != null) (
-    map (builtins.match "http://([0-9.]+):([0-9]+)/?") config.nix.settings.substituters
-  );
-  guarded = cfg.blockedNetworks != [ ] && running != [ ];
-  guardChain = hook: rules: ''
-    chain ${hook} {
-      type filter hook ${hook} priority filter; policy accept;
-      iifname != "ve-*" accept
-      ${lib.concatStringsSep "\n  " rules}
-    }
-  '';
-  cacheRules = map (m: "ip daddr ${lib.head m} tcp dport ${lib.last m} accept") lanCaches;
-  applyGuard = ''
-    ${lib.getExe pkgs.nftables} -f - <<'EOF'
-    add table inet dev-environments
-    delete table inet dev-environments
-    table inet dev-environments {
-    ${guardChain "forward" (
-      [
-        "meta nfproto ipv6 drop"
-        "meta l4proto { tcp, udp } th dport 53 accept"
-      ]
-      ++ cacheRules
-      ++ map (c: "ip daddr ${c} drop") cfg.blockedNetworks
-    )}
-    ${guardChain "input" (
-      [
-        "meta l4proto ipv6-icmp accept"
-        "meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 accept"
-      ]
-      ++ cacheRules
-      ++ [ "ct state new drop" ]
-    )}
-    }
-    EOF
-  '';
 
   binds =
     w:
@@ -791,6 +762,11 @@ let
   };
 in
 {
+  imports = [
+    ./core/firewall.nix
+    ./core/jump-hosts.nix
+  ];
+
   options.systemd.services = mkOption {
     type = types.attrsOf (
       types.submodule (
@@ -844,6 +820,13 @@ in
       ];
       default = "bash";
       description = "The guest login shell the agent starts in.";
+    };
+    running = mkOption {
+      type = types.listOf types.str;
+      internal = true;
+      readOnly = true;
+      default = map (w: w.name) running;
+      description = "The names of the instances that are not paused.";
     };
     paths = mkOption {
       type = types.attrsOf (types.either types.str (types.attrsOf types.str));
@@ -998,20 +981,6 @@ in
       default = [ ];
       description = "IPv4 resolvers every guest uses instead of the stock copy of the host's resolv.conf, which can list only an IPv6 router-advertised server an IPv4-only guest cannot reach; empty keeps the copy.";
     };
-    blockedNetworks = mkOption {
-      type = types.listOf cidr;
-      default = [ ];
-      example = [ "192.168.10.0/24" ];
-      description = "Networks the instances cannot reach through the host, and with any set not the host itself either, DNS (port 53) and the host's `http://<address>:<port>` substituters excepted; not with networking.nftables.flushRuleset.";
-    };
-    jumpHosts = mkOption {
-      type = types.attrsOf types.str;
-      default = { };
-      example = {
-        work = "build-box";
-      };
-      description = "Client side: `ssh <name>.<prefix>` reaches instance <name> through the host this maps <prefix> to, a known host here.";
-    };
     pool.memory = mkOption {
       type = size;
       description = "MemoryMax of the environments' slice, the only ceiling: every instance's reserve fits in it, swap is capped at a quarter of it. The host must have both free: the swap is zram, held in RAM.";
@@ -1061,6 +1030,9 @@ in
       );
 
       systemd = {
+        tmpfiles.rules = lib.mkIf active (
+          map (p: if p == cfg.stateDir then "d ${p} 0711 root root -" else "d ${p} - - - -") mounted
+        );
         services.dev-environments-prepare = lib.mkIf active {
           description = "Retire the retired developer environments and prepare the declared ones' directories";
           wantedBy = [ "multi-user.target" ];
@@ -1165,13 +1137,12 @@ in
                 + " "
                 + lib.escapeShellArgs [
                   "--metrics"
-                  "${recordsMetrics}/guest-records.prom"
+                  "${recordsState}/guest-records.prom"
                 ];
-              SupplementaryGroups = [ "dev-env-records-metrics" ];
-              ReadWritePaths = [ recordsMetrics ];
+              ExecStopPost = publishMetrics "guest-records.prom";
             };
         };
-        tmpfiles.rules = [ "d ${recordsMetrics} 0775 root dev-env-records-metrics -" ];
+        tmpfiles.rules = [ "d ${recordsMetrics} 0755 root root -" ];
         timers.dev-env-records = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
@@ -1180,7 +1151,6 @@ in
           };
         };
       };
-      users.groups.dev-env-records-metrics = { };
       services.prometheus.exporters.node.extraFlags = [
         "--collector.textfile.directory=${recordsMetrics}"
       ];
@@ -1499,12 +1469,6 @@ in
             message = "${p}.retired: ${lib.concatStringsSep ", " bothRetired} is also declared in instances.";
           }
           {
-            assertion =
-              cfg.blockedNetworks == [ ]
-              || !(config.networking.nftables.enable && config.networking.nftables.flushRuleset);
-            message = "${p}.blockedNetworks cannot be used with networking.nftables.flushRuleset, which drops the guests' table.";
-          }
-          {
             assertion = reservedMem <= cfg.pool.memory;
             message = "${p}.instances: their memory.reserved adds up to ${showSize reservedMem}, more than pool.memory ${showSize cfg.pool.memory}.";
           }
@@ -1652,11 +1616,7 @@ in
                 "dev-environments-prepare.service"
               ]
               ++ lib.optional (surfaced w) "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
-              requires = lib.optional guarded "dev-environments-firewall.service";
-              after = [
-                "dev-environments-prepare.service"
-              ]
-              ++ lib.optional guarded "dev-environments-firewall.service";
+              after = [ "dev-environments-prepare.service" ];
               reloadIfChanged = true;
               onFailure = alertOn;
               partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
@@ -1821,39 +1781,5 @@ in
       });
     })
 
-    (lib.mkIf guarded {
-      systemd.services.dev-environments-firewall = {
-        description = "Keep the dev environments off blockedNetworks and their host";
-        wantedBy = [ "multi-user.target" ];
-        reloadIfChanged = true;
-        script = applyGuard;
-        reload = applyGuard;
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStop = "${lib.getExe pkgs.nftables} destroy table inet dev-environments";
-        };
-      };
-    })
-
-    (lib.mkIf (cfg.jumpHosts != { }) {
-      assertions = lib.mapAttrsToList (prefix: host: {
-        assertion =
-          builtins.match "[a-z][a-z0-9-]*" prefix != null
-          && lib.elem host (lib.concatMap (k: k.hostNames) (lib.attrValues config.programs.ssh.knownHosts));
-        message = "services.devEnvironments.jumpHosts.${prefix}: the prefix is [a-z][a-z0-9-]*, and ${host} must be pinned in programs.ssh.knownHosts.";
-      }) cfg.jumpHosts;
-      programs.ssh.extraConfig = lib.concatStrings (
-        lib.mapAttrsToList (prefix: host: ''
-          Host *.${prefix}
-            ProxyJump ${host}
-            User ${user}
-            UserKnownHostsFile ~/.ssh/known_hosts_environments
-            StrictHostKeyChecking accept-new
-            ConnectTimeout 10
-            LogLevel ERROR
-        '') cfg.jumpHosts
-      );
-    })
   ];
 }

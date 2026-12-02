@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The AP table rf:beacons prints for a capture: one row per BSSID (channel, strongest dBm, beacon
 # count, SSID), from tshark's fields. The SSID is untrusted bytes from anyone in radio range, so it is
-# never printed raw. It renders exactly as rf-proto's escape_ssid (rf-proto#6), which
-# checks.rf-beacons-parity holds it to: an empty (`<MISSING>` from tshark) or all-zero SSID is
+# never printed raw. It renders as rf-proto's escape_ssid (rf-proto#6), which rf:beacons-test
+# holds it to on the fixtures: an empty (`<MISSING>` from tshark) or all-zero SSID is
 # `<hidden>`; an SSID that is not valid UTF-8 (std::str::from_utf8: no overlong, surrogate or
 # truncated sequence, nothing past U+10FFFF) is every byte as \xNN; otherwise a backslash is \x5c (so
 # a literal "\x0a" cannot pass for an escaped newline), C0/DEL are \xNN, C1 (U+0080-009F) and the
