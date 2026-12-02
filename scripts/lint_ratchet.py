@@ -20,6 +20,7 @@ import sys
 import tempfile
 from collections import Counter
 from dataclasses import dataclass
+from typing import Callable
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COVERED = (".nix",)
@@ -133,10 +134,15 @@ def diff_args() -> list[str]:
     return ["diff", "--cached"] if staged() else ["diff"]
 
 
-def changes(base: str, covered: tuple[str, ...] = COVERED, follow: bool = False
+def nix_covers(path: str, ref: str | None) -> bool:
+    return path.endswith(COVERED)
+
+
+def changes(base: str, covers: Callable[[str, str | None], bool] = nix_covers, follow: bool = False
             ) -> tuple[dict[str, str | None], set[str]]:
     """Each covered path changed since base (the index in the hook, else the working tree) -> its path at base
-    (None: new), and the deleted ones; with follow also a covered path renamed to an uncovered one."""
+    (None: new), and the deleted ones; with follow also a covered path renamed to an uncovered one. covers(path,
+    ref) reads path at ref, None for the checked side."""
     fields = git_lines([*diff_args(), "-z", "--name-status", "-M", base, "--"])
     out: dict[str, str | None] = {}
     gone = set()
@@ -148,12 +154,16 @@ def changes(base: str, covered: tuple[str, ...] = COVERED, follow: bool = False
         else:
             old = new = fields[i + 1]
             i += 2
-        if follow and status.startswith("R") and old.endswith(covered) and not new.endswith(covered):
+        if status.startswith("D"):
+            if covers(old, base):
+                out[old] = old
+                gone.add(old)
+            continue
+        held = not status.startswith(("A", "C")) and covers(old, base)
+        if covers(new, None):
+            out[new] = old if held else None
+        elif follow and status.startswith("R") and held:
             out[new] = old
-        elif new.endswith(covered):
-            out[new] = old if old.endswith(covered) and not status.startswith(("A", "C")) else None
-            if status.startswith("D"):
-                gone.add(new)
     return out, gone
 
 
@@ -201,6 +211,8 @@ NIX_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 NIX_WRITER = re.compile(r"\b(writeShellScript|writeShellApplication)\b")
 NIX_EXEC = re.compile(r"\bExec\w+ = ")
 INLINE_SHELL = re.compile(r"\b(?:ba)?sh -[a-z]*c[a-z]*\b")
+SHEBANG = re.compile(r"#!\s*(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(sh|bash|python[0-9.]*)(?:\s|$)")
+LANGS = {".nix": "nix", ".py": "python", ".sh": "shell"}
 ALLOW = "scripts/glue-ratchet.allow"
 
 
@@ -222,6 +234,28 @@ def allowed() -> dict[tuple[str, str], int]:
             raise Unreadable(f"{ALLOW}:{n}: {fields[0]} {fields[1]} listed twice")
         out[(fields[0], fields[1])] = int(fields[2])
     return out
+
+
+def first_line(path: str, ref: str | None) -> str:
+    """path's first line at ref, None for the checked side; empty when it is not a file there."""
+    if ref is None and not staged():
+        try:
+            with (ROOT / path).open("rb") as f:
+                return f.readline().decode("latin-1")
+        except OSError:
+            return ""
+    proc = subprocess.run(["git", "cat-file", "blob", f"{ref or ''}:{path}"], cwd=ROOT, capture_output=True)
+    return proc.stdout.split(b"\n", 1)[0].decode("latin-1") if proc.returncode == 0 else ""
+
+
+def glue_lang(path: str, first: str) -> str | None:
+    """nix, python or shell by path's extension, else by a sh, bash or python shebang on its first line."""
+    m = SHEBANG.match(first)
+    return LANGS.get(pathlib.PurePosixPath(path).suffix) or m and ("python" if "py" in m.group(1) else "shell")
+
+
+def glue_covers(path: str, ref: str | None) -> bool:
+    return path.endswith(GLUE_COVERED) or glue_lang(path, first_line(path, ref)) is not None
 
 
 def is_test(path: str) -> bool:
@@ -267,15 +301,16 @@ def nix_glue(name: str, text: str) -> Counter:
 def glue(path: str, text: str) -> Counter:
     """path's glue per category; a test's categories end in -test."""
     test = "-test" if is_test(path) else ""
-    if path.endswith(".nix"):
+    lang = glue_lang(path, text.partition("\n")[0])
+    if lang == "nix":
         return nix_glue(path, text)
-    if path.endswith(".py"):
+    if lang == "python":
         try:
             tree = ast.parse(text, path)
         except SyntaxError as e:
             raise Unreadable(f"{path}: {e}") from e
         return Counter({f"python{test}": sum(isinstance(n, ast.stmt) for n in ast.walk(tree))})
-    return Counter({f"shell{test}": shell_commands(text)})
+    return Counter({f"shell{test}": shell_commands(text)}) if lang == "shell" else Counter()
 
 
 def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
@@ -298,26 +333,39 @@ def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
 
 def glue_check(files: list[str]) -> int:
     base = base_ref()
-    changed, gone = changes(base, GLUE_COVERED, follow=True)
+    changed, gone = changes(base, glue_covers, follow=True)
     scope = [p for p in changed if p not in gone and (not files or p in files)]
     problems: list[str] = []
     allow = allowed()
-    for path in scope:
-        old = changed[path]
-        if not path.endswith(GLUE_COVERED):
-            problems.append(f"{path}: renamed from {old}, a name the glue ratchet does not read")
+    counts: dict[str, tuple[Counter, Counter]] = {}
+    for path, old in changed.items():
+        if path not in gone and not glue_covers(path, None):
+            if path in scope:
+                problems.append(f"{path}: renamed from {old}, a name the glue ratchet does not read")
             continue
-        now = glue(path, head_text(path))
+        now = Counter() if path in gone else glue(path, head_text(path))
         if old and is_test(path) and not is_test(old):
             now = Counter({cat.removesuffix("-test"): n for cat, n in now.items()})
-        was = glue(old, blob(base, old)) if old else Counter()
-        problems += [f"{path}: {cat} {n}, {was[cat]} at {base[:12]}" for cat, n in sorted(now.items())
-                     if not cat.endswith("-test") and n > max(was[cat], allow.get((path, cat), 0))]
+        counts[path] = now, glue(old, blob(base, old)) if old else Counter()
+    shrunk: Counter = Counter()
+    for now, was in counts.values():
+        shrunk += Counter({cat: n - now[cat] for cat, n in was.items() if not cat.endswith("-test") and n > now[cat]})
+    for path in (p for p in scope if p in counts):
+        now, was = counts[path]
+        for cat, n in sorted(now.items()):
+            if n <= max(was[cat], allow.get((path, cat), 0)):
+                continue
+            held = cat.removesuffix("-test")
+            if held == cat:
+                problems.append(f"{path}: {cat} {n}, {was[cat]} at {base[:12]}")
+            elif shrunk[held]:
+                problems.append(f"{path}: {cat} {n}, {was[cat]} at {base[:12]} while held {held} glue shrank by "
+                                f"{shrunk[held]} in this diff: a move into a test")
     problems += stale_allowances(allow, base)
     if not files and not staged():
         totals: Counter = Counter()
         for path in git_lines(["ls-files", "-z"]):
-            if path.endswith(GLUE_COVERED) and (ROOT / path).exists():
+            if (ROOT / path).is_file() and glue_covers(path, None):
                 top = path.split("/", 1)[0] if "/" in path else "."
                 totals += Counter({cat if path.endswith(".nix") else f"{top}-{cat}": n
                                    for cat, n in glue(path, read(path)).items()})

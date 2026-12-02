@@ -223,7 +223,7 @@ on `seventh-host-test` (#1154, fixed by #1159); 2 Dec 11:20 CET still running at
 | Whole scheduled gate | 25.7 on 29 Nov; 123 on 27 Nov; 49 on 1 Dec | #759, #795, #814, #828, #855, #885, #931, #936, #938, #939, #942, #974, #1094, #1159 | everything |
 | lint-comments, lint-shell, deploy-rs-pins | seconds | lint-comments 9d7cec2a (#800); shellcheck d947c2a2 (#795) | `.nix`, `.sh`, `.py`; locks |
 | comment-ban (platform, since #1100) | seconds | not yet counted | every tracked code file |
-| lint-glue-ratchet (#1150) | seconds | not yet counted; known gap #1153 | `.py`, `.sh`, glue in `.nix` |
+| lint-glue-ratchet (#1150) | seconds | not yet counted | `.py`, `.sh`, shebang scripts, glue in `.nix` |
 | fmt-check | 10 s | 747a1f71 (#684) | every `.nix` |
 | secrets-verify | 0 s | none traced | `secrets/` |
 | nixos-push-eval (`nix flake show`) | acer median 2.4, then 5.7 after 21:00 UTC on 1 Dec, 14 failures in a day (#1161); msi steady | 24cb9892 (#797) | every flake output |
