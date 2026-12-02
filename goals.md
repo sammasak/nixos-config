@@ -11,20 +11,20 @@
 > The owner, 30 Nov 2026.
 
 Four topics in the owner's order, then hosts and deploys, check tuning, what only the owner can do, what is off the
-radar and the gaps against [vision.md](vision.md). Realigned on 2 Dec 2026 at 10:50 UTC (11:50 CET), main
-`af851059`, against every open issue and pull request in sammasak/nixos-config, sammasak/devenv-platform,
-sammasak/skills and the fork sammasak/paddock, everything merged or closed there since 1 Dec 20:00 UTC, and the
-shipper, deploy and Paddock logs on lenovo up to 11:36 CET. Each open nixos-config issue and pull request has one
-linked entry below (an epic also its progress line). What shipped before is in git history and the closed issues.
+radar and the gaps against [vision.md](vision.md). Realigned on 2 Dec 2026 at 10:50 UTC (11:50 CET), main `af851059`,
+against every open issue and pull request in sammasak/nixos-config, sammasak/devenv-platform, sammasak/skills and the
+fork sammasak/paddock, everything merged or closed there since 1 Dec 20:00 UTC, and the shipper, deploy and Paddock
+logs on lenovo up to 11:36 CET; updated at 11:06 UTC for the merges of #1164 and #1136. Each open nixos-config issue
+and pull request has one linked entry below (an epic also its progress line).
 
 Progress, one line per epic (closed / open · effort left · blockers), counted with gh at 10:50 UTC over nixos-config,
 skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts slices, #1063 its PR; effort estimated.
 
-- [#295](https://github.com/sammasak/nixos-config/issues/295) cleanup: 3 / 18 · 6 L, 7 M, 5 S · owed deploys; the 11:20 CET gate result
+- [#295](https://github.com/sammasak/nixos-config/issues/295) cleanup: 3 / 18 · 6 L, 7 M, 5 S · owed deploys; the 11:20 CET gate result; the epic closed by #1136, to reopen
 - [#1060](https://github.com/sammasak/nixos-config/issues/1060) comment ban: 2 / 19 · 1 L, 12 M, 6 S · #1075 needs a ruleset (Needs the owner)
 - [#1061](https://github.com/sammasak/nixos-config/issues/1061) deglue: 2 / 7 · 1 L, 4 M, 2 S · #1112 row 27 (Needs the owner)
 - [#646](https://github.com/sammasak/nixos-config/issues/646) agent runtime: 2 / 15 · 4 L, 7 M, 4 S · #1039 and #653 slice 4 (Needs the owner)
-- [#1137](https://github.com/sammasak/nixos-config/issues/1137) shipper: 8 / 5 slices (0 to 7 merged; 8, 9, 10, 11 in review, 12) · 4 M, 1 L · the submitter grants gate on #1137
+- [#1137](https://github.com/sammasak/nixos-config/issues/1137) shipper: 9 / 4 slices (0 to 7 and 11 merged; 8 briefed; 9, 10, 12 open) · 4 M · the submitter grants gate on #1137
 - [#1063](https://github.com/sammasak/nixos-config/issues/1063) acer slice and lenovo nights: 0 / 1 (PR 1165) · 1 M · none
 - Paddock track 2: 4 / 5 (paddock#30, #31, #52, #53, #55) · 1 M, 4 S · paddock#55 (Needs the owner)
 - Paddock track 1: 0 / 3 (paddock#23, #24, #25) · 3 S · paddock#23's upstream question (Needs the owner)
@@ -98,7 +98,7 @@ in closing 20, reviewed 31 of 181**.
 Three drives under #295:
 
 - **Closings**: one unit's deficiency rows closed per PR, then an independent regrade. One issue per directory.
-  Since 1 Dec 20:00 UTC: workers WC-D2 to WC-D7 (#1138, #1147, #1156, #1158, #1167), monitoring MS-1 to MS-3 (#1134).
+  Since 1 Dec 20:00 UTC: workers WC-D2 to WC-D7 (#1138, #1147, #1156, #1158, #1167), monitoring MS-1 to MS-3 (#1134), fleet FL-D3 (#1136).
 - **Comment ban** ([#1060](https://github.com/sammasak/nixos-config/issues/1060)): on in nixos-config since #1100 and
   #1103; what is left is deletion, directory by directory. Part 5, modules/core, merged in #1135. Lines left: not
   re-read today (3970 at `f81c3066` on 1 Dec).
@@ -111,9 +111,9 @@ Next, in order:
 
 | # | Issue or PR | Next action (size) |
 |---|-------------|-----------|
-| 1 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed and [#826](https://github.com/sammasak/nixos-config/issues/826) RetroDueStepFailsRepeat: the 19:20 and 03:20 CET gates failed at seventh-host-test (#1154, a KeyError on lenovo's flake name), fixed by #1159 at 08:12 UTC. The 11:20 CET gate was still running at 11:53 CET; result unknown | read its record; if green close both (S) |
-| 2 | Owed deploys (Hosts and deploys): acer and msi for #1163, #1158, #1166; asus for #1158 | acer and msi in the next batch, asus with Paddock idle (S) |
-| 3 | Parked #295 PRs, each CONFLICTING: [#1136](https://github.com/sammasak/nixos-config/pull/1136) fleet FL-D3 (head `49746a38`; last grade 6/10 on `f5730f0c`: evidence on an older head and a fleet.nix behaviour change unnamed); [#1109](https://github.com/sammasak/nixos-config/pull/1109) alloy AO-3, AO-4, JC-1 (head `fb3a708f`; last 6/10 on `71ffa6b2`: ADR numbers clash with main, stale evidence); [#1133](https://github.com/sammasak/nixos-config/pull/1133) no-suspend NS-1, NS-2, WD-3, WD-4 (head `93048e72`; last 7/10 on it: ADR 0069 clashes with main, body not current). #1109 says "Closes #295's ... rows": reword to "Refs #295" | merge main, renumber ADRs, delta review to 9/10, merge (S each) |
+| 1 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed and [#826](https://github.com/sammasak/nixos-config/issues/826) RetroDueStepFailsRepeat: the 19:20 and 03:20 CET gates failed at seventh-host-test (#1154, a KeyError on lenovo's flake name), fixed by #1159 at 08:12 UTC. The 11:20 CET gate was still running at 12:06 CET; result unknown. #1136's merge at 11:04 UTC closed the epic #295 through its closing wording | read the gate record; if green close both; reopen #295 (S) |
+| 2 | Owed deploys (Hosts and deploys): acer and msi for #1163, #1158, #1166, #1164, #1136; asus for #1158, #1136; lenovo for #1136 | acer and msi in the next batch, asus with Paddock idle, lenovo with dry-activate first and AdGuard checked (S) |
+| 3 | Stalled #295 PRs: [#1109](https://github.com/sammasak/nixos-config/pull/1109) alloy AO-3, AO-4, JC-1 (head `66df44f9`, MERGEABLE, no evidence or grade on it yet; last 6/10 on `71ffa6b2`: ADR numbers clash with main, stale evidence); [#1133](https://github.com/sammasak/nixos-config/pull/1133) no-suspend NS-1, NS-2, WD-3, WD-4 (head `93048e72`, `agent:pool-parked`, CONFLICTING; last 7/10 on it: ADR 0069 clashes with main, body not current). #1109 says "Closes #295's ... rows", which would close #295 again: reword to "Refs #295" | #1109: evidence, then a delta review; #1133: merge main, renumber the ADR, delta review (S each) |
 | 4 | [#1139](https://github.com/sammasak/nixos-config/pull/1139) for [#1083](https://github.com/sammasak/nixos-config/issues/1083) prepareDirs lock (head `e12d507a`, parked; last 8/10 on it: no blocker, two criteria at 8; now CONFLICTING) | merge main, delta review; a stale body no longer blocks (S) |
 | 5 | Comment ban, nixos-config: [#1110](https://github.com/sammasak/nixos-config/issues/1110) by directory (scripts, pkgs, modules/homelab, monitoring, then the rest) | the next directory brief, baseline lowered in each PR (M each) |
 | 6 | Comment ban, excuse issues and the other repos: [#1082](https://github.com/sammasak/nixos-config/issues/1082) (`agent:pool-running`), [#1074](https://github.com/sammasak/nixos-config/issues/1074), [#1075](https://github.com/sammasak/nixos-config/issues/1075) (`agent:pool-hold`: a ruleset, Needs the owner); skills [#186](https://github.com/sammasak/skills/issues/186) to [#198](https://github.com/sammasak/skills/issues/198) and [#202](https://github.com/sammasak/skills/issues/202); devenv-platform [#174](https://github.com/sammasak/devenv-platform/issues/174) | one brief per issue; #174 its own sweep, then the ban there (M) |
@@ -181,7 +181,7 @@ without credentials, work that stops and continues on any host with its state in
 | # | Issue or PR | Next action (size) |
 |---|-------------|-----------|
 | 1 | [#1161](https://github.com/sammasak/nixos-config/issues/1161) push evaluation on acer: median 141 s to 341 s after 21:00 UTC on 1 Dec, 14 failures in a day (readings on [#900](https://github.com/sammasak/nixos-config/issues/900) and [#901](https://github.com/sammasak/nixos-config/issues/901)); `agent:pool-running`. [#1145](https://github.com/sammasak/nixos-config/pull/1145) counted evaluation lane is parked (last 7/10 on `a2253ba0`: the slice cap is not backed by any host's RAM budget) | the session's PR passes the push evaluation on acer with three sessions, median and failures before and after in its body (M) |
-| 2 | [#1137](https://github.com/sammasak/nixos-config/issues/1137) shipper. Merged: slice 0 #1143, 1 #1149, 2 #1157, 3 #1151, 4 #1152, 5 #1155, 6 #1163, 7 #1166 (daemon, no unit starts it yet), plus #1162. In review: slice 11 [#1164](https://github.com/sammasak/nixos-config/pull/1164) (head `aec6a6bd`; last 8/10 on `f2294582`). Owner's go for the merge stage: its comment of 1 Dec 20:18 UTC | slice 8, the Nix unit with each stage `off | dry-run | on` (brief sent 11:36 CET, M); then 9, 10, the merge train 12 (M each); a dry-run day agreeing with the monitor on 15 parks |
+| 2 | [#1137](https://github.com/sammasak/nixos-config/issues/1137) shipper. Merged: slice 0 #1143, 1 #1149, 2 #1157, 3 #1151, 4 #1152, 5 #1155, 6 #1163, 7 #1166 (daemon, no unit starts it yet), plus #1162. Slice 11 #1164 merged at 10:55 UTC (9/10 on `aec6a6bd`). Owner's go for the merge stage: its comment of 1 Dec 20:18 UTC | slice 8, the Nix unit with each stage `off | dry-run | on` (brief sent 11:36 CET, M); then 9, 10, the merge train 12 (M each); a dry-run day agreeing with the monitor on 15 parks |
 | 3 | [#1063](https://github.com/sammasak/nixos-config/issues/1063) acer's 9 GiB slice, with [#903](https://github.com/sammasak/nixos-config/issues/903) and [#827](https://github.com/sammasak/nixos-config/issues/827) (kills are one `nix` process at 4.5 to 6.9 GiB). [#1165](https://github.com/sammasak/nixos-config/pull/1165) lenovo lends two slots at night (head `c8f17439`, secret re-keyed in its commit; 6/10 round 1: hand-written unit list, a mkForce on swap, coordinator sessions die before pool slots) | fix the round-1 findings, delta review, merge, deploy lenovo with dry-activate first (M) |
 | 4 | [#1011](https://github.com/sammasak/nixos-config/issues/1011) a session restarted from a PR branch pushes to it | fast-forward push to the PR's branch, never force, with a test (S) |
 | 5 | [#1129](https://github.com/sammasak/nixos-config/issues/1129) queue control: hold, reprioritise, aging against priority, requeue from the last head | the smallest of the four first (M) |
@@ -212,7 +212,7 @@ Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`
 29 Nov pass on `ccd37f0a` in 1540 s; 30 Nov 11:20 CET red on `fb40fbbc` in 2051 s (fixed by #1019); 30 Nov 19:20 CET
 red on `dc758f16` in 3614 s; 1 Dec 03:20 CET red on `ae472765` in 6717 s; 1 Dec `e5181fe0` red in 48 min on
 `workers-eval-test` (fixed by #1094); 1 Dec `db951488` pass, 11:20 to 12:09 CET; 1 Dec 19:20 and 2 Dec 03:20 CET red
-on `seventh-host-test` (#1154, fixed by #1159); 2 Dec 11:20 CET still running at 11:53 CET.
+on `seventh-host-test` (#1154, fixed by #1159); 2 Dec 11:20 CET still running at 12:06 CET.
 
 | Check or step | Typical minutes | Real defects caught (commit or PR) | Depends on |
 |---|---|---|---|
@@ -274,10 +274,10 @@ From lenovo's deploy log of 2 Dec. Owed: merges after a host's head whose parity
 
 | Host | Slots | Deployed | Owed |
 |------|-------|----------|------|
-| acer-swift | `pool1` to `pool4`; claude, pi, codex | 2 Dec 10:17 CET, `393c2f11` (the 08:30 deploy of `84272fab` failed, fixed by #1162) | #1163, #1158, #1166 |
-| msi-ms7758 | `pool1` to `pool4`; claude | 2 Dec 10:21 CET, `393c2f11` | #1163, #1158, #1166 |
-| asus-b460m | none; ollama (130 W cap), `paddock.service` on the #1102 pin, agent `paddock` | 2 Dec 08:19 CET, `84272fab` | #1158, when Paddock is idle |
-| lenovo | coordinator, AdGuard; Herdr agents `lenovo-light` and `lenovo-evidence` | 2 Dec 08:31 CET, `84272fab` (AdGuard answering before and after) | nothing; #1165 when merged |
+| acer-swift | `pool1` to `pool4`; claude, pi, codex | 2 Dec 10:17 CET, `393c2f11` (the 08:30 deploy of `84272fab` failed, fixed by #1162) | #1163, #1158, #1166, #1164, #1136 |
+| msi-ms7758 | `pool1` to `pool4`; claude | 2 Dec 10:21 CET, `393c2f11` | #1163, #1158, #1166, #1164, #1136 |
+| asus-b460m | none; ollama (130 W cap), `paddock.service` on the #1102 pin, agent `paddock` | 2 Dec 08:19 CET, `84272fab` | #1158, #1136, when Paddock is idle |
+| lenovo | coordinator, AdGuard; Herdr agents `lenovo-light` and `lenovo-evidence` | 2 Dec 08:31 CET, `84272fab` (AdGuard answering before and after) | #1136 (dry-activate first, AdGuard checked); #1165 when merged |
 | black-pi | monitoring | 2 Dec 10:22 CET, `393c2f11` | nothing |
 | naked-pi | none | powered off | #1053 and earlier, behind [#474](https://github.com/sammasak/nixos-config/issues/474); not owed while off |
 
@@ -333,8 +333,8 @@ Nothing here is started; a session already running on one finishes and ships.
 ## Closed since 1 Dec 20:00 UTC
 
 - nixos-config, merged after the previous realignment (#1146): #1147, #1144, #997 and #1148, #1140, #1149, #1152,
-  #1151, #1155, #1156, #1135, #1150, #1157, #1134, #1159, #1160, #1162, #1163, #1158, #1167, #1166; before it #1141,
-  #1142, #1143, #1138. Issues closed: #1115, #1076, #1085, #1116, #1154.
+  #1151, #1155, #1156, #1135, #1150, #1157, #1134, #1159, #1160, #1162, #1163, #1158, #1167, #1166, #1164, #1136; before it #1141,
+  #1142, #1143, #1138. Issues closed: #1115, #1076, #1085, #1116, #1154, and #295 by #1136 (to reopen).
 - skills: #210 merged. devenv-platform: nothing. paddock: PRs 56, 60, 61 merged into their stack bases.
 
 ## Gaps
