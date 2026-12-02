@@ -1,31 +1,13 @@
 #!/usr/bin/env python3
-"""Ratchets on each file changed since the merge base with UPSTREAM (LINT_RATCHET_UPSTREAM, default origin/main):
-it is held to its own text there (git's blob of the same path, or of the path it was renamed from).
+"""Ratchets on each file changed since the merge base with UPSTREAM (LINT_RATCHET_UPSTREAM, default origin/main),
+held to its own text there (the blob of the same path, or of the path it was renamed from).
 
-  lint_ratchet.py nix [FILE...]
-  lint_ratchet.py glue [FILE...]
+  lint_ratchet.py nix [FILE...]     statix and deadnix findings per .nix file
+  lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers and inline-shell Exec* values
 
-nix: a changed .nix file may not hold more statix or deadnix findings than at the merge base; a new file holds none. The
-pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked. Without arguments
-and outside the pre-commit hook (STAGED unset) it also prints the repo's totals. The hook, without UPSTREAM, compares
-with HEAD and says so; the gate exits 2. While the hook commits a merge, the base is the merge base with the commit
-merged in.
-Each nix finding prints `file:line: rule: text`, each glue one `file: category now, then at base`. Exit 0 clean, 1 on
-a finding, 2 when a file, a tool or git cannot be read: unknown is never a pass. Standard library only, plus statix
-and deadnix (nix) or nix-instantiate --parse (glue); no Nix evaluation.
-
-glue counts per changed file and category: `python` statements (ast) and `shell` commands (shlex, one per line plus
-each `;`, `&&` or `||`) in every .py and .sh file, wherever it moves; in every .nix file (nix-instantiate --parse,
-strings stripped) the names writeShellScript and writeShellApplication and the Exec* values running `sh -c` or
-`bash -c` (flags before the c included). No category may grow over the merge base; a test file (test-*, test_*,
-tests/) is counted apart as python-test or shell-test and not held, except one renamed from a file that was not a
-test, and a .py or .sh file renamed to any other name fails. Limits: a quoted body (`eval '...'`, `sh -c '...'`) is
-one shell command, and a writer counts once per name, not per call; the allow file is read from the head, so its
-diff is what review checks. An allow line also fails when its path is gone, its ceiling is above the file's count, or
-at or below the count at the merge base: a ceiling ratchets down with the file. The totals split python and shell
-by top-level directory: scripts/ build tooling, pkgs/ and modules/ application code. An exception is a line of
-scripts/glue-ratchet.allow (the index's in the hook), tab-separated: path, category, the count it may reach, an issue
-(#N) or ADR (a docs/adr/ file) and the condition that retires it; a malformed line exits 2."""
+The pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked; without either it
+also prints the repo's totals. Without a merge base the hook compares with HEAD and the gate exits 2. Exit 0 clean,
+1 on a finding, 2 when a file, a tool or git cannot be read. The policy is in CLAUDE.md, Comment Ban."""
 
 import ast
 import json
@@ -296,6 +278,24 @@ def glue(path: str, text: str) -> Counter:
     return Counter({f"shell{test}": shell_commands(text)})
 
 
+def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
+    """An allow line whose path is gone, whose ceiling is above the file's count or at or below its count at base."""
+    problems = []
+    for (path, cat), ceiling in sorted(allow.items()):
+        present = (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
+                   if staged() else (ROOT / path).is_file())
+        if not present:
+            problems.append(f"{ALLOW}: {path} is gone, drop its line")
+            continue
+        now = glue(path, head_text(path))[cat]
+        then = glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0
+        if ceiling > now:
+            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} above its count {now}, lower it")
+        if ceiling <= then:
+            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
+    return problems
+
+
 def glue_check(files: list[str]) -> int:
     base = base_ref()
     changed, gone = changes(base, GLUE_COVERED, follow=True)
@@ -313,18 +313,7 @@ def glue_check(files: list[str]) -> int:
         was = glue(old, blob(base, old)) if old else Counter()
         problems += [f"{path}: {cat} {n}, {was[cat]} at {base[:12]}" for cat, n in sorted(now.items())
                      if not cat.endswith("-test") and n > max(was[cat], allow.get((path, cat), 0))]
-    for (path, cat), ceiling in sorted(allow.items()):
-        present = (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
-                   if staged() else (ROOT / path).is_file())
-        if not present:
-            problems.append(f"{ALLOW}: {path} is gone, drop its line")
-            continue
-        now = glue(path, head_text(path))[cat]
-        then = glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0
-        if ceiling > now:
-            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} above its count {now}, lower it")
-        if ceiling <= then:
-            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
+    problems += stale_allowances(allow, base)
     if not files and not staged():
         totals: Counter = Counter()
         for path in git_lines(["ls-files", "-z"]):

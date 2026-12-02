@@ -268,13 +268,18 @@ workaround to an issue labelled `comment-excuse`, the history to the commit mess
 repo path in a `.nix` file, a doc or a `.sh`/`.py` comment that names no tracked file (paths in other repositories go
 in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix-ratchet` (`scripts/lint_ratchet.py nix`) holds
 each changed `.nix` file's statix and deadnix findings to its text at the merge base; a new file holds none.
-`nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: Python statements and shell commands in
-every `.py` and `.sh` file wherever it moves (tests counted apart, not held; totals per top-level directory), the
-`writeShellScript` and `writeShellApplication` names and inline-shell `Exec*` values in `.nix` files; an exception is
-a `scripts/glue-ratchet.allow` line with its count, issue or ADR and retirement; a ceiling must equal the file's count
-and sit above its count at the merge base, so it ratchets down with the file.
+`nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: `python` statements (ast) and `shell`
+commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file wherever it moves, and in `.nix` files
+(`nix-instantiate --parse`, strings stripped) the `writeShellScript` and `writeShellApplication` names and `Exec*`
+values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
+from a non-test; a `.py` or `.sh` renamed to another extension fails; totals split by top-level directory (`scripts/`
+build tooling, `pkgs/` and `modules/` application code). An exception is a tab-separated `scripts/glue-ratchet.allow`
+line: path, category, ceiling, `#issue` or a `docs/adr/` file, retirement condition (malformed: exit 2); its ceiling
+must equal the file's count and sit above the count at the merge base, so it ratchets down with the file.
 The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
-A test renamed from a non-test stays held, and a rename to any other extension fails; its limits are in the docstring.
+Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call.
+Known gap (#1153): a rename git sees as delete plus add (grown past 50% similarity) escapes into a test or
+extensionless name.
 
 `just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
 (as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
