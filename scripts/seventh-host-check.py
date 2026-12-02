@@ -125,11 +125,20 @@ def names_seed(p):
     return found
 
 
+def cache_callers(P):
+    """Each store cache's listener port, read under its fleet host name (a `none:` reason when it has no listener), and
+    whether its firewall admits the seed there: it must not, holding no cache, while lenovo's cache admits acer."""
+    ports = P[SEED]["fleet"]["storeCachePorts"]
+    seen = {h: {"port": ports.get(p["hostName"], f"none: no store-cache-{p['hostName']} listener"),
+                "admitted": admitted(p["firewall"], [ADDR])} for h, p in sorted(P.items()) if p["storeCache"]}
+    return (len(seen) >= 4 and all(isinstance(v["port"], int) and v["port"] not in v["admitted"] for v in seen.values())
+            and ports.get("lenovo-21CB001PMX") in admitted(P["lenovo"]["firewall"], P[SEED]["fleet"]["hosts"]["acer-swift"])), seen
+
+
 def derived(P):
     """Each derived list's verdict on the seed, from the per-host probes: name -> (ok, what was seen)."""
     s, pi, lenovo, acer = P[SEED], P["black-pi"], P["lenovo"], P["acer-swift"]
     node = s["deployNodes"].get(SEED)
-    caches = sorted(h for h, p in P.items() if p["storeCache"])
     pi_addresses = s["fleet"]["hosts"]["black-pi"]
     pins = {h: p["knownHost"] for h, p in P.items()}
     return {
@@ -147,11 +156,7 @@ def derived(P):
         "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)": (
             SEED in s["fleet"]["lokiFrom"] and s["fleet"]["lokiPort"] in admitted(pi["firewall"], [ADDR]),
             admitted(pi["firewall"], [ADDR])),
-        "no store-cache caller (it holds no cache), while the other caches are": (
-            len(caches) >= 4 and all(s["fleet"]["storeCachePorts"][P[h]["hostName"]] not in admitted(P[h]["firewall"], [ADDR]) for h in caches)
-            and s["fleet"]["storeCachePorts"]["lenovo-21CB001PMX"] in admitted(
-                P["lenovo"]["firewall"], s["fleet"]["hosts"]["acer-swift"]),
-            {h: admitted(P[h]["firewall"], [ADDR]) for h in caches}),
+        "no store-cache caller (it holds no cache), while the other caches are": cache_callers(P),
         "not a store cache, nor any cache's substituter": (
             not s["storeCache"] and not any(ADDR in u for p in P.values() for u in p["substituters"]),
             [h for h, p in P.items() if any(ADDR in u for u in p["substituters"])]),
@@ -296,6 +301,15 @@ gpu_seeded = dict(P, **{"black-pi": dict(P["black-pi"], scrape=P["black-pi"]["sc
     {"job": "nvidia-gpu", "targets": [{"target": f"{ADDR}:9835", "instance": SEED}]}])})
 check(not derived(gpu_seeded)["no nvidia-gpu target (no gpu)"][0],
       "seeded: the seed added to the nvidia-gpu targets fails the no-gpu check")
+ports = dict(P[SEED]["fleet"]["storeCachePorts"])
+caches = cache_callers(P)[1]
+check(len(ports) == len(caches), f"one store-cache listener per store cache ({sorted(ports)}, {sorted(caches)})")
+unlisted = next(iter(caches), None)
+name = P[unlisted]["hostName"] if unlisted else None
+ports.pop(name, None)
+ok, seen = cache_callers(dict(P, **{SEED: dict(P[SEED], fleet=dict(P[SEED]["fleet"], storeCachePorts=ports))}))
+check(not ok and seen.get(unlisted, {}).get("port") == f"none: no store-cache-{name} listener",
+      f"seeded: a cache missing from the listeners fails the store-cache check, naming its listener ({seen.get(unlisted)})")
 
 # 4. each derived list hard-coded without the seed fails its check
 broke = derived(dict(P, **B))

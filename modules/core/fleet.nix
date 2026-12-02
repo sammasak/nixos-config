@@ -326,7 +326,7 @@ in
         };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
-          description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (prometheus.nix probes that). The outside names are sites.";
+          description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (modules/homelab/monitoring/blackbox.nix probes that). The outside names are sites.";
         };
         domain = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";

@@ -6,7 +6,5 @@ DO $$
 BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'exec_pool_shipper') THEN
     REVOKE SELECT ON tasks, attempts, events, results, slots, inbox FROM exec_pool_shipper;
-    REVOKE exec_pool_submit FROM exec_pool_shipper;
-    DROP ROLE exec_pool_shipper;
   END IF;
 END $$;
