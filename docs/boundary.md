@@ -172,7 +172,7 @@ cuts a tag only when a consumer outside this fleet asks for one.
 pkgs.callPackage ./pkgs/heavy-lock/package.nix { }`) and wraps two gate tasks in it (`nixos:qa` and
 `seventh-host-test`), and `nixos:qa-push-test` runs its test. It takes `heavy-work.lock`, and under the scheduled
 gate also `scheduled-gate.lock`. Those files, with `light-work.lock`, are made on the host by
-`modules/core/work-locks.nix`, which `modules/workers/core.nix` imports and binds read-only into every guest. All six hosts carry the lane files: `work-locks.conf` is in each
+`modules/core/work-locks.nix`, which `modules/workers/default.nix` imports and sets as `services.devEnvironments.sharedLocks`, which `modules/workers/core.nix` binds read-only into every guest. All six hosts carry the lane files: `work-locks.conf` is in each
 toplevel's closure.
 
 **Files that move to the new repository:**
@@ -190,7 +190,7 @@ toplevel's closure.
 | `devenv.yaml`, `devenv.lock` | the new input, pinned by rev |
 | `flake.nix`, `flake.lock` | the same input, for the module |
 | `devenv.nix` | `heavyLock` comes from the input; the `test-heavy-lock.py` line in `nixos:qa-push-test` goes. The two `exec ${lib.getExe heavyLock}` lines are unchanged. |
-| `modules/workers/core.nix` | imports the input's module instead of `modules/core/work-locks.nix`; its bind assertion reads the module's options |
+| `modules/workers/default.nix` | imports the input's module instead of `modules/core/work-locks.nix`; its bind assertion reads the module's options |
 | `scripts/drv_parity.py`, `scripts/test-drv-parity.py` | `drv_parity.py` imports `heavy_lock` from `pkgs/heavy-lock` by path (`lock_id`, `holders`, `ancestor`, `descends_from_holder`), and its test patches those. Settled: it calls the packaged `heavy-lock` binary on PATH, never an import by path. The binary takes all of argv as the command to run under the lock today, so the probe is a reserved leading flag, `heavy-lock --probe LOCKFILE`: it prints the lock's holder pids (what `announce()` names, for the heavy and the light lane) and exits 0 when this process or an ancestor holds it (what `heavy_held()` asks). The test stubs that binary instead. |
 | `scripts/test-qa-push.py` | uses `pkgs/heavy-lock` as the fixture for the push hook's ruff lint; it switches to another `pkgs/` unit with ruff lines |
 | `scripts/nix-audit-candidate.sh` | its comment and its user-facing message (`deploy a generation with modules/core/work-locks.nix first`) name the module's new home |
@@ -238,7 +238,7 @@ reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #
 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/`, `scripts/test-exec-pool-push-filter.py`, `flake-modules/exec-pool-push-filter-check.nix`, the `exec-pool-push-filter` unit now in `modules/workers/default.nix` | the socket and metrics paths; the per-instance `egress.github.ownRefs` stays a workers option | the Caddy egress matchers in `modules/workers/default.nix` | 1288 | 5 | 5 |
 | scheduled-gate | `pkgs/scheduled-gate/`, `scripts/test-scheduled-gate.py`, `modules/homelab/scheduled-gate.nix` | `enable` today; the repository URL it hard-codes becomes an option | acer's `homelab.scheduledGate.enable`, `flake-modules/shipping-check.nix`, the ScheduledGateRed and ScheduledGateOverdue rules | 494 | 9 | 7 |
 | platform-record | `pkgs/platform-record/`, the writer half of `scripts/test-platform-records.py`, `scripts/fixtures/platform-record-parity.json` | none: a package its callers run | `metrics/records.json` and the schema half of the test (dashboard kinds against callers); `pool_merge_check.py` and `deferred-checks.py`, which run or read `platform_record.py` by path and take it from the input | 543 | 13 | 11 |
-| guest-records | `scripts/guest-records.py`, `scripts/test-guest-records.py`, the `dev-env-records` units in `modules/workers/core.nix` | `services.devEnvironments.records` (`url`, `address`, `kinds`, `usage`, `fleet`) | Loki's address from `sam.fleet`, the kinds list | 798 | 8 | 8 |
+| guest-records | `scripts/guest-records.py`, `scripts/test-guest-records.py`, the `dev-env-records` units in `modules/workers/core.nix` | `services.devEnvironments.records` (`url`, `address`, `kinds`, `usage`, `fleet`, `program`, `recorder`) | Loki's address from `sam.fleet`, the kinds list | 798 | 8 | 8 |
 
 Family totals: 24456 lines. 107 PRs touched at least one of the five (the per-unit sum, 111, counts a PR once per
 unit), and 72 of them also touched a consumer of any of the five (70 without `devenv.nix`). Counted with

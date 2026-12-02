@@ -61,6 +61,7 @@ ASSERTED = [
     ("prompt without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; model = lib.mkForce null; }; }', 'ok.prompt is set but agent is "none"'),
     ("prompt without a surface", "{ services.devEnvironments.sessionSurface = lib.mkForce null; }", "prompt needs a sessionSurface"),
     ("docked with an agent", "{ services.devEnvironments.instances.ok.sessionDock = true; }", "ok.sessionDock is set but agent is not"),
+    ("docked with nothing to attach to", '{ services.devEnvironments.instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; }', "ok.sessionDock is set but services.devEnvironments.dock is null"),
     ("reserves above pool", "{ services.devEnvironments.instances = { a = { }; b = { }; c = { }; d = { }; }; }", "adds up to 10240M, more than pool.memory 8192M"),
     ("hash collision", "{ services.devEnvironments.instances = { eal = { }; ea1 = { }; }; }", "two names hash to one address"),
     ("host's own name", "{ networking.hostName = lib.mkForce \"ok\"; programs.ssh.knownHosts.box.hostNames = [ \"ok\" ]; }", "the name is this host's own"),
@@ -81,10 +82,6 @@ ASSERTED = [
     ("rootInGuest without a gid", '{ services.devEnvironments.instances.ok.rootInGuest = true; nix.settings.allowed-users = [ "alice" ]; users.groups.users.gid = lib.mkForce null; }',
      "rootInGuest maps alice's group users, which declares no gid"),
     ("credential name", '{ services.devEnvironments.credentials."a b" = "/etc/x"; }', 'credentials.a b: a file name'),
-    ("lock lanes bound writable", '{ containers.ok.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes from another directory", '{ containers.ok.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes at another mount point", '{ containers.ok.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
-    ("lock lane file not made", '{ systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
 ]
 
 # (name, module, expected stderr substring); each must fail the evaluation on its type
@@ -133,6 +130,11 @@ FLEET_CASES = [
     ("telemetry without nativeOtel", "{ sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t.telemetry = true; }", "runs only with sam.profile.nativeOtel"),
     ("telemetry from a guest module", "{ services.devEnvironments.instances.t.telemetry = false; services.devEnvironments.guestModules = [ { sam.claude.telemetry.enable = true; } ]; }",
      "a guest module turned on sam.claude.telemetry"),
+    ("lock lanes bound writable", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes from another directory", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes at another mount point", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
+    ("lock lane file not made", '{ services.devEnvironments.instances.t = { }; systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes not shared", '{ services.devEnvironments.instances.t = { }; services.devEnvironments.sharedLocks = lib.mkForce null; }', "/run/work-locks must be bound read-only"),
     ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; services.devEnvironments.instances.pi = { }; }',
      "the record stream of black-pi would equal a fleet host's name"),
 ]

@@ -17,10 +17,8 @@ let
   clientKey = "${home}/.ssh/id_ed25519";
   slice = "environments";
   recordsMetrics = "/run/dev-env-records-metrics";
-  workLocks = "/run/work-locks";
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
   sessionMetrics = "/run/dev-env-sessions-metrics";
-  agentSocket = lib.trim (builtins.readFile ../../pkgs/exec-pool/agent-socket);
 
   multipliers = {
     "" = 1;
@@ -137,7 +135,7 @@ let
       [
         (lib.getExe pkgs.python3)
         "-I"
-        "${../../scripts/guest-records.py}"
+        "${cfg.records.program}"
         "--state-dir"
         cfg.stateDir
         "--prefix"
@@ -414,7 +412,7 @@ let
             ${
               if w.sessionDock then
                 ''
-                  exec -a claude ${ssh w attachOpts} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a ${agentSocket} -E -z -r winch"}
+                  exec -a ${cfg.dock.agent} ${ssh w attachOpts} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a ${cfg.dock.socket} -E -z -r winch"}
                 ''
               else
                 "exit 2"
@@ -477,16 +475,18 @@ let
         hostPath = "${cfg.stateDir}/${w.name}/eval-cache";
         isReadOnly = false;
       };
-      ${workLocks} = {
-        hostPath = workLocks;
-        isReadOnly = true;
-      };
       "${creds}/ssh_host_ed25519_key" = {
         hostPath = hostKeyOf w;
         isReadOnly = true;
       };
       "${creds}/${baseNameOf clientKey}.pub" = {
         hostPath = "${clientKey}.pub";
+        isReadOnly = true;
+      };
+    }
+    // lib.optionalAttrs (cfg.sharedLocks != null) {
+      ${cfg.sharedLocks} = {
+        hostPath = cfg.sharedLocks;
         isReadOnly = true;
       };
     }
@@ -784,8 +784,6 @@ let
   };
 in
 {
-  imports = [ ../core/work-locks.nix ];
-
   options.services.devEnvironments = {
     instances = mkOption {
       type = types.attrsOf (types.submodule instanceModule);
@@ -837,6 +835,30 @@ in
       };
       description = "Paths other modules read: `home`, the host user's home and the guest's; `creds`, where host credentials are bound in a guest; `clientKey`, the host user's ssh key; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees.";
     };
+    sharedLocks = mkOption {
+      type = types.nullOr types.externalPath;
+      default = null;
+      example = "/run/work-locks";
+      description = "A host directory bound read-only at the same path into every guest, so a lock file in it is one inode on the host and in its guests; null, none.";
+    };
+    dock = mkOption {
+      type = types.nullOr (
+        types.submodule {
+          options = {
+            socket = mkOption {
+              type = types.str;
+              description = "The guest's dtach socket a `turn` attaches to.";
+            };
+            agent = mkOption {
+              type = types.strMatching "[a-z][a-z0-9-]*";
+              description = "argv[0] of a `turn`'s ssh, which Herdr reads as the pane's agent.";
+            };
+          };
+        }
+      );
+      default = null;
+      description = "What a sessionDock instance's `turn` attaches to; null, no instance may set sessionDock.";
+    };
     alert = mkOption {
       type = types.nullOr types.path;
       default = null;
@@ -862,6 +884,14 @@ in
               type = types.nullOr (types.strMatching "[1-9][0-9]*(s|min)");
               default = null;
               description = "How often dev-env-usage pushes each running instance's container cgroup counters and system, as host-made kind=usage records, per task when joined to the coordinator's handoffs; null, never.";
+            };
+            program = mkOption {
+              type = types.path;
+              description = "The shipper, run as `python3 -I <program> --state-dir --prefix --url --kinds --fleet [--metrics] <name>...`.";
+            };
+            recorder = mkOption {
+              type = types.package;
+              description = "The platform-record program the daily trash sweep reports itself with, as `<recorder> trash-sweep seen= deleted= bytes= result=`.";
             };
             fleet = mkOption {
               type = types.listOf (types.strMatching "[A-Za-z0-9][A-Za-z0-9-]*");
@@ -1034,9 +1064,7 @@ in
                 (lib.getExe trashSweep)
                 cfg.stateDir
               ]
-              ++ lib.optional (cfg.records != null) (
-                lib.getExe (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
-              )
+              ++ lib.optional (cfg.records != null) (lib.getExe cfg.records.recorder)
             );
             ProtectSystem = "strict";
             ReadWritePaths = [ cfg.stateDir ];
@@ -1496,6 +1524,10 @@ in
               message = "${i}.sessionDock is set but agent is not \"none\": a docked instance gets no session surface to start it.";
             }
             {
+              assertion = !w.sessionDock || cfg.dock != null;
+              message = "${i}.sessionDock is set but ${p}.dock is null: its `turn` has no socket to attach to.";
+            }
+            {
               assertion = w.credentials == null || lib.all (n: cfg.credentials ? ${n}) w.credentials;
               message = "${i}.credentials names one that ${p}.credentials does not declare.";
             }
@@ -1533,27 +1565,6 @@ in
             assertion = config.containers.${w.name}.config.services.openssh.enable;
             message = "${i}: a guest module disabled sshd, the only way into it.";
           }
-          ++ lib.optional (!w.paused) (
-            let
-              b = config.containers.${w.name}.bindMounts.${workLocks} or { };
-              made = config.systemd.tmpfiles.settings.work-locks or { };
-              dir = toString (b.hostPath or "");
-            in
-            {
-              assertion =
-                (b.isReadOnly or false)
-                && lib.elem (b.mountPoint or null) [
-                  workLocks
-                  "${workLocks}:idmap"
-                ]
-                && (made.${dir} or { }) ? d
-                && lib.all (lane: (made."${dir}/${lane}.lock" or { }) ? f) [
-                  "heavy-work"
-                  "light-work"
-                ];
-              message = "${i}: ${workLocks} must be bound read-only at ${workLocks} from the directory modules/core/work-locks.nix creates with its heavy-work and light-work lock files, or the guest's heavy jobs and the host's take different locks.";
-            }
-          )
         ) instances;
 
       nix.settings.allowed-users = lib.mkIf (lib.any (w: w.rootInGuest) running) (

@@ -745,12 +745,12 @@ check(pmc.migrations_problem(repo) is None, f"this tree's exec-pool migrations (
 
 root = HERE.parent
 socket_file = root / "pkgs/exec-pool/agent-socket"
-readers = {root / "modules/workers/core.nix": "../../pkgs/exec-pool/agent-socket",
+readers = {root / "modules/workers/execution-pool.nix": "../../pkgs/exec-pool/agent-socket",
            root / "pkgs/exec-pool/src/agent.rs": 'include_str!("../agent-socket")'}
-spelled = [str(p.relative_to(root)) for p in [root / "modules/workers/core.nix", *sorted((root / "pkgs/exec-pool/src").glob("*.rs"))]
+spelled = [str(p.relative_to(root)) for p in [root / "modules/workers/core.nix", root / "modules/workers/execution-pool.nix", *sorted((root / "pkgs/exec-pool/src").glob("*.rs"))]
            if ".exec-pool-agent.sock" in p.read_text()]
 socket_lines = socket_file.read_text().splitlines()
 check(len(socket_lines) == 1 and socket_lines[0].startswith("/") and not spelled and all(r in p.read_text() for p, r in readers.items()),
-      f"the agent socket's one source is {socket_file.relative_to(root)}, read by core.nix and exec-pool (spelled out in {spelled})")
+      f"the agent socket's one source is {socket_file.relative_to(root)}, read by execution-pool.nix and exec-pool (spelled out in {spelled})")
 
 sys.exit(1 if failures else 0)

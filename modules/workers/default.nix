@@ -8,6 +8,7 @@ let
   inherit (lib) mkOption types;
   cfg = config.sam.workers;
   guestClaude = "2.1.311";
+  workLocks = "/run/work-locks";
   dev = config.services.devEnvironments;
   profile = config.sam.profile;
   user = profile.username;
@@ -590,6 +591,7 @@ let
 in
 {
   imports = [
+    ../core/work-locks.nix
     ./core.nix
     ./execution-pool.nix
     ./codex-auth.nix
@@ -638,6 +640,7 @@ in
       unitPrefix = "worker";
       stateDir = "/var/lib/workers";
       guestModules = [ fleetGuest ];
+      sharedLocks = workLocks;
       nameservers = [
         config.sam.fleet.hosts.${
           (lib.findFirst (
@@ -670,6 +673,8 @@ in
           "review"
         ];
         fleet = lib.attrNames config.sam.fleet.hosts;
+        program = ../../scripts/guest-records.py;
+        recorder = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
       };
       egressInaccessible = [ "/run/secrets.d" ];
       egressSites =
@@ -1088,6 +1093,28 @@ in
           message = "sam.workers: each instance's workspace lives in ${user}'s Herdr user service, which this host's Home Manager does not declare.";
         }
       ]
+      ++ lib.mapAttrsToList (
+        n: _:
+        let
+          b = config.containers.${n}.bindMounts.${workLocks} or { };
+          made = config.systemd.tmpfiles.settings.work-locks;
+          dir = toString (b.hostPath or "");
+        in
+        {
+          assertion =
+            (b.isReadOnly or false)
+            && lib.elem (b.mountPoint or null) [
+              workLocks
+              "${workLocks}:idmap"
+            ]
+            && (made.${dir} or { }) ? d
+            && lib.all (lane: (made."${dir}/${lane}.lock" or { }) ? f) [
+              "heavy-work"
+              "light-work"
+            ];
+          message = "services.devEnvironments.instances.${n}: ${workLocks} must be bound read-only at ${workLocks} from the directory modules/core/work-locks.nix creates with its heavy-work and light-work lock files, or the guest's heavy jobs and the host's take different locks.";
+        }
+      ) (lib.filterAttrs (_: w: !w.paused) dev.instances)
     );
   };
 }
