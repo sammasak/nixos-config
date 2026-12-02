@@ -39,9 +39,11 @@ or substituted during evaluation; the Stylix hosts need one, base16-schemes.
 - Warnings: with HEAD among the refs, its uncommitted edits and untracked .nix files, which no ref holds; a HEAD that
   lacks commits of BASE, whose changes would show as its own.
 - `--skip HOST` leaves a host out on purpose and says so.
-- Cost: each host is one nix process under the heavy-work lock and then the light one, as `pool-merge-check`
-  evaluates (an ancestor's heavy hold counts; listing the hosts takes the light one alone; a lock another process
-  holds is named before the wait). A drvPath this user's eval record (`scripts/eval_record.py`) holds for that tree,
+- Cost: each host is one nix process in a place of the host's counted evaluation lane (`sam.workLocks.evalLane`:
+  acer 3 and msi 4 at once, each in a scope capped at 5G; no session waits its turn behind another's parity). On a
+  host without the lane, under the heavy-work lock and then the light one, as `pool-merge-check` evaluates (an
+  ancestor's heavy hold counts; listing the hosts takes the light one alone; a lock another process holds is named
+  before the wait). A drvPath this user's eval record (`scripts/eval_record.py`) holds for that tree,
   from an earlier run, `pool-merge-check` or the flake check, is not evaluated again (stderr says `cached`).
 
 `just parity` remains the wider check of the working tree, deploy nodes and deploy settings included.

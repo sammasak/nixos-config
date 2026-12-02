@@ -116,6 +116,7 @@ FLEET_CASES = [
     ("github keeping the gh login", '{ sam.workers.ghHostsFile = "/home/lukas/hosts.yml"; services.devEnvironments.instances.t = { egress.github.repos = [ "o/r" ]; credentials = [ "gh-hosts.yml" ]; }; }',
      "gets no gh-hosts.yml"),
     ("an instance naming the private ssh key", '{ services.devEnvironments.instances.t.credentials = [ "id_ed25519" ]; }', "credentials names one that"),
+    ("an eval lane slice smaller than its places", '{ sam.workLocks.evalLane.totalMemoryMax = "5G"; }', "must hold holders (4) times memoryMax (5G)"),
     ("the private ssh key as a credential, spelled oddly",
      '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.key = builtins.replaceStrings [ "/.ssh/" ] [ "/./.ssh//" ] config.services.devEnvironments.paths.clientKey; }) ]; services.devEnvironments.instances.t = { }; }',
      "credentials.key ("),
@@ -153,6 +154,18 @@ USER_SECRETS = [("the relay's secret readable by a user", '{ sops.secrets.native
                  "and so must the relay's auth.conf template")]
 # asus (a host that signs its own GitHub calls) with two instances behind the GitHub proxy and one without: the proxy's
 # Caddyfile is in the store every guest reads
+LANE = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  lane = h: let c = flake.nixosConfigurations.${h}.config; t = c.systemd.tmpfiles.settings.work-locks; in {
+    inherit (c.sam.workLocks.evalLane) enable holders memoryMax;
+    slice = c.systemd.user.slices.eval-lane.sliceConfig.MemoryMax or null;
+    file = t."/run/work-locks/eval-lane".F.argument or null;
+    places = builtins.length (builtins.filter (n: builtins.match "/run/work-locks/eval-lane-[0-9]+[.]lock" n != null) (builtins.attrNames t));
+  };
+in { acer = lane "acer-swift"; msi = lane "msi-ms7758"; asus = lane "asus-b460m"; }
+"""
+
 GITHUB = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
@@ -2350,6 +2363,15 @@ def main():
           f"every guest binds the host's /run/work-locks read-only, so its flock and the host's take one inode ({locks})")
     links = got.get("links", {})
     check(set(links) == {"gh", "gh2", "plain"} and not any(links.values()), f"no guest links id_ed25519 ({links})")
+    out = run_eval(LANE % {"root": json.dumps(ROOT)})
+    lanes = json.loads(out.stdout) if out.returncode == 0 else {}
+    want = {"acer": [True, 3, "5G", "3 5G", 3, "15G"], "msi": [True, 4, "5G", "4 5G", 4, "20G"],
+            "asus": [False, 2, "5G", None, 0, None]}
+    got_lanes = {h: [v.get(k) for k in ("enable", "holders", "memoryMax", "file", "places", "slice")]
+                 for h, v in lanes.items()}
+    check(got_lanes == want, f"acer evaluates three at once and msi four, each in a scope of MemoryMax=5G, a user's "
+          f"together under an eval-lane.slice of holders times that; asus has no lane and keeps the heavy lock "
+          f"({got_lanes or out.stderr.strip()[-600:]})")
     caddy = got.get("caddy", "")
     sites = sites_of(caddy)
     gh = sites.get("bind unix//run/dev-env-egress/gh/github.sock", "")

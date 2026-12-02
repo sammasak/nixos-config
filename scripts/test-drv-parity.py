@@ -63,7 +63,7 @@ HOLD = ("import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LO
         "time.sleep(int(sys.argv[2]))")
 # drv_parity.main in a process of its own, on the test's lock files: argv[1] the scripts dir, [2:4] the locks, [4:] args
 CHILD = ("import pathlib, sys; sys.path.insert(0, sys.argv[1]); import drv_parity as dp; "
-         "dp.LOCK, dp.LIGHT = map(pathlib.Path, sys.argv[2:4]); sys.exit(dp.main(sys.argv[4:]))")
+         "dp.LANE = None; dp.LOCK, dp.LIGHT = map(pathlib.Path, sys.argv[2:4]); sys.exit(dp.main(sys.argv[4:]))")
 failures = 0
 
 
@@ -136,6 +136,7 @@ with tempfile.TemporaryDirectory() as d:
     os.environ["TMPDIR"] = tempfile.tempdir = str(tmp / "t")
     for v in ("NIXOS_EVAL_RECORD", "NIXOS_QA_LOCKED", "HEAVY_LOCK_HELD"):
         os.environ.pop(v, None)
+    dp.LANE = None
     dp.LOCK, dp.LIGHT = tmp / "heavy.lock", tmp / "light.lock"
     dp.LOCK.touch()
     dp.LIGHT.touch()

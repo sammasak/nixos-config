@@ -65,6 +65,9 @@ from dataclasses import dataclass
 
 import eval_record
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "pkgs/heavy-lock"))
+import eval_lane
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RECORD = ROOT / "pkgs/platform-record/platform_record.py"
 LOCK = pathlib.Path("/run/work-locks/heavy-work.lock")
@@ -281,6 +284,15 @@ def run(check: Check, tree: pathlib.Path) -> tuple[bool, float, str]:
         return False, 0.0, ""
     builds = check.kind in ("build", "check", "probe")
     stdout = subprocess.PIPE if check.kind in (*EVALS, "show") or builds else None
+    lane = eval_lane.config(LOCK.parent) if check.kind in EVALS else None
+    if lane:
+        with eval_lane.place(lane, waits):
+            out = subprocess.run(eval_lane.scoped(argv, lane), cwd=tree, stdout=stdout, text=True, check=False)
+        if oom := eval_lane.killed(out.returncode, lane):
+            say(f"{check.target}: {oom}", err=True)
+        if out.returncode == 0:
+            say(f"{check.target} evaluates to {out.stdout.strip()}")
+        return out.returncode == 0, sum(waits), out.stdout or ""
     # heavy, then light: the push hook takes light alone, so the order never deadlocks. One heavy hold over a build's
     # evaluation and build: released between them, a long wait could let a GC delete the evaluated .drv
     with held(LOCK, waits):
