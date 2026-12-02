@@ -1255,7 +1255,7 @@ let
       '';
   # the push's one evaluation: the flake check's flake show, import-from-derivation off, so an output that needs IFD fails
   # the push (the light lane, per process, as eval-only). flakeShow runs its checks 8 to a nix process under a 3G heap cap,
-  # a batch over it one check per process: 3.4 GiB at most on 2 Dec, not 7.5 in one. No check's derivation is evaluated,
+  # a batch over it one check per process, 3.65 GiB at most measured on 2 Dec. No check's derivation is evaluated,
   # and nothing is built: a check failing only when built waits for the scheduled full gate or a `just full-gate`.
   pushEval =
     gate "nixos-push-eval"
