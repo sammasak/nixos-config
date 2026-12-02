@@ -2,6 +2,7 @@
 //! through a fake client, and `gh` itself replaced by a script.
 
 #![allow(
+    clippy::unnecessary_wraps,
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::arithmetic_side_effects,
@@ -22,9 +23,11 @@ use exec_pool::ship::github::{
 const REPO: &str = "sammasak/nixos-config";
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
+type Answer = Box<dyn Fn(&Request) -> Result<Response, String>>;
+
 struct Fake {
     calls: RefCell<Vec<Request>>,
-    answer: Box<dyn Fn(&Request) -> Result<Response, String>>,
+    answer: Answer,
 }
 
 impl Transport for &Fake {
@@ -452,7 +455,7 @@ fn a_killed_gh_a_slow_gh_and_a_gh_without_a_status_are_unknown() {
     );
     match c.pr(REPO, 1) {
         Err(Failure::Unknown(why)) => {
-            assert!(why.contains("<token>") && !why.contains(SECRET), "{why}")
+            assert!(why.contains("<token>") && !why.contains(SECRET), "{why}");
         }
         other => panic!("{other:?}"),
     }
