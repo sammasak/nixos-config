@@ -2,8 +2,8 @@
 
 The rubric a pull request's independent reviewer grades a diff on: the pool's review-only task
 (`pkgs/exec-pool/src/ship/grade.rs` writes its prompt and parses its reply) and any reviewer a brief hands it to.
-Its caps are the owner's rubric of 30 Nov 2026, 15:45 CET, as `docs/modernization.md` ("Review rubric: caps")
-records it.
+Its caps are the ones the reviews of 30 Nov 2026 applied; grading the diff only is the owner's instrument fix of
+30 Nov, 15:45 CET (`docs/modernization.md`, "Unit to done").
 
 ## What is graded
 

@@ -1,4 +1,6 @@
-use exec_pool::ship::grade::{CRITERIA, Criteria, ReviewRequest, Verdict, parse, review_prompt};
+use exec_pool::ship::grade::{
+    CRITERIA, Criteria, END_MARKER, ReviewRequest, Verdict, parse, review_prompt,
+};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -7,7 +9,9 @@ fn reply(grade: &str, scores: &[(&str, &str)]) -> String {
     for (name, n) in scores {
         r.push_str(&format!("{name}: {n}\n"));
     }
-    r.push_str("BLOCKING:\n- src/a.rs:3 wrong bound (correctness)\nNON-BLOCKING:\n- none\n-- pool reviewer\n");
+    r.push_str(&format!(
+        "BLOCKING:\n- src/a.rs:3 wrong bound (correctness)\nNON-BLOCKING:\n- none\n{END_MARKER}\n"
+    ));
     r
 }
 
@@ -60,7 +64,7 @@ fn a_preamble_before_the_grade_line_is_dropped() {
         panic!()
     };
     assert!(text.starts_with("Grade: 8/10"), "{text}");
-    assert!(text.ends_with("\n-- pool reviewer"), "{text}");
+    assert!(text.ends_with(&format!("\n{END_MARKER}")), "{text}");
     assert_eq!(blocking, "- src/a.rs:3 wrong bound (correctness)");
 }
 
@@ -167,7 +171,10 @@ fn a_cut_or_empty_reply_is_invalid() {
     invalid("", "no Grade line");
     invalid("I could not finish.\n", "no Grade line");
     let full = reply(&at("9"), &scores("9"));
-    invalid(full.trim_end_matches("-- pool reviewer\n"), "reply was cut");
+    invalid(
+        full.trim_end_matches(&format!("{END_MARKER}\n")),
+        "reply was cut",
+    );
     let mut long = full.replace(
         "NON-BLOCKING:\n",
         &format!("NON-BLOCKING:\n{}", "- a long finding\n".repeat(1100)),
@@ -175,6 +182,18 @@ fn a_cut_or_empty_reply_is_invalid() {
     long.truncate(16 * 1024 - 7);
     assert!(!long.ends_with('\n'));
     invalid(&long, "reply was cut");
+}
+
+#[test]
+fn the_finding_lists_need_both_headers_in_order() {
+    let full = reply(&at("7"), &scores("7"));
+    let headers = "no `BLOCKING:` line followed by a `NON-BLOCKING:` line";
+    invalid(&full.replace("NON-BLOCKING:\n", ""), headers);
+    invalid(
+        &full.replacen("BLOCKING:\n", "BLOCKING: none\n", 1),
+        headers,
+    );
+    invalid(&full.replacen("BLOCKING:\n", "**BLOCKING:**\n", 1), headers);
 }
 
 #[test]

@@ -4,7 +4,8 @@
 
 use std::fmt::Write as _;
 
-/// The most bytes a reply may take; the queue keeps [`crate::task_result::OUTPUT_BYTES`].
+/// The most bytes the prompt lets a reply take, below the [`crate::task_result::OUTPUT_BYTES`] the queue keeps;
+/// [`parse`] does not check it, a cut reply fails on its missing [`END_MARKER`].
 pub const REPLY_BYTES: usize = 12 * 1024;
 /// A reply's last line: without it the reply was cut.
 pub const END_MARKER: &str = "-- pool reviewer";
@@ -29,6 +30,7 @@ const SHA_HEX: usize = 40;
 pub struct ReviewRequest<'a> {
     /// `owner/name`.
     pub repo: &'a str,
+    /// The pull request's number.
     pub pr: u32,
     /// The full sha the reviewer's checkout is at and its grade must name.
     pub head: &'a str,
@@ -38,7 +40,7 @@ pub struct ReviewRequest<'a> {
     pub docs_only: bool,
     /// 1 for the first review of the pull request.
     pub round: u32,
-    /// The previous round's findings, quoted from round 2 on.
+    /// The previous round's findings, quoted from round 2 on; with none the prompt asks for no such check.
     pub previous_findings: Option<&'a str>,
 }
 
@@ -172,8 +174,8 @@ fn verdict(output: &str, head: &str) -> Result<Verdict, String> {
         }
         text.push_str(line);
         match (bare, section) {
-            ("BLOCKING:", _) => section = Section::Blocking,
-            ("NON-BLOCKING:", _) => section = Section::NonBlocking,
+            ("BLOCKING:", Section::Scores) => section = Section::Blocking,
+            ("NON-BLOCKING:", Section::Blocking) => section = Section::NonBlocking,
             (_, Section::Scores) => criterion(bare, &mut scores)?,
             (_, Section::Blocking) => blocking.push_str(line),
             (_, Section::NonBlocking) => {}
@@ -181,6 +183,9 @@ fn verdict(output: &str, head: &str) -> Result<Verdict, String> {
     }
     if !ended {
         return Err(format!("no `{END_MARKER}` line: the reply was cut"));
+    }
+    if !matches!(section, Section::NonBlocking) {
+        return Err("no `BLOCKING:` line followed by a `NON-BLOCKING:` line".to_owned());
     }
     let criteria = criteria(scores)?;
     Ok(
@@ -248,17 +253,26 @@ fn score(n: &str) -> Result<u8, String> {
 }
 
 fn criteria(scores: [Option<u8>; 5]) -> Result<Criteria, String> {
-    let mut got = CRITERIA.iter().zip(scores).map(|(name, s)| s.ok_or(*name));
-    let mut next = || {
-        got.next()
-            .unwrap_or(Err("criteria"))
-            .map_err(|name| format!("no {name} line"))
+    let [
+        Some(correctness),
+        Some(readability),
+        Some(simplicity),
+        Some(reusability),
+        Some(maintainability),
+    ] = scores
+    else {
+        let missing = CRITERIA
+            .iter()
+            .zip(scores)
+            .find_map(|(name, s)| s.is_none().then_some(*name))
+            .unwrap_or_default();
+        return Err(format!("no {missing} line"));
     };
     Ok(Criteria {
-        correctness: next()?,
-        readability: next()?,
-        simplicity: next()?,
-        reusability: next()?,
-        maintainability: next()?,
+        correctness,
+        readability,
+        simplicity,
+        reusability,
+        maintainability,
     })
 }

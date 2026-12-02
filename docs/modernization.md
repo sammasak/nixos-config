@@ -101,20 +101,9 @@ latest provisional or inventory grade.
 
 ### Review rubric: caps
 
-The shared rubric (`~/.cache/unit-review-rubric.md` on lenovo, its text in each reviewer's brief) caps a criterion when
-the unit has a listed defect; a reviewer may grade lower, never higher. The caps as the reviews of 30 Nov applied them:
-
-| defect | criterion | cap |
-|---|---|---|
-| a secret exposed past its consumer | correctness | 5 |
-| a path that deletes good state (a backup rotated away, an unowned `rm -rf`) | correctness | 6 |
-| essay, history or ticket-number comments | readability | 7, one lower for a wrong comment |
-| a duplicated block | simplicity | 7 |
-| a port or host name another module owns, as a literal | reusability | 7 |
-| no enable option: on by import | reusability | 7 |
-| regex scraping, or a hand-kept list that must match another file | maintainability | 6 |
-| no check fails when the unit's behaviour breaks | maintainability | 7 |
-| a stale or missing inventory row | maintainability | 8 |
+The shared rubric caps a criterion when the unit has a listed defect; a reviewer may grade lower, never higher. Its
+text, with the caps as the reviews of 30 Nov applied them, is [docs/review-rubric.md](review-rubric.md), which each
+reviewer reads.
 
 R3, R4, R7 and R8 state the overall as the lowest criterion, R9 and R10 mostly so; R1 and the workers/core.nix review
 state one above it or more (always-on.nix: lowest 6, overall 7; edge.nix and open-webui.nix: lowest 5, overall 7;
