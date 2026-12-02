@@ -1401,6 +1401,29 @@ in { acer = host "acer-swift" 3; msi = host "msi-ms7758" 4; named = of named "t"
 """
 
 
+DOCK_OPTIONS = ('{ services.devEnvironments = { instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; '
+                'dock = { socket = "/run/s.sock"; agent = "zed"; }; }; }')
+DOCK_WHAT = r"""
+let c = sys.config; parked = (sys.extendModules { modules = [ { services.devEnvironments.parkedSessions = true; } ]; }).config; in {
+  turn = (builtins.head (builtins.filter (p: (p.name or "") == "dev-env-ok") c.environment.systemPackages)).text;
+  gcroots = c.systemd.services.dev-environments-gcroots.script;
+  parked = parked.systemd.services.dev-environments-gcroots.script;
+}
+"""
+
+
+def check_dock_options():
+    out = nix_eval(DOCK_OPTIONS, DOCK_WHAT)
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    turn = re.search(r"^ *turn\)\n *(exec .*)$", got.get("turn", ""), re.M)
+    check(turn is not None and turn.group(1).startswith("exec -a zed ssh ") and "/bin/dtach -a /run/s.sock -E" in turn.group(1),
+          f"a docked instance's turn attaches to dock.socket under dock.agent's name ({turn and turn.group(1) or out.stderr.strip()[-300:]})")
+    check("parked" not in got.get("gcroots", "parked").replace("# A session's work tree, parked", "").replace("parked/<id> or dock", "").replace("A dock or park", "")
+          and 'for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do' in got.get("parked", "")
+          and "dev-env-sessions/{parked,dock}/*" in got.get("parked", ""),
+          "gcroots roots parked session trees only with parkedSessions, docked ones always")
+
+
 def check_session_dock():
     out = run_eval(DOCK % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {"error": out.stderr.strip()[-600:]}
@@ -2145,6 +2168,7 @@ def main():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got == {"storeFree": True, "live": True, "restarts": True},
           f"the declaration unit holds no store path, a resize or prompt edit leaves it, a model change moves it ({got or out.stderr.strip()[-300:]})")
+    check_dock_options()
     for name, case, want in ASSERTED:
         out = nix_eval(case, OWN)
         got = json.loads(out.stdout) if out.returncode == 0 else [out.stderr.strip()[-600:]]

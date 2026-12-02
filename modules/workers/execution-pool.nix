@@ -73,6 +73,7 @@ in
         memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
         cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
       });
+      parkedSessions = true;
       dock = {
         socket = lib.trim (builtins.readFile ../../pkgs/exec-pool/agent-socket);
         agent = "claude";
@@ -299,7 +300,7 @@ in
       }
       {
         assertion = dev.records != null;
-        message = "homelab.execPool: a slot records through services.devEnvironments.records.recorder, which is null.";
+        message = "homelab.execPool: a slot records with services.devEnvironments.records.recorder, but services.devEnvironments.records is null.";
       }
       {
         assertion = cfg.ownRefsOnly -> lib.elem "runner" cfg.roles;

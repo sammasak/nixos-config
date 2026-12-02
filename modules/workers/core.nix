@@ -841,13 +841,18 @@ in
       example = "/run/work-locks";
       description = "A host directory bound read-only at the same path into every guest, so a lock file in it is one inode on the host and in its guests; null, none.";
     };
+    parkedSessions = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Also keep each parked session's work tree (.sessions/<id>/tree, the layout before session docks) rooted, as gcroots parked/<id>.";
+    };
     dock = mkOption {
       type = types.nullOr (
         types.submodule {
           options = {
             socket = mkOption {
-              type = types.str;
-              description = "The guest's dtach socket a `turn` attaches to.";
+              type = types.strMatching "/[^[:space:]]+";
+              description = "The guest's dtach socket a `turn` attaches to, an absolute path.";
             };
             agent = mkOption {
               type = types.strMatching "[a-z][a-z0-9-]*";
@@ -891,7 +896,7 @@ in
             };
             recorder = mkOption {
               type = types.package;
-              description = "The platform-record program the daily trash sweep reports itself with, as `<recorder> trash-sweep seen= deleted= bytes= result=`.";
+              description = "The platform-record package: the daily trash sweep reports itself with it, as `<recorder> trash-sweep seen= deleted= bytes= result=`, and the execution pool's lane wrappers record locks with it.";
             };
             fleet = mkOption {
               type = types.listOf (types.strMatching "[A-Za-z0-9][A-Za-z0-9-]*");
@@ -1288,17 +1293,17 @@ in
               if [[ -d $s ]]; then
                 install -d -m 0755 ${sessionRoots}
                 declare -A live=()
-                for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do
+                for home in ${lib.optionalString cfg.parkedSessions ''"$s"/*/tree/work ''}"$s"/dock/*/cur/work; do
                   [[ -d $home && ! -L $home ]] || continue
                   case $home in
                     "$s"/dock/*) k=''${home#"$s"/dock/} k=dock/''${k%/cur/work} ;;
-                    *) k=''${home#"$s"/} k=parked/''${k%/tree/work} ;;
+                    ${lib.optionalString cfg.parkedSessions ''*) k=''${home#"$s"/} k=parked/''${k%/tree/work} ;;''}
                   esac
                   install -d -m 0755 "${sessionRoots}/''${k%/*}" "${sessionRoots}/$k"
                   refresh "$home" "${sessionRoots}/$k"
                   live[$k]=1
                 done
-                for r in ${sessionRoots}/{parked,dock}/*; do
+                for r in ${sessionRoots}/${if cfg.parkedSessions then "{parked,dock}" else "dock"}/*; do
                   if [[ -d $r && ! -L $r && -z ''${live[''${r#${sessionRoots}/}]-} && -n $(find "$r" -maxdepth 0 -mmin +60) ]]; then rm -rf "$r"; fi
                 done
               fi

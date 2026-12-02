@@ -1097,7 +1097,7 @@ in
         n: _:
         let
           b = config.containers.${n}.bindMounts.${workLocks} or { };
-          made = config.systemd.tmpfiles.settings.work-locks;
+          made = config.systemd.tmpfiles.settings.work-locks or { };
           dir = toString (b.hostPath or "");
         in
         {

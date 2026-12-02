@@ -21,7 +21,7 @@ command. A slot's cargo has no lane and CARGO_BUILD_JOBS from its reserve. The e
 host evaluation and the flake show recorded for the merge's tree under this nix are skipped, said and recorded as
 cached, and each that passes is recorded (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, a corrupt record, a
 dirty checkout, a failed evaluation). The agent terminal's socket has one source, pkgs/exec-pool/agent-socket, which
-exec-pool and modules/workers/core.nix both read and neither spells out (#1085)."""
+exec-pool and modules/workers/execution-pool.nix both read and neither spells out (#1085)."""
 
 import contextlib
 import importlib.util
