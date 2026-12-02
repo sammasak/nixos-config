@@ -156,7 +156,7 @@ def selected(*paths: str) -> list[str]:
 
 pool_runtime = ".#checks.x86_64-linux.execution-pool-vm"
 post_runtime = ".#checks.x86_64-linux.post-deploy-check-vm"
-for path in ("tests/execution-pool-vm.nix", "modules/workers/core.nix", "modules/workers/core/firewall.nix", "modules/workers/execution-pool.nix"):
+for path in ("tests/execution-pool-vm.nix", "modules/workers/core.nix", "modules/workers/core/firewall.nix", "modules/workers/core/records.nix", "modules/workers/core/session-metrics.nix", "modules/workers/execution-pool.nix"):
     check(selected(path) == [pool_runtime], f"runtime selection: {path} -> existing execution-pool assertion")
 for path in ("tests/post-deploy-check-vm.nix", "scripts/post-deploy-check.sh"):
     check(selected(path) == [post_runtime], f"runtime selection: {path} -> existing post-deploy assertion")

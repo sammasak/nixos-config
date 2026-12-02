@@ -23,20 +23,7 @@ let
     ||
       builtins.match "(dev-env-|dev-environments-|exec-pool-|${cfg.unitPrefix}-|shunt-metrics-guest-|nav-metrics-guest@).*" name
       != null;
-  recordsMetrics = "/run/dev-env-records-metrics";
-  recordsState = "/var/lib/dev-env-records";
-  publishMetrics =
-    file:
-    let
-      out = "${recordsMetrics}/${file}";
-    in
-    [
-      "+${pkgs.coreutils}/bin/timeout 10 ${pkgs.coreutils}/bin/dd status=none iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} of=${out}.raw"
-      "+${pkgs.gawk}/bin/awk 'BEGIN { printf \"\" > \"${out}.new\" } /^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/ { print > \"${out}.new\" }' ${out}.raw"
-      "+${pkgs.coreutils}/bin/mv -f ${out}.new ${out}"
-    ];
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
-  sessionMetrics = "/run/dev-env-sessions-metrics";
 
   multipliers = {
     "" = 1;
@@ -145,68 +132,6 @@ let
       [[ $result == ok ]]
     '';
   };
-  recordsUnit = names: timeout: {
-    Type = "oneshot";
-    ExecStart = lib.escapeShellArgs (
-      [
-        (lib.getExe pkgs.python3)
-        "-I"
-        "${cfg.records.program}"
-        "--state-dir"
-        cfg.stateDir
-        "--prefix"
-        cfg.prefix
-        "--url"
-        "${cfg.records.url}/loki/api/v1/push"
-        "--kinds"
-        (lib.concatStringsSep "," cfg.records.kinds)
-        "--fleet"
-        (lib.concatStringsSep "," cfg.records.fleet)
-      ]
-      ++ names
-    );
-    TimeoutStartSec = timeout;
-    DynamicUser = true;
-    User = "dev-env-records";
-    StateDirectory = "dev-env-records";
-    StateDirectoryMode = "0700";
-    AmbientCapabilities = [ "CAP_DAC_READ_SEARCH" ];
-    CapabilityBoundingSet = [ "CAP_DAC_READ_SEARCH" ];
-    NoNewPrivileges = true;
-    ProtectSystem = "strict";
-    ProtectHome = true;
-    PrivateTmp = true;
-    PrivateDevices = true;
-    RestrictAddressFamilies = [
-      "AF_INET"
-      "AF_INET6"
-      "AF_UNIX"
-    ];
-    IPAddressDeny = "any";
-    IPAddressAllow = cfg.records.address;
-    MemoryMax = "128M";
-  };
-  usageUnit =
-    names:
-    let
-      u = recordsUnit names "25s";
-    in
-    u
-    // {
-      ExecStart =
-        u.ExecStart
-        + " "
-        + lib.escapeShellArgs [
-          "--usage"
-          "--cgroup"
-          "/sys/fs/cgroup/${slice}.slice"
-          "--containers"
-          "/etc/nixos-containers"
-          "--metrics"
-          "${recordsState}/guest-usage.prom"
-        ];
-      ExecStopPost = publishMetrics "guest-usage.prom";
-    };
   keptCache = o: c: ''
     [[ -z $(${pkgs.findutils}/bin/find "$d/${c}" -maxdepth 0 ! -user ${o.u} 2>/dev/null) ]] || mv -T --no-copy "$d/${c}" "$d/.trash/${
       lib.replaceStrings [ "/" ] [ "-" ] c
@@ -765,6 +690,8 @@ in
   imports = [
     ./core/firewall.nix
     ./core/jump-hosts.nix
+    ./core/records.nix
+    ./core/session-metrics.nix
   ];
 
   options.systemd.services = mkOption {
@@ -822,11 +749,18 @@ in
       description = "The guest login shell the agent starts in.";
     };
     running = mkOption {
-      type = types.listOf types.str;
+      type = types.listOf nameType;
       internal = true;
       readOnly = true;
       default = map (w: w.name) running;
       description = "The names of the instances that are not paused.";
+    };
+    active = mkOption {
+      type = types.bool;
+      internal = true;
+      readOnly = true;
+      default = active;
+      description = "Whether any instance is declared or retired, so the host-side units exist.";
     };
     paths = mkOption {
       type = types.attrsOf (types.either types.str (types.attrsOf types.str));
@@ -834,12 +768,13 @@ in
       readOnly = true;
       default = {
         inherit home creds clientKey;
+        cgroup = "/sys/fs/cgroup/${slice}.slice";
         egress = {
           credentials = "/run/credentials/dev-env-egress.service";
           private = "/tmp";
         };
       };
-      description = "Paths other modules read: `home`, the host user's home and the guest's; `creds`, where host credentials are bound in a guest; `clientKey`, the host user's ssh key; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees.";
+      description = "Paths other modules read: `home`, the host user's home and the guest's; `creds`, where host credentials are bound in a guest; `clientKey`, the host user's ssh key; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees; `cgroup`, the environments slice's cgroup.";
     };
     sharedLocks = mkOption {
       type = types.nullOr types.externalPath;
@@ -874,45 +809,6 @@ in
       type = types.nullOr types.path;
       default = null;
       description = "Program run with a message when an instance's container fails, the pool's OOM killer fires or a disk runs low; null, no alerts.";
-    };
-    records = mkOption {
-      type = types.nullOr (
-        types.submodule {
-          options = {
-            url = mkOption {
-              type = types.str;
-              description = "Loki's base URL, http://<address>:<port>.";
-            };
-            address = mkOption {
-              type = types.str;
-              description = "Loki's IP address, the only one the shipper may reach.";
-            };
-            kinds = mkOption {
-              type = types.listOf (types.strMatching "[a-z][a-z-]*");
-              description = "The record kinds shipped, as the `kind` label; a line of any other kind is dropped.";
-            };
-            usage = mkOption {
-              type = types.nullOr (types.strMatching "[1-9][0-9]*(s|min)");
-              default = null;
-              description = "How often dev-env-usage pushes each running instance's container cgroup counters and system, as host-made kind=usage records, per task when joined to the coordinator's handoffs; null, never.";
-            };
-            program = mkOption {
-              type = types.path;
-              description = "The shipper, run as `python3 -I <program> --state-dir --prefix --url --kinds --fleet [--metrics] <name>...`.";
-            };
-            recorder = mkOption {
-              type = types.package;
-              description = "The platform-record package: the daily trash sweep reports itself with it, as `<recorder> trash-sweep seen= deleted= bytes= result=`, and the execution pool's lane wrappers record locks with it.";
-            };
-            fleet = mkOption {
-              type = types.listOf (types.strMatching "[A-Za-z0-9][A-Za-z0-9-]*");
-              description = "The fleet's hostnames: a guest line whose node= or owner= names one (or its flake attribute, the name before a dash) is dropped, so a guest cannot speak for a fleet host.";
-            };
-          };
-        }
-      );
-      default = null;
-      description = "Loki the host ships each guest's platform records to (the spool ~/.local/state/platform-records), every 5 minutes and before a home is trashed, labelled job=platform, kind and host=<prefix>-<name> by the host, never by the guest; null, not shipped.";
     };
     credentials = mkOption {
       type = types.attrsOf types.externalPath;
@@ -1101,75 +997,6 @@ in
       };
     }
 
-    (lib.mkIf (active && cfg.records != null) {
-      systemd.services."dev-env-records@" = {
-        description = "Ship developer environment %i's platform records to Loki";
-        serviceConfig = recordsUnit [ "%i" ] "25s";
-      };
-      assertions =
-        let
-          fleet = map lib.toLower cfg.records.fleet;
-          clash = lib.filter (n: lib.elem (lib.toLower "${cfg.prefix}-${n}") fleet) (
-            lib.attrNames cfg.instances ++ cfg.retired
-          );
-        in
-        [
-          {
-            assertion = clash == [ ];
-            message = "services.devEnvironments: the record stream of ${
-              lib.concatMapStringsSep ", " (n: "${cfg.prefix}-${n}") clash
-            } would equal a fleet host's name (sam.fleet.hosts), so its guest's records would read as that host's; rename the instance or the prefix.";
-          }
-        ];
-    })
-    (lib.mkIf (cfg.instances != { } && cfg.records != null) {
-      systemd = {
-        services.dev-env-records = {
-          description = "Ship the developer environments' platform records to Loki";
-          serviceConfig =
-            let
-              u = recordsUnit (map (w: w.name) instances) "2min";
-            in
-            u
-            // {
-              ExecStart =
-                u.ExecStart
-                + " "
-                + lib.escapeShellArgs [
-                  "--metrics"
-                  "${recordsState}/guest-records.prom"
-                ];
-              ExecStopPost = publishMetrics "guest-records.prom";
-            };
-        };
-        tmpfiles.rules = [ "d ${recordsMetrics} 0755 root root -" ];
-        timers.dev-env-records = {
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnCalendar = "*:0/5";
-            Persistent = true;
-          };
-        };
-      };
-      services.prometheus.exporters.node.extraFlags = [
-        "--collector.textfile.directory=${recordsMetrics}"
-      ];
-    })
-    (lib.mkIf (running != [ ] && cfg.records != null && cfg.records.usage != null) {
-      systemd.services.dev-env-usage = {
-        description = "Push the running developer environments' cgroup usage to Loki";
-        serviceConfig = usageUnit (map (w: w.name) running);
-      };
-      systemd.timers.dev-env-usage = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "1min";
-          OnUnitActiveSec = cfg.records.usage;
-          AccuracySec = "1s";
-        };
-      };
-    })
-
     (lib.mkIf (cfg.instances != { }) {
       systemd = {
         services = {
@@ -1309,54 +1136,6 @@ in
               exit $rc
             '';
           };
-          dev-env-sessions-metrics = {
-            description = "Size the developer environments' session docks, for node-exporter";
-            path = [ pkgs.coreutils ];
-            enableStrictShellChecks = true;
-            serviceConfig = {
-              Type = "oneshot";
-              CapabilityBoundingSet = [ "CAP_DAC_READ_SEARCH" ];
-              NoNewPrivileges = true;
-              ProtectSystem = "strict";
-              ProtectHome = true;
-              PrivateTmp = true;
-              PrivateNetwork = true;
-              ReadWritePaths = [ sessionMetrics ];
-              Nice = 19;
-              IOSchedulingClass = "idle";
-            };
-            script = ''
-              d=${lib.escapeShellArg cfg.stateDir}
-              shopt -s nullglob
-              # total <path>...: their disk bytes; a file a turn deletes mid-walk fails du, the total still counts the rest
-              total() {
-                local b=0
-                (( $# == 0 )) || b=$({ du -scxB1 -- "$@" 2>/dev/null || true; } | tail -n 1 | cut -f1)
-                [[ $b =~ ^[0-9]+$ ]] || { echo "du gave no total for $*" >&2; return 1; }
-                echo "$b"
-              }
-              # emit <kind> <tree>...
-              emit() {
-                local kind=$1 b
-                shift
-                b=$(total "$@")
-                printf 'homelab_dev_env_sessions_bytes{kind="%s"} %s\n' "$kind" "$b"
-                printf 'homelab_dev_env_session_trees{kind="%s"} %s\n' "$kind" "$#"
-              }
-              trash=("$d"/.trash/*)
-              tb=$(total "''${trash[@]}")
-              fs=$(df -B1 --output=size "$d" | tail -n 1 | tr -d ' ')
-              [[ $fs =~ ^[0-9]+$ ]] || { echo "df gave no size for $d" >&2; exit 1; }
-              {
-                emit docked "$d"/.sessions/dock/*/cur
-                # retired homes and removed sessions, freed a week after they were moved there
-                printf 'homelab_dev_env_trash_bytes %s\n' "$tb"
-                printf 'homelab_dev_env_trash_entries %s\n' "''${#trash[@]}"
-                printf 'homelab_dev_env_sessions_filesystem_bytes %s\n' "$fs"
-              } > ${sessionMetrics}/sessions.prom.tmp
-              mv ${sessionMetrics}/sessions.prom.tmp ${sessionMetrics}/sessions.prom
-            '';
-          };
         };
         timers.dev-environments-gcroots = {
           wantedBy = [ "timers.target" ];
@@ -1365,18 +1144,7 @@ in
             OnUnitActiveSec = "15min";
           };
         };
-        tmpfiles.rules = [ "d ${sessionMetrics} 0755 root root -" ];
-        timers.dev-env-sessions-metrics = {
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnBootSec = "5min";
-            OnUnitActiveSec = "15min";
-          };
-        };
       };
-      services.prometheus.exporters.node.extraFlags = [
-        "--collector.textfile.directory=${sessionMetrics}"
-      ];
     })
 
     (lib.mkIf (cfg.instances != { } && cfg.alert != null) (
@@ -1410,7 +1178,7 @@ in
             script = ''
               rc=0
               # no cgroup file (the slice has no unit yet) leaves now empty: skip the OOM check, still check the disks
-              now=$(awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/${slice}.slice/memory.events 2>/dev/null) || now=
+              now=$(awk '$1 == "oom_kill" { print $2 }' ${cfg.paths.cgroup}/memory.events 2>/dev/null) || now=
               if [[ -n $now ]]; then
                 was=$(cat "$STATE_DIRECTORY/oom_kill" 2>/dev/null || echo "$now")
                 (( now >= was )) || was=0
