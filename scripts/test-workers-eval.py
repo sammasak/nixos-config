@@ -1536,7 +1536,7 @@ in {
   msiSlots = map (n: (builtins.fromJSON msi.systemd.services."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).agents) (slots 4);
   capabilities = { acer = caps acer; msi = caps msi; noMonitoring = caps (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.monitoring = flake.inputs.nixpkgs.lib.mkForce false; } ]; }).config; };
   # a runner hostname that cannot be a capability name fails its host's evaluation
-  badHost = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*host-<hostName>.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { networking.hostName = flake.inputs.nixpkgs.lib.mkForce "Msi-MS7758"; } ]; }).config.assertions);
+  badHost = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*host-<hostName>.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { networking.hostName = flake.inputs.nixpkgs.lib.mkForce "Msi_MS7758"; } ]; }).config.assertions);
   limits = { acer = limits acer 4; msi = limits msi 4; };
   namedLimit = { inherit (named) StartLimitIntervalSec StartLimitBurst; };
   # acer's light pool4 beside pool3, and the slice that holds both
@@ -1990,10 +1990,10 @@ def check_submitter():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     hba = [l for l in got.get("hba", []) if isinstance(l, str)]
     ident = [l for l in got.get("ident", []) if isinstance(l, str)]
-    # its one TCP rule is msi's runner's, held by exec-pool-db-check
+    # its TCP rules are msi's and lenovo's runners', held by exec-pool-db-check
     check([l for l in hba if not l.startswith("host ")] == ["local all postgres peer", "local exec_pool exec_pool peer", "local authentik authentik peer",
                   "local exec_pool exec_pool_submit peer map=exec_pool_submit"]
-          and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner"]
+          and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner", "exec_pool_runner"]
           and "postgresql-setup.service" in got.get("migrate", [])
           and ident == ["exec_pool_submit lukas exec_pool_submit"]
           and {"name": "exec_pool_submit", "own": False} in got.get("users", []) and got.get("failed") == [] and got.get("cli") is True,

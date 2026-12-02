@@ -3819,6 +3819,10 @@ esac"#,
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one session and one slot turn, built and stepped in order: split, each half would need the other's state"
+    )]
     fn a_heartbeat_of_a_running_turn_queues_a_due_waiting_until_session() {
         let pg = Pg::new("tick");
         let mut store = Store::open(&pg.conninfo()).unwrap();
