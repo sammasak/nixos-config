@@ -65,7 +65,7 @@ impl Pg {
         pg.start();
         // what homelab.postgresql.clients and remoteClients create before migrate grants to them
         pg.sql()
-            .batch_execute("CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN")
+            .batch_execute("CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; CREATE ROLE exec_pool_shipper; GRANT exec_pool_submit TO exec_pool_shipper")
             .unwrap();
         pg
     }
