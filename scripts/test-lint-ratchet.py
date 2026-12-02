@@ -5,8 +5,9 @@ fails, a new file needs none), a deleted file, a rename, the hook reading the in
 LINT_RATCHET_UPSTREAM, the hook's HEAD fallback without origin/main against the gate's exit 2, a merge committed
 through the hook, statix or deadnix missing from PATH (one line, exit 2), a syntax error, a non-ASCII name, the hook
 before a first commit, and the retired comments mode refused. glue in a second scratch repo: its totals, a statement
-more on one line, the same shell commands joined, a renamed file that grows, a new file and a test, a Nix writer and
-an inline-shell Exec, a syntax error."""
+more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, a new file and
+a test, a Nix writer and an inline-shell Exec with flags, exceptions (at and over the ceiling, malformed, citing an
+ADR, staged or not), a syntax error."""
 
 import importlib.util
 import os
@@ -213,7 +214,7 @@ with tempfile.TemporaryDirectory() as tmp:
            and "writeShellApplication" not in r.stdout, f"glue totals: {r.stdout} {r.stderr}")
     (repo / "scripts" / "a.py").write_text("x = 1; y = 2; z = 3\n")
     r = glue()
-    expect(r.returncode == 1 and "scripts/a.py: scripts-python 3, 2 at" in r.stderr,
+    expect(r.returncode == 1 and "scripts/a.py: python 3, 2 at" in r.stderr,
            f"glue, a statement more on one line: {r.returncode} {r.stderr}")
     reset()
     (repo / "scripts" / "a.py").write_text("x = 1\n")
@@ -222,26 +223,34 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(r.returncode == 0, f"glue, fewer statements and the same commands on one line: {r.stderr}")
     (repo / "scripts" / "a.sh").write_text("echo a && echo b; echo c\n")
     r = glue()
-    expect(r.returncode == 1 and "scripts/a.sh: scripts-shell 3, 2 at" in r.stderr,
+    expect(r.returncode == 1 and "scripts/a.sh: shell 3, 2 at" in r.stderr,
            f"glue, a shell command more: {r.returncode} {r.stderr}")
     reset()
     git(repo, "mv", "scripts/a.py", "scripts/b.py")
     (repo / "scripts" / "b.py").write_text("x = 1\ny = 2\nz = 3\n")
     git(repo, "add", ".")
     r = glue("scripts/b.py", staged=True)
-    expect(r.returncode == 1 and "scripts/b.py: scripts-python 3, 2 at" in r.stderr,
+    expect(r.returncode == 1 and "scripts/b.py: python 3, 2 at" in r.stderr,
            f"glue, a renamed file grows (hook): {r.returncode} {r.stderr}")
+    reset()
+    (repo / "modules").mkdir()
+    git(repo, "mv", "scripts/a.sh", "modules/a.sh")
+    (repo / "modules" / "a.sh").write_text("#!/bin/sh\n# note\necho a\necho b\necho c\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "modules/a.sh: shell 3, 2 at" in r.stderr,
+           f"glue, a file moved out of scripts/ is still held: {r.returncode} {r.stderr}")
     reset()
     (repo / "pkgs").mkdir()
     (repo / "pkgs" / "new.py").write_text("x = 1\n")
     (repo / "scripts" / "test-new.py").write_text("x = 1\n")
     git(repo, "add", ".")
     r = glue()
-    expect(r.returncode == 1 and "pkgs/new.py: pkgs-python 1, 0 at" in r.stderr and "test-new" not in r.stderr,
+    expect(r.returncode == 1 and "pkgs/new.py: python 1, 0 at" in r.stderr and "test-new" not in r.stderr,
            f"glue, a new file holds none, a test is not held: {r.returncode} {r.stderr}")
     reset()
     (repo / "x.nix").write_text(WRITER.replace("writeShellScript", "writeShellApplication"))
-    (repo / "e.nix").write_text(EXEC.replace('"true"', '"sh -c x"'))
+    (repo / "e.nix").write_text(EXEC.replace('"true"', '"sh -euc x"'))
     git(repo, "add", ".")
     r = glue()
     expect(r.returncode == 1 and "x.nix: writeShellApplication 1, 0 at" in r.stderr
@@ -249,18 +258,31 @@ with tempfile.TemporaryDirectory() as tmp:
     reset()
     (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
     allow = repo / "scripts" / "glue-ratchet.allow"
-    allow.write_text("scripts/a.py\tscripts-python\t3\t#1116\twhen a.py goes\n")
+    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\n")
     r = glue()
     expect(r.returncode == 0, f"glue, an exception up to its count: {r.stderr}")
-    allow.write_text("scripts/a.py\tscripts-python\t2\t#1116\twhen a.py goes\n")
+    allow.write_text("scripts/a.py\tpython\t2\t#1116\twhen a.py goes\n")
     r = glue()
-    expect(r.returncode == 1 and "scripts-python 3, 2 at" in r.stderr, f"glue, over the exception: {r.stderr}")
-    for bad in ("", "scripts/a.py\tscripts-python\tthree\t#1116\tx\n", "scripts/a.py\tscripts-python\t3\tx\ty\n",
-                "scripts/a.py\tscripts-python\t3\t#1116\t \n", "scripts/a.py\tscripts-python\t3\tdocs/adr/none.md\tx\n",
-                "scripts/a.py\tscripts-python\t3\t#1\tx\n" * 2):
+    expect(r.returncode == 1 and "python 3, 2 at" in r.stderr, f"glue, over the exception: {r.stderr}")
+    for bad in ("", "scripts/a.py\tpython\tthree\t#1116\tx\n", "scripts/a.py\tpython\t3\tx\ty\n",
+                "scripts/a.py\tpython\t3\t#1116\t \n", "scripts/a.py\tpython\t3\tdocs/adr/none.md\tx\n",
+                "scripts/a.py\tpython\t\u00b2\t#1116\tx\n", "scripts/a.py\tpython\t3\tdocs/adr/../w.nix\tx\n",
+                "scripts/a.py\tpython\t3\t#1\tx\n" * 2):
         allow.write_text(bad)
         r = glue()
         expect(r.returncode == (1 if not bad else 2), f"glue, exception {bad!r}: {r.returncode} {r.stderr}")
+    (repo / "docs" / "adr").mkdir(parents=True)
+    (repo / "docs" / "adr" / "0001-glue.md").write_text("# glue\n")
+    allow.write_text("scripts/a.py\tpython\t3\tdocs/adr/0001-glue.md\twhen a.py goes\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, an exception citing an ADR: {r.returncode} {r.stderr}")
+    git(repo, "add", "scripts/a.py", "docs")
+    r = glue("scripts/a.py", staged=True)
+    expect(r.returncode == 1 and "python 3, 2 at" in r.stderr,
+           f"glue, the hook reads the index's allow file, not an unstaged one: {r.returncode} {r.stderr}")
+    git(repo, "add", str(allow))
+    r = glue("scripts/a.py", staged=True)
+    expect(r.returncode == 0, f"glue, the hook with the exception staged: {r.returncode} {r.stderr}")
     reset()
     (repo / "scripts" / "a.py").write_text("x = (\n")
     r = glue()

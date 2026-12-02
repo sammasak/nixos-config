@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""statix and deadnix ratchet on .nix files: each file changed since the merge base with UPSTREAM
-(LINT_RATCHET_UPSTREAM, default origin/main) is held to its own text there (git's blob of the same path, or of the
-path it was renamed from). No data file.
+"""Ratchets on each file changed since the merge base with UPSTREAM (LINT_RATCHET_UPSTREAM, default origin/main):
+it is held to its own text there (git's blob of the same path, or of the path it was renamed from).
 
   lint_ratchet.py nix [FILE...]
   lint_ratchet.py glue [FILE...]
 
-A changed file may not hold more statix or deadnix findings than at the merge base; a new file holds none. The
+nix: a changed .nix file may not hold more statix or deadnix findings than at the merge base; a new file holds none. The
 pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked. Without arguments
 and outside the pre-commit hook (STAGED unset) it also prints the repo's totals. The hook, without UPSTREAM, compares
 with HEAD and says so; the gate exits 2. While the hook commits a merge, the base is the merge base with the commit
 merged in.
-Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or git cannot be
-read: unknown is never a pass. Standard library only, no Nix evaluation.
+Each nix finding prints `file:line: rule: text`, each glue one `file: category now, then at base`. Exit 0 clean, 1 on
+a finding, 2 when a file, a tool or git cannot be read: unknown is never a pass. Standard library only, plus statix
+and deadnix (nix) or nix-instantiate --parse (glue); no Nix evaluation.
 
-glue counts, per changed file and category, Python statements (ast) and shell commands (shlex, one per line plus
-each `;`, `&&` or `||`) in scripts/ and pkgs/, and in every .nix file (nix-instantiate --parse, strings stripped)
-writeShellScript and writeShellApplication calls and Exec* values running `sh -c` or `bash -c`. A category may not
-grow over the merge base; a test file (test-*, test_*, tests/) is counted apart and not held. An exception is a line of
-scripts/glue-ratchet.allow, tab-separated: path, category, the count it may reach, an issue (#N) or ADR (docs/adr/
-file) and the condition that retires it; a malformed line exits 2."""
+glue counts per changed file and category: `python` statements (ast) and `shell` commands (shlex, one per line plus
+each `;`, `&&` or `||`) in every .py and .sh file, wherever it moves; in every .nix file (nix-instantiate --parse,
+strings stripped) the names writeShellScript and writeShellApplication and the Exec* values running `sh -c` or
+`bash -c` (flags before the c included). No category may grow over the merge base; a test file (test-*, test_*,
+tests/) is counted apart as python-test or shell-test and not held. The totals split python and shell by top-level
+directory: scripts/ build tooling, pkgs/ and modules/ application code. An exception is a line of
+scripts/glue-ratchet.allow (the index's in the hook), tab-separated: path, category, the count it may reach, an issue
+(#N) or ADR (a docs/adr/ file) and the condition that retires it; a malformed line exits 2."""
 
 import ast
 import json
@@ -205,23 +207,27 @@ def check(files: list[str]) -> int:
     return 0
 
 
-GLUE_ROOTS = ("scripts/", "pkgs/")
 GLUE_COVERED = (".nix", ".py", ".sh")
 NIX_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 NIX_WRITER = re.compile(r"\b(writeShellScript|writeShellApplication)\b")
 NIX_EXEC = re.compile(r"\bExec\w+ = ")
-INLINE_SHELL = re.compile(r"\b(?:ba)?sh -c\b")
+INLINE_SHELL = re.compile(r"\b(?:ba)?sh -[a-z]*c[a-z]*\b")
 ALLOW = "scripts/glue-ratchet.allow"
 
 
 def allowed() -> dict[tuple[str, str], int]:
     out: dict[tuple[str, str], int] = {}
-    if not (ROOT / ALLOW).exists():
+    if staged():
+        if subprocess.run(["git", "cat-file", "-e", f":{ALLOW}"], cwd=ROOT, capture_output=True).returncode:
+            return out
+    elif not (ROOT / ALLOW).exists():
         return out
-    for n, line in enumerate(read(ALLOW).splitlines(), 1):
+    adr = (ROOT / "docs" / "adr").resolve()
+    for n, line in enumerate(head_text(ALLOW).splitlines(), 1):
         fields = line.split("\t")
-        if len(fields) != 5 or not all(f.strip() for f in fields) or not fields[2].isdigit() or not (
-                re.fullmatch(r"#\d+", fields[3]) or fields[3].startswith("docs/adr/") and (ROOT / fields[3]).is_file()):
+        if len(fields) != 5 or not all(f.strip() for f in fields) or not re.fullmatch(r"[0-9]+", fields[2]) or not (
+                re.fullmatch(r"#[0-9]+", fields[3])
+                or (ROOT / fields[3]).resolve().parent == adr and (ROOT / fields[3]).is_file()):
             raise Unreadable(f"{ALLOW}:{n}: want path, category, count, #issue or docs/adr/ file, retire condition")
         if (fields[0], fields[1]) in out:
             raise Unreadable(f"{ALLOW}:{n}: {fields[0]} {fields[1]} listed twice")
@@ -242,7 +248,7 @@ def shell_commands(text: str) -> int:
         try:
             tokens = list(shlex.shlex(line, posix=True, punctuation_chars=True))
         except ValueError:
-            tokens = []
+            tokens = re.findall(r";|&&|\|\|", line)
         count += 1 + sum(t in (";", "&&", "||") for t in tokens)
     return count
 
@@ -271,19 +277,16 @@ def nix_glue(name: str, text: str) -> Counter:
 
 def glue(path: str, text: str) -> Counter:
     """path's glue per category; a test's categories end in -test."""
-    top = path.split("/", 1)[0]
     test = "-test" if is_test(path) else ""
     if path.endswith(".nix"):
         return nix_glue(path, text)
-    if not path.startswith(GLUE_ROOTS):
-        return Counter()
     if path.endswith(".py"):
         try:
             tree = ast.parse(text, path)
         except SyntaxError as e:
             raise Unreadable(f"{path}: {e}") from e
-        return Counter({f"{top}-python{test}": sum(isinstance(n, ast.stmt) for n in ast.walk(tree))})
-    return Counter({f"{top}-shell{test}": shell_commands(text)})
+        return Counter({f"python{test}": sum(isinstance(n, ast.stmt) for n in ast.walk(tree))})
+    return Counter({f"shell{test}": shell_commands(text)})
 
 
 def glue_check(files: list[str]) -> int:
@@ -301,7 +304,9 @@ def glue_check(files: list[str]) -> int:
         totals: Counter = Counter()
         for path in git_lines(["ls-files", "-z"]):
             if path.endswith(GLUE_COVERED) and (ROOT / path).exists():
-                totals += glue(path, read(path))
+                top = path.split("/", 1)[0] if "/" in path else "."
+                totals += Counter({cat if path.endswith(".nix") else f"{top}-{cat}": n
+                                   for cat, n in glue(path, read(path)).items()})
         for cat, n in sorted(totals.items()):
             print(f"totals {cat}: {n}")
     for line in problems:

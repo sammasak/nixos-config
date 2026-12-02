@@ -269,8 +269,9 @@ repo path in a `.nix` file, a doc or a `.sh`/`.py` comment that names no tracked
 in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix-ratchet` (`scripts/lint_ratchet.py nix`) holds
 each changed `.nix` file's statix and deadnix findings to its text at the merge base; a new file holds none.
 `nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: Python statements and shell commands in
-`scripts/` and `pkgs/` (tests counted apart, not held), `writeShellScript`, `writeShellApplication` and inline-shell
-`Exec*` values in `.nix` files; an exception is a `scripts/glue-ratchet.allow` line with its count, issue and retirement.
+every `.py` and `.sh` file wherever it moves (tests counted apart, not held; totals per top-level directory), the
+`writeShellScript` and `writeShellApplication` names and inline-shell `Exec*` values in `.nix` files; an exception is
+a `scripts/glue-ratchet.allow` line with its count, issue or ADR and retirement.
 
 `just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
 (as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
