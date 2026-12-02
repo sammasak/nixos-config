@@ -108,7 +108,6 @@ in
       };
       provision = {
         enable = true;
-        # the chart's uids, which every dashboard names
         datasources.settings = {
           apiVersion = 1;
           datasources = [

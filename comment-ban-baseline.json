@@ -113,7 +113,7 @@
   "modules/homelab/monitoring/alloy-otlp.nix": 6,
   "modules/homelab/monitoring/dashboards.nix": 3,
   "modules/homelab/monitoring/gpu-exporter.nix": 5,
-  "modules/homelab/monitoring/grafana.nix": 18,
+  "modules/homelab/monitoring/grafana.nix": 17,
   "modules/homelab/monitoring/loki-rules/fake/homelab.yaml": 15,
   "modules/homelab/monitoring/rules/alert-investigations.yaml": 6,
   "modules/homelab/monitoring/rules/exec-pool.yaml": 31,
