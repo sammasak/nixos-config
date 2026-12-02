@@ -146,7 +146,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/open-webui.yaml` | Personal + acer-swift | open-webui's gateway and session keys |
 | `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
 | `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key and the Grafana OIDC pair its blueprint reads |
-| `homelab/exec-pool-runner.yaml` | Personal + acer-swift, msi-ms7758 | The `exec_pool_runner` role's scram password: acer sets it, msi's runner logs in with it |
+| `homelab/exec-pool-runner.yaml` | Personal + lenovo, acer-swift, msi-ms7758 | The `exec_pool_runner` role's scram password: acer sets it, msi's and lenovo's runners log in with it |
 | `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
 | `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift, acer `lukas` | ACME DNS token (lenovo, and acer's Caddy) |
 | `homelab/tailscale.yaml` | Personal + lenovo, acer `lukas` | Tailscale authkey |
@@ -248,7 +248,7 @@ runbook above — never rotate the authkey while an auth URL is pending.
 
 ### Key Inputs
 
-See `flake.nix`. factum, nix-audit, llm-gateway, rf-proto and herman are pinned by `?rev=` in their URL, so `nix flake update`
+See `flake.nix`. factum, nix-audit, llm-gateway and herman are pinned by `?rev=` in their URL, so `nix flake update`
 does not move them: edit the rev.
 
 ## Comment Ban

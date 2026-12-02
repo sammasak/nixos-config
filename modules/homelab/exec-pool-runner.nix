@@ -48,7 +48,7 @@ let
         host = config.networking.hostName;
         id = n;
         state = "idle";
-        capabilities = cfg.capabilities ++ [ "host-${config.networking.hostName}" ];
+        capabilities = cfg.capabilities ++ [ "host-${lib.toLower config.networking.hostName}" ];
         agents = [ "none" ] ++ cfg.agents;
       }
       // lib.optionalAttrs (cfg.light.reservedFor != null && lib.elem n lightSlots) {
@@ -75,6 +75,10 @@ let
       "host=/run/postgresql dbname=exec_pool user=exec_pool";
   offTimer = "${lib.head (lib.splitString "-" config.networking.hostName)}-scheduled-shutdown.timer";
   powersOff = config.systemd.timers ? ${lib.removeSuffix ".timer" offTimer};
+  window = lib.optionalAttrs (cfg.claimWindow != null) {
+    exec-pool-claims-open = cfg.claimWindow.start;
+    exec-pool-claims-close = cfg.claimWindow.end;
+  };
   units = lib.concatMap (n: [
     "exec-pool-exec@${n}.service"
     "dev-env-reset@${n}.service"
@@ -202,10 +206,13 @@ in
             EXEC_POOL_EXEC_DIR = execDir;
             EXEC_POOL_STATE = "/var/lib/exec-pool-runner";
           }
-          // lib.optionalAttrs powersOff {
-            EXEC_POOL_OFF_TIMER = offTimer;
+          // lib.optionalAttrs (powersOff || window != { }) {
+            EXEC_POOL_OFF_TIMER = if powersOff then offTimer else "exec-pool-claims-close.timer";
             EXEC_POOL_CLAIM_SECS = toString claimSecs;
             EXEC_POOL_DRAIN_SECS = toString drainSecs;
+          }
+          // lib.optionalAttrs (window != { }) {
+            EXEC_POOL_OPEN_TIMER = "exec-pool-claims-open.timer";
           };
           serviceConfig = {
             ExecStart = if marked == { } then "${exe} run" else lib.getExe run;
@@ -229,7 +236,16 @@ in
           };
         }
       ) slotNames
-    );
+    )
+    // lib.mapAttrs (n: _: {
+      description = "Mark the execution pool's claim window ${
+        if n == "exec-pool-claims-open" then "opening" else "closing"
+      }; the runners read its timer";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.coreutils}/bin/true";
+      };
+    }) window;
 
     users.users.exec_pool = lib.mkIf remote {
       isSystemUser = true;
@@ -241,7 +257,13 @@ in
       mode = "0400";
     };
 
-    systemd.tmpfiles.rules = [ "e ${execDir} - - - 30d" ];
+    systemd = {
+      timers = lib.mapAttrs (_: at: {
+        wantedBy = [ "timers.target" ];
+        timerConfig.OnCalendar = "*-*-* ${at}:00";
+      }) window;
+      tmpfiles.rules = [ "e ${execDir} - - - 30d" ];
+    };
 
     security.polkit.extraConfig = ''
       polkit.addRule(function (action, subject) {

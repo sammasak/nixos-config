@@ -21,7 +21,7 @@ generated fixtures"). This directory holds **no** over-the-air emitter.
 `bash scripts/rf-fixtures-build.sh beacon-hidden`.
 
 `beacon-escape.pcap` (fixed timestamps too) holds the renderings rf-proto's `escape_ssid` (rf-proto#6) applies
-beyond C0/C1. `rf:beacons-test` and `checks.rf-beacons-parity` hold the tshark table to them: a backslash is
+beyond C0/C1. `rf:beacons-test` holds the tshark table to them: a backslash is
 `\x5c`, bidi/invisible marks and separators are `\u{NNNN}`, a non-UTF-8 SSID is every byte `\xNN`, and CJK
 survives. Regenerate it with `bash scripts/rf-fixtures-build.sh beacon-escape`.
 

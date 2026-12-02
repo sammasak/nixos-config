@@ -29,6 +29,14 @@ let
         maxChangedLines
         ;
       sweepSecs = 60;
+      refill = {
+        inherit (cfg.refill)
+          label
+          epics
+          sessionsPerHost
+          basePriority
+          ;
+      };
     }
   );
 in
@@ -61,6 +69,33 @@ in
       type = types.nullOr types.ints.positive;
       default = 400;
       description = "Changed lines over which a pull request is sent back to be split; null sets no limit.";
+    };
+    refill = {
+      label = mkOption {
+        type = types.nonEmptyStr;
+        default = "agent:pool-ready";
+        description = "The label of an issue ready for a session; refill moves it to agent:pool-running when it starts one.";
+      };
+      epics = mkOption {
+        type = types.listOf types.ints.positive;
+        default = [ ];
+        example = [ 1137 ];
+        description = "Epic issue numbers, highest priority first: refill starts an issue whose body says `Part of #E` for one of them. Empty starts none.";
+      };
+      sessionsPerHost = mkOption {
+        type = types.attrsOf types.ints.unsigned;
+        default = { };
+        example = {
+          acer-swift = 3;
+          msi-ms7758 = 4;
+        };
+        description = "Sessions refill keeps live per host whose slots were seen in the last five minutes, keyed by the slots' host name.";
+      };
+      basePriority = mkOption {
+        type = types.ints.between 0 19;
+        default = 10;
+        description = "The priority of a refilled session under the last epic; each earlier epic adds one, capped at 19 (20 is the urgent fix's).";
+      };
     };
     hosts = mkOption {
       type = types.listOf types.str;
