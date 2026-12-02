@@ -5,9 +5,9 @@ fails, a new file needs none), a deleted file, a rename, the hook reading the in
 LINT_RATCHET_UPSTREAM, the hook's HEAD fallback without origin/main against the gate's exit 2, a merge committed
 through the hook, statix or deadnix missing from PATH (one line, exit 2), a syntax error, a non-ASCII name, the hook
 before a first commit, and the retired comments mode refused. glue in a second scratch repo: its totals, a statement
-more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, a new file and
-a test, a Nix writer and an inline-shell Exec with flags, exceptions (at and over the ceiling, malformed, citing an
-ADR, staged or not), a syntax error."""
+more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, one renamed
+to a test or an uncovered name, a new file and a test, a Nix writer and an inline-shell Exec with flags, exceptions
+(at and over the ceiling, malformed, citing an ADR, staged or not), a syntax error."""
 
 import importlib.util
 import os
@@ -240,6 +240,19 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue()
     expect(r.returncode == 1 and "modules/a.sh: shell 3, 2 at" in r.stderr,
            f"glue, a file moved out of scripts/ is still held: {r.returncode} {r.stderr}")
+    reset()
+    git(repo, "mv", "scripts/a.py", "scripts/test-a.py")
+    (repo / "scripts" / "test-a.py").write_text("x = 1\ny = 2\nz = 3\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/test-a.py: python 3, 2 at" in r.stderr,
+           f"glue, a file renamed to a test name is still held: {r.returncode} {r.stderr}")
+    reset()
+    git(repo, "mv", "scripts/a.sh", "scripts/a")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/a: renamed from scripts/a.sh" in r.stderr,
+           f"glue, a file renamed to an uncovered name: {r.returncode} {r.stderr}")
     reset()
     (repo / "pkgs").mkdir()
     (repo / "pkgs" / "new.py").write_text("x = 1\n")

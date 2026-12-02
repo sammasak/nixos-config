@@ -18,7 +18,10 @@ glue counts per changed file and category: `python` statements (ast) and `shell`
 each `;`, `&&` or `||`) in every .py and .sh file, wherever it moves; in every .nix file (nix-instantiate --parse,
 strings stripped) the names writeShellScript and writeShellApplication and the Exec* values running `sh -c` or
 `bash -c` (flags before the c included). No category may grow over the merge base; a test file (test-*, test_*,
-tests/) is counted apart as python-test or shell-test and not held. The totals split python and shell by top-level
+tests/) is counted apart as python-test or shell-test and not held, except one renamed from a file that was not a
+test, and a .py or .sh file renamed to any other name fails. Limits: a quoted body (`eval '...'`, `sh -c '...'`) is
+one shell command, and a writer counts once per name, not per call; the allow file is read from the head, so its
+diff is what review checks. The totals split python and shell by top-level
 directory: scripts/ build tooling, pkgs/ and modules/ application code. An exception is a line of
 scripts/glue-ratchet.allow (the index's in the hook), tab-separated: path, category, the count it may reach, an issue
 (#N) or ADR (a docs/adr/ file) and the condition that retires it; a malformed line exits 2."""
@@ -147,9 +150,10 @@ def diff_args() -> list[str]:
     return ["diff", "--cached"] if staged() else ["diff"]
 
 
-def changes(base: str, covered: tuple[str, ...] = COVERED) -> tuple[dict[str, str | None], set[str]]:
+def changes(base: str, covered: tuple[str, ...] = COVERED, follow: bool = False
+            ) -> tuple[dict[str, str | None], set[str]]:
     """Each covered path changed since base (the index in the hook, else the working tree) -> its path at base
-    (None: new), and the deleted ones."""
+    (None: new), and the deleted ones; with follow also a covered path renamed to an uncovered one."""
     fields = git_lines([*diff_args(), "-z", "--name-status", "-M", base, "--"])
     out: dict[str, str | None] = {}
     gone = set()
@@ -161,7 +165,9 @@ def changes(base: str, covered: tuple[str, ...] = COVERED) -> tuple[dict[str, st
         else:
             old = new = fields[i + 1]
             i += 2
-        if new.endswith(covered):
+        if follow and status.startswith("R") and old.endswith(covered) and not new.endswith(covered):
+            out[new] = old
+        elif new.endswith(covered):
             out[new] = old if old.endswith(covered) and not status.startswith(("A", "C")) else None
             if status.startswith("D"):
                 gone.add(new)
@@ -291,13 +297,19 @@ def glue(path: str, text: str) -> Counter:
 
 def glue_check(files: list[str]) -> int:
     base = base_ref()
-    changed, gone = changes(base, GLUE_COVERED)
+    changed, gone = changes(base, GLUE_COVERED, follow=True)
     scope = [p for p in changed if p not in gone and (not files or p in files)]
     problems: list[str] = []
     allow = allowed()
     for path in scope:
+        old = changed[path]
+        if not path.endswith(GLUE_COVERED):
+            problems.append(f"{path}: renamed from {old}, a name the glue ratchet does not read")
+            continue
         now = glue(path, head_text(path))
-        was = glue(changed[path], blob(base, changed[path])) if changed[path] else Counter()
+        if old and is_test(path) and not is_test(old):
+            now = Counter({cat.removesuffix("-test"): n for cat, n in now.items()})
+        was = glue(old, blob(base, old)) if old else Counter()
         problems += [f"{path}: {cat} {n}, {was[cat]} at {base[:12]}" for cat, n in sorted(now.items())
                      if not cat.endswith("-test") and n > max(was[cat], allow.get((path, cat), 0))]
     if not files and not staged():
