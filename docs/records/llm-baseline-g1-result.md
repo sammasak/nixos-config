@@ -23,7 +23,7 @@ for m in ...same three...; do
   nix run .#llm-bench -- capacity --base http://192.168.10.113:11434/v1 --host asus-b460m --model "$m" --ctx 4096 --route direct --out $R/capacity
 done
 journalctl -u ollama --since <start> > $R/ollama-journal.log
-python3 scripts/ollama-g1-table.py $R/g1
+git show a63de0fb:scripts/ollama-g1-table.py | python3 - $R/g1
 nix run .#llm-bench -- import-g1 --src $R/g1 --out $R/scorecard
 nix run .#llm-bench -- table $R/scorecard/*.json $R/capacity/*[0-9].json
 ```
@@ -60,7 +60,7 @@ Raw output is in `~/.local/state/fleet-lead/g1-run2/`:
 
   No thermal limit was hit within the 270 W cap.
 
-## G1 table (`scripts/ollama-g1-table.py`, as rendered)
+## G1 table (`a63de0fb:scripts/ollama-g1-table.py`, as rendered)
 | host | model | ctx | clients | n cold/warm | VRAM load MiB | VRAM steady MiB | headroom MiB | gpu_share min | decode tok/s p50 | TTFT p50/p95 s | TTFT queued p95 s | cold load p50 s | G1 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 192.168.10.113 | gemma4:e2b-it-qat | 4096 | 1 | 5/20 | 4285 | 2861 | 5331 | 1 | 148.3 | 0.41/0.41 (n 20) | 0.45 | 2.50 | pass |
