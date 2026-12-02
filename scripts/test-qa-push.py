@@ -895,13 +895,14 @@ if pe and fc and fs:
             f"held = subprocess.run(['flock', '-n', {str(t / 'light')!r}, 'true']).returncode != 0\n"
             "if a[:1] == ['eval'] and a[-1].endswith('#checks') and json.load(open(a[-1][:-7] + '/shard.json')) == 'list':\n"
             f"    open({str(t / 'lanes')!r}, 'a').write('list ' + str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + chr(10))\n"
-            "    print(json.dumps({'x86_64-linux': ['plain', 'big'], 'aarch64-linux': []})); sys.exit()\n"
+            "    print(json.dumps({'x86_64-linux': ['plain', 'big'] + ['c%d' % i for i in range(7)], 'aarch64-linux': []})); sys.exit()\n"
             "if a[:2] == ['flake', 'show'] and a[-3:-1] == ['target', '.']:\n"
-            f"    open({str(t / 'lanes')!r}, 'a').write(str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + chr(10))\n"
+            f"    open({str(t / 'lanes')!r}, 'a').write(str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + ' ' + os.environ.get('GC_MAXIMUM_HEAP_SIZE', '-') + chr(10))\n"
             "    s = json.load(open(os.path.join(a[-1], 'shard.json')))\n"
+            "    if s and len(s['names']) > 1 and os.environ.get('BATCH_OOM'): print('error: out of memory', file=sys.stderr); sys.exit(1)\n"
             f"    ks = os.environ.get('KINDS', ' '.join({kinds!r})).split()\n"
-            "    print(json.dumps({k: 0 for k in ks if k != 'checks'} if s is None else {'checks': {s['system']: {s['name']: {'name': s['name']}}}}))\n"
-            "    sys.exit(int(os.environ.get('SHOW_RC', 0)) if os.environ.get('SHOW_FAIL') in (None, s and s['name']) else 0)\n"
+            "    print(json.dumps({k: 0 for k in ks if k != 'checks'} if s is None else {'checks': {s['system']: {n: {'name': n} for n in s['names']}}}))\n"
+            "    sys.exit(int(os.environ.get('SHOW_RC', 0)) if os.environ.get('SHOW_FAIL') is None or (s and os.environ['SHOW_FAIL'] in s['names']) else 0)\n"
             "if a[:1] == ['build'] and '--dry-run' not in a: sys.exit(int(os.environ.get('BUILD_RC', 0)))\n"
             "if '--expr' in a: print('x86_64-linux', end='')\n"
             "elif any('? driver' in x for x in a): print('[]')\n"
@@ -957,8 +958,9 @@ if pe and fc and fs:
         shows = [c for c in calls.read_text().splitlines() if c.startswith("flake show")]
         lanes = (t / "lanes").read_text().splitlines()
         check(len(shows) == 3 and all(c.startswith("flake show --json --all-systems --no-write-lock-file --option allow-import-from-derivation false --override-input target . ") for c in shows),
-              f"PE each check is shown in a nix process of its own, the other outputs in one more, IFD off, their merged kinds recorded ({shows})")
-        check(lanes == ["list True 1"] + ["True 1"] * 3, f"PE the listing and each of those processes runs under the light lane, taken for it and marked as held ({lanes})")
+              f"PE the checks are shown 8 to a nix process, the other outputs in one more, IFD off, their merged kinds recorded ({shows})")
+        check(lanes == ["list True 1", "True 1 -", "True 1 3G", "True 1 3G"],
+              f"PE the listing and each of those processes runs under the light lane, taken for it and marked as held, a batch under the 3G heap cap ({lanes})")
         (t / "lanes").unlink()
         rfile.unlink()
         waits = t / "waits"
@@ -972,11 +974,20 @@ if pe and fc and fs:
         (t / "lanes").unlink()
         rc, showed, rec, err, _ = run_("push", NIXOS_LIGHT_WAITS=str(waits), WORK_LOCKS_HELD="1")
         lanes = (t / "lanes").read_text().splitlines()
-        check(rc == 0 and waits.read_text().strip() == "unknown" and lanes == ["list False 1"] + ["False 1"] * 3,
+        check(rc == 0 and waits.read_text().strip() == "unknown" and lanes == ["list False 1", "False 1 -", "False 1 3G", "False 1 3G"],
               f"PE under a caller's hold the lane is not taken again, its wait unknown ({rc}, {waits.read_text()!r}, {lanes})")
         rfile.unlink()
+        (t / "lanes").unlink()
+        rc, showed, rec, err, _ = run_("push", BATCH_OOM="1", GC_MAXIMUM_HEAP_SIZE="9G")
+        shows = [c for c in calls.read_text().splitlines() if c.startswith("flake show")]
+        lanes = (t / "lanes").read_text().splitlines()
+        check(rc == 0 and rec is not None and rec["flake_kinds"] == flake_kinds and len(shows) == 11
+              and lanes[1:] == ["True 1 9G", "True 1 3G"] + ["True 1 -"] * 8 + ["True 1 3G"]
+              and "failed under GC_MAXIMUM_HEAP_SIZE=3G: each of its checks in a process of its own" in err,
+              f"PE seeded: a batch out of memory under its cap is shown again one check per process, uncapped, and the push eval passes ({rc}, {len(shows)}, {lanes}, {err[-300:]!r})")
+        rfile.unlink()
         rc, showed, rec, err, _ = run_("push", SHOW_FAIL="big", SHOW_RC="137")
-        check(rc == 137 and rec is None and 'nixos-flake-show: the flake show of {"system":"x86_64-linux","name":"big"} exited 137' in err
+        check(rc == 137 and rec is None and 'nixos-flake-show: the flake show of {"system":"x86_64-linux","names":["big"]} exited 137' in err
               and "nixos-push-eval: a nix flake show was killed (SIGKILL)" in err,
               f"PE seeded: one check's process killed fails the push eval with its status, naming that check, and records nothing ({rc}, {rec}, {err[-400:]!r})")
         rc, showed, rec, err, _ = run_("push", SHOW_RC="1")

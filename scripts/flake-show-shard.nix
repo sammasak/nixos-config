@@ -11,5 +11,12 @@
     else if shard == "list" then
       { checks = builtins.mapAttrs (_: builtins.attrNames) checks; }
     else
-      { checks.${shard.system}.${shard.name} = checks.${shard.system}.${shard.name}; };
+      {
+        checks.${shard.system} = builtins.intersectAttrs (builtins.listToAttrs (
+          map (name: {
+            inherit name;
+            value = null;
+          }) shard.names
+        )) checks.${shard.system};
+      };
 }

@@ -1211,11 +1211,12 @@ let
         cp ${./scripts/flake-show-shard.nix} "$dir/flake.nix"
         mkdir "$dir/out"
         opts=(--no-write-lock-file --option allow-import-from-derivation false --override-input target .)
+        per=8 heap=3G
         lane() {
           local rc=0 shard=$1
           printf '%s\n' "$shard" >"$dir/shard.json"
           shift
-          light_held nix "$@" || rc=$?
+          light_held "$@" || rc=$?
           echo "nixos-flake-show: $shard took $light_run s, after $light_wait s waiting for light-work.lock" >&2
           if [ "$light_wait" = unknown ]; then
             waited=unknown
@@ -1224,23 +1225,38 @@ let
           fi
           return "$rc"
         }
-        lane '"list"' eval --json "''${opts[@]}" "$dir#checks" >"$dir/list.json"
-        list=$(jq -c 'to_entries[] | .key as $system | .value[] | { $system, name: . }' "$dir/list.json")
-        shards=(null)
-        [ -z "$list" ] || mapfile -t -O 1 shards <<<"$list"
-        for i in "''${!shards[@]}"; do
-          lane "''${shards[i]}" flake show --json --all-systems "''${opts[@]}" "$dir" >"$dir/out/$i.json" || {
-            rc=$?
-            echo "nixos-flake-show: the flake show of ''${shards[i]} exited $rc" >&2
-            exit "$rc"
-          }
+        show() { lane "$1" "''${@:2}" nix flake show --json --all-systems "''${opts[@]}" "$dir"; }
+        lane '"list"' nix eval --json "''${opts[@]}" "$dir#checks" >"$dir/list.json"
+        show null >"$dir/out/rest.json" || {
+          rc=$?
+          echo "nixos-flake-show: the flake show of every output but checks exited $rc" >&2
+          exit "$rc"
+        }
+        list=$(jq -c --argjson per "$per" \
+          'to_entries[] | .key as $system | .value as $names | range(0; $names | length; $per) | { $system, names: $names[.:. + $per] }' \
+          "$dir/list.json")
+        batches=()
+        [ -z "$list" ] || mapfile -t batches <<<"$list"
+        for b in "''${!batches[@]}"; do
+          show "''${batches[b]}" env GC_MAXIMUM_HEAP_SIZE="$heap" >"$dir/out/$b.json" && continue
+          echo "nixos-flake-show: the batch ''${batches[b]} failed under GC_MAXIMUM_HEAP_SIZE=$heap: each of its checks in a process of its own" >&2
+          rm "$dir/out/$b.json"
+          list=$(jq -c '.system as $system | .names[] | { $system, names: [.] }' <<<"''${batches[b]}")
+          mapfile -t singles <<<"$list"
+          for c in "''${!singles[@]}"; do
+            show "''${singles[c]}" env -u GC_MAXIMUM_HEAP_SIZE >"$dir/out/$b-$c.json" || {
+              rc=$?
+              echo "nixos-flake-show: the flake show of ''${singles[c]} exited $rc" >&2
+              exit "$rc"
+            }
+          done
         done
         jq -s 'reduce .[] as $o ({}; . * $o)' "$dir"/out/*.json
       '';
   # the push's one evaluation: the flake check's flake show, import-from-derivation off, so an output that needs IFD fails
-  # the push (the light lane, per process, as eval-only). flakeShow runs it one nix process per check, about 4 GiB each
-  # on 2 Dec, not 7.5 in one (#1161). No check's derivation is evaluated, each host's needs stylix's IFD, and nothing is built: a check failing
-  # only when built waits for the scheduled full gate on main (modules/homelab/scheduled-gate.nix) or a `just full-gate`.
+  # the push (the light lane, per process, as eval-only). flakeShow runs its checks 8 to a nix process under a 3G heap cap,
+  # a batch over it one check per process: 3.4 GiB at most on 2 Dec, not 7.5 in one. No check's derivation is evaluated,
+  # and nothing is built: a check failing only when built waits for the scheduled full gate or a `just full-gate`.
   pushEval =
     gate "nixos-push-eval"
       (with pkgs; [
@@ -1254,7 +1270,7 @@ let
         trap 'rm -f "$out"' EXIT
         GC_FREE_SPACE_DIVISOR=16 ${lib.getExe flakeShow} >"$out" || {
           rc=$?
-          [ "$rc" -ne 137 ] || echo "nixos-push-eval: a nix flake show was killed (SIGKILL) $SECONDS s into the push eval; in a pool slot that is the OOM killer at environments.slice, which all slots share, and the largest check's process took about 4 GiB on 2 Dec: push again when the other slots are idle" >&2
+          [ "$rc" -ne 137 ] || echo "nixos-push-eval: a nix flake show was killed (SIGKILL) $SECONDS s into the push eval; in a pool slot that is the OOM killer at environments.slice, which all slots share, and its largest process took 3.65 GiB on 2 Dec: push again when the other slots are idle" >&2
           exit "$rc"
         }
         kinds=$(jq -c 'keys' "$out")
@@ -2070,7 +2086,7 @@ in
       task "Decrypt-check wifi credentials (skips without an age key)" secretsVerify;
     "nixos:nvim-check" = task "Build lenovo's nvim and start the generated config headless" nvimCheck;
     "nixos:flake-show" =
-      task "nix flake show --json --all-systems as the push eval runs it: one nix process per check, the JSON merged" flakeShow;
+      task "nix flake show --json --all-systems as the push eval runs it: the checks 8 to a nix process under a 3G heap cap, the JSON merged" flakeShow;
     "nixos:flake-check" =
       task "The flake check over all systems, a deploy pair per nix process, the other checks in one nix-eval-jobs run: builds every x86 host, evaluates the Pis" flakeCheck;
     "nixos:claude-settings-test" =
