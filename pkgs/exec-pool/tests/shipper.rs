@@ -10,6 +10,8 @@
     reason = "the fixtures' helpers: a failure there is the test failing"
 )]
 
+mod common;
+
 #[path = "../src/bin/exec-pool-shipper.rs"]
 #[allow(
     dead_code,
@@ -19,23 +21,20 @@ mod shipper;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::{Pg, claude_slot};
 use exec_pool::queue::{Park, Store};
 use exec_pool::ship::github::{
     Failure, GitHub, Issue, Pr, PrFiles, Read, Request, Response, Transport, Write,
 };
 use exec_pool::ship::ledger::Mode;
 use exec_pool::task_result::TaskResult;
-use exec_pool::{
-    Agent, CheckpointRef, Event, Kind, Outcome, ParkReason, Pins, SchemaVersion, Slot, SlotState,
-    TaskSpec,
-};
-use postgres::{Client, NoTls};
+use exec_pool::{CheckpointRef, Event, Kind, Outcome, ParkReason, SchemaVersion, Slot, TaskSpec};
 use serde_json::json;
 use shipper::{Comments, Config, GhComments, Shipper, StageMode, effective};
 
@@ -43,114 +42,6 @@ const REPO: &str = "sammasak/nixos-config";
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const HEAD2: &str = "1111111111111111111111111111111111111111";
 const HEAD3: &str = "2222222222222222222222222222222222222222";
-
-static CLUSTERS: AtomicUsize = AtomicUsize::new(0);
-
-struct Pg {
-    root: PathBuf,
-    server: Option<Child>,
-}
-
-impl Pg {
-    fn new() -> Self {
-        let n = CLUSTERS.fetch_add(1, Ordering::SeqCst);
-        let root =
-            std::env::temp_dir().join(format!("exec-pool-shipper-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let ok = Command::new("initdb")
-            .args([
-                "-U",
-                "postgres",
-                "--auth=trust",
-                "--no-sync",
-                "-E",
-                "UTF8",
-                "--locale=C",
-                "-D",
-            ])
-            .arg(root.join("data"))
-            .stdout(Stdio::null())
-            .status()
-            .expect("initdb on PATH")
-            .success();
-        assert!(ok, "initdb failed");
-        let server = Command::new("postgres")
-            .arg("-D")
-            .arg(root.join("data"))
-            .arg("-k")
-            .arg(&root)
-            .args(["-c", "listen_addresses=", "-c", "fsync=off"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("postgres on PATH");
-        let pg = Self {
-            root,
-            server: Some(server),
-        };
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Client::connect(&pg.as_user("postgres", "postgres"), NoTls).is_err() {
-            assert!(Instant::now() < deadline, "postgres did not start");
-            thread::sleep(Duration::from_millis(50));
-        }
-        let mut admin = Client::connect(&pg.as_user("postgres", "postgres"), NoTls).unwrap();
-        for sql in [
-            "CREATE ROLE exec_pool LOGIN",
-            "CREATE DATABASE exec_pool OWNER exec_pool",
-            "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; CREATE ROLE exec_pool_shipper",
-            "GRANT exec_pool_submit TO exec_pool_shipper",
-        ] {
-            admin.batch_execute(sql).unwrap();
-        }
-        pg
-    }
-
-    fn as_user(&self, db: &str, user: &str) -> String {
-        format!("host={} dbname={db} user={user}", self.root.display())
-    }
-
-    fn conninfo(&self) -> String {
-        self.as_user("exec_pool", "exec_pool")
-    }
-
-    fn root(&self) -> Client {
-        Client::connect(&self.as_user("exec_pool", "postgres"), NoTls).unwrap()
-    }
-
-    fn count(&self, query: &str) -> i64 {
-        self.root().query_one(query, &[]).unwrap().get(0)
-    }
-}
-
-impl Drop for Pg {
-    fn drop(&mut self) {
-        if self.server.is_some() {
-            let _ = Command::new("pg_ctl")
-                .args(["-m", "immediate", "-w", "stop", "-D"])
-                .arg(self.root.join("data"))
-                .stdout(Stdio::null())
-                .status();
-            if let Some(mut s) = self.server.take() {
-                let _ = s.wait();
-            }
-        }
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-fn claude_slot() -> Slot {
-    Slot {
-        schema_version: SchemaVersion::CURRENT,
-        host: "acer-swift".to_owned(),
-        id: "pool1".to_owned(),
-        state: SlotState::Idle,
-        capabilities: BTreeSet::new(),
-        agents: BTreeSet::from([Agent::Claude]),
-        pins: Pins::default(),
-        reserved: None,
-    }
-}
 
 struct Writer {
     id: String,
@@ -160,8 +51,7 @@ struct Writer {
 }
 
 fn writer(pg: &Pg) -> Writer {
-    let mut s = Store::open(&pg.conninfo()).unwrap();
-    s.migrate().unwrap();
+    let mut s = pg.migrated();
     let task: TaskSpec = serde_json::from_value(json!({
         "schema_version": 1, "id": "ignored", "idempotency_key": "cli:writer",
         "source": { "repo": "https://github.com/sammasak/nixos-config.git", "rev": "6266701" },
@@ -264,6 +154,7 @@ struct World {
     merge: VecDeque<Write>,
     post: VecDeque<Write>,
     marker_fails: bool,
+    label_fails: bool,
     writes: Vec<String>,
     comments: Vec<String>,
     issue_closed: bool,
@@ -359,6 +250,9 @@ impl GitHub for Fake {
         let mut w = self.0.lock().unwrap();
         w.writes
             .push(format!("set_issue {n} +{add:?} -{remove:?} close={close}"));
+        if w.label_fails && !add.is_empty() {
+            return Write::Unknown("502".to_owned());
+        }
         if close {
             w.issue_closed = true;
         }
@@ -1082,4 +976,41 @@ fn with_merge_off_a_hand_merge_still_records_owed_and_closes() {
         fake.writes()
             .contains(&"set_issue 1137 +[] -[] close=true".to_owned())
     );
+}
+
+#[test]
+fn merge_ready_with_the_merge_stage_on_records_the_hand_off_and_never_merges() {
+    let pg = Pg::new();
+    let w = parked(&pg);
+    let fake = Fake::new(HEAD);
+    let mut s = ship(&pg, &fake, cfg("on", 60), true);
+    s.act(
+        &w.id,
+        exec_pool::ship::decide::Action::MergeReady {
+            head: HEAD.to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+    assert_eq!(state(&pg, &w.id), "merge_ready");
+    assert!(stages(&pg).iter().any(|(st, d, dry)| st == "exception"
+        && !dry
+        && d.as_deref() == Some(format!("merge_ready PR 1170 head {HEAD}").as_str())));
+}
+
+#[test]
+fn a_park_whose_label_write_fails_is_an_exception() {
+    let pg = Pg::new();
+    let w = parked(&pg);
+    let fake = Fake::new(HEAD);
+    fake.with(|world| world.label_fails = true);
+    let mut s = ship(&pg, &fake, cfg("on", 60), true);
+    s.act(
+        &w.id,
+        exec_pool::ship::decide::Action::Park {
+            reason: exec_pool::ship::decide::Reason::ReviewRounds,
+        },
+    )
+    .unwrap();
+    assert_eq!(state(&pg, &w.id), "exception");
 }

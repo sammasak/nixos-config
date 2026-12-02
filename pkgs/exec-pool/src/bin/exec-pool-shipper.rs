@@ -309,11 +309,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         })
     }
 
-    /// The mode `stage` runs in now.
-    ///
-    /// # Errors
-    /// What the database reports reading the switch.
-    pub fn mode(&mut self, stage: Stage) -> Result<StageMode, QueueError> {
+    fn mode(&mut self, stage: Stage) -> Result<StageMode, QueueError> {
         let switch = self.store.ship_switch(stage.ledger())?;
         let mode = effective(
             stage.configured(&self.cfg.stages),
@@ -399,6 +395,29 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             }
         }
         Ok(())
+    }
+
+    /// Executes `action` for the enrolled task `task` as if `decide` had returned it, on facts read now.
+    ///
+    /// # Errors
+    /// What the database reports.
+    #[allow(
+        dead_code,
+        reason = "the rule table never returns MergeReady; tests/shipper.rs drives that arm through here"
+    )]
+    pub fn act(&mut self, task: &str, action: Action) -> Result<(), QueueError> {
+        let Some(p) = self
+            .store
+            .ship_pending()?
+            .into_iter()
+            .find(|p| p.task.task_id == task)
+        else {
+            return Ok(());
+        };
+        let Some(facts) = self.facts(&p)? else {
+            return Ok(());
+        };
+        self.execute(&p, &facts, action)
     }
 
     fn handle(&mut self, p: &ShipPending) -> Result<(), QueueError> {
@@ -759,7 +778,11 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
                 self.queue_review(p, pr, &head, retry, docs_only)
             }
             Action::Park { reason } => self.park(p, pr, &reason),
-            Action::Merge { head } | Action::MergeReady { head } => self.merge(p, pr, &head),
+            Action::Merge { head } => self.merge(p, pr, &head),
+            Action::MergeReady { head } => {
+                let dry_run = self.mode(Stage::Merge)? == StageMode::DryRun;
+                self.merge_ready(p, pr, &head, dry_run)
+            }
             Action::AskMergeableLater => {
                 if count(
                     &mut self.db,
@@ -882,7 +905,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
                 false,
             )
         {
-            ev.detail = Some(format!("{reason:?}; label not set: {w:?}"));
+            return self.exception(p, &format!("park {reason:?}: label not set: {w:?}"));
         }
         self.record(p, ShipState::Parked, &ev, &[])
     }
@@ -897,13 +920,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             );
         }
         if mode != StageMode::On {
-            if p.task.state == ShipState::MergeReady {
-                return Ok(());
-            }
-            ev.stage = ShipStage::Exception;
-            ev.detail = Some(format!("merge_ready PR {} head {head}", pr.number));
-            ev.dry_run = mode == StageMode::DryRun;
-            return self.record(p, ShipState::MergeReady, &ev, &[]);
+            return self.merge_ready(p, pr, head, mode == StageMode::DryRun);
         }
         match merge_reconciled(self.gh, &p.task.repo, pr.number, head) {
             Write::Done => self.record(p, ShipState::Merging, &ev, &[]),
@@ -920,6 +937,22 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
                 _ => self.exception(p, &format!("merge refused {status}: {message}")),
             },
         }
+    }
+
+    fn merge_ready(
+        &mut self,
+        p: &ShipPending,
+        pr: &Pr,
+        head: &str,
+        dry_run: bool,
+    ) -> Result<(), QueueError> {
+        if p.task.state == ShipState::MergeReady {
+            return Ok(());
+        }
+        let mut ev = event(ShipStage::Exception, pr);
+        ev.detail = Some(format!("merge_ready PR {} head {head}", pr.number));
+        ev.dry_run = dry_run;
+        self.record(p, ShipState::MergeReady, &ev, &[])
     }
 
     fn owed(&mut self, p: &ShipPending, pr: &Pr, hosts: &[String]) -> Result<(), QueueError> {
