@@ -684,6 +684,7 @@ in
     ./core/firewall.nix
     ./core/jump-hosts.nix
     ./core/records.nix
+    ./core/session-metrics.nix
   ];
 
   options.services.devEnvironments = {
@@ -750,7 +751,7 @@ in
           private = "/tmp";
         };
       };
-      description = "Paths other modules read: `home`, the host user's home and the guest's; `creds`, where host credentials are bound in a guest; `clientKey`, the host user's ssh key; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees.";
+      description = "Paths other modules read: `home`, the host user's home and the guest's; `creds`, where host credentials are bound in a guest; `clientKey`, the host user's ssh key; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees; `cgroup`, the environments slice's cgroup.";
     };
     sharedLocks = mkOption {
       type = types.nullOr types.externalPath;
@@ -1148,7 +1149,7 @@ in
             script = ''
               rc=0
               # no cgroup file (the slice has no unit yet) leaves now empty: skip the OOM check, still check the disks
-              now=$(awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/${slice}.slice/memory.events 2>/dev/null) || now=
+              now=$(awk '$1 == "oom_kill" { print $2 }' ${cfg.paths.cgroup}/memory.events 2>/dev/null) || now=
               if [[ -n $now ]]; then
                 was=$(cat "$STATE_DIRECTORY/oom_kill" 2>/dev/null || echo "$now")
                 (( now >= was )) || was=0

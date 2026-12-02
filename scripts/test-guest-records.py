@@ -4,7 +4,7 @@ a temp state dir against a fake Loki: each line once, also after the spool is re
 alone; a line naming a label key, an unknown kind, an oversize or too old line dropped; the per-run cap; a link or
 FIFO anywhere on the spool's path refused; progress kept outside the guest's home. Its allow-list is
 pkgs/platform-record/platform_record.py's, and core.nix's trashOne ships before its rename, never failing it.
-Usage: test-guest-records.py [SHIPPER [CORE_NIX]] (a seeded copy of either must fail it)."""
+Usage: test-guest-records.py [SHIPPER [CORE_NIX [RECORDS_NIX]]] (a seeded copy of any must fail it)."""
 import hashlib
 import importlib.util
 import http.server
@@ -38,7 +38,8 @@ check(len(schema) >= 10 and sorted(kinds) == guest_kinds and not {"deploy", "del
 FLEET = ["acer-swift", "asus-b460m", "black-pi", OWNER_HOST, "msi-ms7758", "naked-pi"]
 
 core = CORE.read_text()
-records = (CORE.parent / "core/records.nix").read_text()
+RECORDS = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else ROOT / "modules/workers/core/records.nix"
+records = RECORDS.read_text()
 trash = re.search(r"\n  trashOne = ''\n(.*?)\n  '';\n", core, re.S)
 body = trash.group(1) if trash else ""
 ship = re.search(r'^\s*\S*timeout 30 \S*systemctl start "dev-env-records@\$n\.service" \|\| true$', body, re.M)
