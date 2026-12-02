@@ -223,10 +223,10 @@ fn an_agent_on_github_is_told_the_rest_calls_for_its_own_pull_request() {
     assert!(prompt.ends_with("The task:\n\ngo"), "{prompt}");
     assert!(!prompt.contains("{repo}") && !prompt.contains("{branch}"));
     for rule in [
-        "a subagent of this session that did not write the diff the pull request number and the full head sha",
-        "first line `Grade: N/10 (head <sha>)`, its findings below, last line `-- pool/t-655 reviewer`",
-        "post that text unchanged with the comment call above",
-        "until a 9 or more on the current head; after three rounds below 9, stop and report the open findings",
+        "a review by a subagent of this session is a self-check only, and posts nothing with a `Grade:` line",
+        "The pool starts the independent review once your pull request body carries one pool-evidence block on its exact head",
+        "```pool-evidence\nhead: <40 hex, the PR head>\ncheck: <command> rc=<int> seconds=<int>\nparity: same | moved <host> [<host>...] | n/a\ncloses: #<N> | none\n```\n\n",
+        "End your turn when the pull request is open and the block is current.",
         "when the diff adds or changes a parser, flag handling or a module option, a table of the shapes you tried",
         "at least an empty value, a wrong type, the smallest and largest accepted value and, where a file is read, a path that is not UTF-8 or holds a newline",
         "each row backed by a test or a command with its output; otherwise one line saying the diff adds none",
@@ -236,6 +236,14 @@ fn an_agent_on_github_is_told_the_rest_calls_for_its_own_pull_request() {
         "Run the task's acceptance check and put its command and output in the body",
     ] {
         assert!(prompt.contains(rule), "{rule}: {prompt}");
+    }
+    for gone in [
+        "until a 9 or more",
+        "post that text unchanged",
+        "Grade: N/10",
+        "-- pool/t-655 reviewer",
+    ] {
+        assert!(!prompt.contains(gone), "{gone}: {prompt}");
     }
     assert!(
         !prompt.contains("markdown"),

@@ -449,6 +449,11 @@ wrapper above (`start`, `send`, `submit`, `wait`, `status`, `result`).
 - A session runs the narrow check on its own head; it does not merge main and does not re-run for a moved main. A
   head ships on that check plus a textually clean merge; the scheduled gate on main is the backstop for two pull
   requests that merge cleanly but break each other. `just pool-merge-check` is optional, never owed.
+- A session's pull request body carries one `pool-evidence` block, the one `agent::PULL_REQUEST` shows: its head,
+  each check it ran there with rc and seconds, parity (`n/a` only for a docs-only change or a repo without drv
+  parity) and the issue it closes. `ship::evidence::check` reads it against the pull request's head, changed paths
+  and lines and the flake's hosts; a body that lacks any of it gets `ship::evidence::send_back`'s list instead of a
+  reviewer. A session's own subagent review is a self-check and posts no `Grade:` line.
 - `waiting` means the turn ended and the slot is free for other work; it needs nothing until there is a message to
   send. No session has to stay up for it.
 - `needs_review` is the one state that wants a look: read `pool:result`, then `pool:send` the next step (that resumes
