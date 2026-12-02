@@ -890,7 +890,7 @@ if pe and fc and fs:
             f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
             f"names = {{'nixosConfigurations': ['h1'], 'formatter': [], 'packages': [], 'checks': ['x86_64-linux'], 'checks.x86_64-linux': ['plain']}}\n"
             "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
-            "if a[:1] == ['eval'] and 'builtins.mapAttrs (_: builtins.attrNames)' in a: print(json.dumps({'x86_64-linux': ['plain', 'big'], 'aarch64-linux': []})); sys.exit()\n"
+            "if a[:1] == ['eval'] and a[-1].endswith('#checks') and json.load(open(a[-1][:-7] + '/shard.json')) == 'list': print(json.dumps({'x86_64-linux': ['plain', 'big'], 'aarch64-linux': []})); sys.exit()\n"
             "if a[:2] == ['flake', 'show'] and a[-3:-1] == ['target', '.']:\n"
             "    s = json.load(open(os.path.join(a[-1], 'shard.json')))\n"
             f"    ks = os.environ.get('KINDS', ' '.join({kinds!r})).split()\n"

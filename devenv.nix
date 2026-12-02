@@ -1207,7 +1207,8 @@ let
         trap 'rm -rf "$dir"' EXIT
         cp ${./scripts/flake-show-shard.nix} "$dir/flake.nix"
         mkdir "$dir/out"
-        list=$(nix eval --json --no-write-lock-file .#checks --apply 'builtins.mapAttrs (_: builtins.attrNames)' \
+        echo '"list"' >"$dir/shard.json"
+        list=$(nix eval --json --no-write-lock-file --override-input target . "$dir#checks" \
           | jq -c 'to_entries[] | .key as $system | .value[] | { $system, name: . }')
         shards=(null)
         [ -z "$list" ] || mapfile -t -O 1 shards <<<"$list"
