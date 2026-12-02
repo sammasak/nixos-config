@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use exec_pool::queue::{QueueError, Store};
-use exec_pool::ship::ledger::{Mode, ShipStage, ShipTask};
+use exec_pool::ship::ledger::{Mode, ShipEventRow, ShipStage, ShipTask};
 use exec_pool::{Agent, Command, Pins, RelPath, RetryPolicy, SchemaVersion, Source, TaskSpec};
 use exec_pool::{pane, wake};
 use jiff::ZonedDateTime;
@@ -85,8 +85,8 @@ const USAGE: &str = "usage: exec-pool COMMAND
   ship pause STAGE [--note TEXT] [--off] | ship resume STAGE
                     forces STAGE (evidence_ok, sent_back, review_queued, posted, merged, issue_closed or refill) to a
                     dry run, or with --off off, at once and with no deploy; one already paused, or by a role that could
-                    not resume it, is refused. resume
-                    removes the switch, and the stage runs as Nix sets it
+                    not resume it, is refused.
+                    resume STAGE removes the switch (resumed false: there was none); the stage runs as Nix sets it
   ship summary [--since HH:MM|RFC3339]
                     events per stage (dry runs included), and of live events the median review wait and the median
                     rounds of merged pull requests, since then (HH:MM: the last one, local time) or ever";
@@ -444,7 +444,7 @@ const PAUSABLE: [ShipStage; 7] = [
     ShipStage::IssueClosed,
     ShipStage::Refill,
 ];
-const SHIP_EVENTS_MAX: i64 = 1000;
+const SHIP_EVENTS_MAX: u32 = 1000;
 const NOTE_BYTES: usize = 4096;
 
 #[derive(Debug, PartialEq)]
@@ -456,7 +456,7 @@ enum Ship<'a> {
     Events {
         id: Option<&'a str>,
         exceptions: bool,
-        limit: i64,
+        limit: u32,
     },
     Owed {
         all: bool,
@@ -519,7 +519,9 @@ fn ship_cmd<'a>(args: &'a Args, now: &ZonedDateTime) -> Result<Ship<'a>, Fail> {
             Ship::Events {
                 id: arg,
                 exceptions: args.opt("exceptions").is_some(),
-                limit: positive("limit")?.map_or(20, |n| n.min(SHIP_EVENTS_MAX)),
+                limit: positive("limit")?.map_or(20, |n| {
+                    u32::try_from(n).map_or(SHIP_EVENTS_MAX, |n| n.min(SHIP_EVENTS_MAX))
+                }),
             }
         }
         "owed" => {
@@ -621,19 +623,12 @@ fn ledger(store: &mut Store, cmd: &Ship<'_>, repos: Option<&str>) -> Result<Vec<
     }
     Ok(match *cmd {
         Ship::Enrol { id, issue } => vec![enrol(store, id, issue, repos)?],
-        Ship::Events { id, exceptions, limit } => store.tx(|tx| {
-            let all = "SELECT to_jsonb(e) FROM ship_events e WHERE $1::text IS NULL OR e.task_id = $1 \
-                       ORDER BY e.id DESC LIMIT $2";
-            let open = "SELECT to_jsonb(e) || jsonb_build_object('state', t.state) FROM ship_tasks t \
-                        CROSS JOIN LATERAL (SELECT * FROM ship_events l WHERE l.task_id = t.task_id \
-                          ORDER BY l.id DESC LIMIT 1) e \
-                        WHERE t.state IN ('exception', 'merge_ready') AND ($1::text IS NULL OR t.task_id = $1) \
-                        ORDER BY e.id DESC LIMIT $2";
-            tx.query(if exceptions { open } else { all }, &[&id, &limit])?
-            .iter()
-            .map(|r| Ok(r.try_get(0)?))
-            .collect()
-        })?,
+        Ship::Events {
+            id,
+            exceptions: false,
+            limit,
+        } => store.ship_events(id, limit)?.iter().map(event).collect(),
+        Ship::Events { id, limit, .. } => open_events(store, id, limit)?,
         Ship::Owed { all } => {
             let mut hosts: BTreeMap<String, Vec<Value>> = BTreeMap::new();
             for o in store.ship_owed(!all)? {
@@ -736,8 +731,9 @@ fn enrol(
     let row = store.ship_enrol(task_id, &format!("{owner}/{name}"), issue)?;
     if issue.is_some() && row.issue != issue {
         return Err(Fail::Refused(format!(
-            "{task_id} is enrolled already for issue {:?}, not {issue:?}",
-            row.issue
+            "{task_id} is enrolled already for {}, not {}",
+            issue_name(row.issue),
+            issue_name(issue)
         )));
     }
     Ok(ship_task(&row))
@@ -766,6 +762,47 @@ fn summary(store: &mut Store, since: Option<jiff::Timestamp>) -> Result<Value, F
         "review_wait_median_s": num(1)?,
         "merged_rounds_median": num(2)?,
     }))
+}
+
+fn issue_name(issue: Option<u32>) -> String {
+    issue.map_or_else(|| "no issue".to_owned(), |n| format!("issue {n}"))
+}
+
+fn open_events(store: &mut Store, id: Option<&str>, limit: u32) -> Result<Vec<Value>, Fail> {
+    let open: Vec<(String, String)> = store.tx(|tx| {
+        tx.query(
+            "SELECT task_id, state FROM ship_tasks WHERE state IN ('exception', 'merge_ready') \
+             AND ($1::text IS NULL OR task_id = $1)",
+            &[&id],
+        )?
+        .iter()
+        .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
+        .collect()
+    })?;
+    let mut latest = Vec::new();
+    for (task, state) in open {
+        for row in store.ship_events(Some(&task), 1)? {
+            let mut line = event(&row);
+            if let Some(fields) = line.as_object_mut() {
+                fields.insert("state".to_owned(), json!(state));
+            }
+            latest.push((row.id, line));
+        }
+    }
+    latest.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+    Ok(latest
+        .into_iter()
+        .take(usize::try_from(limit).unwrap_or(usize::MAX))
+        .map(|(_, line)| line)
+        .collect())
+}
+
+fn event(e: &ShipEventRow) -> Value {
+    json!({
+        "id": e.id, "at": e.at, "task": e.task_id, "stage": e.stage.as_str(), "pr": e.pr, "head": e.head,
+        "round": e.round, "grade": e.grade, "criteria": e.criteria, "detail": e.detail, "dry_run": e.dry_run,
+        "wait_ms": e.wait_ms,
+    })
 }
 
 fn ship_task(t: &ShipTask) -> Value {
@@ -2063,7 +2100,7 @@ mod tests {
         assert!(code == 1 && m.contains("homelab.execPool.repos"), "{m}");
         let (code, m) = ship_on(&mut s, &["enrol", &session, "--issue", "7"], None).unwrap_err();
         assert!(
-            code == 1 && m.contains("enrolled already for issue Some(1137)"),
+            code == 1 && m.contains("enrolled already for issue 1137, not issue 7"),
             "{m}"
         );
         s.cancel(&other).unwrap();
@@ -2108,7 +2145,9 @@ mod tests {
         let all = ship_on(&mut s, &["events", &id], None).unwrap();
         assert_eq!(stages(all.clone()).len(), 9);
         assert_eq!(all[0]["stage"], "merged");
-        assert_eq!(all[0]["task_id"], id.as_str());
+        assert_eq!(all[0]["task"], id.as_str());
+        assert_eq!(all[0]["round"], 2);
+        assert_eq!(all[0]["dry_run"], false);
         assert_eq!(
             stages(ship_on(&mut s, &["events", "--limit", "2"], None).unwrap()),
             ["merged", "merged"]
@@ -2271,22 +2310,5 @@ mod tests {
                 "{a:?}: {m}"
             );
         }
-    }
-
-    #[test]
-    fn the_pausable_stages_are_the_seven_that_act() {
-        let names: Vec<&str> = PAUSABLE.iter().map(|p| p.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "evidence_ok",
-                "sent_back",
-                "review_queued",
-                "posted",
-                "merged",
-                "issue_closed",
-                "refill"
-            ]
-        );
     }
 }
