@@ -14,8 +14,18 @@ let
 
   # A single port renders bare, not `{ 22 }`: braces would rewrite every host's firewall rules.
   nftSet = xs: if length xs == 1 then head xs else "{ ${concatStringsSep ", " xs} }";
+  publicOn = host: lib.filter (p: p.host == null || p.host == host);
+  opens = e: p: p.port == e.port && p.proto == e.proto;
 in
 {
+  inherit publicOn opens;
+
+  reaches =
+    fleet: caller: e:
+    e.host == caller
+    || lib.elem caller e.from
+    || lib.any (p: p.interface == null && opens e p) (publicOn e.host fleet.public);
+
   # Does one rendered command let traffic in on any port? An unreadable accept target fails closed; a RETURN out of
   # nixos-fw or INPUT admits (INPUT's policy accepts), as does -F/-X/-P on INPUT, nixos-fw* or no chain (every chain).
   # Non-negated `-i lo` (nixos-fw accepts lo anyway), forwarding chains and nat/mangle/raw (no listener) are skipped.

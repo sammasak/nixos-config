@@ -4,7 +4,10 @@ PATH), each case from that commit: statix and deadnix findings against the base 
 fails, a new file needs none), a deleted file, a rename, the hook reading the index, the gate's totals,
 LINT_RATCHET_UPSTREAM, the hook's HEAD fallback without origin/main against the gate's exit 2, a merge committed
 through the hook, statix or deadnix missing from PATH (one line, exit 2), a syntax error, a non-ASCII name, the hook
-before a first commit, and the retired comments mode refused."""
+before a first commit, and the retired comments mode refused. glue in a second scratch repo: its totals, a statement
+more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, one renamed
+to a test or an uncovered name, a new file and a test, a Nix writer and an inline-shell Exec with flags, exceptions
+(at and over the ceiling, malformed, citing an ADR, staged or not), a syntax error."""
 
 import importlib.util
 import os
@@ -180,8 +183,135 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(r.returncode == 0 and "comparing the staged files with HEAD" in r.stderr,
            f"the hook before a first commit: {r.returncode} {r.stderr}")
 
+WRITER = '{ pkgs, ... }:\n{\n  a = pkgs.writeShellScript "a" "echo writeShellApplication";\n}\n'
+EXEC = '{ pkgs, ... }:\n{\n  ExecStart = "${pkgs.bash}/bin/bash -c \'true; x\'";\n  ExecStop = "true";\n}\n'
+
+with tempfile.TemporaryDirectory() as tmp:
+    repo = pathlib.Path(tmp)
+    (repo / "scripts").mkdir()
+    shutil.copy(HERE / "lint_ratchet.py", repo / "scripts")
+    (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\n")
+    (repo / "scripts" / "a.sh").write_text("#!/bin/sh\n# note\necho a\necho b\n")
+    (repo / "w.nix").write_text(WRITER)
+    (repo / "e.nix").write_text(EXEC)
+    git(repo, "init", "-q")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "day one")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def glue(*args: str, staged: bool = False) -> subprocess.CompletedProcess[str]:
+        extra = {ratchet.STAGED: "1"} if staged else {}
+        return subprocess.run([sys.executable, "scripts/lint_ratchet.py", "glue", *args], cwd=repo,
+                              capture_output=True, text=True, env=CLEAN | extra)
+
+    def reset() -> None:
+        git(repo, "reset", "-q", "--hard", "origin/main")
+        git(repo, "clean", "-qfd")
+
+    r = glue()
+    expect(r.returncode == 0 and "totals scripts-shell: 2" in r.stdout
+           and "totals writeShellScript: 1" in r.stdout and "totals exec-inline-shell: 1" in r.stdout
+           and "writeShellApplication" not in r.stdout, f"glue totals: {r.stdout} {r.stderr}")
+    (repo / "scripts" / "a.py").write_text("x = 1; y = 2; z = 3\n")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/a.py: python 3, 2 at" in r.stderr,
+           f"glue, a statement more on one line: {r.returncode} {r.stderr}")
+    reset()
+    (repo / "scripts" / "a.py").write_text("x = 1\n")
+    (repo / "scripts" / "a.sh").write_text("echo a && echo b\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, fewer statements and the same commands on one line: {r.stderr}")
+    (repo / "scripts" / "a.sh").write_text("echo a && echo b; echo c\n")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/a.sh: shell 3, 2 at" in r.stderr,
+           f"glue, a shell command more: {r.returncode} {r.stderr}")
+    reset()
+    git(repo, "mv", "scripts/a.py", "scripts/b.py")
+    (repo / "scripts" / "b.py").write_text("x = 1\ny = 2\nz = 3\n")
+    git(repo, "add", ".")
+    r = glue("scripts/b.py", staged=True)
+    expect(r.returncode == 1 and "scripts/b.py: python 3, 2 at" in r.stderr,
+           f"glue, a renamed file grows (hook): {r.returncode} {r.stderr}")
+    reset()
+    (repo / "modules").mkdir()
+    git(repo, "mv", "scripts/a.sh", "modules/a.sh")
+    (repo / "modules" / "a.sh").write_text("#!/bin/sh\n# note\necho a\necho b\necho c\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "modules/a.sh: shell 3, 2 at" in r.stderr,
+           f"glue, a file moved out of scripts/ is still held: {r.returncode} {r.stderr}")
+    reset()
+    git(repo, "mv", "scripts/a.py", "scripts/test-a.py")
+    (repo / "scripts" / "test-a.py").write_text("x = 1\ny = 2\nz = 3\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/test-a.py: python 3, 2 at" in r.stderr,
+           f"glue, a file renamed to a test name is still held: {r.returncode} {r.stderr}")
+    reset()
+    git(repo, "mv", "scripts/a.sh", "scripts/a")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/a: renamed from scripts/a.sh" in r.stderr,
+           f"glue, a file renamed to an uncovered name: {r.returncode} {r.stderr}")
+    reset()
+    (repo / "pkgs").mkdir()
+    (repo / "pkgs" / "new.py").write_text("x = 1\n")
+    (repo / "scripts" / "test-new.py").write_text("x = 1\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "pkgs/new.py: python 1, 0 at" in r.stderr and "test-new" not in r.stderr,
+           f"glue, a new file holds none, a test is not held: {r.returncode} {r.stderr}")
+    reset()
+    (repo / "x.nix").write_text(WRITER.replace("writeShellScript", "writeShellApplication"))
+    (repo / "e.nix").write_text(EXEC.replace('"true"', '"sh -euc x"'))
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "x.nix: writeShellApplication 1, 0 at" in r.stderr
+           and "e.nix: exec-inline-shell 2, 1 at" in r.stderr, f"glue, Nix writers and Exec: {r.stderr}")
+    reset()
+    (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
+    allow = repo / "scripts" / "glue-ratchet.allow"
+    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, an exception up to its count: {r.stderr}")
+    allow.write_text("scripts/a.py\tpython\t2\t#1116\twhen a.py goes\n")
+    r = glue()
+    expect(r.returncode == 1 and "python 3, 2 at" in r.stderr and "at or below 2" in r.stderr
+           and "reduce the file, or add a" in r.stderr, f"glue, over the exception: {r.stderr}")
+    allow.write_text("scripts/a.py\tpython\t4\t#1116\twhen a.py goes\n")
+    r = glue()
+    expect(r.returncode == 1 and "ceiling 4 above its count 3" in r.stderr,
+           f"glue, a ceiling above the count: {r.stderr}")
+    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\nscripts/none.py\tpython\t3\t#1116\tx\n")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/none.py is gone" in r.stderr,
+           f"glue, an allow line whose path is gone: {r.stderr}")
+    for bad in ("", "scripts/a.py\tpython\tthree\t#1116\tx\n", "scripts/a.py\tpython\t3\tx\ty\n",
+                "scripts/a.py\tpython\t3\t#1116\t \n", "scripts/a.py\tpython\t3\tdocs/adr/none.md\tx\n",
+                "scripts/a.py\tpython\t\u00b2\t#1116\tx\n", "scripts/a.py\tpython\t3\tdocs/adr/../w.nix\tx\n",
+                "scripts/a.py\tpython\t3\t#1\tx\n" * 2):
+        allow.write_text(bad)
+        r = glue()
+        expect(r.returncode == (1 if not bad else 2), f"glue, exception {bad!r}: {r.returncode} {r.stderr}")
+    (repo / "docs" / "adr").mkdir(parents=True)
+    (repo / "docs" / "adr" / "0001-glue.md").write_text("# glue\n")
+    allow.write_text("scripts/a.py\tpython\t3\tdocs/adr/0001-glue.md\twhen a.py goes\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, an exception citing an ADR: {r.returncode} {r.stderr}")
+    git(repo, "add", "scripts/a.py", "docs")
+    r = glue("scripts/a.py", staged=True)
+    expect(r.returncode == 1 and "python 3, 2 at" in r.stderr,
+           f"glue, the hook reads the index's allow file, not an unstaged one: {r.returncode} {r.stderr}")
+    git(repo, "add", str(allow))
+    r = glue("scripts/a.py", staged=True)
+    expect(r.returncode == 0, f"glue, the hook with the exception staged: {r.returncode} {r.stderr}")
+    reset()
+    (repo / "scripts" / "a.py").write_text("x = (\n")
+    r = glue()
+    expect(r.returncode == 2 and "scripts/a.py" in r.stderr, f"glue, a syntax error: {r.returncode} {r.stderr}")
+
 for line in failures:
     print(f"FAIL {line}", file=sys.stderr)
 if failures:
     sys.exit(1)
-print("lint-ratchet test: the statix and deadnix ratchets hold")
+print("lint-ratchet test: the statix, deadnix and glue ratchets hold")

@@ -11,7 +11,7 @@ is the modules named here; this page only maps them.
 | black-pi | Alertmanager (`modules/homelab/monitoring/alertmanager.nix`), one unclustered instance | fleet address :9093 | Prometheus; Loki's ruler |
 | black-pi | Grafana (`modules/homelab/monitoring/grafana.nix`), sign-in through Authentik only | fleet address :3000 | acer's Caddy (grafana.sammasak.dev) |
 | black-pi | Loki (`loki.nix`), ruler on | fleet address :3100 | every fleet host's journal collector |
-| black-pi | blackbox exporter (in `prometheus.nix`), probes of the public names | 127.0.0.1:9115 | Prometheus |
+| black-pi | blackbox exporter (`modules/homelab/monitoring/blackbox.nix`), probes of the public and inside names | 127.0.0.1:9115 | Prometheus |
 | every fleet host | node-exporter (`modules/homelab/monitoring/node-exporter.nix`), systemd collector and automatic service-restart counters on | fleet address :9100, black-pi alone | Prometheus |
 | every fleet host | journal collector (`journal-collector.nix`), a fragment of the host's one Alloy (`modules/homelab/alloy.nix`) | 127.0.0.1:12345 (on acer the instance's :12346 below) | nothing (it pushes to Loki) |
 | a host with `sam.fleet` `gpu = "nvidia"` | nvidia-gpu exporter (`modules/homelab/monitoring/gpu-exporter.nix`) | fleet address, black-pi alone | Prometheus |
@@ -20,7 +20,7 @@ is the modules named here; this page only maps them.
 | acer | Caddy's metrics site (`modules/homelab/edge.nix`), plain HTTP: Caddy's `/metrics` and Authentik's two loopback metrics listeners at `/authentik/{server,worker}/metrics` | :9180, black-pi alone | Prometheus (jobs `caddy`, `authentik-server`, `authentik-worker`) |
 
 Which host may reach which port is `sam.fleet.listeners` (`modules/core/fleet.nix`); `modules/core/network.nix` turns it
-into firewall rules. The scrape jobs are in `prometheus.nix`. The node-exporter and nvidia-gpu targets come from `sam.fleet.hosts`, so a host
+into firewall rules. The scrape jobs are in `prometheus.nix`, the probe jobs in `blackbox.nix`, both as `homelab.monitoring.server.scrapeConfigs`. The node-exporter and nvidia-gpu targets come from `sam.fleet.hosts`, so a host
 added there is scraped, labelled `node=<hostName>` and, if it `sleeps`, `sleeps="true"`.
 
 ## Inside and outside names
@@ -28,7 +28,7 @@ added there is scraped, labelled `node=<hostName>` and, if it `sleeps`, `sleeps=
 Two name spaces, both from `sam.fleet`:
 
 - Outside: `<site>.sammasak.dev` for each of `sam.fleet.sites` under `sam.fleet.domain`, through Caddy on the edge, with
-  Authentik where the site has it (`edge.nix`); black-pi's blackbox probes every one (`prometheus.nix`).
+  Authentik where the site has it (`edge.nix`); black-pi's blackbox probes every one (`blackbox.nix`).
 - Inside: every listener and ntfy as `<listener>.fleet.sammasak.dev` (`sam.fleet.zone`), with its port, for
   example `http://prometheus.fleet.sammasak.dev:9090`, `http://loki.fleet.sammasak.dev:3100`,
   `http://alertmanager.fleet.sammasak.dev:9093`, `http://store-cache-acer-swift.fleet.sammasak.dev:5000`. lenovo's
@@ -41,6 +41,13 @@ they do depends on DNS. Neither can be answered from outside: `edge.nix` fails e
 in the zone, `adguardhome.nix` on a hand-written rewrite in it, and black-pi's `InsideNamePublic` fires when 1.1.1.1
 answers one. A name in the zone with no listener falls to the `*.sammasak.dev` rewrite, the edge, which serves
 nothing there.
+
+black-pi's probes are `blackbox.nix`: each site expects a 2xx unless `probeExceptions` names its path or module
+(docs/adr/0049-public-names-probed-as-a-browser.md); `inside-names` covers every tcp listener and ntfy on an awake host
+whose firewall admits black-pi, by `reaches` in `lib/firewall.nix`: a listener's `from`, or a public entry matched by
+the `publicOn` and `opens` `network.nix` also renders from (docs/adr/0050-inside-listener-probes.md,
+docs/adr/0051-inside-names-resolve-as-agents-do.md); scripts/test-fleet-contract.py holds the job to the rendered rules; the
+exporter logs at warn (docs/adr/0052-blackbox-logs-at-warn.md).
 
 GPU power metrics distinguish the requested software limit
 (`nvidia_smi_power_limit_watts`) from the effective enforced limit
@@ -132,7 +139,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - The upstream rules leave out what this deployment cannot fire or deliver: the Alertmanager cluster alerts, the
   remote-write, service-discovery and target, label and body-size limit alerts, RAID and bonding (no host has either),
   and the two that only say Prometheus cannot reach Alertmanager (lenovo's watchdog pages that). Assertions in
-  `alertmanager.nix` and `prometheus.nix` keep it unclustered, static and unlimited, and name the rules to restore if
+  `alertmanager.nix` and `prometheus.nix`, and the `homelab.monitoring.server.scrapeConfigs` type in `server.nix` (every
+  scrape job, static targets and no per-job limit), keep it unclustered, static and unlimited, and name the rules to restore if
   that changes. Each rule file's header names what it leaves out.
 
 ## Build checks
