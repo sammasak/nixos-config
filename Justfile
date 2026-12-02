@@ -6,8 +6,6 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 host := if `uname -n` == "lenovo-21CB001PMX" { "lenovo" } else { `uname -n` }
 # The flake-pinned deploy-rs, so the recipes work outside the devenv shell.
 deploy-rs := "nix run --inputs-from . deploy-rs --"
-# The memory cap for heavy local work on lenovo: 7G, no swap.
-memcap := "-p MemoryMax=7G -p MemorySwapMax=0"
 # deploy's, dry-activate's and checks' evaluations: a system unit in the nix-daemon's slice, under 6G, outside
 # user.slice, whose cap the sessions share (scripts/nixwork_run.py)
 nixwork := "scripts/nixwork_run.py"
@@ -194,9 +192,6 @@ check:
 
 # ── Metrics ───────────────────────────────────────────────────────────
 
-# One evaluation run in a transient user unit under a 7G memory cap, no swap.
-capped := "systemd-run --user --wait --collect --pipe -q " + memcap + " --working-directory=" + quote(justfile_directory())
-
 # Each check a passing gate deferred to its owning host on HEAD (a full sha), and whether that owner has a built,
 # present or expected-fail record for the check's derivation; exits 1 while one waits, 2 when the records cannot say.
 # Read-only: the platform records in Loki.
@@ -234,10 +229,10 @@ pool-merge-check BRANCH:
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "pool-merge-check: run it on acer, not lenovo" >&2; exit 1; }; \
       python3 scripts/pool_merge_check.py {{quote(BRANCH)}}
 
-[doc("Compare every host's toplevel drvPath at BASE (origin/main) and HEAD; non-zero, naming them, if any differs or fails; ARGS: [BASE [HEAD]] [--skip HOST]...; docs/flake-wiring.md")]
+[doc("Compare every host's toplevel drvPath, deploy node and deploy settings at BASE (merge base with origin/main) and HEAD; non-zero, naming them, if any differs or fails; ARGS: [BASE [HEAD]] [--skip HOST]...; docs/flake-wiring.md")]
 [positional-arguments]
-drv-parity *ARGS:
-    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
+parity *ARGS:
+    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
       python3 scripts/drv_parity.py compare "$@"
 
 [doc("Print every host's toplevel drvPath at REF (HEAD), evaluated, no toplevel built; ARGS: [REF] [--skip HOST]...")]
@@ -261,20 +256,6 @@ heavy-busy:
       if [ -z "$pids" ]; then echo "busy: $lock is held, by a pid not visible here (another PID namespace, or its locker exited)"; \
       else echo "busy: $lock is held by pid $pids:"; ps -o pid=,etime=,args= -p "$pids" || true; fi; \
       exit 0
-
-# Run this after a refactor that is meant to change nothing. Deliberately NOT part
-# of `check` or `verify`: a change that legitimately moves the derivation should
-# not fail the build gates. Runs under `capped`: needs a user systemd manager and
-# does not inherit the caller's environment (no SSH agent, no NIX_CONFIG). The tree
-# side sees tracked files incl. uncommitted edits, not untracked ones. Non-zero if
-# any host toplevel or deploy node moved, was added or was removed, or any deploy
-# setting outside nodes moved.
-# Output, a line each: `same`, `MOVED` (then its base: and tree: values), `ADDED`/`REMOVED` (one side only, not
-# evaluated), `none` (no deploy node on either side). It evaluates every host twice: run it in the heavy lane,
-# `flock -o /run/work-locks/heavy-work.lock just parity`.
-[doc("Compare every host's toplevel, deploy node and deploy settings at BASE (default: merge base with origin/main) with the working tree")]
-parity BASE="":
-    {{capped}} bash scripts/bench.sh parity {{quote(BASE)}}
 
 # ── Editor ────────────────────────────────────────────────────────────
 

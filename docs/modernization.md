@@ -521,7 +521,7 @@ The top level and most folders stay. Moves, each its own PR (section 6):
 
 ## 5. Parity tool
 
-What exists today: `just parity [BASE]` (scripts/bench.sh, `cmd_parity`). It evaluates, one nix process at a time and
+What existed until #1111 row 29: `just parity [BASE]` (bench.sh's `cmd_parity`, deleted; `just parity` is now the parity command below). It evaluates, one nix process at a time and
 never building, every host's `config.system.build.toplevel.drvPath` and deploy-rs node (profile paths as drvPaths) at
 BASE (default the merge base with origin/main) and in the working tree (tracked files with uncommitted edits, not
 untracked ones), plus `deploy` minus `nodes`. Hosts are the union of both sides' `nixosConfigurations`, so all six are
@@ -556,7 +556,7 @@ every host's toplevel drvPath for a ref without building, compares two refs, exi
 hosts. Its exact command line is posted on #295 when its PR lands, and that PR is PR 1 of the plan (section 6). Every
 "parity" below means that command.
 
-The parity command is `just drv-parity origin/main HEAD` (scripts/drv_parity.py, docs/flake-wiring.md, "Proving a
+The parity command is `just parity origin/main HEAD` (scripts/drv_parity.py, docs/flake-wiring.md, "Proving a
 refactor moves no host"). On acer (`acer-pool3`, 30 Nov, main `226f4a93` against PR 989's head, both trees cold) it
 evaluated each tree in 111 and 114 s: acer-swift 34/36, asus-b460m 23/26, msi-ms7758 30/29, lenovo 10/11, black-pi
 8/7, naked-pi 6/6. That is 445 s wall, the rest waiting for the locks behind other slots, with a 4.25 GB peak. A tree

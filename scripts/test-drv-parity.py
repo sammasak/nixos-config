@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """scripts/drv_parity.py on a fixture flake with real nix and no nixpkgs: four hosts (one aarch64-linux, one with a dot
-in its name) in a git repo whose later commits change one option of one host, add a failing or a new host, break the
-flake, or add an input the lock does not pin.
+in its name) and two deploy nodes in a git repo whose later commits change one option of one host, add a failing or a
+new host, change a deploy setting, break the flake, or add an input the lock does not pin.
 
   - Verdicts: two refs with one tree exit 0, each host evaluated once and recorded, so a rerun evaluates no toplevel
-    and none is built; the changed host alone is named, on stdout and stderr, exit 1; so is a host added or removed.
+    and none is built; the changed host alone is named, on stdout and stderr, exit 1, its node too; so is a host added
+    or removed, and a deploy setting moved alone. Without BASE it is the merge base with origin/main, none exits 2.
   - Failures: a host failing two assertions is named with both and its side (base, head, or both when alike), exit 1;
     --skip leaves it out; show exits 1; nix's error keeps a failed IFD build's log once and names a signal kill. A
     head not listing (or not pinning an input) exits 1; a base not listing, a bad ref or --skip, no lock files exit 2.
@@ -52,6 +53,12 @@ FLAKE = """{
       pi = host "aarch64-linux" "PI";
       "x.y" = host "x86_64-linux" "XY";
     } // EXTRA;
+    deploy = {
+      sshUser = "SSHUSER";
+      nodes = builtins.mapAttrs (n: c: { hostname = n; profiles.system.path = c.config.system.build.toplevel; }) {
+        inherit (self.nixosConfigurations) alpha beta;
+      };
+    };
   };
 }
 """
@@ -97,8 +104,8 @@ def until_listed(child: subprocess.Popen[str]) -> str:
     return seen
 
 
-def commit(repo: pathlib.Path, beta: str, extra: str = "{ }") -> None:
-    (repo / "flake.nix").write_text(FLAKE.replace('"BETA"', f'"{beta}"').replace("EXTRA", extra))
+def commit(repo: pathlib.Path, beta: str, extra: str = "{ }", user: str = "deploy") -> None:
+    (repo / "flake.nix").write_text(FLAKE.replace('"BETA"', f'"{beta}"').replace("EXTRA", extra).replace("SSHUSER", user))
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", beta],
                    check=True)
@@ -147,6 +154,9 @@ with tempfile.TemporaryDirectory() as d:
     rc, out, err = run("compare", "base", "HEAD")
     check(rc == 0 and "lacks" not in err, f"two refs with one tree exit 0, a head holding its base unwarned ({rc})")
     check(verdicts(out) == dict.fromkeys(ALL, "same"), f"every host same, the aarch64 and dotted ones too ({out})")
+    check("drv-parity: 3 deploy entries: 3 same, 0 differ, 0 failed\n" in out and "node alpha" in out
+          and "node beta" in out and "deploy-settings" in out and "node pi" not in out,
+          f"every deploy node and the settings are compared too ({out})")
     check(len(re.findall(r"evaluated in", err)) == 4 and "has the tree of base" in err and "evaluated once" in err,
           f"one tree is evaluated once, one nix process per host ({err})")
     check(re.search(r"^drv-parity: \d+ s in total \(evaluations: base \d+ s\)$", out, re.MULTILINE) is not None,
@@ -155,8 +165,14 @@ with tempfile.TemporaryDirectory() as d:
     outs = subprocess.run(["nix-store", "-q", "--outputs", *drvs], capture_output=True, text=True, check=True).stdout
     valid = [o for o in outs.split()
              if subprocess.run(["nix-store", "--check-validity", o], capture_output=True, check=False).returncode == 0]
-    check(len(drvs) == 8 and outs.split() and not valid, f"no toplevel is built ({outs} {valid})")
+    check(len(drvs) == 12 and outs.split() and not valid, f"no toplevel is built ({outs} {valid})")
 
+    rc, _, err = run("compare")
+    check(rc == 2 and "no merge base of origin/main and 'HEAD'" in err, f"no origin/main and no BASE exits 2 ({err})")
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "base"], check=True)
+    rc, out, err = run("compare")
+    base_sha = subprocess.run(["git", "rev-parse", "base"], capture_output=True, text=True, check=True).stdout.strip()
+    check(rc == 0 and f"base {base_sha} {base_sha[:12]}" in out, f"BASE defaults to the merge base with origin/main ({out})")
     rc, out, err = run("compare", "base", "HEAD")
     check(rc == 0 and "evaluated in" not in err and err.count("cached (eval record") == 4,
           f"a tree the eval record holds evaluates no toplevel ({err})")
@@ -168,8 +184,10 @@ with tempfile.TemporaryDirectory() as d:
     check(verdicts(out) == {**dict.fromkeys(ALL, "same"), "beta": "differs"}, f"only beta differs ({out})")
     named = "drv-parity: hosts that differ:\nbeta\n"
     check(named in out and named in err and out.split(named)[1].startswith("drv-parity:")
-          and err.split(named)[1] == "",
+          and err.split(named)[1] == "drv-parity: deploy entries that differ:\nnode beta\n",
           f"that host alone is named, one per line, on stdout and stderr ({out!r} {err!r})")
+    check("drv-parity: deploy entries that differ:\nnode beta\n" in out and "1 differ, 0 failed" in out,
+          f"so is its deploy node, whose profile path is that toplevel ({out})")
 
     (repo / "flake.nix").write_text((repo / "flake.nix").read_text().replace("BETA-CHANGED", "BETA"))
     rc, out, err = run("compare", "base", "HEAD")
@@ -310,6 +328,11 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 1 and verdicts(out).get("gamma") == "removed" and "hosts that differ:\ngamma\n" in err
           and "changed lacks 3 commit(s) of HEAD, whose changes show as differences" in err,
           f"a host removed differs, named, and a head behind its base is warned about ({rc} {out} {err})")
+
+    commit(repo, "BETA-CHANGED", '{ gamma = host "x86_64-linux" "GAMMA"; }', user="root")
+    rc, out, err = run("compare", "HEAD~1", "HEAD")
+    check(rc == 1 and set(verdicts(out).values()) == {"same"} and "deploy entries that differ:\ndeploy-settings\n" in err,
+          f"a deploy setting outside nodes moved alone exits 1, named ({rc} {out} {err})")
 
     (repo / "flake.nix").write_text("{ outputs = ")
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "unparsable"], check=True)

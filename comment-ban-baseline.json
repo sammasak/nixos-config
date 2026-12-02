@@ -239,7 +239,6 @@
   "pkgs/scorecard/package.nix": 2,
   "pkgs/scorecard/scorecard.py": 2,
   "scripts/authentik-metric-names.py": 1,
-  "scripts/bench.sh": 17,
   "scripts/bulk-reader-probe.nix": 3,
   "scripts/check-grafana-dashboards.py": 13,
   "scripts/deferred-checks.py": 3,

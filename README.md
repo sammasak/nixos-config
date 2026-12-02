@@ -33,7 +33,7 @@ modules/rf-lab/, embedded/  naked-pi appliance stacks: Wi-Fi lab, ESP32 USB acce
 modules/hardware/       Intel video, thermal policy, disk layout, the Pi SD image
 modules/themes/         Catppuccin via Stylix
 lib/, pkgs/             pure helpers; packages not in nixpkgs, exposed as an overlay
-scripts/, tests/        QA gates, bench.sh, VM tests
+scripts/, tests/        QA gates, drv parity, VM tests
 secrets/                SOPS-encrypted material, scopes in .sops.yaml
 docs/                   reference and working documents; dated records in docs/records/
 metrics/                scorecard targets and platform record kinds
@@ -66,7 +66,7 @@ under `sam.*` or `homelab.*`, except `services.devEnvironments`
 (`modules/workers`).
 
 Refactors are checked with `just parity`: it compares every host's toplevel
-drvPath and deploy-rs node at the merge base with the working tree, and fails
+drvPath and deploy-rs node at the merge base with HEAD, and fails
 if anything moved. Details and rationale: [docs/architecture.md](docs/architecture.md)
 and [docs/flake-wiring.md](docs/flake-wiring.md).
 

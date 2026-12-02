@@ -55,8 +55,8 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #   Movers, two forms. `just parity` without BASE compares with the merge base with origin/main (the commit the branch
 #   was cut from, or main as last merged in); passing a newer origin/main counts main's own commits as movers. The
 #   hand-off form compares, per host, the branch head merged locally with current origin/main against current
-#   origin/main, so main's own commits never show; it is what the gate runner reports. Parity's lines, per host,
-#   `node <host>` and `deploy-settings`: `same`, `MOVED` (base:/tree: below), `ADDED`/`REMOVED`, `none` (no node).
+#   origin/main, so main's own commits never show; it is what the gate runner reports. Parity's rows, per host,
+#   `node <host>` and `deploy-settings`: `same`, `differs`, `added`/`removed` (one side only), `failed`.
 #   No gate while that host is deployed or switched: `just deploy` takes no heavy lock, and the green is keyed on
 #   /run/current-system, so a switch mid-run leaves its green unrecorded and the next push of that tree gates in full.
 #   `gh` is not signed in on asus-b460m and msi-ms7758 (no sam.workers.ghHostsFile there): git pushes over SSH work,
@@ -281,14 +281,11 @@ Limits: a quoted body (`eval '...'`) is one command, a writer counts once per na
 Known gap (#1153): a rename git sees as delete plus add (grown past 50% similarity) escapes into a test or
 extensionless name.
 
-`just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
-(as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
-origin/main) and in the working tree (tracked files incl. uncommitted edits, not
-untracked ones), one evaluation at a time. Hosts and nodes are the union of
-`nixosConfigurations` and `deploy.nodes` names on both sides; one on one side only
-is reported ADDED or REMOVED without being evaluated. It exits non-zero if anything
-moved, was added or removed, or any evaluation failed; a host with no node on
-either side is only reported.
+`just parity [BASE [HEAD]]` (`scripts/drv_parity.py compare`) evaluates every host's toplevel drvPath and
+deploy-rs node (as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base
+with origin/main) and HEAD (default HEAD), each in a throwaway worktree at its commit: uncommitted edits are warned
+about, not compared. One nix process at a time under the heavy-work lock; refused on lenovo. It exits 1 if anything
+differs, was added or removed, or failed to evaluate, 2 if it could not compare (docs/flake-wiring.md).
 
 ## Conventions
 

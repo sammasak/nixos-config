@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Every host's toplevel drvPath at two git refs, evaluated (no toplevel built) and compared: the evidence a refactor
-cites that no host changed. Docs: docs/flake-wiring.md, "Proving a refactor moves no host".
+"""Every host's toplevel drvPath, every deploy-rs node and the deploy settings outside nodes at two git refs, evaluated
+(no toplevel built) and compared: the evidence a refactor cites that no host changed. Docs: docs/flake-wiring.md,
+"Proving a refactor moves no host".
 
-Usage: drv_parity.py compare [BASE [HEAD]] [--skip HOST]...    BASE origin/main as last fetched, HEAD HEAD
+Usage: drv_parity.py compare [BASE [HEAD]] [--skip HOST]...    BASE the merge base of origin/main and HEAD, HEAD HEAD
        drv_parity.py show [REF] [--skip HOST]...               `host drvPath` lines on stdout, the rest on stderr
 
 Exit status:
-  0  every host of either ref has the same drvPath at both
-  1  a host differs, is on one side only, or does not evaluate (each named on stdout and stderr, with the side and
+  0  every host of either ref has the same drvPath at both, every node the same JSON and the settings too
+  1  a host or node differs, is on one side only, or does not evaluate, or the settings differ (each named on stdout and stderr, with the side and
      nix's error), or the head's (show's ref's) hosts do not list (a flake.lock not pinning an input among causes)
   2  it could not compare: a ref that is not a commit, a --skip naming no host, a base whose hosts do not list, no
      lock files
 
 What it does:
-  - Hosts are each ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86).
+  - Hosts are each ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86). compare
+    also lists `deploy.nodes` and evaluates each node as JSON, each profile path as its drvPath (a node is named
+    `node NAME`), and `deploy` minus nodes as `deploy-settings`; --skip HOST skips the node of that name too.
   - Each ref is evaluated in a throwaway worktree at its commit, with its flake.lock as committed. Uncommitted edits
     and untracked .nix files are never seen; with HEAD among the refs, they are warned about.
   - One nix process per host, under the heavy-work lock and then the light one, as pool_merge_check.py evaluates;
@@ -79,6 +82,9 @@ class Tree:
     drvs: dict[str, str] = field(default_factory=dict)
     failed: dict[str, str] = field(default_factory=dict)
     seconds: float = 0.0
+    nodes: list[str] = field(default_factory=list)
+    deploy: dict[str, str] = field(default_factory=dict)
+    deploy_failed: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -189,8 +195,9 @@ def nix_string(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("${", "\\${") + '"'
 
 
-def list_hosts(t: Tree, ref: str) -> None:
-    """t's host names, under the light lock alone: no host is evaluated, so a recorded tree waits on no heavy job."""
+def list_hosts(t: Tree, ref: str, deploy: bool) -> None:
+    """t's host names (and with deploy its node names and settings), under the light lock alone: no host is
+    evaluated, so a recorded tree waits on no heavy job."""
     e = nix_eval(t.work, False, "nixosConfigurations", "c: builtins.toJSON (builtins.attrNames c)")
     t.seconds += e.seconds
     if e.out is None:
@@ -198,7 +205,21 @@ def list_hosts(t: Tree, ref: str) -> None:
         say(f"{ref}: {indent(t.error)}")
         return
     t.hosts = json.loads(e.out)
+    if deploy:
+        d = nix_eval(t.work, False, "deploy",
+                     'd: builtins.toJSON { nodes = builtins.attrNames d.nodes; settings = removeAttrs d [ "nodes" ]; }')
+        t.seconds += d.seconds
+        if d.out is None:
+            t.error = f"listing deploy failed: {d.error}"
+            say(f"{ref}: {indent(t.error)}")
+            return
+        listing = json.loads(d.out)
+        t.nodes = listing["nodes"]
+        t.deploy["deploy-settings"] = json.dumps(listing["settings"], sort_keys=True)
     say(f"{ref}: {len(t.hosts)} host(s) listed in {e.seconds:.0f} s (after {e.wait:.0f} s waiting for the locks)")
+
+
+NODE = "n: builtins.toJSON (n // { profiles = builtins.mapAttrs (_: p: p // { path = p.path.drvPath; }) n.profiles; })"
 
 
 def evaluate(t: Tree, ref: str, heavy: bool, skip: set[str]) -> None:
@@ -219,6 +240,17 @@ def evaluate(t: Tree, ref: str, heavy: bool, skip: set[str]) -> None:
         t.drvs[host] = e.out
         eval_record.put(t.work, t.tree, tops={host: e.out})
         say(f"{ref}: {host} evaluated in {e.seconds:.0f} s (after {e.wait:.0f} s waiting for the locks)")
+    for node in t.nodes:
+        if node in skip:
+            continue
+        e = nix_eval(t.work, heavy, f"deploy.nodes.{nix_string(node)}", NODE)
+        t.seconds += e.seconds
+        if e.out is None:
+            t.deploy_failed[f"node {node}"] = e.error
+            say(f"{ref}: node {node} FAILED in {e.seconds:.0f} s: {indent(e.error)}")
+            continue
+        t.deploy[f"node {node}"] = json.dumps(json.loads(e.out), sort_keys=True)
+        say(f"{ref}: node {node} took {e.seconds:.0f} s (after {e.wait:.0f} s waiting for the locks)")
 
 
 def indent(text: str) -> str:
@@ -243,38 +275,61 @@ def unlisted(side: Side) -> int:
     return 1
 
 
-def compare(base: Side, head: Side, skip: set[str]) -> int:
-    if head.tree.error:
-        return unlisted(head)
-    b, h = base.tree, head.tree
-    hosts = sorted(set(b.drvs) | set(h.drvs) | set(b.failed) | set(h.failed))
-    rows = [("host", f"base {base.ref} {base.commit[:12]}", f"head {head.ref} {head.commit[:12]}", "")]
+def shown(name: str, value: str | None) -> str:
+    """A node by its system profile's drvPath, as the table's column; the comparison reads its whole JSON."""
+    if value is None:
+        return "-"
+    if name.startswith("node "):
+        return json.loads(value).get("profiles", {}).get("system", {}).get("path", value)
+    return value
+
+
+def verdicts(names: list[str], b: tuple[dict[str, str], dict[str, str]], h: tuple[dict[str, str], dict[str, str]],
+             rows: list[tuple[str, str, str, str]]) -> tuple[list[str], list[str], int]:
+    """Each name's row appended to rows, from each side's (values, failures): the names that differ, the failures
+    with their side, and how many names failed."""
     differ: list[str] = []
     failed: list[str] = []
     nfailed = 0
-    for host in hosts:
-        was, now = b.drvs.get(host), h.drvs.get(host)
-        errors = {side: t.failed[host] for side, t in (("base", b), ("head", h)) if host in t.failed}
+    for name in names:
+        was, now = b[0].get(name), h[0].get(name)
+        errors = {side: f[name] for side, (_, f) in (("base", b), ("head", h)) if name in f}
         if errors:
             if len(errors) == 2 and errors["base"] == errors["head"]:
                 errors = {"base and head": errors["base"]}
-            failed += [f"{host} ({side}): {e}" for side, e in errors.items()]
+            failed += [f"{name} ({side}): {e}" for side, e in errors.items()]
             nfailed += 1
             verdict = "failed"
         elif was == now:
             verdict = "same"
         else:
-            differ.append(host)
+            differ.append(name)
             verdict = "added" if was is None else "removed" if now is None else "differs"
-        rows.append((host, was or "-", now or "-", verdict))
+        rows.append((name, shown(name, was), shown(name, now), verdict))
+    return differ, failed, nfailed
+
+
+def compare(base: Side, head: Side, skip: set[str]) -> int:
+    if head.tree.error:
+        return unlisted(head)
+    b, h = base.tree, head.tree
+    hosts = sorted(set(b.drvs) | set(h.drvs) | set(b.failed) | set(h.failed))
+    entries = sorted(set(b.deploy) | set(h.deploy) | set(b.deploy_failed) | set(h.deploy_failed))
+    rows = [("host", f"base {base.ref} {base.commit[:12]}", f"head {head.ref} {head.commit[:12]}", "")]
+    differ, failed, nfailed = verdicts(hosts, (b.drvs, b.failed), (h.drvs, h.failed), rows)
+    moved, broke, nbroke = verdicts(entries, (b.deploy, b.deploy_failed), (h.deploy, h.deploy_failed), rows)
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     for r in rows:
         print("  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip())
     print(f"drv-parity: {len(hosts)} host(s): {len(hosts) - len(differ) - nfailed} same, {len(differ)} differ, "
           f"{nfailed} failed{skipped(skip)}")
+    print(f"drv-parity: {len(entries)} deploy entries: {len(entries) - len(moved) - nbroke} same, {len(moved)} "
+          f"differ, {nbroke} failed")
     report(differ, "hosts that differ")
     report(failed, "hosts that did not evaluate")
-    return 1 if differ or failed else 0
+    report(moved, "deploy entries that differ")
+    report(broke, "deploy entries that did not evaluate")
+    return 1 if differ or failed or moved or broke else 0
 
 
 def show(side: Side, skip: set[str]) -> int:
@@ -307,6 +362,14 @@ def warn_checkout(repo: pathlib.Path, commits: list[tuple[str, str]]) -> None:
                 f"compare with the merge base, {git(repo, 'merge-base', b, h)[:12]}")
 
 
+def merge_base(head: str) -> str:
+    """The merge base of origin/main and head, the commit a branch was cut from or main as last merged into it."""
+    try:
+        return git(pathlib.Path.cwd(), "merge-base", "origin/main", head)
+    except subprocess.CalledProcessError:
+        raise Refused(f"no merge base of origin/main and {head!r}: name BASE") from None
+
+
 def resolve(repo: pathlib.Path, refs: list[str]) -> list[tuple[str, str]]:
     commits = []
     for ref in refs:
@@ -337,11 +400,11 @@ def firsts(sides: list[Side]) -> list[Side]:
     return list(seen.values())
 
 
-def listed(sides: list[Side], skip: set[str]) -> bool:
+def listed(sides: list[Side], skip: set[str], deploy: bool) -> bool:
     """Every tree listed: False when the head's hosts do not list; Refused when the base's do not, or --skip
     names no host."""
     for side in firsts(sides):
-        list_hosts(side.tree, side.ref)
+        list_hosts(side.tree, side.ref, deploy)
     base = sides[0]
     if len(sides) == 2 and base.tree.error and base.tree is not sides[1].tree:
         raise Refused(f"{base.ref} is no base to compare with: {base.tree.error}")
@@ -363,12 +426,12 @@ def prepare(refs: list[str], stack: contextlib.ExitStack) -> list[Side]:
     return checkouts(repo, commits, stack)
 
 
-def run(sides: list[Side], skip: set[str]) -> None:
+def run(sides: list[Side], skip: set[str], deploy: bool) -> None:
     """Every tree's hosts evaluated once listed; a head whose hosts do not list keeps its error, for the verdict."""
     heavy = not heavy_held()
     if not heavy:
         say(f"{LOCK} is held by this process or an ancestor already: only the light lock is taken")
-    if listed(sides, skip):
+    if listed(sides, skip, deploy):
         for side in firsts(sides):
             evaluate(side.tree, side.ref, heavy, skip)
 
@@ -396,21 +459,21 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("compare")
-    c.add_argument("base", nargs="?", default="origin/main")
+    c.add_argument("base", nargs="?")
     c.add_argument("head", nargs="?", default="HEAD")
     s = sub.add_parser("show")
     s.add_argument("ref", nargs="?", default="HEAD")
     for p in (c, s):
         p.add_argument("--skip", action="append", default=[], metavar="HOST")
     a = ap.parse_args(argv)
-    refs = [a.base, a.head] if a.cmd == "compare" else [a.ref]
     skip = set(a.skip)
     start = time.monotonic()
     sides: list[Side] = []
     try:
+        refs = [a.base or merge_base(a.head), a.head] if a.cmd == "compare" else [a.ref]
         with signals_exit(), contextlib.ExitStack() as stack:
             sides = prepare(refs, stack)
-            run(sides, skip)
+            run(sides, skip, a.cmd == "compare")
             if a.cmd == "show":
                 return show(sides[0], skip)
             base, head = sides

@@ -135,7 +135,7 @@ moved to `1643293b`, and of these units only exec-pool changed (#1019).
 - A tool only the dev shell runs is an input in `devenv.yaml`, pinned the same way (as `platform` is), with its lock
   in `devenv.lock`. A tool used by both is pinned in both files at one rev, and the bump PR moves both.
 - One bump PR per tool change. It edits the rev, the lock and any option values, nothing else. Its body carries
-  `just drv-parity origin/main HEAD`, which prints every host whose toplevel drvPath moved. Those hosts are the
+  `just parity origin/main HEAD`, which prints every host whose toplevel drvPath moved. Those hosts are the
   bump's deploy list; a bump that moves none owes no deploy.
 - The pinned rev is a commit on the tool repository's main whose own checks passed. No tag is needed.
 
@@ -200,7 +200,7 @@ The Justfile has no line that calls heavy-lock: `just heavy-busy` probes the loc
 
 **Options the module exposes:** `enable`; `directory` (default `/run/work-locks`); `lanes` (default `heavy-work`,
 `light-work`, `scheduled-gate`). It emits the same `systemd.tmpfiles.settings.work-locks` attribute as today, so the
-bump moves no host's drvPath. `just drv-parity origin/main HEAD` showing all six hosts unchanged is the bump's proof.
+bump moves no host's drvPath. `just parity origin/main HEAD` showing all six hosts unchanged is the bump's proof.
 
 **What stays here:**
 
@@ -217,7 +217,7 @@ bump moves no host's drvPath. `just drv-parity origin/main HEAD` showing all six
 2. A tool PR there adds the `--probe` flag `drv_parity.py` calls (the table above): the packaged binary, never an
    import by path.
 3. One bump PR here: the inputs, the changed files above, and the deletion of `pkgs/heavy-lock/`,
-   `scripts/test-heavy-lock.py` and `modules/core/work-locks.nix`. Its body carries `just drv-parity origin/main HEAD`
+   `scripts/test-heavy-lock.py` and `modules/core/work-locks.nix`. Its body carries `just parity origin/main HEAD`
    with no host moved, and it rewords every path pointer above, this page included. Plan A moves no host.
 
 **Cost.** Over 31 Oct to 30 Nov, 3 PRs touched heavy-lock (#549, #627, #871), and all 3 also touched a consumer

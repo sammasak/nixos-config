@@ -60,7 +60,7 @@ skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts
   removed. Builds (cargo, flake checks, VM tests, e2e) stay one at a time per host under the heavy lock. Until #1161
   lands, a push evaluation that fails on acer continues on msi (coordinator, 2 Dec 11:25 CET).
 - The #295 bar (stricter, for #295 PRs):
-  - every host's toplevel drvPath, all six, in the PR body for base and head (`just drv-parity origin/main HEAD`); a
+  - every host's toplevel drvPath, all six, in the PR body for base and head (`just parity origin/main HEAD`); a
     PR that moves a host names it and why and is deployed and checked;
   - every reviewer finding fixed or answered in the PR;
   - an independent 9/10 on the exact head, each of correctness, readability, simplicity, reusability and
