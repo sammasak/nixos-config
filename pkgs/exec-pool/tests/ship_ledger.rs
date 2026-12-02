@@ -43,7 +43,7 @@ impl Pg {
         let ok = Command::new("initdb")
             .args([
                 "-U",
-                "exec_pool",
+                "postgres",
                 "--auth=trust",
                 "--no-sync",
                 "-E",
@@ -72,21 +72,35 @@ impl Pg {
             server: Some(server),
         };
         let deadline = Instant::now() + Duration::from_secs(30);
-        while Client::connect(&pg.conninfo(), NoTls).is_err() {
+        while Client::connect(&pg.admin(), NoTls).is_err() {
             assert!(Instant::now() < deadline, "postgres did not start");
             thread::sleep(Duration::from_millis(50));
         }
-        pg.sql()
-            .batch_execute("CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN")
-            .unwrap();
+        let mut admin = pg.superuser();
+        for sql in [
+            "CREATE ROLE exec_pool LOGIN",
+            "CREATE DATABASE exec_pool OWNER exec_pool",
+            "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; CREATE ROLE exec_pool_shipper",
+            "GRANT exec_pool_submit TO exec_pool_shipper",
+        ] {
+            admin.batch_execute(sql).unwrap();
+        }
         pg
     }
 
     fn conninfo(&self) -> String {
         format!(
-            "host={} dbname=postgres user=exec_pool options='-c lock_timeout=5s'",
+            "host={} dbname=exec_pool user=exec_pool options='-c lock_timeout=5s'",
             self.root.display()
         )
+    }
+
+    fn admin(&self) -> String {
+        format!("host={} dbname=postgres user=postgres", self.root.display())
+    }
+
+    fn superuser(&self) -> Client {
+        Client::connect(&self.admin(), NoTls).unwrap()
     }
 
     fn migrated(&self) -> Store {
@@ -415,7 +429,11 @@ fn owed_deploys_and_switches_round_trip() {
         s.ship_switch(ShipStage::Posted).unwrap(),
         Some(Mode::DryRun)
     );
-    let mut shipper = pg.sql();
+    let mut shipper = Client::connect(
+        &pg.conninfo().replace("user=exec_pool ", "user=postgres "),
+        NoTls,
+    )
+    .unwrap();
     shipper
         .batch_execute(
             "SET ROLE exec_pool_shipper; SELECT count(*) FROM ship_tasks, attempts, inbox",
@@ -435,7 +453,7 @@ fn the_ship_migration_goes_down_and_up_again() {
         (5, 1, 1)
     );
     s.migrate_down().unwrap();
-    assert_eq!((pg.count(role), pg.count(trigger)), (0, 0));
+    assert_eq!((pg.count(role), pg.count(trigger)), (1, 0));
     s.migrate().unwrap();
     assert_eq!(
         (pg.count(tables), pg.count(role), pg.count(trigger)),
@@ -447,6 +465,30 @@ fn the_ship_migration_goes_down_and_up_again() {
         .unwrap()
         .get(0);
     assert_eq!(version, 32);
+}
+
+#[test]
+fn no_migration_creates_drops_or_grants_a_role() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let sql = std::fs::read_to_string(&path).unwrap().to_uppercase();
+        if [
+            "CREATE ROLE",
+            "DROP ROLE",
+            "ALTER ROLE",
+            "CREATE USER",
+            "GRANT EXEC_POOL_",
+            "REVOKE EXEC_POOL_",
+        ]
+        .iter()
+        .any(|s| sql.contains(s))
+        {
+            offenders.push(path);
+        }
+    }
+    assert_eq!(offenders, Vec::<PathBuf>::new());
 }
 
 #[test]

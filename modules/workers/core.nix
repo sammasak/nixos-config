@@ -50,6 +50,11 @@ let
   attachOpts = "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30";
   alertOn = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
   active = cfg.instances != { } || cfg.retired != [ ];
+  mounted = [
+    cfg.stateDir
+    "/nix/var/nix/profiles/per-container"
+    "/nix/var/nix/gcroots/per-container"
+  ];
   gid = config.users.groups.${group}.gid;
   owner =
     w:
@@ -796,7 +801,7 @@ in
     retired = mkOption {
       type = types.listOf nameType;
       default = [ ];
-      description = "Names whose home an activation moves to stateDir/.trash, deleted a week later, and whose profiles and GC roots it deletes. A name whose container still runs at that activation is skipped until the next one: a later switch or a boot.";
+      description = "Names whose home dev-environments-prepare moves to stateDir/.trash, deleted a week later, and whose profiles and GC roots it deletes. It runs at boot and when its script changes, so at the switch that retires a name, after that switch has stopped the name's container; a container still running then is skipped until its next run.";
     };
     agents = mkOption {
       type = types.attrsOf (types.submodule agentModule);
@@ -978,75 +983,86 @@ in
       };
 
       fileSystems = lib.mkIf active (
-        lib.genAttrs
-          [ cfg.stateDir "/nix/var/nix/profiles/per-container" "/nix/var/nix/gcroots/per-container" ]
-          (p: {
-            device = p;
-            fsType = "none";
-            options = [
-              "bind"
-              "nosuid"
-              "nodev"
-              "x-mount.mkdir"
-            ]
-            ++ lib.optional (p != cfg.stateDir) "noexec";
-          })
+        lib.genAttrs mounted (p: {
+          device = p;
+          fsType = "none";
+          options = [
+            "bind"
+            "nosuid"
+            "nodev"
+            "x-mount.mkdir"
+          ]
+          ++ lib.optional (p != cfg.stateDir) "noexec";
+        })
       );
 
-      system.activationScripts.devEnvironments = lib.mkIf active {
-        deps = [ "users" ];
-        text = ''
-          d=${lib.escapeShellArg cfg.stateDir}
-          [[ -d $d ]] && install -d -m 0700 "$d/.trash"
-          for n in ${lib.escapeShellArgs cfg.retired}; do
-            ${config.systemd.package}/bin/systemctl is-active --quiet "container@$n.service" && continue
-            ${trashOne}
-          done
-          # a refusal fails dev-environments-trash, which alerts, not the activation
-          ${lib.getExe trashSweep} "$d" || true
-          ${prepareDirs}
-        '';
-      };
+      systemd = {
+        services.dev-environments-prepare = lib.mkIf active {
+          description = "Retire the retired developer environments and prepare the declared ones' directories";
+          wantedBy = [ "multi-user.target" ];
+          onFailure = lib.optionals (cfg.instances != { }) alertOn;
+          unitConfig.RequiresMountsFor = mounted;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ProtectSystem = "strict";
+            ReadWritePaths = mounted;
+          };
+          script = ''
+            set +e
+            rc=0
+            trap rc=1 ERR
+            d=${lib.escapeShellArg cfg.stateDir}
+            [[ -d $d ]] && install -d -m 0700 "$d/.trash"
+            for n in ${lib.escapeShellArgs cfg.retired}; do
+              ${config.systemd.package}/bin/systemctl is-active --quiet "container@$n.service" && continue
+              ${trashOne}
+            done
+            ${prepareDirs}
+            exit "$rc"
+          '';
+        };
 
-      systemd.services.dev-environments-trash = lib.mkIf active {
-        description = "Delete the developer environments' homes trashed over a week ago";
-        onFailure = lib.optionals (cfg.instances != { }) alertOn;
-        unitConfig.ConditionPathExists = "${cfg.stateDir}/.trash";
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = lib.escapeShellArgs (
-            [
-              (lib.getExe trashSweep)
-              cfg.stateDir
-            ]
-            ++ lib.optional (cfg.records != null) (
-              lib.getExe (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
-            )
+        services.dev-environments-trash = lib.mkIf active {
+          description = "Delete the developer environments' homes trashed over a week ago";
+          onFailure = lib.optionals (cfg.instances != { }) alertOn;
+          unitConfig.ConditionPathExists = "${cfg.stateDir}/.trash";
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = lib.escapeShellArgs (
+              [
+                (lib.getExe trashSweep)
+                cfg.stateDir
+              ]
+              ++ lib.optional (cfg.records != null) (
+                lib.getExe (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
+              )
+            );
+            ProtectSystem = "strict";
+            ReadWritePaths = [ cfg.stateDir ];
+          }
+          // (
+            if cfg.records == null then
+              { PrivateNetwork = true; }
+            else
+              {
+                IPAddressDeny = "any";
+                IPAddressAllow = cfg.records.address;
+                StateDirectory = "dev-environments-trash";
+                StateDirectoryMode = "0700";
+                Environment = [
+                  "PLATFORM_LOKI_URL=${cfg.records.url}"
+                  "PLATFORM_RECORD_SPOOL=/var/lib/dev-environments-trash/platform-records"
+                ];
+              }
           );
-          ProtectSystem = "strict";
-          ReadWritePaths = [ cfg.stateDir ];
-        }
-        // (
-          if cfg.records == null then
-            { PrivateNetwork = true; }
-          else
-            {
-              IPAddressDeny = "any";
-              IPAddressAllow = cfg.records.address;
-              StateDirectory = "dev-environments-trash";
-              StateDirectoryMode = "0700";
-              Environment = [
-                "PLATFORM_LOKI_URL=${cfg.records.url}"
-                "PLATFORM_RECORD_SPOOL=/var/lib/dev-environments-trash/platform-records"
-              ];
-            }
-        );
-      };
-      systemd.timers.dev-environments-trash = lib.mkIf active {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = "daily";
-          Persistent = true;
+        };
+        timers.dev-environments-trash = lib.mkIf active {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "daily";
+            Persistent = true;
+          };
         };
       };
     }
@@ -1581,9 +1597,15 @@ in
           w:
           [
             (lib.nameValuePair "container@${w.name}" {
-              wants = lib.optional (surfaced w) "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
+              wants = [
+                "dev-environments-prepare.service"
+              ]
+              ++ lib.optional (surfaced w) "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
               requires = lib.optional guarded "dev-environments-firewall.service";
-              after = lib.optional guarded "dev-environments-firewall.service";
+              after = [
+                "dev-environments-prepare.service"
+              ]
+              ++ lib.optional guarded "dev-environments-firewall.service";
               reloadIfChanged = true;
               onFailure = alertOn;
               partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
