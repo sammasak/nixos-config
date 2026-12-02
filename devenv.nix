@@ -239,7 +239,7 @@ let
           cached=1
           echo "nixos-flake-check: flake show skipped: tree ''${began:0:12} passed it before under this nix (eval record; NIXOS_EVAL_RECORD=0 runs it)" >&2
         else
-          kinds=$(nix flake show --json --all-systems --no-write-lock-file | jq -c 'keys')
+          kinds=$(${lib.getExe flakeShow} | jq -c 'keys')
         fi
         [ "$kinds" = '${flakeKinds}' ] \
           || { echo "nixos-flake-check: flake outputs are $kinds: add the new kind to this step" >&2; exit 1; }
@@ -1195,10 +1195,36 @@ let
           done
         done
       '';
-  # the push's one evaluation: the flake check's nix flake show, import-from-derivation off, so an output that
-  # needs IFD fails the push (about 90 s, 3.9 GiB on acer; the light lane, as eval-only). No check's derivation is
-  # evaluated, each host's needs stylix's IFD, and nothing is built: a check failing only when built waits for the
-  # scheduled full gate on main (modules/homelab/scheduled-gate.nix) or a `just full-gate`.
+  flakeShow =
+    gate "nixos-flake-show"
+      (with pkgs; [
+        nix
+        jq
+        coreutils
+      ])
+      ''
+        dir=$(mktemp -d)
+        trap 'rm -rf "$dir"' EXIT
+        cp ${./scripts/flake-show-shard.nix} "$dir/flake.nix"
+        mkdir "$dir/out"
+        list=$(nix eval --json --no-write-lock-file .#checks --apply 'builtins.mapAttrs (_: builtins.attrNames)' \
+          | jq -c 'to_entries[] | .key as $system | .value[] | { $system, name: . }')
+        shards=(null)
+        [ -z "$list" ] || mapfile -t -O 1 shards <<<"$list"
+        for i in "''${!shards[@]}"; do
+          printf '%s\n' "''${shards[i]}" >"$dir/shard.json"
+          nix flake show --json --all-systems --no-write-lock-file --override-input target . "$dir" >"$dir/out/$i.json" || {
+            rc=$?
+            echo "nixos-flake-show: the flake show of ''${shards[i]} exited $rc" >&2
+            exit "$rc"
+          }
+        done
+        jq -s 'reduce .[] as $o ({}; . * $o)' "$dir"/out/*.json
+      '';
+  # the push's one evaluation: the flake check's flake show, import-from-derivation off, so an output that needs IFD fails
+  # the push (the light lane, as eval-only). flakeShow runs it one nix process per check, 4 GiB at most, not 7.5 in one
+  # (#1161). No check's derivation is evaluated, each host's needs stylix's IFD, and nothing is built: a check failing
+  # only when built waits for the scheduled full gate on main (modules/homelab/scheduled-gate.nix) or a `just full-gate`.
   pushEval =
     gate "nixos-push-eval"
       (with pkgs; [
@@ -1216,9 +1242,9 @@ let
         # the show's JSON to a file, not a pipe: the kill's 137 is nix's own status, not jq's on a cut-off stream
         out=$(mktemp)
         trap 'rm -f "$out"' EXIT
-        WORK_LOCKS_HELD=1 GC_FREE_SPACE_DIVISOR=16 "''${lock[@]}" nix flake show --json --all-systems --no-write-lock-file >"$out" || {
+        WORK_LOCKS_HELD=1 GC_FREE_SPACE_DIVISOR=16 "''${lock[@]}" ${lib.getExe flakeShow} >"$out" || {
           rc=$?
-          [ "$rc" -ne 137 ] || echo "nixos-push-eval: nix flake show was killed (SIGKILL) $SECONDS s into the push eval; in a pool slot that is the OOM killer at environments.slice, which all slots share, and this evaluation takes 4 to 6 GiB: push again when the other slots are idle" >&2
+          [ "$rc" -ne 137 ] || echo "nixos-push-eval: a nix flake show was killed (SIGKILL) $SECONDS s into the push eval; in a pool slot that is the OOM killer at environments.slice, which all slots share, and the largest check's process takes about 4 GiB: push again when the other slots are idle" >&2
           exit "$rc"
         }
         kinds=$(jq -c 'keys' "$out")

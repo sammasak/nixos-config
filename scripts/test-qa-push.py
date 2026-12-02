@@ -852,6 +852,7 @@ if fc:
             # every built check writes a gate-step record; this test reads only what is built. No eval record: the cwd
             # is this checkout (its own cases are below)
             body = body.replace("${lib.getExe record}", "true").replace("${lib.getExe evalRecord}", "false")
+            body = body.replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file")
             body = body.replace("${flakeKinds}", json.dumps(kinds, separators=(",", ":")))
             run = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True,
                                  env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}"})
@@ -873,8 +874,9 @@ if fc:
 # check's flake show is not run for a recorded tree, unless NIXOS_EVAL_RECORD=0, the checkout is dirty, or the record is
 # another tree's; recorded kinds that differ from flakeKinds still fail the step
 pe = re.search(r"\n  pushEval =\s+gate\s+\"nixos-push-eval\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
-check(pe is not None and fc is not None, "pushEval and flakeCheck found in devenv.nix")
-if pe and fc:
+fs = re.search(r"\n  flakeShow =\s+gate\s+\"nixos-flake-show\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
+check(pe is not None and fc is not None and fs is not None, "pushEval, flakeCheck and flakeShow found in devenv.nix")
+if pe and fc and fs:
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
         kinds = json.loads((ROOT / "scripts/flake-output-kinds.json").read_text())
@@ -888,7 +890,12 @@ if pe and fc:
             f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
             f"names = {{'nixosConfigurations': ['h1'], 'formatter': [], 'packages': [], 'checks': ['x86_64-linux'], 'checks.x86_64-linux': ['plain']}}\n"
             "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
-            f"if a[:2] == ['flake', 'show']: print(json.dumps({{k: 0 for k in os.environ.get('KINDS', ' '.join({kinds!r})).split()}})); sys.exit(int(os.environ.get('SHOW_RC', 0)))\n"
+            "if a[:1] == ['eval'] and 'builtins.mapAttrs (_: builtins.attrNames)' in a: print(json.dumps({'x86_64-linux': ['plain', 'big'], 'aarch64-linux': []})); sys.exit()\n"
+            "if a[:2] == ['flake', 'show'] and a[-3:-1] == ['target', '.']:\n"
+            "    s = json.load(open(os.path.join(a[-1], 'shard.json')))\n"
+            f"    ks = os.environ.get('KINDS', ' '.join({kinds!r})).split()\n"
+            "    print(json.dumps({k: 0 for k in ks if k != 'checks'} if s is None else {'checks': {s['system']: {s['name']: {'name': s['name']}}}}))\n"
+            "    sys.exit(int(os.environ.get('SHOW_RC', 0)) if os.environ.get('SHOW_FAIL') in (None, s and s['name']) else 0)\n"
             "if a[:1] == ['build'] and '--dry-run' not in a: sys.exit(int(os.environ.get('BUILD_RC', 0)))\n"
             "if '--expr' in a: print('x86_64-linux', end='')\n"
             "elif any('? driver' in x for x in a): print('[]')\n"
@@ -903,14 +910,18 @@ if pe and fc:
         for f in (t / "bin/nix", t / "bin/nix-store", t / "bin/uname", t / "record", evr):
             f.chmod(0o755)
         heavy = re.search(r'\n *gateHeavy = "([^"]*)";\n', src)
+        show = t / "flake-show"
+        show.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + textwrap.dedent(fs.group(1))
+                        .replace("${./scripts/flake-show-shard.nix}", str(ROOT / "scripts/flake-show-shard.nix")).replace("''$", "$"))
+        show.chmod(0o755)
 
         def body_of(m):
             return (textwrap.dedent(m.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "bin/uname"))
                     .replace("${gateHeavy}", heavy.group(1) if heavy else "").replace("${lib.getExe record}", str(t / "record"))
-                    .replace("${lib.getExe evalRecord}", str(evr)).replace("${flakeKinds}", json.dumps(kinds, separators=(",", ":")))
+                    .replace("${lib.getExe evalRecord}", str(evr)).replace("${lib.getExe flakeShow}", str(show)).replace("${flakeKinds}", json.dumps(kinds, separators=(",", ":")))
                     .replace("''$", "$"))
         bodies = {"push": body_of(pe), "flake": body_of(fc)}
-        left = {k: re.findall(r"\$\{(?:lib|pkgs|flakeKinds|gateHeavy)[^}]*\}", b) for k, b in bodies.items()}
+        left = {k: re.findall(r"\$\{(?:lib|pkgs|flakeKinds|gateHeavy|\./)[^}]*\}", b) for k, b in {**bodies, "show": show.read_text()}.items()}
         check(not any(left.values()), f"pushEval and flakeCheck have no Nix interpolation this test does not stub ({left})")
         pr = t / "repo"
         pr.mkdir()
@@ -935,7 +946,14 @@ if pe and fc:
         rc, showed, rec, err, _ = run_("push")
         check(rc == 0 and showed and rec == {"tree": ptree, "nix": NIXV, "flake_show": "ok", "flake_kinds": flake_kinds},
               f"PE a passing push eval on a clean tree records its flake show and output kinds ({rc}, {rec}, {err[-300:]!r})")
+        shows = [c for c in calls.read_text().splitlines() if c.startswith("flake show")]
+        check(len(shows) == 3 and all(c.startswith("flake show --json --all-systems --no-write-lock-file --override-input target . ") for c in shows),
+              f"PE each check is shown in a nix process of its own, the other outputs in one more, their merged kinds recorded ({shows})")
         rfile.unlink()
+        rc, showed, rec, err, _ = run_("push", SHOW_FAIL="big", SHOW_RC="137")
+        check(rc == 137 and rec is None and 'nixos-flake-show: the flake show of {"system":"x86_64-linux","name":"big"} exited 137' in err
+              and "nixos-push-eval: a nix flake show was killed (SIGKILL)" in err,
+              f"PE seeded: one check's process killed fails the push eval with its status, naming that check, and records nothing ({rc}, {rec}, {err[-400:]!r})")
         rc, showed, rec, err, _ = run_("push", SHOW_RC="1")
         check(rc != 0 and showed and rec is None, f"PE seeded: a failed push eval records nothing ({rc}, {rec})")
         (pr / "untracked").write_text("x\n")
