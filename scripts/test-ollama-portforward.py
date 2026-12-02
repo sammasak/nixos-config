@@ -1,5 +1,6 @@
-"""lenovo's ollama-portforward (nixos-config#84, docs/adr): ssh itself forwards acer's keyless Ollama listener, with
-keepalives that end a session whose far end is gone and Restart=always that brings it back; no wrapper probes it."""
+"""lenovo's ollama-portforward (docs/adr/0089-ssh-forward-without-a-probe.md): ssh itself forwards acer's keyless
+Ollama listener, with keepalives that end a session whose far end is gone and Restart=always that brings it back; no
+wrapper probes it."""
 import shlex
 
 import gate_probe
