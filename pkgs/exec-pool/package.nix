@@ -19,6 +19,7 @@ rustPlatform.buildRustPackage {
     root = ./.;
     fileset = lib.fileset.unions [
       ./Cargo.toml
+      ./agent-socket
       ./Cargo.lock
       ./clippy.toml
       ./migrations

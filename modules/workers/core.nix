@@ -20,6 +20,7 @@ let
   workLocks = "/run/work-locks";
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
   sessionMetrics = "/run/dev-env-sessions-metrics";
+  agentSocket = lib.trim (builtins.readFile ../../pkgs/exec-pool/agent-socket);
 
   multipliers = {
     "" = 1;
@@ -42,6 +43,13 @@ let
   keyAlias = "environments.${cfg.prefix}";
   uidBase = 1879048192;
   baseOf = w: uidBase + w.index * 65536;
+  idBase = w: toString (if w.rootInGuest then baseOf w else 0);
+  keygen =
+    dir:
+    ''[[ -e ${dir}/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "${dir}/ssh_host_ed25519_key"'';
+  attachOpts = "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30";
+  alertOn = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
+  active = cfg.instances != { } || cfg.retired != [ ];
   gid = config.users.groups.${group}.gid;
   owner =
     w:
@@ -195,7 +203,7 @@ let
       echo "dev-env: another prepare held its lock for 120 s; going on" >&2
     fi
     install -d -m 0700 -o ${user} -g ${group} "$d/.nix-cache"
-    [[ -e $d/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/ssh_host_ed25519_key"
+    ${keygen "$d"}
     kh=$(mktemp "$d/.known_hosts.XXXXXX") || echo "dev-env: cannot write a new $d/known_hosts; the old one stays" >&2
     echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$kh"
     ${lib.concatMapStrings (
@@ -206,9 +214,7 @@ let
       ''
         install -d -m 0700 "$d/${w.name}"
         if [[ ! -d $d/${w.name}/home ]]; then
-          echo ${
-            toString (if w.rootInGuest then baseOf w else 0)
-          } > "$d/${w.name}/.id-base.new" && chmod 0644 "$d/${w.name}/.id-base.new" && mv -f "$d/${w.name}/.id-base.new" "$d/${w.name}/.id-base"
+          echo ${idBase w} > "$d/${w.name}/.id-base.new" && chmod 0644 "$d/${w.name}/.id-base.new" && mv -f "$d/${w.name}/.id-base.new" "$d/${w.name}/.id-base"
           install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/home"
         fi
         # mkdir and chown -h: the guest owns ~/.cache, and install -d follows a symlink there and chmods and chowns its target
@@ -225,7 +231,7 @@ let
         [[ -d $d/${w.name}/nix-cache ]] || install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/nix-cache"
       ''
       + lib.optionalString w.rootInGuest ''
-        [[ -e $d/${w.name}/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/${w.name}/ssh_host_ed25519_key"
+        ${keygen "$d/${w.name}"}
         chown ${toString (baseOf w)}:${toString (baseOf w)} "$d/${w.name}/ssh_host_ed25519_key"
         echo "${aliasOf w} $(cut -d' ' -f1,2 "$d/${w.name}/ssh_host_ed25519_key.pub")" >> "$kh"
       ''
@@ -289,7 +295,7 @@ let
   boundOf =
     w: lib.filterAttrs (n: _: w.credentials == null || lib.elem n w.credentials) cfg.credentials;
   egressed = lib.filter (w: egressOf w != [ ]) running;
-  egressUsed = lib.filter (s: lib.any s.for instances) egressAll;
+  egressUsed = lib.filter (s: lib.any s.for running) egressAll;
   egressSecrets = lib.concatMap (
     s:
     lib.mapAttrsToList (n: path: {
@@ -389,21 +395,21 @@ let
             ${
               if w.agentDef == null then
                 ''
-                  exec ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"}
+                  exec ${ssh w attachOpts}
                 ''
               else
                 ''
                   cmd=${remote w false}
                   if [[ ''${2-} == continue ]]; then cmd=${remote w true}; fi
                   # Herdr detects the agent from the pane's foreground argv[0], so ssh is named after it
-                  exec -a ${w.agent} ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} "$cmd"
+                  exec -a ${w.agent} ${ssh w attachOpts} "$cmd"
                 ''
             } ;;
           turn)
             ${
               if w.sessionDock then
                 ''
-                  exec -a claude ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a /session/cur/home/.exec-pool-agent.sock -E -z -r winch"}
+                  exec -a claude ${ssh w attachOpts} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a ${agentSocket} -E -z -r winch"}
                 ''
               else
                 "exit 2"
@@ -814,6 +820,7 @@ in
       description = "The guest login shell the agent starts in.";
     };
     paths = mkOption {
+      type = types.attrsOf (types.either types.str (types.attrsOf types.str));
       internal = true;
       readOnly = true;
       default = {
@@ -970,7 +977,7 @@ in
         };
       };
 
-      fileSystems = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) (
+      fileSystems = lib.mkIf active (
         lib.genAttrs
           [ cfg.stateDir "/nix/var/nix/profiles/per-container" "/nix/var/nix/gcroots/per-container" ]
           (p: {
@@ -986,7 +993,7 @@ in
           })
       );
 
-      system.activationScripts.devEnvironments = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) {
+      system.activationScripts.devEnvironments = lib.mkIf active {
         deps = [ "users" ];
         text = ''
           d=${lib.escapeShellArg cfg.stateDir}
@@ -1001,9 +1008,9 @@ in
         '';
       };
 
-      systemd.services.dev-environments-trash = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) {
+      systemd.services.dev-environments-trash = lib.mkIf active {
         description = "Delete the developer environments' homes trashed over a week ago";
-        onFailure = lib.optional (cfg.instances != { } && cfg.alert != null) "dev-env-alert@%n.service";
+        onFailure = lib.optionals (cfg.instances != { }) alertOn;
         unitConfig.ConditionPathExists = "${cfg.stateDir}/.trash";
         serviceConfig = {
           Type = "oneshot";
@@ -1035,7 +1042,7 @@ in
             }
         );
       };
-      systemd.timers.dev-environments-trash = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) {
+      systemd.timers.dev-environments-trash = lib.mkIf active {
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnCalendar = "daily";
@@ -1044,7 +1051,7 @@ in
       };
     }
 
-    (lib.mkIf ((cfg.instances != { } || cfg.retired != [ ]) && cfg.records != null) {
+    (lib.mkIf (active && cfg.records != null) {
       systemd.services."dev-env-records@" = {
         description = "Ship developer environment %i's platform records to Loki";
         serviceConfig = recordsUnit [ "%i" ] "25s";
@@ -1578,7 +1585,7 @@ in
               requires = lib.optional guarded "dev-environments-firewall.service";
               after = lib.optional guarded "dev-environments-firewall.service";
               reloadIfChanged = true;
-              onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
+              onFailure = alertOn;
               partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
               startLimitIntervalSec = 600;
               startLimitBurst = 3;
@@ -1593,9 +1600,7 @@ in
                       for _ in {1..30}; do ${pkgs.gnugrep}/bin/grep -q ^nameserver /etc/resolv.conf && exit; ${pkgs.coreutils}/bin/sleep 1; done
                     ''}"
                   ++ [
-                    "${if w.sessionDock then freshOnToggle else idCheck} ${cfg.stateDir}/${w.name} ${
-                      toString (if w.rootInGuest then baseOf w else 0)
-                    }"
+                    "${if w.sessionDock then freshOnToggle else idCheck} ${cfg.stateDir}/${w.name} ${idBase w}"
                   ]
                 );
               };
@@ -1633,7 +1638,7 @@ in
                 ];
                 environment.XDG_RUNTIME_DIR = "/run/user/${toString cfg.uid}";
                 restartIfChanged = false;
-                onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
+                onFailure = alertOn;
                 serviceConfig = {
                   Type = "simple";
                   RemainAfterExit = true;
@@ -1704,7 +1709,7 @@ in
         dev-env-egress = {
           description = "Signs the environments' calls to the services of services.devEnvironments.egress";
           wantedBy = [ "multi-user.target" ];
-          onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
+          onFailure = alertOn;
           environment.HOME = cfg.paths.egress.private;
           serviceConfig = {
             ExecStart = "${pkgs.caddy}/bin/caddy run --adapter caddyfile --config ${caddyfile}";
