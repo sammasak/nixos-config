@@ -3785,7 +3785,7 @@ esac"#,
             }
             pg.sql()
                 .batch_execute(
-                    "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN",
+                    "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; CREATE ROLE exec_pool_shipper; GRANT exec_pool_submit TO exec_pool_shipper",
                 )
                 .unwrap();
             pg
