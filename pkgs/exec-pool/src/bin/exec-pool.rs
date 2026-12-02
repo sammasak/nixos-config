@@ -1896,7 +1896,8 @@ mod tests {
             pg.sql("exec_pool")
                 .unwrap()
                 .batch_execute(
-                    "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN",
+                    "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; \
+                     CREATE ROLE exec_pool_shipper NOLOGIN",
                 )
                 .unwrap();
             pg
