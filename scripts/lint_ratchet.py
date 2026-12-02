@@ -21,8 +21,9 @@ strings stripped) the names writeShellScript and writeShellApplication and the E
 tests/) is counted apart as python-test or shell-test and not held, except one renamed from a file that was not a
 test, and a .py or .sh file renamed to any other name fails. Limits: a quoted body (`eval '...'`, `sh -c '...'`) is
 one shell command, and a writer counts once per name, not per call; the allow file is read from the head, so its
-diff is what review checks. The totals split python and shell by top-level
-directory: scripts/ build tooling, pkgs/ and modules/ application code. An exception is a line of
+diff is what review checks. An allow line also fails when its path is gone, its ceiling is above the file's count, or
+at or below the count at the merge base: a ceiling ratchets down with the file. The totals split python and shell
+by top-level directory: scripts/ build tooling, pkgs/ and modules/ application code. An exception is a line of
 scripts/glue-ratchet.allow (the index's in the hook), tab-separated: path, category, the count it may reach, an issue
 (#N) or ADR (a docs/adr/ file) and the condition that retires it; a malformed line exits 2."""
 
@@ -312,6 +313,18 @@ def glue_check(files: list[str]) -> int:
         was = glue(old, blob(base, old)) if old else Counter()
         problems += [f"{path}: {cat} {n}, {was[cat]} at {base[:12]}" for cat, n in sorted(now.items())
                      if not cat.endswith("-test") and n > max(was[cat], allow.get((path, cat), 0))]
+    for (path, cat), ceiling in sorted(allow.items()):
+        present = (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
+                   if staged() else (ROOT / path).is_file())
+        if not present:
+            problems.append(f"{ALLOW}: {path} is gone, drop its line")
+            continue
+        now = glue(path, head_text(path))[cat]
+        then = glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0
+        if ceiling > now:
+            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} above its count {now}, lower it")
+        if ceiling <= then:
+            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
     if not files and not staged():
         totals: Counter = Counter()
         for path in git_lines(["ls-files", "-z"]):
@@ -324,7 +337,8 @@ def glue_check(files: list[str]) -> int:
     for line in problems:
         print(line, file=sys.stderr)
     if problems:
-        print(f"lint-ratchet glue: {len(problems)} problem(s)", file=sys.stderr)
+        print(f"lint-ratchet glue: {len(problems)} problem(s); reduce the file, or add a {ALLOW} line with its "
+              "count, issue or ADR and retirement", file=sys.stderr)
         return 1
     print(f"lint-ratchet glue: {len(scope)} changed file(s) checked against {base[:12]}")
     return 0

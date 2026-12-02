@@ -276,7 +276,16 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(r.returncode == 0, f"glue, an exception up to its count: {r.stderr}")
     allow.write_text("scripts/a.py\tpython\t2\t#1116\twhen a.py goes\n")
     r = glue()
-    expect(r.returncode == 1 and "python 3, 2 at" in r.stderr, f"glue, over the exception: {r.stderr}")
+    expect(r.returncode == 1 and "python 3, 2 at" in r.stderr and "at or below 2" in r.stderr
+           and "reduce the file, or add a" in r.stderr, f"glue, over the exception: {r.stderr}")
+    allow.write_text("scripts/a.py\tpython\t4\t#1116\twhen a.py goes\n")
+    r = glue()
+    expect(r.returncode == 1 and "ceiling 4 above its count 3" in r.stderr,
+           f"glue, a ceiling above the count: {r.stderr}")
+    allow.write_text("scripts/a.py\tpython\t3\t#1116\twhen a.py goes\nscripts/none.py\tpython\t3\t#1116\tx\n")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/none.py is gone" in r.stderr,
+           f"glue, an allow line whose path is gone: {r.stderr}")
     for bad in ("", "scripts/a.py\tpython\tthree\t#1116\tx\n", "scripts/a.py\tpython\t3\tx\ty\n",
                 "scripts/a.py\tpython\t3\t#1116\t \n", "scripts/a.py\tpython\t3\tdocs/adr/none.md\tx\n",
                 "scripts/a.py\tpython\t\u00b2\t#1116\tx\n", "scripts/a.py\tpython\t3\tdocs/adr/../w.nix\tx\n",

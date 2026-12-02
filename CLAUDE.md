@@ -271,7 +271,9 @@ each changed `.nix` file's statix and deadnix findings to its text at the merge 
 `nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: Python statements and shell commands in
 every `.py` and `.sh` file wherever it moves (tests counted apart, not held; totals per top-level directory), the
 `writeShellScript` and `writeShellApplication` names and inline-shell `Exec*` values in `.nix` files; an exception is
-a `scripts/glue-ratchet.allow` line with its count, issue or ADR and retirement, which review checks in its diff.
+a `scripts/glue-ratchet.allow` line with its count, issue or ADR and retirement; a ceiling must equal the file's count
+and sit above its count at the merge base, so it ratchets down with the file.
+The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
 A test renamed from a non-test stays held, and a rename to any other extension fails; its limits are in the docstring.
 
 `just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
