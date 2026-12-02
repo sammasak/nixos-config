@@ -1731,9 +1731,10 @@ mod tests {
 
     fn ship_parse(a: &[&str]) -> Result<Ship<'static>, String> {
         let a: &'static Args = Box::leak(Box::new(args(a)));
-        let now: ZonedDateTime = "2026-12-02T08:00:00+01:00[Europe/Stockholm]"
-            .parse()
-            .unwrap();
+        let now = "2026-12-02T07:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(1)));
         ship_cmd(a, &now).map_err(|e| match e {
             Fail::Usage(m) => format!("usage: {m}"),
             _ => "not a usage error".to_owned(),
