@@ -25,8 +25,11 @@ absolute, holds `..` or NUL, does not deserialise. `validate()` then rejects, pe
 empty (for a task also an empty `argv`), a task capability outside the granted set, and an attempt whose placement
 disagrees with its status (required while leased, running or checkpointing, absent while queued or waiting). Every
 record rejects unknown fields, so no token, secret or credential can ride along: a task names a `credential_class`
-the host resolves. `TaskSpec::fits` admits a slot only when it is idle, offers the task's agent and capabilities and equals
-every pin the task sets (`runner_version`, `nix_closure_digest`, `agent_version`, `skill_revision`, reserved for #657).
+the host resolves. `TaskSpec::fits` admits a slot only when it is idle, offers the task's agent and capabilities, is
+reserved for nothing or for a capability the task requires (`SlotReserved` otherwise), and equals every pin the task
+sets (`runner_version`, `nix_closure_digest`, `agent_version`, `skill_revision`, reserved for #657). A slot's optional
+`reserved` must be non-empty and among its own capabilities; a runner that sends none (one from before it) is
+unreserved.
 `CheckpointRef` names where a parked session's work is on its remote: `uri` the repository and full ref name, `digest`
 the commit (`absent` before anything was pushed) and `generation` the lease epoch that parked it. It names no host.
 
@@ -308,6 +311,7 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 | `slots` | 0 | slots `pool1..poolN` |
 | `slot.memory`, `slot.cpu` | `"2G"`, 2 | each slot's reserve |
 | `light.slots`, `light.memory`, `light.cpu`, `light.cpuQuota` | 0, `"1G"`, 1, `"200%"` | the last `light.slots` slots reserve less and get a CPUQuota ceiling |
+| `light.reservedFor` | null | a capability of `capabilities` the light slots are reserved for: they claim only tasks requiring it (`reserved` in their slot JSON); other slots offering it still claim those too |
 | `repos` | the owner's repositories | what the GitHub sidecar signs for a slot: fetch, push (branch and snapshot ref), gh |
 | `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions run claude |
 | `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
@@ -318,7 +322,7 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 
 Refused at evaluation: `queue` in `roles` without `exec-pool.nix` imported, or that module without it; a runner with
 no slots or no agents; a runner with the local queue and a `queueListener`, or without both; `remoteRunners` without
-the queue; `roles` without `enable`; a slot name another instance uses. A slot holds no credential and no root. The
+the queue; `light.reservedFor` without light slots or outside `capabilities`; `roles` without `enable`; a slot name another instance uses. A slot holds no credential and no root. The
 agent CLIs are the workers' guest packages (`modules/workers/default.nix`), not pool options. A host with the queue and
 three slots, and one with four slots claiming from it:
 

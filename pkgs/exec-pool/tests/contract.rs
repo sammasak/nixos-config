@@ -50,6 +50,7 @@ fn slot() -> Slot {
             nix_closure_digest: Some("sha256-closure-a".to_owned()),
             ..Pins::default()
         },
+        reserved: None,
     }
 }
 
@@ -373,6 +374,73 @@ fn incompatible_agent_or_closure_digest() {
     let mut busy = slot();
     busy.state = SlotState::Draining;
     assert!(matches!(task().fits(&busy), Err(Error::SlotNotIdle { .. })));
+}
+
+fn caps(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|&n| n.to_owned()).collect()
+}
+
+#[test]
+fn a_reserved_slot_takes_only_tasks_requiring_its_capability() {
+    let mut review = slot();
+    review.capabilities = caps(&["review", "github"]);
+    review.reserved = Some("review".to_owned());
+    let mut t = task();
+    t.capabilities = caps(&["review"]);
+    assert_eq!(t.fits(&review), Ok(()));
+    t.capabilities = caps(&["review", "github"]);
+    assert_eq!(t.fits(&review), Ok(()));
+    t.capabilities = BTreeSet::new();
+    assert_eq!(
+        t.fits(&review),
+        Err(Error::SlotReserved {
+            slot: "s0".to_owned(),
+            capability: "review".to_owned(),
+        })
+    );
+    t.capabilities = caps(&["github"]);
+    assert!(matches!(t.fits(&review), Err(Error::SlotReserved { .. })));
+
+    let mut open = review;
+    open.reserved = None;
+    t.capabilities = caps(&["review"]);
+    assert_eq!(t.fits(&open), Ok(()));
+    open.capabilities = caps(&["github"]);
+    assert_eq!(
+        t.fits(&open),
+        Err(Error::SlotCapability {
+            slot: "s0".to_owned(),
+            capability: "review".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn slot_reserved_is_optional_non_empty_and_offered() {
+    let mut s = serde_json::to_value(slot()).unwrap();
+    assert!(s.get("reserved").is_none());
+    assert_eq!(Slot::parse(&s.to_string()).unwrap().reserved, None);
+
+    s["capabilities"] = json!(["review"]);
+    s["reserved"] = json!("review");
+    let parsed = Slot::parse(&s.to_string()).unwrap();
+    assert_eq!(parsed.reserved.as_deref(), Some("review"));
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), s);
+
+    s["reserved"] = json!("");
+    assert_eq!(Slot::parse(&s.to_string()), Err(Error::Empty("reserved")));
+    s["reserved"] = json!("github");
+    assert_eq!(
+        Slot::parse(&s.to_string()),
+        Err(Error::SlotCapability {
+            slot: "s0".to_owned(),
+            capability: "github".to_owned(),
+        })
+    );
+    s["reserved"] = json!(7);
+    assert!(matches!(Slot::parse(&s.to_string()), Err(Error::Json(_))));
+    s["reserved"] = Value::Null;
+    assert_eq!(Slot::parse(&s.to_string()).unwrap().reserved, None);
 }
 
 #[test]
