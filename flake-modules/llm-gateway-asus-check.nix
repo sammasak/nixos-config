@@ -1,5 +1,5 @@
 # asus as acer's gateway provider: off, the deployed config is the base file's alone (the same store path); on, as
-# acer has it, its two tier-3 providers (Paddock, then Ollama) before msi; and each wrong fact (modules/homelab/llm-gateway-asus.nix) fails its own assertion.
+# acer has it, its two tier-3 providers (Paddock, then Ollama) before msi; each wrong fact (modules/homelab/llm-gateway-asus.nix) fails its own assertion, and so does homelab.paddock moving on asus without the gateway and Pi.
 { config, lib, ... }:
 let
   host = config.flake.nixosConfigurations.acer-swift;
@@ -83,6 +83,28 @@ let
     start-requires-asus = "must not require";
     start-probes-asus = "must not require";
   };
+  asus = config.flake.nixosConfigurations.asus-b460m;
+  asusFailing =
+    module:
+    map (a: a.message) (
+      lib.filter (a: !a.assertion) (asus.extendModules { modules = [ module ]; }).config.assertions
+    );
+  paddockSeeds = {
+    batch-without-gateway = {
+      homelab.paddock.maxBatch = 4;
+    };
+    context-without-gateway = {
+      homelab.paddock.contextLength = 16384;
+    };
+  };
+  paddockExpect = {
+    batch-without-gateway = [ "asus-paddock's max_concurrency" ];
+    context-without-gateway = [
+      "asus-paddock's context_window"
+      "Pi's `local` contextWindow"
+    ];
+  };
+  paddockFails = lib.mapAttrs (_: asusFailing) paddockSeeds;
   onCatalog = builtins.fromTOML (facts.fragment + rendered);
   tier3 = map (m: m.provider) (lib.filter (m: m.tier == 3) onCatalog.models);
 in
@@ -120,9 +142,25 @@ in
       lib.assertMsg (lib.any (lib.hasInfix expect.${n}) (failing seeds.${n}))
         "llm-gateway-asus: seed ${n} does not fail on \"${expect.${n}}\" (${toString (failing seeds.${n})})"
     ) (lib.attrNames seeds);
+    assert lib.assertMsg (
+      asusFailing { } == [ ]
+    ) "asus fails its own assertions: ${toString (asusFailing { })}";
+    assert lib.assertMsg (
+      lib.attrNames paddockSeeds == lib.attrNames paddockExpect
+    ) "llm-gateway-asus: a paddock seed without its expected failures";
+    assert lib.all (
+      n:
+      lib.assertMsg
+        (
+          lib.length paddockFails.${n} == lib.length paddockExpect.${n}
+          && lib.all (e: lib.any (lib.hasInfix e) paddockFails.${n}) paddockExpect.${n}
+        )
+        "llm-gateway-asus: paddock seed ${n} does not fail exactly on ${toString paddockExpect.${n}} (${toString paddockFails.${n}})"
+    ) (lib.attrNames paddockSeeds);
     pkgs.writeText "llm-gateway-asus" (
       builtins.toJSON {
         seeds = lib.mapAttrs (_: failing) seeds;
+        inherit paddockFails;
         inherit tier3;
       }
     );

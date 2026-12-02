@@ -20,8 +20,8 @@ drop_fields = ["reasoning_effort", "reasoning"]
 health_url = "http://@asus@:11434/api/tags"
 
 # Paddock on asus (modules/homelab/paddock.nix, sam.fleet.listeners.paddock-asus):
-# Qwen3.6-35B-A3B with its experts pinned in RAM, 27-30 tok/s decode, one
-# sequence at a time. While it runs it holds the GPU, and asus's Ollama serves
+# Qwen3.6-35B-A3B with its experts pinned in RAM, 27-30 tok/s decode, as many
+# sequences at once as max_concurrency (homelab.paddock.maxBatch, asserted). While it runs it holds the GPU, and asus's Ollama serves
 # on the CPU. Its health probe holds it unreachable while it is stopped or asus
 # is off, and `local` falls to Ollama's model below.
 [[providers]]

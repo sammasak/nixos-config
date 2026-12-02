@@ -43,12 +43,25 @@ let
       systemctl --user --machine=${username}@ stop paddock-serve.service
     fi
   '';
+  gateway = builtins.fromTOML (builtins.readFile ./llm-gateway-asus.toml);
+  gatewayProvider = lib.findFirst (p: p.name or null == "asus-paddock") { } (
+    gateway.providers or [ ]
+  );
+  gatewayWindows = map (m: m.context_window or null) (
+    lib.filter (m: m.provider or null == "asus-paddock") (gateway.models or [ ])
+  );
+  piLocal =
+    lib.findFirst (m: m.id == "local") { }
+      (import ../programs/cli/pi/homelab-provider.nix {
+        baseUrl = "";
+        apiKey = "";
+      }).models;
   settings = (pkgs.formats.toml { }).generate "paddock.toml" {
     host = config.sam.fleet.hosts.${host}.address;
     inherit (listener) port;
     inherit (cfg) model;
     max_ctx = cfg.contextLength;
-    max_batch = 1;
+    max_batch = cfg.maxBatch;
     no_auth = true;
     vram_budget = 7500;
     # the default 8192-row chunk's scratch leaves the 8 GB card no VRAM for the expert slot cache
@@ -72,7 +85,12 @@ in
     contextLength = lib.mkOption {
       type = lib.types.ints.positive;
       default = 32768;
-      description = "max_ctx. 32768 is what fits the 8 GB card with the pinned experts (14 slots a layer); llm-gateway-asus.toml's context_window must match it.";
+      description = "max_ctx. 32768 is what fits the 8 GB card with the pinned experts (14 slots a layer); llm-gateway-asus.toml's asus-paddock context_window and Pi's `local` contextWindow (modules/programs/cli/pi/homelab-provider.nix) must equal it (asserted).";
+    };
+    maxBatch = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+      description = "max_batch, the sequences Paddock decodes at once; llm-gateway-asus.toml's asus-paddock max_concurrency must equal it (asserted). A larger batch shares the card's KV cache, so lower contextLength with it.";
     };
   };
 
@@ -179,6 +197,22 @@ in
       {
         assertion = lib.all (i: i == "lo") config.networking.firewall.trustedInterfaces;
         message = "modules/homelab/paddock.nix: a trusted interface bypasses the firewall and reaches Paddock, which serves with no key; trust only loopback.";
+      }
+      {
+        assertion = gatewayProvider.max_concurrency or null == cfg.maxBatch;
+        message = "modules/homelab/llm-gateway-asus.toml: asus-paddock's max_concurrency (${
+          toString (gatewayProvider.max_concurrency or "none")
+        }) must equal homelab.paddock.maxBatch (${toString cfg.maxBatch}) on ${host}: the gateway sends Paddock as many requests as it batches.";
+      }
+      {
+        assertion = gatewayWindows != [ ] && lib.all (w: w == cfg.contextLength) gatewayWindows;
+        message = "modules/homelab/llm-gateway-asus.toml: asus-paddock's context_window (${toString gatewayWindows}) must equal homelab.paddock.contextLength (${toString cfg.contextLength}) on ${host}.";
+      }
+      {
+        assertion = piLocal.contextWindow or null == cfg.contextLength;
+        message = "modules/programs/cli/pi/homelab-provider.nix: Pi's `local` contextWindow (${
+          toString (piLocal.contextWindow or "none")
+        }) must equal homelab.paddock.contextLength (${toString cfg.contextLength}) on ${host}.";
       }
     ];
   };

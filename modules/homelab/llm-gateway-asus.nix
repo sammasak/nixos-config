@@ -55,11 +55,14 @@ in
   {
     assertion =
       lib.length providers == 2
-      && lib.all (q: q.kind or null == "ollama" && q.max_concurrency or null == 1) [
+      && lib.all (q: q.kind or null == "ollama") [
         p
         paddock
-      ];
-    message = "${where}: two providers, asus (Ollama) and asus-paddock, of kind ollama (no key, self-hosted) with max_concurrency = 1: each serves one request slot.";
+      ]
+      && p.max_concurrency or null == 1
+      && lib.isInt (paddock.max_concurrency or null)
+      && paddock.max_concurrency >= 1;
+    message = "${where}: two providers, asus (Ollama) and asus-paddock, of kind ollama (no key, self-hosted); asus with max_concurrency = 1, one request slot, and asus-paddock with homelab.paddock.maxBatch's (modules/homelab/paddock.nix asserts it on asus).";
   }
   {
     assertion = p.base_url or null == url "/v1" && p.health_url or null == url "/api/tags";
