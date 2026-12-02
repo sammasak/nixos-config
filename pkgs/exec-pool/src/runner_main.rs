@@ -8,7 +8,8 @@
 //! reports, or a lease it finds lost, writes the cancel marker the helper stops at. A runner that dies renews nothing,
 //! and the lease expires. A reset that fails quarantines the slot, in the queue too, until an operator removes the
 //! marker. With `EXEC_POOL_OFF_TIMER` it claims only while `EXEC_POOL_CLAIM_SECS` from now ends before that timer
-//! powers the host off, and `EXEC_POOL_DRAIN_SECS` before it stops the running attempt (the drain). A host's drain
+//! powers the host off, and `EXEC_POOL_DRAIN_SECS` before it stops the running attempt (the drain); with
+//! `EXEC_POOL_OPEN_TIMER` too, it claims only between that timer and the off timer, its claim window. A host's drain
 //! request ([`DRAIN_REQUEST`], a deploy's) stops claims too and parks a running session turn the same way, while a
 //! one-shot run goes on: the deploy rides it through, its restarted runner adopting it. While the host's scheduled gate
 //! holds [`GATE_MARK`], only the host's first [`GATE_SLOTS`] slots claim, and a run step's time limit, a one-shot
@@ -44,6 +45,7 @@ use exec_pool::runner::{
     TurnHint, TurnSettle, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back,
     holds_tree, oom_victims, parks_undelivered, read_bytes, read_regular, read_regular_up_to,
     receipt, relink, remote_head, session_checkpoint, tail, tree_check, while_unavailable,
+    window_open,
 };
 use exec_pool::snapshot::{self, Git, Plan, Resume, landed, listed, plan};
 use exec_pool::task_result::TaskResult;
@@ -99,8 +101,7 @@ const GATE_MARK: &str = "/run/work-locks/scheduled-gate.lock";
 /// A cap, not a CPU weight: a long gate is long for its uncached builds with cores idle, which a weight does not shorten.
 const GATE_SLOTS: usize = 3;
 
-/// Whether `hold_secs` from now ends before `timer` fires, as [`claim_fits`] reads its `systemctl show`.
-fn fits(timer: &str, hold_secs: u32) -> Result<bool, String> {
+fn show_timer(timer: &str) -> Result<String, String> {
     Command::new("systemctl")
         .args(["show", "-p", "LoadState", "-p", "NextElapseUSecRealtime"])
         .args(["--timestamp=unix", timer])
@@ -108,12 +109,16 @@ fn fits(timer: &str, hold_secs: u32) -> Result<bool, String> {
         .output()
         .map_err(|e| format!("systemctl: {e}"))
         .and_then(|o| String::from_utf8(o.stdout).map_err(|e| e.to_string()))
-        .and_then(|show| {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|e| e.to_string())?;
-            claim_fits(now.as_secs(), hold_secs, &show)
-        })
+}
+
+/// Whether `hold_secs` from now ends before `timer` fires, as [`claim_fits`] reads its `systemctl show`.
+fn fits(timer: &str, hold_secs: u32) -> Result<bool, String> {
+    show_timer(timer).and_then(|show| {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?;
+        claim_fits(now.as_secs(), hold_secs, &show)
+    })
 }
 
 fn var(name: &str) -> Result<String, String> {
@@ -215,6 +220,7 @@ struct Runner {
     /// The host's scheduled poweroff timer, how long before it claims stop, and how long before it a running attempt
     /// is drained.
     off_timer: Option<(String, u32, u32)>,
+    open_timer: Option<String>,
     /// How long an idle session agent stays in its pane, and how long while work waits for a slot.
     grace_secs: (u64, u64),
     /// The slot's declared settings (`EXEC_POOL_ARM`), recorded with each turn it parks.
@@ -251,6 +257,7 @@ impl Runner {
                 }
                 Err(_) => None,
             },
+            open_timer: std::env::var("EXEC_POOL_OPEN_TIMER").ok(),
             grace_secs: (
                 var("EXEC_POOL_IDLE_GRACE_SECS")?
                     .parse()
@@ -368,15 +375,23 @@ impl Runner {
 
     /// Whether to claim now: not while the host's drain request holds, nor while the scheduled gate runs and this slot
     /// is not among the host's first [`GATE_SLOTS`]; then always without an off timer, else only for a lease that ends
-    /// before it fires. Logs a change, not every poll.
+    /// before it fires, and with an open timer only inside the claim window. Logs a change, not every poll.
     fn claims_open(&self, paused: &mut bool) -> bool {
         let (open, why, error) = if self.drain_requested() {
             (false, "drain_requested", None)
         } else if gate_holds(&self.gate_mark) && !self.among_gate_slots() {
             (false, "scheduled_gate", None)
         } else if let Some((timer, hold, _)) = &self.off_timer {
-            let fits = fits(timer, *hold);
-            (fits.as_ref().is_ok_and(|f| *f), "off_timer", fits.err())
+            let fits = fits(timer, *hold).and_then(|f| match &self.open_timer {
+                Some(open) if f => window_open(&show_timer(timer)?, &show_timer(open)?),
+                _ => Ok(f),
+            });
+            let why = if self.open_timer.is_some() {
+                "claim_window"
+            } else {
+                "off_timer"
+            };
+            (fits.as_ref().is_ok_and(|f| *f), why, fits.err())
         } else {
             (true, "", None)
         };
@@ -3421,6 +3436,7 @@ mod tests {
                 exec_dir: tmp.join("exec"),
                 quarantine: tmp.join(format!("{id}.quarantined")),
                 off_timer: None,
+                open_timer: None,
                 grace_secs: (GRACE_SECS, GRACE_SECS),
                 arm: None,
                 gate_mark: mark.clone(),
@@ -3803,6 +3819,10 @@ esac"#,
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one session and one slot turn, built and stepped in order: split, each half would need the other's state"
+    )]
     fn a_heartbeat_of_a_running_turn_queues_a_due_waiting_until_session() {
         let pg = Pg::new("tick");
         let mut store = Store::open(&pg.conninfo()).unwrap();
@@ -3883,6 +3903,7 @@ esac"#,
             exec_dir: tmp.join("exec"),
             quarantine: tmp.join("pool9.quarantined"),
             off_timer: None,
+            open_timer: None,
             grace_secs: (GRACE_SECS, GRACE_SECS),
             arm: None,
             gate_mark: tmp.join("scheduled-gate.lock"),
@@ -3958,6 +3979,7 @@ esac"#,
             exec_dir: tmp.join("exec"),
             quarantine: tmp.join("pool8.quarantined"),
             off_timer: None,
+            open_timer: None,
             grace_secs: (GRACE_SECS, GRACE_SECS),
             arm: None,
             gate_mark: tmp.join("scheduled-gate.lock"),

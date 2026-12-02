@@ -45,7 +45,7 @@
      "target_changed": {"date": "2026-11-19", "reason": "starting value from the owner-approved measurement plan (19 Nov); no baseline reading yet"}},
     {"id": "eval-time-closure", "area": "A", "state": "new",
      "question": "Is the config getting slower or bigger?",
-     "source": "`metrics/history.jsonl` (bench), not in Prometheus or Loki yet",
+     "source": "new: per-host `eval_seconds` of the flake check's `deploy-activate-<host>` `gate-step` records; closure size has no writer yet",
      "query": null,
      "backend": null, "threshold": null, "fresh": null,
      "panels": [],

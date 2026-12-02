@@ -453,8 +453,8 @@ def site_wrong(site, upstream, cases, to="http://127.0.0.1:1"):
             proc.wait(5)
 
 
-# msi's slots reach GitHub through acer's sidecar (sam.fleet.listeners.github-egress): msi's proxy forwards and holds no
-# token, acer's serves the listener with its own slots' list and refusals, to msi's address alone
+# msi's and lenovo's slots reach GitHub through acer's sidecar (sam.fleet.listeners.github-egress): msi's proxy forwards and holds no
+# token, acer's serves the listener with its own slots' list and refusals, to those hosts' addresses alone
 FORWARD = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
@@ -465,7 +465,9 @@ in {
   listener = { inherit (msi.sam.fleet.listeners.github-egress) host port from url; };
   msi = { caddy = caddy msi; creds = msi.systemd.services.dev-env-egress.serviceConfig.LoadCredential; paths = builtins.attrNames msi.systemd.paths;
           filtered = msi.systemd.services ? exec-pool-push-filter; slots = msi.homelab.execPool.slots; };
-  acer = { caddy = caddy acer; repos = acer.homelab.execPool.repos; msiAddress = acer.sam.fleet.hosts.msi-ms7758.address;
+  fleetSlots = msi.homelab.execPool.slots + flake.nixosConfigurations.lenovo.config.homelab.execPool.slots;
+  acer = { caddy = caddy acer; repos = acer.homelab.execPool.repos;
+           fromAddresses = toString (builtins.concatMap (h: [ acer.sam.fleet.hosts.${h}.address ] ++ acer.sam.fleet.hosts.${h}.extraAddresses) acer.sam.fleet.listeners.github-egress.from);
            filter = let sc = acer.systemd.services.exec-pool-push-filter.serviceConfig; in {
              inherit (sc) User PrivateNetwork RestrictAddressFamilies;
              slots = builtins.fromJSON (builtins.readFile (builtins.elemAt (flake.inputs.nixpkgs.lib.splitString " " sc.ExecStart) 3));
@@ -484,26 +486,26 @@ def check_github_forward():
     l, msi, acer = got.get("listener", {}), got.get("msi", {}), got.get("acer", {})
     sites = sites_of(msi.get("caddy", ""))
     slots = [sites.get(f"bind unix//run/dev-env-egress/pool{n}/github.sock", "") for n in (1, 2)]
-    check(l.get("host") == "acer-swift" and l.get("from") == ["msi-ms7758"]
+    check(l.get("host") == "acer-swift" and l.get("from") == ["lenovo-21CB001PMX", "msi-ms7758"]
           and all(f"reverse_proxy {l.get('url')} {{" in s and "Authorization" not in s for s in slots)
           and not any("gh-hosts" in c for c in msi.get("creds", [])) and "dev-env-egress-gh" not in msi.get("paths", []),
           f"msi's slots forward GitHub to acer's {l.get('url')}, and msi's proxy loads no GitHub token ({slots}, {msi.get('creds')})")
     site = next((b for b in acer.get("caddy", "").split("\nhttp://:")[1:] if b.startswith(f"{l.get('port')} {{")), "")
     repos = "(?i:" + "|".join(r.replace(".", "\\.") for r in acer.get("repos", [])) + ")"
     graphql = "@graphql {\n  path /graphql\n  method POST\n}\nhandle @graphql {\n  reverse_proxy unix//run/exec-pool-push-filter/filter.sock {\n    header_up X-Pool-Slot .fleet\n"
-    check(f"@outside not remote_ip {acer.get('msiAddress')}\n" in site and f"path_regexp ^/{repos}(\\.git)?/" in site
+    check(acer.get("fromAddresses") and f"@outside not remote_ip {acer.get('fromAddresses')}\n" in site and f"path_regexp ^/{repos}(\\.git)?/" in site
           and re.sub(r"\n\s*", "\n", site).count("/graphql") == 1 and re.sub(r"\n\s*", "\n", graphql).strip() in re.sub(r"\n\s*", "\n", site),
-          f"acer serves :{l.get('port')} to msi's address alone, for its own slots' repositories, GraphQL only through the filter ({site[:300]!r})")
+          f"acer serves :{l.get('port')} to msi's and lenovo's addresses alone, for its own slots' repositories, GraphQL only through the filter ({site[:300]!r})")
     # the site as a socket's would be: its first two lines a site header and a bind, as site_wrong drops them; the
     # filter's socket a temp path nothing serves, so a GraphQL POST is a 502, never GitHub's
     body = "http:// {\n  bind x\n" + site.split("\n", 1)[1] if site else ""
     body = body.replace("unix//run/exec-pool-push-filter/filter.sock", "unix//nonexistent/filter.sock")
     shut = site_wrong(body, r"https://(api\.)?github\.com", [("GET", "/sammasak/nixos-config/info/refs?service=git-receive-pack", False)])
-    opened = site_wrong(body.replace(f"remote_ip {acer.get('msiAddress')}", "remote_ip 127.0.0.1").replace(repos, "(?i:o/r\\.s)"),
+    opened = site_wrong(body.replace(f"remote_ip {acer.get('fromAddresses')}", "remote_ip 127.0.0.1").replace(repos, "(?i:o/r\\.s)"),
                         r"https://(api\.)?github\.com",
                         [c for c in GITHUB_CASES if c[1] != "/graphql"] + [("POST", "/graphql", 502), ("GET", "/graphql", False)])
     check(shut == [] and opened == [], f"acer's listener refuses any other address, and from msi's lets through what a slot's own site does ({'no caddy on PATH' if shut is None else shut + (opened or [])})")
-    check_push_filter(acer, msi, l.get("url"))
+    check_push_filter(acer, msi, l.get("url"), got.get("fleetSlots"))
 
 
 # acer's and msi's slots push only their task's refs (homelab.execPool.ownRefsOnly): each slot site sends every
@@ -513,16 +515,16 @@ RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-confi
 PULLS = ["/repos/sammasak/nixos-config/pulls", "/REPOS/sammasak/nixos-config/PULLS/", "/repos/SAMMASAK/skills/pulls"]
 
 
-def check_push_filter(acer, msi, forward):
+def check_push_filter(acer, msi, forward, fleet_slots):
     f = acer.get("filter", {})
     slots = f.get("slots", {})
     fleet = slots.pop(".fleet", None)
     check(slots and all(v == {"manifest": f"/run/exec-pool-runner/{n}/manifest.json", "repos": acer.get("repos")} for n, v in slots.items())
-          and fleet == {"manifest": None, "repos": acer.get("repos"), "slots": msi.get("slots")} and msi.get("slots", 0) > 0
+          and fleet == {"manifest": None, "repos": acer.get("repos"), "slots": fleet_slots} and (fleet_slots or 0) > msi.get("slots", 0) > 0
           and f.get("User") == acer.get("egressUser") and f.get("PrivateNetwork") is True and f.get("RestrictAddressFamilies") == ["AF_UNIX"]
           and msi.get("filtered") is True,
           f"acer's filter reads each slot's runner manifest and repositories, and the fleet's with none, its read budget "
-          f"msi's {msi.get('slots')} slots', as the proxy's user with no network; msi runs one too ({f})")
+          f"msi's and lenovo's {fleet_slots} slots', as the proxy's user with no network; msi runs one too ({f})")
     d = "/run/exec-pool-push-filter-metrics"
     check(f.get("textfile") == f"{d}/push-filter.prom" and f.get("ReadWritePaths") == [f"-{d}"]
           and f"--collector.textfile.directory={d}" in f.get("exporter", []),
@@ -1623,7 +1625,7 @@ in {
   msiSlots = map (n: (builtins.fromJSON msi.systemd.services."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).agents) (slots 4);
   capabilities = { acer = caps acer; msi = caps msi; noMonitoring = caps (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.monitoring = flake.inputs.nixpkgs.lib.mkForce false; } ]; }).config; };
   # a runner hostname that cannot be a capability name fails its host's evaluation
-  badHost = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*host-<hostName>.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { networking.hostName = flake.inputs.nixpkgs.lib.mkForce "Msi-MS7758"; } ]; }).config.assertions);
+  badHost = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*host-<hostName>.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { networking.hostName = flake.inputs.nixpkgs.lib.mkForce "Msi_MS7758"; } ]; }).config.assertions);
   limits = { acer = limits acer 4; msi = limits msi 4; };
   namedLimit = { inherit (named) StartLimitIntervalSec StartLimitBurst; };
   # acer's light pool4 beside pool3, and the slice that holds both
@@ -1715,6 +1717,68 @@ def check_runner():
               f"{host} {what}, and its helper commits as the owner's git identity ({ {k: v for k, v in p.items() if k != 'git'} }, { {k: v for k, v in git.items() if 'GIT_' in k} })")
 
     check_reset_scan(got)
+
+
+LENOVO = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  lib = flake.inputs.nixpkgs.lib;
+  lenovo = flake.nixosConfigurations.lenovo;
+  c = lenovo.config;
+  s = c.systemd.services;
+  failing = m: map (a: a.message) (builtins.filter (a: !a.assertion) (lenovo.extendModules { modules = [ m ]; }).config.assertions);
+  worker = builtins.filter (n: (s.${n}.serviceConfig.Slice or "") == "environments.slice") (builtins.attrNames s);
+in {
+  slots = c.homelab.execPool.slots;
+  containers = builtins.filter (n: lib.hasPrefix "pool" n) (builtins.attrNames c.containers);
+  privateUsers = c.homelab.execPool.slot.privateUsers;
+  queue = c.homelab.execPool.queueListener;
+  slice = { inherit (c.systemd.slices.environments.sliceConfig) MemoryMax MemoryLow MemoryHigh MemorySwapMax CPUWeight ManagedOOMMemoryPressure ManagedOOMMemoryPressureLimit; };
+  userOom = c.systemd.slices.user.sliceConfig.ManagedOOMMemoryPressureLimit;
+  reserves = map (n: { inherit (s."container@${n}".serviceConfig) MemoryLow MemoryMin; }) [ "pool1" "pool2" ];
+  outside = builtins.filter (n: builtins.match "(container@pool[0-9]+|dev-env.*|exec-pool-.*|worker-.*|shunt-metrics-guest-.*|nav-metrics-guest@)" n != null && (s.${n}.serviceConfig.Slice or "") != "environments.slice") (builtins.attrNames s);
+  worker = map (n: { inherit n; adj = s.${n}.serviceConfig.OOMScoreAdjust or 0; }) worker;
+  runner = map (n: { inherit (s."exec-pool-runner-${n}".environment) EXEC_POOL_OFF_TIMER EXEC_POOL_OPEN_TIMER EXEC_POOL_CLAIM_SECS EXEC_POOL_DRAIN_SECS; caps = (builtins.fromJSON s."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).capabilities; }) [ "pool1" "pool2" ];
+  timers = lib.mapAttrs (_: t: { inherit (t.timerConfig) OnCalendar; inherit (t) wantedBy; }) { inherit (c.systemd.timers) exec-pool-claims-open exec-pool-claims-close; };
+  protected = map (n: { inherit (s.${n}.serviceConfig) OOMScoreAdjust MemoryMin; }) [ "adguardhome" "sshd" ];
+  blocked = c.services.devEnvironments.blockedNetworks;
+  trusted = c.nix.settings.trusted-users;
+  stray = failing { systemd.services.stray = { serviceConfig.Slice = "environments.slice"; script = "true"; }; };
+  sameHours = failing { homelab.execPool.claimWindow.end = lib.mkForce "21:00"; };
+  powered = map (a: a.message) (builtins.filter (a: !a.assertion) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.claimWindow = { start = "21:00"; end = "08:30"; }; } ]; }).config.assertions);
+}
+"""
+
+
+def check_lenovo_pool():
+    out = run_eval(LENOVO % {"root": json.dumps(ROOT)})
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    worker = {w["n"]: w["adj"] for w in got.get("worker", [])}
+    check(got.get("slots") == 2 and got.get("containers") == ["pool1", "pool2"] and got.get("privateUsers") is True
+          and got.get("queue") == "exec-pool-db" and "lukas" in got.get("trusted", []),
+          f"lenovo lends two slots, each in its own uids so the trusted lukas is no slot's user, claiming from acer's queue ({ {k: got.get(k) for k in ('slots', 'containers', 'privateUsers', 'queue')} or out.stderr.strip()[-600:]})")
+    check(got.get("slice") == {"MemoryMax": 10 << 30, "MemoryLow": 0, "MemoryHigh": 9 << 30, "MemorySwapMax": (10 << 30) // 4, "CPUWeight": 50,
+                               "ManagedOOMMemoryPressure": "kill", "ManagedOOMMemoryPressureLimit": "40%"}
+          and got.get("userOom") == "80%" and got.get("reserves") == [{"MemoryLow": 0, "MemoryMin": 0}] * 2
+          and {"container@pool1", "container@pool2", "exec-pool-runner-pool1", "exec-pool-runner-pool2", "exec-pool-exec@", "dev-env-egress",
+               "exec-pool-push-filter", "dev-environments-trash", "dev-environments-gcroots", "dev-env-sessions-metrics"} <= set(worker)
+          and worker and all(a == 500 for a in worker.values()) and got.get("outside") == [],
+          f"lenovo's whole worker tree, by services.devEnvironments.pool.expendable, runs in environments.slice at OOM score 500: 10G max, 9G high, 2.5G swap, half the default CPU weight, no reserve, and oomd kills there at 40 % pressure, before user.slice's 80 % ({got.get('slice')}, {got.get('userOom')}, {got.get('reserves')}, outside {got.get('outside')}, {worker})")
+    want = {"EXEC_POOL_OFF_TIMER": "exec-pool-claims-close.timer", "EXEC_POOL_OPEN_TIMER": "exec-pool-claims-open.timer",
+            "EXEC_POOL_CLAIM_SECS": "900", "EXEC_POOL_DRAIN_SECS": "600"}
+    runners = got.get("runner", [])
+    check(len(runners) == 2 and all({k: r.get(k) for k in want} == want and "host-lenovo-21cb001pmx" in r.get("caps", []) for r in runners)
+          and got.get("timers") == {"exec-pool-claims-open": {"OnCalendar": "*-*-* 21:00:00", "wantedBy": ["timers.target"]},
+                                    "exec-pool-claims-close": {"OnCalendar": "*-*-* 08:30:00", "wantedBy": ["timers.target"]}},
+          f"lenovo's runners claim between 21:00 and 08:30 only, drained 600 s before the close, offering host-lenovo-21cb001pmx ({runners}, {got.get('timers')})")
+    check(got.get("protected") == [{"OOMScoreAdjust": -900, "MemoryMin": "256M"}, {"OOMScoreAdjust": -900, "MemoryMin": "64M"}],
+          f"lenovo's AdGuard and sshd keep a floor and are the kernel's last choice ({got.get('protected')})")
+    check("100.64.0.0/10" in got.get("blocked", []) and "192.168.0.0/16" in got.get("blocked", []),
+          f"lenovo's slots reach neither the LAN nor the tailnet lenovo routes ({got.get('blocked')})")
+    check(any("stray runs in an expendable slice" in m for m in got.get("stray", []))
+          and any("claimWindow: start and end are the same time" in m for m in got.get("sameHours", []))
+          and any("claimWindow: this host has a power window" in m for m in got.get("powered", [])),
+          f"a unit in the expendable slice at the default OOM score, a window that opens as it closes, and a window on a host with a power window fail evaluation ({got.get('stray')}, {got.get('sameHours')}, {got.get('powered')})")
 
 
 def plant(path, state):
@@ -2021,10 +2085,10 @@ def check_submitter():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     hba = [l for l in got.get("hba", []) if isinstance(l, str)]
     ident = [l for l in got.get("ident", []) if isinstance(l, str)]
-    # its one TCP rule is msi's runner's, held by exec-pool-db-check
+    # its TCP rules are msi's and lenovo's runners', held by exec-pool-db-check
     check([l for l in hba if not l.startswith("host ")] == ["local all postgres peer", "local exec_pool exec_pool peer", "local authentik authentik peer",
                   "local exec_pool exec_pool_submit peer map=exec_pool_submit"]
-          and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner"]
+          and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner", "exec_pool_runner"]
           and "postgresql-setup.service" in got.get("migrate", [])
           and ident == ["exec_pool_submit lukas exec_pool_submit"]
           and {"name": "exec_pool_submit", "own": False} in got.get("users", []) and got.get("failed") == [] and got.get("cli") is True,
@@ -2085,8 +2149,9 @@ def check_shipper():
     check(cfg.get("hosts") == ["acer-swift", "asus-b460m", "black-pi", "lenovo", "msi-ms7758", "naked-pi"]
           and all(re.fullmatch(r"[a-z][a-z0-9-]{0,62}", h) for h in cfg.get("hosts", ["X"]))
           and set(cfg.get("stages", {}).values()) == {"dry-run"} and len(cfg.get("stages", {})) == 7
-          and cfg.get("repos") and cfg.get("sweepSecs") == 60 and cfg.get("maxRounds") == 3,
-          f"its config names the flake's hosts as parity prints them, every stage dry-run by default ({cfg})")
+          and cfg.get("repos") and cfg.get("sweepSecs") == 60 and cfg.get("maxRounds") == 3
+          and cfg.get("refill") == {"label": "agent:pool-ready", "epics": [], "sessionsPerHost": {}, "basePriority": 10},
+          f"its config names the flake's hosts as parity prints them, every stage dry-run and refill with no epic by default ({cfg})")
     off = [u for u in got.get("off", []) if u.get("name") == "exec_pool_shipper"]
     check(off != [] and all(u.get("ensureClauses", {}).get("login") is False for u in off),
           f"with the shipper off, exec_pool_shipper stays NOLOGIN ({off})")
@@ -2333,6 +2398,7 @@ def main():
           f"no GitHub site for an instance without repos, no GraphQL unless asked for ({sorted(sites)})")
     check_github_proxy(gh)
     check_github_forward()
+    check_lenovo_pool()
     check_monitoring()
     check_token_routes()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,

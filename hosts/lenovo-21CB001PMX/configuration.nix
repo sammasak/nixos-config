@@ -23,6 +23,7 @@
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/alert-investigations.nix
+    ./exec-pool.nix
   ];
 
   homelab.journalCollector.enable = true;
@@ -118,7 +119,11 @@
   # deploy's and dry-activate's evaluations (scripts/nixwork_run.py) share the daemon's budget: both build the toplevel
   # before deploy-rs evaluates, so the two do not peak together; the budget counts the slice, not the daemon in it.
   # The switch that moves it restarts the daemon; a build already running finishes outside the slice (KillMode=process).
-  systemd.services.nix-daemon.serviceConfig.Slice = "system-nixwork.slice";
+  systemd.services = {
+    nix-daemon.serviceConfig.Slice = "system-nixwork.slice";
+    adguardhome.serviceConfig.OOMScoreAdjust = -900;
+    sshd.serviceConfig.OOMScoreAdjust = -900;
+  };
   sam.memory = {
     ram = "15667M";
     caps = {

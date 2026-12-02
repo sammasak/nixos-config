@@ -16,7 +16,25 @@ let
   creds = "/var/lib/host-credentials";
   clientKey = "${home}/.ssh/id_ed25519";
   slice = "environments";
+  expendable = cfg.pool.expendable != null;
+  poolUnit =
+    name:
+    lib.elem name (map (n: "container@${n}") (lib.attrNames cfg.instances))
+    ||
+      builtins.match "(dev-env-|dev-environments-|exec-pool-|${cfg.unitPrefix}-|shunt-metrics-guest-|nav-metrics-guest@).*" name
+      != null;
   recordsMetrics = "/run/dev-env-records-metrics";
+  recordsState = "/var/lib/dev-env-records";
+  publishMetrics =
+    file:
+    let
+      out = "${recordsMetrics}/${file}";
+    in
+    [
+      "+${pkgs.coreutils}/bin/timeout 10 ${pkgs.coreutils}/bin/dd status=none iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} of=${out}.raw"
+      "+${pkgs.gawk}/bin/awk 'BEGIN { printf \"\" > \"${out}.new\" } /^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/ { print > \"${out}.new\" }' ${out}.raw"
+      "+${pkgs.coreutils}/bin/mv -f ${out}.new ${out}"
+    ];
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
   sessionMetrics = "/run/dev-env-sessions-metrics";
 
@@ -185,10 +203,9 @@ let
           "--containers"
           "/etc/nixos-containers"
           "--metrics"
-          "${recordsMetrics}/guest-usage.prom"
+          "${recordsState}/guest-usage.prom"
         ];
-      SupplementaryGroups = [ "dev-env-records-metrics" ];
-      ReadWritePaths = [ recordsMetrics ];
+      ExecStopPost = publishMetrics "guest-usage.prom";
     };
   keptCache = o: c: ''
     [[ -z $(${pkgs.findutils}/bin/find "$d/${c}" -maxdepth 0 ! -user ${o.u} 2>/dev/null) ]] || mv -T --no-copy "$d/${c}" "$d/.trash/${
@@ -755,6 +772,22 @@ in
     ./core/jump-hosts.nix
   ];
 
+  options.systemd.services = mkOption {
+    type = types.attrsOf (
+      types.submodule (
+        { name, ... }:
+        {
+          config = lib.mkIf (expendable && poolUnit name) {
+            serviceConfig = {
+              Slice = "${slice}.slice";
+              OOMScoreAdjust = cfg.pool.expendable;
+            };
+          };
+        }
+      )
+    );
+  };
+
   options.services.devEnvironments = {
     instances = mkOption {
       type = types.attrsOf (types.submodule instanceModule);
@@ -957,6 +990,12 @@ in
       type = size;
       description = "MemoryMax of the environments' slice, the only ceiling: every instance's reserve fits in it, swap is capped at a quarter of it. The host must have both free: the swap is zram, held in RAM.";
     };
+    pool.expendable = mkOption {
+      type = types.nullOr (types.ints.between 1 1000);
+      default = null;
+      example = 500;
+      description = "The OOMScoreAdjust of every unit the pool runs on a host that lends it spare memory (lenovo at night), or null for a pool host. Set, every such unit (container@<instance>, and each service named dev-env-*, dev-environments-*, exec-pool-*, <unitPrefix>-*, shunt-metrics-guest-* or nav-metrics-guest@) runs in the environments' slice at this score; the slice and its containers hold no MemoryLow or MemoryMin, take MemoryHigh at nine tenths of pool.memory and CPUWeight 50, and systemd-oomd kills in the slice at 40 % memory pressure, before user.slice's 80 %. The host's own work then wins every contest for memory.";
+    };
   };
 
   config = lib.mkMerge [
@@ -1105,13 +1144,12 @@ in
                 + " "
                 + lib.escapeShellArgs [
                   "--metrics"
-                  "${recordsMetrics}/guest-records.prom"
+                  "${recordsState}/guest-records.prom"
                 ];
-              SupplementaryGroups = [ "dev-env-records-metrics" ];
-              ReadWritePaths = [ recordsMetrics ];
+              ExecStopPost = publishMetrics "guest-records.prom";
             };
         };
-        tmpfiles.rules = [ "d ${recordsMetrics} 0775 root dev-env-records-metrics -" ];
+        tmpfiles.rules = [ "d ${recordsMetrics} 0755 root root -" ];
         timers.dev-env-records = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
@@ -1120,7 +1158,6 @@ in
           };
         };
       };
-      users.groups.dev-env-records-metrics = { };
       services.prometheus.exporters.node.extraFlags = [
         "--collector.textfile.directory=${recordsMetrics}"
       ];
@@ -1568,8 +1605,14 @@ in
 
       systemd.slices.${slice}.sliceConfig = {
         MemoryMax = cfg.pool.memory;
-        MemoryLow = reservedMem;
+        MemoryLow = if expendable then 0 else reservedMem;
         MemorySwapMax = cfg.pool.memory / 4;
+      }
+      // lib.optionalAttrs expendable {
+        MemoryHigh = cfg.pool.memory / 10 * 9;
+        CPUWeight = 50;
+        ManagedOOMMemoryPressure = "kill";
+        ManagedOOMMemoryPressureLimit = "40%";
       };
 
       systemd.services = lib.listToAttrs (
@@ -1589,8 +1632,8 @@ in
               startLimitBurst = 3;
               serviceConfig = {
                 Slice = lib.mkForce "${slice}.slice";
-                MemoryLow = w.memory.reserved;
-                MemoryMin = w.memory.reserved;
+                MemoryLow = if expendable then 0 else w.memory.reserved;
+                MemoryMin = if expendable then 0 else w.memory.reserved;
                 CPUWeight = lib.min 10000 (100 * w.cpu.reserved);
                 ExecStartPre = lib.mkBefore (
                   lib.optional (cfg.nameservers == [ ])

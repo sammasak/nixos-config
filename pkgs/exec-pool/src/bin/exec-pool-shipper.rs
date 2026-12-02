@@ -2,7 +2,7 @@
 //! enrolled session, asks `ship::decide` for its one action and executes it in its stage's mode, recording each in the
 //! ledger; docs/records/execution-pool-contract.md, Shipping.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use exec_pool::ship::grade::{self, ReviewRequest, Verdict};
 use exec_pool::ship::ledger::{
     Mode, QueueAction, ShipEvent, ShipPending, ShipStage, ShipState, Transition,
 };
+use exec_pool::ship::refill::{self, Live, Refill, Start};
 use exec_pool::{Agent, ParkReason, Status, TaskSpec};
 use postgres::fallible_iterator::FallibleIterator as _;
 use postgres::{Client, NoTls};
@@ -32,7 +33,7 @@ pub const PARKED_LABEL: &str = "agent:pool-parked";
 pub const DONE_LABEL: &str = "agent:pool-done";
 const LOG_BYTES: usize = 200;
 const DETAIL_BYTES: usize = 4096;
-const COMMENT_PAGES: u32 = 20;
+const READ_PAGES: u32 = 20;
 const EXIT_UNAVAILABLE: u8 = 75;
 const EXIT_CONFIG: u8 = 78;
 const BACKOFF: Duration = Duration::from_secs(5);
@@ -69,6 +70,28 @@ pub struct Config {
     pub max_changed_lines: Option<u32>,
     #[serde(default = "sweep_default")]
     pub sweep_secs: u64,
+    #[serde(default)]
+    pub refill: RefillConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefillConfig {
+    pub label: String,
+    pub epics: Vec<u64>,
+    pub sessions_per_host: BTreeMap<String, u32>,
+    pub base_priority: i32,
+}
+
+impl Default for RefillConfig {
+    fn default() -> Self {
+        Self {
+            label: "agent:pool-ready".to_owned(),
+            epics: Vec::new(),
+            sessions_per_host: BTreeMap::new(),
+            base_priority: 10,
+        }
+    }
 }
 
 const fn sweep_default() -> u64 {
@@ -102,6 +125,14 @@ impl Config {
         }
         if c.sweep_secs == 0 {
             return Err("sweepSecs: at least 1".to_owned());
+        }
+        if c.refill.label.is_empty()
+            || !(0..=refill::PRIORITY_MAX).contains(&c.refill.base_priority)
+        {
+            return Err(format!(
+                "refill: a label, and basePriority from 0 to {}",
+                refill::PRIORITY_MAX
+            ));
         }
         Ok(c)
     }
@@ -169,23 +200,28 @@ pub const fn effective(
     }
 }
 
-/// The pull request comments the shipper reads beside [`GitHub`]: a dry-run review's stand-in verdict.
-pub trait Comments {
+/// What the shipper reads from GitHub beside [`GitHub`]: a dry-run review's stand-in verdict, and refill's issues.
+pub trait GitHubReads {
     /// Every comment body on `n`, oldest first.
     ///
     /// # Errors
     /// [`Failure`] when GitHub refused or did not answer.
     fn comment_bodies(&self, repo: &str, n: u64) -> Read<Vec<String>>;
+    /// The open issues of `repo` carrying `label`, bodies included; a pull request among them is marked one.
+    ///
+    /// # Errors
+    /// [`Failure`] when GitHub refused or did not answer.
+    fn labelled_issues(&self, repo: &str, label: &str) -> Read<Vec<refill::Issue>>;
 }
 
-/// [`Comments`] through `gh api`, on the configured repositories only.
-pub struct GhComments<T: Transport> {
+/// [`GitHubReads`] through `gh api`, on the configured repositories only.
+pub struct GhReads<T: Transport> {
     pub transport: T,
     pub repos: Vec<String>,
 }
 
-impl<T: Transport> Comments for GhComments<T> {
-    fn comment_bodies(&self, repo: &str, n: u64) -> Read<Vec<String>> {
+impl<T: Transport> GhReads<T> {
+    fn pages(&self, repo: &str, path: &str) -> Read<Vec<Value>> {
         if !self.repos.iter().any(|r| r == repo) {
             return Err(Failure::Refused {
                 status: 0,
@@ -193,10 +229,10 @@ impl<T: Transport> Comments for GhComments<T> {
             });
         }
         let mut out = Vec::new();
-        for page in 1..=COMMENT_PAGES {
+        for page in 1..=READ_PAGES {
             let req = Request {
                 method: "GET",
-                path: format!("repos/{repo}/issues/{n}/comments?per_page=100&page={page}"),
+                path: format!("{path}per_page=100&page={page}"),
                 body: None,
             };
             let resp = self.transport.call(&req).map_err(Failure::Unknown)?;
@@ -207,19 +243,70 @@ impl<T: Transport> Comments for GhComments<T> {
                 });
             }
             let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&resp.body) else {
-                return Err(Failure::Unknown("comments do not parse".to_owned()));
+                return Err(Failure::Unknown("a listing does not parse".to_owned()));
             };
             let last = items.len() < 100;
-            out.extend(
-                items
-                    .iter()
-                    .filter_map(|c| c.get("body").and_then(Value::as_str).map(str::to_owned)),
-            );
+            out.extend(items);
             if last {
                 break;
             }
         }
         Ok(out)
+    }
+}
+
+fn query_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+impl<T: Transport> GitHubReads for GhReads<T> {
+    fn comment_bodies(&self, repo: &str, n: u64) -> Read<Vec<String>> {
+        Ok(self
+            .pages(repo, &format!("repos/{repo}/issues/{n}/comments?"))?
+            .iter()
+            .filter_map(|c| c.get("body").and_then(Value::as_str).map(str::to_owned))
+            .collect())
+    }
+
+    fn labelled_issues(&self, repo: &str, label: &str) -> Read<Vec<refill::Issue>> {
+        let text = |v: &Value, k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok(self
+            .pages(
+                repo,
+                &format!(
+                    "repos/{repo}/issues?state=open&labels={}&",
+                    query_escape(label)
+                ),
+            )?
+            .iter()
+            .filter_map(|v| {
+                Some(refill::Issue {
+                    repo: repo.to_owned(),
+                    number: v.get("number")?.as_u64()?,
+                    title: text(v, "title"),
+                    body: text(v, "body"),
+                    labels: v
+                        .get("labels")
+                        .and_then(Value::as_array)
+                        .map(|ls| ls.iter().map(|l| text(l, "name")).collect())
+                        .unwrap_or_default(),
+                    pull_request: v.get("pull_request").is_some(),
+                })
+            })
+            .collect())
     }
 }
 
@@ -259,7 +346,7 @@ struct Facts {
     files: Option<PrFiles>,
 }
 
-pub struct Shipper<'a, G: GitHub, C: Comments> {
+pub struct Shipper<'a, G: GitHub, C: GitHubReads> {
     pub conninfo: String,
     pub store: Store,
     pub db: Client,
@@ -269,6 +356,7 @@ pub struct Shipper<'a, G: GitHub, C: Comments> {
     pub token: bool,
     warned: bool,
     shadow: bool,
+    refused: BTreeSet<String>,
 }
 
 fn count(
@@ -284,7 +372,7 @@ fn status_of(s: &str) -> Result<Status, QueueError> {
     Ok(serde_json::from_value(Value::String(s.to_owned()))?)
 }
 
-impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
+impl<'a, G: GitHub, C: GitHubReads> Shipper<'a, G, C> {
     /// A shipper on `conninfo`: the store and a second connection for reads and LISTEN.
     ///
     /// # Errors
@@ -306,6 +394,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             token,
             warned: false,
             shadow: false,
+            refused: BTreeSet::new(),
         })
     }
 
@@ -393,6 +482,125 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             if let Err(e) = self.handle(&p) {
                 log(&p.task.task_id, "error", false, &e.to_string());
             }
+        }
+        if let Err(e) = self.refill() {
+            log("-", "refill_error", false, &e.to_string());
+        }
+        Ok(())
+    }
+
+    fn live(&mut self) -> Result<Live, QueueError> {
+        let column = |rows: Vec<postgres::Row>| -> Result<BTreeSet<String>, QueueError> {
+            rows.iter().map(|r| Ok(r.try_get(0)?)).collect()
+        };
+        Ok(Live {
+            seen_hosts: column(self.db.query(
+                "SELECT DISTINCT host FROM slots WHERE seen_at > now() - interval '5 minutes'",
+                &[],
+            )?)?,
+            running: count(
+                &mut self.db,
+                "SELECT count(*) FROM ship_tasks s JOIN attempts a ON a.task_id = s.task_id \
+                 WHERE a.status IN ('queued', 'leased', 'running', 'checkpointing')",
+                &[],
+            )?,
+            enrolled_keys: column(self.db.query(
+                "SELECT t.idempotency_key FROM ship_tasks s JOIN tasks t ON t.id = s.task_id",
+                &[],
+            )?)?,
+        })
+    }
+
+    fn refill(&mut self) -> Result<(), QueueError> {
+        self.shadow = false;
+        let mode = self.mode(Stage::Refill)?;
+        let c = &self.cfg.refill;
+        if mode == StageMode::Off || c.epics.is_empty() {
+            return Ok(());
+        }
+        let cfg = Refill {
+            label: c.label.clone(),
+            repos: self.cfg.repos.clone(),
+            epics: c.epics.clone(),
+            sessions_per_host: c.sessions_per_host.clone(),
+            base_priority: c.base_priority,
+        };
+        let live = self.live()?;
+        let mut issues = Vec::new();
+        for repo in &cfg.repos {
+            match self.comments.labelled_issues(repo, &cfg.label) {
+                Ok(mut found) => issues.append(&mut found),
+                Err(e) => log("-", "refill_read_failed", false, &format!("{repo}: {e:?}")),
+            }
+        }
+        for start in refill::plan(&issues, &live, &cfg) {
+            match start {
+                Start::TooLong { repo, issue, bytes } => {
+                    if self.refused.insert(format!("{repo}#{issue}")) {
+                        log(
+                            "-",
+                            "refill_refused",
+                            false,
+                            &format!(
+                                "{repo}#{issue}: body of {bytes} bytes, over {}",
+                                refill::BODY_MAX
+                            ),
+                        );
+                    }
+                }
+                Start::Session(s) if mode == StageMode::DryRun => log(
+                    "-",
+                    "refill",
+                    true,
+                    &format!(
+                        "would start {} #{} (epic #{}, priority {})",
+                        s.repo, s.issue, s.epic, s.priority
+                    ),
+                ),
+                Start::Session(s) => self.start(&s, &cfg.label)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, s: &refill::Session, ready: &str) -> Result<(), QueueError> {
+        let spec: TaskSpec = serde_json::from_value(json!({
+            "schema_version": 1, "id": "refill", "idempotency_key": s.key,
+            "source": { "repo": format!("https://github.com/{}.git", s.repo), "rev": "main" },
+            "command": { "agent": "claude", "argv": [s.prompt], "workdir": "." },
+            "capabilities": [], "resource_class": "small", "credential_class": "slot",
+            "retry": { "max_attempts": 1 }
+        }))?;
+        let (id, duplicate) = self.store.start_session(&spec, s.priority)?;
+        let task = self
+            .store
+            .ship_enrol(&id, &s.repo, u32::try_from(s.issue).ok())?;
+        let detail = format!(
+            "issue #{} epic #{} priority {}",
+            s.issue, s.epic, s.priority
+        );
+        if !duplicate {
+            let mut ev = ShipEvent::at(ShipStage::Refill);
+            ev.detail = Some(detail.clone());
+            self.store
+                .ship_transition(&id, task.state, task.state, &ev, &[])?;
+        }
+        log(&id, "refill", false, &detail);
+        match self
+            .gh
+            .set_issue(&s.repo, s.issue, &[RUNNING_LABEL], &[ready], false)
+        {
+            Write::Done => {}
+            Write::Unknown(why) => {
+                let labels = self.gh.issue(&s.repo, s.issue).map(|i| i.labels);
+                log(
+                    &id,
+                    "refill_label_unknown",
+                    false,
+                    &format!("{why}; labels now {labels:?}"),
+                );
+            }
+            w @ Write::Refused { .. } => log(&id, "refill_label_failed", false, &format!("{w:?}")),
         }
         Ok(())
     }
@@ -1071,7 +1279,7 @@ fn main() -> ExitCode {
         .and_then(|text| token_from_hosts_yml(&text));
     let secret = token.clone().unwrap_or_default();
     let gh = Gh::new(&secret, cfg.repos.clone());
-    let comments = GhComments {
+    let comments = GhReads {
         transport: GhCli::new(&secret),
         repos: cfg.repos.clone(),
     };

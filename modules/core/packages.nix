@@ -65,7 +65,7 @@ in
       nix-prefetch-scripts
 
       appimage-run
-      gawk # scripts/bench.sh needs asort and a state machine
+      gawk
     ]
     ++ lib.optionals hasDesktop [
       # Desktop utilities
