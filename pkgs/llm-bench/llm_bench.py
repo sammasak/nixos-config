@@ -34,7 +34,6 @@ from pathlib import Path
 SCHEMA = "llm-bench/1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures")
-# p50 needs 5 samples, p95 20: below that the quantile is not reported
 FLOOR = {0.5: 5, 0.95: 20}
 SETTINGS = {"temperature": 0, "seed": 42, "num_predict": 128}
 GIB = 1024 ** 3
@@ -48,8 +47,6 @@ def load_json(path):
 def thresholds(path=None):
     return load_json(path or os.path.join(HERE, "thresholds.json"))
 
-
-# ---- fixtures ---------------------------------------------------------------------------------------------------
 
 def agent_turn(ctx, nonce=None):
     """A Pi-shaped turn: system prompt, tool schemas and history filled to ~60% of ctx, then the task. The nonce
@@ -67,8 +64,6 @@ def agent_turn(ctx, nonce=None):
     return messages, spec["tools"], sha
 
 
-# ---- statistics -------------------------------------------------------------------------------------------------
-
 def quantile(xs, q):
     """Nearest-rank quantile, or None below the sample floor."""
     xs = sorted(x for x in xs if x is not None)
@@ -83,8 +78,6 @@ def metric(value, unit, source, n=None):
     return {"value": value, "unit": unit, "source": source, "n": n}
 
 
-# ---- HTTP -------------------------------------------------------------------------------------------------------
-
 def request(url, body=None, headers=None, timeout=600):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **(headers or {})})
@@ -95,8 +88,6 @@ def get_json(url, timeout=30, headers=None):
     with request(url, headers=headers, timeout=timeout) as r:
         return json.load(r)
 
-
-# ---- G1 import ---------------------------------------------------------------------------------------------------
 
 def loaded(base, model):
     return next((m for m in get_json(f"{base}/api/ps").get("models", []) if model in (m.get("name"), m.get("model"))), None)
@@ -141,7 +132,6 @@ def median(xs):
     return xs[len(xs) // 2] if xs else None
 
 
-# the fleet's addresses (modules/core/fleet.nix): the G1 bench records the host it was pointed at
 FLEET = {"192.168.10.113": "asus-b460m", "192.168.10.235": "msi-ms7758", "192.168.10.110": "acer-swift"}
 MIB = 1024 ** 2
 
@@ -206,7 +196,6 @@ def import_g1(d, out, limits=None):
         gpu = host != "msi-ms7758"
         metrics = {
             "decode_tps_p50": metric(quantile([r["decode_tok_s"] for r in warm], 0.5), "tokens/s", "provider_reported", len(warm)),
-            # Ollama's load + prompt eval, as the G1 bench defines TTFT; queue wait is not in it
             "ttft_warm_p50": metric(quantile([r["ttft_s"] for r in warm], 0.5), "s", "provider_reported", len(warm)),
             "ttft_warm_p95": metric(quantile([r["ttft_s"] for r in warm], 0.95), "s", "provider_reported", len(warm)),
             "ttft_cold_p50": metric(quantile([r["ttft_s"] for r in cold], 0.5), "s", "provider_reported", len(cold)),
@@ -226,8 +215,6 @@ def import_g1(d, out, limits=None):
         written.append(write(judge_g1(r, msi.get((model, ctx)), limits) if gpu else r, out))
     return written
 
-
-# ---- capacity ---------------------------------------------------------------------------------------------------
 
 def chat_stream(base, model, messages, tools, key=None):
     """One streamed /v1/chat/completions turn. The fixture asks for a text answer (tool_choice none): TTFT is to the
@@ -267,7 +254,6 @@ def chat_stream(base, model, messages, tools, key=None):
     total = time.monotonic() - t0
     tokens = (usage or {}).get("completion_tokens")
     n = tokens if tokens is not None else chunks
-    # completion_tokens counts reasoning too: after reasoning, only the whole turn's rate is honest
     if kind == "content" and not reasoned and ttft is not None and total > ttft and n > 1:
         tps, tps_source = (n - 1) / (total - ttft), "after_first_token"
     else:
@@ -286,7 +272,6 @@ def capacity_level(rows, baseline_p95, n):
         "non_content": sum(1 for r in rows if not r["error"] and r["kind"] != "content"),
         "ttft_p50": quantile(ttft, 0.5), "ttft_p95": p95,
         "decode_tps_per_agent_p50": quantile([r["decode_tps"] for r in rows], 0.5),
-        # estimated: the gateway reports no queue wait; this is the TTFT p95 above the single agent's
         "queue_wait_p95": None if p95 is None or baseline_p95 is None else max(0.0, p95 - baseline_p95),
     }
 
@@ -296,7 +281,6 @@ def within(level, limits):
     t = limits["capacity"]
     if level["errors"]:
         return False
-    # a tool-call or reasoning-only turn has no content TTFT: the level's TTFT would be over the rest only
     if level.get("non_content"):
         return None
     vals = (level["ttft_p95"], level["decode_tps_per_agent_p50"], level["queue_wait_p95"])
@@ -325,9 +309,7 @@ def capacity(base, host, model, ctx, route, key=None, max_n=8, per_level=20, lim
     _, tools, sha = agent_turn(ctx)
     started = time.time()
     root = base.removesuffix("/v1")
-    # Refuse an unverified endpoint before sending any inference traffic.
     paddock = paddock_metadata(root, model, key) if backend == "paddock" else None
-    # unmeasured: a cold load or a context reload would otherwise land in N=1 and in the baseline
     warmup = chat_stream(base, model, agent_turn(ctx, "warmup")[0], tools, key)
     resident = paddock if paddock is not None else ((loaded(root, model) or {}) if route == "direct" else {})
     levels, runs, baseline = [], [], None
@@ -354,16 +336,13 @@ def capacity(base, host, model, ctx, route, key=None, max_n=8, per_level=20, lim
         if within(lv, limits) is not True:
             break
     agents = agent_capacity(levels, limits)
-    # direct: the Ollama behind /v1 names the model; through the gateway the backend is the gateway's choice
     ident = model_identity(root, model) if route == "direct" and backend == "ollama" else None
     r = result("capacity", host, model, ctx, ident, started,
                fixture={"name": "agent-turn", "sha256": sha, "nonce": "Conversation <n>-<agent>-<i>. history prefix"},
                route=route, runs=runs, samples={"per_level": per_level, "levels": len(levels)})
-    # /v1 takes no num_ctx: the context is what the server loaded, observed, not what --ctx asked for
     r["settings"]["num_ctx"] = None
     r["settings"]["context_length_loaded"] = resident.get("context_length")
     prompt_tokens = median(x.get("prompt_tokens") for x in runs)
-    # Ollama's chat path drops the oldest messages to fit, so a short loaded context hides in the token counts
     loaded_ctx = resident.get("context_length")
     r["warnings"] = ([f"warm-up failed: {warmup['error']}"] if warmup["error"] else []) + (
         [f"the server loaded {loaded_ctx} tokens of context, under the {ctx} asked: history was dropped"]
@@ -384,8 +363,6 @@ def capacity(base, host, model, ctx, route, key=None, max_n=8, per_level=20, lim
                      "prompt_tokens": prompt_tokens}
     return r
 
-
-# ---- results ----------------------------------------------------------------------------------------------------
 
 def result(kind, host, model, ctx, ident, started, metrics=None, fixture=None, samples=None, runs=None, route="direct",
            rejected=None, evidence="measured"):
@@ -409,7 +386,6 @@ def write(r, out):
     with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as f:
         json.dump(r, f, indent=1, sort_keys=True)
         f.write("\n")
-    # private: per-run timings, never committed with the aggregate or read by the rules; an import has none
     if runs:
         with open(os.path.join(out, name + ".runs.jsonl"), "w", encoding="utf-8") as f:
             f.writelines(json.dumps(run, sort_keys=True) + "\n" for run in runs)
@@ -437,8 +413,6 @@ def table_row(r):
     }
 
 
-# ---- historical MSI ---------------------------------------------------------------------------------------------
-
 def import_msi(src, out, commit):
     """homelab-gitops colibri-msi results at `commit`, Ollama on msi's CPU at a 16K context (its msi-host.json /api/ps):
     one historical row per model. Only the decode rate is comparable: its TTFTs mix an 86-token and a 1.9K-token prompt,
@@ -452,17 +426,13 @@ def import_msi(src, out, commit):
                             "sha256": hashlib.sha256(data).hexdigest()},
                    samples={"warm": len(rows), "cold": 0})
         r["metrics"] = {
-            # the archived client's tokens over its own clock, not Ollama's eval timings
             "decode_tps_p50": metric(quantile([x.get("decode_tok_s") for x in rows], 0.5), "tokens/s", "client_measured", len(rows)),
-            # CPU-only: no GPU, so the GPU fields stay unavailable rather than 0
             "gpu_offload_ratio": metric(None, "ratio", "unavailable"),
         }
         r["fit"] = "not_evaluated"
         written.append(write(r, out))
     return written
 
-
-# ---- mock -------------------------------------------------------------------------------------------------------
 
 class FakeOllama(http.server.ThreadingHTTPServer):
     """Ollama's API with one request at a time (OLLAMA_NUM_PARALLEL=1) and fixed per-token costs."""
@@ -471,7 +441,6 @@ class FakeOllama(http.server.ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), FakeHandler)
         self.loaded = None
-        # Ollama's prompt cache: a prompt identical to the last one prefills almost nothing
         self.last_prompt = None
         self.cache_hits = 0
         self.gate = threading.Lock()
@@ -534,7 +503,6 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
             prompt_tokens = 8 if cached else 2048
             time.sleep(0 if cached else self.PREFILL_S)
             if self.path == "/api/generate":
-                # the G1 bench's request: stream false, Ollama's own timings in the one reply
                 time.sleep(self.TOKENS * self.TOKEN_S)
                 self.reply({"done": True, "load_duration": int(load * 1e9), "prompt_eval_count": prompt_tokens,
                             "prompt_eval_duration": int((0.001 if cached else self.PREFILL_S) * 1e9),
@@ -543,7 +511,6 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
             elif self.path == "/v1/chat/completions":
                 def sse():
                     if body.get("model") == "mock:tools":
-                        # Ollama's /v1 sends a tool call whole, in one delta at the end
                         time.sleep(self.TOKENS * self.TOKEN_S)
                         call = {"index": 0, "id": "c0", "type": "function",
                                 "function": {"name": "run", "arguments": "{\"command\": \"true\"}"}}
@@ -575,8 +542,6 @@ def mock(out, limits_path=None):
     return paths
 
 
-# ---- CLI --------------------------------------------------------------------------------------------------------
-
 def main(argv=None):
     p = argparse.ArgumentParser(prog="llm-bench", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -589,9 +554,9 @@ def main(argv=None):
                    help="direct backend metadata API; Paddock requires --route direct")
     c.add_argument("--host", required=True)
     c.add_argument("--model", required=True)
-    # /v1 takes no num_ctx: the server's loaded context applies (asus: OLLAMA_CONTEXT_LENGTH 32768), so 8192 only
-    # measures where that context is loaded, and otherwise warns and gives no number
-    c.add_argument("--ctx", type=int, choices=(4096, 8192), default=4096)
+    c.add_argument("--ctx", type=int, choices=(4096, 8192), default=4096,
+                   help="the context to judge against; /v1 takes no num_ctx, so the server's loaded context applies, "
+                        "and a loaded context under this warns and gives no number")
     c.add_argument("--route", choices=("direct", "gateway"), required=True)
     c.add_argument("--key-file", help="the Pi project key, for --route gateway")
     c.add_argument("--max-agents", type=int, default=8)

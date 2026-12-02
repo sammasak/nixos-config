@@ -1,7 +1,3 @@
-# lenovo's ssh -L forward to acer can keep listening after its far end is gone,
-# before keepalives give up, so Restart= never fires. This runs the forward,
-# probes it, and exits when nothing answers so the unit restarts it.
-# Any HTTP status is alive: only a failed connection means the forward is dead.
 {
   writeShellApplication,
   curl,

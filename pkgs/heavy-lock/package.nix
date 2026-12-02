@@ -1,5 +1,3 @@
-# The heavy-work lock wrapper nixos:qa runs itself under, one stdlib script; ruff and mypy --strict run in the check
-# phase, so a wrapper that does not lint or type-check fails the build. ps is pinned by path: no wrapper script.
 {
   lib,
   stdenvNoCC,

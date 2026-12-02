@@ -1,5 +1,3 @@
-# A pool slot's git pushes held to its own task's refs (push_filter.py). ruff and mypy run in the build: a broken filter
-# fails the build, never a push.
 {
   stdenvNoCC,
   python3,

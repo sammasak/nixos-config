@@ -1,5 +1,3 @@
-# The scheduled full gate's runner, one stdlib script; ruff and mypy --strict run in the check phase, so a runner that
-# does not lint or type-check fails the build.
 {
   lib,
   stdenvNoCC,
