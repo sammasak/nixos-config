@@ -456,17 +456,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796128894,
-        "narHash": "sha256-GwCFzip/BgqOi57qy0g1to1vEJCxK0RpZMZ50+1n540=",
+        "lastModified": 1796220995,
+        "narHash": "sha256-whJ/y5xxlFZTKlIQi4cdygp2S4F0IPjc4sVwRH/OaIg=",
         "ref": "asus/biggest-moe",
-        "rev": "6797ce741a7d77a3591c79dc37ca5044da5fe576",
-        "revCount": 320,
+        "rev": "70831d24b388ea91c48660ddc667f61afe52df76",
+        "revCount": 338,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "asus/biggest-moe",
-        "rev": "6797ce741a7d77a3591c79dc37ca5044da5fe576",
+        "rev": "70831d24b388ea91c48660ddc667f61afe52df76",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
@@ -474,17 +474,17 @@
     "paddock-serve": {
       "flake": false,
       "locked": {
-        "lastModified": 1796128894,
-        "narHash": "sha256-GwCFzip/BgqOi57qy0g1to1vEJCxK0RpZMZ50+1n540=",
+        "lastModified": 1796220995,
+        "narHash": "sha256-whJ/y5xxlFZTKlIQi4cdygp2S4F0IPjc4sVwRH/OaIg=",
         "ref": "asus/biggest-moe",
-        "rev": "6797ce741a7d77a3591c79dc37ca5044da5fe576",
-        "revCount": 320,
+        "rev": "70831d24b388ea91c48660ddc667f61afe52df76",
+        "revCount": 338,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "asus/biggest-moe",
-        "rev": "6797ce741a7d77a3591c79dc37ca5044da5fe576",
+        "rev": "70831d24b388ea91c48660ddc667f61afe52df76",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }

@@ -104,6 +104,8 @@ RUNTIME_PATHS = {
     "tests/execution-pool-vm.nix": ("execution-pool-vm",),
     "modules/workers/core.nix": ("execution-pool-vm",),
     "modules/workers/core/firewall.nix": ("execution-pool-vm",),
+    "modules/workers/core/records.nix": ("execution-pool-vm",),
+    "modules/workers/core/session-metrics.nix": ("execution-pool-vm",),
     "modules/workers/execution-pool.nix": ("execution-pool-vm",),
     "tests/post-deploy-check-vm.nix": ("post-deploy-check-vm",),
     "scripts/post-deploy-check.sh": ("post-deploy-check-vm",),
