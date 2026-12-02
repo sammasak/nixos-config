@@ -160,7 +160,7 @@ pub enum Turn {
 }
 
 /// The socket of a session turn's agent terminal, in its HOME: the slot's Herdr pane attaches to it.
-pub const AGENT_SOCKET: &str = "/session/cur/home/.exec-pool-agent.sock";
+pub const AGENT_SOCKET: &str = include_str!("../agent-socket").trim_ascii_end();
 
 /// A session turn's agent: interactive Claude in a terminal the slot's Herdr pane attaches to.
 ///
