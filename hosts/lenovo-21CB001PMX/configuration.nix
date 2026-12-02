@@ -25,11 +25,6 @@
     ../../modules/homelab/alert-investigations.nix
   ];
 
-  # a quarter of the collector's 256M MemoryMax, as the daemon and the user slice: zram is charged to no cgroup
-  systemd.services.alloy = lib.mkIf config.homelab.journalCollector.enable {
-    serviceConfig.MemorySwapMax = "64M";
-  };
-
   homelab.journalCollector.enable = true;
   homelab.shuntMetrics.enable = true;
   # black-pi's Alertmanager reads the same file for the page's investigation link
@@ -152,16 +147,6 @@
       "sshd.service" = "64M";
     };
   };
-
-  assertions =
-    let
-      alloy = config.systemd.services.alloy.serviceConfig;
-      mib = v: lib.toInt (lib.removeSuffix "M" (toString v));
-    in
-    lib.optional config.homelab.journalCollector.enable {
-      assertion = mib alloy.MemorySwapMax * 4 <= mib alloy.MemoryMax;
-      message = "lenovo: the journal collector's MemorySwapMax ${toString alloy.MemorySwapMax} is above a quarter of its MemoryMax ${toString alloy.MemoryMax}; zram is charged to no cgroup.";
-    };
 
   # pi-harness PICODE_EP and factum FACTS_OLLAMA_EP default to localhost:8080. The
   # llm-gateway serves keyless Ollama only on acer's loopback, so only this reaches it.

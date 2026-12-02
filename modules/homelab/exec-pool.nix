@@ -45,6 +45,7 @@ in
     ./backup-metrics.nix
     ./exec-pool-options.nix
     ./exec-pool-runner.nix
+    ./exec-pool-shipper.nix
   ];
 
   config = lib.mkMerge [
@@ -65,8 +66,15 @@ in
             name = "exec_pool";
             ensureDBOwnership = true;
           }
+          {
+            name = "exec_pool_shipper";
+            ensureClauses.login = cfg.shipper.enable;
+          }
         ];
       };
+      systemd.services.postgresql-setup.script = lib.mkAfter ''
+        psql -d postgres -v ON_ERROR_STOP=1 -tAc 'GRANT exec_pool_submit TO exec_pool_shipper'
+      '';
       homelab.postgresql.clients.exec_pool_submit = {
         database = "exec_pool";
         users = [ "lukas" ];

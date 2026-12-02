@@ -262,6 +262,36 @@ First: on acer, `journalctl -u alloy --since -30m`; for a 401 or 413, on the sen
 `journalctl -u native-otel-relay --since -30m`.
 Do not: raise `max_request_body_size` or the relay's body limit before the journal names the sender.
 
+## OtlpMetricsDropped
+
+Fires: acer's `otelcol.exporter.otlphttp.native` counted permanently dropped metric points
+(`otelcol_exporter_send_failed_metric_points_total{error_permanent="true"}`) in the last 15 minutes, for 5 minutes,
+per `error_type`. The exporter retries connection errors and HTTP 429/502/503/504 without limit, and an export cut
+short by a restart stays in the durable queue, so a permanent failure is a status it does not retry: 400 (out of
+order, a bad point), 404 (Prometheus's OTLP receiver off) or 500. Those points are gone.
+First: on acer, `journalctl -u alloy --since -30m` for the exporter's error; on black-pi, `journalctl -u prometheus
+--since -30m`, and check Prometheus still runs with `--web.enable-otlp-receiver`.
+Do not: raise `out_of_order_time_window` before the journal shows an out-of-order refusal.
+
+## OtlpSessionSumDropped
+
+Fires: acer's `otelcol.processor.deltatocumulative.native` counted points it dropped
+(`otelcol_deltatocumulative_datapoints_total` with an `error` label) in the last 15 minutes, for 5 minutes, per
+`error`. `limit` is a new series over `max_streams` (2000); for any other value, read acer's Alloy journal.
+The summed harness counters in Prometheus miss that increase.
+First: for `limit`, on black-pi count the harness series (`count({observer="harness"})`) against 2000 and look for a
+label the sanitizer no longer folds to `other`; otherwise, on acer, `journalctl -u alloy --since -30m`.
+Do not: raise `max_streams` before finding which label grew.
+
+## OtlpLogsDropped
+
+Fires: acer's `loki.write.native`, the harness logs' writer, counted dropped entries
+(`loki_write_dropped_entries_total`) in the last 15 minutes, for 5 minutes, per `reason` (`rate_limited`,
+`queue_is_full`, `ingester_error`, `line_too_long`, `stream_limited`). Those lines are not in Loki. acer's own journal
+writer, `loki.write.loki`, is JournalEntriesDropped's.
+First: on acer, `journalctl -u alloy --since -30m`; on black-pi, `journalctl -u loki --since -30m` for the refusal.
+Do not: raise Loki's limits before the journal shows which stream hit them.
+
 ## ClaudeCompactionLoop
 
 Fires: Claude Code on one host or worker auto-compacted more than 5 times in the last hour, read from
@@ -301,7 +331,8 @@ Fires: on a host that enables `homelab.shuntMetrics` (lenovo, acer), `shunt-metr
 log successfully for over 45 minutes, its runs kept failing for 20 minutes, or its unit exists but has never written
 `/var/lib/shunt-metrics/shunt.prom`; with a worker label, the same for that guest's
 `shunt-metrics-guest-<worker>.service`. A sleeping or disabled host never fires: the alert reads the collector's own
-series and unit. The Shunt panels on Agent harnesses and ShuntDelegationFailing are blind while it fires.
+series and unit. A retired guest's last textfile, frozen until tmpfiles ages it out after 2 days, does not fire: its unit
+is gone. The Shunt panels on Agent harnesses and ShuntDelegationFailing are blind while it fires.
 First: on the host, `systemctl status shunt-metrics.timer shunt-metrics.service` and `journalctl -u shunt-metrics.service`
 (for a worker, `shunt-metrics-guest-<worker>`);
 the script names a failed scan's exception type there. `ls -l ~/.local/state/claude-hooks/` shows whether the hook log exists.

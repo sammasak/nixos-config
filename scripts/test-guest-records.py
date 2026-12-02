@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -51,7 +52,8 @@ want = ['"-I"', "DynamicUser = true;", 'CapabilityBoundingSet = [ "CAP_DAC_READ_
         'AmbientCapabilities = [ "CAP_DAC_READ_SEARCH" ];', 'IPAddressDeny = "any";',
         "IPAddressAllow = cfg.records.address;", 'StateDirectory = "dev-env-records";', "NoNewPrivileges = true;",
         'ProtectSystem = "strict";']
-check(all(w in u for w in want) and "guest-records.py" in u and "User = \"root\"" not in u,
+check(all(w in u for w in want) and '"${cfg.records.program}"' in u and "User = \"root\"" not in u
+      and "program = ../../scripts/guest-records.py;" in (ROOT / "modules/workers/default.nix").read_text(),
       f"the units run python -I as a dynamic user with CAP_DAC_READ_SEARCH alone, reaching Loki's address only "
       f"(missing: {[w for w in want if w not in u]})")
 check(re.search(r'sessionVariables = lib\.mkIf \(cfg\.records != null\) \{ PLATFORM_RECORD_SHIPPER = "host"; \}', core) is not None
@@ -303,7 +305,7 @@ check(rc2 == 0 and done[f'{W}{{worker="backlog"}}'] == 0 and again[f'{W}{{worker
       f"({done}, {again})")
 units = re.search(r"services\.dev-env-records = \{(.*?)\n        \};\n", core, re.S)
 units = units.group(1) if units else ""
-pub = re.search(r"\n  publishMetrics =\n(.*?)\n  multipliers", core, re.S)
+pub = re.search(r"\n  publishMetrics =\n(.*?)\n  sessionRoots", core, re.S)
 pub = pub.group(1) if pub else ""
 check('"${recordsState}/guest-records.prom"' in units and 'ExecStopPost = publishMetrics "guest-records.prom";' in units
       and "--collector.textfile.directory=${recordsMetrics}" in core
@@ -311,20 +313,25 @@ check('"${recordsState}/guest-records.prom"' in units and 'ExecStopPost = publis
           'recordsMetrics = "/run/dev-env-records-metrics";', "")
       and "ReadWritePaths = [ recordsMetrics ];" not in core,
       "the timer's run writes the textfile into its own state; only root, after it, copies it into node-exporter's directory")
-check('"+${pkgs.writeShellScript' in pub and "iflag=nofollow,nonblock,fullblock bs=1M count=1" in pub
-      and "if=${recordsState}/${file} | ${pkgs.gawk}/bin/awk '/^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/' > ${recordsMetrics}/${file}.new" in pub,
-      "root copies one fixed file, never through a symlink, never blocking on a FIFO, at most 1 MiB, homelab_guest_ series only, and renames it in")
-body = re.search(r"''\n(.*?)\n    ''", pub, re.S)
-body = body.group(1) if body else ""
+cmds = [c.replace('\\"', '"') for c in re.findall(r'^      "(\+.*)"$', pub, re.M)]
+check(len(cmds) == 3 and all(c.startswith("+${pkgs.") for c in cmds) and "sh -c" not in pub and "writeShellScript" not in pub
+      and "iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} of=${out}.raw" in cmds[0]
+      and "/^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/" in cmds[1] and cmds[2].endswith("mv -f ${out}.new ${out}"),
+      "root, with no shell, copies one fixed file, never through a symlink, never blocking on a FIFO, at most 1 MiB, "
+      "homelab_guest_ series only, and renames it in")
 pst, pout = tmp / "publish-state", tmp / "publish-out"
 pst.mkdir()
 pout.mkdir()
-script = (body.replace("${pkgs.coreutils}/bin/", "").replace("${pkgs.gawk}/bin/", "")
-          .replace("${recordsState}", str(pst)).replace("${recordsMetrics}", str(pout)).replace("${file}", "$1"))
 
 
 def publish(name):
-    return subprocess.run(["bash", "-c", script, "publish", name], capture_output=True, text=True, timeout=30).returncode
+    for c in cmds:
+        c = (c[1:].replace("${pkgs.coreutils}/bin/", "").replace("${pkgs.gawk}/bin/", "").replace("${out}", "${recordsMetrics}/${file}")
+             .replace("${recordsState}", str(pst)).replace("${recordsMetrics}", str(pout)).replace("${file}", name))
+        rc = subprocess.run(shlex.split(c), capture_output=True, text=True, timeout=30).returncode
+        if rc:
+            return rc
+    return 0
 
 
 (tmp / "secret").write_text('homelab_guest_x{worker="leak"} 1\n')
@@ -340,7 +347,7 @@ check(rcs["ok.prom"] == 0 and out["ok.prom"] == '# TYPE homelab_guest_x gauge\nh
       and rcs["link.prom"] != 0 and out["link.prom"] == "kept\n"
       and rcs["fifo.prom"] == 0 and out["fifo.prom"] == ""
       and rcs["missing.prom"] != 0 and out["missing.prom"] is None,
-      f"the publish script keeps homelab_guest_ lines, stops at 1 MiB (plus awk's closing newline), refuses a symlink and a missing file keeping the "
+      f"the publish commands keep homelab_guest_ lines, stops at 1 MiB (plus awk's closing newline), refuses a symlink and a missing file keeping the "
       f"last textfile, and reads a FIFO as empty ({rcs}, {[(n, None if v is None else len(v)) for n, v in out.items()]})")
 USAGE = ["homelab_guest_memory_bytes", "homelab_guest_memory_peak_bytes", "homelab_guest_slice_memory_bytes",
          "homelab_guest_slice_memory_max_bytes"]

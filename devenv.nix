@@ -62,9 +62,13 @@ let
     git
     statix
     deadnix
+    nix
   ];
   nixRatchet = gate "nixos-lint-nix-ratchet" ratchetInputs ''
     python3 scripts/lint_ratchet.py nix "$@"
+  '';
+  glueRatchet = gate "nixos-lint-glue-ratchet" ratchetInputs ''
+    python3 scripts/lint_ratchet.py glue "$@"
   '';
   lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''
     python3 scripts/test-lint-ratchet.py
@@ -859,6 +863,16 @@ let
         ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
 
+  tailscaleTest =
+    gate "tailscale-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-tailscale.py
+      '';
+
   tailscaleGroTest =
     gate "tailscale-gro-test"
       (with pkgs; [
@@ -1125,6 +1139,7 @@ let
     lintComments
     lintPointers
     nixRatchet
+    glueRatchet
     lintRatchetTest
     lintShell
     deployRsPins
@@ -1339,6 +1354,7 @@ let
     triggerRollbackTest
     waitMetricsTest
     authentikAkTest
+    tailscaleTest
     tailscaleGroTest
     switchSafetyTest
     rfBeaconsTest
@@ -1998,8 +2014,10 @@ in
       task "Path pointers in .nix files, docs and .sh and .py comments that resolve to no tracked file" lintPointers;
     "nixos:lint-nix-ratchet" =
       task "statix and deadnix findings of each changed .nix file held to its text at the merge base with origin/main; the repo's totals" nixRatchet;
+    "nixos:lint-glue-ratchet" =
+      task "Python statements, shell commands, writeShellScript, writeShellApplication and inline-shell Exec lines of each changed file held to the merge base with origin/main; the repo's totals" glueRatchet;
     "nixos:lint-ratchet-test" =
-      task "lint_ratchet.py nix: the statix and deadnix ratchets in a scratch repo" lintRatchetTest;
+      task "lint_ratchet.py nix and glue: the statix, deadnix and glue ratchets in a scratch repo" lintRatchetTest;
     "nixos:lint-shell" = task "shellcheck scripts/*.sh" lintShell;
     "nixos:deploy-rs-pins" =
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
@@ -2114,6 +2132,8 @@ in
       task "acer's slots' Codex on the ChatGPT login: /v1/responses to the backend with the token and account id per request, client values replaced, nothing added, WebSocket 426, else 403; helpers print no secret and never retry a failed refresh; codex offered only with a login; no slot names the login" codexEgressTest;
     "nixos:authentik-ak-test" =
       task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
+    "nixos:tailscale-test" =
+      task "lenovo alone runs tailscale, by homelab.tailscale.enable; route and SSH prefs through upstream extraSetFlags, the autoconnect's up repeats them, upstream's key-sending autoconnect off" tailscaleTest;
     "nixos:tailscale-gro-test" =
       task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:switch-safety-test" = task "A switch survives a bad ~/.claude.json" switchSafetyTest;
@@ -2162,6 +2182,13 @@ in
     nixos-lint-nix-ratchet = hook "statix and deadnix ratchet" "pre-commit" nixRatchet // {
       entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe nixRatchet}";
       files = ''\.nix$'';
+      pass_filenames = true;
+      require_serial = true;
+      always_run = false;
+    };
+    nixos-lint-glue-ratchet = hook "glue ratchet" "pre-commit" glueRatchet // {
+      entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe glueRatchet}";
+      files = ''\.(nix|py|sh)$'';
       pass_filenames = true;
       require_serial = true;
       always_run = false;

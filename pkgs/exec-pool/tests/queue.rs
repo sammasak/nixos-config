@@ -65,7 +65,7 @@ impl Pg {
         pg.start();
         // what homelab.postgresql.clients and remoteClients create before migrate grants to them
         pg.sql()
-            .batch_execute("CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN")
+            .batch_execute("CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; CREATE ROLE exec_pool_shipper; GRANT exec_pool_submit TO exec_pool_shipper")
             .unwrap();
         pg
     }
@@ -164,6 +164,7 @@ fn slot(id: &str) -> Slot {
         capabilities: BTreeSet::from(["read_only".to_owned()]),
         agents: BTreeSet::from([Agent::None]),
         pins: Pins::default(),
+        reserved: None,
     }
 }
 
@@ -239,12 +240,12 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
         .execute(
-            "INSERT INTO schema_migrations (version, floor) VALUES (32, 31)",
+            "INSERT INTO schema_migrations (version, floor) VALUES (33, 32)",
             &[],
         )
         .unwrap();
@@ -252,17 +253,17 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
     assert!(s.claim(&slot("s0"), 60).unwrap().is_some());
     // one this binary would misread, or one that names no floor, is refused
     pg.sql()
-        .execute("INSERT INTO schema_migrations (version) VALUES (33)", &[])
+        .execute("INSERT INTO schema_migrations (version) VALUES (34)", &[])
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(33))));
+    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(34))));
     pg.sql()
         .execute(
-            "UPDATE schema_migrations SET floor = 33 WHERE version = 33",
+            "UPDATE schema_migrations SET floor = 34 WHERE version = 34",
             &[],
         )
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(33))));
-    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(33))));
+    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(34))));
+    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(34))));
 }
 
 #[test]

@@ -52,26 +52,33 @@ in
   imports = [ ../homelab/exec-pool-options.nix ];
 
   config = lib.mkIf cfg.enable {
-    services.devEnvironments.instances = lib.genAttrs slotNames (n: {
-      agent = "none";
-      telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
-      headlessAgents = cfg.agents;
-      egress = {
-        github.repos = cfg.repos;
-        github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
-        inherit (cfg) monitoring;
+    services.devEnvironments = {
+      instances = lib.genAttrs slotNames (n: {
+        agent = "none";
+        telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
+        headlessAgents = cfg.agents;
+        egress = {
+          github.repos = cfg.repos;
+          github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
+          inherit (cfg) monitoring;
+        };
+        sessionDock = true;
+        rootInGuest = cfg.slot.privateUsers;
+        ownNixCache = true;
+        scratch = [
+          "attempts"
+          ".cache"
+        ];
+        scratchChecked = [ ".cache/wt" ];
+        memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
+        cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
+      });
+      parkedSessions = true;
+      dock = {
+        socket = lib.trim (builtins.readFile ../../pkgs/exec-pool/agent-socket);
+        agent = "claude";
       };
-      sessionDock = true;
-      rootInGuest = cfg.slot.privateUsers;
-      ownNixCache = true;
-      scratch = [
-        "attempts"
-        ".cache"
-      ];
-      scratchChecked = [ ".cache/wt" ];
-      memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
-      cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
-    });
+    };
     systemd.services =
       lib.genAttrs
         (map (n: "container@${n}") (
@@ -155,7 +162,7 @@ in
                 esac
               done
             '';
-          record = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
+          record = dev.records.recorder;
           spool = "${config.users.users.${dev.user}.home}/.local/state/platform-records";
           cargoJobs = toString (
             lib.max 1 (dev.instances.${devEnvironment.name}.memory.reserved / 1073741824)
@@ -230,36 +237,7 @@ in
               light nix-instantiate ${config.nix.package}/bin/nix-instantiate "$@"; exit
             '')
             (lane "nix-build" "${config.nix.package}/bin/nix-build" ''
-              inst=() flags=()
-              for ((i = 1; i <= $#; i++)); do
-                j=$((i + 1)) k=$((i + 2))
-                # a value missing: nix-build's own refusal
-                case ''${!i} in
-                  -A | --attr | -I | --include | -o | --out-link | -j | --max-jobs | --cores) [ "$j" -le $# ] || exec ${config.nix.package}/bin/nix-build "$@" ;;&
-                  --arg | --argstr | --option) [ "$k" -le $# ] || exec ${config.nix.package}/bin/nix-build "$@" ;;&
-                  -A | --attr | -I | --include) inst+=("''${!i}" "''${!j:-}"); i=$j ;;
-                  --arg | --argstr) inst+=("''${!i}" "''${!j:-}" "''${!k:-}"); i=$k ;;
-                  --option) inst+=("''${!i}" "''${!j:-}" "''${!k:-}"); flags+=("''${!i}" "''${!j:-}" "''${!k:-}"); i=$k ;;
-                  -o | --out-link | -j | --max-jobs | --cores) flags+=("''${!i}" "''${!j:-}"); i=$j ;;
-                  -E | --expr | --show-trace | --impure) inst+=("''${!i}") ;;
-                  --no-out-link | -Q | --no-build-output | -K | --keep-failed | -k | --keep-going | -L | --print-build-logs | --dry-run) flags+=("''${!i}") ;;
-                  # a drv, or a link to one, nix-build builds as it is
-                  -* | *.drv | *.drv!*) exec ${config.nix.package}/bin/nix-build "$@" ;;
-                  *) [[ $(${pkgs.coreutils}/bin/readlink -f -- "''${!i}") != /nix/store/*.drv ]] || exec ${config.nix.package}/bin/nix-build "$@"; inst+=("''${!i}") ;;
-                esac
-              done
-              roots=$(${pkgs.coreutils}/bin/mktemp -d) || exit
-              trap '${pkgs.coreutils}/bin/rm -rf "$roots"' EXIT
-              out=$(light nix-build-instantiate ${config.nix.package}/bin/nix-instantiate --add-root "$roots/drv" "''${inst[@]}") || exit
-              [ -n "$out" ] || exit 0
-              drvs=()
-              while IFS= read -r p; do
-                o=
-                case $p in *!*) o=!''${p##*!} p=''${p%!*} ;; esac
-                drvs+=("$(${pkgs.coreutils}/bin/readlink -f "$p")$o")
-              done <<<"$out"
-              ${config.nix.package}/bin/nix-build "''${flags[@]}" "''${drvs[@]}"
-              exit
+              light nix-build ${config.nix.package}/bin/nix-build "$@"; exit
             '')
             (lane "devenv" devenv ''
               warm_key() {
@@ -319,6 +297,10 @@ in
           )
         );
         message = "homelab.execPool: a slot reaches GitHub through the host's proxy (repos), never with the host user's SSH key (slot.credentials).";
+      }
+      {
+        assertion = dev.records != null;
+        message = "homelab.execPool: a slot records with services.devEnvironments.records.recorder, but services.devEnvironments.records is null.";
       }
       {
         assertion = cfg.ownRefsOnly -> lib.elem "runner" cfg.roles;

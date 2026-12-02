@@ -65,6 +65,12 @@ in
         default = "200%";
         description = "A light slot's CPUQuota: its ceiling even while other cores sit idle.";
       };
+      reservedFor = mkOption {
+        type = types.nullOr (types.strMatching "[a-z][a-z0-9-]{0,31}");
+        default = null;
+        example = "review";
+        description = "A capability of `capabilities` the light slots are reserved for: they claim only a task that requires it (`exec-pool submit --requires NAME`), so such tasks never wait behind a full slot's work and other work never takes a light slot. Other slots offering it still claim those tasks too. Null: a light slot claims any task it fits.";
+      };
     };
     repos = mkOption {
       type = types.listOf types.str;
@@ -202,6 +208,12 @@ in
     {
       assertion = cfg.light.slots <= cfg.slots;
       message = "homelab.execPool.light.slots: more light slots than slots.";
+    }
+    {
+      assertion =
+        cfg.light.reservedFor == null
+        || (cfg.light.slots > 0 && lib.elem cfg.light.reservedFor cfg.capabilities);
+      message = "homelab.execPool.light.reservedFor: needs light.slots > 0 and a capability of homelab.execPool.capabilities, for submit to find a slot offering it.";
     }
     {
       assertion = !cfg.remoteRunners || has "queue";

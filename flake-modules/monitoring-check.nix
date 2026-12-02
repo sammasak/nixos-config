@@ -16,6 +16,30 @@ let
       modules = serverModules ++ [ ../modules/homelab/monitoring/grafana.nix ];
     }).config;
   failing = builtins.filter (a: !a.assertion) seeded.assertions;
+  blackboxAlone =
+    (msi-ms7758.extendModules {
+      modules = [
+        ../modules/homelab/monitoring/blackbox.nix
+        { homelab.monitoring.server.enable = true; }
+      ];
+    }).config;
+  offTypeJob = builtins.tryEval (
+    builtins.deepSeq
+      (msi-ms7758.extendModules {
+        modules = modules ++ [
+          {
+            homelab.monitoring.server.scrapeConfigs = [
+              {
+                job_name = "seed";
+                static_configs = [ ];
+                honor_labels = true;
+              }
+            ];
+          }
+        ];
+      }).config.homelab.monitoring.server.scrapeConfigs
+      true
+  );
   # a check switched off upstream or here would leave this derivation green and unchecked
   checksOn =
     c:
@@ -294,6 +318,20 @@ in
           && !unenabled.services.grafana.enable
           && !(unenabled.sops.secrets ? "grafana/admin_user")
         ) "monitoring-check: the monitoring modules run something without homelab.monitoring.server.enable";
+        assert lib.assertMsg
+          (
+            blackboxAlone.services.prometheus.exporters.blackbox.enable
+            &&
+              map (j: j.job_name) blackboxAlone.homelab.monitoring.server.scrapeConfigs == [
+                "blackbox-exporter"
+                "blackbox"
+                "inside-names-public"
+                "inside-names"
+              ]
+          )
+          "monitoring-check: modules/homelab/monitoring/blackbox.nix imported alone does not run the exporter and its four probe jobs";
+        assert lib.assertMsg (!offTypeJob.success)
+          "monitoring-check: a scrape job with a key outside homelab.monitoring.server.scrapeConfigs's type (honor_labels) evaluates";
         assert lib.assertMsg (sharedRules == [ ])
           "monitoring-check: modules/homelab/monitoring/rules and rules/upstream share file names ${toString sharedRules}; upstream= is marked by name";
         assert lib.assertMsg (unloadedRules == [ ])

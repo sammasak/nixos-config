@@ -1,5 +1,5 @@
 {
- "status": "proposed: confirmed by the owner with the first measurements (nixos-config#491); g1 is #492's rule (scripts/ollama-g1-table.py), not proposed",
+ "status": "proposed: confirmed by the owner with the first measurements (nixos-config#491); g1 is #492's rule (llm_bench.py judge_g1), not proposed",
  "g1": {
   "headroom_mib_min_at_4096": 768,
   "gpu_share_min": 1.0,

@@ -3414,6 +3414,7 @@ mod tests {
                     capabilities: std::collections::BTreeSet::new(),
                     agents: [Agent::Claude].into(),
                     pins: exec_pool::Pins::default(),
+                    reserved: None,
                 },
                 lease_secs: 60,
                 runtime,
@@ -3768,7 +3769,7 @@ esac"#,
             }
             pg.sql()
                 .batch_execute(
-                    "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN",
+                    "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; CREATE ROLE exec_pool_shipper; GRANT exec_pool_submit TO exec_pool_shipper",
                 )
                 .unwrap();
             pg
@@ -3814,6 +3815,7 @@ esac"#,
             capabilities: std::collections::BTreeSet::new(),
             agents: [Agent::Claude, Agent::None].into(),
             pins: exec_pool::Pins::default(),
+            reserved: None,
         };
         let task = |agent: &str, id: &str, credential: &str| -> TaskSpec {
             serde_json::from_value(json!({
@@ -3920,6 +3922,7 @@ esac"#,
             capabilities: std::collections::BTreeSet::new(),
             agents: [Agent::Claude, Agent::None].into(),
             pins: exec_pool::Pins::default(),
+            reserved: None,
         };
         let task: TaskSpec = serde_json::from_value(json!({
             "schema_version": 1, "id": "ignored", "idempotency_key": "cli:settle",

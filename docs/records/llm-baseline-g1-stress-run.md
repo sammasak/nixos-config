@@ -24,8 +24,8 @@
 | TTFT, warm (load + prompt eval, 2521 prompt tokens) | run 2: **p50 0.949 s, p95 0.968 s**, max 1.004 s; client-side TTFT with queue p95 1.03 s | bench JSONL |
 | GPU share | 1.0 on every request (size_vram == size, 4.64 GB) | `/api/ps` per request |
 | VRAM used at steady state, 4K | **4639 MiB** (median); card total 8192 MiB, reserved 359 MiB, usable 7833 MiB | nvidia-smi 1 Hz |
-| VRAM headroom at steady state, 4K | **3553 MiB** against 8192 (the G1 table's definition) and **3194 MiB** against 7833 usable; the box needs ≥ 768 MiB | ollama-g1-table.py, nvidia-smi |
-| VRAM, 8K (`num_ctx` 8192, 1 cold + 10 warm, run 15:23) | **4909 MiB** steady; headroom **3283 MiB** against 8192 and 2924 against 7833; decode p50 66.1 tok/s, TTFT p50/p95 1.74/1.75 s; gpu_share 1 | ollama-g1-table.py |
+| VRAM headroom at steady state, 4K | **3553 MiB** against 8192 (the G1 table's definition) and **3194 MiB** against 7833 usable; the box needs ≥ 768 MiB | `a63de0fb:scripts/ollama-g1-table.py`, nvidia-smi |
+| VRAM, 8K (`num_ctx` 8192, 1 cold + 10 warm, run 15:23) | **4909 MiB** steady; headroom **3283 MiB** against 8192 and 2924 against 7833; decode p50 66.1 tok/s, TTFT p50/p95 1.74/1.75 s; gpu_share 1 | `a63de0fb:scripts/ollama-g1-table.py` |
 | GPU power, max | run 2: **131.8 W** (p95 130.2 W, the cap); run 1: 132.8 W | nvidia-smi |
 | GPU temperature, max | **61 °C** (both runs); utilisation p50 98 % | nvidia-smi |
 | kernel journal, run 1 window | **no** Xid, NVRM, OOM or reset lines (1 kernel line in total, unrelated) | `journalctl -k` |
@@ -72,7 +72,7 @@ flock -o /run/work-locks/heavy-work.lock ~/.cache/g1-run/bin/g1-stress.sh
   #        with nvidia-smi --query-gpu=timestamp,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw,... -lms 1000
   #        and MemAvailable from /proc/meminfo every second
   # 8K:    scripts/ollama-g1-bench.sh 192.168.10.113 qwen2.5-coder:7b-instruct-q4_K_M 8192 1 10 $R/run8k/g1-8k.jsonl (re-run 15:23 after the restart)
-python3 scripts/ollama-g1-table.py $R/run      # and $R/run8k
+git show a63de0fb:scripts/ollama-g1-table.py | python3 - $R/run      # and $R/run8k
 journalctl -k --since <start>; journalctl -u ollama --since <start>
 ```
 

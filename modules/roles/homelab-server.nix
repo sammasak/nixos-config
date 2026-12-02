@@ -22,6 +22,7 @@
     };
     acme.enable = true;
     ntfy.enable = true;
+    tailscale.enable = true;
 
     # Grants non-interactive control-plane deploy, a deliberate trust choice.
     # See vault: homelab/decisions/ADR-024-nixos-rebuild-trigger-security-model.md

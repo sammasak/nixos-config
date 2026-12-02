@@ -1,8 +1,8 @@
 """llm-bench: the local-inference scorecard of nixos-config#493.
 
 import-g1   the G1 bench of #492 (scripts/ollama-g1-bench.sh, its nvidia-smi vram-*.csv) as llm-bench/1 fit results:
-            the one fixture, sampling and G1 rule (scripts/ollama-g1-table.py), here carried into the scorecard with
-            each value's source and the proposed TTFT and cold-load checks on top
+            the one fixture, sampling and G1 rule (judge_g1), carried into the scorecard with each value's source
+            and the proposed TTFT and cold-load checks on top
 capacity    N = 1, 2, ... concurrent Pi-shaped streamed turns against an OpenAI-compatible base (Ollama's /v1 direct, or
             the gateway with the Pi project key); the agent capacity is the largest N inside every capacity threshold
 import-msi  the archived MSI evidence (homelab-gitops colibri-msi results), read and normalised, never edited
@@ -158,9 +158,9 @@ def vram_samples(d):
 
 
 def judge_g1(r, msi_decode, limits):
-    """scripts/ollama-g1-table.py's G1 rule, unchanged, plus the proposed TTFT and cold-load checks. G1: headroom at
-    4096 at least 768 MiB, every layer on the GPU, decode p50 at least 5x msi's for the same model and context (24
-    tok/s when msi has no such row). fit is yes only with every check passing and no warning."""
+    """#492's G1 rule plus the proposed TTFT and cold-load checks. G1: headroom at 4096 at least 768 MiB, every layer
+    on the GPU, decode p50 at least 5x msi's for the same model and context (24 tok/s when msi has no such row). fit
+    is yes only with every check passing and no warning."""
     m, g, t = r["metrics"], limits["g1"], limits["proposed"]
     need = g["decode_vs_msi"] * msi_decode if msi_decode else g["decode_tps_min"]
     checks = {

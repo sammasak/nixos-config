@@ -61,6 +61,7 @@ ASSERTED = [
     ("prompt without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; model = lib.mkForce null; }; }', 'ok.prompt is set but agent is "none"'),
     ("prompt without a surface", "{ services.devEnvironments.sessionSurface = lib.mkForce null; }", "prompt needs a sessionSurface"),
     ("docked with an agent", "{ services.devEnvironments.instances.ok.sessionDock = true; }", "ok.sessionDock is set but agent is not"),
+    ("docked with nothing to attach to", '{ services.devEnvironments.instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; }', "ok.sessionDock is set but services.devEnvironments.dock is null"),
     ("reserves above pool", "{ services.devEnvironments.instances = { a = { }; b = { }; c = { }; d = { }; }; }", "adds up to 10240M, more than pool.memory 8192M"),
     ("hash collision", "{ services.devEnvironments.instances = { eal = { }; ea1 = { }; }; }", "two names hash to one address"),
     ("host's own name", "{ networking.hostName = lib.mkForce \"ok\"; programs.ssh.knownHosts.box.hostNames = [ \"ok\" ]; }", "the name is this host's own"),
@@ -69,6 +70,7 @@ ASSERTED = [
     ("subnet on an interface", '{ networking.interfaces.eth0.ipv4.addresses = [ { address = "10.233.7.1"; prefixLength = 24; } ]; }', "10.233.0.0/16 holds an address of this host (10.233.7.1)"),
     ("retired and declared", '{ services.devEnvironments.retired = [ "ok" ]; }', "retired: ok is also declared in instances"),
     ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
+    ("agent started by an interpreter", '{ services.devEnvironments.agents.aider.command = [ "/usr/bin/python3" "-m" "aider" ]; }', "agents.aider.command: its first element names the process a reset waits for"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
     ("no linger", "{ users.users.alice.linger = lib.mkForce false; }", "needs users.users.alice.linger = true"),
@@ -80,10 +82,6 @@ ASSERTED = [
     ("rootInGuest without a gid", '{ services.devEnvironments.instances.ok.rootInGuest = true; nix.settings.allowed-users = [ "alice" ]; users.groups.users.gid = lib.mkForce null; }',
      "rootInGuest maps alice's group users, which declares no gid"),
     ("credential name", '{ services.devEnvironments.credentials."a b" = "/etc/x"; }', 'credentials.a b: a file name'),
-    ("lock lanes bound writable", '{ containers.ok.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes from another directory", '{ containers.ok.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes at another mount point", '{ containers.ok.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
-    ("lock lane file not made", '{ systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
 ]
 
 # (name, module, expected stderr substring); each must fail the evaluation on its type
@@ -132,6 +130,17 @@ FLEET_CASES = [
     ("telemetry without nativeOtel", "{ sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t.telemetry = true; }", "runs only with sam.profile.nativeOtel"),
     ("telemetry from a guest module", "{ services.devEnvironments.instances.t.telemetry = false; services.devEnvironments.guestModules = [ { sam.claude.telemetry.enable = true; } ]; }",
      "a guest module turned on sam.claude.telemetry"),
+    ("lock lanes bound writable", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes from another directory", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes at another mount point", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
+    ("lock lane file not made", '{ services.devEnvironments.instances.t = { }; systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes not shared", '{ services.devEnvironments.instances.t = { }; services.devEnvironments.sharedLocks = lib.mkForce null; }', "/run/work-locks must be bound read-only"),
+    ("shipper without the queue role", '{ homelab.execPool.roles = lib.mkForce [ "runner" ]; homelab.execPool.shipper.enable = true; }',
+     "enable it on the host with homelab.execPool.roles containing", "acer-swift"),
+    ("shipper without a gh login", "{ homelab.execPool.shipper.enable = true; sam.workers.ghHostsFile = lib.mkForce null; }",
+     "the token in sam.workers.ghHostsFile, which this host does not set", "acer-swift"),
+    ("shipper host as networking.hostName", '{ homelab.execPool.shipper = { enable = true; hosts = [ "lenovo-21CB001PMX" ]; }; }',
+     "each a flake attribute name of [a-z][a-z0-9-]{0,62}", "acer-swift"),
     ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; services.devEnvironments.instances.pi = { }; }',
      "the record stream of black-pi would equal a fleet host's name"),
 ]
@@ -334,7 +343,7 @@ ROOT_IN_GUEST_CASE = '{ services.devEnvironments.instances = { r.rootInGuest = t
 ROOT_IN_GUEST = ('{ allowed = sys.config.nix.settings.allowed-users; trusted = sys.config.nix.settings.trusted-users or [ ]; '
                  'mounts = builtins.mapAttrs (_: f: f.options) (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); '
                  'pre = builtins.listToAttrs (map (n: { name = n; value = sys.config.systemd.services."container@${n}".serviceConfig.ExecStartPre; }) [ "r" "s" "ok" ]); '
-                 'act = sys.config.system.activationScripts.devEnvironments.text; ssh = sys.config.programs.ssh.extraConfig; } // ('
+                 'act = sys.config.systemd.services.dev-environments-prepare.script; ssh = sys.config.programs.ssh.extraConfig; } // ('
                  'let f = n: let c = sys.config.containers.${n}; in { inherit (c) privateUsers extraFlags; '
                  'binds = map (b: { src = b.hostPath; dst = b.mountPoint; ro = b.isReadOnly; }) (builtins.attrValues c.bindMounts); '
                  'sudoPassword = c.config.security.sudo.wheelNeedsPassword; sub = c.config.users.users.alice.subUidRanges; }; in { r = f "r"; s = f "s"; ok = f "ok"; })')
@@ -885,7 +894,34 @@ def check_gcroots(facts):
 
 
 ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
-ACT = "{ inherit (sys.config.services.devEnvironments) stateDir; text = sys.config.system.activationScripts.devEnvironments.text; }"
+BUSY_CASE = '{ services.devEnvironments.agents = { aider.command = [ "/opt/aider/bin/aider" "--yes" ]; odd.command = [ "/x/it\'s|*" ]; }; }'
+BUSY = 'sys.config.systemd.services."dev-env-reset@".script'
+BUSY_SHAPES = [
+    (["claude", "--dangerously-skip-permissions"], True), (["/nix/store/x-claude-code/bin/claude"], True),
+    (["bash", "/nix/store/x-claude-code/bin/.claude-wrapped"], True), (["node", "/nix/store/x-claude-code-2/lib/cli.js"], True),
+    (["codex"], True), (["/opt/aider/bin/aider", "--yes"], True), (["python3", "/usr/bin/aider"], True),
+    (["/x/it's|*"], True), (["it's"], False), (["its|x"], False), (["bash", "-l"], False), (["aider-helper"], False), (["vim", "claude.md"], False), (["a", "b", "c", "claude"], False),
+]
+
+
+def check_busy_agents():
+    """Runs dev-env-reset@'s busy test, as the unit carries it, on argv shapes: every declared agent counts, not a fixed list."""
+    out = nix_eval(BUSY_CASE, BUSY)
+    script = json.loads(out.stdout) if out.returncode == 0 else ""
+    m = re.search(r"^\s*(case \$a in .*?esac)$", script, re.M)
+    if not m:
+        check(False, f"the busy test is found in dev-env-reset@'s script ({out.stderr.strip()[-300:]})")
+        return
+    test = 'for a in "${@:0:3}"; do ' + m[1].replace('echo "$pid"', "echo busy") + "; done"
+    for argv, want in BUSY_SHAPES:
+        got = subprocess.run(["bash", "-c", test, *argv], capture_output=True, text=True).stdout.strip() == "busy"
+        check(got == want, f"a reset {'refuses' if want else 'proceeds'} while {argv} runs in the guest ({m[1]})")
+
+
+ACT = ('let u = sys.config.systemd.services; in { inherit (sys.config.services.devEnvironments) stateDir; text = u.dev-environments-prepare.script; '
+       'activation = sys.config.system.activationScripts ? devEnvironments; inherit (u.dev-environments-prepare) wantedBy; '
+       'mounts = u.dev-environments-prepare.unitConfig.RequiresMountsFor; type = u.dev-environments-prepare.serviceConfig; '
+       'okAfter = u."container@ok".after or [ ]; okWants = u."container@ok".wants or [ ]; }')
 RETIRED = '{ services.devEnvironments.retired = [ "gone" "live" "link" ]; }'
 PAUSED_ONE = '{ services.devEnvironments.instances.idle.paused = true; }'
 PAUSED = '{ services.devEnvironments.instances = { a = { }; b = { }; c.paused = true; d.paused = true; }; }'
@@ -903,7 +939,7 @@ def userns(*argv, **kw):
 
 
 def activation_run(text, state, active=()):
-    """Runs the activation script as the host runs it (an ERR trap marks a failed snippet, as /activate does) as root in
+    """Runs dev-environments-prepare's script (its own ERR trap marks a failed step and the run goes on) as root in
     a user namespace with the subuid range mapped, so the instance's user is a second uid that root-only directories
     shut out, under umask 077 (what `devenv tasks run` inherits on msi): a mode left to the umask fails on every host.
     Returns the exit status and a listing of what is under the state directory: path, mode, uid:gid."""
@@ -916,20 +952,27 @@ def activation_run(text, state, active=()):
     text = re.sub(r"/nix/store/\S+/bin/systemctl", str(systemctl), text)
     text = text.replace("/nix/var/nix/profiles/per-container", f"{state}/profiles").replace("/nix/var/nix/gcroots/per-container", f"{state}/gcroots")
     text = re.sub(r"-o \S+ -g \S+", "-o 1000 -g 100", re.sub(r"chown -h \S+:\S+", "chown -h 1000:100", text))
-    harness = f"umask 077; _status=0; trap '_status=1' ERR; set -E\n{text}\nrc=$_status; cd {state}/files && find . -mindepth 1 -printf '%P %m %U:%G\\n' | sort; exit $rc"
+    harness = f"umask 077\n(\n{text}\n)\nrc=$?; cd {state}/files && find . -mindepth 1 -printf '%P %m %U:%G\\n' | sort; exit $rc"
     run = userns("bash", "-c", harness)
     return run.returncode, dict((line.split()[0], tuple(line.split()[1:])) for line in run.stdout.splitlines() if line), run.stderr
 
 
 def check_activation():
-    """The activation script, executed: a fresh host, a second run, a planted symlink, retired instances."""
+    """dev-environments-prepare, executed: a fresh host, a second run, a planted symlink, retired instances."""
     texts = {}
     for key, case in (("fresh", "{ }"), ("retired", RETIRED), ("paused", PAUSED_ONE)):
         out = nix_eval(case, ACT)
         texts[key] = json.loads(out.stdout) if out.returncode == 0 else None
         if texts[key] is None:
-            check(False, f"the activation script evaluates ({out.stderr.strip()[-300:]})")
+            check(False, f"dev-environments-prepare evaluates ({out.stderr.strip()[-300:]})")
             return
+    f = texts["fresh"]
+    check(f["activation"] is False and f["wantedBy"] == ["multi-user.target"] and f["type"].get("Type") == "oneshot"
+          and f["type"].get("RemainAfterExit") is True and f["type"].get("ProtectSystem") == "strict" and f["type"].get("ReadWritePaths") == f["mounts"]
+          and f["mounts"] == [f["stateDir"], "/nix/var/nix/profiles/per-container", "/nix/var/nix/gcroots/per-container"]
+          and "dev-environments-prepare.service" in f["okAfter"] and "dev-environments-prepare.service" in f["okWants"]
+          and "dev-env-trash-sweep" not in f["text"],
+          f"retire and prepare run in dev-environments-prepare, not the activation: a oneshot at boot, after the state mounts, each container ordered after it; the trash sweep is left to its timer ({ {k: v for k, v in f.items() if k != 'text'} })")
     # what the script creates belongs to uids only the namespace can remove
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         os.chmod(tmp, 0o755)
@@ -951,14 +994,30 @@ def check_activation():
                     "ok": ("700", "0:0"), "ok/home": ("700", "1000:100"), "ok/home/.cache": ("755", "1000:100"), "ok/eval-cache": ("700", "1000:100"),
                     "ok/.id-base": ("644", "0:0")}
             bad = [p for p, w in want.items() if p and (p not in tree or any(x is not None and x != y for x, y in zip(w, tree[p])))]
-            check(rc == 0 and not bad, f"a fresh host's activation exits 0 and leaves each directory with its mode and owner (rc {rc}, wrong {bad}, {err.strip()[-300:]})")
+            check(rc == 0 and not bad, f"a fresh host's prepare exits 0 and leaves each directory with its mode and owner (rc {rc}, wrong {bad}, {err.strip()[-300:]})")
+            kh = state / "files" / "known_hosts"
+            before = (kh.stat().st_ino, kh.read_text())
             rc2, tree2, err2 = run("fresh")
-            check(rc2 == 0 and tree2 == tree, f"a second activation changes nothing and exits 0 (rc {rc2}, {err2.strip()[-300:]})")
+            check(rc2 == 0 and tree2 == tree, f"a second prepare changes nothing and exits 0 (rc {rc2}, {err2.strip()[-300:]})")
+            after = (kh.stat().st_ino, kh.read_text())
+            stale = state / "files" / ".known_hosts.Stale1"
+            stale.write_text("killed run")
+            rc4, tree4, err4 = run("fresh")
+            check(rc4 == 0 and not stale.exists() and tree4 == tree,
+                  f"a prepare that holds the lock removes a temporary known_hosts a killed run left (rc {rc4}, {stale.exists()}, {err4.strip()[-200:]})")
+            check(after[0] != before[0] and after[1] == before[1] and after[1].startswith("environments.box ssh-ed25519 "),
+                  f"prepare replaces known_hosts by a rename, never truncating the file another slot's ssh reads ({before} to {after})")
             # dirs that exist are left as they are: owner, mode and the block their home was made in
             userns("sh", "-c", f"chmod 0750 {state}/files/ok/eval-cache && chown 1001:100 {state}/files/ok/eval-cache && echo 7 > {state}/files/ok/.id-base")
             rc3, tree3, err3 = run("fresh")
             check(rc3 == 0 and tree3.get("ok/eval-cache") == ("750", "1001:100") and (state / "files/ok/.id-base").read_text().strip() == "7",
-                  f"activation leaves an existing eval cache and the home's id-base marker alone (rc {rc3}, {tree3.get('ok/eval-cache')}, {err3.strip()[-200:]})")
+                  f"prepare leaves an existing eval cache and the home's id-base marker alone (rc {rc3}, {tree3.get('ok/eval-cache')}, {err3.strip()[-200:]})")
+
+            files = pathlib.Path(fresh_state())
+            (files / ".nix-cache").write_text("in the way")
+            rc, tree, err = run("fresh")
+            check(rc != 0 and tree.get("ok/home") == ("700", "1000:100") and "known_hosts" in tree,
+                  f"a failed step fails the run and the steps after it still run (rc {rc}, {sorted(tree)}, {err.strip()[-200:]})")
 
             files = pathlib.Path(fresh_state())
             victim = pathlib.Path(tmp, "victim")
@@ -992,7 +1051,7 @@ def check_activation():
             (state / "profiles" / "idle").mkdir(parents=True)
             rc, tree, err = run("paused")
             check(rc == 0 and (files / "idle" / "home" / "work").exists() and (state / "profiles" / "idle").exists() and "idle/eval-cache" in tree,
-                  f"a paused instance is not retired: its home and profiles stay and activation still prepares its directories (rc {rc}, {err.strip()[-200:]})")
+                  f"a paused instance is not retired: its home and profiles stay and the prepare still makes its directories (rc {rc}, {err.strip()[-200:]})")
         finally:
             userns("rm", "-rf", str(state))
 
@@ -1294,7 +1353,7 @@ def check_pool_compat():
         units = on.get("units", {})
         mine = {u for u in units if any(u.startswith(p + s) for s in names for p in ("container@", "dev-env-reset@", "worker-", "worker-herdr-"))}
         # the host's shared units list every instance, so a slot moves them; each named worker's own units stay
-        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service"}
+        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service", "dev-environments-gcroots.service", "dev-environments-prepare.service"}
         moved = {u for u in units.keys() - mine if units[u] != absent.get("units", {}).get(u)}
         check(moved <= shared and units.keys() - mine == absent.get("units", {}).keys() and len(mine) == 3 * n
               and not any(u.startswith("worker-herdr-pool") for u in mine)
@@ -1329,7 +1388,7 @@ def check_pool_compat():
 
 
 # the session dock (modules/workers/core.nix sessionDock): each pool slot binds its own .sessions/dock/<name> read-write
-# at /session, made root's by the activation; a named worker (`t` on msi, neither host declaring one) binds none
+# at /session, made root's by dev-environments-prepare; a named worker (`t` on msi, neither host declaring one) binds none
 DOCK = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
@@ -1342,10 +1401,34 @@ let
   host = h: n: let c = flake.nixosConfigurations.${h}.config; in {
     slots = builtins.listToAttrs (builtins.genList (i: { name = "pool${toString (i + 1)}"; value = of c "pool${toString (i + 1)}"; }) n);
     stateDir = c.services.devEnvironments.stateDir;
-    activation = c.system.activationScripts.devEnvironments.text;
+    activation = c.systemd.services.dev-environments-prepare.script;
   };
 in { acer = host "acer-swift" 3; msi = host "msi-ms7758" 4; named = of named "t"; }
 """
+
+
+DOCK_OPTIONS = ('{ services.devEnvironments = { instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; '
+                'dock = { socket = "/run/s.sock"; agent = "zed"; }; }; }')
+DOCK_WHAT = r"""
+let c = sys.config; parked = (sys.extendModules { modules = [ { services.devEnvironments.parkedSessions = true; } ]; }).config; in {
+  turn = (builtins.head (builtins.filter (p: (p.name or "") == "dev-env-ok") c.environment.systemPackages)).text;
+  gcroots = c.systemd.services.dev-environments-gcroots.script;
+  parked = parked.systemd.services.dev-environments-gcroots.script;
+}
+"""
+
+
+def check_dock_options():
+    out = nix_eval(DOCK_OPTIONS, DOCK_WHAT)
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    turn = re.search(r"^ *turn\)\n *(exec .*)$", got.get("turn", ""), re.M)
+    check(turn is not None and turn.group(1).startswith("exec -a zed ssh ") and "/bin/dtach -a /run/s.sock -E" in turn.group(1),
+          f"a docked instance's turn attaches to dock.socket under dock.agent's name ({turn and turn.group(1) or out.stderr.strip()[-300:]})")
+    off = got.get("gcroots", "")
+    check('for home in "$s"/dock/*/cur/work; do' in off and "dev-env-sessions/dock/*" in off and "/tree/work" not in off and "k=parked/" not in off
+          and 'for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do' in got.get("parked", "")
+          and "dev-env-sessions/{parked,dock}/*" in got.get("parked", ""),
+          "gcroots roots parked session trees only with parkedSessions, docked ones always")
 
 
 def check_session_dock():
@@ -1358,7 +1441,7 @@ def check_session_dock():
         check(d.get("slots") == {s: {"dock": True, "bind": {"hostPath": f"{dock}/{s}", "isReadOnly": False}} for s in slots}
               and 'install -d -m 0711 "$d/.sessions"' in d.get("activation", "")
               and all(f'install -d -m 0755 "$d/.sessions/dock" "$d/.sessions/dock/{s}"' in d.get("activation", "") for s in slots),
-              f"{h}: {', '.join(slots)} each bind their own {dock}/<slot> read-write at /session, made 0711/0755 root's by the activation ({got.get('error') or {k: v for k, v in d.items() if k != 'activation'} })")
+              f"{h}: {', '.join(slots)} each bind their own {dock}/<slot> read-write at /session, made 0711/0755 root's by dev-environments-prepare ({got.get('error') or {k: v for k, v in d.items() if k != 'activation'} })")
     check(got.get("named") == {"dock": False, "bind": None}, f"a named worker binds no /session ({got.get('named') or got.get('error')})")
 
 
@@ -1924,6 +2007,53 @@ in { inherit (s.serviceConfig) User LoadCredential PrivateNetwork ExecStart;
 """
 
 
+SHIPPER = r"""
+let
+  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.shipper.enable = true; } ]; }).config;
+  u = c.systemd.services.exec-pool-shipper;
+  pg = c.services.postgresql;
+  lines = s: builtins.filter (l: builtins.isString l && builtins.match ".*exec.pool.shipper.*" l != null) (builtins.split "\n" s);
+in {
+  failed = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+  inherit (u.serviceConfig) ExecStart LoadCredential User RestartPreventExitStatus;
+  db = u.environment.EXEC_POOL_DB;
+  login = map (r: r.ensureClauses.login or null) (builtins.filter (r: r.name == "exec_pool_shipper") pg.ensureUsers);
+  hba = lines pg.authentication;
+  ident = lines pg.identMap;
+  config = builtins.fromJSON (builtins.readFile u.environment.EXEC_POOL_SHIPPER_CONFIG);
+  off = (builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.config.services.postgresql.ensureUsers;
+}
+"""
+
+SHIPPER_TYPED = r"""
+((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.shipper = { enable = true; stages.merge = "maybe"; }; } ]; }).config.systemd.services.exec-pool-shipper.environment.EXEC_POOL_SHIPPER_CONFIG
+"""
+
+
+def check_shipper():
+    out = run_eval(SHIPPER % {"root": json.dumps(ROOT)})
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    cfg = got.get("config", {})
+    check(got.get("failed") == [] and got.get("ExecStart", "").endswith("/bin/exec-pool-shipper") and got.get("User") == "exec-pool-shipper"
+          and got.get("LoadCredential") == ["gh-hosts.yml:/home/lukas/.config/gh/hosts.yml"] and got.get("RestartPreventExitStatus") == [78]
+          and got.get("db") == "host=/run/postgresql dbname=exec_pool user=exec_pool_shipper"
+          and got.get("hba") == ["local exec_pool exec_pool_shipper peer map=exec_pool_shipper"]
+          and got.get("ident") == ["exec_pool_shipper exec-pool-shipper exec_pool_shipper"] and True in got.get("login", []) and False not in got.get("login", []),
+          f"acer's shipper, once enabled, runs exec-pool-shipper as its own user, logs in as exec_pool_shipper by peer map and reads the gh login as a credential "
+          f"({ {k: got.get(k) for k in ('failed', 'ExecStart', 'LoadCredential', 'login', 'hba', 'ident')} if got else out.stderr.strip()[-300:]})")
+    check(cfg.get("hosts") == ["acer-swift", "asus-b460m", "black-pi", "lenovo", "msi-ms7758", "naked-pi"]
+          and all(re.fullmatch(r"[a-z][a-z0-9-]{0,62}", h) for h in cfg.get("hosts", ["X"]))
+          and set(cfg.get("stages", {}).values()) == {"dry-run"} and len(cfg.get("stages", {})) == 7
+          and cfg.get("repos") and cfg.get("sweepSecs") == 60 and cfg.get("maxRounds") == 3,
+          f"its config names the flake's hosts as parity prints them, every stage dry-run by default ({cfg})")
+    off = [u for u in got.get("off", []) if u.get("name") == "exec_pool_shipper"]
+    check(off != [] and all(u.get("ensureClauses", {}).get("login") is False for u in off),
+          f"with the shipper off, exec_pool_shipper stays NOLOGIN ({off})")
+    out = run_eval(SHIPPER_TYPED % {"root": json.dumps(ROOT)})
+    check(out.returncode != 0 and 'shipper.stages.merge\' is not of type `one of "off", "dry-run", "on"\'' in out.stderr,
+          f"a stage of \"maybe\" is a type error ({out.stderr.strip()[-300:]})")
+
+
 def check_legacy_sessions():
     """Runs acer's remover of the old layout's session trees against a scratch state dir and a written list; msi's
     lister reads acer's queue over TCP."""
@@ -1998,14 +2128,14 @@ def main():
     # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
     prefetch([stub_expr(c, w) for c, w in [
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
-        ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
+        ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), (BUSY_CASE, BUSY), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
         ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
         (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
     prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), *[fleet(c[1]) for c in USER_SECRETS],
               NO_OTEL % {"root": json.dumps(ROOT)}, GITHUB % {"root": json.dumps(ROOT)}, TELEMETRY % {"root": json.dumps(ROOT)},
               SCRIPTS % {"root": json.dumps(ROOT)}, MONITORING % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr(),
-              *[fleet(case) for _, case, _ in POOL_CASES]])
+              SHIPPER % {"root": json.dumps(ROOT)}, *[fleet(case) for _, case, _ in POOL_CASES]])
     out = nix_eval("{ }")
     check(out.returncode == 0 and json.loads(out.stdout) == [], f"a valid host fails no assertion ({out.stdout.strip() or out.stderr.strip()[-600:]})")
     out = nix_eval("{ }", GUEST)
@@ -2055,6 +2185,7 @@ def main():
           f"an instance without rootInGuest is unchanged: host uids, plain binds, sudo with a password ({ok})")
     check_host_network()
     check_submitter()
+    check_shipper()
     check_legacy_sessions()
     out = nix_eval("{ }", NO_ROOT)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
@@ -2084,6 +2215,7 @@ def main():
     have = dict(l.split("=", 1) for l in got.get("text", "").splitlines() if "=" in l)
     check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
     check_activation()
+    check_busy_agents()
     check_bounded()
     check_paused()
     check_blocked()
@@ -2091,6 +2223,7 @@ def main():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got == {"storeFree": True, "live": True, "restarts": True},
           f"the declaration unit holds no store path, a resize or prompt edit leaves it, a model change moves it ({got or out.stderr.strip()[-300:]})")
+    check_dock_options()
     for name, case, want in ASSERTED:
         out = nix_eval(case, OWN)
         got = json.loads(out.stdout) if out.returncode == 0 else [out.stderr.strip()[-600:]]
