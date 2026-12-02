@@ -42,8 +42,8 @@
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;
     # paddock-serve is the serving branch it builds the runner from (modules/homelab/paddock.nix).
-    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/biggest-moe&rev=6797ce741a7d77a3591c79dc37ca5044da5fe576";
-    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/biggest-moe&rev=6797ce741a7d77a3591c79dc37ca5044da5fe576";
+    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/biggest-moe&rev=03719860084dfb52be1b22cb92848ab3040483b5";
+    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/biggest-moe&rev=03719860084dfb52be1b22cb92848ab3040483b5";
     paddock-serve.flake = false;
 
     rust-overlay.url = "github:oxalica/rust-overlay";
