@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use exec_pool::ship::grade::{
     CRITERIA, Criteria, END_MARKER, ReviewRequest, Verdict, parse, review_prompt,
 };
@@ -5,13 +7,15 @@ use exec_pool::ship::grade::{
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn reply(grade: &str, scores: &[(&str, &str)]) -> String {
-    let lines: String = scores
-        .iter()
-        .map(|(name, n)| format!("{name}: {n}\n"))
-        .collect();
-    format!(
-        "Grade: {grade}\n{lines}BLOCKING:\n- src/a.rs:3 wrong bound (correctness)\nNON-BLOCKING:\n- none\n{END_MARKER}\n"
-    )
+    let mut r = format!("Grade: {grade}\n");
+    for (name, n) in scores {
+        let _ = writeln!(r, "{name}: {n}");
+    }
+    let _ = write!(
+        r,
+        "BLOCKING:\n- src/a.rs:3 wrong bound (correctness)\nNON-BLOCKING:\n- none\n{END_MARKER}\n"
+    );
+    r
 }
 
 fn scores(n: &str) -> Vec<(&'static str, &str)> {
