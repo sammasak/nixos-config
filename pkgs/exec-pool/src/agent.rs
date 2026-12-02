@@ -59,7 +59,8 @@ changed against what it now does. Run the task's acceptance check and put its co
 what you find and name in the body what is still unmet. That is your own check, not the independent review: a \
 review by a subagent of this session is a self-check only, and posts nothing with a `Grade:` line. The pool starts \
 the independent review once your pull request body carries one pool-evidence block on its exact head, one check \
-line per check you ran on it:\n\n\
+line per check you ran on it, parity `n/a` only for a docs-only change or a repository without drv \
+parity:\n\n\
 ```pool-evidence\n\
 head: <40 hex, the PR head>\n\
 check: <command> rc=<int> seconds=<int>\n\

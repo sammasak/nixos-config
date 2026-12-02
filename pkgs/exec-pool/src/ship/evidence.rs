@@ -81,7 +81,7 @@ impl fmt::Display for Missing {
         match self {
             Self::NoBlock => write!(f, "one closed {FENCE} block"),
             Self::ManyBlocks(n) => write!(f, "one {FENCE} block, not {n}"),
-            Self::Repeated(key) => write!(f, "one `{key}:` line, not two"),
+            Self::Repeated(key) => write!(f, "one `{key}:` line, no more"),
             Self::Unparsed(line) => write!(f, "a line that parses, not `{line}`"),
             Self::Head { want, got: None } => write!(f, "a `head: {want}` line"),
             Self::Head {
@@ -112,15 +112,16 @@ impl fmt::Display for Missing {
     }
 }
 
-/// Whether every changed path is documentation: under `docs/` or a `.md` file.
+/// Whether there are changed paths and every one is documentation: under `docs/` or a `.md` file.
 #[must_use]
 pub fn docs_only(paths: &[String]) -> bool {
-    paths.iter().all(|p| {
-        p.starts_with("docs/")
-            || std::path::Path::new(p)
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-    })
+    !paths.is_empty()
+        && paths.iter().all(|p| {
+            p.starts_with("docs/")
+                || std::path::Path::new(p)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        })
 }
 
 /// The evidence `body`'s one pool-evidence block gives for `ctx`, or everything it still needs.
@@ -128,7 +129,8 @@ pub fn docs_only(paths: &[String]) -> bool {
 /// Parity is required when `ctx.parity_required` and not every changed path is documentation ([`docs_only`]).
 ///
 /// # Errors
-/// Every [`Missing`] item, in the block's order, the size limit last.
+/// Every [`Missing`] item: each unparsed or repeated line in the block's order, then the head, checks, parity and
+/// closes items, the size limit last. A `pool-evidence` fence quoted inside another fence counts as a block too.
 pub fn check(body: &str, ctx: &Ctx) -> Result<Evidence, Vec<Missing>> {
     let mut missing = Vec::new();
     let evidence = match blocks(body).as_slice() {
@@ -186,8 +188,12 @@ fn more(n: usize) -> String {
 }
 
 fn truncate(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .collect();
     if text.len() <= ITEM_MAX {
-        return text.to_owned();
+        return text;
     }
     let mut out = String::new();
     for c in text.chars() {
@@ -285,9 +291,17 @@ fn parse_check(value: &str) -> Option<Check> {
     }
     Some(Check {
         command: command.to_owned(),
-        rc: rc.strip_prefix("rc=")?.parse().ok()?,
-        seconds: seconds.strip_prefix("seconds=")?.parse().ok()?,
+        rc: number(rc.strip_prefix("rc=")?)?,
+        seconds: number(seconds.strip_prefix("seconds=")?)?,
     })
+}
+
+fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 fn read_parity(parity: Option<&str>, ctx: &Ctx, missing: &mut Vec<Missing>) -> Vec<String> {
@@ -332,8 +346,8 @@ fn read_closes(closes: Option<&str>, want: Option<u32>, missing: &mut Vec<Missin
         "none" => Some(None),
         _ => value
             .strip_prefix('#')
-            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|n| n.parse::<u32>().ok())
+            .filter(|n| !n.starts_with('-'))
+            .and_then(number::<u32>)
             .filter(|&n| n > 0)
             .map(Some),
     });

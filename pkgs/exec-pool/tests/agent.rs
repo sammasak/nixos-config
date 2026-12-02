@@ -227,6 +227,7 @@ fn an_agent_on_github_is_told_the_rest_calls_for_its_own_pull_request() {
         "The pool starts the independent review once your pull request body carries one pool-evidence block on its exact head",
         "```pool-evidence\nhead: <40 hex, the PR head>\ncheck: <command> rc=<int> seconds=<int>\nparity: same | moved <host> [<host>...] | n/a\ncloses: #<N> | none\n```\n\n",
         "End your turn when the pull request is open and the block is current.",
+        "parity `n/a` only for a docs-only change or a repository without drv parity",
         "when the diff adds or changes a parser, flag handling or a module option, a table of the shapes you tried",
         "at least an empty value, a wrong type, the smallest and largest accepted value and, where a file is read, a path that is not UTF-8 or holds a newline",
         "each row backed by a test or a command with its output; otherwise one line saying the diff adds none",

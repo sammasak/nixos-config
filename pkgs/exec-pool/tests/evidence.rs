@@ -179,6 +179,8 @@ fn every_check_must_pass_and_parse() {
     for bad in [
         "check: just test rc= seconds=9",
         "check: just test rc=x seconds=9",
+        "check: just test rc=+0 seconds=9",
+        "check: just test rc=0 seconds=+9",
         "check: just test rc=0",
         "check: rc=0 seconds=9",
         "check: just test rc=0 seconds=-3",
@@ -230,7 +232,12 @@ fn parity_is_required_off_docs_and_names_known_hosts() {
 #[test]
 fn a_docs_only_change_needs_no_parity() {
     let docs = paths(&["docs/shipping.md", "pkgs/exec-pool/README.md"]);
-    assert!(docs_only(&docs) && !docs_only(&code()));
+    assert!(docs_only(&docs) && !docs_only(&code()) && !docs_only(&[]));
+    assert_eq!(
+        missing(&with("parity:", None), &ctx(&[])),
+        [Missing::ParityMissing],
+        "no changed paths is not docs-only"
+    );
     for parity in [None, Some("parity: same"), Some("parity: n/a")] {
         assert!(
             check(&with("parity:", parity), &ctx(&docs)).is_ok(),
@@ -248,7 +255,7 @@ fn a_docs_only_change_needs_no_parity() {
 #[test]
 fn closes_must_name_the_issue() {
     let changed = code();
-    for got in ["#12", "#0", "#+13", "13", "none"] {
+    for got in ["#12", "#0", "#+13", "#-1", "13", "none"] {
         assert_eq!(
             missing(
                 &with("closes:", Some(&format!("closes: {got}"))),
@@ -354,6 +361,17 @@ fn a_mebibyte_body_and_a_nul_neither_panic_nor_stall() {
             want: HEAD.to_owned(),
             got: Some(format!("{HEAD}\0")),
         }]
+    );
+    let msg = send_back(&[
+        Missing::Head {
+            want: HEAD.to_owned(),
+            got: Some(format!("{HEAD}\0")),
+        },
+        Missing::Unparsed("a\rb\u{1b}[31mc".to_owned()),
+    ]);
+    assert!(
+        !msg.contains(['\0', '\r', '\u{1b}']) && msg.lines().count() == 4,
+        "{msg:?}"
     );
 }
 
