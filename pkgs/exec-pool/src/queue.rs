@@ -872,7 +872,7 @@ impl Store {
     }
 
     /// # Errors
-    /// What `f` or the database reports; [`QueueError::OutcomeUnknown`] for a connection lost in the commit.
+    /// What `f` or the database reports; [`QueueError::OutcomeUnknown`] for a lost commit (the next call reconnects).
     pub fn tx<T>(
         &mut self,
         f: impl FnOnce(&mut Transaction<'_>) -> Result<T, QueueError>,

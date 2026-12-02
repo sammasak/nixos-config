@@ -73,21 +73,23 @@ const USAGE: &str = "usage: exec-pool COMMAND
                     stopped by its runner within seconds and settles cancelled (follow it with wait). Prints the
                     attempt and its status after
   ship enrol ID [--issue N]
-                    enrols the session ID, of a repository on the pool's list, for the shipper, in state running;
-                    again, it prints the row it has. N is the issue it works on
+                    enrols the session ID, live (not succeeded, failed or cancelled) and of a repository on the pool's
+                    list, for the shipper, in state running; again, it prints the row it has (refused for another N).
+                    N is the issue it works on
   ship events [ID] [--exceptions] [--limit N]
                     the shipper's events (of ID), newest first, N of them (20, at most 1000); --exceptions: only the
-                    open ones, a session's latest exception or merge_ready while it is still in that state
+                    open ones: each session in state exception or merge_ready, its latest event with its state
   ship owed [--all] | ship owed --clear ID
                     the deploys owed after a merge, one line per host, each with its id, task, pull request and head;
                     --all: the cleared ones too. --clear ID: marks one done; one cleared already is refused
   ship pause STAGE [--note TEXT] [--off] | ship resume STAGE
                     forces STAGE (evidence_ok, sent_back, review_queued, posted, merged, issue_closed or refill) to a
-                    dry run, or with --off off, at once and with no deploy; one already paused is refused. resume
+                    dry run, or with --off off, at once and with no deploy; one already paused, or by a role that could
+                    not resume it, is refused. resume
                     removes the switch, and the stage runs as Nix sets it
   ship summary [--since HH:MM|RFC3339]
-                    events per stage (dry runs included), the median review wait and the median rounds of merged
-                    pull requests, since then (HH:MM: the last one, local time) or ever";
+                    events per stage (dry runs included), and of live events the median review wait and the median
+                    rounds of merged pull requests, since then (HH:MM: the last one, local time) or ever";
 /// What `attach` tells the session it wakes.
 const ATTACH_PROMPT: &str = "The owner opened this session in its pane to work with you: say in one line where you \
 are, then wait for their input.";
@@ -598,6 +600,15 @@ fn ship(store: &mut Store, args: &Args) -> Result<Vec<Value>, Fail> {
 }
 
 fn run_ship(store: &mut Store, cmd: &Ship<'_>, repos: Option<&str>) -> Result<Vec<Value>, Fail> {
+    ledger(store, cmd, repos).map_err(|e| match e {
+        Fail::Queue(QueueError::Db { code, message }) if code == "42501" => Fail::Refused(format!(
+            "{message}: the role this connects as lacks the ledger grant this needs"
+        )),
+        e => e,
+    })
+}
+
+fn ledger(store: &mut Store, cmd: &Ship<'_>, repos: Option<&str>) -> Result<Vec<Value>, Fail> {
     let ledger = store.tx(|tx| {
         Ok(tx
             .query_one("SELECT to_regclass('ship_switches') IS NOT NULL", &[])?
@@ -611,15 +622,14 @@ fn run_ship(store: &mut Store, cmd: &Ship<'_>, repos: Option<&str>) -> Result<Ve
     Ok(match *cmd {
         Ship::Enrol { id, issue } => vec![enrol(store, id, issue, repos)?],
         Ship::Events { id, exceptions, limit } => store.tx(|tx| {
-            tx.query(
-                "SELECT to_jsonb(e) FROM ship_events e \
-                 WHERE ($1::text IS NULL OR e.task_id = $1) AND (NOT $2 OR ( \
-                   e.stage IN ('exception', 'merge_ready') \
-                   AND e.stage = (SELECT t.state FROM ship_tasks t WHERE t.task_id = e.task_id) \
-                   AND e.id = (SELECT max(l.id) FROM ship_events l WHERE l.task_id = e.task_id AND l.stage = e.stage))) \
-                 ORDER BY e.id DESC LIMIT $3",
-                &[&id, &exceptions, &limit],
-            )?
+            let all = "SELECT to_jsonb(e) FROM ship_events e WHERE $1::text IS NULL OR e.task_id = $1 \
+                       ORDER BY e.id DESC LIMIT $2";
+            let open = "SELECT to_jsonb(e) || jsonb_build_object('state', t.state) FROM ship_tasks t \
+                        CROSS JOIN LATERAL (SELECT * FROM ship_events l WHERE l.task_id = t.task_id \
+                          ORDER BY l.id DESC LIMIT 1) e \
+                        WHERE t.state IN ('exception', 'merge_ready') AND ($1::text IS NULL OR t.task_id = $1) \
+                        ORDER BY e.id DESC LIMIT $2";
+            tx.query(if exceptions { open } else { all }, &[&id, &limit])?
             .iter()
             .map(|r| Ok(r.try_get(0)?))
             .collect()
@@ -646,12 +656,30 @@ fn run_ship(store: &mut Store, cmd: &Ship<'_>, repos: Option<&str>) -> Result<Ve
         }
         Ship::Pause { stage, mode, note } => {
             let paused = store.tx(|tx| {
-                Ok(tx.execute(
+                let resumable: bool = tx
+                    .query_one(
+                        "SELECT has_table_privilege('ship_switches', 'SELECT') \
+                         AND has_table_privilege('ship_switches', 'DELETE')",
+                        &[],
+                    )?
+                    .try_get(0)?;
+                if !resumable {
+                    return Ok(false);
+                }
+                tx.execute(
                     "INSERT INTO ship_switches (stage, mode, note) VALUES ($1, $2, $3)",
                     &[&stage.as_str(), &mode.as_str(), &note],
-                )?)
+                )?;
+                Ok(true)
             });
             match paused {
+                Ok(false) => {
+                    return Err(Fail::Refused(format!(
+                        "{} not paused: the role this connects as could not resume it (it lacks SELECT or DELETE \
+                         on ship_switches)",
+                        stage.as_str()
+                    )));
+                }
                 Err(QueueError::Db { code, .. }) if code == "23505" => {
                     return Err(Fail::Refused(format!(
                         "{} is paused already: resume it first",
@@ -695,16 +723,24 @@ fn enrol(
             "{task_id} is a one-shot task: only a session is enrolled"
         )));
     }
+    if let Some(settled @ ("succeeded" | "failed" | "cancelled")) = field("status") {
+        return Err(Fail::Refused(format!(
+            "{task_id} is {settled}: only a live session is enrolled"
+        )));
+    }
     if let Some(list) = repos {
         listed(url, list).map_err(Fail::Refused)?;
     }
     let (owner, name) = github_repo(url)
         .ok_or_else(|| Fail::Refused(format!("{url:?} is not a GitHub repository")))?;
-    Ok(ship_task(&store.ship_enrol(
-        task_id,
-        &format!("{owner}/{name}"),
-        issue,
-    )?))
+    let row = store.ship_enrol(task_id, &format!("{owner}/{name}"), issue)?;
+    if issue.is_some() && row.issue != issue {
+        return Err(Fail::Refused(format!(
+            "{task_id} is enrolled already for issue {:?}, not {issue:?}",
+            row.issue
+        )));
+    }
+    Ok(ship_task(&row))
 }
 
 fn summary(store: &mut Store, since: Option<jiff::Timestamp>) -> Result<Value, Fail> {
@@ -715,10 +751,10 @@ fn summary(store: &mut Store, since: Option<jiff::Timestamp>) -> Result<Value, F
                (SELECT coalesce(jsonb_object_agg(stage, n), '{}') FROM \
                  (SELECT stage, count(*) AS n FROM ship_events WHERE at >= $1::text::timestamptz GROUP BY stage) c), \
                (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY wait_ms) / 1000 FROM ship_events \
-                 WHERE stage = 'review_started' AND at >= $1::text::timestamptz), \
+                 WHERE stage = 'review_started' AND NOT dry_run AND at >= $1::text::timestamptz), \
                (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY coalesce(e.round, (SELECT max(p.round) \
                  FROM ship_events p WHERE p.task_id = e.task_id AND p.id < e.id), 0)) FROM ship_events e \
-                 WHERE e.stage = 'merged' AND e.at >= $1::text::timestamptz)",
+                 WHERE e.stage = 'merged' AND NOT e.dry_run AND e.at >= $1::text::timestamptz)",
             &[&from],
         )?)
     })?;
@@ -2025,6 +2061,14 @@ mod tests {
         let (code, m) =
             ship_on(&mut s, &["enrol", &other], Some("sammasak/pi-harness\n")).unwrap_err();
         assert!(code == 1 && m.contains("homelab.execPool.repos"), "{m}");
+        let (code, m) = ship_on(&mut s, &["enrol", &session, "--issue", "7"], None).unwrap_err();
+        assert!(
+            code == 1 && m.contains("enrolled already for issue Some(1137)"),
+            "{m}"
+        );
+        s.cancel(&other).unwrap();
+        let (code, m) = ship_on(&mut s, &["enrol", &other], Some(LIST)).unwrap_err();
+        assert!(code == 1 && m.contains("is cancelled"), "{m}");
     }
 
     fn seeded(pg: &Pg) -> (Store, String) {
@@ -2043,7 +2087,8 @@ mod tests {
                 "INSERT INTO ship_events (task_id, stage, round, dry_run, wait_ms) VALUES \
                  ($1, 'review_queued', 0, false, 0), ($1, 'review_started', 0, false, 60000), \
                  ($1, 'merge_ready', 1, false, 0), ($1, 'review_started', 1, false, 180000), \
-                 ($1, 'exception', 1, false, 5), ($1, 'merge_ready', 2, false, 0), ($1, 'merged', 2, true, 0)",
+                 ($1, 'exception', 1, false, 5), ($1, 'review_started', 1, true, 999999), \
+                 ($1, 'merge_ready', 2, false, 0), ($1, 'merged', 9, true, 0), ($1, 'merged', 2, false, 0)",
                 &[&id],
             )
             .unwrap();
@@ -2061,12 +2106,12 @@ mod tests {
                 .collect()
         };
         let all = ship_on(&mut s, &["events", &id], None).unwrap();
-        assert_eq!(stages(all.clone()).len(), 7);
+        assert_eq!(stages(all.clone()).len(), 9);
         assert_eq!(all[0]["stage"], "merged");
         assert_eq!(all[0]["task_id"], id.as_str());
         assert_eq!(
             stages(ship_on(&mut s, &["events", "--limit", "2"], None).unwrap()),
-            ["merged", "merge_ready"]
+            ["merged", "merged"]
         );
         assert!(
             ship_on(&mut s, &["events", "cli-none"], None)
@@ -2083,13 +2128,22 @@ mod tests {
         db.execute("UPDATE ship_tasks SET state = 'merge_ready'", &[])
             .unwrap();
         let open = ship_on(&mut s, &["events", "--exceptions"], None).unwrap();
-        assert_eq!(stages(open.clone()), ["merge_ready"]);
-        assert_eq!(open[0]["round"], 2, "its latest merge_ready");
+        assert_eq!(
+            stages(open.clone()),
+            ["merged"],
+            "its latest event, whatever its stage"
+        );
+        assert_eq!(open[0]["state"], "merge_ready");
+        assert_eq!(open[0]["dry_run"], false);
         db.execute("UPDATE ship_tasks SET state = 'exception'", &[])
             .unwrap();
-        assert_eq!(
-            stages(ship_on(&mut s, &["events", &id, "--exceptions"], None).unwrap()),
-            ["exception"]
+        let open = ship_on(&mut s, &["events", &id, "--exceptions"], None).unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["state"], "exception");
+        assert!(
+            ship_on(&mut s, &["events", "cli-none", "--exceptions"], None)
+                .unwrap()
+                .is_empty()
         );
     }
 
@@ -2176,7 +2230,7 @@ mod tests {
             got,
             [
                 json!({"since": null, "review_wait_median_s": 120.0, "merged_rounds_median": 2.0, "events":
-                {"review_queued": 1, "review_started": 2, "merge_ready": 2, "exception": 1, "merged": 1}})
+                {"review_queued": 1, "review_started": 3, "merge_ready": 2, "exception": 1, "merged": 2}})
             ]
         );
         let later = ship_on(
@@ -2195,18 +2249,16 @@ mod tests {
     }
 
     #[test]
-    fn the_submitter_role_reads_and_pauses_only() {
+    fn the_submitter_role_reads_and_pauses_nothing_it_could_not_resume() {
         let pg = Pg::new("grants");
-        let (_, id) = seeded(&pg);
+        let (mut owner, id) = seeded(&pg);
         let mut submit = pg.store("exec_pool_submit");
-        for a in [
-            &["events"][..],
-            &["owed"],
-            &["pause", "posted"],
-            &["summary"],
-        ] {
+        for a in [&["events"][..], &["owed"], &["summary"]] {
             assert!(ship_on(&mut submit, a, None).is_ok(), "{a:?}");
         }
+        let (code, m) = ship_on(&mut submit, &["pause", "posted"], None).unwrap_err();
+        assert!(code == 1 && m.contains("could not resume it"), "{m}");
+        assert_eq!(owner.ship_switch(ShipStage::Posted).unwrap(), None);
         for a in [
             &["enrol", id.as_str()][..],
             &["events", "--exceptions"],
@@ -2214,7 +2266,27 @@ mod tests {
             &["resume", "posted"],
         ] {
             let (code, m) = ship_on(&mut submit, a, None).unwrap_err();
-            assert!(code == 1 && m.starts_with("42501"), "{a:?}: {m}");
+            assert!(
+                code == 1 && m.contains("lacks the ledger grant"),
+                "{a:?}: {m}"
+            );
         }
+    }
+
+    #[test]
+    fn the_pausable_stages_are_the_seven_that_act() {
+        let names: Vec<&str> = PAUSABLE.iter().map(|p| p.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "evidence_ok",
+                "sent_back",
+                "review_queued",
+                "posted",
+                "merged",
+                "issue_closed",
+                "refill"
+            ]
+        );
     }
 }
