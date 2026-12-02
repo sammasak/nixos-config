@@ -774,7 +774,7 @@ in
         {
           config = lib.mkIf (expendable && poolUnit name) {
             serviceConfig = {
-              Slice = lib.mkOverride 50 "${slice}.slice";
+              Slice = "${slice}.slice";
               OOMScoreAdjust = cfg.pool.expendable;
             };
           };
