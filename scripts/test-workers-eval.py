@@ -11,6 +11,7 @@ import re
 import socket
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -898,6 +899,39 @@ BUSY_SHAPES = [
 ]
 
 
+RESET_TIMEOUT = 'let u = sys.config.systemd.services."dev-env-reset@"; in { inherit (u) script; TimeoutStartSec = u.serviceConfig.TimeoutStartSec or null; }'
+
+
+def check_reset_timeout():
+    """dev-env-reset@ is bounded by systemd; once it has stopped the container, the TERM of a timeout starts it again."""
+    out = nix_eval("{ }", RESET_TIMEOUT)
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    lines = [l.strip() for l in got.get("script", "").splitlines()]
+    trap = next((l for l in lines if l.startswith("trap ") and l.endswith(" TERM")), None)
+    stop = lines.index('systemctl stop "container@$n.service"') if 'systemctl stop "container@$n.service"' in lines else None
+    steps = next((i for i, l in enumerate(lines) if "dev-env-reset-steps" in l), None)
+    placed = trap is not None and stop is not None and steps is not None and stop < lines.index(trap) < steps
+    ends = {}
+    if trap:
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "systemctl").write_text(f'#!/bin/sh\necho "$@" > {d}/called\n')
+            pathlib.Path(d, "systemctl").chmod(0o755)
+            for how, nap in (("killed", "30"), ("done", "0")):
+                pathlib.Path(d, "called").unlink(missing_ok=True)
+                proc = subprocess.Popen(["bash", "-c", f"n=pool1\n{trap}\nsleep {nap}\n"], start_new_session=True,
+                                        env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}"})
+                if how == "killed":
+                    time.sleep(1)
+                    os.killpg(proc.pid, signal.SIGTERM)
+                rc = proc.wait(timeout=30)
+                called = pathlib.Path(d, "called")
+                ends[how] = (rc, called.read_text().strip() if called.exists() else None)
+    check(got.get("TimeoutStartSec") == "10min" and placed
+          and ends == {"killed": (1, "start --no-block container@pool1.service"), "done": (0, None)},
+          f"a reset that hangs on a holder fails after 10min and, past its stop, starts the container again; a reset that ends leaves it alone "
+          f"({got.get('TimeoutStartSec') or out.stderr.strip()[-300:]}, {trap}, placed {placed}, {ends})")
+
+
 def check_busy_agents():
     """Runs dev-env-reset@'s busy test, as the unit carries it, on argv shapes: every declared agent counts, not a fixed list."""
     out = nix_eval(BUSY_CASE, BUSY)
@@ -965,8 +999,8 @@ def check_activation():
           and f["type"].get("RemainAfterExit") is True and f["type"].get("ProtectSystem") == "strict" and f["type"].get("ReadWritePaths") == f["mounts"]
           and f["mounts"] == [f["stateDir"], "/nix/var/nix/profiles/per-container", "/nix/var/nix/gcroots/per-container"]
           and "dev-environments-prepare.service" in f["okAfter"] and "dev-environments-prepare.service" in f["okWants"]
-          and "dev-env-trash-sweep" not in f["text"],
-          f"retire and prepare run in dev-environments-prepare, not the activation: a oneshot at boot, after the state mounts, each container ordered after it; the trash sweep is left to its timer ({ {k: v for k, v in f.items() if k != 'text'} })")
+          and "dev-env-trash-sweep" not in f["text"] and f["type"].get("TimeoutStartSec") == "5min",
+          f"retire and prepare run in dev-environments-prepare, not the activation: a oneshot at boot, after the state mounts, each container ordered after it; the trash sweep is left to its timer; a holder that hangs fails it after 5min, into its alert ({ {k: v for k, v in f.items() if k != 'text'} })")
     # what the script creates belongs to uids only the namespace can remove
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         os.chmod(tmp, 0o755)
@@ -2174,6 +2208,7 @@ def main():
     have = dict(l.split("=", 1) for l in got.get("text", "").splitlines() if "=" in l)
     check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
     check_activation()
+    check_reset_timeout()
     check_busy_agents()
     check_bounded()
     check_paused()

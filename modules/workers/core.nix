@@ -1041,6 +1041,7 @@ in
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
+            TimeoutStartSec = "5min";
             ProtectSystem = "strict";
             ReadWritePaths = mounted;
           };
@@ -1180,6 +1181,7 @@ in
             serviceConfig = {
               Type = "oneshot";
               SuccessExitStatus = toString resetExitAgentRunning;
+              TimeoutStartSec = "10min";
               RuntimeDirectory = "dev-env-reset";
               RuntimeDirectoryPreserve = true;
             };
@@ -1239,6 +1241,7 @@ in
               ' bash "''${scratch[@]}" -- "''${checked[@]}") || { echo "$n: could not check the guest for unpushed work; not reset" >&2; exit 1; }
               [[ -z $held ]] || { printf '%s: not reset, the guest holds work that is not pushed:\n%s\n' "$n" "$held" >&2; exit 1; }
               systemctl stop "container@$n.service"
+              trap 'systemctl start --no-block "container@$n.service"; exit 1' TERM
               install -d -m 0700 ${lib.escapeShellArg cfg.stateDir}/.trash
               # a pool slot is reset every task turn, seconds apart in a session: without this the container's start limit
               # (startLimitBurst below) fails it on the fourth turn in ten minutes
