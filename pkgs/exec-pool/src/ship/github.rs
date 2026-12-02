@@ -131,9 +131,10 @@ pub fn marker(kind: &str, task: &str, head: &str) -> String {
     format!("<!-- exec-pool-ship kind={kind} task={task} head={head} -->")
 }
 
-/// The `oauth_token` under `github.com:` in a gh `hosts.yml`, by the rule `githubTokenFromHosts` in
-/// `modules/workers/default.nix` applies: a line starting without a space opens a host's block; trailing whitespace is
-/// dropped. None for a keyring login, which stores no token there.
+/// The `oauth_token` under `github.com:` in a gh `hosts.yml`.
+///
+/// The rule `githubTokenFromHosts` in `modules/workers/default.nix` applies: a line starting without a space opens a
+/// host's block; trailing whitespace is dropped. None for a keyring login, which stores no token there.
 #[must_use]
 pub fn token_from_hosts_yml(text: &str) -> Option<String> {
     let mut github = false;
@@ -142,11 +143,9 @@ pub fn token_from_hosts_yml(text: &str) -> Option<String> {
             github = line.trim_end() == "github.com:";
             continue;
         }
-        if github {
-            if let Some(rest) = line.trim_start_matches(' ').strip_prefix("oauth_token:") {
-                let token = rest.trim();
-                return (!token.is_empty()).then(|| token.to_owned());
-            }
+        if github && let Some(rest) = line.trim_start_matches(' ').strip_prefix("oauth_token:") {
+            let token = rest.trim();
+            return (!token.is_empty()).then(|| token.to_owned());
         }
     }
     None
