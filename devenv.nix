@@ -1210,8 +1210,6 @@ let
         trap 'rm -rf "$dir"; [ -z "''${NIXOS_LIGHT_WAITS:-}" ] || echo "$waited" >"$NIXOS_LIGHT_WAITS"' EXIT
         cp ${./scripts/flake-show-shard.nix} "$dir/flake.nix"
         mkdir "$dir/out"
-        # one nix process per shard (null: every output but checks; "list": the checks' names), each under the light lane
-        # on its own, its wait summed for the caller (NIXOS_LIGHT_WAITS)
         opts=(--no-write-lock-file --option allow-import-from-derivation false --override-input target .)
         lane() {
           local rc=0 shard=$1
@@ -1750,7 +1748,6 @@ let
           echo "nixos-qa: ${pushEval.name} skipped: ''${basis:0:8} passed it under this nix and since then only files the flake show never reads as text were modified (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
         else
           basis=
-          # flakeShow takes the light lane per nix process and writes its summed wait (unknown under a caller's hold)
           waits=$(mktemp)
           began_eval=$SECONDS
           if NIXOS_LIGHT_WAITS=$waits ${lib.getExe pushEval}; then r=pass; else r=fail; fi

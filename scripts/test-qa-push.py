@@ -892,9 +892,11 @@ if pe and fc and fs:
             f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
             f"names = {{'nixosConfigurations': ['h1'], 'formatter': [], 'packages': [], 'checks': ['x86_64-linux'], 'checks.x86_64-linux': ['plain']}}\n"
             "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
-            "if a[:1] == ['eval'] and a[-1].endswith('#checks') and json.load(open(a[-1][:-7] + '/shard.json')) == 'list': print(json.dumps({'x86_64-linux': ['plain', 'big'], 'aarch64-linux': []})); sys.exit()\n"
+            f"held = subprocess.run(['flock', '-n', {str(t / 'light')!r}, 'true']).returncode != 0\n"
+            "if a[:1] == ['eval'] and a[-1].endswith('#checks') and json.load(open(a[-1][:-7] + '/shard.json')) == 'list':\n"
+            f"    open({str(t / 'lanes')!r}, 'a').write('list ' + str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + chr(10))\n"
+            "    print(json.dumps({'x86_64-linux': ['plain', 'big'], 'aarch64-linux': []})); sys.exit()\n"
             "if a[:2] == ['flake', 'show'] and a[-3:-1] == ['target', '.']:\n"
-            f"    held = subprocess.run(['flock', '-n', {str(t / 'light')!r}, 'true']).returncode != 0\n"
             f"    open({str(t / 'lanes')!r}, 'a').write(str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + chr(10))\n"
             "    s = json.load(open(os.path.join(a[-1], 'shard.json')))\n"
             f"    ks = os.environ.get('KINDS', ' '.join({kinds!r})).split()\n"
@@ -956,7 +958,7 @@ if pe and fc and fs:
         lanes = (t / "lanes").read_text().splitlines()
         check(len(shows) == 3 and all(c.startswith("flake show --json --all-systems --no-write-lock-file --option allow-import-from-derivation false --override-input target . ") for c in shows),
               f"PE each check is shown in a nix process of its own, the other outputs in one more, IFD off, their merged kinds recorded ({shows})")
-        check(lanes == ["True 1"] * 3, f"PE each of those processes runs under the light lane, taken for it and marked as held ({lanes})")
+        check(lanes == ["list True 1"] + ["True 1"] * 3, f"PE the listing and each of those processes runs under the light lane, taken for it and marked as held ({lanes})")
         (t / "lanes").unlink()
         rfile.unlink()
         waits = t / "waits"
@@ -970,7 +972,7 @@ if pe and fc and fs:
         (t / "lanes").unlink()
         rc, showed, rec, err, _ = run_("push", NIXOS_LIGHT_WAITS=str(waits), WORK_LOCKS_HELD="1")
         lanes = (t / "lanes").read_text().splitlines()
-        check(rc == 0 and waits.read_text().strip() == "unknown" and lanes == ["False 1"] * 3,
+        check(rc == 0 and waits.read_text().strip() == "unknown" and lanes == ["list False 1"] + ["False 1"] * 3,
               f"PE under a caller's hold the lane is not taken again, its wait unknown ({rc}, {waits.read_text()!r}, {lanes})")
         rfile.unlink()
         rc, showed, rec, err, _ = run_("push", SHOW_FAIL="big", SHOW_RC="137")
