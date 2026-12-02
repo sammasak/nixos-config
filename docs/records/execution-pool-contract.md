@@ -179,7 +179,8 @@ not changed. Then the guest user's current Home Manager files are linked into th
 
 **The agent step.** Interactive Claude as a named worker ran it (`fish -c 'claude $argv'`, Herdr's launcher with the
 worker settings, `--dangerously-skip-permissions`, no `-p`), as the step unit `exec-pool-task` inside `dtach -N
-/session/cur/home/.exec-pool-agent.sock`; the helper opens a workspace in the host user's Herdr (`pane::label`: the slot
+/session/cur/home/.exec-pool-agent.sock` (the path's one source is `pkgs/exec-pool/agent-socket`, which exec-pool and the
+slot's `turn` both read); the helper opens a workspace in the host user's Herdr (`pane::label`: the slot
 and the task's key) whose pane runs the slot's entry point `<prefix>-<slot> turn`, which attaches to that terminal over
 the slot's ssh as `claude`, so Herdr sees and names the agent (`pane::agent_name`: the task id) and the owner watches
 and types into it there. Once Claude draws its prompt the helper prompts the turn's input with `herdr agent prompt`

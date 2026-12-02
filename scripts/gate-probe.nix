@@ -941,6 +941,18 @@ let
       });
     };
 
+    tailscale = {
+      enabled = lib.mapAttrs (_: h: h.config.services.tailscale.enable) hosts;
+      option = lib.mapAttrs (_: h: h.config.homelab.tailscale.enable or null) hosts;
+      inherit (lenovo.sam.fleet) lanCidr;
+      inherit (lenovo.services.tailscale) extraSetFlags authKeyFile port;
+      udpPorts = lenovo.networking.firewall.allowedUDPPorts;
+      restartIfChanged = lenovo.systemd.services.tailscale-autoconnect.restartIfChanged or null;
+      script = builtins.unsafeDiscardStringContext (
+        lenovo.systemd.services.tailscale-autoconnect.script or ""
+      );
+    };
+
     tailscale-gro = {
       dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
       links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
