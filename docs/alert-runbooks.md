@@ -168,7 +168,8 @@ minutes and a run that ships its 500 lines counts, so a large backlog draining d
 guest's spool, not in Loki, so that worker's gate and coverage records are missing there. The textfile
 is `/run/dev-env-records-metrics/guest-records.prom` on the host; a worker refused for a link or FIFO on its spool
 has no series and fails the unit instead (NodeSystemdUnitFailed). A run killed at its 2 minute timeout writes
-nothing: the last file stays, and its timestamp keeps ageing.
+nothing: root republishes the last file from the unit's state, and its shipped timestamp keeps ageing. With no file in
+the state yet (a first run that died early) the publish step fails the unit too.
 First: on the host, `journalctl -u dev-env-records -n 20`: `Loki unreachable` or `Loki answered 5xx` is Loki's
 side (black-pi, `systemctl status loki`); a timeout is a slow run.
 Do not: delete the worker's spool or its progress under `/var/lib/private/dev-env-records`; the next run that
