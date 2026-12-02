@@ -899,7 +899,6 @@ let
       (with pkgs; [
         nix
         python3
-        procps
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-ollama-portforward.py
@@ -2015,7 +2014,7 @@ in
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:ollama-portforward-test" =
-      task "lenovo ollama-portforward: a wedged forward is restarted, an HTTP error is not" ollamaPortforwardTest;
+      task "lenovo ollama-portforward: ssh itself to acer's keyless loopback listener, keepalives ending a dead link and Restart=always restarting it" ollamaPortforwardTest;
     "nixos:ollama-pull-pinned-test" =
       task "ollama-pull-pinned: a tag at its pin is left alone, a moved tag is removed again and fails the loader" ollamaPullPinnedTest;
     "nixos:ollama-gpu-test" =

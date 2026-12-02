@@ -14,7 +14,7 @@
           lib.attrNames self'.packages
         )) self'.packages
         // {
-          inherit (pkgs) factum ollama-portforward;
+          inherit (pkgs) factum;
           llm-gateway = pkgs.llmGateway;
           nix-audit = pkgs.nixAudit;
           herman-web = pkgs.hermanWeb;
