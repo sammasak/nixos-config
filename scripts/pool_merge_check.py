@@ -30,7 +30,7 @@ A path maps to checks only where the gate's history shows what it can break (goa
                                merge is the branch's own tree and this checkout's push hook passed it for that head
 and each pkgs/<dir> with a changed file builds as `pkgsDir.<dir>` (flake-modules/pkgs-dir.nix). One nix process per
 host: all six in one OOMs a pool slot's environments.slice, one alone peaks at about 4.2 GB (msi). The light lane is
-the push hook's `nix flake show` (devenv.nix pushEval, a process per check, 4 GiB at most; the merge's flake show here
+the push hook's `nix flake show` (devenv.nix pushEval, a process per check, about 4 GiB each on 2 Dec; the merge's flake show here
 is one process, about 7.5 GiB, #1161): the slots share one slice, and on 25 Nov a host
 evaluation here beside another slot's push evaluation filled acer's 7G twice. A build's derivation is evaluated under
 both locks and built under the heavy one alone, so a push never waits on a compile.

@@ -1126,6 +1126,7 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-qa-push.py
+        ${pkgs.python3}/bin/python scripts/test-flake-show.py ${lib.getExe flakeShow}
         ${pkgs.python3}/bin/python scripts/test-prepush-one-ref.py
         ${pkgs.python3}/bin/python scripts/test-gate-steps.py
         ${pkgs.python3}/bin/python scripts/test-heavy-lock.py ${lib.getExe heavyLock}
@@ -1203,18 +1204,34 @@ let
         coreutils
       ])
       ''
+        ${lightHeld}
         dir=$(mktemp -d)
-        trap 'rm -rf "$dir"' EXIT
+        waited=0
+        trap 'rm -rf "$dir"; [ -z "''${NIXOS_LIGHT_WAITS:-}" ] || echo "$waited" >"$NIXOS_LIGHT_WAITS"' EXIT
         cp ${./scripts/flake-show-shard.nix} "$dir/flake.nix"
         mkdir "$dir/out"
-        echo '"list"' >"$dir/shard.json"
-        list=$(nix eval --json --no-write-lock-file --override-input target . "$dir#checks" \
-          | jq -c 'to_entries[] | .key as $system | .value[] | { $system, name: . }')
+        # one nix process per shard (null: every output but checks; "list": the checks' names), each under the light lane
+        # on its own, its wait summed for the caller (NIXOS_LIGHT_WAITS)
+        opts=(--no-write-lock-file --option allow-import-from-derivation false --override-input target .)
+        lane() {
+          local rc=0 shard=$1
+          printf '%s\n' "$shard" >"$dir/shard.json"
+          shift
+          light_held nix "$@" || rc=$?
+          echo "nixos-flake-show: $shard took $light_run s, after $light_wait s waiting for light-work.lock" >&2
+          if [ "$light_wait" = unknown ]; then
+            waited=unknown
+          elif [ "$waited" != unknown ]; then
+            waited=$((waited + light_wait))
+          fi
+          return "$rc"
+        }
+        lane '"list"' eval --json "''${opts[@]}" "$dir#checks" >"$dir/list.json"
+        list=$(jq -c 'to_entries[] | .key as $system | .value[] | { $system, name: . }' "$dir/list.json")
         shards=(null)
         [ -z "$list" ] || mapfile -t -O 1 shards <<<"$list"
         for i in "''${!shards[@]}"; do
-          printf '%s\n' "''${shards[i]}" >"$dir/shard.json"
-          nix flake show --json --all-systems --no-write-lock-file --override-input target . "$dir" >"$dir/out/$i.json" || {
+          lane "''${shards[i]}" flake show --json --all-systems "''${opts[@]}" "$dir" >"$dir/out/$i.json" || {
             rc=$?
             echo "nixos-flake-show: the flake show of ''${shards[i]} exited $rc" >&2
             exit "$rc"
@@ -1223,29 +1240,23 @@ let
         jq -s 'reduce .[] as $o ({}; . * $o)' "$dir"/out/*.json
       '';
   # the push's one evaluation: the flake check's flake show, import-from-derivation off, so an output that needs IFD fails
-  # the push (the light lane, as eval-only). flakeShow runs it one nix process per check, 4 GiB at most, not 7.5 in one
-  # (#1161). No check's derivation is evaluated, each host's needs stylix's IFD, and nothing is built: a check failing
+  # the push (the light lane, per process, as eval-only). flakeShow runs it one nix process per check, about 4 GiB each
+  # on 2 Dec, not 7.5 in one (#1161). No check's derivation is evaluated, each host's needs stylix's IFD, and nothing is built: a check failing
   # only when built waits for the scheduled full gate on main (modules/homelab/scheduled-gate.nix) or a `just full-gate`.
   pushEval =
     gate "nixos-push-eval"
       (with pkgs; [
         nix
         jq
-        util-linux
       ])
       ''
-        # qaPush holds the lane itself, to record its wait apart (lightHeld)
-        lock=()
-        if [ -z "''${WORK_LOCKS_HELD:-}" ] && [ -e /run/work-locks/light-work.lock ]; then
-          lock=(flock -o -w 900 /run/work-locks/light-work.lock)
-        fi
         began=$(${lib.getExe evalRecord} tree 2>/dev/null) || began=""
         # the show's JSON to a file, not a pipe: the kill's 137 is nix's own status, not jq's on a cut-off stream
         out=$(mktemp)
         trap 'rm -f "$out"' EXIT
-        WORK_LOCKS_HELD=1 GC_FREE_SPACE_DIVISOR=16 "''${lock[@]}" ${lib.getExe flakeShow} >"$out" || {
+        GC_FREE_SPACE_DIVISOR=16 ${lib.getExe flakeShow} >"$out" || {
           rc=$?
-          [ "$rc" -ne 137 ] || echo "nixos-push-eval: a nix flake show was killed (SIGKILL) $SECONDS s into the push eval; in a pool slot that is the OOM killer at environments.slice, which all slots share, and the largest check's process takes about 4 GiB: push again when the other slots are idle" >&2
+          [ "$rc" -ne 137 ] || echo "nixos-push-eval: a nix flake show was killed (SIGKILL) $SECONDS s into the push eval; in a pool slot that is the OOM killer at environments.slice, which all slots share, and the largest check's process took about 4 GiB on 2 Dec: push again when the other slots are idle" >&2
           exit "$rc"
         }
         kinds=$(jq -c 'keys' "$out")
@@ -1720,7 +1731,6 @@ let
         trim "$gitdir/nixos-qa-times" 2000
         t=$SECONDS
         ${run pushLints}
-        ${lightHeld}
         # every package with no merge-base (the changed paths are unknown) or a flake.lock change (it moves their ruff);
         # -z: a quoted non-ASCII path would not match
         if [ -z "$base" ] || ! git diff --quiet "$base" HEAD -- flake.lock; then
@@ -1740,7 +1750,14 @@ let
           echo "nixos-qa: ${pushEval.name} skipped: ''${basis:0:8} passed it under this nix and since then only files the flake show never reads as text were modified (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
         else
           basis=
-          if light_held ${lib.getExe pushEval}; then r=pass; else r=fail; fi
+          # flakeShow takes the light lane per nix process and writes its summed wait (unknown under a caller's hold)
+          waits=$(mktemp)
+          began_eval=$SECONDS
+          if NIXOS_LIGHT_WAITS=$waits ${lib.getExe pushEval}; then r=pass; else r=fail; fi
+          light_wait=$(cat "$waits")
+          rm -f "$waits"
+          light_wait=''${light_wait:-0} light_run=$((SECONDS - began_eval))
+          [ "$light_wait" = unknown ] || light_run=$((light_run - light_wait))
           echo "nixos-qa: ${pushEval.name} took $light_run s, after $light_wait s waiting for light-work.lock" | tee -a "$gitdir/nixos-qa-times"
         fi
         ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r ''${basis:+"basis=''${basis:0:8}"} sha="$(git rev-parse --short HEAD)"
@@ -2055,6 +2072,8 @@ in
     "nixos:secrets-verify" =
       task "Decrypt-check wifi credentials (skips without an age key)" secretsVerify;
     "nixos:nvim-check" = task "Build lenovo's nvim and start the generated config headless" nvimCheck;
+    "nixos:flake-show" =
+      task "nix flake show --json --all-systems as the push eval runs it: one nix process per check, the JSON merged" flakeShow;
     "nixos:flake-check" =
       task "The flake check over all systems, a deploy pair per nix process, the other checks in one nix-eval-jobs run: builds every x86 host, evaluates the Pis" flakeCheck;
     "nixos:claude-settings-test" =

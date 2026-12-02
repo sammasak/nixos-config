@@ -18,7 +18,7 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #   pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-glue-ratchet, lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
 #   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the fast set on the PUSHED commit in a temp
 #               worktree, at any hour: the lints, nix fmt --ci, secrets-verify and nixos-push-eval (the flake check's
-#               `nix flake show --all-systems` as one nix process per check, 4 GiB at most (devenv.nix flakeShow, #1161),
+#               `nix flake show --all-systems` as one nix process per check, each under the light lane, about 4 GiB each on 2 Dec (devenv.nix flakeShow, #1161),
 #               import-from-derivation off, ~8.5 min: no check's derivation, no build;
 #               its own gate-step record; skipped, result=cached, for a tree whose flake show passed before under the
 #               same nix for this user, or for a pushed ancestor's with only its UNREAD files modified since (basis=; its

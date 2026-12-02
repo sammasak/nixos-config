@@ -108,7 +108,7 @@ in
         )
         (alert "GateFailRateHigh"
           "${gateFailRatio} > ${toString a.GateFailRateHigh.maxRatio.value} and on () ${gateRuns} >= ${toString a.GateFailRateHigh.lastRuns.value}"
-          "{{ $value | humanizePercentage }} of the last ${toString a.GateFailRateHigh.lastRuns.value} full gates are counted as failed: push failures and scheduled failures not superseded by a newer scheduled pass. Inspect the Shipping dashboard (https://grafana.sammasak.dev/d/shipping, outstanding full gate failures and failed gate steps, last 7 d) for the failing step and host; read the failed gate records in Loki for the head. If still relevant, rerun that step alone on the affected checkout with NIXOS_STEP=STEP devenv tasks run nixos:step (for nixos-push-eval: nix flake show --all-systems). A newer scheduled pass is not proof of each deferred check."
+          "{{ $value | humanizePercentage }} of the last ${toString a.GateFailRateHigh.lastRuns.value} full gates are counted as failed: push failures and scheduled failures not superseded by a newer scheduled pass. Inspect the Shipping dashboard (https://grafana.sammasak.dev/d/shipping, outstanding full gate failures and failed gate steps, last 7 d) for the failing step and host; read the failed gate records in Loki for the head. If still relevant, rerun that step alone on the affected checkout with NIXOS_STEP=STEP devenv tasks run nixos:step (for nixos-push-eval: devenv tasks run nixos:flake-show, one nix process per check). A newer scheduled pass is not proof of each deferred check."
           { }
         )
         # the full gate runs on main only, on a schedule (modules/homelab/scheduled-gate.nix): a red run names its first

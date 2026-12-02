@@ -91,9 +91,11 @@ with tempfile.TemporaryDirectory() as t:
     ev = t / "push-eval"
     light = t / "light-work.lock"
     light.touch()
-    # the eval as it runs: whether it can take the light lock (held, or free) and its WORK_LOCKS_HELD
-    ev.write_text(f'#!/usr/bin/env bash\necho EVAL >> "{log}"\n'
+    # the eval as flakeShow takes the lane (its wait to NIXOS_LIGHT_WAITS), whether the lock is then held, and WORK_LOCKS_HELD
+    ev.write_text(f'#!/usr/bin/env bash\necho EVAL >> "{log}"\nw=unknown\n'
+                  f'if [ -z "${{WORK_LOCKS_HELD:-}}" ]; then t=$SECONDS; exec {{fd}}<"{light}"; flock "$fd"; w=$((SECONDS - t)); export WORK_LOCKS_HELD=1; fi\n'
                   f'{{ flock -n "{light}" true && echo free || echo held; echo "${{WORK_LOCKS_HELD:-}}"; }} | paste -sd" " > "{t}/eval-lock"\n'
+                  '[ -z "${NIXOS_LIGHT_WAITS:-}" ] || echo "$w" > "$NIXOS_LIGHT_WAITS"\n'
                   'exit "${EVAL_RC:-0}"\n')
     records = t / "records"
     record = t / "record"
@@ -885,13 +887,15 @@ if pe and fc and fs:
         drv = "/nix/store/" + "d" * 32 + "-nixos-system-h1.drv"
         (t / "bin").mkdir()
         (t / "bin/nix").write_text(
-            "#!/usr/bin/env python3\nimport json, os, sys\na = sys.argv[1:]\n"
+            "#!/usr/bin/env python3\nimport json, os, subprocess, sys\na = sys.argv[1:]\n"
             f"if a == ['--version']: print(os.environ.get('NIX_STUB_VERSION', {NIXV!r})); sys.exit()\n"
             f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
             f"names = {{'nixosConfigurations': ['h1'], 'formatter': [], 'packages': [], 'checks': ['x86_64-linux'], 'checks.x86_64-linux': ['plain']}}\n"
             "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
             "if a[:1] == ['eval'] and a[-1].endswith('#checks') and json.load(open(a[-1][:-7] + '/shard.json')) == 'list': print(json.dumps({'x86_64-linux': ['plain', 'big'], 'aarch64-linux': []})); sys.exit()\n"
             "if a[:2] == ['flake', 'show'] and a[-3:-1] == ['target', '.']:\n"
+            f"    held = subprocess.run(['flock', '-n', {str(t / 'light')!r}, 'true']).returncode != 0\n"
+            f"    open({str(t / 'lanes')!r}, 'a').write(str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + chr(10))\n"
             "    s = json.load(open(os.path.join(a[-1], 'shard.json')))\n"
             f"    ks = os.environ.get('KINDS', ' '.join({kinds!r})).split()\n"
             "    print(json.dumps({k: 0 for k in ks if k != 'checks'} if s is None else {'checks': {s['system']: {s['name']: {'name': s['name']}}}}))\n"
@@ -911,7 +915,9 @@ if pe and fc and fs:
             f.chmod(0o755)
         heavy = re.search(r'\n *gateHeavy = "([^"]*)";\n', src)
         show = t / "flake-show"
+        (t / "light").touch()
         show.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + textwrap.dedent(fs.group(1))
+                        .replace("${lightHeld}", LIGHT_HELD.replace("\0d", "${").replace("/run/work-locks/light-work.lock", str(t / "light")))
                         .replace("${./scripts/flake-show-shard.nix}", str(ROOT / "scripts/flake-show-shard.nix")).replace("''$", "$"))
         show.chmod(0o755)
 
@@ -947,8 +953,25 @@ if pe and fc and fs:
         check(rc == 0 and showed and rec == {"tree": ptree, "nix": NIXV, "flake_show": "ok", "flake_kinds": flake_kinds},
               f"PE a passing push eval on a clean tree records its flake show and output kinds ({rc}, {rec}, {err[-300:]!r})")
         shows = [c for c in calls.read_text().splitlines() if c.startswith("flake show")]
-        check(len(shows) == 3 and all(c.startswith("flake show --json --all-systems --no-write-lock-file --override-input target . ") for c in shows),
-              f"PE each check is shown in a nix process of its own, the other outputs in one more, their merged kinds recorded ({shows})")
+        lanes = (t / "lanes").read_text().splitlines()
+        check(len(shows) == 3 and all(c.startswith("flake show --json --all-systems --no-write-lock-file --option allow-import-from-derivation false --override-input target . ") for c in shows),
+              f"PE each check is shown in a nix process of its own, the other outputs in one more, IFD off, their merged kinds recorded ({shows})")
+        check(lanes == ["True 1"] * 3, f"PE each of those processes runs under the light lane, taken for it and marked as held ({lanes})")
+        (t / "lanes").unlink()
+        rfile.unlink()
+        waits = t / "waits"
+        holder = subprocess.Popen(["flock", str(t / "light"), "sleep", "2"])
+        while subprocess.run(["flock", "-n", str(t / "light"), "true"], check=False).returncode == 0:
+            time.sleep(0.05)
+        rc, showed, rec, err, _ = run_("push", NIXOS_LIGHT_WAITS=str(waits))
+        holder.wait()
+        check(rc == 0 and waits.read_text().strip() in ("1", "2", "3"), f"PE seeded: a held lane's wait is summed into NIXOS_LIGHT_WAITS ({rc}, {waits.read_text()!r})")
+        rfile.unlink()
+        (t / "lanes").unlink()
+        rc, showed, rec, err, _ = run_("push", NIXOS_LIGHT_WAITS=str(waits), WORK_LOCKS_HELD="1")
+        lanes = (t / "lanes").read_text().splitlines()
+        check(rc == 0 and waits.read_text().strip() == "unknown" and lanes == ["False 1"] * 3,
+              f"PE under a caller's hold the lane is not taken again, its wait unknown ({rc}, {waits.read_text()!r}, {lanes})")
         rfile.unlink()
         rc, showed, rec, err, _ = run_("push", SHOW_FAIL="big", SHOW_RC="137")
         check(rc == 137 and rec is None and 'nixos-flake-show: the flake show of {"system":"x86_64-linux","name":"big"} exited 137' in err
