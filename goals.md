@@ -76,6 +76,10 @@ skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts
 - "40 min build time is crazy": a long gate is a defect (Check tuning). Every worker build lands in the cache.
 - Work is dispatched as pool sessions (`exec-pool start`, then `exec-pool send`); exceptions: the agent `paddock` on
   asus (GPU), and the Herdr agents `lenovo-light` and `lenovo-evidence` on lenovo.
+- Every monitor pass covers all agent surfaces: pool slots, lenovo Herdr agents, and the Herdr agents on other hosts
+  (asus `paddock`). An idle or done host-bound agent on an up host with a queued row that needs that host gets that
+  row in the same pass, and an idle host-bound agent is logged like an empty slot. Host-bound rows go first when msi
+  and asus come up at 08:30 CET. Host-bound agents push their branches before 21:00 CET.
 
 ### Night mode
 
