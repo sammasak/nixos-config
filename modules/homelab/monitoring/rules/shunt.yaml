@@ -8,8 +8,16 @@ groups:
         # 2700 s is three missed 15-minute runs; for 20m, longer than the first run after an enable takes, and two
         # failed runs in a row
         expr: |
-          max by (node, worker) (time() - shunt_collector_success_timestamp_seconds{job="node-exporter"} > 2700)
-          or max by (node, worker) (shunt_collector_failed{job="node-exporter"} == 1)
+          (
+            max by (node, worker) (time() - shunt_collector_success_timestamp_seconds{job="node-exporter"} > 2700)
+            or max by (node, worker) (shunt_collector_failed{job="node-exporter"} == 1)
+          )
+          and on (node, worker) max by (node, worker) (
+            label_replace(
+              node_systemd_unit_state{job="node-exporter",name=~"shunt-metrics(-guest-.+)?[.]service",state="failed"},
+              "worker", "$1", "name", "shunt-metrics-guest-(.+)[.]service"
+            )
+          )
           or max by (node, worker) (
             label_replace(
               node_systemd_unit_state{job="node-exporter",name=~"shunt-metrics(-guest-.+)?[.]service",state="failed"},

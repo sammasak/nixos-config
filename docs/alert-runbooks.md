@@ -330,7 +330,8 @@ Fires: on a host that enables `homelab.shuntMetrics` (lenovo, acer), `shunt-metr
 log successfully for over 45 minutes, its runs kept failing for 20 minutes, or its unit exists but has never written
 `/var/lib/shunt-metrics/shunt.prom`; with a worker label, the same for that guest's
 `shunt-metrics-guest-<worker>.service`. A sleeping or disabled host never fires: the alert reads the collector's own
-series and unit. The Shunt panels on Agent harnesses and ShuntDelegationFailing are blind while it fires.
+series and unit. A retired guest's last textfile, frozen until tmpfiles ages it out after 2 days, does not fire: its unit
+is gone. The Shunt panels on Agent harnesses and ShuntDelegationFailing are blind while it fires.
 First: on the host, `systemctl status shunt-metrics.timer shunt-metrics.service` and `journalctl -u shunt-metrics.service`
 (for a worker, `shunt-metrics-guest-<worker>`);
 the script names a failed scan's exception type there. `ls -l ~/.local/state/claude-hooks/` shows whether the hook log exists.

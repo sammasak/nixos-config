@@ -1,4 +1,4 @@
-# 0069: The harnesses' OTLP intake pipeline
+# 0071: The harnesses' OTLP intake pipeline
 
 ## Context
 
