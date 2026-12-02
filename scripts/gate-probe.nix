@@ -208,10 +208,7 @@ let
       agentCommand = acer.services.devEnvironments.agents.claude.command;
     };
 
-    ollama-portforward = {
-      exe = "${hosts.lenovo.pkgs.ollama-portforward}/bin/ollama-portforward";
-      unit = lenovo.systemd.user.services.ollama-portforward.serviceConfig;
-    };
+    ollama-portforward.unit = lenovo.systemd.user.services.ollama-portforward.serviceConfig;
 
     known-hosts = {
       pinned = {
