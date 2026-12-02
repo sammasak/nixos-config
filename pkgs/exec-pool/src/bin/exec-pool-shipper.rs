@@ -14,8 +14,8 @@ use exec_pool::ship::decide::{
 };
 use exec_pool::ship::evidence::{self, Ctx, Evidence, Missing};
 use exec_pool::ship::github::{
-    Failure, Gh, GhCli, GitHub, Pr, Read, Request, Transport, Write, marker, merge_reconciled,
-    token_from_hosts_yml,
+    Failure, Gh, GhCli, GitHub, Pr, PrFiles, Read, Request, Transport, Write, marker,
+    merge_reconciled, token_from_hosts_yml,
 };
 use exec_pool::ship::grade::{self, ReviewRequest, Verdict};
 use exec_pool::ship::ledger::{
@@ -256,6 +256,7 @@ struct Facts {
     conflict_sends: u32,
     mergeable_asks: u32,
     posted: bool,
+    files: Option<PrFiles>,
 }
 
 pub struct Shipper<'a, G: GitHub, C: Comments> {
@@ -266,7 +267,8 @@ pub struct Shipper<'a, G: GitHub, C: Comments> {
     pub comments: &'a C,
     pub cfg: Config,
     pub token: bool,
-    warned: BTreeSet<String>,
+    warned: bool,
+    shadow: bool,
 }
 
 fn count(
@@ -302,7 +304,8 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             comments,
             cfg,
             token,
-            warned: BTreeSet::new(),
+            warned: false,
+            shadow: false,
         })
     }
 
@@ -312,12 +315,17 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
     /// What the database reports reading the switch.
     pub fn mode(&mut self, stage: Stage) -> Result<StageMode, QueueError> {
         let switch = self.store.ship_switch(stage.ledger())?;
-        Ok(effective(
+        let mode = effective(
             stage.configured(&self.cfg.stages),
             switch,
             stage.writes_github(),
             self.token,
-        ))
+        );
+        Ok(if self.shadow && mode == StageMode::On {
+            StageMode::DryRun
+        } else {
+            mode
+        })
     }
 
     /// Sweeps until `stop`: at once, then on each NOTIFY and every `sweepSecs`; a failed sweep backs off and reconnects.
@@ -379,6 +387,9 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
     /// # Errors
     /// What the database reports listing the sessions.
     pub fn sweep(&mut self) -> Result<(), QueueError> {
+        if self.db.is_closed() {
+            return Err(QueueError::Client("the read connection closed".to_owned()));
+        }
         for p in self.store.ship_pending()? {
             if let Err(e) = self.handle(&p) {
                 log(&p.task.task_id, "error", false, &e.to_string());
@@ -394,7 +405,9 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         ) {
             return Ok(());
         }
-        if !self.token && self.warned.insert(p.task.task_id.clone()) {
+        self.shadow = false;
+        if !self.token && !self.warned {
+            self.warned = true;
             let mut ev = ShipEvent::at(ShipStage::Exception);
             ev.detail = Some("no GitHub token: post, merge and close run dry".to_owned());
             self.record(p, p.task.state, &ev, &[])?;
@@ -402,6 +415,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         let Some(facts) = self.facts(p)? else {
             return Ok(());
         };
+        self.shadow = facts.review.as_ref().is_some_and(|r| r.shadow);
         let snap = snapshot(p, &facts);
         let rules = Rules {
             max_rounds: self.cfg.max_rounds,
@@ -418,9 +432,17 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
                 ReviewStatus::Done(Verdict::Pass { .. } | Verdict::Fail { .. })
             )
             && action != Action::Nothing
-            && self.mode(Stage::Post)? == StageMode::On
         {
-            return self.post_review(p, pr, &review.output);
+            match self.mode(Stage::Post)? {
+                StageMode::On => return self.post_review(p, pr, &review.output),
+                StageMode::DryRun => {
+                    let mut ev = event(ShipStage::Posted, pr);
+                    ev.dry_run = true;
+                    ev.detail = Some("would post the review".to_owned());
+                    self.record(p, p.task.state, &ev, &[])?;
+                }
+                StageMode::Off => {}
+            }
         }
         if facts.unread
             && matches!(
@@ -449,8 +471,11 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             }
         };
         let head = pr.as_ref().map_or("", |pr| pr.head_sha.as_str()).to_owned();
+        let files = pr
+            .as_ref()
+            .and_then(|pr| self.gh.pr_files(&t.repo, pr.number).ok());
         let (evidence, review) = match &pr {
-            Some(pr) => (self.evidence(p, pr)?, self.review(p, pr)?),
+            Some(pr) => (self.evidence(p, pr, files.as_ref())?, self.review(p, pr)?),
             None => (None, None),
         };
         let id = t.task_id.as_str();
@@ -471,7 +496,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             memory_killed: count(
                 db,
                 "SELECT count(*) FROM events WHERE task_id = $1 AND reason = 'turn_memory_kill' AND at > coalesce( \
-                 (SELECT min(at) FROM ship_events WHERE task_id = $1 AND head = $2), \
+                 (SELECT max(at) FROM ship_events WHERE task_id = $1 AND head IS NOT NULL AND head <> $2), \
                  (SELECT enrolled_at FROM ship_tasks WHERE task_id = $1))",
                 &[&id, &head],
             )? > 0,
@@ -494,6 +519,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             pr,
             evidence,
             review,
+            files,
         }))
     }
 
@@ -501,6 +527,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         &mut self,
         p: &ShipPending,
         pr: &Pr,
+        files: Option<&PrFiles>,
     ) -> Result<Option<Result<Evidence, Vec<Missing>>>, QueueError> {
         if self.mode(Stage::Evidence)? == StageMode::Off {
             return Ok(Some(Ok(Evidence {
@@ -508,7 +535,7 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
                 checks: Vec::new(),
             })));
         }
-        let Ok(files) = self.gh.pr_files(&p.task.repo, pr.number) else {
+        let Some(files) = files else {
             return Ok(None);
         };
         let hosts: Vec<&str> = self.cfg.hosts.iter().map(String::as_str).collect();
@@ -612,18 +639,16 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         actions: &[QueueAction<'_>],
     ) -> Result<(), QueueError> {
         let id = &p.task.task_id;
-        let detail = ev.detail.as_deref().unwrap_or_default();
+        let mut ev = ev.clone();
+        ev.detail = ev.detail.map(|d| cut(&d, DETAIL_BYTES));
+        let detail = ev.detail.clone().unwrap_or_default();
         if ev.dry_run
-            && self
-                .store
-                .ship_events(Some(id), 1)?
-                .first()
-                .is_some_and(|last| {
-                    last.dry_run
-                        && last.stage == ev.stage
-                        && last.head == ev.head
-                        && last.detail == ev.detail
-                })
+            && count(
+                &mut self.db,
+                "SELECT count(*) FROM ship_events WHERE task_id = $1 AND dry_run AND stage = $2 \
+                 AND head IS NOT DISTINCT FROM $3 AND detail IS NOT DISTINCT FROM $4",
+                &[id, &ev.stage.as_str(), &ev.head, &ev.detail],
+            )? > 0
         {
             return Ok(());
         }
@@ -632,14 +657,12 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         } else {
             (to, actions)
         };
-        let mut ev = ev.clone();
-        ev.detail = ev.detail.map(|d| cut(&d, DETAIL_BYTES));
         ev.epoch = Some(p.lease_epoch);
         match self
             .store
             .ship_transition(id, p.task.state, to, &ev, actions)?
         {
-            Transition::Moved => log(id, ev.stage.as_str(), ev.dry_run, detail),
+            Transition::Moved => log(id, ev.stage.as_str(), ev.dry_run, &detail),
             Transition::Stale(now) => log(id, "stale", false, now.as_str()),
         }
         Ok(())
@@ -649,10 +672,18 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         let repo = &p.task.repo;
         let mark = marker("review", &p.task.task_id, &pr.head_sha);
         let mut ev = event(ShipStage::Posted, pr);
-        let found = matches!(
-            self.gh.comments_with_marker(repo, pr.number, &mark),
-            Ok(true)
-        );
+        let found = match self.gh.comments_with_marker(repo, pr.number, &mark) {
+            Ok(found) => found,
+            Err(e) => {
+                log(
+                    &p.task.task_id,
+                    "read_marker_failed",
+                    false,
+                    &format!("{e:?}"),
+                );
+                return Ok(());
+            }
+        };
         let wrote = if found {
             ev.detail = Some("found posted".to_owned());
             Write::Done
@@ -701,10 +732,33 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
                 &format!("findings round {round}"),
                 &text,
             ),
-            Action::QueueReview { head } => self.queue_review(p, pr, &head),
+            Action::QueueReview { head } => {
+                let retry = facts
+                    .review
+                    .as_ref()
+                    .filter(|r| r.head == head)
+                    .map_or(0, |r| r.failures);
+                let docs_only = facts
+                    .files
+                    .as_ref()
+                    .is_some_and(|f| evidence::docs_only(&f.files));
+                self.queue_review(p, pr, &head, retry, docs_only)
+            }
             Action::Park { reason } => self.park(p, pr, &reason),
             Action::Merge { head } | Action::MergeReady { head } => self.merge(p, pr, &head),
             Action::AskMergeableLater => {
+                if count(
+                    &mut self.db,
+                    "SELECT count(*) FROM ship_events WHERE task_id = $1 AND detail = 'mergeable_unknown' \
+                     AND at > now() - make_interval(secs => $2)",
+                    &[
+                        &p.task.task_id,
+                        &f64::from(u32::try_from(self.cfg.sweep_secs).unwrap_or(u32::MAX)),
+                    ],
+                )? > 0
+                {
+                    return Ok(());
+                }
                 let mut ev = event(ShipStage::Graded, pr);
                 ev.detail = Some("mergeable_unknown".to_owned());
                 self.record(p, p.task.state, &ev, &[])
@@ -734,7 +788,14 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         self.record(p, ShipState::SentBack, &ev, &[QueueAction::Send(text)])
     }
 
-    fn queue_review(&mut self, p: &ShipPending, pr: &Pr, head: &str) -> Result<(), QueueError> {
+    fn queue_review(
+        &mut self,
+        p: &ShipPending,
+        pr: &Pr,
+        head: &str,
+        retry: u32,
+        docs_only: bool,
+    ) -> Result<(), QueueError> {
         let mode = self.mode(Stage::Review)?;
         if mode == StageMode::Off {
             return Ok(());
@@ -742,9 +803,13 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         let mut ev = event(ShipStage::ReviewQueued, pr);
         ev.head = Some(head.to_owned());
         ev.dry_run = mode == StageMode::DryRun;
-        ev.detail = Some(format!("review of {head}"));
-        let spec = self.review_spec(p, pr, head)?;
-        let key = format!("review-{}-{head}", p.task.task_id);
+        let spec = self.review_spec(p, pr, head, docs_only)?;
+        let key = if retry == 0 {
+            format!("review-{}-{head}", p.task.task_id)
+        } else {
+            format!("review-{}-{head}-{retry}", p.task.task_id)
+        };
+        ev.detail = Some(format!("review {key}"));
         self.record(
             p,
             ShipState::ReviewQueued,
@@ -762,15 +827,12 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         p: &ShipPending,
         pr: &Pr,
         head: &str,
+        docs_only: bool,
     ) -> Result<TaskSpec, QueueError> {
         let row = self
             .db
             .query_one("SELECT spec FROM tasks WHERE id = $1", &[&p.task.task_id])?;
         let mut spec: TaskSpec = serde_json::from_value(row.try_get(0)?)?;
-        let docs_only = self
-            .gh
-            .pr_files(&p.task.repo, pr.number)
-            .is_ok_and(|f| evidence::docs_only(&f.files));
         let prompt = grade::review_prompt(&ReviewRequest {
             repo: &p.task.repo,
             pr: u32::try_from(pr.number).unwrap_or(u32::MAX),
@@ -844,6 +906,9 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
         if mode == StageMode::Off {
             return Ok(());
         }
+        if self.mode(Stage::Evidence)? == StageMode::Off {
+            return self.exception(p, "owed unknown: the evidence stage is off");
+        }
         let mut ev = event(ShipStage::Owed, pr);
         ev.dry_run = mode == StageMode::DryRun;
         ev.detail = Some(if hosts.is_empty() {
@@ -881,9 +946,12 @@ impl<'a, G: GitHub, C: Comments> Shipper<'a, G, C> {
             },
         });
         if mode == StageMode::On {
-            let _ = self
+            let w = self
                 .gh
                 .set_issue(&repo, pr.number, &[DONE_LABEL], &[RUNNING_LABEL], false);
+            if w != Write::Done {
+                log(&p.task.task_id, "label_failed", false, &format!("{w:?}"));
+            }
         }
         self.record(p, ShipState::Done, &ev, &[QueueAction::Cancel])
     }

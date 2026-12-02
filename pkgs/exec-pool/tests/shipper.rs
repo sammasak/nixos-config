@@ -262,6 +262,8 @@ struct World {
     pr: Option<Pr>,
     after_merge: Option<Pr>,
     merge: VecDeque<Write>,
+    post: VecDeque<Write>,
+    marker_fails: bool,
     writes: Vec<String>,
     comments: Vec<String>,
     issue_closed: bool,
@@ -312,6 +314,9 @@ impl GitHub for Fake {
     }
 
     fn comments_with_marker(&self, _: &str, _: u64, marker: &str) -> Read<bool> {
+        if self.0.lock().unwrap().marker_fails {
+            return Err(Failure::Unknown("timeout".to_owned()));
+        }
         Ok(self
             .0
             .lock()
@@ -325,7 +330,7 @@ impl GitHub for Fake {
         let mut w = self.0.lock().unwrap();
         w.writes.push(format!("comment {n}"));
         w.comments.push(body.to_owned());
-        Write::Done
+        w.post.pop_front().unwrap_or(Write::Done)
     }
 
     fn merge(&self, _: &str, n: u64, sha: &str) -> Write {
@@ -911,4 +916,114 @@ fn the_binary_exits_75_without_a_database_and_78_on_a_bad_config() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("\"db_unreachable\""));
     assert_eq!(run(&bad).status.code(), Some(78));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn fail_review(pg: &Pg, writer: &str) {
+    let mut c = pg.root();
+    c.batch_execute("SET session_replication_role = replica")
+        .unwrap();
+    c.execute(
+        "UPDATE attempts SET status = 'failed' WHERE task_id = (SELECT review_task_id FROM ship_reviews \
+         WHERE writer_task_id = $1 ORDER BY submitted_at DESC LIMIT 1)",
+        &[&writer],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_failed_review_is_retried_once_under_a_new_key_then_is_an_exception() {
+    let pg = Pg::new();
+    let w = parked(&pg);
+    let fake = Fake::new(HEAD);
+    let mut s = ship(&pg, &fake, cfg("on", 60), true);
+    s.sweep().unwrap();
+    fail_review(&pg, &w.id);
+    s.sweep().unwrap();
+    s.sweep().unwrap();
+    assert_eq!(
+        pg.count(&format!(
+            "SELECT count(*) FROM tasks WHERE idempotency_key = 'review-{}-{HEAD}-1'",
+            w.id
+        )),
+        1,
+        "the retry is a new task, not the failed one again"
+    );
+    assert_eq!(pg.count("SELECT count(*) FROM ship_reviews"), 2);
+    assert_eq!(
+        pg.count("SELECT count(*) FROM ship_events WHERE stage = 'review_queued'"),
+        2,
+        "a queued retry records once"
+    );
+    fail_review(&pg, &w.id);
+    s.sweep().unwrap();
+    assert_eq!(state(&pg, &w.id), "exception");
+    assert!(
+        stages(&pg)
+            .iter()
+            .any(|(_, d, _)| d.as_deref() == Some("ReviewInvalid"))
+    );
+}
+
+#[test]
+fn a_shadow_verdict_never_drives_a_live_stage() {
+    let pg = Pg::new();
+    let w = parked(&pg);
+    let fake = Fake::new(HEAD);
+    fake.with(|world| world.comments.push(reply(HEAD, 10)));
+    let mut c = cfg("on", 60);
+    c.stages.review = StageMode::DryRun;
+    let mut s = ship(&pg, &fake, c, true);
+    s.sweep().unwrap();
+    s.sweep().unwrap();
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+    assert_eq!(state(&pg, &w.id), "running");
+    assert!(stages(&pg).iter().all(|(st, d, dry)| *dry
+        && st == "exception"
+        && d.as_deref().unwrap_or("").starts_with("merge_ready")));
+}
+
+#[test]
+fn an_unknown_post_is_read_back_before_any_retry_and_a_failed_read_posts_nothing() {
+    let pg = Pg::new();
+    let w = parked(&pg);
+    let fake = Fake::new(HEAD);
+    fake.with(|world| world.post.push_back(Write::Unknown("502".to_owned())));
+    let mut s = ship(&pg, &fake, cfg("on", 60), true);
+    s.sweep().unwrap();
+    finish_review(&pg, &w.id, &reply(HEAD, 6));
+    s.sweep().unwrap();
+    fake.with(|world| world.marker_fails = true);
+    s.sweep().unwrap();
+    assert_eq!(
+        fake.writes(),
+        ["comment 1170"],
+        "no second post while the read fails"
+    );
+    fake.with(|world| world.marker_fails = false);
+    s.sweep().unwrap();
+    assert_eq!(fake.writes(), ["comment 1170"]);
+    assert!(
+        stages(&pg)
+            .iter()
+            .any(|(st, d, _)| st == "posted" && d.as_deref() == Some("found posted"))
+    );
+}
+
+#[test]
+fn a_body_without_the_block_is_sent_back_once_and_no_reviewer_is_queued() {
+    let pg = Pg::new();
+    let w = parked(&pg);
+    let fake = Fake::new(HEAD);
+    fake.with(|world| world.pr.as_mut().unwrap().body = "Part of #1137.".to_owned());
+    let mut s = ship(&pg, &fake, cfg("on", 60), true);
+    s.sweep().unwrap();
+    s.sweep().unwrap();
+    assert_eq!(
+        pg.count(
+            "SELECT count(*) FROM inbox WHERE body LIKE 'Pool: before review your PR body needs:%'"
+        ),
+        1
+    );
+    assert_eq!(pg.count("SELECT count(*) FROM ship_reviews"), 0);
+    assert_eq!(state(&pg, &w.id), "sent_back");
 }
