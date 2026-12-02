@@ -64,9 +64,9 @@ in
     };
     hosts = mkOption {
       type = types.listOf types.str;
-      default = lib.attrNames config.sam.fleet.hosts;
-      defaultText = lib.literalExpression "lib.attrNames config.sam.fleet.hosts";
-      description = "The host names a pool-evidence block's parity line may say moved.";
+      default = lib.attrNames (import ../../flake-modules/hosts.nix).configurations.nixos;
+      defaultText = lib.literalExpression "the flake's nixosConfigurations names, from flake-modules/hosts.nix";
+      description = "The host names a pool-evidence block's parity line may say moved: the flake attributes `just parity` prints, which are also the hosts an owed deploy is recorded for.";
     };
   };
 
@@ -77,8 +77,9 @@ in
         message = "homelab.execPool.shipper: the shipper runs beside the queue; enable it on the host with homelab.execPool.roles containing \"queue\".";
       }
       {
-        assertion = pool.repos != [ ];
-        message = "homelab.execPool.shipper: the shipper acts on homelab.execPool.repos, which is empty.";
+        assertion =
+          cfg.hosts != [ ] && lib.all (h: builtins.match "[a-z][a-z0-9-]{0,62}" h != null) cfg.hosts;
+        message = "homelab.execPool.shipper.hosts: each a flake attribute name of [a-z][a-z0-9-]{0,62}, as ship_owed.host takes it (${toString cfg.hosts}).";
       }
       {
         assertion = config.sam.workers.ghHostsFile != null;
@@ -112,6 +113,7 @@ in
         EXEC_POOL_SHIPPER_CONFIG = settings;
         GH_CONFIG_DIR = "%t/exec-pool-shipper";
         GH_NO_UPDATE_NOTIFIER = "1";
+        GH_PROMPT_DISABLED = "1";
       };
       serviceConfig = {
         ExecStart = "${pkg}/bin/exec-pool-shipper";
@@ -128,6 +130,15 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
+        PrivateDevices = true;
+        CapabilityBoundingSet = "";
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        RestrictNamespaces = true;
+        LockPersonality = true;
+        SystemCallFilter = [ "@system-service" ];
         RestrictAddressFamilies = [
           "AF_UNIX"
           "AF_INET"

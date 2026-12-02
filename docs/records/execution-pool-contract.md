@@ -502,11 +502,12 @@ runs dry whatever its own stage says.
 
 The shipper logs in to the queue as `exec_pool_shipper` by peer, as the system user `exec-pool-shipper`; the role is
 NOLOGIN while the shipper is off. Migration 0032 grants it reading the queue and writing the ship tables; its
-membership in `exec_pool_submit` (send, cancel, submit) comes from the queue module's `postgresql-setup` step. GitHub is reached with the token in `sam.workers.ghHostsFile`,
-passed as the unit credential `gh-hosts.yml` and to `gh` in `GH_TOKEN` only, on `homelab.execPool.repos` only.
-A `hosts.yml` with no `github.com` token makes the `post`, `merge` and `close` stages run dry, with one exception
-recorded per start; a missing file fails the unit before the daemon starts. A refreshed token is read at the next
-restart. A config the daemon refuses exits 78, which the unit does not restart.
+membership in `exec_pool_submit` (send, cancel, submit) comes from the queue module's `postgresql-setup` step. GitHub
+is reached with the token in `sam.workers.ghHostsFile`, passed as the unit credential `gh-hosts.yml` and to `gh` in
+`GH_TOKEN` only, on `homelab.execPool.repos` only. A `hosts.yml` with no `github.com` token makes the `post`, `merge`
+and `close` stages run dry, with one exception recorded per start; a missing file fails the unit before the daemon
+starts. A refreshed token is read at the next restart. A config the daemon refuses exits 78, which the unit does not
+restart. Issue #1172 adds the two grants the coordinator's clears below still lack.
 
 ### Merge is the owner's
 
