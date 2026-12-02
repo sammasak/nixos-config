@@ -93,7 +93,7 @@ same comment.
    to 2.
 
 The instrument fix (the owner's rubric of 30 Nov, 15:45 CET): a PR's reviewer grades the diff only, never the whole
-unit; each grade names the rubric anchor (the caps below) it applies; and only the independent regrade decides a
+unit; each grade names the rubric anchor (docs/review-rubric.md's caps) it applies; and only the independent regrade decides a
 unit's grade and its DONE. The whole-unit grades PR reviewers gave before the fix (PRs 999, 1000, 1002, 1014, 1016,
 1017, 1020, 1021, 1022, 1029) are provisional and never count: R7, R8 and R10 put units at 5 to 8 that those
 reviewers had given 9. The grade column holds a unit's latest independent grade where one exists, and otherwise its

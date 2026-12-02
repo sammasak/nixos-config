@@ -75,4 +75,5 @@ NON-BLOCKING:
 ```
 
 At most 12 KiB, `- none` under an empty list. A reply without the last line, with two Grade lines, a head other than
-the one asked for, or a criterion missing, repeated or outside 0 to 10 is void: the shipper takes no verdict from it.
+the one asked for, a criterion missing, repeated or outside 0 to 10, or without a `BLOCKING:` line followed by a
+`NON-BLOCKING:` line is void: the shipper takes no verdict from it.
