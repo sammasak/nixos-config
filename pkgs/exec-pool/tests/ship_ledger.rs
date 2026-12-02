@@ -129,6 +129,7 @@ fn claude_slot() -> Slot {
         capabilities: BTreeSet::new(),
         agents: BTreeSet::from([Agent::Claude]),
         pins: Pins::default(),
+        reserved: None,
     }
 }
 
