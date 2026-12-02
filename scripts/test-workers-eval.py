@@ -924,7 +924,7 @@ def check_busy_agents():
 ACT = ('let u = sys.config.systemd.services; in { inherit (sys.config.services.devEnvironments) stateDir; text = u.dev-environments-prepare.script; '
        'activation = sys.config.system.activationScripts ? devEnvironments; inherit (u.dev-environments-prepare) wantedBy; '
        'mounts = u.dev-environments-prepare.unitConfig.RequiresMountsFor; type = u.dev-environments-prepare.serviceConfig; '
-       'okAfter = u."container@ok".after or [ ]; resetAfter = u."dev-env-reset@".after or [ ]; okWants = u."container@ok".wants or [ ]; tmpfiles = sys.config.systemd.tmpfiles.rules; }')
+       'okAfter = u."container@ok".after or [ ]; resetAfter = u."dev-env-reset@".after or [ ]; resetUnit = sys.config.systemd.units."dev-env-reset@.service".text; resetWantedBy = u."dev-env-reset@".wantedBy; okWants = u."container@ok".wants or [ ]; tmpfiles = sys.config.systemd.tmpfiles.rules; }')
 RETIRED = '{ services.devEnvironments.retired = [ "gone" "live" "link" ]; }'
 PAUSED_ONE = '{ services.devEnvironments.instances.idle.paused = true; }'
 PAUSED = '{ services.devEnvironments.instances = { a = { }; b = { }; c.paused = true; d.paused = true; }; }'
@@ -996,6 +996,9 @@ def check_activation():
           f"retire and prepare run in dev-environments-prepare, not the activation: a oneshot at boot, after the state mounts, each container ordered after it; the trash sweep is left to its timer ({ {k: v for k, v in f.items() if k != 'text'} })")
     check("dev-environments-prepare.service" in f["resetAfter"],
           f"dev-env-reset@ is ordered after dev-environments-prepare: a reset started while a switch runs prepare waits for it ({f['resetAfter']})")
+    unit = f["resetUnit"].splitlines()
+    check("X-RestartIfChanged=false" in unit and not [l for l in unit if l.startswith(("Restart=", "RestartSec="))] and f["resetWantedBy"] == [],
+          f"a switch never starts dev-env-reset@ itself: not restarted when changed, so a reset the runner started finishes once instead of being stopped mid-run and run again, no Restart= and nothing wants it ({f['resetWantedBy']}, {[l for l in unit if 'Restart' in l]})")
     made = {r.split()[1] for r in f["tmpfiles"] if r.split()[0] == "d"}
     check(set(f["mounts"]) <= made and f"d {f['stateDir']} 0711 root root -" in f["tmpfiles"],
           f"tmpfiles makes every ReadWritePaths entry of prepare: one missing fails its namespace (226/NAMESPACE) where no mount made it, as in a VM test ({sorted(set(f['mounts']) - made)})")

@@ -1183,6 +1183,7 @@ in
           "dev-env-reset@" = {
             description = "Reset developer environment %i to a fresh home";
             after = [ "dev-environments-prepare.service" ];
+            restartIfChanged = false;
             serviceConfig = {
               Type = "oneshot";
               SuccessExitStatus = toString resetExitAgentRunning;
