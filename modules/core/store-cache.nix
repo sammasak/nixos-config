@@ -21,7 +21,7 @@ let
 in
 {
   options.sam.storeCache = {
-    enable = lib.mkEnableOption "serving this host's Nix store as a signed binary cache to its callers in sam.fleet (docs/adr/0084-store-cache-callers.md), and substituting from the awake caches";
+    enable = lib.mkEnableOption "serving this host's Nix store as a signed binary cache to its callers in sam.fleet (docs/adr/0085-store-cache-callers.md), and substituting from the awake caches";
   };
 
   config = lib.mkMerge [

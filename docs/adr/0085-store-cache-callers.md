@@ -1,4 +1,4 @@
-# 0084: A store cache admits its callers, not the fleet
+# 0085: A store cache admits its callers, not the fleet
 
 ## Context
 

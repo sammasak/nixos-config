@@ -15,7 +15,7 @@ devenv tasks run nixos:qa           # every gate (= just check): lints, secrets-
 devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks, one output per nix process (a node's two deploy checks share one; a host's toplevel is evaluated inside its deploy-activate check): evaluates every output and builds every x86 check (incl. the QEMU tests; it, and so `just verify`, refuses on lenovo, which must not boot them) except one that would compile against CUDA off its own node, which is deferred to that node's gate and listed; evaluates the Pis (= just verify)
 # Hooks: the shims in .githooks/ (core.hooksPath) run prek on the checkout's .pre-commit-config.yaml,
 # which entering the devenv generates (.envrc does it on cd); without one, the main checkout's:
-#   pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
+#   pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-glue-ratchet, lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
 #   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the fast set on the PUSHED commit in a temp
 #               worktree, at any hour: the lints, nix fmt --ci, secrets-verify and nixos-push-eval (the flake check's
 #               `nix flake show --all-systems`, import-from-derivation off, ~90 s: no check's derivation, no build;
@@ -268,6 +268,18 @@ workaround to an issue labelled `comment-excuse`, the history to the commit mess
 repo path in a `.nix` file, a doc or a `.sh`/`.py` comment that names no tracked file (paths in other repositories go
 in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix-ratchet` (`scripts/lint_ratchet.py nix`) holds
 each changed `.nix` file's statix and deadnix findings to its text at the merge base; a new file holds none.
+`nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: `python` statements (ast) and `shell`
+commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file wherever it moves, and in `.nix` files
+(`nix-instantiate --parse`, strings stripped) the `writeShellScript` and `writeShellApplication` names and `Exec*`
+values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
+from a non-test; a `.py` or `.sh` renamed to another extension fails; totals split by top-level directory (`scripts/`
+build tooling, `pkgs/` and `modules/` application code). An exception is a tab-separated `scripts/glue-ratchet.allow`
+line: path, category, ceiling, `#issue` or a `docs/adr/` file, retirement condition (malformed: exit 2); its ceiling
+must equal the file's count and sit above the count at the merge base, so it ratchets down with the file.
+The allow file is read from the PR itself, not from main: a PR can raise its own ceiling, so review must read its diff.
+Limits: a quoted body (`eval '...'`) is one command, a writer counts once per name, not per call.
+Known gap (#1153): a rename git sees as delete plus add (grown past 50% similarity) escapes into a test or
+extensionless name.
 
 `just parity [BASE]` evaluates every host's toplevel drvPath and deploy-rs node
 (as JSON, profile paths as drvPaths), plus `deploy` minus `nodes`, at BASE (default the merge base with
@@ -325,7 +337,7 @@ either side is only reported.
 - its rows in this file's deploy block and hostnames, `docs/architecture.md`, and for a runtime host
   `docs/nspawn-workers.md` (checked by the same test);
 - a host with `sam.storeCache.enable` (runtime-host and lenovo): its key as `storeCacheKey` on its `modules/core/fleet.nix`
-  entry, which derives its listener (admitting its callers, docs/adr/0084-store-cache-callers.md) and makes it a caller of the awake caches (asserted both ways);
+  entry, which derives its listener (admitting its callers, docs/adr/0085-store-cache-callers.md) and makes it a caller of the awake caches (asserted both ways);
 - a runtime host: its `sam.herdr.machines` entry and `services.devEnvironments.jumpHosts` name on lenovo (asserted against
   this table, so adding or removing a runtime host without them fails lenovo's evaluation);
 - its LAN address in `modules/core/fleet.nix` if another module reads it or it ships its journal (black-pi's Loki
