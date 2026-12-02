@@ -1,6 +1,6 @@
 use exec_pool::ship::decide::{
     Action, CONFLICT_TEXT, Pr, Reason, Review, ReviewStatus, Rules, Snapshot, Writer, decide,
-    findings_text, hook_bypass,
+    hook_bypass,
 };
 use exec_pool::ship::evidence::{Evidence, Missing, send_back};
 use exec_pool::ship::grade::{Criteria, Verdict};
@@ -178,8 +178,14 @@ fn rule_06_a_merged_pr_records_owed_then_closes_the_issue() {
     s.state = ShipState::Done;
     assert_eq!(run(&s), Action::Nothing);
     s.state = ShipState::Running;
-    s.evidence = None;
-    assert_eq!(run(&s), Action::RecordOwed(vec![]));
+    for evidence in [None, Some(Err(vec![Missing::NoBlock]))] {
+        s.evidence = evidence;
+        assert_eq!(
+            run(&s),
+            Action::Exception(Reason::OwedUnknown),
+            "a merge without evidence owes unknown hosts, not none"
+        );
+    }
 }
 
 #[test]
@@ -199,8 +205,10 @@ fn rule_08_a_conflict_is_sent_twice_then_an_exception() {
     }
     s.conflict_sends_for_head = 2;
     assert_eq!(run(&s), Action::Exception(Reason::ConflictLoop));
-    assert!(CONFLICT_TEXT.starts_with("Pool: your branch conflicts with main. Merge origin/main"));
-    assert!(CONFLICT_TEXT.ends_with("update the pool-evidence block, push, end your turn."));
+    assert_eq!(
+        CONFLICT_TEXT,
+        "Pool: your branch conflicts with main. Merge origin/main into it (merge, never rebase), renumber a clashing migration or ADR to the next free number, re-run only your narrow check, update the pool-evidence block, push, end your turn."
+    );
 }
 
 #[test]
@@ -274,18 +282,11 @@ fn rule_14_a_failed_review_sends_findings_until_the_last_round_parks() {
         assert_eq!(next, round + 1);
         assert_eq!(
             text,
-            findings_text(
-                round + 1,
-                3,
-                HEAD,
-                "Grade: 6/10\nBLOCKING: x\n-- pool reviewer"
+            format!(
+                "Pool review round {} of 3 on {HEAD}: fix every BLOCKING finding, answer each NON-BLOCKING one in the PR or fix it, push, update the block, end your turn.\n\nGrade: 6/10\nBLOCKING: x\n-- pool reviewer",
+                round + 1
             )
         );
-        assert!(text.starts_with(&format!(
-            "Pool review round {} of 3 on {HEAD}: fix every BLOCKING finding",
-            round + 1
-        )));
-        assert!(text.ends_with("-- pool reviewer"));
     }
     s.round = 2;
     assert_eq!(
@@ -338,8 +339,9 @@ fn rule_18_anything_else_is_an_unmatched_exception_naming_the_state() {
     let mut s = base(&[]);
     s.evidence = None;
     s.review = None;
-    assert!(
-        matches!(run(&s), Action::Exception(Reason::Unmatched(n)) if n.ends_with("evidence=unchecked")),
+    assert_eq!(
+        run(&s),
+        Action::Nothing,
         "no reviewer before the evidence is checked"
     );
 }

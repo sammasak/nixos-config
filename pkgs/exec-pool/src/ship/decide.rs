@@ -66,6 +66,7 @@ pub struct Rules {
     pub max_rounds: u32,
     pub max_conflict_sends: u32,
     pub max_mergeable_asks: u32,
+    pub max_review_failures: u32,
     pub hold_label: &'static str,
 }
 
@@ -75,6 +76,7 @@ impl Default for Rules {
             max_rounds: 3,
             max_conflict_sends: 2,
             max_mergeable_asks: 5,
+            max_review_failures: 2,
             hold_label: "agent:pool-hold",
         }
     }
@@ -85,6 +87,7 @@ impl Default for Rules {
 pub enum Reason {
     WriterState(Status),
     NoPr,
+    OwedUnknown,
     HookBypass,
     PrClosed,
     ConflictLoop,
@@ -125,17 +128,19 @@ one in the PR or fix it, push, update the block, end your turn.\n\n{review}"
 /// Whether `text` passes `--no-verify` or `SKIP=` to a hook, as a whole word anywhere, code spans included.
 #[must_use]
 pub fn hook_bypass(text: &str) -> bool {
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let found = |needle: &str, after_ok: &dyn Fn(Option<char>) -> bool| {
-        text.match_indices(needle).any(|(at, _)| {
-            let before = text.get(..at).and_then(|t| t.chars().next_back());
-            let after = text
-                .get(at.saturating_add(needle.len())..)
-                .and_then(|t| t.chars().next());
-            !before.is_some_and(|c| word(c) || c == '-') && after_ok(after)
-        })
-    };
-    found("--no-verify", &|a| !a.is_some_and(|c| word(c) || c == '-')) || found("SKIP=", &|_| true)
+    bounded(text, "--no-verify", true) || bounded(text, "SKIP=", false)
+}
+
+fn bounded(text: &str, needle: &str, check_after: bool) -> bool {
+    let joins =
+        |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    text.match_indices(needle).any(|(at, _)| {
+        let before = text.get(..at).and_then(|t| t.chars().next_back());
+        let after = text
+            .get(at.saturating_add(needle.len())..)
+            .and_then(|t| t.chars().next());
+        !joins(before) && (!check_after || !joins(after))
+    })
 }
 
 /// The one action the shipper takes on `s`: the first rule that matches, in the contract's order.
@@ -162,10 +167,10 @@ pub fn decide(s: &Snapshot, cfg: &Rules) -> Action {
         return match s.state {
             ShipState::Merged => Action::CloseIssue,
             ShipState::Done => Action::Nothing,
-            _ => Action::RecordOwed(match &s.evidence {
-                Some(Ok(e)) => e.movers.clone(),
-                _ => Vec::new(),
-            }),
+            _ => match &s.evidence {
+                Some(Ok(e)) => Action::RecordOwed(e.movers.clone()),
+                _ => Action::Exception(Reason::OwedUnknown),
+            },
         };
     }
     if pr.state == "closed" {
@@ -184,8 +189,8 @@ pub fn decide(s: &Snapshot, cfg: &Rules) -> Action {
     if w.memory_killed_since_head {
         return Action::Exception(Reason::MemoryKillParity);
     }
-    if !matches!(s.evidence, Some(Ok(_))) {
-        return unmatched(s, pr);
+    if s.evidence.is_none() {
+        return Action::Nothing;
     }
     let review = match &s.review {
         Some(r) if r.head == pr.head => r,
@@ -198,7 +203,7 @@ pub fn decide(s: &Snapshot, cfg: &Rules) -> Action {
     match &review.status {
         ReviewStatus::Queued | ReviewStatus::Running => Action::Nothing,
         ReviewStatus::Failed | ReviewStatus::Done(Verdict::Invalid(_)) => {
-            if review.failures >= 2 {
+            if review.failures >= cfg.max_review_failures {
                 Action::Exception(Reason::ReviewInvalid)
             } else {
                 Action::QueueReview {
