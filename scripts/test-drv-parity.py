@@ -5,7 +5,8 @@ new host, change a deploy setting, break the flake, or add an input the lock doe
 
   - Verdicts: two refs with one tree exit 0, each host evaluated once and recorded, so a rerun evaluates no toplevel
     and none is built; the changed host alone is named, on stdout and stderr, exit 1, its node too; so is a host added
-    or removed, and a deploy setting moved alone. Without BASE it is the merge base with origin/main, none exits 2.
+    or removed, and a deploy setting moved alone; a head with no deploy output fails, show reads none. Without BASE
+    it is the merge base with origin/main, none exits 2.
   - Failures: a host failing two assertions is named with both and its side (base, head, or both when alike), exit 1;
     --skip leaves it out; show exits 1; nix's error keeps a failed IFD build's log once and names a signal kill. A
     head not listing (or not pinning an input) exits 1; a base not listing, a bad ref or --skip, no lock files exit 2.
@@ -105,7 +106,8 @@ def until_listed(child: subprocess.Popen[str]) -> str:
 
 
 def commit(repo: pathlib.Path, beta: str, extra: str = "{ }", user: str = "deploy") -> None:
-    (repo / "flake.nix").write_text(FLAKE.replace('"BETA"', f'"{beta}"').replace("EXTRA", extra).replace("SSHUSER", user))
+    text = FLAKE.replace('"BETA"', f'"{beta}"').replace("EXTRA", extra).replace("SSHUSER", user)
+    (repo / "flake.nix").write_text(text)
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", beta],
                    check=True)
@@ -172,7 +174,8 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "base"], check=True)
     rc, out, err = run("compare")
     base_sha = subprocess.run(["git", "rev-parse", "base"], capture_output=True, text=True, check=True).stdout.strip()
-    check(rc == 0 and f"base {base_sha} {base_sha[:12]}" in out, f"BASE defaults to the merge base with origin/main ({out})")
+    check(rc == 0 and f"base {base_sha} {base_sha[:12]}" in out,
+          f"BASE defaults to the merge base with origin/main ({out})")
     rc, out, err = run("compare", "base", "HEAD")
     check(rc == 0 and "evaluated in" not in err and err.count("cached (eval record") == 4,
           f"a tree the eval record holds evaluates no toplevel ({err})")
@@ -331,7 +334,8 @@ with tempfile.TemporaryDirectory() as d:
 
     commit(repo, "BETA-CHANGED", '{ gamma = host "x86_64-linux" "GAMMA"; }', user="root")
     rc, out, err = run("compare", "HEAD~1", "HEAD")
-    check(rc == 1 and set(verdicts(out).values()) == {"same"} and "deploy entries that differ:\ndeploy-settings\n" in err,
+    check(rc == 1 and set(verdicts(out).values()) == {"same"}
+          and "deploy entries that differ:\ndeploy-settings\n" in err,
           f"a deploy setting outside nodes moved alone exits 1, named ({rc} {out} {err})")
 
     (repo / "flake.nix").write_text("{ outputs = ")
@@ -345,6 +349,15 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 2 and "HEAD is no base to compare with: listing nixosConfigurations failed" in err
           and "(evaluations: HEAD " in out,
           f"a base whose hosts do not list exits 2 ({rc} {err})")
+
+    shown = subprocess.run(["git", "show", "HEAD~1:flake.nix"], capture_output=True, text=True, check=True).stdout
+    (repo / "flake.nix").write_text(re.sub(r"\n    deploy = \{.*?\n    \};", "", shown, flags=re.S))
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "no deploy"], check=True)
+    rc, out, err = run("compare", "HEAD~2", "HEAD")
+    check(rc == 1 and "listing deploy failed: error:" in err and "hosts that do not list:\nHEAD " in out,
+          f"a head with no deploy output fails as one whose hosts do not list ({rc} {out} {err})")
+    rc, out, err = run("show", "HEAD")
+    check(rc == 0 and "deploy" not in err, f"show reads no deploy output ({rc} {err})")
 
     dep, unlocked = tmp / "dep", tmp / "unlocked"
     dep.mkdir()

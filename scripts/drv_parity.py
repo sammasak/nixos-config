@@ -8,8 +8,9 @@ Usage: drv_parity.py compare [BASE [HEAD]] [--skip HOST]...    BASE the merge ba
 
 Exit status:
   0  every host of either ref has the same drvPath at both, every node the same JSON and the settings too
-  1  a host or node differs, is on one side only, or does not evaluate, or the settings differ (each named on stdout and stderr, with the side and
-     nix's error), or the head's (show's ref's) hosts do not list (a flake.lock not pinning an input among causes)
+  1  a host or node differs, is on one side only, or does not evaluate, or the settings differ (each named on stdout
+     and stderr, with the side and nix's error), or the head's (show's ref's) hosts or deploy do not list (a
+     flake.lock not pinning an input among causes)
   2  it could not compare: a ref that is not a commit, a --skip naming no host, a base whose hosts do not list, no
      lock files
 

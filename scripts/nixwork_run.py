@@ -24,7 +24,7 @@ import sys
 
 SSH = ["ssh", "-o", "StrictHostKeyChecking=yes", "deploy@127.0.0.1"]
 SLICE = "system-nixwork.slice"
-# no swap, as the Justfile's memcap; OOMScoreAdjust takes about half the slice off the deploy's OOM score, so a
+# no swap; OOMScoreAdjust takes about half the slice off the deploy's OOM score, so a
 # daemon build of a process above about 1.3 GiB is killed before a 4.5 GiB evaluation
 CAP = ["-p", "MemoryMax=6G", "-p", "MemorySwapMax=0", "-p", "OOMScoreAdjust=-500"]
 ENV = ("PATH", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "NIX_SSHOPTS", "NIX_PATH", "TERM")
