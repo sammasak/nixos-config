@@ -138,6 +138,7 @@ let
         loadCredential = s.LoadCredential;
         runtimeDirectory = s.RuntimeDirectory;
         authTemplate = lenovo.sops.templates."native-otel-relay-auth.conf".content or null;
+        authRestartUnits = lenovo.sops.templates."native-otel-relay-auth.conf".restartUnits or null;
       };
 
     claude-settings = { inherit (claudeOf lenovo) home-files package; };
