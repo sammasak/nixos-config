@@ -461,6 +461,37 @@ slot (`exec-pool result ID`), or a task too big for one turn. Fix that, then
 Do not: send it "continue" while the cause stands; it fails the same way and stalls again after three more turns.
 Rollback: none; the alert clears when the session is woken or cancelled (`exec-pool cancel ID`).
 
+## ExecPoolReviewWaitLong
+
+Fires: the oldest shipped session in `review_queued` on the queue's host (`node`) has waited over 20 minutes for its
+reviewer task to start, for 5 minutes (`exec_pool_ship_oldest_seconds{state="review_queued"}`, the time since it
+entered that state in the shipper's ledger, migration 0032).
+First: `exec-pool ship events --exceptions` on the queue's host, then `exec-pool list` for the reviewer task's state: a
+pool with every slot busy (it starts once one frees), or a reviewer that failed to submit or to start.
+Do not: start a second reviewer by hand for the same head; the ledger records one per head.
+Rollback: none; the alert clears once the reviewer starts (`review_started`).
+
+## ExecPoolShipException
+
+Fires: a shipped session has sat in `exception` for over 10 minutes (`exec_pool_ship_oldest_seconds{state="exception"}`;
+`exec_pool_ship_exceptions_open` counts them by the code before the first colon of the exception's detail). The shipper
+stops there and waits for the coordinator.
+First: `exec-pool ship events --exceptions` on the queue's host: the session, its pull request and head, and why. Decide
+it as the coordinator (send the session on, close it, or merge by hand), then move its ledger state on.
+Do not: edit `ship_tasks` rows in the database to clear the alert; the history in `ship_events` would no longer say
+what happened.
+Rollback: none; the alert clears when no session is in `exception`.
+
+## ExecPoolShipperDown
+
+Fires: the queue's host (`node`) has recorded no shipper ledger event (`exec_pool_ship_events_total`) for 2 hours while
+session turns kept parking (`exec_pool_session_turns_total` rose), for 10 minutes, on a queue where the shipper has run
+before (a queue it never ran on stays quiet).
+First: `exec-pool ship events --exceptions` on the queue's host for the last thing it did, then the shipper unit's
+status and journal there.
+Do not: ship parked sessions by hand meanwhile without recording it; the shipper reads the ledger when it returns.
+Rollback: none; the alert clears with the shipper's next event.
+
 ## CodexLoginRefreshFailed
 
 Fires: the owner's ChatGPT login the egress proxy signs the slots' Codex calls with (`sam.workers.codexAuthFile`,
