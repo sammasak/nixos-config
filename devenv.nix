@@ -62,9 +62,13 @@ let
     git
     statix
     deadnix
+    nix
   ];
   nixRatchet = gate "nixos-lint-nix-ratchet" ratchetInputs ''
     python3 scripts/lint_ratchet.py nix "$@"
+  '';
+  glueRatchet = gate "nixos-lint-glue-ratchet" ratchetInputs ''
+    python3 scripts/lint_ratchet.py glue "$@"
   '';
   lintRatchetTest = gate "nixos-lint-ratchet-test" ratchetInputs ''
     python3 scripts/test-lint-ratchet.py
@@ -1135,6 +1139,7 @@ let
     lintComments
     lintPointers
     nixRatchet
+    glueRatchet
     lintRatchetTest
     lintShell
     deployRsPins
@@ -1886,24 +1891,6 @@ let
           | gawk '{printf "  %6d  %s\n",$1,$2}'
       '';
 
-  # The Rust beacon table of rf-proto (#42 slice 6) on a local capture; reads the file only. Its parity with
-  # rf:beacons' tshark table is checks.rf-beacons-parity (flake check, so nixos:qa)
-  rfBeaconTable =
-    gate "rf-beacon-table"
-      (with pkgs; [
-        nix
-        coreutils
-      ])
-      ''
-        exec >&2
-        # shellcheck disable=SC2012
-        f=''${RF_PCAP:-$(ls -t "$HOME"/rf-lab-captures/*.pcap* 2>/dev/null | head -1)}
-        [ -n "$f" ] && [ -r "$f" ] || { echo "no capture: set RF_PCAP=<file.pcap> (or run rf:beacons first)"; exit 1; }
-        b=$(nix build --no-link --print-out-paths .#rf-beacons-rs)
-        printf '%-18s %3s %5s %5s  %s\n' BSSID CH dBm beac SSID
-        "$b/bin/rf-beacons-rs" "$f" "$b/share/rf-beacons-rs/oui-sample.csv" --text
-      '';
-
   rfBeaconsTest =
     gate "rf-beacons-test"
       (with pkgs; [
@@ -2009,8 +1996,10 @@ in
       task "Path pointers in .nix files, docs and .sh and .py comments that resolve to no tracked file" lintPointers;
     "nixos:lint-nix-ratchet" =
       task "statix and deadnix findings of each changed .nix file held to its text at the merge base with origin/main; the repo's totals" nixRatchet;
+    "nixos:lint-glue-ratchet" =
+      task "Python statements, shell commands, writeShellScript, writeShellApplication and inline-shell Exec lines of each changed file held to the merge base with origin/main; the repo's totals" glueRatchet;
     "nixos:lint-ratchet-test" =
-      task "lint_ratchet.py nix: the statix and deadnix ratchets in a scratch repo" lintRatchetTest;
+      task "lint_ratchet.py nix and glue: the statix, deadnix and glue ratchets in a scratch repo" lintRatchetTest;
     "nixos:lint-shell" = task "shellcheck scripts/*.sh" lintShell;
     "nixos:deploy-rs-pins" =
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
@@ -2147,8 +2136,6 @@ in
       task "offline pcap analysis: mgmt frames + deauth/disassoc reason codes (RF_PCAP)" rfAnalyze;
     "rf:beacons-test" =
       task "offline: rf:beacons' AP table on the crafted fixtures: hidden SSIDs, escaped control bytes (#42)" rfBeaconsTest;
-    "rf:beacon-table" =
-      task "offline: the Rust (rf-proto) beacon table of a local pcap (RF_PCAP, default newest)" rfBeaconTable;
     "rf:analyze-test" =
       task "offline: assert rf:analyze classifies the crafted pcap fixtures" rfAnalyzeTest;
     "rf:sim" =
@@ -2175,6 +2162,17 @@ in
     nixos-lint-nix-ratchet = hook "statix and deadnix ratchet" "pre-commit" nixRatchet // {
       entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe nixRatchet}";
       files = ''\.nix$'';
+      pass_filenames = true;
+      require_serial = true;
+      always_run = false;
+    };
+    nixos-lint-glue-ratchet = hook "glue ratchet" "pre-commit" glueRatchet // {
+      entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe glueRatchet}";
+      types_or = [
+        "nix"
+        "python"
+        "shell"
+      ];
       pass_filenames = true;
       require_serial = true;
       always_run = false;

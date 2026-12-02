@@ -65,7 +65,12 @@ let
     lib.filterAttrs (_: v: builtins.match "[0-9]+[KMG]?" (toString v) == null) allCaps
   );
   caps = lib.foldl' (s: v: s + bytes (toString v)) 0 (
-    lib.attrValues (lib.filterAttrs (n: _: !lib.elem n unsized) allCaps)
+    lib.attrValues (lib.filterAttrs (n: _: !lib.elem n unsized && !cfg.expendable ? ${n}) allCaps)
+  );
+  unexpendable = lib.attrNames (
+    lib.filterAttrs (
+      _: u: cfg.expendable ? ${u.serviceConfig.Slice or ""} && (u.serviceConfig.OOMScoreAdjust or 0) <= 0
+    ) config.systemd.services
   );
   floors = lib.foldl' (s: f: s + bytes f) 0 (lib.attrValues cfg.floors);
   mib = b: "${toString (b / 1048576)}M";
@@ -101,6 +106,14 @@ in
         }
       );
     };
+    expendable = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        "environments.slice" = "the pool's slots, claiming only while the owner is away";
+      };
+      description = "Slices left out of the sum, by name, each with the reason it may take the room the other caps count on: every service in one runs at an OOMScoreAdjust above 0, so when the host runs out the kernel kills there first, and the floors still hold.";
+    };
     floors = mkOption {
       type = types.attrsOf size;
       default = { };
@@ -121,6 +134,10 @@ in
         message = "sam.memory on ${config.networking.hostName}: the caps (${mib caps}: ${
           lib.concatStringsSep ", " (lib.mapAttrsToList (n: v: "${n} ${toString v}") allCaps)
         }) plus the floors (${mib floors}) exceed the RAM (${cfg.ram}); with every capped unit at its MemoryMax the floors could not be kept. Lower a cap or a floor.";
+      }
+      {
+        assertion = unexpendable == [ ];
+        message = "sam.memory on ${config.networking.hostName}: ${toString unexpendable} runs in an expendable slice at an OOMScoreAdjust of 0 or less; set one above 0, so the kernel kills there first.";
       }
       {
         assertion = unsized == [ ];

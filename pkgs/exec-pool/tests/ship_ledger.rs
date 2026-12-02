@@ -9,129 +9,20 @@
     reason = "the fixture's helpers: a failure there is the test failing"
 )]
 
-use std::collections::BTreeSet;
+mod common;
+
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use exec_pool::queue::{Park, QueueError, Store};
 use exec_pool::ship::ledger::{Mode, QueueAction, ShipEvent, ShipStage, ShipState, Transition};
 use exec_pool::task_result::TaskResult;
-use exec_pool::{
-    Agent, CheckpointRef, Event, Kind, Outcome, ParkReason, Pins, SchemaVersion, Slot, SlotState,
-    Status, TaskSpec,
-};
+use exec_pool::{CheckpointRef, Event, Kind, Outcome, ParkReason, SchemaVersion, Status, TaskSpec};
 use postgres::fallible_iterator::FallibleIterator;
 use postgres::{Client, NoTls};
 use serde_json::json;
 
-static CLUSTERS: AtomicUsize = AtomicUsize::new(0);
-
-struct Pg {
-    root: PathBuf,
-    server: Option<Child>,
-}
-
-impl Pg {
-    fn new() -> Self {
-        let n = CLUSTERS.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!("exec-pool-ship-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let ok = Command::new("initdb")
-            .args([
-                "-U",
-                "exec_pool",
-                "--auth=trust",
-                "--no-sync",
-                "-E",
-                "UTF8",
-                "--locale=C",
-                "-D",
-            ])
-            .arg(root.join("data"))
-            .stdout(Stdio::null())
-            .status()
-            .expect("initdb on PATH")
-            .success();
-        assert!(ok, "initdb failed");
-        let server = Command::new("postgres")
-            .arg("-D")
-            .arg(root.join("data"))
-            .arg("-k")
-            .arg(&root)
-            .args(["-c", "listen_addresses=", "-c", "fsync=off"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("postgres on PATH");
-        let pg = Self {
-            root,
-            server: Some(server),
-        };
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Client::connect(&pg.conninfo(), NoTls).is_err() {
-            assert!(Instant::now() < deadline, "postgres did not start");
-            thread::sleep(Duration::from_millis(50));
-        }
-        pg.sql()
-            .batch_execute("CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN")
-            .unwrap();
-        pg
-    }
-
-    fn conninfo(&self) -> String {
-        format!(
-            "host={} dbname=postgres user=exec_pool options='-c lock_timeout=5s'",
-            self.root.display()
-        )
-    }
-
-    fn migrated(&self) -> Store {
-        let mut s = Store::open(&self.conninfo()).unwrap();
-        s.migrate().unwrap();
-        s
-    }
-
-    fn sql(&self) -> Client {
-        Client::connect(&self.conninfo(), NoTls).unwrap()
-    }
-
-    fn count(&self, query: &str) -> i64 {
-        self.sql().query_one(query, &[]).unwrap().get(0)
-    }
-}
-
-impl Drop for Pg {
-    fn drop(&mut self) {
-        if self.server.is_some() {
-            let _ = Command::new("pg_ctl")
-                .args(["-m", "immediate", "-w", "stop", "-D"])
-                .arg(self.root.join("data"))
-                .stdout(Stdio::null())
-                .status();
-            if let Some(mut s) = self.server.take() {
-                let _ = s.wait();
-            }
-        }
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-fn claude_slot() -> Slot {
-    Slot {
-        schema_version: SchemaVersion::CURRENT,
-        host: "acer-swift".to_owned(),
-        id: "pool1".to_owned(),
-        state: SlotState::Idle,
-        capabilities: BTreeSet::new(),
-        agents: BTreeSet::from([Agent::Claude]),
-        pins: Pins::default(),
-        reserved: None,
-    }
-}
+use common::{Pg, claude_slot};
 
 fn ready(pg: &Pg) -> Store {
     let mut s = pg.migrated();
@@ -415,7 +306,11 @@ fn owed_deploys_and_switches_round_trip() {
         s.ship_switch(ShipStage::Posted).unwrap(),
         Some(Mode::DryRun)
     );
-    let mut shipper = pg.sql();
+    let mut shipper = Client::connect(
+        &pg.conninfo().replace("user=exec_pool ", "user=postgres "),
+        NoTls,
+    )
+    .unwrap();
     shipper
         .batch_execute(
             "SET ROLE exec_pool_shipper; SELECT count(*) FROM ship_tasks, attempts, inbox",
@@ -435,7 +330,7 @@ fn the_ship_migration_goes_down_and_up_again() {
         (5, 1, 1)
     );
     s.migrate_down().unwrap();
-    assert_eq!((pg.count(role), pg.count(trigger)), (0, 0));
+    assert_eq!((pg.count(role), pg.count(trigger)), (1, 0));
     s.migrate().unwrap();
     assert_eq!(
         (pg.count(tables), pg.count(role), pg.count(trigger)),
@@ -447,6 +342,30 @@ fn the_ship_migration_goes_down_and_up_again() {
         .unwrap()
         .get(0);
     assert_eq!(version, 32);
+}
+
+#[test]
+fn no_migration_creates_drops_or_grants_a_role() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let sql = std::fs::read_to_string(&path).unwrap().to_uppercase();
+        if [
+            "CREATE ROLE",
+            "DROP ROLE",
+            "ALTER ROLE",
+            "CREATE USER",
+            "GRANT EXEC_POOL_",
+            "REVOKE EXEC_POOL_",
+        ]
+        .iter()
+        .any(|s| sql.contains(s))
+        {
+            offenders.push(path);
+        }
+    }
+    assert_eq!(offenders, Vec::<PathBuf>::new());
 }
 
 #[test]

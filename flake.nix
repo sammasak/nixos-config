@@ -37,16 +37,13 @@
     llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=8ec12bf580f19e0e1f665093287ebd5ef9ddb84d";
     llm-gateway.flake = false;
 
-    rf-proto.url = "git+ssh://git@github.com/sammasak/rf-proto?rev=89e08d25d3057f3b68ef5d8a3508238789f8b7de";
-    rf-proto.flake = false;
-
     herman.url = "git+ssh://git@github.com/sammasak/herman?rev=7f41955749fc473d11173ffbc18e76973a7bb224";
     herman.flake = false;
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;
     # paddock-serve is the serving branch it builds the runner from (modules/homelab/paddock.nix).
-    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/biggest-moe&rev=6797ce741a7d77a3591c79dc37ca5044da5fe576";
-    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/biggest-moe&rev=6797ce741a7d77a3591c79dc37ca5044da5fe576";
+    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/biggest-moe&rev=70831d24b388ea91c48660ddc667f61afe52df76";
+    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/biggest-moe&rev=70831d24b388ea91c48660ddc667f61afe52df76";
     paddock-serve.flake = false;
 
     rust-overlay.url = "github:oxalica/rust-overlay";

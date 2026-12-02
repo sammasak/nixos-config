@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""statix and deadnix ratchet on .nix files: each file changed since the merge base with UPSTREAM
-(LINT_RATCHET_UPSTREAM, default origin/main) is held to its own text there (git's blob of the same path, or of the
-path it was renamed from). No data file.
+"""Ratchets on each file changed since the merge base with UPSTREAM (LINT_RATCHET_UPSTREAM, default origin/main),
+held to its own text there (the blob of the same path, or of the path it was renamed from).
 
-  lint_ratchet.py nix [FILE...]
+  lint_ratchet.py nix [FILE...]     statix and deadnix findings per .nix file
+  lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers and inline-shell Exec* values
 
-A changed file may not hold more statix or deadnix findings than at the merge base; a new file holds none. The
-pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked. Without arguments
-and outside the pre-commit hook (STAGED unset) it also prints the repo's totals. The hook, without UPSTREAM, compares
-with HEAD and says so; the gate exits 2. While the hook commits a merge, the base is the merge base with the commit
-merged in.
-Each finding prints `file:line: rule: text`. Exit 0 clean, 1 on a finding, 2 when a file, a tool or git cannot be
-read: unknown is never a pass. Standard library only, no Nix evaluation."""
+The pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked; without either it
+also prints the repo's totals. Without a merge base the hook compares with HEAD and the gate exits 2. Exit 0 clean,
+1 on a finding, 2 when a file, a tool or git cannot be read. The policy is in CLAUDE.md, Comment Ban."""
 
+import ast
 import json
 import os
+import re
+import shlex
 import pathlib
 import subprocess
 import sys
 import tempfile
 from collections import Counter
 from dataclasses import dataclass
+from typing import Callable
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COVERED = (".nix",)
@@ -134,9 +134,15 @@ def diff_args() -> list[str]:
     return ["diff", "--cached"] if staged() else ["diff"]
 
 
-def changes(base: str) -> tuple[dict[str, str | None], set[str]]:
+def nix_covers(path: str, ref: str | None) -> bool:
+    return path.endswith(COVERED)
+
+
+def changes(base: str, covers: Callable[[str, str | None], bool] = nix_covers, follow: bool = False
+            ) -> tuple[dict[str, str | None], set[str]]:
     """Each covered path changed since base (the index in the hook, else the working tree) -> its path at base
-    (None: new), and the deleted ones."""
+    (None: new), and the deleted ones; with follow also a covered path renamed to an uncovered one. covers(path,
+    ref) reads path at ref, None for the checked side."""
     fields = git_lines([*diff_args(), "-z", "--name-status", "-M", base, "--"])
     out: dict[str, str | None] = {}
     gone = set()
@@ -148,10 +154,16 @@ def changes(base: str) -> tuple[dict[str, str | None], set[str]]:
         else:
             old = new = fields[i + 1]
             i += 2
-        if new.endswith(COVERED):
-            out[new] = old if old.endswith(COVERED) and not status.startswith(("A", "C")) else None
-            if status.startswith("D"):
-                gone.add(new)
+        if status.startswith("D"):
+            if covers(old, base):
+                out[old] = old
+                gone.add(old)
+            continue
+        held = not status.startswith(("A", "C")) and covers(old, base)
+        if covers(new, None):
+            out[new] = old if held else None
+        elif follow and status.startswith("R") and held:
+            out[new] = old
     return out, gone
 
 
@@ -194,9 +206,186 @@ def check(files: list[str]) -> int:
     return 0
 
 
+GLUE_COVERED = (".nix", ".py", ".sh")
+NIX_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+NIX_WRITER = re.compile(r"\b(writeShellScript|writeShellApplication)\b")
+NIX_EXEC = re.compile(r"\bExec\w+ = ")
+INLINE_SHELL = re.compile(r"\b(?:ba)?sh -[a-z]*c[a-z]*\b")
+SHEBANG = re.compile(r"#!\s*(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(sh|bash|python[0-9.]*)(?:\s|$)")
+LANGS = {".nix": "nix", ".py": "python", ".sh": "shell"}
+ALLOW = "scripts/glue-ratchet.allow"
+
+
+def allowed() -> dict[tuple[str, str], int]:
+    out: dict[tuple[str, str], int] = {}
+    if staged():
+        if subprocess.run(["git", "cat-file", "-e", f":{ALLOW}"], cwd=ROOT, capture_output=True).returncode:
+            return out
+    elif not (ROOT / ALLOW).exists():
+        return out
+    adr = (ROOT / "docs" / "adr").resolve()
+    for n, line in enumerate(head_text(ALLOW).splitlines(), 1):
+        fields = line.split("\t")
+        if len(fields) != 5 or not all(f.strip() for f in fields) or not re.fullmatch(r"[0-9]+", fields[2]) or not (
+                re.fullmatch(r"#[0-9]+", fields[3])
+                or (ROOT / fields[3]).resolve().parent == adr and (ROOT / fields[3]).is_file()):
+            raise Unreadable(f"{ALLOW}:{n}: want path, category, count, #issue or docs/adr/ file, retire condition")
+        if (fields[0], fields[1]) in out:
+            raise Unreadable(f"{ALLOW}:{n}: {fields[0]} {fields[1]} listed twice")
+        out[(fields[0], fields[1])] = int(fields[2])
+    return out
+
+
+def first_line(path: str, ref: str | None) -> str:
+    """path's first line at ref, None for the checked side; empty when it is not a file there."""
+    if ref is None and not staged():
+        try:
+            with (ROOT / path).open("rb") as f:
+                return f.readline().decode("latin-1")
+        except OSError:
+            return ""
+    proc = subprocess.run(["git", "cat-file", "blob", f"{ref or ''}:{path}"], cwd=ROOT, capture_output=True)
+    return proc.stdout.split(b"\n", 1)[0].decode("latin-1") if proc.returncode == 0 else ""
+
+
+def glue_lang(path: str, first: str) -> str | None:
+    """nix, python or shell by path's extension, else by a sh, bash or python shebang on its first line."""
+    m = SHEBANG.match(first)
+    return LANGS.get(pathlib.PurePosixPath(path).suffix) or m and ("python" if "py" in m.group(1) else "shell")
+
+
+def glue_covers(path: str, ref: str | None) -> bool:
+    return path.endswith(GLUE_COVERED) or glue_lang(path, first_line(path, ref)) is not None
+
+
+def is_test(path: str) -> bool:
+    name = pathlib.PurePosixPath(path)
+    return name.name.startswith(("test-", "test_")) or "tests" in name.parts
+
+
+def shell_commands(text: str) -> int:
+    count = 0
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        try:
+            tokens = list(shlex.shlex(line, posix=True, punctuation_chars=True))
+        except ValueError:
+            tokens = re.findall(r";|&&|\|\|", line)
+        count += 1 + sum(t in (";", "&&", "||") for t in tokens)
+    return count
+
+
+def nix_glue(name: str, text: str) -> Counter:
+    with tempfile.TemporaryDirectory() as tmp:
+        pathlib.Path(tmp, "f.nix").write_text(text)
+        parsed = run(["nix-instantiate", "--parse", f"{tmp}/f.nix"])
+    found = Counter(m.group(1) for m in NIX_WRITER.finditer(NIX_STRING.sub('""', parsed)))
+    for m in NIX_EXEC.finditer(parsed):
+        value, depth, i = [], 0, m.end()
+        while i < len(parsed) and not (parsed[i] == ";" and depth == 0):
+            if parsed[i] == '"':
+                end = NIX_STRING.match(parsed, i)
+                if not end:
+                    raise Unreadable(f"{name}: an unterminated string in nix-instantiate --parse output")
+                value.append(end.group())
+                i = end.end()
+                continue
+            depth += parsed[i] in "([{"
+            depth -= parsed[i] in ")]}"
+            i += 1
+        found["exec-inline-shell"] += any(INLINE_SHELL.search(v) for v in value)
+    return found
+
+
+def glue(path: str, text: str) -> Counter:
+    """path's glue per category; a test's categories end in -test."""
+    test = "-test" if is_test(path) else ""
+    lang = glue_lang(path, text.partition("\n")[0])
+    if lang == "nix":
+        return nix_glue(path, text)
+    if lang == "python":
+        try:
+            tree = ast.parse(text, path)
+        except SyntaxError as e:
+            raise Unreadable(f"{path}: {e}") from e
+        return Counter({f"python{test}": sum(isinstance(n, ast.stmt) for n in ast.walk(tree))})
+    return Counter({f"shell{test}": shell_commands(text)}) if lang == "shell" else Counter()
+
+
+def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
+    """An allow line whose path is gone, whose ceiling is above the file's count or at or below its count at base."""
+    problems = []
+    for (path, cat), ceiling in sorted(allow.items()):
+        present = (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
+                   if staged() else (ROOT / path).is_file())
+        if not present:
+            problems.append(f"{ALLOW}: {path} is gone, drop its line")
+            continue
+        now = glue(path, head_text(path))[cat]
+        then = glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0
+        if ceiling > now:
+            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} above its count {now}, lower it")
+        if ceiling <= then:
+            problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
+    return problems
+
+
+def glue_check(files: list[str]) -> int:
+    base = base_ref()
+    changed, gone = changes(base, glue_covers, follow=True)
+    scope = [p for p in changed if p not in gone and (not files or p in files)]
+    problems: list[str] = []
+    allow = allowed()
+    counts: dict[str, tuple[Counter, Counter]] = {}
+    for path, old in changed.items():
+        if path not in gone and not glue_covers(path, None):
+            if path in scope:
+                problems.append(f"{path}: renamed from {old}, a name the glue ratchet does not read")
+            continue
+        now = Counter() if path in gone else glue(path, head_text(path))
+        if old and is_test(path) and not is_test(old):
+            now = Counter({cat.removesuffix("-test"): n for cat, n in now.items()})
+        counts[path] = now, glue(old, blob(base, old)) if old else Counter()
+    shrunk: Counter = Counter()
+    for now, was in counts.values():
+        shrunk += Counter({cat: n - now[cat] for cat, n in was.items() if not cat.endswith("-test") and n > now[cat]})
+    for path in (p for p in scope if p in counts):
+        now, was = counts[path]
+        for cat, n in sorted(now.items()):
+            if n <= max(was[cat], allow.get((path, cat), 0)):
+                continue
+            held = cat.removesuffix("-test")
+            if held == cat:
+                problems.append(f"{path}: {cat} {n}, {was[cat]} at {base[:12]}")
+            elif shrunk[held]:
+                problems.append(f"{path}: {cat} {n}, {was[cat]} at {base[:12]} while held {held} glue shrank by "
+                                f"{shrunk[held]} in this diff: a move into a test")
+    problems += stale_allowances(allow, base)
+    if not files and not staged():
+        totals: Counter = Counter()
+        for path in git_lines(["ls-files", "-z"]):
+            if (ROOT / path).is_file() and glue_covers(path, None):
+                top = path.split("/", 1)[0] if "/" in path else "."
+                totals += Counter({cat if path.endswith(".nix") else f"{top}-{cat}": n
+                                   for cat, n in glue(path, read(path)).items()})
+        for cat, n in sorted(totals.items()):
+            print(f"totals {cat}: {n}")
+    for line in problems:
+        print(line, file=sys.stderr)
+    if problems:
+        print(f"lint-ratchet glue: {len(problems)} problem(s); reduce the file, or add a {ALLOW} line with its "
+              "count, issue or ADR and retirement", file=sys.stderr)
+        return 1
+    print(f"lint-ratchet glue: {len(scope)} changed file(s) checked against {base[:12]}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["nix"]:
         return check(argv[1:])
+    if argv[:1] == ["glue"]:
+        return glue_check(argv[1:])
     print(__doc__, file=sys.stderr)
     return 2
 

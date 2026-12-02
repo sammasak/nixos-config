@@ -60,6 +60,8 @@ def main():
         raise AssertionError(f"the relay's one credential is not the sops-rendered auth.conf ({credential})")
     if not re.fullmatch(r'proxy_set_header Authorization "Bearer [^"\s;]+";\n', relay["authTemplate"] or ""):
         raise AssertionError("the auth.conf template is not the one Authorization header around the token")
+    if relay["authRestartUnits"] != ["native-otel-relay.service"]:
+        raise AssertionError(f"a rotated token does not restart the relay ({relay['authRestartUnits']})")
     if {f"{prefix[len('/run/'):]}/{d}" for d in ("client_body_temp", "proxy_temp")} - set(relay["runtimeDirectory"]):
         raise AssertionError(f"nginx's temp dirs are not RuntimeDirectory entries ({relay['runtimeDirectory']})")
     credentials_dir = "/run/credentials/native-otel-relay.service"

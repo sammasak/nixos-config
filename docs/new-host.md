@@ -155,7 +155,7 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
 - for a host with the `runtime-host` role:
   - its store-cache key as `storeCacheKey` on its `modules/core/fleet.nix` entry: the role enables `sam.storeCache`,
     and `modules/core/store-cache.nix` fails evaluation while the host has no key there. The key also derives the
-    `store-cache-<hostName>` listener that admits the other fleet hosts to its port. Generate it on the host first, in a root shell (`sudo -i`), with the commands of
+    `store-cache-<hostName>` listener that admits its callers to its port, and makes the host a caller of the awake caches (docs/adr/0085-store-cache-callers.md). Generate it on the host first, in a root shell (`sudo -i`), with the commands of
     the `store-cache-key` unit (which then skips: `ConditionPathExists=!.../secret-key`), and copy `public-key`:
 
     ```sh
@@ -180,7 +180,8 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
   `power.manualOff = true` when the owner also powers it off by hand (asus-b460m): the alerts then expect it
   off at any time, not only outside its window.
 
-Commit and gate on a worker (msi or acer), not lenovo.
+Commit and gate on a worker (msi or acer), not lenovo: lenovo builds nothing outside its pool slots, which take
+the heavy lock only inside their night-time `environments.slice` (`hosts/lenovo-21CB001PMX/exec-pool.nix`).
 
 ## 6. First switch
 

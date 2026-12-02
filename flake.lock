@@ -456,17 +456,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796128894,
-        "narHash": "sha256-GwCFzip/BgqOi57qy0g1to1vEJCxK0RpZMZ50+1n540=",
+        "lastModified": 1796220995,
+        "narHash": "sha256-whJ/y5xxlFZTKlIQi4cdygp2S4F0IPjc4sVwRH/OaIg=",
         "ref": "asus/biggest-moe",
-        "rev": "6797ce741a7d77a3591c79dc37ca5044da5fe576",
-        "revCount": 320,
+        "rev": "70831d24b388ea91c48660ddc667f61afe52df76",
+        "revCount": 338,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "asus/biggest-moe",
-        "rev": "6797ce741a7d77a3591c79dc37ca5044da5fe576",
+        "rev": "70831d24b388ea91c48660ddc667f61afe52df76",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
@@ -474,36 +474,19 @@
     "paddock-serve": {
       "flake": false,
       "locked": {
-        "lastModified": 1796128894,
-        "narHash": "sha256-GwCFzip/BgqOi57qy0g1to1vEJCxK0RpZMZ50+1n540=",
+        "lastModified": 1796220995,
+        "narHash": "sha256-whJ/y5xxlFZTKlIQi4cdygp2S4F0IPjc4sVwRH/OaIg=",
         "ref": "asus/biggest-moe",
-        "rev": "6797ce741a7d77a3591c79dc37ca5044da5fe576",
-        "revCount": 320,
+        "rev": "70831d24b388ea91c48660ddc667f61afe52df76",
+        "revCount": 338,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "asus/biggest-moe",
-        "rev": "6797ce741a7d77a3591c79dc37ca5044da5fe576",
+        "rev": "70831d24b388ea91c48660ddc667f61afe52df76",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
-      }
-    },
-    "rf-proto": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1794008279,
-        "narHash": "sha256-1QY8tdQFQz0jaxNJwKzMTB4CWWFxjmXXuDKr2KV5/Js=",
-        "ref": "refs/heads/main",
-        "rev": "89e08d25d3057f3b68ef5d8a3508238789f8b7de",
-        "revCount": 20,
-        "type": "git",
-        "url": "ssh://git@github.com/sammasak/rf-proto"
-      },
-      "original": {
-        "rev": "89e08d25d3057f3b68ef5d8a3508238789f8b7de",
-        "type": "git",
-        "url": "ssh://git@github.com/sammasak/rf-proto"
       }
     },
     "root": {
@@ -523,7 +506,6 @@
         "nur": "nur",
         "paddock": "paddock",
         "paddock-serve": "paddock-serve",
-        "rf-proto": "rf-proto",
         "rust-overlay": "rust-overlay_2",
         "skills": "skills",
         "sops-nix": "sops-nix",

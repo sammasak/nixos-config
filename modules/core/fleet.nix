@@ -240,7 +240,7 @@ in
                 storeCacheKey = mkOption {
                   type = types.nullOr (types.strMatching "[A-Za-z0-9.-]+-store-1:[A-Za-z0-9+/]{43}=");
                   default = null;
-                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store to the other fleet hosts as a signed binary cache on its store-cache-<hostName> listener, and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
+                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0085-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
                 };
                 sunshine = mkOption {
                   type = types.nullOr types.port;
@@ -314,15 +314,19 @@ in
         };
         lanCidr = mkOption {
           type = types.strMatching "${ipv4Pattern}/([89]|[12][0-9]|30)";
-          description = "The trusted LAN as a CIDR: the firewall's and store caches' source scope, and Tailscale's advertised route.";
+          description = "The trusted LAN as a CIDR: the firewall's source scope for SSH and each lan public entry, and Tailscale's advertised route.";
         };
         deployer = mkOption {
           type = hostName fleet.config;
           description = "networking.hostName of the host whose user key deploys every host.";
         };
+        storeUploadReceiver = mkOption {
+          type = hostName fleet.config;
+          description = "networking.hostName of the host that takes the sleeping store caches' builds (modules/core/store-upload.nix): it pulls them from their caches, so it is a sleeping cache's one caller. It serves a store cache itself and does not sleep.";
+        };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
-          description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (prometheus.nix probes that). The outside names are sites.";
+          description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (modules/homelab/monitoring/blackbox.nix probes that). The outside names are sites.";
         };
         domain = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
@@ -398,14 +402,22 @@ in
         };
       };
       config = {
-        listeners = lib.mapAttrs' (
-          h: _:
-          lib.nameValuePair "store-cache-${h}" {
-            host = h;
-            port = 5000;
-            from = lib.remove h (lib.attrNames fleet.config.hosts);
-          }
-        ) (lib.filterAttrs (_: h: h.storeCacheKey != null) fleet.config.hosts);
+        listeners =
+          let
+            caches = lib.filterAttrs (_: h: h.storeCacheKey != null) fleet.config.hosts;
+          in
+          lib.mapAttrs' (
+            h: v:
+            lib.nameValuePair "store-cache-${h}" {
+              host = h;
+              port = 5000;
+              from =
+                if v.sleeps then
+                  [ fleet.config.storeUploadReceiver ]
+                else
+                  lib.remove h (lib.unique (lib.attrNames caches ++ [ fleet.config.listeners.prometheus.host ]));
+            }
+          ) caches;
         # Moonlight runs on the TV and on laptops, which are no fleet hosts: the LAN, with Sunshine's pairing PIN
         public = lib.mkAfter (
           lib.concatLists (
@@ -447,6 +459,7 @@ in
       doubled = map (e: "${e.name} on ${e.socket}") (
         lib.filter (e: lib.count (o: o.socket == e.socket) endpoints > 1) endpoints
       );
+      receiver = config.sam.fleet.hosts.${config.sam.fleet.storeUploadReceiver};
       misnamed = lib.attrNames (
         lib.filterAttrs (
           n: h: h.storeCacheKey != null && !lib.hasPrefix "${n}-store-1:" h.storeCacheKey
@@ -480,6 +493,10 @@ in
         assertion = misnamed == [ ];
         message = "sam.fleet: the storeCacheKey of ${lib.concatStringsSep ", " misnamed} is not named <hostName>-store-1, the name modules/core/store-cache.nix generates the host's key under.";
       }
+      {
+        assertion = receiver.storeCacheKey != null && !receiver.sleeps;
+        message = "sam.fleet.storeUploadReceiver ${config.sam.fleet.storeUploadReceiver} takes the sleeping caches' builds into its own store cache, so it needs a storeCacheKey and must not sleep.";
+      }
     ];
 
   config.sam.fleet = {
@@ -503,6 +520,7 @@ in
     gateway = "192.168.10.1";
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
+    storeUploadReceiver = "acer-swift";
     inherit ntfy;
     listeners = {
       inherit loki;
@@ -557,18 +575,24 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
-      # the execution pool queue's PostgreSQL, for msi's runner (homelab.execPool.remoteRunners); nothing listens
+      # the execution pool queue's PostgreSQL, for msi's and lenovo's runners (homelab.execPool.remoteRunners); nothing listens
       # until that is enabled, and its role logs in only by scram
       exec-pool-db = {
         host = "acer-swift";
         port = 5432;
-        from = [ "msi-ms7758" ];
+        from = [
+          "lenovo-21CB001PMX"
+          "msi-ms7758"
+        ];
       };
-      # acer's GitHub sidecar (modules/workers/default.nix) for msi's pool slots, which hold no GitHub credential
+      # acer's GitHub sidecar (modules/workers/default.nix) for msi's and lenovo's pool slots, which hold no GitHub credential
       github-egress = {
         host = "acer-swift";
         port = 4190;
-        from = [ "msi-ms7758" ];
+        from = [
+          "lenovo-21CB001PMX"
+          "msi-ms7758"
+        ];
       };
       # acer's Codex route for msi's slots (modules/workers/default.nix): served only with acer's
       # sam.workers.codexEgress.serveFleet, used only once msi's pool agents name codex; both off until acer's own work

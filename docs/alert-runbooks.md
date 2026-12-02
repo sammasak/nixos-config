@@ -168,7 +168,8 @@ minutes and a run that ships its 500 lines counts, so a large backlog draining d
 guest's spool, not in Loki, so that worker's gate and coverage records are missing there. The textfile
 is `/run/dev-env-records-metrics/guest-records.prom` on the host; a worker refused for a link or FIFO on its spool
 has no series and fails the unit instead (NodeSystemdUnitFailed). A run killed at its 2 minute timeout writes
-nothing: the last file stays, and its timestamp keeps ageing.
+nothing: root republishes the last file from the unit's state, and its shipped timestamp keeps ageing. With no file in
+the state yet (a first run that died early) the publish step fails the unit too.
 First: on the host, `journalctl -u dev-env-records -n 20`: `Loki unreachable` or `Loki answered 5xx` is Loki's
 side (black-pi, `systemctl status loki`); a timeout is a slow run.
 Do not: delete the worker's spool or its progress under `/var/lib/private/dev-env-records`; the next run that
@@ -260,6 +261,36 @@ fails at start with an nginx parse error in `auth.conf` has a malformed `native_
 First: on acer, `journalctl -u alloy --since -30m`; for a 401 or 413, on the sending hosts,
 `journalctl -u native-otel-relay --since -30m`.
 Do not: raise `max_request_body_size` or the relay's body limit before the journal names the sender.
+
+## OtlpMetricsDropped
+
+Fires: acer's `otelcol.exporter.otlphttp.native` counted permanently dropped metric points
+(`otelcol_exporter_send_failed_metric_points_total{error_permanent="true"}`) in the last 15 minutes, for 5 minutes,
+per `error_type`. The exporter retries connection errors and HTTP 429/502/503/504 without limit, and an export cut
+short by a restart stays in the durable queue, so a permanent failure is a status it does not retry: 400 (out of
+order, a bad point), 404 (Prometheus's OTLP receiver off) or 500. Those points are gone.
+First: on acer, `journalctl -u alloy --since -30m` for the exporter's error; on black-pi, `journalctl -u prometheus
+--since -30m`, and check Prometheus still runs with `--web.enable-otlp-receiver`.
+Do not: raise `out_of_order_time_window` before the journal shows an out-of-order refusal.
+
+## OtlpSessionSumDropped
+
+Fires: acer's `otelcol.processor.deltatocumulative.native` counted points it dropped
+(`otelcol_deltatocumulative_datapoints_total` with an `error` label) in the last 15 minutes, for 5 minutes, per
+`error`. `limit` is a new series over `max_streams` (2000); for any other value, read acer's Alloy journal.
+The summed harness counters in Prometheus miss that increase.
+First: for `limit`, on black-pi count the harness series (`count({observer="harness"})`) against 2000 and look for a
+label the sanitizer no longer folds to `other`; otherwise, on acer, `journalctl -u alloy --since -30m`.
+Do not: raise `max_streams` before finding which label grew.
+
+## OtlpLogsDropped
+
+Fires: acer's `loki.write.native`, the harness logs' writer, counted dropped entries
+(`loki_write_dropped_entries_total`) in the last 15 minutes, for 5 minutes, per `reason` (`rate_limited`,
+`queue_is_full`, `ingester_error`, `line_too_long`, `stream_limited`). Those lines are not in Loki. acer's own journal
+writer, `loki.write.loki`, is JournalEntriesDropped's.
+First: on acer, `journalctl -u alloy --since -30m`; on black-pi, `journalctl -u loki --since -30m` for the refusal.
+Do not: raise Loki's limits before the journal shows which stream hit them.
 
 ## ClaudeCompactionLoop
 
@@ -562,7 +593,7 @@ the alert's module name it; the report says it is fixed on main, names the pull 
 
 Fires: on a pool host (acer, msi), the slots' session docks (`/var/lib/workers/.sessions/dock/<slot>/cur`, one session
 turn's checkout and home each, made afresh every turn) have held over 70% of the workers' state filesystem for 30
-minutes. `dev-env-sessions-metrics` (`modules/workers/core.nix`) writes the bytes every 15 minutes, with no ids. A dock
+minutes. `dev-env-sessions-metrics` (`modules/workers/core/session-metrics.nix`) writes the bytes every 15 minutes, with no ids. A dock
 is removed at its park once the work is on the remote; one kept after a failed park push stays (ExecPoolParkPushFailing).
 First: `sudo du -sh /var/lib/workers/.sessions/dock/*` names the largest; a running turn's build outputs shrink at its
 park.

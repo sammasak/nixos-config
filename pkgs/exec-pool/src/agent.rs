@@ -56,12 +56,18 @@ with its output; otherwise one line saying the diff adds none. Docs against code
 READMEs, trackers and the pull request body for every option, file and command name the diff adds, renames or \
 removes, and list what you updated, or that none named it; then read each comment and doc line about the code you \
 changed against what it now does. Run the task's acceptance check and put its command and output in the body; fix \
-what you find and name in the body what is still unmet. That is your own check, not the independent review: before \
-you report, give a subagent of this session that did not write the diff the pull request number and the full head \
-sha. It reviews the diff at that head and returns its review, first line `Grade: N/10 (head <sha>)`, its findings \
-below, last line `-- {branch} reviewer`; post that text unchanged with the comment call above. Below 9, fix the \
-findings, push and have the new head reviewed the same way, until a 9 or more on the current head; after three \
-rounds below 9, stop and report the open findings. ";
+what you find and name in the body what is still unmet. That is your own check, not the independent review: a \
+review by a subagent of this session is a self-check only, and posts nothing with a `Grade:` line. The pool starts \
+the independent review once your pull request body carries one pool-evidence block on its exact head, one check \
+line per check you ran on it, parity `n/a` only for a docs-only change or a repository without drv \
+parity:\n\n\
+```pool-evidence\n\
+head: <40 hex, the PR head>\n\
+check: <command> rc=<int> seconds=<int>\n\
+parity: same | moved <host> [<host>...] | n/a\n\
+closes: #<N> | none\n\
+```\n\n\
+End your turn when the pull request is open and the block is current. ";
 
 /// What a session's first turn is also told, before "The task:" of [`PREFIX`]: how to wait for an outside event, and
 /// what a pause keeps.
