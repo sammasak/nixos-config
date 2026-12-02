@@ -59,7 +59,7 @@ Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits a
 
 ## Execution pool
 
-`homelab.execPool` (`modules/homelab/exec-pool-options.nix`, slots in `modules/workers/execution-pool.nix`; on acer-swift four (the last, `pool4`, light), on msi-ms7758 four, no named worker beside them) declares reusable slots for the
+`homelab.execPool` (`modules/homelab/exec-pool-options.nix`, slots in `modules/workers/execution-pool.nix`; on acer-swift four (the last, `pool4`, light; `light.reservedFor` would keep it to tasks requiring that one capability), on msi-ms7758 four, no named worker beside them) declares reusable slots for the
 pool's tasks (`docs/records/execution-pool-contract.md`): `pool1` .. `pool<slots>`, each an instance with
 `agent = "none"` and no prompt, so a slot has the named instances' pool ceiling, reserves, `rootInGuest`, reset and
 retire. Changing `slots` is a reviewed deploy; a task is released with `dev-env-reset@<slot>`, which switches nothing.
@@ -144,7 +144,7 @@ neighbour was reclaimed to 59M.
 | Resize (`memory`, `cpu`) or edit `prompt` | edit the declaration, deploy | live, no restart (checked on msi: 6G to 5G and back, same container start time) |
 | Change `agent`, `model`, credentials | edit the declaration, deploy | restarts that one environment, home kept |
 | Stop | remove the declaration, deploy | units stop, home kept |
-| Retire | move the name from `instances` to `retired`, deploy; drop it from `retired` any time later, except on a host that declares no instance, where the last name stays until `.trash` is empty (the daily `dev-environments-trash` timer that ages it out, and the activation, exist only while `instances` or `retired` is set) | 23 s; profile and GC roots deleted, the home's unsent platform records shipped (at most 30 s), the home moved to `<stateDir>/.trash/<name>-<date>` and deleted by that timer (or an activation) a week later (recover it with `mv` meanwhile); each timer run records one `kind=trash-sweep` line to Loki (`seen= deleted= bytes= result=`, counts only); a `.trash` that is a link, a file or another mount is refused and fails the timer's unit |
+| Retire | move the name from `instances` to `retired`, deploy; drop it from `retired` any time later, except on a host that declares no instance, where the last name stays until `.trash` is empty (the daily `dev-environments-trash` timer that ages it out, and `dev-environments-prepare`, exist only while `instances` or `retired` is set) | 23 s; profile and GC roots deleted, the home's unsent platform records shipped (at most 30 s), the home moved to `<stateDir>/.trash/<name>-<date>` and deleted by that timer a week later (recover it with `mv` meanwhile); each timer run records one `kind=trash-sweep` line to Loki (`seen= deleted= bytes= result=`, counts only); a `.trash` that is a link, a file or another mount is refused and fails the timer's unit |
 | Reset | `sudo systemctl start dev-env-reset@<name>` (the coordinator, through the deploy user, or the owner); no deploy. It refuses, and changes nothing, while a process of one of `agents` runs in the guest (named by the base name of its `command`'s first word, or its `.<name>-wrapped` or `<name>-code` `cli.js` form; a `command` that starts with a shell or interpreter such as `bash`, `node` or `python3` is refused at evaluation) or a clone under its home has uncommitted changes, commits on no remote, or a stash: to discard those on purpose, retire the name instead. The agent refusal exits 75, which the unit counts as a success (`SuccessExitStatus`), so a deploy's reset racing an agent leaves no failed unit: `systemctl start` then returns 0, and `/run/dev-env-reset/<name>.status` reads 75 (each run writes its exit status there, but a killed run may leave 0, so it counts only after a start that returned 0; systemd unloads an inactive instance at once, so `ExecMainStatus` reads 0); every other refusal or failure exits 1 and fails the unit. The check runs inside the guest as its user, never as host git on guest-owned clones | the container stopped, its home, profile and GC roots trashed as Retire does, the home recreated as for a new instance (fresh `~/.cache`, eval and fetcher caches, and for `rootInGuest` a new host key, so a client that trusted the old one drops its line from `~/.ssh/known_hosts_environments`), the container started again; the host store is not touched (`tests/dev-env-reset-vm.nix`, `nix build .#checks.x86_64-linux.dev-env-reset-vm` on msi) |
 
 Removing a declaration only stops the environment: a rollback or a deploy from
@@ -164,9 +164,10 @@ A timer also runs it at boot and every 15 minutes, because the daemon collects
 by itself once `min-free` is set; a path a guest built within the last interval
 is the remaining exposure.
 
-Across hosts, lenovo, acer, msi and asus each serve their store to the other fleet hosts as a
-binary cache (`modules/core/store-cache.nix`, harmonia on port 5000, admitted by the `store-cache-<host>`
-listeners in `modules/core/fleet.nix`) and
+Across hosts, lenovo, acer, msi and asus each serve their store as a
+binary cache (`modules/core/store-cache.nix`, harmonia on port 5000; the `store-cache-<host>`
+listeners in `modules/core/fleet.nix` admit its callers: the other cache hosts and black-pi's probe to an awake cache,
+the store-upload receiver alone to a sleeping one, docs/adr/0085-store-cache-callers.md) and
 substitute from the always-on ones ahead of cache.nixos.org: what one machine
 built the others download. msi and asus (both `sleeps` in
 `modules/core/fleet.nix`) serve their store while up but nobody substitutes
@@ -220,7 +221,7 @@ sent message re-queues it, so neither counts.
 `paused = true` on an instance stops its container at the next deploy and keeps it
 stopped across boots: the host then declares no container and no unit for it, as
 for a retired one, but nothing is removed, so its home, clone, agent transcript,
-profiles and gcroots stay (the gcroots refresh and the activation script still
+profiles and gcroots stay (the gcroots refresh and `dev-environments-prepare` still
 cover it). Its address and ssh alias stay too. Its
 `memory.reserved` no longer counts toward the pool-fit assertion or the slice's
 `MemoryLow`, so the pool's memory goes to the others. Flip it back and deploy:
@@ -296,7 +297,7 @@ layer to Herdr.
 - **ssh on the host**: `ssh <name>` (or `<name>.<prefix>`), from
   `networking.hosts` and a per-instance `Host` block.
 
-Every environment of a host presents one key, generated at activation as
+Every environment of a host presents one key, generated by `dev-environments-prepare` as
 `/var/lib/workers/ssh_host_ed25519_key` and bound read-only (never the host's
 own sshd key, which root in a guest could otherwise use to pose as the host).
 The host checks it against `/var/lib/workers/known_hosts` under the alias
@@ -322,7 +323,7 @@ Manager activates on it at every boot (collisions are kept as `*.backup`).
 | Change of `agent`, `model`, credentials or bind mounts | `worker-<name>` restarts and, through `PartOf`, the container: a restart |
 | Restart or host reboot | home kept; the workspace comes back and runs `claude --continue` when a transcript of `$HOME` exists, followed by a notice that its running work was killed, else a fresh `claude` with the prompt |
 | Removed from the config, deployed | units stop, the workspace closes, the home is kept |
-| Named in `retired`, deployed | activation moves `/var/lib/workers/<name>` to `/var/lib/workers/.trash/` (deleted a week later) and deletes its `/nix/var/nix/{profiles,gcroots}/per-container/<name>` |
+| Named in `retired`, deployed | `dev-environments-prepare` (at boot and whenever its script changes, so at the deploy that retires the name, after the switch has stopped its container) moves `/var/lib/workers/<name>` to `/var/lib/workers/.trash/` (deleted a week later) and deletes its `/nix/var/nix/{profiles,gcroots}/per-container/<name>` |
 
 `worker-<name>`'s unit file holds the instance's agent, model, address and bind
 mounts and no store path, so a nixpkgs bump or a fleet-wide change never

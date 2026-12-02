@@ -17,7 +17,6 @@ let
   clientKey = "${home}/.ssh/id_ed25519";
   slice = "environments";
   recordsMetrics = "/run/dev-env-records-metrics";
-  workLocks = "/run/work-locks";
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
   sessionMetrics = "/run/dev-env-sessions-metrics";
 
@@ -42,6 +41,18 @@ let
   keyAlias = "environments.${cfg.prefix}";
   uidBase = 1879048192;
   baseOf = w: uidBase + w.index * 65536;
+  idBase = w: toString (if w.rootInGuest then baseOf w else 0);
+  keygen =
+    dir:
+    ''[[ -e ${dir}/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "${dir}/ssh_host_ed25519_key"'';
+  attachOpts = "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30";
+  alertOn = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
+  active = cfg.instances != { } || cfg.retired != [ ];
+  mounted = [
+    cfg.stateDir
+    "/nix/var/nix/profiles/per-container"
+    "/nix/var/nix/gcroots/per-container"
+  ];
   gid = config.users.groups.${group}.gid;
   owner =
     w:
@@ -124,7 +135,7 @@ let
       [
         (lib.getExe pkgs.python3)
         "-I"
-        "${../../scripts/guest-records.py}"
+        "${cfg.records.program}"
         "--state-dir"
         cfg.stateDir
         "--prefix"
@@ -196,7 +207,7 @@ let
       false
     fi
     install -d -m 0700 -o ${user} -g ${group} "$d/.nix-cache"
-    [[ -e $d/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/ssh_host_ed25519_key"
+    ${keygen "$d"}
     kh=$(mktemp "$d/.known_hosts.XXXXXX") || echo "dev-env: cannot write a new $d/known_hosts; the old one stays" >&2
     echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$kh"
     ${lib.concatMapStrings (
@@ -207,9 +218,7 @@ let
       ''
         install -d -m 0700 "$d/${w.name}"
         if [[ ! -d $d/${w.name}/home ]]; then
-          echo ${
-            toString (if w.rootInGuest then baseOf w else 0)
-          } > "$d/${w.name}/.id-base.new" && chmod 0644 "$d/${w.name}/.id-base.new" && mv -f "$d/${w.name}/.id-base.new" "$d/${w.name}/.id-base"
+          echo ${idBase w} > "$d/${w.name}/.id-base.new" && chmod 0644 "$d/${w.name}/.id-base.new" && mv -f "$d/${w.name}/.id-base.new" "$d/${w.name}/.id-base"
           install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/home"
         fi
         # mkdir and chown -h: the guest owns ~/.cache, and install -d follows a symlink there and chmods and chowns its target
@@ -226,7 +235,7 @@ let
         [[ -d $d/${w.name}/nix-cache ]] || install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/nix-cache"
       ''
       + lib.optionalString w.rootInGuest ''
-        [[ -e $d/${w.name}/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "$d/${w.name}/ssh_host_ed25519_key"
+        ${keygen "$d/${w.name}"}
         chown ${toString (baseOf w)}:${toString (baseOf w)} "$d/${w.name}/ssh_host_ed25519_key"
         echo "${aliasOf w} $(cut -d' ' -f1,2 "$d/${w.name}/ssh_host_ed25519_key.pub")" >> "$kh"
       ''
@@ -290,7 +299,7 @@ let
   boundOf =
     w: lib.filterAttrs (n: _: w.credentials == null || lib.elem n w.credentials) cfg.credentials;
   egressed = lib.filter (w: egressOf w != [ ]) running;
-  egressUsed = lib.filter (s: lib.any s.for instances) egressAll;
+  egressUsed = lib.filter (s: lib.any s.for running) egressAll;
   egressSecrets = lib.concatMap (
     s:
     lib.mapAttrsToList (n: path: {
@@ -390,21 +399,21 @@ let
             ${
               if w.agentDef == null then
                 ''
-                  exec ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"}
+                  exec ${ssh w attachOpts}
                 ''
               else
                 ''
                   cmd=${remote w false}
                   if [[ ''${2-} == continue ]]; then cmd=${remote w true}; fi
                   # Herdr detects the agent from the pane's foreground argv[0], so ssh is named after it
-                  exec -a ${w.agent} ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} "$cmd"
+                  exec -a ${w.agent} ${ssh w attachOpts} "$cmd"
                 ''
             } ;;
           turn)
             ${
               if w.sessionDock then
                 ''
-                  exec -a claude ${ssh w "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30"} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a /session/cur/home/.exec-pool-agent.sock -E -z -r winch"}
+                  exec -a ${cfg.dock.agent} ${ssh w attachOpts} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a ${cfg.dock.socket} -E -z -r winch"}
                 ''
               else
                 "exit 2"
@@ -467,16 +476,18 @@ let
         hostPath = "${cfg.stateDir}/${w.name}/eval-cache";
         isReadOnly = false;
       };
-      ${workLocks} = {
-        hostPath = workLocks;
-        isReadOnly = true;
-      };
       "${creds}/ssh_host_ed25519_key" = {
         hostPath = hostKeyOf w;
         isReadOnly = true;
       };
       "${creds}/${baseNameOf clientKey}.pub" = {
         hostPath = "${clientKey}.pub";
+        isReadOnly = true;
+      };
+    }
+    // lib.optionalAttrs (cfg.sharedLocks != null) {
+      ${cfg.sharedLocks} = {
+        hostPath = cfg.sharedLocks;
         isReadOnly = true;
       };
     }
@@ -774,8 +785,6 @@ let
   };
 in
 {
-  imports = [ ../core/work-locks.nix ];
-
   options.services.devEnvironments = {
     instances = mkOption {
       type = types.attrsOf (types.submodule instanceModule);
@@ -791,7 +800,7 @@ in
     retired = mkOption {
       type = types.listOf nameType;
       default = [ ];
-      description = "Names whose home an activation moves to stateDir/.trash, deleted a week later, and whose profiles and GC roots it deletes. A name whose container still runs at that activation is skipped until the next one: a later switch or a boot.";
+      description = "Names whose home dev-environments-prepare moves to stateDir/.trash, deleted a week later, and whose profiles and GC roots it deletes. It runs at boot and when its script changes, so at the switch that retires a name, after that switch has stopped the name's container; a container still running then is skipped until its next run.";
     };
     agents = mkOption {
       type = types.attrsOf (types.submodule agentModule);
@@ -815,6 +824,7 @@ in
       description = "The guest login shell the agent starts in.";
     };
     paths = mkOption {
+      type = types.attrsOf (types.either types.str (types.attrsOf types.str));
       internal = true;
       readOnly = true;
       default = {
@@ -825,6 +835,35 @@ in
         };
       };
       description = "Paths other modules read: `home`, the host user's home and the guest's; `creds`, where host credentials are bound in a guest; `clientKey`, the host user's ssh key; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees.";
+    };
+    sharedLocks = mkOption {
+      type = types.nullOr types.externalPath;
+      default = null;
+      example = "/run/work-locks";
+      description = "A host directory bound read-only at the same path into every guest, so a lock file in it is one inode on the host and in its guests; null, none.";
+    };
+    parkedSessions = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Also keep each parked session's work tree (.sessions/<id>/tree, the layout before session docks) rooted, as gcroots parked/<id>.";
+    };
+    dock = mkOption {
+      type = types.nullOr (
+        types.submodule {
+          options = {
+            socket = mkOption {
+              type = types.strMatching "/[^[:space:]]+";
+              description = "The guest's dtach socket a `turn` attaches to, an absolute path.";
+            };
+            agent = mkOption {
+              type = types.strMatching "[a-z][a-z0-9-]*";
+              description = "argv[0] of a `turn`'s ssh, which Herdr reads as the pane's agent.";
+            };
+          };
+        }
+      );
+      default = null;
+      description = "What a sessionDock instance's `turn` attaches to; null, no instance may set sessionDock.";
     };
     alert = mkOption {
       type = types.nullOr types.path;
@@ -851,6 +890,14 @@ in
               type = types.nullOr (types.strMatching "[1-9][0-9]*(s|min)");
               default = null;
               description = "How often dev-env-usage pushes each running instance's container cgroup counters and system, as host-made kind=usage records, per task when joined to the coordinator's handoffs; null, never.";
+            };
+            program = mkOption {
+              type = types.path;
+              description = "The shipper, run as `python3 -I <program> --state-dir --prefix --url --kinds --fleet [--metrics] <name>...`.";
+            };
+            recorder = mkOption {
+              type = types.package;
+              description = "The platform-record package: the daily trash sweep reports itself with it, as `<recorder> trash-sweep seen= deleted= bytes= result=`, and the execution pool's lane wrappers record locks with it.";
             };
             fleet = mkOption {
               type = types.listOf (types.strMatching "[A-Za-z0-9][A-Za-z0-9-]*");
@@ -971,81 +1018,90 @@ in
         };
       };
 
-      fileSystems = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) (
-        lib.genAttrs
-          [ cfg.stateDir "/nix/var/nix/profiles/per-container" "/nix/var/nix/gcroots/per-container" ]
-          (p: {
-            device = p;
-            fsType = "none";
-            options = [
-              "bind"
-              "nosuid"
-              "nodev"
-              "x-mount.mkdir"
-            ]
-            ++ lib.optional (p != cfg.stateDir) "noexec";
-          })
+      fileSystems = lib.mkIf active (
+        lib.genAttrs mounted (p: {
+          device = p;
+          fsType = "none";
+          options = [
+            "bind"
+            "nosuid"
+            "nodev"
+            "x-mount.mkdir"
+          ]
+          ++ lib.optional (p != cfg.stateDir) "noexec";
+        })
       );
 
-      system.activationScripts.devEnvironments = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) {
-        deps = [ "users" ];
-        text = ''
-          d=${lib.escapeShellArg cfg.stateDir}
-          [[ -d $d ]] && install -d -m 0700 "$d/.trash"
-          for n in ${lib.escapeShellArgs cfg.retired}; do
-            ${config.systemd.package}/bin/systemctl is-active --quiet "container@$n.service" && continue
-            ${trashOne}
-          done
-          # a refusal fails dev-environments-trash, which alerts, not the activation
-          ${lib.getExe trashSweep} "$d" || true
-          ${prepareDirs}
-        '';
-      };
+      systemd = {
+        services.dev-environments-prepare = lib.mkIf active {
+          description = "Retire the retired developer environments and prepare the declared ones' directories";
+          wantedBy = [ "multi-user.target" ];
+          onFailure = lib.optionals (cfg.instances != { }) alertOn;
+          unitConfig.RequiresMountsFor = mounted;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ProtectSystem = "strict";
+            ReadWritePaths = mounted;
+          };
+          script = ''
+            set +e
+            rc=0
+            trap rc=1 ERR
+            d=${lib.escapeShellArg cfg.stateDir}
+            [[ -d $d ]] && install -d -m 0700 "$d/.trash"
+            for n in ${lib.escapeShellArgs cfg.retired}; do
+              ${config.systemd.package}/bin/systemctl is-active --quiet "container@$n.service" && continue
+              ${trashOne}
+            done
+            ${prepareDirs}
+            exit "$rc"
+          '';
+        };
 
-      systemd.services.dev-environments-trash = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) {
-        description = "Delete the developer environments' homes trashed over a week ago";
-        onFailure = lib.optional (cfg.instances != { } && cfg.alert != null) "dev-env-alert@%n.service";
-        unitConfig.ConditionPathExists = "${cfg.stateDir}/.trash";
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = lib.escapeShellArgs (
-            [
-              (lib.getExe trashSweep)
-              cfg.stateDir
-            ]
-            ++ lib.optional (cfg.records != null) (
-              lib.getExe (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
-            )
+        services.dev-environments-trash = lib.mkIf active {
+          description = "Delete the developer environments' homes trashed over a week ago";
+          onFailure = lib.optionals (cfg.instances != { }) alertOn;
+          unitConfig.ConditionPathExists = "${cfg.stateDir}/.trash";
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = lib.escapeShellArgs (
+              [
+                (lib.getExe trashSweep)
+                cfg.stateDir
+              ]
+              ++ lib.optional (cfg.records != null) (lib.getExe cfg.records.recorder)
+            );
+            ProtectSystem = "strict";
+            ReadWritePaths = [ cfg.stateDir ];
+          }
+          // (
+            if cfg.records == null then
+              { PrivateNetwork = true; }
+            else
+              {
+                IPAddressDeny = "any";
+                IPAddressAllow = cfg.records.address;
+                StateDirectory = "dev-environments-trash";
+                StateDirectoryMode = "0700";
+                Environment = [
+                  "PLATFORM_LOKI_URL=${cfg.records.url}"
+                  "PLATFORM_RECORD_SPOOL=/var/lib/dev-environments-trash/platform-records"
+                ];
+              }
           );
-          ProtectSystem = "strict";
-          ReadWritePaths = [ cfg.stateDir ];
-        }
-        // (
-          if cfg.records == null then
-            { PrivateNetwork = true; }
-          else
-            {
-              IPAddressDeny = "any";
-              IPAddressAllow = cfg.records.address;
-              StateDirectory = "dev-environments-trash";
-              StateDirectoryMode = "0700";
-              Environment = [
-                "PLATFORM_LOKI_URL=${cfg.records.url}"
-                "PLATFORM_RECORD_SPOOL=/var/lib/dev-environments-trash/platform-records"
-              ];
-            }
-        );
-      };
-      systemd.timers.dev-environments-trash = lib.mkIf (cfg.instances != { } || cfg.retired != [ ]) {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = "daily";
-          Persistent = true;
+        };
+        timers.dev-environments-trash = lib.mkIf active {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "daily";
+            Persistent = true;
+          };
         };
       };
     }
 
-    (lib.mkIf ((cfg.instances != { } || cfg.retired != [ ]) && cfg.records != null) {
+    (lib.mkIf (active && cfg.records != null) {
       systemd.services."dev-env-records@" = {
         description = "Ship developer environment %i's platform records to Loki";
         serviceConfig = recordsUnit [ "%i" ] "25s";
@@ -1238,17 +1294,17 @@ in
               if [[ -d $s ]]; then
                 install -d -m 0755 ${sessionRoots}
                 declare -A live=()
-                for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do
+                for home in ${lib.optionalString cfg.parkedSessions ''"$s"/*/tree/work ''}"$s"/dock/*/cur/work; do
                   [[ -d $home && ! -L $home ]] || continue
                   case $home in
                     "$s"/dock/*) k=''${home#"$s"/dock/} k=dock/''${k%/cur/work} ;;
-                    *) k=''${home#"$s"/} k=parked/''${k%/tree/work} ;;
+                    ${lib.optionalString cfg.parkedSessions ''*) k=''${home#"$s"/} k=parked/''${k%/tree/work} ;;''}
                   esac
                   install -d -m 0755 "${sessionRoots}/''${k%/*}" "${sessionRoots}/$k"
                   refresh "$home" "${sessionRoots}/$k"
                   live[$k]=1
                 done
-                for r in ${sessionRoots}/{parked,dock}/*; do
+                for r in ${sessionRoots}/${if cfg.parkedSessions then "{parked,dock}" else "dock"}/*; do
                   if [[ -d $r && ! -L $r && -z ''${live[''${r#${sessionRoots}/}]-} && -n $(find "$r" -maxdepth 0 -mmin +60) ]]; then rm -rf "$r"; fi
                 done
               fi
@@ -1474,6 +1530,10 @@ in
               message = "${i}.sessionDock is set but agent is not \"none\": a docked instance gets no session surface to start it.";
             }
             {
+              assertion = !w.sessionDock || cfg.dock != null;
+              message = "${i}.sessionDock is set but ${p}.dock is null: its `turn` has no socket to attach to.";
+            }
+            {
               assertion = w.credentials == null || lib.all (n: cfg.credentials ? ${n}) w.credentials;
               message = "${i}.credentials names one that ${p}.credentials does not declare.";
             }
@@ -1511,27 +1571,6 @@ in
             assertion = config.containers.${w.name}.config.services.openssh.enable;
             message = "${i}: a guest module disabled sshd, the only way into it.";
           }
-          ++ lib.optional (!w.paused) (
-            let
-              b = config.containers.${w.name}.bindMounts.${workLocks} or { };
-              made = config.systemd.tmpfiles.settings.work-locks or { };
-              dir = toString (b.hostPath or "");
-            in
-            {
-              assertion =
-                (b.isReadOnly or false)
-                && lib.elem (b.mountPoint or null) [
-                  workLocks
-                  "${workLocks}:idmap"
-                ]
-                && (made.${dir} or { }) ? d
-                && lib.all (lane: (made."${dir}/${lane}.lock" or { }) ? f) [
-                  "heavy-work"
-                  "light-work"
-                ];
-              message = "${i}: ${workLocks} must be bound read-only at ${workLocks} from the directory modules/core/work-locks.nix creates with its heavy-work and light-work lock files, or the guest's heavy jobs and the host's take different locks.";
-            }
-          )
         ) instances;
 
       nix.settings.allowed-users = lib.mkIf (lib.any (w: w.rootInGuest) running) (
@@ -1575,11 +1614,17 @@ in
           w:
           [
             (lib.nameValuePair "container@${w.name}" {
-              wants = lib.optional (surfaced w) "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
+              wants = [
+                "dev-environments-prepare.service"
+              ]
+              ++ lib.optional (surfaced w) "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
               requires = lib.optional guarded "dev-environments-firewall.service";
-              after = lib.optional guarded "dev-environments-firewall.service";
+              after = [
+                "dev-environments-prepare.service"
+              ]
+              ++ lib.optional guarded "dev-environments-firewall.service";
               reloadIfChanged = true;
-              onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
+              onFailure = alertOn;
               partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
               startLimitIntervalSec = 600;
               startLimitBurst = 3;
@@ -1594,9 +1639,7 @@ in
                       for _ in {1..30}; do ${pkgs.gnugrep}/bin/grep -q ^nameserver /etc/resolv.conf && exit; ${pkgs.coreutils}/bin/sleep 1; done
                     ''}"
                   ++ [
-                    "${if w.sessionDock then freshOnToggle else idCheck} ${cfg.stateDir}/${w.name} ${
-                      toString (if w.rootInGuest then baseOf w else 0)
-                    }"
+                    "${if w.sessionDock then freshOnToggle else idCheck} ${cfg.stateDir}/${w.name} ${idBase w}"
                   ]
                 );
               };
@@ -1634,7 +1677,7 @@ in
                 ];
                 environment.XDG_RUNTIME_DIR = "/run/user/${toString cfg.uid}";
                 restartIfChanged = false;
-                onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
+                onFailure = alertOn;
                 serviceConfig = {
                   Type = "simple";
                   RemainAfterExit = true;
@@ -1705,7 +1748,7 @@ in
         dev-env-egress = {
           description = "Signs the environments' calls to the services of services.devEnvironments.egress";
           wantedBy = [ "multi-user.target" ];
-          onFailure = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
+          onFailure = alertOn;
           environment.HOME = cfg.paths.egress.private;
           serviceConfig = {
             ExecStart = "${pkgs.caddy}/bin/caddy run --adapter caddyfile --config ${caddyfile}";

@@ -4,7 +4,8 @@ modules/core/fleet.nix (and every file under modules/homelab/monitoring/rules/te
 port (one allowlisted line, with its reason), ntfy or Loki on a port off its sam.fleet fact fails an assertion, every
 host's rendered firewall admits each sam.fleet listener's port from exactly its callers' addresses and opens nothing
 the listeners and public entries do not list (an open port, an upstream openFirewall, a stray rule and a trusted
-interface each fail evaluation), each listener's service binds its port, no tracked file names a listener or ntfy by
+interface each fail evaluation), black-pi's inside-names probe covers exactly the tcp names on awake hosts whose
+rendered firewall admits it, each listener's service binds its port, no tracked file names a listener or ntfy by
 its evaluated address:port instead of its inside name <name>.<zone>:<port>, lenovo's sam.herdr.machines and jump
 hosts must be the runtime hosts of flake-modules/hosts.nix: one left out, one the table no longer has, and the table
 with asus-b460m removed each fail evaluation; a collector on a host without a fleet address fails too."""
@@ -114,7 +115,7 @@ check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"ever
 check(any("modules/homelab/edge.nix serves" in m and "but sam.fleet.sites is" in m for m in F["siteUnlisted"]),
       f"seeded: sam.fleet.sites without herman on acer fails edge.nix ({F['siteUnlisted']})")
 check(any("probeExceptions names ntfy, which sam.fleet.sites does not list" in m for m in F["probeExceptionUnlisted"]),
-      f"seeded: sam.fleet.sites without ntfy on black-pi fails prometheus.nix ({F['probeExceptionUnlisted']})")
+      f"seeded: sam.fleet.sites without ntfy on black-pi fails blackbox.nix ({F['probeExceptionUnlisted']})")
 
 # Every host's rendered rules, read here without the Nix check (modules/core/network.nix): per listener port the
 # accepted sources are its callers' addresses, once each; every other accepting line is loopback or a lan public entry.
@@ -152,6 +153,19 @@ for host, fw in sorted(FW.items()):
                                           and p["interface"] in (None, o[0]) for p in mine(host))]
     trusted = [i for i in fw["trustedInterfaces"] if i != "lo" and not any(p["port"] is None and p["interface"] == i for p in mine(host))]
     check(stray == [] and trusted == [], f"{host} opens and trusts only public entries ({opened}, {fw['trustedInterfaces']})")
+
+PI = "black-pi"
+def admits_pi(e):
+    fw = FW[e["host"]]
+    sources = set(ADDR[PI]) | {P["lanCidr"]}
+    return e["host"] == PI or e["port"] in fw[f"allowed{e['proto'].upper()}Ports"] or any(
+        (m := RULE.match(l.strip())) and m[1] in sources and m[2] == e["proto"] and int(m[3]) == e["port"]
+        for l in fw["extraCommands"].splitlines())
+inside = sorted(n for n, e in {**L, "ntfy": P["ntfyEndpoint"]}.items()
+                if e["proto"] == "tcp" and not P["sleeps"][e["host"]] and admits_pi(e))
+check(sorted(P["insideNames"]) == inside and "ntfy" in inside,
+      f"black-pi's inside-names job probes exactly the tcp names on awake hosts whose rendered firewall admits it "
+      f"({sorted(P['insideNames'])} vs {inside})")
 
 # lenovo's firewall admits AdGuard and ntfy from lanCidr and tailscale0 only (lan entries); ntfy's edge site is separate
 dns = {(p["port"], p["proto"]): p["lan"] for p in mine("lenovo-21CB001PMX") if p["port"] in (53, 853, ports["ntfy"])}

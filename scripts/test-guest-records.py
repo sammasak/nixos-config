@@ -51,7 +51,8 @@ want = ['"-I"', "DynamicUser = true;", 'CapabilityBoundingSet = [ "CAP_DAC_READ_
         'AmbientCapabilities = [ "CAP_DAC_READ_SEARCH" ];', 'IPAddressDeny = "any";',
         "IPAddressAllow = cfg.records.address;", 'StateDirectory = "dev-env-records";', "NoNewPrivileges = true;",
         'ProtectSystem = "strict";']
-check(all(w in u for w in want) and "guest-records.py" in u and "User = \"root\"" not in u,
+check(all(w in u for w in want) and '"${cfg.records.program}"' in u and "User = \"root\"" not in u
+      and "program = ../../scripts/guest-records.py;" in (ROOT / "modules/workers/default.nix").read_text(),
       f"the units run python -I as a dynamic user with CAP_DAC_READ_SEARCH alone, reaching Loki's address only "
       f"(missing: {[w for w in want if w not in u]})")
 check(re.search(r'sessionVariables = lib\.mkIf \(cfg\.records != null\) \{ PLATFORM_RECORD_SHIPPER = "host"; \}', core) is not None

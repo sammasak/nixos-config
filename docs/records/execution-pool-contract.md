@@ -25,8 +25,11 @@ absolute, holds `..` or NUL, does not deserialise. `validate()` then rejects, pe
 empty (for a task also an empty `argv`), a task capability outside the granted set, and an attempt whose placement
 disagrees with its status (required while leased, running or checkpointing, absent while queued or waiting). Every
 record rejects unknown fields, so no token, secret or credential can ride along: a task names a `credential_class`
-the host resolves. `TaskSpec::fits` admits a slot only when it is idle, offers the task's agent and capabilities and equals
-every pin the task sets (`runner_version`, `nix_closure_digest`, `agent_version`, `skill_revision`, reserved for #657).
+the host resolves. `TaskSpec::fits` admits a slot only when it is idle, offers the task's agent and capabilities, is
+reserved for nothing or for a capability the task requires (`SlotReserved` otherwise), and equals every pin the task
+sets (`runner_version`, `nix_closure_digest`, `agent_version`, `skill_revision`, reserved for #657). A slot's optional
+`reserved` must be non-empty and among its own capabilities; a runner that sends none (one from before it) is
+unreserved.
 `CheckpointRef` names where a parked session's work is on its remote: `uri` the repository and full ref name, `digest`
 the commit (`absent` before anything was pushed) and `generation` the lease epoch that parked it. It names no host.
 
@@ -179,7 +182,8 @@ not changed. Then the guest user's current Home Manager files are linked into th
 
 **The agent step.** Interactive Claude as a named worker ran it (`fish -c 'claude $argv'`, Herdr's launcher with the
 worker settings, `--dangerously-skip-permissions`, no `-p`), as the step unit `exec-pool-task` inside `dtach -N
-/session/cur/home/.exec-pool-agent.sock`; the helper opens a workspace in the host user's Herdr (`pane::label`: the slot
+/session/cur/home/.exec-pool-agent.sock` (the path's one source is `pkgs/exec-pool/agent-socket`, which exec-pool and the
+slot's `turn` both read); the helper opens a workspace in the host user's Herdr (`pane::label`: the slot
 and the task's key) whose pane runs the slot's entry point `<prefix>-<slot> turn`, which attaches to that terminal over
 the slot's ssh as `claude`, so Herdr sees and names the agent (`pane::agent_name`: the task id) and the owner watches
 and types into it there. Once Claude draws its prompt the helper prompts the turn's input with `herdr agent prompt`
@@ -307,6 +311,7 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 | `slots` | 0 | slots `pool1..poolN` |
 | `slot.memory`, `slot.cpu` | `"2G"`, 2 | each slot's reserve |
 | `light.slots`, `light.memory`, `light.cpu`, `light.cpuQuota` | 0, `"1G"`, 1, `"200%"` | the last `light.slots` slots reserve less and get a CPUQuota ceiling |
+| `light.reservedFor` | null | a capability of `capabilities` the light slots are reserved for: they claim only tasks requiring it (`reserved` in their slot JSON); other slots offering it still claim those too |
 | `repos` | the owner's repositories | what the GitHub sidecar signs for a slot: fetch, push (branch and snapshot ref), gh |
 | `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions run claude |
 | `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
@@ -317,7 +322,7 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 
 Refused at evaluation: `queue` in `roles` without `exec-pool.nix` imported, or that module without it; a runner with
 no slots or no agents; a runner with the local queue and a `queueListener`, or without both; `remoteRunners` without
-the queue; `roles` without `enable`; a slot name another instance uses. A slot holds no credential and no root. The
+the queue; `light.reservedFor` without light slots or outside `capabilities`; `roles` without `enable`; a slot name another instance uses. A slot holds no credential and no root. The
 agent CLIs are the workers' guest packages (`modules/workers/default.nix`), not pool options. A host with the queue and
 three slots, and one with four slots claiming from it:
 
@@ -449,6 +454,11 @@ wrapper above (`start`, `send`, `submit`, `wait`, `status`, `result`).
 - A session runs the narrow check on its own head; it does not merge main and does not re-run for a moved main. A
   head ships on that check plus a textually clean merge; the scheduled gate on main is the backstop for two pull
   requests that merge cleanly but break each other. `just pool-merge-check` is optional, never owed.
+- A session's pull request body carries one `pool-evidence` block, the one `agent::PULL_REQUEST` shows: its head,
+  each check it ran there with rc and seconds, parity (`n/a` only for a docs-only change or a repo without drv
+  parity) and the issue it closes. `ship::evidence::check` reads it against the pull request's head, changed paths
+  and lines and the flake's hosts; a body that lacks any of it gets `ship::evidence::send_back`'s list instead of a
+  reviewer. A session's own subagent review is a self-check and posts no `Grade:` line.
 - `waiting` means the turn ended and the slot is free for other work; it needs nothing until there is a message to
   send. No session has to stay up for it.
 - `needs_review` is the one state that wants a look: read `pool:result`, then `pool:send` the next step (that resumes

@@ -395,6 +395,12 @@ in
       fakeSystem = toplevel "nixos-system-fake";
       textfileWriter = lib.getExe (pkgs.callPackage ../pkgs/nixos-textfile/package.nix { });
       otherSystem = toplevel "nixos-system-other";
+      otlpExport = "${acer.sam.fleet.listeners.prometheus.url}/api/v1/otlp";
+      alertmanagerPort = 19093;
+      otlpRefused = pkgs.writeText "otlp.alloy" (
+        lib.replaceStrings [ otlpExport ] [ "http://127.0.0.1:${toString alertmanagerPort}/api/v1/otlp" ]
+          acer.homelab.alloy.fragments.otlp
+      );
       # as deploy-rs's lib.activate.custom wraps a toplevel for its profile
       activatable =
         top:
@@ -464,6 +470,8 @@ in
       "grafana-dashboards: no provisioned dashboard has a node variable, or one's query or options are not the fleet's hosts or its current is not All (${toString hosts})";
     assert lib.assertMsg (lib.all (c: c == "systemd") node.enabledCollectors)
       "grafana-dashboards: a collector beyond the defaults and systemd is on; the fixtures may not run it, so add its names as systemd's are";
+    assert lib.assertMsg (lib.hasInfix otlpExport acer.homelab.alloy.fragments.otlp)
+      "grafana-dashboards: acer's OTLP fragment no longer exports to ${otlpExport}, so the stack run cannot point it at a refusing peer";
     assert lib.assertMsg plainContext
       "grafana-dashboards: black-pi's Prometheus configuration names a derivation";
     pkgs.runCommand "grafana-dashboards"
@@ -630,7 +638,7 @@ in
           } ${msi-ms7758.pkgs.prometheus-alertmanager} "$amConfigPath" \
           ${lib.escapeShellArg (toString pi.services.prometheus.alertmanager.extraFlags)} \
           ${lib.getExe acer.services.alloy.package} ${lib.escapeShellArg (toString acer.homelab.alloy.runFlags)} \
-          ${acer.homelab.alloy.files.otlp} ${toString acer.sam.fleet.otlpPort} needs.txt
+          ${otlpRefused} ${toString acer.sam.fleet.otlpPort} needs.txt ${toString alertmanagerPort}
         check() {
           "$checker" -I ${../scripts/check-grafana-dashboards.py} "$1" ${pkgs.prometheus.cli}/bin/promtool \
             ${pkgs.grafana-loki}/bin/logcli "''${static[@]}" prometheus=stack/prometheus.prom \

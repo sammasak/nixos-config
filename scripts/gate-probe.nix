@@ -138,6 +138,7 @@ let
         loadCredential = s.LoadCredential;
         runtimeDirectory = s.RuntimeDirectory;
         authTemplate = lenovo.sops.templates."native-otel-relay-auth.conf".content or null;
+        authRestartUnits = lenovo.sops.templates."native-otel-relay-auth.conf".restartUnits or null;
       };
 
     claude-settings = { inherit (claudeOf lenovo) home-files package; };
@@ -1029,6 +1030,7 @@ let
                   "ExecStartPost"
                   "TimeoutStartSec"
                   "MemoryMax"
+                  "MemorySwapMax"
                   "RestartSec"
                   "LoadCredential"
                   "EnvironmentFile"
@@ -1086,6 +1088,17 @@ let
                   };
                 }
               ]).homelab.alloy;
+          budgeted =
+            let
+              s =
+                (extend "msi-ms7758" [
+                  {
+                    sam.memory.ram = "64G";
+                    homelab.alloy.memoryMiB = 300;
+                  }
+                ]).systemd.services.alloy.serviceConfig;
+            in
+            lib.genAttrs [ "MemoryMax" "MemorySwapMax" ] (n: s.${n} or null);
         };
         # the negative case: the hosts check must see the module enabled on naked-pi, the one host without it
         seeded = facts (
@@ -1302,6 +1315,13 @@ let
           )
         ) (lib.filterAttrs (_: h: h.config.sam.storeCache.enable) hosts);
         addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
+        sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
+        ntfyEndpoint = { inherit (lenovo.sam.fleet.ntfy) host port proto; };
+        insideNames = lib.concatMap (j: map (c: c.labels.name) j.static_configs) (
+          lib.filter (j: j.job_name == "inside-names")
+            (builtins.fromJSON (builtins.unsafeDiscardStringContext blackPi.services.prometheus.configText))
+            .scrape_configs
+        );
         machines = map (m: m.target) herdr.machines;
         jumpHosts = lenovo.services.devEnvironments.jumpHosts;
         failing = {

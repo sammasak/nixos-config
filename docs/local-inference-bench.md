@@ -1,7 +1,7 @@
 # Local-inference benchmark: the runs behind the scorecard
 
 The asus model-fit table and the agent capacity per model (#491, #493) come from two runs and one import. G1 has one
-contract: the fixture, sampling and rule of `scripts/ollama-g1-bench.sh` and `scripts/ollama-g1-table.py` (#492).
+contract: the fixture and sampling of `scripts/ollama-g1-bench.sh` and the rule of `llm-bench import-g1` (#492).
 `llm-bench import-g1` carries that output into the committed scorecard (`pkgs/llm-bench/scorecard/`), which becomes
 black-pi's `llm_bench:*` recording rules and the "Local inference" row of the LLM gateway dashboard. Section 5 holds
 the measured asus baseline, its limits and the records behind it.
@@ -41,10 +41,10 @@ for c in 4096 8192; do
 done
 ```
 
-Copy `vram-asus.csv` into `~/g1`. Then print the G1 table and turn the one-client rows into scorecard results:
+Copy `vram-asus.csv` into `~/g1`. Then turn the one-client rows into scorecard results and print them, G1 verdict
+included:
 
 ```
-python3 scripts/ollama-g1-table.py ~/g1
 nix run .#llm-bench -- import-g1 --src ~/g1 --out pkgs/llm-bench/scorecard
 nix run .#llm-bench -- table pkgs/llm-bench/scorecard/*.json
 ```
@@ -55,8 +55,8 @@ reason. Without it, Ollama serves the warm prefill from cache.
 ## 2. Agent capacity per model
 
 The agent count comes from `llm-bench capacity`: Pi-shaped streamed `/v1` turns ramped to 8 concurrent agents. It
-is judged against `pkgs/llm-bench/thresholds.json` `capacity` (proposed). The multi-client rows of the G1 bench
-(its `CLIENTS` argument) show raw queueing only.
+is judged against `pkgs/llm-bench/thresholds.json` `capacity` (proposed). The multi-client runs of the G1 bench
+(its `CLIENTS` argument) show raw queueing only, and `import-g1` skips them.
 
 ```
 for m in qwen2.5-coder:7b-instruct-q4_K_M gemma4:e4b-it-qat gemma4:e2b-it-qat; do
@@ -182,14 +182,14 @@ Quants are as the closeout states them. TTFT here is Ollama's own (load plus pro
 ### Re-run
 
 Per model and context: `scripts/ollama-g1-bench.sh HOST MODEL CTX COLD WARM OUT.jsonl [CLIENTS]`, then
-`python3 scripts/ollama-g1-table.py DIR`, as in section 1, holding `/run/work-locks/heavy-work.lock`. The stress
+`llm-bench import-g1` and `table`, as in section 1, holding `/run/work-locks/heavy-work.lock`. The stress
 row is one invocation of 1 cold and 400 warm requests (stress):
 
 ```
 scripts/ollama-g1-bench.sh 192.168.10.113 qwen2.5-coder:7b-instruct-q4_K_M 4096 1 400 ~/g1-stress/g1-stress.jsonl
 ```
 
-Both scripts exist on main. The drivers the records name under `~/.cache/g1-run/bin/` (`g1-main.sh`, `g1-stress.sh`,
+The bench script and `llm-bench` exist on main. The drivers the records name under `~/.cache/g1-run/bin/` (`g1-main.sh`, `g1-stress.sh`,
 `ctx_ceiling.py`, `long_session.py`, `swap32k_chat.py`, `pi_session.sh`, `pi_calls.py`) were never committed, so the ctx,
 swap and pi measurements have no command on main; each record quotes the requests it sent.
 
@@ -199,9 +199,10 @@ swap and pi measurements have no command on main; each record quotes the request
   warm request per row, VRAM peaks from 0.5 s samples (ctx). Swap: 4 loads, each direction twice, 209 samples at 0.2 s
   (swap). `pi`: 9 sessions, one or two per task, so the failure pattern is clear but no rate is (pi). The other GPU
   logs are 1 Hz.
-- **Nearest-rank quantiles.** `scripts/ollama-g1-table.py` takes the sorted value at rank ceil(n × p), with no
-  interpolation. With n 20, p95 is the 19th value, the second slowest request, so two requests decide it. With n 10, p95
-  is the maximum, which is why the 8K stress row reads 1.75 / 1.75.
+- **Nearest-rank quantiles.** `llm-bench` takes the sorted value at rank ceil(n × p), with no interpolation, and none
+  below its sample floor (p50 5, p95 20). With n 20, p95 is the 19th value, the second slowest request, so two requests
+  decide it. The records' tables came from the retired `a63de0fb:scripts/ollama-g1-table.py`, which had no floor: with
+  n 10 its p95 is the maximum, which is why the 8K stress row reads 1.75 / 1.75.
 - **Power is the GPU's only.** It is nvidia-smi `power.draw`, the board's draw, not the host at the wall. No energy per
   token is given.
 - **270 W against 130 W.** The g1 rows ran before the 130 W cap (`homelab.ollama.gpuPowerLimit`); stress, ctx, swap and
