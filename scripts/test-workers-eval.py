@@ -1347,7 +1347,7 @@ def check_pool_compat():
         units = on.get("units", {})
         mine = {u for u in units if any(u.startswith(p + s) for s in names for p in ("container@", "dev-env-reset@", "worker-", "worker-herdr-"))}
         # the host's shared units list every instance, so a slot moves them; each named worker's own units stay
-        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service", "dev-environments-prepare.service"}
+        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service", "dev-environments-gcroots.service", "dev-environments-prepare.service"}
         moved = {u for u in units.keys() - mine if units[u] != absent.get("units", {}).get(u)}
         check(moved <= shared and units.keys() - mine == absent.get("units", {}).keys() and len(mine) == 3 * n
               and not any(u.startswith("worker-herdr-pool") for u in mine)
@@ -1418,7 +1418,8 @@ def check_dock_options():
     turn = re.search(r"^ *turn\)\n *(exec .*)$", got.get("turn", ""), re.M)
     check(turn is not None and turn.group(1).startswith("exec -a zed ssh ") and "/bin/dtach -a /run/s.sock -E" in turn.group(1),
           f"a docked instance's turn attaches to dock.socket under dock.agent's name ({turn and turn.group(1) or out.stderr.strip()[-300:]})")
-    check("parked" not in got.get("gcroots", "parked").replace("# A session's work tree, parked", "").replace("parked/<id> or dock", "").replace("A dock or park", "")
+    off = got.get("gcroots", "")
+    check('for home in "$s"/dock/*/cur/work; do' in off and "dev-env-sessions/dock/*" in off and "/tree/work" not in off and "k=parked/" not in off
           and 'for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do' in got.get("parked", "")
           and "dev-env-sessions/{parked,dock}/*" in got.get("parked", ""),
           "gcroots roots parked session trees only with parkedSessions, docked ones always")
