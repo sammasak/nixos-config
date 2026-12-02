@@ -353,9 +353,11 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   key and is a trusted Nix user, so each slot runs in its own uids
   (`slot.privateUsers`), binds only the public key, and reaches neither the LAN
   nor the tailnet (`blockedNetworks`, 100.64.0.0/10 added). Its worker tree
-  (containers, runners, helpers and the egress proxy) sits in `environments.slice`, 10G max,
-  9G high, 2G swap, CPU weight 50, every unit at OOMScoreAdjust 500 and left out of the host's
-  memory budget (`sam.memory.expendable`); AdGuard and sshd keep their floors at OOMScoreAdjust -900.
+  (containers, runners, helpers and the egress proxy) sits in `environments.slice` through
+  `services.devEnvironments.pool.expendable`: 10G max, 9G high, 2.5G swap, CPU weight 50, no reserve,
+  every unit at OOMScoreAdjust 500, oomd killing there at 40 % pressure before user.slice's 80 %, and
+  left out of the host's memory budget (`sam.memory.expendable`); AdGuard and sshd keep their floors at
+  OOMScoreAdjust -900.
 - `~/.cache/nix` (Nix's fetcher and tarball caches) is one directory per host,
   bound writable into every named environment (a pool slot has its own): the first `devenv shell` in a new
   environment took 5.9 s on acer with it, 28 to 31 s without, for a repo the

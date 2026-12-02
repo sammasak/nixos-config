@@ -1644,7 +1644,10 @@ in {
   containers = builtins.filter (n: lib.hasPrefix "pool" n) (builtins.attrNames c.containers);
   privateUsers = c.homelab.execPool.slot.privateUsers;
   queue = c.homelab.execPool.queueListener;
-  slice = { inherit (c.systemd.slices.environments.sliceConfig) MemoryMax MemoryHigh MemorySwapMax CPUWeight; };
+  slice = { inherit (c.systemd.slices.environments.sliceConfig) MemoryMax MemoryLow MemoryHigh MemorySwapMax CPUWeight ManagedOOMMemoryPressure ManagedOOMMemoryPressureLimit; };
+  userOom = c.systemd.slices.user.sliceConfig.ManagedOOMMemoryPressureLimit;
+  reserves = map (n: { inherit (s."container@${n}".serviceConfig) MemoryLow MemoryMin; }) [ "pool1" "pool2" ];
+  outside = builtins.filter (n: builtins.match "(container@pool[0-9]+|dev-env.*|exec-pool-.*|worker-.*|shunt-metrics-guest-.*|nav-metrics-guest@)" n != null && (s.${n}.serviceConfig.Slice or "") != "environments.slice") (builtins.attrNames s);
   worker = map (n: { inherit n; adj = s.${n}.serviceConfig.OOMScoreAdjust or 0; }) worker;
   runner = map (n: { inherit (s."exec-pool-runner-${n}".environment) EXEC_POOL_OFF_TIMER EXEC_POOL_OPEN_TIMER EXEC_POOL_CLAIM_SECS EXEC_POOL_DRAIN_SECS; caps = (builtins.fromJSON s."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).capabilities; }) [ "pool1" "pool2" ];
   timers = lib.mapAttrs (_: t: { inherit (t.timerConfig) OnCalendar; inherit (t) wantedBy; }) { inherit (c.systemd.timers) exec-pool-claims-open exec-pool-claims-close; };
@@ -1665,10 +1668,13 @@ def check_lenovo_pool():
     check(got.get("slots") == 2 and got.get("containers") == ["pool1", "pool2"] and got.get("privateUsers") is True
           and got.get("queue") == "exec-pool-db" and "lukas" in got.get("trusted", []),
           f"lenovo lends two slots, each in its own uids so the trusted lukas is no slot's user, claiming from acer's queue ({ {k: got.get(k) for k in ('slots', 'containers', 'privateUsers', 'queue')} or out.stderr.strip()[-600:]})")
-    check(got.get("slice") == {"MemoryMax": 10 << 30, "MemoryHigh": "9G", "MemorySwapMax": "2G", "CPUWeight": 50}
-          and {"container@pool1", "container@pool2", "exec-pool-runner-pool1", "exec-pool-runner-pool2", "exec-pool-exec@", "dev-env-egress", "exec-pool-push-filter"} <= set(worker)
-          and worker and all(a > 0 for a in worker.values()),
-          f"lenovo's worker tree runs in environments.slice, 10G max, 9G high, 2G swap and half the default CPU weight, every unit in it killed before the host's ({got.get('slice')}, {worker})")
+    check(got.get("slice") == {"MemoryMax": 10 << 30, "MemoryLow": 0, "MemoryHigh": 9 << 30, "MemorySwapMax": (10 << 30) // 4, "CPUWeight": 50,
+                               "ManagedOOMMemoryPressure": "kill", "ManagedOOMMemoryPressureLimit": "40%"}
+          and got.get("userOom") == "80%" and got.get("reserves") == [{"MemoryLow": 0, "MemoryMin": 0}] * 2
+          and {"container@pool1", "container@pool2", "exec-pool-runner-pool1", "exec-pool-runner-pool2", "exec-pool-exec@", "dev-env-egress",
+               "exec-pool-push-filter", "dev-environments-trash", "dev-environments-gcroots", "dev-env-sessions-metrics"} <= set(worker)
+          and worker and all(a == 500 for a in worker.values()) and got.get("outside") == [],
+          f"lenovo's whole worker tree, by services.devEnvironments.pool.expendable, runs in environments.slice at OOM score 500: 10G max, 9G high, 2.5G swap, half the default CPU weight, no reserve, and oomd kills there at 40 % pressure, before user.slice's 80 % ({got.get('slice')}, {got.get('userOom')}, {got.get('reserves')}, outside {got.get('outside')}, {worker})")
     want = {"EXEC_POOL_OFF_TIMER": "exec-pool-claims-close.timer", "EXEC_POOL_OPEN_TIMER": "exec-pool-claims-open.timer",
             "EXEC_POOL_CLAIM_SECS": "900", "EXEC_POOL_DRAIN_SECS": "600"}
     runners = got.get("runner", [])
