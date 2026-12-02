@@ -400,6 +400,14 @@ fn a_reserved_slot_takes_only_tasks_requiring_its_capability() {
     );
     t.capabilities = caps(&["github"]);
     assert!(matches!(t.fits(&review), Err(Error::SlotReserved { .. })));
+    t.capabilities = caps(&["network"]);
+    assert_eq!(
+        t.fits(&review),
+        Err(Error::SlotCapability {
+            slot: "s0".to_owned(),
+            capability: "network".to_owned(),
+        })
+    );
 
     let mut open = review;
     open.reserved = None;

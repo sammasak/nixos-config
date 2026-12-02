@@ -296,7 +296,7 @@ pub struct Slot {
     pub agents: BTreeSet<Agent>,
     #[serde(default)]
     pub pins: Pins,
-    /// The one capability a task must require to claim this slot; none, any task that fits it.
+    /// The one capability a task must require to claim this slot; `None`: any task that otherwise fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved: Option<String>,
 }

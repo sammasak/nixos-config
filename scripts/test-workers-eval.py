@@ -1541,6 +1541,16 @@ in {
   light = map (n: { inherit (acer.systemd.services."container@${n}".serviceConfig) CPUWeight MemoryMin; quota = acer.systemd.services."container@${n}".serviceConfig.CPUQuota or null; }) [ "pool3" "pool4" ];
   pool = acer.systemd.slices.environments.sliceConfig.MemoryMax;
   push = builtins.listToAttrs (map (n: { name = "acer-${n}"; value = push acer n; }) (slots 4) ++ map (n: { name = "msi-${n}"; value = push msi n; }) (slots 4));
+  reserved = let
+    inherit (flake.inputs.nixpkgs.lib) mkForce;
+    on = light: value: (flake.nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.light = { reservedFor = value; slots = mkForce light; }; } ]; }).config;
+    json = c: map (n: (builtins.fromJSON c.systemd.services."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).reserved or null) (slots 4);
+    refused = c: builtins.length (builtins.filter (a: !a.assertion && builtins.match "homelab.execPool.light.reservedFor:.*" a.message != null) c.assertions);
+  in {
+    off = json acer;
+    on = json (on 1 "github");
+    refused = map (c: refused c) [ (on 1 "github") (on 0 "github") (on 4 "github") (on 1 "review") ];
+  };
 }
 """
 
@@ -1612,6 +1622,9 @@ def check_runner():
     check(got.get("light") == [{"CPUWeight": 200, "MemoryMin": 2 << 30, "quota": None}, {"CPUWeight": 100, "MemoryMin": 1 << 30, "quota": "200%"}]
           and got.get("pool") == 9 << 30,
           f"acer's pool4 is light: weight 100 against 200, a 1G reserve and a 200% CPUQuota, in a pool raised to 9G ({got.get('light')}, {got.get('pool')})")
+    res = got.get("reserved", {})
+    check(res.get("off") == [None] * 4 and res.get("on") == [None, None, None, "github"] and res.get("refused") == [0, 1, 1, 1],
+          f"light.reservedFor puts `reserved` in the light pool4's slot JSON only, none unset; evaluation refuses it with no light slot, with every slot light, and for a capability the host does not offer ({res or out.stderr.strip()[-300:]})")
     check(got.get("namedLimit") == {"StartLimitIntervalSec": "600", "StartLimitBurst": "3"},
           f"a named worker's container keeps the core's start limit ({got.get('namedLimit') or out.stderr.strip()[-300:]})")
     want = [f"acer-{n}" for n in acer_slots] + [f"msi-{n}" for n in msi_slots]
