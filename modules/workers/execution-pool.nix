@@ -52,26 +52,33 @@ in
   imports = [ ../homelab/exec-pool-options.nix ];
 
   config = lib.mkIf cfg.enable {
-    services.devEnvironments.instances = lib.genAttrs slotNames (n: {
-      agent = "none";
-      telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
-      headlessAgents = cfg.agents;
-      egress = {
-        github.repos = cfg.repos;
-        github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
-        inherit (cfg) monitoring;
+    services.devEnvironments = {
+      instances = lib.genAttrs slotNames (n: {
+        agent = "none";
+        telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
+        headlessAgents = cfg.agents;
+        egress = {
+          github.repos = cfg.repos;
+          github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";
+          inherit (cfg) monitoring;
+        };
+        sessionDock = true;
+        rootInGuest = cfg.slot.privateUsers;
+        ownNixCache = true;
+        scratch = [
+          "attempts"
+          ".cache"
+        ];
+        scratchChecked = [ ".cache/wt" ];
+        memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
+        cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
+      });
+      parkedSessions = true;
+      dock = {
+        socket = lib.trim (builtins.readFile ../../pkgs/exec-pool/agent-socket);
+        agent = "claude";
       };
-      sessionDock = true;
-      rootInGuest = cfg.slot.privateUsers;
-      ownNixCache = true;
-      scratch = [
-        "attempts"
-        ".cache"
-      ];
-      scratchChecked = [ ".cache/wt" ];
-      memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
-      cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
-    });
+    };
     systemd.services =
       lib.genAttrs
         (map (n: "container@${n}") (
@@ -155,7 +162,7 @@ in
                 esac
               done
             '';
-          record = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
+          record = dev.records.recorder;
           spool = "${config.users.users.${dev.user}.home}/.local/state/platform-records";
           cargoJobs = toString (
             lib.max 1 (dev.instances.${devEnvironment.name}.memory.reserved / 1073741824)
@@ -290,6 +297,10 @@ in
           )
         );
         message = "homelab.execPool: a slot reaches GitHub through the host's proxy (repos), never with the host user's SSH key (slot.credentials).";
+      }
+      {
+        assertion = dev.records != null;
+        message = "homelab.execPool: a slot records with services.devEnvironments.records.recorder, but services.devEnvironments.records is null.";
       }
       {
         assertion = cfg.ownRefsOnly -> lib.elem "runner" cfg.roles;

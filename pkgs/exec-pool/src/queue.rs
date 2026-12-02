@@ -871,9 +871,9 @@ impl Store {
             .ok_or_else(|| QueueError::Unavailable("not connected".to_owned()))
     }
 
-    /// Runs `f` in one transaction; a lost connection is dropped so the next call reconnects. Losing it during the
-    /// commit is [`QueueError::OutcomeUnknown`].
-    pub(crate) fn tx<T>(
+    /// # Errors
+    /// What `f` or the database reports; [`QueueError::OutcomeUnknown`] for a lost commit (the next call reconnects).
+    pub fn tx<T>(
         &mut self,
         f: impl FnOnce(&mut Transaction<'_>) -> Result<T, QueueError>,
     ) -> Result<T, QueueError> {
