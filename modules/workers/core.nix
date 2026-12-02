@@ -1032,6 +1032,9 @@ in
       );
 
       systemd = {
+        tmpfiles.rules = lib.mkIf active (
+          map (p: if p == cfg.stateDir then "d ${p} 0711 root root -" else "d ${p} - - - -") mounted
+        );
         services.dev-environments-prepare = lib.mkIf active {
           description = "Retire the retired developer environments and prepare the declared ones' directories";
           wantedBy = [ "multi-user.target" ];
