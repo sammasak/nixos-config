@@ -1098,3 +1098,21 @@ fn a_dry_run_refill_starts_nothing_and_writes_nothing() {
     assert_eq!(pg.count("SELECT count(*) FROM ship_tasks"), 0);
     assert!(fake.writes().is_empty());
 }
+
+#[test]
+fn a_host_whose_slots_are_all_busy_still_counts_as_seen() {
+    let pg = Pg::new();
+    let _busy = writer(&pg);
+    pg.root()
+        .execute("UPDATE slots SET seen_at = now() - interval '10 minutes'", &[])
+        .unwrap();
+    let fake = Fake::new(HEAD);
+    fake.with(|w| w.issues = vec![ready_issue(1201), ready_issue(1202), ready_issue(1203), ready_issue(1204)]);
+    let mut s = ship(&pg, &fake, refill_cfg(StageMode::On), true);
+    s.sweep().unwrap();
+    assert_eq!(
+        pg.count("SELECT count(*) FROM tasks WHERE idempotency_key LIKE 'issue-%'"),
+        2,
+        "acer runs an attempt, so it wants its 3; the enrolled running writer is one of them"
+    );
+}

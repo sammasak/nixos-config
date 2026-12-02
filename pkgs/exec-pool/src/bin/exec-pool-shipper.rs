@@ -495,12 +495,14 @@ impl<'a, G: GitHub, C: GitHubReads> Shipper<'a, G, C> {
         };
         Ok(Live {
             seen_hosts: column(self.db.query(
-                "SELECT DISTINCT host FROM slots WHERE seen_at > now() - interval '5 minutes'",
+                "SELECT host FROM slots WHERE seen_at > now() - interval '5 minutes' \
+                 UNION SELECT host FROM attempts WHERE host IS NOT NULL \
+                 AND status IN ('leased', 'running', 'checkpointing')",
                 &[],
             )?)?,
             running: count(
                 &mut self.db,
-                "SELECT count(*) FROM ship_tasks s JOIN attempts a ON a.task_id = s.task_id \
+                "SELECT count(DISTINCT s.task_id) FROM ship_tasks s JOIN attempts a ON a.task_id = s.task_id \
                  WHERE a.status IN ('queued', 'leased', 'running', 'checkpointing')",
                 &[],
             )?,
@@ -557,7 +559,11 @@ impl<'a, G: GitHub, C: GitHubReads> Shipper<'a, G, C> {
                         s.repo, s.issue, s.epic, s.priority
                     ),
                 ),
-                Start::Session(s) => self.start(&s, &cfg.label)?,
+                Start::Session(s) => {
+                    if let Err(e) = self.start(&s, &cfg.label) {
+                        log("-", "refill_start_failed", false, &format!("{} #{}: {e}", s.repo, s.issue));
+                    }
+                }
             }
         }
         Ok(())
@@ -571,20 +577,27 @@ impl<'a, G: GitHub, C: GitHubReads> Shipper<'a, G, C> {
             "capabilities": [], "resource_class": "small", "credential_class": "slot",
             "retry": { "max_attempts": 1 }
         }))?;
-        let (id, duplicate) = self.store.start_session(&spec, s.priority)?;
-        let task = self
-            .store
-            .ship_enrol(&id, &s.repo, u32::try_from(s.issue).ok())?;
-        let detail = format!(
-            "issue #{} epic #{} priority {}",
-            s.issue, s.epic, s.priority
-        );
-        if !duplicate {
-            let mut ev = ShipEvent::at(ShipStage::Refill);
-            ev.detail = Some(detail.clone());
-            self.store
-                .ship_transition(&id, task.state, task.state, &ev, &[])?;
+        let id = match self.store.start_session(&spec, s.priority) {
+            Ok((id, _)) => id,
+            Err(QueueError::Db { code, .. }) if code == "23505" => self
+                .db
+                .query_one("SELECT id FROM tasks WHERE idempotency_key = $1", &[&s.key])?
+                .try_get(0)?,
+            Err(e) => return Err(e),
+        };
+        let status: String = self
+            .db
+            .query_one("SELECT status FROM attempts WHERE task_id = $1", &[&id])?
+            .try_get(0)?;
+        if matches!(status.as_str(), "succeeded" | "failed" | "cancelled" | "needs_review") {
+            log(&id, "refill_settled", false, &format!("{} #{} is {status}: not enrolled", s.repo, s.issue));
+            return Ok(());
         }
+        let task = self.store.ship_enrol(&id, &s.repo, u32::try_from(s.issue).ok())?;
+        let detail = format!("issue #{} epic #{} priority {}", s.issue, s.epic, s.priority);
+        let mut ev = ShipEvent::at(ShipStage::Refill);
+        ev.detail = Some(detail.clone());
+        self.store.ship_transition(&id, task.state, task.state, &ev, &[])?;
         log(&id, "refill", false, &detail);
         match self
             .gh
