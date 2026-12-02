@@ -1,4 +1,4 @@
-# lenovo and the environment hosts serve their own /nix/store to the fleet hosts (harmonia), so what one machine
+# lenovo and the environment hosts serve their own /nix/store to their callers (harmonia), so what one machine
 # built the others download. Each signs with a key made on the host that never leaves it; sam.fleet has its public half.
 {
   config,
@@ -21,7 +21,7 @@ let
 in
 {
   options.sam.storeCache = {
-    enable = lib.mkEnableOption "serving this host's Nix store to the other fleet hosts as a signed binary cache, and substituting from the others'";
+    enable = lib.mkEnableOption "serving this host's Nix store as a signed binary cache to its callers in sam.fleet (docs/adr/0085-store-cache-callers.md), and substituting from the awake caches";
   };
 
   config = lib.mkMerge [

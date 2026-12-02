@@ -9,11 +9,11 @@ holds when it holds every real host (scripts/eval_record.py; NIXOS_EVAL_RECORD=0
 cheapest, still is evaluated, and must be the same drv.
 
 Proved: the seed's toplevel drvPath evaluates; it is in every list derived from the fleet (deploy nodes, every host's
-ssh known_hosts, black-pi's node-exporter targets and dashboards, lenovo's AdGuard rewrites, Loki's and each store
-cache's firewall callers, the edge's OTLP sources, its own node-exporter listener, deferred-checks.py's parse of
-fleet.nix) and in none that does not apply to it (store caches and their substituters, the nvidia-gpu targets); the
+ssh known_hosts, black-pi's node-exporter targets and dashboards, lenovo's AdGuard rewrites, Loki's firewall callers,
+the edge's OTLP sources, its own node-exporter listener, deferred-checks.py's parse of fleet.nix) and in none that
+does not apply to it (store caches, their substituters and their firewall callers, the nvidia-gpu targets); the
 real hosts that moved are exactly those rendering a derived list that names it. Seeded: a copy whose prometheus,
-AdGuard, deploy, Loki, store-cache, edge and known_hosts lists each leave the seed out fails each of those checks; the
+AdGuard, deploy, Loki, edge and known_hosts lists each leave the seed out fails each of those checks; the
 seed without its hosts/seventh/ssh_known_hosts fails the build, naming that file.
 
 #295's criterion is not met while COUPLINGS or HAND_KEPT is non-empty: each is a place besides the seed's own three
@@ -69,8 +69,6 @@ BREAKS = [
      f'lib.mapAttrs mkNode (removeAttrs config.configurations.nixos [ "{SEED}" ]);'),
     ("modules/core/fleet.nix", "from = lib.remove loki.host (lib.attrNames hosts);",
      f'from = lib.remove "{SEED}" (lib.remove loki.host (lib.attrNames hosts));'),
-    ("modules/core/fleet.nix", "from = lib.remove h (lib.attrNames fleet.config.hosts);",
-     f'from = lib.remove "{SEED}" (lib.remove h (lib.attrNames fleet.config.hosts));'),
     ("modules/homelab/edge.nix", "otlpSources = map (h: h.address) (lib.attrValues hosts);",
      f'otlpSources = map (h: h.address) (lib.attrValues (removeAttrs hosts [ "{SEED}" ]));'),
     ("modules/core/ssh-known-hosts.nix", "programs.ssh.knownHosts = hosts;",
@@ -129,11 +127,12 @@ def names_seed(p):
 
 def cache_callers(P):
     """Each store cache's listener port, read under its fleet host name (a `none:` reason when it has no listener), and
-    whether its firewall admits the seed there."""
+    whether its firewall admits the seed there: it must not, holding no cache, while lenovo's cache admits acer."""
     ports = P[SEED]["fleet"]["storeCachePorts"]
     seen = {h: {"port": ports.get(p["hostName"], f"none: no store-cache-{p['hostName']} listener"),
                 "admitted": admitted(p["firewall"], [ADDR])} for h, p in sorted(P.items()) if p["storeCache"]}
-    return len(seen) >= 4 and all(v["port"] in v["admitted"] for v in seen.values()), seen
+    return (len(seen) >= 4 and all(isinstance(v["port"], int) and v["port"] not in v["admitted"] for v in seen.values())
+            and ports.get("lenovo-21CB001PMX") in admitted(P["lenovo"]["firewall"], P[SEED]["fleet"]["hosts"]["acer-swift"])), seen
 
 
 def derived(P):
@@ -157,7 +156,7 @@ def derived(P):
         "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)": (
             SEED in s["fleet"]["lokiFrom"] and s["fleet"]["lokiPort"] in admitted(pi["firewall"], [ADDR]),
             admitted(pi["firewall"], [ADDR])),
-        "store-cache caller (each cache's firewall)": cache_callers(P),
+        "no store-cache caller (it holds no cache), while the other caches are": cache_callers(P),
         "not a store cache, nor any cache's substituter": (
             not s["storeCache"] and not any(ADDR in u for p in P.values() for u in p["substituters"]),
             [h for h, p in P.items() if any(ADDR in u for u in p["substituters"])]),
@@ -316,7 +315,7 @@ check(not ok and seen.get(unlisted, {}).get("port") == f"none: no store-cache-{n
 broke = derived(dict(P, **B))
 for name in ["deploy node", "known_hosts pin (every host, loopback on itself)", "node-exporter target (black-pi)",
              "AdGuard rewrite (lenovo)",
-             "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)", "store-cache caller (each cache's firewall)",
+             "Loki caller (sam.fleet.listeners.loki.from, black-pi's firewall)",
              "edge OTLP source (acer)"]:
     check(not broke[name][0], f"seeded: hard-coded without the seed, {name} fails ({broke[name][1]})")
 # not vacuous: the broken copy's node-exporter job is read and lists the real hosts, only not the seed

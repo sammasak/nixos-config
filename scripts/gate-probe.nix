@@ -1030,6 +1030,7 @@ let
                   "ExecStartPost"
                   "TimeoutStartSec"
                   "MemoryMax"
+                  "MemorySwapMax"
                   "RestartSec"
                   "LoadCredential"
                   "EnvironmentFile"
@@ -1087,6 +1088,17 @@ let
                   };
                 }
               ]).homelab.alloy;
+          budgeted =
+            let
+              s =
+                (extend "msi-ms7758" [
+                  {
+                    sam.memory.ram = "64G";
+                    homelab.alloy.memoryMiB = 300;
+                  }
+                ]).systemd.services.alloy.serviceConfig;
+            in
+            lib.genAttrs [ "MemoryMax" "MemorySwapMax" ] (n: s.${n} or null);
         };
         # the negative case: the hosts check must see the module enabled on naked-pi, the one host without it
         seeded = facts (

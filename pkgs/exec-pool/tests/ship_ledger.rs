@@ -9,143 +9,20 @@
     reason = "the fixture's helpers: a failure there is the test failing"
 )]
 
-use std::collections::BTreeSet;
+mod common;
+
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use exec_pool::queue::{Park, QueueError, Store};
 use exec_pool::ship::ledger::{Mode, QueueAction, ShipEvent, ShipStage, ShipState, Transition};
 use exec_pool::task_result::TaskResult;
-use exec_pool::{
-    Agent, CheckpointRef, Event, Kind, Outcome, ParkReason, Pins, SchemaVersion, Slot, SlotState,
-    Status, TaskSpec,
-};
+use exec_pool::{CheckpointRef, Event, Kind, Outcome, ParkReason, SchemaVersion, Status, TaskSpec};
 use postgres::fallible_iterator::FallibleIterator;
 use postgres::{Client, NoTls};
 use serde_json::json;
 
-static CLUSTERS: AtomicUsize = AtomicUsize::new(0);
-
-struct Pg {
-    root: PathBuf,
-    server: Option<Child>,
-}
-
-impl Pg {
-    fn new() -> Self {
-        let n = CLUSTERS.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!("exec-pool-ship-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let ok = Command::new("initdb")
-            .args([
-                "-U",
-                "postgres",
-                "--auth=trust",
-                "--no-sync",
-                "-E",
-                "UTF8",
-                "--locale=C",
-                "-D",
-            ])
-            .arg(root.join("data"))
-            .stdout(Stdio::null())
-            .status()
-            .expect("initdb on PATH")
-            .success();
-        assert!(ok, "initdb failed");
-        let server = Command::new("postgres")
-            .arg("-D")
-            .arg(root.join("data"))
-            .arg("-k")
-            .arg(&root)
-            .args(["-c", "listen_addresses=", "-c", "fsync=off"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("postgres on PATH");
-        let pg = Self {
-            root,
-            server: Some(server),
-        };
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Client::connect(&pg.admin(), NoTls).is_err() {
-            assert!(Instant::now() < deadline, "postgres did not start");
-            thread::sleep(Duration::from_millis(50));
-        }
-        let mut admin = pg.superuser();
-        for sql in [
-            "CREATE ROLE exec_pool LOGIN",
-            "CREATE DATABASE exec_pool OWNER exec_pool",
-            "CREATE ROLE exec_pool_submit LOGIN; CREATE ROLE exec_pool_runner LOGIN; CREATE ROLE exec_pool_shipper",
-            "GRANT exec_pool_submit TO exec_pool_shipper",
-        ] {
-            admin.batch_execute(sql).unwrap();
-        }
-        pg
-    }
-
-    fn conninfo(&self) -> String {
-        format!(
-            "host={} dbname=exec_pool user=exec_pool options='-c lock_timeout=5s'",
-            self.root.display()
-        )
-    }
-
-    fn admin(&self) -> String {
-        format!("host={} dbname=postgres user=postgres", self.root.display())
-    }
-
-    fn superuser(&self) -> Client {
-        Client::connect(&self.admin(), NoTls).unwrap()
-    }
-
-    fn migrated(&self) -> Store {
-        let mut s = Store::open(&self.conninfo()).unwrap();
-        s.migrate().unwrap();
-        s
-    }
-
-    fn sql(&self) -> Client {
-        Client::connect(&self.conninfo(), NoTls).unwrap()
-    }
-
-    fn count(&self, query: &str) -> i64 {
-        self.sql().query_one(query, &[]).unwrap().get(0)
-    }
-}
-
-impl Drop for Pg {
-    fn drop(&mut self) {
-        if self.server.is_some() {
-            let _ = Command::new("pg_ctl")
-                .args(["-m", "immediate", "-w", "stop", "-D"])
-                .arg(self.root.join("data"))
-                .stdout(Stdio::null())
-                .status();
-            if let Some(mut s) = self.server.take() {
-                let _ = s.wait();
-            }
-        }
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-fn claude_slot() -> Slot {
-    Slot {
-        schema_version: SchemaVersion::CURRENT,
-        host: "acer-swift".to_owned(),
-        id: "pool1".to_owned(),
-        state: SlotState::Idle,
-        capabilities: BTreeSet::new(),
-        agents: BTreeSet::from([Agent::Claude]),
-        pins: Pins::default(),
-        reserved: None,
-    }
-}
+use common::{Pg, claude_slot};
 
 fn ready(pg: &Pg) -> Store {
     let mut s = pg.migrated();
