@@ -95,10 +95,10 @@ fn oldest(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueError> 
 fn review_wait(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueError> {
     let r = tx.query_one(
         "SELECT count(*), coalesce(sum(w), 0)::float8, coalesce(max(w), 0)::float8 FROM ( \
-           SELECT extract(epoch FROM s.at - (SELECT max(q.at) FROM ship_events q \
-             WHERE q.task_id = s.task_id AND q.stage = 'review_queued' AND q.id < s.id))::float8 AS w \
-           FROM ship_events s WHERE s.stage = 'review_started' AND s.at >= now() - interval '24 hours') x \
-         WHERE w IS NOT NULL",
+           SELECT stage, at, extract(epoch FROM at - max(at) FILTER (WHERE stage = 'review_queued') OVER ( \
+             PARTITION BY task_id ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING))::float8 AS w \
+           FROM ship_events WHERE stage IN ('review_queued', 'review_started')) x \
+         WHERE stage = 'review_started' AND at >= now() - interval '24 hours' AND w IS NOT NULL",
         &[],
     )?;
     let (count, sum, max): (i64, f64, f64) = (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);

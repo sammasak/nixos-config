@@ -1,5 +1,5 @@
 //! The shipper's metrics (`ship::metrics`, `exec-pool-queue metrics`) against a real PostgreSQL, one throwaway
-//! cluster per test, as tests/ship_ledger.rs runs them.
+//! cluster per test, as `tests/ship_ledger.rs` runs them.
 
 #![allow(
     clippy::unwrap_used,
@@ -7,6 +7,7 @@
     clippy::arithmetic_side_effects,
     clippy::float_cmp,
     clippy::panic,
+    clippy::too_many_lines,
     reason = "the fixture's helpers: a failure there is the test failing"
 )]
 
@@ -150,11 +151,11 @@ fn step(
     task: &str,
     from: ShipState,
     to: ShipState,
-    ev: ShipEvent,
+    ev: &ShipEvent,
     actions: &[QueueAction<'_>],
 ) {
     assert_eq!(
-        s.ship_transition(task, from, to, &ev, actions).unwrap(),
+        s.ship_transition(task, from, to, ev, actions).unwrap(),
         Transition::Moved
     );
 }
@@ -263,7 +264,7 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         &merged,
         ShipState::Running,
         ShipState::ReviewQueued,
-        ShipEvent::at(ShipStage::ReviewQueued),
+        &ShipEvent::at(ShipStage::ReviewQueued),
         &[],
     );
     pg.sql()
@@ -274,7 +275,7 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         &merged,
         ShipState::ReviewQueued,
         ShipState::Reviewing,
-        ShipEvent::at(ShipStage::ReviewStarted),
+        &ShipEvent::at(ShipStage::ReviewStarted),
         &[],
     );
     let mut done = ShipEvent::at(ShipStage::Merged);
@@ -286,7 +287,7 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         &merged,
         ShipState::Reviewing,
         ShipState::Merged,
-        done,
+        &done,
         &[QueueAction::RecordOwed(&["acer-swift", "msi-ms7758"])],
     );
     let mut dry = ShipEvent::at(ShipStage::Exception);
@@ -297,7 +298,7 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         &broken,
         ShipState::Running,
         ShipState::Exception,
-        dry,
+        &dry,
         &[],
     );
     let out = s.ship_metrics().unwrap();
