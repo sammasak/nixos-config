@@ -145,6 +145,18 @@ let
     [features]
     hooks = true
 
+    [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:pre_tool_use:0:0"]
+    trusted_hash = "sha256:af3156a6627ffb5207c371775dea1c7c3494fc1654e9b8383746d01d1bb7c16b"
+
+    [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:session_start:0:0"]
+    trusted_hash = "sha256:d03a79642237168a30d6e6e9d1daf66d925946b94233b73769c9a867b01f2dbb"
+
+    [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:session_start:1:0"]
+    trusted_hash = "sha256:a5eac408208223c9cc7cc75f813366bb92fe4d6236dc0b6622e99c0953e1395a"
+
+    [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:user_prompt_submit:0:0"]
+    trusted_hash = "sha256:bb9d12c3fc8dd4e96ee194cffde4ff43bfe64b3fe37887267677231e3ee5939e"
+
     ${lib.optionalString coordinatorHost ''
       # Codex opens a role's config_file with O_NOFOLLOW at spawn time, so it must not be a
       # Home Manager symlink under ~/.codex/agents; a store path is a regular file.
