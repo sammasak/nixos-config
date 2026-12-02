@@ -93,7 +93,7 @@ same comment.
    to 2.
 
 The instrument fix (the owner's rubric of 30 Nov, 15:45 CET): a PR's reviewer grades the diff only, never the whole
-unit; each grade names the rubric anchor (the caps below) it applies; and only the independent regrade decides a
+unit; each grade names the rubric anchor (docs/review-rubric.md's caps) it applies; and only the independent regrade decides a
 unit's grade and its DONE. The whole-unit grades PR reviewers gave before the fix (PRs 999, 1000, 1002, 1014, 1016,
 1017, 1020, 1021, 1022, 1029) are provisional and never count: R7, R8 and R10 put units at 5 to 8 that those
 reviewers had given 9. The grade column holds a unit's latest independent grade where one exists, and otherwise its
@@ -101,20 +101,9 @@ latest provisional or inventory grade.
 
 ### Review rubric: caps
 
-The shared rubric (`~/.cache/unit-review-rubric.md` on lenovo, its text in each reviewer's brief) caps a criterion when
-the unit has a listed defect; a reviewer may grade lower, never higher. The caps as the reviews of 30 Nov applied them:
-
-| defect | criterion | cap |
-|---|---|---|
-| a secret exposed past its consumer | correctness | 5 |
-| a path that deletes good state (a backup rotated away, an unowned `rm -rf`) | correctness | 6 |
-| essay, history or ticket-number comments | readability | 7, one lower for a wrong comment |
-| a duplicated block | simplicity | 7 |
-| a port or host name another module owns, as a literal | reusability | 7 |
-| no enable option: on by import | reusability | 7 |
-| regex scraping, or a hand-kept list that must match another file | maintainability | 6 |
-| no check fails when the unit's behaviour breaks | maintainability | 7 |
-| a stale or missing inventory row | maintainability | 8 |
+The shared rubric caps a criterion when the unit has a listed defect; a reviewer may grade lower, never higher. Its
+text, with the caps as the reviews of 30 Nov applied them, is [docs/review-rubric.md](review-rubric.md), which each
+reviewer reads.
 
 R3, R4, R7 and R8 state the overall as the lowest criterion, R9 and R10 mostly so; R1 and the workers/core.nix review
 state one above it or more (always-on.nix: lowest 6, overall 7; edge.nix and open-webui.nix: lowest 5, overall 7;

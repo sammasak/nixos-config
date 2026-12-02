@@ -39,16 +39,22 @@ let
   leaseSecs = 300;
   inherit (cfg) drainSecs;
   claimSecs = drainSecs + 300;
+  lightSlots = lib.drop (cfg.slots - cfg.light.slots) slotNames;
   slot =
     n:
-    builtins.toJSON {
-      schema_version = 1;
-      host = config.networking.hostName;
-      id = n;
-      state = "idle";
-      capabilities = cfg.capabilities ++ [ "host-${config.networking.hostName}" ];
-      agents = [ "none" ] ++ cfg.agents;
-    };
+    builtins.toJSON (
+      {
+        schema_version = 1;
+        host = config.networking.hostName;
+        id = n;
+        state = "idle";
+        capabilities = cfg.capabilities ++ [ "host-${config.networking.hostName}" ];
+        agents = [ "none" ] ++ cfg.agents;
+      }
+      // lib.optionalAttrs (cfg.light.reservedFor != null && lib.elem n lightSlots) {
+        reserved = cfg.light.reservedFor;
+      }
+    );
   arm =
     n:
     let

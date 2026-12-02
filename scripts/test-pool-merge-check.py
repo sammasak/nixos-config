@@ -20,7 +20,8 @@ warm-up); a stamp hit writes one devenv-warm-up-skipped record in the background
 command. A slot's cargo has no lane and CARGO_BUILD_JOBS from its reserve. The eval record (scripts/eval_record.py): a
 host evaluation and the flake show recorded for the merge's tree under this nix are skipped, said and recorded as
 cached, and each that passes is recorded (seeded: NIXOS_EVAL_RECORD=0, another nix, another tree, a corrupt record, a
-dirty checkout, a failed evaluation)."""
+dirty checkout, a failed evaluation). The agent terminal's socket has one source, pkgs/exec-pool/agent-socket, which
+exec-pool and modules/workers/core.nix both read and neither spells out (#1085)."""
 
 import contextlib
 import importlib.util
@@ -741,5 +742,15 @@ with tempfile.TemporaryDirectory() as tmp:
 
 repo = HERE.parent / "pkgs/exec-pool/migrations"
 check(pmc.migrations_problem(repo) is None, f"this tree's exec-pool migrations ({pmc.migrations_problem(repo)})")
+
+root = HERE.parent
+socket_file = root / "pkgs/exec-pool/agent-socket"
+readers = {root / "modules/workers/core.nix": "../../pkgs/exec-pool/agent-socket",
+           root / "pkgs/exec-pool/src/agent.rs": 'include_str!("../agent-socket")'}
+spelled = [str(p.relative_to(root)) for p in [root / "modules/workers/core.nix", *sorted((root / "pkgs/exec-pool/src").glob("*.rs"))]
+           if ".exec-pool-agent.sock" in p.read_text()]
+socket_lines = socket_file.read_text().splitlines()
+check(len(socket_lines) == 1 and socket_lines[0].startswith("/") and not spelled and all(r in p.read_text() for p, r in readers.items()),
+      f"the agent socket's one source is {socket_file.relative_to(root)}, read by core.nix and exec-pool (spelled out in {spelled})")
 
 sys.exit(1 if failures else 0)
