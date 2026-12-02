@@ -1,8 +1,8 @@
-# This host's one PostgreSQL server. A service module only adds a database and its same-named owner role
-# (services.postgresql.ensureDatabases and ensureUsers) and orders itself after postgresql.target. It admits, by peer
-# over /run/postgresql, its superuser, each database's own role and each homelab.postgresql.clients role, which only
-# the system users its pg_ident map names may log in as. Only with a homelab.postgresql.remoteClients role does it
-# listen on TCP: on this host's fleet address at that role's sam.fleet listener, by scram from the listener's callers.
+# This host's one PostgreSQL server. A service module adds a database and its same-named owner role, or a NOLOGIN role
+# for its grants (services.postgresql.ensureDatabases, ensureUsers), and orders itself after postgresql.target. It
+# admits, by peer over /run/postgresql, its superuser, each database's own role and each homelab.postgresql.clients
+# role, which only the system users its pg_ident map names may log in as. With a remoteClients role it listens on TCP:
+# on this host's fleet address at that role's sam.fleet listener, by scram from the listener's callers.
 {
   config,
   lib,
@@ -44,7 +44,7 @@ let
   );
   owners = map (u: u.name) (lib.filter (u: u.ensureDBOwnership) pg.ensureUsers);
   roles = lib.filter (n: n != "postgres" && !(lib.hasAttr n clients) && !(lib.hasAttr n declared)) (
-    map (u: u.name) pg.ensureUsers
+    map (u: u.name) (lib.filter (u: u.ensureClauses.login or true) pg.ensureUsers)
   );
 in
 {

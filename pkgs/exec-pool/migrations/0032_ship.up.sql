@@ -58,14 +58,8 @@ CREATE TABLE ship_switches (
   note text CHECK (octet_length(note) <= 4096)
 );
 
--- NOLOGIN here: the Nix module gives the shipper unit's user this role
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'exec_pool_shipper') THEN
-    CREATE ROLE exec_pool_shipper NOLOGIN;
-  END IF;
-END $$;
-GRANT exec_pool_submit TO exec_pool_shipper;
+-- exec_pool_shipper and its exec_pool_submit membership come from modules/homelab/exec-pool.nix: the migrating
+-- owner may not create a role or grant one
 GRANT SELECT ON tasks, attempts, events, results, slots, inbox TO exec_pool_shipper;
 GRANT SELECT, INSERT, UPDATE ON ship_tasks, ship_events, ship_reviews, ship_owed, ship_switches TO exec_pool_shipper;
 GRANT USAGE ON SEQUENCE ship_events_id_seq, ship_owed_id_seq TO exec_pool_shipper;
