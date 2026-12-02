@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -304,10 +305,50 @@ check(rc2 == 0 and done[f'{W}{{worker="backlog"}}'] == 0 and again[f'{W}{{worker
       f"({done}, {again})")
 units = re.search(r"services\.dev-env-records = \{(.*?)\n        \};\n", core, re.S)
 units = units.group(1) if units else ""
-check('"--metrics"' in units and 'SupplementaryGroups = [ "dev-env-records-metrics" ];' in units
+pub = re.search(r"\n  publishMetrics =\n(.*?)\n  sessionRoots", core, re.S)
+pub = pub.group(1) if pub else ""
+check('"${recordsState}/guest-records.prom"' in units and 'ExecStopPost = publishMetrics "guest-records.prom";' in units
       and "--collector.textfile.directory=${recordsMetrics}" in core
-      and '"d ${recordsMetrics} 0775 root dev-env-records-metrics -"' in core,
-      "the timer's run writes the textfile into node-exporter's directory for it, through its fixed group alone")
+      and '"d ${recordsMetrics} 0755 root root -"' in core and "dev-env-records-metrics" not in core.replace(
+          'recordsMetrics = "/run/dev-env-records-metrics";', "")
+      and "ReadWritePaths = [ recordsMetrics ];" not in core,
+      "the timer's run writes the textfile into its own state; only root, after it, copies it into node-exporter's directory")
+cmds = [c.replace('\\"', '"') for c in re.findall(r'^      "(\+.*)"$', pub, re.M)]
+check(len(cmds) == 3 and all(c.startswith("+${pkgs.") for c in cmds) and "sh -c" not in pub and "writeShellScript" not in pub
+      and "iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} of=${out}.raw" in cmds[0]
+      and "/^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/" in cmds[1] and cmds[2].endswith("mv -f ${out}.new ${out}"),
+      "root, with no shell, copies one fixed file, never through a symlink, never blocking on a FIFO, at most 1 MiB, "
+      "homelab_guest_ series only, and renames it in")
+pst, pout = tmp / "publish-state", tmp / "publish-out"
+pst.mkdir()
+pout.mkdir()
+
+
+def publish(name):
+    for c in cmds:
+        c = (c[1:].replace("${pkgs.coreutils}/bin/", "").replace("${pkgs.gawk}/bin/", "").replace("${out}", "${recordsMetrics}/${file}")
+             .replace("${recordsState}", str(pst)).replace("${recordsMetrics}", str(pout)).replace("${file}", name))
+        rc = subprocess.run(shlex.split(c), capture_output=True, text=True, timeout=30).returncode
+        if rc:
+            return rc
+    return 0
+
+
+(tmp / "secret").write_text('homelab_guest_x{worker="leak"} 1\n')
+(pst / "ok.prom").write_text('# TYPE homelab_guest_x gauge\nhomelab_guest_x{worker="a"} 1\nnode_load1 9\n# TYPE node_load1 gauge\n')
+(pst / "big.prom").write_text(('homelab_guest_x{worker="b"} 1\n' * 60000))
+(pst / "link.prom").symlink_to(tmp / "secret")
+os.mkfifo(pst / "fifo.prom")
+(pout / "link.prom").write_text("kept\n")
+rcs = {n: publish(n) for n in ("ok.prom", "big.prom", "link.prom", "fifo.prom", "missing.prom")}
+out = {n: (pout / n).read_text() if (pout / n).exists() else None for n in rcs}
+check(rcs["ok.prom"] == 0 and out["ok.prom"] == '# TYPE homelab_guest_x gauge\nhomelab_guest_x{worker="a"} 1\n'
+      and rcs["big.prom"] == 0 and 0 < len(out["big.prom"]) <= 1048577
+      and rcs["link.prom"] != 0 and out["link.prom"] == "kept\n"
+      and rcs["fifo.prom"] == 0 and out["fifo.prom"] == ""
+      and rcs["missing.prom"] != 0 and out["missing.prom"] is None,
+      f"the publish commands keep homelab_guest_ lines, stops at 1 MiB (plus awk's closing newline), refuses a symlink and a missing file keeping the "
+      f"last textfile, and reads a FIFO as empty ({rcs}, {[(n, None if v is None else len(v)) for n, v in out.items()]})")
 USAGE = ["homelab_guest_memory_bytes", "homelab_guest_memory_peak_bytes", "homelab_guest_slice_memory_bytes",
          "homelab_guest_slice_memory_max_bytes"]
 check(sorted(subprocess.run([sys.executable, "-I", str(SHIPPER), "--list"], capture_output=True, text=True).stdout.split())
@@ -319,9 +360,8 @@ uu = re.search(r"\n  usageUnit =\n(.*?)\n  prepareDirs", core, re.S)
 uu = uu.group(1) if uu else ""
 check("recordsUnit names" in uu and '"--usage"' in uu and '"/sys/fs/cgroup/${slice}.slice"' in uu and '"/etc/nixos-containers"' in uu,
       "the usage unit is the shipper's own sandbox (recordsUnit), with --usage, the slice's cgroup and the containers' confs")
-check('"${recordsMetrics}/guest-usage.prom"' in uu and 'SupplementaryGroups = [ "dev-env-records-metrics" ];' in uu
-      and "ReadWritePaths = [ recordsMetrics ];" in uu,
-      "the usage unit writes its own textfile in node-exporter's directory, through the fixed group alone")
+check('"${recordsState}/guest-usage.prom"' in uu and 'ExecStopPost = publishMetrics "guest-usage.prom";' in uu,
+      "the usage unit writes its own textfile into its state, and root copies it into node-exporter's directory")
 cg, confs = tmp / "cg", tmp / "confs"
 confs.mkdir()
 SP = "/nix/store/" + "a" * 32 + "-nixos-system-acer-herman-26.11"
