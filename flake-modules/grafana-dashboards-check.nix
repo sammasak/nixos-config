@@ -396,8 +396,9 @@ in
       textfileWriter = lib.getExe (pkgs.callPackage ../pkgs/nixos-textfile/package.nix { });
       otherSystem = toplevel "nixos-system-other";
       otlpExport = "${acer.sam.fleet.listeners.prometheus.url}/api/v1/otlp";
+      alertmanagerPort = 19093;
       otlpRefused = pkgs.writeText "otlp.alloy" (
-        lib.replaceStrings [ otlpExport ] [ "http://127.0.0.1:19093/api/v1/otlp" ]
+        lib.replaceStrings [ otlpExport ] [ "http://127.0.0.1:${toString alertmanagerPort}/api/v1/otlp" ]
           acer.homelab.alloy.fragments.otlp
       );
       # as deploy-rs's lib.activate.custom wraps a toplevel for its profile
@@ -637,7 +638,7 @@ in
           } ${msi-ms7758.pkgs.prometheus-alertmanager} "$amConfigPath" \
           ${lib.escapeShellArg (toString pi.services.prometheus.alertmanager.extraFlags)} \
           ${lib.getExe acer.services.alloy.package} ${lib.escapeShellArg (toString acer.homelab.alloy.runFlags)} \
-          ${otlpRefused} ${toString acer.sam.fleet.otlpPort} needs.txt
+          ${otlpRefused} ${toString acer.sam.fleet.otlpPort} needs.txt ${toString alertmanagerPort}
         check() {
           "$checker" -I ${../scripts/check-grafana-dashboards.py} "$1" ${pkgs.prometheus.cli}/bin/promtool \
             ${pkgs.grafana-loki}/bin/logcli "''${static[@]}" prometheus=stack/prometheus.prom \

@@ -123,7 +123,7 @@ in
         # Local only: a probe of a peer would fail the host deploy whenever it is away. It covers the config load.
         ExecStartPost = "${pkgs.curl}/bin/curl -fsS -o /dev/null --max-time 2 --retry 30 --retry-delay 2 --retry-connrefused --retry-max-time 60 ${cfg.url}/-/ready";
         TimeoutStartSec = 90;
-        MemoryMax = "${toString cfg.memoryMiB}M";
+        MemoryMax = lib.mkIf (config.sam.memory.ram == null) "${toString cfg.memoryMiB}M";
         # mkForce: upstream's 2 s spends the start limit in seconds, so a rollback's own start could be refused.
         RestartSec = lib.mkForce 30;
         StateDirectoryMode = "0700";

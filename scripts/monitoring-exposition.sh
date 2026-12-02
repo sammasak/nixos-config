@@ -8,10 +8,10 @@
 # job, "* NAME" for one only these services can provide (some appear only after a first scrape, sync or evaluation).
 # A service not ready, or a name still missing, after 120 s (gate load) fails the run with the missing names and logs.
 # Usage: monitoring-exposition.sh OUT PROMETHEUS PROMCONFIG 'PROMFLAGS' ALERTMANAGER AMCONFIG 'AMFLAGS' ALLOY 'ALLOYFLAGS'
-#   ALLOYCONFIG OTLPPORT NEEDS
+#   ALLOYCONFIG OTLPPORT NEEDS AMPORT
 set -eu
 out=$1 prometheus=$2 promconfig=$3 promflags=$4 alertmanager=$5 amconfig=$6 amflags=$7 alloy=$8 alloyflags=$9
-alloyconfig=${10} otlpport=${11} needs=${12}
+alloyconfig=${10} otlpport=${11} needs=${12} amport=${13}
 work=$(mktemp -d "$PWD/stack.XXXXXX")
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
@@ -31,14 +31,14 @@ wait_for() {
 pids+=($!)
 # shellcheck disable=SC2086
 "$alertmanager/bin/alertmanager" --config.file="$amconfig" --storage.path="$work/am" \
-  --web.listen-address=127.0.0.1:19093 $amflags >"$work/alertmanager.log" 2>&1 &
+  --web.listen-address=127.0.0.1:"$amport" $amflags >"$work/alertmanager.log" 2>&1 &
 pids+=($!)
 # shellcheck disable=SC2086
 OTLP_BEARER_TOKEN=check "$alloy" run $alloyflags --server.http.listen-addr=127.0.0.1:19346 --storage.path="$work/alloy" \
   "$alloyconfig" >"$work/alloy.log" 2>&1 &
 pids+=($!)
 wait_for prometheus http://127.0.0.1:19090/-/ready
-wait_for alertmanager http://127.0.0.1:19093/-/ready
+wait_for alertmanager "http://127.0.0.1:$amport/-/ready"
 wait_for alloy http://127.0.0.1:19346/-/ready
 now=$(date +%s)000000000
 resource='"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"claude-code"}}]}'
@@ -50,9 +50,9 @@ post metrics '{"resourceMetrics":[{'"$resource"',"scopeMetrics":[{"metrics":[{"n
 post logs '{"resourceLogs":[{'"$resource"',"scopeLogs":[{"logRecords":[{"timeUnixNano":"'"$now"'","body":{"stringValue":"check"}}]}]}]}'
 # every needed name, polled from all three until present: a name selected under a job from that job's /metrics, a
 # "*" name from any of them
-python3 -I - "$needs" "$out" <<'EOF' || { cat "$work/prometheus.log" "$work/alertmanager.log" "$work/alloy.log" >&2; exit 1; }
+python3 -I - "$needs" "$out" "$amport" <<'EOF' || { cat "$work/prometheus.log" "$work/alertmanager.log" "$work/alloy.log" >&2; exit 1; }
 import re, sys, time, urllib.request
-services = {"prometheus": 19090, "alertmanager": 19093, "alloy-otlp": 19346}
+services = {"prometheus": 19090, "alertmanager": int(sys.argv[3]), "alloy-otlp": 19346}
 files = {"prometheus": "prometheus", "alertmanager": "alertmanager", "alloy-otlp": "alloy"}
 want = {}
 for line in open(sys.argv[1]):

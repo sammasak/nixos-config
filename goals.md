@@ -252,7 +252,7 @@ beside busy slots: night batches.
 | #926: `tests/queue.rs` stopped acer's deploy (fixed by #935) | `nix build .#exec-pool` runs every test target |
 | #980: `dev-env-reset-vm` marked UNTESTED, first booted by the 11:20 CET gate on 30 Nov, red | a PR changing `dev-env-reset@` boots `dev-env-reset-vm` on a KVM host before the merge |
 | #988, #1000: readability-test red on the 11:20 CET gate on 30 Nov | a PR touching `docs/` or a `sam.*`/`homelab.*` option runs `scripts/test-readability.py` (about 3 min) |
-| PR 1109 head 7d1f4a35: two alerts on otelcol counters that exist only after a drop; `grafana-dashboards` red (`still missing after 120 s`), caught by review before the merge; the pre-push owed it | a PR touching `modules/homelab/monitoring/rules` builds `.#checks.x86_64-linux.grafana-dashboards` (about 5 min) |
+| PR 1109 head 7d1f4a35: two alerts on otelcol counters that exist only after a drop; `grafana-dashboards` red (`still missing after 120 s`), caught by review before the merge; the pre-push owed it | the session runs `just pool-merge-check`, whose `RULE_CHECKS` already builds grafana-dashboards for a rules change; `--runtime-plan` alone selects runtime assertions only |
 | #1016: test-pool-merge-check red on main for four hours, found by a docs push | a PR changing a file a scripts/test-* reads runs that test on push (#1034) |
 | #1032: `workers-eval-test` read acer's own Codex login (fixed by #1094) | the test runs against an empty login directory |
 

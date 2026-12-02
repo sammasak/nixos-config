@@ -20,18 +20,21 @@ raw = pathlib.Path(config_path).read_text()
 
 
 def block(text, head):
-    """The component starting at head, to the brace that closes it outside any quoted or raw string."""
     start = text.index(head)
-    depth, quote, escaped = 0, None, False
+    depth, quote, escaped, comment = 0, None, False, False
     for i in range(start, len(text)):
         c = text[i]
-        if escaped:
+        if comment:
+            comment = c != '\n'
+        elif escaped:
             escaped = False
         elif quote:
             escaped = quote == '"' and c == '\\'
             quote = None if c == quote else quote
         elif c in '"`':
             quote = c
+        elif text.startswith('//', i):
+            comment = True
         elif c in '{}':
             depth += 1 if c == '{' else -1
             if depth == 0:
