@@ -163,7 +163,8 @@
         "attempts",
         "lines",
         "seconds",
-        "task"
+        "task",
+        "provider"
       ],
       "optional": [
         "pr"

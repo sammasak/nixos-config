@@ -174,7 +174,9 @@ All machine-checked, under 5 minutes, never taking the model's word: (1) a check
 the base and passes on the head; (2) the check file is byte-identical to the prepared one; (3) only in-scope files, at
 most 60 changed lines; (4) the repository's fast lints pass; (5) one cheap hosted review that may only say "unsafe"
 or "does not fix the problem". Fail: one retry with the check's output; a second fail is rescued by a hosted agent. A
-model keeps the lane while its local share holds 50 percent or more after 20 tasks. `scripts/local-lane.py` runs it.
+model keeps the lane while its local share holds 50 percent or more after 20 tasks. `scripts/local-lane.py` runs it;
+its `tally` counts a task on Paddock only for provider=asus-paddock, the gateway provider that answered, and
+fallback tasks apart.
 
 ## 3. agent runtime
 
