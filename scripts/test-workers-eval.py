@@ -960,7 +960,7 @@ def check_activation():
             return
     f = texts["fresh"]
     check(f["activation"] is False and f["wantedBy"] == ["multi-user.target"] and f["type"].get("Type") == "oneshot"
-          and f["type"].get("RemainAfterExit") is True
+          and f["type"].get("RemainAfterExit") is True and f["type"].get("ProtectSystem") == "strict" and f["type"].get("ReadWritePaths") == f["mounts"]
           and f["mounts"] == [f["stateDir"], "/nix/var/nix/profiles/per-container", "/nix/var/nix/gcroots/per-container"]
           and "dev-environments-prepare.service" in f["okAfter"] and "dev-environments-prepare.service" in f["okWants"]
           and "dev-env-trash-sweep" not in f["text"],
@@ -1345,7 +1345,7 @@ def check_pool_compat():
         units = on.get("units", {})
         mine = {u for u in units if any(u.startswith(p + s) for s in names for p in ("container@", "dev-env-reset@", "worker-", "worker-herdr-"))}
         # the host's shared units list every instance, so a slot moves them; each named worker's own units stay
-        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service"}
+        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service", "dev-environments-prepare.service"}
         moved = {u for u in units.keys() - mine if units[u] != absent.get("units", {}).get(u)}
         check(moved <= shared and units.keys() - mine == absent.get("units", {}).keys() and len(mine) == 3 * n
               and not any(u.startswith("worker-herdr-pool") for u in mine)

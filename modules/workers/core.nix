@@ -1000,11 +1000,13 @@ in
         services.dev-environments-prepare = lib.mkIf active {
           description = "Retire the retired developer environments and prepare the declared ones' directories";
           wantedBy = [ "multi-user.target" ];
-          onFailure = alertOn;
+          onFailure = lib.optionals (cfg.instances != { }) alertOn;
           unitConfig.RequiresMountsFor = mounted;
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
+            ProtectSystem = "strict";
+            ReadWritePaths = mounted;
           };
           script = ''
             set +e
