@@ -61,6 +61,7 @@ ASSERTED = [
     ("prompt without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; model = lib.mkForce null; }; }', 'ok.prompt is set but agent is "none"'),
     ("prompt without a surface", "{ services.devEnvironments.sessionSurface = lib.mkForce null; }", "prompt needs a sessionSurface"),
     ("docked with an agent", "{ services.devEnvironments.instances.ok.sessionDock = true; }", "ok.sessionDock is set but agent is not"),
+    ("docked with nothing to attach to", '{ services.devEnvironments.instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; }', "ok.sessionDock is set but services.devEnvironments.dock is null"),
     ("reserves above pool", "{ services.devEnvironments.instances = { a = { }; b = { }; c = { }; d = { }; }; }", "adds up to 10240M, more than pool.memory 8192M"),
     ("hash collision", "{ services.devEnvironments.instances = { eal = { }; ea1 = { }; }; }", "two names hash to one address"),
     ("host's own name", "{ networking.hostName = lib.mkForce \"ok\"; programs.ssh.knownHosts.box.hostNames = [ \"ok\" ]; }", "the name is this host's own"),
@@ -81,10 +82,6 @@ ASSERTED = [
     ("rootInGuest without a gid", '{ services.devEnvironments.instances.ok.rootInGuest = true; nix.settings.allowed-users = [ "alice" ]; users.groups.users.gid = lib.mkForce null; }',
      "rootInGuest maps alice's group users, which declares no gid"),
     ("credential name", '{ services.devEnvironments.credentials."a b" = "/etc/x"; }', 'credentials.a b: a file name'),
-    ("lock lanes bound writable", '{ containers.ok.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes from another directory", '{ containers.ok.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes at another mount point", '{ containers.ok.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
-    ("lock lane file not made", '{ systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
 ]
 
 # (name, module, expected stderr substring); each must fail the evaluation on its type
@@ -133,6 +130,11 @@ FLEET_CASES = [
     ("telemetry without nativeOtel", "{ sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t.telemetry = true; }", "runs only with sam.profile.nativeOtel"),
     ("telemetry from a guest module", "{ services.devEnvironments.instances.t.telemetry = false; services.devEnvironments.guestModules = [ { sam.claude.telemetry.enable = true; } ]; }",
      "a guest module turned on sam.claude.telemetry"),
+    ("lock lanes bound writable", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes from another directory", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes at another mount point", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
+    ("lock lane file not made", '{ services.devEnvironments.instances.t = { }; systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
+    ("lock lanes not shared", '{ services.devEnvironments.instances.t = { }; services.devEnvironments.sharedLocks = lib.mkForce null; }', "/run/work-locks must be bound read-only"),
     ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; services.devEnvironments.instances.pi = { }; }',
      "the record stream of black-pi would equal a fleet host's name"),
 ]
@@ -1345,7 +1347,7 @@ def check_pool_compat():
         units = on.get("units", {})
         mine = {u for u in units if any(u.startswith(p + s) for s in names for p in ("container@", "dev-env-reset@", "worker-", "worker-herdr-"))}
         # the host's shared units list every instance, so a slot moves them; each named worker's own units stay
-        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service", "dev-environments-prepare.service"}
+        shared = {"dev-env-egress.service", "dev-env-records.service", "dev-env-reset@.service", "dev-env-usage.service", "dev-environments-firewall.service", "dev-environments-gcroots.service", "dev-environments-prepare.service"}
         moved = {u for u in units.keys() - mine if units[u] != absent.get("units", {}).get(u)}
         check(moved <= shared and units.keys() - mine == absent.get("units", {}).keys() and len(mine) == 3 * n
               and not any(u.startswith("worker-herdr-pool") for u in mine)
@@ -1397,6 +1399,30 @@ let
   };
 in { acer = host "acer-swift" 3; msi = host "msi-ms7758" 4; named = of named "t"; }
 """
+
+
+DOCK_OPTIONS = ('{ services.devEnvironments = { instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; '
+                'dock = { socket = "/run/s.sock"; agent = "zed"; }; }; }')
+DOCK_WHAT = r"""
+let c = sys.config; parked = (sys.extendModules { modules = [ { services.devEnvironments.parkedSessions = true; } ]; }).config; in {
+  turn = (builtins.head (builtins.filter (p: (p.name or "") == "dev-env-ok") c.environment.systemPackages)).text;
+  gcroots = c.systemd.services.dev-environments-gcroots.script;
+  parked = parked.systemd.services.dev-environments-gcroots.script;
+}
+"""
+
+
+def check_dock_options():
+    out = nix_eval(DOCK_OPTIONS, DOCK_WHAT)
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    turn = re.search(r"^ *turn\)\n *(exec .*)$", got.get("turn", ""), re.M)
+    check(turn is not None and turn.group(1).startswith("exec -a zed ssh ") and "/bin/dtach -a /run/s.sock -E" in turn.group(1),
+          f"a docked instance's turn attaches to dock.socket under dock.agent's name ({turn and turn.group(1) or out.stderr.strip()[-300:]})")
+    off = got.get("gcroots", "")
+    check('for home in "$s"/dock/*/cur/work; do' in off and "dev-env-sessions/dock/*" in off and "/tree/work" not in off and "k=parked/" not in off
+          and 'for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do' in got.get("parked", "")
+          and "dev-env-sessions/{parked,dock}/*" in got.get("parked", ""),
+          "gcroots roots parked session trees only with parkedSessions, docked ones always")
 
 
 def check_session_dock():
@@ -2143,6 +2169,7 @@ def main():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got == {"storeFree": True, "live": True, "restarts": True},
           f"the declaration unit holds no store path, a resize or prompt edit leaves it, a model change moves it ({got or out.stderr.strip()[-300:]})")
+    check_dock_options()
     for name, case, want in ASSERTED:
         out = nix_eval(case, OWN)
         got = json.loads(out.stdout) if out.returncode == 0 else [out.stderr.strip()[-600:]]
