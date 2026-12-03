@@ -494,13 +494,13 @@ Rollback: none; the alert clears when the session is woken or cancelled (`exec-p
 
 ## ExecPoolReviewWaitLong
 
-Fires: the oldest shipped session in `review_queued` on the queue's host (`node`) has waited over 20 minutes for its
-reviewer task to start, for 5 minutes (`exec_pool_ship_oldest_seconds{state="review_queued"}`, the time since it
-entered that state in the shipper's ledger, migration 0032).
-First: `exec-pool ship events --exceptions` on the queue's host, then `exec-pool list` for the reviewer task's state: a
-pool with every slot busy (it starts once one frees), or a reviewer that failed to submit or to start.
+Fires: the oldest shipped session in `review_queued` on the queue's host (`node`) has remained unresolved for over 20
+minutes, for 5 minutes (`exec_pool_ship_oldest_seconds{state="review_queued"}`, the time since it entered that state
+in the shipper's ledger, migration 0032). The reviewer may still be queued or running.
+First: `exec-pool ship events --exceptions` on the queue's host, then `exec-pool list` for the reviewer task's state and
+unblock it. A full pool can leave it queued; a running reviewer can still be working through the review.
 Do not: start a second reviewer by hand for the same head; the ledger records one per head.
-Rollback: none; the alert clears once the reviewer starts (`review_started`).
+Rollback: none; the alert clears when the shipped session leaves `review_queued`.
 
 ## ExecPoolShipException
 

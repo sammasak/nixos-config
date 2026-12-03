@@ -135,16 +135,19 @@ fn ready(pg: &Pg) -> Store {
     s
 }
 
-fn session(s: &mut Store, key: &str) -> String {
-    let task: TaskSpec = serde_json::from_value(json!({
+fn task(key: &str) -> TaskSpec {
+    serde_json::from_value(json!({
         "schema_version": 1, "id": "ignored", "idempotency_key": key,
         "source": { "repo": "https://github.com/sammasak/nixos-config.git", "rev": "6266701" },
         "command": { "agent": "claude", "argv": ["write it", "opus"], "workdir": "pkgs/exec-pool" },
         "capabilities": [], "resource_class": "small", "credential_class": "slot",
         "retry": { "max_attempts": 1 }
     }))
-    .unwrap();
-    s.start_session(&task, 0).unwrap().0
+    .unwrap()
+}
+
+fn session(s: &mut Store, key: &str) -> String {
+    s.start_session(&task(key), 0).unwrap().0
 }
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -227,6 +230,7 @@ fn empty_tables_render_every_fixed_series_at_zero_and_no_reason_or_host() {
         "exec_pool_ship_merged_rounds_7d_bucket{le=\"1\"}",
         "exec_pool_ship_merged_rounds_7d_bucket{le=\"+Inf\"}",
         "exec_pool_ship_merged_rounds_7d_count",
+        "exec_pool_ship_merged_rounds_7d_unknown",
     ] {
         assert_eq!(value(&out, series), 0.0, "{series}");
     }
@@ -277,26 +281,44 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
     pg.sql()
         .execute("UPDATE ship_events SET at = now() - interval '90 seconds' WHERE stage = 'review_queued'", &[])
         .unwrap();
-    let other_head = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
-    pg.sql()
-        .execute(
-            "INSERT INTO ship_events (task_id, stage, pr, head, round, dry_run, wait_ms, at) \
-             VALUES ($1, 'review_queued', 1149, $2, 2, false, 0, now() - interval '30 seconds')",
-            &[&merged, &other_head],
-        )
-        .unwrap();
-    let mut started = ShipEvent::at(ShipStage::ReviewStarted);
-    started.pr = Some(1149);
-    started.head = Some(HEAD.to_owned());
-    started.round = Some(2);
+    let reviewer = task("cli:reviewer");
     step(
         &mut s,
         &merged,
         ShipState::ReviewQueued,
         ShipState::Reviewing,
-        &started,
-        &[],
+        &queued,
+        &[QueueAction::SubmitReview {
+            spec: &reviewer,
+            key: "ship-review:1149:0123456789abcdef",
+            priority: 1,
+        }],
     );
+    let reviewer_id: String = pg
+        .sql()
+        .query_one(
+            "SELECT review_task_id FROM ship_reviews WHERE writer_task_id = $1",
+            &[&merged],
+        )
+        .unwrap()
+        .get(0);
+    pg.sql().execute(
+        "UPDATE ship_reviews SET submitted_at = now() - interval '90 seconds' WHERE review_task_id = $1",
+        &[&reviewer_id],
+    ).unwrap();
+    let attempt_id: String = pg
+        .sql()
+        .query_one(
+            "SELECT id FROM attempts WHERE task_id = $1",
+            &[&reviewer_id],
+        )
+        .unwrap()
+        .get(0);
+    pg.sql().execute(
+        "INSERT INTO events (task_id, attempt_id, lease_epoch, to_status, reason, in_state_ms, since_submit_ms) \
+         VALUES ($1, $2, 0, 'running', 'test_start', 0, 0)",
+        &[&reviewer_id, &attempt_id],
+    ).unwrap();
     let mut done = ShipEvent::at(ShipStage::Merged);
     done.round = Some(2);
     done.pr = Some(1149);
@@ -341,6 +363,16 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
             &[&broken, &HEAD],
         )
         .unwrap();
+    let unknown_round = session(&mut s, "cli:unknown-round");
+    s.ship_enrol(&unknown_round, "sammasak/nixos-config", None)
+        .unwrap();
+    pg.sql()
+        .execute(
+            "INSERT INTO ship_events (task_id, stage, pr, head, dry_run, wait_ms) \
+             VALUES ($1, 'merged', 1149, $2, false, 0)",
+            &[&unknown_round, &HEAD],
+        )
+        .unwrap();
     let out = s.ship_metrics().unwrap();
     assert_eq!(
         value(
@@ -369,14 +401,21 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
     let wait = value(&out, "exec_pool_ship_review_wait_24h_sum_seconds");
     assert!((90.0..120.0).contains(&wait), "{wait}");
     assert!((value(&out, "exec_pool_ship_review_wait_24h_max_seconds") - wait).abs() < 1e-6);
-    assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_bucket{le=\"1\"}"), 0.0);
-    assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_bucket{le=\"2\"}"), 1.0);
+    assert_eq!(
+        value(&out, "exec_pool_ship_merged_rounds_7d_bucket{le=\"1\"}"),
+        0.0
+    );
+    assert_eq!(
+        value(&out, "exec_pool_ship_merged_rounds_7d_bucket{le=\"2\"}"),
+        1.0
+    );
     assert_eq!(
         value(&out, "exec_pool_ship_merged_rounds_7d_bucket{le=\"+Inf\"}"),
         1.0
     );
     assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_sum"), 2.0);
     assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_count"), 1.0);
+    assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_unknown"), 1.0);
     assert_eq!(
         value(&out, "exec_pool_ship_exceptions_open{reason=\"ci_red\"}"),
         1.0
