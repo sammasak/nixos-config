@@ -620,8 +620,8 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, node: acer-swift}
             exp_annotations:
-              summary: "A pool pull request on acer-swift has waited over 20 minutes for its reviewer"
-              description: "The oldest shipped session in review_queued on acer-swift's queue has waited 26m 0s for its reviewer task to start. Run exec-pool ship events --exceptions there, then exec-pool list for the reviewer's state: a full pool, or a reviewer that failed to submit (runbook)."
+              summary: "A pool pull request on acer-swift has had an unresolved review for over 20 minutes"
+              description: "The oldest shipped session in review_queued on acer-swift's queue has remained unresolved for 26m 0s; its reviewer may still be queued or running. Run exec-pool ship events --exceptions there, then exec-pool list to inspect the reviewer's state and unblock it (runbook)."
               query: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="acer-swift",state="review_queued"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolreviewwaitlong"
 
