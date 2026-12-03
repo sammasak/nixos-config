@@ -463,10 +463,10 @@ fn a_pass_waits_out_mergeable_null_then_merges_once_records_owed_and_closes() {
     let pg = Pg::new();
     let w = parked(&pg);
     let fake = Fake::new(HEAD);
-    fake.with(|w| w.pr.as_mut().unwrap().mergeable = None);
     let mut s = ship(&pg, &fake, cfg("on", 60), true);
     s.sweep().unwrap();
     finish_review(&pg, &w.id, &reply(HEAD, 9));
+    fake.with(|w| w.pr.as_mut().unwrap().mergeable = None);
     s.sweep().unwrap();
     s.sweep().unwrap();
     assert_eq!(

@@ -1,1 +1,0 @@
-scripts/test-sqlite-backup.py	python-test	258	#1195	when ADR-0045 backup fixtures are split by service
