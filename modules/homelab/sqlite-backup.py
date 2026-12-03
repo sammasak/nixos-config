@@ -30,7 +30,7 @@ def archives(dest, name):
     return sorted(glob.glob(f"{dest}/{name}-*.tar.gz"), reverse=True)
 
 
-def floors(dest, name, member, tables, bases, scratch):
+def floors(dest, name, member, floor_tables, bases, scratch):
     best = {"rows": (0, None), **{base: (0, None) for base in bases}}
     for path in archives(dest, name):
         try:
@@ -44,7 +44,7 @@ def floors(dest, name, member, tables, bases, scratch):
             ) from e
         counts = read_back(f"{scratch}/kept/{member}", [], what=path)
         os.remove(f"{scratch}/kept/{member}")
-        seen = {"rows": sum(counts.get(t, 0) for t in tables)}
+        seen = {"rows": sum(counts.get(t, 0) for t in floor_tables)}
         seen.update({base: sum(f.startswith(f"{base}/") for f in files) for base in bases})
         best.update({k: (n, path) for k, n in seen.items() if n > best[k][0]})
     return best
@@ -65,7 +65,7 @@ def refuse(what, n, floor, dest, name):
         )
 
 
-def backup(name, tables, dirs, db, dest, scratch):
+def backup(name, tables, floor_tables, dirs, db, dest, scratch):
     member = os.path.basename(db)
     bases = [os.path.basename(d.rstrip("/")) for d in dirs]
     if len(set(bases + [member])) != len(bases) + 1:
@@ -87,8 +87,8 @@ def backup(name, tables, dirs, db, dest, scratch):
     before = read_back(copy, tables)
     print("source:", before)
 
-    floor = floors(dest, name, member, tables, bases, scratch)
-    refuse(f"rows in {','.join(tables)}", sum(before[t] for t in tables), floor["rows"], dest, name)
+    floor = floors(dest, name, member, floor_tables, bases, scratch)
+    refuse(f"rows in {','.join(floor_tables)}", sum(before[t] for t in floor_tables), floor["rows"], dest, name)
     for d, base in zip(dirs, bases, strict=True):
         refuse(f"files in {d}", len(files_under(d, base)), floor[base], dest, name)
 
@@ -129,15 +129,14 @@ def backup(name, tables, dirs, db, dest, scratch):
 def main():
     parser = argparse.ArgumentParser(prog="sqlite-backup", description=__doc__)
     parser.add_argument("--name", required=True)
-    parser.add_argument("--tables", required=True, type=lambda s: [t for t in s.split(",") if t])
+    parser.add_argument("--tables", required=True, type=lambda s: [t for t in s.split(",") if t] or parser.error("--tables names no table"))
+    parser.add_argument("--floor-tables", type=lambda s: [t for t in s.split(",") if t])
     parser.add_argument("--dir", action="append", default=[], dest="dirs")
     parser.add_argument("db")
     parser.add_argument("dest")
     args = parser.parse_args()
-    if not args.tables:
-        parser.error("--tables names no table")
     with tempfile.TemporaryDirectory() as scratch:
-        backup(args.name, args.tables, args.dirs, args.db, args.dest, scratch)
+        backup(args.name, args.tables, args.floor_tables or args.tables, args.dirs, args.db, args.dest, scratch)
 
 
 if __name__ == "__main__":

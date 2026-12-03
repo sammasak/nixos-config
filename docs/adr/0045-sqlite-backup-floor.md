@@ -14,12 +14,12 @@ directory emptied to zero files, and a database that shrinks by less than half e
 The tool copies the database with SQLite's online backup API, never a file copy of a live database, and checks it
 has every `--tables` table. It then opens every kept `<name>-*.tar.gz` archive and refuses when:
 
-- the copy's rows in the `--tables` tables are under half the most any kept archive holds in them;
+- the copy's rows in the `--floor-tables` tables are under half the most any kept archive holds in them (`--tables` still names every required table and defaults the floor to all of them);
 - a `--dir` is absent or not a directory, on the first run as on any other;
 - a `--dir` holds under half the files the kept archive with the most of them holds under its name.
 
-Then it archives the copy and each directory (refusing a symlink in one) as `<name>-<time>.tar.gz.partial`, restores
-it into scratch and compares tables, rows and files with what went in. Only then does the archive get its final name
+Then it archives the full database copy and each directory (refusing a symlink in one) as `<name>-<time>.tar.gz.partial`, restores
+it into scratch and compares all table row counts and files with what went in. Only then does the archive get its final name
 and the archives beyond the newest 7 go, except each archive that set a floor on this run: the one with the most rows
 and, per directory, the one with the most files (the newest of equals). Those stay past the 7 until a newer archive
 matches or exceeds them, so a floor is a high-water mark, not a 7-night window. A refusal or a mismatch exits non-zero and removes no archive; a symlink or
@@ -50,3 +50,6 @@ Each run reads every kept archive: a few decompressions of the database a night.
 refuses the run and names that archive to move out.
 
 A service that has not yet created a declared directory fails its backup until it does.
+
+A service may set `floorTables` when a required table is expected to expire or be pruned. Those rows remain in the full
+database backup and restore comparison, but do not set the shrink floor. `floorTables` must be a subset of `tables`.
