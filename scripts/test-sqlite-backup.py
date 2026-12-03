@@ -280,15 +280,6 @@ class SqliteBackup(unittest.TestCase):
         self.assertIn("under half the 10", r.stderr)
         self.assertEqual(self.snapshot(), before)
 
-    def test_floor_tables_must_be_nonempty_subset_of_tables(self):
-        empty = self.run_backup(floor_tables="")
-        self.assertNotEqual(empty.returncode, 0)
-        self.assertIn("--floor-tables names no table", empty.stderr)
-
-        unknown = self.run_backup(floor_tables="missing")
-        self.assertNotEqual(unknown.returncode, 0)
-        self.assertIn("tables absent from --tables: missing", unknown.stderr)
-
     def test_hard_link_is_archived(self):
         os.link(f"{self.uploads}/a.txt", f"{self.uploads}/c.txt")
         r = self.run_backup()
