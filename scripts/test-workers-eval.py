@@ -2164,7 +2164,7 @@ in { inherit (s.serviceConfig) User LoadCredential PrivateNetwork ExecStart;
 
 SHIPPER = r"""
 let
-  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.shipper.enable = true; } ]; }).config;
+  c = (builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.config;
   u = c.systemd.services.exec-pool-shipper;
   pg = c.services.postgresql;
   lines = s: builtins.filter (l: builtins.isString l && builtins.match ".*exec.pool.shipper.*" l != null) (builtins.split "\n" s);
@@ -2176,7 +2176,7 @@ in {
   hba = lines pg.authentication;
   ident = lines pg.identMap;
   config = builtins.fromJSON (builtins.readFile u.environment.EXEC_POOL_SHIPPER_CONFIG);
-  off = (builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.config.services.postgresql.ensureUsers;
+  off = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ ({ lib, ... }: { homelab.execPool.shipper.enable = lib.mkForce false; }) ]; }).config.services.postgresql.ensureUsers;
 }
 """
 
