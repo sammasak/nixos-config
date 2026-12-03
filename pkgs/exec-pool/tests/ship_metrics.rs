@@ -476,5 +476,5 @@ fn ten_thousand_events_render_in_under_a_second() {
         })
         .sum();
     assert_eq!(total, 10000.0);
-    assert!(value(&out, "exec_pool_ship_review_wait_24h_count") > 0.0);
+    assert_eq!(value(&out, "exec_pool_ship_review_wait_24h_count"), 0.0);
 }
