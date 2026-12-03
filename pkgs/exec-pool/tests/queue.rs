@@ -3445,6 +3445,13 @@ fn a_session_summary_splits_its_time_by_state_and_park_reason_and_sums_its_usage
     reason = "keeps the usage-report SQL fixture and its assertions together"
 )]
 fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epochs() {
+    type UsageValues = (
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<f64>,
+    );
     let pg = Pg::new();
     pg.migrated();
     let (mut submitter, first) = session(&pg);
@@ -3460,13 +3467,6 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
     assert!(!duplicate);
 
     let mut sql = pg.sql();
-    type UsageValues = (
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-        Option<f64>,
-    );
     let add_turn = |sql: &mut Client, task: &str, epoch: i64, at: &str, values: UsageValues| {
         sql.execute(
             "INSERT INTO turns (attempt_id, lease_epoch, input_tokens, output_tokens, cache_read_tokens, \
