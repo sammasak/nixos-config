@@ -3467,11 +3467,7 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
         Option<i64>,
         Option<f64>,
     );
-    let add_turn = |sql: &mut Client,
-                    task: &str,
-                    epoch: i64,
-                    at: &str,
-                    values: UsageValues| {
+    let add_turn = |sql: &mut Client, task: &str, epoch: i64, at: &str, values: UsageValues| {
         sql.execute(
             "INSERT INTO turns (attempt_id, lease_epoch, input_tokens, output_tokens, cache_read_tokens, \
              cache_creation_tokens, cost_usd, handed_back, parked_at) \

@@ -434,9 +434,8 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
 
 fn usage_report(args: &Args, store: &mut Store) -> Result<(), Fail> {
     args.only("usage-report", &["since", "until"], 0)?;
-    let window =
-        exec_pool::usage_report::Window::parse(args.get("since")?, args.get("until")?)
-            .map_err(Fail::Usage)?;
+    let window = exec_pool::usage_report::Window::parse(args.get("since")?, args.get("until")?)
+        .map_err(Fail::Usage)?;
     println!("{}", store.usage_report(&window)?);
     Ok(())
 }
