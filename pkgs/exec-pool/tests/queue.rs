@@ -3440,6 +3440,10 @@ fn a_session_summary_splits_its_time_by_state_and_park_reason_and_sums_its_usage
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps the usage-report SQL fixture and its assertions together"
+)]
 fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epochs() {
     let pg = Pg::new();
     pg.migrated();
@@ -3456,17 +3460,18 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
     assert!(!duplicate);
 
     let mut sql = pg.sql();
-    let add_turn = |sql: &mut Client,
-                    task: &str,
-                    epoch: i64,
-                    at: &str,
-                    values: (
+    type UsageValues = (
         Option<i64>,
         Option<i64>,
         Option<i64>,
         Option<i64>,
         Option<f64>,
-    )| {
+    );
+    let add_turn = |sql: &mut Client,
+                    task: &str,
+                    epoch: i64,
+                    at: &str,
+                    values: UsageValues| {
         sql.execute(
             "INSERT INTO turns (attempt_id, lease_epoch, input_tokens, output_tokens, cache_read_tokens, \
              cache_creation_tokens, cost_usd, handed_back, parked_at) \
@@ -3589,7 +3594,7 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
     );
     assert_eq!(output["totals"]["usage"]["cost_usd"]["total"], 0.0);
     assert_eq!(output["sessions"].as_array().unwrap().len(), 2);
-    let mut expected = vec![first.clone(), failed.clone()];
+    let mut expected = vec![first.clone(), failed];
     expected.sort();
     let actual = output["sessions"]
         .as_array()

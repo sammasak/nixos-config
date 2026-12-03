@@ -419,11 +419,7 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
             sessions(store, args)?;
         }
         "usage-report" => {
-            args.only("usage-report", &["since", "until"], 0)?;
-            let window =
-                exec_pool::usage_report::Window::parse(args.get("since")?, args.get("until")?)
-                    .map_err(Fail::Usage)?;
-            println!("{}", store.usage_report(&window)?);
+            usage_report(args, store)?;
         }
         "cancel" => {
             args.only("cancel", &[], 1)?;
@@ -433,6 +429,15 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
         "ship" => ship(store, args)?.iter().for_each(|l| println!("{l}")),
         other => return Err(Fail::Usage(format!("unknown command {other:?}"))),
     }
+    Ok(())
+}
+
+fn usage_report(args: &Args, store: &mut Store) -> Result<(), Fail> {
+    args.only("usage-report", &["since", "until"], 0)?;
+    let window =
+        exec_pool::usage_report::Window::parse(args.get("since")?, args.get("until")?)
+            .map_err(Fail::Usage)?;
+    println!("{}", store.usage_report(&window)?);
     Ok(())
 }
 
