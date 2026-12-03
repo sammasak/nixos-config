@@ -3440,7 +3440,13 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
                     task: &str,
                     epoch: i64,
                     at: &str,
-                    values: (Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<f64>)| {
+                    values: (
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<f64>,
+    )| {
         sql.execute(
             "INSERT INTO turns (attempt_id, lease_epoch, input_tokens, output_tokens, cache_read_tokens, \
              cache_creation_tokens, cost_usd, handed_back, parked_at) \
@@ -3477,7 +3483,12 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
         &[&first, &"0123456789abcdef0123456789abcdef01234567"],
     )
     .unwrap();
-    let add_event = |sql: &mut Client, task: &str, id: i64, at: &str, status: &str, reason: &str| {
+    let add_event = |sql: &mut Client,
+                     task: &str,
+                     id: i64,
+                     at: &str,
+                     status: &str,
+                     reason: &str| {
         sql.execute(
             "INSERT INTO events (id, task_id, attempt_id, lease_epoch, from_status, to_status, reason, \
              in_state_ms, since_submit_ms, at) \
@@ -3487,24 +3498,59 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
         )
         .unwrap();
     };
-    add_event(&mut sql, &first, 90001, "2026-12-01T00:00:00Z", "failed", "failed");
-    add_event(&mut sql, &first, 90002, "2026-12-01T06:00:00Z", "queued", "lease_expired");
-    add_event(&mut sql, &first, 90005, "2026-12-01T12:00:00Z", "cancelled", "cancelled");
-    add_event(&mut sql, &first, 90003, "2026-12-02T00:00:00Z", "cancelled", "cancelled");
-    add_event(&mut sql, &failed, 90004, "2026-12-01T18:00:00Z", "failed", "failed");
+    add_event(
+        &mut sql,
+        &first,
+        90001,
+        "2026-12-01T00:00:00Z",
+        "failed",
+        "failed",
+    );
+    add_event(
+        &mut sql,
+        &first,
+        90002,
+        "2026-12-01T06:00:00Z",
+        "queued",
+        "lease_expired",
+    );
+    add_event(
+        &mut sql,
+        &first,
+        90005,
+        "2026-12-01T12:00:00Z",
+        "cancelled",
+        "cancelled",
+    );
+    add_event(
+        &mut sql,
+        &first,
+        90003,
+        "2026-12-02T00:00:00Z",
+        "cancelled",
+        "cancelled",
+    );
+    add_event(
+        &mut sql,
+        &failed,
+        90004,
+        "2026-12-01T18:00:00Z",
+        "failed",
+        "failed",
+    );
     drop(sql);
 
-    assert!(submitter
-        .tx(|tx| {
-            tx.query("SELECT * FROM turns LIMIT 1", &[])?;
-            Ok(())
-        })
-        .is_err());
-    let window = exec_pool::usage_report::Window::parse(
-        "2026-12-01T00:00:00Z",
-        "2026-12-02T00:00:00Z",
-    )
-    .unwrap();
+    assert!(
+        submitter
+            .tx(|tx| {
+                tx.query("SELECT * FROM turns LIMIT 1", &[])?;
+                Ok(())
+            })
+            .is_err()
+    );
+    let window =
+        exec_pool::usage_report::Window::parse("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")
+            .unwrap();
     let output = submitter.usage_report(&window).unwrap();
     assert_eq!(output["totals"]["turns"], 2);
     assert_eq!(output["totals"]["reported_turns"], 1);
@@ -3513,8 +3559,14 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
     assert_eq!(output["totals"]["cancelled_events"], 1);
     assert_eq!(output["totals"]["lease_expiry_requeues"], 1);
     assert_eq!(output["totals"]["usage"]["input_tokens"]["total"], 0);
-    assert_eq!(output["totals"]["usage"]["input_tokens"]["reported_turns"], 1);
-    assert_eq!(output["totals"]["usage"]["input_tokens"]["missing_turns"], 1);
+    assert_eq!(
+        output["totals"]["usage"]["input_tokens"]["reported_turns"],
+        1
+    );
+    assert_eq!(
+        output["totals"]["usage"]["input_tokens"]["missing_turns"],
+        1
+    );
     assert_eq!(output["totals"]["usage"]["cost_usd"]["total"], 0.0);
     assert_eq!(output["sessions"].as_array().unwrap().len(), 2);
     let mut expected = vec![first.clone(), failed.clone()];

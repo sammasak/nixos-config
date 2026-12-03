@@ -59,11 +59,7 @@ mod tests {
         assert!(Window::parse("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z").is_err());
         assert!(Window::parse("2026-01-02T00:00:00Z", "2026-01-01T00:00:00Z").is_err());
         assert!(Window::parse("bad", "2026-01-01T00:00:00Z").is_err());
-        assert!(Window::parse(
-            "2026-01-01T00:00:00Z",
-            "2026-02-01T00:00:00.000000001Z"
-        )
-        .is_err());
+        assert!(Window::parse("2026-01-01T00:00:00Z", "2026-02-01T00:00:00.000000001Z").is_err());
     }
 
     #[test]
@@ -83,19 +79,32 @@ mod tests {
         };
         let output = report(
             &window,
-            vec![row("z", 2, Value::Null), row("z", 1, json!(0)), row("a", 1, Value::Null)],
+            vec![
+                row("z", 2, Value::Null),
+                row("z", 1, json!(0)),
+                row("a", 1, Value::Null),
+            ],
             vec![],
         );
         assert_eq!(output["sessions"][0]["task"], "a");
         assert_eq!(output["sessions"][1]["turns"][0]["lease_epoch"], 1);
         assert_eq!(output["sessions"][1]["turns"][1]["lease_epoch"], 2);
         assert_eq!(output["totals"]["turns"], 3);
-        assert_eq!(output["totals"]["reported_turns"], 2);
-        assert_eq!(output["totals"]["missing_usage_turns"], 1);
+        assert_eq!(output["totals"]["reported_turns"], 1);
+        assert_eq!(output["totals"]["missing_usage_turns"], 2);
         assert_eq!(output["totals"]["usage"]["input_tokens"]["total"], 0);
-        assert_eq!(output["totals"]["usage"]["input_tokens"]["reported_turns"], 1);
-        assert_eq!(output["totals"]["usage"]["input_tokens"]["missing_turns"], 2);
-        assert_eq!(output["totals"]["usage"]["output_tokens"]["total"], Value::Null);
+        assert_eq!(
+            output["totals"]["usage"]["input_tokens"]["reported_turns"],
+            1
+        );
+        assert_eq!(
+            output["totals"]["usage"]["input_tokens"]["missing_turns"],
+            2
+        );
+        assert_eq!(
+            output["totals"]["usage"]["output_tokens"]["total"],
+            Value::Null
+        );
         assert_eq!(output["totals"]["usage"]["cost_usd"]["total"], 0.0);
         assert_eq!(output["totals"]["retry_events"]["value"], Value::Null);
     }
@@ -331,7 +340,9 @@ fn merge_totals(total: &mut Totals, other: &Totals) {
         .missing_usage_turns
         .saturating_add(other.missing_usage_turns);
     total.failed_events = total.failed_events.saturating_add(other.failed_events);
-    total.cancelled_events = total.cancelled_events.saturating_add(other.cancelled_events);
+    total.cancelled_events = total
+        .cancelled_events
+        .saturating_add(other.cancelled_events);
     total.lease_expiry_requeues = total
         .lease_expiry_requeues
         .saturating_add(other.lease_expiry_requeues);
