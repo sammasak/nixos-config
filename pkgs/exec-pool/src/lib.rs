@@ -13,6 +13,7 @@ mod state;
 pub mod task_result;
 pub mod textfile;
 pub mod turn_log;
+pub mod usage_report;
 pub mod wake;
 pub mod workspace;
 

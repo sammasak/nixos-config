@@ -69,6 +69,9 @@ const USAGE: &str = "usage: exec-pool COMMAND
                     its line before (cost_usd) and the pull requests reported before them (cost_shared_with); and
                     once, a session out of them over 30 minutes that pushed its branch and has no pull request at
                     all, with pr null and reason no_pr
+  usage-report --since RFC3339 --until RFC3339
+                    private JSON for the half-open UTC window (at most 31 days): turn usage and lifecycle events,
+                    with task and repository identifiers for later evidence joins; it does not verify delivery
   cancel ID         cancels a task you submitted: a queued one, or one in needs_review, at once; a running one is
                     stopped by its runner within seconds and settles cancelled (follow it with wait). Prints the
                     attempt and its status after
@@ -414,6 +417,12 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
         "sessions" => {
             args.only("sessions", &["limit", "merged", "report"], 1)?;
             sessions(store, args)?;
+        }
+        "usage-report" => {
+            args.only("usage-report", &["since", "until"], 0)?;
+            let window = exec_pool::usage_report::Window::parse(args.get("since")?, args.get("until")?)
+                .map_err(Fail::Usage)?;
+            println!("{}", store.usage_report(&window)?);
         }
         "cancel" => {
             args.only("cancel", &[], 1)?;

@@ -240,12 +240,12 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
         .execute(
-            "INSERT INTO schema_migrations (version, floor) VALUES (33, 32)",
+            "INSERT INTO schema_migrations (version, floor) VALUES (34, 33)",
             &[],
         )
         .unwrap();
@@ -253,17 +253,17 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
     assert!(s.claim(&slot("s0"), 60).unwrap().is_some());
     // one this binary would misread, or one that names no floor, is refused
     pg.sql()
-        .execute("INSERT INTO schema_migrations (version) VALUES (34)", &[])
+        .execute("INSERT INTO schema_migrations (version) VALUES (35)", &[])
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(34))));
+    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(35))));
     pg.sql()
         .execute(
-            "UPDATE schema_migrations SET floor = 34 WHERE version = 34",
+            "UPDATE schema_migrations SET floor = 35 WHERE version = 35",
             &[],
         )
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(34))));
-    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(34))));
+    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(35))));
+    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(35))));
 }
 
 #[test]
@@ -3417,6 +3417,121 @@ fn a_session_summary_splits_its_time_by_state_and_park_reason_and_sums_its_usage
     )
     .unwrap();
     assert!(runner.session_summaries(None, 20).is_err());
+}
+
+#[test]
+fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epochs() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let (mut submitter, first) = session(&pg);
+    let mut second_value = agent_task();
+    second_value["idempotency_key"] = json!("cli:usage-second");
+    let second_spec: TaskSpec = serde_json::from_value(second_value).unwrap();
+    let (second, duplicate) = submitter.start_session(&second_spec, 0).unwrap();
+    assert!(!duplicate);
+    let mut failed_value = agent_task();
+    failed_value["idempotency_key"] = json!("cli:usage-failed");
+    let failed_spec: TaskSpec = serde_json::from_value(failed_value).unwrap();
+    let (failed, duplicate) = submitter.submit_task(&failed_spec, 0).unwrap();
+    assert!(!duplicate);
+
+    let mut sql = pg.sql();
+    let add_turn = |sql: &mut Client,
+                    task: &str,
+                    epoch: i64,
+                    at: &str,
+                    values: (Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<f64>)| {
+        sql.execute(
+            "INSERT INTO turns (attempt_id, lease_epoch, input_tokens, output_tokens, cache_read_tokens, \
+             cache_creation_tokens, cost_usd, handed_back, parked_at) \
+             SELECT a.id, $2, $3, $4, $5, $6, $7, true, $8::timestamptz \
+             FROM attempts a WHERE a.task_id = $1",
+            &[&task, &epoch, &values.0, &values.1, &values.2, &values.3, &values.4, &at],
+        )
+        .unwrap();
+    };
+    add_turn(
+        &mut sql,
+        &first,
+        1,
+        "2026-12-01T00:00:00Z",
+        (Some(0), Some(0), None, Some(0), Some(0.0)),
+    );
+    add_turn(
+        &mut sql,
+        &first,
+        2,
+        "2026-12-01T12:00:00Z",
+        (None, None, None, None, None),
+    );
+    add_turn(
+        &mut sql,
+        &second,
+        1,
+        "2026-12-02T00:00:00Z",
+        (Some(99), Some(99), Some(99), Some(99), Some(99.0)),
+    );
+    sql.execute(
+        "INSERT INTO results (attempt_id, lease_epoch, outcome, exit_code, output, branch, head) \
+         SELECT id, 2, 'succeeded', 0, '', 'pool/usage-a', $2 FROM attempts WHERE task_id = $1",
+        &[&first, &"0123456789abcdef0123456789abcdef01234567"],
+    )
+    .unwrap();
+    let add_event = |sql: &mut Client, task: &str, id: i64, at: &str, status: &str, reason: &str| {
+        sql.execute(
+            "INSERT INTO events (id, task_id, attempt_id, lease_epoch, from_status, to_status, reason, \
+             in_state_ms, since_submit_ms, at) \
+             SELECT $2, a.task_id, a.id, a.lease_epoch, 'running', $4, $5, 0, 0, $3::timestamptz \
+             FROM attempts a WHERE a.task_id = $1",
+            &[&task, &id, &at, &status, &reason],
+        )
+        .unwrap();
+    };
+    add_event(&mut sql, &first, 90001, "2026-12-01T00:00:00Z", "failed", "failed");
+    add_event(&mut sql, &first, 90002, "2026-12-01T06:00:00Z", "queued", "lease_expired");
+    add_event(&mut sql, &first, 90005, "2026-12-01T12:00:00Z", "cancelled", "cancelled");
+    add_event(&mut sql, &first, 90003, "2026-12-02T00:00:00Z", "cancelled", "cancelled");
+    add_event(&mut sql, &failed, 90004, "2026-12-01T18:00:00Z", "failed", "failed");
+    drop(sql);
+
+    assert!(submitter
+        .tx(|tx| {
+            tx.query("SELECT * FROM turns LIMIT 1", &[])?;
+            Ok(())
+        })
+        .is_err());
+    let window = exec_pool::usage_report::Window::parse(
+        "2026-12-01T00:00:00Z",
+        "2026-12-02T00:00:00Z",
+    )
+    .unwrap();
+    let output = submitter.usage_report(&window).unwrap();
+    assert_eq!(output["totals"]["turns"], 2);
+    assert_eq!(output["totals"]["reported_turns"], 1);
+    assert_eq!(output["totals"]["missing_usage_turns"], 1);
+    assert_eq!(output["totals"]["failed_events"], 2);
+    assert_eq!(output["totals"]["cancelled_events"], 1);
+    assert_eq!(output["totals"]["lease_expiry_requeues"], 1);
+    assert_eq!(output["totals"]["usage"]["input_tokens"]["total"], 0);
+    assert_eq!(output["totals"]["usage"]["input_tokens"]["reported_turns"], 1);
+    assert_eq!(output["totals"]["usage"]["input_tokens"]["missing_turns"], 1);
+    assert_eq!(output["totals"]["usage"]["cost_usd"]["total"], 0.0);
+    assert_eq!(output["sessions"].as_array().unwrap().len(), 2);
+    let mut expected = vec![first.clone(), failed.clone()];
+    expected.sort();
+    let actual = output["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["task"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    assert_eq!(output["sessions"][0]["repo"], "sammasak/nixos-config");
+    assert_eq!(output["sessions"][0]["latest_branch"], "pool/usage-a");
+    assert_eq!(output["sessions"][0]["latest_head"], "0123456789abcdef0123456789abcdef01234567");
+    assert_eq!(output["sessions"][0]["requested_model"], "opus");
+    assert_eq!(output["sessions"][0]["provider"], serde_json::Value::Null);
+    assert!(!output.to_string().contains(ARGV_MARKER));
 }
 
 #[test]
