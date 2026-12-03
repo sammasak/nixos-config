@@ -3422,7 +3422,7 @@ fn a_session_summary_splits_its_time_by_state_and_park_reason_and_sums_its_usage
 #[test]
 fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epochs() {
     let pg = Pg::new();
-    let mut owner = pg.migrated();
+    pg.migrated();
     let (mut submitter, first) = session(&pg);
     let mut second_value = agent_task();
     second_value["idempotency_key"] = json!("cli:usage-second");
@@ -3444,7 +3444,7 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
         sql.execute(
             "INSERT INTO turns (attempt_id, lease_epoch, input_tokens, output_tokens, cache_read_tokens, \
              cache_creation_tokens, cost_usd, handed_back, parked_at) \
-             SELECT a.id, $2, $3, $4, $5, $6, $7, true, $8::timestamptz \
+             SELECT a.id, $2, $3, $4, $5, $6, $7, true, $8::text::timestamptz \
              FROM attempts a WHERE a.task_id = $1",
             &[&task, &epoch, &values.0, &values.1, &values.2, &values.3, &values.4, &at],
         )
@@ -3481,7 +3481,7 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
         sql.execute(
             "INSERT INTO events (id, task_id, attempt_id, lease_epoch, from_status, to_status, reason, \
              in_state_ms, since_submit_ms, at) \
-             SELECT $2, a.task_id, a.id, a.lease_epoch, 'running', $4, $5, 0, 0, $3::timestamptz \
+             SELECT $2, a.task_id, a.id, a.lease_epoch, 'running', $4, $5, 0, 0, $3::text::timestamptz \
              FROM attempts a WHERE a.task_id = $1",
             &[&task, &id, &at, &status, &reason],
         )
@@ -3526,11 +3526,20 @@ fn usage_report_reads_window_rows_as_submitter_without_multiplying_attempt_epoch
         .map(|session| session["task"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>();
     assert_eq!(actual, expected);
-    assert_eq!(output["sessions"][0]["repo"], "sammasak/nixos-config");
-    assert_eq!(output["sessions"][0]["latest_branch"], "pool/usage-a");
-    assert_eq!(output["sessions"][0]["latest_head"], "0123456789abcdef0123456789abcdef01234567");
-    assert_eq!(output["sessions"][0]["requested_model"], "opus");
-    assert_eq!(output["sessions"][0]["provider"], serde_json::Value::Null);
+    let first_session = output["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["task"] == first)
+        .unwrap();
+    assert_eq!(first_session["repo"], "sammasak/nixos-config");
+    assert_eq!(first_session["latest_branch"], "pool/usage-a");
+    assert_eq!(
+        first_session["latest_head"],
+        "0123456789abcdef0123456789abcdef01234567"
+    );
+    assert_eq!(first_session["requested_model"], "opus");
+    assert_eq!(first_session["provider"], serde_json::Value::Null);
     assert!(!output.to_string().contains(ARGV_MARKER));
 }
 
