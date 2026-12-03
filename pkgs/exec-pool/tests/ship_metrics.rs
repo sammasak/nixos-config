@@ -270,23 +270,12 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
     queued.pr = Some(1149);
     queued.head = Some(HEAD.to_owned());
     queued.round = Some(2);
+    let reviewer = task("cli:reviewer");
     step(
         &mut s,
         &merged,
         ShipState::Running,
         ShipState::ReviewQueued,
-        &queued,
-        &[],
-    );
-    pg.sql()
-        .execute("UPDATE ship_events SET at = now() - interval '90 seconds' WHERE stage = 'review_queued'", &[])
-        .unwrap();
-    let reviewer = task("cli:reviewer");
-    step(
-        &mut s,
-        &merged,
-        ShipState::ReviewQueued,
-        ShipState::Reviewing,
         &queued,
         &[QueueAction::SubmitReview {
             spec: &reviewer,
@@ -302,10 +291,12 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         )
         .unwrap()
         .get(0);
-    pg.sql().execute(
-        "UPDATE ship_reviews SET submitted_at = now() - interval '90 seconds' WHERE review_task_id = $1",
-        &[&reviewer_id],
-    ).unwrap();
+    pg.sql()
+        .execute(
+            "UPDATE ship_reviews SET submitted_at = now() - interval '90 seconds' WHERE review_task_id = $1",
+            &[&reviewer_id],
+        )
+        .unwrap();
     let attempt_id: String = pg
         .sql()
         .query_one(
@@ -314,11 +305,13 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         )
         .unwrap()
         .get(0);
-    pg.sql().execute(
-        "INSERT INTO events (task_id, attempt_id, lease_epoch, to_status, reason, in_state_ms, since_submit_ms) \
-         VALUES ($1, $2, 0, 'running', 'test_start', 0, 0)",
-        &[&reviewer_id, &attempt_id],
-    ).unwrap();
+    pg.sql()
+        .execute(
+            "INSERT INTO events (task_id, attempt_id, lease_epoch, to_status, reason, in_state_ms, since_submit_ms) \
+             VALUES ($1, $2, 0, 'running', 'test_start', 0, 0)",
+            &[&reviewer_id, &attempt_id],
+        )
+        .unwrap();
     let mut done = ShipEvent::at(ShipStage::Merged);
     done.round = Some(2);
     done.pr = Some(1149);
@@ -326,7 +319,7 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
     step(
         &mut s,
         &merged,
-        ShipState::Reviewing,
+        ShipState::ReviewQueued,
         ShipState::Merged,
         &done,
         &[QueueAction::RecordOwed(&["acer-swift", "msi-ms7758"])],
@@ -345,8 +338,7 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
     pg.sql()
         .execute(
             "INSERT INTO ship_events (task_id, stage, pr, head, round, dry_run, wait_ms, at) \
-             VALUES ($1, 'review_queued', 1149, $2, 1, true, 0, now() - interval '20 minutes'), \
-                    ($1, 'review_started', 1149, $2, 1, true, 0, now())",
+             VALUES ($1, 'review_queued', 1149, $2, 1, true, 0, now() - interval '20 minutes')",
             &[&broken, &HEAD],
         )
         .unwrap();
@@ -366,13 +358,17 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
     let unknown_round = session(&mut s, "cli:unknown-round");
     s.ship_enrol(&unknown_round, "sammasak/nixos-config", None)
         .unwrap();
-    pg.sql()
-        .execute(
-            "INSERT INTO ship_events (task_id, stage, pr, head, dry_run, wait_ms) \
-             VALUES ($1, 'merged', 1149, $2, false, 0)",
-            &[&unknown_round, &HEAD],
-        )
-        .unwrap();
+    let mut unknown_merge = ShipEvent::at(ShipStage::Merged);
+    unknown_merge.pr = Some(1149);
+    unknown_merge.head = Some(HEAD.to_owned());
+    step(
+        &mut s,
+        &unknown_round,
+        ShipState::Running,
+        ShipState::Merged,
+        &unknown_merge,
+        &[],
+    );
     let out = s.ship_metrics().unwrap();
     assert_eq!(
         value(
