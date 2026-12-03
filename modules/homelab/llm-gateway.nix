@@ -100,6 +100,7 @@ in
       "ledger"
       "signatures"
     ];
+    floorTables = [ "ledger" ];
     user = "llm-gateway";
     startAt = "*-*-* 03:20:00";
   };
