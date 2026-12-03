@@ -26,7 +26,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 32] = [
+const STEPS: [(i32, &str); 33] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -80,6 +80,7 @@ const STEPS: [(i32, &str); 32] = [
         include_str!("../migrations/0031_transcript_keep.up.sql"),
     ),
     (32, include_str!("../migrations/0032_ship.up.sql")),
+    (33, include_str!("../migrations/0033_usage_report.up.sql")),
 ];
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
@@ -100,7 +101,8 @@ const DOWN_TURN_ARM: &str = include_str!("../migrations/0021_turn_arm.down.sql")
 const DOWN_CONTINUE_BODY: &str = include_str!("../migrations/0023_continue_body.down.sql");
 const DOWN_HOLD_INPUT: &str = include_str!("../migrations/0025_hold_input.down.sql");
 const DOWN_SHIP: &str = include_str!("../migrations/0032_ship.down.sql");
-const VERSION: i32 = 32;
+const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.down.sql");
+const VERSION: i32 = 33;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0028_requires.up.sql`).
@@ -951,7 +953,7 @@ impl Store {
             None => Err(QueueError::NotMigrated),
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
             Some(_) => Ok(tx.batch_execute(&format!(
-                "{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                "{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
             ))?),
         })
     }
@@ -1657,6 +1659,43 @@ impl Store {
             .iter()
             .map(|r| Ok(r.try_get(0)?))
             .collect()
+        })
+    }
+
+    /// Returns session usage and lifecycle rows whose database timestamps fall in `window`.
+    ///
+    /// # Errors
+    /// What the database reports, including the bounded statement timeout.
+    pub fn usage_report(
+        &mut self,
+        window: &crate::usage_report::Window,
+    ) -> Result<Value, QueueError> {
+        self.tx(|tx| {
+            tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")?;
+            tx.batch_execute("SET LOCAL statement_timeout = '5s'")?;
+            let since = window.since_text();
+            let until = window.until_text();
+            let turns = tx
+                .query(
+                    "SELECT to_jsonb(u) FROM session_usage_turns u \
+                     WHERE u.parked_at >= $1::text::timestamptz AND u.parked_at < $2::text::timestamptz \
+                     ORDER BY u.parked_at, u.task, u.attempt, u.lease_epoch",
+                    &[&since, &until],
+                )?
+                .iter()
+                .map(|r| r.try_get(0))
+                .collect::<Result<Vec<Value>, _>>()?;
+            let events = tx
+                .query(
+                    "SELECT to_jsonb(e) FROM session_usage_events e \
+                     WHERE e.at >= $1::text::timestamptz AND e.at < $2::text::timestamptz \
+                     ORDER BY e.at, e.task, e.attempt, e.event_id",
+                    &[&since, &until],
+                )?
+                .iter()
+                .map(|r| r.try_get(0))
+                .collect::<Result<Vec<Value>, _>>()?;
+            Ok(crate::usage_report::report(window, turns, events))
         })
     }
 
