@@ -96,22 +96,24 @@ fn review_wait(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueEr
     let r = tx.query_one(
         "SELECT count(*), coalesce(sum(w), 0)::float8, coalesce(max(w), 0)::float8 FROM ( \
            SELECT stage, at, extract(epoch FROM at - max(at) FILTER (WHERE stage = 'review_queued') OVER ( \
-             PARTITION BY task_id ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING))::float8 AS w \
-           FROM ship_events WHERE stage IN ('review_queued', 'review_started')) x \
+             PARTITION BY task_id, pr, head, round, dry_run ORDER BY id \
+             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING))::float8 AS w \
+           FROM ship_events WHERE stage IN ('review_queued', 'review_started') AND NOT dry_run) x \
          WHERE stage = 'review_started' AND at >= now() - interval '24 hours' AND w IS NOT NULL",
         &[],
     )?;
     let (count, sum, max): (i64, f64, f64) = (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
     let _ = write!(
         out,
-        "# HELP exec_pool_ship_review_wait_seconds Seconds from review_queued to review_started, reviews started in the \
-         last 24 hours.\n\
-         # TYPE exec_pool_ship_review_wait_seconds summary\n\
-         exec_pool_ship_review_wait_seconds_sum {sum}\n\
-         exec_pool_ship_review_wait_seconds_count {count}\n\
-         # HELP exec_pool_ship_review_wait_max_seconds The longest of those waits (0 with none).\n\
-         # TYPE exec_pool_ship_review_wait_max_seconds gauge\n\
-         exec_pool_ship_review_wait_max_seconds {max}\n"
+        "# HELP exec_pool_ship_review_wait_24h_count Reviews started in the last 24 hours with a matching queued event.\n\
+         # TYPE exec_pool_ship_review_wait_24h_count gauge\n\
+         exec_pool_ship_review_wait_24h_count {count}\n\
+         # HELP exec_pool_ship_review_wait_24h_sum_seconds Total seconds from review_queued to review_started in the last 24 hours.\n\
+         # TYPE exec_pool_ship_review_wait_24h_sum_seconds gauge\n\
+         exec_pool_ship_review_wait_24h_sum_seconds {sum}\n\
+         # HELP exec_pool_ship_review_wait_24h_max_seconds Longest review wait started in the last 24 hours (0 with none).\n\
+         # TYPE exec_pool_ship_review_wait_24h_max_seconds gauge\n\
+         exec_pool_ship_review_wait_24h_max_seconds {max}\n"
     );
     Ok(())
 }
@@ -119,29 +121,36 @@ fn review_wait(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueEr
 fn rounds(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueError> {
     let filters: Vec<String> = ROUND_BUCKETS
         .iter()
-        .map(|b| format!("count(*) FILTER (WHERE t.round <= {b})"))
+        .map(|b| format!("count(*) FILTER (WHERE review_round <= {b})"))
         .collect();
     let r = tx.query_one(
         &format!(
-            "SELECT ARRAY[{}], count(*), coalesce(sum(t.round), 0)::int8 FROM ship_tasks t \
-             WHERE EXISTS (SELECT FROM ship_events e WHERE e.task_id = t.task_id AND e.stage = 'merged' \
-             AND e.at >= now() - interval '7 days')",
+            "WITH merged AS (SELECT coalesce(e.round, (SELECT max(p.round) FROM ship_events p \
+               WHERE p.task_id = e.task_id AND p.id < e.id), 0)::int8 AS review_round \
+               FROM ship_events e WHERE e.stage = 'merged' AND NOT e.dry_run \
+               AND e.at >= now() - interval '7 days') \
+             SELECT ARRAY[{}], count(*), coalesce(sum(review_round), 0)::int8 FROM merged",
             filters.join(", ")
         ),
         &[],
     )?;
     let (counts, count, sum): (Vec<i64>, i64, i64) = (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
     out.push_str(
-        "# HELP exec_pool_ship_rounds Review rounds of the pull requests merged in the last 7 days.\n\
-         # TYPE exec_pool_ship_rounds histogram\n",
+        "# HELP exec_pool_ship_merged_rounds_7d_bucket Number of live merges in the last 7 days at or below each review-round bound.\n\
+         # TYPE exec_pool_ship_merged_rounds_7d_bucket gauge\n",
     );
     for (b, n) in ROUND_BUCKETS.iter().zip(counts) {
-        let _ = writeln!(out, "exec_pool_ship_rounds_bucket{{le=\"{b}\"}} {n}");
+        let _ = writeln!(out, "exec_pool_ship_merged_rounds_7d_bucket{{le=\"{b}\"}} {n}");
     }
     let _ = write!(
         out,
-        "exec_pool_ship_rounds_bucket{{le=\"+Inf\"}} {count}\n\
-         exec_pool_ship_rounds_sum {sum}\nexec_pool_ship_rounds_count {count}\n"
+        "exec_pool_ship_merged_rounds_7d_bucket{{le=\"+Inf\"}} {count}\n\
+         # HELP exec_pool_ship_merged_rounds_7d_sum Total review rounds of live merges in the last 7 days.\n\
+         # TYPE exec_pool_ship_merged_rounds_7d_sum gauge\n\
+         exec_pool_ship_merged_rounds_7d_sum {sum}\n\
+         # HELP exec_pool_ship_merged_rounds_7d_count Live merges in the last 7 days.\n\
+         # TYPE exec_pool_ship_merged_rounds_7d_count gauge\n\
+         exec_pool_ship_merged_rounds_7d_count {count}\n"
     );
     Ok(())
 }

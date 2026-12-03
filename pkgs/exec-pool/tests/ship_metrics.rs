@@ -221,12 +221,12 @@ fn empty_tables_render_every_fixed_series_at_zero_and_no_reason_or_host() {
             .all(|l| l.ends_with(" 0"))
     );
     for series in [
-        "exec_pool_ship_review_wait_seconds_count",
-        "exec_pool_ship_review_wait_seconds_sum",
-        "exec_pool_ship_review_wait_max_seconds",
-        "exec_pool_ship_rounds_bucket{le=\"1\"}",
-        "exec_pool_ship_rounds_bucket{le=\"+Inf\"}",
-        "exec_pool_ship_rounds_count",
+        "exec_pool_ship_review_wait_24h_count",
+        "exec_pool_ship_review_wait_24h_sum_seconds",
+        "exec_pool_ship_review_wait_24h_max_seconds",
+        "exec_pool_ship_merged_rounds_7d_bucket{le=\"1\"}",
+        "exec_pool_ship_merged_rounds_7d_bucket{le=\"+Inf\"}",
+        "exec_pool_ship_merged_rounds_7d_count",
     ] {
         assert_eq!(value(&out, series), 0.0, "{series}");
     }
@@ -262,23 +262,39 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         .unwrap();
     s.ship_enrol(&broken, "sammasak/nixos-config", None)
         .unwrap();
+    let mut queued = ShipEvent::at(ShipStage::ReviewQueued);
+    queued.pr = Some(1149);
+    queued.head = Some(HEAD.to_owned());
+    queued.round = Some(2);
     step(
         &mut s,
         &merged,
         ShipState::Running,
         ShipState::ReviewQueued,
-        &ShipEvent::at(ShipStage::ReviewQueued),
+        &queued,
         &[],
     );
     pg.sql()
         .execute("UPDATE ship_events SET at = now() - interval '90 seconds' WHERE stage = 'review_queued'", &[])
         .unwrap();
+    let other_head = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
+    pg.sql()
+        .execute(
+            "INSERT INTO ship_events (task_id, stage, pr, head, round, dry_run, wait_ms, at) \
+             VALUES ($1, 'review_queued', 1149, $2, 2, false, 0, now() - interval '30 seconds')",
+            &[&merged, &other_head],
+        )
+        .unwrap();
+    let mut started = ShipEvent::at(ShipStage::ReviewStarted);
+    started.pr = Some(1149);
+    started.head = Some(HEAD.to_owned());
+    started.round = Some(2);
     step(
         &mut s,
         &merged,
         ShipState::ReviewQueued,
         ShipState::Reviewing,
-        &ShipEvent::at(ShipStage::ReviewStarted),
+        &started,
         &[],
     );
     let mut done = ShipEvent::at(ShipStage::Merged);
@@ -304,6 +320,27 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         &dry,
         &[],
     );
+    pg.sql()
+        .execute(
+            "INSERT INTO ship_events (task_id, stage, pr, head, round, dry_run, wait_ms, at) \
+             VALUES ($1, 'review_queued', 1149, $2, 1, true, 0, now() - interval '20 minutes'), \
+                    ($1, 'review_started', 1149, $2, 1, true, 0, now())",
+            &[&broken, &HEAD],
+        )
+        .unwrap();
+    pg.sql()
+        .execute(
+            "UPDATE ship_tasks SET round = 9 WHERE task_id = $1",
+            &[&merged],
+        )
+        .unwrap();
+    pg.sql()
+        .execute(
+            "INSERT INTO ship_events (task_id, stage, pr, head, round, dry_run, wait_ms) \
+             VALUES ($1, 'merged', 1149, $2, 8, true, 0)",
+            &[&broken, &HEAD],
+        )
+        .unwrap();
     let out = s.ship_metrics().unwrap();
     assert_eq!(
         value(
@@ -326,17 +363,20 @@ fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
         ),
         0.0
     );
-    assert_eq!(value(&out, "exec_pool_ship_review_wait_seconds_count"), 1.0);
-    let wait = value(&out, "exec_pool_ship_review_wait_seconds_sum");
+    assert!(out.contains("# TYPE exec_pool_ship_review_wait_24h_count gauge\n"));
+    assert!(out.contains("# TYPE exec_pool_ship_merged_rounds_7d_bucket gauge\n"));
+    assert_eq!(value(&out, "exec_pool_ship_review_wait_24h_count"), 1.0);
+    let wait = value(&out, "exec_pool_ship_review_wait_24h_sum_seconds");
     assert!((90.0..120.0).contains(&wait), "{wait}");
-    assert!((value(&out, "exec_pool_ship_review_wait_max_seconds") - wait).abs() < 1e-6);
-    assert_eq!(value(&out, "exec_pool_ship_rounds_bucket{le=\"1\"}"), 0.0);
-    assert_eq!(value(&out, "exec_pool_ship_rounds_bucket{le=\"2\"}"), 1.0);
+    assert!((value(&out, "exec_pool_ship_review_wait_24h_max_seconds") - wait).abs() < 1e-6);
+    assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_bucket{le=\"1\"}"), 0.0);
+    assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_bucket{le=\"2\"}"), 1.0);
     assert_eq!(
-        value(&out, "exec_pool_ship_rounds_bucket{le=\"+Inf\"}"),
+        value(&out, "exec_pool_ship_merged_rounds_7d_bucket{le=\"+Inf\"}"),
         1.0
     );
-    assert_eq!(value(&out, "exec_pool_ship_rounds_sum"), 2.0);
+    assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_sum"), 2.0);
+    assert_eq!(value(&out, "exec_pool_ship_merged_rounds_7d_count"), 1.0);
     assert_eq!(
         value(&out, "exec_pool_ship_exceptions_open{reason=\"ci_red\"}"),
         1.0
@@ -397,5 +437,5 @@ fn ten_thousand_events_render_in_under_a_second() {
         })
         .sum();
     assert_eq!(total, 10000.0);
-    assert!(value(&out, "exec_pool_ship_review_wait_seconds_count") > 0.0);
+    assert!(value(&out, "exec_pool_ship_review_wait_24h_count") > 0.0);
 }
