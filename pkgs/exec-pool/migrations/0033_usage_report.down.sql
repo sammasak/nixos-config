@@ -1,2 +1,2 @@
-DROP VIEW session_usage_events;
-DROP VIEW session_usage_turns;
+DROP VIEW IF EXISTS session_usage_events;
+DROP VIEW IF EXISTS session_usage_turns;

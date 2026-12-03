@@ -267,6 +267,26 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
 }
 
 #[test]
+fn migration_down_from_schema_32_tolerates_absent_usage_views() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    pg.sql()
+        .batch_execute(
+            "DROP VIEW session_usage_events; DROP VIEW session_usage_turns; \
+             DELETE FROM schema_migrations WHERE version = 33",
+        )
+        .unwrap();
+
+    store.migrate_down().unwrap();
+    let version = pg
+        .sql()
+        .query_one("SELECT to_regclass('schema_migrations') IS NOT NULL", &[])
+        .unwrap()
+        .get::<_, bool>(0);
+    assert!(!version);
+}
+
+#[test]
 fn a_database_that_took_0008_before_0007_takes_0007_and_its_floor() {
     let pg = Pg::new();
     let mut s = pg.migrated();

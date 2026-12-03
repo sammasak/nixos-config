@@ -20,6 +20,11 @@ pub struct Window {
 
 impl Window {
     /// Parses RFC 3339 bounds and enforces a positive window no longer than 31 days.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either bound is invalid RFC 3339, the bounds are
+    /// unordered, or the window is longer than 31 days.
     pub fn parse(since: &str, until: &str) -> Result<Self, String> {
         let since = since
             .parse::<Timestamp>()
@@ -37,10 +42,12 @@ impl Window {
         Ok(Self { since, until })
     }
 
+    #[must_use]
     pub fn since_text(&self) -> String {
         self.since.to_string()
     }
 
+    #[must_use]
     pub fn until_text(&self) -> String {
         self.until.to_string()
     }
@@ -125,7 +132,7 @@ mod tests {
         });
         let mut second_event = event.clone();
         second_event["event_id"] = json!(2);
-        let output = report(&window, vec![turn.clone()], vec![event, second_event]);
+        let output = report(&window, vec![turn], vec![event, second_event]);
         assert_eq!(output["totals"]["turns"], 1);
         assert_eq!(output["totals"]["failed_events"], 2);
         assert_eq!(output["sessions"][0]["turns"].as_array().unwrap().len(), 1);
@@ -252,17 +259,26 @@ struct Session {
     totals: Totals,
 }
 
+#[must_use]
 pub fn report(window: &Window, turn_rows: Vec<Value>, event_rows: Vec<Value>) -> Value {
     let mut sessions: BTreeMap<String, Session> = BTreeMap::new();
     for turn in turn_rows {
-        let task = turn["task"].as_str().unwrap_or_default().to_owned();
+        let task = turn
+            .get("task")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let session = sessions.entry(task).or_default();
         session.totals.add_turn(&turn);
         session.metadata = metadata(&turn);
         session.turns.push(turn);
     }
     for event in event_rows {
-        let task = event["task"].as_str().unwrap_or_default().to_owned();
+        let task = event
+            .get("task")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let session = sessions.entry(task).or_default();
         session.totals.add_event(&event);
         session.metadata = metadata(&event);
@@ -270,22 +286,22 @@ pub fn report(window: &Window, turn_rows: Vec<Value>, event_rows: Vec<Value>) ->
     }
     let mut totals = Totals::default();
     let sessions = sessions
-        .into_iter()
-        .map(|(_, mut session)| {
+        .into_values()
+        .map(|mut session| {
             session.turns.sort_by_key(turn_order);
             session.events.sort_by_key(event_order);
             merge_totals(&mut totals, &session.totals);
             json!({
-                "task": session.metadata["task"],
-                "attempt": session.metadata["attempt"],
-                "repo": session.metadata["repo"],
-                "agent": session.metadata["agent"],
-                "session": session.metadata["session"],
-                "status": session.metadata["status"],
-                "tries": session.metadata["tries"],
-                "latest_branch": session.metadata["latest_branch"],
-                "latest_head": session.metadata["latest_head"],
-                "requested_model": session.metadata["requested_model"],
+                "task": field(&session.metadata, "task"),
+                "attempt": field(&session.metadata, "attempt"),
+                "repo": field(&session.metadata, "repo"),
+                "agent": field(&session.metadata, "agent"),
+                "session": field(&session.metadata, "session"),
+                "status": field(&session.metadata, "status"),
+                "tries": field(&session.metadata, "tries"),
+                "latest_branch": field(&session.metadata, "latest_branch"),
+                "latest_head": field(&session.metadata, "latest_head"),
+                "requested_model": field(&session.metadata, "requested_model"),
                 "provider": null,
                 "totals": session.totals.json(),
                 "turns": session.turns,
@@ -304,32 +320,58 @@ pub fn report(window: &Window, turn_rows: Vec<Value>, event_rows: Vec<Value>) ->
 
 fn metadata(row: &Value) -> Value {
     json!({
-        "task": row["task"],
-        "attempt": row["attempt"],
-        "repo": row["repo"],
-        "agent": row["agent"],
-        "session": row["session"],
-        "status": row["status"],
-        "tries": row["tries"],
-        "latest_branch": row["latest_branch"],
-        "latest_head": row["latest_head"],
-        "requested_model": row["requested_model"]
+        "task": field(row, "task"),
+        "attempt": field(row, "attempt"),
+        "repo": field(row, "repo"),
+        "agent": field(row, "agent"),
+        "session": field(row, "session"),
+        "status": field(row, "status"),
+        "tries": field(row, "tries"),
+        "latest_branch": field(row, "latest_branch"),
+        "latest_head": field(row, "latest_head"),
+        "requested_model": field(row, "requested_model")
     })
+}
+
+fn field<'a>(row: &'a Value, key: &str) -> &'a Value {
+    row.get(key).unwrap_or(&Value::Null)
 }
 
 fn turn_order(value: &Value) -> (String, String, u64) {
     (
-        value["parked_at"].as_str().unwrap_or_default().to_owned(),
-        value["task"].as_str().unwrap_or_default().to_owned(),
-        value["lease_epoch"].as_u64().unwrap_or_default(),
+        value
+            .get("parked_at")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        value
+            .get("task")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        value
+            .get("lease_epoch")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
     )
 }
 
 fn event_order(value: &Value) -> (String, String, u64) {
     (
-        value["at"].as_str().unwrap_or_default().to_owned(),
-        value["task"].as_str().unwrap_or_default().to_owned(),
-        value["event_id"].as_u64().unwrap_or_default(),
+        value
+            .get("at")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        value
+            .get("task")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        value
+            .get("event_id")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
     )
 }
 
