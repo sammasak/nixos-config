@@ -1,4 +1,4 @@
-"""Fixture tests for modules/homelab/sqlite-backup.py: usage: test-sqlite-backup.py SCRIPT"""
+"""Fixture tests for modules/homelab/sqlite-backup.py: usage: test-sqlite-backup.py SCRIPT TABLES FLOOR_TABLES"""
 import os
 import shutil
 import sqlite3
@@ -55,7 +55,7 @@ class SqliteBackup(unittest.TestCase):
     def run_backup(self, tables="chat,user", floor_tables=None, dirs=True, wrap=()):
         return subprocess.run(
             [sys.executable, "-I", *wrap, SCRIPT, "--name", "open-webui", "--tables", tables,
-             *(["--floor-tables", floor_tables] if floor_tables else []),
+             *(["--floor-tables", floor_tables] if floor_tables is not None else []),
              *(["--dir", self.uploads] if dirs else []), self.db, self.dest],
             capture_output=True, text=True,
         )
@@ -279,6 +279,15 @@ class SqliteBackup(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("under half the 10", r.stderr)
         self.assertEqual(self.snapshot(), before)
+
+    def test_floor_tables_must_be_nonempty_subset_of_tables(self):
+        empty = self.run_backup(floor_tables="")
+        self.assertNotEqual(empty.returncode, 0)
+        self.assertIn("--floor-tables names no table", empty.stderr)
+
+        unknown = self.run_backup(floor_tables="missing")
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertIn("tables absent from --tables: missing", unknown.stderr)
 
     def test_hard_link_is_archived(self):
         os.link(f"{self.uploads}/a.txt", f"{self.uploads}/c.txt")

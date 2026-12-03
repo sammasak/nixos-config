@@ -1,1 +1,2 @@
-scripts/test-sqlite-backup.py	python-test	258	#1195	when ADR-0045 backup fixtures are split by service
+modules/homelab/sqlite-backup.py	python	115	#1195	when floor-table CLI validation is extracted
+scripts/test-sqlite-backup.py	python-test	265	#1195	when ADR-0045 backup fixtures are split by service

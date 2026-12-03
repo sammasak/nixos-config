@@ -135,8 +135,22 @@ def main():
     parser.add_argument("db")
     parser.add_argument("dest")
     args = parser.parse_args()
+    if args.floor_tables is not None:
+        if not args.floor_tables:
+            parser.error("--floor-tables names no table")
+        unknown = set(args.floor_tables) - set(args.tables)
+        if unknown:
+            parser.error(f"--floor-tables names tables absent from --tables: {','.join(sorted(unknown))}")
     with tempfile.TemporaryDirectory() as scratch:
-        backup(args.name, args.tables, args.floor_tables or args.tables, args.dirs, args.db, args.dest, scratch)
+        backup(
+            args.name,
+            args.tables,
+            args.tables if args.floor_tables is None else args.floor_tables,
+            args.dirs,
+            args.db,
+            args.dest,
+            scratch,
+        )
 
 
 if __name__ == "__main__":
