@@ -695,6 +695,16 @@ let
     nix build --no-link -L .#exec-pool
   '';
 
+  execPoolQuotaTest =
+    gate "exec-pool-quota-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        python3 scripts/test-exec-pool-quota.py
+      '';
+
   # In nixos:qa's tests (about 110 s on asus, its on-demand gate-step record, 18 Nov) and on demand. Not named test-*:
   # a docs-only push that edits a host table it reads would run it, and docs-only pushes run on lenovo, which it refuses.
   seventhHostTest =
@@ -1332,6 +1342,7 @@ let
     fleetEndpointsTest
     fleetContractTest
     execPoolTest
+    execPoolQuotaTest
     seventhHostTest
     caddyEdgeTest
     codexEgressTest
@@ -2073,6 +2084,8 @@ in
       task "No file but fleet.nix names the ntfy or Loki port; every host's firewall admits each sam.fleet listener from its callers alone and opens nothing else, no service the probe reads binds off its listener's port; lenovo's machines and jump hosts are hosts.nix's runtime hosts (seeded: an open port, an upstream openFirewall, a stray rule, a trusted interface, a host removed)" fleetContractTest;
     "nixos:exec-pool-test" =
       task "pkgs/exec-pool, the execution pool contract (#649) and queue (#651): versioned records reject an unknown schema, capability, path or field; the state machine rejects a stale epoch and an illegal transition, reconciles an expired lease and bounds retries; against throwaway PostgreSQL clusters, two claimers get one lease, the database refuses a stale write (seeded: the fence dropped), an expired running attempt waits for an operator, and an outage is reported; the exec-pool-queue CLI logs one JSON line per state change and its metrics carry no id and read absent, not zero, without the database; clippy and rustfmt clean" execPoolTest;
+    "nixos:exec-pool-quota-test" =
+      task "Declarative shared-account quota policy: unknown budgets stay null, provider allowances and operator token proxies keep distinct units, percentage metadata never becomes an allowance, routes default unqualified for low risk, and the queue-role installer is ordered after migrations and before its consumers" execPoolQuotaTest;
     "nixos:seventh-host-test" =
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =

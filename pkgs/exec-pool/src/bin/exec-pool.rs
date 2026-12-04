@@ -6,7 +6,7 @@
 //! database unavailable; `wait` adds 124, not settled by its timeout.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+use std::io::{self, Read as _};
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ const DB: &str = "host=/run/postgresql dbname=exec_pool user=exec_pool_submit";
 const REPOS: &str = "/etc/exec-pool/repos";
 const USAGE: &str = "usage: exec-pool COMMAND
   submit --agent claude|codex|pi --repo URL --rev REV --workdir PATH --prompt TEXT|--prompt-file FILE [--model M]
-        [--key K] [--priority N] [--requires NAME]...
+        [--key K] [--priority N] [--requires NAME]... [--quota-file FILE]
         prints the task id. The checkout of REV at URL is cloned into the slot and the agent runs in PATH, relative
         to it, and is refused unless it is in the pool's repository list (homelab.execPool.repos, /etc/exec-pool/repos). FILE - reads the prompt from stdin, which no shell re-splits (an ssh command line). K is the idempotency key, by default derived from the rest: the same submission again is the same
         task, so give a new --key to run it once more. N, -100 to 100 (0), orders the claim: higher first, and a
@@ -72,6 +72,7 @@ const USAGE: &str = "usage: exec-pool COMMAND
   usage-report --since RFC3339 --until RFC3339
                     private JSON for the half-open UTC window (at most 31 days): turn usage and lifecycle events,
                     with task and repository identifiers for later evidence joins; it does not verify delivery
+  quota-status     declarative policy and admission accounting, without prompts
   cancel ID         cancels a task you submitted: a queued one, or one in needs_review, at once; a running one is
                     stopped by its runner within seconds and settles cancelled (follow it with wait). Prints the
                     attempt and its status after
@@ -224,6 +225,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "key",
             "priority",
             "requires",
+            "quota-file",
         ],
         0,
     )?;
@@ -244,6 +246,12 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     let (repo, rev, workdir) = (args.get("repo")?, args.get("rev")?, args.get("workdir")?);
     let prompt = &prompt(args)?;
     let model = args.opt("model");
+    let quota = task_quota(args)?;
+    if quota.is_some() && model.is_none() {
+        return Err(Fail::Usage(
+            "--quota-file requires an explicit --model".to_owned(),
+        ));
+    }
     let requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
     if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
         return Err(Fail::Usage(format!(
@@ -253,24 +261,13 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     if requires.len() > MAX_REQUIRES {
         return Err(Fail::Usage(format!("at most {MAX_REQUIRES} --requires")));
     }
-    let key = args.opt("key").map_or_else(
-        || {
-            // a task with no requirement keeps the key it had before --requires
-            let what = if requires.is_empty() {
-                json!([agent, repo, rev, workdir, prompt, model])
-            } else {
-                json!([agent, repo, rev, workdir, prompt, model, requires])
-            };
-            // a session and a one-shot task of the same flags are two tasks
-            let what = if session {
-                json!(["session", what])
-            } else {
-                what
-            };
-            format!("cli:{:016x}", fnv1a(what.to_string().as_bytes()))
-        },
-        str::to_owned,
-    );
+    // a task with no requirement keeps the key it had before --requires
+    let identity = if requires.is_empty() {
+        json!([agent, repo, rev, workdir, prompt, model])
+    } else {
+        json!([agent, repo, rev, workdir, prompt, model, requires])
+    };
+    let key = task_key(args, identity, quota.as_ref(), session);
     let task = TaskSpec {
         schema_version: SchemaVersion::CURRENT,
         id: "cli".to_owned(),
@@ -294,11 +291,52 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
         // an agent's effects are not known to be safe to replay
         retry: RetryPolicy { max_attempts: 1 },
         pins: Pins::default(),
+        quota,
     };
     task.validate(&task.capabilities)
         .map_err(|e| Fail::Usage(e.to_string()))?;
     exec_pool::agent::argv(&task).map_err(|e| Fail::Usage(e.to_string()))?;
     Ok(task)
+}
+
+fn task_key(
+    args: &Args,
+    identity: Value,
+    quota: Option<&exec_pool::quota::TaskQuota>,
+    session: bool,
+) -> String {
+    args.opt("key").map_or_else(
+        || {
+            let identity = match quota {
+                Some(quota) => json!([identity, quota]),
+                None => identity,
+            };
+            // a session and a one-shot task of the same flags are two tasks
+            let identity = if session {
+                json!(["session", identity])
+            } else {
+                identity
+            };
+            format!("cli:{:016x}", fnv1a(identity.to_string().as_bytes()))
+        },
+        str::to_owned,
+    )
+}
+
+fn task_quota(args: &Args) -> Result<Option<exec_pool::quota::TaskQuota>, Fail> {
+    let Some(path) = args.opt("quota-file") else {
+        return Ok(None);
+    };
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(16_385).read_to_string(&mut text))
+        .map_err(|e| Fail::Usage(format!("--quota-file: {e}")))?;
+    if text.len() > 16_384 {
+        return Err(Fail::Usage("--quota-file exceeds 16 KiB".to_owned()));
+    }
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| Fail::Usage(format!("--quota-file: {e}")))
 }
 
 /// What `submit_task` takes (`0028_requires.up.sql`): at most 8 names of `[a-z][a-z0-9-]{0,31}`.
@@ -331,29 +369,32 @@ fn read_prompt(file: &str) -> Result<String, Fail> {
     read.map_err(|e| Fail::Usage(format!("--prompt-file {file}: {e}")))
 }
 
+fn submit(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
+    let task = task_spec(cmd, args)?;
+    if let Some(list) = repo_list()? {
+        listed(&task.source.repo, &list).map_err(Fail::Usage)?;
+    }
+    let priority = args.opt("priority").map_or(Ok(0), |n| {
+        n.parse::<i32>()
+            .ok()
+            .filter(|n| (-100..=100).contains(n))
+            .ok_or_else(|| Fail::Usage("--priority must be -100 to 100".to_owned()))
+    })?;
+    let (id, duplicate) = if cmd == "start" {
+        store.start_session(&task, priority)?
+    } else {
+        store.submit_task(&task, priority)?
+    };
+    if duplicate {
+        eprintln!("exec-pool: already submitted under its key; see exec-pool status {id}");
+    }
+    println!("{id}");
+    Ok(())
+}
+
 fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
     match cmd {
-        "submit" | "start" => {
-            let task = task_spec(cmd, args)?;
-            if let Some(list) = repo_list()? {
-                listed(&task.source.repo, &list).map_err(Fail::Usage)?;
-            }
-            let priority = args.opt("priority").map_or(Ok(0), |n| {
-                n.parse::<i32>()
-                    .ok()
-                    .filter(|n| (-100..=100).contains(n))
-                    .ok_or_else(|| Fail::Usage("--priority must be -100 to 100".to_owned()))
-            })?;
-            let (id, duplicate) = if cmd == "start" {
-                store.start_session(&task, priority)?
-            } else {
-                store.submit_task(&task, priority)?
-            };
-            if duplicate {
-                eprintln!("exec-pool: already submitted under its key; see exec-pool status {id}");
-            }
-            println!("{id}");
-        }
+        "submit" | "start" => submit(cmd, args, store)?,
         "status" => {
             args.only("status", &[], 1)?;
             match args.positional.first() {
@@ -420,6 +461,10 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
         }
         "usage-report" => {
             usage_report(args, store)?;
+        }
+        "quota-status" => {
+            args.only("quota-status", &[], 0)?;
+            println!("{}", store.quota_status()?);
         }
         "cancel" => {
             args.only("cancel", &[], 1)?;
@@ -1390,6 +1435,39 @@ mod tests {
             Fail::Queue(e) => e.to_string(),
             Fail::TimedOut(v) => v.to_string(),
         })
+    }
+
+    #[test]
+    fn quota_assignments_are_explicit_bounded_and_part_of_the_submission_key() {
+        let file =
+            std::env::temp_dir().join(format!("exec-pool-quota-cli-{}.json", std::process::id()));
+        let filename = file.to_str().unwrap();
+        let mut flags = BASE.to_vec();
+        flags.extend(["--quota-file", filename]);
+        std::fs::write(
+            &file,
+            r#"{"account":"shared","class":"implementation","estimatedTokens":100}"#,
+        )
+        .unwrap();
+        assert!(spec(&flags).unwrap_err().contains("explicit --model"));
+        flags.extend(["--model", "sonnet"]);
+        let first = spec(&flags).unwrap();
+        let assignment = first.quota.as_ref().unwrap();
+        assert_eq!(assignment.account, "shared");
+        assert_eq!(assignment.round, 1);
+        assert_eq!(assignment.risk, None);
+        assert_eq!(spec(&flags).unwrap().idempotency_key, first.idempotency_key);
+        std::fs::write(
+            &file,
+            r#"{"account":"shared","class":"implementation","estimatedTokens":101}"#,
+        )
+        .unwrap();
+        assert_ne!(spec(&flags).unwrap().idempotency_key, first.idempotency_key);
+        std::fs::write(&file, r#"{"account":"shared","class":"implementation","estimatedTokens":100,"apiKey":"forbidden"}"#).unwrap();
+        assert!(spec(&flags).unwrap_err().contains("unknown field"));
+        std::fs::write(&file, " ".repeat(16_385)).unwrap();
+        assert!(spec(&flags).unwrap_err().contains("16 KiB"));
+        std::fs::remove_file(file).unwrap();
     }
 
     const BASE: [&str; 10] = [

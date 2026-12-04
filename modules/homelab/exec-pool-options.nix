@@ -6,6 +6,8 @@ let
   fleetHost = config.sam.fleet.hosts.${config.networking.hostName} or { };
 in
 {
+  imports = [ ./exec-pool-quota.nix ];
+
   options.homelab.execPool = {
     enable = lib.mkEnableOption "the execution pool on this host: its slots, and the roles it takes";
     roles = mkOption {
