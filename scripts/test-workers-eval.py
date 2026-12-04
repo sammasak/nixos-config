@@ -2137,10 +2137,11 @@ def check_submitter():
     ident = [l for l in got.get("ident", []) if isinstance(l, str)]
     # its TCP rules are msi's and lenovo's runners', held by exec-pool-db-check
     check([l for l in hba if not l.startswith("host ")] == ["local all postgres peer", "local exec_pool exec_pool peer", "local authentik authentik peer",
+                  "local exec_pool exec_pool_shipper peer map=exec_pool_shipper",
                   "local exec_pool exec_pool_submit peer map=exec_pool_submit"]
           and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner", "exec_pool_runner"]
           and "postgresql-setup.service" in got.get("migrate", [])
-          and ident == ["exec_pool_submit lukas exec_pool_submit"]
+          and ident == ["exec_pool_shipper exec-pool-shipper exec_pool_shipper", "exec_pool_submit lukas exec_pool_submit"]
           and {"name": "exec_pool_submit", "own": False} in got.get("users", []) and got.get("failed") == [] and got.get("cli") is True,
           f"acer admits lukas to exec_pool as exec_pool_submit by peer map only, the role owns nothing, and exec-pool is installed ({ {k: got.get(k) for k in ('ident', 'users', 'failed', 'cli', 'migrate')} if got else out.stderr.strip()[-300:]}, {hba})")
 
@@ -2164,7 +2165,7 @@ in { inherit (s.serviceConfig) User LoadCredential PrivateNetwork ExecStart;
 
 SHIPPER = r"""
 let
-  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.shipper.enable = true; } ]; }).config;
+  c = (builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.config;
   u = c.systemd.services.exec-pool-shipper;
   pg = c.services.postgresql;
   lines = s: builtins.filter (l: builtins.isString l && builtins.match ".*exec.pool.shipper.*" l != null) (builtins.split "\n" s);
@@ -2176,7 +2177,7 @@ in {
   hba = lines pg.authentication;
   ident = lines pg.identMap;
   config = builtins.fromJSON (builtins.readFile u.environment.EXEC_POOL_SHIPPER_CONFIG);
-  off = (builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.config.services.postgresql.ensureUsers;
+  off = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ ({ lib, ... }: { homelab.execPool.shipper.enable = lib.mkForce false; }) ]; }).config.services.postgresql.ensureUsers;
 }
 """
 
