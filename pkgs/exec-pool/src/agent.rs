@@ -220,8 +220,8 @@ pub fn session_argv(
 
 /// A standalone interactive Codex turn in the slot's Herdr pane, with an optional exact native-session resume.
 ///
-/// This adapter intentionally has no queue admission path yet: the Codex CLI owns its UUID, while the queue stores
-/// only the bounded native state paired with that UUID. No prompt is an argument because Herdr sends turn input.
+/// Queue admission uses the native-state protocol: the Codex CLI owns its UUID, while the queue stores
+/// bounded state paired with that UUID. No prompt is an argument because Herdr sends turn input.
 ///
 /// # Errors
 /// [`Error::NoSession`] for any agent but Codex, [`Error::SessionId`] for a non-canonical lowercase UUID, or what

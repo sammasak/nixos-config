@@ -252,13 +252,7 @@ impl Tracker {
             || !self.agent_calls.is_empty()
             || !self.child_threads.is_empty()
             || self.unknown_tool_active;
-        let complete = self.completed
-            && self.active_turns.is_empty()
-            && self.function_calls.is_empty()
-            && self.background_sessions.is_empty()
-            && self.agent_calls.is_empty()
-            && self.child_threads.is_empty()
-            && !self.unknown_tool_active;
+        let complete = self.completed && !active;
         let terminal = self.terminal_event && !active;
         Observation {
             delivered: self.delivered,
