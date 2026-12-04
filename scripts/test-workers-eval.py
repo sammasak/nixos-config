@@ -1503,8 +1503,14 @@ in { acer = host "acer-swift" 3; msi = host "msi-ms7758" 4; named = of named "t"
 DOCK_OPTIONS = ('{ services.devEnvironments = { instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; '
                 'dock = { socket = "/run/s.sock"; agent = "zed"; }; }; }')
 DOCK_WHAT = r"""
-let c = sys.config; parked = (sys.extendModules { modules = [ { services.devEnvironments.parkedSessions = true; } ]; }).config; in {
-  turn = (builtins.head (builtins.filter (p: (p.name or "") == "dev-env-ok") c.environment.systemPackages)).text;
+let
+  c = sys.config;
+  script = c: (builtins.head (builtins.filter (p: (p.name or "") == "dev-env-ok") c.environment.systemPackages)).text;
+  codex = (sys.extendModules { modules = [ { services.devEnvironments.instances.ok.headlessAgents = [ "codex" ]; } ]; }).config;
+  parked = (sys.extendModules { modules = [ { services.devEnvironments.parkedSessions = true; } ]; }).config;
+in {
+  turn = script c;
+  native = script codex;
   gcroots = c.systemd.services.dev-environments-gcroots.script;
   parked = parked.systemd.services.dev-environments-gcroots.script;
 }
@@ -1514,9 +1520,28 @@ let c = sys.config; parked = (sys.extendModules { modules = [ { services.devEnvi
 def check_dock_options():
     out = nix_eval(DOCK_OPTIONS, DOCK_WHAT)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
-    turn = re.search(r"^ *turn\)\n *(exec .*)$", got.get("turn", ""), re.M)
-    check(turn is not None and turn.group(1).startswith("exec -a zed ssh ") and "/bin/dtach -a /run/s.sock -E" in turn.group(1),
-          f"a docked instance's turn attaches to dock.socket under dock.agent's name ({turn and turn.group(1) or out.stderr.strip()[-300:]})")
+    check(out.returncode == 0, f"the standalone core evaluates a dock, with default and explicit headless agents ({out.stderr.strip()[-300:]})")
+    if out.returncode == 0:
+        with tempfile.TemporaryDirectory() as d:
+            for field in ("turn", "native"):
+                script = pathlib.Path(d, field)
+                script.write_text(got[field])
+                for args, agent in (([], "zed"), (["zed"], "zed"), (["claude"], "claude"), (["codex"], "codex"),
+                                    (["other"], None), (["codex; exit 0"], None), (["$(printf codex)"], None), ([""], None)):
+                    run = subprocess.run([shutil.which("bash"), "--noprofile", "--norc", "-c",
+                                          'exec() { printf \'%s\\0\' "$@"; }; script=$1; shift; source "$script" "$@"',
+                                          "dock-test", str(script), "turn", *args], capture_output=True, text=True)
+                    argv = run.stdout.split("\0")[:-1]
+                    allowed = agent is not None and (agent != "codex" or field == "native")
+                    if allowed:
+                        ok = (run.returncode == 0 and argv[:4] == ["-a", agent, "ssh", "-tt"]
+                              and argv[4:8] == ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30"]
+                              and re.fullmatch(r"alice@10[.]233[.][0-9]+[.]2", argv[-2]) is not None
+                              and re.fullmatch(r"/nix/store/[^/]+/bin/dtach -a /run/s.sock -E -z -r winch", argv[-1]) is not None)
+                    else:
+                        reason = "Codex is not configured" if agent == "codex" else "usage:"
+                        ok = run.returncode == 2 and not argv and reason in run.stderr
+                    check(ok, f"dock {field} turn {args!r}: {'attaches as ' + agent if allowed else 'rejects without exec'} ({run.returncode}, {argv}, {run.stderr.strip()})")
     off = got.get("gcroots", "")
     check('for home in "$s"/dock/*/cur/work; do' in off and "dev-env-sessions/dock/*" in off and "/tree/work" not in off and "k=parked/" not in off
           and 'for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do' in got.get("parked", "")

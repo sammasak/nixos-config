@@ -647,6 +647,17 @@ let
         default = "claude";
         description = "One of `agents`, or `none` for a shell.";
       };
+      headlessAgents = mkOption {
+        type = types.listOf (
+          types.enum [
+            "claude"
+            "codex"
+            "pi"
+          ]
+        );
+        default = [ ];
+        description = "Agents something other than the session surface starts in the instance, beside `agent`: each gets the egress route an instance with that `agent` does, and no session.";
+      };
       model = mkOption {
         type = types.nullOr (types.strMatching "[][A-Za-z0-9._:-]+");
         default = null;
