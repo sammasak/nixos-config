@@ -33,13 +33,34 @@ let
   timestamp = types.strMatching "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})";
   limits = types.submodule {
     options = {
-      maxTokensPerClass = mkOption { type = types.ints.positive; };
-      maxTokensPerTask = mkOption { type = types.ints.positive; };
-      maxTokensPerTurn = mkOption { type = types.ints.positive; };
-      maxTokensPerRound = mkOption { type = types.ints.positive; };
-      maxConcurrency = mkOption { type = types.ints.between 1 4294967295; };
-      maxTurns = mkOption { type = types.ints.between 1 4294967295; };
-      maxRounds = mkOption { type = types.ints.between 1 4294967295; };
+      maxTokensPerClass = mkOption {
+        type = types.ints.positive;
+        description = "Maximum cumulative charged and reserved tokens for this risk class in one account window.";
+      };
+      maxTokensPerTask = mkOption {
+        type = types.ints.positive;
+        description = "Maximum cumulative charged and reserved tokens for one task in this risk class.";
+      };
+      maxTokensPerTurn = mkOption {
+        type = types.ints.positive;
+        description = "Maximum cumulative charged and reserved tokens for one turn in this risk class.";
+      };
+      maxTokensPerRound = mkOption {
+        type = types.ints.positive;
+        description = "Maximum cumulative charged and reserved tokens for one round in this risk class.";
+      };
+      maxConcurrency = mkOption {
+        type = types.ints.between 1 4294967295;
+        description = "Maximum simultaneous admitted tasks in this risk class for one account.";
+      };
+      maxTurns = mkOption {
+        type = types.ints.between 1 4294967295;
+        description = "Maximum number of turns admitted for one task in this risk class.";
+      };
+      maxRounds = mkOption {
+        type = types.ints.between 1 4294967295;
+        description = "Maximum number of rounds admitted for one task in this risk class.";
+      };
     };
   };
   budget = types.nullOr (
@@ -59,29 +80,51 @@ let
             "operatorBudget"
             "observationOnly"
           ];
+          description = "Origin of the budget record: supported provider allowance, explicit operator estimate, or observations without an allowance.";
         };
-        provenance = mkOption { type = types.strMatching "[^[:space:]].{0,255}"; };
+        provenance = mkOption {
+          type = types.strMatching "[^[:space:]].{0,255}";
+          description = "Short source or reasoning record for this budget, retained with policy history.";
+        };
         allowance = mkOption {
           type = types.nullOr types.ints.positive;
           default = null;
           description = "Absolute units only. A CLI usage percentage is metadata and must never be converted into this allowance.";
         };
-        resetPeriodSecs = mkOption { type = types.ints.positive; };
-        resetTimezone = mkOption { type = types.strMatching "[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*"; };
-        validFrom = mkOption { type = timestamp; };
-        resetAt = mkOption { type = timestamp; };
-        observedAt = mkOption { type = timestamp; };
+        resetPeriodSecs = mkOption {
+          type = types.ints.positive;
+          description = "Length of the provider or operator budget window in seconds.";
+        };
+        resetTimezone = mkOption {
+          type = types.strMatching "[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*";
+          description = "Timezone used to interpret the budget window and its reset.";
+        };
+        validFrom = mkOption {
+          type = timestamp;
+          description = "Start of the window for which this budget observation or allowance is valid.";
+        };
+        resetAt = mkOption {
+          type = timestamp;
+          description = "Recorded reset time for the budget window; passage of time alone does not replenish it.";
+        };
+        observedAt = mkOption {
+          type = timestamp;
+          description = "Time the allowance and usage metadata were observed.";
+        };
         usagePercent = mkOption {
           type = types.nullOr (types.ints.between 0 100);
           default = null;
+          description = "Provider-reported usage percentage, retained as metadata and never converted into an allowance.";
         };
         exhausted = mkOption {
           type = types.bool;
           default = false;
+          description = "Whether the source explicitly reported that the budget is exhausted.";
         };
         resetConfirmed = mkOption {
           type = types.bool;
           default = false;
+          description = "Whether an operator or supported source explicitly confirmed the recorded reset.";
         };
       };
     }
@@ -95,13 +138,20 @@ let
       budget = mkOption {
         type = budget;
         default = null;
+        description = "Current budget record; null or an unknown allowance keeps admission parked when enforcement is enabled.";
       };
-      maxConcurrency = mkOption { type = types.ints.between 1 4294967295; };
+      maxConcurrency = mkOption {
+        type = types.ints.between 1 4294967295;
+        description = "Maximum simultaneous admitted tasks using this shared account.";
+      };
     };
   };
   route = types.submodule {
     options = {
-      account = mkOption { type = types.strMatching "[A-Za-z0-9][A-Za-z0-9._-]{0,63}"; };
+      account = mkOption {
+        type = types.strMatching "[A-Za-z0-9][A-Za-z0-9._-]{0,63}";
+        description = "Configured shared-account key used for quota admission.";
+      };
       agent = mkOption {
         type = types.enum [
           "claude"
@@ -109,8 +159,12 @@ let
           "pi"
           "none"
         ];
+        description = "Agent identity this explicitly qualified model route permits.";
       };
-      model = mkOption { type = types.strMatching "[^[:space:]].{0,127}"; };
+      model = mkOption {
+        type = types.strMatching "[^[:space:]].{0,127}";
+        description = "Exact model name associated with this route; aliases are not used to infer an account.";
+      };
       qualified = mkOption {
         type = types.bool;
         default = false;
@@ -128,8 +182,14 @@ let
   };
   class = types.submodule {
     options = {
-      lowRisk = mkOption { type = limits; };
-      highRisk = mkOption { type = limits; };
+      lowRisk = mkOption {
+        type = limits;
+        description = "Admission limits for tasks explicitly classified as low risk.";
+      };
+      highRisk = mkOption {
+        type = limits;
+        description = "Admission limits for high-risk and unknown-risk tasks.";
+      };
     };
   };
 in
@@ -148,6 +208,7 @@ in
     observationMaxAgeSecs = mkOption {
       type = types.ints.positive;
       default = 3600;
+      description = "Maximum age in seconds for a budget observation to be considered fresh for admission.";
     };
     burstAllowanceTokens = mkOption {
       type = types.ints.unsigned;
@@ -157,14 +218,17 @@ in
     accounts = mkOption {
       type = types.attrsOf account;
       default = { };
+      description = "Explicit shared quota accounts and their allowance observations and concurrency limits.";
     };
     routes = mkOption {
       type = types.listOf route;
       default = [ ];
+      description = "Explicit agent and model routes to shared accounts; routes are unqualified unless opted in.";
     };
     classes = mkOption {
       type = types.attrsOf class;
       default = { };
+      description = "Per-class admission limits for low-risk and high-risk work.";
     };
   };
 

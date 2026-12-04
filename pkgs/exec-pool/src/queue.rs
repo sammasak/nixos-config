@@ -1137,7 +1137,8 @@ impl Store {
                     continue;
                 }
                 let id: &str = candidate.try_get(0)?;
-                let rows = tx.query(
+                let mut candidate_tx = tx.transaction()?;
+                let rows = candidate_tx.query(
                     &format!(
                         "SELECT {ATTEMPT_COLS} FROM attempts a JOIN tasks t ON t.id = a.task_id \
                          WHERE a.id = $1 AND a.status = 'queued' AND a.checkpoint IS NOT DISTINCT FROM $2 \
@@ -1152,7 +1153,16 @@ impl Store {
                     .lease_epoch
                     .checked_add(1)
                     .ok_or(QueueError::Range("lease_epoch"))?;
-                if !crate::quota_store::reserve(tx, &task, &row.attempt.id, next_epoch)? {
+                if let crate::quota_store::Admission::Park(denial) = crate::quota_store::reserve(
+                    &mut candidate_tx,
+                    &task,
+                    &row.attempt.id,
+                    next_epoch,
+                )? {
+                    candidate_tx.rollback()?;
+                    if let Some(denial) = denial {
+                        denial.record(tx, &row.attempt.id)?;
+                    }
                     continue;
                 }
                 let event = Event {
@@ -1162,8 +1172,10 @@ impl Store {
                         slot: slot.id.clone(),
                     }),
                 };
-                let (attempt, change) = write(tx, row, &event, None, None, lease_secs)?;
-                let turn = turn(tx, &task, &attempt.id, checkpoint)?;
+                let (attempt, change) =
+                    write(&mut candidate_tx, row, &event, None, None, lease_secs)?;
+                let turn = turn(&mut candidate_tx, &task, &attempt.id, checkpoint)?;
+                candidate_tx.commit()?;
                 return Ok(Some(Claim {
                     task,
                     attempt,

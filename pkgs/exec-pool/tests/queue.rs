@@ -4801,6 +4801,86 @@ fn different_host_slots_cannot_overbook_one_shared_account() {
 }
 
 #[test]
+fn denied_claims_release_one_account_before_waiting_on_another() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let mut policy = quota_policy(Some(1_000), 10_000);
+    let account = policy.accounts["shared-chatgpt"].clone();
+    policy.accounts.insert("second-account".to_owned(), account);
+    let mut route = policy.routes[0].clone();
+    route.account = "second-account".to_owned();
+    policy.routes.push(route);
+    store
+        .install_quota_policy(&policy, "mixed-account denied claim fixture")
+        .unwrap();
+    let first = submit(&mut store, &quota_task("quota-denied-first", 1_000));
+    let mut second_task = quota_task("quota-denied-second", 1_000);
+    second_task.quota.as_mut().unwrap().account = "second-account".to_owned();
+    let second = submit(&mut store, &second_task);
+    pg.sql()
+        .execute(
+            "UPDATE tasks SET priority = 1 WHERE id = (SELECT task_id FROM attempts WHERE id = $1)",
+            &[&first],
+        )
+        .unwrap();
+    let mut blocker = pg.sql();
+    let mut held = blocker.transaction().unwrap();
+    held.query_one("SELECT public.quota_lock_account('second-account')", &[])
+        .unwrap();
+    let conninfo = format!(
+        "{} application_name=quota-denied-scan",
+        pg.conninfo()
+            .replace("user=exec_pool ", "user=exec_pool_runner ")
+    );
+    let claim = thread::spawn(move || {
+        Store::open(&conninfo)
+            .unwrap()
+            .claim(&slot("quota-denied-slot"), 60)
+    });
+    let mut observer = pg.sql();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let waiting = loop {
+        let waiting: bool = observer
+            .query_one(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = 'quota-denied-scan' \
+                 AND wait_event_type = 'Lock' AND query LIKE '%quota_lock_account%')",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        if waiting || Instant::now() >= deadline {
+            break waiting;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let mut probe = observer.transaction().unwrap();
+    let released = probe
+        .query_one(
+            "SELECT account_key FROM quota_account_locks WHERE account_key = 'shared-chatgpt' FOR UPDATE NOWAIT",
+            &[],
+        )
+        .is_ok();
+    probe.rollback().unwrap();
+    held.rollback().unwrap();
+    let claimed = claim.join().unwrap().unwrap();
+    assert!(waiting, "the claim must reach the blocked second account");
+    assert!(released, "a denied candidate must release its account lock");
+    assert!(claimed.is_none());
+    assert_eq!(status(&pg, &first), ("queued".to_owned(), 0));
+    assert_eq!(status(&pg, &second), ("queued".to_owned(), 0));
+    let decisions: i64 = observer
+        .query_one("SELECT count(*) FROM quota_decisions", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(decisions, 2, "rollback must preserve both denial decisions");
+    let reservations: i64 = observer
+        .query_one("SELECT count(*) FROM quota_reservations", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(reservations, 0);
+}
+
+#[test]
 fn expiry_charges_the_full_reservation_once() {
     let pg = Pg::new();
     let mut store = pg.migrated();

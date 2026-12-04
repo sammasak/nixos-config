@@ -44,19 +44,34 @@ fn lock_policy(tx: &mut Transaction<'_>) -> Result<(i64, Policy), QueueError> {
     Ok((revision, policy))
 }
 
-fn record_decision(
-    tx: &mut Transaction<'_>,
-    attempt: &str,
+pub enum Admission {
+    Admit,
+    Park(Option<Denial>),
+}
+
+pub struct Denial {
     epoch: i64,
     revision: i64,
-    reason: &str,
-) -> Result<(), QueueError> {
-    tx.execute(
-        "INSERT INTO public.quota_decisions (attempt_id, epoch, revision, reason) VALUES ($1, $2, $3, $4) \
-         ON CONFLICT (attempt_id, epoch, revision) DO NOTHING",
-        &[&attempt, &epoch, &revision, &reason],
-    )?;
-    Ok(())
+    reason: String,
+}
+
+impl Denial {
+    pub fn record(self, tx: &mut Transaction<'_>, attempt: &str) -> Result<(), QueueError> {
+        tx.execute(
+            "INSERT INTO public.quota_decisions (attempt_id, epoch, revision, reason) VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (attempt_id, epoch, revision) DO NOTHING",
+            &[&attempt, &self.epoch, &self.revision, &self.reason],
+        )?;
+        Ok(())
+    }
+}
+
+fn denied(epoch: i64, revision: i64, reason: impl Into<String>) -> Admission {
+    Admission::Park(Some(Denial {
+        epoch,
+        revision,
+        reason: reason.into(),
+    }))
 }
 
 fn epoch_and_window(
@@ -172,21 +187,19 @@ pub fn reserve(
     task: &TaskSpec,
     attempt_id: &str,
     next_epoch: u64,
-) -> Result<bool, QueueError> {
+) -> Result<Admission, QueueError> {
     let (revision, policy) = lock_policy(tx)?;
     if !policy.enabled {
-        return Ok(true);
+        return Ok(Admission::Admit);
     }
     let Ok(epoch) = db_int("lease_epoch", next_epoch) else {
-        return Ok(false);
+        return Ok(Admission::Park(None));
     };
     let Some(quota) = task.quota.as_ref() else {
-        record_decision(tx, attempt_id, epoch, revision, "missing_quota")?;
-        return Ok(false);
+        return Ok(denied(epoch, revision, "missing_quota"));
     };
     if !policy.accounts.contains_key(&quota.account) {
-        record_decision(tx, attempt_id, epoch, revision, "unknown_account")?;
-        return Ok(false);
+        return Ok(denied(epoch, revision, "unknown_account"));
     }
     if policy
         .accounts
@@ -194,16 +207,13 @@ pub fn reserve(
         .and_then(|account| account.budget.as_ref())
         .is_none()
     {
-        record_decision(tx, attempt_id, epoch, revision, "unknown_budget")?;
-        return Ok(false);
+        return Ok(denied(epoch, revision, "unknown_budget"));
     }
     if i32::try_from(quota.round).is_err() || i64::try_from(quota.estimated_tokens).is_err() {
-        record_decision(tx, attempt_id, epoch, revision, "overflow")?;
-        return Ok(false);
+        return Ok(denied(epoch, revision, "overflow"));
     }
     if task.command.argv.get(1).is_none() {
-        record_decision(tx, attempt_id, epoch, revision, "missing_model")?;
-        return Ok(false);
+        return Ok(denied(epoch, revision, "missing_model"));
     }
     tx.query_one("SELECT public.quota_lock_account($1)", &[&quota.account])?;
     let paused: bool = tx
@@ -213,18 +223,15 @@ pub fn reserve(
         )?
         .try_get(0)?;
     if paused {
-        record_decision(tx, attempt_id, epoch, revision, "account_paused")?;
-        return Ok(false);
+        return Ok(denied(epoch, revision, "account_paused"));
     }
     let (epoch, turn, start, reset) = match epoch_and_window(&policy, quota, next_epoch) {
         Ok(parts) => parts,
         Err(QueueError::Range(_)) => {
-            record_decision(tx, attempt_id, epoch, revision, "overflow")?;
-            return Ok(false);
+            return Ok(denied(epoch, revision, "overflow"));
         }
         Err(_) => {
-            record_decision(tx, attempt_id, epoch, revision, "invalid_metadata")?;
-            return Ok(false);
+            return Ok(denied(epoch, revision, "invalid_metadata"));
         }
     };
     let reservation = ReservationContext {
@@ -257,7 +264,7 @@ struct ReservationContext<'a> {
 fn evaluate_and_reserve(
     tx: &mut Transaction<'_>,
     reservation: &ReservationContext<'_>,
-) -> Result<bool, QueueError> {
+) -> Result<Admission, QueueError> {
     let ReservationContext {
         policy,
         task,
@@ -287,12 +294,15 @@ fn evaluate_and_reserve(
         ],
     )?;
     if let Some(row) = existing {
-        return Ok(row.try_get::<_, bool>(0)?);
+        return Ok(if row.try_get::<_, bool>(0)? {
+            Admission::Admit
+        } else {
+            Admission::Park(None)
+        });
     }
     let round = i32::try_from(quota.round).map_err(|_| QueueError::Range("round"))?;
     let Ok(request) = request_for(task, quota, turn) else {
-        record_decision(tx, attempt_id, epoch, revision, "invalid_metadata")?;
-        return Ok(false);
+        return Ok(denied(epoch, revision, "invalid_metadata"));
     };
     let usage = usage_for(
         tx,
@@ -312,17 +322,12 @@ fn evaluate_and_reserve(
         &[],
     )?.try_get(0)?;
     match policy.evaluate(Some(&request), Some(&usage), &now) {
-        Decision::Bypass => Ok(true),
-        Decision::Park(reason) => {
-            record_decision(
-                tx,
-                attempt_id,
-                epoch,
-                revision,
-                &format!("{reason:?}").to_lowercase(),
-            )?;
-            Ok(false)
-        }
+        Decision::Bypass => Ok(Admission::Admit),
+        Decision::Park(reason) => Ok(denied(
+            epoch,
+            revision,
+            format!("{reason:?}").to_lowercase(),
+        )),
         Decision::Admit { reserve_tokens } => {
             let reserve_tokens = db_int("reserve_tokens", reserve_tokens)?;
             tx.query_one(
@@ -340,7 +345,7 @@ fn evaluate_and_reserve(
                     &reset,
                 ],
             )?;
-            Ok(true)
+            Ok(Admission::Admit)
         }
     }
 }

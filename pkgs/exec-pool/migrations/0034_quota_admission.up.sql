@@ -474,6 +474,7 @@ REVOKE ALL ON quota_policy, quota_policy_audit, quota_account_locks, quota_decis
 REVOKE ALL ON quota_reservations FROM PUBLIC, exec_pool_runner;
 GRANT SELECT ON quota_policy, quota_reservations TO exec_pool_runner;
 GRANT INSERT ON quota_decisions TO exec_pool_runner;
+GRANT SELECT (attempt_id, epoch, revision) ON quota_decisions TO exec_pool_runner;
 REVOKE ALL ON FUNCTION quota_lock_policy(), quota_lock_account(text), quota_pause_account(text, text),
   quota_account_state(text), quota_settle(text, bigint, jsonb),
   quota_add_reservation(text, bigint, text, text, text, text, integer, bigint, timestamptz, timestamptz),
