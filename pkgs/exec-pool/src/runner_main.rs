@@ -38,6 +38,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use exec_pool::codex_state::CodexState;
 use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_BYTES, Transcript};
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
@@ -54,7 +55,7 @@ use exec_pool::turn_log::{self, LOG_BYTES};
 use exec_pool::wake::{self, Wake};
 use exec_pool::workspace::{self, HomeId, SESSION_HOME, SESSION_WORK, Workspace, admit};
 use exec_pool::{Agent, Event, Kind, ParkReason, Receipt, SchemaVersion, Settle, Slot, TaskSpec};
-use exec_pool::{agent, pane};
+use exec_pool::{agent, codex, pane};
 use serde_json::{Value, json};
 
 const USAGE: &str = "usage: exec-pool-runner run | exec SLOT | drain-wait DIR SECS ONE_SHOT_SECS   (configured by the environment its unit sets)";
@@ -63,6 +64,10 @@ const DRAIN_POLL: Duration = Duration::from_secs(5);
 const DRAIN_REPORT: Duration = Duration::from_secs(30);
 const MANIFEST: &str = "manifest.json";
 const RESULT: &str = "result.json";
+const NATIVE_IN: &str = "codex-state.in";
+const NATIVE_DIR: &str = "native-state";
+const NATIVE_BODY: &str = "body";
+const NATIVE_HOME: &str = workspace::CODEX_HOME;
 /// Beside the manifest: the attempt the helper is to stop, as [`Manifest::cancel_token`].
 const CANCEL: &str = "cancel";
 /// Beside the manifest: a live session turn's [`TurnHint`], renewed every heartbeat.
@@ -328,7 +333,14 @@ impl Runner {
         let t = Instant::now();
         let unit = format!("dev-env-reset@{}.service", self.slot.id);
         let status = Path::new(RESET_STATUS).join(format!("{}.status", self.slot.id));
-        let stuck = fs::read_to_string(self.exec_dir.join(DOCK_BUSY)).ok();
+        let stuck = match fs::read_to_string(self.exec_dir.join(DOCK_BUSY)) {
+            Ok(why) => Some(why),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => Some(format!("the retained dock marker cannot be read: {e}")),
+        };
+        if stuck.is_none() && !self.guest_up() {
+            return false;
+        }
         let last = match released(stuck, || Self::reset(&unit, &status)) {
             Ok(()) => {
                 line(&json!({ "msg": "slot_reset", "slot": self.slot.id, "sanitize_ms": ms(t) }));
@@ -478,7 +490,7 @@ impl Runner {
                 thread::sleep(BACKOFF);
                 continue;
             }
-            if dirty && (!self.guest_up() || !self.release(store)) {
+            if dirty && !self.release(store) {
                 listed = true;
                 thread::sleep(BACKOFF);
                 continue;
@@ -662,17 +674,35 @@ impl Runner {
             manifest.lease_epoch,
             &manifest.task,
         );
+        let native_turn = task.command.agent == Agent::Codex && manifest.session.is_some();
+        let stdout = if native_turn {
+            result
+                .and_then(|r| r.native_verdict.as_deref())
+                .unwrap_or("")
+        } else {
+            stdout
+        };
         let task_result = TaskResult::of(task.command.agent, result, stdout);
         // a park that cannot keep the transcript the helper took would resume the session without its last turn
         let transcript = self
             .take_transcript(result)
             .inspect_err(|e| self.error("transcript", e));
+        let native = self
+            .take_native(manifest, result)
+            .inspect_err(|e| self.error("native state", e));
+        let adjusted = native_turn.then(|| result.cloned()).flatten().map(|mut r| {
+            r.container_active |= r.native_stopped;
+            r
+        });
+        let observed = adjusted.as_ref().or(result);
         let to = match (&manifest.session, &transcript) {
             (None, _) => TurnSettle::Settle(decide(id, epoch, task.command.agent, result, stdout)),
             (Some(_), Err(_)) => TurnSettle::Settle(Settle::NeedsReview),
-            (Some(_), Ok(_)) => decide_turn(id, epoch, result, stdout),
+            (Some(_), Ok(_)) if native.is_err() => TurnSettle::Settle(Settle::NeedsReview),
+            (Some(_), Ok(_)) => decide_turn(id, epoch, observed, stdout),
         };
         let transcript = transcript.ok().flatten();
+        let native = native.ok().flatten();
         // a queue restarting (its host deployed) is waited out while the lease lasts; no heartbeat renews it here
         let patience = Duration::from_secs(self.lease_secs.into());
         if let (TurnSettle::Settle(_), Some(t)) = (&to, &transcript)
@@ -709,6 +739,7 @@ impl Runner {
                         result.and_then(|r| r.parked_at.as_ref()),
                         result.and_then(|r| r.wake.clone()),
                         transcript.clone(),
+                        native.clone(),
                     ),
                     (
                         &task_result,
@@ -731,18 +762,42 @@ impl Runner {
             }
             Ok(false) => {}
         }
+        if native_turn && settled.is_ok() && matches!(to, TurnSettle::Park(_)) {
+            self.remove_native_body(manifest);
+        }
         (to, settled.is_ok())
+    }
+
+    fn remove_native_body(&self, manifest: &Manifest) {
+        let path = self
+            .exec_dir
+            .join(manifest.run_dir())
+            .join(NATIVE_DIR)
+            .join(NATIVE_BODY);
+        if let Err(e) = fs::remove_file(&path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            self.error("native state cleanup", &e);
+        }
     }
 
     /// The transcript the claimed session turn resumes, beside the manifest as [`TRANSCRIPT_IN`], 0600; the last
     /// turn's of both directions removed first.
     fn put_transcript(&self, claim: &Claim) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt as _;
-        for name in [TRANSCRIPT_IN, TRANSCRIPT_OUT] {
+        for name in [TRANSCRIPT_IN, TRANSCRIPT_OUT, NATIVE_IN] {
             match fs::remove_file(self.runtime.join(name)) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                 _ => {}
             }
+        }
+        if let Some(state) = claim.turn.as_ref().and_then(|t| t.codex_state.as_ref()) {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(self.runtime.join(NATIVE_IN))?;
+            io::Write::write_all(&mut f, state.body())?;
         }
         let Some(t) = claim.turn.as_ref().and_then(|t| t.transcript.as_ref()) else {
             return Ok(());
@@ -764,6 +819,48 @@ impl Runner {
         let body =
             read_bytes(&path, TRANSCRIPT_BYTES).map_err(|e| format!("{TRANSCRIPT_OUT}: {e}"))?;
         Ok(Some(Transcript { project, body }))
+    }
+
+    fn take_native(
+        &self,
+        manifest: &Manifest,
+        result: Option<&ExecResult>,
+    ) -> Result<Option<CodexState>, String> {
+        if manifest.task.command.agent != Agent::Codex || manifest.session.is_none() {
+            return Ok(None);
+        }
+        let r = result
+            .filter(|r| {
+                r.attempt_id == manifest.attempt_id && r.lease_epoch == manifest.lease_epoch
+            })
+            .ok_or("missing native turn result")?;
+        let Some(id) = &r.native_session else {
+            return if r.stage == Stage::Prepare {
+                Ok(None)
+            } else {
+                Err("native turn left no identity".to_owned())
+            };
+        };
+        if !r.native_stopped {
+            return Err("native state has no verified writer shutdown".to_owned());
+        }
+        if manifest
+            .session
+            .as_ref()
+            .and_then(|s| s.native_session.as_ref())
+            .is_some_and(|prior| prior != id)
+        {
+            return Err("native state changed session identity".to_owned());
+        }
+        let path = self
+            .exec_dir
+            .join(manifest.run_dir())
+            .join(NATIVE_DIR)
+            .join(NATIVE_BODY);
+        let body = read_bytes(&path, TRANSCRIPT_BYTES).map_err(|e| e.to_string())?;
+        CodexState::new(id.clone(), body)
+            .map(Some)
+            .map_err(str::to_owned)
     }
 
     /// One claimed attempt; whether the slot ran anything and needs a reset.
@@ -889,6 +986,10 @@ fn session_of(claim: &Claim) -> Option<Session> {
         },
         upto: t.upto,
         transcript: t.transcript.as_ref().map(|x| x.project.clone()),
+        native_session: t
+            .codex_state
+            .as_ref()
+            .map(|s| s.native_session().to_owned()),
     })
 }
 
@@ -899,7 +1000,12 @@ fn park(
     store: &mut Store,
     (attempt, epoch, task): (&str, u64, &TaskSpec),
     (reason, upto, undelivered): (ParkReason, i64, bool),
-    (at, wake, transcript): (Option<&ParkedAt>, Option<Wake>, Option<Transcript>),
+    (at, wake, transcript, codex_state): (
+        Option<&ParkedAt>,
+        Option<Wake>,
+        Option<Transcript>,
+        Option<CodexState>,
+    ),
     (result, memory_killed): (&TaskResult, Vec<String>),
     arm: Option<&Arm>,
 ) -> Result<(), QueueError> {
@@ -914,6 +1020,7 @@ fn park(
             undelivered,
             wake,
             transcript,
+            codex_state,
             arm: arm.cloned(),
             memory_killed,
         },
@@ -1310,7 +1417,12 @@ impl Guest {
             .session
             .as_ref()
             .ok_or("a one-shot manifest has no turn")?;
-        let turn = if self.transcript(find, session, (dir, err))?.is_some() {
+        let has_state = if m.task.command.agent == Agent::Codex {
+            session.native_session.is_some()
+        } else {
+            self.transcript(find, session, (dir, err))?.is_some()
+        };
+        let turn = if has_state {
             agent::Turn::Resume
         } else {
             agent::Turn::Start
@@ -1431,6 +1543,46 @@ impl Guest {
                 _ => thread::sleep(Duration::from_secs(1)),
             }
         }
+    }
+
+    fn stop_for_native_state(&self) -> Result<(), String> {
+        fn empty(path: &Path) -> io::Result<bool> {
+            let entries = match fs::read_dir(path) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+                Err(e) => return Err(e),
+            };
+            if !fs::read_to_string(path.join("cgroup.procs"))?
+                .trim()
+                .is_empty()
+            {
+                return Ok(false);
+            }
+            for entry in entries {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() && !empty(&entry.path())? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        let unit = format!("container@{}.service", self.slot);
+        systemctl("stop", &unit)?;
+        let out = Command::new("systemctl")
+            .args(["show", "-p", "ActiveState", "--value", &unit])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "inactive" {
+            return Err("the native guest stop could not be verified".to_owned());
+        }
+        let cgroup = PathBuf::from(format!(
+            "/sys/fs/cgroup/environments.slice/container@{}.service",
+            self.slot
+        ));
+        if !empty(&cgroup).map_err(|e| e.to_string())? {
+            return Err("a native guest writer survived its stop".to_owned());
+        }
+        Ok(())
     }
 }
 
@@ -1568,7 +1720,7 @@ impl Herdr {
 
     /// A new workspace labelled `label` whose pane attaches to the turn's agent: its id and its pane's. One whose pane
     /// could not attach is closed again.
-    fn open(&self, label: &str) -> Result<(String, String), String> {
+    fn open(&self, label: &str, agent: Agent) -> Result<(String, String), String> {
         self.close_slots();
         let created = self.call(
             &["workspace", "create", "--label", label, "--no-focus"],
@@ -1588,7 +1740,12 @@ impl Herdr {
                 "herdr workspace create named no workspace and pane: {created}"
             ));
         };
-        if let Err(e) = self.call(&["pane", "run", &pane, &self.attach], Duration::ZERO) {
+        let attach = if agent == Agent::Codex {
+            format!("{} codex", self.attach)
+        } else {
+            self.attach.clone()
+        };
+        if let Err(e) = self.call(&["pane", "run", &pane, &attach], Duration::ZERO) {
             self.close(&workspace);
             return Err(e);
         }
@@ -1605,22 +1762,7 @@ impl Herdr {
     /// counted in [`PROMPTS_UNSUBMITTED`]: its turn ends with its input unread rather than wait out its time limit.
     /// Without it (a message, prompted again while unsubmitted) one Enter goes unchecked, so no copy stacks on another.
     fn prompt(&self, pane: &str, text: &str, confirm: bool) -> Result<(), String> {
-        let sent = self.call(
-            &[
-                "agent",
-                "prompt",
-                pane,
-                text,
-                "--wait",
-                "--until",
-                "working",
-                "--until",
-                "done",
-                "--timeout",
-                "15000",
-            ],
-            Duration::from_secs(15),
-        );
+        let sent = self.prompt_wait(pane, text);
         match sent {
             // submitted, but Herdr saw no work start in time
             Err(e) if e.contains(r#""code":"timeout""#) || e.contains("agent_prompt_stalled") => {
@@ -1662,6 +1804,25 @@ impl Herdr {
             Err(e) => Err(e),
             Ok(_) => Ok(()),
         }
+    }
+
+    fn prompt_wait(&self, pane: &str, text: &str) -> Result<Value, String> {
+        self.call(
+            &[
+                "agent",
+                "prompt",
+                pane,
+                text,
+                "--wait",
+                "--until",
+                "working",
+                "--until",
+                "done",
+                "--timeout",
+                "15000",
+            ],
+            Duration::from_secs(15),
+        )
     }
 
     fn count_unsubmitted(&self) {
@@ -1794,6 +1955,13 @@ struct PaneTurn<'a> {
     name: String,
     home: &'a Path,
     uuid: &'a str,
+    agent: Agent,
+    native: Option<Native>,
+    native_id: Option<String>,
+    native_transcript: Option<String>,
+    native_children: Vec<String>,
+    native_wrote: bool,
+    native_io: (&'a Path, &'a File),
     input: &'a str,
     /// The runner's hint for this turn.
     hint: PathBuf,
@@ -1824,7 +1992,7 @@ impl<'a> PaneTurn<'a> {
     fn new(
         herdr: &'a Herdr,
         (m, hint): (&Manifest, PathBuf),
-        (home, unit): (&'a Path, (&'a str, &'static str)),
+        (home, unit, dir, err): (&'a Path, (&'a str, &'static str), &'a Path, &'a File),
         uuid: &'a str,
         input: &'a str,
     ) -> Self {
@@ -1835,6 +2003,15 @@ impl<'a> PaneTurn<'a> {
             name: pane::agent_name(&m.task.id),
             home,
             uuid,
+            agent: m.task.command.agent,
+            native: (m.task.command.agent == Agent::Codex)
+                .then(|| Native::new(home).ok())
+                .flatten(),
+            native_id: m.session.as_ref().and_then(|s| s.native_session.clone()),
+            native_transcript: None,
+            native_children: Vec::new(),
+            native_wrote: false,
+            native_io: (dir, err),
             input,
             hint,
             grace_secs: GRACE_SECS,
@@ -1875,7 +2052,7 @@ impl<'a> PaneTurn<'a> {
                     .symlink_metadata()
                     .is_ok()
                 {
-                    match self.herdr.open(&self.label) {
+                    match self.herdr.open(&self.label, self.agent) {
                         Ok((w, p)) => {
                             self.opened.push(w);
                             self.phase = Phase::Detect(p, Instant::now());
@@ -1911,6 +2088,11 @@ impl<'a> PaneTurn<'a> {
             }
             Phase::Watch(p) => {
                 let p = p.clone();
+                let native_busy = match self.native_work() {
+                    Ok(busy) => busy,
+                    Err(_) if self.native_id.is_none() => return Watch::Busy,
+                    Err(e) => return fail(&e),
+                };
                 let seen = self.herdr.seen(&p).ok().flatten();
                 if seen.is_none() {
                     if self.lost.get_or_insert_with(Instant::now).elapsed() > PANE_LOST {
@@ -1921,13 +2103,20 @@ impl<'a> PaneTurn<'a> {
                     return Watch::Busy;
                 }
                 self.lost = None;
-                self.take_hint(&p, seen, note);
                 let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 // the host's /proc is read only once Herdr shows the agent settled
                 let jobs = seen.is_some_and(|s| s.settled)
-                    && (self.jobs() || subagents(self.home, self.uuid, self.since));
+                    && (self.jobs()
+                        || native_busy
+                        || (self.agent == Agent::Claude
+                            && subagents(self.home, self.uuid, self.since)));
                 let idle = self.watch.as_mut().and_then(|w| w.idle_ms(seen, jobs, now));
-                self.idle = idle.is_some();
+                let Ok(sent) = self.take_hint(&p, seen, idle.is_some(), note) else {
+                    self.idle = false;
+                    return Watch::Stop;
+                };
+                self.idle = idle.is_some() && !sent;
+                let idle = if sent { None } else { idle };
                 let waiting = self.home.join(wake::FILE).symlink_metadata().is_ok();
                 if pane::parks(idle, self.grace_secs, waiting) {
                     self.ended = true;
@@ -1940,20 +2129,110 @@ impl<'a> PaneTurn<'a> {
                         .call(&["agent", "send-keys", &p, "ctrl+c"], Duration::ZERO);
                     self.phase = Phase::Close(Instant::now());
                 }
-                let written = written(self.home, self.uuid);
-                let wrote = written > self.written;
-                self.written = written.max(self.written);
-                if self.idle {
-                    Watch::Idle
-                } else if wrote || jobs {
-                    Watch::Progress
-                } else {
-                    Watch::Busy
-                }
+                self.activity(jobs)
             }
             Phase::Close(since) if since.elapsed() > AGENT_CLOSE => Watch::Stop,
             Phase::Close(_) => Watch::Idle,
         }
+    }
+
+    fn activity(&mut self, jobs: bool) -> Watch {
+        let written = if self.agent == Agent::Codex {
+            if self.native_wrote {
+                Some(SystemTime::now())
+            } else {
+                self.written
+            }
+        } else {
+            written(self.home, self.uuid)
+        };
+        let wrote = written > self.written;
+        self.written = written.max(self.written);
+        if self.idle {
+            Watch::Idle
+        } else if wrote || jobs {
+            Watch::Progress
+        } else {
+            Watch::Busy
+        }
+    }
+
+    fn record_result(
+        &self,
+        result: &mut ExecResult,
+        stopped: bool,
+        out: &File,
+        note: &dyn Fn(&str, &dyn std::fmt::Display),
+    ) {
+        let transcript = if self.agent == Agent::Codex {
+            self.native
+                .as_ref()
+                .and_then(|native| native.read(self.native_id.as_deref(), self.native_io).ok())
+                .map(|read| {
+                    result.native_session = Some(read.native_session);
+                    read.transcript
+                })
+        } else {
+            transcript_of(self.home, self.uuid)
+                .map(|p| read_regular_up_to(&p, TRANSCRIPT_LIMIT))
+                .transpose()
+                .inspect_err(|e| note("transcript", e))
+                .ok()
+                .flatten()
+        };
+        let verdict = if self.agent == Agent::Codex {
+            codex::verdict
+        } else {
+            pane::verdict
+        };
+        let (line, ran) = verdict(
+            transcript.as_deref(),
+            self.from.unwrap_or(usize::MAX),
+            self.ended,
+        );
+        if self.agent == Agent::Codex {
+            result.native_verdict = Some(line.clone());
+        }
+        if self.from.is_none() || (!ran && !stopped) {
+            if self.agent != Agent::Codex {
+                result.stage = Stage::Prepare;
+            }
+            result.failed_step = Some("prompt".to_owned());
+            if self.agent == Agent::Codex {
+                result.unkept = Some(
+                    "native prompt delivery could not be verified; retained state requires review"
+                        .to_owned(),
+                );
+            }
+            note("prompt", &"the turn's input never reached the agent");
+            return;
+        }
+        if let Err(e) = io::Write::write_all(&mut &*out, format!("\n{line}\n").as_bytes()) {
+            note("verdict", &e);
+        }
+    }
+
+    fn native_work(&mut self) -> Result<bool, String> {
+        let Some(native) = &self.native else {
+            return Ok(false);
+        };
+        let read = native.read(self.native_id.as_deref(), self.native_io)?;
+        self.native_wrote = self.native_transcript.as_ref() != Some(&read.transcript)
+            || self.native_children != read.children;
+        self.native_id = Some(read.native_session);
+        self.native_transcript = Some(read.transcript);
+        self.native_children = read.children;
+        let observed = codex::observation(
+            self.native_transcript.as_deref().unwrap_or_default(),
+            self.from.unwrap_or(0),
+        );
+        Ok(!observed.valid
+            || observed.active
+            || !observed.complete
+            || self.native_children.iter().any(|child| {
+                let child = codex::observation(child, 0);
+                !child.valid || child.active || !child.terminal
+            }))
     }
 
     /// Whether a Bash tool command ([`pane::tool_shell`]) or a detached job ([`pane::detached`]) of the agent runs,
@@ -1993,31 +2272,58 @@ impl<'a> PaneTurn<'a> {
         &mut self,
         p: &str,
         seen: Option<pane::Seen>,
+        idle: bool,
         note: &dyn Fn(&str, &dyn std::fmt::Display),
-    ) {
+    ) -> Result<bool, ()> {
         let hint = match read_regular(&self.hint) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             read => read
                 .map_err(|e| e.to_string())
                 .and_then(|s| TurnHint::parse(&s).map_err(|e| e.to_string())),
         };
         let hint = match hint {
             Ok(h) => h,
-            Err(e) => return note("turn hint", &e),
+            Err(e) => {
+                note("turn hint", &e);
+                return Ok(false);
+            }
         };
         self.grace_secs = hint.grace_secs;
         // a working or blocked agent is not prompted, as the coordinator never prompted one: the mail waits for it
-        if !seen.is_some_and(|s| s.settled) {
-            return;
+        if !seen.is_some_and(|s| s.settled) || (self.agent == Agent::Codex && !idle) {
+            return Ok(false);
         }
         let Some((text, upto)) = pane::mail(&hint.mail, self.upto) else {
-            return;
+            return Ok(false);
         };
-        if let Err(e) = self.send(p, &text, false) {
-            return note("mail", &e);
+        let delivered = if self.agent == Agent::Codex {
+            self.send_native_mail(p, &text)
+        } else {
+            self.send(p, &text, false)
+        };
+        if let Err(e) = delivered {
+            note("mail", &e);
+            return if self.agent == Agent::Codex {
+                Err(())
+            } else {
+                Ok(false)
+            };
         }
         self.upto = upto;
         self.watch = Some(pane::TurnWatch::new(seen.map_or(0, |s| s.seq)));
+        Ok(true)
+    }
+
+    fn send_native_mail(&self, p: &str, input: &str) -> Result<(), String> {
+        let (long, text) = pane::prompt(input);
+        if let Some(long) = long {
+            write_home(
+                &home_file(self.home, pane::INPUT_FILE),
+                long.as_bytes(),
+                owner(self.home)?,
+            )?;
+        }
+        self.herdr.prompt_wait(p, &text).map(|_| ())
     }
 
     /// Prompts `input` into the pane ([`Herdr::prompt`]), a long one through [`pane::INPUT_FILE`].
@@ -2036,32 +2342,47 @@ impl<'a> PaneTurn<'a> {
     /// Prompts the turn's input once the agent draws its prompt box and Herdr calls it idle, as the named workers'
     /// first prompt was sent.
     fn first_prompt(&mut self, p: &str) -> Result<(), String> {
-        self.herdr.call(
-            &[
-                "pane",
-                "wait-output",
-                p,
-                "--match",
-                pane::READY_TEXT,
-                "--source",
-                "visible",
-                "--timeout",
-                "120000",
-            ],
-            Duration::from_secs(120),
-        )?;
+        if self.agent == Agent::Claude {
+            self.herdr.call(
+                &[
+                    "pane",
+                    "wait-output",
+                    p,
+                    "--match",
+                    pane::READY_TEXT,
+                    "--source",
+                    "visible",
+                    "--timeout",
+                    "120000",
+                ],
+                Duration::from_secs(120),
+            )?;
+        }
         self.herdr.call(
             &["agent", "wait", p, "--until", "idle", "--timeout", "30000"],
             Duration::from_secs(30),
         )?;
         let before = self.herdr.seen(p)?.map_or(0, |s| s.seq);
-        self.from = Some(
-            transcript_of(self.home, self.uuid)
-                .map(|t| read_regular_up_to(&t, TRANSCRIPT_LIMIT).map(|s| pane::count(&s)))
-                .transpose()
-                .map_err(|e| format!("transcript: {e}"))?
-                .unwrap_or(0),
-        );
+        if let Some(native) = &self.native {
+            match native.read(self.native_id.as_deref(), self.native_io) {
+                Ok(read) => {
+                    self.from = Some(pane::count(&read.transcript));
+                    self.native_id = Some(read.native_session);
+                    self.native_transcript = Some(read.transcript);
+                    self.native_children = read.children;
+                }
+                Err(e) if self.native_id.is_some() => return Err(e),
+                Err(_) => self.from = Some(0),
+            }
+        } else {
+            self.from = Some(
+                transcript_of(self.home, self.uuid)
+                    .map(|t| read_regular_up_to(&t, TRANSCRIPT_LIMIT).map(|s| pane::count(&s)))
+                    .transpose()
+                    .map_err(|e| format!("transcript: {e}"))?
+                    .unwrap_or(0),
+            );
+        }
         self.send(p, self.input, true)?;
         self.watch = Some(pane::TurnWatch::new(before));
         Ok(())
@@ -2180,6 +2501,114 @@ fn write_home(path: &Path, bytes: &[u8], (uid, gid): (u32, u32)) -> Result<(), S
     fs::rename(&tmp, path).map_err(err)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeRead {
+    native_session: String,
+    transcript: String,
+    children: Vec<String>,
+}
+
+struct Native {
+    tool: String,
+    home: PathBuf,
+}
+
+impl Native {
+    fn new(home: &Path) -> Result<Self, String> {
+        Ok(Self {
+            tool: var("EXEC_POOL_CODEX_STATE")?,
+            home: home.join(".exec-pool-codex"),
+        })
+    }
+
+    fn call(
+        &self,
+        action: &str,
+        native: Option<&str>,
+        (input, output, err): (Option<&Path>, &Path, &File),
+    ) -> Result<(), String> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        if !matches!(action, "read" | "restore" | "export" | "configure") {
+            return Err(format!("unsupported native state operation: {action}"));
+        }
+        match fs::remove_file(output) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+        let out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(output)
+            .map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(&self.tool);
+        cmd.args([action, "--home"])
+            .arg(&self.home)
+            .args(["--logical-home", NATIVE_HOME])
+            .stdout(out.try_clone().map_err(|e| e.to_string())?)
+            .stderr(err.try_clone().map_err(|e| e.to_string())?);
+        if let Some(id) = native {
+            cmd.args(["--thread-id", id]);
+        }
+        if action == "export" {
+            cmd.arg("--writers-stopped");
+        }
+        match input {
+            Some(path) => {
+                let file = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(0o400_000 | 0o4000)
+                    .open(path)
+                    .map_err(|e| e.to_string())?;
+                let meta = file.metadata().map_err(|e| e.to_string())?;
+                if !meta.is_file() || meta.len() > (32 << 20) {
+                    return Err("unsafe native state input".to_owned());
+                }
+                cmd.stdin(file);
+            }
+            None => {
+                cmd.stdin(Stdio::null());
+            }
+        }
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let began = Instant::now();
+        let run = (|| loop {
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(status) if status.success() => {
+                    out.sync_all().map_err(|e| e.to_string())?;
+                    return Ok(());
+                }
+                Some(status) => return Err(format!("native {action}: {status}")),
+                None => {}
+            }
+            if began.elapsed() > PREPARE_TIMEOUT
+                || out.metadata().map_err(|e| e.to_string())?.len() > (64 << 20)
+            {
+                return Err(format!("native {action} exceeded its time or output bound"));
+            }
+            thread::sleep(Duration::from_millis(50));
+        })();
+        if run.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        run
+    }
+
+    fn read(&self, native: Option<&str>, (dir, err): (&Path, &File)) -> Result<NativeRead, String> {
+        let output = dir.join("native-observation.json");
+        self.call("read", native, (None, &output, err))?;
+        let body = read_bytes(&output, 64 << 20).map_err(|e| e.to_string())?;
+        let observed: NativeRead = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        CodexState::new(observed.native_session.clone(), vec![0]).map_err(str::to_owned)?;
+        if native.is_some_and(|id| id != observed.native_session) {
+            return Err("native observation belongs to another session".to_owned());
+        }
+        Ok(observed)
+    }
+}
+
 /// The slot's dock for a session turn, and the mark that tells the runner work is in it that is not on its remote.
 struct Dock<'a> {
     on_host: workspace::Dock,
@@ -2264,7 +2693,137 @@ impl<'a> Dock<'a> {
         .map_err(|e| format!("{}: {e}", self.busy.display()))?;
         self.on_host
             .make((home.uid(), home.gid()), transcript.as_deref())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        if m.task.command.agent == Agent::Codex {
+            use std::os::unix::fs::DirBuilderExt as _;
+            let native = self.on_host.cur().join("home/.exec-pool-codex");
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&native)
+                .and_then(|()| {
+                    std::os::unix::fs::lchown(&native, Some(home.uid()), Some(home.gid()))
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn restore_native(
+        &self,
+        m: &Manifest,
+        guest: &Guest,
+        (dir, err): (&Path, &File),
+    ) -> Result<(), String> {
+        if m.task.command.agent != Agent::Codex {
+            return Ok(());
+        }
+        let version = guest.output(
+            "exec-pool-codex-version",
+            &["codex".to_owned(), "--version".to_owned()],
+            (dir, err),
+        )?;
+        if version != format!("codex-cli {}", exec_pool::codex_state::HARNESS_VERSION) {
+            return Err("the guest Codex version differs from the native-state format".to_owned());
+        }
+        let native = Native::new(&self.on_host.cur().join("home"))?;
+        if let Some(id) = m.session.as_ref().and_then(|s| s.native_session.as_deref()) {
+            let input = self.runtime.join(NATIVE_IN);
+            read_bytes(&input, TRANSCRIPT_BYTES).map_err(|e| e.to_string())?;
+            native.call(
+                "restore",
+                Some(id),
+                (Some(&input), &dir.join("native-restore"), err),
+            )?;
+        }
+        native.call(
+            "configure",
+            None,
+            (None, &dir.join("native-configure"), err),
+        )
+    }
+
+    fn hold_native(
+        &self,
+        m: &Manifest,
+        guest: &Guest,
+        result: &mut ExecResult,
+    ) -> Result<PathBuf, String> {
+        let held = self
+            .on_host
+            .detach_native(&m.run_dir())
+            .map_err(|e| e.to_string());
+        let stopped = guest.stop_for_native_state();
+        result.native_stopped = stopped.is_ok();
+        match (held, stopped) {
+            (Ok(path), Ok(())) => Ok(path),
+            (Ok(path), Err(error)) => Err(format!(
+                "{error}; native state retained at {}; guest must remain quarantined",
+                path.display()
+            )),
+            (Err(error), Ok(())) => Err(format!(
+                "{error}; native state remains in the stopped dock; guest must remain quarantined"
+            )),
+            (Err(retention), Err(stop)) => Err(format!(
+                "{retention}; {stop}; native state remains in the dock; guest shutdown is unverified"
+            )),
+        }
+    }
+
+    fn archive_native(
+        &self,
+        m: &Manifest,
+        held: &Path,
+        (dir, err): (&Path, &File),
+        result: &ExecResult,
+    ) -> Result<(), String> {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+        if !result.native_stopped {
+            return Err("native checkpoint requires stopped guest writers".to_owned());
+        }
+        if result.exit_code != Some(0) {
+            return Err("native checkpoint retained after an interrupted harness exit".to_owned());
+        }
+        let id = result
+            .native_session
+            .as_deref()
+            .ok_or("native session identity was not verified")?;
+        if m.session
+            .as_ref()
+            .and_then(|s| s.native_session.as_deref())
+            .is_some_and(|prior| prior != id)
+        {
+            return Err("native state changed identity during the turn".to_owned());
+        }
+        let state_dir = dir.join(NATIVE_DIR);
+        let owner = self.runtime.metadata().map_err(|e| e.to_string())?;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&state_dir)
+            .map_err(|e| e.to_string())?;
+        std::os::unix::fs::lchown(&state_dir, Some(owner.uid()), Some(owner.gid()))
+            .map_err(|e| e.to_string())?;
+        let body = state_dir.join(NATIVE_BODY);
+        Native {
+            tool: var("EXEC_POOL_CODEX_STATE")?,
+            home: held.to_path_buf(),
+        }
+        .call("export", Some(id), (None, &body, err))?;
+        read_bytes(&body, TRANSCRIPT_BYTES).map_err(|e| e.to_string())?;
+        std::os::unix::fs::lchown(&body, Some(owner.uid()), Some(owner.gid()))
+            .map_err(|e| e.to_string())?;
+        for parent in state_dir.ancestors().take(4) {
+            File::open(parent)
+                .and_then(|f| f.sync_all())
+                .map_err(|e| e.to_string())?;
+        }
+        fs::remove_dir_all(held).map_err(|e| e.to_string())?;
+        let tag = held.parent().ok_or("native hold has no tag directory")?;
+        fs::remove_dir(tag).map_err(|e| e.to_string())?;
+        let parent = tag.parent().ok_or("native hold has no slot directory")?;
+        File::open(parent)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// [`Dock::open`], then where the last park left the session's work, which the turn's clone goes back to; whether
@@ -2309,6 +2868,33 @@ impl<'a> Dock<'a> {
             );
         };
         let mut unkept = Vec::new();
+        if m.task.command.agent == Agent::Codex {
+            unkept.extend(result.unkept.take());
+            match self.push((m, ws, guest), tools, (dir, err)) {
+                Ok(at) => result.parked_at = Some(at),
+                Err(e) => unkept.push(e),
+            }
+            match self.hold_native(m, guest, result) {
+                Ok(held) => {
+                    if let Err(e) = self.archive_native(m, &held, (dir, err), result) {
+                        let reason = format!("{e}; native recovery hold: {}", held.display());
+                        note("native checkpoint", &reason);
+                        unkept.push(reason);
+                    }
+                    if let Err(e) = systemctl("start", &format!("container@{}.service", guest.slot))
+                    {
+                        note("native guest restart", &e);
+                        unkept.push(e);
+                    }
+                }
+                Err(e) => {
+                    note("native state", &e);
+                    unkept.push(e);
+                }
+            }
+            result.unkept = (!unkept.is_empty()).then(|| unkept.join("; "));
+            return;
+        }
         match self.take_transcript(m, guest, (dir, err)) {
             Ok(t) => result.transcript = t,
             Err(e) => {
@@ -2521,6 +3107,12 @@ impl<'a> Dock<'a> {
             note("no turn", &"a one-shot manifest has no turn");
             return;
         }
+        if let Err(e) = self.restore_native(m, guest, (dir, err)) {
+            note("native restore", &e);
+            result.failed_step = Some("restore".to_owned());
+            result.unkept = Some(e);
+            return;
+        }
         self.agent_turn((m, ws, guest), env, (bounds, dir, out, err), result, &note);
     }
 
@@ -2561,7 +3153,9 @@ impl<'a> Dock<'a> {
                 agent::Turn::Start => input.map_err(|e| e.to_string())?,
                 agent::Turn::Resume => session.input.clone(),
             };
-            prepare_home(&home)?;
+            if m.task.command.agent == Agent::Claude {
+                prepare_home(&home)?;
+            }
             Ok((run, input))
         });
         let (run, input) = match prepared {
@@ -2574,7 +3168,13 @@ impl<'a> Dock<'a> {
         };
         let hint = guest.cancel.0.with_file_name(TURN_HINT);
         let step = (guest.slot.as_str(), run.unit);
-        let mut pane = PaneTurn::new(herdr, (m, hint), (&home, step), &session.uuid, &input);
+        let mut pane = PaneTurn::new(
+            herdr,
+            (m, hint),
+            (&home, step, dir, err),
+            &session.uuid,
+            &input,
+        );
         guest.steps(vec![run], bounds, (out, err), result, &mut || {
             pane.poll(note)
         });
@@ -2589,31 +3189,11 @@ impl<'a> Dock<'a> {
         }
         result.upto = Some(pane.upto);
         let stopped = result.timed_out || result.cancelled || result.drained;
-        if pane.ended && !stopped {
+        if pane.ended && !stopped && m.task.command.agent == Agent::Claude {
             // the agent was waiting for input and was closed: the turn ended, whatever its close's exit
             result.exit_code = Some(0);
         }
-        let transcript = transcript_of(&home, &session.uuid)
-            .map(|p| read_regular_up_to(&p, TRANSCRIPT_LIMIT))
-            .transpose()
-            .inspect_err(|e| note("transcript", e))
-            .ok()
-            .flatten();
-        let (line, ran) = pane::verdict(
-            transcript.as_deref(),
-            pane.from.unwrap_or(usize::MAX),
-            pane.ended,
-        );
-        if pane.from.is_none() || (!ran && !stopped) {
-            // nothing of the turn's input reached the agent: nothing it could have done
-            result.stage = Stage::Prepare;
-            result.failed_step = Some("prompt".to_owned());
-            note("prompt", &"the turn's input never reached the agent");
-            return;
-        }
-        if let Err(e) = io::Write::write_all(&mut &*out, format!("\n{line}\n").as_bytes()) {
-            note("verdict", &e);
-        }
+        pane.record_result(result, stopped, out, note);
     }
 
     /// The wake the turn's agent asked for with `pool-wait`, read from the dock's HOME once its steps are gone and
@@ -3211,6 +3791,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_export_declares_stopped_writers_without_claiming_a_durable_shutdown() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!("exec-pool-export-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let err = File::create(dir.join("stderr")).unwrap();
+        let tool = dir.join("exporter");
+        fs::write(&tool, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        let native = Native {
+            tool: tool.to_str().unwrap().to_owned(),
+            home: dir.join("held"),
+        };
+        let output = dir.join("body");
+        native
+            .call("export", Some("native-id"), (None, &output, &err))
+            .unwrap();
+        let argv = fs::read_to_string(output).unwrap();
+        assert!(argv.lines().any(|arg| arg == "--writers-stopped"), "{argv}");
+        assert!(!argv.contains("--clean-stop"));
+        assert!(argv.contains("native-id"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_cancelled_turns_park_tries_its_push_once_more_and_a_drained_one_until_the_wait_ends() {
         let early = PARK_PUSH_PAUSE;
         assert!(
@@ -3281,6 +3886,135 @@ mod tests {
             Ok(())
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn retained_or_unreadable_docks_quarantine_before_guest_checks_or_reset() {
+        let pg = Pg::new("held-dock");
+        let mut store = Store::open(&pg.conninfo()).unwrap();
+        store.migrate().unwrap();
+        let runner = Runner {
+            slot: serde_json::from_value(json!({
+                "schema_version": 1, "host": "acer-swift", "id": "nonexistent-guest",
+                "state": "idle", "capabilities": [], "agents": ["claude", "codex"], "pins": {}
+            }))
+            .unwrap(),
+            lease_secs: 1,
+            runtime: pg.root.join("runtime"),
+            exec_dir: pg.root.join("exec"),
+            quarantine: pg.root.join("quarantine"),
+            off_timer: None,
+            open_timer: None,
+            grace_secs: (GRACE_SECS, GRACE_SECS),
+            arm: None,
+            gate_mark: pg.root.join("scheduled-gate.lock"),
+        };
+        fs::create_dir_all(&runner.exec_dir).unwrap();
+        let marker = runner.exec_dir.join(DOCK_BUSY);
+        fs::write(&marker, "native recovery hold\n").unwrap();
+        assert!(!runner.release(&mut store));
+        assert_eq!(
+            fs::read_to_string(&runner.quarantine).unwrap(),
+            "native recovery hold\n"
+        );
+        fs::write(&marker, [0xff]).unwrap();
+        assert!(!runner.release(&mut store));
+        assert!(
+            fs::read_to_string(&runner.quarantine)
+                .unwrap()
+                .contains("marker cannot be read")
+        );
+        assert_eq!(fs::read(&marker).unwrap(), [0xff]);
+    }
+
+    #[test]
+    fn native_archive_is_removed_only_after_a_confirmed_park() {
+        let pg = Pg::new("native-handoff");
+        let mut store = Store::open(&pg.conninfo()).unwrap();
+        store.migrate().unwrap();
+        let slot: Slot = serde_json::from_value(json!({
+            "schema_version": 1, "host": "acer-swift", "id": "pool9", "state": "idle",
+            "capabilities": [], "agents": ["claude", "codex"], "pins": {}
+        }))
+        .unwrap();
+        assert!(store.claim(&slot, 60).unwrap().is_none());
+        let spec: TaskSpec = serde_json::from_value(json!({
+            "schema_version": 1, "id": "ignored", "idempotency_key": "native-handoff",
+            "source": {"repo": "https://github.com/sammasak/nixos-config.git", "rev": "6266701"},
+            "command": {"agent": "claude", "argv": ["go", "opus"], "workdir": "pkgs/exec-pool"},
+            "capabilities": [], "resource_class": "small", "credential_class": "slot",
+            "retry": {"max_attempts": 1}
+        }))
+        .unwrap();
+        let (task, _) = store.start_session(&spec, 0).unwrap();
+        pg.sql().execute("UPDATE tasks SET spec = jsonb_set(spec, '{command,agent}', '\"codex\"') WHERE id = $1", &[&task]).unwrap();
+        let claim = store.claim(&slot, 60).unwrap().unwrap();
+        store
+            .apply(
+                &claim.attempt.id,
+                &Event {
+                    epoch: claim.attempt.lease_epoch,
+                    kind: Kind::Start,
+                },
+                None,
+            )
+            .unwrap();
+        let runner = Runner {
+            slot,
+            lease_secs: 1,
+            runtime: pg.root.join("runtime"),
+            exec_dir: pg.root.join("exec"),
+            quarantine: pg.root.join("quarantine"),
+            off_timer: None,
+            open_timer: None,
+            grace_secs: (GRACE_SECS, GRACE_SECS),
+            arm: None,
+            gate_mark: pg.root.join("scheduled-gate.lock"),
+        };
+        let session = session_of(&claim);
+        let manifest = Manifest {
+            schema_version: SchemaVersion::CURRENT,
+            slot: runner.slot.id.clone(),
+            attempt_id: claim.attempt.id,
+            lease_epoch: claim.attempt.lease_epoch,
+            task: claim.task,
+            session,
+        };
+        let archive = runner
+            .exec_dir
+            .join(manifest.run_dir())
+            .join(NATIVE_DIR)
+            .join(NATIVE_BODY);
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        fs::write(&archive, b"native state").unwrap();
+        let mut result = ExecResult::begun(&manifest);
+        result.stage = Stage::Run;
+        result.exit_code = Some(0);
+        result.native_session = Some("8c9d0d44-37da-4c21-b266-38fdb6e40430".to_owned());
+        result.native_stopped = true;
+        result.native_verdict = Some(json!({"is_error": false, "result": "done"}).to_string());
+        let mut stale = manifest.clone();
+        stale.lease_epoch = stale.lease_epoch.saturating_add(1);
+        let mut stale_result = result.clone();
+        stale_result.lease_epoch = stale.lease_epoch;
+        let stale_archive = runner
+            .exec_dir
+            .join(stale.run_dir())
+            .join(NATIVE_DIR)
+            .join(NATIVE_BODY);
+        fs::create_dir_all(stale_archive.parent().unwrap()).unwrap();
+        fs::write(&stale_archive, b"stale native state").unwrap();
+        assert!(!runner.finish(&mut store, &stale, Some(&stale_result), "").1);
+        assert!(stale_archive.exists());
+        assert!(runner.finish(&mut store, &manifest, Some(&result), "").1);
+        assert!(!archive.exists());
+        let stored: Vec<u8> = pg
+            .sql()
+            .query_one("SELECT body FROM codex_states WHERE task_id = $1", &[&task])
+            .unwrap()
+            .get(0);
+        assert_eq!(stored, b"native state");
+        assert_eq!(pg.status(&manifest.attempt_id), "waiting");
     }
 
     #[test]
@@ -3637,7 +4371,7 @@ esac"#,
     fn a_pane_run_that_prints_nothing_opens_the_pane() {
         let (herdr, log) = fake("open", false);
         assert_eq!(
-            herdr.open("pool9 k").unwrap(),
+            herdr.open("pool9 k", Agent::Claude).unwrap(),
             ("w1".to_owned(), "w1:p1".to_owned())
         );
         assert_eq!(
@@ -3659,9 +4393,19 @@ esac"#,
     }
 
     #[test]
+    fn a_codex_pane_attaches_with_its_own_process_identity() {
+        let (herdr, log) = fake("codex-attach", false);
+        herdr.open("pool9 k", Agent::Codex).unwrap();
+        assert_eq!(
+            calls(&log).last().unwrap(),
+            "pane run w1:p1 /run/current-system/sw/bin/pool-pool9 turn codex"
+        );
+    }
+
+    #[test]
     fn a_workspace_whose_pane_could_not_attach_is_closed_again() {
         let (herdr, log) = fake("fail", true);
-        let e = herdr.open("pool9 k").unwrap_err();
+        let e = herdr.open("pool9 k", Agent::Claude).unwrap_err();
         assert!(e.contains("pane_not_found"), "{e}");
         assert_eq!(calls(&log).last().unwrap(), "workspace close w1");
     }
@@ -3695,6 +4439,99 @@ esac"#,
             r#"printf '%s' '{"id":"cli:agent:prompt","result":{"type":"ok"}}'"#,
         );
         assert_eq!(herdr.prompt("w1:p1", "go", true), Ok(()));
+    }
+
+    #[test]
+    fn native_mail_waits_for_complete_idle_and_retains_unconfirmed_delivery() {
+        let dir =
+            std::env::temp_dir().join(format!("exec-pool-native-mail-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let hint = dir.join("hint");
+        fs::write(
+            &hint,
+            r#"{"schema_version":1,"grace_secs":60,"mail":[[7,"follow up"]]}"#,
+        )
+        .unwrap();
+        let err = File::create(dir.join("stderr")).unwrap();
+        let (herdr, log) = fake_with(
+            "native-mail",
+            false,
+            r#"printf '%s' '{"result":{"type":"ok"}}'"#,
+        );
+        let (stalled, stalled_log) = fake_with(
+            "native-mail-stalled",
+            false,
+            r#"printf '%s' '{"error":{"code":"timeout"}}' >&2; exit 1"#,
+        );
+        let mut turn = PaneTurn {
+            herdr: &herdr,
+            unit: ("pool9", "unit"),
+            label: String::new(),
+            name: String::new(),
+            home: &dir,
+            uuid: "test",
+            agent: Agent::Codex,
+            native: None,
+            native_id: None,
+            native_transcript: None,
+            native_children: Vec::new(),
+            native_wrote: false,
+            native_io: (&dir, &err),
+            input: "",
+            hint,
+            grace_secs: 60,
+            phase: Phase::Watch("w1:p1".into()),
+            started: Instant::now(),
+            since: SystemTime::now(),
+            polled: None,
+            last: Watch::Busy,
+            lost: None,
+            watch: Some(pane::TurnWatch::new(1)),
+            from: None,
+            upto: 0,
+            idle: false,
+            written: None,
+            ended: false,
+            opened: Vec::new(),
+        };
+        let seen = Some(pane::Seen {
+            settled: true,
+            seq: 2,
+        });
+        let note = |_: &str, _: &dyn std::fmt::Display| {};
+        let idle = turn.watch.as_mut().unwrap().idle_ms(seen, true, 10_000);
+        assert_eq!(
+            turn.take_hint("w1:p1", seen, idle.is_some(), &note),
+            Ok(false)
+        );
+        assert_eq!(turn.upto, 0);
+        assert!(!log.exists());
+        let watch = turn.watch.as_mut().unwrap();
+        assert_eq!(watch.idle_ms(seen, false, 10_001), None);
+        let idle = watch.idle_ms(seen, false, 10_001 + pane::SETTLE_MS);
+        assert_eq!(
+            turn.take_hint("w1:p1", seen, idle.is_some(), &note),
+            Ok(true)
+        );
+        assert_eq!(turn.upto, 7);
+        assert_eq!(
+            calls(&log)
+                .iter()
+                .filter(|c| c.starts_with("agent prompt"))
+                .count(),
+            1
+        );
+
+        turn.herdr = &stalled;
+        turn.upto = 0;
+        assert_eq!(turn.take_hint("w1:p1", seen, true, &note), Err(()));
+        assert_eq!(turn.upto, 0);
+        assert!(
+            !calls(&stalled_log)
+                .iter()
+                .any(|c| c.starts_with("agent send-keys"))
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -3883,6 +4720,7 @@ esac"#,
                         Wake::new(&due.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(), None).unwrap(),
                     ),
                     transcript: None,
+                    codex_state: None,
                     arm: None,
                     memory_killed: Vec::new(),
                 },
