@@ -10,7 +10,7 @@
     reason = "the fixture's helpers: a failure there is the test failing"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,12 +22,17 @@ use exec_pool::queue::{
     Arm, Logs, METRICS_UNAVAILABLE, Park, QueueError, Store, Submitted, TIMEOUTS_IN_A_ROW,
     TRANSCRIPT_BYTES, Transcript, Turn, TurnLog,
 };
+use exec_pool::quota::{
+    Account as QuotaAccount, Budget, BudgetSource, ClassLimits, Limits, Policy, Risk, Route,
+    TaskQuota, Unit,
+};
 use exec_pool::task_result::{SubagentCall, TaskResult, Usage};
 use exec_pool::wake::{self, Wake};
 use exec_pool::{
     Agent, CheckpointRef, Error, Event, Kind, Outcome, ParkReason, Pins, Receipt, Resolution,
     SchemaVersion, Settle, Slot, SlotState, Status, TaskSpec,
 };
+use jiff::{SignedDuration, Timestamp};
 use postgres::{Client, NoTls};
 use serde_json::json;
 
@@ -240,30 +245,42 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
         .execute(
-            "INSERT INTO schema_migrations (version, floor) VALUES (34, 33)",
-            &[],
+            "INSERT INTO schema_migrations (version, floor) VALUES ($1, 33)",
+            &[&(version + 1)],
         )
         .unwrap();
     s.migrate().unwrap();
     assert!(s.claim(&slot("s0"), 60).unwrap().is_some());
     // one this binary would misread, or one that names no floor, is refused
     pg.sql()
-        .execute("INSERT INTO schema_migrations (version) VALUES (35)", &[])
-        .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(35))));
-    pg.sql()
         .execute(
-            "UPDATE schema_migrations SET floor = 35 WHERE version = 35",
-            &[],
+            "INSERT INTO schema_migrations (version) VALUES ($1)",
+            &[&(version + 2)],
         )
         .unwrap();
-    assert!(matches!(s.migrate(), Err(QueueError::SchemaAhead(35))));
-    assert!(matches!(s.migrate_down(), Err(QueueError::SchemaAhead(35))));
+    assert!(matches!(
+        s.migrate(),
+        Err(QueueError::SchemaAhead(found)) if found == version + 2
+    ));
+    pg.sql()
+        .execute(
+            "UPDATE schema_migrations SET floor = $1 WHERE version = $1",
+            &[&(version + 2)],
+        )
+        .unwrap();
+    assert!(matches!(
+        s.migrate(),
+        Err(QueueError::SchemaAhead(found)) if found == version + 2
+    ));
+    assert!(matches!(
+        s.migrate_down(),
+        Err(QueueError::SchemaAhead(found)) if found == version + 2
+    ));
 }
 
 #[test]
@@ -441,6 +458,128 @@ fn the_submitter_queues_through_submit_task_and_reads_no_prompt() {
     extra["command"]["env"] = json!({});
     refused(&mut c, &format!("SELECT submit_task('{extra}')"), "22023");
     refused(&mut c, "SELECT submit_task('[]')", "22023");
+}
+
+#[test]
+fn the_submitter_roundtrips_quota_sessions_and_keeps_idempotency() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    assert!(owner.claim(&claude_slot(), 60).unwrap().is_none());
+    let mut policy = quota_policy(Some(1_000), 10_000);
+    policy.routes[0].agent = Agent::Claude;
+    policy.routes[0].model = "opus".to_owned();
+    owner
+        .install_quota_policy(&policy, "submitter quota session fixture")
+        .unwrap();
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut submitter = Store::open(&conninfo).unwrap();
+    let task = submitter_quota_task("quota-submit-roundtrip", 400);
+
+    let (id, duplicate) = submitter.start_session(&task, 0).unwrap();
+    assert!(!duplicate);
+    let stored: serde_json::Value = pg
+        .sql()
+        .query_one("SELECT spec FROM tasks WHERE id = $1", &[&id])
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        stored["quota"],
+        serde_json::to_value(task.quota.as_ref()).unwrap()
+    );
+    assert_eq!(submitter.start_session(&task, 0).unwrap(), (id, true));
+
+    let mut changed_assignment = task;
+    changed_assignment.quota.as_mut().unwrap().estimated_tokens += 1;
+    assert!(
+        submitter.start_session(&changed_assignment, 0).is_err(),
+        "an idempotency key cannot be reassigned to a different quota"
+    );
+
+    let mut ordinary = serde_json::from_value::<TaskSpec>(agent_task()).unwrap();
+    ordinary.idempotency_key = "quota-session:ordinary-unpriced".to_owned();
+    ordinary.quota = None;
+    let (ordinary_id, ordinary_duplicate) = submitter.submit_task(&ordinary, 0).unwrap();
+    assert!(!ordinary_duplicate);
+    assert!(ordinary_id.starts_with("cli-"));
+}
+
+#[test]
+fn submitter_sql_validates_quota_metadata_and_accepts_defaults() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    assert!(owner.claim(&claude_slot(), 60).unwrap().is_none());
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut submitter = Client::connect(&conninfo, NoTls).unwrap();
+
+    let mut task: TaskSpec = serde_json::from_value(agent_task()).unwrap();
+    task.idempotency_key = "quota-sql-defaults".to_owned();
+    task.quota = Some(TaskQuota {
+        account: "shared-chatgpt".to_owned(),
+        class: "review".to_owned(),
+        estimated_tokens: 400,
+        risk: None,
+        round: 1,
+    });
+    let mut defaults = serde_json::to_value(task).unwrap();
+    let object = defaults.as_object_mut().unwrap();
+    object.remove("id");
+    let quota = object["quota"].as_object_mut().unwrap();
+    quota.remove("risk");
+    quota.remove("round");
+    let defaults_sql = defaults.to_string();
+    let accepted = submitter
+        .query_one(
+            "SELECT o_task, o_duplicate FROM submit_task($1::text::jsonb)",
+            &[&defaults_sql],
+        )
+        .unwrap();
+    assert!(!accepted.get::<_, bool>(1));
+
+    let mut malformed = defaults.clone();
+    malformed["idempotency_key"] = json!("quota-sql-not-object");
+    malformed["quota"] = json!("not-an-object");
+    let mut unknown = defaults.clone();
+    unknown["idempotency_key"] = json!("quota-sql-unknown-field");
+    unknown["quota"]["unexpected"] = json!(true);
+    let mut invalid_risk = defaults.clone();
+    invalid_risk["idempotency_key"] = json!("quota-sql-invalid-risk");
+    invalid_risk["quota"]["risk"] = json!("medium");
+    let mut fractional = defaults.clone();
+    fractional["idempotency_key"] = json!("quota-sql-fractional-estimate");
+    fractional["quota"]["estimatedTokens"] = json!(400.5);
+    let mut no_model = defaults.clone();
+    no_model["idempotency_key"] = json!("quota-sql-no-model");
+    no_model["command"]["argv"] = json!([ARGV_MARKER]);
+
+    let mut invalid = [malformed, unknown, invalid_risk, fractional, no_model]
+        .into_iter()
+        .map(|spec| spec.to_string())
+        .collect::<Vec<_>>();
+    let overflow = defaults_sql.replace(
+        "\"estimatedTokens\":400",
+        "\"estimatedTokens\":18446744073709551616",
+    );
+    assert_ne!(
+        overflow, defaults_sql,
+        "overflow fixture must change estimate"
+    );
+    invalid.push(overflow);
+    for spec in invalid {
+        let error = submitter
+            .query_one(
+                "SELECT o_task, o_duplicate FROM submit_task($1::text::jsonb)",
+                &[&spec],
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.code().map(postgres::error::SqlState::code),
+            Some("22023")
+        );
+    }
 }
 
 #[test]
@@ -4472,4 +4611,951 @@ fn input_held_past_the_backoff_stalls_its_session_after_a_timer_turn_too() {
             )),
         "{metrics}"
     );
+}
+
+fn quota_policy(allowance: Option<u64>, burst: u64) -> Policy {
+    let observed = Timestamp::now();
+    let window_start = observed.checked_sub(SignedDuration::from_secs(60)).unwrap();
+    let valid_from = window_start.to_string();
+    let reset_at = window_start
+        .checked_add(SignedDuration::from_secs(3_600))
+        .unwrap()
+        .to_string();
+    let observed_at = observed.to_string();
+    let limits = Limits {
+        max_tokens_per_class: 10_000,
+        max_tokens_per_task: 10_000,
+        max_tokens_per_turn: 10_000,
+        max_tokens_per_round: 10_000,
+        max_concurrency: 20,
+        max_turns: 20,
+        max_rounds: 20,
+    };
+    Policy {
+        enabled: true,
+        reserve_bps: 1_500,
+        observation_max_age_secs: 3_600,
+        burst_allowance_tokens: burst,
+        accounts: BTreeMap::from([(
+            "shared-chatgpt".to_owned(),
+            QuotaAccount {
+                provider: "openai".to_owned(),
+                budget: allowance.map(|allowance| Budget {
+                    units: Unit::ProviderTokens,
+                    source: BudgetSource::SupportedAllowance,
+                    provenance: "bounded integration fixture observation".to_owned(),
+                    allowance: Some(allowance),
+                    reset_period_secs: 3_600,
+                    reset_timezone: "UTC".to_owned(),
+                    valid_from,
+                    reset_at,
+                    observed_at,
+                    usage_percent: Some(0),
+                    exhausted: false,
+                    reset_confirmed: true,
+                }),
+                max_concurrency: 20,
+            },
+        )]),
+        routes: vec![Route {
+            account: "shared-chatgpt".to_owned(),
+            agent: Agent::None,
+            model: ARGV_MARKER.to_owned(),
+            qualified: true,
+            max_risk: Risk::Low,
+        }],
+        classes: BTreeMap::from([(
+            "review".to_owned(),
+            ClassLimits {
+                low_risk: limits.clone(),
+                high_risk: limits,
+            },
+        )]),
+    }
+}
+
+fn quota_task(id: &str, tokens: u64) -> TaskSpec {
+    let mut task = task(id, 3);
+    task.quota = Some(TaskQuota {
+        account: "shared-chatgpt".to_owned(),
+        class: "review".to_owned(),
+        estimated_tokens: tokens,
+        risk: Some(Risk::Low),
+        round: 1,
+    });
+    task
+}
+
+fn submitter_quota_task(id: &str, tokens: u64) -> TaskSpec {
+    let mut raw = agent_task();
+    let object = raw.as_object_mut().expect("task fixture is an object");
+    object.insert("id".to_owned(), json!(id));
+    object.insert(
+        "idempotency_key".to_owned(),
+        json!(format!("quota-session:{id}")),
+    );
+    let mut task: TaskSpec = serde_json::from_value(raw).unwrap();
+    task.quota = quota_task(id, tokens).quota;
+    task
+}
+
+#[test]
+fn unknown_allowance_parks_without_a_lease_and_retries_one_decision() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    store
+        .install_quota_policy(&quota_policy(None, 10_000), "unknown allowance fixture")
+        .unwrap();
+    let attempt = submit(&mut store, &quota_task("quota-unknown", 100));
+
+    assert!(store.claim(&slot("quota-slot-a"), 60).unwrap().is_none());
+    assert!(store.claim(&slot("quota-slot-b"), 60).unwrap().is_none());
+    assert_eq!(status(&pg, &attempt), ("queued".to_owned(), 0));
+    let decisions = pg
+        .sql()
+        .query_one(
+            "SELECT count(*), min(reason) FROM quota_decisions WHERE attempt_id = $1 AND epoch = 1",
+            &[&attempt],
+        )
+        .unwrap();
+    assert_eq!(
+        decisions.get::<_, i64>(0),
+        1,
+        "repeat claims are idempotent"
+    );
+    assert_eq!(decisions.get::<_, String>(1), "unknown_budget");
+}
+
+#[test]
+fn reservation_boundary_admits_eighty_five_percent_and_blocks_the_next_token() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    store
+        .install_quota_policy(
+            &quota_policy(Some(1_000), 10_000),
+            "reserve boundary fixture",
+        )
+        .unwrap();
+    let admitted = submit(&mut store, &quota_task("quota-at-boundary", 850));
+    let denied = submit(&mut store, &quota_task("quota-over-boundary", 1));
+
+    assert!(store.claim(&slot("quota-slot-a"), 60).unwrap().is_some());
+    assert!(store.claim(&slot("quota-slot-b"), 60).unwrap().is_none());
+    assert_eq!(status(&pg, &admitted).0, "leased");
+    assert_eq!(status(&pg, &denied), ("queued".to_owned(), 0));
+    let reserved: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT reserved_tokens FROM quota_reservations WHERE attempt_id = $1 AND epoch = 1 AND active",
+            &[&admitted],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(reserved, 850);
+}
+
+#[test]
+fn different_host_slots_cannot_overbook_one_shared_account() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    store
+        .install_quota_policy(
+            &quota_policy(Some(1_000), 10_000),
+            "concurrent account fixture",
+        )
+        .unwrap();
+    submit(&mut store, &quota_task("quota-concurrent-a", 500));
+    submit(&mut store, &quota_task("quota-concurrent-b", 500));
+    let conninfo = pg.conninfo();
+    let barrier = Arc::new(Barrier::new(3));
+    let claim = |host: &str, id: &str| {
+        let conninfo = conninfo.clone();
+        let barrier = Arc::clone(&barrier);
+        let host = host.to_owned();
+        let id = id.to_owned();
+        thread::spawn(move || {
+            let mut store = Store::open(&conninfo).unwrap();
+            let mut slot = slot(&id);
+            slot.host = host;
+            barrier.wait();
+            store.claim(&slot, 60).unwrap().is_some()
+        })
+    };
+    let first = claim("host-a", "slot-a");
+    let second = claim("host-b", "slot-b");
+    barrier.wait();
+    let successes = usize::from(first.join().unwrap()) + usize::from(second.join().unwrap());
+    assert_eq!(
+        successes, 1,
+        "the shared 850-token capacity admits one 500-token reservation"
+    );
+    let reserved: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT coalesce(sum(reserved_tokens), 0)::bigint FROM quota_reservations WHERE active",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(reserved, 500);
+}
+
+#[test]
+fn expiry_charges_the_full_reservation_once() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    store
+        .install_quota_policy(
+            &quota_policy(Some(1_000), 10_000),
+            "expiry settlement fixture",
+        )
+        .unwrap();
+    let attempt = submit(&mut store, &quota_task("quota-expiry", 400));
+    let claim = store.claim(&slot("quota-slot-a"), 60).unwrap().unwrap();
+    overdue(&pg, &attempt);
+    assert!(!store.reconcile().unwrap().is_empty());
+    assert!(
+        store.reconcile().unwrap().is_empty(),
+        "the expired epoch settles once"
+    );
+    let row = pg
+        .sql()
+        .query_one(
+            "SELECT reserved_tokens, charged_tokens, active FROM quota_reservations WHERE attempt_id = $1 AND epoch = $2",
+            &[&attempt, &i64::try_from(claim.attempt.lease_epoch).unwrap()],
+        )
+        .unwrap();
+    assert_eq!(row.get::<_, i64>(0), 400);
+    assert_eq!(row.get::<_, i64>(1), 400);
+    assert!(!row.get::<_, bool>(2));
+}
+
+#[test]
+fn only_fresh_confirmed_availability_clears_pause_without_refunding_charge() {
+    for operator_budget in [false, true] {
+        let pg = Pg::new();
+        let mut store = pg.migrated();
+        let mut policy = quota_policy(Some(1_000), 10_000);
+        if operator_budget {
+            let budget = policy
+                .accounts
+                .get_mut("shared-chatgpt")
+                .unwrap()
+                .budget
+                .as_mut()
+                .unwrap();
+            budget.source = BudgetSource::OperatorBudget;
+            budget.units = Unit::TokenProxy;
+            budget.usage_percent = None;
+        }
+        store
+            .install_quota_policy(&policy, "unknown usage pause fixture")
+            .unwrap();
+        let attempt = submit(&mut store, &quota_task("quota-paused-window", 850));
+        store.claim(&slot("quota-slot-a"), 60).unwrap().unwrap();
+        overdue(&pg, &attempt);
+        store.reconcile().unwrap();
+
+        pg.sql()
+            .execute(
+                "SELECT public.quota_pause_account($1, $2)",
+                &[&"shared-chatgpt", &"unknown_usage_after_turn_error"],
+            )
+            .unwrap();
+        let unchanged = store
+            .install_quota_policy(&policy, "same policy leaves unknown pause")
+            .unwrap();
+        assert!(!unchanged["accounts"][0]["pausedAt"].is_null());
+
+        policy.burst_allowance_tokens += 1;
+        let unrelated = store
+            .install_quota_policy(&policy, "unrelated policy change leaves unknown pause")
+            .unwrap();
+        assert!(
+            !unrelated["accounts"][0]["pausedAt"].is_null(),
+            "an unrelated revision with the stale pre-pause observation cannot resume"
+        );
+
+        let observed_at: String = pg
+        .sql()
+        .query_one(
+            "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+        policy
+            .accounts
+            .get_mut("shared-chatgpt")
+            .unwrap()
+            .budget
+            .as_mut()
+            .unwrap()
+            .observed_at = observed_at;
+        let snapshot = store
+            .install_quota_policy(&policy, "fresh confirmed availability, same reset window")
+            .unwrap();
+        let account = &snapshot["accounts"][0];
+        assert!(
+            account["pausedAt"].is_null(),
+            "fresh confirmed availability resumes the account (operator_budget={operator_budget})"
+        );
+
+        let reservation = pg
+        .sql()
+        .query_one(
+            "SELECT reserved_tokens, charged_tokens, active FROM quota_reservations WHERE attempt_id = $1 AND epoch = 1",
+            &[&attempt],
+        )
+        .unwrap();
+        assert_eq!(reservation.get::<_, i64>(0), 850);
+        assert_eq!(reservation.get::<_, i64>(1), 850);
+        assert!(!reservation.get::<_, bool>(2));
+
+        let next = submit(&mut store, &quota_task("quota-after-resume", 1));
+        assert!(store.claim(&slot("quota-slot-b"), 60).unwrap().is_none());
+        assert_eq!(status(&pg, &next), ("queued".to_owned(), 0));
+    }
+}
+
+#[test]
+fn a_turn_error_park_charges_the_reservation_and_pauses_the_account() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let mut policy = quota_policy(Some(1_000), 10_000);
+    policy.routes[0].agent = Agent::Claude;
+    policy.routes[0].model = "opus".to_owned();
+    store
+        .install_quota_policy(&policy, "turn error settlement fixture")
+        .unwrap();
+    assert!(store.claim(&claude_slot(), 60).unwrap().is_none());
+    let task = submitter_quota_task("quota-park-settlement", 400);
+    store.start_session(&task, 0).unwrap();
+    let (attempt, epoch, turn) = started(&mut store);
+    let (parked, _) = store
+        .park(&attempt, epoch, &park(ParkReason::TurnError, turn.upto))
+        .unwrap();
+    assert_eq!(parked.status, Status::Waiting);
+    let row = pg
+        .sql()
+        .query_one(
+            "SELECT reserved_tokens, charged_tokens, active FROM quota_reservations WHERE attempt_id = $1 AND epoch = $2",
+            &[&attempt, &i64::try_from(epoch).unwrap()],
+        )
+        .unwrap();
+    assert_eq!(row.get::<_, i64>(0), 400);
+    assert_eq!(row.get::<_, i64>(1), 400);
+    assert!(!row.get::<_, bool>(2));
+    let snapshot = store.quota_status().unwrap();
+    assert_eq!(
+        snapshot["accounts"][0]["pauseReason"],
+        "unknown_usage_after_inflight_failure"
+    );
+}
+
+#[test]
+fn the_database_rejects_a_lease_without_a_reservation() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    store
+        .install_quota_policy(&quota_policy(Some(1_000), 10_000), "lease guard fixture")
+        .unwrap();
+    let attempt = submit(&mut store, &quota_task("quota-raw-lease", 100));
+    let error = pg
+        .sql()
+        .execute(
+            "UPDATE attempts SET status = 'leased', host = 'raw-host', slot = 'raw-slot', lease_epoch = 1, fence = 0 WHERE id = $1",
+            &[&attempt],
+        )
+        .unwrap_err();
+    assert_eq!(
+        error.as_db_error().map(|db| db.code().code()),
+        Some("XP429"),
+        "the DB trigger protects runners that bypass the Rust claim path"
+    );
+}
+
+#[test]
+fn submitter_and_runner_roles_cannot_install_quota_policy() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let policy = quota_policy(Some(1_000), 10_000);
+    for role in ["exec_pool_submit", "exec_pool_runner"] {
+        let conninfo = pg
+            .conninfo()
+            .replace("user=exec_pool ", &format!("user={role} "));
+        let mut restricted = Store::open(&conninfo).unwrap();
+        assert_eq!(
+            restricted.quota_status().unwrap()["revision"],
+            1,
+            "{role} can read the prompt-free quota snapshot"
+        );
+        let error = restricted
+            .install_quota_policy(&policy, "unauthorized role test")
+            .unwrap_err();
+        assert!(
+            matches!(&error, QueueError::Db { code, .. } if code == "42501"),
+            "{role} cannot install owner policy: {error:?}"
+        );
+    }
+    assert_eq!(owner.quota_status().unwrap()["revision"], 1);
+}
+
+#[test]
+fn operator_token_proxy_reports_charge_above_reservation_and_never_refund_it() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let mut policy = quota_policy(Some(1_000), 10_000);
+    policy.routes[0].agent = Agent::Claude;
+    policy.routes[0].model = "opus".to_owned();
+    let budget = policy
+        .accounts
+        .get_mut("shared-chatgpt")
+        .unwrap()
+        .budget
+        .as_mut()
+        .unwrap();
+    budget.source = BudgetSource::OperatorBudget;
+    budget.units = Unit::TokenProxy;
+    budget.provenance = "operator-confirmed aggregate token proxy".to_owned();
+    store
+        .install_quota_policy(&policy, "operator token proxy settlement fixture")
+        .unwrap();
+    assert!(store.claim(&claude_slot(), 60).unwrap().is_none());
+    let task = submitter_quota_task("quota-proxy-overrun", 100);
+    store.start_session(&task, 0).unwrap();
+    let (attempt, epoch, turn) = started(&mut store);
+    let mut outcome = park(ParkReason::TurnEnd, turn.upto);
+    outcome.result.usage = Some(Usage {
+        input_tokens: 80,
+        output_tokens: 50,
+        cache_read_tokens: 20,
+        cache_creation_tokens: 10,
+        cost_usd: None,
+    });
+    store.park(&attempt, epoch, &outcome).unwrap();
+
+    let usage_row = pg
+        .sql()
+        .query_one(
+            "SELECT reserved_tokens, charged_tokens, charged_basis FROM quota_reservations WHERE attempt_id = $1 AND epoch = $2",
+            &[&attempt, &i64::try_from(epoch).unwrap()],
+        )
+        .unwrap();
+    assert_eq!(usage_row.get::<_, i64>(0), 100);
+    assert_eq!(usage_row.get::<_, i64>(1), 160);
+    assert_eq!(usage_row.get::<_, String>(2), "reported_token_proxy");
+
+    let smaller = json!({
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "cache_read_tokens": 1,
+        "cache_creation_tokens": 1
+    });
+    pg.sql()
+        .query_one(
+            "SELECT public.quota_settle($1, $2, $3)",
+            &[&attempt, &i64::try_from(epoch).unwrap(), &smaller],
+        )
+        .unwrap();
+    pg.sql()
+        .query_one(
+            "SELECT public.quota_settle($1, $2, NULL::jsonb)",
+            &[&attempt, &i64::try_from(epoch).unwrap()],
+        )
+        .unwrap();
+    let charged: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT charged_tokens FROM quota_reservations WHERE attempt_id = $1 AND epoch = $2",
+            &[&attempt, &i64::try_from(epoch).unwrap()],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        charged, 160,
+        "smaller or missing duplicate usage cannot refund tokens"
+    );
+}
+
+#[test]
+fn direct_reservation_rejects_an_account_paused_after_rust_admission() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let policy = quota_policy(Some(1_000), 10_000);
+    store
+        .install_quota_policy(&policy, "paused reservation guard fixture")
+        .unwrap();
+    let task = quota_task("quota-direct-paused", 100);
+    let attempt = submit(&mut store, &task);
+    pg.sql()
+        .execute(
+            "SELECT public.quota_pause_account($1, $2)",
+            &[&"shared-chatgpt", &"unknown_usage_after_inflight_failure"],
+        )
+        .unwrap();
+    let budget = policy
+        .accounts
+        .get("shared-chatgpt")
+        .unwrap()
+        .budget
+        .as_ref()
+        .unwrap();
+    let error = pg
+        .sql()
+        .query_one(
+            "SELECT public.quota_add_reservation($1, $2, $3, $4, $5, $6, $7, $8, $9::text::timestamptz, $10::text::timestamptz)",
+            &[
+                &attempt,
+                &1_i64,
+                &task.id,
+                &"shared-chatgpt",
+                &"review",
+                &"low",
+                &1_i32,
+                &100_i64,
+                &budget.valid_from,
+                &budget.reset_at,
+            ],
+        )
+        .unwrap_err();
+    assert_eq!(
+        error.as_db_error().map(|db| db.code().code()),
+        Some("XP429"),
+        "DB admission is authoritative even when a caller skips the Rust policy check"
+    );
+    assert_eq!(status(&pg, &attempt), ("queued".to_owned(), 0));
+}
+
+#[test]
+fn settlement_cannot_release_an_active_same_epoch_reservation() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let mut policy = quota_policy(Some(1_000), 10_000);
+    policy
+        .accounts
+        .get_mut("shared-chatgpt")
+        .unwrap()
+        .max_concurrency = 1;
+    store
+        .install_quota_policy(&policy, "inflight settlement guard fixture")
+        .unwrap();
+    let first = submit(&mut store, &quota_task("quota-live-first", 100));
+    let second = submit(&mut store, &quota_task("quota-live-second", 100));
+    let claim = store.claim(&slot("quota-slot-a"), 60).unwrap().unwrap();
+    assert_eq!(claim.attempt.id, first);
+
+    let result: Option<String> = pg
+        .sql()
+        .query_one(
+            "SELECT public.quota_settle($1, $2, NULL::jsonb)",
+            &[&first, &i64::try_from(claim.attempt.lease_epoch).unwrap()],
+        )
+        .unwrap()
+        .get(0);
+    assert!(result.is_none(), "a live epoch cannot be settled directly");
+    assert!(store.claim(&slot("quota-slot-b"), 60).unwrap().is_none());
+    let reservation = pg
+        .sql()
+        .query_one(
+            "SELECT active, charged_tokens FROM quota_reservations WHERE attempt_id = $1 AND epoch = $2",
+            &[&first, &i64::try_from(claim.attempt.lease_epoch).unwrap()],
+        )
+        .unwrap();
+    assert!(reservation.get::<_, bool>(0));
+    assert_eq!(reservation.get::<_, i64>(1), 0);
+    assert_eq!(status(&pg, &second), ("queued".to_owned(), 0));
+}
+
+#[test]
+fn a_provider_window_reset_does_not_release_live_account_concurrency() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let mut window_a = quota_policy(Some(1_000), 10_000);
+    window_a
+        .accounts
+        .get_mut("shared-chatgpt")
+        .unwrap()
+        .max_concurrency = 20;
+    store
+        .install_quota_policy(&window_a, "window A concurrency fixture")
+        .unwrap();
+    let first = submit(&mut store, &quota_task("quota-window-a-live", 100));
+    let second = submit(&mut store, &quota_task("quota-window-b-waiting", 100));
+    let claim = store
+        .claim(&slot("quota-window-a-slot"), 60)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.attempt.id, first);
+
+    let mut window_b = quota_policy(Some(1_000), 10_000);
+    window_b
+        .accounts
+        .get_mut("shared-chatgpt")
+        .unwrap()
+        .max_concurrency = 20;
+    window_b
+        .classes
+        .get_mut("review")
+        .unwrap()
+        .low_risk
+        .max_concurrency = 1;
+    let now = Timestamp::now();
+    let window_b_from = set_quota_window(&mut window_b, &now, 1);
+    let snapshot = store
+        .install_quota_policy(&window_b, "confirmed current provider window B")
+        .unwrap();
+    assert_reservation_remains_in_previous_window(
+        &pg,
+        &first,
+        &window_b_from,
+        claim.attempt.lease_epoch,
+    );
+    assert_eq!(snapshot["accounts"][0]["reservedTokens"], 100);
+
+    assert!(
+        store
+            .claim(&slot("quota-window-b-slot"), 60)
+            .unwrap()
+            .is_none(),
+        "window B cannot make a live window A reservation disappear from class concurrency"
+    );
+
+    let mut window_c = quota_policy(Some(1_000), 10_000);
+    window_c
+        .accounts
+        .get_mut("shared-chatgpt")
+        .unwrap()
+        .max_concurrency = 1;
+    set_quota_window(&mut window_c, &now, 2);
+    store
+        .install_quota_policy(&window_c, "confirmed current provider window C")
+        .unwrap();
+    assert!(
+        store
+            .claim(&slot("quota-window-c-slot"), 60)
+            .unwrap()
+            .is_none(),
+        "window C cannot make a live window A reservation disappear from account concurrency"
+    );
+    assert_eq!(status(&pg, &second), ("queued".to_owned(), 0));
+    let active_reservations: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT count(*) FROM quota_reservations WHERE account_key = 'shared-chatgpt' AND active",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(active_reservations, 1);
+}
+
+fn set_quota_window(policy: &mut Policy, now: &Timestamp, offset_secs: i64) -> String {
+    let start = now
+        .checked_sub(SignedDuration::from_secs(offset_secs))
+        .unwrap();
+    let budget = policy
+        .accounts
+        .get_mut("shared-chatgpt")
+        .unwrap()
+        .budget
+        .as_mut()
+        .unwrap();
+    budget.valid_from = start.to_string();
+    budget.reset_at = start
+        .checked_add(SignedDuration::from_secs(3_600))
+        .unwrap()
+        .to_string();
+    budget.observed_at = now.to_string();
+    budget.valid_from.clone()
+}
+
+fn assert_reservation_remains_in_previous_window(
+    pg: &Pg,
+    attempt: &str,
+    current_window: &str,
+    epoch: u64,
+) {
+    let old_reservation = pg
+        .sql()
+        .query_one(
+            "SELECT active, reserved_tokens, window_from <> $2::text::timestamptz FROM quota_reservations WHERE attempt_id = $1 AND epoch = $3",
+            &[
+                &attempt,
+                &current_window,
+                &i64::try_from(epoch).unwrap(),
+            ],
+        )
+        .unwrap();
+    assert!(old_reservation.get::<_, bool>(0));
+    assert_eq!(old_reservation.get::<_, i64>(1), 100);
+    assert!(old_reservation.get::<_, bool>(2));
+}
+
+fn direct_reservation_policy(case: &str, estimate: u64, burst: u64) -> Policy {
+    let mut policy = quota_policy(Some(100_000), burst);
+    match case {
+        "class_tokens" => {
+            policy
+                .classes
+                .get_mut("review")
+                .unwrap()
+                .low_risk
+                .max_tokens_per_class = estimate - 1;
+        }
+        "task_tokens" => {
+            policy
+                .classes
+                .get_mut("review")
+                .unwrap()
+                .low_risk
+                .max_tokens_per_task = estimate - 1;
+        }
+        "turn_tokens" => {
+            policy
+                .classes
+                .get_mut("review")
+                .unwrap()
+                .low_risk
+                .max_tokens_per_turn = estimate - 1;
+        }
+        "round_tokens" => {
+            policy
+                .classes
+                .get_mut("review")
+                .unwrap()
+                .low_risk
+                .max_tokens_per_round = estimate - 1;
+        }
+        "max_turns" => policy.classes.get_mut("review").unwrap().low_risk.max_turns = 1,
+        "max_rounds" => {
+            policy
+                .classes
+                .get_mut("review")
+                .unwrap()
+                .low_risk
+                .max_rounds = 1;
+        }
+        "stale_observation" => {
+            policy.observation_max_age_secs = 300;
+            let now = Timestamp::now();
+            let start = now.checked_sub(SignedDuration::from_secs(3_500)).unwrap();
+            let budget = policy
+                .accounts
+                .get_mut("shared-chatgpt")
+                .unwrap()
+                .budget
+                .as_mut()
+                .unwrap();
+            budget.valid_from = start.to_string();
+            budget.reset_at = start
+                .checked_add(SignedDuration::from_secs(3_600))
+                .unwrap()
+                .to_string();
+            budget.observed_at = start
+                .checked_add(SignedDuration::from_secs(1))
+                .unwrap()
+                .to_string();
+        }
+        _ => {}
+    }
+    policy
+}
+
+fn assert_direct_reservation_case(case: &str, admitted: bool) {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let estimate = if case == "pacing" { 2_000 } else { 100 };
+    let burst = if case == "qualified_positive" {
+        10_000
+    } else {
+        0
+    };
+    let policy = direct_reservation_policy(case, estimate, burst);
+    store
+        .install_quota_policy(&policy, "direct SQL quota admission fixture")
+        .unwrap();
+
+    let mut task = quota_task(&format!("quota-direct-{case}"), estimate);
+    if case == "max_rounds" {
+        task.quota.as_mut().unwrap().round = 2;
+    }
+    let attempt = submit(&mut store, &task);
+    let epoch = if case == "max_turns" {
+        pg.sql()
+            .execute(
+                "UPDATE attempts SET lease_epoch = 1, fence = 0 WHERE id = $1",
+                &[&attempt],
+            )
+            .unwrap();
+        2_i64
+    } else {
+        1_i64
+    };
+
+    if matches!(case, "missing_reset_confirmation" | "invalid_source_units") {
+        let mut raw = serde_json::to_value(&policy).unwrap();
+        let root = raw.as_object_mut().expect("policy fixture is an object");
+        let accounts = root
+            .get_mut("accounts")
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("policy fixture has accounts");
+        let account = accounts
+            .get_mut("shared-chatgpt")
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("policy fixture has shared account");
+        let budget = account
+            .get_mut("budget")
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("policy fixture has a budget");
+        if case == "missing_reset_confirmation" {
+            budget.remove("resetConfirmed");
+        } else {
+            budget.insert("source".to_owned(), json!("observationOnly"));
+            budget.insert("units".to_owned(), json!("unknown"));
+        }
+        pg.sql()
+            .execute(
+                "UPDATE quota_policy SET policy = $1 WHERE singleton",
+                &[&raw],
+            )
+            .unwrap();
+    }
+
+    let budget = policy
+        .accounts
+        .get("shared-chatgpt")
+        .unwrap()
+        .budget
+        .as_ref()
+        .unwrap();
+    let mut runner_sql = Client::connect(
+        &pg.conninfo()
+            .replace("user=exec_pool ", "user=exec_pool_runner "),
+        NoTls,
+    )
+    .unwrap();
+    let result = runner_sql.query_one(
+        "SELECT public.quota_add_reservation($1, $2, $3, $4, $5, $6, $7, $8, $9::text::timestamptz, $10::text::timestamptz)",
+        &[
+            &attempt,
+            &epoch,
+            &task.id,
+            &"shared-chatgpt",
+            &"review",
+            &"low",
+            &i32::try_from(task.quota.as_ref().unwrap().round).unwrap(),
+            &i64::try_from(estimate).unwrap(),
+            &budget.valid_from,
+            &budget.reset_at,
+        ],
+    );
+    if admitted {
+        result.unwrap();
+    } else {
+        let error = result.unwrap_err();
+        assert_eq!(
+            error.as_db_error().map(|db| db.code().code()),
+            Some("XP429"),
+            "{case}"
+        );
+    }
+    assert_reservation_active_count(&pg, &attempt, admitted, case);
+}
+
+fn assert_reservation_active_count(pg: &Pg, attempt: &str, admitted: bool, case: &str) {
+    let active: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT count(*) FROM quota_reservations WHERE attempt_id = $1 AND active",
+            &[&attempt],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(active, i64::from(u8::from(admitted)), "{case}");
+}
+
+#[test]
+fn direct_runner_reservation_enforces_the_complete_quota_decision() {
+    for (case, admitted) in [
+        ("qualified_positive", true),
+        ("class_tokens", false),
+        ("task_tokens", false),
+        ("turn_tokens", false),
+        ("round_tokens", false),
+        ("max_turns", false),
+        ("max_rounds", false),
+        ("pacing", false),
+        ("missing_reset_confirmation", false),
+        ("invalid_source_units", false),
+        ("stale_observation", false),
+    ] {
+        assert_direct_reservation_case(case, admitted);
+    }
+}
+
+#[test]
+fn a_runner_transaction_cannot_reserve_after_its_account_reset() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let mut runner = Client::connect(
+        &pg.conninfo()
+            .replace("user=exec_pool ", "user=exec_pool_runner "),
+        NoTls,
+    )
+    .unwrap();
+    runner.batch_execute("BEGIN").unwrap();
+    let transaction_start: String = runner
+        .query_one(
+            r#"SELECT to_char(transaction_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#,
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    let transaction_start = transaction_start.parse::<Timestamp>().unwrap();
+    let mut policy = quota_policy(Some(100_000), 10_000);
+    let budget = policy
+        .accounts
+        .get_mut("shared-chatgpt")
+        .unwrap()
+        .budget
+        .as_mut()
+        .unwrap();
+    budget.valid_from = transaction_start
+        .checked_sub(SignedDuration::from_secs(60))
+        .unwrap()
+        .to_string();
+    budget.observed_at = transaction_start
+        .checked_sub(SignedDuration::from_secs(1))
+        .unwrap()
+        .to_string();
+    budget.reset_at = transaction_start
+        .checked_add(SignedDuration::from_micros(1))
+        .unwrap()
+        .to_string();
+    let valid_from = budget.valid_from.clone();
+    let reset_at = budget.reset_at.clone();
+    store
+        .install_quota_policy(&policy, "expired window in an older runner transaction")
+        .unwrap();
+    let task = quota_task("quota-transaction-reset", 100);
+    let attempt = submit(&mut store, &task);
+    let error = runner.query_one(
+        "SELECT public.quota_add_reservation($1, $2, $3, $4, $5, $6, $7, $8, $9::text::timestamptz, $10::text::timestamptz)",
+        &[&attempt, &1_i64, &task.id, &"shared-chatgpt", &"review", &"low", &1_i32, &100_i64, &valid_from, &reset_at],
+    ).unwrap_err();
+    assert_eq!(
+        error.as_db_error().map(|db| db.code().code()),
+        Some("XP429")
+    );
+    runner.batch_execute("ROLLBACK").unwrap();
+    let active: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT count(*) FROM quota_reservations WHERE attempt_id = $1 AND active",
+            &[&attempt],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(active, 0);
 }

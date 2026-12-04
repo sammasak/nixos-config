@@ -238,6 +238,7 @@ on `seventh-host-test` (#1154, fixed by #1159); 2 Dec 11:20 CET still running at
 | test-fleet-contract | under 1 with a realized probe; 3.6 on PR 1132's head | #947, #974, PR 1132 | probe, fleet.nix, journal fixtures, the listener address:port scan of every tracked file |
 | scorecard-test | 1.5 to 6.8 | #942 | `pkgs/scorecard/`, module sources |
 | `nix build .#exec-pool` and exec-pool-test | 6 to 14; exec-pool-test 8.6 on #1143 | #935 | `pkgs/exec-pool/` |
+| quota submitter-role regression | 0.07 warm | #1195: legal CLI quota assignments rejected by the database submission whitelist; fixture verifies strict metadata, defaults and idempotency | task serialization and migration 34 |
 | shunt-metrics-test | 0.5 | df0f5007 (#759) | probe, `scripts/shunt-metrics.py` |
 | shipping-metrics-test | 1 s | none traced | `scripts/shipping-metrics.py` |
 | ollama-gpu-test | 0.03 | #855 | `hosts/asus-b460m/`, ollama module |

@@ -116,9 +116,13 @@ for path in ("hosts/asus-b460m/configuration.nix", "modules/homelab/ollama-host.
     check(og in o and evals(o) == set(HOSTS), f"{path}: the ollama-gpu test on its probe section, and every host ({sorted(o)})")
 for path in ("docs/ollama.md", "hosts/acer-swift/configuration.nix", "modules/homelab/ollama-pull-pinned.sh", "scripts/test-ollama-gpu.py"):
     check(og not in got(path), f"{path}: no ollama-gpu test")
-check(set(pmc.PROBE_SECTIONS) == {t for k, t in got(*pmc.OLLAMA_GPU) if k == "probe"} and all(
+check(set(pmc.PROBE_SECTIONS) == {"scripts/test-ollama-gpu.py", "scripts/test-exec-pool-quota.py"} and all(
       f'gate_probe.section("{sec}")' in (HERE.parent / t).read_text() for t, sec in pmc.PROBE_SECTIONS.items()),
       f"each probe check names the section its test reads ({pmc.PROBE_SECTIONS})")
+quota_probe = ("probe", "scripts/test-exec-pool-quota.py")
+for path in pmc.PROBE_PATHS["scripts/test-exec-pool-quota.py"]:
+    check(quota_probe in got(path), f"{path}: the quota-policy test on its probe section")
+check(quota_probe not in got("scripts/test-exec-pool-quota.py"), "a quota test script does not select itself")
 heavy_re = pmc.gate_heavy(HERE.parent) or "^$"
 check(re.search(heavy_re, "/nix/store/x-cuda_cudart-12.8") is not None and re.search(heavy_re, "/nix/store/x-python3-3.13") is None,
       f"GATE_HEAVY is devenv.nix's gateHeavy ({heavy_re})")
