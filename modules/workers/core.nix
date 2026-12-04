@@ -360,7 +360,15 @@ let
                 ''
                   kind=''${2-${cfg.dock.agent}}
                   case $kind in
-                    claude|codex|${cfg.dock.agent}) ;;
+                    ${
+                      lib.concatMapStringsSep "|" lib.escapeShellArg (
+                        lib.unique [
+                          "claude"
+                          "codex"
+                          cfg.dock.agent
+                        ]
+                      )
+                    }) ;;
                     *) echo "usage: ${cfg.unitPrefix}-${w.name} turn [claude|codex]" >&2; exit 2 ;;
                   esac
                   if [[ $kind == codex ]] && ! ${if lib.elem "codex" w.headlessAgents then "true" else "false"}; then
