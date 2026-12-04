@@ -2137,10 +2137,11 @@ def check_submitter():
     ident = [l for l in got.get("ident", []) if isinstance(l, str)]
     # its TCP rules are msi's and lenovo's runners', held by exec-pool-db-check
     check([l for l in hba if not l.startswith("host ")] == ["local all postgres peer", "local exec_pool exec_pool peer", "local authentik authentik peer",
+                  "local exec_pool exec_pool_shipper peer map=exec_pool_shipper",
                   "local exec_pool exec_pool_submit peer map=exec_pool_submit"]
           and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner", "exec_pool_runner"]
           and "postgresql-setup.service" in got.get("migrate", [])
-          and ident == ["exec_pool_submit lukas exec_pool_submit"]
+          and ident == ["exec_pool_shipper exec-pool-shipper exec_pool_shipper", "exec_pool_submit lukas exec_pool_submit"]
           and {"name": "exec_pool_submit", "own": False} in got.get("users", []) and got.get("failed") == [] and got.get("cli") is True,
           f"acer admits lukas to exec_pool as exec_pool_submit by peer map only, the role owns nothing, and exec-pool is installed ({ {k: got.get(k) for k in ('ident', 'users', 'failed', 'cli', 'migrate')} if got else out.stderr.strip()[-300:]}, {hba})")
 

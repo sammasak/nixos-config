@@ -232,7 +232,7 @@ on `seventh-host-test` (#1154, fixed by #1159); 2 Dec 11:20 CET still running at
 | pre-push, docs-only | 8 to 14 s | test-pool-merge-check red on main (#1034) | the tests whose scripts/test-* names a changed doc |
 | gate probe | 4.2 mean | none traced | every host |
 | nixos-flake-check | 14.7 mean, 64.6 worst (to 26 Nov) | #795, #787, #931, #828, #856 | every check and x86 host |
-| workers-eval-test | 2.1 mean | #781, #736, #914 | gate probe, `modules/workers/` |
+| workers-eval-test | 2.1 mean; 8.37 on #1200 | #781, #736, #914, #1200 (shipper peer allowlist) | gate probe, `modules/workers/` |
 | seventh-host-test | 3.2 mean | #885, #1159 | hosts.nix, fleet.nix, every host |
 | fleet-types, fleet-gaming checks (PR 1132) | fleet-types 0.1; fleet-gaming 0.2 cached, about 2 cold | PR 1132's explicit-null derivation (review round 1) | fleet.nix; asus's gaming entry |
 | test-fleet-contract | under 1 with a realized probe; 3.6 on PR 1132's head | #947, #974, PR 1132 | probe, fleet.nix, journal fixtures, the listener address:port scan of every tracked file |
