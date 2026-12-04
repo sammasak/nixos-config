@@ -104,6 +104,7 @@ fn park(pg: &Pg, w: &Writer, answer: &str) {
         undelivered: false,
         wake: None,
         transcript: None,
+        codex_state: None,
         arm: None,
         memory_killed: Vec::new(),
     };

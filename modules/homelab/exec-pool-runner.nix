@@ -140,6 +140,7 @@ in
           EXEC_POOL_FIND = "${pkgs.findutils}/bin/find";
           EXEC_POOL_INSTALL = "${pkgs.coreutils}/bin/install";
           EXEC_POOL_CAT = "${pkgs.coreutils}/bin/cat";
+          EXEC_POOL_CODEX_STATE = "${pkg}/libexec/exec-pool-codex-state";
           EXEC_POOL_DTACH = "${pkgs.dtach}/bin/dtach";
           EXEC_POOL_HERDR = lib.mkIf (cfg.sessionSurface == "pane") (
             builtins.toJSON [
@@ -262,7 +263,10 @@ in
         wantedBy = [ "timers.target" ];
         timerConfig.OnCalendar = "*-*-* ${at}:00";
       }) window;
-      tmpfiles.rules = [ "e ${execDir} - - - 30d" ];
+      tmpfiles.rules = [
+        "e ${execDir} - - - 30d"
+        "x ${execDir}/*/*/native-state/body - - - -"
+      ];
     };
 
     security.polkit.extraConfig = ''
