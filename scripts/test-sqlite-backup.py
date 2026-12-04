@@ -1,4 +1,4 @@
-"""Fixture tests for modules/homelab/sqlite-backup.py: usage: test-sqlite-backup.py SCRIPT"""
+"""Fixture tests for modules/homelab/sqlite-backup.py: usage: test-sqlite-backup.py SCRIPT TABLES FLOOR_TABLES"""
 import os
 import shutil
 import sqlite3
@@ -10,6 +10,8 @@ import time
 import unittest
 
 SCRIPT = sys.argv.pop(1)
+GATEWAY_TABLES = sys.argv.pop(1).split(",")
+GATEWAY_FLOOR_TABLES = sys.argv.pop(1).split(",")
 DROP_ON_RESTORE = """
 import os, runpy, sys, tarfile
 extractall = tarfile.TarFile.extractall
@@ -50,9 +52,10 @@ class SqliteBackup(unittest.TestCase):
         con.commit()
         con.close()
 
-    def run_backup(self, tables="chat,user", dirs=True, wrap=()):
+    def run_backup(self, tables="chat,user", floor_tables=None, dirs=True, wrap=()):
         return subprocess.run(
             [sys.executable, "-I", *wrap, SCRIPT, "--name", "open-webui", "--tables", tables,
+             *(["--floor-tables", floor_tables] if floor_tables is not None else []),
              *(["--dir", self.uploads] if dirs else []), self.db, self.dest],
             capture_output=True, text=True,
         )
@@ -63,6 +66,16 @@ class SqliteBackup(unittest.TestCase):
         con = sqlite3.connect(f"{self.root}/check/webui.db")
         try:
             return con.execute("SELECT count(*) FROM chat").fetchone()[0]
+        finally:
+            con.close()
+            shutil.rmtree(f"{self.root}/check")
+
+    def count_in(self, archive, table):
+        with tarfile.open(f"{self.dest}/{archive}") as tar:
+            tar.extract("webui.db", f"{self.root}/check", filter="data")
+        con = sqlite3.connect(f"{self.root}/check/webui.db")
+        try:
+            return con.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
         finally:
             con.close()
             shutil.rmtree(f"{self.root}/check")
@@ -230,6 +243,42 @@ class SqliteBackup(unittest.TestCase):
         r = self.run_backup(tables="chat,user,tag")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.archives()), 2)
+
+    def test_gateway_cache_expiry_passes_but_ledger_loss_is_refused(self):
+        self.assertIn("ledger", GATEWAY_FLOOR_TABLES)
+        self.assertIn("signatures", GATEWAY_TABLES)
+        self.fill(chats=0, tables=tuple(GATEWAY_TABLES))
+        con = sqlite3.connect(self.db)
+        for table in GATEWAY_TABLES:
+            count = 10 if table in GATEWAY_FLOOR_TABLES else 12
+            con.executemany(f'INSERT INTO "{table}" VALUES (?)', [(i,) for i in range(count)])
+        con.commit()
+        con.close()
+        tables = ",".join(GATEWAY_TABLES)
+        floors = ",".join(GATEWAY_FLOOR_TABLES)
+        r = self.run_backup(tables=tables, floor_tables=floors)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        con = sqlite3.connect(self.db)
+        con.execute('DELETE FROM "signatures"')
+        con.commit()
+        con.close()
+        time.sleep(1)
+        r = self.run_backup(tables=tables, floor_tables=floors)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        newest = self.archives()[-1]
+        self.assertEqual(self.count_in(newest, "ledger"), 10)
+        self.assertEqual(self.count_in(newest, "signatures"), 0)
+        before = self.snapshot()
+
+        con = sqlite3.connect(self.db)
+        con.execute('DELETE FROM "ledger" WHERE id > 3')
+        con.commit()
+        con.close()
+        r = self.run_backup(tables=tables, floor_tables=floors)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("under half the 10", r.stderr)
+        self.assertEqual(self.snapshot(), before)
 
     def test_hard_link_is_archived(self):
         os.link(f"{self.uploads}/a.txt", f"{self.uploads}/c.txt")

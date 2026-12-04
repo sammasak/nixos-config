@@ -26,6 +26,9 @@ let
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   unrooted = seed (fixture // { user = "fx-nobody"; });
   stranger = failing unrooted;
+  invalidFloor = seed (fixture // { floorTables = [ "missing" ]; });
+  invalidFloorMessages = failing invalidFloor;
+  gateway = config.flake.nixosConfigurations.acer-swift.config.homelab.sqliteBackups.llm-gateway;
   expected = {
     argv = [
       "--name"
@@ -39,9 +42,15 @@ let
       "/srv/fx/fx.db"
       "/var/lib/fx-backup"
     ];
+    gatewayTables = [
+      "ledger"
+      "signatures"
+    ];
+    gatewayFloorTables = [ "ledger" ];
     job = "scratch_restore";
     failing = [ ];
     stranger = [ "homelab.sqliteBackups.fx.user: no user fx-nobody is declared in users.users." ];
+    invalidFloorMessages = [ "homelab.sqliteBackups.fx.floorTables must be a subset of tables." ];
     caps = [
       "CAP_CHOWN"
       "CAP_DAC_OVERRIDE"
@@ -68,6 +77,9 @@ let
   };
   got = {
     inherit argv stranger;
+    inherit invalidFloorMessages;
+    gatewayTables = gateway.tables;
+    gatewayFloorTables = gateway.floorTables;
     job = seeded.homelab.backupMetrics.jobs.fx-backup;
     failing = failing seeded;
     caps = unit.CapabilityBoundingSet;
@@ -90,7 +102,7 @@ in
       }
       ''
         ruff check --isolated --no-cache --select E4,E7,E9,F,B ${../modules/homelab/sqlite-backup.py} ${../scripts/test-sqlite-backup.py}
-        python3 -I ${../scripts/test-sqlite-backup.py} ${../modules/homelab/sqlite-backup.py}
+        python3 -I ${../scripts/test-sqlite-backup.py} ${../modules/homelab/sqlite-backup.py} ${lib.concatStringsSep "," gateway.tables} ${lib.concatStringsSep "," gateway.floorTables}
         touch $out
       '';
 }
