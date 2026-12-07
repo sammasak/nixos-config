@@ -458,6 +458,8 @@ slice's `homelab_guest_slice_memory_bytes` against `homelab_guest_slice_memory_m
 Too many heavy jobs at once (four sessions each evaluating a host) is the usual cause: tell those sessions to run it
 one at a time, or wait for the others. On 25 Nov both kills were a push hook's `nix flake show` (light lock) beside
 another slot's `pool-merge-check` host evaluation (heavy lock); the merge check now takes the light lock as well.
+On 2 Dec a push hook's flake show alone reached 7.5 GiB in one process; it now runs its checks 8 to a process under a 3G
+heap cap, 3.65 GiB at most measured on 2 Dec (#1161), while `pool-merge-check`'s flake show of a merge is still one process.
 Do not: give a slot its own MemoryMax or MemoryHigh: below the slice it kills or stalls a build the pool had room for
 (modules/workers/core.nix, the slice's settings).
 Rollback: none; the increase ages out of the 2 hours once the kills stop.

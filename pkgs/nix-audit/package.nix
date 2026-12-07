@@ -18,8 +18,6 @@ rustPlatform.buildRustPackage {
     "nix-audit"
   ];
   cargoTestFlags = [ "--workspace" ];
-  # A flake input carries no .git; nix-audit then reports this locked rev as
-  # `(<rev>, declared by the build)` instead of `unknown revision`.
   env.NIX_AUDIT_DECLARED_REVISION = rev;
   postInstall = ''
     install -Dm644 examples/policy.toml $out/share/nix-audit/policy.toml

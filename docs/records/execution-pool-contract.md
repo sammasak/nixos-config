@@ -377,7 +377,10 @@ decode. Migration 0008 puts an agent check in front of it: every claim records i
 `submit_task` refuses an agent no slot seen in the last day offers, naming the ones on offer, instead of queuing a task
 nothing would claim. Migration 0028 adds the capabilities alike: each claim records its slot's, and a task whose
 `--requires` no slot seen in the last day offers with its agent is refused under SQLSTATE XP412 (`QueueError::Unoffered`),
-naming the capability. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
+naming the capability. Migration 0035 widens both windows from a day to 4 days, so a
+task for a host off for a weekend outside its Mon-Fri power window (59.5 h) queues until its slot claims it on Monday
+instead of being refused. The price: a task for a host retired less than 4 days ago queues unclaimed, and one for a host
+off longer than 4 days is refused again. 0035 replaces only `submit_task`, keeps floor 9, and its down migration restores the day. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
 submission again returns the same task. `exec-pool-migrate` is ordered after `postgresql-setup.service`, which
 creates the role. From lenovo, the coordinator's host, `exec-pool` is a wrapper
 (`sam.herdr.coordinatorWakeup.poolHost`, `modules/programs/cli/coordinator-wakeup.nix`) that runs acer's over ssh as
@@ -386,7 +389,7 @@ socket-only and lenovo holds no credential for it; skills `coordinator.poolComma
 
 `exec-pool check` (#1208) is the check lane: a gate or narrow check with no model. It queues an agent `none` task
 whose argv is `timeout --kill-after=30 SECS` and the command (by default `devenv tasks run GATE`), at a 40-hex rev,
-on the slots its `--requires` names (`host-msi-ms7758`: msi by day); migration 0035 lets `submit_task` take that one
+on the slots its `--requires` names (`host-msi-ms7758`: msi by day); migration 0036 lets `submit_task` take that one
 agentless shape, with no quota, beside 0034's agent shapes. The runner runs it as any one-shot task (a fresh clone,
 the exit code, 16 KiB of output in `results`, the log in `turn_logs`), and the accounting views leave agentless tasks
 out. `check` waits for the result and writes it as devenv-platform's gate record
@@ -394,7 +397,7 @@ out. `check` waits for the result and writes it as devenv-platform's gate record
 task and `log`, `exec-pool logs ID`), which `gate:verify` reads on the submitter's host, trusted as the queue it was
 read from. A command of the caller's own records only under a gate named `check:...`, and the record names its argv,
 so no record claims a gate task that did not run. `submit_task` refuses an agentless task whose `--requires` no slot
-seen in the last week offers (XP412), a typo; one submitted while msi is off waits queued until msi's runners claim
+seen in the last 4 days offers (XP412), a typo; one submitted while msi is off waits queued until msi's runners claim
 it in its power window; nothing wakes a host for it. A record's `exit` is 0 only when the task settled
 `succeeded`: an exit 0 under the slot's own time limit (`needs_review`) is written as null. The metrics' claimable wait
 counts a queued task only against idle slots offering its capabilities, so a check waiting for msi does not raise

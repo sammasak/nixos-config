@@ -394,6 +394,8 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/releases", False), ("POST", "/repos/o/r.s/branches/main/rename", False),
     ("POST", "/repos/o/r.s/pulls/12/reviews", False), ("PUT", "/repos/o/r.s/pulls/12/update-branch", False),
     ("POST", "/repos/o/r.s/pages", False), ("DELETE", "/repos/o/r.s/issues/12", False), ("POST", "/graphql", False),
+    ("POST", "/repos/o/r.s/issues/12/reactions", False), ("POST", "/repos/o/r.s/issues/comments/99/reactions", False),
+    ("POST", "/repos/o/r.s/pulls/comments/99/reactions", False),
     # a repository off the list: a public fetch passes (unsigned), a push, its advertisement or its REST does not
     ("GET", "/x/pub/info/refs?service=git-upload-pack", True), ("POST", "/x/pub.git/git-upload-pack", True),
     ("GET", "/x/pub/info/refs?service=git-receive-pack", False), ("POST", "/x/pub.git/git-receive-pack", False),

@@ -1,5 +1,3 @@
-# The alert-investigation trigger (alert_investigations.py, modules/homelab/alert-investigations.nix). ruff and mypy run
-# in the build: a broken trigger fails the build, never a timer run.
 {
   stdenvNoCC,
   python3,

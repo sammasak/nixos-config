@@ -19,11 +19,18 @@ agent, so the Codex coordinator is bounded by its instructions and Codex's own s
 `platform-delivery-record` timer (06:30), plus the report timers `coordinator-report-daily` (03:00,
 `coord:report:daily` for yesterday) and `coordinator-report-fortnight` (Mondays 07:00; on even ISO weeks it renders
 `coord:report:weekly` for each week since the previous even week, that one included; on odd weeks it does nothing). A
-host without `sam.herdr.machines`, or a worker, fails evaluation with it on. Every `interval` (default 2min) of
-service inactivity the service runs `devenv tasks run coord:changed --input-json '{"consume":true}'` in
+host without `sam.herdr.machines`, or a worker, fails evaluation with it on. Every `interval` (default 20min, 15min to
+30min accepted) of service inactivity the service runs `devenv tasks run coord:changed --input-json '{"consume":true}'` in
 `~/claude-code-skills`; the task diffs Herdr agent state, GitHub counts and the audit log's open handoffs against a
-snapshot under `~/.local/state/coordinator/changed/` and prints nothing when nothing is actionable. Only then does
-the service start one headless `claude -p --agent coordinator --max-budget-usd <maxBudgetUsd>` session (default
+snapshot under `~/.local/state/coordinator/changed/` and prints nothing when nothing is actionable. The service keeps
+only the lines that need the Coordinator (`modules/programs/cli/coordinator-wake-filter.jq`): a `Grade:` of 9 or more
+on the PR head (merge-ready), a pool session in `failed` or `needs_review`, an agent `blocked` on the owner or `gone`
+with its handoff, and the alerts (audit log unreadable, an agent unavailable, a host unreachable or gone with open
+handoffs). Parked turns, lower or stale grades, repo counts, `new`, `replaced`, `settled`, `retry`, `snapshot` and the
+idle line are left to the sessions and the interactive Coordinator; the skills print budget (6/h, 300 s) never binds at
+this interval and is left at its defaults. Only for a kept line, outside the quiet hours (`quietFrom` 21:00 to `quietUntil` 08:30,
+local time) and within the session budget (`wakeMaxPerHour`, default 2, and `wakeMinGapSeconds`, default 1800,
+counted from session starts in `changed/sessions.log`), does the service start one headless `claude -p --agent coordinator --max-budget-usd <maxBudgetUsd>` session (default
 1.00), write its report to `changed/wake-<ts>.md` and raise a Herdr toast. The session dispatches only as execution
 pool sessions (`pool:start`, `pool:send`, `pool:submit`), never to a Herdr pane; the pool acts' label gate stays the
 authority for every dispatch (docs/records/execution-pool-contract.md#how-work-is-dispatched).
@@ -34,13 +41,55 @@ pinned word for word by `scripts/test-coordinator-wiring.py`:
 | Allowed | Form | What it reaches |
 |---|---|---|
 | `coordinator-read` | `coordinator-read <task> ['<input-json>']` | `coord:brief` (prints `brief/latest.md`), `coord:changed` (never consuming), `gh:work`, `gh:repos`, `git:recent`, `harness:session-summary`, `work:status` (per-session pool state), `pool:status`, `pool:result`, `pool:wait` |
-| `coordinator-act` | `coordinator-act <task> '<input-json>'` | `pool:start`, `pool:send`, `pool:submit`, `gh:label`, `gh:comment`; one non-empty object, no other argument; `gh:comment` and `gh:label` only with `repo` under the owner's account (`sam.userConfig.git.userName/<repo>`); `coord:spawn`, `coord:handoff` and `herdr:message` are not reachable |
+| `coordinator-act` | `coordinator-act <task> '<input-json>'` | `pool:start`, `pool:send`, `pool:submit`, `gh:label`, `gh:comment`, and `deploy:host` (not a devenv task: [Approved deploys](#approved-deploys-deployhost)); one non-empty object, no other argument; `gh:comment` and `gh:label` only with `repo` under the owner's account (`sam.userConfig.git.userName/<repo>`); `coord:spawn`, `coord:handoff` and `herdr:message` are not reachable |
 | `cd` | into `~/claude-code-skills` | |
 | `Read` | the checkout and `~/.local/state/coordinator/` | |
 
 The unattended session acts under ROLE.md's Autonomy rule: no confirmation per dispatch (owner decision,
 sammasak/skills#28). A pool task cannot merge (the slots' GitHub proxy has no merge route), so a head graded 9 or
 more is reported as ready to merge, and the interactive coordinator session merges it.
+
+## Approved deploys (`deploy:host`)
+
+`coordinator-act deploy:host '{"issue":N,"host":HOST,"sha":SHA}'` runs `deploy-approved start`, which exists only in
+`coordinator-act`'s closure, so only on the coordinator host (lenovo), where `just deploy` works. No pool slot gets it, the
+deploy key or a route: a slot's capabilities are an enum without `deploy`, so `pool:start` with `requires: ["deploy"]` is
+refused as `capability_unoffered`. It writes no coordinator audit line: its record is the issue comment. `HOST` is a flake attribute, `SHA` 40 lower-case hex, `N` an issue of the owner's
+`nixos-config`; any other key or shape is refused (exit 3).
+
+**The owner's approval is a 👍 reaction on the issue, not a label.** The owner and every agent write to GitHub as one
+account, and a pool slot's GitHub site passes issue creation, issue edits and label writes, so a label proves nothing
+about who set it. A slot's site passes no `/reactions` route and, with `ownRefs`, no GraphQL
+(`modules/workers/default.nix`; `scripts/test-workers-eval.py` pins both), so a slot cannot approve. Agents that hold
+the owner's full token (the owner's own sessions) still can: the gate keeps pool slots out, not every agent. The issue
+names its hosts on a line `deploy-hosts: black-pi acer-swift` (space or comma separated); the text elsewhere does not count.
+
+Refused (exit 3) unless all hold, read through GitHub's GraphQL:
+
+- the issue is open, written by the owner, labelled `approved` and `needs-live` (routing for the coordinator), not
+  `blocked` or `needs-decision`, and `HOST` is on its `deploy-hosts:` line;
+- the owner's 👍 on it is newer than the body's last edit and than any add or removal of `approved`, `needs-live`,
+  `blocked` or `needs-decision` (such a change after it, by anyone, voids it until the owner reacts again), and at most
+  24 h old;
+- `HOST` was not deployed under this issue before (`~/.local/state/deploy-approved/done/<N>-<HOST>`): one approval,
+  one deploy per host; a failed deploy leaves no record and may be retried.
+
+Then it starts the transient user unit `deploy-approved-<HOST>` (a second one for the host is refused; 7G, no swap) and
+returns `{"outcome":"started",...}`. The unit runs `deploy-approved run N HOST SHA`, which waits up to 30 min for the
+deploy checkout `~/.local/state/deploy-approved/nixos-config` (its own clone, never `~/nixos-config`), checks the
+approval again, and refuses when the checkout is dirty, `SHA` is not `origin/main` as it stood at the 👍 (the last
+first-parent commit before it, so neither later merges nor an older commit; the refusal names the right sha), `HOST` is
+not in the hosts table, now is outside the host's `sam.fleet` power window (matched by flake attribute or deploy hostname, name or address) or within 2 h of its power-off (msi, asus),
+the target does not answer ssh (asleep: never woken), or an `exec-pool-exec@*` unit (a pool session turn) runs there.
+Otherwise it checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset, bounded to 8 h, or on a
+windowed host to 15 min before its power-off; it writes the done record on success.
+
+Every `run` ends in one comment on the issue: the result with the deploy and post-deploy check lines (the log tail too
+on a failure) and the log's path, a refusal with its reason, or, for any other exit (a failed fetch or evaluation, a
+stop or `TERM`), the stage it ended in and that whether it activated is unknown if that stage was the deploy. A stop gets 300 s (`TimeoutStopSec`) to post it. Only a
+`SIGKILL`, an OOM kill or lenovo going down leaves no comment: `journalctl --user -u deploy-approved-<HOST>`. Rollback:
+deploy-rs's magic rollback as for any `just deploy`. To withdraw an approval, remove the 👍: a label change also voids
+it, but anything writing as the owner can change labels back, and only the reaction is out of a slot's reach.
 
 ## Owner skills config
 
@@ -85,7 +134,9 @@ checkout without the task is logged and skipped, not failed.
 A tick that starts no session logs why, once: `no session: fleet idle with N work item(s) left; the idle line already
 printed at <time> for this fleet+work fingerprint, so no new session until the fleet or the work changes`, `no session:
 wake budget deferred (<reason>) until <time>`, `no session: fleet idle; the idle check was skipped: ...` (gh failed),
-`no session: fleet idle (...), no work left` or `no session: fleet not idle (...); no actionable change`. The reason is
+`no session: fleet idle (...), no work left`, `no session: fleet not idle (...); no actionable change`, `no session: N
+change(s), none that wakes a session (...)` or `no session: N actionable change(s) held: quiet hours 21:00-08:30` (or the
+session budget, with the time a slot frees; the session starts on the first tick after it). Held lines stay in `changed/pending.txt` for the first allowed tick. The reason is
 remembered in `changed/quiet.last` and repeated only when it changes or after a session.
 
 ```sh

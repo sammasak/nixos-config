@@ -33,7 +33,7 @@ const USAGE: &str = "usage: exec-pool COMMAND
         queued task gains one for every 10 minutes it waits, so a low one still runs; a running task is never stopped
         for another. The same key again keeps the priority it was first given. Each --requires NAME is a capability
         the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, and host-HOST for the slot's host); a task no slot seen in
-        the last day offers them to, with its agent, is refused, naming the capability.
+        the last 4 days offers them to, with its agent, is refused, naming the capability.
   check --repo URL --rev SHA --gate NAME --timeout SECS [--requires NAME]... [--workdir PATH] [--wait SECS]
         [--key K] [--priority N] [-- COMMAND ARG...]
                     the check lane: COMMAND (by default devenv tasks run NAME; one of your own only under NAME check:...)
@@ -44,7 +44,7 @@ const USAGE: &str = "usage: exec-pool COMMAND
                     flags again find it), writes its gate record, which gate:verify --input gate=NAME reads for SHA,
                     under $XDG_STATE_HOME (else ~/.local/state)/devenv-platform/gate-records/, and prints its path and
                     record: exit, host, seconds, outcome, task and log (exec-pool logs ID). Exit 0 when COMMAND exited 0,
-                    1 when it did not or the task settled with no result. A NAME no slot seen in the last week offers is refused;
+                    1 when it did not or the task settled with no result. A NAME no slot seen in the last 4 days offers is refused;
                     nothing wakes a host for it
   start             submit's flags, claude only: starts a session, whose first turn runs the prompt and parks it
                     waiting; prints its id
