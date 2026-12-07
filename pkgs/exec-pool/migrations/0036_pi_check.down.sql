@@ -92,5 +92,7 @@ BEGIN
   o_duplicate := false;
 END $$;
 ALTER TABLE results DROP COLUMN IF EXISTS offload;
+DROP TRIGGER IF EXISTS slots_reads_check ON slots;
+DROP FUNCTION IF EXISTS slots_reads_check();
 ALTER TABLE slots DROP COLUMN IF EXISTS reads_check;
 DELETE FROM schema_migrations WHERE version = 36;

@@ -1119,7 +1119,7 @@ impl Store {
             )?;
             if has_column(tx, "slots", "reads_check")? {
                 tx.execute(
-                    "UPDATE slots SET reads_check = true WHERE host = $1 AND id = $2 AND NOT reads_check",
+                    "UPDATE slots SET reads_check = true WHERE host = $1 AND id = $2",
                     &[&slot.host, &slot.id],
                 )?;
             }

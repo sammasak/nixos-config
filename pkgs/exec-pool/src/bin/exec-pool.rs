@@ -2079,10 +2079,10 @@ mod tests {
             let got = spec(&a).unwrap_err();
             assert!(got.contains(want), "{a:?}: {got}");
         }
-        assert!(
-            task_spec("start", &args(&pi(&["--check", "x"]))).is_err(),
-            "no session runs a check"
-        );
+        match task_spec("start", &args(&pi(&["--check", "x"]))) {
+            Err(Fail::Usage(m)) => assert!(m.contains("a session is claude only"), "{m}"),
+            _ => panic!("no session runs a check: sessions are claude's, and a check pi's"),
+        }
     }
 
     fn ship_parse(a: &[&str]) -> Result<Ship<'static>, String> {

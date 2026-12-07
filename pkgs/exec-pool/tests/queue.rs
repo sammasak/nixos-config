@@ -5827,8 +5827,22 @@ fn a_check_waits_for_every_runner_seen_to_read_one() {
     s.submit_task(&serde_json::from_value(plain).unwrap(), 0)
         .unwrap();
     pg.sql()
-        .batch_execute("UPDATE slots SET seen_at = now() - interval '5 days' WHERE id = 'pool9'")
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '31 days' WHERE id = 'pool9'")
         .unwrap();
+    s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0)
+        .unwrap();
+    pg.sql()
+        .batch_execute("UPDATE slots SET seen_at = now() WHERE id = 'pool1'")
+        .unwrap();
+    later["idempotency_key"] = json!("cli:rolled-back");
+    assert!(
+        matches!(
+            s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0),
+            Err(QueueError::Unoffered(_))
+        ),
+        "an upsert that does not mark the slot, as a runner before 36 makes, clears its mark"
+    );
+    owner.claim(&pi_slot, 60).unwrap();
     s.submit_task(&serde_json::from_value(later).unwrap(), 0)
         .unwrap();
 }

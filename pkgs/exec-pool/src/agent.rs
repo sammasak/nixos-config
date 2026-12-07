@@ -169,7 +169,9 @@ pub fn argv(task: &TaskSpec) -> Result<Vec<String>, Error> {
 
 fn offload_argv(task: &TaskSpec, check: &Check) -> Result<Vec<String>, Error> {
     let (_, prompt) = call(task)?;
-    let prompt = prompt.ok_or(Error::Argv(task.command.agent))?;
+    let prompt = prompt
+        .filter(|_| task.command.argv.len() == 1)
+        .ok_or(Error::Argv(task.command.agent))?;
     let task_text = format!(
         "{}{prompt}",
         PI_CHECK_PREFIX.replace("{branch}", &branch(task)?)
@@ -202,7 +204,6 @@ fn offload_argv(task: &TaskSpec, check: &Check) -> Result<Vec<String>, Error> {
     Ok(out)
 }
 
-/// pi-offload's verdict on a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OffloadStatus {
@@ -291,7 +292,7 @@ pub fn offload(check: &Check, stdout: &str) -> Option<Offload> {
             line.rounds
         )),
         OffloadStatus::Failed if line.rounds >= check.rounds => Some(format!(
-            "the check still failed after all {} rounds",
+            "failed after all {} rounds without a passing check",
             check.rounds
         )),
         OffloadStatus::Failed => Some(format!(
@@ -313,6 +314,35 @@ pub fn offload(check: &Check, stdout: &str) -> Option<Offload> {
         reason,
         patch: line.patch,
     })
+}
+
+/// The verdict a check task's result keeps: [`offload`] of its stdout, with a reason whenever the task did not
+/// succeed; an [`OffloadStatus::Error`] naming the exit when pi-offload printed none.
+#[must_use]
+pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, exit: Option<i32>) -> Offload {
+    let exit = exit.map_or_else(|| "none".to_owned(), |c| c.to_string());
+    match offload(check, stdout) {
+        Some(mut o) if o.status == OffloadStatus::Passed && !succeeded => {
+            o.reason = Some(format!(
+                "pi-offload passed, but the task did not succeed (exit {exit}): the run's stderr names the hand-off \
+                 step that failed or why its verdict or patch was refused"
+            ));
+            o
+        }
+        Some(o) => o,
+        None => Offload {
+            status: OffloadStatus::Error,
+            rounds: 0,
+            pi_tokens: 0,
+            served_models: Vec::new(),
+            models: Vec::new(),
+            summary: String::new(),
+            reason: Some(format!(
+                "pi-offload printed no verdict as its last line (exit {exit})"
+            )),
+            patch: None,
+        },
+    }
 }
 
 /// How a session turn's agent call takes its session.

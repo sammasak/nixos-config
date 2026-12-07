@@ -1,11 +1,20 @@
 -- A pi task may carry a check (`exec-pool submit --agent pi --check CMD`): agent::argv runs pi-offload's loop on it,
 -- and results keep pi-offload's verdict (agent::Offload). A runner before 36 cannot parse such a task, and its claim
--- fails on any queued one, on every slot: a runner at 36 marks its slot reads_check with each claim, and submit
--- refuses a check while a slot seen in the last 4 days is unmarked. One rolled back below 36 keeps its mark.
+-- fails on any queued one, on every slot: a runner at 36 marks its slot reads_check after each claim's upsert, any
+-- upsert that does not (a runner before 36, one rolled back included) clears it, and submit refuses a check while a
+-- slot seen in the last 30 days is unmarked. Cancel queued check tasks before rolling a runner back below 36.
 ALTER TABLE results ADD COLUMN offload jsonb CHECK (jsonb_typeof(offload) = 'object');
 GRANT UPDATE (offload) ON results TO exec_pool_runner;
 ALTER TABLE slots ADD COLUMN reads_check boolean NOT NULL DEFAULT false;
 GRANT UPDATE (reads_check) ON slots TO exec_pool_runner;
+CREATE FUNCTION slots_reads_check() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.seen_at IS DISTINCT FROM OLD.seen_at THEN
+    NEW.reads_check := false;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER slots_reads_check BEFORE UPDATE ON slots FOR EACH ROW EXECUTE FUNCTION slots_reads_check();
 
 CREATE OR REPLACE FUNCTION submit_task_shaped(p_spec jsonb, OUT o_task text, OUT o_attempt text,
   OUT o_duplicate boolean)
@@ -96,7 +105,7 @@ BEGIN
         USING ERRCODE = '22023';
     END IF;
     SELECT string_agg(s.host || '/' || s.id, ', ' ORDER BY s.host, s.id) INTO unready FROM slots s
-      WHERE NOT s.reads_check AND s.seen_at > now() - interval '4 days';
+      WHERE NOT s.reads_check AND s.seen_at > now() - interval '30 days';
     IF unready IS NOT NULL THEN
       RAISE EXCEPTION 'submit_task: the runners of % cannot read a task with a check yet; deploy them first', unready
         USING ERRCODE = 'XP412';
