@@ -1,5 +1,3 @@
-# The activation's generation writer (nixos_textfile.py). ruff and mypy run in the build: a broken writer fails the
-# build, never an activation.
 {
   stdenvNoCC,
   python3,

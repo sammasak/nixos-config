@@ -17,6 +17,12 @@
 }:
 let
   wk = osConfig.sam.herdr.coordinatorWakeup;
+  quietFrom = lib.toIntBase10 (lib.replaceStrings [ ":" ] [ "" ] wk.quietFrom);
+  quietUntil = lib.toIntBase10 (lib.replaceStrings [ ":" ] [ "" ] wk.quietUntil);
+  quietJoin = if quietFrom > quietUntil then "||" else "&&";
+  quietHold =
+    lib.optionalString (quietFrom != quietUntil)
+      ''if [ "$hm" -ge ${toString quietFrom} ] ${quietJoin} [ "$hm" -lt ${toString quietUntil} ]; then hold="quiet hours ${wk.quietFrom}-${wk.quietUntil}"; fi'';
   coordinatorHost = osConfig.sam.herdr.machines != [ ];
   skillsDir = "${config.home.homeDirectory}/claude-code-skills";
   platformRecord = pkgs.callPackage ../../../pkgs/platform-record/package.nix { };
@@ -394,18 +400,20 @@ let
       after=$(stat -c %i "$rec" 2>/dev/null || true)
       [ -n "$after" ] && [ "$after" != "$before" ] || { log "$rec was not rewritten by this run; not trusted"; exit 1; }
       n=$(jq -r '.changes | length' "$rec" 2>/dev/null) || { log "no readable $rec after the run"; exit 1; }
-      [ "$n" -gt 0 ] && jq -r '.changes[].line' "$rec" >> "$pending"
+      actionable=$(jq -r -f ${./coordinator-wake-filter.jq} "$rec") || { log "the wake filter could not read $rec"; exit 1; }
+      [ -z "$actionable" ] || printf '%s\n' "$actionable" >> "$pending"
       # a quiet tick says why once, deduplicated (quiet.last) so the journal explains a long idle stretch in one line (skills#28, the overnight no-wake)
       if [ ! -s "$pending" ]; then
         snap=/dev/null; [ -r "$state/snapshot.json" ] && snap="$state/snapshot.json"
-        quiet=$(jq -r --slurpfile S "$snap" '
+        if [ "$n" -gt 0 ]; then quiet="$n change(s), none that wakes a session (a 9+ grade on the PR head, a failed or needs_review session, a blocked or gone agent, an alert); the sessions handle the rest"
+        else quiet=$(jq -r --slurpfile S "$snap" '
           def n: tostring;
           if .wake.deferred == true then "wake budget deferred (" + (.wake.reason // "?") + ") until " + (.wake.next_allowed_at // "?")
           elif .idle_wake.fleet_idle == true then
             if .idle_wake.skipped != null then "fleet idle; the idle check was skipped: " + (.idle_wake.skipped | tostring)
             elif ((.idle_wake.fingerprint.work // []) | length) == 0 then "fleet idle (" + (.idle_wake.agents | n) + " worker(s) on " + (.idle_wake.hosts | n) + " host(s)), no work left"
             else "fleet idle with " + ((.idle_wake.fingerprint.work | length) | n) + " work item(s) left; the idle line already printed at " + ($S[0].idle_wake.at // "?") + " for this fleet+work fingerprint, so no new session until the fleet or the work changes" end
-          else "fleet not idle (" + (.idle_wake.agents | n) + " worker(s), " + ((.idle_wake.non_workers // 0) | n) + " other agent(s) on " + (.idle_wake.hosts | n) + " host(s)); no actionable change" end' "$rec" 2>/dev/null) || quiet="latest.json gives no reason"
+          else "fleet not idle (" + (.idle_wake.agents | n) + " worker(s), " + ((.idle_wake.non_workers // 0) | n) + " other agent(s) on " + (.idle_wake.hosts | n) + " host(s)); no actionable change" end' "$rec" 2>/dev/null) || quiet="latest.json gives no reason"; fi
         [ "$quiet" = "$(cat "$state/quiet.last" 2>/dev/null)" ] || { log "no session: $quiet"; printf '%s\n' "$quiet" > "$state/quiet.last"; }
         exit 0
       fi
@@ -419,6 +427,31 @@ let
         exit 1
       fi
       sort -u -o "$pending" "$pending"
+      now="''${COORDINATOR_WAKEUP_NOW:-$(date +%s)}"; hm=$(date -d "@$now" +%H%M); hold=""
+      ${quietHold}
+      starts="$state/sessions.log"; gap=${toString wk.wakeMinGapSeconds}; window=$(( gap > 3600 ? gap : 3600 )); kept=""; last=0; hour=0; first=0
+      if [ -r "$starts" ]; then
+        while read -r t; do
+          [[ "$t" =~ ^[0-9]+$ ]] && [ "$t" -gt $((now - window)) ] || continue
+          kept+="$t"$'\n'
+          if [ "$t" -gt "$last" ]; then last=$t; fi
+          if [ "$t" -gt $((now - 3600)) ]; then
+            hour=$((hour + 1))
+            if [ "$first" -eq 0 ] || [ "$t" -lt "$first" ]; then first=$t; fi
+          fi
+        done < "$starts"
+      fi
+      if [ -z "$hold" ] && [ "$hour" -ge ${toString wk.wakeMaxPerHour} ]; then
+        hold="$hour session(s) in the last hour (wakeMaxPerHour ${toString wk.wakeMaxPerHour}), a slot frees at $(date -d "@$((first + 3600))" +%H:%M)"
+      fi
+      if [ -z "$hold" ] && [ "$last" -gt 0 ] && [ $((now - last)) -lt "$gap" ]; then
+        hold="last session $((now - last)) s ago (wakeMinGapSeconds $gap), a slot frees at $(date -d "@$((last + gap))" +%H:%M)"
+      fi
+      if [ -n "$hold" ]; then
+        held="$(grep -c . "$pending") actionable change(s) held: $hold"
+        [ "$held" = "$(cat "$state/quiet.last" 2>/dev/null)" ] || { log "no session: $held"; printf '%s\n' "$held" > "$state/quiet.last"; }
+        exit 0
+      fi
       total=$(grep -c . "$pending"); lines=$(cat "$pending")
       ts=$(date -u +%Y%m%dT%H%M%SZ); report="$state/wake-$ts.md"
       rm -f "$state/quiet.last"
@@ -432,6 +465,8 @@ let
       ${loginIf} [ -r "$HOME/.claude/.credentials.json" ]; then auth="$HOME/.claude/.credentials.json"
       else log "no Claude credential (${noCredential}); not starting a session"; toast "Coordinator wake-up: no credential" "see journalctl --user -u coordinator-wakeup"; exit 1; fi
       log "credential source: $auth"
+      { printf '%s' "$kept"; printf '%s\n' "$now"; } > "$starts.tmp" || { log "cannot write $starts.tmp; not starting a session the budget would not count"; exit 1; }
+      mv "$starts.tmp" "$starts"
       rc=0
       # dontAsk: anything outside the allow list is refused, not asked. The allow list is the two wrappers and cd into the
       # checkout; the deny list names what must never be reachable even if a future rule widened (devenv itself, herdr,

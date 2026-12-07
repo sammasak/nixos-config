@@ -19,11 +19,18 @@ agent, so the Codex coordinator is bounded by its instructions and Codex's own s
 `platform-delivery-record` timer (06:30), plus the report timers `coordinator-report-daily` (03:00,
 `coord:report:daily` for yesterday) and `coordinator-report-fortnight` (Mondays 07:00; on even ISO weeks it renders
 `coord:report:weekly` for each week since the previous even week, that one included; on odd weeks it does nothing). A
-host without `sam.herdr.machines`, or a worker, fails evaluation with it on. Every `interval` (default 2min) of
-service inactivity the service runs `devenv tasks run coord:changed --input-json '{"consume":true}'` in
+host without `sam.herdr.machines`, or a worker, fails evaluation with it on. Every `interval` (default 20min, 15min to
+30min accepted) of service inactivity the service runs `devenv tasks run coord:changed --input-json '{"consume":true}'` in
 `~/claude-code-skills`; the task diffs Herdr agent state, GitHub counts and the audit log's open handoffs against a
-snapshot under `~/.local/state/coordinator/changed/` and prints nothing when nothing is actionable. Only then does
-the service start one headless `claude -p --agent coordinator --max-budget-usd <maxBudgetUsd>` session (default
+snapshot under `~/.local/state/coordinator/changed/` and prints nothing when nothing is actionable. The service keeps
+only the lines that need the Coordinator (`modules/programs/cli/coordinator-wake-filter.jq`): a `Grade:` of 9 or more
+on the PR head (merge-ready), a pool session in `failed` or `needs_review`, an agent `blocked` on the owner or `gone`
+with its handoff, and the alerts (audit log unreadable, an agent unavailable, a host unreachable or gone with open
+handoffs). Parked turns, lower or stale grades, repo counts, `new`, `replaced`, `settled`, `retry`, `snapshot` and the
+idle line are left to the sessions and the interactive Coordinator; the skills print budget (6/h, 300 s) never binds at
+this interval and is left at its defaults. Only for a kept line, outside the quiet hours (`quietFrom` 21:00 to `quietUntil` 08:30,
+local time) and within the session budget (`wakeMaxPerHour`, default 2, and `wakeMinGapSeconds`, default 1800,
+counted from session starts in `changed/sessions.log`), does the service start one headless `claude -p --agent coordinator --max-budget-usd <maxBudgetUsd>` session (default
 1.00), write its report to `changed/wake-<ts>.md` and raise a Herdr toast. The session dispatches only as execution
 pool sessions (`pool:start`, `pool:send`, `pool:submit`), never to a Herdr pane; the pool acts' label gate stays the
 authority for every dispatch (docs/records/execution-pool-contract.md#how-work-is-dispatched).
@@ -51,8 +58,9 @@ refused as `capability_unoffered`. It writes no coordinator audit line: its reco
 `nixos-config`; any other key or shape is refused (exit 3).
 
 **The owner's approval is a 👍 reaction on the issue, not a label.** The owner and every agent write to GitHub as one
-account, and a pool slot's GitHub site passes issue creation, issue edits and label writes, so a label proves nothing
-about who set it. A slot's site passes no `/reactions` route and, with `ownRefs`, no GraphQL
+account, so a label proves nothing about who set it. A pool slot's GitHub site refuses `approved` and `needs-live` on
+every route that adds a label (issue creation, edit, label addition, the repository's labels; exec-pool-push-filter,
+#1224), but the owner's own sessions still write labels. A slot's site passes no `/reactions` route and, with `ownRefs`, no GraphQL
 (`modules/workers/default.nix`; `scripts/test-workers-eval.py` pins both), so a slot cannot approve. Agents that hold
 the owner's full token (the owner's own sessions) still can: the gate keeps pool slots out, not every agent. The issue
 names its hosts on a line `deploy-hosts: black-pi acer-swift` (space or comma separated); the text elsewhere does not count.
@@ -127,7 +135,9 @@ checkout without the task is logged and skipped, not failed.
 A tick that starts no session logs why, once: `no session: fleet idle with N work item(s) left; the idle line already
 printed at <time> for this fleet+work fingerprint, so no new session until the fleet or the work changes`, `no session:
 wake budget deferred (<reason>) until <time>`, `no session: fleet idle; the idle check was skipped: ...` (gh failed),
-`no session: fleet idle (...), no work left` or `no session: fleet not idle (...); no actionable change`. The reason is
+`no session: fleet idle (...), no work left`, `no session: fleet not idle (...); no actionable change`, `no session: N
+change(s), none that wakes a session (...)` or `no session: N actionable change(s) held: quiet hours 21:00-08:30` (or the
+session budget, with the time a slot frees; the session starts on the first tick after it). Held lines stay in `changed/pending.txt` for the first allowed tick. The reason is
 remembered in `changed/quiet.last` and repeated only when it changes or after a session.
 
 ```sh
