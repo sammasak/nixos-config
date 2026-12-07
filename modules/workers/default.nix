@@ -59,8 +59,29 @@ let
           respond 403
         }
         ${graphqlRoute i.name}
+        ${issuesRoute (repoRegex i.egress.github.repos) i.name}
       ''
     );
+  issuesPath = repos: "^/repos/${repos}/issues(/[0-9]+(/labels)?)?/?$";
+  issuesRoute = repos: slot: ''
+    # an issue's labels: an authorizing one is the owner's alone (nixos-config#1224), so the filter reads them
+    @issues {
+      path_regexp (?i)${issuesPath repos}
+      method POST PATCH
+    }
+    handle @issues {
+      ${
+        if slot == null then
+          "respond 403"
+        else
+          ''
+            reverse_proxy unix/${filterSocket} {
+              header_up X-Pool-Slot ${slot}
+            }
+          ''
+      }
+    }
+  '';
   graphqlRoute = slot: ''
     @graphql {
       path /graphql
@@ -127,6 +148,10 @@ let
         respond 403
       }${filterRoute i}${
         lib.optionalString (i.fleet or false && refsHeld != [ ]) ("\n" + graphqlRoute ".fleet")
+      }${
+        lib.optionalString (!ownRefs i) (
+          "\n" + issuesRoute repos (if i.fleet or false && refsHeld != [ ] then ".fleet" else null)
+        )
       }
       @git {
         path_regexp ^/${repos}(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$
@@ -136,10 +161,11 @@ let
         path_regexp ^/repos/${repos}(/.*)?$
         method GET HEAD
       }
-      # what an agent does to a repository: issues, comments, labels and pull requests. Merges, refs, contents,
-      # workflows, releases and the rest stay off, and reviews too (an approval would be the owner's).
+      # what an agent does to a repository: issues, comments and pull requests, an issue's labels through the filter
+      # above. Merges, refs, contents, workflows, releases, the repository's labels and the rest stay off, and reviews
+      # too (an approval would be the owner's).
       @write {
-        path_regexp ^/repos/${repos}/(issues(/[0-9]+(/(comments|labels|assignees))?|/comments/[0-9]+)?|pulls(/[0-9]+(/(comments|requested_reviewers))?|/comments/[0-9]+)?|labels(/[^/]+)?)/?$
+        path_regexp ^/repos/${repos}/(issues(/[0-9]+(/(comments|labels|assignees))?|/comments/[0-9]+)?|pulls(/[0-9]+(/(comments|requested_reviewers))?|/comments/[0-9]+)?)/?$
         method POST PATCH
       }
       # any other repository: a fetch alone, sent without our token, so GitHub serves only what is public
@@ -695,6 +721,10 @@ in
               path /graphql
               method POST
             }
+            @issues {
+              path_regexp ${issuesPath heldRepos}
+              method POST PATCH
+            }
             handle @odd {
               respond 403
             }
@@ -711,6 +741,11 @@ in
             handle @graphql {
               ${
                 if ghForward then forwardSite else upstream "https://api.github.com" "bearer {file.${githubToken}}"
+              }
+            }
+            handle @issues {
+              ${
+                if ghForward then forwardSite else upstream "https://api.github.com" "token {file.${githubToken}}"
               }
             }
             handle {
