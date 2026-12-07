@@ -4814,6 +4814,70 @@ fn reservation_boundary_admits_eighty_five_percent_and_blocks_the_next_token() {
 }
 
 #[test]
+fn quota_metrics_render_the_policy_accounts_and_parks_with_bounded_labels() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let idle = store.quota_metrics().unwrap();
+    assert!(idle.contains("\nexec_pool_quota_enabled 0\n"), "{idle}");
+    assert!(idle.contains("\nexec_pool_quota_policy_revision 1\n"), "{idle}");
+    assert!(idle.contains("\nexec_pool_quota_parks_total 0\n"), "{idle}");
+    assert!(!idle.contains("exec_pool_quota_parks{"), "{idle}");
+    store
+        .install_quota_policy(&quota_policy(Some(1_000), 10_000), "metrics fixture")
+        .unwrap();
+    let admitted = submit(&mut store, &quota_task("quota-metrics-admitted", 850));
+    let denied = submit(&mut store, &quota_task("quota-metrics-denied", 1));
+    assert!(store.claim(&slot("quota-metrics-a"), 60).unwrap().is_some());
+    assert!(store.claim(&slot("quota-metrics-b"), 60).unwrap().is_none());
+    assert_eq!(status(&pg, &admitted).0, "leased");
+    assert_eq!(status(&pg, &denied), ("queued".to_owned(), 0));
+    pg.sql()
+        .batch_execute(&format!(
+            "UPDATE quota_account_locks SET paused_at = now() - interval '90 seconds', pause_reason = 'fixture'; \
+             INSERT INTO quota_account_locks (account_key) VALUES ('evil\"}} 1'); \
+             INSERT INTO quota_decisions (attempt_id, epoch, revision, reason) \
+               SELECT '{denied}', 2, revision, 'Bad\"reason' FROM quota_policy"
+        ))
+        .unwrap();
+    let text = store.quota_metrics().unwrap();
+    assert!(text.contains("\nexec_pool_quota_enabled 1\n"), "{text}");
+    assert!(text.contains("\nexec_pool_quota_policy_revision 2\n"), "{text}");
+    assert!(
+        text.contains("exec_pool_quota_reserved_tokens{account=\"shared-chatgpt\"} 850\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("exec_pool_quota_reserved_tokens{account=\"other\"} 0\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("exec_pool_quota_account_paused_seconds{account=\"other\"} 0\n"),
+        "{text}"
+    );
+    let paused: f64 = text
+        .lines()
+        .find_map(|l| l.strip_prefix("exec_pool_quota_account_paused_seconds{account=\"shared-chatgpt\"} "))
+        .expect("the paused account's series")
+        .parse()
+        .unwrap();
+    assert!(paused >= 90.0, "{text}");
+    assert!(text.contains("\nexec_pool_quota_parks_total 2\n"), "{text}");
+    assert!(text.contains("exec_pool_quota_parks{reason=\"other\"} 1\n"), "{text}");
+    let reasons: Vec<&str> = text
+        .lines()
+        .filter(|l| l.starts_with("exec_pool_quota_parks{"))
+        .collect();
+    assert_eq!(reasons.len(), 2, "{text}");
+    assert!(!text.contains("evil") && !text.contains("Bad"), "{text}");
+    store
+        .install_quota_policy(&quota_policy(Some(1_000), 10_000), "metrics fixture revision")
+        .unwrap();
+    let next = store.quota_metrics().unwrap();
+    assert!(next.contains("\nexec_pool_quota_parks_total 2\n"), "{next}");
+    assert!(!next.contains("exec_pool_quota_parks{"), "{next}");
+}
+
+#[test]
 fn different_host_slots_cannot_overbook_one_shared_account() {
     let pg = Pg::new();
     let mut store = pg.migrated();

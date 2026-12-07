@@ -679,3 +679,54 @@ tests:
       - eval_time: 195m
         alertname: ExecPoolShipperDown
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_quota_enabled{job="node-exporter",node="acer-swift"}'
+        values: '1x60'
+      - series: 'exec_pool_quota_parks_total{job="node-exporter",node="acer-swift"}'
+        values: '0x10 1x50'
+      - series: 'exec_pool_quota_account_paused_seconds{job="node-exporter",node="acer-swift",account="shared-claude"}'
+        values: '0x60'
+      - series: 'exec_pool_quota_enabled{job="node-exporter",node="msi-ms7758"}'
+        values: '0x60'
+      - series: 'exec_pool_quota_parks_total{job="node-exporter",node="msi-ms7758"}'
+        values: '0x10 4x50'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ExecPoolQuotaParking
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: ExecPoolQuotaParking
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "Quota admission on acer-swift is parking pool work"
+              description: "The enforced quota policy on acer-swift's queue parked a claim in the last 30 minutes or holds an account paused: that account's work stays queued and nothing resumes it on its own. Run exec-pool quota-status there for the park reasons and each account's pause (runbook)."
+              query: 'exec_pool_quota_parks{job="node-exporter",node="acer-swift"} or exec_pool_quota_account_paused_seconds{job="node-exporter",node="acer-swift"} > 0'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolquotaparking"
+      - eval_time: 55m
+        alertname: ExecPoolQuotaParking
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_quota_enabled{job="node-exporter",node="acer-swift"}'
+        values: '1x30'
+      - series: 'exec_pool_quota_parks_total{job="node-exporter",node="acer-swift"}'
+        values: '3x30'
+      - series: 'exec_pool_quota_account_paused_seconds{job="node-exporter",node="acer-swift",account="shared-claude"}'
+        values: '0x5 60+60x25'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ExecPoolQuotaParking
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ExecPoolQuotaParking
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "Quota admission on acer-swift is parking pool work"
+              description: "The enforced quota policy on acer-swift's queue parked a claim in the last 30 minutes or holds an account paused: that account's work stays queued and nothing resumes it on its own. Run exec-pool quota-status there for the park reasons and each account's pause (runbook)."
+              query: 'exec_pool_quota_parks{job="node-exporter",node="acer-swift"} or exec_pool_quota_account_paused_seconds{job="node-exporter",node="acer-swift"} > 0'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolquotaparking"

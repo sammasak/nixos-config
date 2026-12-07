@@ -7,6 +7,7 @@ pub mod agent;
 pub mod pane;
 pub mod queue;
 pub mod quota;
+mod quota_metrics;
 mod quota_store;
 pub mod runner;
 pub mod ship;

@@ -289,3 +289,22 @@ groups:
           description: "No shipper ledger event on {{ $labels.node }}'s queue in 2 hours, though the shipper has run there before and session turns kept parking: the shipper is down or stuck, and parked work waits for no one. Run exec-pool ship events --exceptions there and the shipper unit's status (runbook)."
           query: 'increase(exec_pool_ship_events_total{job="node-exporter",node="{{ $labels.node }}"}[2h])'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolshipperdown"
+
+  - name: exec-pool.quota
+    rules:
+      - alert: ExecPoolQuotaParking
+        expr: |
+          (
+            sum by (node) (increase(exec_pool_quota_parks_total{job="node-exporter"}[30m])) > 0
+            or max by (node) (exec_pool_quota_account_paused_seconds{job="node-exporter"}) > 0
+          )
+          and on (node) max by (node) (exec_pool_quota_enabled{job="node-exporter"}) == 1
+        for: 1m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "Quota admission on {{ $labels.node }} is parking pool work"
+          description: "The enforced quota policy on {{ $labels.node }}'s queue parked a claim in the last 30 minutes or holds an account paused: that account's work stays queued and nothing resumes it on its own. Run exec-pool quota-status there for the park reasons and each account's pause (runbook)."
+          query: 'exec_pool_quota_parks{job="node-exporter",node="{{ $labels.node }}"} or exec_pool_quota_account_paused_seconds{job="node-exporter",node="{{ $labels.node }}"} > 0'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolquotaparking"

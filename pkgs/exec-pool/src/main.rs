@@ -218,7 +218,7 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
         // main prints METRICS_UNAVAILABLE on any failure, opening the store included
         "metrics" => {
             let queue = store.metrics()?;
-            print!("{queue}{}", store.ship_metrics()?);
+            print!("{queue}{}{}", store.ship_metrics()?, store.quota_metrics()?);
         }
         other => return Err(Fail::Usage(format!("unknown command {other:?}"))),
     }

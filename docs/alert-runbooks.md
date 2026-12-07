@@ -525,6 +525,22 @@ status and journal there.
 Do not: ship parked sessions by hand meanwhile without recording it; the shipper reads the ledger when it returns.
 Rollback: none; the alert clears with the shipper's next event.
 
+## ExecPoolQuotaParking
+
+Fires: the queue's host (`node`) enforces a quota policy (`exec_pool_quota_enabled` 1, `homelab.execPool.quota`) and
+in the last 30 minutes it parked a claim (`exec_pool_quota_parks_total` rose; one per attempt, epoch and policy
+revision, so a retried claim is not counted again) or holds an account paused (`exec_pool_quota_account_paused_seconds`
+above 0, after a turn failed with its usage unknown), for a minute. Parked work stays queued; nothing resumes it on its
+own (docs/records/execution-pool-contract.md#quota-admission).
+First: `exec-pool quota-status` on the queue's host: `parkDecisions` counts the current revision's park reasons
+(`exec_pool_quota_parks` by `reason`), `accounts` each account's pause and reservations. An unknown or stale budget,
+an exhausted account or a pause is the owner's to settle: a fresh confirmed budget in `homelab.execPool.quota` and a
+deploy, or the policy disabled.
+Do not: edit `quota_account_locks` or `quota_decisions` to clear it; the audit and the charges in the window would no
+longer say what was admitted.
+Rollback: none; the alert clears 30 minutes after the last park once no account is paused, or when the policy is
+disabled.
+
 ## CodexLoginRefreshFailed
 
 Fires: the owner's ChatGPT login the egress proxy signs the slots' Codex calls with (`sam.workers.codexAuthFile`,
