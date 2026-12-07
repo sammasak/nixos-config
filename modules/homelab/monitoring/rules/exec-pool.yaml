@@ -302,3 +302,16 @@ groups:
           description: "exec-pool-slot-probe on {{ $labels.node }} found slot {{ $labels.slot }} failing its {{ $labels.check }} check on two runs in a row, 5 minutes apart (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on {{ $labels.node }} for each check's error (runbook)."
           query: 'exec_pool_slot_probe_ok{job="node-exporter",node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+
+      - alert: ExecPoolSlotProbeStale
+        expr: |
+          max by (node) (time() - node_textfile_mtime_seconds{job="node-exporter",file=~".*/exec-pool-slot-probe[.]prom"}) > 900
+        for: 5m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "The pool slot probe on {{ $labels.node }} has not written its results for over 15 minutes"
+          description: "exec-pool-slot-probe on {{ $labels.node }} last rewrote its textfile {{ $value | humanizeDuration }} ago, though it runs every 5 minutes: its last samples stand, so ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer on {{ $labels.node }} (runbook)."
+          query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="{{ $labels.node }}",file=~".*/exec-pool-slot-probe[.]prom"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"

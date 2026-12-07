@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 pub const METRIC: &str = "exec_pool_slot_probe_ok";
 /// How long one check may take in the guest.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most of a guest's detail the host logs.
+pub const DETAIL_CHARS: usize = 200;
 /// The most of the guest's report the host reads.
 pub const REPORT_BYTES: u64 = 64 << 10;
 
@@ -103,19 +105,30 @@ pub fn valid_slot(slot: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// `name` resolved within `timeout`, on a thread left behind when the resolver hangs.
+/// `f`'s value if it returns within `timeout`; its thread is left behind otherwise.
+#[must_use]
+pub fn within<T: Send + 'static>(
+    timeout: Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(timeout).ok()
+}
+
+/// `name` resolved within `timeout`.
 #[must_use]
 pub fn resolve(name: &str, timeout: Duration) -> Outcome {
-    let (tx, rx) = mpsc::channel();
     let owned = name.to_owned();
-    thread::spawn(move || {
-        let _ = tx.send(owned.to_socket_addrs().map(Iterator::count));
-    });
-    let (ok, detail) = match rx.recv_timeout(timeout) {
-        Ok(Ok(0)) => (false, format!("{name}: no address")),
-        Ok(Ok(n)) => (true, format!("{name}: {n} address(es)")),
-        Ok(Err(e)) => (false, format!("{name}: {e}")),
-        Err(_) => (
+    let (ok, detail) = match within(timeout, move || {
+        owned.to_socket_addrs().map(Iterator::count)
+    }) {
+        Some(Ok(0)) => (false, format!("{name}: no address")),
+        Some(Ok(n)) => (true, format!("{name}: {n} address(es)")),
+        Some(Err(e)) => (false, format!("{name}: {e}")),
+        None => (
             false,
             format!("{name}: no answer in {}s", timeout.as_secs()),
         ),
@@ -188,18 +201,35 @@ pub fn github(addr: SocketAddr, repo: &str, timeout: Duration) -> Outcome {
     answered(Check::Github, &format!("{addr}{path}"), reply)
 }
 
-/// Each of `checks` against `targets`, in order.
+/// Each of `checks` against `targets`, in order, each failed when it takes over `timeout` in all.
 #[must_use]
 pub fn run_checks(checks: &[Check], targets: &Targets, timeout: Duration) -> Vec<Outcome> {
     checks
         .iter()
-        .filter_map(|c| match c {
-            Check::Dns => Some(resolve(&targets.name, timeout)),
-            Check::Model => Some(model(targets.model, timeout)),
-            Check::Github => Some(github(targets.github, &targets.repo, timeout)),
-            Check::Run => None,
+        .filter(|c| **c != Check::Run)
+        .map(|&check| {
+            let t = targets.clone();
+            within(timeout, move || match check {
+                Check::Dns => resolve(&t.name, timeout),
+                Check::Model => model(t.model, timeout),
+                Check::Github | Check::Run => github(t.github, &t.repo, timeout),
+            })
+            .unwrap_or_else(|| Outcome {
+                check,
+                ok: false,
+                detail: format!("no result in {}s", timeout.as_secs()),
+            })
         })
         .collect()
+}
+
+/// `detail` for one journal line: at most [`DETAIL_CHARS`] characters, escaped.
+#[must_use]
+pub fn shown(detail: &str) -> String {
+    format!(
+        "{:?}",
+        detail.chars().take(DETAIL_CHARS).collect::<String>()
+    )
 }
 
 /// The guest's report: each of `wanted` exactly once, nothing else.
@@ -369,6 +399,46 @@ mod tests {
         for bad in ["", "Pool1", "pool\"1", "pool 1", "pool/1", &"a".repeat(33)] {
             assert!(!valid_slot(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_check_past_its_deadline_fails() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let slow = thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            for _ in 0..30 {
+                if s.write_all(b"H").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let t = Targets {
+            name: "localhost:443".to_owned(),
+            model: addr,
+            github: addr,
+            repo: "a/b".to_owned(),
+        };
+        let start = std::time::Instant::now();
+        let got = run_checks(&[Check::Model, Check::Run], &t, Duration::from_millis(500));
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].check, Check::Model);
+        assert!(!got[0].ok);
+        assert!(got[0].detail.starts_with("no result in"), "{:?}", got[0]);
+        slow.join().unwrap();
+        assert_eq!(within(Duration::from_secs(1), || 7), Some(7));
+    }
+
+    #[test]
+    fn details_are_one_bounded_line() {
+        assert_eq!(shown("pool2: dns ok\nforged"), "\"pool2: dns ok\\nforged\"");
+        assert_eq!(shown(&"x".repeat(1000)).len(), DETAIL_CHARS + 2);
     }
 
     #[test]

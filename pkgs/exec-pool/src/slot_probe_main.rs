@@ -9,16 +9,18 @@
 //! `check` (in the slot) prints one JSON [`Outcome`] line per check: dns resolves github.com, model lists the model
 //! proxy's models, github lists the repository's refs through the GitHub proxy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use exec_pool::slot_probe::{
-    CHECK_TIMEOUT, Check, Outcome, REPORT_BYTES, Targets, parse_report, render, run_checks,
+    CHECK_TIMEOUT, Check, Outcome, REPORT_BYTES, Targets, parse_report, render, run_checks, shown,
     valid_repo, valid_slot,
 };
 
@@ -27,7 +29,9 @@ const USAGE: &str = "usage: exec-pool-slot-probe check --checks C[,C...] --model
   C: dns, model or github";
 const RESOLVE: &str = "github.com:443";
 const GUEST_LIMIT: &str = "RuntimeMaxSec=60";
+const SLOT_DEADLINE: Duration = Duration::from_secs(75);
 
+#[derive(Clone)]
 struct Common {
     model_port: u16,
     github_port: u16,
@@ -171,6 +175,7 @@ fn probe(slot: &str, user: &str, c: &Common, wanted: &[Check]) -> Result<Vec<Out
         .args(c.args())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("systemd-run: {e}"))?;
     let mut report = String::new();
@@ -242,7 +247,11 @@ fn samples(slot: &str, got: Result<Vec<Outcome>, String>) -> BTreeMap<Check, boo
             let mut m = BTreeMap::from([(Check::Run, true)]);
             for o in outcomes {
                 let verdict = if o.ok { "ok" } else { "FAILED" };
-                eprintln!("{slot}: {} {verdict}: {}", o.check.as_str(), o.detail);
+                eprintln!(
+                    "{slot}: {} {verdict}: {}",
+                    o.check.as_str(),
+                    shown(&o.detail)
+                );
                 m.insert(o.check, o.ok);
             }
             m
@@ -254,6 +263,34 @@ fn samples(slot: &str, got: Result<Vec<Outcome>, String>) -> BTreeMap<Check, boo
     }
 }
 
+type Reported = (String, Option<Result<Vec<Outcome>, String>>);
+
+fn gather<'a>(
+    rx: &mpsc::Receiver<Reported>,
+    slots: impl Iterator<Item = &'a String>,
+    limit: Duration,
+) -> BTreeMap<String, BTreeMap<Check, bool>> {
+    let mut pending: BTreeSet<&String> = slots.collect();
+    let mut results: BTreeMap<String, BTreeMap<Check, bool>> = BTreeMap::new();
+    let deadline = Instant::now()
+        .checked_add(limit)
+        .unwrap_or_else(Instant::now);
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let Ok((slot, got)) = rx.recv_timeout(left) else {
+            break;
+        };
+        pending.remove(&slot);
+        if let Some(got) = got {
+            results.insert(slot.clone(), samples(&slot, got));
+        }
+    }
+    for slot in pending {
+        let late = Err(format!("no result in {}s", limit.as_secs()));
+        results.insert(slot.clone(), samples(slot, late));
+    }
+    results
+}
+
 fn run(
     Run {
         common: c,
@@ -262,24 +299,22 @@ fn run(
         slots,
     }: &Run,
 ) -> Result<(), String> {
-    let results: BTreeMap<String, BTreeMap<Check, bool>> = thread::scope(|s| {
-        let mut running = Vec::new();
-        for (slot, wanted) in slots {
-            running.push((
-                slot,
-                s.spawn(move || booted(slot).then(|| probe(slot, user, c, wanted))),
-            ));
-        }
-        running
-            .into_iter()
-            .filter_map(|(slot, h)| {
-                let got = h
-                    .join()
-                    .unwrap_or_else(|_| Some(Err("the probe thread panicked".to_owned())))?;
-                Some((slot.clone(), samples(slot, got)))
-            })
-            .collect()
-    });
+    let (tx, rx) = mpsc::channel();
+    for (slot, wanted) in slots {
+        let (tx, slot, user, c, wanted) = (
+            tx.clone(),
+            slot.clone(),
+            (*user).to_owned(),
+            c.clone(),
+            wanted.clone(),
+        );
+        thread::spawn(move || {
+            let got = booted(&slot).then(|| probe(&slot, &user, &c, &wanted));
+            let _ = tx.send((slot, got));
+        });
+    }
+    drop(tx);
+    let results = gather(&rx, slots.keys(), SLOT_DEADLINE);
     let tmp = file.with_extension("tmp");
     fs::write(&tmp, render(&results))
         .and_then(|()| fs::rename(&tmp, file))
@@ -426,6 +461,25 @@ mod tests {
         let extra = args("--checks dns --model-port 4100 --github-port 4102 --repo a/b pool1");
         assert!(check(&extra).is_err());
         assert!(check(&args("--checks dns")).is_err());
+    }
+
+    #[test]
+    fn a_slot_past_the_deadline_is_a_failed_run() {
+        let slots = ["pool1".to_owned(), "pool2".to_owned(), "pool3".to_owned()];
+        let (tx, rx) = mpsc::channel();
+        tx.send(("pool1".to_owned(), Some(Ok(Vec::new())))).unwrap();
+        tx.send(("pool2".to_owned(), None)).unwrap();
+        let start = Instant::now();
+        let got = gather(&rx, slots.iter(), Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        drop(tx);
+        assert_eq!(
+            got,
+            BTreeMap::from([
+                ("pool1".to_owned(), BTreeMap::from([(Check::Run, true)])),
+                ("pool3".to_owned(), BTreeMap::from([(Check::Run, false)])),
+            ])
+        );
     }
 
     #[test]
