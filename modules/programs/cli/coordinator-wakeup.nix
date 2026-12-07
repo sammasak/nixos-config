@@ -232,7 +232,7 @@ let
       # a quiet tick says why once, deduplicated (quiet.last) so the journal explains a long idle stretch in one line (skills#28, the overnight no-wake)
       if [ ! -s "$pending" ]; then
         snap=/dev/null; [ -r "$state/snapshot.json" ] && snap="$state/snapshot.json"
-        if [ "$n" -gt 0 ]; then quiet="$n change(s), none that wakes a session (a 9+ grade on the PR head, a failed or needs_review session, an alert); the sessions handle the rest"
+        if [ "$n" -gt 0 ]; then quiet="$n change(s), none that wakes a session (a 9+ grade on the PR head, a failed or needs_review session, a blocked or gone agent, an alert); the sessions handle the rest"
         else quiet=$(jq -r --slurpfile S "$snap" '
           def n: tostring;
           if .wake.deferred == true then "wake budget deferred (" + (.wake.reason // "?") + ") until " + (.wake.next_allowed_at // "?")
@@ -269,10 +269,10 @@ let
         done < "$starts"
       fi
       if [ -z "$hold" ] && [ "$hour" -ge ${toString wk.wakeMaxPerHour} ]; then
-        hold="$hour session(s) in the last hour (wakeMaxPerHour ${toString wk.wakeMaxPerHour}) until $(date -d "@$((first + 3600))" +%H:%M)"
+        hold="$hour session(s) in the last hour (wakeMaxPerHour ${toString wk.wakeMaxPerHour}), a slot frees at $(date -d "@$((first + 3600))" +%H:%M)"
       fi
       if [ -z "$hold" ] && [ "$last" -gt 0 ] && [ $((now - last)) -lt "$gap" ]; then
-        hold="last session $((now - last)) s ago (wakeMinGapSeconds $gap) until $(date -d "@$((last + gap))" +%H:%M)"
+        hold="last session $((now - last)) s ago (wakeMinGapSeconds $gap), a slot frees at $(date -d "@$((last + gap))" +%H:%M)"
       fi
       if [ -n "$hold" ]; then
         held="$(grep -c . "$pending") actionable change(s) held: $hold"
@@ -292,7 +292,8 @@ let
       ${loginIf} [ -r "$HOME/.claude/.credentials.json" ]; then auth="$HOME/.claude/.credentials.json"
       else log "no Claude credential (${noCredential}); not starting a session"; toast "Coordinator wake-up: no credential" "see journalctl --user -u coordinator-wakeup"; exit 1; fi
       log "credential source: $auth"
-      { printf '%s' "$kept"; printf '%s\n' "$now"; } > "$starts.tmp" && mv "$starts.tmp" "$starts"
+      { printf '%s' "$kept"; printf '%s\n' "$now"; } > "$starts.tmp" || { log "cannot write $starts.tmp; not starting a session the budget would not count"; exit 1; }
+      mv "$starts.tmp" "$starts"
       rc=0
       # dontAsk: anything outside the allow list is refused, not asked. The allow list is the two wrappers and cd into the
       # checkout; the deny list names what must never be reachable even if a future rule widened (devenv itself, herdr,

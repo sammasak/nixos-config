@@ -24,9 +24,11 @@ host without `sam.herdr.machines`, or a worker, fails evaluation with it on. Eve
 `~/claude-code-skills`; the task diffs Herdr agent state, GitHub counts and the audit log's open handoffs against a
 snapshot under `~/.local/state/coordinator/changed/` and prints nothing when nothing is actionable. The service keeps
 only the lines that need the Coordinator (`modules/programs/cli/coordinator-wake-filter.jq`): a `Grade:` of 9 or more
-on the PR head (merge-ready), a pool session in `failed` or `needs_review`, and the alerts (audit log unreadable, an
-agent unavailable, a host unreachable). Parked turns, lower or stale grades, repo counts, new agents and the idle line
-are left to the sessions. Only for a kept line, outside the quiet hours (`quietFrom` 21:00 to `quietUntil` 08:30,
+on the PR head (merge-ready), a pool session in `failed` or `needs_review`, an agent `blocked` on the owner or `gone`
+with its handoff, and the alerts (audit log unreadable, an agent unavailable, a host unreachable or gone with open
+handoffs). Parked turns, lower or stale grades, repo counts, `new`, `replaced`, `settled`, `retry`, `snapshot` and the
+idle line are left to the sessions and the interactive Coordinator; the skills print budget (6/h, 300 s) never binds at
+this interval and is left at its defaults. Only for a kept line, outside the quiet hours (`quietFrom` 21:00 to `quietUntil` 08:30,
 local time) and within the session budget (`wakeMaxPerHour`, default 2, and `wakeMinGapSeconds`, default 1800,
 counted from session starts in `changed/sessions.log`), does the service start one headless `claude -p --agent coordinator --max-budget-usd <maxBudgetUsd>` session (default
 1.00), write its report to `changed/wake-<ts>.md` and raise a Herdr toast. The session dispatches only as execution
@@ -92,7 +94,7 @@ printed at <time> for this fleet+work fingerprint, so no new session until the f
 wake budget deferred (<reason>) until <time>`, `no session: fleet idle; the idle check was skipped: ...` (gh failed),
 `no session: fleet idle (...), no work left`, `no session: fleet not idle (...); no actionable change`, `no session: N
 change(s), none that wakes a session (...)` or `no session: N actionable change(s) held: quiet hours 21:00-08:30` (or the
-session budget, with the time it frees). Held lines stay in `changed/pending.txt` for the first allowed tick. The reason is
+session budget, with the time a slot frees; the session starts on the first tick after it). Held lines stay in `changed/pending.txt` for the first allowed tick. The reason is
 remembered in `changed/quiet.last` and repeated only when it changes or after a session.
 
 ```sh

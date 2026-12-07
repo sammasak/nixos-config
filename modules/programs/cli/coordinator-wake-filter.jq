@@ -5,6 +5,8 @@ def grade: (.line | capture("^grade [^ ]+ (?<n>[0-9]+)/10 head [0-9a-f]+ on the 
     or (.kind == "session" and (.line | test(" pool/[^ ]+ (failed|needs_review)( |$)")))
     or .kind == "audit"
     or .kind == "unavailable"
-    or (.kind == "host" and (.line | test(" unreachable \\(")))
+    or .kind == "blocked"
+    or .kind == "gone"
+    or (.kind == "host" and (.line | test(" unreachable \\(|, open handoffs ")))
   )
 | .line
