@@ -4819,7 +4819,10 @@ fn quota_metrics_render_the_policy_accounts_and_parks_with_bounded_labels() {
     let mut store = pg.migrated();
     let idle = store.quota_metrics().unwrap();
     assert!(idle.contains("\nexec_pool_quota_enabled 0\n"), "{idle}");
-    assert!(idle.contains("\nexec_pool_quota_policy_revision 1\n"), "{idle}");
+    assert!(
+        idle.contains("\nexec_pool_quota_policy_revision 1\n"),
+        "{idle}"
+    );
     assert!(idle.contains("\nexec_pool_quota_parks_total 0\n"), "{idle}");
     assert!(!idle.contains("exec_pool_quota_parks{"), "{idle}");
     store
@@ -4841,7 +4844,10 @@ fn quota_metrics_render_the_policy_accounts_and_parks_with_bounded_labels() {
         .unwrap();
     let text = store.quota_metrics().unwrap();
     assert!(text.contains("\nexec_pool_quota_enabled 1\n"), "{text}");
-    assert!(text.contains("\nexec_pool_quota_policy_revision 2\n"), "{text}");
+    assert!(
+        text.contains("\nexec_pool_quota_policy_revision 2\n"),
+        "{text}"
+    );
     assert!(
         text.contains("exec_pool_quota_reserved_tokens{account=\"shared-chatgpt\"} 850\n"),
         "{text}"
@@ -4856,21 +4862,29 @@ fn quota_metrics_render_the_policy_accounts_and_parks_with_bounded_labels() {
     );
     let paused: f64 = text
         .lines()
-        .find_map(|l| l.strip_prefix("exec_pool_quota_account_paused_seconds{account=\"shared-chatgpt\"} "))
+        .find_map(|l| {
+            l.strip_prefix("exec_pool_quota_account_paused_seconds{account=\"shared-chatgpt\"} ")
+        })
         .expect("the paused account's series")
         .parse()
         .unwrap();
     assert!(paused >= 90.0, "{text}");
     assert!(text.contains("\nexec_pool_quota_parks_total 2\n"), "{text}");
-    assert!(text.contains("exec_pool_quota_parks{reason=\"other\"} 1\n"), "{text}");
-    let reasons: Vec<&str> = text
+    assert!(
+        text.contains("exec_pool_quota_parks{reason=\"other\"} 1\n"),
+        "{text}"
+    );
+    let reasons = text
         .lines()
         .filter(|l| l.starts_with("exec_pool_quota_parks{"))
-        .collect();
-    assert_eq!(reasons.len(), 2, "{text}");
+        .count();
+    assert_eq!(reasons, 2, "{text}");
     assert!(!text.contains("evil") && !text.contains("Bad"), "{text}");
     store
-        .install_quota_policy(&quota_policy(Some(1_000), 10_000), "metrics fixture revision")
+        .install_quota_policy(
+            &quota_policy(Some(1_000), 10_000),
+            "metrics fixture revision",
+        )
         .unwrap();
     let next = store.quota_metrics().unwrap();
     assert!(next.contains("\nexec_pool_quota_parks_total 2\n"), "{next}");
