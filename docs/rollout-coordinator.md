@@ -50,26 +50,37 @@ deploy key or a route: a slot's capabilities are an enum without `deploy`, so `p
 refused as `capability_unoffered`. `HOST` is a flake attribute, `SHA` 40 lower-case hex, `N` an issue of the owner's
 `nixos-config`; any other key or shape is refused (exit 3).
 
-Refused (exit 3) unless all hold:
+**The owner's approval is a 👍 reaction on the issue, not a label.** The owner and every agent write to GitHub as one
+account, and a pool slot's GitHub site passes issue creation, issue edits and label writes, so a label proves nothing
+about who set it. A slot's site passes no `/reactions` route and, with `ownRefs`, no GraphQL
+(`modules/workers/default.nix`; `scripts/test-workers-eval.py` pins both), so a slot cannot approve. Agents that hold
+the owner's full token (the owner's own sessions) still can: the gate keeps pool slots out, not every agent. The issue
+names its hosts on a line `deploy-hosts: black-pi acer-swift` (space or comma separated); the text elsewhere does not count.
 
-- the issue is open, written by the owner, not a PR, labelled `approved` and `needs-live`, not `blocked` or
-  `needs-decision`, and its title or body names `HOST` as a word. The skills gate never adds `approved` under the
-  delegation to an issue carrying `needs-live`, and any `gh:label add approved` on the issue in
-  `~/.local/state/coordinator/audit.jsonl` (an attempt is enough) refuses too: deploying is the owner's decision, so a
-  deploy needs the owner's own label;
+Refused (exit 3) unless all hold, read through GitHub's GraphQL:
+
+- the issue is open, written by the owner, labelled `approved` and `needs-live` (routing for the coordinator), not
+  `blocked` or `needs-decision`, and `HOST` is on its `deploy-hosts:` line;
+- the owner's 👍 on it is newer than the body's last edit (an edit after it, by anyone, voids it until the owner reacts
+  again) and at most 24 h old;
 - `HOST` was not deployed under this issue before (`~/.local/state/deploy-approved/done/<N>-<HOST>`): one approval,
   one deploy per host; a failed deploy leaves no record and may be retried.
 
 Then it starts the transient user unit `deploy-approved-<HOST>` (a second one for the host is refused; 7G, no swap) and
-returns `{"outcome":"started",...}`. The unit runs `deploy-approved run N HOST SHA`, which checks the issue again and
-refuses, posting the reason on the issue, when the deploy checkout `~/.local/state/deploy-approved/nixos-config` (its
-own clone, never `~/nixos-config`) is dirty, `SHA` is not on `origin/main` after a fetch, `HOST` is not in the hosts
-table, now is outside the host's `sam.fleet` power window or within 30 min of its power-off (msi, asus), the target does
-not answer ssh (asleep: never woken), or an `exec-pool-exec@*` unit (a pool session turn) runs there. Otherwise it
-checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset (8 h bound), writes the done
-record on success and posts one comment: the result, the deploy and post-deploy check lines (the log tail too on a
-failure) and the log's path on lenovo. Runs hold the checkout one at a time (a second waits up to 30 min, then is
-refused). Rollback: deploy-rs's magic rollback as for any `just deploy`; to withdraw an approval, remove the label.
+returns `{"outcome":"started",...}`. The unit runs `deploy-approved run N HOST SHA`, which waits up to 30 min for the
+deploy checkout `~/.local/state/deploy-approved/nixos-config` (its own clone, never `~/nixos-config`), checks the
+approval again, and refuses when the checkout is dirty, `SHA` is not `origin/main` as it stood at the 👍 (the last
+first-parent commit before it, so neither later merges nor an older commit; the refusal names the right sha), `HOST` is
+not in the hosts table, now is outside the host's `sam.fleet` power window or within 2 h of its power-off (msi, asus),
+the target does not answer ssh (asleep: never woken), or an `exec-pool-exec@*` unit (a pool session turn) runs there.
+Otherwise it checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset, bounded to 8 h, or on a
+windowed host to 15 min before its power-off; it writes the done record on success.
+
+Every `run` ends in one comment on the issue: the result with the deploy and post-deploy check lines (the log tail too
+on a failure) and the log's path, a refusal with its reason, or, for any other exit (a failed fetch or evaluation, a
+stop or `TERM`), the stage it ended in and that whether it activated is unknown if that stage was the deploy. Only a
+`SIGKILL`, an OOM kill or lenovo going down leaves no comment: `journalctl --user -u deploy-approved-<HOST>`. Rollback:
+deploy-rs's magic rollback as for any `just deploy`; to withdraw an approval, remove the 👍 or a label.
 
 ## Owner skills config
 
