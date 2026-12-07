@@ -583,6 +583,10 @@ def dispatch_checks(run, tmp, state):
     r = run({"FAKE_GH_SEARCH": "fail"})
     check(r.returncode == 0 and "dispatch: the approved-issue search failed (gh: HTTP 403 (gh exited 1) ); nothing started" in r.stdout and "FD9_CLOSED" in (state / "run.log").read_text(),
           f"a failed search is logged and the wake-up still runs coord:changed (got {r.stdout!r})")
+    (tmp / "odd.json").write_text('{"items":{"number":1}}')
+    r = run({"FAKE_GH_SEARCH": str(tmp / "odd.json")})
+    check(r.returncode == 0 and len(starts.read_text().splitlines()) == 5 and "dispatch: the approved-issue search failed" in r.stdout,
+          "a search answer whose items is not a list starts nothing")
     audit.write_text("not json\n")
     r = run({"FAKE_GH_SEARCH": str(found)})
     check(r.returncode == 0 and len(starts.read_text().splitlines()) == 5 and "is not JSON lines; nothing started" in r.stdout,
