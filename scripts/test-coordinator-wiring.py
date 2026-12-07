@@ -297,7 +297,7 @@ def main():
           and act.index("deploy:host ] || exec") < act.index("exec devenv"),
           "coordinator-act routes deploy:host to deploy-approved start with the checked object, before devenv and lock fd closed")
     acts_line = next((ln for ln in script.splitlines() if "coordinator-act <task>" in ln), "")
-    check("deploy:host is the interactive session's and refused here" in script
+    check("deploy:host belongs to the interactive session and is refused here" in script
           and re.search(r"for pool:start, pool:send, pool:submit, gh:label, gh:comment;", acts_line) is not None,
           "the wake prompt leaves deploy:host out of its act list and says it is refused there")
     deploy_checks(pathlib.Path(deployers[0]), pathlib.Path(act_dirs[0], "coordinator-act"))
@@ -672,7 +672,7 @@ def deploy_checks(deployer, act_path):
               "a host running a pool session turn is refused, the unit named")
         r = run("black-pi", rev=side)
         check(r.returncode == 3 and "is not the origin/main head" in comments(), "a sha not on origin/main is refused")
-        r = run("acer-swift", FAKE_ISSUE=issue(body="acer-swift"))
+        r = run("acer-swift", FAKE_ISSUE=issue(hosts="acer-swift"))
         check(r.returncode == 3 and "not a deploy node" in comments(), "a host the hosts table lacks is refused")
         (checkout / "stray").write_text("x")
         r = run("black-pi")
@@ -705,7 +705,7 @@ def deploy_checks(deployer, act_path):
         check(p.returncode == 3 and "does not carry both" in comments() and "deploy: fake" not in comments(),
               "a label removed while run waits for the deploy checkout refuses the deploy")
         fresh()
-        p = subprocess.Popen([faketime, "2026-12-07 10:00:00", str(deployer), "run", "1219", "black-pi", sha], env=dict(env, FAKE_DEPLOY_SLEEP="3"),
+        p = subprocess.Popen([str(deployer), "run", "1219", "black-pi", sha], env=dict(env, FAKE_DEPLOY_SLEEP="3"),
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for _ in range(200):
             if list((state / "deploy-approved").glob("black-pi-*.log")):
@@ -715,7 +715,7 @@ def deploy_checks(deployer, act_path):
         p.send_signal(signal.SIGTERM)
         p.communicate(timeout=60)
         c = comments()
-        check(p.returncode != 0 and "**interrupted" in c and c.count("=====") == 1 and not (state / "deploy-approved" / "running" / "1219-black-pi").exists(),
+        check(p.returncode == 143 and "**interrupted" in c and c.count("=====") == 1 and not (state / "deploy-approved" / "running" / "1219-black-pi").exists(),
               f"a run stopped while it deploys posts that it was interrupted, once ({p.returncode}, {c[:200]!r})")
         for f in (state / "deploy-approved").glob("black-pi-*.log"):
             f.unlink()
