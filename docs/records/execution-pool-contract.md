@@ -380,7 +380,11 @@ nothing would claim. Migration 0028 adds the capabilities alike: each claim reco
 naming the capability. Migration 0035 widens both windows from a day to 4 days, so a
 task for a host off for a weekend outside its Mon-Fri power window (59.5 h) queues until its slot claims it on Monday
 instead of being refused. The price: a task for a host retired less than 4 days ago queues unclaimed, and one for a host
-off longer than 4 days is refused again. 0035 replaces only `submit_task`, keeps floor 9, and its down migration restores the day. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
+off longer than 4 days is refused again. 0035 replaces only `submit_task`, keeps floor 9, and its down migration restores the day.
+A task (or session) on sammasak/paddock gets the `paddock` requirement from `submit` and `start` themselves (#1215),
+so it claims only asus's Paddock slot and queues while asus is off, waking nothing; `--no-gpu` leaves it out for a
+task that needs no GPU host, and is refused on any other repository. Until a slot offering `paddock` has been seen,
+such a task is refused as unoffered. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
 submission again returns the same task. `exec-pool-migrate` is ordered after `postgresql-setup.service`, which
 creates the role. From lenovo, the coordinator's host, `exec-pool` is a wrapper
 (`sam.herdr.coordinatorWakeup.poolHost`, `modules/programs/cli/coordinator-wakeup.nix`) that runs acer's over ssh as

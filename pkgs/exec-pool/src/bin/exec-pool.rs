@@ -30,8 +30,10 @@ const USAGE: &str = "usage: exec-pool COMMAND
         task, so give a new --key to run it once more. N, -100 to 100 (0), orders the claim: higher first, and a
         queued task gains one for every 10 minutes it waits, so a low one still runs; a running task is never stopped
         for another. The same key again keeps the priority it was first given. Each --requires NAME is a capability
-        the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, and host-HOST for the slot's host); a task no slot seen in
-        the last 4 days offers them to, with its agent, is refused, naming the capability.
+        the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, paddock, and host-HOST for the slot's host); a task no slot seen in
+        the last 4 days offers them to, with its agent, is refused, naming the capability. A sammasak/paddock task
+        requires paddock (asus's Paddock slot, which queues it while asus is off) unless --no-gpu says it needs no
+        GPU host; --no-gpu on any other repository is refused.
   start             submit's flags, claude only: starts a session, whose first turn runs the prompt and parks it
                     waiting; prints its id
   send ID [--at HH:MM|RFC3339] --prompt TEXT|--prompt-file FILE
@@ -99,7 +101,7 @@ const ATTACH_PROMPT: &str = "The owner opened this session in its pane to work w
 are, then wait for their input.";
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(600);
 /// Flags that take no value.
-const SWITCHES: [&str; 5] = ["follow", "merged", "exceptions", "all", "off"];
+const SWITCHES: [&str; 6] = ["follow", "merged", "exceptions", "all", "off", "no-gpu"];
 /// Flags that may be given more than once, each value kept.
 const REPEATED: [&str; 1] = ["requires"];
 /// How often `logs -f` reads the queue.
@@ -225,6 +227,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "key",
             "priority",
             "requires",
+            "no-gpu",
             "quota-file",
         ],
         0,
@@ -252,7 +255,18 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "--quota-file requires an explicit --model".to_owned(),
         ));
     }
-    let requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
+    let mut requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
+    match (paddock_repo(repo), args.opt("no-gpu").is_some()) {
+        (true, false) => {
+            requires.insert(PADDOCK.to_owned());
+        }
+        (false, true) => {
+            return Err(Fail::Usage(format!(
+                "--no-gpu is for {PADDOCK_REPO} tasks only"
+            )));
+        }
+        _ => {}
+    }
     if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
         return Err(Fail::Usage(format!(
             "--requires {bad:?} is not a capability name (a-z, 0-9 and -, from a letter, at most 32)"
@@ -341,6 +355,13 @@ fn task_quota(args: &Args) -> Result<Option<exec_pool::quota::TaskQuota>, Fail> 
 
 /// What `submit_task` takes (`0028_requires.up.sql`): at most 8 names of `[a-z][a-z0-9-]{0,31}`.
 const MAX_REQUIRES: usize = 8;
+const PADDOCK: &str = "paddock";
+const PADDOCK_REPO: &str = "sammasak/paddock";
+
+fn paddock_repo(url: &str) -> bool {
+    github_repo(url)
+        .is_some_and(|(owner, name)| format!("{owner}/{name}").eq_ignore_ascii_case(PADDOCK_REPO))
+}
 
 fn capability_name(name: &str) -> bool {
     name.len() <= 32
@@ -1550,6 +1571,58 @@ mod tests {
             )
             .collect();
         assert!(spec(&many).unwrap_err().contains("at most 8"));
+    }
+
+    #[test]
+    fn a_paddock_task_requires_the_paddock_slot_unless_it_needs_no_gpu() {
+        let paddock = |extra: &[&'static str]| {
+            let mut a = with(extra);
+            a[3] = "git@github.com:Sammasak/Paddock.git";
+            a
+        };
+        let want = BTreeSet::from(["paddock".to_owned()]);
+        let t = spec(&paddock(&[])).unwrap();
+        assert_eq!(t.capabilities, want);
+        assert_eq!(
+            spec(&paddock(&["--requires", "paddock"]))
+                .unwrap()
+                .idempotency_key,
+            t.idempotency_key
+        );
+        let session = task_spec("start", &args(&paddock(&[]))).ok();
+        assert_eq!(session.map(|s| s.capabilities), Some(want));
+        let anywhere = spec(&paddock(&["--no-gpu"])).unwrap();
+        assert!(anywhere.capabilities.is_empty());
+        assert_ne!(anywhere.idempotency_key, t.idempotency_key);
+        assert_eq!(
+            spec(&paddock(&["--no-gpu", "--requires", "github"]))
+                .unwrap()
+                .capabilities,
+            BTreeSet::from(["github".to_owned()])
+        );
+        for other in [
+            "https://github.com/sammasak/paddock-fork",
+            "https://github.com/other/paddock",
+            "/srv/git/paddock",
+        ] {
+            let mut a = with(&[]);
+            a[3] = other;
+            assert!(spec(&a).unwrap().capabilities.is_empty(), "{other}");
+        }
+        assert!(
+            spec(&with(&["--no-gpu"]))
+                .unwrap_err()
+                .contains("sammasak/paddock tasks only")
+        );
+        let eight: Vec<&str> = paddock(&[])
+            .into_iter()
+            .chain(
+                ["a", "b", "c", "d", "e", "f", "g", "h"]
+                    .iter()
+                    .flat_map(|n| ["--requires", *n]),
+            )
+            .collect();
+        assert!(spec(&eight).unwrap_err().contains("at most 8"));
     }
 
     #[test]
