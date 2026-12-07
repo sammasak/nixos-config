@@ -154,6 +154,7 @@ impl Check {
             "log": format!("exec-pool logs {task}"),
             "lane": "exec-pool",
             "argv": self.argv,
+            "workdir": shown["workdir"],
             "inputs": { "digest": NO_INPUTS, "files": [] },
         }))
     }

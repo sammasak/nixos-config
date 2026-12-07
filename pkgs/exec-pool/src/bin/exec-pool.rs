@@ -493,13 +493,14 @@ fn check(args: &Args, store: &mut Store) -> Result<(), Fail> {
             "queued"
         }
     );
+    let waited = Instant::now();
     let shown = wait(store, &id, wait_for)?;
     let events = store
         .task(&id)?
         .and_then(|t| t.get("events").and_then(Value::as_array).cloned())
         .unwrap_or_default();
     let Some(record) = check.record(&shown, &events, jiff::Timestamp::now()) else {
-        return Err(if wait_for.is_some() {
+        return Err(if wait_for.is_some_and(|w| waited.elapsed() >= w) {
             Fail::TimedOut(shown)
         } else {
             Fail::Refused(format!("{id} settled with no result: {shown}"))

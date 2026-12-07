@@ -461,9 +461,13 @@ fn the_submitter_queues_through_submit_task_and_reads_no_prompt() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one accepted agentless shape beside each refused one"
+)]
 fn the_submitter_queues_an_agentless_task_only_in_the_shape_check_builds() {
     let pg = Pg::new();
-    pg.migrated();
+    let mut owner = pg.migrated();
     let conninfo = pg
         .conninfo()
         .replace("user=exec_pool ", "user=exec_pool_submit ");
@@ -544,6 +548,27 @@ fn the_submitter_queues_an_agentless_task_only_in_the_shape_check_builds() {
     let mut quota = check();
     quota["quota"] = json!({ "account": "a", "class": "c", "estimatedTokens": 1 });
     refused(&mut c, &format!("SELECT submit_task('{quota}')"), "22023");
+    let mut there = slot("pool1");
+    there.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
+    owner.claim(&there, 60).unwrap();
+    let on_msi = |key: &str| {
+        let mut t = check();
+        t["idempotency_key"] = json!(key);
+        t["capabilities"] = json!(["host-msi-ms7758"]);
+        format!("SELECT submit_task('{t}')")
+    };
+    let seen = |days: i32| {
+        pg.sql()
+            .execute(
+                "UPDATE slots SET seen_at = now() - make_interval(days => $1)",
+                &[&days],
+            )
+            .unwrap();
+    };
+    seen(6);
+    c.batch_execute(&on_msi("cli:six-days")).unwrap();
+    seen(8);
+    refused(&mut c, &on_msi("cli:eight-days"), "XP412");
     let mut session = check();
     session["idempotency_key"] = json!("cli:session");
     assert!(
@@ -2174,6 +2199,47 @@ fn the_check_lane_runs_on_its_host_only_and_records_what_gate_verify_reads() {
         assert_eq!(written[k], v, "{k}");
     }
     assert!(written["seconds"].is_u64(), "{written}");
+
+    let called_off = check(&[
+        "--requires",
+        "host-msi-ms7758",
+        "--key",
+        "called-off",
+        "--wait",
+        "300",
+    ]);
+    let id: String = loop {
+        let rows = pg
+            .sql()
+            .query(
+                "SELECT id FROM tasks WHERE idempotency_key = 'called-off'",
+                &[],
+            )
+            .unwrap();
+        if let Some(r) = rows.first() {
+            break r.get(0);
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "never queued");
+        thread::sleep(Duration::from_millis(200));
+    };
+    let cancel = Command::new(env!("CARGO_BIN_EXE_exec-pool"))
+        .args(["cancel", &id])
+        .env(
+            "EXEC_POOL_DB",
+            pg.conninfo()
+                .replace("user=exec_pool ", "user=exec_pool_submit "),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(0));
+    let out = called_off.wait_with_output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a cancel inside --wait is no timeout: {stderr}"
+    );
+    assert!(stderr.contains("settled with no result"), "{stderr}");
 
     let again = check(&["--requires", "host-msi-ms7758", "--key", "rerun"]);
     let claim = loop {
