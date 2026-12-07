@@ -23,8 +23,9 @@ read) reaches the slot as that filter's own text; any other failed read is a "tr
 
 A slot's `POST /repos/<owner>/<repo>/issues`, `PATCH .../issues/<n>` and `POST .../issues/<n>/labels` come here too:
 passed on only when no label the body names is one that authorizes the coordinator (AUTHORIZING: an owner-approved
-task or deploy, nixos-config#1224), its labels read only as GitHub's documented shapes, anything else refused. Every
-agent writes to GitHub as the owner's one account, so a label is all that tells the owner's decision apart.
+task or deploy, nixos-config#1224), its labels read only as GitHub's documented shapes and printable ASCII names,
+anything else refused. Every agent writes to GitHub as the owner's one account, so a label is all that tells the
+owner's decision apart.
 
 GitHub's own answer is passed back as it comes, so the client sees whether the push landed. A broken upstream is a 502
 and nothing is tried again: the push may or may not have landed, and only the client (the park checks with ls-remote)
@@ -310,6 +311,8 @@ def label_names(labels: object) -> list[str]:
             label = label["name"]
         if not isinstance(label, str):
             raise Refused("a label that is no name")
+        if not (label.isascii() and label.isprintable()):
+            raise Refused(f"label {label!r}: a slot names only printable ASCII labels, which no other reading matches")
         names.append(label)
     return names
 

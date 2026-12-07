@@ -729,7 +729,7 @@ in
               method POST
             }
             @issues {
-              path_regexp ${issuesPath heldRepos}
+              path_regexp (?i)${issuesPath heldRepos}
               method POST PATCH
             }
             handle @odd {

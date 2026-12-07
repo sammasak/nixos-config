@@ -600,6 +600,7 @@ def push_site(host, push, upstream_re, signed):
             ("POST", "/graphql", True), ("GET", "/graphql", False), ("POST", "/graphql/x", False),
             ("POST", "/repos/sammasak/skills/issues", True), ("PATCH", "/repos/sammasak/skills/issues/3", True),
             ("POST", "/repos/sammasak/skills/issues/3/labels", True), ("POST", "/repos/x/pub/issues", False),
+            ("POST", "/REPOS/SAMMASAK/skills/ISSUES/3/LABELS/", True),
             ("POST", "/repos/sammasak/skills/labels", False), ("PATCH", "/repos/sammasak/skills/labels/bug", False),
             ("PUT", "/repos/sammasak/skills/issues/3/labels", False),
         ], f"http://127.0.0.1:{upstream.server_port}") if push else ["no push site"]

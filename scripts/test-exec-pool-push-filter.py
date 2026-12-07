@@ -52,6 +52,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
              "PR_main": ("main", "o/r", "o/r"), "PR_fork": ("pool/t-1", "f/r", "o/r"),
              "PR_unlisted": ("pool/t-1", "x/pub", "x/pub"), "PR_gone_fork": ("pool/t-1", None, "o/r")}
     reads = []
+    patched = []
 
     def log_message(self, *_):
         pass
@@ -105,6 +106,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         Backend.api.append((self.path, self.body()))
+        Backend.patched.append(self.path)
         self.json({"number": 1})
 
     def do_POST(self):
@@ -455,6 +457,7 @@ def issues(port, fsock, prom):
             passed += 1
             check(status in (200, 201) and Backend.api[-1] == (path, json.dumps(body(labels)).encode()),
                   f"{method} {path} with labels {labels} reaches the API as sent ({status} {got})")
+    check(Backend.patched == ["/repos/o/r/issues/7"] * 3, f"an edit reaches the API as a PATCH ({Backend.patched})")
     for what, method, path, body in [
         ("an issue without labels", "POST", "/repos/O/R/issues/", {"title": "t", "body": "labels: approved"}),
         ("an issue closed", "PATCH", "/repos/o/r/issues/7", {"state": "closed"}),
@@ -468,7 +471,10 @@ def issues(port, fsock, prom):
     refused = 0
     for label in ("approved", "needs-live"):
         for shape, labels in [("by name", [label]), ("as an object", [{"name": label}]), ("in other case", [label.upper()]),
-                              ("padded", [f" {label} "]), ("beside another", ["bug", label])]:
+                              ("padded", [f" {label} "]), ("beside another", ["bug", label]),
+                              ("with a zero-width space", [label[:3] + "\u200b" + label[3:]]),
+                              ("in fullwidth letters", ["".join(chr(ord(ch) + 0xfee0) for ch in label)]),
+                              ("with a combining mark", [label + "\u0301"])]:
             for method, path, body in routes:
                 status, got = api(port, path, body(labels), method=method)
                 refused += 1
