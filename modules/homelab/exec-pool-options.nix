@@ -6,6 +6,8 @@ let
   fleetHost = config.sam.fleet.hosts.${config.networking.hostName} or { };
 in
 {
+  imports = [ ./exec-pool-quota.nix ];
+
   options.homelab.execPool = {
     enable = lib.mkEnableOption "the execution pool on this host: its slots, and the roles it takes";
     roles = mkOption {
@@ -121,7 +123,7 @@ in
         ]
       );
       default = [ ];
-      description = "The capabilities each slot offers, set from the host's own facts: `github` with `repos` (fetch, push and gh through the sidecar), `monitoring` with `monitoring`, `always-on` on a host with no power window that never sleeps (sam.fleet.hosts); a host's own definition adds to them. Each slot also always offers `host-<networking.hostName>`, lower-cased (`host-acer-swift`, `host-lenovo-21cb001pmx`), so `--requires host-acer-swift` places a task on that host. A task claims a slot only when it offers every one the task names (`exec-pool submit --requires NAME`), and submit refuses a task no slot seen in the last day offers them to.";
+      description = "The capabilities each slot offers, set from the host's own facts: `github` with `repos` (fetch, push and gh through the sidecar), `monitoring` with `monitoring`, `always-on` on a host with no power window that never sleeps (sam.fleet.hosts); a host's own definition adds to them. Each slot also always offers `host-<networking.hostName>`, lower-cased (`host-acer-swift`, `host-lenovo-21cb001pmx`), so `--requires host-acer-swift` places a task on that host. A task claims a slot only when it offers every one the task names (`exec-pool submit --requires NAME`), and submit refuses a task no slot seen in the last 4 days offers them to.";
     };
     timeoutSecs = mkOption {
       type = types.ints.positive;

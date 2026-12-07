@@ -65,6 +65,7 @@
   };
   homelab.execPool = {
     enable = true;
+    shipper.enable = true;
     roles = [
       "queue"
       "runner"

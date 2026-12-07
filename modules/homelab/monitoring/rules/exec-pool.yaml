@@ -246,3 +246,46 @@ groups:
           description: 'The owner''s ChatGPT login the egress proxy signs the slots'' Codex calls with on {{ $labels.node }} failed or timed out on its refresh, or its access token expires within the hour, and nothing retries it: Codex tasks there will fail with 401. Sign in again on {{ $labels.node }} as lukas, the login''s one writer: codex login --device-auth, which rewrites /home/lukas/.codex/auth.json (runbook).'
           query: 'codex_egress_refresh_failed{job="node-exporter",node="{{ $labels.node }}"} or codex_egress_access_token_expiry_timestamp_seconds{job="node-exporter",node="{{ $labels.node }}"} - time()'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#codexloginrefreshfailed"
+
+  - name: exec-pool.ship
+    rules:
+      - alert: ExecPoolReviewWaitLong
+        expr: |
+          max by (node) (exec_pool_ship_oldest_seconds{job="node-exporter",state="review_queued"}) > 1200
+        for: 5m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "A pool pull request on {{ $labels.node }} has had an unresolved review for over 20 minutes"
+          description: "The oldest shipped session in review_queued on {{ $labels.node }}'s queue has remained unresolved for {{ $value | humanizeDuration }}; its reviewer may still be queued or running. Run exec-pool ship events --exceptions there, then exec-pool list to inspect the reviewer's state and unblock it (runbook)."
+          query: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="{{ $labels.node }}",state="review_queued"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolreviewwaitlong"
+
+      - alert: ExecPoolShipException
+        expr: |
+          max by (node) (exec_pool_ship_oldest_seconds{job="node-exporter",state="exception"}) > 600
+        for: 1m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "A shipped pool session on {{ $labels.node }} has been in exception for over 10 minutes"
+          description: "The shipper put a session in exception on {{ $labels.node }}'s queue {{ $value | humanizeDuration }} ago and nothing moved it since: it needs the coordinator. Run exec-pool ship events --exceptions there for its reason and pull request (runbook)."
+          query: 'exec_pool_ship_oldest_seconds{job="node-exporter",node="{{ $labels.node }}",state="exception"} or exec_pool_ship_exceptions_open{job="node-exporter",node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolshipexception"
+
+      - alert: ExecPoolShipperDown
+        expr: |
+          sum by (node) (increase(exec_pool_ship_events_total{job="node-exporter"}[2h])) == 0
+          and on (node) sum by (node) (exec_pool_ship_events_total{job="node-exporter"}) > 0
+          and on (node) sum by (node) (increase(exec_pool_session_turns_total{job="node-exporter"}[2h])) > 0
+        for: 10m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "The pool shipper on {{ $labels.node }} has recorded nothing for 2 hours while sessions park"
+          description: "No shipper ledger event on {{ $labels.node }}'s queue in 2 hours, though the shipper has run there before and session turns kept parking: the shipper is down or stuck, and parked work waits for no one. Run exec-pool ship events --exceptions there and the shipper unit's status (runbook)."
+          query: 'increase(exec_pool_ship_events_total{job="node-exporter",node="{{ $labels.node }}"}[2h])'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolshipperdown"

@@ -6,6 +6,8 @@
 pub mod agent;
 pub mod pane;
 pub mod queue;
+pub mod quota;
+mod quota_store;
 pub mod runner;
 pub mod ship;
 pub mod snapshot;
@@ -13,6 +15,7 @@ mod state;
 pub mod task_result;
 pub mod textfile;
 pub mod turn_log;
+pub mod usage_report;
 pub mod wake;
 pub mod workspace;
 
@@ -258,6 +261,8 @@ pub struct TaskSpec {
     pub retry: RetryPolicy,
     #[serde(default)]
     pub pins: Pins,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota: Option<quota::TaskQuota>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

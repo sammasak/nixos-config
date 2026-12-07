@@ -195,6 +195,9 @@ pub fn decide(s: &Snapshot, cfg: &Rules) -> Action {
     let review = match &s.review {
         Some(r) if r.head == pr.head => r,
         _ => {
+            if let Some(action) = pre_review_mergeable(s, pr, cfg) {
+                return action;
+            }
             return Action::QueueReview {
                 head: pr.head.to_owned(),
             };
@@ -205,6 +208,8 @@ pub fn decide(s: &Snapshot, cfg: &Rules) -> Action {
         ReviewStatus::Failed | ReviewStatus::Done(Verdict::Invalid(_)) => {
             if review.failures >= cfg.max_review_failures {
                 Action::Exception(Reason::ReviewInvalid)
+            } else if let Some(action) = pre_review_mergeable(s, pr, cfg) {
+                action
             } else {
                 Action::QueueReview {
                     head: pr.head.to_owned(),
@@ -228,14 +233,28 @@ pub fn decide(s: &Snapshot, cfg: &Rules) -> Action {
     }
 }
 
+fn pre_review_mergeable(s: &Snapshot, pr: &Pr<'_>, cfg: &Rules) -> Option<Action> {
+    match pr.mergeable {
+        None => Some(unknown_mergeable(s, cfg)),
+        Some(false) => Some(unmatched(s, pr)),
+        Some(true) => None,
+    }
+}
+
+const fn unknown_mergeable(s: &Snapshot, cfg: &Rules) -> Action {
+    if s.mergeable_asks < cfg.max_mergeable_asks {
+        Action::AskMergeableLater
+    } else {
+        Action::Exception(Reason::MergeableUnknown)
+    }
+}
+
 fn passed(s: &Snapshot, pr: &Pr, cfg: &Rules) -> Action {
     if pr.labels.iter().any(|l| l == cfg.hold_label) {
         return Action::Exception(Reason::Held);
     }
-    match pr.mergeable {
-        None if s.mergeable_asks < cfg.max_mergeable_asks => return Action::AskMergeableLater,
-        None => return Action::Exception(Reason::MergeableUnknown),
-        Some(_) => {}
+    if pr.mergeable.is_none() {
+        return unknown_mergeable(s, cfg);
     }
     if s.writer.unread {
         return Action::Nothing;

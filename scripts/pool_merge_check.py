@@ -30,7 +30,8 @@ A path maps to checks only where the gate's history shows what it can break (goa
                                merge is the branch's own tree and this checkout's push hook passed it for that head
 and each pkgs/<dir> with a changed file builds as `pkgsDir.<dir>` (flake-modules/pkgs-dir.nix). One nix process per
 host: all six in one OOMs a pool slot's environments.slice, one alone peaks at about 4.2 GB (msi). The light lane is
-the push hook's `nix flake show` (devenv.nix pushEval, about 3.9 GiB): the slots share one slice, and on 25 Nov a host
+the push hook's `nix flake show` (devenv.nix flakeShow: its checks 8 to a process under a 3G heap cap, 3.65 GiB at most measured
+on 2 Dec; the merge's flake show here is one process, about 7.5 GiB): the slots share one slice, and on 25 Nov a host
 evaluation here beside another slot's push evaluation filled acer's 7G twice. A build's derivation is evaluated under
 both locks and built under the heavy one alone, so a push never waits on a compile.
 
@@ -91,9 +92,21 @@ MIGRATION = re.compile(r"(\d{4})_([a-z0-9_]+)\.(up|down)\.sql")
 FLAKE_FILES = ("flake.nix", "flake.lock")
 FLAKE_DIRS = ("flake-modules/", "tests/", "pkgs/", "modules/workers/", "templates/")
 SHOW = "nixos-push-eval"
-# the paths whose change can move the test's gate-probe section; the section evaluates asus alone
-OLLAMA_GPU = ("hosts/asus-b460m/", "modules/homelab/ollama-host.nix", "modules/homelab/paddock.nix", "flake.lock")
-PROBE_SECTIONS = {"scripts/test-ollama-gpu.py": "ollama-gpu"}
+# paths whose change moves a gate-probe section used by a targeted test
+PROBE_PATHS = {
+    "scripts/test-ollama-gpu.py": (
+        "hosts/asus-b460m/", "modules/homelab/ollama-host.nix", "modules/homelab/paddock.nix", "flake.lock",
+    ),
+    "scripts/test-exec-pool-quota.py": (
+        "modules/homelab/exec-pool-quota.nix",
+        "modules/homelab/exec-pool-options.nix",
+        "modules/homelab/exec-pool.nix",
+    ),
+}
+PROBE_SECTIONS = {
+    "scripts/test-ollama-gpu.py": "ollama-gpu",
+    "scripts/test-exec-pool-quota.py": "exec-pool-quota",
+}
 
 # Session-head runtime assertions for direct changes to the fixtures and behavior they exercise. These are existing
 # legacy QEMU checks, not a request to boot a VM: the session must establish runner admission or report them owed.
@@ -138,8 +151,8 @@ def plan(paths: list[str], hosts: list[str], pkgdirs: list[str]) -> list[Check]:
             want.add(Check("script", GUEST_RECORDS))
         if p.startswith("modules/workers/"):
             want.add(Check("evalcheck", "execution-pool-vm"))
-        if p.startswith(OLLAMA_GPU):
-            want.add(Check("probe", "scripts/test-ollama-gpu.py"))
+        for test, prefixes in PROBE_PATHS.items():
+            want.update([Check("probe", test)] if p.startswith(prefixes) else [])
         if RULES.fullmatch(p):
             want.update(Check("check", c) for c in RULE_CHECKS)
         elif DASHBOARDS.fullmatch(p):
@@ -226,8 +239,8 @@ def held(lock: pathlib.Path, waits: list[float]) -> Iterator[None]:
 # WORK_LOCKS_HELD: a pool slot's nix (modules/workers/execution-pool.nix) would otherwise wait on this light hold, and
 # take light for the build.
 EVAL = ["env", "WORK_LOCKS_HELD=1", "nix", "eval", "--raw"]
-# devenv.nix pushEval's command, import-from-derivation off as there (flake show's default); without the divisor it
-# peaks above the 3.9 GiB the light lane is sized for
+# the merge's whole flake show in one process, about 7.5 GiB, import-from-derivation off (flake show's default); the
+# divisor as devenv.nix flakeShow's callers
 FLAKE_SHOW = ["env", "WORK_LOCKS_HELD=1", "GC_FREE_SPACE_DIVISOR=16", "nix", "flake", "show", "--json", "--all-systems",
               "--no-write-lock-file"]
 BUILD = ["env", "WORK_LOCKS_HELD=1", "nix", "build", "--no-link", "-L"]

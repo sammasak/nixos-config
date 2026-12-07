@@ -14,6 +14,8 @@ use serde_json::json;
 
 const USAGE: &str = "usage: exec-pool-queue COMMAND [--flag value]...
   migrate | migrate-down
+  quota-policy --file FILE --reason TEXT                       (owner-only, audited policy installation)
+  quota-status                                                (policy and admission accounting, no prompts)
   submit --granted CAP,CAP < task.json
   claim --lease-secs N < slot.json
   live < slot.json                                              (the attempt live on a slot: after exit 3 on a claim)
@@ -100,6 +102,25 @@ fn event(args: &Args, kind: Kind) -> Result<Event, Fail> {
     })
 }
 
+fn quota_policy(args: &Args, store: &mut Store) -> Result<(), Fail> {
+    if args.0.len() != 2 {
+        return Err(Fail::Usage(
+            "quota-policy needs only --file and --reason".to_owned(),
+        ));
+    }
+    let mut text = String::new();
+    std::fs::File::open(args.get("file")?)
+        .and_then(|file| file.take(1_048_577).read_to_string(&mut text))
+        .map_err(|e| Fail::Usage(format!("quota policy: {e}")))?;
+    if text.len() > 1_048_576 {
+        return Err(Fail::Usage("quota policy exceeds 1 MiB".to_owned()));
+    }
+    let policy =
+        serde_json::from_str(&text).map_err(|e| Fail::Usage(format!("quota policy: {e}")))?;
+    result(&store.install_quota_policy(&policy, args.get("reason")?)?);
+    Ok(())
+}
+
 fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
     let apply = |store: &mut Store, kind: Kind, receipt: Option<&Receipt>| -> Result<(), Fail> {
         let (attempt, change) = store.apply(args.get("attempt")?, &event(args, kind)?, receipt)?;
@@ -110,6 +131,13 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
     match cmd {
         "migrate" => store.migrate()?,
         "migrate-down" => store.migrate_down()?,
+        "quota-policy" => quota_policy(args, store)?,
+        "quota-status" => {
+            if !args.0.is_empty() {
+                return Err(Fail::Usage("quota-status takes no flags".to_owned()));
+            }
+            result(&store.quota_status()?);
+        }
         "submit" => {
             let granted: BTreeSet<String> = args
                 .get("granted")?
@@ -188,7 +216,10 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
             result(&json!({ "expired": changes.len() }));
         }
         // main prints METRICS_UNAVAILABLE on any failure, opening the store included
-        "metrics" => print!("{}", store.metrics()?),
+        "metrics" => {
+            let queue = store.metrics()?;
+            print!("{queue}{}", store.ship_metrics()?);
+        }
         other => return Err(Fail::Usage(format!("unknown command {other:?}"))),
     }
     Ok(())

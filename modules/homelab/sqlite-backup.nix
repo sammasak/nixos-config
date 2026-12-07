@@ -21,7 +21,7 @@ in
     description = ''
       SQLite databases backed up nightly by unit `<name>-backup` into /var/lib/<name>-backup, on the service's own
       disk, as restore-checked archives of which the newest 7 are kept, and with them the largest. A copy without the
-      tables, with under half the rows of the largest kept archive in them, or a directory absent or with under half the
+      required tables, under half the rows in the selected floor tables of the largest kept archive, or a directory absent or with under half the
       files of the kept archive with the most of it, fails the unit and removes no archive; after an intended shrink,
       move the `<name>-*` archives out of the backup directory (docs/adr/0045-sqlite-backup-floor.md).
     '';
@@ -34,7 +34,12 @@ in
           };
           tables = mkOption {
             type = types.nonEmptyListOf (types.strMatching "[A-Za-z_][A-Za-z0-9_]*");
-            description = "Tables the database must have; half their most total rows in a kept archive is the next backup's floor.";
+            description = "Tables the database must have and restore-check.";
+          };
+          floorTables = mkOption {
+            type = types.nullOr (types.nonEmptyListOf (types.strMatching "[A-Za-z_][A-Za-z0-9_]*"));
+            default = null;
+            description = "Tables whose total rows set the shrink floor; defaults to tables.";
           };
           directories = mkOption {
             type = types.listOf absolute;
@@ -75,6 +80,10 @@ in
               name
               "--tables"
               (lib.concatStringsSep "," b.tables)
+            ]
+            ++ lib.optionals (b.floorTables != null) [
+              "--floor-tables"
+              (lib.concatStringsSep "," b.floorTables)
             ]
             ++ lib.concatMap (d: [
               "--dir"
@@ -134,9 +143,23 @@ in
     ) cfg;
 
     environment.systemPackages = [ tool ];
-    assertions = lib.mapAttrsToList (name: b: {
-      assertion = b.user == "root" || config.users.users ? ${b.user};
-      message = "homelab.sqliteBackups.${name}.user: no user ${b.user} is declared in users.users.";
-    }) cfg;
+    assertions = lib.concatLists (
+      lib.mapAttrsToList (
+        name: b:
+        let
+          floorTables = if b.floorTables == null then b.tables else b.floorTables;
+        in
+        [
+          {
+            assertion = b.user == "root" || config.users.users ? ${b.user};
+            message = "homelab.sqliteBackups.${name}.user: no user ${b.user} is declared in users.users.";
+          }
+          {
+            assertion = lib.all (table: builtins.elem table b.tables) floorTables;
+            message = "homelab.sqliteBackups.${name}.floorTables must be a subset of tables.";
+          }
+        ]
+      ) cfg
+    );
   };
 }

@@ -458,6 +458,8 @@ slice's `homelab_guest_slice_memory_bytes` against `homelab_guest_slice_memory_m
 Too many heavy jobs at once (four sessions each evaluating a host) is the usual cause: tell those sessions to run it
 one at a time, or wait for the others. On 25 Nov both kills were a push hook's `nix flake show` (light lock) beside
 another slot's `pool-merge-check` host evaluation (heavy lock); the merge check now takes the light lock as well.
+On 2 Dec a push hook's flake show alone reached 7.5 GiB in one process; it now runs its checks 8 to a process under a 3G
+heap cap, 3.65 GiB at most measured on 2 Dec (#1161), while `pool-merge-check`'s flake show of a merge is still one process.
 Do not: give a slot its own MemoryMax or MemoryHigh: below the slice it kills or stalls a build the pool had room for
 (modules/workers/core.nix, the slice's settings).
 Rollback: none; the increase ages out of the 2 hours once the kills stop.
@@ -491,6 +493,37 @@ slot (`exec-pool result ID`), or a task too big for one turn. Fix that, then
 `exec-pool send ID --prompt TEXT` saying what happened and what to do next.
 Do not: send it "continue" while the cause stands; it fails the same way and stalls again after three more turns.
 Rollback: none; the alert clears when the session is woken or cancelled (`exec-pool cancel ID`).
+
+## ExecPoolReviewWaitLong
+
+Fires: the oldest shipped session in `review_queued` on the queue's host (`node`) has remained unresolved for over 20
+minutes, for 5 minutes (`exec_pool_ship_oldest_seconds{state="review_queued"}`, the time since it entered that state
+in the shipper's ledger, migration 0032). The reviewer may still be queued or running.
+First: `exec-pool ship events --exceptions` on the queue's host, then `exec-pool list` for the reviewer task's state and
+unblock it. A full pool can leave it queued; a running reviewer can still be working through the review.
+Do not: start a second reviewer by hand for the same head; the ledger records one per head.
+Rollback: none; the alert clears when the shipped session leaves `review_queued`.
+
+## ExecPoolShipException
+
+Fires: a shipped session has sat in `exception` for over 10 minutes (`exec_pool_ship_oldest_seconds{state="exception"}`;
+`exec_pool_ship_exceptions_open` counts them by the code before the first colon of the exception's detail). The shipper
+stops there and waits for the coordinator.
+First: `exec-pool ship events --exceptions` on the queue's host: the session, its pull request and head, and why. Decide
+it as the coordinator (send the session on, close it, or merge by hand), then move its ledger state on.
+Do not: edit `ship_tasks` rows in the database to clear the alert; the history in `ship_events` would no longer say
+what happened.
+Rollback: none; the alert clears when no session is in `exception`.
+
+## ExecPoolShipperDown
+
+Fires: the queue's host (`node`) has recorded no shipper ledger event (`exec_pool_ship_events_total`) for 2 hours while
+session turns kept parking (`exec_pool_session_turns_total` rose), for 10 minutes, on a queue where the shipper has run
+before (a queue it never ran on stays quiet).
+First: `exec-pool ship events --exceptions` on the queue's host for the last thing it did, then the shipper unit's
+status and journal there.
+Do not: ship parked sessions by hand meanwhile without recording it; the shipper reads the ledger when it returns.
+Rollback: none; the alert clears with the shipper's next event.
 
 ## CodexLoginRefreshFailed
 

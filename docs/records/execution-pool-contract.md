@@ -377,7 +377,10 @@ decode. Migration 0008 puts an agent check in front of it: every claim records i
 `submit_task` refuses an agent no slot seen in the last day offers, naming the ones on offer, instead of queuing a task
 nothing would claim. Migration 0028 adds the capabilities alike: each claim records its slot's, and a task whose
 `--requires` no slot seen in the last day offers with its agent is refused under SQLSTATE XP412 (`QueueError::Unoffered`),
-naming the capability. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
+naming the capability. Migration 0035 widens both windows from a day to 4 days, so a
+task for a host off for a weekend outside its Mon-Fri power window (59.5 h) queues until its slot claims it on Monday
+instead of being refused. The price: a task for a host retired less than 4 days ago queues unclaimed, and one for a host
+off longer than 4 days is refused again. 0035 replaces only `submit_task`, keeps floor 9, and its down migration restores the day. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
 submission again returns the same task. `exec-pool-migrate` is ordered after `postgresql-setup.service`, which
 creates the role. From lenovo, the coordinator's host, `exec-pool` is a wrapper
 (`sam.herdr.coordinatorWakeup.poolHost`, `modules/programs/cli/coordinator-wakeup.nix`) that runs acer's over ssh as
@@ -550,6 +553,49 @@ no such run: each action is either one database transaction (a send, a review su
 change) or a GitHub call that is reconciled by reading GitHub before it is made again (the review marker, the
 pull request's `merged`, the issue's state). A restart between a GitHub write and its ledger row repeats nothing,
 so the unit restarts on failure after 10 s.
+
+## Quota admission
+
+`homelab.execPool.quota` installs one typed policy on the queue host through
+`exec-pool-quota-policy.service`, after schema migration. It is disabled by default. An enabled policy requires
+an explicit shared-account assignment, a qualified agent/model route, a fresh confirmed budget, and room under
+the account, class, task, turn and round limits. Unknown risk uses the high-risk limits; a route qualified only
+through low risk cannot run it. The default reserve is 1500 basis points (15%). There is no automatic fallback.
+
+`exec-pool submit` and `start` accept `--quota-file FILE` alongside an explicit `--model`. The private JSON file
+contains `account`, `class`, `estimatedTokens`, optional `risk` (`low` or `high`), and optional one-based `round`
+(default 1). The account is an administrator-defined shared quota domain, not an identity inferred from a model
+alias. Omitting the file preserves the existing submission key; including it makes the assignment part of the
+default key. An explicit `--key` still refers to its original submission and assignment.
+The submitter database function validates the optional quota object, retains it in the immutable task specification,
+and rejects reusing an idempotency key with a different assignment. Ordinary submissions retain their existing shape.
+
+Admission and reservation happen in the same PostgreSQL transaction as the lease, under the account lock.
+An enabled policy parks missing or unknown assignments before a lease. Its durable decision is deduplicated by
+attempt, next epoch and policy revision. A database lease trigger also rejects older connected runners that
+do not create a reservation. Budget resets require an audited fresh policy import; passage of time does not
+refill the account. Work rejected by admission remains queued, with its decision in the quota ledger.
+
+The allowance source and units are explicit: `supportedAllowance`/`providerTokens` for a supported absolute
+allowance, `operatorBudget`/`tokenProxy` for an operator's estimated budget, or `observationOnly`/`unknown` with
+null allowance for percentage/reset observations. Percentages never become token allowances. An observation-only
+account stays parked. The token proxy is the unweighted sum of the four reported token dimensions; it is not
+subscription usage and can count overlapping cache dimensions. Settlement never refunds an estimate: it retains
+the reservation, or raises the charge to the reported proxy when that conversion is applicable. Missing usage
+remains an estimated charge. Unsupported conversion and ambiguous failures require account reconciliation.
+
+`exec-pool quota-status` reads the current policy and admission accounting without prompts. Installing a policy
+uses the owner-only `exec-pool-queue quota-policy --file FILE --reason TEXT`; the database records the authenticated
+identity, old and new policy, and reason. A stale or unrelated import does not resume a paused account. A fresh
+confirmed allowance or explicit budget authorization may resume it without erasing charges in the current window.
+
+Disabling admission is an audited operator action; it preserves reservations, charges and audit history. Schema
+34 is additive over 33 and retains runner floor 9. Keep admission disabled and omit quota assignments until
+every eligible claimer is upgraded or drained; existing clients can still serve ordinary tasks while disabled.
+A binary rollback leaves the database guard in place and may keep work parked: older
+clients cannot read task specifications carrying the new optional quota assignment or create guarded leases.
+Preserve the previous generation and work records; roll forward to a compatible binary for recovery. The down
+migration is fixture cleanup, not the production rollback procedure.
 
 ## Phase gates (detail in #646)
 

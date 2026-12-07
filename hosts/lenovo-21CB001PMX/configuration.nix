@@ -161,7 +161,7 @@
     wantedBy = [ "default.target" ];
     unitConfig.ConditionUser = config.sam.profile.username;
     serviceConfig = {
-      ExecStart = "${lib.getExe pkgs.ollama-portforward} http://127.0.0.1:8080/api/tags ${pkgs.openssh}/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -L 127.0.0.1:8080:127.0.0.1:11435 ${config.sam.fleet.hosts.acer-swift.address}";
+      ExecStart = "${pkgs.openssh}/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L 127.0.0.1:8080:127.0.0.1:11435 ${config.sam.fleet.hosts.acer-swift.address}";
       Restart = "always";
       RestartSec = 5;
     };

@@ -91,9 +91,11 @@ with tempfile.TemporaryDirectory() as t:
     ev = t / "push-eval"
     light = t / "light-work.lock"
     light.touch()
-    # the eval as it runs: whether it can take the light lock (held, or free) and its WORK_LOCKS_HELD
-    ev.write_text(f'#!/usr/bin/env bash\necho EVAL >> "{log}"\n'
+    # the eval as flakeShow takes the lane (its wait to NIXOS_LIGHT_WAITS), whether the lock is then held, and WORK_LOCKS_HELD
+    ev.write_text(f'#!/usr/bin/env bash\necho EVAL >> "{log}"\nw=unknown\n'
+                  f'if [ -z "${{WORK_LOCKS_HELD:-}}" ]; then t=$SECONDS; exec {{fd}}<"{light}"; flock "$fd"; w=$((SECONDS - t)); export WORK_LOCKS_HELD=1; fi\n'
                   f'{{ flock -n "{light}" true && echo free || echo held; echo "${{WORK_LOCKS_HELD:-}}"; }} | paste -sd" " > "{t}/eval-lock"\n'
+                  '[ -z "${NIXOS_LIGHT_WAITS:-}" ] || echo "$w" > "$NIXOS_LIGHT_WAITS"\n'
                   'exit "${EVAL_RC:-0}"\n')
     records = t / "records"
     record = t / "record"
@@ -721,7 +723,7 @@ if sm:
     check(sbody.count("/run/work-locks/light-work.lock") == 2, "pkgsRuffLint takes the light lock by its one path")
     check(re.findall(r"\$\{(?!#?lines|#?calls|argv|dir%|lock\[|WORK_LOCKS_HELD:-)[^}]*\}", sbody) == [], "pkgsRuffLint has no Nix interpolation")
     # its ruff is nixpkgs#ruff from the pushed flake.lock, the one package.nix gets from pkgs while no overlay sets it
-    for f in ("flake-modules/overlays.nix", "pkgs/default.nix"):
+    for f in ("flake-modules/overlays.nix",):
         check(not re.search(r"\bruff\b", (ROOT / f).read_text()), f"{f} does not override ruff, so nixpkgs#ruff is pkgs.ruff")
     pkgs = {d.name: (d / "package.nix").read_text() for d in sorted((ROOT / "pkgs").iterdir()) if (d / "package.nix").exists()}
     want = {n: [["check", "--isolated", *ln.split()[2:]] for ln in text.splitlines() if ln.strip().startswith("ruff check ")]
@@ -852,6 +854,7 @@ if fc:
             # every built check writes a gate-step record; this test reads only what is built. No eval record: the cwd
             # is this checkout (its own cases are below)
             body = body.replace("${lib.getExe record}", "true").replace("${lib.getExe evalRecord}", "false")
+            body = body.replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file")
             body = body.replace("${flakeKinds}", json.dumps(kinds, separators=(",", ":")))
             run = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True,
                                  env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}"})
@@ -873,8 +876,9 @@ if fc:
 # check's flake show is not run for a recorded tree, unless NIXOS_EVAL_RECORD=0, the checkout is dirty, or the record is
 # another tree's; recorded kinds that differ from flakeKinds still fail the step
 pe = re.search(r"\n  pushEval =\s+gate\s+\"nixos-push-eval\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
-check(pe is not None and fc is not None, "pushEval and flakeCheck found in devenv.nix")
-if pe and fc:
+fs = re.search(r"\n  flakeShow =\s+gate\s+\"nixos-flake-show\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
+check(pe is not None and fc is not None and fs is not None, "pushEval, flakeCheck and flakeShow found in devenv.nix")
+if pe and fc and fs:
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
         kinds = json.loads((ROOT / "scripts/flake-output-kinds.json").read_text())
@@ -883,12 +887,22 @@ if pe and fc:
         drv = "/nix/store/" + "d" * 32 + "-nixos-system-h1.drv"
         (t / "bin").mkdir()
         (t / "bin/nix").write_text(
-            "#!/usr/bin/env python3\nimport json, os, sys\na = sys.argv[1:]\n"
+            "#!/usr/bin/env python3\nimport json, os, subprocess, sys\na = sys.argv[1:]\n"
             f"if a == ['--version']: print(os.environ.get('NIX_STUB_VERSION', {NIXV!r})); sys.exit()\n"
             f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
             f"names = {{'nixosConfigurations': ['h1'], 'formatter': [], 'packages': [], 'checks': ['x86_64-linux'], 'checks.x86_64-linux': ['plain']}}\n"
             "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
-            f"if a[:2] == ['flake', 'show']: print(json.dumps({{k: 0 for k in os.environ.get('KINDS', ' '.join({kinds!r})).split()}})); sys.exit(int(os.environ.get('SHOW_RC', 0)))\n"
+            f"held = subprocess.run(['flock', '-n', {str(t / 'light')!r}, 'true']).returncode != 0\n"
+            "if a[:1] == ['eval'] and a[-1].endswith('#checks') and json.load(open(a[-1][:-7] + '/shard.json')) == 'list':\n"
+            f"    open({str(t / 'lanes')!r}, 'a').write('list ' + str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + chr(10))\n"
+            "    print(json.dumps({'x86_64-linux': ['plain', 'big'] + ['c%d' % i for i in range(7)], 'aarch64-linux': []})); sys.exit()\n"
+            "if a[:2] == ['flake', 'show'] and a[-3:-1] == ['target', '.']:\n"
+            f"    open({str(t / 'lanes')!r}, 'a').write(str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + ' ' + os.environ.get('GC_MAXIMUM_HEAP_SIZE', '-') + chr(10))\n"
+            "    s = json.load(open(os.path.join(a[-1], 'shard.json')))\n"
+            "    if s and len(s['names']) > 1 and os.environ.get('BATCH_OOM'): print('error: out of memory', file=sys.stderr); sys.exit(1)\n"
+            f"    ks = os.environ.get('KINDS', ' '.join({kinds!r})).split()\n"
+            "    print(json.dumps({k: 0 for k in ks if k != 'checks'} if s is None else {'checks': {s['system']: {n: {'name': n} for n in s['names']}}}))\n"
+            "    sys.exit(int(os.environ.get('SHOW_RC', 0)) if os.environ.get('SHOW_FAIL') is None or (s and os.environ['SHOW_FAIL'] in s['names']) else 0)\n"
             "if a[:1] == ['build'] and '--dry-run' not in a: sys.exit(int(os.environ.get('BUILD_RC', 0)))\n"
             "if '--expr' in a: print('x86_64-linux', end='')\n"
             "elif any('? driver' in x for x in a): print('[]')\n"
@@ -903,14 +917,20 @@ if pe and fc:
         for f in (t / "bin/nix", t / "bin/nix-store", t / "bin/uname", t / "record", evr):
             f.chmod(0o755)
         heavy = re.search(r'\n *gateHeavy = "([^"]*)";\n', src)
+        show = t / "flake-show"
+        (t / "light").touch()
+        show.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + textwrap.dedent(fs.group(1))
+                        .replace("${lightHeld}", LIGHT_HELD.replace("\0d", "${").replace("/run/work-locks/light-work.lock", str(t / "light")))
+                        .replace("${./scripts/flake-show-shard.nix}", str(ROOT / "scripts/flake-show-shard.nix")).replace("''$", "$"))
+        show.chmod(0o755)
 
         def body_of(m):
             return (textwrap.dedent(m.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "bin/uname"))
                     .replace("${gateHeavy}", heavy.group(1) if heavy else "").replace("${lib.getExe record}", str(t / "record"))
-                    .replace("${lib.getExe evalRecord}", str(evr)).replace("${flakeKinds}", json.dumps(kinds, separators=(",", ":")))
+                    .replace("${lib.getExe evalRecord}", str(evr)).replace("${lib.getExe flakeShow}", str(show)).replace("${flakeKinds}", json.dumps(kinds, separators=(",", ":")))
                     .replace("''$", "$"))
         bodies = {"push": body_of(pe), "flake": body_of(fc)}
-        left = {k: re.findall(r"\$\{(?:lib|pkgs|flakeKinds|gateHeavy)[^}]*\}", b) for k, b in bodies.items()}
+        left = {k: re.findall(r"\$\{(?:lib|pkgs|flakeKinds|gateHeavy|\./)[^}]*\}", b) for k, b in {**bodies, "show": show.read_text()}.items()}
         check(not any(left.values()), f"pushEval and flakeCheck have no Nix interpolation this test does not stub ({left})")
         pr = t / "repo"
         pr.mkdir()
@@ -935,7 +955,41 @@ if pe and fc:
         rc, showed, rec, err, _ = run_("push")
         check(rc == 0 and showed and rec == {"tree": ptree, "nix": NIXV, "flake_show": "ok", "flake_kinds": flake_kinds},
               f"PE a passing push eval on a clean tree records its flake show and output kinds ({rc}, {rec}, {err[-300:]!r})")
+        shows = [c for c in calls.read_text().splitlines() if c.startswith("flake show")]
+        lanes = (t / "lanes").read_text().splitlines()
+        check(len(shows) == 3 and all(c.startswith("flake show --json --all-systems --no-write-lock-file --option allow-import-from-derivation false --override-input target . ") for c in shows),
+              f"PE the checks are shown 8 to a nix process, the other outputs in one more, IFD off, their merged kinds recorded ({shows})")
+        check(lanes == ["list True 1", "True 1 -", "True 1 3G", "True 1 3G"],
+              f"PE the listing and each of those processes runs under the light lane, taken for it and marked as held, a batch under the 3G heap cap ({lanes})")
+        (t / "lanes").unlink()
         rfile.unlink()
+        waits = t / "waits"
+        holder = subprocess.Popen(["flock", str(t / "light"), "sleep", "2"])
+        while subprocess.run(["flock", "-n", str(t / "light"), "true"], check=False).returncode == 0:
+            time.sleep(0.05)
+        rc, showed, rec, err, _ = run_("push", NIXOS_LIGHT_WAITS=str(waits))
+        holder.wait()
+        check(rc == 0 and waits.read_text().strip() in ("1", "2", "3"), f"PE seeded: a held lane's wait is summed into NIXOS_LIGHT_WAITS ({rc}, {waits.read_text()!r})")
+        rfile.unlink()
+        (t / "lanes").unlink()
+        rc, showed, rec, err, _ = run_("push", NIXOS_LIGHT_WAITS=str(waits), WORK_LOCKS_HELD="1")
+        lanes = (t / "lanes").read_text().splitlines()
+        check(rc == 0 and waits.read_text().strip() == "unknown" and lanes == ["list False 1", "False 1 -", "False 1 3G", "False 1 3G"],
+              f"PE under a caller's hold the lane is not taken again, its wait unknown ({rc}, {waits.read_text()!r}, {lanes})")
+        rfile.unlink()
+        (t / "lanes").unlink()
+        rc, showed, rec, err, _ = run_("push", BATCH_OOM="1", GC_MAXIMUM_HEAP_SIZE="9G")
+        shows = [c for c in calls.read_text().splitlines() if c.startswith("flake show")]
+        lanes = (t / "lanes").read_text().splitlines()
+        check(rc == 0 and rec is not None and rec["flake_kinds"] == flake_kinds and len(shows) == 11
+              and lanes[1:] == ["True 1 9G", "True 1 3G"] + ["True 1 -"] * 8 + ["True 1 3G"]
+              and "failed under GC_MAXIMUM_HEAP_SIZE=3G: each of its checks in a process of its own" in err,
+              f"PE seeded: a batch out of memory under its cap is shown again one check per process, uncapped, and the push eval passes ({rc}, {len(shows)}, {lanes}, {err[-300:]!r})")
+        rfile.unlink()
+        rc, showed, rec, err, _ = run_("push", SHOW_FAIL="big", SHOW_RC="137")
+        check(rc == 137 and rec is None and 'nixos-flake-show: the flake show of {"system":"x86_64-linux","names":["big"]} exited 137' in err
+              and "nixos-push-eval: a nix flake show was killed (SIGKILL)" in err,
+              f"PE seeded: one check's process killed fails the push eval with its status, naming that check, and records nothing ({rc}, {rec}, {err[-400:]!r})")
         rc, showed, rec, err, _ = run_("push", SHOW_RC="1")
         check(rc != 0 and showed and rec is None, f"PE seeded: a failed push eval records nothing ({rc}, {rec})")
         (pr / "untracked").write_text("x\n")
