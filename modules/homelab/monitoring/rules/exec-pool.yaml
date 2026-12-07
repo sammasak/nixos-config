@@ -100,7 +100,7 @@ groups:
           team: homelab
         annotations:
           summary: "An execution pool task in the queue on {{ $labels.node }} waits beside an idle slot"
-          description: "The oldest queued attempt in the queue on {{ $labels.node }} has waited {{ $value | humanizeDuration }} while a slot that offers its agent polls idle, so its claim keeps skipping it (its capabilities, a session pinned to another host, or a claim error). Read the idle slots' runner journals and the task's spec (runbook)."
+          description: "The oldest queued attempt in the queue on {{ $labels.node }} has waited {{ $value | humanizeDuration }} while a slot that offers its agent and capabilities polls idle, so its claim keeps skipping it (its resource class, a session pinned to another host, or a claim error). Read the idle slots' runner journals and the task's spec (runbook)."
           query: 'exec_pool_queued_claimable_oldest_seconds{job="node-exporter",node="{{ $labels.node }}"} > 900'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolqueuedwithidleslot"
 

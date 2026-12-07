@@ -1848,7 +1848,7 @@ impl Store {
                 out,
                 "# HELP exec_pool_queued_oldest_seconds Age of the oldest queued attempt (0 with none).\n\
                  # TYPE exec_pool_queued_oldest_seconds gauge\nexec_pool_queued_oldest_seconds {oldest}\n\
-                 # HELP exec_pool_queued_claimable_oldest_seconds Age of the oldest queued attempt whose agent an idle slot offers (0 with none).\n\
+                 # HELP exec_pool_queued_claimable_oldest_seconds Age of the oldest queued attempt whose agent and capabilities an idle slot offers (0 with none).\n\
                  # TYPE exec_pool_queued_claimable_oldest_seconds gauge\nexec_pool_queued_claimable_oldest_seconds {claimable}\n"
             );
             waiting(tx, &mut out, &hosts)?;

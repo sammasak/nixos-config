@@ -403,10 +403,10 @@ Rollback: none; a slot that resets clears itself.
 
 ## ExecPoolQueuedWithIdleSlot
 
-Fires: the oldest queued attempt whose agent an idle slot offers (`exec_pool_queued_claimable_oldest_seconds`: a slot
+Fires: the oldest queued attempt whose agent and capabilities an idle slot offers (`exec_pool_queued_claimable_oldest_seconds`: a slot
 that claimed in the last two minutes, holds no lease and is not quarantined) has waited over 15 minutes, for 5 minutes.
-An idle slot claims every ten seconds, so its claim keeps passing this task over: capabilities or a resource class no
-idle slot has, a session pinned to the host it last ran on (a turn that never parked), or a claim that errors.
+An idle slot claims every ten seconds, so its claim keeps passing this task over: a resource class no idle slot has, a
+session pinned to the host it last ran on (a turn that never parked), or a claim that errors.
 First: `exec-pool list` and `exec-pool status ID` for the task; on the idle slots' hosts,
 `journalctl -u 'exec-pool-runner-*' --since -30min` for claim errors; `exec_pool_slots{state="idle"}` by `host` says
 which hosts are idle. A session pinned to a sleeping or drained host waits for it by design: wake the host or cancel.

@@ -105,8 +105,8 @@ holds ids, states and reason codes.
 Instrumentation (#658's first slice): every change is one JSON line on stdout, `{"msg":"state_change","change":{
 task_id, attempt, lease_epoch, host, slot, from, to, reason, durations: {in_state_ms, since_submit_ms}}}`, and
 `exec-pool-queue metrics` renders `exec_pool_queue_up`, `exec_pool_attempts{host,state,agent}`,
-`exec_pool_queued_oldest_seconds`, `exec_pool_queued_claimable_oldest_seconds` (the oldest queued attempt whose agent an
-idle slot offers), `exec_pool_lease_overdue{host,state}`, `exec_pool_slots{host,state}` (busy, quarantined, idle: polled
+`exec_pool_queued_oldest_seconds`, `exec_pool_queued_claimable_oldest_seconds` (the oldest queued attempt whose agent and
+capabilities an idle slot offers), `exec_pool_lease_overdue{host,state}`, `exec_pool_slots{host,state}` (busy, quarantined, idle: polled
 in the last two minutes with no lease), `exec_pool_slots_declared{host}` (slots claimed for in the last week), the
 histograms `exec_pool_queue_wait_seconds{host,agent}` and `exec_pool_run_seconds{host,agent}` and
 `exec_pool_transitions_total{host,from,to,reason}` for a textfile collector; lease expiries are the transitions with
@@ -392,8 +392,10 @@ the exit code, 16 KiB of output in `results`, the log in `turn_logs`), and the a
 out. `check` waits for the result and writes it as devenv-platform's gate record
 (`$XDG_STATE_HOME/devenv-platform/gate-records/<host/owner/repo>/<sha>/<gate>.json`: exit, host, seconds, outcome,
 task and `log`, `exec-pool logs ID`), which `gate:verify` reads on the submitter's host, trusted as the queue it was
-read from. `submit_task` checks no slot for an agentless task, so one submitted while msi is off waits queued until
-msi's runners claim it in its power window; nothing wakes a host for it. A record's `exit` is 0 only when the task settled
+read from. A command of the caller's own records only under a gate named `check:...`, and the record names its argv,
+so no record claims a gate task that did not run. `submit_task` refuses an agentless task whose `--requires` no slot
+seen in the last week offers (XP412), a typo; one submitted while msi is off waits queued until msi's runners claim
+it in its power window; nothing wakes a host for it. A record's `exit` is 0 only when the task settled
 `succeeded`: an exit 0 under the slot's own time limit (`needs_review`) is written as null. The metrics' claimable wait
 counts a queued task only against idle slots offering its capabilities, so a check waiting for msi does not raise
 ExecPoolQueuedWithIdleSlot on acer.

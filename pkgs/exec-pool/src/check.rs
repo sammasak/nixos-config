@@ -30,12 +30,12 @@ pub struct Check {
 }
 
 impl Check {
-    /// The check of `gate` at `head`: `command`, or `devenv tasks run GATE` when it is empty, stopped by coreutils
-    /// `timeout` after `timeout_secs` (exit 124).
+    /// The check of `gate` at `head`: `devenv tasks run GATE`, or `command` under a gate named `check:...`, stopped by
+    /// coreutils `timeout` after `timeout_secs` (exit 124).
     ///
     /// # Errors
     /// The first input refused, named: a repository with no slug, a head that is not 40 lowercase hex, a gate that is
-    /// not a task name, a timeout out of 1 to [`MAX_TIMEOUT_SECS`].
+    /// not a task name, a command of its own under a gate outside `check:`, a timeout out of 1 to [`MAX_TIMEOUT_SECS`].
     pub fn new(
         repo: &str,
         head: &str,
@@ -43,6 +43,11 @@ impl Check {
         timeout_secs: u64,
         command: &[String],
     ) -> Result<Self, String> {
+        if !repo.starts_with("https://") {
+            return Err(format!(
+                "--repo {repo:?} is not an https:// URL, the one the queue takes"
+            ));
+        }
         let slug = slug(repo).ok_or_else(|| {
             format!("--repo {repo:?} names no host/owner/repo of a-z, 0-9, '.', '_' and '-'")
         })?;
@@ -52,6 +57,11 @@ impl Check {
         if !gate_name(gate) {
             return Err(format!(
                 "--gate {gate:?} is not a task name (a-z, 0-9 and -, parts joined by ':', from a letter, at most {GATE_BYTES})"
+            ));
+        }
+        if !command.is_empty() && !gate.starts_with("check:") {
+            return Err(format!(
+                "--gate {gate:?}: a command of your own records under check:NAME, so no record claims a gate task that did not run"
             ));
         }
         if !(1..=MAX_TIMEOUT_SECS).contains(&timeout_secs) {
@@ -143,6 +153,7 @@ impl Check {
             "attempt": shown["attempt"],
             "log": format!("exec-pool logs {task}"),
             "lane": "exec-pool",
+            "argv": self.argv,
             "inputs": { "digest": NO_INPUTS, "files": [] },
         }))
     }
@@ -314,7 +325,23 @@ mod tests {
             ]
         );
         let own = ["python3".to_owned(), "scripts/test-qa-push.py".to_owned()];
-        let c = Check::new(repo, HEAD, "qa-push", 60, &own).unwrap();
+        assert!(
+            Check::new(repo, HEAD, "nixos:qa", 60, &own)
+                .unwrap_err()
+                .starts_with("--gate")
+        );
+        assert!(
+            Check::new(
+                "git@github.com:sammasak/nixos-config.git",
+                HEAD,
+                "qa",
+                60,
+                &[]
+            )
+            .unwrap_err()
+            .starts_with("--repo")
+        );
+        let c = Check::new(repo, HEAD, "check:qa-push", 60, &own).unwrap();
         assert_eq!(c.argv[3..], own);
         let t = c.task(
             RelPath::try_from(".".to_owned()).unwrap(),
@@ -328,7 +355,7 @@ mod tests {
             c.path(Path::new("/r")),
             Path::new("/r/github.com/sammasak/nixos-config")
                 .join(HEAD)
-                .join("qa-push.json")
+                .join("check_qa-push.json")
         );
     }
 
@@ -377,6 +404,7 @@ mod tests {
         assert_eq!(r["log"], "exec-pool logs t1");
         assert_eq!(r["recorded_at"], "2026-12-07T09:00:00Z");
         assert_eq!(r["inputs"]["digest"], NO_INPUTS);
+        assert_eq!(r["argv"], json!(c.argv));
         let r = c.record(&shown, &events[..1], now).unwrap();
         assert_eq!((&r["host"], &r["seconds"]), (&Value::Null, &Value::Null));
         shown["result"] = json!({ "outcome": "succeeded", "exit_code": 0 });

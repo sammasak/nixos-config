@@ -480,6 +480,7 @@ fn the_submitter_queues_an_agentless_task_only_in_the_shape_check_builds() {
         let mut t = agent_task();
         t["pins"] = json!({});
         t["idempotency_key"] = json!("cli:check");
+        t["source"]["rev"] = json!("881f311ff728f31921f3b7247a467d7a38a70ad1");
         t.as_object_mut().unwrap().remove("id");
         t["command"] = json!({ "agent": "none", "workdir": ".",
             "argv": ["timeout", "--kill-after=30", "900", "devenv", "tasks", "run", "nixos:x"] });
@@ -488,7 +489,12 @@ fn the_submitter_queues_an_agentless_task_only_in_the_shape_check_builds() {
     c.batch_execute(&format!("SELECT submit_task('{}')", check()))
         .unwrap();
     let long: Vec<String> = std::iter::repeat_n("x".to_owned(), 62).collect();
-    let agentless: [(&str, serde_json::Value); 10] = [
+    let agentless: [(&str, serde_json::Value); 12] = [
+        ("/source/rev", json!("881f311")),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "86401", "x"]),
+        ),
         ("/command/argv", json!(["devenv", "tasks", "run", "x"])),
         (
             "/command/argv",
@@ -2083,18 +2089,26 @@ fn the_check_lane_runs_on_its_host_only_and_records_what_gate_verify_reads() {
         .join("devenv-platform/gate-records/github.com/sammasak/nixos-config")
         .join(head)
         .join("nixos_qa-push-test.json");
-    let unclaimed = check(&["--requires", "host-nowhere", "--wait", "1"])
+    let mut acer = slot("pool1");
+    acer.host = "acer-swift".to_owned();
+    acer.capabilities = BTreeSet::from(["host-acer-swift".to_owned()]);
+    let mut msi = slot("pool1");
+    msi.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
+    assert!(owner.claim(&acer, 60).unwrap().is_none());
+    assert!(owner.claim(&msi, 60).unwrap().is_none());
+    let typo = check(&["--requires", "host-msi-ms7578"])
+        .wait_with_output()
+        .unwrap();
+    let stderr = String::from_utf8(typo.stderr).unwrap();
+    assert_eq!(typo.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("in the last week"), "{stderr}");
+    let unclaimed = check(&["--requires", "host-msi-ms7758", "--wait", "1"])
         .wait_with_output()
         .unwrap();
     assert_eq!(unclaimed.status.code(), Some(124), "left queued");
     assert!(!record.exists());
 
     let child = check(&["--requires", "host-msi-ms7758"]);
-    let mut acer = slot("pool1");
-    acer.host = "acer-swift".to_owned();
-    acer.capabilities = BTreeSet::from(["host-acer-swift".to_owned()]);
-    let mut msi = slot("pool1");
-    msi.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
     let started = Instant::now();
     let claim = loop {
         assert!(owner.claim(&acer, 60).unwrap().is_none(), "not acer's");
@@ -2160,6 +2174,47 @@ fn the_check_lane_runs_on_its_host_only_and_records_what_gate_verify_reads() {
         assert_eq!(written[k], v, "{k}");
     }
     assert!(written["seconds"].is_u64(), "{written}");
+
+    let again = check(&["--requires", "host-msi-ms7758", "--key", "rerun"]);
+    let claim = loop {
+        if let Some(c) = owner.claim(&msi, 60).unwrap() {
+            break c;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "never queued");
+        thread::sleep(Duration::from_millis(200));
+    };
+    let a = claim.attempt.id;
+    for kind in [Kind::Start, Kind::Checkpoint] {
+        owner.apply(&a, &ev(1, kind), None).unwrap();
+    }
+    owner
+        .apply(
+            &a,
+            &ev(1, Kind::Settle(Settle::Failed)),
+            Some(&receipt(&a, &claim.task.id, 1, "failed")),
+        )
+        .unwrap();
+    assert!(
+        owner
+            .record_result(
+                &a,
+                1,
+                &TaskResult::new(Some(Outcome::Failed), Some(3), "no")
+            )
+            .unwrap()
+    );
+    let out = again.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a failing command fails the check"
+    );
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(
+        (&written["exit"], &written["task"]),
+        (&json!(3), &json!(claim.task.id))
+    );
 }
 
 #[test]

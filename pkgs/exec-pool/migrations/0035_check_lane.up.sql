@@ -42,8 +42,9 @@ BEGIN
     AND ((cmd->'agent' IN ('"claude"', '"codex"', '"pi"') AND jsonb_array_length(argv) IN (1, 2)
         AND argv->>0 <> '' AND (jsonb_array_length(argv) = 1 OR (argv->>1 <> '' AND argv->>1 NOT LIKE '-%')))
       OR (cmd->'agent' = '"none"' AND NOT p_spec ? 'quota' AND jsonb_array_length(argv) BETWEEN 4 AND 64
-        AND argv->0 = '"timeout"' AND argv->1 = '"--kill-after=30"' AND argv->>2 ~ '^[1-9][0-9]{0,4}$'
-        AND argv->>3 <> ''))
+        AND argv->0 = '"timeout"' AND argv->1 = '"--kill-after=30"'
+        AND CASE WHEN argv->>2 ~ '^[1-9][0-9]{0,4}$' THEN (argv->>2)::int <= 86400 ELSE false END
+        AND argv->>3 <> '' AND src->>'rev' ~ '^[0-9a-f]{40}$'))
   ) IS NOT TRUE THEN
     RAISE EXCEPTION 'submit_task: not a task exec-pool submit makes' USING ERRCODE = '22023';
   END IF;
@@ -93,6 +94,53 @@ BEGIN
   INSERT INTO events (task_id, attempt_id, lease_epoch, from_status, to_status, reason, in_state_ms, since_submit_ms)
     VALUES (o_task, o_attempt, 0, NULL, 'queued', 'submit', 0, 0);
   o_duplicate := false;
+END $$;
+
+-- 0028's agent checks, and for an agentless task the capabilities against the slots seen in the last week, which a
+-- host off over a weekend still is
+CREATE OR REPLACE FUNCTION submit_task(p_spec jsonb, OUT o_task text, OUT o_attempt text, OUT o_duplicate boolean)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  -- NULL for what is not a task: submit_task_shaped refuses that, and an agent it does not take
+  agent text := CASE WHEN jsonb_typeof(p_spec->'command') = 'object' THEN p_spec->'command'->>'agent' END;
+  wanted jsonb := CASE WHEN jsonb_typeof(p_spec->'capabilities') = 'array' THEN p_spec->'capabilities' END;
+  offered text;
+  missing text;
+BEGIN
+  IF agent IN ('claude', 'codex', 'pi') AND NOT EXISTS (
+    SELECT FROM slots WHERE agents ? agent AND seen_at > now() - interval '1 day'
+  ) THEN
+    SELECT string_agg(DISTINCT a, ', ' ORDER BY a) INTO offered
+      FROM slots, jsonb_array_elements_text(agents) a
+      WHERE seen_at > now() - interval '1 day' AND a <> 'none';
+    RAISE EXCEPTION 'no slot seen in the last day offers agent %, so nothing would claim the task (offered: %)',
+      agent, coalesce(offered, 'nothing') USING ERRCODE = '22023';
+  END IF;
+  -- a list that is not of sorted, distinct names is submit_task_shaped's to refuse, as not a task
+  IF wanted IS DISTINCT FROM coalesce((SELECT jsonb_agg(DISTINCT c COLLATE "C" ORDER BY c COLLATE "C")
+      FROM jsonb_array_elements_text(wanted) c WHERE c ~ '^[a-z][a-z0-9-]{0,31}$'), '[]') THEN
+    wanted := NULL;
+  END IF;
+  IF agent IN ('claude', 'codex', 'pi') AND wanted IS NOT NULL AND NOT EXISTS (
+    SELECT FROM slots WHERE agents ? agent AND capabilities @> wanted AND seen_at > now() - interval '1 day'
+  ) THEN
+    SELECT string_agg(DISTINCT w, ', ' ORDER BY w) INTO missing FROM jsonb_array_elements_text(wanted) w
+      WHERE NOT EXISTS (SELECT FROM slots
+        WHERE agents ? agent AND capabilities ? w AND seen_at > now() - interval '1 day');
+    SELECT string_agg(DISTINCT c, ', ' ORDER BY c) INTO offered
+      FROM slots, jsonb_array_elements_text(capabilities) c
+      WHERE agents ? agent AND seen_at > now() - interval '1 day';
+    RAISE EXCEPTION 'no slot seen in the last day offers capability % with agent %, so nothing would claim the task (offered: %)',
+      coalesce(missing, (SELECT string_agg(w, ' and ' ORDER BY w) FROM jsonb_array_elements_text(wanted) w)
+        || ' together'), agent, coalesce(offered, 'nothing') USING ERRCODE = 'XP412';
+  END IF;
+  IF agent = 'none' AND jsonb_array_length(wanted) > 0 AND NOT EXISTS (
+    SELECT FROM slots WHERE agents ? 'none' AND capabilities @> wanted AND seen_at > now() - interval '7 days'
+  ) THEN
+    RAISE EXCEPTION 'no slot seen in the last week offers capability % to an agentless task, so nothing would claim it',
+      (SELECT string_agg(w, ' and ' ORDER BY w) FROM jsonb_array_elements_text(wanted) w) USING ERRCODE = 'XP412';
+  END IF;
+  SELECT s.o_task, s.o_attempt, s.o_duplicate INTO o_task, o_attempt, o_duplicate FROM submit_task_shaped(p_spec) s;
 END $$;
 
 -- additive: a binary at 9 to 34 submits no agentless task, and its own submissions keep their shape

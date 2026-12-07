@@ -36,14 +36,16 @@ const USAGE: &str = "usage: exec-pool COMMAND
         the last day offers them to, with its agent, is refused, naming the capability.
   check --repo URL --rev SHA --gate NAME --timeout SECS [--requires NAME]... [--workdir PATH] [--wait SECS]
         [--key K] [--priority N] [-- COMMAND ARG...]
-                    the check lane: COMMAND (by default devenv tasks run NAME) runs with no agent in a fresh clone of
+                    the check lane: COMMAND (by default devenv tasks run NAME; one of your own only under NAME check:...)
+                    runs with no agent in a fresh clone of
                     the 40-hex SHA at URL, in PATH (.), on a slot offering every NAME (--requires host-msi-ms7758: msi's;
                     none: any host), stopped at SECS (exit 124; the slot's own time limit stops it first when shorter).
                     Waits for it (at most --wait SECS, then exit 124 with the task left queued or running: the same
                     flags again find it), writes its gate record, which gate:verify --input gate=NAME reads for SHA,
                     under $XDG_STATE_HOME (else ~/.local/state)/devenv-platform/gate-records/, and prints its path and
                     record: exit, host, seconds, outcome, task and log (exec-pool logs ID). Exit 0 when COMMAND exited 0,
-                    1 when it did not or the task settled with no result. Nothing wakes a host for it
+                    1 when it did not or the task settled with no result. A NAME no slot seen in the last week offers is refused;
+                    nothing wakes a host for it
   start             submit's flags, claude only: starts a session, whose first turn runs the prompt and parks it
                     waiting; prints its id
   send ID [--at HH:MM|RFC3339] --prompt TEXT|--prompt-file FILE
@@ -496,9 +498,13 @@ fn check(args: &Args, store: &mut Store) -> Result<(), Fail> {
         .task(&id)?
         .and_then(|t| t.get("events").and_then(Value::as_array).cloned())
         .unwrap_or_default();
-    let record = check
-        .record(&shown, &events, jiff::Timestamp::now())
-        .ok_or_else(|| Fail::Refused(format!("{id} settled with no result: {shown}")))?;
+    let Some(record) = check.record(&shown, &events, jiff::Timestamp::now()) else {
+        return Err(if wait_for.is_some() {
+            Fail::TimedOut(shown)
+        } else {
+            Fail::Refused(format!("{id} settled with no result: {shown}"))
+        });
+    };
     let path = check.path(&records);
     write_record(&path, &record).map_err(|e| Fail::Refused(format!("{}: {e}", path.display())))?;
     println!("{}", json!({ "path": path, "record": record }));
@@ -522,8 +528,11 @@ fn write_record(path: &Path, record: &Value) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("no parent directory"))?;
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".tmp.{}", std::process::id()));
-    std::fs::write(&tmp, format!("{record}\n"))?;
-    std::fs::rename(&tmp, path)
+    std::fs::write(&tmp, format!("{record}\n"))
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
@@ -1533,7 +1542,7 @@ fn main() -> ExitCode {
         }
         Err(Fail::TimedOut(last)) => {
             println!("{last}");
-            eprintln!("exec-pool: not settled by --timeout");
+            eprintln!("exec-pool: not settled in time (--timeout, or check's --wait)");
             ExitCode::from(124)
         }
         Err(Fail::Queue(e)) => {
@@ -1631,7 +1640,7 @@ mod tests {
             "--rev",
             head,
             "--gate",
-            "qa",
+            "check:qa",
             "--timeout",
             "60",
         ];
