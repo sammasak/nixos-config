@@ -34,13 +34,42 @@ pinned word for word by `scripts/test-coordinator-wiring.py`:
 | Allowed | Form | What it reaches |
 |---|---|---|
 | `coordinator-read` | `coordinator-read <task> ['<input-json>']` | `coord:brief` (prints `brief/latest.md`), `coord:changed` (never consuming), `gh:work`, `gh:repos`, `git:recent`, `harness:session-summary`, `work:status` (per-session pool state), `pool:status`, `pool:result`, `pool:wait` |
-| `coordinator-act` | `coordinator-act <task> '<input-json>'` | `pool:start`, `pool:send`, `pool:submit`, `gh:label`, `gh:comment`; one non-empty object, no other argument; `gh:comment` and `gh:label` only with `repo` under the owner's account (`sam.userConfig.git.userName/<repo>`); `coord:spawn`, `coord:handoff` and `herdr:message` are not reachable |
+| `coordinator-act` | `coordinator-act <task> '<input-json>'` | `pool:start`, `pool:send`, `pool:submit`, `gh:label`, `gh:comment`, and `deploy:host` (not a devenv task: [Approved deploys](#approved-deploys-deployhost)); one non-empty object, no other argument; `gh:comment` and `gh:label` only with `repo` under the owner's account (`sam.userConfig.git.userName/<repo>`); `coord:spawn`, `coord:handoff` and `herdr:message` are not reachable |
 | `cd` | into `~/claude-code-skills` | |
 | `Read` | the checkout and `~/.local/state/coordinator/` | |
 
 The unattended session acts under ROLE.md's Autonomy rule: no confirmation per dispatch (owner decision,
 sammasak/skills#28). A pool task cannot merge (the slots' GitHub proxy has no merge route), so a head graded 9 or
 more is reported as ready to merge, and the interactive coordinator session merges it.
+
+## Approved deploys (`deploy:host`)
+
+`coordinator-act deploy:host '{"issue":N,"host":HOST,"sha":SHA}'` runs `deploy-approved start`, which exists only in
+`coordinator-act`'s closure, so only on the coordinator host (lenovo), where `just deploy` works. No pool slot gets it, the
+deploy key or a route: a slot's capabilities are an enum without `deploy`, so `pool:start` with `requires: ["deploy"]` is
+refused as `capability_unoffered`. `HOST` is a flake attribute, `SHA` 40 lower-case hex, `N` an issue of the owner's
+`nixos-config`; any other key or shape is refused (exit 3).
+
+Refused (exit 3) unless all hold:
+
+- the issue is open, written by the owner, not a PR, labelled `approved` and `needs-live`, not `blocked` or
+  `needs-decision`, and its title or body names `HOST` as a word. The skills gate never adds `approved` under the
+  delegation to an issue carrying `needs-live`, and any `gh:label add approved` on the issue in
+  `~/.local/state/coordinator/audit.jsonl` (an attempt is enough) refuses too: deploying is the owner's decision, so a
+  deploy needs the owner's own label;
+- `HOST` was not deployed under this issue before (`~/.local/state/deploy-approved/done/<N>-<HOST>`): one approval,
+  one deploy per host; a failed deploy leaves no record and may be retried.
+
+Then it starts the transient user unit `deploy-approved-<HOST>` (a second one for the host is refused; 7G, no swap) and
+returns `{"outcome":"started",...}`. The unit runs `deploy-approved run N HOST SHA`, which checks the issue again and
+refuses, posting the reason on the issue, when the deploy checkout `~/.local/state/deploy-approved/nixos-config` (its
+own clone, never `~/nixos-config`) is dirty, `SHA` is not on `origin/main` after a fetch, `HOST` is not in the hosts
+table, now is outside the host's `sam.fleet` power window or within 30 min of its power-off (msi, asus), the target does
+not answer ssh (asleep: never woken), or an `exec-pool-exec@*` unit (a pool session turn) runs there. Otherwise it
+checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset (8 h bound), writes the done
+record on success and posts one comment: the result, the deploy and post-deploy check lines (the log tail too on a
+failure) and the log's path on lenovo. Runs hold the checkout one at a time (a second waits up to 30 min, then is
+refused). Rollback: deploy-rs's magic rollback as for any `just deploy`; to withdraw an approval, remove the label.
 
 ## Owner skills config
 

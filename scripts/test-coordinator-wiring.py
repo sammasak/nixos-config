@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -280,14 +281,20 @@ def main():
     act_dirs = re.findall(r"/nix/store/[a-z0-9]+-coordinator-act/bin", script)
     check(act_dirs != [] and "coordinator-prompt" not in script, "coordinator-act is on the wake-up script's PATH, coordinator-prompt is gone")
     act = pathlib.Path(act_dirs[0], "coordinator-act").read_text()
-    check("pool:start|pool:send|pool:submit|gh:label|gh:comment) ;;" in act and commands(act).count("--option") == OPTS.count("--option") and OPTS in act
+    check("pool:start|pool:send|pool:submit|gh:label|gh:comment|deploy:host) ;;" in act and commands(act).count("--option") == OPTS.count("--option") and OPTS in act
           and "coord:spawn" not in act and '[ "$#" -eq 2 ]' in act and " 9>&-" in act.split("exec devenv")[1],
-          "coordinator-act takes exactly one of pool:start, pool:send, pool:submit, gh:label, gh:comment plus one input object (never coord:spawn), the only --option flags the host's fixed ones, lock fd closed")
+          "coordinator-act takes exactly one of pool:start, pool:send, pool:submit, gh:label, gh:comment, deploy:host plus one input object (never coord:spawn), the only --option flags the host's fixed ones, lock fd closed")
     check("Task does not exist: coord:changed" in script, "a checkout without the task is skipped, not failed")
     check("coordinator-read coord:brief prints the Markdown brief" in script and "/.local/state/coordinator/brief/latest.json, readable with Read" in script,
           "the wake prompt tells the session that coordinator-read coord:brief prints the Markdown and where the JSON record is")
     behaviour_checks(pathlib.Path(wakeup, "bin/coordinator-wakeup"), pathlib.Path(wrapper_dirs[0], "coordinator-read"),
                      pathlib.Path(act_dirs[0], "coordinator-act"), pool)
+    deployers = re.findall(r"/nix/store/[a-z0-9]+-deploy-approved/bin/deploy-approved", act)
+    check(len(set(deployers)) == 1 and 'deploy:host) ;;' in act and '[ "$task" != deploy:host ] || exec ' + deployers[0] + ' start "$input" 9>&-' in act
+          and act.index("deploy:host ] || exec") < act.index("exec devenv"),
+          "coordinator-act routes deploy:host to deploy-approved start with the checked object, before devenv and lock fd closed")
+    check("deploy:host takes {\"issue\":N,\"host\":HOST,\"sha\":SHA}" in script, "the wake prompt names deploy:host and its input")
+    deploy_checks(pathlib.Path(deployers[0]), pathlib.Path(act_dirs[0], "coordinator-act"))
 
 
 def behaviour_checks(script_path, read_path, act_path, pool):
@@ -449,5 +456,191 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         if not pathlib.Path("/run/secrets/claude_oauth_token").exists():
             r = run({"FAKE_CHANGES": '[{"line":"new host/w:p2 - claude idle seq 1"}]'})
             check(r.returncode == 1 and "no Claude credential" in r.stdout, "without any credential no session is started and the run fails loudly")
+
+def deploy_checks(deployer, act_path):
+    """deploy-approved against a local origin, a fake Justfile and fake gh, ssh, nix and systemd-run, its clock set by
+    faketime (TZ=UTC): what it refuses, what it runs and the one comment it posts per host."""
+    faketime = shutil.which("faketime")
+    check(faketime is not None, "faketime is on PATH for the power-window cases")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        fakes, state = tmp / "bin", tmp / "state"
+        fakes.mkdir(); state.mkdir()
+        (fakes / "gh").write_text(
+            "#!/bin/sh\n"
+            'echo "gh $*" >> "$T/calls.log"\n'
+            '[ -z "${FAKE_GH_FAIL:-}" ] || exit 1\n'
+            'case "$2" in */comments) f=${4#body=@}; { cat "$f"; echo "=====" ; } >> "$T/comments.log"; echo "{}";;\n'
+            '  *) printf \'%s\' "$FAKE_ISSUE";; esac\n')
+        (fakes / "ssh").write_text(
+            "#!/bin/sh\n"
+            'echo "ssh $*" >> "$T/calls.log"\n'
+            '[ -z "${FAKE_SSH_DOWN:-}" ] || exit 255\n'
+            'case "$*" in *list-units*) printf \'%s\' "${FAKE_BUSY:-}";; esac\n')
+        (fakes / "nix").write_text('#!/bin/sh\necho "nix $*" >> "$T/calls.log"\nh=${3#.#deploy.nodes.}; printf %s "${h%.hostname}"\n')
+        (fakes / "systemd-run").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$T/systemd-run.args"\nexit "${FAKE_RUN_RC:-0}"\n')
+        (fakes / "devenv").write_text('#!/bin/sh\necho "devenv $*" >> "$T/calls.log"\n')
+        for f in fakes.iterdir():
+            f.chmod(0o755)
+        git = lambda *a, cwd=tmp: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        origin, work = tmp / "origin.git", tmp / "work"
+        git("init", "-q", "--bare", "-b", "main", str(origin))
+        git("init", "-q", "-b", "main", str(work))
+        (work / "scripts").mkdir()
+        (work / "scripts" / "hosts-table.sh").write_text('#!/bin/sh\ncase "$2" in black-pi|msi-ms7758|asus-b460m) exit 0;; esac\nexit 1\n')
+        (work / "scripts" / "hosts-table.sh").chmod(0o755)
+        (work / "Justfile").write_text(
+            "deploy HOST:\n"
+            "    @echo \"deploy: fake {{HOST}} ungated=${DEPLOY_UNGATED:-unset}\"\n"
+            "    @echo 'post-deploy: system running, `fenced` line'\n"
+            "    @echo noise\n"
+            "    @exit ${FAKE_DEPLOY_RC:-0}\n")
+        ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        git("add", ".", cwd=work); git(*ident, "commit", "-qm", "base", cwd=work)
+        git("push", "-q", str(origin), "main", cwd=work)
+        sha = git("rev-parse", "HEAD", cwd=work)
+        git("checkout", "-qb", "side", cwd=work); (work / "x").write_text("x"); git("add", "x", cwd=work)
+        git(*ident, "commit", "-qm", "side", cwd=work); git("push", "-q", str(origin), "side", cwd=work)
+        side = git("rev-parse", "HEAD", cwd=work)
+        checkout = state / "deploy-approved" / "nixos-config"
+        checkout.parent.mkdir(parents=True)
+        git("clone", "-q", str(origin), str(checkout))
+
+        def issue(labels=("approved", "needs-live"), **over):
+            d = {"number": 1219, "state": "open", "user": {"login": "sammasak"}, "title": "Deploy main",
+                 "body": "Steps: just deploy black-pi, then msi-ms7758 and asus-b460m.", "labels": [{"name": n} for n in labels]}
+            d.update(over)
+            return json.dumps(d)
+
+        env = {"PATH": f"{fakes}:/run/current-system/sw/bin", "HOME": str(tmp), "XDG_STATE_HOME": str(state), "T": str(tmp),
+               "TZ": "UTC", "FAKE_ISSUE": issue()}
+
+        def fresh():
+            for f in ("calls.log", "comments.log", "systemd-run.args"):
+                (tmp / f).unlink(missing_ok=True)
+
+        def calls():
+            return (tmp / "calls.log").read_text() if (tmp / "calls.log").exists() else ""
+
+        def comments():
+            return (tmp / "comments.log").read_text() if (tmp / "comments.log").exists() else ""
+
+        def start(inp, **e):
+            fresh()
+            return subprocess.run([str(deployer), "start", inp], env=dict(env, **e), capture_output=True, text=True)
+
+        def run(host="black-pi", at="2026-12-07 10:00:00", rev=None, **e):
+            fresh()
+            return subprocess.run([faketime, at, str(deployer), "run", "1219", host, rev or sha],
+                                  env=dict(env, **e), capture_output=True, text=True)
+
+        good = json.dumps({"issue": 1219, "host": "black-pi", "sha": sha})
+        r = start(good)
+        args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
+        check(r.returncode == 0 and json.loads(r.stdout)["unit"] == "deploy-approved-black-pi"
+              and args[:4] == ["--user", "--unit=deploy-approved-black-pi", "--collect", "--quiet"]
+              and "--setenv=PATH=/run/current-system/sw/bin:/etc/profiles/per-user/lukas/bin" in args and f"--setenv=XDG_STATE_HOME={state}" in args
+              and args[-5:] == [str(deployer.resolve()), "run", "1219", "black-pi", sha] and "ssh" not in calls(),
+              f"start reads the issue, then hands run ISSUE HOST SHA to a transient user unit and returns (rc {r.returncode}, {r.stderr.strip()}, {args})")
+        shapes = ["{}", '{"issue":"1219","host":"black-pi","sha":"%s"}' % sha, '{"issue":1219,"host":"black-pi","sha":"%s","x":1}' % sha,
+                  '{"issue":1219,"host":"black-pi","sha":"%s"}' % sha.upper(), '{"issue":1219,"host":"black-pi","sha":"%s"}' % sha[:39],
+                  '{"issue":1219,"host":"black-pi\\n","sha":"%s"}' % sha, '{"issue":0,"host":"black-pi","sha":"%s"}' % sha,
+                  '{"issue":1000000000,"host":"black-pi","sha":"%s"}' % sha, '{"issue":1.5,"host":"black-pi","sha":"%s"}' % sha,
+                  '{"issue":1219,"host":"","sha":"%s"}' % sha, '{"issue":1219,"host":"-x","sha":"%s"}' % sha, "[1]", "not json", ""]
+        for inp in shapes:
+            r = start(inp)
+            check(r.returncode == 3 and calls() == "" and not (tmp / "systemd-run.args").exists(),
+                  f"start refuses the input {inp!r} before any gh call or unit (rc {r.returncode})")
+        r = start('{"issue":999999999,"host":"a","sha":"%s"}' % sha, FAKE_ISSUE=issue(body="deploy host a"))
+        check(r.returncode == 0, f"the largest issue number and a one-letter host are accepted (rc {r.returncode}, {r.stderr.strip()})")
+        r = subprocess.run([str(deployer), "start", good, "extra"], env=env, capture_output=True, text=True)
+        check(r.returncode == 3, "a third argument is refused")
+        for why, e in (("no needs-live", {"FAKE_ISSUE": issue(("approved",))}), ("no approved", {"FAKE_ISSUE": issue(("needs-live",))}),
+                       ("blocked", {"FAKE_ISSUE": issue(("approved", "needs-live", "blocked"))}),
+                       ("needs-decision", {"FAKE_ISSUE": issue(("approved", "needs-live", "needs-decision"))}),
+                       ("closed", {"FAKE_ISSUE": issue(state="closed")}), ("a pull request", {"FAKE_ISSUE": issue(pull_request={})}),
+                       ("someone else's", {"FAKE_ISSUE": issue(user={"login": "mallory"})}),
+                       ("not naming the host", {"FAKE_ISSUE": issue(body="deploy acer-swift", title="Deploy")}),
+                       ("naming only a longer word", {"FAKE_ISSUE": issue(body="black-pix", title="Deploy")})):
+            r = start(good, **e)
+            check(r.returncode == 3 and "refused" in r.stderr and not (tmp / "systemd-run.args").exists() and comments() == "",
+                  f"start refuses an issue that is {why}, starts nothing and posts nothing ({r.stderr.strip()[:160]})")
+        r = start(good, FAKE_GH_FAIL="1")
+        check(r.returncode == 2 and not (tmp / "systemd-run.args").exists(), "an unreadable issue is a failure (2), never a start")
+        audit = state / "coordinator" / "audit.jsonl"; audit.parent.mkdir()
+        line = {"audit_id": "a1", "phase": "gh", "stage": "attempt", "task": "gh:label", "repo": "sammasak/nixos-config",
+                "number": 1219, "label": "approved", "action": "add"}
+        audit.write_text(json.dumps(dict(line, number=7)) + "\n" + json.dumps(dict(line, label="blocked")) + "\n")
+        check(start(good).returncode == 0, "audit lines for another issue or another label do not refuse")
+        audit.write_text(json.dumps(line) + "\n")
+        r = start(good)
+        check(r.returncode == 3 and "delegation" in r.stderr, "approved added through the coordinator's delegation (an audit attempt line) is refused")
+        audit.write_text("{not json\n")
+        r = start(good)
+        check(r.returncode == 3 and "unreadable" in r.stderr, "an unreadable audit log refuses: a delegated approval cannot be ruled out")
+        audit.unlink()
+        r = start(good, FAKE_RUN_RC="1")
+        check(r.returncode == 2 and "could not start" in r.stderr, "a unit that cannot start (one for the host already runs) is a failure")
+
+        r = run(DEPLOY_UNGATED="1")
+        c = comments()
+        check(r.returncode == 0 and "Deploy of `black-pi` at `%s`: **ok**" % sha in c and "deploy: fake black-pi ungated=unset" in c
+              and "post-deploy: system running, 'fenced' line" in c and "noise" not in c and c.count("=====") == 1
+              and "-- deploy-approved on lenovo (automated; not the owner)" in c
+              and (state / "deploy-approved" / "done" / "1219-black-pi").read_text().strip() == sha
+              and git("rev-parse", "HEAD", cwd=checkout) == sha,
+              f"run checks out the sha, deploys with DEPLOY_UNGATED unset and posts one comment with the deploy and post-deploy lines (rc {r.returncode}, {r.stderr.strip()[:200]}, {c[:300]!r})")
+        check("ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@black-pi true" in calls()
+              and "list-units --plain --no-legend --state=active,activating,deactivating 'exec-pool-exec@*'" in calls(),
+              "run asks the target over ssh whether it answers and whether a pool slot runs a turn")
+        r = run()
+        check(r.returncode == 3 and "deployed under" in comments() and "Nothing was deployed" in comments() and "deploy: fake" not in comments(),
+              "a second run under the same issue for the same host is refused, on the issue")
+        (state / "deploy-approved" / "done" / "1219-black-pi").unlink()
+        r = start(good)
+        check(r.returncode == 0, "start no longer refuses once the done record is gone")
+        r = run(FAKE_DEPLOY_RC="4")
+        c = comments()
+        check(r.returncode == 4 and "**failed (exit 4)**" in c and "noise" in c and not (state / "deploy-approved" / "done" / "1219-black-pi").exists(),
+              "a failed deploy is posted with its exit and log tail, and leaves no done record")
+        for at, why in (("2026-12-12 10:00:00", "on a Saturday"), ("2026-12-07 07:00:00", "before 08:30"),
+                        ("2026-12-07 20:45:00", "within 30 min of 21:00"), ("2026-12-07 22:00:00", "after 21:00")):
+            for host in ("msi-ms7758", "asus-b460m"):
+                r = run(host, at)
+                check(r.returncode == 3 and "is outside the power window" in comments() and "ssh" not in calls() and "deploy: fake" not in comments(),
+                      f"{host} is refused {why}, without ssh or a deploy ({r.stderr.strip()[:120]})")
+        r = run("msi-ms7758", "2026-12-07 10:00:00")
+        check(r.returncode == 0 and "**ok**" in comments(), f"msi-ms7758 is deployed inside its window ({r.stderr.strip()[:160]})")
+        (state / "deploy-approved" / "done" / "1219-msi-ms7758").unlink()
+        r = run("msi-ms7758", "2026-12-07 08:15:00", TZ="CET-1")
+        check(r.returncode == 3 and "is outside the power window" in comments(), f"outside UTC (TZ=CET-1) 08:15 local is still before the window ({r.stderr.strip()[:160]})")
+        r = run("msi-ms7758", "2026-12-07 08:45:00", TZ="CET-1")
+        check(r.returncode == 0 and "**ok**" in comments(), f"outside UTC (TZ=CET-1) 08:45 local is inside the window ({r.stderr.strip()[:160]})")
+        r = run("asus-b460m", "2026-12-11 20:29:00")
+        check(r.returncode == 0 and "**ok**" in comments(), f"asus-b460m is deployed on a Friday 31 min before 21:00 ({r.stderr.strip()[:160]})")
+        r = run("black-pi", FAKE_SSH_DOWN="1")
+        check(r.returncode == 3 and "asleep or unreachable" in comments() and "list-units" not in calls() and "deploy: fake" not in comments(),
+              "a host that does not answer ssh is refused, not woken")
+        r = run("black-pi", FAKE_BUSY="exec-pool-exec@pool1.service loaded active running x\n")
+        check(r.returncode == 3 and "exec-pool-exec@pool1.service" in comments() and "deploy: fake" not in comments(),
+              "a host running a pool session turn is refused, the unit named")
+        r = run("black-pi", rev=side)
+        check(r.returncode == 3 and "is not on origin/main" in comments(), "a sha not on origin/main is refused")
+        r = run("acer-swift", FAKE_ISSUE=issue(body="acer-swift"))
+        check(r.returncode == 3 and "not a deploy node" in comments(), "a host the hosts table lacks is refused")
+        (checkout / "stray").write_text("x")
+        r = run("black-pi")
+        check(r.returncode == 3 and "is dirty" in comments() and "deploy: fake" not in comments(), "a dirty deploy checkout (an untracked file) is refused")
+        (checkout / "stray").unlink()
+        r = run("black-pi", FAKE_ISSUE=issue(("needs-live",)))
+        check(r.returncode == 3 and "does not carry both" in comments() and "deploy: fake" not in comments(), "run checks the label again before it deploys")
+        r = run("black-pi", FAKE_GH_FAIL="1")
+        check(r.returncode == 2 and comments() == "", "run fails (2) without a deploy when the issue cannot be read")
+        r = subprocess.run([str(act_path), "deploy:host", good], env=env, capture_output=True, text=True)
+        check(r.returncode == 0 and "devenv" not in calls() and (tmp / "systemd-run.args").exists(),
+              f"coordinator-act deploy:host reaches deploy-approved start, never devenv ({r.stderr.strip()[:160]})")
+        r = subprocess.run([str(act_path), "deploy:host", '{"issue":1219}'], env=env, capture_output=True, text=True)
+        check(r.returncode == 3, "coordinator-act deploy:host passes deploy-approved's refusal of a short object through")
+
 
 main()

@@ -1,0 +1,1 @@
+modules/programs/cli/coordinator-wakeup.nix	writeShellApplication	6	#1222	retire when deploy-approved leaves the shell writer for a typed runner, or deploy:host leaves coordinator-act
