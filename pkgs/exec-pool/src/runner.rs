@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::limit;
 use crate::queue::{QueueError, Transcript};
 use crate::snapshot::{Git, Resume};
 use crate::wake::Wake;
@@ -468,7 +469,8 @@ pub enum TurnSettle {
 /// failed, its transcript is too large; a cancelled turn too) is `needs_review`, the work left in the slot's dock; a
 /// cancel is `cancelled`; a turn that never reached the agent goes back to `queued`, except one whose pane or prompt
 /// failed ([`PANE_STEPS`]), which parks as `turn_error` with its input left unread. Every end of the agent's call parks
-/// the session: `turn_timeout` for a call stopped at the time limit, `turn_end` for Claude's verdict of success,
+/// the session: `turn_timeout` for a call stopped at the time limit, `turn_end` for Claude's verdict of success or a
+/// provider limit it met ([`limit::hit`]; the runner parks that one until the reset),
 /// `turn_memory_kill` when the OOM killer killed a process of the slot during it, else `turn_error`; never a failure.
 #[must_use]
 pub fn decide_turn(
@@ -506,6 +508,9 @@ pub fn decide_turn(
     }
     if r.timed_out {
         return TurnSettle::Park(ParkReason::TurnTimeout);
+    }
+    if limit::hit(Agent::Claude, stdout, &r.stderr_tail).is_some() {
+        return TurnSettle::Park(ParkReason::TurnEnd);
     }
     match agent::outcome(Agent::Claude, r.exit_code, stdout) {
         Outcome::Succeeded => TurnSettle::Park(ParkReason::TurnEnd),
@@ -750,7 +755,8 @@ impl TurnHint {
 /// powers off is `drained` (run again elsewhere, its try given back) while it was preparing, and `interrupted` (to
 /// review, as an ambiguous external mutation is never replayed) once its agent started. Otherwise only a run that never started the task's argv goes back to
 /// `queued`. No result (or someone else's), a timeout or
-/// a guest that went away is `needs_review`, never replayed; otherwise [`agent::outcome`] of the exit and `stdout`
+/// a guest that went away is `needs_review`, never replayed; a run that met a provider limit ([`limit::hit`]) is
+/// `failed`, never `succeeded`; otherwise [`agent::outcome`] of the exit and `stdout`
 /// (the task's whole captured stdout: Claude's verdict is its last line) decides.
 #[must_use]
 pub fn decide(
@@ -780,6 +786,9 @@ pub fn decide(
     }
     if r.timed_out || !r.container_active {
         return Settle::NeedsReview;
+    }
+    if limit::hit(agent, stdout, &r.stderr_tail).is_some() {
+        return Settle::Failed;
     }
     match agent::outcome(agent, r.exit_code, stdout) {
         Outcome::Succeeded => Settle::Succeeded,

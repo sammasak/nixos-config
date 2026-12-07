@@ -29,7 +29,8 @@
 //! [`DRAIN_REPORT`] and at its end. A failed `systemctl list-units` is retried every [`DRAIN_POLL`], and fails the
 //! wait only at `SECS`.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
@@ -54,7 +55,7 @@ use exec_pool::turn_log::{self, LOG_BYTES};
 use exec_pool::wake::{self, Wake};
 use exec_pool::workspace::{self, HomeId, SESSION_HOME, SESSION_WORK, Workspace, admit};
 use exec_pool::{Agent, Event, Kind, ParkReason, Receipt, SchemaVersion, Settle, Slot, TaskSpec};
-use exec_pool::{agent, pane};
+use exec_pool::{agent, limit, pane};
 use serde_json::{Value, json};
 
 const USAGE: &str = "usage: exec-pool-runner run | exec SLOT | drain-wait DIR SECS ONE_SHOT_SECS   (configured by the environment its unit sets)";
@@ -227,6 +228,7 @@ struct Runner {
     arm: Option<Arm>,
     /// The scheduled gate's marker, [`GATE_MARK`].
     gate_mark: PathBuf,
+    limits: RefCell<BTreeMap<Agent, i64>>,
 }
 
 impl Runner {
@@ -271,6 +273,7 @@ impl Runner {
                 .map(|a| Arm::parse(&a).map_err(|e| format!("EXEC_POOL_ARM: {e}")))
                 .transpose()?,
             gate_mark: PathBuf::from(GATE_MARK),
+            limits: RefCell::default(),
             slot,
         })
     }
@@ -503,7 +506,11 @@ impl Runner {
                 thread::sleep(POLL);
                 continue;
             }
-            match store.claim(&self.slot, self.lease_secs) {
+            match store.claim_except(
+                &self.slot,
+                self.lease_secs,
+                &self.limited(jiff::Timestamp::now().as_second()),
+            ) {
                 Ok(Some(claim)) => {
                     log_change(&claim.change);
                     dirty = self.attempt(store, &claim);
@@ -516,6 +523,32 @@ impl Runner {
                 }
             }
         }
+    }
+
+    fn limited(&self, now: i64) -> BTreeSet<Agent> {
+        let mut limits = self.limits.borrow_mut();
+        limits.retain(|agent, until| {
+            let holds = *until > now;
+            if !holds {
+                line(&json!({ "msg": "limit_reset", "slot": self.slot.id, "agent": agent }));
+            }
+            holds
+        });
+        limits.keys().copied().collect()
+    }
+
+    fn limit(&self, hit: &limit::Hit) -> Option<Wake> {
+        let until = hit.until(&jiff::ZonedDateTime::now());
+        let mut limits = self.limits.borrow_mut();
+        let until = limits.get(&hit.agent).map_or(until, |u| until.max(*u));
+        limits.insert(hit.agent, until);
+        line(
+            &json!({ "msg": "limited", "slot": self.slot.id, "agent": hit.agent, "until": until,
+                      "line": hit.line }),
+        );
+        hit.wake(until)
+            .inspect_err(|e| self.error("limit_wake", e))
+            .ok()
     }
 
     /// Renews the attempt's lease; once a cancel is asked for, the lease is lost, the host's poweroff is within the
@@ -673,6 +706,11 @@ impl Runner {
             (Some(_), Ok(_)) => decide_turn(id, epoch, result, stdout),
         };
         let transcript = transcript.ok().flatten();
+        let limited = result
+            .filter(|r| r.stage == Stage::Run)
+            .and_then(|r| limit::hit(task.command.agent, stdout, &r.stderr_tail))
+            .and_then(|h| self.limit(&h))
+            .filter(|_| to == TurnSettle::Park(ParkReason::TurnEnd));
         // a queue restarting (its host deployed) is waited out while the lease lasts; no heartbeat renews it here
         let patience = Duration::from_secs(self.lease_secs.into());
         if let (TurnSettle::Settle(_), Some(t)) = (&to, &transcript)
@@ -707,7 +745,9 @@ impl Runner {
                     ),
                     (
                         result.and_then(|r| r.parked_at.as_ref()),
-                        result.and_then(|r| r.wake.clone()),
+                        limited
+                            .clone()
+                            .or_else(|| result.and_then(|r| r.wake.clone())),
                         transcript.clone(),
                     ),
                     (
@@ -3440,6 +3480,7 @@ mod tests {
                 grace_secs: (GRACE_SECS, GRACE_SECS),
                 arm: None,
                 gate_mark: mark.clone(),
+                limits: RefCell::default(),
             }
         };
         let slots: Vec<_> = ["pool1", "pool2", "pool3", "pool4"].map(runner).into();
@@ -3907,6 +3948,7 @@ esac"#,
             grace_secs: (GRACE_SECS, GRACE_SECS),
             arm: None,
             gate_mark: tmp.join("scheduled-gate.lock"),
+            limits: RefCell::default(),
         };
         let manifest = Manifest {
             schema_version: SchemaVersion::CURRENT,
@@ -3983,6 +4025,7 @@ esac"#,
             grace_secs: (GRACE_SECS, GRACE_SECS),
             arm: None,
             gate_mark: tmp.join("scheduled-gate.lock"),
+            limits: RefCell::default(),
         };
         let manifest = Manifest {
             schema_version: SchemaVersion::CURRENT,
@@ -4026,6 +4069,174 @@ esac"#,
             "its owner settles it once its tree is archived"
         );
         assert_eq!(kept(&pg), [body.to_vec()]);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one slot meeting each agent's limit in turn: each step claims from the state the last left"
+    )]
+    fn a_limit_parks_or_fails_its_run_and_the_slot_claims_no_task_of_that_agent_until_it_resets() {
+        let pg = Pg::new("limit");
+        let mut store = Store::open(&pg.conninfo()).unwrap();
+        store.migrate().unwrap();
+        let slot = Slot {
+            schema_version: SchemaVersion::CURRENT,
+            host: "acer-swift".to_owned(),
+            id: "pool7".to_owned(),
+            state: exec_pool::SlotState::Idle,
+            capabilities: std::collections::BTreeSet::new(),
+            agents: [Agent::Claude, Agent::Codex, Agent::Pi].into(),
+            pins: exec_pool::Pins::default(),
+            reserved: None,
+        };
+        let task = |agent: &str, id: &str| -> TaskSpec {
+            serde_json::from_value(json!({
+                "schema_version": 1, "id": id, "idempotency_key": format!("key-{id}"),
+                "source": { "repo": "https://github.com/sammasak/nixos-config.git", "rev": "6266701" },
+                "command": { "agent": agent, "argv": ["go"], "workdir": "pkgs/exec-pool" },
+                "capabilities": [], "resource_class": "small", "credential_class": "slot",
+                "retry": { "max_attempts": 1 }
+            }))
+            .unwrap()
+        };
+        assert!(store.claim(&slot, 60).unwrap().is_none());
+        let tmp = std::env::temp_dir().join(format!("exec-pool-limit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("runtime")).unwrap();
+        let runner = Runner {
+            slot,
+            lease_secs: 60,
+            runtime: tmp.join("runtime"),
+            exec_dir: tmp.join("exec"),
+            quarantine: tmp.join("pool7.quarantined"),
+            off_timer: None,
+            open_timer: None,
+            grace_secs: (GRACE_SECS, GRACE_SECS),
+            arm: None,
+            gate_mark: tmp.join("scheduled-gate.lock"),
+            limits: RefCell::default(),
+        };
+        let now = jiff::Timestamp::now().as_second();
+        let claim = |store: &mut Store| {
+            let limited = runner.limited(jiff::Timestamp::now().as_second());
+            let claim = store.claim_except(&runner.slot, 60, &limited).unwrap()?;
+            store
+                .apply(
+                    &claim.attempt.id,
+                    &Event {
+                        epoch: claim.attempt.lease_epoch,
+                        kind: Kind::Start,
+                    },
+                    None,
+                )
+                .unwrap();
+            Some(claim)
+        };
+        let run = |store: &mut Store, claim: &Claim, stdout: &str, stderr: &str| {
+            let manifest = Manifest {
+                schema_version: SchemaVersion::CURRENT,
+                slot: runner.slot.id.clone(),
+                attempt_id: claim.attempt.id.clone(),
+                lease_epoch: claim.attempt.lease_epoch,
+                task: claim.task.clone(),
+                session: session_of(claim),
+            };
+            let result = ExecResult {
+                stage: Stage::Run,
+                exit_code: Some(0),
+                container_active: true,
+                reach: Some(Reach::Ran),
+                stderr_tail: stderr.to_owned(),
+                ..ExecResult::begun(&manifest)
+            };
+            runner.finish(store, &manifest, Some(&result), stdout)
+        };
+
+        let (session, _) = store.start_session(&task("claude", "ignored"), 0).unwrap();
+        let turn = claim(&mut store).unwrap();
+        let reset = now + 3600;
+        let verdict = json!({ "is_error": false, "api_error": true,
+                              "result": format!("Claude AI usage limit reached|{reset}") });
+        assert_eq!(
+            run(&mut store, &turn, &verdict.to_string(), ""),
+            (TurnSettle::Park(ParkReason::TurnEnd), true)
+        );
+        assert_eq!(pg.status(&turn.attempt.id), "waiting");
+        let parked = pg
+            .sql()
+            .query_one(
+                "SELECT e.reason, extract(epoch FROM i.due_at)::bigint FROM events e, inbox i \
+                 WHERE e.attempt_id = $1 AND e.to_status = 'waiting' AND i.task_id = $2 AND i.kind = 'timer'",
+                &[&turn.attempt.id, &session],
+            )
+            .unwrap();
+        assert_eq!(
+            (parked.get::<_, String>(0), parked.get::<_, i64>(1)),
+            ("waiting_until".to_owned(), reset),
+            "the session parks until the reset its limit named"
+        );
+        assert_eq!(runner.limited(now), [Agent::Claude].into());
+
+        for (agent, id) in [("claude", "c-1"), ("codex", "x-1"), ("pi", "p-1")] {
+            store.submit(&task(agent, id)).unwrap();
+        }
+        let codex = claim(&mut store).unwrap();
+        assert_eq!(
+            codex.task.id, "x-1",
+            "the older claude task waits on its limit"
+        );
+        let codex_err = "ERROR: You've hit your usage limit. Upgrade to Pro, or try again in 2 hours 5 minutes.";
+        assert_eq!(
+            run(&mut store, &codex, "done", codex_err),
+            (TurnSettle::Settle(Settle::Failed), true),
+            "a one-shot that met its limit fails, never succeeds, whatever its exit"
+        );
+        assert_eq!(pg.status(&codex.attempt.id), "failed");
+        let codex_until = runner.limits.borrow()[&Agent::Codex];
+        assert!((now + 7500..now + 7520).contains(&codex_until));
+
+        let pi = claim(&mut store).unwrap();
+        assert_eq!(pi.task.id, "p-1", "another agent keeps working");
+        assert_eq!(
+            run(
+                &mut store,
+                &pi,
+                "Error: 429 Too Many Requests (retry-after: 120)",
+                ""
+            ),
+            (TurnSettle::Settle(Settle::Failed), true)
+        );
+        assert_eq!(pg.status(&pi.attempt.id), "failed");
+        assert_eq!(
+            runner.limited(now),
+            [Agent::Claude, Agent::Codex, Agent::Pi].into()
+        );
+        assert!(
+            claim(&mut store).is_none(),
+            "every agent of the slot is limited"
+        );
+        let held: String = pg
+            .sql()
+            .query_one(
+                "SELECT a.status FROM attempts a WHERE a.task_id = 'c-1'",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(held, "queued", "a limited agent's task stays queued");
+
+        assert_eq!(
+            runner.limited(reset),
+            [Agent::Codex].into(),
+            "claude's and pi's reset"
+        );
+        store
+            .claim_except(&runner.slot, 60, &runner.limited(codex_until))
+            .unwrap()
+            .filter(|c| c.task.id == "c-1")
+            .expect("once its limit resets the slot claims that agent again");
         fs::remove_dir_all(&tmp).unwrap();
     }
 }

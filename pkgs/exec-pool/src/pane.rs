@@ -271,7 +271,8 @@ pub fn count(transcript: &str) -> usize {
 /// It reads the transcript's JSON lines after the first `from` ([`count`] before the prompt), as the result line [`crate::task_result::TaskResult::of`] and [`crate::agent::outcome`] read; the agent got the
 /// prompt when a user or assistant line follows.
 ///
-/// The result is the last assistant message's text; it is an error unless the turn `ended` settled with one. Tokens
+/// The result is the last assistant message's text; it is an error unless the turn `ended` settled with one, and
+/// `api_error` when Claude Code wrote that message for an API error ([`crate::limit::hit`] reads a limit from it). Tokens
 /// are the assistant messages' usage, each message once; the cost is what Claude's `cost-state` grew by, when one
 /// was written, and unknown when it did not grow over a turn that used tokens. `None`: the runner read no transcript,
 /// so its subagent calls are unknown (null), not none.
@@ -291,7 +292,7 @@ pub fn verdict(transcript: Option<&str>, from: usize, ended: bool) -> (String, b
         .iter()
         .filter(|v| kind(v).as_deref() == Some("assistant"))
         .collect();
-    let text = assistant.iter().rev().find_map(|v| {
+    let last = assistant.iter().rev().find_map(|v| {
         let parts: Vec<&str> = v
             .pointer("/message/content")?
             .as_array()?
@@ -299,8 +300,12 @@ pub fn verdict(transcript: Option<&str>, from: usize, ended: bool) -> (String, b
             .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
             .filter_map(|c| c.get("text").and_then(Value::as_str))
             .collect();
-        (!parts.is_empty()).then(|| parts.join("\n"))
+        (!parts.is_empty()).then(|| (parts.join("\n"), v))
     });
+    let api_error = last
+        .as_ref()
+        .is_some_and(|(_, v)| v.get("isApiErrorMessage") == Some(&Value::Bool(true)));
+    let text = last.map(|(t, _)| t);
     let mut usage: BTreeMap<String, &Value> = BTreeMap::new();
     for (i, v) in assistant.iter().enumerate() {
         if let Some(u) = v.pointer("/message/usage") {
@@ -353,6 +358,7 @@ pub fn verdict(transcript: Option<&str>, from: usize, ended: bool) -> (String, b
     });
     let line = json!({
         "is_error": is_error,
+        "api_error": api_error,
         "result": result,
         "usage": {
             "input_tokens": sum("input_tokens"),

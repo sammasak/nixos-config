@@ -135,6 +135,16 @@ slot's own credentials and egress. `agent::outcome(agent, exit, stdout)` maps th
 JSON `is_error` decides for Claude, the exit code for the rest; a signal, or a Claude run with no result, is
 `needs_review`. Neither `failed` nor `needs_review` requeues, so no ambiguous external effect is replayed.
 
+A run that met a provider limit (`exec_pool::limit::hit`, #1243) is never `succeeded`, whatever its exit: Claude's
+result line when it is an error (or a pane turn's last message Claude Code wrote for an API error, the verdict's
+`api_error`) saying a usage limit reached or a 429; for Codex a line saying it hit its usage limit; for Pi a gateway
+429 among the last lines of stdout or stderr. A one-shot run that met one is `failed`; a session turn parks
+`waiting_until` the reset with a timer row telling it so. The reset is the time the line names (Claude's
+`|<unix seconds>` or `resets 3pm (Zone)`, Codex's `try again at`/`in`, the gateway's `retry-after`), else 30 minutes
+on (5 for a 429), between one minute and eight days on. Until then that slot's runner claims no task of that agent
+(`Store::claim_except`), which stays queued, and goes on claiming the others; it logs `limited` and `limit_reset`.
+The limit is that runner process's alone: another slot, or the runner after a restart, meets it once more.
+
 ## Runner (#652)
 
 `exec-pool-runner-<slot>` (`modules/homelab/exec-pool-runner.nix`, `homelab.execPool`'s `runner` role; on acer for `pool1` to `pool4`, and

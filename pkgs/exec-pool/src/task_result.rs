@@ -6,14 +6,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::runner::{ExecResult, Stage};
-use crate::{Agent, Outcome, agent};
+use crate::{Agent, Outcome, agent, limit};
 
 /// The `results.output` bound in migration 0003.
 pub const OUTPUT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskResult {
-    /// [`agent::outcome`] of the run; `None` when the task's argv never started or the helper left no result.
+    /// [`agent::outcome`] of the run, `failed` for one that met a provider limit ([`limit::hit`]); `None` when the task's argv never started or the helper left no result.
     pub outcome: Option<Outcome>,
     pub exit_code: Option<i32>,
     /// Claude's `result` text, from its start; for any other agent, or a Claude run with none, the end of stdout
@@ -183,7 +183,13 @@ impl TaskResult {
             (None, None) => end(&stdout.replace('\0', "")),
         };
         Self {
-            outcome: ran.map(|r| agent::outcome(agent, r.exit_code, stdout)),
+            outcome: ran.map(|r| {
+                if limit::hit(agent, stdout, &r.stderr_tail).is_some() {
+                    Outcome::Failed
+                } else {
+                    agent::outcome(agent, r.exit_code, stdout)
+                }
+            }),
             exit_code,
             output,
             branch: result.and_then(|r| r.branch.clone()),
