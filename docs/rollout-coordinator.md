@@ -38,16 +38,27 @@ authority for every dispatch (docs/records/execution-pool-contract.md#how-work-i
 ### Approved issues dispatch without a session (#1237)
 
 Every tick, before `coord:changed` and whatever the quiet hours or the session budget, the service starts the pool
-session of each approved issue that has none, with no model call: one `gh` search for the owner's open issues labelled
-`approved` and not `blocked`, `needs-decision` or `needs-live` (at most 50; another account's issues and PRs are
-skipped), then, for each whose key `coord:OWNER/REPO#N` has no `done` `pool:start` outcome in the audit log,
-`coordinator-act pool:start` with `authorized_by` the issue and `approved`, the repository's default-branch head as
-`rev`, workdir `.` and a fixed first prompt: the issue text (cut to keep the prompt within 8000 bytes, with the
-issue's link) and the rules of ROLE.md's step 7, the reviewer line naming the session id the key gives. The skills
-task's label gate stays the authority. A key whose `pool:start` failed three times is logged and left to the
-Coordinator; a failed search or head read, or an audit log that is not JSON lines, starts nothing and the tick goes on.
-Each start is one journal line with its outcome (`dispatch: coord:OWNER/REPO#N at <rev>: pool:start exited <rc>: ...`).
-`needs-live` issues and follow-ups to parked sessions (`pool:send`) still need a Coordinator turn.
+session of each newly approved issue that has none, with no model call. One `gh` search finds the owner's own open
+issues (`author:` the owner) labelled `approved` and not `blocked`, `needs-decision` or `needs-live` (50 read; a larger
+total is logged); PRs are skipped. An issue is started only when all hold:
+
+- its key `coord:OWNER/REPO#N` has no `done` `pool:start` outcome in the audit log, and fewer than three failed starts
+  in `changed/dispatch.failures` (a refusal of the skills label gate writes no audit outcome, so the dispatcher counts
+  its own non-zero exits); a third failure leaves it to the Coordinator, logged on each tick;
+- its last `approved` label event is no older than `changed/dispatch.since`, the time the dispatcher first ran, so
+  issues approved before it stay with the Coordinator as before (delete the file to move the cutoff to the next tick);
+- a fresh read of the issue shows it open, written by the owner, `approved` and without a hold (search results lag);
+- fewer than five starts were made this tick (the rest wait for the next).
+
+It then runs `coordinator-act pool:start` with `authorized_by` the issue and `approved`, the repository's
+default-branch head as `rev`, workdir `.` and a fixed first prompt: the title and text inside a data block (the text
+cut to keep the prompt within 8000 bytes, with the issue's link) and the rules of ROLE.md's step 7, the reviewer line
+naming the session id the key gives. The skills label gate stays the authority. It sets no `model` or `requires`: an
+issue that needs a particular host or a heavy build is placed on any slot, whose session comments the blocker and
+stops. A failed search or head read, an input it cannot build, or an audit log that is not JSON lines starts nothing,
+and the tick goes on. Each start is one journal line with its outcome or refusal (`dispatch: coord:OWNER/REPO#N at
+<rev>: pool:start exited <rc>: ...`). `needs-live` issues and follow-ups to parked sessions (`pool:send`) still need a
+Coordinator turn.
 
 The session runs `--permission-mode dontAsk`: anything outside its allow list is refused, not asked. The allow list is
 pinned word for word by `scripts/test-coordinator-wiring.py`:
