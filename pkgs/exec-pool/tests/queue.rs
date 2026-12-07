@@ -461,6 +461,93 @@ fn the_submitter_queues_through_submit_task_and_reads_no_prompt() {
 }
 
 #[test]
+fn the_submitter_queues_an_agentless_task_only_in_the_shape_check_builds() {
+    let pg = Pg::new();
+    pg.migrated();
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut c = Client::connect(&conninfo, NoTls).unwrap();
+    let refused = |c: &mut Client, sql: &str, code: &str| {
+        let e = c.batch_execute(sql).unwrap_err();
+        assert_eq!(
+            e.code().map(postgres::error::SqlState::code),
+            Some(code),
+            "{sql}: {e}"
+        );
+    };
+    let check = || {
+        let mut t = agent_task();
+        t["pins"] = json!({});
+        t["idempotency_key"] = json!("cli:check");
+        t.as_object_mut().unwrap().remove("id");
+        t["command"] = json!({ "agent": "none", "workdir": ".",
+            "argv": ["timeout", "--kill-after=30", "900", "devenv", "tasks", "run", "nixos:x"] });
+        t
+    };
+    c.batch_execute(&format!("SELECT submit_task('{}')", check()))
+        .unwrap();
+    let long: Vec<String> = std::iter::repeat_n("x".to_owned(), 62).collect();
+    let agentless: [(&str, serde_json::Value); 10] = [
+        ("/command/argv", json!(["devenv", "tasks", "run", "x"])),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=1", "900", "x"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "0", "x"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "100000", "x"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "1e3", "x"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "900", ""]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "900"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "900", "x", 1]),
+        ),
+        (
+            "/command/argv",
+            json!(
+                ["timeout", "--kill-after=30", "900"]
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .chain(long)
+                    .collect::<Vec<_>>()
+            ),
+        ),
+        ("/retry", json!({ "max_attempts": 2 })),
+    ];
+    for (at, v) in agentless {
+        let mut t = check();
+        *t.pointer_mut(at).unwrap() = v;
+        refused(&mut c, &format!("SELECT submit_task('{t}')"), "22023");
+    }
+    let mut quota = check();
+    quota["quota"] = json!({ "account": "a", "class": "c", "estimatedTokens": 1 });
+    refused(&mut c, &format!("SELECT submit_task('{quota}')"), "22023");
+    let mut session = check();
+    session["idempotency_key"] = json!("cli:session");
+    assert!(
+        c.batch_execute(&format!("SELECT start_session('{session}', 0)"))
+            .is_err(),
+        "a session is never agentless"
+    );
+}
+
+#[test]
 fn the_submitter_roundtrips_quota_sessions_and_keeps_idempotency() {
     let pg = Pg::new();
     let mut owner = pg.migrated();
@@ -1493,6 +1580,34 @@ fn an_idle_queue_renders_slots_leases_and_durations_at_zero() {
     assert!(has("exec_pool_slots{host=\"msi-ms7758\",state=\"idle\"} 1"));
     assert!(has("exec_pool_slots_declared{host=\"msi-ms7758\"} 1"));
     assert!(has("exec_pool_queued_claimable_oldest_seconds 0"));
+    let mut elsewhere = task("t-away", 1);
+    elsewhere.capabilities = BTreeSet::from(["host-acer-swift".to_owned()]);
+    submit(&mut s, &elsewhere);
+    pg.sql()
+        .batch_execute(
+            "UPDATE attempts SET changed_at = now() - interval '1000 seconds', fence = lease_epoch",
+        )
+        .unwrap();
+    let waiting = s.metrics().unwrap();
+    assert!(
+        waiting
+            .lines()
+            .any(|l| l == "exec_pool_queued_claimable_oldest_seconds 0"),
+        "an idle slot without the task's capability does not count it claimable"
+    );
+    submit(&mut s, &task("t-here", 1));
+    pg.sql()
+        .batch_execute(
+            "UPDATE attempts SET changed_at = now() - interval '1000 seconds', fence = lease_epoch",
+        )
+        .unwrap();
+    assert!(
+        !s.metrics()
+            .unwrap()
+            .lines()
+            .any(|l| l == "exec_pool_queued_claimable_oldest_seconds 0"),
+        "one it offers everything to is"
+    );
     for state in ["leased", "running", "checkpointing"] {
         assert!(has(&format!(
             "exec_pool_lease_overdue{{host=\"msi-ms7758\",state=\"{state}\"}} 0"

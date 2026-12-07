@@ -71,6 +71,9 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #   A heavy gate takes the heavy lock itself (nixos:qa) or in COMMAND (`flock -o /run/work-locks/heavy-work.lock ...`).
 #   msi off (21:00 to 08:30, weekends): the task waits queued, nothing wakes msi; `--wait SECS` returns 124 meanwhile
 #   and the same flags later find the task. Not worth the wait: run it in the acer lane as before.
+#   The same flags always find the same task, a failed one too: a rerun needs a new `--key`. msi's slot stops a run at
+#   homelab.execPool.timeoutSecs (1800 s) whatever `--timeout` says (then no passing exit), and a `--requires` no slot
+#   offers is not refused: it waits queued, so give `--wait`.
 #   Pool sessions run their checks in their own slot: a guest has no queue access.
 
 nix fmt                             # nixfmt over every .nix file except the flake-modules/hosts.nix table; nixos:qa runs it

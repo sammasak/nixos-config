@@ -1837,7 +1837,8 @@ impl Store {
                 &format!(
                     "SELECT coalesce(extract(epoch FROM now() - min(a.changed_at)), 0)::float8, \
                      coalesce(extract(epoch FROM now() - min(a.changed_at) FILTER (WHERE EXISTS ( \
-                     SELECT FROM ({IDLE_SLOTS}) s WHERE s.agents ? (t.spec->'command'->>'agent')))), 0)::float8 \
+                     SELECT FROM ({IDLE_SLOTS}) s WHERE s.agents ? (t.spec->'command'->>'agent') \
+                     AND s.capabilities @> coalesce(t.spec->'capabilities', '[]')))), 0)::float8 \
                      FROM attempts a JOIN tasks t ON t.id = a.task_id WHERE a.status = 'queued'"
                 ),
                 &[],
@@ -2127,7 +2128,7 @@ const EPOCH_HOST: &str = "coalesce(e.host, (SELECT h.host FROM events h WHERE h.
 
 /// Slots whose runner claimed in the last two minutes (an idle one polls every ten seconds) and that hold no live
 /// lease and no quarantine: free for a queued attempt they offer the agent of.
-const IDLE_SLOTS: &str = "SELECT s.host, s.agents FROM slots s WHERE s.seen_at > now() - interval '2 minutes' \
+const IDLE_SLOTS: &str = "SELECT s.host, s.agents, s.capabilities FROM slots s WHERE s.seen_at > now() - interval '2 minutes' \
     AND NOT EXISTS (SELECT FROM attempts l WHERE l.host = s.host AND l.slot = s.id \
     AND l.status IN ('leased', 'running', 'checkpointing')) \
     AND NOT EXISTS (SELECT FROM quarantined_slots q WHERE q.host = s.host AND q.slot = s.id)";

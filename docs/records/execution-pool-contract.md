@@ -393,7 +393,10 @@ out. `check` waits for the result and writes it as devenv-platform's gate record
 (`$XDG_STATE_HOME/devenv-platform/gate-records/<host/owner/repo>/<sha>/<gate>.json`: exit, host, seconds, outcome,
 task and `log`, `exec-pool logs ID`), which `gate:verify` reads on the submitter's host, trusted as the queue it was
 read from. `submit_task` checks no slot for an agentless task, so one submitted while msi is off waits queued until
-msi's runners claim it in its power window; nothing wakes a host for it.
+msi's runners claim it in its power window; nothing wakes a host for it. A record's `exit` is 0 only when the task settled
+`succeeded`: an exit 0 under the slot's own time limit (`needs_review`) is written as null. The metrics' claimable wait
+counts a queued task only against idle slots offering its capabilities, so a check waiting for msi does not raise
+ExecPoolQueuedWithIdleSlot on acer.
 
 ## Sessions
 

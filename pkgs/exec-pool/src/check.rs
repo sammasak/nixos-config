@@ -16,6 +16,7 @@ pub const MAX_TIMEOUT_SECS: u64 = 86_400;
 /// the lane's fresh clone is.
 pub const NO_INPUTS: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const GATE_BYTES: usize = 64;
+const SETTLED: [&str; 4] = ["succeeded", "failed", "needs_review", "cancelled"];
 
 /// A check as submitted: the repository by its URL and by `gate:verify`'s slug of it, the 40-hex head, the gate it is
 /// recorded under and the argv the slot runs, its timeout first.
@@ -103,24 +104,37 @@ impl Check {
 
     /// The gate record of the task's result (`Store::result`) and events (`Store::task`'s), as `gate:record` writes
     /// one and with the run's host, seconds from its start to its settle, outcome and a log pointer; `None` before
-    /// the runner recorded a result. Its `exit` is the command's, null when it had none (a signal, or the slot's own
-    /// time limit).
+    /// the runner recorded a result. Its `exit` is the command's, null when it had none (a signal) or when it
+    /// exited 0 but the task did not settle succeeded (the slot's own time limit stopped it).
     #[must_use]
     pub fn record(&self, shown: &Value, events: &[Value], now: Timestamp) -> Option<Value> {
         let result = shown.get("result").filter(|r| r.is_object())?;
         let task = shown.get("task").and_then(Value::as_str)?;
         let started = events.iter().rposition(|e| e["to"] == "running");
+        let settled = started.and_then(|i| {
+            events
+                .iter()
+                .skip(i)
+                .find(|e| e["to"].as_str().is_some_and(|s| SETTLED.contains(&s)))
+        });
         let at = |e: &Value| e["at"].as_str().and_then(|s| s.parse::<Timestamp>().ok());
         let seconds = started
-            .and_then(|i| Some((at(events.get(i)?)?, at(events.last()?)?)))
+            .and_then(|i| Some((at(events.get(i)?)?, at(settled?)?)))
             .map(|(from, to)| to.duration_since(from).as_secs());
+        let status = shown.get("status").and_then(Value::as_str);
+        let exit = match (&result["exit_code"], status) {
+            (code, _) if code != &json!(0) => code.clone(),
+            (code, Some("succeeded")) => code.clone(),
+            _ => Value::Null,
+        };
         Some(json!({
             "schema_version": 1,
             "kind": "gate-record",
             "repo": self.slug,
             "head": self.head,
             "gate": self.gate,
-            "exit": result["exit_code"],
+            "exit": exit,
+            "status": status,
             "host": started.and_then(|i| events.get(i)).map_or(&Value::Null, |e| &e["host"]),
             "recorded_at": now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
             "seconds": seconds,
@@ -365,5 +379,18 @@ mod tests {
         assert_eq!(r["inputs"]["digest"], NO_INPUTS);
         let r = c.record(&shown, &events[..1], now).unwrap();
         assert_eq!((&r["host"], &r["seconds"]), (&Value::Null, &Value::Null));
+        shown["result"] = json!({ "outcome": "succeeded", "exit_code": 0 });
+        shown["status"] = json!("needs_review");
+        let mut later = events.to_vec();
+        later.push(json!({ "at": "2026-12-07T10:00:00+01:00", "to": "failed", "host": null }));
+        let r = c.record(&shown, &later, now).unwrap();
+        assert_eq!(
+            r["exit"],
+            Value::Null,
+            "exit 0 at a settle that did not succeed is no pass"
+        );
+        assert_eq!(r["seconds"], 65, "up to the first settle after the run");
+        shown["status"] = json!("succeeded");
+        assert_eq!(c.record(&shown, &later, now).unwrap()["exit"], 0);
     }
 }

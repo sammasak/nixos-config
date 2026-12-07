@@ -508,7 +508,10 @@ fn check(args: &Args, store: &mut Store) -> Result<(), Fail> {
             "{} at {} {}; exec-pool logs {id}",
             check.gate,
             check.head,
-            exit.map_or_else(|| "has no exit code".to_owned(), |e| format!("exited {e}"))
+            exit.map_or_else(
+                || "has no passing exit code (a signal, or the slot's own time limit)".to_owned(),
+                |e| format!("exited {e}")
+            )
         ))),
     }
 }
