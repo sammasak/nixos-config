@@ -30,11 +30,12 @@ const USAGE: &str = "usage: exec-pool COMMAND
         task, so give a new --key to run it once more. N, -100 to 100 (0), orders the claim: higher first, and a
         queued task gains one for every 10 minutes it waits, so a low one still runs; a running task is never stopped
         for another. The same key again keeps the priority it was first given. Each --requires NAME is a capability
-        the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, paddock, and host-HOST for
-        the slot's host); a task no slot seen in the last 4 days offers them to, with its agent, is refused, naming the capability. A sammasak/paddock task
-        requires paddock unless --no-gpu says it needs no GPU host (refused on any other repository): asus's slots
-        offer it (claude in the reserved Paddock slot, pi in the Pi slot), and such a task queues while asus is off,
-        if asus was seen in the last 4 days, waking nothing.
+        the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, host-HOST for the
+        slot's host, and paddock once asus offers it, #1221); a task no slot seen in the last 4 days offers them to,
+        with its agent, is refused, naming the capability. A sammasak/paddock task requires paddock unless --no-gpu
+        says it needs no GPU host (refused on any other repository): asus's slots offer it (claude in the reserved
+        Paddock slot, pi in the Pi slot), and such a task queues while asus is off, if asus was seen in the last 4
+        days, waking nothing.
   start             submit's flags, claude only: starts a session, whose first turn runs the prompt and parks it
                     waiting; prints its id
   send ID [--at HH:MM|RFC3339] --prompt TEXT|--prompt-file FILE
@@ -257,15 +258,14 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
         ));
     }
     let mut requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
-    let implicit = match (is_paddock_repo(repo), args.opt("no-gpu").is_some()) {
-        (true, false) => requires.insert(PADDOCK_CAPABILITY.to_owned()),
-        (false, true) => {
-            return Err(Fail::Usage(format!(
-                "--no-gpu is for {PADDOCK_REPO} tasks only"
-            )));
-        }
-        _ => false,
-    };
+    let no_gpu = args.opt("no-gpu").is_some();
+    if no_gpu && !is_paddock_repo(repo) {
+        return Err(Fail::Usage(format!(
+            "--no-gpu is for {PADDOCK_OWNER}/{PADDOCK_NAME} tasks only"
+        )));
+    }
+    let implicit =
+        is_paddock_repo(repo) && !no_gpu && requires.insert(PADDOCK_CAPABILITY.to_owned());
     if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
         return Err(Fail::Usage(format!(
             "--requires {bad:?} is not a capability name (a-z, 0-9 and -, from a letter, at most 32)"
@@ -274,7 +274,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     if requires.len() > MAX_REQUIRES {
         return Err(Fail::Usage(if implicit {
             format!(
-                "at most {MAX_REQUIRES} --requires, {PADDOCK_CAPABILITY} included: a {PADDOCK_REPO} task requires it unless --no-gpu"
+                "at most {MAX_REQUIRES} --requires, {PADDOCK_CAPABILITY} included: a {PADDOCK_OWNER}/{PADDOCK_NAME} task requires it unless --no-gpu"
             )
         } else {
             format!("at most {MAX_REQUIRES} --requires")
@@ -361,7 +361,6 @@ fn task_quota(args: &Args) -> Result<Option<exec_pool::quota::TaskQuota>, Fail> 
 /// What `submit_task` takes (`0028_requires.up.sql`): at most 8 names of `[a-z][a-z0-9-]{0,31}`.
 const MAX_REQUIRES: usize = 8;
 const PADDOCK_CAPABILITY: &str = "paddock";
-const PADDOCK_REPO: &str = "sammasak/paddock";
 const PADDOCK_OWNER: &str = "sammasak";
 const PADDOCK_NAME: &str = "paddock";
 
@@ -371,11 +370,16 @@ fn is_paddock_repo(url: &str) -> bool {
     })
 }
 
-fn queue_fail(repo: &str, e: QueueError) -> Fail {
+fn queue_fail(task: &TaskSpec, e: QueueError) -> Fail {
     match e {
-        QueueError::Unoffered(m) if is_paddock_repo(repo) => Fail::Refused(format!(
-            "{m}; a {PADDOCK_REPO} task requires {PADDOCK_CAPABILITY} (asus's Paddock slot) unless --no-gpu says it needs no GPU host"
-        )),
+        QueueError::Unoffered(m)
+            if is_paddock_repo(&task.source.repo)
+                && task.capabilities.contains(PADDOCK_CAPABILITY) =>
+        {
+            Fail::Refused(format!(
+                "{m}; a {PADDOCK_OWNER}/{PADDOCK_NAME} task requires {PADDOCK_CAPABILITY}, which only asus's pool slots offer, unless --no-gpu says it needs no GPU host"
+            ))
+        }
         e => Fail::Queue(e),
     }
 }
@@ -423,7 +427,7 @@ fn submit(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
     } else {
         store.submit_task(&task, priority)
     };
-    let (id, duplicate) = queued.map_err(|e| queue_fail(&task.source.repo, e))?;
+    let (id, duplicate) = queued.map_err(|e| queue_fail(&task, e))?;
     if duplicate {
         eprintln!("exec-pool: already submitted under its key; see exec-pool status {id}");
     }
@@ -1670,17 +1674,26 @@ mod tests {
     #[test]
     fn a_paddock_task_no_slot_offers_is_refused_naming_no_gpu() {
         let unoffered = || QueueError::Unoffered("no slot offers capability paddock".to_owned());
-        match queue_fail("https://github.com/sammasak/paddock", unoffered()) {
+        match queue_fail(&spec(&paddock(&[])).unwrap(), unoffered()) {
             Fail::Refused(m) => {
                 assert!(m.starts_with("no slot offers capability paddock; "), "{m}");
                 assert!(m.contains("--no-gpu"), "{m}");
             }
             _ => panic!("not refused"),
         }
-        assert!(matches!(
-            queue_fail("https://github.com/sammasak/nixos-config", unoffered()),
-            Fail::Queue(QueueError::Unoffered(_))
-        ));
+        for task in [
+            spec(&BASE).unwrap(),
+            spec(&paddock(&["--no-gpu", "--requires", "github"])).unwrap(),
+        ] {
+            assert!(
+                matches!(
+                    queue_fail(&task, unoffered()),
+                    Fail::Queue(QueueError::Unoffered(_))
+                ),
+                "{}",
+                task.source.repo
+            );
+        }
     }
 
     #[test]

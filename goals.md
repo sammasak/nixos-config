@@ -274,10 +274,13 @@ check, not a longer gate.
 
 ## Hosts and deploys
 
-Placement by role (owner, 7 Dec, #1215): acer = hosted sessions; msi = builds and checks with no model (#1208; until
-it lands msi's four slots still take claude); asus = Paddock and Pi agents (#1209, #1210): once #1221's slot reserved for
-sammasak/paddock is live, a paddock task queues for it while asus is off (`exec-pool` requires it unless `--no-gpu`;
-until then such a task is refused); lenovo at night. Paddock is its own track with its own slot, not ranked under nixos-config work. A deploy of asus can restart
+Placement by role (owner, 7 Dec, #1215): acer = hosted sessions; msi = builds and checks with no model; asus =
+Paddock and Pi agents; lenovo at night. Until #1208 is live, msi's four slots still take claude. Paddock is its own
+track with its own slot, not ranked under nixos-config work: `exec-pool` makes a sammasak/paddock task require
+`paddock` unless `--no-gpu`. Once #1221's slot reserved for it is live, such a task queues for it while asus is off,
+as long as asus was seen in the last 4 days; until then it is refused.
+
+A deploy of asus can restart
 `paddock.service` and resets the GPU power limit: none while the agent `paddock` measures. `paddock.service` answers
 only acer, so it is checked from acer or on asus itself.
 

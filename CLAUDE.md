@@ -123,9 +123,10 @@ runbook `~/knowledge/homelab/runbooks/naked-pi-rf-lab.md`).
 `host` variable at the top of the Justfile does that mapping, so `switch`, `build`, `diff` and `audit-candidate` need
 the argument only when targeting another machine; `deploy`, `dry-activate` and `checks` always need it.
 
-Host roles (owner, 7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model (#1208);
-asus = Paddock and Pi agents (#1209, #1210). A sammasak/paddock pool task needs asus's Paddock slot (#1221) unless
-`--no-gpu` (`docs/records/execution-pool-contract.md`, Submitting).
+Host roles set by the owner (7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model
+(#1208; until it is live msi's slots still take claude); asus = Paddock and Pi agents (#1209, #1210). `exec-pool`
+makes a sammasak/paddock pool task require `paddock`, which only asus's slots offer once #1221 is live (refused until
+then), unless `--no-gpu` (`docs/records/execution-pool-contract.md`, Submitting).
 
 ## Architecture
 
