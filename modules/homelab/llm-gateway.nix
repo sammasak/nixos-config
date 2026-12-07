@@ -184,6 +184,7 @@ in
       } need provider (a declared one), id, tier, cost_class (free, prepaid-capped, trial-credit, paid or unknown), enabled and context_window; an enabled one must be free, or prepaid-capped on a provider with billing.";
     }
   ]
+  ++ import ./llm-gateway-pi-lane.nix catalog.projects
   ++ import ./llm-gateway-asus.nix { inherit lib; } {
     base = builtins.readFile ./llm-gateway.toml;
     fragment = asusText;

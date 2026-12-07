@@ -67,6 +67,18 @@ WebUI and factum. Pi authenticates with its project key `llm_gateway_pi_key`
 (above). Adding or rotating a provider key is a gateway change: edit that
 SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
 
+The pool's Pi slots on asus (the Pi lane, #1209) sign with another project,
+`pi-lane` (`sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"` in
+`hosts/asus-b460m/configuration.nix`). Its `[projects.pi-lane]` in
+`modules/homelab/llm-gateway.toml` is `priority = "batch"`, `tiers = [3]`,
+`models = ["local"]`, so the gateway, not the prompt, keeps the lane on local
+models behind interactive callers; `llm-gateway.nix` asserts those three values
+(`modules/homelab/llm-gateway-pi-lane.nix`, seeded by the `llm-gateway-pi-lane`
+check). Its key is an owner step (#1211): a `pi-lane` entry in the gateway's
+`project-keys.toml`, which lands with the section (a section without a key
+stops the gateway), and the asus key file, without which asus's Pi slots fail
+evaluation.
+
 `secrets/claude/llm-cloud.yaml` now holds only factum's keys: its direct
 benchmark arms and `llm_gateway_factum_key`. It is encrypted to the personal key
 alone, so no host decrypts it at activation. The Pi-only entries

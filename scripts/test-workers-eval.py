@@ -1499,6 +1499,8 @@ POOL_CASES = [(name, without_msi_pool(case), want) for name, case, want in [
     ("a slot's name retired", '{ homelab.execPool = { enable = true; slots = 1; }; services.devEnvironments.retired = [ "pool1" ]; }', "pool1 is a pool slot's name"),
     ("light agents without light slots", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "claude" ]; light.agents = [ "claude" ]; }; }', "light.agents: needs light.slots > 0"),
     ("pi on a host without the Pi key", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; }', "signed with the sops secret llm_gateway_pi_key"),
+    ("pi on a host without the key it names", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"; }',
+     "signed with the sops secret llm_gateway_pi_lane_key (sam.workers.piGatewayKey)"),
 ]]
 # acer (a pi host, the gateway's own) with every agent: one proxy route each, placeholders in the guest, no credential bound
 POOL_ALL = r"""
@@ -1516,6 +1518,22 @@ in {
   codexUrl = builtins.head (builtins.match ".*(base_url = [^\n]*).*" g.environment.etc."codex/config.toml".text);
   pi = builtins.any (p: (p.pname or "") == "pi-coding-agent") g.home-manager.users.lukas.home.packages;
   creds = c.systemd.services.dev-env-egress.serviceConfig.LoadCredential;
+}
+"""
+POOL_LANE = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  c = (flake.nixosConfigurations.acer-swift.extendModules { modules = [ {
+    homelab.execPool.agents = [ "pi" ];
+    sam.workers.piGatewayKey = "llm_gateway_pi_lane_key";
+    sops.secrets.llm_gateway_pi_lane_key = { sopsFile = %(root)s + "/secrets/claude/llm-gateway.yaml"; key = "llm_gateway_pi_key"; };
+  } ]; }).config;
+in {
+  failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+  creds = c.systemd.services.dev-env-egress.serviceConfig.LoadCredential;
+  site = c.services.devEnvironments.egress.llm-gateway.site { };
+  asus = flake.nixosConfigurations.asus-b460m.config.sam.workers.piGatewayKey;
+  default = flake.nixosConfigurations.acer-swift.config.sam.workers.piGatewayKey;
 }
 """
 POOL_TYPED = [(name, without_msi_pool(case), want) for name, case, want in [
@@ -1583,6 +1601,12 @@ def check_pool_compat():
           and a.get("codexKey") == "held-by-the-host" and a.get("codexUrl") == 'base_url = "http://127.0.0.1:4103/v1"' and a.get("pi") is True
           and "llm_gateway_pi_key:/run/secrets/llm_gateway_pi_key" in a.get("creds", []) and not any("codex" in c for c in a.get("creds", [])),
           f"homelab.execPool.agents = [ \"claude\" \"codex\" \"pi\" ] on acer: pool1 gets the anthropic, github, openai, llm-gateway and OTLP proxies and the monitoring ones (homelab.execPool.monitoring), Codex and Pi pointed at them with placeholders, the keys only in the proxy's credentials and Codex's login in none ({a.get('error') or {**a, 'leaked': leaked} })")
+    out = run_eval(POOL_LANE % {"root": json.dumps(ROOT)})
+    a = json.loads(out.stdout) if out.returncode == 0 else {"error": out.stderr.strip()[-600:]}
+    check(a.get("failing") == [] and a.get("asus") == "llm_gateway_pi_lane_key" and a.get("default") == "llm_gateway_pi_key"
+          and "llm_gateway_pi_lane_key:/run/secrets/llm_gateway_pi_lane_key" in a.get("creds", []) and not any(c.startswith("llm_gateway_pi_key:") for c in a.get("creds", []))
+          and "/llm_gateway_pi_lane_key}" in a.get("site", "") and "/llm_gateway_pi_key}" not in a.get("site", ""),
+          f"sam.workers.piGatewayKey: asus names the pi-lane key and every other host the Pi key; set, the pi proxy loads and signs with that secret alone ({a.get('error') or a})")
     # POOL_CASES were prefetched; a whole msi per type error, one at a time
     outs = [run_eval(fleet(c[1])) for c in POOL_CASES]
     typed = [subprocess.run(["nix", "eval", "--impure", "--json", "--expr", POOL_THROW % {"root": json.dumps(ROOT), "case": c[1]}], capture_output=True, text=True)
