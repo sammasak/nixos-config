@@ -4540,12 +4540,11 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
             .map(|l| l.rsplit_once(' ').map_or(l, |(k, _)| k).to_owned())
             .collect()
     };
-    let value = |m: &str, prefix: &str| -> f64 {
+    let value = |m: &str, prefix: &str| -> String {
         m.lines()
             .find(|l| l.starts_with(prefix))
             .and_then(|l| l.rsplit_once(' '))
-            .map(|(_, v)| v.parse().unwrap())
-            .unwrap_or_else(|| panic!("no {prefix} in {m}"))
+            .map_or_else(|| panic!("no {prefix} in {m}"), |(_, v)| v.to_owned())
     };
     let queued = owner.metrics().unwrap();
     assert_eq!(
@@ -4560,7 +4559,12 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
         ],
         "a session the shipper does not hold has empty ship labels"
     );
-    assert!(value(&queued, "exec_pool_session_open_age_seconds{") >= 0.0);
+    assert!(
+        value(&queued, "exec_pool_session_open_age_seconds{")
+            .parse::<f64>()
+            .unwrap()
+            >= 0.0
+    );
     owner
         .ship_enrol(&id, "sammasak/nixos-config", Some(1226))
         .unwrap();
@@ -4584,14 +4588,14 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
             &parked,
             &format!("exec_pool_session_open_turns{{task=\"{id}\"}}")
         ),
-        1.0
+        "1"
     );
     assert_eq!(
         value(
             &parked,
             &format!("exec_pool_session_open_sends{{task=\"{id}\"}}")
         ),
-        1.0
+        "1"
     );
     assert!(
         parked.contains(&format!(
