@@ -552,6 +552,8 @@ let
         yq-go
         fish
         bash
+        git
+        libfaketime
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-coordinator-wiring.py

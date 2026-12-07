@@ -2,9 +2,12 @@ import json
 import os
 import pathlib
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 
 import gate_probe
@@ -280,14 +283,20 @@ def main():
     act_dirs = re.findall(r"/nix/store/[a-z0-9]+-coordinator-act/bin", script)
     check(act_dirs != [] and "coordinator-prompt" not in script, "coordinator-act is on the wake-up script's PATH, coordinator-prompt is gone")
     act = pathlib.Path(act_dirs[0], "coordinator-act").read_text()
-    check("pool:start|pool:send|pool:submit|gh:label|gh:comment) ;;" in act and commands(act).count("--option") == OPTS.count("--option") and OPTS in act
+    check("pool:start|pool:send|pool:submit|gh:label|gh:comment|deploy:host) ;;" in act and commands(act).count("--option") == OPTS.count("--option") and OPTS in act
           and "coord:spawn" not in act and '[ "$#" -eq 2 ]' in act and " 9>&-" in act.split("exec devenv")[1],
-          "coordinator-act takes exactly one of pool:start, pool:send, pool:submit, gh:label, gh:comment plus one input object (never coord:spawn), the only --option flags the host's fixed ones, lock fd closed")
+          "coordinator-act takes exactly one of pool:start, pool:send, pool:submit, gh:label, gh:comment, deploy:host plus one input object (never coord:spawn), the only --option flags the host's fixed ones, lock fd closed")
     check("Task does not exist: coord:changed" in script, "a checkout without the task is skipped, not failed")
     check("coordinator-read coord:brief prints the Markdown brief" in script and "/.local/state/coordinator/brief/latest.json, readable with Read" in script,
           "the wake prompt tells the session that coordinator-read coord:brief prints the Markdown and where the JSON record is")
     behaviour_checks(pathlib.Path(wakeup, "bin/coordinator-wakeup"), pathlib.Path(wrapper_dirs[0], "coordinator-read"),
                      pathlib.Path(act_dirs[0], "coordinator-act"), pool)
+    deployers = re.findall(r"/nix/store/[a-z0-9]+-deploy-approved/bin/deploy-approved", act)
+    check(len(set(deployers)) == 1 and 'deploy:host) ;;' in act and '[ "$task" != deploy:host ] || exec ' + deployers[0] + ' start "$input" 9>&-' in act
+          and act.index("deploy:host ] || exec") < act.index("exec devenv"),
+          "coordinator-act routes deploy:host to deploy-approved start with the checked object, before devenv and lock fd closed")
+    check("deploy:host takes {\"issue\":N,\"host\":HOST,\"sha\":SHA} for one host on the deploy-hosts: line" in script, "the wake prompt names deploy:host and its input")
+    deploy_checks(pathlib.Path(deployers[0]), pathlib.Path(act_dirs[0], "coordinator-act"))
 
 
 def behaviour_checks(script_path, read_path, act_path, pool):
@@ -449,5 +458,249 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         if not pathlib.Path("/run/secrets/claude_oauth_token").exists():
             r = run({"FAKE_CHANGES": '[{"line":"new host/w:p2 - claude idle seq 1"}]'})
             check(r.returncode == 1 and "no Claude credential" in r.stdout, "without any credential no session is started and the run fails loudly")
+
+def deploy_checks(deployer, act_path):
+    """deploy-approved against a local origin, a fake Justfile and fake gh, ssh, nix and systemd-run, its clock set by
+    faketime (TZ=UTC): what it refuses, what it runs and the one comment it posts per host."""
+    faketime = shutil.which("faketime")
+    check(faketime is not None, "faketime is on PATH for the clock-dependent cases")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        fakes, state = tmp / "bin", tmp / "state"
+        fakes.mkdir(); state.mkdir()
+        (fakes / "gh").write_text(
+            "#!/bin/sh\n"
+            'echo "gh $*" >> "$T/calls.log"\n'
+            '[ -z "${FAKE_GH_FAIL:-}" ] || exit 1\n'
+            'case "$2" in */comments) f=${4#body=@}; { cat "$f"; echo "=====" ; } >> "$T/comments.log"; echo "{}";;\n'
+            '  graphql) printf \'%s\' "$FAKE_ISSUE"; exit "${FAKE_GH_RC:-0}";; *) exit 9;; esac\n')
+        (fakes / "ssh").write_text(
+            "#!/bin/sh\n"
+            'echo "ssh $*" >> "$T/calls.log"\n'
+            '[ -z "${FAKE_SSH_DOWN:-}" ] || exit 255\n'
+            'case "$*" in *list-units*) printf \'%s\' "${FAKE_BUSY:-}";; esac\n')
+        (fakes / "nix").write_text('#!/bin/sh\necho "nix $*" >> "$T/calls.log"\n[ -z "${FAKE_NIX_FAIL:-}" ] || exit 1\n'
+                                   'h=${3#.#deploy.nodes.}; h=${h%.hostname}; [ -z "${FAKE_ALIAS:-}" ] || h=$h.lan; printf %s "$h"\n')
+        (fakes / "systemd-run").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$T/systemd-run.args"\nexit "${FAKE_RUN_RC:-0}"\n')
+        (fakes / "devenv").write_text('#!/bin/sh\necho "devenv $*" >> "$T/calls.log"\n')
+        for f in fakes.iterdir():
+            f.chmod(0o755)
+
+        def git(*a, cwd=tmp, date=None):
+            e = dict(os.environ, GIT_COMMITTER_DATE=date, GIT_AUTHOR_DATE=date) if date else None
+            return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True, env=e).stdout.strip()
+        origin, work = tmp / "origin.git", tmp / "work"
+        git("init", "-q", "--bare", "-b", "main", str(origin))
+        git("init", "-q", "-b", "main", str(work))
+        (work / "scripts").mkdir()
+        (work / "scripts" / "hosts-table.sh").write_text('#!/bin/sh\ncase "$2" in black-pi|msi-ms7758|asus-b460m) exit 0;; esac\nexit 1\n')
+        (work / "scripts" / "hosts-table.sh").chmod(0o755)
+        (work / "Justfile").write_text(
+            "deploy HOST:\n"
+            "    @echo \"deploy: fake {{HOST}} ungated=${DEPLOY_UNGATED:-unset}\"\n"
+            "    @echo 'post-deploy: system running, `fenced` line'\n"
+            "    @echo noise\n"
+            "    @sleep ${FAKE_DEPLOY_SLEEP:-0}\n"
+            "    @exit ${FAKE_DEPLOY_RC:-0}\n")
+        ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        git("add", ".", cwd=work); git(*ident, "commit", "-qm", "base", cwd=work, date="2026-12-07T08:00:00Z")
+        sha = git("rev-parse", "HEAD", cwd=work)
+        (work / "later").write_text("y"); git("add", "later", cwd=work)
+        git(*ident, "commit", "-qm", "later", cwd=work, date="2026-12-07T09:30:00Z")
+        sha2 = git("rev-parse", "HEAD", cwd=work)
+        git("push", "-q", str(origin), "main", cwd=work)
+        git("checkout", "-qb", "side", sha, cwd=work); (work / "x").write_text("x"); git("add", "x", cwd=work)
+        git(*ident, "commit", "-qm", "side", cwd=work, date="2026-12-07T08:30:00Z"); git("push", "-q", str(origin), "side", cwd=work)
+        side = git("rev-parse", "HEAD", cwd=work)
+        checkout = state / "deploy-approved" / "nixos-config"
+        checkout.parent.mkdir(parents=True)
+        git("clone", "-q", str(origin), str(checkout))
+
+        def issue(labels=("approved", "needs-live"), approved="2026-12-07T09:00:00Z", edited=None, by="sammasak", relabel=(),
+                  body="Deploy main.\r\ndeploy-hosts: black-pi msi-ms7758, asus-b460m\r\nRun it from lenovo; do not deploy acer-swift.", **over):
+            d = {"state": "OPEN", "author": {"login": "sammasak"}, "body": body, "createdAt": "2026-12-06T12:00:00Z", "lastEditedAt": edited,
+                 "labels": {"nodes": [{"name": n} for n in labels]},
+                 "reactions": {"nodes": [{"createdAt": approved, "user": {"login": by}}] if approved else []},
+                 "timelineItems": {"nodes": [{"createdAt": "2026-12-06T12:01:00Z", "label": {"name": "needs-live"}},
+                                             {"createdAt": "2026-12-06T12:02:00Z", "label": {"name": "approved"}}, {}]
+                                   + [{"createdAt": t, "label": {"name": n}} for n, t in relabel]}}
+            d.update(over)
+            return json.dumps({"data": {"repository": {"issue": d}}})
+
+        env = {"PATH": f"{fakes}:/run/current-system/sw/bin", "HOME": str(tmp), "XDG_STATE_HOME": str(state), "T": str(tmp),
+               "TZ": "UTC", "FAKE_ISSUE": issue()}
+        done = state / "deploy-approved" / "done"
+
+        def fresh():
+            for f in ("calls.log", "comments.log", "systemd-run.args"):
+                (tmp / f).unlink(missing_ok=True)
+
+        def calls():
+            return (tmp / "calls.log").read_text() if (tmp / "calls.log").exists() else ""
+
+        def comments():
+            return (tmp / "comments.log").read_text() if (tmp / "comments.log").exists() else ""
+
+        def start(inp, at="2026-12-07 10:00:00", **e):
+            fresh()
+            return subprocess.run([faketime, at, str(deployer), "start", inp], env=dict(env, **e), capture_output=True, text=True)
+
+        def run(host="black-pi", at="2026-12-07 10:00:00", rev=None, **e):
+            fresh()
+            return subprocess.run([faketime, at, str(deployer), "run", "1219", host, rev or sha],
+                                  env=dict(env, **e), capture_output=True, text=True)
+
+        good = json.dumps({"issue": 1219, "host": "black-pi", "sha": sha})
+        r = start(good)
+        args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
+        check(r.returncode == 0 and json.loads(r.stdout)["unit"] == "deploy-approved-black-pi"
+              and args[:4] == ["--user", "--unit=deploy-approved-black-pi", "--collect", "--quiet"] and "TimeoutStopSec=300" in args
+              and "--setenv=PATH=/run/current-system/sw/bin:/etc/profiles/per-user/lukas/bin" in args and f"--setenv=XDG_STATE_HOME={state}" in args
+              and args[-5:] == [str(deployer.resolve()), "run", "1219", "black-pi", sha] and "ssh" not in calls() and comments() == ""
+              and "gh api graphql" in calls(),
+              f"start reads the issue over GraphQL, then hands run ISSUE HOST SHA to a transient user unit, posting nothing (rc {r.returncode}, {r.stderr.strip()}, {args})")
+        shapes = ["{}", '{"issue":"1219","host":"black-pi","sha":"%s"}' % sha, '{"issue":1219,"host":"black-pi","sha":"%s","x":1}' % sha,
+                  '{"issue":1219,"host":"black-pi","sha":"%s"}' % sha.upper(), '{"issue":1219,"host":"black-pi","sha":"%s"}' % sha[:39],
+                  '{"issue":1219,"host":"black-pi\\n","sha":"%s"}' % sha, '{"issue":0,"host":"black-pi","sha":"%s"}' % sha,
+                  '{"issue":1000000000,"host":"black-pi","sha":"%s"}' % sha, '{"issue":1.5,"host":"black-pi","sha":"%s"}' % sha,
+                  '{"issue":1219,"host":"","sha":"%s"}' % sha, '{"issue":1219,"host":"-x","sha":"%s"}' % sha, "[1]", "not json", ""]
+        for inp in shapes:
+            r = start(inp)
+            check(r.returncode == 3 and calls() == "" and not (tmp / "systemd-run.args").exists(),
+                  f"start refuses the input {inp!r} before any gh call or unit (rc {r.returncode})")
+        r = start('{"issue":999999999,"host":"a","sha":"%s"}' % sha, FAKE_ISSUE=issue(body="deploy-hosts: a"))
+        check(r.returncode == 0, f"the largest issue number and a one-letter host are accepted (rc {r.returncode}, {r.stderr.strip()})")
+        r = start('{"issue":1219.0,"host":"black-pi","sha":"%s"}' % sha)
+        args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
+        check(r.returncode == 0 and args[-3:-1] == ["1219", "black-pi"], f"an integral float issue (1219.0) is passed on as 1219 ({args[-3:]})")
+        for argv in (["0", "black-pi", sha], ["1219", "Black-pi", sha], ["1219", "black-pi", sha[:39]], ["1219.0", "black-pi", sha], ["1219", "black-pi"]):
+            fresh()
+            r = subprocess.run([str(deployer), "run", *argv], env=env, capture_output=True, text=True)
+            check(r.returncode == 3 and calls() == "" and comments() == "", f"run refuses the arguments {argv} before any call")
+        r = subprocess.run([str(deployer), "start", good, "extra"], env=env, capture_output=True, text=True)
+        check(r.returncode == 3, "a third argument is refused")
+        nothing = json.dumps({"data": {"repository": {"issue": None}}})
+        for why, iss in (("no needs-live", issue(("approved",))), ("no approved", issue(("needs-live",))),
+                         ("blocked", issue(("approved", "needs-live", "blocked"))),
+                         ("needs-decision", issue(("approved", "needs-live", "needs-decision"))),
+                         ("closed", issue(state="CLOSED")), ("not an issue", nothing),
+                         ("whose hold was added after the thumbs-up", issue(relabel=(("blocked", "2026-12-07T09:10:00Z"),))),
+                         ("re-labelled approved after the thumbs-up", issue(relabel=(("approved", "2026-12-07T09:10:00Z"),))),
+                         ("someone else's", issue(author={"login": "mallory"})),
+                         ("without a deploy-hosts: line naming the host, though the text names it", issue(body="deploy black-pi now")),
+                         ("naming only a longer word", issue(body="deploy-hosts: black-pix")),
+                         ("not approved with a thumbs-up", issue(approved=None)),
+                         ("thumbs-up only from someone else", issue(by="mallory")),
+                         ("edited after the thumbs-up", issue(edited="2026-12-07T09:05:00Z")),
+                         ("approved more than 24 h ago", issue(approved="2026-12-06T09:59:00Z"))):
+            r = start(good, FAKE_ISSUE=iss)
+            check(r.returncode == 3 and "refused" in r.stderr and not (tmp / "systemd-run.args").exists() and comments() == "",
+                  f"start refuses an issue {why}, starts nothing and posts nothing ({r.stderr.strip()[:160]})")
+        for host in ("lenovo", "acer-swift"):
+            r = start(json.dumps({"issue": 1219, "host": host, "sha": sha}))
+            check(r.returncode == 3 and "deploy-hosts" in r.stderr, f"{host}, named in the text but not on the deploy-hosts: line, is refused")
+        r = start(good, FAKE_ISSUE=issue(relabel=(("agent:pool-running", "2026-12-07T09:10:00Z"),)))
+        check(r.returncode == 0, "another label changed after the thumbs-up does not void it")
+        r = start(good, FAKE_ISSUE='{"data":{"repository":{"issue":null}},"errors":[{"type":"NOT_FOUND"}]}', FAKE_GH_RC="1")
+        check(r.returncode == 2 and not (tmp / "systemd-run.args").exists(), "a PR number (GraphQL NOT_FOUND, gh exit 1) is a read failure (2), never a start")
+        r = start(good, FAKE_ISSUE=issue(edited="2026-12-07T08:55:00Z"))
+        check(r.returncode == 0, "a body edited before the thumbs-up is accepted")
+        r = start(good, FAKE_GH_FAIL="1")
+        check(r.returncode == 2 and not (tmp / "systemd-run.args").exists(), "an unreadable issue is a failure (2), never a start")
+        r = start(good, FAKE_RUN_RC="1")
+        check(r.returncode == 2 and "could not start" in r.stderr, "a unit that cannot start (one for the host already runs) is a failure")
+
+        r = run(DEPLOY_UNGATED="1")
+        c = comments()
+        check(r.returncode == 0 and "Deploy of `black-pi` at `%s`: **ok**" % sha in c and "deploy: fake black-pi ungated=unset" in c
+              and "(bounded to 480 min)" in c and "post-deploy: system running, 'fenced' line" in c and "noise" not in c and c.count("=====") == 1
+              and "-- deploy-approved on lenovo (automated; not the owner)" in c and (done / "1219-black-pi").read_text().strip() == sha
+              and git("rev-parse", "HEAD", cwd=checkout) == sha and calls().count("gh api graphql") == 2,
+              f"run checks the approval twice, checks out main as approved, deploys with DEPLOY_UNGATED unset within 8 h and posts one comment (rc {r.returncode}, {r.stderr.strip()[:200]}, {c[:300]!r})")
+        check("ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@black-pi true" in calls()
+              and "list-units --plain --no-legend --state=active,activating,deactivating 'exec-pool-exec@*'" in calls(),
+              "run asks the target over ssh whether it answers and whether a pool slot runs a turn")
+        r = run()
+        check(r.returncode == 3 and "deployed under" in comments() and "Nothing was deployed" in comments() and comments().count("=====") == 1,
+              "a second run under the same issue for the same host is refused, in one comment")
+        (done / "1219-black-pi").unlink()
+        r = run(rev=sha2)
+        check(r.returncode == 3 and f"which is {sha}" in comments(), "main merged after the approval is refused, naming the approved sha")
+        r = run(rev=side)
+        check(r.returncode == 3 and "as it stood at the owner's approval" in comments(), "a sha off origin/main is refused")
+        r = run(at="2026-12-07 10:00:00", rev=sha2, FAKE_ISSUE=issue(approved="2026-12-07T09:45:00Z"))
+        check(r.returncode == 0 and "**ok**" in comments(), f"a later approval covers the later main ({r.stderr.strip()[:160]})")
+        (done / "1219-black-pi").unlink()
+        r = run(FAKE_DEPLOY_RC="4")
+        c = comments()
+        check(r.returncode == 4 and "**failed (exit 4)**" in c and "noise" in c and not (done / "1219-black-pi").exists() and c.count("=====") == 1,
+              "a failed deploy is posted once with its exit and log tail, and leaves no done record")
+        for at, why in (("2026-12-12 10:00:00", "on a Saturday"), ("2026-12-07 07:00:00", "before 08:30"),
+                        ("2026-12-07 19:01:00", "within 2 h of 21:00"), ("2026-12-07 22:00:00", "after 21:00")):
+            for host in ("msi-ms7758", "asus-b460m"):
+                r = run(host, at, rev=sha2, FAKE_ISSUE=issue(approved="2026-12-07T09:45:00Z" if at.startswith("2026-12-07") else at[:10] + "T06:00:00Z"))
+                check(r.returncode == 3 and "is outside the power window" in comments() and "ssh" not in calls() and "deploy: fake" not in comments(),
+                      f"{host} is refused {why}, without ssh or a deploy ({r.stderr.strip()[:120]})")
+        r = run("msi-ms7758", "2026-12-12 10:00:00", rev=sha2, FAKE_ALIAS="1", FAKE_ISSUE=issue(approved="2026-12-12T06:00:00Z"))
+        check(r.returncode == 3 and "is outside the power window" in comments() and "ssh" not in calls(),
+              f"a windowed host whose deploy hostname is an alias (msi-ms7758.lan) still gets its window, by flake attribute ({r.stderr.strip()[:120]})")
+        r = run("msi-ms7758", "2026-12-07 10:00:00")
+        check(r.returncode == 0 and "**ok**" in comments() and "(bounded to 480 min)" in comments(), f"msi-ms7758 is deployed inside its window ({r.stderr.strip()[:160]})")
+        (done / "1219-msi-ms7758").unlink()
+        r = run("msi-ms7758", "2026-12-07 08:15:00", TZ="CET-1")
+        check(r.returncode == 3 and "is outside the power window" in comments(), f"outside UTC (TZ=CET-1) 08:15 local is still before the window ({r.stderr.strip()[:160]})")
+        r = run("msi-ms7758", "2026-12-07 08:45:00", TZ="CET-1")
+        check(r.returncode == 0 and "**ok**" in comments(), f"outside UTC (TZ=CET-1) 08:45 local is inside the window ({r.stderr.strip()[:160]})")
+        r = run("asus-b460m", "2026-12-11 18:59:00", rev=sha2, FAKE_ISSUE=issue(approved="2026-12-11T06:00:00Z"))
+        check(r.returncode == 0 and "**ok**" in comments() and "(bounded to 106 min)" in comments(),
+              f"asus-b460m on a Friday 2 h 1 min before 21:00 is deployed, bounded to end 15 min before the power-off ({r.stderr.strip()[:160]})")
+        fresh()
+        p = subprocess.Popen([faketime, "2026-12-07 10:00:00", str(deployer), "run", "1219", "black-pi", sha], env=dict(env, FAKE_DEPLOY_SLEEP="30"),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        fresh_wait = time.monotonic() + 60
+        while time.monotonic() < fresh_wait and not list((state / "deploy-approved").glob("black-pi-*.log")):
+            time.sleep(0.2)
+        time.sleep(1)
+        os.killpg(p.pid, signal.SIGTERM)
+        p.communicate(timeout=60)
+        posted_by = time.monotonic() + 60
+        while time.monotonic() < posted_by and "=====" not in comments():
+            time.sleep(0.2)
+        time.sleep(1)
+        c = comments()
+        check(c.count("=====") == 1 and "did not finish: the deploy (log" in c and "ended with exit 143" in c
+              and "whether it activated is unknown" in c and not (done / "1219-black-pi").exists(),
+              f"a TERM during the deploy (a unit stop) posts one 'did not finish' comment with exit 143 ({c[:200]!r})")
+        for f in (state / "deploy-approved").glob("black-pi-*.log"):
+            f.unlink()
+        r = run("black-pi", FAKE_SSH_DOWN="1")
+        check(r.returncode == 3 and "asleep or unreachable" in comments() and "list-units" not in calls() and "deploy: fake" not in comments(),
+              "a host that does not answer ssh is refused, not woken")
+        r = run("black-pi", FAKE_BUSY="exec-pool-exec@pool1.service loaded active running x\n")
+        check(r.returncode == 3 and "exec-pool-exec@pool1.service" in comments() and "deploy: fake" not in comments(),
+              "a host running a pool session turn is refused, the unit named")
+        r = run("acer-swift", FAKE_ISSUE=issue(body="deploy-hosts: acer-swift"))
+        check(r.returncode == 3 and "not a deploy node" in comments(), "a host the hosts table lacks is refused")
+        (checkout / "stray").write_text("x")
+        r = run("black-pi")
+        check(r.returncode == 3 and "is dirty" in comments() and "deploy: fake" not in comments(), "a dirty deploy checkout (an untracked file) is refused")
+        (checkout / "stray").unlink()
+        r = run("black-pi", FAKE_NIX_FAIL="1")
+        check(r.returncode == 2 and "did not finish: the target's evaluation ended with exit 2 (could not evaluate the hostname of black-pi)" in comments()
+              and comments().count("=====") == 1, "a failure after start (the hostname's evaluation) is posted on the issue, once")
+        good_origin = git("remote", "get-url", "origin", cwd=checkout)
+        git("remote", "set-url", "origin", str(tmp / "gone.git"), cwd=checkout)
+        r = run("black-pi")
+        check(r.returncode == 2 and "the checkout ended with exit 2 (git fetch origin failed)" in comments(), "a failed fetch is posted on the issue")
+        git("remote", "set-url", "origin", good_origin, cwd=checkout)
+        r = run("black-pi", FAKE_ISSUE=issue(("needs-live",)))
+        check(r.returncode == 3 and "does not carry both" in comments() and "deploy: fake" not in comments(), "run checks the label again before it deploys")
+        r = run("black-pi", FAKE_GH_FAIL="1")
+        check(r.returncode == 2 and comments() == "", "run fails (2) without a deploy when GitHub cannot be read, and cannot post either")
+        r = subprocess.run([faketime, "2026-12-07 10:00:00", str(act_path), "deploy:host", good], env=env, capture_output=True, text=True)
+        check(r.returncode == 0 and "devenv" not in calls() and (tmp / "systemd-run.args").exists(),
+              f"coordinator-act deploy:host reaches deploy-approved start, never devenv ({r.stderr.strip()[:160]})")
+        r = subprocess.run([str(act_path), "deploy:host", '{"issue":1219}'], env=env, capture_output=True, text=True)
+        check(r.returncode == 3, "coordinator-act deploy:host passes deploy-approved's refusal of a short object through")
 
 main()

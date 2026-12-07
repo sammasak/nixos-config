@@ -34,13 +34,55 @@ pinned word for word by `scripts/test-coordinator-wiring.py`:
 | Allowed | Form | What it reaches |
 |---|---|---|
 | `coordinator-read` | `coordinator-read <task> ['<input-json>']` | `coord:brief` (prints `brief/latest.md`), `coord:changed` (never consuming), `gh:work`, `gh:repos`, `git:recent`, `harness:session-summary`, `work:status` (per-session pool state), `pool:status`, `pool:result`, `pool:wait` |
-| `coordinator-act` | `coordinator-act <task> '<input-json>'` | `pool:start`, `pool:send`, `pool:submit`, `gh:label`, `gh:comment`; one non-empty object, no other argument; `gh:comment` and `gh:label` only with `repo` under the owner's account (`sam.userConfig.git.userName/<repo>`); `coord:spawn`, `coord:handoff` and `herdr:message` are not reachable |
+| `coordinator-act` | `coordinator-act <task> '<input-json>'` | `pool:start`, `pool:send`, `pool:submit`, `gh:label`, `gh:comment`, and `deploy:host` (not a devenv task: [Approved deploys](#approved-deploys-deployhost)); one non-empty object, no other argument; `gh:comment` and `gh:label` only with `repo` under the owner's account (`sam.userConfig.git.userName/<repo>`); `coord:spawn`, `coord:handoff` and `herdr:message` are not reachable |
 | `cd` | into `~/claude-code-skills` | |
 | `Read` | the checkout and `~/.local/state/coordinator/` | |
 
 The unattended session acts under ROLE.md's Autonomy rule: no confirmation per dispatch (owner decision,
 sammasak/skills#28). A pool task cannot merge (the slots' GitHub proxy has no merge route), so a head graded 9 or
 more is reported as ready to merge, and the interactive coordinator session merges it.
+
+## Approved deploys (`deploy:host`)
+
+`coordinator-act deploy:host '{"issue":N,"host":HOST,"sha":SHA}'` runs `deploy-approved start`, which exists only in
+`coordinator-act`'s closure, so only on the coordinator host (lenovo), where `just deploy` works. No pool slot gets it, the
+deploy key or a route: a slot's capabilities are an enum without `deploy`, so `pool:start` with `requires: ["deploy"]` is
+refused as `capability_unoffered`. It writes no coordinator audit line: its record is the issue comment. `HOST` is a flake attribute, `SHA` 40 lower-case hex, `N` an issue of the owner's
+`nixos-config`; any other key or shape is refused (exit 3).
+
+**The owner's approval is a 👍 reaction on the issue, not a label.** The owner and every agent write to GitHub as one
+account, and a pool slot's GitHub site passes issue creation, issue edits and label writes, so a label proves nothing
+about who set it. A slot's site passes no `/reactions` route and, with `ownRefs`, no GraphQL
+(`modules/workers/default.nix`; `scripts/test-workers-eval.py` pins both), so a slot cannot approve. Agents that hold
+the owner's full token (the owner's own sessions) still can: the gate keeps pool slots out, not every agent. The issue
+names its hosts on a line `deploy-hosts: black-pi acer-swift` (space or comma separated); the text elsewhere does not count.
+
+Refused (exit 3) unless all hold, read through GitHub's GraphQL:
+
+- the issue is open, written by the owner, labelled `approved` and `needs-live` (routing for the coordinator), not
+  `blocked` or `needs-decision`, and `HOST` is on its `deploy-hosts:` line;
+- the owner's 👍 on it is newer than the body's last edit and than any add or removal of `approved`, `needs-live`,
+  `blocked` or `needs-decision` (such a change after it, by anyone, voids it until the owner reacts again), and at most
+  24 h old;
+- `HOST` was not deployed under this issue before (`~/.local/state/deploy-approved/done/<N>-<HOST>`): one approval,
+  one deploy per host; a failed deploy leaves no record and may be retried.
+
+Then it starts the transient user unit `deploy-approved-<HOST>` (a second one for the host is refused; 7G, no swap) and
+returns `{"outcome":"started",...}`. The unit runs `deploy-approved run N HOST SHA`, which waits up to 30 min for the
+deploy checkout `~/.local/state/deploy-approved/nixos-config` (its own clone, never `~/nixos-config`), checks the
+approval again, and refuses when the checkout is dirty, `SHA` is not `origin/main` as it stood at the 👍 (the last
+first-parent commit before it, so neither later merges nor an older commit; the refusal names the right sha), `HOST` is
+not in the hosts table, now is outside the host's `sam.fleet` power window (matched by flake attribute or deploy hostname, name or address) or within 2 h of its power-off (msi, asus),
+the target does not answer ssh (asleep: never woken), or an `exec-pool-exec@*` unit (a pool session turn) runs there.
+Otherwise it checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset, bounded to 8 h, or on a
+windowed host to 15 min before its power-off; it writes the done record on success.
+
+Every `run` ends in one comment on the issue: the result with the deploy and post-deploy check lines (the log tail too
+on a failure) and the log's path, a refusal with its reason, or, for any other exit (a failed fetch or evaluation, a
+stop or `TERM`), the stage it ended in and that whether it activated is unknown if that stage was the deploy. A stop gets 300 s (`TimeoutStopSec`) to post it. Only a
+`SIGKILL`, an OOM kill or lenovo going down leaves no comment: `journalctl --user -u deploy-approved-<HOST>`. Rollback:
+deploy-rs's magic rollback as for any `just deploy`. To withdraw an approval, remove the 👍: a label change also voids
+it, but anything writing as the owner can change labels back, and only the reaction is out of a slot's reach.
 
 ## Owner skills config
 
