@@ -14,81 +14,89 @@ let
     "suspend-then-hibernate.target"
   ];
   outsideNixpkgs = defs: lib.filter (d: !lib.hasPrefix "${modulesPath}/" d.file) defs;
-  edgesOutsideNixpkgs =
-    opt: edges:
+  entries =
+    v: if lib.isList v then lib.listToAttrs (lib.imap0 (i: lib.nameValuePair (toString i)) v) else v;
+  definedOutsideNixpkgs =
+    opt:
     lib.concatMap (
-      edge: lib.concatMap (d: d.value) (outsideNixpkgs opt.${edge}.definitionsWithLocations)
-    ) edges;
-  hooksSleep = edges: lib.any (t: lib.elem t sleepTargets) edges;
-  unitEdges = [
-    "wantedBy"
-    "requiredBy"
-    "upheldBy"
-  ];
-  hookedIn =
-    units: suffix:
-    lib.mapAttrsToList (name: _: name + suffix) (
-      lib.filterAttrs (_: lib.id) (
-        lib.modules.mapAttrsOfSubmodule (
-          _: { opt, ... }: hooksSleep (edgesOutsideNixpkgs opt unitEdges)
-        ) units
+      d:
+      lib.concatLists (
+        lib.mapAttrsToList (
+          key: value:
+          let
+            merged = lib.modules.mergeDefinitions (opt.loc ++ [ key ]) opt.type.nestedTypes.elemType [
+              {
+                inherit (d) file;
+                inherit value;
+              }
+            ];
+          in
+          lib.optional merged.isDefined {
+            inherit key;
+            value = merged.mergedValue;
+          }
+        ) (entries d.value)
       )
-    );
-  hookedUnits =
-    hookedIn options.systemd.units ""
-    ++ lib.concatMap (kind: hookedIn options.systemd."${kind}s" ".${kind}") [
+    ) (outsideNixpkgs opt.definitionsWithLocations);
+  hookedBy =
+    unit:
+    lib.concatMap (e: unit.${e} or [ ]) [
+      "wantedBy"
+      "requiredBy"
+      "upheldBy"
+    ];
+  hooking =
+    unit:
+    lib.concatMap (e: unit.${e} or [ ]) [
+      "wants"
+      "requires"
+      "upholds"
+    ];
+  hooksSleep =
+    u:
+    lib.any (t: lib.elem t sleepTargets) (hookedBy u.value)
+    || (lib.elem u.name sleepTargets && hooking u.value != [ ]);
+  named =
+    opt: nameOf:
+    map (e: {
+      name = nameOf e;
+      inherit (e) value;
+    }) (definedOutsideNixpkgs opt);
+  units =
+    named options.systemd.units (e: e.key)
+    ++ lib.concatMap (kind: named options.systemd."${kind}s" (e: "${e.key}.${kind}")) [
       "service"
       "socket"
       "timer"
       "path"
       "target"
       "slice"
+    ]
+    ++ lib.concatMap (opt: named opt (e: "the mount on ${e.value.where}")) [
+      options.systemd.mounts
+      options.systemd.automounts
     ];
-  edgeList =
-    v:
-    if lib.isList v then
-      v
-    else if v._type or null == "merge" then
-      lib.concatMap edgeList v.contents
-    else
-      edgeList (v.content or [ ]);
-  hookedMounts = map (m: if lib.isString m.where then m.where else "a computed path") (
-    lib.filter (m: hooksSleep (lib.concatMap (edge: edgeList (m.${edge} or [ ])) unitEdges)) (
-      lib.concatMap (d: d.value) (
-        outsideNixpkgs (
-          options.systemd.mounts.definitionsWithLocations
-          ++ options.systemd.automounts.definitionsWithLocations
-        )
+  linkedEtc = lib.filter (key: config.environment.etc.${key}.enable or false) (
+    lib.unique (
+      lib.concatMap (d: lib.attrNames d.value) (
+        outsideNixpkgs options.environment.etc.definitionsWithLocations
       )
     )
   );
-  hookingTargets = lib.attrNames (
-    lib.filterAttrs (name: edges: edges != [ ] && lib.elem "${name}.target" sleepTargets) (
-      lib.modules.mapAttrsOfSubmodule (
-        _:
-        { opt, ... }:
-        edgesOutsideNixpkgs opt [
-          "wants"
-          "requires"
-          "upholds"
-        ]
-      ) options.systemd.targets
-    )
-  );
-  sleepScripts =
-    lib.filter (n: n == "systemd/system-sleep" || lib.hasPrefix "systemd/system-sleep/" n)
-      (
-        lib.concatMap (d: lib.attrNames d.value) (
-          outsideNixpkgs options.environment.etc.definitionsWithLocations
-        )
-      );
+  sleepScripts = lib.filter (
+    key:
+    let
+      target = config.environment.etc.${key}.target;
+    in
+    target == "systemd/system-sleep" || lib.hasPrefix "systemd/system-sleep/" target
+  ) linkedEtc;
   resumeCommands = lib.filter (d: d.value != "") (
     outsideNixpkgs options.powerManagement.resumeCommands.definitionsWithLocations
   );
   dead =
-    hookedUnits
-    ++ map (where: "the mount on ${where}") hookedMounts
-    ++ map (name: "${name}.target") hookingTargets
+    map (u: u.name) (
+      lib.filter (u: hooksSleep u && config.systemd.units.${u.name}.enable or true) units
+    )
     ++ map (name: "environment.etc.${name}") sleepScripts
     ++ lib.optional (resumeCommands != [ ]) "powerManagement.resumeCommands";
 in
