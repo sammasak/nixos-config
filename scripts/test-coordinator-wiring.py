@@ -3,9 +3,11 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 
 import gate_probe
@@ -471,14 +473,14 @@ def deploy_checks(deployer, act_path):
             'echo "gh $*" >> "$T/calls.log"\n'
             '[ -z "${FAKE_GH_FAIL:-}" ] || exit 1\n'
             'case "$2" in */comments) f=${4#body=@}; { cat "$f"; echo "=====" ; } >> "$T/comments.log"; echo "{}";;\n'
-            '  graphql) printf \'%s\' "$FAKE_ISSUE";; *) exit 9;; esac\n')
+            '  graphql) printf \'%s\' "$FAKE_ISSUE"; exit "${FAKE_GH_RC:-0}";; *) exit 9;; esac\n')
         (fakes / "ssh").write_text(
             "#!/bin/sh\n"
             'echo "ssh $*" >> "$T/calls.log"\n'
             '[ -z "${FAKE_SSH_DOWN:-}" ] || exit 255\n'
             'case "$*" in *list-units*) printf \'%s\' "${FAKE_BUSY:-}";; esac\n')
         (fakes / "nix").write_text('#!/bin/sh\necho "nix $*" >> "$T/calls.log"\n[ -z "${FAKE_NIX_FAIL:-}" ] || exit 1\n'
-                                   'h=${3#.#deploy.nodes.}; printf %s "${h%.hostname}"\n')
+                                   'h=${3#.#deploy.nodes.}; h=${h%.hostname}; [ -z "${FAKE_ALIAS:-}" ] || h=$h.lan; printf %s "$h"\n')
         (fakes / "systemd-run").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$T/systemd-run.args"\nexit "${FAKE_RUN_RC:-0}"\n')
         (fakes / "devenv").write_text('#!/bin/sh\necho "devenv $*" >> "$T/calls.log"\n')
         for f in fakes.iterdir():
@@ -498,6 +500,7 @@ def deploy_checks(deployer, act_path):
             "    @echo \"deploy: fake {{HOST}} ungated=${DEPLOY_UNGATED:-unset}\"\n"
             "    @echo 'post-deploy: system running, `fenced` line'\n"
             "    @echo noise\n"
+            "    @sleep ${FAKE_DEPLOY_SLEEP:-0}\n"
             "    @exit ${FAKE_DEPLOY_RC:-0}\n")
         ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
         git("add", ".", cwd=work); git(*ident, "commit", "-qm", "base", cwd=work, date="2026-12-07T08:00:00Z")
@@ -513,11 +516,14 @@ def deploy_checks(deployer, act_path):
         checkout.parent.mkdir(parents=True)
         git("clone", "-q", str(origin), str(checkout))
 
-        def issue(labels=("approved", "needs-live"), approved="2026-12-07T09:00:00Z", edited=None, by="sammasak",
+        def issue(labels=("approved", "needs-live"), approved="2026-12-07T09:00:00Z", edited=None, by="sammasak", relabel=(),
                   body="Deploy main.\r\ndeploy-hosts: black-pi msi-ms7758, asus-b460m\r\nRun it from lenovo; do not deploy acer-swift.", **over):
             d = {"state": "OPEN", "author": {"login": "sammasak"}, "body": body, "createdAt": "2026-12-06T12:00:00Z", "lastEditedAt": edited,
                  "labels": {"nodes": [{"name": n} for n in labels]},
-                 "reactions": {"nodes": [{"createdAt": approved, "user": {"login": by}}] if approved else []}}
+                 "reactions": {"nodes": [{"createdAt": approved, "user": {"login": by}}] if approved else []},
+                 "timelineItems": {"nodes": [{"createdAt": "2026-12-06T12:01:00Z", "label": {"name": "needs-live"}},
+                                             {"createdAt": "2026-12-06T12:02:00Z", "label": {"name": "approved"}}, {}]
+                                   + [{"createdAt": t, "label": {"name": n}} for n, t in relabel]}}
             d.update(over)
             return json.dumps({"data": {"repository": {"issue": d}}})
 
@@ -548,7 +554,7 @@ def deploy_checks(deployer, act_path):
         r = start(good)
         args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
         check(r.returncode == 0 and json.loads(r.stdout)["unit"] == "deploy-approved-black-pi"
-              and args[:4] == ["--user", "--unit=deploy-approved-black-pi", "--collect", "--quiet"]
+              and args[:4] == ["--user", "--unit=deploy-approved-black-pi", "--collect", "--quiet"] and "TimeoutStopSec=300" in args
               and "--setenv=PATH=/run/current-system/sw/bin:/etc/profiles/per-user/lukas/bin" in args and f"--setenv=XDG_STATE_HOME={state}" in args
               and args[-5:] == [str(deployer.resolve()), "run", "1219", "black-pi", sha] and "ssh" not in calls() and comments() == ""
               and "gh api graphql" in calls(),
@@ -577,7 +583,9 @@ def deploy_checks(deployer, act_path):
         for why, iss in (("no needs-live", issue(("approved",))), ("no approved", issue(("needs-live",))),
                          ("blocked", issue(("approved", "needs-live", "blocked"))),
                          ("needs-decision", issue(("approved", "needs-live", "needs-decision"))),
-                         ("closed", issue(state="CLOSED")), ("not an issue (a PR number)", nothing),
+                         ("closed", issue(state="CLOSED")), ("not an issue", nothing),
+                         ("whose hold was added after the thumbs-up", issue(relabel=(("blocked", "2026-12-07T09:10:00Z"),))),
+                         ("re-labelled approved after the thumbs-up", issue(relabel=(("approved", "2026-12-07T09:10:00Z"),))),
                          ("someone else's", issue(author={"login": "mallory"})),
                          ("without a deploy-hosts: line naming the host, though the text names it", issue(body="deploy black-pi now")),
                          ("naming only a longer word", issue(body="deploy-hosts: black-pix")),
@@ -591,6 +599,10 @@ def deploy_checks(deployer, act_path):
         for host in ("lenovo", "acer-swift"):
             r = start(json.dumps({"issue": 1219, "host": host, "sha": sha}))
             check(r.returncode == 3 and "deploy-hosts" in r.stderr, f"{host}, named in the text but not on the deploy-hosts: line, is refused")
+        r = start(good, FAKE_ISSUE=issue(relabel=(("agent:pool-running", "2026-12-07T09:10:00Z"),)))
+        check(r.returncode == 0, "another label changed after the thumbs-up does not void it")
+        r = start(good, FAKE_ISSUE='{"data":{"repository":{"issue":null}},"errors":[{"type":"NOT_FOUND"}]}', FAKE_GH_RC="1")
+        check(r.returncode == 2 and not (tmp / "systemd-run.args").exists(), "a PR number (GraphQL NOT_FOUND, gh exit 1) is a read failure (2), never a start")
         r = start(good, FAKE_ISSUE=issue(edited="2026-12-07T08:55:00Z"))
         check(r.returncode == 0, "a body edited before the thumbs-up is accepted")
         r = start(good, FAKE_GH_FAIL="1")
@@ -629,6 +641,9 @@ def deploy_checks(deployer, act_path):
                 r = run(host, at, rev=sha2, FAKE_ISSUE=issue(approved="2026-12-07T09:45:00Z" if at.startswith("2026-12-07") else at[:10] + "T06:00:00Z"))
                 check(r.returncode == 3 and "is outside the power window" in comments() and "ssh" not in calls() and "deploy: fake" not in comments(),
                       f"{host} is refused {why}, without ssh or a deploy ({r.stderr.strip()[:120]})")
+        r = run("msi-ms7758", "2026-12-12 10:00:00", rev=sha2, FAKE_ALIAS="1", FAKE_ISSUE=issue(approved="2026-12-12T06:00:00Z"))
+        check(r.returncode == 3 and "is outside the power window" in comments() and "ssh" not in calls(),
+              f"a windowed host whose deploy hostname is an alias (msi-ms7758.lan) still gets its window, by flake attribute ({r.stderr.strip()[:120]})")
         r = run("msi-ms7758", "2026-12-07 10:00:00")
         check(r.returncode == 0 and "**ok**" in comments() and "(bounded to 480 min)" in comments(), f"msi-ms7758 is deployed inside its window ({r.stderr.strip()[:160]})")
         (done / "1219-msi-ms7758").unlink()
@@ -639,6 +654,25 @@ def deploy_checks(deployer, act_path):
         r = run("asus-b460m", "2026-12-11 18:59:00", rev=sha2, FAKE_ISSUE=issue(approved="2026-12-11T06:00:00Z"))
         check(r.returncode == 0 and "**ok**" in comments() and "(bounded to 106 min)" in comments(),
               f"asus-b460m on a Friday 2 h 1 min before 21:00 is deployed, bounded to end 15 min before the power-off ({r.stderr.strip()[:160]})")
+        fresh()
+        p = subprocess.Popen([faketime, "2026-12-07 10:00:00", str(deployer), "run", "1219", "black-pi", sha], env=dict(env, FAKE_DEPLOY_SLEEP="30"),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        fresh_wait = time.monotonic() + 60
+        while time.monotonic() < fresh_wait and not list((state / "deploy-approved").glob("black-pi-*.log")):
+            time.sleep(0.2)
+        time.sleep(1)
+        os.killpg(p.pid, signal.SIGTERM)
+        p.communicate(timeout=60)
+        posted_by = time.monotonic() + 60
+        while time.monotonic() < posted_by and "=====" not in comments():
+            time.sleep(0.2)
+        time.sleep(1)
+        c = comments()
+        check(c.count("=====") == 1 and "did not finish: the deploy (log" in c and "ended with exit 143" in c
+              and "whether it activated is unknown" in c and not (done / "1219-black-pi").exists(),
+              f"a TERM during the deploy (a unit stop) posts one 'did not finish' comment with exit 143 ({c[:200]!r})")
+        for f in (state / "deploy-approved").glob("black-pi-*.log"):
+            f.unlink()
         r = run("black-pi", FAKE_SSH_DOWN="1")
         check(r.returncode == 3 and "asleep or unreachable" in comments() and "list-units" not in calls() and "deploy: fake" not in comments(),
               "a host that does not answer ssh is refused, not woken")
