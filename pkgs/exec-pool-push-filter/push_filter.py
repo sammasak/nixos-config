@@ -21,13 +21,20 @@ what the owner's token read, and each slot reads at most MAX_LOOKUPS pull reques
 FLEET_READS times that for each of the `slots` it stands for). A refusal by the filter upstream (acer's, for msi's
 read) reaches the slot as that filter's own text; any other failed read is a "try again later".
 
+A slot's `POST /repos/<owner>/<repo>/issues`, `PATCH .../issues/<n>` and `POST .../issues/<n>/labels` come here too:
+passed on only when no label the body names is one that authorizes the coordinator (AUTHORIZING: an owner-approved
+task or deploy, nixos-config#1224), its labels read only as GitHub's documented shapes and printable ASCII names,
+anything else refused. Every agent writes to GitHub as the owner's one account, so a label is all that tells the
+owner's decision apart.
+
 GitHub's own answer is passed back as it comes, so the client sees whether the push landed. A broken upstream is a 502
 and nothing is tried again: the push may or may not have landed, and only the client (the park checks with ls-remote)
 decides what to do.
 
 With TEXTFILE, each slot's receive-pack requests passed and refused (a large push is two: git's empty probe first) are
 counted there for node-exporter, as exec_pool_push_filter_pushes_total{slot,result}, and its pull request creations as
-exec_pool_push_filter_pulls_total{slot,result} (ready marks included); a request naming no known slot counts as slot
+exec_pool_push_filter_pulls_total{slot,result} (ready marks included), and its issue writes as
+exec_pool_push_filter_issues_total{slot,result}; a request naming no known slot counts as slot
 "unknown".
 
 SLOTS is a JSON object: each slot's {"manifest": the runner's file or null, "repos": ["owner/repo", ...]}, and for
@@ -52,6 +59,9 @@ import io
 
 REPO_PATH = re.compile(r"/(?!\.)[A-Za-z0-9_.-]+/(?!\.)[A-Za-z0-9_.-]+/git-receive-pack")
 PULLS_PATH = re.compile(r"/repos/((?!\.)[A-Za-z0-9_.-]+)/((?!\.)[A-Za-z0-9_.-]+)/pulls/?", re.IGNORECASE)
+ISSUES_PATH = re.compile(r"/repos/(?!\.)[A-Za-z0-9_.-]+/(?!\.)[A-Za-z0-9_.-]+/issues(/[0-9]+(/labels)?)?/?",
+                         re.IGNORECASE)
+AUTHORIZING = frozenset({"approved", "needs-live"})
 # agent::branch in pkgs/exec-pool/src/agent.rs
 TASK_ID = re.compile(r"(?!-)[A-Za-z0-9_-]{1,100}")
 OID = "(?:[0-9a-f]{40}|[0-9a-f]{64})"
@@ -83,7 +93,9 @@ RETURNED = ("Content-Type", "Content-Encoding", "Cache-Control", "Expires", "Pra
 METRICS = {"push": ("exec_pool_push_filter_pushes_total",
                     "git-receive-pack requests from a pool slot the ref filter passed or refused."),
            "pull": ("exec_pool_push_filter_pulls_total",
-                    "Pull request creations from a pool slot the filter passed or refused.")}
+                    "Pull request creations from a pool slot the filter passed or refused."),
+           "issue": ("exec_pool_push_filter_issues_total",
+                     "Issue creations, edits and label additions from a pool slot the filter passed or refused.")}
 RESULTS = ("passed", "refused")
 # the fleet's sidecar's slot: no instance name starts with a dot
 FLEET = ".fleet"
@@ -94,6 +106,7 @@ MAX_LOOKUPS, LOOKUP_WINDOW = 20, 600.0
 FLEET_READS = 2
 # what the filter's refusals say: an upstream answer with it is a filter's refusal, not GitHub's
 REFUSED_PULL = "pull request refused by the pool's filter: "
+REFUSED_ISSUE = "issue refused by the pool's filter: "
 
 
 class Slot(NamedTuple):
@@ -286,6 +299,45 @@ def check_pull(body: bytes, owner: str, repo: str, task: str) -> None:
         raise Refused(f"head_repo {head_repo!r}: a slot opens a pull request only from {owner}/{repo}")
 
 
+def label_names(labels: object) -> list[str]:
+    """The names a labels value gives, as GitHub reads it: names, or objects of one name; anything else refused."""
+    if isinstance(labels, str):
+        labels = [labels]
+    if not isinstance(labels, list):
+        raise Refused("labels that are no list")
+    names = []
+    for label in labels:
+        if isinstance(label, dict) and set(label) == {"name"}:
+            label = label["name"]
+        if not isinstance(label, str):
+            raise Refused("a label that is no name")
+        if not (label.isascii() and label.isprintable()):
+            raise Refused(f"label {label!r}: a slot names only printable ASCII labels, which no other reading matches")
+        names.append(label)
+    return names
+
+
+def check_issue(body: bytes, method: str, path: re.Match[str]) -> None:
+    """Refused unless it is an issue's creation, edit or label addition naming no authorizing label."""
+    number, labels_path = path.group(1) is not None, path.group(2) is not None
+    if (method, number, labels_path) not in (("POST", False, False), ("PATCH", True, False), ("POST", True, True)):
+        raise Refused(f"{method} of {path.group()}: a slot opens, edits or labels an issue, nothing else")
+    try:
+        req = json.loads(body, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError) as e:
+        raise Refused(f"not a JSON body: {e}") from e
+    if labels_path:
+        labels = req.get("labels") if isinstance(req, dict) and set(req) == {"labels"} else req
+    elif not isinstance(req, dict):
+        raise Refused("not a JSON object")
+    else:
+        labels = req.get("labels", [])
+    names = label_names(labels)
+    held = sorted({n for n in names if n.strip().casefold() in AUTHORIZING})
+    if held:
+        raise Refused(f"label {', '.join(held)}: only the owner applies {' and '.join(sorted(AUTHORIZING))}")
+
+
 def tokens(query: str) -> list[tuple[str, str]]:
     """The query's tokens as (kind, text), its ignored ones dropped; refused at the first it cannot read."""
     out, at = [], 0
@@ -457,6 +509,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def kind(self) -> str:
         path = self.path.split("?", 1)[0]
+        if ISSUES_PATH.fullmatch(path):
+            return "issue"
         return "pull" if PULLS_PATH.fullmatch(path) or path.lower() == GRAPHQL_PATH else "push"
 
     def refuse(self, why: str, public: str | None = None) -> None:
@@ -464,9 +518,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         why = why if public is None else public
         kind = self.kind()
         self.counts.bump(kind, self.headers.get("X-Pool-Slot", ""), "refused")
-        if kind == "pull":
+        if kind != "push":
             # gh prints an API error's message
-            msg = json.dumps({"message": REFUSED_PULL + why}).encode()
+            msg = json.dumps({"message": (REFUSED_PULL if kind == "pull" else REFUSED_ISSUE) + why}).encode()
             ctype = "application/json"
         else:
             msg = f"push refused by the pool's ref filter: {why}\n".encode()
@@ -488,13 +542,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Refused as e:
             self.refuse(str(e), e.public)
 
+    do_PATCH = do_POST
+
     def do_GET(self) -> None:
-        self.refuse("only a git-receive-pack, pull request or GraphQL POST is filtered")
+        self.refuse("only a git-receive-pack, pull request, issue or GraphQL write is filtered")
 
     def filter(self) -> None:
         slot = self.headers.get("X-Pool-Slot", "")
         if slot not in self.slots:
             raise Refused("no such slot")
+        if (issues := ISSUES_PATH.fullmatch(self.path)) is not None:
+            data = self.json_body(MAX_PULL_BODY)
+            check_issue(data, self.command, issues)
+            self.note("passed an issue write")
+            self.counts.bump("issue", slot, "passed")
+            self.forward(data, None)
+            return
+        if self.command != "POST":
+            raise Refused(f"{self.command} of {self.path}: only an issue is edited")
         if self.path == GRAPHQL_PATH:
             self.graphql(self.slots[slot], self.json_body(MAX_GRAPHQL_BODY))
             return
@@ -610,7 +675,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         conn = UnixConnection(self.upstream)
         try:
             if body is None:
-                conn.request("POST", self.path, body=head, headers=headers)
+                conn.request(self.command, self.path, body=head, headers=headers)
             else:
                 conn.request("POST", self.path, body=rest(), headers=headers, encode_chunked=True)
             resp = conn.getresponse()

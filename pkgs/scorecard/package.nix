@@ -1,5 +1,3 @@
-# The platform scorecard (docs/measurement.md) as one stdlib-only script; ruff and mypy --strict run in the check
-# phase, so a scorecard that does not lint or type-check fails the build, not the weekly report.
 {
   lib,
   stdenvNoCC,

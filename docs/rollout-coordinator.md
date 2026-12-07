@@ -93,8 +93,9 @@ refused as `capability_unoffered`. It writes no coordinator audit line: its reco
 `nixos-config`; any other key or shape is refused (exit 3).
 
 **The owner's approval is a 👍 reaction on the issue, not a label.** The owner and every agent write to GitHub as one
-account, and a pool slot's GitHub site passes issue creation, issue edits and label writes, so a label proves nothing
-about who set it. A slot's site passes no `/reactions` route and, with `ownRefs`, no GraphQL
+account, so a label proves nothing about who set it. A pool slot's GitHub site refuses `approved` and `needs-live` on
+every route that adds a label (issue creation, edit, label addition, the repository's labels; exec-pool-push-filter,
+#1224), but the owner's own sessions still write labels. A slot's site passes no `/reactions` route and, with `ownRefs`, no GraphQL
 (`modules/workers/default.nix`; `scripts/test-workers-eval.py` pins both), so a slot cannot approve. Agents that hold
 the owner's full token (the owner's own sessions) still can: the gate keeps pool slots out, not every agent. The issue
 names its hosts on a line `deploy-hosts: black-pi acer-swift` (space or comma separated); the text elsewhere does not count.
