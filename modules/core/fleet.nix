@@ -17,6 +17,7 @@ let
     );
   inside = cidr: address: addressInt address / block cidr == network cidr / block cidr;
   hostName = fleet: types.enum (lib.attrNames fleet.hosts);
+  asusPool = lib.optional (import ../../hosts/asus-b460m/exec-pool.nix).homelab.execPool.enable "asus-b460m";
   endpointType =
     fleet:
     types.submodule (
@@ -559,7 +560,7 @@ in
       gateway-api = {
         host = "acer-swift";
         port = 8081;
-        from = [ "lenovo-21CB001PMX" ];
+        from = [ "lenovo-21CB001PMX" ] ++ asusPool;
       };
       gateway-admin = {
         host = "acer-swift";
@@ -575,7 +576,7 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
-      # the execution pool queue's PostgreSQL, for msi's and lenovo's runners (homelab.execPool.remoteRunners); nothing listens
+      # the execution pool queue's PostgreSQL, for msi's and lenovo's runners, asus's with its pool on (homelab.execPool.remoteRunners); nothing listens
       # until that is enabled, and its role logs in only by scram
       exec-pool-db = {
         host = "acer-swift";
@@ -583,16 +584,18 @@ in
         from = [
           "lenovo-21CB001PMX"
           "msi-ms7758"
-        ];
+        ]
+        ++ asusPool;
       };
-      # acer's GitHub sidecar (modules/workers/default.nix) for msi's and lenovo's pool slots, which hold no GitHub credential
+      # acer's GitHub sidecar (modules/workers/default.nix) for msi's and lenovo's pool slots, asus's with its pool on, which hold no GitHub credential
       github-egress = {
         host = "acer-swift";
         port = 4190;
         from = [
           "lenovo-21CB001PMX"
           "msi-ms7758"
-        ];
+        ]
+        ++ asusPool;
       };
       # acer's Codex route for msi's slots (modules/workers/default.nix): served only with acer's
       # sam.workers.codexEgress.serveFleet, used only once msi's pool agents name codex; both off until acer's own work
