@@ -30,10 +30,11 @@ const USAGE: &str = "usage: exec-pool COMMAND
         task, so give a new --key to run it once more. N, -100 to 100 (0), orders the claim: higher first, and a
         queued task gains one for every 10 minutes it waits, so a low one still runs; a running task is never stopped
         for another. The same key again keeps the priority it was first given. Each --requires NAME is a capability
-        the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, paddock, and host-HOST for the slot's host); a task no slot seen in
-        the last 4 days offers them to, with its agent, is refused, naming the capability. A sammasak/paddock task
-        requires paddock (asus's Paddock slot, which queues it while asus is off) unless --no-gpu says it needs no
-        GPU host; --no-gpu on any other repository is refused.
+        the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, paddock, and host-HOST for
+        the slot's host); a task no slot seen in the last 4 days offers them to, with its agent, is refused, naming the capability. A sammasak/paddock task
+        requires paddock unless --no-gpu says it needs no GPU host (refused on any other repository): asus's slots
+        offer it (claude in the reserved Paddock slot, pi in the Pi slot), and such a task queues while asus is off,
+        if asus was seen in the last 4 days, waking nothing.
   start             submit's flags, claude only: starts a session, whose first turn runs the prompt and parks it
                     waiting; prints its id
   send ID [--at HH:MM|RFC3339] --prompt TEXT|--prompt-file FILE
@@ -256,24 +257,28 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
         ));
     }
     let mut requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
-    match (paddock_repo(repo), args.opt("no-gpu").is_some()) {
-        (true, false) => {
-            requires.insert(PADDOCK.to_owned());
-        }
+    let implicit = match (is_paddock_repo(repo), args.opt("no-gpu").is_some()) {
+        (true, false) => requires.insert(PADDOCK_CAPABILITY.to_owned()),
         (false, true) => {
             return Err(Fail::Usage(format!(
                 "--no-gpu is for {PADDOCK_REPO} tasks only"
             )));
         }
-        _ => {}
-    }
+        _ => false,
+    };
     if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
         return Err(Fail::Usage(format!(
             "--requires {bad:?} is not a capability name (a-z, 0-9 and -, from a letter, at most 32)"
         )));
     }
     if requires.len() > MAX_REQUIRES {
-        return Err(Fail::Usage(format!("at most {MAX_REQUIRES} --requires")));
+        return Err(Fail::Usage(if implicit {
+            format!(
+                "at most {MAX_REQUIRES} --requires, {PADDOCK_CAPABILITY} included: a {PADDOCK_REPO} task requires it unless --no-gpu"
+            )
+        } else {
+            format!("at most {MAX_REQUIRES} --requires")
+        }));
     }
     // a task with no requirement keeps the key it had before --requires
     let identity = if requires.is_empty() {
@@ -355,18 +360,21 @@ fn task_quota(args: &Args) -> Result<Option<exec_pool::quota::TaskQuota>, Fail> 
 
 /// What `submit_task` takes (`0028_requires.up.sql`): at most 8 names of `[a-z][a-z0-9-]{0,31}`.
 const MAX_REQUIRES: usize = 8;
-const PADDOCK: &str = "paddock";
+const PADDOCK_CAPABILITY: &str = "paddock";
 const PADDOCK_REPO: &str = "sammasak/paddock";
+const PADDOCK_OWNER: &str = "sammasak";
+const PADDOCK_NAME: &str = "paddock";
 
-fn paddock_repo(url: &str) -> bool {
-    github_repo(url)
-        .is_some_and(|(owner, name)| format!("{owner}/{name}").eq_ignore_ascii_case(PADDOCK_REPO))
+fn is_paddock_repo(url: &str) -> bool {
+    github_repo(url).is_some_and(|(owner, name)| {
+        owner.eq_ignore_ascii_case(PADDOCK_OWNER) && name.eq_ignore_ascii_case(PADDOCK_NAME)
+    })
 }
 
 fn queue_fail(repo: &str, e: QueueError) -> Fail {
     match e {
-        QueueError::Unoffered(m) if paddock_repo(repo) => Fail::Refused(format!(
-            "{m}; a {PADDOCK_REPO} task requires {PADDOCK} (asus's Paddock slot) unless --no-gpu says it needs no GPU host"
+        QueueError::Unoffered(m) if is_paddock_repo(repo) => Fail::Refused(format!(
+            "{m}; a {PADDOCK_REPO} task requires {PADDOCK_CAPABILITY} (asus's Paddock slot) unless --no-gpu says it needs no GPU host"
         )),
         e => Fail::Queue(e),
     }
@@ -1583,47 +1591,67 @@ mod tests {
         assert!(spec(&many).unwrap_err().contains("at most 8"));
     }
 
+    fn on_repo(repo: &'static str, extra: &[&'static str]) -> Vec<&'static str> {
+        let mut a = with(extra);
+        let at = a.iter().position(|f| *f == "--repo").unwrap() + 1;
+        a[at] = repo;
+        a
+    }
+
+    fn paddock(extra: &[&'static str]) -> Vec<&'static str> {
+        on_repo("git@github.com:Sammasak/Paddock.git", extra)
+    }
+
     #[test]
-    fn a_paddock_task_requires_the_paddock_slot_unless_it_needs_no_gpu() {
-        let paddock = |extra: &[&'static str]| {
-            let mut a = with(extra);
-            a[3] = "git@github.com:Sammasak/Paddock.git";
-            a
-        };
+    fn a_paddock_task_or_session_requires_paddock() {
         let want = BTreeSet::from(["paddock".to_owned()]);
-        let t = spec(&paddock(&[])).unwrap();
-        assert_eq!(t.capabilities, want);
+        assert_eq!(spec(&paddock(&[])).unwrap().capabilities, want);
+        let session = task_spec("start", &args(&paddock(&[]))).ok();
+        assert_eq!(session.map(|s| s.capabilities), Some(want));
+    }
+
+    #[test]
+    fn the_implicit_paddock_requirement_keys_like_the_explicit_one() {
         assert_eq!(
             spec(&paddock(&["--requires", "paddock"]))
                 .unwrap()
                 .idempotency_key,
-            t.idempotency_key
+            spec(&paddock(&[])).unwrap().idempotency_key
         );
-        let session = task_spec("start", &args(&paddock(&[]))).ok();
-        assert_eq!(session.map(|s| s.capabilities), Some(want));
+    }
+
+    #[test]
+    fn no_gpu_leaves_paddock_out_and_keeps_the_unconstrained_key() {
         let anywhere = spec(&paddock(&["--no-gpu"])).unwrap();
         assert!(anywhere.capabilities.is_empty());
-        assert_ne!(anywhere.idempotency_key, t.idempotency_key);
+        assert_ne!(
+            anywhere.idempotency_key,
+            spec(&paddock(&[])).unwrap().idempotency_key
+        );
         assert_eq!(
             spec(&paddock(&["--no-gpu", "--requires", "github"]))
                 .unwrap()
                 .capabilities,
             BTreeSet::from(["github".to_owned()])
         );
+    }
+
+    #[test]
+    fn other_repositories_get_no_paddock_and_refuse_no_gpu() {
         for other in [
             "https://github.com/sammasak/paddock-fork",
             "https://github.com/other/paddock",
             "/srv/git/paddock",
         ] {
-            let mut a = with(&[]);
-            a[3] = other;
-            assert!(spec(&a).unwrap().capabilities.is_empty(), "{other}");
+            let got = spec(&on_repo(other, &[])).unwrap();
+            assert!(got.capabilities.is_empty(), "{other}");
         }
-        assert!(
-            spec(&with(&["--no-gpu"]))
-                .unwrap_err()
-                .contains("sammasak/paddock tasks only")
-        );
+        let got = spec(&with(&["--no-gpu"])).unwrap_err();
+        assert!(got.contains("sammasak/paddock tasks only"), "{got}");
+    }
+
+    #[test]
+    fn an_implicit_ninth_requirement_is_named_in_the_refusal() {
         let eight: Vec<&str> = paddock(&[])
             .into_iter()
             .chain(
@@ -1632,7 +1660,11 @@ mod tests {
                     .flat_map(|n| ["--requires", *n]),
             )
             .collect();
-        assert!(spec(&eight).unwrap_err().contains("at most 8"));
+        let got = spec(&eight).unwrap_err();
+        assert!(
+            got.contains("at most 8 --requires, paddock included"),
+            "{got}"
+        );
     }
 
     #[test]
