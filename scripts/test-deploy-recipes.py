@@ -41,15 +41,16 @@ case "$*" in
   run*) [ -z "${DEPLOY_SLEEP:-}" ] || exec sleep 30
         flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "deploy-rs shared=free" >> "$LOG" || echo "deploy-rs shared=held" >> "$LOG"
         echo "Success activating, done!"; exit "${DEPLOY_RC:-0}" ;;
-  *hostPlatform*) printf '{"system":"%s","trusts":%s,"top":"/nix/store/t.drv","checks":["/nix/store/c.drv"]}' \
-    "${PI_SYSTEM:-aarch64-linux}" "${PI_TRUSTS:-true}" ;;
+  *hostPlatform*) printf '{"system":"%s","checks":["/nix/store/c.drv"]}' "${PI_SYSTEM:-aarch64-linux}" ;;
+  *profiles.system.path.drvPath*) printf /nix/store/p.drv ;;
+  *msi-ms7758.hostname*) printf builder ;;
   build*--print-out-paths*) exit "${BUILD_RC:-0}" ;;
   *toplevel*) printf '%s' "$FIX/top" ;;
   *hostname*) printf target ;;
   *diff-closures*) exit "${DIFF_RC:-0}" ;;
 esac""",
     # the target has exec-pool-drain only as the pool fixture, whatever this host's PATH holds
-    "bin/ssh": """echo "ssh $*" >> "$LOG"; while [ "${1#deploy@}" = "$1" ]; do shift; done; shift
+    "bin/ssh": """echo "ssh $*" >> "$LOG"; while [ $# -gt 0 ] && [ "${1#deploy@}" = "$1" ]; do shift; done; [ $# -gt 0 ] || exit 2; shift
 # STDIN_PROBE: a line on this ssh's stdin, which a real ssh forwards eagerly, is logged; the post-deploy check's is its script
 case "$*" in "bash -s"*) ;; *) [ -z "${STDIN_PROBE:-}" ] || ! IFS= read -r -t 1 line || echo "ssh read stdin: $line" >> "$LOG" ;; esac
 case "$*" in "bash -s"*) flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "post-deploy shared=free" >> "$LOG" \
@@ -57,7 +58,10 @@ case "$*" in "bash -s"*) flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "p
 [ "$*" != "command -v exec-pool-drain" ] || [ -x "$FIX/bin/exec-pool-drain" ] || exit 1
 # the builder: off (255) or without the aarch64-linux registration when BINFMT_RC is set; its heavy lock is taken here
 case "$*" in *binfmt_misc/aarch64-linux*) exit "${BINFMT_RC:-0}" ;;
-  "flock -o /run/work-locks/heavy-work.lock "*) echo "heavy-work locked" >> "$LOG"; set -- ${*#flock -o /run/work-locks/heavy-work.lock }
+  true) exit "${PI_SSH_RC:-0}" ;;
+  "flock -o /run/work-locks/heavy-work.lock "*) echo "heavy-work locked" >> "$LOG"
+    flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "build shared=free" >> "$LOG" || echo "build shared=held" >> "$LOG"
+    set -- ${*#flock -o /run/work-locks/heavy-work.lock }
     [ "${BUILD_RC:-0}" != 0 ] || printf '/nix/store/out-top\n/nix/store/out-check\n' ;;
 esac
 exec bash -c "$*"
@@ -332,25 +336,29 @@ check(rc != 0 and "closure diff on acer-swift failed (exit 1)" in out,
       f"dry-activate: a failing closure diff fails the recipe (rc {rc}: {out.strip()[-200:]})")
 
 rc, out, log = run("prebuild", host="black-pi")
-steps = [l for l in log.splitlines() if l.startswith(("nix copy", "heavy-work", "nix build", "sudo nix store sign"))]
+steps = [l for l in log.splitlines() if l.startswith(("nix copy", "heavy-work", "build shared", "nix build", "sudo nix"))]
 check(rc == 0 and steps == [
-    "nix copy --derivation --to ssh-ng://deploy@target /nix/store/t.drv /nix/store/c.drv",
+    "nix copy --derivation --to ssh-ng://deploy@builder /nix/store/p.drv /nix/store/c.drv",
     "heavy-work locked",
-    "nix build --no-link --print-out-paths /nix/store/t.drv^* /nix/store/c.drv^*",
-    "sudo nix store sign --key-file /var/lib/store-cache/secret-key --recursive /nix/store/out-top /nix/store/out-check",
-    "nix copy --from ssh-ng://deploy@target --to ssh-ng://deploy@target /nix/store/out-top /nix/store/out-check"]
+    "build shared=free",
+    "nix build --no-link --print-out-paths /nix/store/p.drv^* /nix/store/c.drv^*",
+    "nix copy --substitute-on-destination --no-check-sigs --from ssh-ng://deploy@builder "
+    "--to ssh://deploy@target?remote-program=sudo%20nix-store /nix/store/out-top /nix/store/out-check"]
     and "run `just deploy black-pi` now" in out,
-      f"prebuild: the drvs go to msi, build there under its heavy-work lock, the closure is signed with msi's cache "
-      f"key and copied to the Pi (rc {rc}: {steps}, {out.strip()[-200:]})")
-check(len([l for l in log.splitlines() if l.startswith(NIXWORK[0]) and "hostPlatform" in l]) == 1
-      and "ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 deploy@target" in log,
-      "prebuild: the host's evaluation runs through nixwork_run.py; msi is reached with a connect timeout, never woken")
+      f"prebuild: the deploy profile's and checks' drvs go to msi, build there under its heavy-work lock with the "
+      f"deploy lock free, and the outputs go to the Pi through its deploy user's sudo, unsigned by any new key "
+      f"(rc {rc}: {steps}, {out.strip()[-200:]})")
+check(len([l for l in log.splitlines() if l.startswith(NIXWORK[0]) and ("hostPlatform" in l or "profiles.system.path" in l)]) == 2
+      and "ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 deploy@builder" in log
+      and "ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 deploy@target true" in log,
+      "prebuild: both evaluations run through nixwork_run.py; msi and the Pi are reached with a connect timeout, msi never woken")
 for env, why in (({"PI_SYSTEM": "x86_64-linux"}, "is x86_64-linux, not aarch64-linux"),
-                 ({"PI_TRUSTS": "false"}, "does not trust msi-ms7758's store-cache key"),
                  ({"BINFMT_RC": "255"}, "msi-ms7758 is off, unreachable or cannot run aarch64-linux (not woken"),
+                 ({"PI_SSH_RC": "255"}, "black-pi (target) is unreachable; nothing built"),
                  ({"BUILD_RC": "1"}, "the build on msi-ms7758 failed")):
     rc, out, log = run("prebuild", host="black-pi", **env)
-    check(rc != 0 and why in out and "nix store sign" not in log and "nix copy --from" not in log,
+    check(rc != 0 and why in out and "nix copy --substitute" not in log
+          and ("nix build" not in log or env.get("BUILD_RC")),
           f"prebuild: {env} refuses before anything reaches the Pi (rc {rc}: {out.strip()[-200:]})")
 with tempfile.TemporaryDirectory() as runtime:
     with open(pathlib.Path(runtime) / "deploy.lock", "w") as held:

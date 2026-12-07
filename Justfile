@@ -162,15 +162,16 @@ checks HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
     exec </dev/null; scripts/system-checks.sh {{HOST}} {{nixwork}}
 
-# An aarch64 node (black-pi) builds its own closure on deploy, hours on a cache miss. This builds the toplevel and its
-# system.checks on msi-ms7758 instead (aarch64 under binfmt emulation, hosts/msi-ms7758/configuration.nix), under msi's
-# heavy-work lock, signs the closure there with msi's store-cache key, which HOST trusts for copied paths (not as a
-# substituter: msi sleeps), and copies it to HOST; `just deploy HOST` then finds it valid and builds nothing. Run from
-# lenovo, then deploy at once: the copied paths are not rooted on HOST until the deploy does. The evaluation waits for
-# $XDG_RUNTIME_DIR/deploy.lock like a deploy's (two do not fit lenovo's memory) and frees it for the build.
-# msi is only reached, never woken: off or unreachable (outside its Mon-Fri ~08:30-21:00 window) refuses, and
-# `just deploy HOST` builds on HOST as before. Refuses a HOST that is not aarch64-linux or does not trust msi's key.
-[doc("Build aarch64 HOST's closure on msi-ms7758 (heavy lock, never woken) and copy it to HOST before its deploy")]
+# An aarch64 node (black-pi) builds its own closure on deploy, hours on a cache miss. This builds the node's deploy
+# profile (the toplevel and deploy-rs's activation, its patched deploy-rs included) and its system.checks on
+# msi-ms7758 instead (aarch64 under binfmt emulation, hosts/msi-ms7758/configuration.nix), under msi's heavy-work lock,
+# and copies them to HOST as the naked-pi step does: through the deploy user's sudo on HOST, so no key is added to
+# HOST's trust, with what HOST's own substituters hold fetched there rather than through lenovo. `just deploy HOST`
+# then finds it valid and builds nothing. Run from lenovo, then deploy at once: the copied paths are not rooted on HOST
+# until the deploy does. The evaluations wait for $XDG_RUNTIME_DIR/deploy.lock like a deploy's (two do not fit
+# lenovo's memory) and free it for the build. msi is only reached, never woken: off or unreachable (outside its
+# Mon-Fri ~08:30-21:00 window) refuses, and `just deploy HOST` builds on HOST as before. Refuses an x86 HOST.
+[doc("Build aarch64 HOST's deploy closure on msi-ms7758 (heavy lock, never woken) and copy it to HOST before its deploy")]
 prebuild HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
     exec </dev/null; builder=msi-ms7758; \
@@ -178,23 +179,25 @@ prebuild HOST:
       flock -w "${DEPLOY_LOCK_WAIT:-1800}" "$all" || { echo "prebuild: gave up waiting for the deploy of $(cat "$shared")" >&2; exit 1; }; \
       echo "prebuild {{HOST}}, pid $$, since $(date +%T)" >"$shared"; \
       plan=$({{nixwork}} nix eval --json .#nixosConfigurations.{{HOST}}.config --apply \
-        "c: { system = c.nixpkgs.hostPlatform.system; trusts = builtins.elem c.sam.fleet.hosts.$builder.storeCacheKey c.nix.settings.trusted-public-keys; top = c.system.build.toplevel.drvPath; checks = map (k: k.drvPath) c.system.checks; }"); \
+        'c: { system = c.nixpkgs.hostPlatform.system; checks = map (k: k.drvPath) c.system.checks; }'); \
+      profile=$({{nixwork}} nix eval --raw .#deploy.nodes.{{HOST}}.profiles.system.path.drvPath); \
       to=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); from=$(nix eval --raw .#deploy.nodes.$builder.hostname); \
       exec {all}>&-; \
       [ "$(jq -r .system <<<"$plan")" = aarch64-linux ] || { echo "prebuild: {{HOST}} is $(jq -r .system <<<"$plan"), not aarch64-linux: it builds where its deploy builds" >&2; exit 1; }; \
-      [ "$(jq -r .trusts <<<"$plan")" = true ] || { echo "prebuild: {{HOST}} does not trust $builder's store-cache key (nix.settings.trusted-public-keys), so it would refuse the copy" >&2; exit 1; }; \
-      on() { timeout --foreground "$1" ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "deploy@$from" "$(printf '%q ' "${@:2}")"; }; \
+      sshc=(ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10); \
+      on() { timeout --foreground "$1" "${sshc[@]}" "deploy@$from" "$(printf '%q ' "${@:2}")"; }; \
       on 60 test -e /proc/sys/fs/binfmt_misc/aarch64-linux || { echo "prebuild: $builder is off, unreachable or cannot run aarch64-linux (not woken; its window is Mon-Fri ~08:30-21:00): \`just deploy {{HOST}}\` builds on {{HOST}}" >&2; exit 1; }; \
-      mapfile -t drvs < <(jq -r '.top, .checks[]' <<<"$plan"); \
+      timeout --foreground 60 "${sshc[@]}" "deploy@$to" true || { echo "prebuild: {{HOST}} ($to) is unreachable; nothing built" >&2; exit 1; }; \
+      mapfile -t drvs < <(printf '%s\n' "$profile"; jq -r '.checks[]' <<<"$plan"); \
       export NIX_SSHOPTS="-o StrictHostKeyChecking=yes -o ConnectTimeout=10"; \
       nix copy --derivation --to "ssh-ng://deploy@$from" "${drvs[@]}"; \
-      echo "prebuild: building {{HOST}}'s toplevel and ${#drvs[@]} drv(s) with its checks on $builder under its heavy-work lock" >&2; \
+      echo "prebuild: building {{HOST}}'s deploy profile and its ${#drvs[@]} drv(s) with the checks on $builder under its heavy-work lock" >&2; \
       built=$(on 86400 flock -o /run/work-locks/heavy-work.lock nix build --no-link --print-out-paths "${drvs[@]/%/^*}") \
         || { echo "prebuild: the build on $builder failed (exit $?); \`just deploy {{HOST}}\` still builds on {{HOST}}" >&2; exit 1; }; \
       mapfile -t outs <<<"$built"; \
-      on 1800 sudo nix store sign --key-file /var/lib/store-cache/secret-key --recursive "${outs[@]}"; \
-      nix copy --from "ssh-ng://deploy@$from" --to "ssh-ng://deploy@$to" "${outs[@]}"; \
-      echo "prebuild: {{HOST}} holds its toplevel $(jq -r .top <<<"$plan"); run \`just deploy {{HOST}}\` now" >&2
+      nix copy --substitute-on-destination --no-check-sigs --from "ssh-ng://deploy@$from" \
+        --to "ssh://deploy@$to?remote-program=sudo%20nix-store" "${outs[@]}"; \
+      echo "prebuild: {{HOST}} holds its deploy profile $profile; run \`just deploy {{HOST}}\` now" >&2
 
 # Boot the runtime-host role in QEMU (tests/runtime-host-role-vm.nix); BREAK=1
 # runs the copy with Home Manager's activation broken, which must fail. The plain
