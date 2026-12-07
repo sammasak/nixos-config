@@ -6,6 +6,8 @@ let
   fleetHost = config.sam.fleet.hosts.${config.networking.hostName} or { };
 in
 {
+  imports = [ ./exec-pool-quota.nix ];
+
   options.homelab.execPool = {
     enable = lib.mkEnableOption "the execution pool on this host: its slots, and the roles it takes";
     roles = mkOption {
@@ -121,7 +123,7 @@ in
         ]
       );
       default = [ ];
-      description = "The capabilities each slot offers, set from the host's own facts: `github` with `repos` (fetch, push and gh through the sidecar), `monitoring` with `monitoring`, `always-on` on a host with no power window that never sleeps (sam.fleet.hosts); a host's own definition adds to them. Each slot also always offers `host-<networking.hostName>` (`host-acer-swift`), so `--requires host-acer-swift` places a task on that host. A task claims a slot only when it offers every one the task names (`exec-pool submit --requires NAME`), and submit refuses a task no slot seen in the last day offers them to.";
+      description = "The capabilities each slot offers, set from the host's own facts: `github` with `repos` (fetch, push and gh through the sidecar), `monitoring` with `monitoring`, `always-on` on a host with no power window that never sleeps (sam.fleet.hosts); a host's own definition adds to them. Each slot also always offers `host-<networking.hostName>`, lower-cased (`host-acer-swift`, `host-lenovo-21cb001pmx`), so `--requires host-acer-swift` places a task on that host. A task claims a slot only when it offers every one the task names (`exec-pool submit --requires NAME`), and submit refuses a task no slot seen in the last day offers them to.";
     };
     timeoutSecs = mkOption {
       type = types.ints.positive;
@@ -162,6 +164,25 @@ in
       default = 600;
       description = "On a host with a power window (sam.fleet.hosts.<host>.power): how long before its scheduled poweroff the runner stops the running attempt (a session turn parks and pushes its work); it claims only while a run can start 300 s before that.";
     };
+    claimWindow = mkOption {
+      type = types.nullOr (
+        types.submodule {
+          options = lib.genAttrs [ "start" "end" ] (
+            n:
+            mkOption {
+              type = types.strMatching "([01][0-9]|2[0-3]):[0-5][0-9]";
+              description = "The window's daily ${n}, HH:MM in the host's local time.";
+            }
+          );
+        }
+      );
+      default = null;
+      example = {
+        start = "21:00";
+        end = "08:30";
+      };
+      description = "The daily hours the runner claims in, for a host lent to the pool part of the day: it claims only while a run can start 300 s before `end`, stops the running attempt `drainSecs` before it (a session turn parks and pushes its work, as before a poweroff) and claims again from `start`. Null: at any hour. Not with a power window, whose poweroff already bounds the claims.";
+    };
     monitoring = mkOption {
       type = types.bool;
       default = false;
@@ -198,8 +219,9 @@ in
     }
     {
       assertion =
-        !(has "runner") || builtins.match "[a-z][a-z0-9-]{0,26}" config.networking.hostName != null;
-      message = "homelab.execPool: a runner's networking.hostName must be a lower-case letter then a-z, 0-9 and -, at most 27 in all, for its slots' host-<hostName> capability.";
+        !(has "runner")
+        || builtins.match "[a-z][a-z0-9-]{0,26}" (lib.toLower config.networking.hostName) != null;
+      message = "homelab.execPool: a runner's networking.hostName must be a letter then letters, digits and -, at most 27 in all, for its slots' host-<hostName> capability (lower-cased).";
     }
     {
       assertion = !(has "runner") || has "queue" != (cfg.queueListener != null);
@@ -208,6 +230,14 @@ in
     {
       assertion = cfg.light.slots <= cfg.slots;
       message = "homelab.execPool.light.slots: more light slots than slots.";
+    }
+    {
+      assertion = cfg.claimWindow == null || fleetHost.power or null == null;
+      message = "homelab.execPool.claimWindow: this host has a power window, whose poweroff bounds the claims already.";
+    }
+    {
+      assertion = cfg.claimWindow == null || cfg.claimWindow.start != cfg.claimWindow.end;
+      message = "homelab.execPool.claimWindow: start and end are the same time; set null to claim at any hour.";
     }
     {
       assertion =

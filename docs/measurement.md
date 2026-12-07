@@ -53,7 +53,7 @@ new one reads as unknown until its source lands, and no metric name is written d
 | `deploy-failures-caught-at-build` | Is a crash caught at build rather than at deploy? | `deploy` records, `coverage` records | every failed deploy of the last 30 days has a build-time check added | live |
 | `morning-wake` | Do the hosts wake as planned? | node-exporter `up`, `homelab:node:planned_off` | 0 unplanned-down samples in 14 days | live |
 | `boot-to-session` | How long from power-on to a usable session? | new: `systemd-analyze` textfile metric | stable within 10 % | new |
-| `eval-time-closure` | Is the config getting slower or bigger? | `metrics/history.jsonl` (bench), not in Prometheus or Loki yet | no step above 10 % without a stated reason | new |
+| `eval-time-closure` | Is the config getting slower or bigger? | new: per-host `eval_seconds` of the flake check's `deploy-activate-<host>` `gate-step` records; closure size has no writer yet | no step above 10 % without a stated reason | new |
 
 ```
 deploy-rollbacks: sum(sum_over_time({job="platform",kind="deploy"} | logfmt | unwrap rolled_back [30d]))

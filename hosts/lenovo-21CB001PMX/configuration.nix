@@ -23,12 +23,8 @@
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/alert-investigations.nix
+    ./exec-pool.nix
   ];
-
-  # a quarter of the collector's 256M MemoryMax, as the daemon and the user slice: zram is charged to no cgroup
-  systemd.services.alloy = lib.mkIf config.homelab.journalCollector.enable {
-    serviceConfig.MemorySwapMax = "64M";
-  };
 
   homelab.journalCollector.enable = true;
   homelab.shuntMetrics.enable = true;
@@ -123,7 +119,11 @@
   # deploy's and dry-activate's evaluations (scripts/nixwork_run.py) share the daemon's budget: both build the toplevel
   # before deploy-rs evaluates, so the two do not peak together; the budget counts the slice, not the daemon in it.
   # The switch that moves it restarts the daemon; a build already running finishes outside the slice (KillMode=process).
-  systemd.services.nix-daemon.serviceConfig.Slice = "system-nixwork.slice";
+  systemd.services = {
+    nix-daemon.serviceConfig.Slice = "system-nixwork.slice";
+    adguardhome.serviceConfig.OOMScoreAdjust = -900;
+    sshd.serviceConfig.OOMScoreAdjust = -900;
+  };
   sam.memory = {
     ram = "15667M";
     caps = {
@@ -153,16 +153,6 @@
     };
   };
 
-  assertions =
-    let
-      alloy = config.systemd.services.alloy.serviceConfig;
-      mib = v: lib.toInt (lib.removeSuffix "M" (toString v));
-    in
-    lib.optional config.homelab.journalCollector.enable {
-      assertion = mib alloy.MemorySwapMax * 4 <= mib alloy.MemoryMax;
-      message = "lenovo: the journal collector's MemorySwapMax ${toString alloy.MemorySwapMax} is above a quarter of its MemoryMax ${toString alloy.MemoryMax}; zram is charged to no cgroup.";
-    };
-
   # pi-harness PICODE_EP and factum FACTS_OLLAMA_EP default to localhost:8080. The
   # llm-gateway serves keyless Ollama only on acer's loopback, so only this reaches it.
   # BatchMode: the unit has no agent, so lukas's key must be usable without one.
@@ -171,7 +161,7 @@
     wantedBy = [ "default.target" ];
     unitConfig.ConditionUser = config.sam.profile.username;
     serviceConfig = {
-      ExecStart = "${lib.getExe pkgs.ollama-portforward} http://127.0.0.1:8080/api/tags ${pkgs.openssh}/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -L 127.0.0.1:8080:127.0.0.1:11435 ${config.sam.fleet.hosts.acer-swift.address}";
+      ExecStart = "${pkgs.openssh}/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L 127.0.0.1:8080:127.0.0.1:11435 ${config.sam.fleet.hosts.acer-swift.address}";
       Restart = "always";
       RestartSec = 5;
     };

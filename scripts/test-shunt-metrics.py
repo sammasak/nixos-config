@@ -604,6 +604,10 @@ for n, g in guests.items():
     check(want in (g["exec"] or "") and (g["timer"] or {}).get("OnCalendar") == "*:07/15",
           f"{n}'s unit reads its own home with its own switch every 15 minutes {g['exec']}")
 d = "--collector.textfile.directory=/var/lib/shunt-metrics-guests"
-check(d in acer["flags"] and d not in on["flags"] and "d /var/lib/shunt-metrics-guests 0755 root root m:2d" in acer["tmpfiles"],
-      "node-exporter reads the guests' dir on acer, which exists before the first run and ages out removed instances")
+guest_dir_rule = "d /var/lib/shunt-metrics-guests 0755 root root m:2d"
+for host, fixture in (("lenovo", on), ("acer", acer)):
+    has_declared_guests = bool(fixture["guests"])
+    check((d in fixture["flags"]) == has_declared_guests
+          and (guest_dir_rule in fixture["tmpfiles"]) == has_declared_guests,
+          f"{host}'s node-exporter reads the guests' dir and tmpfiles creates it with aging iff guests are declared")
 finish()

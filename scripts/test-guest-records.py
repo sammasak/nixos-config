@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The host's shipper of guest platform records (scripts/guest-records.py, core.nix's dev-env-records units), run on
+"""The host's shipper of guest platform records (scripts/guest-records.py, core/records.nix's dev-env-records units), run on
 a temp state dir against a fake Loki: each line once, also after the spool is rewritten; labels set by the host
 alone; a line naming a label key, an unknown kind, an oversize or too old line dropped; the per-run cap; a link or
 FIFO anywhere on the spool's path refused; progress kept outside the guest's home. Its allow-list is
 pkgs/platform-record/platform_record.py's, and core.nix's trashOne ships before its rename, never failing it.
-Usage: test-guest-records.py [SHIPPER [CORE_NIX]] (a seeded copy of either must fail it)."""
+Usage: test-guest-records.py [SHIPPER [CORE_NIX [RECORDS_NIX]]] (a seeded copy of any must fail it)."""
 import hashlib
 import importlib.util
 import http.server
@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,7 @@ from gate_probe import check, finish
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHIPPER = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "scripts/guest-records.py"
 CORE = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "modules/workers/core.nix"
+RECORDS = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else ROOT / "modules/workers/core/records.nix"
 PREFIX = "acer-swift"
 OWNER_HOST = "lenovo-21CB001PMX"
 
@@ -38,6 +40,7 @@ check(len(schema) >= 10 and sorted(kinds) == guest_kinds and not {"deploy", "del
 FLEET = ["acer-swift", "asus-b460m", "black-pi", OWNER_HOST, "msi-ms7758", "naked-pi"]
 
 core = CORE.read_text()
+records = RECORDS.read_text()
 trash = re.search(r"\n  trashOne = ''\n(.*?)\n  '';\n", core, re.S)
 body = trash.group(1) if trash else ""
 ship = re.search(r'^\s*\S*timeout 30 \S*systemctl start "dev-env-records@\$n\.service" \|\| true$', body, re.M)
@@ -45,7 +48,7 @@ mv = re.search(r'^\s*mv -T --no-copy "\$d/\$n"', body, re.M)
 guard = re.search(r"^\s*if \[\[ ! -L \$d/\$n && -d \$d/\$n \]\]; then$", body, re.M)
 check(bool(ship and mv and guard) and guard.start() < ship.start() < mv.start(),
       "trashOne ships the instance's records (timeout 30, || true) before its rename, inside the not-a-link guard")
-unit = re.search(r"\n  recordsUnit = names: timeout: \{\n(.*?)\n  \};\n", core, re.S)
+unit = re.search(r"\n  recordsUnit = names: timeout: \{\n(.*?)\n  \};\n", records, re.S)
 u = unit.group(1) if unit else ""
 want = ['"-I"', "DynamicUser = true;", 'CapabilityBoundingSet = [ "CAP_DAC_READ_SEARCH" ];',
         'AmbientCapabilities = [ "CAP_DAC_READ_SEARCH" ];', 'IPAddressDeny = "any";',
@@ -302,12 +305,52 @@ check(rc2 == 0 and done[f'{W}{{worker="backlog"}}'] == 0 and again[f'{W}{{worker
       and again[f'{T}{{worker="backlog"}}'] == done[f'{T}{{worker="backlog"}}'] >= part[f'{T}{{worker="backlog"}}'],
       f"a drained instance waits for nothing; a failed run leaves its new line waiting and keeps the last shipped time "
       f"({done}, {again})")
-units = re.search(r"services\.dev-env-records = \{(.*?)\n        \};\n", core, re.S)
+units = re.search(r"services\.dev-env-records = \{(.*?)\n        \};\n", records, re.S)
 units = units.group(1) if units else ""
-check('"--metrics"' in units and 'SupplementaryGroups = [ "dev-env-records-metrics" ];' in units
-      and "--collector.textfile.directory=${recordsMetrics}" in core
-      and '"d ${recordsMetrics} 0775 root dev-env-records-metrics -"' in core,
-      "the timer's run writes the textfile into node-exporter's directory for it, through its fixed group alone")
+pub = re.search(r"\n  publishMetrics =\n(.*?)\n  recordsUnit", records, re.S)
+pub = pub.group(1) if pub else ""
+check('"${recordsState}/guest-records.prom"' in units and 'ExecStopPost = publishMetrics "guest-records.prom";' in units
+      and "--collector.textfile.directory=${recordsMetrics}" in records
+      and '"d ${recordsMetrics} 0755 root root -"' in records and "dev-env-records-metrics" not in (core + records).replace(
+          'recordsMetrics = "/run/dev-env-records-metrics";', "")
+      and "ReadWritePaths = [ recordsMetrics ];" not in records,
+      "the timer's run writes the textfile into its own state; only root, after it, copies it into node-exporter's directory")
+cmds = [c.replace('\\"', '"') for c in re.findall(r'^      "(\+.*)"$', pub, re.M)]
+check(len(cmds) == 3 and all(c.startswith("+${pkgs.") for c in cmds) and "sh -c" not in pub and "writeShellScript" not in pub
+      and "iflag=nofollow,nonblock,fullblock bs=1M count=1 if=${recordsState}/${file} of=${out}.raw" in cmds[0]
+      and "/^(# (HELP|TYPE) )?homelab_guest_[a-z_]+[{ ]/" in cmds[1] and cmds[2].endswith("mv -f ${out}.new ${out}"),
+      "root, with no shell, copies one fixed file, never through a symlink, never blocking on a FIFO, at most 1 MiB, "
+      "homelab_guest_ series only, and renames it in")
+pst, pout = tmp / "publish-state", tmp / "publish-out"
+pst.mkdir()
+pout.mkdir()
+
+
+def publish(name):
+    for c in cmds:
+        c = (c[1:].replace("${pkgs.coreutils}/bin/", "").replace("${pkgs.gawk}/bin/", "").replace("${out}", "${recordsMetrics}/${file}")
+             .replace("${recordsState}", str(pst)).replace("${recordsMetrics}", str(pout)).replace("${file}", name))
+        rc = subprocess.run(shlex.split(c), capture_output=True, text=True, timeout=30).returncode
+        if rc:
+            return rc
+    return 0
+
+
+(tmp / "secret").write_text('homelab_guest_x{worker="leak"} 1\n')
+(pst / "ok.prom").write_text('# TYPE homelab_guest_x gauge\nhomelab_guest_x{worker="a"} 1\nnode_load1 9\n# TYPE node_load1 gauge\n')
+(pst / "big.prom").write_text(('homelab_guest_x{worker="b"} 1\n' * 60000))
+(pst / "link.prom").symlink_to(tmp / "secret")
+os.mkfifo(pst / "fifo.prom")
+(pout / "link.prom").write_text("kept\n")
+rcs = {n: publish(n) for n in ("ok.prom", "big.prom", "link.prom", "fifo.prom", "missing.prom")}
+out = {n: (pout / n).read_text() if (pout / n).exists() else None for n in rcs}
+check(rcs["ok.prom"] == 0 and out["ok.prom"] == '# TYPE homelab_guest_x gauge\nhomelab_guest_x{worker="a"} 1\n'
+      and rcs["big.prom"] == 0 and 0 < len(out["big.prom"]) <= 1048577
+      and rcs["link.prom"] != 0 and out["link.prom"] == "kept\n"
+      and rcs["fifo.prom"] == 0 and out["fifo.prom"] == ""
+      and rcs["missing.prom"] != 0 and out["missing.prom"] is None,
+      f"the publish commands keep homelab_guest_ lines, stops at 1 MiB (plus awk's closing newline), refuses a symlink and a missing file keeping the "
+      f"last textfile, and reads a FIFO as empty ({rcs}, {[(n, None if v is None else len(v)) for n, v in out.items()]})")
 USAGE = ["homelab_guest_memory_bytes", "homelab_guest_memory_peak_bytes", "homelab_guest_slice_memory_bytes",
          "homelab_guest_slice_memory_max_bytes"]
 check(sorted(subprocess.run([sys.executable, "-I", str(SHIPPER), "--list"], capture_output=True, text=True).stdout.split())
@@ -315,13 +358,12 @@ check(sorted(subprocess.run([sys.executable, "-I", str(SHIPPER), "--list"], capt
 
 # --usage (#494): host-made kind=usage lines from the container cgroups and confs, never from a guest file
 check("usage" not in kinds, f"usage is not a guest kind: a guest cannot write one ({kinds})")
-uu = re.search(r"\n  usageUnit =\n(.*?)\n  prepareDirs", core, re.S)
+uu = re.search(r"\n  usageUnit =\n(.*?)\nin\n", records, re.S)
 uu = uu.group(1) if uu else ""
-check("recordsUnit names" in uu and '"--usage"' in uu and '"/sys/fs/cgroup/${slice}.slice"' in uu and '"/etc/nixos-containers"' in uu,
+check("recordsUnit names" in uu and '"--usage"' in uu and 'cfg.paths.cgroup' in uu and '"/sys/fs/cgroup/${slice}.slice"' in core and '"/etc/nixos-containers"' in uu,
       "the usage unit is the shipper's own sandbox (recordsUnit), with --usage, the slice's cgroup and the containers' confs")
-check('"${recordsMetrics}/guest-usage.prom"' in uu and 'SupplementaryGroups = [ "dev-env-records-metrics" ];' in uu
-      and "ReadWritePaths = [ recordsMetrics ];" in uu,
-      "the usage unit writes its own textfile in node-exporter's directory, through the fixed group alone")
+check('"${recordsState}/guest-usage.prom"' in uu and 'ExecStopPost = publishMetrics "guest-usage.prom";' in uu,
+      "the usage unit writes its own textfile into its state, and root copies it into node-exporter's directory")
 cg, confs = tmp / "cg", tmp / "confs"
 confs.mkdir()
 SP = "/nix/store/" + "a" * 32 + "-nixos-system-acer-herman-26.11"

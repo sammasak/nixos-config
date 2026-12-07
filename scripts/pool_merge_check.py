@@ -92,9 +92,21 @@ MIGRATION = re.compile(r"(\d{4})_([a-z0-9_]+)\.(up|down)\.sql")
 FLAKE_FILES = ("flake.nix", "flake.lock")
 FLAKE_DIRS = ("flake-modules/", "tests/", "pkgs/", "modules/workers/", "templates/")
 SHOW = "nixos-push-eval"
-# the paths whose change can move the test's gate-probe section; the section evaluates asus alone
-OLLAMA_GPU = ("hosts/asus-b460m/", "modules/homelab/ollama-host.nix", "modules/homelab/paddock.nix", "flake.lock")
-PROBE_SECTIONS = {"scripts/test-ollama-gpu.py": "ollama-gpu"}
+# paths whose change moves a gate-probe section used by a targeted test
+PROBE_PATHS = {
+    "scripts/test-ollama-gpu.py": (
+        "hosts/asus-b460m/", "modules/homelab/ollama-host.nix", "modules/homelab/paddock.nix", "flake.lock",
+    ),
+    "scripts/test-exec-pool-quota.py": (
+        "modules/homelab/exec-pool-quota.nix",
+        "modules/homelab/exec-pool-options.nix",
+        "modules/homelab/exec-pool.nix",
+    ),
+}
+PROBE_SECTIONS = {
+    "scripts/test-ollama-gpu.py": "ollama-gpu",
+    "scripts/test-exec-pool-quota.py": "exec-pool-quota",
+}
 
 # Session-head runtime assertions for direct changes to the fixtures and behavior they exercise. These are existing
 # legacy QEMU checks, not a request to boot a VM: the session must establish runner admission or report them owed.
@@ -104,6 +116,9 @@ JOURNAL_RUNTIME = ("journal-collector-ntfy-lenovo", "journal-collector-config-bl
 RUNTIME_PATHS = {
     "tests/execution-pool-vm.nix": ("execution-pool-vm",),
     "modules/workers/core.nix": ("execution-pool-vm",),
+    "modules/workers/core/firewall.nix": ("execution-pool-vm",),
+    "modules/workers/core/records.nix": ("execution-pool-vm",),
+    "modules/workers/core/session-metrics.nix": ("execution-pool-vm",),
     "modules/workers/execution-pool.nix": ("execution-pool-vm",),
     "tests/post-deploy-check-vm.nix": ("post-deploy-check-vm",),
     "scripts/post-deploy-check.sh": ("post-deploy-check-vm",),
@@ -136,8 +151,8 @@ def plan(paths: list[str], hosts: list[str], pkgdirs: list[str]) -> list[Check]:
             want.add(Check("script", GUEST_RECORDS))
         if p.startswith("modules/workers/"):
             want.add(Check("evalcheck", "execution-pool-vm"))
-        if p.startswith(OLLAMA_GPU):
-            want.add(Check("probe", "scripts/test-ollama-gpu.py"))
+        for test, prefixes in PROBE_PATHS.items():
+            want.update([Check("probe", test)] if p.startswith(prefixes) else [])
         if RULES.fullmatch(p):
             want.update(Check("check", c) for c in RULE_CHECKS)
         elif DASHBOARDS.fullmatch(p):

@@ -6,8 +6,8 @@ acer-swift, msi-ms7758 or asus-b460m with the fleet's tooling (Claude Code, Code
 devenv), its own persistent home, and a workspace in the host's Herdr with the
 agent running in it. It runs while declared; its home is deleted only once its
 name is in `retired`, or replaced by a fresh one with `dev-env-reset@<name>` (Reset, below). Modules:
-`modules/workers/core.nix` (`services.devEnvironments`, nothing of this
-fleet: the part meant for publishing) and `modules/workers/default.nix`, the
+`modules/workers/core.nix` with the files of `modules/workers/core/` it imports
+(`services.devEnvironments`, nothing of this fleet: the part meant for publishing) and `modules/workers/default.nix`, the
 fleet adapter (`sam.workers.*`, the fleet's guest modules, credentials and the
 Herdr workspace as the session surface).
 
@@ -31,7 +31,7 @@ services.devEnvironments.instances = {
 | `credentials` | `null` | which of the host's credentials it gets (`gh-hosts.yml` when `sam.workers.ghHostsFile` is set; a path in or above `~/.ssh` fails evaluation); `null` is all. `[ ]` is an agent that cannot push |
 | `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); non-empty, it gets neither credential; a repo whose devenv imports a private input needs that input listed too (factum and herman need `sammasak/devenv-platform`), else no `devenv shell` works; git and nix fetch it through the proxy rewrite without an SSH key. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
 | `egress.github.graphql` | `false` | also pass GraphQL, which no repository list bounds; nearly every `gh pr`/`gh issue` command needs it. Without it a pull request is opened and commented on with `gh api` over REST (`repos/<repo>/pulls`, `repos/<repo>/issues/<n>/comments`), as a pool task is told. With `egress.github.ownRefs` (which refuses `graphql`) one GraphQL call still passes, through exec-pool-push-filter: `markPullRequestReadyForReview` of the task's own `pool/<id>` pull request (`gh api graphql`, its id from the REST `node_id`), at most 20 pull request reads per slot in 10 min; msi's reach it through acer's sidecar as its filter's slot `.fleet` (160 reads), which needs an `ownRefs` slot on acer too |
-| `telemetry` | the host's `nativeOtel` | on by default on a `nativeOtel` host, so every environment's work can be reviewed later; `false` opts one out. The guest's Claude exports OTLP metrics and events (no content), and its Codex metrics, as `host.name=<host>,worker.name=<name>` to its `127.0.0.1:4319`, which `otlp.sock` passes (`POST` to exactly `/v1/metrics` or `/v1/logs`, bodies up to 1MiB, stamped `X-Otel-Worker: <name>` over whatever the guest sent; the stamp names the worker on logs and on metric points as `worker`) to the host's `native-otel-relay`; the relay adds the token, which never enters the guest, and limits each environment to 20 requests/s (burst 50) apart from the host's own clients. Setting it `true` on a host without `sam.profile.nativeOtel` fails evaluation; setting `sam.claude.telemetry` in a guest module instead fails too. acer, msi and asus are `nativeOtel` hosts (lenovo too, which runs no environments). Details in [native-otel-canary.md](native-otel-canary.md) |
+| `telemetry` | the host's `nativeOtel` | on by default on a `nativeOtel` host, so every environment's work can be reviewed later; `false` opts one out. The guest's Claude exports OTLP metrics and events (no content), and its Codex metrics, as `host.name=<host>,worker.name=<name>` to its `127.0.0.1:4319`, which `otlp.sock` passes (`POST` to exactly `/v1/metrics` or `/v1/logs`, bodies up to 1MiB, stamped `X-Otel-Worker: <name>` over whatever the guest sent; the stamp names the worker on logs and on metric points as `worker`) to the host's `native-otel-relay`; the relay adds the token, which never enters the guest, and limits each environment to 20 requests/s (burst 50) apart from the host's own clients. Setting it `true` on a host without `sam.profile.nativeOtel` fails evaluation; setting `sam.claude.telemetry` in a guest module instead fails too. acer, msi and asus are `nativeOtel` hosts (lenovo too, which runs only its pool slots). Details in [native-otel-canary.md](native-otel-canary.md) |
 | `memory.reserved` | `"2G"` | `MemoryMin`: never reclaimed for a neighbour; above it, whatever the pool has idle |
 | `cpu.reserved` | `2` | cores: `CPUWeight` 100 per core, its share under contention; idle cores are all usable |
 | `rootInGuest` | `false` | its own 65536 uids (`--private-users`): guest root is an unprivileged host uid, and the user gets passwordless sudo. Its home and caches are owned on disk by its mapped ids (not id-mapped), so the option needs a fresh instance: an existing environment toggled either way refuses to start until it is retired or declared under a new name, it has its own sshd key and HostKeyAlias `<name>.environments.<prefix>`, and the state dir and per-container profiles and roots are mounted nosuid. Ran on msi (root1, root2) |
@@ -145,7 +145,7 @@ neighbour was reclaimed to 59M.
 | Change `agent`, `model`, credentials | edit the declaration, deploy | restarts that one environment, home kept |
 | Stop | remove the declaration, deploy | units stop, home kept |
 | Retire | move the name from `instances` to `retired`, deploy; drop it from `retired` any time later, except on a host that declares no instance, where the last name stays until `.trash` is empty (the daily `dev-environments-trash` timer that ages it out, and `dev-environments-prepare`, exist only while `instances` or `retired` is set) | 23 s; profile and GC roots deleted, the home's unsent platform records shipped (at most 30 s), the home moved to `<stateDir>/.trash/<name>-<date>` and deleted by that timer a week later (recover it with `mv` meanwhile); each timer run records one `kind=trash-sweep` line to Loki (`seen= deleted= bytes= result=`, counts only); a `.trash` that is a link, a file or another mount is refused and fails the timer's unit |
-| Reset | `sudo systemctl start dev-env-reset@<name>` (the coordinator, through the deploy user, or the owner); no deploy. It refuses, and changes nothing, while a process of one of `agents` runs in the guest (named by the base name of its `command`'s first word, or its `.<name>-wrapped` or `<name>-code` `cli.js` form; a `command` that starts with a shell or interpreter such as `bash`, `node` or `python3` is refused at evaluation) or a clone under its home has uncommitted changes, commits on no remote, or a stash: to discard those on purpose, retire the name instead. The agent refusal exits 75, which the unit counts as a success (`SuccessExitStatus`), so a deploy's reset racing an agent leaves no failed unit: `systemctl start` then returns 0, and `/run/dev-env-reset/<name>.status` reads 75 (each run writes its exit status there, but a killed run may leave 0, so it counts only after a start that returned 0; systemd unloads an inactive instance at once, so `ExecMainStatus` reads 0); every other refusal or failure exits 1 and fails the unit. The check runs inside the guest as its user, never as host git on guest-owned clones | the container stopped, its home, profile and GC roots trashed as Retire does, the home recreated as for a new instance (fresh `~/.cache`, eval and fetcher caches, and for `rootInGuest` a new host key, so a client that trusted the old one drops its line from `~/.ssh/known_hosts_environments`), the container started again; the host store is not touched (`tests/dev-env-reset-vm.nix`, `nix build .#checks.x86_64-linux.dev-env-reset-vm` on msi) |
+| Reset | `sudo systemctl start dev-env-reset@<name>` (the coordinator, through the deploy user, or the owner); no deploy. It refuses, and changes nothing, while a process of one of `agents` runs in the guest (named by the base name of its `command`'s first word, or its `.<name>-wrapped` or `<name>-code` `cli.js` form; a `command` that starts with a shell or interpreter such as `bash`, `node` or `python3` is refused at evaluation) or a clone under its home has uncommitted changes, commits on no remote, or a stash: to discard those on purpose, retire the name instead. The agent refusal exits 75, which the unit counts as a success (`SuccessExitStatus`), so a deploy's reset racing an agent leaves no failed unit: `systemctl start` then returns 0, and `/run/dev-env-reset/<name>.status` reads 75 (each run writes its exit status there, but a killed run may leave 0, so it counts only after a start that returned 0; systemd unloads an inactive instance at once, so `ExecMainStatus` reads 0); every other refusal or failure exits 1 and fails the unit. A reset still running after 10 minutes (`TimeoutStartSec`, for example waiting on another prepare's `.prepare.lock`) is killed and fails the unit; once it has stopped the container, its `TERM` trap starts the container again on what is left, as after a failed reset step. The check runs inside the guest as its user, never as host git on guest-owned clones | the container stopped, its home, profile and GC roots trashed as Retire does, the home recreated as for a new instance (fresh `~/.cache`, eval and fetcher caches, and for `rootInGuest` a new host key, so a client that trusted the old one drops its line from `~/.ssh/known_hosts_environments`), the container started again; the host store is not touched (`tests/dev-env-reset-vm.nix`, `nix build .#checks.x86_64-linux.dev-env-reset-vm` on msi) |
 
 Removing a declaration only stops the environment: a rollback or a deploy from
 an older checkout lacks instances too, and must not delete their homes. Only a name in `retired` is
@@ -164,9 +164,10 @@ A timer also runs it at boot and every 15 minutes, because the daemon collects
 by itself once `min-free` is set; a path a guest built within the last interval
 is the remaining exposure.
 
-Across hosts, lenovo, acer, msi and asus each serve their store to the other fleet hosts as a
-binary cache (`modules/core/store-cache.nix`, harmonia on port 5000, admitted by the `store-cache-<host>`
-listeners in `modules/core/fleet.nix`) and
+Across hosts, lenovo, acer, msi and asus each serve their store as a
+binary cache (`modules/core/store-cache.nix`, harmonia on port 5000; the `store-cache-<host>`
+listeners in `modules/core/fleet.nix` admit its callers: the other cache hosts and black-pi's probe to an awake cache,
+the store-upload receiver alone to a sleeping one, docs/adr/0085-store-cache-callers.md) and
 substitute from the always-on ones ahead of cache.nixos.org: what one machine
 built the others download. msi and asus (both `sleeps` in
 `modules/core/fleet.nix`) serve their store while up but nobody substitutes
@@ -322,7 +323,7 @@ Manager activates on it at every boot (collisions are kept as `*.backup`).
 | Change of `agent`, `model`, credentials or bind mounts | `worker-<name>` restarts and, through `PartOf`, the container: a restart |
 | Restart or host reboot | home kept; the workspace comes back and runs `claude --continue` when a transcript of `$HOME` exists, followed by a notice that its running work was killed, else a fresh `claude` with the prompt |
 | Removed from the config, deployed | units stop, the workspace closes, the home is kept |
-| Named in `retired`, deployed | `dev-environments-prepare` (at boot and whenever its script changes, so at the deploy that retires the name, after the switch has stopped its container) moves `/var/lib/workers/<name>` to `/var/lib/workers/.trash/` (deleted a week later) and deletes its `/nix/var/nix/{profiles,gcroots}/per-container/<name>` |
+| Named in `retired`, deployed | `dev-environments-prepare` (at boot and whenever its script changes, so at the deploy that retires the name, after the switch has stopped its container; one still running after 5 minutes, for example waiting on a reset's `.prepare.lock`, fails and alerts through `onFailure`) moves `/var/lib/workers/<name>` to `/var/lib/workers/.trash/` (deleted a week later) and deletes its `/nix/var/nix/{profiles,gcroots}/per-container/<name>` |
 
 `worker-<name>`'s unit file holds the instance's agent, model, address and bind
 mounts and no store path, so a nixpkgs bump or a fleet-wide change never
@@ -348,10 +349,16 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   not capability-free: `id -u` prints 0, `tar --same-owner` and chown-like
   tools act as root, some tools refuse to run as root, and ssh picks root as its
   default user.
-- lenovo hosts no environment, and eval refuses one: an environment holds its
-  host user's SSH key, and lenovo's is the fleet's deploy key (`deploy` with
-  passwordless sudo on every host, accepted from lenovo's address, which a
-  guest's traffic leaves by). Its user is also a trusted Nix user.
+- lenovo hosts only its two pool slots (`hosts/lenovo-21CB001PMX/exec-pool.nix`), claiming
+  between 21:00 and 08:30 (`homelab.execPool.claimWindow`). Its user holds the fleet's deploy
+  key and is a trusted Nix user, so each slot runs in its own uids
+  (`slot.privateUsers`), binds only the public key, and reaches neither the LAN
+  nor the tailnet (`blockedNetworks`, 100.64.0.0/10 added). Its worker tree
+  (containers, runners, helpers and the egress proxy) sits in `environments.slice` through
+  `services.devEnvironments.pool.expendable`: 10G max, 9G high, 2.5G swap, CPU weight 50, no reserve,
+  every unit at OOMScoreAdjust 500, oomd killing there at 40 % pressure before user.slice's 80 %, and
+  left out of the host's memory budget (`sam.memory.expendable`); AdGuard and sshd keep their floors at
+  OOMScoreAdjust -900.
 - `~/.cache/nix` (Nix's fetcher and tarball caches) is one directory per host,
   bound writable into every named environment (a pool slot has its own): the first `devenv shell` in a new
   environment took 5.9 s on acer with it, 28 to 31 s without, for a repo the
@@ -454,14 +461,15 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   per instance and run. Progress is the last handled line's hash and time
   in the unit's StateDirectory, out of every guest's reach. It runs as a
   dynamic user with `CAP_DAC_READ_SEARCH` alone (read any home, write
-  nothing but its state and, for the timer's run, the textfile below), `IPAddressAllow` Loki's address only. The timer's run also writes
-  `/run/dev-env-records-metrics/guest-records.prom` (through the group `dev-env-records-metrics`) for node-exporter:
+  nothing but its state), `IPAddressAllow` Loki's address only. The timer's run also writes
+  `guest-records.prom` into its state; its root `ExecStopPost` copies that one file (never through a symlink, at most
+  1 MiB, `homelab_guest_` lines only) into `/run/dev-env-records-metrics/`, a 0755 root directory no guest-parsing process can write, for node-exporter:
   per `worker`, the lines still waiting and when it last got through; GuestRecordsNotShipping
   (`docs/alert-runbooks.md`) fires when lines wait and nothing shipped for 30 minutes.
   With `records.usage` set (acer: `1min`, the #494 spike) `dev-env-usage` pushes, in the same sandbox, one
   host-made `kind=usage` line per running instance: its container cgroup's `cpu_usec`, `user_usec`,
   `mem_current`, `mem_anon` (`memory.stat` anon, no page cache), `mem_peak` (lifetime, never reset) and
-  `toplevel` (the conf's `SYSTEM_PATH`). It reads no guest file, and `usage` is not a guest kind.
+  `toplevel` (the conf's `SYSTEM_PATH`). It reads no guest file, and `usage` is not a guest kind. Its `guest-usage.prom` takes the same root copy.
 
 ## Working an issue in one
 

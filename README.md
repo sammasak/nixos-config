@@ -36,7 +36,7 @@ lib/, pkgs/             pure helpers; packages not in nixpkgs, exposed as an ove
 scripts/, tests/        QA gates, bench.sh, VM tests
 secrets/                SOPS-encrypted material, scopes in .sops.yaml
 docs/                   reference and working documents; dated records in docs/records/
-metrics/                bench.sh history: eval time and counters, drvPaths, line counts
+metrics/                scorecard targets and platform record kinds
 assets/, dotfiles/      wallpapers; the nvim config, symlinked from the checkout
 ```
 

@@ -695,6 +695,16 @@ let
     nix build --no-link -L .#exec-pool
   '';
 
+  execPoolQuotaTest =
+    gate "exec-pool-quota-test"
+      (with pkgs; [
+        nix
+        python3
+      ])
+      ''
+        python3 scripts/test-exec-pool-quota.py
+      '';
+
   # In nixos:qa's tests (about 110 s on asus, its on-demand gate-step record, 18 Nov) and on demand. Not named test-*:
   # a docs-only push that edits a host table it reads would run it, and docs-only pushes run on lenovo, which it refuses.
   seventhHostTest =
@@ -899,7 +909,6 @@ let
       (with pkgs; [
         nix
         python3
-        procps
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-ollama-portforward.py
@@ -1385,6 +1394,7 @@ let
     fleetEndpointsTest
     fleetContractTest
     execPoolTest
+    execPoolQuotaTest
     seventhHostTest
     caddyEdgeTest
     codexEgressTest
@@ -1948,24 +1958,6 @@ let
           | gawk '{printf "  %6d  %s\n",$1,$2}'
       '';
 
-  # The Rust beacon table of rf-proto (#42 slice 6) on a local capture; reads the file only. Its parity with
-  # rf:beacons' tshark table is checks.rf-beacons-parity (flake check, so nixos:qa)
-  rfBeaconTable =
-    gate "rf-beacon-table"
-      (with pkgs; [
-        nix
-        coreutils
-      ])
-      ''
-        exec >&2
-        # shellcheck disable=SC2012
-        f=''${RF_PCAP:-$(ls -t "$HOME"/rf-lab-captures/*.pcap* 2>/dev/null | head -1)}
-        [ -n "$f" ] && [ -r "$f" ] || { echo "no capture: set RF_PCAP=<file.pcap> (or run rf:beacons first)"; exit 1; }
-        b=$(nix build --no-link --print-out-paths .#rf-beacons-rs)
-        printf '%-18s %3s %5s %5s  %s\n' BSSID CH dBm beac SSID
-        "$b/bin/rf-beacons-rs" "$f" "$b/share/rf-beacons-rs/oui-sample.csv" --text
-      '';
-
   rfBeaconsTest =
     gate "rf-beacons-test"
       (with pkgs; [
@@ -2092,7 +2084,7 @@ in
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:ollama-portforward-test" =
-      task "lenovo ollama-portforward: a wedged forward is restarted, an HTTP error is not" ollamaPortforwardTest;
+      task "lenovo ollama-portforward: ssh itself to acer's keyless loopback listener, keepalives ending a dead link and Restart=always restarting it" ollamaPortforwardTest;
     "nixos:ollama-pull-pinned-test" =
       task "ollama-pull-pinned: a tag at its pin is left alone, a moved tag is removed again and fails the loader" ollamaPullPinnedTest;
     "nixos:ollama-gpu-test" =
@@ -2151,6 +2143,8 @@ in
       task "No file but fleet.nix names the ntfy or Loki port; every host's firewall admits each sam.fleet listener from its callers alone and opens nothing else, no service the probe reads binds off its listener's port; lenovo's machines and jump hosts are hosts.nix's runtime hosts (seeded: an open port, an upstream openFirewall, a stray rule, a trusted interface, a host removed)" fleetContractTest;
     "nixos:exec-pool-test" =
       task "pkgs/exec-pool, the execution pool contract (#649) and queue (#651): versioned records reject an unknown schema, capability, path or field; the state machine rejects a stale epoch and an illegal transition, reconciles an expired lease and bounds retries; against throwaway PostgreSQL clusters, two claimers get one lease, the database refuses a stale write (seeded: the fence dropped), an expired running attempt waits for an operator, and an outage is reported; the exec-pool-queue CLI logs one JSON line per state change and its metrics carry no id and read absent, not zero, without the database; clippy and rustfmt clean" execPoolTest;
+    "nixos:exec-pool-quota-test" =
+      task "Declarative shared-account quota policy: unknown budgets stay null, provider allowances and operator token proxies keep distinct units, percentage metadata never becomes an allowance, routes default unqualified for low risk, and the queue-role installer is ordered after migrations and before its consumers" execPoolQuotaTest;
     "nixos:seventh-host-test" =
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
@@ -2213,8 +2207,6 @@ in
       task "offline pcap analysis: mgmt frames + deauth/disassoc reason codes (RF_PCAP)" rfAnalyze;
     "rf:beacons-test" =
       task "offline: rf:beacons' AP table on the crafted fixtures: hidden SSIDs, escaped control bytes (#42)" rfBeaconsTest;
-    "rf:beacon-table" =
-      task "offline: the Rust (rf-proto) beacon table of a local pcap (RF_PCAP, default newest)" rfBeaconTable;
     "rf:analyze-test" =
       task "offline: assert rf:analyze classifies the crafted pcap fixtures" rfAnalyzeTest;
     "rf:sim" =
@@ -2247,7 +2239,11 @@ in
     };
     nixos-lint-glue-ratchet = hook "glue ratchet" "pre-commit" glueRatchet // {
       entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe glueRatchet}";
-      files = ''\.(nix|py|sh)$'';
+      types_or = [
+        "nix"
+        "python"
+        "shell"
+      ];
       pass_filenames = true;
       require_serial = true;
       always_run = false;

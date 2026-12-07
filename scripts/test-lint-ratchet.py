@@ -6,8 +6,10 @@ LINT_RATCHET_UPSTREAM, the hook's HEAD fallback without origin/main against the 
 through the hook, statix or deadnix missing from PATH (one line, exit 2), a syntax error, a non-ASCII name, the hook
 before a first commit, and the retired comments mode refused. glue in a second scratch repo: its totals, a statement
 more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, one renamed
-to a test or an uncovered name, a new file and a test, a Nix writer and an inline-shell Exec with flags, exceptions
-(at and over the ceiling, malformed, citing an ADR, staged or not), a syntax error."""
+to a test, an extensionless or an unread name, the grown renames git sees as delete plus add (to a test name, to an
+extensionless one) and a split into a test (#1153), a new extensionless script, shebangs, a new file and a test, a
+Nix writer and an inline-shell Exec with flags, exceptions (at and over the ceiling, malformed, citing an ADR, staged
+or not), a syntax error."""
 
 import importlib.util
 import os
@@ -251,8 +253,81 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "mv", "scripts/a.sh", "scripts/a")
     git(repo, "add", ".")
     r = glue()
-    expect(r.returncode == 1 and "scripts/a: renamed from scripts/a.sh" in r.stderr,
-           f"glue, a file renamed to an uncovered name: {r.returncode} {r.stderr}")
+    expect(r.returncode == 0, f"glue, a file renamed to an extensionless name keeps its count: {r.stderr}")
+    reset()
+    git(repo, "mv", "scripts/a.py", "scripts/a.txt")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/a.txt: renamed from scripts/a.py" in r.stderr,
+           f"glue, a file renamed to a name without a shebang: {r.returncode} {r.stderr}")
+
+    def split(old: str, new: str) -> str:
+        git(repo, "add", ".")
+        status = subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-status", "-M", "origin/main"],
+                                capture_output=True, text=True, env=CLEAN).stdout
+        expect(f"D\t{old}" in status and f"A\t{new}" in status, f"git sees delete plus add: {status}")
+        return glue().stderr
+
+    reset()
+    git(repo, "rm", "-q", "scripts/a.py")
+    (repo / "scripts" / "test-a.py").write_text("import os\nos.getcwd()\nprint(os.sep)\n")
+    err = split("scripts/a.py", "scripts/test-a.py")
+    expect("scripts/test-a.py: python-test 3, 0 at" in err and "shrank by 2" in err,
+           f"glue, a grown rename to a test name seen as delete plus add: {err}")
+    reset()
+    git(repo, "rm", "-q", "scripts/a.sh")
+    (repo / "scripts" / "a").write_text("#!/usr/bin/env bash\nset -eu\ncd /tmp\nls\nexit 0\n")
+    err = split("scripts/a.sh", "scripts/a")
+    expect("scripts/a: shell 4, 0 at" in err, f"glue, a grown rename to an extensionless name: {err}")
+    reset()
+    (repo / "scripts" / "a.py").write_text("x = 1\n")
+    (repo / "scripts" / "test-b.py").write_text("y = 2\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/test-b.py: python-test 1, 0 at" in r.stderr and "shrank by 1" in r.stderr,
+           f"glue, a split of a held file into a new test: {r.returncode} {r.stderr}")
+    (repo / "scripts" / "a.sh").write_text("echo a\n")
+    git(repo, "add", ".")
+    r = glue("scripts/test-b.py", staged=True)
+    expect(r.returncode == 1 and "a move into a test" in r.stderr,
+           f"glue, the hook holds a named test against a shrunk file it was not passed: {r.stderr}")
+    (repo / "scripts" / "glue-ratchet.allow").write_text(
+        "scripts/test-b.py\tpython-test\t1\t#1153\twhen test-b.py goes\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, an exception for a moved test: {r.returncode} {r.stderr}")
+    reset()
+    (repo / "scripts" / "a.py").write_text("x = 1\n")
+    (repo / "scripts" / "test-b.sh").write_text("echo b\n")
+    (repo / "scripts" / "test-c.py").write_text("x = 1\n")
+    git(repo, "add", "scripts/test-c.py")
+    git(repo, "commit", "-qm", "a test")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "scripts" / "test-c.py").write_text("x = 1\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, a test of another language grows, an unchanged one: {r.returncode} {r.stderr}")
+    (repo / "scripts" / "test-c.py").write_text("x = 1\ny = 2\n")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/test-c.py: python-test 2, 1 at" in r.stderr,
+           f"glue, a grown test next to a shrunk held file: {r.returncode} {r.stderr}")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    reset()
+    (repo / "pkgs").mkdir()
+    (repo / "pkgs" / "tool").write_text("#!/usr/bin/env python3\nx = 1\n")
+    (repo / "pkgs" / "blob").write_bytes(b"\xff\xfe#!/bin/sh\n\x00")
+    (repo / "pkgs" / "data").write_text("x = 1\n")
+    (repo / "pkgs" / "new\nline").write_text("#!/bin/sh\necho\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "pkgs/tool: python 1, 0 at" in r.stderr and "totals pkgs-python: 1" in r.stdout
+           and "pkgs/new\nline: shell 1, 0 at" in r.stderr
+           and "blob" not in r.stderr and "data" not in r.stderr,
+           f"glue, a new extensionless script by its shebang: {r.returncode} {r.stdout} {r.stderr}")
+    for first, lang in (("", None), ("#!/bin/sh", "shell"), ("#!/usr/bin/env python3", "python"),
+                        ("#! /usr/bin/env -S bash -eu", "shell"), ("#!/nix/store/x-bash-5/bin/bash", "shell"),
+                        ("#!/usr/bin/python3.12\n", "python"), ("#!/usr/bin/env nix-shell", None),
+                        ("#!/bin/shx", None), ("# !/bin/sh", None), ("\xff\xfe#!/bin/sh", None)):
+        expect(ratchet.glue_lang("x", first) == lang, f"glue_lang {first!r}: {ratchet.glue_lang('x', first)}")
+    expect(ratchet.glue_lang("x.sh", "#!/usr/bin/env python3") == "shell", "glue_lang: the extension wins")
     reset()
     (repo / "pkgs").mkdir()
     (repo / "pkgs" / "new.py").write_text("x = 1\n")

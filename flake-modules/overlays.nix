@@ -3,7 +3,7 @@ let
   overlay = lib.composeManyExtensions [
     inputs.rust-overlay.overlays.default
     (
-      final: prev:
+      final: _:
       let
         factumToolchain = final.rust-bin.fromRustupToolchainFile "${inputs.factum}/rust-toolchain.toml";
         factumRustPlatform = final.makeRustPlatform {
@@ -21,8 +21,7 @@ let
           in
           final."wasm-bindgen-cli_${lib.replaceStrings [ "." ] [ "_" ] crate.version}";
       in
-      (import ../pkgs final prev)
-      // {
+      {
         factum = final.callPackage ../pkgs/factum/package.nix {
           clippy = factumToolchain;
           rustfmt = factumToolchain;

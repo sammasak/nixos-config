@@ -36,7 +36,7 @@ use exec_pool::ship::ledger::Mode;
 use exec_pool::task_result::TaskResult;
 use exec_pool::{CheckpointRef, Event, Kind, Outcome, ParkReason, SchemaVersion, Slot, TaskSpec};
 use serde_json::json;
-use shipper::{Comments, Config, GhComments, Shipper, StageMode, effective};
+use shipper::{Config, GhReads, GitHubReads, Shipper, StageMode, effective};
 
 const REPO: &str = "sammasak/nixos-config";
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -155,6 +155,7 @@ struct World {
     post: VecDeque<Write>,
     marker_fails: bool,
     label_fails: bool,
+    issues: Vec<exec_pool::ship::refill::Issue>,
     writes: Vec<String>,
     comments: Vec<String>,
     issue_closed: bool,
@@ -264,9 +265,13 @@ impl GitHub for Fake {
     }
 }
 
-impl Comments for Fake {
+impl GitHubReads for Fake {
     fn comment_bodies(&self, _: &str, _: u64) -> Read<Vec<String>> {
         Ok(self.0.lock().unwrap().comments.clone())
+    }
+
+    fn labelled_issues(&self, _: &str, _: &str) -> Read<Vec<exec_pool::ship::refill::Issue>> {
+        Ok(self.0.lock().unwrap().issues.clone())
     }
 }
 
@@ -458,10 +463,10 @@ fn a_pass_waits_out_mergeable_null_then_merges_once_records_owed_and_closes() {
     let pg = Pg::new();
     let w = parked(&pg);
     let fake = Fake::new(HEAD);
-    fake.with(|w| w.pr.as_mut().unwrap().mergeable = None);
     let mut s = ship(&pg, &fake, cfg("on", 60), true);
     s.sweep().unwrap();
     finish_review(&pg, &w.id, &reply(HEAD, 9));
+    fake.with(|w| w.pr.as_mut().unwrap().mergeable = None);
     s.sweep().unwrap();
     s.sweep().unwrap();
     assert_eq!(
@@ -756,7 +761,7 @@ impl Transport for &Pages {
 #[test]
 fn comments_are_read_page_by_page_on_configured_repos_only() {
     let pages = Pages(Mutex::new(Vec::new()));
-    let c = GhComments {
+    let c = GhReads {
         transport: &pages,
         repos: vec![REPO.to_owned()],
     };
@@ -1013,4 +1018,83 @@ fn a_park_whose_label_write_fails_is_an_exception() {
     )
     .unwrap();
     assert_eq!(state(&pg, &w.id), "exception");
+}
+
+fn ready_issue(n: u64) -> exec_pool::ship::refill::Issue {
+    exec_pool::ship::refill::Issue {
+        repo: REPO.to_owned(),
+        number: n,
+        title: format!("Brief {n}"),
+        body: "Part of #1137.".to_owned(),
+        labels: vec!["agent:pool-ready".to_owned()],
+        pull_request: false,
+    }
+}
+
+fn refill_cfg(mode: StageMode) -> Config {
+    let mut c = cfg("on", 60);
+    c.stages.refill = mode;
+    c.refill.epics = vec![1137];
+    c.refill.sessions_per_host = std::collections::BTreeMap::from([("acer-swift".to_owned(), 3)]);
+    c
+}
+
+fn slot_seen(pg: &Pg) {
+    let mut s = pg.migrated();
+    assert!(s.claim(&claude_slot(), 60).unwrap().is_none());
+}
+
+#[test]
+fn refill_starts_one_enrolled_session_per_ready_issue_once() {
+    let pg = Pg::new();
+    slot_seen(&pg);
+    let fake = Fake::new(HEAD);
+    fake.with(|w| w.issues = vec![ready_issue(1201), ready_issue(1202)]);
+    let mut s = ship(&pg, &fake, refill_cfg(StageMode::On), true);
+    s.sweep().unwrap();
+    s.sweep().unwrap();
+    assert_eq!(
+        pg.count("SELECT count(*) FROM tasks WHERE idempotency_key IN ('issue-sammasak-nixos-config-1201', 'issue-sammasak-nixos-config-1202')"),
+        2
+    );
+    assert_eq!(
+        pg.count(
+            "SELECT count(*) FROM ship_tasks WHERE issue IN (1201, 1202) AND state = 'running'"
+        ),
+        2
+    );
+    assert_eq!(
+        pg.count("SELECT count(*) FROM ship_events WHERE stage = 'refill' AND NOT dry_run"),
+        2
+    );
+    assert_eq!(
+        pg.count("SELECT count(*) FROM tasks t JOIN attempts a ON a.task_id = t.id WHERE t.spec->'command'->'argv'->>0 LIKE 'Brief 1201%(closes: #1201).' AND a.status = 'queued'"),
+        1
+    );
+    let mut writes = fake.writes();
+    writes.sort();
+    assert_eq!(
+        writes,
+        [
+            r#"set_issue 1201 +["agent:pool-running"] -["agent:pool-ready"] close=false"#,
+            r#"set_issue 1202 +["agent:pool-running"] -["agent:pool-ready"] close=false"#
+        ],
+        "one label call per start, none on the second sweep"
+    );
+}
+
+#[test]
+fn a_dry_run_refill_starts_nothing_and_writes_nothing() {
+    let pg = Pg::new();
+    slot_seen(&pg);
+    let fake = Fake::new(HEAD);
+    fake.with(|w| w.issues = vec![ready_issue(1201)]);
+    let mut s = ship(&pg, &fake, refill_cfg(StageMode::DryRun), true);
+    s.sweep().unwrap();
+    assert_eq!(
+        pg.count("SELECT count(*) FROM tasks WHERE idempotency_key LIKE 'issue-%'"),
+        0
+    );
+    assert_eq!(pg.count("SELECT count(*) FROM ship_tasks"), 0);
+    assert!(fake.writes().is_empty());
 }

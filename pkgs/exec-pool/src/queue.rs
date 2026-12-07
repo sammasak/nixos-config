@@ -26,7 +26,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 32] = [
+const STEPS: [(i32, &str); 34] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -80,6 +80,11 @@ const STEPS: [(i32, &str); 32] = [
         include_str!("../migrations/0031_transcript_keep.up.sql"),
     ),
     (32, include_str!("../migrations/0032_ship.up.sql")),
+    (33, include_str!("../migrations/0033_usage_report.up.sql")),
+    (
+        34,
+        include_str!("../migrations/0034_quota_admission.up.sql"),
+    ),
 ];
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
@@ -100,7 +105,9 @@ const DOWN_TURN_ARM: &str = include_str!("../migrations/0021_turn_arm.down.sql")
 const DOWN_CONTINUE_BODY: &str = include_str!("../migrations/0023_continue_body.down.sql");
 const DOWN_HOLD_INPUT: &str = include_str!("../migrations/0025_hold_input.down.sql");
 const DOWN_SHIP: &str = include_str!("../migrations/0032_ship.down.sql");
-const VERSION: i32 = 32;
+const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.down.sql");
+const DOWN_QUOTA: &str = include_str!("../migrations/0034_quota_admission.down.sql");
+const VERSION: i32 = 34;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0028_requires.up.sql`).
@@ -772,6 +779,15 @@ fn write(
             ],
         )?;
     }
+    if matches!(
+        row.attempt.status,
+        Status::Leased | Status::Running | Status::Checkpointing
+    ) && !matches!(
+        next.status,
+        Status::Leased | Status::Running | Status::Checkpointing
+    ) {
+        crate::quota_store::settle(tx, &next.id, row.attempt.lease_epoch, change.reason, None)?;
+    }
     Ok((next, change))
 }
 
@@ -815,6 +831,25 @@ fn lock(tx: &mut Transaction<'_>, attempt: &str) -> Result<Locked, QueueError> {
 }
 
 impl Store {
+    #[doc = "# Errors"]
+    #[doc = "An invalid policy, an unsafe activation, or a database error."]
+    pub fn install_quota_policy(
+        &mut self,
+        policy: &crate::quota::Policy,
+        reason: &str,
+    ) -> Result<Value, QueueError> {
+        self.tx(|tx| {
+            crate::quota_store::install(tx, policy, reason)?;
+            crate::quota_store::snapshot(tx)
+        })
+    }
+
+    #[doc = "# Errors"]
+    #[doc = "The database refuses the read or is unavailable."]
+    pub fn quota_status(&mut self) -> Result<Value, QueueError> {
+        self.tx(crate::quota_store::snapshot)
+    }
+
     /// # Errors
     /// [`QueueError::NotUnixSocket`] unless every host in `conninfo` is a socket directory; a malformed `conninfo`.
     /// Connecting waits for the first call.
@@ -871,9 +906,9 @@ impl Store {
             .ok_or_else(|| QueueError::Unavailable("not connected".to_owned()))
     }
 
-    /// Runs `f` in one transaction; a lost connection is dropped so the next call reconnects. Losing it during the
-    /// commit is [`QueueError::OutcomeUnknown`].
-    pub(crate) fn tx<T>(
+    /// # Errors
+    /// What `f` or the database reports; [`QueueError::OutcomeUnknown`] for a lost commit (the next call reconnects).
+    pub fn tx<T>(
         &mut self,
         f: impl FnOnce(&mut Transaction<'_>) -> Result<T, QueueError>,
     ) -> Result<T, QueueError> {
@@ -951,7 +986,7 @@ impl Store {
             None => Err(QueueError::NotMigrated),
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
             Some(_) => Ok(tx.batch_execute(&format!(
-                "{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                "{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
             ))?),
         })
     }
@@ -1102,7 +1137,8 @@ impl Store {
                     continue;
                 }
                 let id: &str = candidate.try_get(0)?;
-                let rows = tx.query(
+                let mut candidate_tx = tx.transaction()?;
+                let rows = candidate_tx.query(
                     &format!(
                         "SELECT {ATTEMPT_COLS} FROM attempts a JOIN tasks t ON t.id = a.task_id \
                          WHERE a.id = $1 AND a.status = 'queued' AND a.checkpoint IS NOT DISTINCT FROM $2 \
@@ -1112,6 +1148,23 @@ impl Store {
                 )?;
                 let Some(row) = rows.first() else { continue };
                 let row = locked(row)?;
+                let next_epoch = row
+                    .attempt
+                    .lease_epoch
+                    .checked_add(1)
+                    .ok_or(QueueError::Range("lease_epoch"))?;
+                if let crate::quota_store::Admission::Park(denial) = crate::quota_store::reserve(
+                    &mut candidate_tx,
+                    &task,
+                    &row.attempt.id,
+                    next_epoch,
+                )? {
+                    candidate_tx.rollback()?;
+                    if let Some(denial) = denial {
+                        denial.record(tx, &row.attempt.id)?;
+                    }
+                    continue;
+                }
                 let event = Event {
                     epoch: row.attempt.lease_epoch,
                     kind: Kind::Lease(Placement {
@@ -1119,8 +1172,10 @@ impl Store {
                         slot: slot.id.clone(),
                     }),
                 };
-                let (attempt, change) = write(tx, row, &event, None, None, lease_secs)?;
-                let turn = turn(tx, &task, &attempt.id, checkpoint)?;
+                let (attempt, change) =
+                    write(&mut candidate_tx, row, &event, None, None, lease_secs)?;
+                let turn = turn(&mut candidate_tx, &task, &attempt.id, checkpoint)?;
+                candidate_tx.commit()?;
                 return Ok(Some(Claim {
                     task,
                     attempt,
@@ -1239,6 +1294,14 @@ impl Store {
             insert_result(tx, attempt, epoch, &park.result)?;
             put_transcript(tx, &task, epoch, park.transcript.as_ref())?;
             insert_turn(tx, attempt, epoch, park)?;
+            let reported_usage = park.result.usage.as_ref().map(serde_json::to_value).transpose()?;
+            crate::quota_store::settle(
+                tx,
+                attempt,
+                u64_of("epoch", epoch)?,
+                reason.as_str(),
+                reported_usage.as_ref(),
+            )?;
             mark_read(tx, (&task, attempt, epoch), park)?;
             let delay = leave_continue(
                 tx,
@@ -1467,7 +1530,16 @@ impl Store {
         epoch: u64,
         result: &TaskResult,
     ) -> Result<bool, QueueError> {
-        self.tx(|tx| insert_result(tx, attempt, i64_of("epoch", epoch)?, result))
+        self.tx(|tx| {
+            let inserted = insert_result(tx, attempt, i64_of("epoch", epoch)?, result)?;
+            let usage = result
+                .usage
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()?;
+            crate::quota_store::settle(tx, attempt, epoch, "result_recorded", usage.as_ref())?;
+            Ok(inserted)
+        })
     }
 
     /// Puts the tail of attempt `attempt`'s output at `epoch` ([`crate::turn_log::read`]), `start` its offset, in place
@@ -1657,6 +1729,43 @@ impl Store {
             .iter()
             .map(|r| Ok(r.try_get(0)?))
             .collect()
+        })
+    }
+
+    /// Returns session usage and lifecycle rows whose database timestamps fall in `window`.
+    ///
+    /// # Errors
+    /// What the database reports, including the bounded statement timeout.
+    pub fn usage_report(
+        &mut self,
+        window: &crate::usage_report::Window,
+    ) -> Result<Value, QueueError> {
+        self.tx(|tx| {
+            tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")?;
+            tx.batch_execute("SET LOCAL statement_timeout = '5s'")?;
+            let since = window.since_text();
+            let until = window.until_text();
+            let turns = tx
+                .query(
+                    "SELECT to_jsonb(u) FROM session_usage_turns u \
+                     WHERE u.parked_at >= $1::text::timestamptz AND u.parked_at < $2::text::timestamptz \
+                     ORDER BY u.parked_at, u.task, u.attempt, u.lease_epoch",
+                    &[&since, &until],
+                )?
+                .iter()
+                .map(|r| r.try_get(0))
+                .collect::<Result<Vec<Value>, _>>()?;
+            let events = tx
+                .query(
+                    "SELECT to_jsonb(e) FROM session_usage_events e \
+                     WHERE e.at >= $1::text::timestamptz AND e.at < $2::text::timestamptz \
+                     ORDER BY e.at, e.task, e.attempt, e.event_id",
+                    &[&since, &until],
+                )?
+                .iter()
+                .map(|r| r.try_get(0))
+                .collect::<Result<Vec<Value>, _>>()?;
+            Ok(crate::usage_report::report(window, turns, events))
         })
     }
 

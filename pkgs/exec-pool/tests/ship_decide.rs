@@ -229,11 +229,58 @@ fn rule_10_a_memory_kill_since_the_head_is_an_exception() {
 fn rule_11_no_review_for_this_head_queues_one() {
     let mut s = base(&[]);
     s.review = None;
+    with_pr(&mut s, |p| p.mergeable = Some(true));
     assert_eq!(
         run(&s),
         Action::QueueReview {
             head: HEAD.to_owned()
         }
+    );
+}
+
+#[test]
+fn an_unreviewed_pr_waits_for_mergeability_before_queueing_a_review() {
+    let mut s = base(&[]);
+    s.review = None;
+    with_pr(&mut s, |p| p.mergeable = None);
+    assert_eq!(run(&s), Action::AskMergeableLater);
+    s.mergeable_asks = 5;
+    assert_eq!(run(&s), Action::Exception(Reason::MergeableUnknown));
+}
+
+#[test]
+fn a_stale_head_review_waits_for_mergeability_before_queueing_a_review() {
+    let mut s = base(&[]);
+    with_pr(&mut s, |p| {
+        p.head = NEW_HEAD;
+        p.mergeable = None;
+    });
+    assert_eq!(run(&s), Action::AskMergeableLater);
+}
+
+#[test]
+fn a_failed_or_invalid_review_waits_for_mergeability_before_retrying() {
+    for status in [
+        ReviewStatus::Failed,
+        ReviewStatus::Done(Verdict::Invalid("no Grade line".to_owned())),
+    ] {
+        let mut s = base(&[]);
+        with_review(&mut s, status.clone(), 1);
+        with_pr(&mut s, |p| p.mergeable = None);
+        assert_eq!(run(&s), Action::AskMergeableLater, "{status:?}");
+    }
+}
+
+#[test]
+fn a_nonmergeable_pr_without_a_review_uses_the_unmatched_exception() {
+    let mut s = base(&[]);
+    s.review = None;
+    with_pr(&mut s, |p| p.mergeable = Some(false));
+    assert_eq!(
+        run(&s),
+        Action::Exception(Reason::Unmatched(
+            "state=reviewing writer=Waiting pr=open mergeable=Some(false) evidence=ok".to_owned()
+        ))
     );
 }
 
