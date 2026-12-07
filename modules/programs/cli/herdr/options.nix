@@ -56,9 +56,29 @@ in
         description = "Run `coord:changed` on a user timer and start one spend-capped headless Coordinator session only when it prints an actionable change; also schedules `coord:report:daily` (daily) and the bi-weekly report run (Mondays of even ISO weeks). Only on the coordinator host (declares `machines`, not a `worker`), asserted.";
       };
       interval = mkOption {
-        type = types.str;
-        default = "2min";
-        description = "Pause between two `coord:changed` runs (systemd `OnUnitInactiveSec`); one run costs about 0.6 s and 80 MB.";
+        type = types.strMatching "(1[5-9]|2[0-9]|30)min";
+        default = "20min";
+        description = "Pause between two `coord:changed` runs (systemd `OnUnitInactiveSec`), 15min to 30min; one run costs about 0.6 s and 80 MB and no model call.";
+      };
+      wakeMaxPerHour = mkOption {
+        type = types.ints.positive;
+        default = 2;
+        description = "Wake sessions (headless Coordinator, model calls) started in any sliding hour; a pending change past it waits for the next free slot.";
+      };
+      wakeMinGapSeconds = mkOption {
+        type = types.ints.unsigned;
+        default = 1800;
+        description = "Seconds between the starts of two wake sessions; 0 leaves only `wakeMaxPerHour`.";
+      };
+      quietFrom = mkOption {
+        type = types.strMatching "([01][0-9]|2[0-3]):[0-5][0-9]";
+        default = "21:00";
+        description = "Local time from which no wake session starts (the check still runs and keeps actionable changes pending); equal to `quietUntil` disables the quiet hours.";
+      };
+      quietUntil = mkOption {
+        type = types.strMatching "([01][0-9]|2[0-3]):[0-5][0-9]";
+        default = "08:30";
+        description = "Local time at which wake sessions may start again after `quietFrom`.";
       };
       maxBudgetUsd = mkOption {
         type = types.strMatching "[0-9]+([.][0-9]+)?";

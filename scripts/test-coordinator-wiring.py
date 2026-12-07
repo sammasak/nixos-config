@@ -165,8 +165,8 @@ def main():
           "lenovo has the coordinator-wakeup timer and service")
     check("coordinator-wakeup" not in acer_timers, "acer, a worker, has no coordinator-wakeup timer")
     timer = lenovo_timers["coordinator-wakeup"]["Timer"]
-    check(timer["Unit"] == "coordinator-wakeup.service" and timer["OnUnitInactiveSec"] == "2min",
-          "the timer re-arms 2min after the service went inactive (never while a session runs)")
+    check(timer["Unit"] == "coordinator-wakeup.service" and timer["OnUnitInactiveSec"] == "20min",
+          "the timer re-arms 20min after the service went inactive (never while a session runs; #1232: 15 to 30 min)")
     service = lenovo_services["coordinator-wakeup"]["Service"]
     exec_start = service["ExecStart"] if isinstance(service["ExecStart"], list) else [service["ExecStart"]]
     check(service["Type"] == "oneshot" and len(exec_start) == 1 and exec_start[0].endswith("/bin/coordinator-wakeup"),
@@ -328,7 +328,8 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         for f in fakes.iterdir():
             f.chmod(0o755)
         env = {"PATH": f"{fakes}:/run/current-system/sw/bin", "HOME": str(tmp), "XDG_STATE_HOME": str(tmp / "state"),
-               "COORDINATOR_SKILLS_DIR": str(skills)}
+               "COORDINATOR_SKILLS_DIR": str(skills), "TZ": "UTC"}
+        noon = "1796558400"
 
         def run(extra_env=None):
             e = dict(env, **(extra_env or {}))
@@ -448,7 +449,63 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         fcntl.flock(lock, fcntl.LOCK_UN); lock.close()
 
         (tmp / ".claude").mkdir(); (tmp / ".claude" / ".credentials.json").write_text("{}")
-        r = run({"FAKE_CHANGES": '[{"line":"new host/w:p1 - claude idle seq 1"}]'})
+        claude_log = tmp / "state" / "claude.log"
+        (fakes / "claude").write_text('#!/bin/sh\necho call >> "$XDG_STATE_HOME/claude.log"\n' + (fakes / "claude").read_text().split("\n", 1)[1])
+        (fakes / "claude").chmod(0o755)
+        chatter = json.dumps([
+            {"kind": "repo", "repo": "o/r", "line": "repo o/r open_prs 1→2 approved_issues 0→0"},
+            {"kind": "new", "line": "new host/w:p1 - claude idle seq 1"},
+            {"kind": "session", "line": "session coord:o/r#1 pool/cli-1 waiting (turn_done) parked, wants its next turn"},
+            {"kind": "grade", "line": "grade o/r#5 9/10 head abcdef0 (the PR head is now 1234567)"},
+            {"kind": "grade", "line": "grade o/r#5 8/10 head abcdef0 on the PR head"},
+            {"kind": "host", "line": "host acer-swift reachable again (3 agents)"},
+            {"kind": "host", "line": "host msi-ms7758 no longer listed (3 agents)"},
+            {"kind": "idle", "line": "idle pool: no session queued or running (2 waiting); work left: 1 approved issue(s)"},
+            {"kind": "retry", "line": "retry o/r#1 1 send(s) refused agent_busy"},
+            {"kind": "snapshot", "line": "snapshot x was unreadable; baseline rebuilt"},
+            {"line": "session coord:o/r#9 pool/cli-9 failed wants a look"}, "not an object", {"kind": "audit", "line": 5}])
+        for hour in range(24):
+            r = run({"FAKE_CHANGES": chatter, "COORDINATOR_WAKEUP_NOW": str(int(noon) - 12 * 3600 + hour * 3600)})
+            check(r.returncode == 0, f"a chatter tick at {hour:02d}:00 UTC exits 0 (got {r.returncode}, {r.stdout.strip()!r})")
+        check(not claude_log.exists() and not (state / "pending.txt").exists() and not list(state.glob("wake-*.md")),
+              "a day of ticks whose changes are only chatter (repo counts, new agents, parked turns, a grade below 9 or off the head, idle, retry, snapshot, unkinded or malformed lines) starts no session: zero model calls (#1232)")
+        check((state / "quiet.last").read_text().startswith("13 change(s), none that wakes a session"),
+              "a tick with only non-actionable changes says why there is no session")
+        night = str(int(noon) + 9 * 3600 + 30 * 60)
+        alerts = json.dumps([{"kind": "grade", "line": "grade o/r#5 9/10 head abcdef0 on the PR head"},
+                             {"kind": "audit", "line": "audit /x unreadable (not JSON lines); herdr:message refuses to send until the owner inspects it"},
+                             {"kind": "unavailable", "line": "unavailable h/a claude rate_limited needs the owner: switch its model or reroute its work"},
+                             {"kind": "host", "line": "host acer-swift unreachable (timeout)"},
+                             {"kind": "blocked", "line": "blocked h/a o/r#4 claude seq 7 needs the owner"},
+                             {"kind": "gone", "line": "gone h/b o/r#6 handoff 0123456789ab no longer listed"},
+                             {"kind": "host", "line": "host msi-ms7758 no longer listed (2 agents, open handoffs 0123456789ab)"},
+                             {"kind": "session", "line": "session coord:o/r#3 pool/cli-3 needs_review wants a look"}])
+        for at in (night, str(int(noon) + 20 * 3600 + 29 * 60)):
+            r = run({"FAKE_CHANGES": alerts, "COORDINATOR_WAKEUP_NOW": at})
+            check(r.returncode == 0 and not claude_log.exists() and "8 actionable change(s) held: quiet hours 21:00-08:30" in (state / "quiet.last").read_text(),
+                  f"an actionable change at {time.strftime('%H:%M', time.gmtime(int(at)))} UTC is held for the quiet hours 21:00-08:30, no session (got {r.stdout.strip()!r})")
+        check(sorted((state / "pending.txt").read_text().splitlines()) == sorted(json.loads(alerts)[i]["line"] for i in range(8)),
+              "the quiet hours keep exactly the merge-ready grade, the audit, unavailable and unreachable alerts, the blocked and gone agents, a host gone with open handoffs and the needs_review session pending")
+        r = run({"COORDINATOR_WAKEUP_NOW": str(int(noon) - 3 * 3600 - 31 * 60)})
+        check(r.returncode == 0 and "quiet hours" in (state / "quiet.last").read_text() and not claude_log.exists(), "08:29 is still inside the quiet hours")
+        r = run({"COORDINATOR_WAKEUP_NOW": str(int(noon) - 3 * 3600 - 30 * 60)})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == 1 and (state / "pending.txt").read_text() == "",
+              "at 08:30 the held changes start one session and are cleared")
+        r = run({"FAKE_CHANGES": alerts, "COORDINATOR_WAKEUP_NOW": str(int(noon) - 3 * 3600 - 30 * 60 + 1799)})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == 1 and "(wakeMinGapSeconds 1800), a slot frees at 09:00" in (state / "quiet.last").read_text(),
+              f"a second actionable tick within 1800 s of the last session is held by the gap (got {r.stdout.strip()!r})")
+        r = run({"COORDINATOR_WAKEUP_NOW": str(int(noon) - 3 * 3600 - 30 * 60 + 1800)})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == 2, "at the end of the gap the held change starts the second session")
+        (state / "sessions.log").write_text(f"{int(noon) - 3500}\n{int(noon) - 1800}\nnot-a-number\n")
+        r = run({"FAKE_CHANGES": alerts, "COORDINATOR_WAKEUP_NOW": noon})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == 2 and "2 session(s) in the last hour (wakeMaxPerHour 2), a slot frees at 12:01" in (state / "quiet.last").read_text(),
+              f"a third session within an hour is held by wakeMaxPerHour 2 until the oldest start leaves the hour (got {(state / 'quiet.last').read_text()!r})")
+        r = run({"COORDINATOR_WAKEUP_NOW": str(int(noon) + 100)})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == 3
+              and (state / "sessions.log").read_text().split() == [str(int(noon) - 1800), str(int(noon) + 100)],
+              "once a slot frees the session starts, and sessions.log keeps only the starts within the window plus this one, dropping junk")
+        (state / "sessions.log").unlink()
+        r = run({"FAKE_CHANGES": '[{"kind":"session","line":"session coord:o/r#1 pool/cli-1 failed wants a look"}]', "COORDINATOR_WAKEUP_NOW": noon})
         report = next(state.glob("wake-*.md")).read_text() if list(state.glob("wake-*.md")) else ""
         check(r.returncode == 0 and "FD9_CLOSED" in report and "credential source:" in r.stdout
               and "FD9_LEAKED" not in (tmp / "state" / "toasts.log").read_text() and (state / "pending.txt").read_text() == "",
@@ -456,7 +513,7 @@ def behaviour_checks(script_path, read_path, act_path, pool):
 
         (tmp / ".claude" / ".credentials.json").unlink()
         if not pathlib.Path("/run/secrets/claude_oauth_token").exists():
-            r = run({"FAKE_CHANGES": '[{"line":"new host/w:p2 - claude idle seq 1"}]'})
+            r = run({"FAKE_CHANGES": '[{"kind":"session","line":"session coord:o/r#2 pool/cli-2 needs_review wants a look"}]', "COORDINATOR_WAKEUP_NOW": str(int(noon) + 7200)})
             check(r.returncode == 1 and "no Claude credential" in r.stdout, "without any credential no session is started and the run fails loudly")
 
 def deploy_checks(deployer, act_path):
