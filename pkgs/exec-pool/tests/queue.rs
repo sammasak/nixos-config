@@ -618,6 +618,10 @@ fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_day_offers() {
     both.agents.insert(Agent::Pi);
     assert!(owner.claim(&both, 60).unwrap().is_none());
     s.submit_task(&pi("cli:pi"), 0).unwrap();
+    pg.sql()
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '60 hours'")
+        .unwrap();
+    s.submit_task(&pi("cli:pi-weekend"), 0).unwrap();
     // a slot not seen for 4 days offers nothing
     pg.sql()
         .batch_execute("UPDATE slots SET seen_at = now() - interval '97 hours'")
