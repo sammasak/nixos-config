@@ -245,7 +245,7 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 34);
+    assert_eq!(version, 35);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
@@ -1926,6 +1926,125 @@ fn the_submitter_cli_cancels_its_task_and_wait_returns_on_it() {
     assert!(out.contains(r#""status":"cancelled""#), "{out}");
     assert_eq!(submitter(&["cancel", &theirs]).0, Some(1), "not its own");
     assert_eq!(submitter(&["cancel"]).0, Some(2));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one check's way from submit to the record gate:verify reads"
+)]
+fn the_check_lane_runs_on_its_host_only_and_records_what_gate_verify_reads() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let state = pg.root.join("state");
+    let head = "881f311ff728f31921f3b7247a467d7a38a70ad1";
+    let check = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_exec-pool"))
+            .args([
+                "check",
+                "--repo",
+                "https://github.com/sammasak/nixos-config",
+                "--rev",
+                head,
+                "--gate",
+                "nixos:qa-push-test",
+                "--timeout",
+                "900",
+            ])
+            .args(extra)
+            .env("EXEC_POOL_REPOS", "/nonexistent")
+            .env(
+                "EXEC_POOL_DB",
+                pg.conninfo()
+                    .replace("user=exec_pool ", "user=exec_pool_submit "),
+            )
+            .env("XDG_STATE_HOME", &state)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let record = state
+        .join("devenv-platform/gate-records/github.com/sammasak/nixos-config")
+        .join(head)
+        .join("nixos_qa-push-test.json");
+    let unclaimed = check(&["--requires", "host-nowhere", "--wait", "1"])
+        .wait_with_output()
+        .unwrap();
+    assert_eq!(unclaimed.status.code(), Some(124), "left queued");
+    assert!(!record.exists());
+
+    let child = check(&["--requires", "host-msi-ms7758"]);
+    let mut acer = slot("pool1");
+    acer.host = "acer-swift".to_owned();
+    acer.capabilities = BTreeSet::from(["host-acer-swift".to_owned()]);
+    let mut msi = slot("pool1");
+    msi.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
+    let started = Instant::now();
+    let claim = loop {
+        assert!(owner.claim(&acer, 60).unwrap().is_none(), "not acer's");
+        if let Some(c) = owner.claim(&msi, 60).unwrap() {
+            break c;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "never queued");
+        thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(claim.task.command.agent, Agent::None);
+    assert_eq!(
+        claim.task.command.argv,
+        [
+            "timeout",
+            "--kill-after=30",
+            "900",
+            "devenv",
+            "tasks",
+            "run",
+            "nixos:qa-push-test"
+        ]
+    );
+    assert_eq!(claim.task.source.rev, head);
+    let a = claim.attempt.id;
+    for kind in [Kind::Start, Kind::Checkpoint] {
+        owner.apply(&a, &ev(1, kind), None).unwrap();
+    }
+    owner
+        .apply(
+            &a,
+            &ev(1, Kind::Settle(Settle::Succeeded)),
+            Some(&receipt(&a, &claim.task.id, 1, "succeeded")),
+        )
+        .unwrap();
+    assert!(
+        owner
+            .record_result(
+                &a,
+                1,
+                &TaskResult::new(Some(Outcome::Succeeded), Some(0), "ok")
+            )
+            .unwrap()
+    );
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let printed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(printed["record"], written);
+    assert_eq!(printed["path"], json!(record));
+    for (k, v) in [
+        ("kind", json!("gate-record")),
+        ("schema_version", json!(1)),
+        ("repo", json!("github.com/sammasak/nixos-config")),
+        ("head", json!(head)),
+        ("gate", json!("nixos:qa-push-test")),
+        ("exit", json!(0)),
+        ("host", json!("msi-ms7758")),
+        ("task", json!(claim.task.id)),
+        ("log", json!(format!("exec-pool logs {}", claim.task.id))),
+    ] {
+        assert_eq!(written[k], v, "{k}");
+    }
+    assert!(written["seconds"].is_u64(), "{written}");
 }
 
 #[test]

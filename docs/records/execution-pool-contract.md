@@ -384,6 +384,17 @@ creates the role. From lenovo, the coordinator's host, `exec-pool` is a wrapper
 the same user, each argument single-quoted and the prompt on stdin (`--prompt-file -`), so the database stays
 socket-only and lenovo holds no credential for it; skills `coordinator.poolCommand` names the wrapper.
 
+`exec-pool check` (#1208) is the check lane: a gate or narrow check with no model. It queues an agent `none` task
+whose argv is `timeout --kill-after=30 SECS` and the command (by default `devenv tasks run GATE`), at a 40-hex rev,
+on the slots its `--requires` names (`host-msi-ms7758`: msi by day); migration 0035 lets `submit_task` take that one
+agentless shape, with no quota, beside 0034's agent shapes. The runner runs it as any one-shot task (a fresh clone,
+the exit code, 16 KiB of output in `results`, the log in `turn_logs`), and the accounting views leave agentless tasks
+out. `check` waits for the result and writes it as devenv-platform's gate record
+(`$XDG_STATE_HOME/devenv-platform/gate-records/<host/owner/repo>/<sha>/<gate>.json`: exit, host, seconds, outcome,
+task and `log`, `exec-pool logs ID`), which `gate:verify` reads on the submitter's host, trusted as the queue it was
+read from. `submit_task` checks no slot for an agentless task, so one submitted while msi is off waits queued until
+msi's runners claim it in its power window; nothing wakes a host for it.
+
 ## Sessions
 
 `exec-pool start` (submit's flags, claude only) queues a session through `start_session` (migration 0009): a task

@@ -1983,6 +1983,7 @@ in
   imports = [
     "${inputs.platform}/modules/commit-conventions.nix"
     "${inputs.platform}/modules/comment-ban.nix"
+    "${inputs.platform}/modules/gate-record.nix"
     "${inputs.platform}/modules/git-hooks-worktree.nix"
   ];
 

@@ -26,7 +26,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 34] = [
+const STEPS: [(i32, &str); 35] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -85,6 +85,7 @@ const STEPS: [(i32, &str); 34] = [
         34,
         include_str!("../migrations/0034_quota_admission.up.sql"),
     ),
+    (35, include_str!("../migrations/0035_check_lane.up.sql")),
 ];
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
@@ -107,7 +108,7 @@ const DOWN_HOLD_INPUT: &str = include_str!("../migrations/0025_hold_input.down.s
 const DOWN_SHIP: &str = include_str!("../migrations/0032_ship.down.sql");
 const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.down.sql");
 const DOWN_QUOTA: &str = include_str!("../migrations/0034_quota_admission.down.sql");
-const VERSION: i32 = 34;
+const VERSION: i32 = 35;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0028_requires.up.sql`).
