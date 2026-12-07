@@ -245,7 +245,7 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 34);
+    assert_eq!(version, 35);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
@@ -822,7 +822,7 @@ fn submit_task_queues_for_a_slot_off_over_a_weekend_and_refuses_one_unseen_for_5
     msi_seen("5 days");
     match s.submit_task(&requiring("cli:gone"), 0) {
         Err(QueueError::Unoffered(message)) => assert!(
-            message.contains("offers capability host-msi-ms7758 with agent claude")
+            message.contains("in the last 4 days offers capability host-msi-ms7758 with agent claude")
                 && message.contains("offered: host-acer-swift"),
             "{message}"
         ),
@@ -833,6 +833,14 @@ fn submit_task_queues_for_a_slot_off_over_a_weekend_and_refuses_one_unseen_for_5
         [json!(id)],
         "a refused task leaves no row"
     );
+    pg.sql()
+        .batch_execute(include_str!("../migrations/0035_weekend_window.down.sql"))
+        .unwrap();
+    msi_seen("25 hours");
+    assert!(matches!(
+        s.submit_task(&requiring("cli:down"), 0),
+        Err(QueueError::Unoffered(message)) if message.contains("seen in the last day")
+    ));
 }
 
 #[test]
