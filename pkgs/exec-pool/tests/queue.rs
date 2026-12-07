@@ -3081,7 +3081,7 @@ fn the_runner_runs_a_turn_and_neither_role_writes_or_reads_what_it_may_not() {
         .conninfo()
         .replace("user=exec_pool ", "user=exec_pool_runner ");
     let mut runner = Store::open(&conninfo).unwrap();
-    let (a, epoch, turn) = started(&mut runner);
+    let (a, epoch, _) = started(&mut runner);
     let (_, changes) = runner
         .park(&a, epoch, &park(ParkReason::HostDraining, 0))
         .unwrap();
@@ -4549,7 +4549,7 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
         .ship_enrol(&id, "sammasak/nixos-config", Some(1226))
         .unwrap();
     let mut runner = runner(&pg);
-    let (a, epoch, _) = started(&mut runner);
+    let (a, epoch, turn) = started(&mut runner);
     let running = owner.metrics().unwrap();
     assert!(
         running.contains(&format!(

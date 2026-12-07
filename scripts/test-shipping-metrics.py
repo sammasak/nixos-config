@@ -637,6 +637,21 @@ with tempfile.TemporaryDirectory() as tmp:
     check(phases_run(CompareGitHub(answers)) == pm, "an entry cached before per-host matching is matched again, same series")
 sm.LOKI_READ.clear()
 
+
+class LagGitHub:
+    def get(self, path, **params):
+        return {"ahead_by": 0, "commits": []}
+
+
+seed({sm.DEPLOY_QUERY: seeded[sm.DEPLOY_QUERY] + [(3, "node=asus-b460m result=ok seconds=20 rolled_back=0 sha=e0")]})
+dep = sm.Out()
+sm.deploys("http://loki.invalid", LagGitHub(), dep, "sammasak", "nixos-config", ["lenovo-21CB001PMX", "asus-b460m"],
+           datetime.fromtimestamp(NOW, timezone.utc))
+check(sorted(dep.lines["shipping_deployed_info"]) == ['shipping_deployed_info{host="asus-b460m",node="asus-b460m",sha="e3"} 1',
+                                                      'shipping_deployed_info{host="lenovo",node="lenovo-21CB001PMX",sha="e2"} 1'],
+      f"seeded: two good deploys of one host with different shas, the newer one's sha is written, whichever order Loki listed them {dep.lines.get('shipping_deployed_info')}")
+sm.LOKI_READ.clear()
+
 try:
     sm.Out().add("shipping_not_declared", 1)
     check(False, "seeded: a name outside METRICS is refused")

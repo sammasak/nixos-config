@@ -2463,7 +2463,8 @@ fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), Queue
         let task: &str = r.try_get(0)?;
         let (host, slot, state): (&str, &str, &str) =
             (r.try_get(1)?, r.try_get(2)?, r.try_get(3)?);
-        let (slot, repo): (&str, &str) = (safe_label(slot, b""), r.try_get(4)?);
+        let (host, slot, repo): (&str, &str, &str) =
+            (safe_label(host, b""), safe_label(slot, b""), r.try_get(4)?);
         let repo = if repo.is_empty() {
             repo
         } else {
