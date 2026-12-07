@@ -99,7 +99,9 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
 #   black-pi    builds on the Pi; run inside zellij, it takes hours on a cache miss. Inside msi's window, first
 #               `just prebuild black-pi`: msi builds its deploy profile (aarch64 under binfmt, its heavy lock, never
-#               woken) and lenovo copies it to the Pi through deploy's sudo there (--no-check-sigs, as naked-pi's step)
+#               woken, refused within an hour of its poweroff or on a tree deploy would refuse) and lenovo copies it
+#               to the Pi through deploy's sudo there (--no-check-sigs, as naked-pi's step): the Pi takes what msi's
+#               store holds unverified; msi's build substitutes only from the Pi's own substituters
 #   naked-pi    Pi 3 rf-lab; builds on the Pi, cache hits only, except the patched deploy-rs (not cached, a
 #               2.3 GiB Rust build): first, from lenovo,
 #               nix copy --no-check-sigs --from ssh-ng://deploy@black-pi \
