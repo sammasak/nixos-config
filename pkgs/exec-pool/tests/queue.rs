@@ -583,7 +583,7 @@ fn submitter_sql_validates_quota_metadata_and_accepts_defaults() {
 }
 
 #[test]
-fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_day_offers() {
+fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_4_days_offers() {
     let pg = Pg::new();
     let mut owner = pg.migrated();
     let conninfo = pg
@@ -622,7 +622,6 @@ fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_day_offers() {
         .batch_execute("UPDATE slots SET seen_at = now() - interval '60 hours'")
         .unwrap();
     s.submit_task(&pi("cli:pi-weekend"), 0).unwrap();
-    // a slot not seen for 4 days offers nothing
     pg.sql()
         .batch_execute("UPDATE slots SET seen_at = now() - interval '97 hours'")
         .unwrap();
@@ -643,7 +642,7 @@ fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_day_offers() {
 }
 
 #[test]
-fn submit_task_refuses_a_capability_no_slot_seen_in_the_last_day_offers_with_the_agent() {
+fn submit_task_refuses_a_capability_no_slot_seen_in_the_last_4_days_offers_with_the_agent() {
     let pg = Pg::new();
     let mut owner = pg.migrated();
     let conninfo = pg
@@ -794,10 +793,11 @@ fn a_task_requiring_a_host_is_claimed_only_by_that_hosts_slot_and_an_unknown_hos
 }
 
 #[test]
-fn submit_task_queues_for_a_slot_off_over_a_weekend_and_refuses_one_unseen_for_5_days() {
+fn submit_task_takes_a_slot_seen_in_the_last_4_days_and_its_down_migration_a_day() {
     let pg = Pg::new();
     let mut owner = pg.migrated();
     let mut msi = claude_slot();
+    msi.host = "msi-ms7758".to_owned();
     msi.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
     assert!(owner.claim(&msi, 60).unwrap().is_none());
     let mut acer = claude_slot();
@@ -822,7 +822,9 @@ fn submit_task_queues_for_a_slot_off_over_a_weekend_and_refuses_one_unseen_for_5
             .unwrap();
     };
     msi_seen("60 hours");
-    let (id, _) = s.submit_task(&requiring("cli:weekend"), 0).unwrap();
+    s.submit_task(&requiring("cli:weekend"), 0).unwrap();
+    msi_seen("95 hours");
+    s.submit_task(&requiring("cli:long-weekend"), 0).unwrap();
     msi_seen("5 days");
     match s.submit_task(&requiring("cli:gone"), 0) {
         Err(QueueError::Unoffered(message)) => assert!(
@@ -833,23 +835,17 @@ fn submit_task_queues_for_a_slot_off_over_a_weekend_and_refuses_one_unseen_for_5
         ),
         other => panic!("{other:?}"),
     }
-    assert_eq!(
-        s.tasks(5)
-            .unwrap()
-            .iter()
-            .map(|t| t["task"].clone())
-            .collect::<Vec<_>>(),
-        [json!(id)],
-        "a refused task leaves no row"
-    );
+    assert_eq!(s.tasks(5).unwrap().len(), 2);
     pg.sql()
         .batch_execute(include_str!("../migrations/0035_weekend_window.down.sql"))
         .unwrap();
     msi_seen("25 hours");
-    assert!(matches!(
-        s.submit_task(&requiring("cli:down"), 0),
-        Err(QueueError::Unoffered(message)) if message.contains("seen in the last day")
-    ));
+    match s.submit_task(&requiring("cli:down"), 0) {
+        Err(QueueError::Unoffered(message)) => {
+            assert!(message.contains("seen in the last day"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

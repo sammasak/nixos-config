@@ -374,11 +374,13 @@ that is not an option, a workdir inside the checkout, a prompt and maybe a model
 credential class `slot`) and assigns the task's id from its key, and it reads attempts, events and `task_summaries`,
 which leaves out the prompt. So a submitter chooses no policy, forges no event and queues nothing a claim cannot
 decode. Migration 0008 puts an agent check in front of it: every claim records its slot's agents in `slots`, and
-`submit_task` refuses an agent no slot seen in the last 4 days offers, naming the ones on offer, instead of queuing a task
+`submit_task` refuses an agent no slot seen in the last day offers, naming the ones on offer, instead of queuing a task
 nothing would claim. Migration 0028 adds the capabilities alike: each claim records its slot's, and a task whose
-`--requires` no slot seen in the last 4 days offers with its agent is refused under SQLSTATE XP412 (`QueueError::Unoffered`),
-naming the capability. Migration 0035 widens both checks from a day to 4 days, so a host off for a weekend outside its
-Mon-Fri power window still takes tasks. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
+`--requires` no slot seen in the last day offers with its agent is refused under SQLSTATE XP412 (`QueueError::Unoffered`),
+naming the capability. Migration 0035 widens both windows from a day to 4 days, so a
+task for a host off for a weekend outside its Mon-Fri power window (59.5 h) queues until its slot claims it on Monday
+instead of being refused. The price: a task for a host retired less than 4 days ago queues unclaimed, and one for a host
+off longer than 4 days is refused again. 0035 replaces only `submit_task`, keeps floor 9, and its down migration restores the day. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
 submission again returns the same task. `exec-pool-migrate` is ordered after `postgresql-setup.service`, which
 creates the role. From lenovo, the coordinator's host, `exec-pool` is a wrapper
 (`sam.herdr.coordinatorWakeup.poolHost`, `modules/programs/cli/coordinator-wakeup.nix`) that runs acer's over ssh as
