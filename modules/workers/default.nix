@@ -69,6 +69,13 @@ let
       path_regexp (?i)${issuesPath repos}
       method POST PATCH
     }
+    @repoLabels {
+      path_regexp (?i)^/repos/[^/]+/[^/]+/labels(/.*)?$
+      method POST PATCH PUT DELETE
+    }
+    handle @repoLabels {
+      respond 403
+    }
     handle @issues {
       ${
         if slot == null then

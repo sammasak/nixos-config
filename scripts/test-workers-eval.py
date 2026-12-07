@@ -572,6 +572,7 @@ def filtered_slot(what, site, upstream_re):
                                + [(m, p, 502) for m, p in ISSUES]
                                + [("POST", "/repos/sammasak/nixos-config/labels", False),
                                   ("PATCH", "/repos/sammasak/nixos-config/labels/bug", False),
+                                  ("GET", "/repos/sammasak/nixos-config/labels", True),
                                   ("GET", "/sammasak/nixos-config/info/refs?service=git-receive-pack", True),
                                   ("POST", "/repos/sammasak/nixos-config/issues/1/comments", True),
                                   ("PATCH", "/repos/sammasak/nixos-config/pulls/12", True),
@@ -579,7 +580,7 @@ def filtered_slot(what, site, upstream_re):
                                f"http://127.0.0.1:{upstream.server_port}")
         finally:
             upstream.shutdown()
-    check(wrong == [] and not any("receive-pack" in p.split("?")[0] or p.lower().rstrip("/").endswith(("/pulls", "/labels", "/issues", "/issues/3"))
+    check(wrong == [] and not any("receive-pack" in p.split("?")[0] or p.lower().rstrip("/").endswith(("/pulls", "/issues/3/labels", "/issues", "/issues/3"))
                                   or p.startswith("/graphql") for p, _ in GitHubRecorder.seen),
           f"{what} site lets no receive-pack, pull request creation, issue write or GraphQL past the filter, refuses another repository's and the repository's labels, and still passes the ref listing and other API calls ({'no caddy on PATH' if wrong is None else wrong})")
 
