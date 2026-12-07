@@ -29,6 +29,8 @@
     journalCollector.enable = true;
   };
 
+  nix.settings.trusted-public-keys = [ config.sam.fleet.hosts.msi-ms7758.storeCacheKey ];
+
   sam = {
     profile = {
       username = "lukas";
