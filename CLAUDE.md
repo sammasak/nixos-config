@@ -91,6 +91,8 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   fails every deploy: read `systemctl --failed` on the target.
 #   A deploy of a HOST already being deployed is refused at once (result=locked, naming the holder); one of another host waits
 #   while one runs its checks, drain and deploy-rs (a Pi's build on a cache miss included), up to DEPLOY_LOCK_WAIT s (default 1800; result=waited, or result=lock-timeout).
+#   Unattended: `coordinator-act deploy:host` on lenovo runs it for a host on an approved needs-live issue's `deploy-hosts:`
+#   line that the owner gave a thumbs-up (main as of that reaction, one deploy per host per issue; docs/rollout-coordinator.md).
 #   lenovo      loopback self-push, proves the deploy-rs path
 #   acer-swift  builds on acer (remoteBuild)
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
