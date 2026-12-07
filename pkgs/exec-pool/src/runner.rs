@@ -340,7 +340,8 @@ impl Manifest {
     }
 
     /// The guest commands that hand a `pi` task's passed check back: apply pi-offload's patch to the checkout's index,
-    /// commit it on the task's [`agent::branch`] and push that branch, each within [`HAND_OFF_SECS`]. None for a run
+    /// commit it on the task's [`agent::branch`] and push that branch, each within [`HAND_OFF_SECS`] and running no
+    /// hook the agent's worktree could have planted in the checkout. None for a run
     /// that did not pass.
     ///
     /// # Errors
@@ -395,6 +396,8 @@ impl Manifest {
                 "GIT_CONFIG_GLOBAL=/dev/null",
                 "GIT_TERMINAL_PROMPT=0",
                 git,
+                "-c",
+                "core.hooksPath=/dev/null",
                 "-C",
                 &checkout,
             ]
@@ -1094,6 +1097,8 @@ mod tests {
             "GIT_CONFIG_GLOBAL=/dev/null",
             "GIT_TERMINAL_PROMPT=0",
             "/git",
+            "-c",
+            "core.hooksPath=/dev/null",
             "-C",
             "/home/u/attempts/74312e61-3/work",
         ];
