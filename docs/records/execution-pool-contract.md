@@ -452,7 +452,9 @@ wake-up session's `coordinator-act` and `coordinator-read` reach the skills `poo
 wrapper above (`start`, `send`, `submit`, `wait`, `status`, `result`).
 
 - An issue gets one session: `pool:start` under the key `coord:OWNER/REPO#N`, the issue text and rules as the first
-  prompt. Its branch is `pool/<task id>`.
+  prompt. Its branch is `pool/<task id>`. The owner's own issue, approved after the dispatcher first ran, without a
+  hold (`needs-live` included) and unedited since the approval, gets it from the wake-up tick itself, with no model
+  call (docs/rollout-coordinator.md#approved-issues-dispatch-without-a-session-1237).
 - Follow-up work on it (review findings, a merge conflict) is `pool:send` to that same session, never a new one: the
   turn resumes the same transcript, branch and snapshot.
 - A session runs the narrow check on its own head; it does not merge main and does not re-run for a moved main. A
