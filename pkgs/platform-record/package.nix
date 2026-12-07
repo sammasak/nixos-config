@@ -1,5 +1,3 @@
-# One package for the coordinator's timers, the root units and devenv's gates, so each host carries the same store
-# path. ruff and mypy run in the build: a broken writer fails the build, not a deploy.
 {
   stdenvNoCC,
   python3,
