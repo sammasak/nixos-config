@@ -35,6 +35,20 @@ counted from session starts in `changed/sessions.log`), does the service start o
 pool sessions (`pool:start`, `pool:send`, `pool:submit`), never to a Herdr pane; the pool acts' label gate stays the
 authority for every dispatch (docs/records/execution-pool-contract.md#how-work-is-dispatched).
 
+### Approved issues dispatch without a session (#1237)
+
+Every tick, before `coord:changed` and whatever the quiet hours or the session budget, the service starts the pool
+session of each approved issue that has none, with no model call: one `gh` search for the owner's open issues labelled
+`approved` and not `blocked`, `needs-decision` or `needs-live` (at most 50; another account's issues and PRs are
+skipped), then, for each whose key `coord:OWNER/REPO#N` has no `done` `pool:start` outcome in the audit log,
+`coordinator-act pool:start` with `authorized_by` the issue and `approved`, the repository's default-branch head as
+`rev`, workdir `.` and a fixed first prompt: the issue text (cut to keep the prompt within 8000 bytes, with the
+issue's link) and the rules of ROLE.md's step 7, the reviewer line naming the session id the key gives. The skills
+task's label gate stays the authority. A key whose `pool:start` failed three times is logged and left to the
+Coordinator; a failed search or head read, or an audit log that is not JSON lines, starts nothing and the tick goes on.
+Each start is one journal line with its outcome (`dispatch: coord:OWNER/REPO#N at <rev>: pool:start exited <rc>: ...`).
+`needs-live` issues and follow-ups to parked sessions (`pool:send`) still need a Coordinator turn.
+
 The session runs `--permission-mode dontAsk`: anything outside its allow list is refused, not asked. The allow list is
 pinned word for word by `scripts/test-coordinator-wiring.py`:
 
