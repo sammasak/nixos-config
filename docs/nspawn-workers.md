@@ -59,7 +59,7 @@ Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits a
 
 ## Execution pool
 
-`homelab.execPool` (`modules/homelab/exec-pool-options.nix`, slots in `modules/workers/execution-pool.nix`; on acer-swift four (the last, `pool4`, light; `light.reservedFor` would keep it to tasks requiring that one capability), on msi-ms7758 four, no named worker beside them; on asus-b460m one offering only `pi` (#1210), off in the gaming boot with Paddock, its count at most Paddock's batch, asserted in its `configuration.nix`; `enable` stays false in `hosts/asus-b460m/exec-pool.nix` until asus is a recipient of the runner's and the Pi key's sops files) declares reusable slots for the
+`homelab.execPool` (`modules/homelab/exec-pool-options.nix`, slots in `modules/workers/execution-pool.nix`; on acer-swift four (the last, `pool4`, light; `light.reservedFor` would keep it to tasks requiring that one capability), on msi-ms7758 four, no named worker beside them; on asus-b460m two: `pool1` offering only `pi` (#1210), their count at most Paddock's batch, and the light `pool2` offering only `claude`, reserved for `--requires paddock` (#1215), both off in the gaming boot with Paddock, asserted in its `configuration.nix`; `enable` stays false in `hosts/asus-b460m/exec-pool.nix` until asus is a recipient of the runner's and the Pi key's sops files; before a `grub-reboot` into gaming, `exec-pool-drain on` and `exec-pool-drain wait`, as only the scheduled poweroff drains) declares reusable slots for the
 pool's tasks (`docs/records/execution-pool-contract.md`): `pool1` .. `pool<slots>`, each an instance with
 `agent = "none"` and no prompt, so a slot has the named instances' pool ceiling, reserves, `rootInGuest`, reset and
 retire. Changing `slots` is a reviewed deploy; a task is released with `dev-env-reset@<slot>`, which switches nothing.
@@ -70,7 +70,7 @@ retire. Changing `slots` is a reviewed deploy; a task is released with `dev-env-
 | `slots` | `0` | how many slots (unsigned) |
 | `memory.reserved`, `cpu.reserved` | `"2G"`, `2` | each slot's, as an instance's |
 | `credentials` | `[ ]` | which host credentials a slot may hold; never `id_ed25519` (asserted) |
-| `github.repos` | sammasak's repositories tasks hand back to, and nixos-config's private inputs | each slot's `egress.github.repos`: git and gh to these repositories through the host's GitHub proxy, no credential in the slot; a host in `sam.fleet.listeners.github-egress`'s `from` (msi, asus, lenovo) forwards to that listener's host (acer), which applies its own list ([execution-pool-credentials.md](records/execution-pool-credentials.md)) |
+| `github.repos` | sammasak's repositories tasks hand back to, and nixos-config's private inputs | each slot's `egress.github.repos`: git and gh to these repositories through the host's GitHub proxy, no credential in the slot; a host in `sam.fleet.listeners.github-egress`'s `from` (msi, lenovo, and asus once its pool is on) forwards to that listener's host (acer), which applies its own list ([execution-pool-credentials.md](records/execution-pool-credentials.md)) |
 | `agents` | `[ ]` | agents a task may run in a slot (`claude`): each slot's `headlessAgents`, the egress route a named worker of that agent has (the anthropic proxy, no credential in the guest), while its `agent` stays `none` and no session starts |
 | `slot.privateUsers` | `false` | each slot's `rootInGuest` without its sudo: its own 65536 uids, so guest root is an unprivileged host uid, with its own sshd key. A slot whose home was made in the other block resets it at its next start instead of refusing (`dev-env-fresh-on-toggle`), so flipping it is one deploy: the slots' binds move, so the switch restarts each slot (a deploy drains the pool first) rather than reloading it. The store and nix db are bound id-mapped, which needs a store on a filesystem that takes idmapped mounts (ext4, btrfs, erofs; not 9p or overlayfs). On on msi-ms7758 (`hosts/msi-ms7758/exec-pool.nix`) and acer-swift; `nix build .#checks.x86_64-linux.execution-pool-vm` boots it |
 
@@ -120,7 +120,7 @@ CPU-throttled 947 s of 1275 s used while cores sat idle; msi `skills91`
 |------|------|--------|----------------|----------------------|-------------|
 | acer-swift | 9G, 8 cores | `acer` | host services and system 1.8G with three slots busy (25 Nov), Ollama capped at 4G; asserted with 2.5G for the host | 4, the last light `pool4` at 1G | 2 |
 | msi-ms7758 | 10G, 8 cores | `msi` | about 2.8G | 5 | 3 |
-| asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 1, Paddock's batch |
+| asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2: one Pi slot (Paddock's batch) and the Paddock slot |
 
 The reserve sum is what eval enforces; the recommendation is lower because a
 build in an environment spikes to 4 to 5G.

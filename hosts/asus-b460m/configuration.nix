@@ -154,12 +154,6 @@ in
     ];
   };
 
-  sops.secrets.llm_gateway_pi_key = lib.mkIf config.homelab.execPool.enable {
-    sopsFile = ../../secrets/claude/llm-gateway.yaml;
-    mode = "0400";
-    restartUnits = [ "dev-env-egress.service" ];
-  };
-
   sam = {
     profile = {
       username = "lukas";
@@ -275,7 +269,18 @@ in
   assertions = [
     {
       assertion = !config.homelab.execPool.enable || config.homelab.execPool.agents == [ "pi" ];
-      message = "hosts/asus-b460m: its pool runner offers only pi, the lane Paddock serves (#1210); it offers ${builtins.toJSON config.homelab.execPool.agents}.";
+      message = "hosts/asus-b460m: its full pool slots offer only pi, the lane Paddock serves (#1210); they offer ${builtins.toJSON config.homelab.execPool.agents}.";
+    }
+    {
+      assertion =
+        !config.homelab.execPool.enable
+        || (
+          config.homelab.execPool.light.slots == 1
+          && config.homelab.execPool.light.reservedFor == "paddock"
+          && config.homelab.execPool.light.agents != null
+          && !lib.elem "pi" config.homelab.execPool.light.agents
+        );
+      message = "hosts/asus-b460m: its pool keeps one light slot reserved for sammasak/paddock work (#1215), offering hosted agents only, so Paddock never queues behind Pi and Pi never takes that slot.";
     }
     {
       assertion = !config.homelab.execPool.enable || config.homelab.paddock.enable;
@@ -284,8 +289,12 @@ in
     {
       assertion =
         !config.homelab.execPool.enable
-        || config.homelab.execPool.slots <= config.homelab.paddock.maxBatch or 1;
-      message = "hosts/asus-b460m: ${toString config.homelab.execPool.slots} pool slots exceed Paddock's batch of ${
+        ||
+          config.homelab.execPool.slots - config.homelab.execPool.light.slots
+          <= config.homelab.paddock.maxBatch or 1;
+      message = "hosts/asus-b460m: ${
+        toString (config.homelab.execPool.slots - config.homelab.execPool.light.slots)
+      } Pi slots exceed Paddock's batch of ${
         toString (config.homelab.paddock.maxBatch or 1)
       }; each slot's Pi needs a sequence of its own.";
     }

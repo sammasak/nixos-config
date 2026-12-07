@@ -27,6 +27,7 @@ let
   on = acer.config;
   pw = on.systemd.services.exec-pool-runner-password;
   msi = config.flake.nixosConfigurations.msi-ms7758.config;
+  asusOn = config.flake.nixosConfigurations.asus-b460m.config.homelab.execPool.enable;
   msiRunner = msi.systemd.services.exec-pool-runner-pool1;
   acerRunner = on.systemd.services.exec-pool-runner-pool1;
   remote = role: listener: {
@@ -49,8 +50,8 @@ in
           l.from == [
             "lenovo-21CB001PMX"
             "msi-ms7758"
-            "asus-b460m"
           ]
+          ++ lib.optional asusOn "asus-b460m"
       ) "exec-pool-db-check: the listener is ${builtins.toJSON l}";
       assert lib.assertMsg
         (
@@ -71,8 +72,8 @@ in
         hostRules on == [
           "host exec_pool exec_pool_runner ${hosts.lenovo-21CB001PMX.address}/32 scram-sha-256"
           "host exec_pool exec_pool_runner ${hosts.msi-ms7758.address}/32 scram-sha-256"
-          "host exec_pool exec_pool_runner ${hosts.asus-b460m.address}/32 scram-sha-256"
         ]
+        ++ lib.optional asusOn "host exec_pool exec_pool_runner ${hosts.asus-b460m.address}/32 scram-sha-256"
       ) "exec-pool-db-check: the host rules are ${builtins.toJSON (hostRules on)}";
       assert lib.assertMsg (lib.any (u: u.name == "exec_pool_runner" && !(u.ensureDBOwnership or false))
         on.services.postgresql.ensureUsers
@@ -80,7 +81,7 @@ in
       assert lib.assertMsg (
         admits hosts.msi-ms7758.address
         && admits hosts.lenovo-21CB001PMX.address
-        && admits hosts.asus-b460m.address
+        && admits hosts.asus-b460m.address == asusOn
         && !admits hosts.black-pi.address
         && !admits on.sam.fleet.lanCidr
         && !lib.elem l.port fw.allowedTCPPorts

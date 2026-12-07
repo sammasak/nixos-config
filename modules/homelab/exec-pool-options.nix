@@ -67,6 +67,20 @@ in
         default = "200%";
         description = "A light slot's CPUQuota: its ceiling even while other cores sit idle.";
       };
+      agents = mkOption {
+        type = types.nullOr (
+          types.listOf (
+            types.enum [
+              "claude"
+              "codex"
+              "pi"
+            ]
+          )
+        );
+        default = null;
+        example = [ "claude" ];
+        description = "The agents a light slot offers in place of `agents`, each with its egress route (null: `agents`), so a host can keep a light slot for hosted work beside slots for one local agent.";
+      };
       reservedFor = mkOption {
         type = types.nullOr (types.strMatching "[a-z][a-z0-9-]{0,31}");
         default = null;
@@ -120,10 +134,11 @@ in
           "github"
           "monitoring"
           "always-on"
+          "paddock"
         ]
       );
       default = [ ];
-      description = "The capabilities each slot offers, set from the host's own facts: `github` with `repos` (fetch, push and gh through the sidecar), `monitoring` with `monitoring`, `always-on` on a host with no power window that never sleeps (sam.fleet.hosts); a host's own definition adds to them. Each slot also always offers `host-<networking.hostName>`, lower-cased (`host-acer-swift`, `host-lenovo-21cb001pmx`), so `--requires host-acer-swift` places a task on that host. A task claims a slot only when it offers every one the task names (`exec-pool submit --requires NAME`), and submit refuses a task no slot seen in the last day offers them to.";
+      description = "The capabilities each slot offers, set from the host's own facts: `github` with `repos` (fetch, push and gh through the sidecar), `monitoring` with `monitoring`, `always-on` on a host with no power window that never sleeps (sam.fleet.hosts); a host's own definition adds to them, `paddock` on the host serving Paddock for sammasak/paddock work. Each slot also always offers `host-<networking.hostName>`, lower-cased (`host-acer-swift`, `host-lenovo-21cb001pmx`), so `--requires host-acer-swift` places a task on that host. A task claims a slot only when it offers every one the task names (`exec-pool submit --requires NAME`), and submit refuses a task no slot seen in the last day offers them to.";
     };
     timeoutSecs = mkOption {
       type = types.ints.positive;
@@ -244,6 +259,10 @@ in
         cfg.light.reservedFor == null
         || (cfg.light.slots > 0 && lib.elem cfg.light.reservedFor cfg.capabilities);
       message = "homelab.execPool.light.reservedFor: needs light.slots > 0 and a capability of homelab.execPool.capabilities, for submit to find a slot offering it.";
+    }
+    {
+      assertion = cfg.light.agents == null || (cfg.light.slots > 0 && cfg.light.agents != [ ]);
+      message = "homelab.execPool.light.agents: needs light.slots > 0 and at least one agent.";
     }
     {
       assertion = !cfg.remoteRunners || has "queue";
