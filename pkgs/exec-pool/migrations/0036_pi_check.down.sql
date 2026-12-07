@@ -92,4 +92,5 @@ BEGIN
   o_duplicate := false;
 END $$;
 ALTER TABLE results DROP COLUMN IF EXISTS offload;
+ALTER TABLE slots DROP COLUMN IF EXISTS reads_check;
 DELETE FROM schema_migrations WHERE version = 36;

@@ -149,7 +149,7 @@ pub enum Error {
     Wake(String),
     #[error("check: {0}")]
     Check(String),
-    #[error("a check is a pi task's alone, not {0:?}'s")]
+    #[error("a check runs pi-offload's loop: a pi task's alone, not {0:?}'s")]
     CheckAgent(Agent),
 }
 
@@ -270,18 +270,24 @@ impl Check {
     /// [`Error::Check`] for an empty command, one over [`Check::MAX_CMD_BYTES`] or holding a NUL, or a budget out of
     /// its range.
     pub fn validate(&self) -> Result<(), Error> {
-        let bad = |why: &str| Err(Error::Check(why.to_owned()));
+        let bad = |why: String| Err(Error::Check(why));
         if self.cmd.trim().is_empty() {
-            return bad("the command is empty");
+            return bad("the command is empty".to_owned());
         }
         if self.cmd.len() > Self::MAX_CMD_BYTES || self.cmd.contains('\0') {
-            return bad("the command is over 4096 bytes or holds a NUL");
+            return bad(format!(
+                "the command is over {} bytes or holds a NUL",
+                Self::MAX_CMD_BYTES
+            ));
         }
         if !(1..=Self::MAX_ROUNDS).contains(&self.rounds) {
-            return bad("rounds must be 1 to 8");
+            return bad(format!("rounds must be 1 to {}", Self::MAX_ROUNDS));
         }
         if !(1..=Self::MAX_TIMEOUT_SECS).contains(&self.timeout_secs) {
-            return bad("the check timeout must be 1 to 3600 seconds");
+            return bad(format!(
+                "the check timeout must be 1 to {} seconds",
+                Self::MAX_TIMEOUT_SECS
+            ));
         }
         Ok(())
     }
@@ -432,7 +438,7 @@ impl TaskSpec {
 
     /// # Errors
     /// An empty `id`, `idempotency_key`, `source.repo`, `source.rev` or `command.argv`, an agent task whose id
-    /// [`agent::branch`] refuses, a zero `retry.max_attempts`, a `command.check` on an agent other than `pi` or one
+    /// [`agent::branch`] refuses, a zero `retry.max_attempts`, a `command.check` on an agent other than `pi`, with a model, or one
     /// [`Check::validate`] refuses, or a capability outside `granted`.
     pub fn validate(&self, granted: &BTreeSet<String>) -> Result<(), Error> {
         non_empty("id", &self.id)?;
@@ -451,6 +457,11 @@ impl TaskSpec {
         if let Some(check) = &self.command.check {
             if self.command.agent != Agent::Pi {
                 return Err(Error::CheckAgent(self.command.agent));
+            }
+            if self.command.argv.len() != 1 {
+                return Err(Error::Check(
+                    "a check runs on homelab/local: the task names no model".to_owned(),
+                ));
             }
             check.validate()?;
         }

@@ -34,8 +34,8 @@ const USAGE: &str = "usage: exec-pool COMMAND
         queued task gains one for every 10 minutes it waits, so a low one still runs; a running task is never stopped
         for another. The same key again keeps the priority it was first given. Each --requires NAME is a capability
         the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, and host-HOST for the slot's host); a task no slot seen in
-        the last 4 days offers them to, with its agent, is refused, naming the capability. --check, pi only: the slot
-        runs pi-offload's loop on homelab/local (or M) instead of pi -p, up to N rounds (3, at most 8) with CMD run
+        the last 4 days offers them to, with its agent, is refused, naming the capability. --check, pi only and with no
+        --model: the slot runs pi-offload's loop on homelab/local instead of pi -p, up to N rounds (3, at most 8) with CMD run
         after each under S seconds (900, at most 3600); a passed run's patch is committed on pool/<task id> and pushed,
         and the result keeps pi-offload's status, rounds, pi_tokens, served_models and why a run that did not pass
         failed. A failed run is not retried.
@@ -271,7 +271,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     if requires.len() > MAX_REQUIRES {
         return Err(Fail::Usage(format!("at most {MAX_REQUIRES} --requires")));
     }
-    let check = check(args, agent)?;
+    let check = check(args)?;
     // a task with no requirement keeps the key it had before --requires, and one with no check before --check
     let mut identity = if requires.is_empty() {
         json!([agent, repo, rev, workdir, prompt, model])
@@ -314,7 +314,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     Ok(task)
 }
 
-fn check(args: &Args, agent: Agent) -> Result<Option<Check>, Fail> {
+fn check(args: &Args) -> Result<Option<Check>, Fail> {
     let Some(cmd) = args.opt("check") else {
         return ["rounds", "check-timeout"]
             .iter()
@@ -323,24 +323,17 @@ fn check(args: &Args, agent: Agent) -> Result<Option<Check>, Fail> {
                 Err(Fail::Usage(format!("--{f} needs --check")))
             });
     };
-    if agent != Agent::Pi {
-        return Err(Fail::Usage(format!(
-            "--check runs pi-offload's loop: --agent pi only, not {agent:?}"
-        )));
-    }
     let number = |flag: &str, default: u32| {
         args.opt(flag).map_or(Ok(default), |n| {
             n.parse::<u32>()
                 .map_err(|_| Fail::Usage(format!("--{flag} must be a number")))
         })
     };
-    let check = Check {
+    Ok(Some(Check {
         cmd: cmd.to_owned(),
         rounds: number("rounds", Check::DEFAULT_ROUNDS)?,
         timeout_secs: number("check-timeout", Check::DEFAULT_TIMEOUT_SECS)?,
-    };
-    check.validate().map_err(|e| Fail::Usage(e.to_string()))?;
-    Ok(Some(check))
+    }))
 }
 
 fn task_key(
@@ -1955,8 +1948,17 @@ mod tests {
                 timeout_secs: 900,
             })
         );
-        let argv = exec_pool::agent::argv(&t).unwrap();
-        assert_eq!(argv.first().map(String::as_str), Some("pi-offload"));
+        let argv = exec_pool::agent::argv(&t).unwrap().join(" ");
+        for part in [
+            "pi-offload ",
+            " --check cargo test ",
+            " --rounds 3 ",
+            " --check-timeout 900 ",
+            " --model homelab/local ",
+            " --project pkgs/exec-pool",
+        ] {
+            assert!(argv.contains(part), "{part}: {argv}");
+        }
         let budget = spec(&pi(&[
             "--check",
             "cargo test",
@@ -2023,14 +2025,18 @@ mod tests {
         let long = "x".repeat(4097);
         let long: &'static str = Box::leak(long.into_boxed_str());
         for (a, want) in [
-            (with(&["--check", "cargo test"]), "--agent pi only"),
+            (with(&["--check", "cargo test"]), "a pi task's alone"),
+            (
+                pi(&["--check", "x", "--model", "homelab/best"]),
+                "names no model",
+            ),
             (
                 {
                     let mut a = with(&["--check", "cargo test"]);
                     a[1] = "codex";
                     a
                 },
-                "--agent pi only",
+                "a pi task's alone",
             ),
             (pi(&["--rounds", "2"]), "--rounds needs --check"),
             (

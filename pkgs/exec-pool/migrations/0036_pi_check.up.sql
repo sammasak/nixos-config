@@ -1,9 +1,11 @@
--- A pi task may carry a check (`exec-pool submit --agent pi --check CMD [--rounds N] [--check-timeout S]`): the slot
--- runs pi-offload's loop against it (agent::argv) and commits the patch of a passed run on the task's branch. 0034's
--- shape check with `command.check` taken on a pi task alone; results keep pi-offload's verdict (agent::Offload).
--- A runner before 36 refuses a task with a check at its manifest: deploy the pi slots' runners before submitting one.
+-- A pi task may carry a check (`exec-pool submit --agent pi --check CMD`): agent::argv runs pi-offload's loop on it,
+-- and results keep pi-offload's verdict (agent::Offload). A runner before 36 cannot parse such a task, and its claim
+-- fails on any queued one, on every slot: a runner at 36 marks its slot reads_check with each claim, and submit
+-- refuses a check while a slot seen in the last 4 days is unmarked. One rolled back below 36 keeps its mark.
 ALTER TABLE results ADD COLUMN offload jsonb CHECK (jsonb_typeof(offload) = 'object');
 GRANT UPDATE (offload) ON results TO exec_pool_runner;
+ALTER TABLE slots ADD COLUMN reads_check boolean NOT NULL DEFAULT false;
+GRANT UPDATE (reads_check) ON slots TO exec_pool_runner;
 
 CREATE OR REPLACE FUNCTION submit_task_shaped(p_spec jsonb, OUT o_task text, OUT o_attempt text,
   OUT o_duplicate boolean)
@@ -15,6 +17,7 @@ DECLARE
   caps jsonb := p_spec->'capabilities';
   known jsonb;
   quota jsonb := p_spec->'quota';
+  unready text;
 BEGIN
   IF jsonb_typeof(p_spec) IS DISTINCT FROM 'object' OR jsonb_typeof(cmd) IS DISTINCT FROM 'object'
      OR jsonb_typeof(src) IS DISTINCT FROM 'object' OR jsonb_typeof(argv) IS DISTINCT FROM 'array'
@@ -79,7 +82,7 @@ BEGIN
   END IF;
   IF cmd ? 'check' THEN
     IF (
-      cmd->'agent' = '"pi"' AND jsonb_typeof(cmd->'check') = 'object'
+      cmd->'agent' = '"pi"' AND jsonb_typeof(cmd->'check') = 'object' AND jsonb_array_length(argv) = 1
       AND (SELECT array_agg(k) FROM jsonb_object_keys(cmd->'check') k) <@ ARRAY['cmd', 'rounds', 'timeout_secs']
       AND (SELECT array_agg(k) FROM jsonb_object_keys(cmd->'check') k) @> ARRAY['cmd', 'rounds', 'timeout_secs']
       AND jsonb_typeof(cmd->'check'->'cmd') = 'string' AND btrim(cmd->'check'->>'cmd') <> ''
@@ -89,8 +92,14 @@ BEGIN
       AND cmd->'check'->>'timeout_secs' ~ '^[1-9][0-9]{0,3}$'
       AND (cmd->'check'->>'timeout_secs')::integer <= 3600
     ) IS NOT TRUE THEN
-      RAISE EXCEPTION 'submit_task: a check is a pi task''s {cmd, rounds 1-8, timeout_secs 1-3600}'
+      RAISE EXCEPTION 'submit_task: a check is a pi task''s {cmd, rounds 1-8, timeout_secs 1-3600}, with no model'
         USING ERRCODE = '22023';
+    END IF;
+    SELECT string_agg(s.host || '/' || s.id, ', ' ORDER BY s.host, s.id) INTO unready FROM slots s
+      WHERE NOT s.reads_check AND s.seen_at > now() - interval '4 days';
+    IF unready IS NOT NULL THEN
+      RAISE EXCEPTION 'submit_task: the runners of % cannot read a task with a check yet; deploy them first', unready
+        USING ERRCODE = 'XP412';
     END IF;
   END IF;
   o_task := 'cli-' || left(encode(sha256(convert_to(p_spec->>'idempotency_key', 'UTF8')), 'hex'), 16);
@@ -114,5 +123,5 @@ BEGIN
   o_duplicate := false;
 END $$;
 
--- additive: a binary at 9 to 35 submits no check and reads the columns it names
+-- additive: a binary at 9 to 35 submits no check, and none is queued while its runner is seen
 INSERT INTO schema_migrations (version, floor) VALUES (36, 9);

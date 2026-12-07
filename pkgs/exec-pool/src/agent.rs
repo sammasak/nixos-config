@@ -29,8 +29,6 @@ pub enum Error {
     SessionId(String),
     #[error("a turn's input must not be empty")]
     Input,
-    #[error("a check is a pi task's alone, not {0:?}'s")]
-    Check(Agent),
 }
 
 /// What every agent is told before its prompt; `{branch}` is the task's [`branch`].
@@ -93,7 +91,7 @@ pub const PI_CHECK_PREFIX: &str = "You run as an execution pool task, in a git w
 throwaway checkout. Change the files the task needs and nothing else. Do not commit, push or open a pull request: \
 once the task's check passes, the pool commits your change on {branch} and pushes it. The task:\n\n";
 
-/// The model a `pi` task with a check runs on when it names none: the gateway's local route.
+/// The model a `pi` task with a check runs on: the gateway's local route.
 pub const PI_CHECK_MODEL: &str = "homelab/local";
 
 /// [`PREFIX`] for `task`, with [`PULL_REQUEST`] before its last sentence when its repository is on GitHub.
@@ -170,21 +168,13 @@ pub fn argv(task: &TaskSpec) -> Result<Vec<String>, Error> {
 }
 
 fn offload_argv(task: &TaskSpec, check: &Check) -> Result<Vec<String>, Error> {
-    if task.command.agent != Agent::Pi {
-        return Err(Error::Check(task.command.agent));
-    }
-    let (base, prompt) = call(task)?;
+    let (_, prompt) = call(task)?;
     let prompt = prompt.ok_or(Error::Argv(task.command.agent))?;
-    let model = base
-        .iter()
-        .skip_while(|a| *a != "--model")
-        .nth(1)
-        .map_or(PI_CHECK_MODEL, String::as_str);
     let task_text = format!(
         "{}{prompt}",
         PI_CHECK_PREFIX.replace("{branch}", &branch(task)?)
     );
-    Ok([
+    let mut out: Vec<String> = [
         "pi-offload",
         "--class",
         "other",
@@ -193,7 +183,7 @@ fn offload_argv(task: &TaskSpec, check: &Check) -> Result<Vec<String>, Error> {
         "--repo",
         ".",
         "--model",
-        model,
+        PI_CHECK_MODEL,
         "--rounds",
         &check.rounds.to_string(),
         "--check-timeout",
@@ -204,7 +194,12 @@ fn offload_argv(task: &TaskSpec, check: &Check) -> Result<Vec<String>, Error> {
         &task_text,
     ]
     .map(str::to_owned)
-    .to_vec())
+    .to_vec();
+    let workdir = task.command.workdir.as_str();
+    if workdir != "." {
+        out.extend(["--project".to_owned(), workdir.to_owned()]);
+    }
+    Ok(out)
 }
 
 /// pi-offload's verdict on a run.
@@ -259,7 +254,7 @@ struct OffloadLine {
     patch: Option<String>,
 }
 
-/// The last line of `stdout` that is pi-offload's verdict; `None` when no line is.
+/// pi-offload's verdict: the last non-empty line of `stdout`; `None` when that line is not one.
 ///
 /// A run under `check` that did not pass gets its reason: a 429 in its summary is a rate limit, its last round a
 /// check that never passed.
@@ -268,7 +263,8 @@ pub fn offload(check: &Check, stdout: &str) -> Option<Offload> {
     let line = stdout
         .lines()
         .rev()
-        .find_map(|l| serde_json::from_str::<OffloadLine>(l.trim()).ok())?;
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| serde_json::from_str::<OffloadLine>(l.trim()).ok())?;
     let cut = |s: &str| {
         let s = s.replace(['\0', '\n', '\r'], " ");
         let at = (0..=OFFLOAD_TEXT_BYTES.min(s.len()))
@@ -283,10 +279,14 @@ pub fn offload(check: &Check, stdout: &str) -> Option<Offload> {
             .map(|m| cut(m))
             .collect::<Vec<_>>()
     };
-    let summary = cut(line.summary.as_deref().unwrap_or_default());
+    let full = line.summary.as_deref().unwrap_or_default();
+    let rate_limited = full
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|n| n == "429");
+    let summary = cut(full);
     let reason = match line.status {
         OffloadStatus::Passed => None,
-        OffloadStatus::Failed if summary.contains("429") => Some(format!(
+        OffloadStatus::Failed if rate_limited => Some(format!(
             "rate limited: the provider answered 429 in round {}; not retried on this lane",
             line.rounds
         )),

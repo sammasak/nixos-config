@@ -667,7 +667,19 @@ impl Runner {
             .command
             .check
             .as_ref()
-            .and_then(|c| agent::offload(c, stdout));
+            .and_then(|c| agent::offload(c, stdout))
+            .map(|mut o| {
+                if o.status == agent::OffloadStatus::Passed
+                    && task_result.outcome != Some(exec_pool::Outcome::Succeeded)
+                {
+                    o.reason = Some(format!(
+                        "pi-offload passed, but the slot's hand-off (apply, commit or push) did not: exit {}; \
+                         its stderr names the step",
+                        task_result.exit_code.map_or_else(|| "none".to_owned(), |c| c.to_string())
+                    ));
+                }
+                o
+            });
         // a park that cannot keep the transcript the helper took would resume the session without its last turn
         let transcript = self
             .take_transcript(result)
@@ -2777,12 +2789,14 @@ fn hand_off(
     ((timeout, t), dir, out, err): ((Duration, Instant), &Path, &File, &File),
     result: &mut ExecResult,
 ) {
-    let verdict = agent::offload(
-        check,
-        &String::from_utf8_lossy(&read_capture(&dir.join("stdout"))),
-    );
+    let stdout = dir.join("stdout");
+    let whole = fs::metadata(&stdout).is_ok_and(|m| m.len() <= CAPTURE_BYTES);
+    let verdict =
+        agent::offload(check, &String::from_utf8_lossy(&read_capture(&stdout))).filter(|_| whole);
     match verdict
-        .ok_or_else(|| "pi-offload exited 0 with no verdict line".to_owned())
+        .ok_or_else(|| {
+            "pi-offload exited 0 with no verdict as its whole output's last line".to_owned()
+        })
         .and_then(|o| {
             manifest
                 .hand_off(ws, (git, env), &o)

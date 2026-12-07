@@ -2,6 +2,7 @@
   lib,
   runCommand,
   makeWrapper,
+  shellcheck,
   bash,
   git,
   jq,
@@ -18,6 +19,7 @@ runCommand "pi-offload"
     meta.mainProgram = "pi-offload";
   }
   ''
+    ${lib.getExe shellcheck} ${src}/agents/pi/offload/pi-offload
     makeWrapper ${lib.getExe bash} $out/bin/pi-offload \
       --add-flags ${src}/agents/pi/offload/pi-offload \
       --prefix PATH : ${

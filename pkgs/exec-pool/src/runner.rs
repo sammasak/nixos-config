@@ -113,6 +113,8 @@ pub struct Step {
 
 /// The bound of a quick step: a relink or the transcript probe.
 pub const QUICK_SECS: u64 = 30;
+/// The bound of each step of a passed check's hand-off ([`Manifest::hand_off`]): its push goes over the network.
+pub const HAND_OFF_SECS: u64 = 120;
 
 const fn step(stage: Stage, unit: &'static str, argv: Vec<String>) -> Step {
     Step {
@@ -338,12 +340,12 @@ impl Manifest {
     }
 
     /// The guest commands that hand a `pi` task's passed check back: apply pi-offload's patch to the checkout's index,
-    /// commit it on the task's [`agent::branch`] and push that branch. None for a run that did not pass. `git` reads
-    /// no global config, as in the clone.
+    /// commit it on the task's [`agent::branch`] and push that branch, each within [`HAND_OFF_SECS`]. None for a run
+    /// that did not pass.
     ///
     /// # Errors
-    /// [`StepsError::Patch`] for a passed run whose patch is missing or not a `change.patch` under the attempt's HOME,
-    /// or what [`agent::branch`] rejects.
+    /// [`StepsError::Patch`] for a passed run whose patch is missing or not pi-offload's own,
+    /// `<HOME>/.cache/pi-offload/<run>/change.patch`, or what [`agent::branch`] rejects.
     pub fn hand_off(
         &self,
         ws: &Workspace,
@@ -353,17 +355,19 @@ impl Manifest {
         if offload.status != agent::OffloadStatus::Passed {
             return Ok(Vec::new());
         }
-        let home = format!("{}/", ws.home());
-        let patch = offload.patch.clone().unwrap_or_default();
-        let inside = patch
-            .strip_prefix(&home)
+        let patch = offload.patch.as_deref().unwrap_or_default();
+        let ours = patch
+            .strip_prefix(&format!("{}/.cache/pi-offload/", ws.home()))
             .and_then(|p| p.strip_suffix("/change.patch"))
-            .is_some_and(|p| {
-                p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
-                    && !p.contains(['\0', '\n', '\r'])
+            .is_some_and(|run| {
+                !run.is_empty()
+                    && !run.starts_with('.')
+                    && run
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
             });
-        if !inside {
-            return Err(StepsError::Patch(patch));
+        if !ours {
+            return Err(StepsError::Patch(patch.to_owned()));
         }
         let branch = agent::branch(&self.task)?;
         let checkout = ws.checkout();
@@ -372,14 +376,13 @@ impl Manifest {
             .command
             .argv
             .first()
-            .and_then(|p| p.lines().next())
-            .filter(|l| !l.trim().is_empty())
+            .and_then(|p| p.lines().find(|l| !l.trim().is_empty()))
             .unwrap_or("pi-offload change");
         let cut = (0..=60.min(line.len()))
             .rev()
             .find(|&i| line.is_char_boundary(i))
             .unwrap_or(0);
-        let subject = format!("pool: {}", line.get(..cut).unwrap_or_default().trim_end());
+        let subject = format!("pool: {}", line.get(..cut).unwrap_or_default().trim());
         let body = format!(
             "Why: exec-pool task {} ran pi-offload, which passed its check in {} of {} rounds.",
             self.task.id,
@@ -400,19 +403,17 @@ impl Manifest {
             .map(|&a| a.to_owned())
             .collect::<Vec<_>>()
         };
+        let bounded = |unit, argv| Step {
+            limit_secs: Some(HAND_OFF_SECS),
+            ..step(Stage::Run, unit, argv)
+        };
         Ok(vec![
-            step(
-                Stage::Run,
-                "exec-pool-apply",
-                git(&["apply", "--index", &patch]),
-            ),
-            step(
-                Stage::Run,
+            bounded("exec-pool-apply", git(&["apply", "--index", patch])),
+            bounded(
                 "exec-pool-commit",
                 git(&["commit", "--quiet", "-m", &subject, "-m", &body]),
             ),
-            step(
-                Stage::Run,
+            bounded(
                 "exec-pool-push",
                 git(&["push", "--quiet", "origin", &format!("refs/heads/{branch}")]),
             ),
@@ -676,7 +677,9 @@ pub enum StepsError {
     Agent(#[from] agent::Error),
     #[error(transparent)]
     Workspace(#[from] workspace::Error),
-    #[error("pi-offload's patch {0:?} is not a change.patch in the attempt's home")]
+    #[error(
+        "pi-offload's patch {0:?} is not its change.patch under the attempt's HOME/.cache/pi-offload"
+    )]
     Patch(String),
 }
 
@@ -1057,7 +1060,7 @@ mod tests {
 
     fn checked() -> Manifest {
         let mut t = task();
-        t["command"] = json!({ "agent": "pi", "argv": ["fix x\nand more", "homelab/local"], "workdir": "crates/x",
+        t["command"] = json!({ "agent": "pi", "argv": ["\n  \nfix x\nand more"], "workdir": "crates/x",
                                "check": { "cmd": "cargo test", "rounds": 3, "timeout_secs": 60 } });
         manifest(&t).unwrap()
     }
@@ -1076,6 +1079,7 @@ mod tests {
         let steps = m
             .hand_off(&ws, ("/git", "/env"), &verdict("passed", Some(&patch)))
             .unwrap();
+        assert!(steps.iter().all(|s| s.limit_secs == Some(HAND_OFF_SECS)));
         let units: Vec<_> = steps.iter().map(|s| (s.stage, s.unit)).collect();
         assert_eq!(
             units,
@@ -1132,6 +1136,11 @@ mod tests {
             Some(format!("{home}/a\nb/change.patch")),
             Some(format!("{home}/a/other.patch")),
             Some(format!("{home}x/a/change.patch")),
+            Some(format!("{home}/a/change.patch")),
+            Some(format!("{home}/.cache/pi-offload/change.patch")),
+            Some(format!("{home}/.cache/pi-offload/a/b/change.patch")),
+            Some(format!("{home}/.cache/pi-offload/../change.patch")),
+            Some(format!("{home}/.cache/pi-offload/.x/change.patch")),
         ] {
             assert!(
                 matches!(

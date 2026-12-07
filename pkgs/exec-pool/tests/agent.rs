@@ -398,10 +398,19 @@ fn a_pi_task_with_a_check_runs_pi_offload_on_the_local_route() {
     );
     assert_eq!(PI_CHECK_MODEL, "homelab/local");
     assert!(task_text.contains("Do not commit, push"), "{task_text}");
-    let named = argv(&checked("pi", &["go", "homelab/best"]).unwrap()).unwrap();
-    assert_eq!(named.get(8).map(String::as_str), Some("homelab/best"));
-    let bad = checked("pi", &["go", "-x"]).unwrap();
-    assert_eq!(argv(&bad), Err(Error::Model("-x".to_owned())));
+    for model in ["homelab/best", "-x"] {
+        assert!(
+            matches!(
+                checked("pi", &["go", model]),
+                Err(exec_pool::Error::Check(_))
+            ),
+            "a check names no model: {model}"
+        );
+    }
+    let mut nested = t;
+    nested.command.workdir = "crates/x".to_owned().try_into().unwrap();
+    let got = argv(&nested).unwrap();
+    assert_eq!(got[got.len() - 2..], ["--project", "crates/x"]);
 }
 
 #[test]
@@ -448,6 +457,22 @@ fn pi_offload_s_verdict_is_read_bounded_and_names_why_it_failed() {
         let reason = o.reason.unwrap();
         assert!(reason.contains(want), "{status} {rounds}: {reason}");
     }
+    let digits = offload(&check, &line("failed", 3, "4290 tests ran, 1 failed")).unwrap();
+    assert!(
+        digits.reason.unwrap().contains("after all 3 rounds"),
+        "429 is a number of its own"
+    );
+    let long = format!("{} HTTP 429", "x".repeat(400));
+    let late = offload(&check, &line("failed", 1, &long)).unwrap();
+    assert!(
+        late.reason.unwrap().starts_with("rate limited"),
+        "read before the summary is cut"
+    );
+    assert_eq!(
+        offload(&check, &format!("{}trailing\n", line("passed", 1, "done"))),
+        None,
+        "the verdict is the last line or none"
+    );
     assert_eq!(offload(&check, ""), None);
     assert_eq!(offload(&check, "{\"status\":\"maybe\"}\n"), None);
     assert_eq!(offload(&check, "[1]\n"), None);

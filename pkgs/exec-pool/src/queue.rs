@@ -1117,6 +1117,12 @@ impl Store {
                  capabilities = excluded.capabilities, seen_at = now()",
                 &[&slot.host, &slot.id, &agents, &capabilities],
             )?;
+            if has_column(tx, "slots", "reads_check")? {
+                tx.execute(
+                    "UPDATE slots SET reads_check = true WHERE host = $1 AND id = $2 AND NOT reads_check",
+                    &[&slot.host, &slot.id],
+                )?;
+            }
             // read every queued task unlocked, then lock only the one taken, so a claimer holds no row it skips; a
             // session's checkpoint as it was read
             let candidates = tx.query(
@@ -1127,7 +1133,9 @@ impl Store {
                 &[],
             )?;
             for candidate in &candidates {
-                let task: TaskSpec = serde_json::from_value(candidate.try_get(1)?)?;
+                let Ok(task) = serde_json::from_value::<TaskSpec>(candidate.try_get(1)?) else {
+                    continue;
+                };
                 let raw: Option<Value> = candidate.try_get(2)?;
                 // one this runner cannot read is not its to take, and does not stop it taking another
                 let Ok(checkpoint) = raw

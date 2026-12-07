@@ -5713,6 +5713,7 @@ fn a_pi_task_s_check_is_queued_and_its_result_keeps_pi_offload_s_verdict() {
     let checked = || {
         let mut t = agent_task();
         t["command"]["agent"] = json!("pi");
+        t["command"]["argv"] = json!([ARGV_MARKER]);
         t["command"]["check"] = json!({ "cmd": "cargo test", "rounds": 3, "timeout_secs": 900 });
         t
     };
@@ -5747,6 +5748,13 @@ fn a_pi_task_s_check_is_queued_and_its_result_keeps_pi_offload_s_verdict() {
             "{at}: {e}"
         );
     }
+    let mut named = checked();
+    named["idempotency_key"] = json!("cli:named");
+    named["command"]["argv"] = json!(["p", "homelab/best"]);
+    assert!(
+        c.batch_execute(&format!("SELECT submit_task('{named}')"))
+            .is_err()
+    );
     let mut extra = checked();
     extra["idempotency_key"] = json!("cli:extra");
     extra["command"]["check"]["env"] = json!({});
@@ -5782,4 +5790,62 @@ fn a_pi_task_s_check_is_queued_and_its_result_keeps_pi_offload_s_verdict() {
         "{kept}"
     );
     assert!(kept.get("patch").is_none(), "the slot's path is not kept");
+}
+
+#[test]
+fn a_check_waits_for_every_runner_seen_to_read_one() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let mut pi_slot = claude_slot();
+    pi_slot.agents.insert(Agent::Pi);
+    assert!(owner.claim(&pi_slot, 60).unwrap().is_none());
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut s = Store::open(&conninfo).unwrap();
+    let checked = || {
+        let mut t = agent_task();
+        t["command"]["agent"] = json!("pi");
+        t["command"]["argv"] = json!([ARGV_MARKER]);
+        t["command"]["check"] = json!({ "cmd": "cargo test", "rounds": 3, "timeout_secs": 900 });
+        t
+    };
+    pg.sql()
+        .batch_execute(
+            "INSERT INTO slots (host, id, agents) VALUES ('msi-ms7758', 'pool9', '[\"pi\"]')",
+        )
+        .unwrap();
+    let mut later = checked();
+    later["idempotency_key"] = json!("cli:later");
+    match s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0) {
+        Err(QueueError::Unoffered(m)) => assert!(m.contains("msi-ms7758/pool9"), "{m}"),
+        other => panic!("a runner that cannot read a check is still seen: {other:?}"),
+    }
+    let mut plain = later.clone();
+    plain["command"].as_object_mut().unwrap().remove("check");
+    plain["idempotency_key"] = json!("cli:plain");
+    s.submit_task(&serde_json::from_value(plain).unwrap(), 0)
+        .unwrap();
+    pg.sql()
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '5 days' WHERE id = 'pool9'")
+        .unwrap();
+    s.submit_task(&serde_json::from_value(later).unwrap(), 0)
+        .unwrap();
+}
+
+#[test]
+fn a_claim_skips_a_task_it_cannot_read_and_takes_the_next() {
+    let pg = Pg::new();
+    let mut s = pg.migrated();
+    let unread = submit(&mut s, &task("t-new", 1));
+    pg.sql()
+        .execute(
+            "UPDATE tasks SET spec = jsonb_set(spec, '{command,future}', 'true') WHERE id = 't-new'",
+            &[],
+        )
+        .unwrap();
+    let readable = submit(&mut s, &task("t-old", 1));
+    let claim = s.claim(&slot("s0"), 60).unwrap().unwrap();
+    assert_eq!(claim.attempt.id, readable);
+    assert_ne!(claim.attempt.id, unread);
 }
