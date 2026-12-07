@@ -242,6 +242,10 @@ Configuration lives in `modules/programs/cli/codex/`:
 
 The overlay is regenerated automatically by Home Manager activation on every rebuild. No manual Codex skill sync step is required after `nixos-rebuild switch`.
 
+**Pi lane on asus** (#1209, not live yet): an `agent:pi-ready` issue is implemented first by a Pi agent in an
+asus-b460m pool slot (`pi-ticket run --on pool`, Mon-Fri 08:30-21:00, asus never woken, sharing Paddock at batch
+priority) and escalates to Claude or Codex on a 429, two failed checks or `invalid`; see `docs/pi.md#pool-lane-on-asus`.
+
 ### Tailscale Remote Access
 
 `modules/homelab/tailscale.nix`: lenovo is the
