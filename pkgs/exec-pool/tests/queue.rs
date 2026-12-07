@@ -822,14 +822,19 @@ fn submit_task_queues_for_a_slot_off_over_a_weekend_and_refuses_one_unseen_for_5
     msi_seen("5 days");
     match s.submit_task(&requiring("cli:gone"), 0) {
         Err(QueueError::Unoffered(message)) => assert!(
-            message.contains("in the last 4 days offers capability host-msi-ms7758 with agent claude")
+            message
+                .contains("in the last 4 days offers capability host-msi-ms7758 with agent claude")
                 && message.contains("offered: host-acer-swift"),
             "{message}"
         ),
         other => panic!("{other:?}"),
     }
     assert_eq!(
-        s.tasks(5).unwrap().iter().map(|t| t["task"].clone()).collect::<Vec<_>>(),
+        s.tasks(5)
+            .unwrap()
+            .iter()
+            .map(|t| t["task"].clone())
+            .collect::<Vec<_>>(),
         [json!(id)],
         "a refused task leaves no row"
     );
