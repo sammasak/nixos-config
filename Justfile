@@ -64,7 +64,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # and exit status are deploy-rs's, and Ctrl-C stops it. Every step reads /dev/null, not the terminal: ssh reads its stdin
 # eagerly, so a deploy run in the background from a terminal would stop on SIGTTIN. lenovo is a loopback
 # self-push. msi: only Mon-Fri ~09:00-21:00. The Pis build their own closure:
-# black-pi takes hours on a cache miss, so run it in zellij. The check after
+# black-pi takes hours on a cache miss, so run it in zellij, or `just prebuild black-pi` on msi first. The check after
 # deploy-rs runs whatever deploy-rs returned, and the recipe keeps deploy-rs's
 # exit code if it failed: it catches a host left degraded, a unit in a restart
 # loop or the host not on the system profile's generation, which deploy-rs's own
@@ -161,6 +161,58 @@ dry-activate HOST:
 checks HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
     exec </dev/null; scripts/system-checks.sh {{HOST}} {{nixwork}}
+
+# An aarch64 node (black-pi) builds its own closure on deploy, hours on a cache miss. This builds the node's deploy
+# profile (the toplevel and deploy-rs's activation, its patched deploy-rs included) and its system.checks on
+# msi-ms7758 instead (aarch64 under binfmt emulation, hosts/msi-ms7758/configuration.nix), under msi's heavy-work lock,
+# and copies them to HOST as the naked-pi step does: through the deploy user's sudo on HOST with --no-check-sigs, so
+# HOST takes unverified whatever msi's store holds for that closure. No key is added to HOST's trust, but this widens
+# it: msi substitutes only from HOST's own substituters for the build (not acer's or lenovo's cache), yet a path
+# already valid on msi is used as it is, wherever it came from. What HOST's substituters hold is fetched there rather
+# than through lenovo. `just deploy HOST` then finds it valid and builds nothing. Run from lenovo, then deploy at once:
+# the copied paths are not rooted on HOST until the deploy does. Like deploy, it refuses a dirty tree or a HEAD not on
+# origin/main (DEPLOY_UNGATED=1 breaks glass), and its evaluations wait for $XDG_RUNTIME_DIR/deploy.lock (two do not
+# fit lenovo's memory), freed for the build. msi is only reached, never woken: off or unreachable (outside its
+# Mon-Fri ~08:30-21:00 window) refuses, and so does less than PREBUILD_MIN_WINDOW seconds (default 3600) before its
+# scheduled poweroff, which ends a build regardless of the lock; `just deploy HOST` builds on HOST as before.
+# Refuses an x86 HOST.
+[doc("Build aarch64 HOST's deploy closure on msi-ms7758 (heavy lock, never woken) and copy it to HOST before its deploy")]
+prebuild HOST:
+    @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
+    if [ -n "$(git status --porcelain --untracked-files=no)" ]; then ungated="uncommitted changes"; \
+      elif ! git merge-base --is-ancestor HEAD origin/main; then ungated="HEAD is not on origin/main (local ref)"; \
+      else ungated=""; fi; \
+      if [ -n "$ungated" ] && [ "${DEPLOY_UNGATED:-}" != 1 ]; then \
+        echo "prebuild: refused, $ungated: \`just deploy {{HOST}}\` would refuse this tree too; DEPLOY_UNGATED=1 to break glass" >&2; exit 1; fi
+    exec </dev/null; builder=msi-ms7758; \
+      shared=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deploy.lock; exec {all}<>"$shared"; \
+      flock -w "${DEPLOY_LOCK_WAIT:-1800}" "$all" || { echo "prebuild: gave up waiting for the deploy of $(cat "$shared")" >&2; exit 1; }; \
+      echo "prebuild {{HOST}}, pid $$, since $(date +%T)" >"$shared"; \
+      plan=$({{nixwork}} nix eval --json .#nixosConfigurations.{{HOST}}.config --apply \
+        'c: { system = c.nixpkgs.hostPlatform.system; subs = c.nix.settings.substituters; checks = map (k: k.drvPath) c.system.checks; }'); \
+      profile=$({{nixwork}} nix eval --raw .#deploy.nodes.{{HOST}}.profiles.system.path.drvPath); \
+      to=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); from=$(nix eval --raw .#deploy.nodes.$builder.hostname); \
+      exec {all}>&-; \
+      [ "$(jq -r .system <<<"$plan")" = aarch64-linux ] || { echo "prebuild: {{HOST}} is $(jq -r .system <<<"$plan"), not aarch64-linux: it builds where its deploy builds" >&2; exit 1; }; \
+      sshc=(ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10); \
+      on() { timeout --foreground "$1" "${sshc[@]}" "deploy@$from" "$(printf '%q ' "${@:2}")"; }; \
+      on 60 test -e /proc/sys/fs/binfmt_misc/aarch64-linux || { echo "prebuild: $builder is off, unreachable or cannot run aarch64-linux (not woken; its window is Mon-Fri ~08:30-21:00): \`just deploy {{HOST}}\` builds on {{HOST}}" >&2; exit 1; }; \
+      off=$(on 60 systemctl show "${builder%%-*}-scheduled-shutdown.timer" -p NextElapseUSecRealtime --value) || off=""; \
+      at=""; [ -z "$off" ] || at=$(date -d "$off" +%s 2>/dev/null) || at=""; \
+      if [[ $at =~ ^[0-9]+$ ]] && left=$((at - $(date +%s))) && [ "$left" -lt "${PREBUILD_MIN_WINDOW:-3600}" ]; then \
+        echo "prebuild: $builder powers off at $off, in $((left / 60)) min, and the poweroff ends a build; \`just deploy {{HOST}}\` builds on {{HOST}}" >&2; exit 1; fi; \
+      timeout --foreground 60 "${sshc[@]}" "deploy@$to" true || { echo "prebuild: {{HOST}} ($to) is unreachable; nothing built" >&2; exit 1; }; \
+      mapfile -t drvs < <(printf '%s\n' "$profile"; jq -r '.checks[]' <<<"$plan"); \
+      export NIX_SSHOPTS="-o StrictHostKeyChecking=yes -o ConnectTimeout=10"; \
+      nix copy --derivation --to "ssh-ng://deploy@$from" "${drvs[@]}"; \
+      echo "prebuild: building {{HOST}}'s deploy profile and its ${#drvs[@]} drv(s) with the checks on $builder under its heavy-work lock" >&2; \
+      built=$(on 86400 flock -o /run/work-locks/heavy-work.lock nix build --no-link --print-out-paths \
+        --option substituters "$(jq -r '.subs | join(" ")' <<<"$plan")" "${drvs[@]/%/^*}") \
+        || { echo "prebuild: the build on $builder failed (exit $?), or $builder powered off at the end of its window; \`just deploy {{HOST}}\` still builds on {{HOST}}" >&2; exit 1; }; \
+      mapfile -t outs <<<"$built"; \
+      nix copy --substitute-on-destination --no-check-sigs --from "ssh-ng://deploy@$from" \
+        --to "ssh://deploy@$to?remote-program=sudo%20nix-store" "${outs[@]}"; \
+      echo "prebuild: {{HOST}} holds its deploy profile $profile; run \`just deploy {{HOST}}\` now" >&2
 
 # Boot the runtime-host role in QEMU (tests/runtime-host-role-vm.nix); BREAK=1
 # runs the copy with Home Manager's activation broken, which must fail. The plain

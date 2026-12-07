@@ -88,6 +88,7 @@ just bump [input]       # update one flake input (default: skills); then just sw
 # commits; the recipe refuses a dirty tree or a HEAD not on origin/main (DEPLOY_UNGATED=1 breaks glass).
 # HOST: lenovo (loopback), acer-swift, msi-ms7758 and asus-b460m (each Mon-Fri ~08:30-21:00),
 # black-pi (builds on the Pi, run inside zellij), naked-pi
+just prebuild black-pi  # first, inside msi's window: msi builds the Pi's closure (binfmt) and copies it to the Pi
 just deploy HOST
 just dry-activate HOST  # the units a deploy would restart, and the closure diff; activates nothing, fails if the dry activation does
 
