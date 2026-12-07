@@ -554,6 +554,7 @@ let
         bash
         git
         libfaketime
+        systemd
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-coordinator-wiring.py

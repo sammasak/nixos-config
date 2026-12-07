@@ -83,8 +83,9 @@ just diff   [HOST]            # Build and print the package diff vs the running 
 # scripts/nixwork_run.py through deploy@127.0.0.1's sudo), outside user.slice. The scheduled gate runs the
 # flake check on main; a dirty tree or a HEAD not on origin/main is refused (DEPLOY_UNGATED=1 breaks glass).
 just deploy HOST              # HOST: a deploy-rs node, any other name is refused
-#   Unattended: `coordinator-act deploy:host` on lenovo runs it for an open needs-live issue the owner labelled approved
-#   (one deploy per host per issue, its own clone, power window, no pool turn; docs/rollout-coordinator.md).
+#   Ordered: `coordinator-act deploy:host` on lenovo, from the interactive coordinator only, runs it for an owner order
+#   issue the coordinator opened and the owner labelled approved (its `Deploy hosts:` line, one deploy per host, origin/main
+#   head, its own clone, power window, no pool turn; docs/rollout-coordinator.md).
 #   then, whatever deploy-rs returned, it checks the target (scripts/post-deploy-check.sh: running,
 #   no unit in a restart loop, condition-skipped units listed; /run/current-system = the system profile's
 #   generation; no home shadowing a NixOS user unit, per the activation's /run/shadowed-user-units) and exits

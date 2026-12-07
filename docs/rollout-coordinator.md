@@ -50,26 +50,43 @@ deploy key or a route: a slot's capabilities are an enum without `deploy`, so `p
 refused as `capability_unoffered`. `HOST` is a flake attribute, `SHA` 40 lower-case hex, `N` an issue of the owner's
 `nixos-config`; any other key or shape is refused (exit 3).
 
-Refused (exit 3) unless all hold:
+It carries out only an owner order the interactive coordinator session recorded (skills ROLE.md, Owner orders 2), once
+the owner approved it. Refused (exit 3) unless all hold:
 
-- the issue is open, written by the owner, not a PR, labelled `approved` and `needs-live`, not `blocked` or
-  `needs-decision`, and its title or body names `HOST` as a word. The skills gate never adds `approved` under the
-  delegation to an issue carrying `needs-live`, and any `gh:label add approved` on the issue in
-  `~/.local/state/coordinator/audit.jsonl` (an attempt is enough) refuses too: deploying is the owner's decision, so a
-  deploy needs the owner's own label;
-- `HOST` was not deployed under this issue before (`~/.local/state/deploy-approved/done/<N>-<HOST>`): one approval,
-  one deploy per host; a failed deploy leaves no record and may be retried.
+- the caller is not the unattended wake-up session: `coordinator-wakeup.service` sets `COORDINATOR_UNATTENDED=1`,
+  which that session has no shell to unset, and its prompt leaves `deploy:host` out; it reports an approved order
+  issue as ready to deploy instead;
+- the issue is open, of the owner's account, not a PR, labelled `approved` and `needs-live`, not `blocked` or
+  `needs-decision`;
+- the coordinator opened it: a `gh:issue` outcome line with `outcome` `done` for this repository and number in
+  `~/.local/state/coordinator/audit.jsonl` (a missing or unreadable audit log refuses), and its body was never edited
+  since (GitHub's `lastEditedAt` is null), so the order is the text the coordinator recorded;
+- its body quotes the order under `Owner order (chat, <RFC 3339 time>):` and has exactly one line
+  `Deploy hosts: <host> [<host>...]` (space or comma separated flake attributes) listing `HOST`; a host mentioned
+  anywhere else in the issue does not count;
+- no `gh:label add approved` on the issue is in the audit log (an attempt is enough): deploying is the owner's decision,
+  so a deploy needs the owner's own label. Once the coordinator added `approved` to an issue, that issue never deploys,
+  even if the owner labels it again; the owner orders it anew;
+- `HOST` was not deployed under this issue before (`~/.local/state/deploy-approved/done/<N>-<HOST>`): one order, one
+  deploy per host; a failed deploy leaves no record and may be retried.
 
-Then it starts the transient user unit `deploy-approved-<HOST>` (a second one for the host is refused; 7G, no swap) and
-returns `{"outcome":"started",...}`. The unit runs `deploy-approved run N HOST SHA`, which checks the issue again and
-refuses, posting the reason on the issue, when the deploy checkout `~/.local/state/deploy-approved/nixos-config` (its
-own clone, never `~/nixos-config`) is dirty, `SHA` is not on `origin/main` after a fetch, `HOST` is not in the hosts
-table, now is outside the host's `sam.fleet` power window or within 30 min of its power-off (msi, asus), the target does
-not answer ssh (asleep: never woken), or an `exec-pool-exec@*` unit (a pool session turn) runs there. Otherwise it
-checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset (8 h bound), writes the done
-record on success and posts one comment: the result, the deploy and post-deploy check lines (the log tail too on a
-failure) and the log's path on lenovo. Runs hold the checkout one at a time (a second waits up to 30 min, then is
-refused). Rollback: deploy-rs's magic rollback as for any `just deploy`; to withdraw an approval, remove the label.
+Then it starts the transient user unit `deploy-approved-<HOST>` (refused while one is active; 7G, no swap) and returns
+`{"outcome":"started",...}`. The unit runs `deploy-approved run N HOST SHA`, which checks the issue again before and
+after it takes the deploy checkout `~/.local/state/deploy-approved/nixos-config` (its own clone, never `~/nixos-config`;
+one run at a time, a second waits up to 30 min, then is refused) and refuses, posting the reason on the issue, when the
+checkout is dirty, `SHA` is not the `origin/main` head after a fetch, `HOST` is not in the hosts table, now is outside
+the host's `sam.fleet` power window or within 3 h of its power-off (msi, asus), the target does not answer ssh (asleep:
+never woken), or an `exec-pool-exec@*` unit (a pool session turn) runs there. Otherwise it checks out `SHA` detached
+and runs `just deploy HOST` with `DEPLOY_UNGATED` unset, bounded by 8 h and, on a host with a power window, by 15 min
+before its power-off. It writes the done record on success and posts one comment: the result, the deploy and
+post-deploy check lines (the log tail too on a failure) and the log's path on lenovo. A run that fails before deploying
+(clone, fetch, evaluation) or is stopped posts that too; when `gh` itself fails nothing can be posted. A run killed
+outright (OOM, lenovo down) leaves `running/<N>-<HOST>`, which the next `start` for that issue and host reports on the
+issue. Rollback: deploy-rs's magic rollback as for any `just deploy`; to withdraw an approval, remove the label.
+
+Not closed here: every agent and the owner write to GitHub as the same account, and a pool slot's GitHub site passes
+label writes, so a slot could add `approved` to an order issue the coordinator opened (#1224). It cannot open such an
+issue (no audit line on lenovo) or change its hosts (an edit refuses).
 
 ## Owner skills config
 
