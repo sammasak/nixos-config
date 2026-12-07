@@ -119,13 +119,13 @@ Current hostnames: `acer-swift`, `lenovo-21CB001PMX` (flake attribute `lenovo`),
 `black-pi` (aarch64; evaluated but not built on x86 hosts, build it on the Pi),
 and `naked-pi` (Pi 3 `rf-lab` node; `just deploy naked-pi`;
 runbook `~/knowledge/homelab/runbooks/naked-pi-rf-lab.md`).
-Host roles (owner, 7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model (#1208);
-asus = Paddock and Pi agents (#1209, #1210), with one pool slot reserved for sammasak/paddock: `exec-pool submit` and
-`start` add `--requires paddock` to a sammasak/paddock task unless `--no-gpu`, so it queues for asus while asus is
-off (never woken) and never lands on msi.
 `HOST` is the **flake attribute**, which for lenovo is not its hostname — the
 `host` variable at the top of the Justfile does that mapping, so `switch`, `build`, `diff` and `audit-candidate` need
 the argument only when targeting another machine; `deploy`, `dry-activate` and `checks` always need it.
+
+Host roles (owner, 7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model (#1208);
+asus = Paddock and Pi agents (#1209, #1210). A sammasak/paddock pool task needs asus's Paddock slot (#1221) unless
+`--no-gpu` (`docs/records/execution-pool-contract.md`, Submitting).
 
 ## Architecture
 

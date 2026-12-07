@@ -363,6 +363,15 @@ fn paddock_repo(url: &str) -> bool {
         .is_some_and(|(owner, name)| format!("{owner}/{name}").eq_ignore_ascii_case(PADDOCK_REPO))
 }
 
+fn queue_fail(repo: &str, e: QueueError) -> Fail {
+    match e {
+        QueueError::Unoffered(m) if paddock_repo(repo) => Fail::Refused(format!(
+            "{m}; a {PADDOCK_REPO} task requires {PADDOCK} (asus's Paddock slot) unless --no-gpu says it needs no GPU host"
+        )),
+        e => Fail::Queue(e),
+    }
+}
+
 fn capability_name(name: &str) -> bool {
     name.len() <= 32
         && name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -401,11 +410,12 @@ fn submit(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
             .filter(|n| (-100..=100).contains(n))
             .ok_or_else(|| Fail::Usage("--priority must be -100 to 100".to_owned()))
     })?;
-    let (id, duplicate) = if cmd == "start" {
-        store.start_session(&task, priority)?
+    let queued = if cmd == "start" {
+        store.start_session(&task, priority)
     } else {
-        store.submit_task(&task, priority)?
+        store.submit_task(&task, priority)
     };
+    let (id, duplicate) = queued.map_err(|e| queue_fail(&task.source.repo, e))?;
     if duplicate {
         eprintln!("exec-pool: already submitted under its key; see exec-pool status {id}");
     }
@@ -1623,6 +1633,22 @@ mod tests {
             )
             .collect();
         assert!(spec(&eight).unwrap_err().contains("at most 8"));
+    }
+
+    #[test]
+    fn a_paddock_task_no_slot_offers_is_refused_naming_no_gpu() {
+        let unoffered = || QueueError::Unoffered("no slot offers capability paddock".to_owned());
+        match queue_fail("https://github.com/sammasak/paddock", unoffered()) {
+            Fail::Refused(m) => {
+                assert!(m.starts_with("no slot offers capability paddock; "), "{m}");
+                assert!(m.contains("--no-gpu"), "{m}");
+            }
+            _ => panic!("not refused"),
+        }
+        assert!(matches!(
+            queue_fail("https://github.com/sammasak/nixos-config", unoffered()),
+            Fail::Queue(QueueError::Unoffered(_))
+        ));
     }
 
     #[test]
