@@ -92,11 +92,11 @@ let
           and (.host | type == "string" and test("^[a-z][a-z0-9-]{0,62}\\z"))
           and (.sha | type == "string" and test("^[0-9a-f]{40}\\z")))' <<<"$2" 2>/dev/null) || input=""
         [ -n "$input" ] || { say "the input must be exactly {\"issue\":N,\"host\":\"<flake attribute>\",\"sha\":\"<40 lower-case hex>\"}"; exit 3; }
-        issue=$(jq -r .issue <<<"$input"); host=$(jq -r .host <<<"$input"); sha=$(jq -r .sha <<<"$input")
+        issue=$(jq -r '.issue | floor' <<<"$input"); host=$(jq -r .host <<<"$input"); sha=$(jq -r .sha <<<"$input")
       else
         issue=$2; host=$3; sha=$4
-        [[ "$issue" =~ ^[1-9][0-9]{0,8}$ && "$host" =~ ^[a-z][a-z0-9-]{0,62}$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || { say "ISSUE HOST SHA: a number, a flake attribute, 40 lower-case hex"; exit 3; }
       fi
+      [[ "$issue" =~ ^[1-9][0-9]{0,8}$ && "$host" =~ ^[a-z][a-z0-9-]{0,62}$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || { say "ISSUE HOST SHA: a number, a flake attribute, 40 lower-case hex"; exit 3; }
       url="https://github.com/$repo/issues/$issue"
       refuse() {
         say "refused: $1"

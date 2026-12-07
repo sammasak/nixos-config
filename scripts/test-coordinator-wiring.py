@@ -553,6 +553,14 @@ def deploy_checks(deployer, act_path):
                   f"start refuses the input {inp!r} before any gh call or unit (rc {r.returncode})")
         r = start('{"issue":999999999,"host":"a","sha":"%s"}' % sha, FAKE_ISSUE=issue(body="deploy host a"))
         check(r.returncode == 0, f"the largest issue number and a one-letter host are accepted (rc {r.returncode}, {r.stderr.strip()})")
+        r = start('{"issue":1219.0,"host":"black-pi","sha":"%s"}' % sha)
+        args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
+        check(r.returncode == 0 and args[-3:-1] == ["1219", "black-pi"], f"an integral float issue (1219.0) is passed on as 1219 ({args[-3:]})")
+        bad_run = [["0", "black-pi", sha], ["1219", "Black-pi", sha], ["1219", "black-pi", sha[:39]], ["1219.0", "black-pi", sha], ["1219", "black-pi"]]
+        for argv in bad_run:
+            fresh()
+            r = subprocess.run([str(deployer), "run", *argv], env=env, capture_output=True, text=True)
+            check(r.returncode == 3 and calls() == "" and comments() == "", f"run refuses the arguments {argv} before any call")
         r = subprocess.run([str(deployer), "start", good, "extra"], env=env, capture_output=True, text=True)
         check(r.returncode == 3, "a third argument is refused")
         for why, e in (("no needs-live", {"FAKE_ISSUE": issue(("approved",))}), ("no approved", {"FAKE_ISSUE": issue(("needs-live",))}),
