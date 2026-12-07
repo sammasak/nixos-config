@@ -525,6 +525,26 @@ status and journal there.
 Do not: ship parked sessions by hand meanwhile without recording it; the shipper reads the ledger when it returns.
 Rollback: none; the alert clears with the shipper's next event.
 
+## ExecPoolSlotProbeFailed
+
+Fires: `exec-pool-slot-probe` (`modules/workers/execution-pool.nix`, every 5 minutes on each host with pool slots)
+found one `check` failing in pool slot `slot` on `node` on two runs in a row (`exec_pool_slot_probe_ok == 0` for 8
+minutes). It runs in every slot whose container is up and whose system has booted, as the slot's user through
+`systemd-run -M`, and makes no model call: `dns` resolves github.com through the slot's resolver; `model` (slots
+offering claude) asks the model proxy (`127.0.0.1:4100` in the slot) for `/v1/models`, which needs the host's route and
+credential to reach the provider; `github` asks the GitHub proxy (`127.0.0.1:4102`) for the first
+`homelab.execPool.repos` repository's refs, as a fetch does; `run` 0 means the probe could not run in the slot or its
+report did not parse. A slot that is down, paused or still booting has no sample, so a reset between runs does not fire.
+A failure across a host's slots is a host or network cause (#1257: the slots' resolver, lenovo's AdGuard, stopped
+answering them), one slot alone that slot's.
+First: `journalctl -u exec-pool-slot-probe -n 40` on `node` names each check's error; for `dns`, `cat /etc/resolv.conf`
+in the slot and whether that resolver answers from the host and from the slot (`DnsDown` reads only AdGuard's control API); for `model` or `github`,
+`systemctl status dev-env-egress` on `node` and its journal; for `run`, `systemctl status container@<slot>` and
+`machinectl list`.
+Do not: restart the slot's container or reset it while a session runs there: it holds the session's uncommitted work;
+fix the path and the next run clears it.
+Rollback: none; the alert clears once a run passes. To silence the probe, stop `exec-pool-slot-probe.timer` on `node`.
+
 ## CodexLoginRefreshFailed
 
 Fires: the owner's ChatGPT login the egress proxy signs the slots' Codex calls with (`sam.workers.codexAuthFile`,

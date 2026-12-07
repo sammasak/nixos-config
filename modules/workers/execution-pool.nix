@@ -20,8 +20,41 @@ let
     )
   );
   collisions = lib.intersectLists slotNames (declaredElsewhere ++ dev.retired);
+  pkg = pkgs.callPackage ../../pkgs/exec-pool/package.nix { };
+  probeChecks =
+    n: [ "dns" ] ++ lib.optional (lib.elem "claude" (slotAgents n)) "model" ++ [ "github" ];
+  probe = {
+    description = "Probe each running pool slot's DNS, model proxy and GitHub proxy from inside it";
+    path = [ config.systemd.package ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = lib.escapeShellArgs (
+        [
+          (lib.getExe' pkg "exec-pool-slot-probe")
+          "run"
+          "--user"
+          dev.user
+          "--textfile"
+          "/run/node-exporter-textfile/exec-pool-slot-probe.prom"
+          "--model-port"
+          (toString dev.egress.anthropic.port)
+          "--github-port"
+          (toString dev.egress.github.port)
+          "--repo"
+          (lib.head cfg.repos)
+        ]
+        ++ map (n: "${n}=${lib.concatStringsSep "," (probeChecks n)}") slotNames
+      );
+      TimeoutStartSec = 180;
+      PrivateTmp = true;
+      ProtectHome = true;
+      ProtectSystem = "strict";
+      ReadWritePaths = [ "/run/node-exporter-textfile" ];
+      NoNewPrivileges = true;
+    };
+  };
   poolWait = pkgs.runCommand "pool-wait" { } ''
-    install -D ${pkgs.callPackage ../../pkgs/exec-pool/package.nix { }}/bin/pool-wait $out/bin/pool-wait
+    install -D ${pkg}/bin/pool-wait $out/bin/pool-wait
   '';
 
   inventory = pkgs.writeShellApplication {
@@ -80,22 +113,32 @@ in
         agent = "claude";
       };
     };
-    systemd.services =
-      lib.genAttrs
-        (map (n: "container@${n}") (
-          lib.filter (n: dev.instances ? ${n} && !dev.instances.${n}.paused) lightSlots
-        ))
-        (_: {
-          serviceConfig.CPUQuota = cfg.light.cpuQuota;
-        });
+    systemd = {
+      services =
+        lib.genAttrs
+          (map (n: "container@${n}") (
+            lib.filter (n: dev.instances ? ${n} && !dev.instances.${n}.paused) lightSlots
+          ))
+          (_: {
+            serviceConfig.CPUQuota = cfg.light.cpuQuota;
+          })
+        // lib.optionalAttrs (cfg.slots > 0) { exec-pool-slot-probe = probe; };
 
-    systemd.units = lib.genAttrs (map (n: "dev-env-reset@${n}.service") slotNames) (_: {
-      overrideStrategy = "asDropin";
-      text = ''
-        [Unit]
-        StartLimitIntervalSec=0
-      '';
-    });
+      units = lib.genAttrs (map (n: "dev-env-reset@${n}.service") slotNames) (_: {
+        overrideStrategy = "asDropin";
+        text = ''
+          [Unit]
+          StartLimitIntervalSec=0
+        '';
+      });
+      timers.exec-pool-slot-probe = lib.mkIf (cfg.slots > 0) {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "5min";
+          OnUnitActiveSec = "5min";
+        };
+      };
+    };
 
     environment.systemPackages = lib.optional (cfg.slots > 0) inventory;
 
@@ -306,6 +349,11 @@ in
       {
         assertion = cfg.ownRefsOnly -> lib.elem "runner" cfg.roles;
         message = "homelab.execPool.ownRefsOnly: a slot's task is read from its runner's manifest, and this host has no runner role.";
+      }
+      {
+        assertion =
+          cfg.slots == 0 || (cfg.repos != [ ] && config.services.prometheus.exporters.node.enable);
+        message = "homelab.execPool: exec-pool-slot-probe lists a repository of homelab.execPool.repos through each slot's GitHub proxy and writes node-exporter's textfile directory: set repos and import modules/homelab/monitoring/node-exporter.nix.";
       }
       {
         assertion = collisions == [ ];

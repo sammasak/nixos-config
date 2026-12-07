@@ -118,6 +118,10 @@ and prompts stay in the log line, never in a label. Each slot's exec helper coun
 `prepare failed at <step> (exit N):` and its stderr tail, so `exec-pool result` shows why. When the render fails for any reason it prints only `exec_pool_queue_up 0`
 and exits non-zero; the collector installs stdout whatever the exit code, so a missing source reads as absent, not as
 zero traffic or as the last good counts.
+Every 5 minutes on each host with slots, `exec-pool-slot-probe` writes `exec_pool_slot_probe_ok{slot,check}` (1 passed,
+0 failed) for each running, booted slot, from inside it as its user and with no model call: `dns` (github.com resolves),
+`model` (a claude slot's model proxy lists models), `github` (the GitHub proxy serves a listed repository's refs) and
+`run` (the probe ran and reported); alert ExecPoolSlotProbeFailed (#1230).
 
 On acer (`modules/homelab/exec-pool.nix`): database and role `exec_pool` in the host's one PostgreSQL server
 (`modules/homelab/postgresql.nix`, which Authentik's database shares), peer over `/run/postgresql` alone; `exec-pool-migrate.service` runs `migrate` at start, and the minutely

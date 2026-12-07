@@ -289,3 +289,16 @@ groups:
           description: "No shipper ledger event on {{ $labels.node }}'s queue in 2 hours, though the shipper has run there before and session turns kept parking: the shipper is down or stuck, and parked work waits for no one. Run exec-pool ship events --exceptions there and the shipper unit's status (runbook)."
           query: 'increase(exec_pool_ship_events_total{job="node-exporter",node="{{ $labels.node }}"}[2h])'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolshipperdown"
+
+      - alert: ExecPoolSlotProbeFailed
+        expr: |
+          max by (node, slot, check) (exec_pool_slot_probe_ok{job="node-exporter"} == 0)
+        for: 8m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "Pool slot {{ $labels.slot }} on {{ $labels.node }} fails its {{ $labels.check }} probe"
+          description: "exec-pool-slot-probe on {{ $labels.node }} found slot {{ $labels.slot }} failing its {{ $labels.check }} check on two runs in a row, 5 minutes apart (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on {{ $labels.node }} for each check's error (runbook)."
+          query: 'exec_pool_slot_probe_ok{job="node-exporter",node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
