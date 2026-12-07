@@ -559,7 +559,10 @@ in
       gateway-api = {
         host = "acer-swift";
         port = 8081;
-        from = [ "lenovo-21CB001PMX" ];
+        from = [
+          "lenovo-21CB001PMX"
+          "asus-b460m"
+        ];
       };
       gateway-admin = {
         host = "acer-swift";
@@ -575,7 +578,7 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
-      # the execution pool queue's PostgreSQL, for msi's and lenovo's runners (homelab.execPool.remoteRunners); nothing listens
+      # the execution pool queue's PostgreSQL, for msi's, asus's and lenovo's runners (homelab.execPool.remoteRunners); nothing listens
       # until that is enabled, and its role logs in only by scram
       exec-pool-db = {
         host = "acer-swift";
@@ -583,15 +586,17 @@ in
         from = [
           "lenovo-21CB001PMX"
           "msi-ms7758"
+          "asus-b460m"
         ];
       };
-      # acer's GitHub sidecar (modules/workers/default.nix) for msi's and lenovo's pool slots, which hold no GitHub credential
+      # acer's GitHub sidecar (modules/workers/default.nix) for msi's, asus's and lenovo's pool slots, which hold no GitHub credential
       github-egress = {
         host = "acer-swift";
         port = 4190;
         from = [
           "lenovo-21CB001PMX"
           "msi-ms7758"
+          "asus-b460m"
         ];
       };
       # acer's Codex route for msi's slots (modules/workers/default.nix): served only with acer's

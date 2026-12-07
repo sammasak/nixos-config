@@ -117,6 +117,7 @@ in
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
+    ./exec-pool.nix
     {
       options.homelab.ollama.toolModel.enable =
         lib.mkEnableOption "qwen3.5:4b, the model acer's gateway routes tool loops to (modules/homelab/llm-gateway-asus.toml)";
@@ -131,6 +132,10 @@ in
     sam.gaming.streaming = true;
     # mkForce: games get the GPU and the 18 GiB of RAM Paddock pins
     homelab.paddock.enable = lib.mkForce false;
+    homelab.execPool = {
+      enable = lib.mkForce false;
+      roles = lib.mkForce [ ];
+    };
   };
   # grub-reboot: the only way into that entry on a host with no keyboard
   environment.systemPackages = [ pkgs.grub2_efi ];
@@ -147,6 +152,12 @@ in
       "s138"
       "s130"
     ];
+  };
+
+  sops.secrets.llm_gateway_pi_key = lib.mkIf config.homelab.execPool.enable {
+    sopsFile = ../../secrets/claude/llm-gateway.yaml;
+    mode = "0400";
+    restartUnits = [ "dev-env-egress.service" ];
   };
 
   sam = {
@@ -262,6 +273,22 @@ in
     CPUQuota = "800%";
   };
   assertions = [
+    {
+      assertion = !config.homelab.execPool.enable || config.homelab.execPool.agents == [ "pi" ];
+      message = "hosts/asus-b460m: its pool runner offers only pi, the lane Paddock serves (#1210); it offers ${builtins.toJSON config.homelab.execPool.agents}.";
+    }
+    {
+      assertion = !config.homelab.execPool.enable || config.homelab.paddock.enable;
+      message = "hosts/asus-b460m: the pool runner is on while Paddock is off (the gaming boot); turn it off with Paddock.";
+    }
+    {
+      assertion =
+        !config.homelab.execPool.enable
+        || config.homelab.execPool.slots <= config.homelab.paddock.maxBatch or 1;
+      message = "hosts/asus-b460m: ${toString config.homelab.execPool.slots} pool slots exceed Paddock's batch of ${
+        toString (config.homelab.paddock.maxBatch or 1)
+      }; each slot's Pi needs a sequence of its own.";
+    }
     {
       # Paddock's 18.7 GiB pinned and anonymous cannot be reclaimed or swapped (its cap above that is GGUF page
       # cache); 3G is the host's own and the on-host deploy builds
