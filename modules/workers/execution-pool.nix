@@ -307,6 +307,22 @@ in
         message = "homelab.execPool.ownRefsOnly: a slot's task is read from its runner's manifest, and this host has no runner role.";
       }
       {
+        assertion =
+          lib.all
+            (
+              n:
+              lib.any (
+                p: lib.getName p == "pi-offload"
+              ) config.containers.${n}.config.home-manager.users.${dev.user}.home.packages
+            )
+            (
+              lib.filter (
+                n: lib.elem "pi" dev.instances.${n}.headlessAgents && config.containers ? ${n}
+              ) slotNames
+            );
+        message = "homelab.execPool: a slot offering pi runs a task's check through pi-offload, which is not in its guest's packages.";
+      }
+      {
         assertion = collisions == [ ];
         message = "homelab.execPool: ${lib.concatStringsSep ", " collisions} is a pool slot's name, also declared in services.devEnvironments.instances or retired.";
       }

@@ -337,6 +337,88 @@ impl Manifest {
         Ok([git(&clone), git(&checkout_args)])
     }
 
+    /// The guest commands that hand a `pi` task's passed check back: apply pi-offload's patch to the checkout's index,
+    /// commit it on the task's [`agent::branch`] and push that branch. None for a run that did not pass. `git` reads
+    /// no global config, as in the clone.
+    ///
+    /// # Errors
+    /// [`StepsError::Patch`] for a passed run whose patch is missing or not a `change.patch` under the attempt's HOME,
+    /// or what [`agent::branch`] rejects.
+    pub fn hand_off(
+        &self,
+        ws: &Workspace,
+        (git, env): (&str, &str),
+        offload: &agent::Offload,
+    ) -> Result<Vec<Step>, StepsError> {
+        if offload.status != agent::OffloadStatus::Passed {
+            return Ok(Vec::new());
+        }
+        let home = format!("{}/", ws.home());
+        let patch = offload.patch.clone().unwrap_or_default();
+        let inside = patch
+            .strip_prefix(&home)
+            .and_then(|p| p.strip_suffix("/change.patch"))
+            .is_some_and(|p| {
+                p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
+                    && !p.contains(['\0', '\n', '\r'])
+            });
+        if !inside {
+            return Err(StepsError::Patch(patch));
+        }
+        let branch = agent::branch(&self.task)?;
+        let checkout = ws.checkout();
+        let line = self
+            .task
+            .command
+            .argv
+            .first()
+            .and_then(|p| p.lines().next())
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or("pi-offload change");
+        let cut = (0..=60.min(line.len()))
+            .rev()
+            .find(|&i| line.is_char_boundary(i))
+            .unwrap_or(0);
+        let subject = format!("pool: {}", line.get(..cut).unwrap_or_default().trim_end());
+        let body = format!(
+            "Why: exec-pool task {} ran pi-offload, which passed its check in {} of {} rounds.",
+            self.task.id,
+            offload.rounds,
+            self.task.command.check.as_ref().map_or(0, |c| c.rounds)
+        );
+        let git = |args: &[&str]| {
+            [
+                env,
+                "GIT_CONFIG_GLOBAL=/dev/null",
+                "GIT_TERMINAL_PROMPT=0",
+                git,
+                "-C",
+                &checkout,
+            ]
+            .iter()
+            .chain(args)
+            .map(|&a| a.to_owned())
+            .collect::<Vec<_>>()
+        };
+        Ok(vec![
+            step(
+                Stage::Run,
+                "exec-pool-apply",
+                git(&["apply", "--index", &patch]),
+            ),
+            step(
+                Stage::Run,
+                "exec-pool-commit",
+                git(&["commit", "--quiet", "-m", &subject, "-m", &body]),
+            ),
+            step(
+                Stage::Run,
+                "exec-pool-push",
+                git(&["push", "--quiet", "origin", &format!("refs/heads/{branch}")]),
+            ),
+        ])
+    }
+
     /// The guest command that lists the task's branch on its repository once the run is over, through the same config
     /// as the clone; [`pushed`] reads its output.
     ///
@@ -594,6 +676,8 @@ pub enum StepsError {
     Agent(#[from] agent::Error),
     #[error(transparent)]
     Workspace(#[from] workspace::Error),
+    #[error("pi-offload's patch {0:?} is not a change.patch in the attempt's home")]
+    Patch(String),
 }
 
 /// The exit code `systemd-run --wait --service-type=oneshot` reports for its unit, `None` for none.
@@ -969,6 +1053,94 @@ mod tests {
             &json!({ "schema_version": 1, "slot": "pool1", "attempt_id": "t1.a", "lease_epoch": 3, "task": task })
                 .to_string(),
         )
+    }
+
+    fn checked() -> Manifest {
+        let mut t = task();
+        t["command"] = json!({ "agent": "pi", "argv": ["fix x\nand more", "homelab/local"], "workdir": "crates/x",
+                               "check": { "cmd": "cargo test", "rounds": 3, "timeout_secs": 60 } });
+        manifest(&t).unwrap()
+    }
+
+    fn verdict(status: &str, patch: Option<&str>) -> agent::Offload {
+        let line = json!({ "status": status, "rounds": 2, "patch": patch }).to_string();
+        let m = checked();
+        agent::offload(m.task.command.check.as_ref().unwrap(), &line).unwrap()
+    }
+
+    #[test]
+    fn a_passed_check_s_patch_is_applied_committed_and_pushed_on_the_task_s_branch() {
+        let m = checked();
+        let ws = m.workspace("/home/u").unwrap();
+        let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
+        let steps = m
+            .hand_off(&ws, ("/git", "/env"), &verdict("passed", Some(&patch)))
+            .unwrap();
+        let units: Vec<_> = steps.iter().map(|s| (s.stage, s.unit)).collect();
+        assert_eq!(
+            units,
+            [
+                (Stage::Run, "exec-pool-apply"),
+                (Stage::Run, "exec-pool-commit"),
+                (Stage::Run, "exec-pool-push")
+            ]
+        );
+        let git = [
+            "/env",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "GIT_TERMINAL_PROMPT=0",
+            "/git",
+            "-C",
+            "/home/u/attempts/74312e61-3/work",
+        ];
+        let tail = |i: usize| steps[i].argv.get(git.len()..).unwrap().to_vec();
+        assert!(
+            steps
+                .iter()
+                .all(|s| s.argv.starts_with(&git.map(str::to_owned)))
+        );
+        assert_eq!(tail(0), ["apply", "--index", &patch]);
+        assert_eq!(
+            tail(1),
+            [
+                "commit",
+                "--quiet",
+                "-m",
+                "pool: fix x",
+                "-m",
+                "Why: exec-pool task t1 ran pi-offload, which passed its check in 2 of 3 rounds."
+            ]
+        );
+        assert_eq!(tail(2), ["push", "--quiet", "origin", "refs/heads/pool/t1"]);
+        for status in ["failed", "invalid", "error"] {
+            assert!(
+                m.hand_off(&ws, ("/git", "/env"), &verdict(status, Some(&patch)))
+                    .unwrap()
+                    .is_empty(),
+                "{status}"
+            );
+        }
+        let home = ws.home();
+        for bad in [
+            None,
+            Some(String::new()),
+            Some("/etc/change.patch".to_owned()),
+            Some(format!("{home}/change.patch")),
+            Some(format!("{home}/../x/change.patch")),
+            Some(format!("{home}/a//change.patch")),
+            Some(format!("{home}/a/../../x/change.patch")),
+            Some(format!("{home}/a\nb/change.patch")),
+            Some(format!("{home}/a/other.patch")),
+            Some(format!("{home}x/a/change.patch")),
+        ] {
+            assert!(
+                matches!(
+                    m.hand_off(&ws, ("/git", "/env"), &verdict("passed", bad.as_deref())),
+                    Err(StepsError::Patch(_))
+                ),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

@@ -929,7 +929,10 @@ in
               );
             in
             {
-              home.packages = [ pkgs.pi-coding-agent ];
+              home.packages = [
+                pkgs.pi-coding-agent
+                pkgs.piOffload
+              ];
               home.activation.piGateway = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
                 run install -D -m 0644 ${models} "${dev.egress.llm-gateway.guest.env.PI_CODING_AGENT_DIR}/models.json"
                 run install -D -m 0644 ${settings} "${dev.egress.llm-gateway.guest.env.PI_CODING_AGENT_DIR}/settings.json"

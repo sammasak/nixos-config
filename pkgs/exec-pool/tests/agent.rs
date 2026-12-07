@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
 use exec_pool::agent::{
-    AGENT_SOCKET, Error, PREFIX, SESSION_WAIT, Turn, argv, branch, outcome, session_argv,
+    AGENT_SOCKET, Error, OFFLOAD_LIST_MAX, OFFLOAD_TEXT_BYTES, OffloadStatus, PI_CHECK_MODEL,
+    PI_CHECK_PREFIX, PREFIX, SESSION_WAIT, Turn, argv, branch, offload, outcome, session_argv,
     transcript_probe, turn_input,
 };
 use exec_pool::{Agent, Outcome, TaskSpec};
@@ -347,4 +348,119 @@ fn the_probe_looks_for_the_transcript_by_the_session_id_only() {
             "-quit"
         ]
     );
+}
+
+fn checked(agent: &str, args: &[&str]) -> Result<TaskSpec, exec_pool::Error> {
+    let v = json!({
+        "schema_version": 1,
+        "id": "t-655",
+        "idempotency_key": "issue-655",
+        "source": { "repo": "sammasak/nixos-config", "rev": "55b0086" },
+        "command": { "agent": agent, "argv": args, "workdir": ".",
+                     "check": { "cmd": "cargo test -p x", "rounds": 4, "timeout_secs": 600 } },
+        "capabilities": [],
+        "resource_class": "small",
+        "credential_class": "claude",
+        "retry": { "max_attempts": 1 }
+    });
+    TaskSpec::parse(&v.to_string(), &BTreeSet::new())
+}
+
+#[test]
+fn a_pi_task_with_a_check_runs_pi_offload_on_the_local_route() {
+    let t = checked("pi", &["-fix the lint"]).unwrap();
+    let got = argv(&t).unwrap();
+    let task_text = format!(
+        "{}-fix the lint",
+        PI_CHECK_PREFIX.replace("{branch}", "pool/t-655")
+    );
+    assert_eq!(
+        got,
+        [
+            "pi-offload",
+            "--class",
+            "other",
+            "--via",
+            "exec-pool",
+            "--repo",
+            ".",
+            "--model",
+            PI_CHECK_MODEL,
+            "--rounds",
+            "4",
+            "--check-timeout",
+            "600",
+            "--check",
+            "cargo test -p x",
+            "--task",
+            &task_text,
+        ]
+    );
+    assert_eq!(PI_CHECK_MODEL, "homelab/local");
+    assert!(task_text.contains("Do not commit, push"), "{task_text}");
+    let named = argv(&checked("pi", &["go", "homelab/best"]).unwrap()).unwrap();
+    assert_eq!(named.get(8).map(String::as_str), Some("homelab/best"));
+    let bad = checked("pi", &["go", "-x"]).unwrap();
+    assert_eq!(argv(&bad), Err(Error::Model("-x".to_owned())));
+}
+
+#[test]
+fn a_check_on_any_agent_but_pi_is_refused() {
+    for agent in ["claude", "codex", "none"] {
+        assert!(
+            matches!(
+                checked(agent, &["go"]),
+                Err(exec_pool::Error::CheckAgent(_))
+            ),
+            "{agent}"
+        );
+    }
+}
+
+#[test]
+fn pi_offload_s_verdict_is_read_bounded_and_names_why_it_failed() {
+    let check = exec_pool::Check {
+        cmd: "true".to_owned(),
+        rounds: 3,
+        timeout_secs: 60,
+    };
+    let line = |status: &str, rounds: u32, summary: &str| {
+        format!(
+            "noise\n{}\n",
+            json!({ "status": status, "rounds": rounds, "pi_tokens": 10, "served_models": ["qwen"],
+                    "models": ["homelab/local"], "summary": summary, "patch": "/h/p", "extra": 1 })
+        )
+    };
+    let passed = offload(&check, &line("passed", 1, "done")).unwrap();
+    assert_eq!(passed.status, OffloadStatus::Passed);
+    assert_eq!(passed.reason, None);
+    assert_eq!(passed.served_models, ["qwen"]);
+    assert_eq!(passed.patch.as_deref(), Some("/h/p"));
+    let cases = [
+        ("failed", 1, "HTTP 429 rate limited", "rate limited"),
+        ("failed", 3, "test x failed", "after all 3 rounds"),
+        ("failed", 2, "timeout", "round 2 of 3"),
+        ("invalid", 1, "", "no change"),
+        ("error", 0, "", "internal error"),
+    ];
+    for (status, rounds, summary, want) in cases {
+        let o = offload(&check, &line(status, rounds, summary)).unwrap();
+        let reason = o.reason.unwrap();
+        assert!(reason.contains(want), "{status} {rounds}: {reason}");
+    }
+    assert_eq!(offload(&check, ""), None);
+    assert_eq!(offload(&check, "{\"status\":\"maybe\"}\n"), None);
+    assert_eq!(offload(&check, "[1]\n"), None);
+    let many: Vec<String> = (0..40)
+        .map(|i| format!("m{i}\n{}", "é".repeat(400)))
+        .collect();
+    let big = json!({ "status": "failed", "rounds": 1, "served_models": many, "summary": "é".repeat(400) });
+    let o = offload(&check, &big.to_string()).unwrap();
+    assert_eq!(o.served_models.len(), OFFLOAD_LIST_MAX);
+    assert!(
+        o.served_models
+            .iter()
+            .all(|m| m.len() <= OFFLOAD_TEXT_BYTES && !m.contains('\n'))
+    );
+    assert!(o.summary.len() <= OFFLOAD_TEXT_BYTES);
 }

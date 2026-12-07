@@ -662,7 +662,12 @@ impl Runner {
             manifest.lease_epoch,
             &manifest.task,
         );
-        let task_result = TaskResult::of(task.command.agent, result, stdout);
+        let mut task_result = TaskResult::of(task.command.agent, result, stdout);
+        task_result.offload = task
+            .command
+            .check
+            .as_ref()
+            .and_then(|c| agent::offload(c, stdout));
         // a park that cannot keep the transcript the helper took would resume the session without its last turn
         let transcript = self
             .take_transcript(result)
@@ -2766,6 +2771,40 @@ fn note_to(err: &File) -> impl Fn(&str, &dyn std::fmt::Display) + '_ {
     }
 }
 
+fn hand_off(
+    (manifest, ws, guest, check): (&Manifest, &Workspace, &Guest, &exec_pool::Check),
+    (git, env): (&str, &str),
+    ((timeout, t), dir, out, err): ((Duration, Instant), &Path, &File, &File),
+    result: &mut ExecResult,
+) {
+    let verdict = agent::offload(
+        check,
+        &String::from_utf8_lossy(&read_capture(&dir.join("stdout"))),
+    );
+    match verdict
+        .ok_or_else(|| "pi-offload exited 0 with no verdict line".to_owned())
+        .and_then(|o| {
+            manifest
+                .hand_off(ws, (git, env), &o)
+                .map_err(|e| e.to_string())
+        }) {
+        Ok(steps) => {
+            let (prepare_ms, run_ms, started) = (result.prepare_ms, result.run_ms, Instant::now());
+            guest.steps(steps, (timeout, t), (out, err), result, &mut never);
+            result.prepare_ms = prepare_ms;
+            result.run_ms = run_ms.saturating_add(ms(started));
+        }
+        Err(e) => {
+            note_to(err)("hand off", &e);
+            result.exit_code = Some(1);
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the helper's run in its order, each stage one call: split, each part would need the others' state"
+)]
 fn exec(slot: &str) -> Result<(), String> {
     let Begun {
         manifest,
@@ -2835,6 +2874,14 @@ fn exec(slot: &str) -> Result<(), String> {
     };
     if let (true, Some(steps)) = (runs, steps) {
         let prepared = guest.steps(steps, (timeout, t), (&out, &err), &mut result, &mut never);
+        if let (None, true, Some(check)) = (&dock, prepared, &manifest.task.command.check) {
+            hand_off(
+                (&manifest, &ws, &guest, check),
+                (&git, &env),
+                ((timeout, t), &dir, &out, &err),
+                &mut result,
+            );
+        }
         if let (Some(d), true) = (&dock, prepared) {
             d.turn(
                 (&manifest, &ws, &guest),

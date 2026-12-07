@@ -9,9 +9,9 @@
 //! ([`transcript_probe`]), and resumes it on every other, so a turn that died before its first write starts it again
 //! rather than resuming nothing.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{Agent, Outcome, TaskSpec};
+use crate::{Agent, Check, Outcome, TaskSpec};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
@@ -29,6 +29,8 @@ pub enum Error {
     SessionId(String),
     #[error("a turn's input must not be empty")]
     Input,
+    #[error("a check is a pi task's alone, not {0:?}'s")]
+    Check(Agent),
 }
 
 /// What every agent is told before its prompt; `{branch}` is the task's [`branch`].
@@ -84,6 +86,15 @@ across a wait. While you wait, send no status messages: report only a result or 
 /// What a session turn is told about its park, on its first turn before "The task:" and after every later turn's
 /// input: what of its slot survives the turn.
 pub const SESSION_PARK: &str = "Before you end a turn or wait, commit your work and push your branch as above: the next turn may run on another host from a fresh clone of it. The pool keeps what is left uncommitted as a snapshot and the session's transcript, nothing else of the checkout or home: no ignored files, build outputs or running processes. ";
+
+/// What a `pi` task with a check is told before its prompt instead of [`PREFIX`]: the slot, not Pi, hands its change
+/// back. `{branch}` is the task's [`branch`].
+pub const PI_CHECK_PREFIX: &str = "You run as an execution pool task, in a git worktree pi-offload made of a \
+throwaway checkout. Change the files the task needs and nothing else. Do not commit, push or open a pull request: \
+once the task's check passes, the pool commits your change on {branch} and pushes it. The task:\n\n";
+
+/// The model a `pi` task with a check runs on when it names none: the gateway's local route.
+pub const PI_CHECK_MODEL: &str = "homelab/local";
 
 /// [`PREFIX`] for `task`, with [`PULL_REQUEST`] before its last sentence when its repository is on GitHub.
 ///
@@ -145,6 +156,9 @@ pub fn branch(task: &TaskSpec) -> Result<String, Error> {
 /// # Errors
 /// An agent task whose argv is not `[prompt]` or `[prompt, model]`, or whose model would read as a flag.
 pub fn argv(task: &TaskSpec) -> Result<Vec<String>, Error> {
+    if let Some(check) = &task.command.check {
+        return offload_argv(task, check);
+    }
     let (mut out, prompt) = call(task)?;
     let Some(prompt) = prompt else {
         return Ok(out);
@@ -153,6 +167,152 @@ pub fn argv(task: &TaskSpec) -> Result<Vec<String>, Error> {
     // `--` so a prompt starting with `-` is not read as a flag
     out.extend(["--".to_owned(), format!("{prefix}{prompt}")]);
     Ok(out)
+}
+
+fn offload_argv(task: &TaskSpec, check: &Check) -> Result<Vec<String>, Error> {
+    if task.command.agent != Agent::Pi {
+        return Err(Error::Check(task.command.agent));
+    }
+    let (base, prompt) = call(task)?;
+    let prompt = prompt.ok_or(Error::Argv(task.command.agent))?;
+    let model = base
+        .iter()
+        .skip_while(|a| *a != "--model")
+        .nth(1)
+        .map_or(PI_CHECK_MODEL, String::as_str);
+    let task_text = format!(
+        "{}{prompt}",
+        PI_CHECK_PREFIX.replace("{branch}", &branch(task)?)
+    );
+    Ok([
+        "pi-offload",
+        "--class",
+        "other",
+        "--via",
+        "exec-pool",
+        "--repo",
+        ".",
+        "--model",
+        model,
+        "--rounds",
+        &check.rounds.to_string(),
+        "--check-timeout",
+        &check.timeout_secs.to_string(),
+        "--check",
+        &check.cmd,
+        "--task",
+        &task_text,
+    ]
+    .map(str::to_owned)
+    .to_vec())
+}
+
+/// pi-offload's verdict on a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OffloadStatus {
+    Passed,
+    Failed,
+    Invalid,
+    Error,
+}
+
+/// What a result keeps of pi-offload's JSON line, bounded, and why a run that did not pass failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offload {
+    pub status: OffloadStatus,
+    pub rounds: u32,
+    pub pi_tokens: u64,
+    /// The models the provider reported answering, at most [`OFFLOAD_LIST_MAX`].
+    pub served_models: Vec<String>,
+    /// The models Pi asked for, at most [`OFFLOAD_LIST_MAX`].
+    pub models: Vec<String>,
+    /// pi-offload's summary of the run, at most [`OFFLOAD_TEXT_BYTES`].
+    pub summary: String,
+    /// Why the task failed; `None` when it passed. A failure is never retried on the lane: it is the submitter's to
+    /// route elsewhere.
+    pub reason: Option<String>,
+    /// The patch pi-offload left, a path in the slot; not kept with the result.
+    #[serde(skip)]
+    pub patch: Option<String>,
+}
+
+/// The most entries of a list an [`Offload`] keeps.
+pub const OFFLOAD_LIST_MAX: usize = 16;
+/// The most bytes of a text an [`Offload`] keeps.
+pub const OFFLOAD_TEXT_BYTES: usize = 300;
+
+#[derive(Deserialize)]
+struct OffloadLine {
+    status: OffloadStatus,
+    #[serde(default)]
+    rounds: u32,
+    #[serde(default)]
+    pi_tokens: u64,
+    #[serde(default)]
+    served_models: Vec<String>,
+    #[serde(default)]
+    models: Vec<String>,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    patch: Option<String>,
+}
+
+/// The last line of `stdout` that is pi-offload's verdict; `None` when no line is.
+///
+/// A run under `check` that did not pass gets its reason: a 429 in its summary is a rate limit, its last round a
+/// check that never passed.
+#[must_use]
+pub fn offload(check: &Check, stdout: &str) -> Option<Offload> {
+    let line = stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str::<OffloadLine>(l.trim()).ok())?;
+    let cut = |s: &str| {
+        let s = s.replace(['\0', '\n', '\r'], " ");
+        let at = (0..=OFFLOAD_TEXT_BYTES.min(s.len()))
+            .rev()
+            .find(|&i| s.is_char_boundary(i))
+            .unwrap_or(0);
+        s.get(..at).unwrap_or_default().to_owned()
+    };
+    let list = |v: Vec<String>| {
+        v.iter()
+            .take(OFFLOAD_LIST_MAX)
+            .map(|m| cut(m))
+            .collect::<Vec<_>>()
+    };
+    let summary = cut(line.summary.as_deref().unwrap_or_default());
+    let reason = match line.status {
+        OffloadStatus::Passed => None,
+        OffloadStatus::Failed if summary.contains("429") => Some(format!(
+            "rate limited: the provider answered 429 in round {}; not retried on this lane",
+            line.rounds
+        )),
+        OffloadStatus::Failed if line.rounds >= check.rounds => Some(format!(
+            "the check still failed after all {} rounds",
+            check.rounds
+        )),
+        OffloadStatus::Failed => Some(format!(
+            "failed in round {} of {} without a passing check",
+            line.rounds, check.rounds
+        )),
+        OffloadStatus::Invalid => {
+            Some("the check passed with no change, which pi-offload calls invalid".to_owned())
+        }
+        OffloadStatus::Error => Some("pi-offload stopped on an internal error".to_owned()),
+    };
+    Some(Offload {
+        status: line.status,
+        rounds: line.rounds,
+        pi_tokens: line.pi_tokens,
+        served_models: list(line.served_models),
+        models: list(line.models),
+        summary,
+        reason,
+        patch: line.patch,
+    })
 }
 
 /// How a session turn's agent call takes its session.
