@@ -68,6 +68,15 @@ done
 - **The server's context applies.** `/v1` takes no `num_ctx`, so the loaded context is the server's
   `OLLAMA_CONTEXT_LENGTH`. asus sets 32768, so `--ctx 4096` and `--ctx 8192` both measure, with a 32K KV cache
   (`context_length_loaded` in the result). Capacity results from before that change were taken at a loaded 4096.
+- **What a capacity result measures.** One unmeasured warm-up turn first, so a cold load or context reload lands in
+  neither N=1 nor the baseline. `decode_tps` is over the tokens after the first only for a content turn with no
+  reasoning (`after_first_token`); otherwise it is the whole turn's (`whole_turn`), as `completion_tokens` counts
+  reasoning too. `queue_wait_p95` is estimated: the level's TTFT p95 above the single agent's, since the gateway
+  reports no queue wait. A level with a tool-call or reasoning-only turn has no content TTFT for that turn, so it gets
+  no verdict and the ramp stops there. The model's identity is read only on `--route direct` to Ollama: through the
+  gateway the backend is the gateway's choice.
+- **The `16384` context label** is msi's archived runs (`import-msi`): their decode rate is the archived client's tokens
+  over its own clock, and their GPU fields are unavailable, not 0. It is not a fit context.
 - **No pi session beside a G1 or capacity run.** A `/v1` client loads the model at the server's 32K and the bench at
   its own `num_ctx`, so every switch between them reloads the model and lands a load in the warm rows. Hold
   `/run/work-locks/heavy-work.lock` for the run, as nixos:qa does (`pkgs/heavy-lock`).

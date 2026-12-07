@@ -19,7 +19,6 @@ head, row = [], []
 for f in fields:
     v = VALUES.get(f, "Not Active" if f.startswith("clocks_throttle_reasons.") else None)
     if f == "clocks_throttle_reasons.active":
-        # Match the active software thermal reason above (bit 0x20).
         v = "0x0000000000000020"
     if v is None:
         sys.exit(f"fake nvidia-smi: Field \"{f}\" is not a valid field to query.")

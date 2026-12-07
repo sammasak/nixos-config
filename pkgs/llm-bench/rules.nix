@@ -1,11 +1,7 @@
-# llm-bench results (./scorecard, written by llm_bench.py and committed after review) as constant recording rules for
-# black-pi's Prometheus: the model-fit table and the agent capacity next to the live series. Labels are bounded by the
-# lists below, so a result naming anything else fails evaluation; a null value gives no series, never 0.
 {
   lib,
   hosts,
   results,
-  # the gate's fixture adds its own host and model
   extraHosts ? [ ],
   extraModels ? [ ],
 }:
@@ -25,7 +21,6 @@ let
     host = hosts ++ extraHosts;
     model = models;
     quant = quants;
-    # 16384: msi's archived runs (llm_bench.py import-msi), not a fit context
     ctx = [
       "4096"
       "8192"
