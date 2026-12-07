@@ -245,7 +245,7 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 34);
+    assert_eq!(version, 35);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
@@ -583,7 +583,7 @@ fn submitter_sql_validates_quota_metadata_and_accepts_defaults() {
 }
 
 #[test]
-fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_day_offers() {
+fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_4_days_offers() {
     let pg = Pg::new();
     let mut owner = pg.migrated();
     let conninfo = pg
@@ -618,9 +618,12 @@ fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_day_offers() {
     both.agents.insert(Agent::Pi);
     assert!(owner.claim(&both, 60).unwrap().is_none());
     s.submit_task(&pi("cli:pi"), 0).unwrap();
-    // a slot not seen for a day offers nothing
     pg.sql()
-        .batch_execute("UPDATE slots SET seen_at = now() - interval '25 hours'")
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '60 hours'")
+        .unwrap();
+    s.submit_task(&pi("cli:pi-weekend"), 0).unwrap();
+    pg.sql()
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '97 hours'")
         .unwrap();
     let (_, message) = refusal(&mut s, &pi("cli:stale"));
     assert!(message.contains("offered: nothing"), "{message}");
@@ -639,7 +642,7 @@ fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_day_offers() {
 }
 
 #[test]
-fn submit_task_refuses_a_capability_no_slot_seen_in_the_last_day_offers_with_the_agent() {
+fn submit_task_refuses_a_capability_no_slot_seen_in_the_last_4_days_offers_with_the_agent() {
     let pg = Pg::new();
     let mut owner = pg.migrated();
     let conninfo = pg
@@ -787,6 +790,62 @@ fn a_task_requiring_a_host_is_claimed_only_by_that_hosts_slot_and_an_unknown_hos
         "msi's slot leaves a task for acer queued"
     );
     assert_eq!(owner.claim(&acer, 60).unwrap().unwrap().task.id, id);
+}
+
+#[test]
+fn submit_task_takes_a_slot_seen_in_the_last_4_days_and_its_down_migration_a_day() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let mut msi = claude_slot();
+    msi.host = "msi-ms7758".to_owned();
+    msi.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
+    assert!(owner.claim(&msi, 60).unwrap().is_none());
+    let mut acer = claude_slot();
+    acer.host = "acer-swift".to_owned();
+    acer.capabilities = BTreeSet::from(["host-acer-swift".to_owned()]);
+    assert!(owner.claim(&acer, 60).unwrap().is_none());
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut s = Store::open(&conninfo).unwrap();
+    let requiring = |key: &str| {
+        let mut t = agent_task();
+        t["idempotency_key"] = json!(key);
+        t["capabilities"] = json!(["host-msi-ms7758"]);
+        serde_json::from_value::<TaskSpec>(t).unwrap()
+    };
+    let msi_seen = |ago: &str| {
+        pg.sql()
+            .batch_execute(&format!(
+                "UPDATE slots SET seen_at = now() - interval '{ago}' WHERE host = 'msi-ms7758'"
+            ))
+            .unwrap();
+    };
+    msi_seen("60 hours");
+    s.submit_task(&requiring("cli:weekend"), 0).unwrap();
+    msi_seen("95 hours");
+    s.submit_task(&requiring("cli:long-weekend"), 0).unwrap();
+    msi_seen("5 days");
+    match s.submit_task(&requiring("cli:gone"), 0) {
+        Err(QueueError::Unoffered(message)) => assert!(
+            message
+                .contains("in the last 4 days offers capability host-msi-ms7758 with agent claude")
+                && message.contains("offered: host-acer-swift"),
+            "{message}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.tasks(5).unwrap().len(), 2);
+    pg.sql()
+        .batch_execute(include_str!("../migrations/0035_weekend_window.down.sql"))
+        .unwrap();
+    msi_seen("25 hours");
+    match s.submit_task(&requiring("cli:down"), 0) {
+        Err(QueueError::Unoffered(message)) => {
+            assert!(message.contains("seen in the last day"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

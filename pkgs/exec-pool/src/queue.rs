@@ -26,7 +26,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 34] = [
+const STEPS: [(i32, &str); 35] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -85,6 +85,7 @@ const STEPS: [(i32, &str); 34] = [
         34,
         include_str!("../migrations/0034_quota_admission.up.sql"),
     ),
+    (35, include_str!("../migrations/0035_weekend_window.up.sql")),
 ];
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
@@ -107,10 +108,11 @@ const DOWN_HOLD_INPUT: &str = include_str!("../migrations/0025_hold_input.down.s
 const DOWN_SHIP: &str = include_str!("../migrations/0032_ship.down.sql");
 const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.down.sql");
 const DOWN_QUOTA: &str = include_str!("../migrations/0034_quota_admission.down.sql");
-const VERSION: i32 = 34;
+const DOWN_WEEKEND_WINDOW: &str = include_str!("../migrations/0035_weekend_window.down.sql");
+const VERSION: i32 = 35;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
-/// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0028_requires.up.sql`).
+/// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0035_weekend_window.up.sql`).
 const UNOFFERED: &str = "XP412";
 const LIVE: &str = "('leased', 'running', 'checkpointing')";
 /// A result's subagent calls are its own turn's: a runner before 29 moves its epoch without writing them.
@@ -157,7 +159,7 @@ pub enum QueueError {
     Client(String),
     #[error("the database refused a stale write: {0}")]
     Fenced(String),
-    /// A submission requiring capabilities that no slot seen in the last day offers with its agent: refused, not queued.
+    /// A submission requiring capabilities that no slot seen in the last 4 days offers with its agent: refused, not queued.
     #[error("{0}")]
     Unoffered(String),
     #[error("database error {code}: {message}")]
@@ -986,7 +988,7 @@ impl Store {
             None => Err(QueueError::NotMigrated),
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
             Some(_) => Ok(tx.batch_execute(&format!(
-                "{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                "{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
             ))?),
         })
     }
@@ -996,7 +998,7 @@ impl Store {
     /// its first submission. The queued task's id and whether it was already queued.
     ///
     /// # Errors
-    /// [`QueueError::Unoffered`] when no slot seen in the last day offers every capability `task` names with its agent;
+    /// [`QueueError::Unoffered`] when no slot seen in the last 4 days offers every capability `task` names with its agent;
     /// what `submit_task` or the database reports, an idempotency conflict included.
     pub fn submit_task(
         &mut self,

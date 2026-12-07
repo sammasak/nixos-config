@@ -195,3 +195,39 @@ sources: [Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platf
 | `msi-ollama/*` (msi's Ollama, CPU-only i7-3770K) | local, no cost | none; 7 tok/s prefill, 4 tok/s output (7B), so the first Pi turn takes 5-7 min, over Pi's default 300s idle timeout | connection refused or timeout when msi is off | **excluded** for now (2026-10-15, idle timeout raised for the test): `qwen2.5-coder:7b` and `llama3.2:3b` return tool calls as plain text; `llama3.1:8b` calls tools but failed the task twice (wrong edits, wrong answer) |
 | `google/*` with the old `~/.env` key | prepaid billing project | | 402; would bill if topped up | **excluded**; delete that key |
 | `cerebras/qwen-3.8-27b`, `gpt-oss-120b` | prepaid trial credits ($5, 30 days); auto-recharge off by default | 5 RPM, 1M TPD on the trial per docs; the key showed 450 RPM, 150K TPM on 2026-10-17 | requests fail when credits run out; the card is only charged when credits are bought or auto-recharge is enabled | verified (logic 3/3 each); **not routed**: a card is on file and auto-recharge was never observed off, so the llm-gateway keeps it `trial-credit` (2026-10-17, llm-gateway#13) |
+
+## Pool lane on asus
+
+Planned in [#1209](https://github.com/sammasak/nixos-config/issues/1209): Pi agents on asus-b460m implement scoped
+issues, so that implementation a local model can do costs no hosted tokens. Planning, research, scoping and heavy or
+risky implementation stay with Claude Code and Codex.
+
+**Label.** An issue is `agent:pi-ready` (with `size:xs|s` and `risk:low`) once a hosted agent has written its
+pi-ticket contract and run `pi-ticket prepare`, so the red check is committed before Pi starts: one bounded change,
+its files named, no secrets, no guards, no host access.
+
+**Submit.** `pi-ticket run OWNER/REPO#N --on pool` (sammasak/devenv-platform#178) submits the prepared branch as
+
+```bash
+exec-pool submit --agent pi --requires host-asus-b460m --check <Verification> --rounds <Budget> ...
+```
+
+`--requires host-asus-b460m` exists today; `--check` and `--rounds` (pi-offload's loop on `homelab/local`) are
+[#1213](https://github.com/sammasak/nixos-config/issues/1213). The slot pushes `pool/<task>` through acer's GitHub
+sidecar; acer, which has a `gh` login, opens the draft PR, and an independent hosted reviewer grades its head.
+
+**Routing and escalation.** An `agent:pi-ready` issue goes to Pi first. A 429, two failed check runs or `invalid`
+labels it `agent:pi-blocked` with gate `local` and an evidence comment; the coordinator then routes it to Claude or
+Codex. Nothing re-runs on another model by itself.
+
+**Hours.** asus runs Mon-Fri 08:30-21:00 CET and is never woken. Outside its window a task waits in acer's queue
+(submit refuses a capability no slot offered in the last 4 days).
+
+**Sharing the GPU with Paddock.** The lane's model calls reach Paddock through acer's gateway; the slots get no GPU.
+Lane slots follow Paddock's batch (`homelab.paddock.maxBatch`, [#1193](https://github.com/sammasak/nixos-config/issues/1193);
+one slot until then), and the `pi-lane` gateway project runs at `batch` priority, tier 3, model `local` only
+([#1211](https://github.com/sammasak/nixos-config/issues/1211)), so it yields to interactive callers. Yield order:
+the gaming boot (runner and Paddock off), then interactive gateway callers, then the lane.
+
+**State.** Not live. asus's runner is PR [#1221](https://github.com/sammasak/nixos-config/pull/1221) (staged off until
+the owner makes asus a sops recipient); #1193, #1211, #1213 and devenv-platform#178 are open.

@@ -381,9 +381,9 @@ def fleet(case, template=FLEET, host="msi-ms7758"):
 # (method, path, allowed) against the repository o/r.s; allowed requests reach the dead upstream and fail with 502, the rest are 403
 GITHUB_CASES = [
     ("GET", "/repos/o/r.s/pulls", True), ("HEAD", "/repos/o/r.s/issues", True), ("GET", "/repos/o/r.s/compare/main...feat/x", True),
-    ("POST", "/repos/o/r.s/pulls", True), ("PATCH", "/repos/o/r.s/pulls/12", True), ("POST", "/repos/o/r.s/issues", True),
+    ("POST", "/repos/o/r.s/pulls", True), ("PATCH", "/repos/o/r.s/pulls/12", True),
     ("POST", "/repos/o/r.s/issues/12/comments", True), ("PATCH", "/repos/o/r.s/issues/comments/99", True),
-    ("POST", "/repos/o/r.s/issues/12/labels", True), ("POST", "/repos/o/r.s/pulls/12/requested_reviewers", True),
+    ("POST", "/repos/o/r.s/issues/12/assignees", True), ("POST", "/repos/o/r.s/pulls/12/requested_reviewers", True),
     ("GET", "/o/r.s/info/refs?service=git-receive-pack", True), ("POST", "/o/r.s.git/git-receive-pack", True),
     ("GET", "/repos/o/r.s/actions/secrets", False), ("GET", "/repos/o/r.s/./pulls", False), ("GET", "/repos/o/r.s/%2e%2e/pulls", False),
     ("GET", "/repos/o/other/pulls", False), ("PUT", "/repos/o/r.s/pulls/12/merge", False), ("POST", "/repos/o/r.s/merges", False),
@@ -394,6 +394,11 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/releases", False), ("POST", "/repos/o/r.s/branches/main/rename", False),
     ("POST", "/repos/o/r.s/pulls/12/reviews", False), ("PUT", "/repos/o/r.s/pulls/12/update-branch", False),
     ("POST", "/repos/o/r.s/pages", False), ("DELETE", "/repos/o/r.s/issues/12", False), ("POST", "/graphql", False),
+    ("POST", "/repos/o/r.s/issues/12/reactions", False), ("POST", "/repos/o/r.s/issues/comments/99/reactions", False),
+    ("POST", "/repos/o/r.s/pulls/comments/99/reactions", False),
+    ("POST", "/repos/o/r.s/labels", False), ("PATCH", "/repos/o/r.s/labels/approved", False),
+    ("PATCH", "/repos/o/r.s/labels/bug", False), ("PATCH", "/repos/o/r.s/labels/needs-live", False),
+    ("DELETE", "/repos/o/r.s/labels/approved", False), ("PUT", "/repos/o/r.s/issues/12/labels", False),
     # a repository off the list: a public fetch passes (unsigned), a push, its advertisement or its REST does not
     ("GET", "/x/pub/info/refs?service=git-upload-pack", True), ("POST", "/x/pub.git/git-upload-pack", True),
     ("GET", "/x/pub/info/refs?service=git-receive-pack", False), ("POST", "/x/pub.git/git-receive-pack", False),
@@ -402,6 +407,9 @@ GITHUB_CASES = [
     ("GET", "/repos/x/pub", False), ("POST", "/repos/x/pub/pulls", False), ("POST", "/repos/x/pub/issues/1/comments", False),
     ("GET", "/x/pub/../r.s/info/refs?service=git-upload-pack", False),
 ]
+ISSUE_WRITES = [("POST", "/repos/o/r.s/issues"), ("PATCH", "/repos/o/r.s/issues/12"), ("POST", "/repos/o/r.s/issues/12/labels"),
+                ("POST", "/REPOS/O/R.S/ISSUES/12/LABELS/"), ("POST", "/repos/o/r.s/issues/12")]
+GITHUB_CASES += [(m, p, False) for m, p in ISSUE_WRITES]
 # (path, signed) of the git requests above that reach GitHub: a listed repository's carry the token, any other's none
 GITHUB_SIGNED = {"/o/r.s/info/refs": True, "/o/r.s.git/git-receive-pack": True, "/x/pub/info/refs": False, "/x/pub.git/git-upload-pack": False}
 
@@ -504,8 +512,9 @@ def check_github_forward():
     shut = site_wrong(body, r"https://(api\.)?github\.com", [("GET", "/sammasak/nixos-config/info/refs?service=git-receive-pack", False)])
     opened = site_wrong(body.replace(f"remote_ip {acer.get('fromAddresses')}", "remote_ip 127.0.0.1").replace(repos, "(?i:o/r\\.s)"),
                         r"https://(api\.)?github\.com",
-                        [c for c in GITHUB_CASES if c[1] != "/graphql"] + [("POST", "/graphql", 502), ("GET", "/graphql", False)])
-    check(shut == [] and opened == [], f"acer's listener refuses any other address, and from msi's lets through what a slot's own site does ({'no caddy on PATH' if shut is None else shut + (opened or [])})")
+                        [c for c in GITHUB_CASES if c[1] != "/graphql" and c[:2] not in ISSUE_WRITES]
+                        + [("POST", "/graphql", 502), ("GET", "/graphql", False)] + [(m, p, 502) for m, p in ISSUE_WRITES])
+    check(shut == [] and opened == [], f"acer's listener refuses any other address, and from msi's lets through what a slot's own site does, an issue's writes to the filter as .fleet ({'no caddy on PATH' if shut is None else shut + (opened or [])})")
     check_push_filter(acer, msi, l.get("url"), got.get("fleetSlots"))
 
 
@@ -514,6 +523,8 @@ def check_github_forward():
 # only the push site behind the filter signs one (acer) or forwards it to acer's sidecar (msi)
 RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-config/GIT-RECEIVE-PACK", "/sammasak/skills/git-receive-pack/"]
 PULLS = ["/repos/sammasak/nixos-config/pulls", "/REPOS/sammasak/nixos-config/PULLS/", "/repos/SAMMASAK/skills/pulls"]
+ISSUES = [("POST", "/repos/sammasak/nixos-config/issues"), ("PATCH", "/repos/sammasak/nixos-config/issues/3"),
+          ("POST", "/repos/sammasak/nixos-config/issues/3/labels"), ("POST", "/REPOS/SAMMASAK/nixos-config/ISSUES/3/LABELS/")]
 
 
 def check_push_filter(acer, msi, forward, fleet_slots):
@@ -558,16 +569,20 @@ def filtered_slot(what, site, upstream_re):
               f"{what} site under test proxies to no socket outside its temp dir")
         try:
             wrong = site_wrong(local, upstream_re, [("POST", p, 502) for p in RECEIVE + PULLS + ["/graphql"]]
-                               + [("GET", "/sammasak/nixos-config/info/refs?service=git-receive-pack", True),
+                               + [(m, p, 502) for m, p in ISSUES]
+                               + [("POST", "/repos/sammasak/nixos-config/labels", False),
+                                  ("PATCH", "/repos/sammasak/nixos-config/labels/bug", False),
+                                  ("GET", "/repos/sammasak/nixos-config/labels", True),
+                                  ("GET", "/sammasak/nixos-config/info/refs?service=git-receive-pack", True),
                                   ("POST", "/repos/sammasak/nixos-config/issues/1/comments", True),
                                   ("PATCH", "/repos/sammasak/nixos-config/pulls/12", True),
                                   ("POST", "/repos/x/pub/pulls", False), ("POST", "/REPOS/x/pub/PULLS/", False)],
                                f"http://127.0.0.1:{upstream.server_port}")
         finally:
             upstream.shutdown()
-    check(wrong == [] and not any("receive-pack" in p.split("?")[0] or p.lower().rstrip("/").endswith("/pulls") or p.startswith("/graphql")
-                                  for p, _ in GitHubRecorder.seen),
-          f"{what} site lets no receive-pack, pull request creation or GraphQL past the filter, refuses another repository's, and still passes the ref listing and other API calls ({'no caddy on PATH' if wrong is None else wrong})")
+    check(wrong == [] and not any("receive-pack" in p.split("?")[0] or p.lower().rstrip("/").endswith(("/pulls", "/issues/3/labels", "/issues", "/issues/3"))
+                                  or p.startswith("/graphql") for p, _ in GitHubRecorder.seen),
+          f"{what} site lets no receive-pack, pull request creation, issue write or GraphQL past the filter, refuses another repository's and the repository's labels, and still passes the ref listing and other API calls ({'no caddy on PATH' if wrong is None else wrong})")
 
 
 def push_site(host, push, upstream_re, signed):
@@ -583,11 +598,16 @@ def push_site(host, push, upstream_re, signed):
             ("POST", "/repos/sammasak/skills/issues/1/comments", False), ("POST", "/repos/sammasak/skills/pulls/1/comments", False),
             ("POST", "/sammasak/skills/../x/git-receive-pack", False), ("POST", "/sammasak%2fskills/git-receive-pack", False),
             ("POST", "/graphql", True), ("GET", "/graphql", False), ("POST", "/graphql/x", False),
+            ("POST", "/repos/sammasak/skills/issues", True), ("PATCH", "/repos/sammasak/skills/issues/3", True),
+            ("POST", "/repos/sammasak/skills/issues/3/labels", True), ("POST", "/repos/x/pub/issues", False),
+            ("POST", "/REPOS/SAMMASAK/skills/ISSUES/3/LABELS/", True),
+            ("POST", "/repos/sammasak/skills/labels", False), ("PATCH", "/repos/sammasak/skills/labels/bug", False),
+            ("PUT", "/repos/sammasak/skills/issues/3/labels", False),
         ], f"http://127.0.0.1:{upstream.server_port}") if push else ["no push site"]
     finally:
         upstream.shutdown()
     check(wrong == [] and GitHubRecorder.seen and all(bool(a) == signed for _, a in GitHubRecorder.seen),
-          f"{host}'s push site {'signs' if signed else 'forwards, unsigned,'} a listed repository's receive-pack and pull request creation, and GraphQL, alone ({'no caddy on PATH' if wrong is None else wrong})")
+          f"{host}'s push site {'signs' if signed else 'forwards, unsigned,'} a listed repository's receive-pack and pull request creation, issue write and GraphQL, alone ({'no caddy on PATH' if wrong is None else wrong})")
 
 
 def check_github_proxy(site):
@@ -598,7 +618,7 @@ def check_github_proxy(site):
         wrong = site_wrong(site, r"https://(api\.)?github\.com", GITHUB_CASES, f"http://127.0.0.1:{upstream.server_port}")
     finally:
         upstream.shutdown()
-    check(wrong == [], f"the GitHub site lets agents do issue, comment, label and pull request work and git, fetch any other repository, and refuses merges, refs, contents, workflows, releases, reviews, dot segments and anything but a fetch off the list ({'no caddy on PATH' if wrong is None else wrong})")
+    check(wrong == [], f"the GitHub site lets agents comment, assign and do pull request work and git, fetch any other repository, and refuses issue writes with no filter to read their labels, the repository's labels, merges, refs, contents, workflows, releases, reviews, dot segments and anything but a fetch off the list ({'no caddy on PATH' if wrong is None else wrong})")
     seen = {p.split("?")[0]: a for p, a in GitHubRecorder.seen if p.split("?")[0] in GITHUB_SIGNED}
     check(wrong is None or (seen.keys() == GITHUB_SIGNED.keys() and all(bool(seen[p]) == signed for p, signed in GITHUB_SIGNED.items())),
           f"a listed repository's git requests reach GitHub with the token, another's with no Authorization ({seen})")

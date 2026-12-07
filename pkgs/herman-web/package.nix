@@ -1,5 +1,3 @@
-# herman's web shell as herman's `just web-dist "/"` builds it: trunk, the post-build wasm-opt, sw.js over the shipped
-# bytes, then zopfli .gz siblings for Caddy's precompressed file_server.
 {
   lib,
   stdenv,
@@ -33,7 +31,6 @@ stdenv.mkDerivation {
     binaryen
     zopfli
   ];
-  # ring compiles C for wasm32; the wrapped clang adds host flags wasm32 rejects
   env = {
     CC_wasm32_unknown_unknown = "${llvmPackages.clang-unwrapped}/bin/clang";
     AR_wasm32_unknown_unknown = "${llvmPackages.llvm}/bin/llvm-ar";

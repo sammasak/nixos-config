@@ -15,7 +15,13 @@ let
     "herdr.worker.enable" = pin types.bool false;
     "herdr.trustedDirs" = pin (types.listOf (types.strMatching "/[A-Za-z0-9_./-]*")) [ ];
     "herdr.coordinatorWakeup.enable" = pin types.bool false;
-    "herdr.coordinatorWakeup.interval" = pin types.str "2min";
+    "herdr.coordinatorWakeup.interval" = pin (types.strMatching "(1[5-9]|2[0-9]|30)min") "20min";
+    "herdr.coordinatorWakeup.wakeMaxPerHour" = pin types.ints.positive 2;
+    "herdr.coordinatorWakeup.wakeMinGapSeconds" = pin types.ints.unsigned 1800;
+    "herdr.coordinatorWakeup.quietFrom" =
+      pin (types.strMatching "([01][0-9]|2[0-3]):[0-5][0-9]") "21:00";
+    "herdr.coordinatorWakeup.quietUntil" =
+      pin (types.strMatching "([01][0-9]|2[0-3]):[0-5][0-9]") "08:30";
     "herdr.coordinatorWakeup.maxBudgetUsd" = pin (types.strMatching "[0-9]+([.][0-9]+)?") "1.00";
     "herdr.coordinatorWakeup.mayApprove" = pin types.bool false;
     "herdr.coordinatorWakeup.approvalDecision" =
