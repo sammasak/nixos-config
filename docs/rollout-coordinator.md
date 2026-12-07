@@ -40,21 +40,23 @@ authority for every dispatch (docs/records/execution-pool-contract.md#how-work-i
 Every tick, before `coord:changed` and whatever the quiet hours or the session budget, the service starts the pool
 session of each newly approved issue that has none, with no model call, in at most 10 min. One `gh` search finds the
 owner's own open issues (`author:` the owner) labelled `approved`, not `blocked`, `needs-decision` or `needs-live`, and
-updated since `changed/dispatch.since`, the time the dispatcher first ran (50 read; a larger total is logged); PRs are
-skipped. An issue is started only when all hold:
+updated since `changed/dispatch.since`, the time the dispatcher first ran, latest updated first (50 read; a larger total
+is logged); PRs are skipped. An issue is started only when all hold:
 
-- the audit log holds no `pool:start` line for its key `coord:OWNER/REPO#N`: any attempt, an `outcome_unknown` one
-  included, counts as started and is never submitted again (`pool:status` and the Coordinator take it from there);
-- the skills label gate has refused it fewer than three times with a final refusal (`authorization_missing`,
-  `not_delegated`, `owner_hold`, `invalid_input`; such a refusal writes no audit line, so the dispatcher counts them in
-  `changed/dispatch.failures`). A transient one (`busy`, `pool_unavailable`, a devenv failure) is retried next tick
-  and not counted. The third final refusal appends a `dispatch ... approved with no session` line to
+- the audit log holds no `pool:start` attempt for its key `coord:OWNER/REPO#N` whose outcome is `done`,
+  `outcome_unknown` or `interrupted` (no outcome line), the rule `coord:brief` counts sessions by: such a key is never
+  submitted again (`pool:status` and the Coordinator take it from there);
+- it was refused fewer than three times with a final refusal (`authorization_missing`, `not_delegated`, `owner_hold`,
+  `invalid_input`, `pool_refused`), which the dispatcher counts in `changed/dispatch.failures` (a refusal of the label
+  gate writes no audit line). A transient one (`busy` or a devenv failure before the attempt, `pool_unavailable` or
+  `capability_unoffered` after it, nothing queued) is retried next tick and not counted. The third final refusal
+  appends a `dispatch ... approved with no session` line to
   `changed/pending.txt`, which starts a Coordinator session like any kept line; delete the key's lines from the
   failures file to let the dispatcher try it again;
 - one GraphQL read of the issue shows its last `approved` label event no older than `dispatch.since` (issues approved
   before it stay with the Coordinator as before; delete the file to move the cutoff to the next tick), the issue open,
   written by the owner, `approved` and without a hold (search results lag), and its text not edited after that approval
-  (re-approving it lifts that);
+  (re-approving it lifts that; the first tick that finds such an edit appends one pending line for it, as above);
 - fewer than five starts were made this tick (the rest wait for the next).
 
 It then runs `coordinator-act pool:start` with `authorized_by` the issue and `approved`, the repository's
@@ -63,7 +65,8 @@ cut to keep the prompt within 8000 bytes, with the issue's link) and the rules o
 naming the session id the key gives. The skills label gate stays the authority. It sets no `model` or `requires`: an
 issue that needs a particular host or a heavy build is placed on any slot, whose session comments the blocker and
 stops. A failed search, issue or head read, an input it cannot build, or an audit log that is not JSON lines starts
-nothing, and the tick goes on. Each start is one journal line with its outcome or refusal (`dispatch:
+nothing, and the tick goes on. The 10 min bound is checked between issues, so one slow issue can run past it and
+leave the Coordinator session that follows in the same run less of the unit's 30 min. Each start is one journal line with its outcome or refusal (`dispatch:
 coord:OWNER/REPO#N at <rev>: pool:start exited <rc>: ...`). `needs-live` issues and follow-ups to parked sessions
 (`pool:send`) still need a Coordinator turn.
 
