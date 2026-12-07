@@ -355,6 +355,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check(m.get('shipping_deploy_lag_commits{host="lenovo",node="lenovo-21CB001PMX"}') == 2
           and 4.9 < m.get('shipping_deploy_lag_hours{host="lenovo",node="lenovo-21CB001PMX"}', 0) < 5.1,
           "a deploy record's flake attribute joins its host; lag hours run from the oldest merge it lacks")
+    check(m.get('shipping_deployed_info{host="lenovo",node="lenovo-21CB001PMX",sha="abc1234"}') == 1
+          and sum(k.startswith("shipping_deployed_info") for k in m) == 1,
+          "a host's newest good deploy is written with its sha; acer's good deploy has no sha, so no row")
+    check(m.get('shipping_prs_merged_repo{repo="nixos-config",window="7d"}') == 4
+          and m.get('shipping_prs_merged_repo{repo="nixos-config",window="24h"}') == 4
+          and sum(k.startswith("shipping_prs_merged_repo") for k in m) == 2,
+          "merged PRs are counted per repo in both windows")
     check(m.get('shipping_deploy_rollbacks{window="24h"}') == 2, "a rolled-back deploy is counted")
     check(m.get('shipping_deploy_rollbacks_open{host="acer-swift",node="acer-swift",window="24h"}') == 1
           and m.get('shipping_deploy_rollbacks_open{host="lenovo",node="lenovo-21CB001PMX",window="24h"}') == 0,
