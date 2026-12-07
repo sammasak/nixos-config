@@ -2200,7 +2200,10 @@ fn only_a_reply_parked_past_the_window_with_an_empty_inbox_counts_as_unread() {
     );
     assert_eq!(oldest(&metrics, "preempted"), 0);
     for id in [&old, &fresh, &sent, &timed, &closed] {
-        assert!(!metrics.contains(id.as_str()), "no id in the metrics: {id}");
+        assert!(
+            !id_outside_open_rows(&metrics, id),
+            "no id in the metrics but the open-session rows: {id}"
+        );
     }
     s.cancel(&old).unwrap();
     let age = oldest(&owner.metrics().unwrap(), "turn_end");
@@ -3422,7 +3425,10 @@ fn session_metrics_count_turns_wakes_and_tokens() {
     has(
         "exec_pool_sessions_parked_seconds_bucket{host=\"msi-ms7758\",agent=\"claude\",le=\"86400\"} 1",
     );
-    assert!(!m.contains(&id), "no id in a label");
+    assert!(
+        !id_outside_open_rows(&m, &id),
+        "no id in a label but the open-session rows"
+    );
 }
 
 #[test]
@@ -3458,7 +3464,10 @@ fn a_turn_s_subagent_calls_show_in_its_result_and_count_in_the_metrics() {
             == "exec_pool_session_subagent_calls_total{host=\"msi-ms7758\",variant=\"unknown\",shunt=\"unknown\",agent=\"claude\"} 2"),
         "{m}"
     );
-    assert!(!m.contains(&id), "no id in a label");
+    assert!(
+        !id_outside_open_rows(&m, &id),
+        "no id in a label but the open-session rows"
+    );
     // the next turn's result is its own: one the runner read no transcript of shows none, not the last turn's
     s.send(&id, "next").unwrap();
     let (_, epoch, turn) = started(&mut runner);
@@ -4513,6 +4522,13 @@ fn a_second_session_stalling_on_the_same_host_and_reason_is_its_own_series() {
     );
 }
 
+fn id_outside_open_rows(metrics: &str, id: &str) -> bool {
+    metrics
+        .lines()
+        .filter(|l| !l.starts_with("exec_pool_session_open_"))
+        .any(|l| l.contains(id))
+}
+
 #[test]
 fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
     let pg = Pg::new();
@@ -4564,15 +4580,23 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
     s.send(&id, "go on").unwrap();
     let parked = owner.metrics().unwrap();
     assert_eq!(
-        value(&parked, &format!("exec_pool_session_open_turns{{task=\"{id}\"}}")),
+        value(
+            &parked,
+            &format!("exec_pool_session_open_turns{{task=\"{id}\"}}")
+        ),
         1.0
     );
     assert_eq!(
-        value(&parked, &format!("exec_pool_session_open_sends{{task=\"{id}\"}}")),
+        value(
+            &parked,
+            &format!("exec_pool_session_open_sends{{task=\"{id}\"}}")
+        ),
         1.0
     );
     assert!(
-        parked.contains(&format!("task=\"{id}\",host=\"msi-ms7758\",slot=\"none\",state=\"")),
+        parked.contains(&format!(
+            "task=\"{id}\",host=\"msi-ms7758\",slot=\"none\",state=\""
+        )),
         "parked off its slot, on the host it last ran on: {parked}"
     );
     s.cancel(&id).unwrap();

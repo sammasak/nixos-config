@@ -2432,6 +2432,15 @@ fn safe_label<'a>(value: &'a str, extra: &[u8]) -> &'a str {
 }
 
 fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueError> {
+    let shipped: bool = tx
+        .query_one("SELECT to_regclass('ship_tasks') IS NOT NULL", &[])?
+        .try_get(0)?;
+    let ship = if shipped {
+        "LEFT JOIN ship_tasks s ON s.task_id = t.id"
+    } else {
+        "LEFT JOIN (SELECT NULL::text AS task_id, NULL::text AS repo, NULL::int AS issue, NULL::int AS pr, \
+         NULL::text AS state) s ON false"
+    };
     let rows = tx.query(
         &format!(
             "SELECT t.id, coalesce({LAST_HOST}, 'none'), coalesce(a.slot, 'none'), \
@@ -2440,7 +2449,7 @@ fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), Queue
              extract(epoch FROM now() - a.changed_at)::float8, \
              (SELECT count(*) FROM events e WHERE e.task_id = t.id AND {PARKED}), \
              (SELECT count(*) FROM inbox i WHERE i.task_id = t.id AND i.kind = 'message') \
-             FROM attempts a JOIN tasks t ON t.id = a.task_id LEFT JOIN ship_tasks s ON s.task_id = t.id \
+             FROM attempts a JOIN tasks t ON t.id = a.task_id {ship} \
              WHERE t.session AND a.status NOT IN ('succeeded', 'failed', 'cancelled') \
              AND t.id ~ '^[A-Za-z0-9._-]{{1,64}}$' ORDER BY t.id"
         ),
@@ -2461,8 +2470,7 @@ fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), Queue
     );
     for r in rows {
         let task: &str = r.try_get(0)?;
-        let (host, slot, state): (&str, &str, &str) =
-            (r.try_get(1)?, r.try_get(2)?, r.try_get(3)?);
+        let (host, slot, state): (&str, &str, &str) = (r.try_get(1)?, r.try_get(2)?, r.try_get(3)?);
         let (host, slot, repo): (&str, &str, &str) =
             (safe_label(host, b""), safe_label(slot, b""), r.try_get(4)?);
         let repo = if repo.is_empty() {
@@ -2483,8 +2491,14 @@ fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), Queue
             "exec_pool_session_open_age_seconds{{task=\"{task}\",host=\"{host}\",slot=\"{slot}\",state=\"{state}\",\
              repo=\"{repo}\",issue=\"{issue}\",pr=\"{pr}\",ship=\"{ship}\"}} {secs}"
         );
-        let _ = writeln!(turns, "exec_pool_session_open_turns{{task=\"{task}\"}} {n_turns}");
-        let _ = writeln!(sends, "exec_pool_session_open_sends{{task=\"{task}\"}} {n_sends}");
+        let _ = writeln!(
+            turns,
+            "exec_pool_session_open_turns{{task=\"{task}\"}} {n_turns}"
+        );
+        let _ = writeln!(
+            sends,
+            "exec_pool_session_open_sends{{task=\"{task}\"}} {n_sends}"
+        );
     }
     out.push_str(&age);
     out.push_str(&turns);
