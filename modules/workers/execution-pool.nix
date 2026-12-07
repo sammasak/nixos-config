@@ -11,7 +11,7 @@ let
   slotNames = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
   lightSlots = lib.drop (cfg.slots - cfg.light.slots) slotNames;
   isLight = n: lib.elem n lightSlots;
-  slotAgents = n: if isLight n && cfg.light.agents != null then cfg.light.agents else cfg.agents;
+  slotAgents = n: lib.remove "none" cfg.slotAgents.${n};
   declaredElsewhere = lib.unique (
     lib.concatMap (d: lib.attrNames d.value) (
       lib.filter (

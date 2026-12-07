@@ -6,6 +6,7 @@
     roles = [ ];
     slots = 2;
     agents = [ "pi" ];
+    modelless = false;
     capabilities = [ "paddock" ];
     light = {
       slots = 1;

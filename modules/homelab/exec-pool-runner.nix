@@ -20,7 +20,7 @@ let
     };
   pkg = pkgs.callPackage ../../pkgs/exec-pool/package.nix { };
   exe = "${pkg}/bin/exec-pool-runner";
-  offered = lib.unique (cfg.agents ++ lib.optionals (cfg.light.agents != null) cfg.light.agents);
+  offered = lib.unique (lib.concatLists (lib.attrValues cfg.slotAgents));
   marked = lib.filterAttrs (a: _: lib.elem a offered) cfg.agentMarkers;
   run = pkgs.writeShellApplication {
     name = "exec-pool-runner-run";
@@ -55,10 +55,7 @@ let
         id = n;
         state = "idle";
         capabilities = cfg.capabilities ++ [ "host-${lib.toLower config.networking.hostName}" ];
-        agents = [
-          "none"
-        ]
-        ++ (if lib.elem n lightSlots && cfg.light.agents != null then cfg.light.agents else cfg.agents);
+        agents = cfg.slotAgents.${n};
       }
       // lib.optionalAttrs (cfg.light.reservedFor != null && lib.elem n lightSlots) {
         reserved = cfg.light.reservedFor;

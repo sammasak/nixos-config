@@ -283,6 +283,23 @@ in
       message = "hosts/asus-b460m: its pool keeps one light slot reserved for sammasak/paddock work (#1215), offering hosted agents only, so Paddock never queues behind Pi and Pi never takes that slot.";
     }
     {
+      assertion = !config.homelab.execPool.enable || !config.homelab.execPool.modelless;
+      message = "hosts/asus-b460m: its pool slots claim no model-less task (homelab.execPool.modelless): builds and checks go to msi (#1215), and the Pi lane's one slot stays the lane's.";
+    }
+    {
+      assertion =
+        !config.homelab.paddock.enable
+        ||
+          lib.all
+            (l: lib.elem "asus-b460m" config.sam.fleet.listeners.${l}.from == config.homelab.execPool.enable)
+            [
+              "github-egress"
+              "exec-pool-db"
+              "gateway-api"
+            ];
+      message = "hosts/asus-b460m: acer admits asus to github-egress, exec-pool-db and gateway-api (modules/core/fleet.nix, read from exec-pool.nix) exactly while its pool is on; set homelab.execPool.enable only in hosts/asus-b460m/exec-pool.nix.";
+    }
+    {
       assertion = !config.homelab.execPool.enable || config.homelab.paddock.enable;
       message = "hosts/asus-b460m: the pool runner is on while Paddock is off (the gaming boot); turn it off with Paddock.";
     }

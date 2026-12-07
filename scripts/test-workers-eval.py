@@ -153,6 +153,8 @@ FLEET_CASES = [
     ("asus with more Pi slots than Paddock's batch", "{ homelab.execPool.slots = lib.mkForce 3; }", "2 Pi slots exceed Paddock's batch of 1", ASUS_ON),
     ("asus's Paddock slot offering pi", '{ homelab.execPool.light.agents = lib.mkForce [ "claude" "pi" ]; }', "one light slot reserved for sammasak/paddock work", ASUS_ON),
     ("asus's Paddock slot not reserved", "{ homelab.execPool.light.reservedFor = lib.mkForce null; }", "one light slot reserved for sammasak/paddock work", ASUS_ON),
+    ("asus's slots claiming model-less tasks", "{ homelab.execPool.modelless = lib.mkForce true; }", "its pool slots claim no model-less task", ASUS_ON),
+    ("asus's pool off while acer admits it", "{ homelab.execPool.enable = lib.mkForce false; }", "exactly while its pool is on", ASUS_ON),
     ("asus's runner with Paddock off", "{ homelab.paddock.enable = lib.mkForce false; }", "the pool runner is on while Paddock is off", ASUS_ON),
     ("asus's gaming boot keeping its runner", "{ %s specialisation.gaming.configuration.homelab.execPool = { enable = lib.mkOverride 10 true; roles = lib.mkOverride 10 [ \"runner\" ]; }; }" % GAMING_ASSERTIONS,
      "the pool runner is on while Paddock is off", ASUS_ON),
@@ -386,11 +388,21 @@ PROMPT = 'Use $HOME and "$(date)" and `id`, \'single\', a\\b, $$ and a trailing 
 
 ASUS_POOL = "hosts/asus-b460m/exec-pool.nix"
 ASUS_STAGED = "    enable = false;\n    roles = [ ];\n"
+ASUS_TURNED_ON = '    enable = true;\n    roles = [ "runner" ];\n'
 ON_ROOT = []
 
 
+def asus_committed_on():
+    return ASUS_TURNED_ON in (pathlib.Path(ROOT) / ASUS_POOL).read_text()
+
+
 def asus_on_root():
+    if not ON_ROOT and asus_committed_on():
+        ON_ROOT.append(ROOT)
     if not ON_ROOT:
+        for stale in pathlib.Path(tempfile.gettempdir()).glob("asus-pool-on-*"):
+            if stale.owner() == pathlib.Path.home().owner():
+                shutil.rmtree(stale, True)
         tree = pathlib.Path(tempfile.mkdtemp(prefix="asus-pool-on-"))
         atexit.register(shutil.rmtree, tree, True)
         files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0")
@@ -399,8 +411,8 @@ def asus_on_root():
                 (tree / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(os.path.join(ROOT, f), tree / f)
         pool = (tree / ASUS_POOL).read_text()
-        check(ASUS_STAGED in pool, f"{ASUS_POOL} stages asus's pool off as the owner step expects (enable = false, roles = [ ])")
-        (tree / ASUS_POOL).write_text(pool.replace(ASUS_STAGED, '    enable = true;\n    roles = [ "runner" ];\n'))
+        check(ASUS_STAGED in pool, f"{ASUS_POOL} either stages asus's pool off (enable = false, roles = [ ]) or turns it on as the owner step does")
+        (tree / ASUS_POOL).write_text(pool.replace(ASUS_STAGED, ASUS_TURNED_ON))
         ON_ROOT.append("path:" + str(tree))
     return ON_ROOT[0]
 
@@ -509,7 +521,9 @@ in {
   listener = { inherit (msi.sam.fleet.listeners.github-egress) host port from url; };
   msi = { caddy = caddy msi; creds = msi.systemd.services.dev-env-egress.serviceConfig.LoadCredential; paths = builtins.attrNames msi.systemd.paths;
           filtered = msi.systemd.services ? exec-pool-push-filter; slots = msi.homelab.execPool.slots; };
-  fleetSlots = msi.homelab.execPool.slots + flake.nixosConfigurations.lenovo.config.homelab.execPool.slots;
+  committedOn = flake.nixosConfigurations.asus-b460m.config.homelab.execPool.enable;
+  fleetSlots = msi.homelab.execPool.slots + flake.nixosConfigurations.lenovo.config.homelab.execPool.slots
+    + (if flake.nixosConfigurations.asus-b460m.config.homelab.execPool.enable then asus.homelab.execPool.slots else 0);
   acer = { caddy = caddy acer; repos = acer.homelab.execPool.repos;
            fromAddresses = toString (builtins.concatMap (h: [ acer.sam.fleet.hosts.${h}.address ] ++ acer.sam.fleet.hosts.${h}.extraAddresses) acer.sam.fleet.listeners.github-egress.from);
            filter = let sc = acer.systemd.services.exec-pool-push-filter.serviceConfig; in {
@@ -530,11 +544,11 @@ def check_github_forward():
     l, msi, acer = got.get("listener", {}), got.get("msi", {}), got.get("acer", {})
     sites = sites_of(msi.get("caddy", ""))
     slots = [sites.get(f"bind unix//run/dev-env-egress/pool{n}/github.sock", "") for n in (1, 2)]
-    froms = got.get("asusFrom", {})
-    check(froms and all("asus-b460m" not in f for f in froms.get("off", {}).values()) and len(froms.get("on", {})) == 3
+    froms, on = got.get("asusFrom", {}), got.get("committedOn")
+    check(froms and on is asus_committed_on() and all(("asus-b460m" in f) is on for f in froms.get("off", {}).values()) and len(froms.get("on", {})) == 3
           and all(f[-1:] == ["asus-b460m"] for f in froms.get("on", {}).values()),
-          f"acer admits asus to its GitHub sidecar, queue and gateway only once asus's pool is on, never while it is staged off ({froms})")
-    check(l.get("host") == "acer-swift" and l.get("from") == ["lenovo-21CB001PMX", "msi-ms7758"]
+          f"acer admits asus to its GitHub sidecar, queue and gateway exactly while asus's pool is on, as committed ({on}) and as the owner step turns it on ({froms})")
+    check(l.get("host") == "acer-swift" and l.get("from") == ["lenovo-21CB001PMX", "msi-ms7758"] + ["asus-b460m"] * bool(on)
           and all(f"reverse_proxy {l.get('url')} {{" in s and "Authorization" not in s for s in slots)
           and not any("gh-hosts" in c for c in msi.get("creds", [])) and "dev-env-egress-gh" not in msi.get("paths", []),
           f"msi's slots forward GitHub to acer's {l.get('url')}, and msi's proxy loads no GitHub token ({slots}, {msi.get('creds')})")
@@ -547,21 +561,21 @@ def check_github_forward():
     pool_secrets = {"llm_gateway_pi_key", "exec_pool_runner_password"}
     check(asus.get("piKey") in ({"owner": None, "mode": "0400", "file": "llm-gateway.yaml"}, {"owner": "root", "mode": "0400", "file": "llm-gateway.yaml"})
           and "llm_gateway_pi_key:/run/secrets/llm_gateway_pi_key" in asus.get("creds", []) and f"reverse_proxy {asus.get('gatewayUrl')}" in pi
-          and not pool_secrets & set(asus.get("gamingSecrets", pool_secrets)) and not pool_secrets & set(asus.get("offSecrets", pool_secrets)),
+          and not pool_secrets & set(asus.get("gamingSecrets", pool_secrets)) and (on or not pool_secrets & set(asus.get("offSecrets", pool_secrets))),
           f"asus's Pi slot signs acer's gateway with the root-only Pi key its egress proxy loads; neither its gaming boot nor its runner staged off declares the pool's secrets ({asus.get('piKey')}, {pi[:200]!r}, {asus.get('gamingSecrets')}, {asus.get('offSecrets')})")
     s1, s2 = (asus.get("slots") or [{}, {}])
     asus_sites = sites_of(asus.get("caddy", ""))
-    check(s1.get("agents") == ["none", "pi"] and "reserved" not in s1 and s2.get("agents") == ["none", "claude"] and s2.get("reserved") == "paddock"
+    check(s1.get("agents") == ["pi"] and "reserved" not in s1 and s2.get("agents") == ["claude"] and s2.get("reserved") == "paddock"
           and {"paddock", "host-asus-b460m"} <= set(s1.get("capabilities", [])) & set(s2.get("capabilities", []))
           and "bind unix//run/dev-env-egress/pool1/anthropic.sock" not in asus_sites and "bind unix//run/dev-env-egress/pool2/llm-gateway.sock" not in asus_sites
           and "bind unix//run/dev-env-egress/pool2/anthropic.sock" in asus_sites,
-          f"asus runs a Pi task and a Paddock task side by side: pool1 offers pi alone and claims any task, pool2 offers claude alone and claims only --requires paddock; each has only its agent's route ({s1}, {s2}, {sorted(k for k in asus_sites if '/pool' in k)})")
+          f"asus runs a Pi task and a Paddock task side by side: pool1 offers pi alone (no model-less task) and claims any pi task, pool2 offers claude alone and claims only --requires paddock; each has only its agent's route ({s1}, {s2}, {sorted(k for k in asus_sites if '/pool' in k)})")
     site = next((b for b in acer.get("caddy", "").split("\nhttp://:")[1:] if b.startswith(f"{l.get('port')} {{")), "")
     repos = "(?i:" + "|".join(r.replace(".", "\\.") for r in acer.get("repos", [])) + ")"
     graphql = "@graphql {\n  path /graphql\n  method POST\n}\nhandle @graphql {\n  reverse_proxy unix//run/exec-pool-push-filter/filter.sock {\n    header_up X-Pool-Slot .fleet\n"
     check(acer.get("fromAddresses") and f"@outside not remote_ip {acer.get('fromAddresses')}\n" in site and f"path_regexp ^/{repos}(\\.git)?/" in site
           and re.sub(r"\n\s*", "\n", site).count("/graphql") == 1 and re.sub(r"\n\s*", "\n", graphql).strip() in re.sub(r"\n\s*", "\n", site),
-          f"acer serves :{l.get('port')} to msi's and lenovo's addresses alone, for its own slots' repositories, GraphQL only through the filter ({site[:300]!r})")
+          f"acer serves :{l.get('port')} to its `from` hosts' addresses alone, for its own slots' repositories, GraphQL only through the filter ({site[:300]!r})")
     # the site as a socket's would be: its first two lines a site header and a bind, as site_wrong drops them; the
     # filter's socket a temp path nothing serves, so a GraphQL POST is a 502, never GitHub's
     body = "http:// {\n  bind x\n" + site.split("\n", 1)[1] if site else ""
@@ -590,7 +604,7 @@ def check_push_filter(acer, msi, forward, fleet_slots):
           and f.get("User") == acer.get("egressUser") and f.get("PrivateNetwork") is True and f.get("RestrictAddressFamilies") == ["AF_UNIX"]
           and msi.get("filtered") is True,
           f"acer's filter reads each slot's runner manifest and repositories, and the fleet's with none, its read budget "
-          f"msi's and lenovo's {fleet_slots} slots', as the proxy's user with no network; msi runs one too ({f})")
+          f"its `from` hosts' {fleet_slots} slots', as the proxy's user with no network; msi runs one too ({f})")
     d = "/run/exec-pool-push-filter-metrics"
     check(f.get("textfile") == f"{d}/push-filter.prom" and f.get("ReadWritePaths") == [f"-{d}"]
           and f"--collector.textfile.directory={d}" in f.get("exporter", []),
@@ -2205,7 +2219,7 @@ def check_submitter():
     check([l for l in hba if not l.startswith("host ")] == ["local all postgres peer", "local exec_pool exec_pool peer", "local authentik authentik peer",
                   "local exec_pool exec_pool_shipper peer map=exec_pool_shipper",
                   "local exec_pool exec_pool_submit peer map=exec_pool_submit"]
-          and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner"] * 2
+          and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner"] * (3 if asus_committed_on() else 2)
           and "postgresql-setup.service" in got.get("migrate", [])
           and ident == ["exec_pool_shipper exec-pool-shipper exec_pool_shipper", "exec_pool_submit lukas exec_pool_submit"]
           and {"name": "exec_pool_submit", "own": False} in got.get("users", []) and got.get("failed") == [] and got.get("cli") is True,

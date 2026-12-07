@@ -122,6 +122,17 @@ in
       example = [ "claude" ];
       description = "Agents a task may run in a slot, each through its egress proxy with no credential in the guest (anthropic; openai with sam.workers.codexAuthFile; llm-gateway with the host's Pi key). Sessions run claude only. The CLIs are the workers' guest packages (modules/workers/default.nix).";
     };
+    modelless = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Each slot also claims model-less tasks (agent `none`: a build or check with no model). Off, a slot claims only tasks for its own agents.";
+    };
+    slotAgents = mkOption {
+      type = types.attrsOf (types.listOf types.str);
+      readOnly = true;
+      internal = true;
+      description = "Each slot's agents, as the queue sees them and as its guest gets routes for: `light.agents` on a light slot when set, `agents` on the others; `none` first with `modelless`.";
+    };
     agentMarkers = mkOption {
       type = types.attrsOf types.str;
       default = { };
@@ -211,11 +222,23 @@ in
     };
   };
 
-  config.homelab.execPool.capabilities = lib.mkIf cfg.enable (
-    lib.optional (cfg.repos != [ ]) "github"
-    ++ lib.optional cfg.monitoring "monitoring"
-    ++ lib.optional (!(fleetHost.sleeps or true) && fleetHost.power or null == null) "always-on"
-  );
+  config.homelab.execPool = {
+    slotAgents =
+      let
+        names = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
+        light = lib.drop (cfg.slots - cfg.light.slots) names;
+      in
+      lib.genAttrs names (
+        n:
+        lib.optional cfg.modelless "none"
+        ++ (if lib.elem n light && cfg.light.agents != null then cfg.light.agents else cfg.agents)
+      );
+    capabilities = lib.mkIf cfg.enable (
+      lib.optional (cfg.repos != [ ]) "github"
+      ++ lib.optional cfg.monitoring "monitoring"
+      ++ lib.optional (!(fleetHost.sleeps or true) && fleetHost.power or null == null) "always-on"
+    );
+  };
 
   config.assertions = [
     {
