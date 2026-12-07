@@ -829,7 +829,7 @@ fn submit_task_queues_for_a_slot_off_over_a_weekend_and_refuses_one_unseen_for_5
         other => panic!("{other:?}"),
     }
     assert_eq!(
-        s.tasks(5).unwrap().iter().map(|t| t["id"].clone()).collect::<Vec<_>>(),
+        s.tasks(5).unwrap().iter().map(|t| t["task"].clone()).collect::<Vec<_>>(),
         [json!(id)],
         "a refused task leaves no row"
     );
