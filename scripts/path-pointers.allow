@@ -30,3 +30,5 @@ devenv.nix ./devenv.local.yaml
 # the next local-lane tasks' files, in herman
 goals.md tools/perf-metrics/gate-tests.sh
 goals.md tools/web/web.sh
+# written beside the shard flake when devenv.nix flakeShow runs it
+scripts/flake-show-shard.nix ./shard.json

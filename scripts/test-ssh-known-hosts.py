@@ -272,7 +272,7 @@ def table_checks(nodes, host_name):
     check(hosts_table("nodes", table="{ }\n")[0] == 2, "seeded: a table with no entry it can read exits 2, not an empty list")
     justfile = (ROOT / "Justfile").read_text()
     recipes = re.findall(r"^([a-z-]+) HOST:", justfile, re.M)
-    check(sorted(recipes) == ["checks", "deploy", "dry-activate"] and unchecked_recipes(justfile) == [],
+    check(sorted(recipes) == ["checks", "deploy", "dry-activate", "prebuild"] and unchecked_recipes(justfile) == [],
           f"every recipe requiring a HOST starts with the hosts-table check ({recipes}; not: {unchecked_recipes(justfile)})")
     check(unchecked_recipes(justfile.replace("dry-activate HOST:\n" + CHECK_LINE + "\n", "dry-activate HOST:\n")) == ["dry-activate"],
           "seeded: a HOST recipe without the check is found")

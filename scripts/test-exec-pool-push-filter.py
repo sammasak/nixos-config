@@ -11,6 +11,9 @@ body with more or other than that mutation, is refused. The fleet's slot `.fleet
 the filter's read for a listed repository alone, within its budget for the `slots` it stands for. msi's filter, its
 read sent through a Caddy socket to `.fleet`, tells its slot acer's own refusal as it is, and "try again later" only
 when acer is unreachable or a 502.
+An issue it opens, edits or labels (`POST /repos/o/r/issues`, `PATCH .../issues/<n>`, `POST .../issues/<n>/labels`, the
+slot site's route to the filter too) reaches the API only when no label it names is `approved` or `needs-live`, in any
+of GitHub's label shapes and any case; other labels, its comments and the fleet's slot's issue writes pass alike.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -49,6 +52,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
              "PR_main": ("main", "o/r", "o/r"), "PR_fork": ("pool/t-1", "f/r", "o/r"),
              "PR_unlisted": ("pool/t-1", "x/pub", "x/pub"), "PR_gone_fork": ("pool/t-1", None, "o/r")}
     reads = []
+    patched = []
 
     def log_message(self, *_):
         pass
@@ -99,6 +103,11 @@ class Backend(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
+
+    def do_PATCH(self):
+        Backend.api.append((self.path, self.body()))
+        Backend.patched.append(self.path)
+        self.json({"number": 1})
 
     def do_POST(self):
         if self.path == "/graphql":
@@ -200,6 +209,15 @@ http://127.0.0.1:{port} {{
       header_up X-Pool-Slot pool1
     }}
   }}
+  @issues {{
+    path_regexp (?i)^/repos/(?i:o/r)/issues(/[0-9]+(/labels)?)?/?$
+    method POST PATCH
+  }}
+  handle @issues {{
+    reverse_proxy unix/{fsock} {{
+      header_up X-Pool-Slot pool1
+    }}
+  }}
   @graphql {{
     path /graphql
     method POST
@@ -248,6 +266,7 @@ http:// {{
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), "msi's filter", proc)
             run(d, f"http://127.0.0.1:{port}/o/r.git", bare, fsock, manifest, prom)
             pulls(port, fsock, manifest, prom)
+            issues(port, fsock, prom)
             fleet_first = graphql(port, fsock, prom)
             fleet_slot(fsock, {up: sock for up, (sock, _) in msis.items()}, acer, down, fleet_first)
         finally:
@@ -264,11 +283,12 @@ http:// {{
               f"the filter logs what it refused and passed ({log[-300:]!r})")
         check("passed []" in log, "the large push came as git's empty probe, then chunked")
     listed = subprocess.run([FILTER, "--list"], capture_output=True, text=True).stdout.split()
-    check(listed == [PUSHES, PULLS], f"--list names the textfile's metrics ({listed})")
+    check(listed == [PUSHES, PULLS, ISSUES], f"--list names the textfile's metrics ({listed})")
     finish()
 
 
-PUSHES, PULLS = "exec_pool_push_filter_pushes_total", "exec_pool_push_filter_pulls_total"
+PUSHES, PULLS, ISSUES = ("exec_pool_push_filter_pushes_total", "exec_pool_push_filter_pulls_total",
+                         "exec_pool_push_filter_issues_total")
 
 
 def counts(prom, metric=PUSHES):
@@ -284,7 +304,7 @@ def counts(prom, metric=PUSHES):
 
 def run(d, url, bare, fsock, manifest, prom):
     zero = {(s, r): 0 for s in ("pool1", ".fleet", "unknown") for r in ("passed", "refused")}
-    check(counts(prom) == zero and counts(prom, PULLS) == zero and oct(prom.stat().st_mode & 0o777) == "0o644",
+    check(counts(prom) == zero and counts(prom, PULLS) == zero and counts(prom, ISSUES) == zero and oct(prom.stat().st_mode & 0o777) == "0o644",
           f"at start the textfile holds every series at 0, readable by node-exporter ({counts(prom)})")
     work = d / "work"
     git("init", "-q", str(work))
@@ -357,11 +377,11 @@ def run(d, url, bare, fsock, manifest, prom):
           f"a request with no slot or an unknown one counts as unknown, not as its header's name ({c})")
 
 
-def api(port, path, body, headers=None, chunked=False):
+def api(port, path, body, headers=None, chunked=False, method="POST"):
     """A REST call as gh api sends it through the slot's site: its status and the JSON it got back."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
-    conn.request("POST", path, body=iter([data]) if chunked else data, encode_chunked=chunked,
+    conn.request(method, path, body=iter([data]) if chunked else data, encode_chunked=chunked,
                  headers={"Content-Type": "application/json; charset=utf-8", "X-GitHub-Api-Version": "2022-11-28",
                           **(headers or {})})
     resp = conn.getresponse()
@@ -420,6 +440,106 @@ def pulls(port, fsock, manifest, prom):
     check(c[("pool1", "passed")] == 3 and c[("pool1", "refused")] == 17 and c[("unknown", "refused")] == 1
           and counts(prom) == pushes,
           f"pull requests count apart from pushes, the comment in neither ({c})")
+
+
+def issues(port, fsock, prom):
+    """Every route that adds a label to an issue, through the slot's site: an authorizing one never reaches the API."""
+    Backend.api.clear()
+    pulls_before, pushes_before = counts(prom, PULLS), counts(prom)
+    routes = [("POST", "/repos/o/r/issues", lambda labels: {"title": "t", "body": "b", "labels": labels}),
+              ("PATCH", "/repos/o/r/issues/7", lambda labels: {"labels": labels}),
+              ("POST", "/repos/o/r/issues/7/labels", lambda labels: {"labels": labels}),
+              ("POST", "/repos/o/r/issues/7/labels", lambda labels: labels)]
+    passed = 0
+    for method, path, body in routes:
+        for labels in (["bug"], [{"name": "pool"}], []):
+            status, got = api(port, path, body(labels), method=method)
+            passed += 1
+            check(status in (200, 201) and Backend.api[-1] == (path, json.dumps(body(labels)).encode()),
+                  f"{method} {path} with labels {labels} reaches the API as sent ({status} {got})")
+    check(Backend.patched == ["/repos/o/r/issues/7"] * 3, f"an edit reaches the API as a PATCH ({Backend.patched})")
+    for what, method, path, body in [
+        ("an issue without labels", "POST", "/repos/O/R/issues/", {"title": "t", "body": "labels: approved"}),
+        ("an issue closed", "PATCH", "/repos/o/r/issues/7", {"state": "closed"}),
+        ("one label named as a bare string", "POST", "/repos/o/r/issues/7/labels", "bug"),
+    ]:
+        status, got = api(port, path, body, method=method)
+        passed += 1
+        check(status in (200, 201) and Backend.api[-1][0] == path,
+              f"{what} reaches the API ({status} {got})")
+    sent = len(Backend.api)
+    refused = 0
+    for label in ("approved", "needs-live"):
+        for shape, labels in [("by name", [label]), ("as an object", [{"name": label}]), ("in other case", [label.upper()]),
+                              ("padded", [f" {label} "]), ("beside another", ["bug", label]),
+                              ("with a zero-width space", [label[:3] + "\u200b" + label[3:]]),
+                              ("in fullwidth letters", ["".join(chr(ord(ch) + 0xfee0) for ch in label)]),
+                              ("with a combining mark", [label + "\u0301"])]:
+            for method, path, body in routes:
+                status, got = api(port, path, body(labels), method=method)
+                refused += 1
+                check(status == 403 and len(Backend.api) == sent and "issue refused by the pool's filter" in got.get("message", ""),
+                      f"{method} {path} adding {label} {shape} is refused with a message, and never reaches the API ({status} {got})")
+        status, got = api(port, "/repos/o/r/issues/7/labels", label)
+        refused += 1
+        check(status == 403 and len(Backend.api) == sent, f"{label} as a bare string body is refused ({status} {got})")
+    for what, method, path, body in [
+        ("a label by id", "POST", "/repos/o/r/issues/7/labels", {"labels": [{"id": 1}]}),
+        ("a label object with more than a name", "PATCH", "/repos/o/r/issues/7", {"labels": [{"name": "bug", "id": 1}]}),
+        ("labels that are no list", "POST", "/repos/o/r/issues", {"title": "t", "labels": {"name": "approved"}}),
+        ("labels null", "PATCH", "/repos/o/r/issues/7", {"labels": None}),
+        ("a label that is a number", "POST", "/repos/o/r/issues/7/labels", [1]),
+        ("a key given twice", "PATCH", "/repos/o/r/issues/7", b'{"labels": [], "labels": ["approved"]}'),
+        ("a key given twice, one escaped", "PATCH", "/repos/o/r/issues/7", b'{"labels": [], "l\\u0061bels": ["approved"]}'),
+        ("a labels object with more keys", "POST", "/repos/o/r/issues/7/labels", {"labels": ["bug"], "x": ["approved"]}),
+        ("a body that is no JSON object", "POST", "/repos/o/r/issues", ["approved"]),
+        ("a body that is no JSON", "POST", "/repos/o/r/issues", b"labels=approved"),
+        ("an edit by POST", "POST", "/repos/o/r/issues/7", {"labels": ["bug"]}),
+        ("a creation by PATCH", "PATCH", "/repos/o/r/issues", {"title": "t"}),
+        ("labels added by PATCH", "PATCH", "/repos/o/r/issues/7/labels", ["bug"]),
+        ("a form body", "POST", "/repos/o/r/issues", (b"title=t&labels[]=approved",
+                                                     {"Content-Type": "application/x-www-form-urlencoded"})),
+        ("a compressed body", "PATCH", "/repos/o/r/issues/7", (json.dumps({"labels": ["approved"]}).encode(),
+                                                               {"Content-Encoding": "gzip"})),
+        ("a body over 1 MiB", "POST", "/repos/o/r/issues", {"title": "t", "body": "x" * (1 << 20)}),
+    ]:
+        body, headers = body if isinstance(body, tuple) else (body, {})
+        status, got = api(port, path, body, headers, method=method)
+        refused += 1
+        check(status == 403 and len(Backend.api) == sent and "issue refused by the pool's filter" in got.get("message", ""),
+              f"an issue write with {what} is refused and never reaches the API ({status} {got})")
+    js = {"Content-Type": "application/json"}
+    check(raw(fsock, "pool9", json.dumps(["bug"]).encode(), js, "/repos/o/r/issues/7/labels") == 403
+          and raw(fsock, "pool1", json.dumps(["bug"]).encode(), js, "/repos/o/r/issues/7/labels?x=1") == 403
+          and raw(fsock, "pool1", json.dumps({"name": "approved"}).encode(), js, "/repos/o/r/labels") == 403
+          and len(Backend.api) == sent,
+          "an issue write from a slot the filter does not know, with a query, or the repository's labels, is refused")
+    status, _ = api(port, "/repos/o/r/issues/7/comments", {"body": "labels: [approved]"})
+    check(status == 201 and Backend.api[-1][0] == "/repos/o/r/issues/7/comments", f"a comment passes unread ({status})")
+    status, _ = api(port, "/repos/o/r/pulls", {"head": "pool/t-1", "base": "main", "title": "t"})
+    check(status == 201 and Backend.api[-1][0] == "/repos/o/r/pulls", f"a pull request still passes ({status})")
+    sent = len(Backend.api)
+    status, _ = post_to(fsock, ".fleet", "/repos/o/r/issues/7/labels", ["bug"])
+    check(status == 201 and len(Backend.api) == sent + 1, f"the fleet's slot, no task of its own, labels an issue ({status})")
+    status, _ = post_to(fsock, ".fleet", "/repos/o/r/issues/7/labels", ["approved"])
+    check(status == 403 and len(Backend.api) == sent + 1, f"and is refused an authorizing label ({status})")
+    c = counts(prom, ISSUES)
+    check(c[("pool1", "passed")] == passed and c[("pool1", "refused")] == refused + 1 and c[("unknown", "refused")] == 1
+          and c[(".fleet", "passed")] == 1 and c[(".fleet", "refused")] == 1
+          and counts(prom, PULLS)[("pool1", "passed")] == pulls_before[("pool1", "passed")] + 1
+          and counts(prom) == {**pushes_before, ("pool1", "refused"): pushes_before[("pool1", "refused")] + 1},
+          f"issue writes count apart from pull requests and pushes, the repository's labels as no issue ({c})")
+
+
+def post_to(sock, slot, path, body):
+    conn = http.client.HTTPConnection("localhost", timeout=10)
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.connect(sock)
+    conn.request("POST", path, body=json.dumps(body).encode(), headers={"Content-Type": "application/json", "X-Pool-Slot": slot})
+    resp = conn.getresponse()
+    resp.read()
+    conn.close()
+    return resp.status, None
 
 
 READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"

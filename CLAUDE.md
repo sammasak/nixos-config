@@ -18,7 +18,9 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #   pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-glue-ratchet, lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
 #   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the fast set on the PUSHED commit in a temp
 #               worktree, at any hour: the lints, nix fmt --ci, secrets-verify and nixos-push-eval (the flake check's
-#               `nix flake show --all-systems`, import-from-derivation off, ~90 s: no check's derivation, no build;
+#               `nix flake show --all-systems` with its checks 8 to a nix process under a 3G heap cap, a batch over it one check
+#               per process, each under the light lane; 3.65 GiB at most and about 6 min of runs on msi on 2 Dec, lane waits
+#               apart (devenv.nix flakeShow, #1161), import-from-derivation off: no check's derivation, no build;
 #               its own gate-step record; skipped, result=cached, for a tree whose flake show passed before under the
 #               same nix for this user, or for a pushed ancestor's with only its UNREAD files modified since (basis=; its
 #               tree is recorded as inferred, which the flake check and pool-merge-check never take for a pass):
@@ -89,11 +91,17 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   fails every deploy: read `systemctl --failed` on the target.
 #   A deploy of a HOST already being deployed is refused at once (result=locked, naming the holder); one of another host waits
 #   while one runs its checks, drain and deploy-rs (a Pi's build on a cache miss included), up to DEPLOY_LOCK_WAIT s (default 1800; result=waited, or result=lock-timeout).
+#   Unattended: `coordinator-act deploy:host` on lenovo runs it for a host on an approved needs-live issue's `deploy-hosts:`
+#   line that the owner gave a thumbs-up (main as of that reaction, one deploy per host per issue; docs/rollout-coordinator.md).
 #   lenovo      loopback self-push, proves the deploy-rs path
 #   acer-swift  builds on acer (remoteBuild)
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
 #   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
-#   black-pi    builds on the Pi; run inside zellij, it takes hours on a cache miss
+#   black-pi    builds on the Pi; run inside zellij, it takes hours on a cache miss. Inside msi's window, first
+#               `just prebuild black-pi`: msi builds its deploy profile (aarch64 under binfmt, its heavy lock, never
+#               woken, refused within an hour of its poweroff or on a tree deploy would refuse) and lenovo copies it
+#               to the Pi through deploy's sudo there (--no-check-sigs, as naked-pi's step): the Pi takes what msi's
+#               store holds unverified; msi's build substitutes only from the Pi's own substituters
 #   naked-pi    Pi 3 rf-lab; builds on the Pi, cache hits only, except the patched deploy-rs (not cached, a
 #               2.3 GiB Rust build): first, from lenovo,
 #               nix copy --no-check-sigs --from ssh-ng://deploy@black-pi \
@@ -233,6 +241,10 @@ Configuration lives in `modules/programs/cli/codex/`:
 - `sync-codex-skills.sh` then overlays Codex-local wrappers for canonical workspace workflows from `~/knowledge/workflows/*/CONTEXT.md`
 
 The overlay is regenerated automatically by Home Manager activation on every rebuild. No manual Codex skill sync step is required after `nixos-rebuild switch`.
+
+**Pi lane on asus** (#1209, not live yet): an `agent:pi-ready` issue is implemented first by a Pi agent in an
+asus-b460m pool slot (`pi-ticket run --on pool`, Mon-Fri 08:30-21:00, asus never woken, sharing Paddock at batch
+priority) and escalates to Claude or Codex on a 429, two failed checks or `invalid`; see `docs/pi.md#pool-lane-on-asus`.
 
 ### Tailscale Remote Access
 

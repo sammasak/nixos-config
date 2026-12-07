@@ -22,8 +22,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-DEFAULT_LOKI = "http://192.168.10.137:3100"  # held to sam.fleet.listeners.loki.url by scripts/test-fleet-contract.py
-DEFAULT_PROMETHEUS = "http://192.168.10.137:9090"  # held to sam.fleet.listeners.prometheus by the same test
+DEFAULT_LOKI = "http://192.168.10.137:3100"
+DEFAULT_PROMETHEUS = "http://192.168.10.137:9090"
 PATHS = {"prometheus": "/api/v1/query", "loki": "/loki/api/v1/query"}
 READY = {"prometheus": "/-/ready", "loki": "/ready"}
 TIMEOUT = 10

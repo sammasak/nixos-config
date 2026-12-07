@@ -14,6 +14,8 @@
 
   homelab.journalCollector.enable = true;
 
+  boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
+
   # Picked in the boot menu to play at the machine; the default boot stays the headless worker and inference host.
   specialisation.gaming.configuration = {
     imports = [ ../../modules/specialisations/gaming.nix ];
