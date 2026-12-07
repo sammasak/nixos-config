@@ -31,7 +31,7 @@ const USAGE: &str = "usage: exec-pool COMMAND
         queued task gains one for every 10 minutes it waits, so a low one still runs; a running task is never stopped
         for another. The same key again keeps the priority it was first given. Each --requires NAME is a capability
         the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, and host-HOST for the slot's host); a task no slot seen in
-        the last day offers them to, with its agent, is refused, naming the capability.
+        the last 4 days offers them to, with its agent, is refused, naming the capability.
   start             submit's flags, claude only: starts a session, whose first turn runs the prompt and parks it
                     waiting; prints its id
   send ID [--at HH:MM|RFC3339] --prompt TEXT|--prompt-file FILE

@@ -218,7 +218,7 @@
   "pkgs/exec-pool/tests/agent.rs": 2,
   "pkgs/exec-pool/tests/contract.rs": 17,
   "pkgs/exec-pool/tests/drain.rs": 1,
-  "pkgs/exec-pool/tests/queue.rs": 102,
+  "pkgs/exec-pool/tests/queue.rs": 101,
   "pkgs/exec-pool/tests/session.rs": 9,
   "pkgs/heavy-lock/heavy_lock.py": 3,
   "pkgs/heavy-lock/package.nix": 2,
