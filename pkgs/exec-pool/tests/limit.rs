@@ -125,6 +125,24 @@ fn claudes_limit_is_its_error_result_and_resets_when_it_says() {
 }
 
 #[test]
+fn claudes_exact_limit_line_without_is_error_resets_on_the_fallback_not_its_own_time() {
+    let now = monday_10().timestamp().as_second();
+    let far = now + 7 * 86_400;
+    assert_eq!(
+        until(
+            Agent::Claude,
+            &claude(
+                false,
+                false,
+                &format!("Claude AI usage limit reached|{far}")
+            ),
+            ""
+        ),
+        Some(now + UNKNOWN_RESET_SECS)
+    );
+}
+
+#[test]
 fn a_claude_answer_that_only_speaks_of_a_limit_is_none() {
     for stdout in [
         claude(
@@ -183,16 +201,16 @@ fn codexs_limit_is_its_error_line_and_resets_at_or_in_what_it_names() {
     assert_eq!(
         until(
             Agent::Codex,
-            "ERROR: You've hit your usage limit. Try again in 1 day 2 hours 3 minutes.\n",
-            "\n"
+            "\n",
+            "ERROR: You've hit your usage limit. Try again in 1 day 2 hours 3 minutes.\n"
         ),
         Some(monday_10().timestamp().as_second() + 86_400 + 7_200 + 180)
     );
     assert_eq!(
         until(
             Agent::Codex,
-            "■ You have hit your usage limit. Try again at 3:04 PM.",
-            ""
+            "",
+            "■ You have hit your usage limit. Try again at 3:04 PM."
         ),
         Some(at("2026-12-07T15:04:00+01:00"))
     );
@@ -213,8 +231,10 @@ fn a_codex_line_that_is_no_error_or_is_far_from_the_end_is_none() {
         ("", "warning: near your usage limit"),
         ("Nothing here would hit your quota.", ""),
         ("Done; codex would hit your usage limit at this pace.", ""),
+        ("ERROR: You've hit your usage limit.", ""),
+        ("Error: usage limit handling added", ""),
         ("", "I saw ERROR: usage limit in the logs"),
-        (earlier.as_str(), ""),
+        ("", earlier.as_str()),
         ("", ""),
     ] {
         assert_eq!(hit(Agent::Codex, stdout, stderr), None, "{stdout}{stderr}");
@@ -248,10 +268,22 @@ fn a_gateway_429_limits_pi_until_its_retry_after() {
         "Fixed the error handler for HTTP 429 responses.",
         "tests: 429 passed, 0 errors",
         "fixed error on line 429",
+        "429 passed, 0 failed",
+        "429 lines changed in parser.rs",
         "",
     ] {
         assert_eq!(hit(Agent::Pi, line, ""), None, "{line}");
     }
+    assert!(
+        hit(Agent::Pi, "", "429 passed, 0 failed").is_some(),
+        "the bare form is the gateway's only on stderr"
+    );
+    let verdict = r#"{"status":"passed","rounds":2,"summary":"retried after a 429"}"#;
+    assert_eq!(
+        hit(Agent::Pi, verdict, "Error: 429 Too Many Requests"),
+        None,
+        "a pi-offload run's verdict is its own"
+    );
     assert_eq!(hit(Agent::None, "Error: 429 Too Many Requests", ""), None);
 }
 
@@ -269,7 +301,7 @@ fn a_reset_is_kept_within_its_bounds_and_its_line_to_one_bounded_line() {
     };
     assert_eq!(far.until(&monday_10()), now + MAX_SECS);
     let long = format!("ERROR: usage limit \0{}", "é".repeat(400));
-    let h = hit(Agent::Codex, &long, "").unwrap();
+    let h = hit(Agent::Codex, "", &long).unwrap();
     assert!(h.line.len() <= LINE_BYTES && !h.line.contains('\0'));
 }
 

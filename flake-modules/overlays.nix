@@ -35,6 +35,9 @@ let
           src = inputs.nix-audit;
           inherit (inputs.nix-audit) rev;
         };
+        piOffload = final.callPackage ../pkgs/pi-offload/package.nix {
+          src = inputs.devenv-platform;
+        };
         hermanWeb = final.callPackage ../pkgs/herman-web/package.nix {
           src = inputs.herman;
           inherit (inputs.herman) rev;

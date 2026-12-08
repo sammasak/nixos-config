@@ -537,6 +537,32 @@ impl Runner {
         limits.keys().copied().collect()
     }
 
+    fn limit_wake(
+        &self,
+        manifest: &Manifest,
+        result: Option<&ExecResult>,
+        stdout: &str,
+        to: TurnSettle,
+    ) -> Option<Wake> {
+        let settled_for_limit = matches!(
+            to,
+            TurnSettle::Settle(Settle::Failed) | TurnSettle::Park(ParkReason::TurnEnd)
+        );
+        let hit = result
+            .filter(|r| {
+                r.attempt_id == manifest.attempt_id
+                    && r.lease_epoch == manifest.lease_epoch
+                    && r.stage == Stage::Run
+                    && settled_for_limit
+            })
+            .and_then(|r| limit::hit(manifest.task.command.agent, stdout, &r.stderr_tail))?;
+        let until = self.record_limit(&hit);
+        manifest.session.as_ref()?;
+        hit.wake(until)
+            .inspect_err(|e| self.error("limit_wake", e))
+            .ok()
+    }
+
     fn record_limit(&self, hit: &limit::Hit) -> i64 {
         let until = hit.until(&jiff::ZonedDateTime::now());
         let until = *self
@@ -696,7 +722,15 @@ impl Runner {
             manifest.lease_epoch,
             &manifest.task,
         );
-        let task_result = TaskResult::of(task.command.agent, result, stdout);
+        let mut task_result = TaskResult::of(task.command.agent, result, stdout);
+        task_result.offload = task.command.check.as_ref().map(|c| {
+            agent::settled_offload(
+                c,
+                stdout,
+                task_result.outcome == Some(exec_pool::Outcome::Succeeded),
+                task_result.exit_code,
+            )
+        });
         // a park that cannot keep the transcript the helper took would resume the session without its last turn
         let transcript = self
             .take_transcript(result)
@@ -707,22 +741,7 @@ impl Runner {
             (Some(_), Ok(_)) => decide_turn(id, epoch, result, stdout),
         };
         let transcript = transcript.ok().flatten();
-        let hit = result
-            .filter(|r| r.attempt_id == id && r.lease_epoch == epoch && r.stage == Stage::Run)
-            .filter(|_| {
-                matches!(
-                    to,
-                    TurnSettle::Settle(Settle::Failed) | TurnSettle::Park(ParkReason::TurnEnd)
-                )
-            })
-            .and_then(|r| limit::hit(task.command.agent, stdout, &r.stderr_tail));
-        let limit_wake = hit.and_then(|h| {
-            let until = self.record_limit(&h);
-            h.wake(until)
-                .inspect_err(|e| self.error("limit_wake", e))
-                .ok()
-                .filter(|_| manifest.session.is_some())
-        });
+        let limit_wake = self.limit_wake(manifest, result, stdout, to);
         // a queue restarting (its host deployed) is waited out while the lease lasts; no heartbeat renews it here
         let patience = Duration::from_secs(self.lease_secs.into());
         if let (TurnSettle::Settle(_), Some(t)) = (&to, &transcript)
@@ -2818,6 +2837,46 @@ fn note_to(err: &File) -> impl Fn(&str, &dyn std::fmt::Display) + '_ {
     }
 }
 
+fn hand_off(
+    (manifest, ws, guest, check): (&Manifest, &Workspace, &Guest, &exec_pool::Check),
+    (git, env): (&str, &str),
+    ((timeout, t), dir, out, err): ((Duration, Instant), &Path, &File, &File),
+    result: &mut ExecResult,
+) {
+    let stdout = dir.join("stdout");
+    let whole = fs::metadata(&stdout).is_ok_and(|m| m.len() < CAPTURE_BYTES);
+    let verdict =
+        agent::offload(check, &String::from_utf8_lossy(&read_capture(&stdout))).filter(|_| whole);
+    match verdict
+        .ok_or_else(|| {
+            "pi-offload exited 0 with no verdict as its whole output's last line".to_owned()
+        })
+        .and_then(|o| match o.status {
+            agent::OffloadStatus::Passed => Ok(o),
+            other => Err(format!("pi-offload exited 0 with status {other:?}")),
+        })
+        .and_then(|o| {
+            manifest
+                .hand_off(ws, (git, env), &o)
+                .map_err(|e| e.to_string())
+        }) {
+        Ok(steps) => {
+            let (prepare_ms, run_ms, started) = (result.prepare_ms, result.run_ms, Instant::now());
+            guest.steps(steps, (timeout, t), (out, err), result, &mut never);
+            result.prepare_ms = prepare_ms;
+            result.run_ms = run_ms.saturating_add(ms(started));
+        }
+        Err(e) => {
+            note_to(err)("hand off", &e);
+            result.exit_code = Some(1);
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the helper's run in its order, each stage one call: split, each part would need the others' state"
+)]
 fn exec(slot: &str) -> Result<(), String> {
     let Begun {
         manifest,
@@ -2887,6 +2946,14 @@ fn exec(slot: &str) -> Result<(), String> {
     };
     if let (true, Some(steps)) = (runs, steps) {
         let prepared = guest.steps(steps, (timeout, t), (&out, &err), &mut result, &mut never);
+        if let (None, true, Some(check)) = (&dock, prepared, &manifest.task.command.check) {
+            hand_off(
+                (&manifest, &ws, &guest, check),
+                (&git, &env),
+                ((timeout, t), &dir, &out, &err),
+                &mut result,
+            );
+        }
         if let (Some(d), true) = (&dock, prepared) {
             d.turn(
                 (&manifest, &ws, &guest),

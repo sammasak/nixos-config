@@ -45,22 +45,21 @@ struct ClaudeResult {
 ///
 /// Claude's is its result line's text when Claude Code wrote it for an error: print mode's `is_error`, or a pane
 /// verdict's `api_error` (whose `is_error` only says the turn did not end), so the model's own text is never one;
-/// print mode's `Claude AI usage limit reached|<unix seconds>` is one whatever its `is_error`.
-/// Codex's and Pi's are lines their CLI formats as errors, among the last five non-empty lines of stderr or stdout:
-/// Codex's `ERROR: …usage limit…` or `■ …hit your usage limit…`, Pi's `Error: 429 …` or `429 …`; a line of prose
-/// that only mentions a limit or a 429 is none.
+/// print mode's `Claude AI usage limit reached|<unix seconds>` is one whatever its `is_error`, its time kept only
+/// when `is_error` is set. Codex's and Pi's are lines their CLI formats as errors, among the last five non-empty
+/// lines of stderr: Codex's `ERROR: …usage limit…` or `■ …hit your usage limit…`, Pi's `Error: 429 …` or `429 …`,
+/// and for Pi an `Error: 429 …` among the last five of stdout too, which holds the model's answer; a Pi run that
+/// ends on pi-offload's verdict has its own (`crate::agent::offload`).
 #[must_use]
 pub fn hit(agent: Agent, stdout: &str, stderr: &str) -> Option<Hit> {
     let line = match agent {
         Agent::None => None,
         Agent::Claude => claude(stdout),
-        Agent::Codex => tail(stderr)
-            .chain(tail(stdout))
-            .find(|l| codex(l))
-            .map(str::to_owned),
+        Agent::Codex => tail(stderr).find(|l| codex(l)).map(str::to_owned),
+        Agent::Pi if offload_verdict(stdout) => None,
         Agent::Pi => tail(stderr)
-            .chain(tail(stdout))
-            .find(|l| gateway(l))
+            .find(|l| gateway(l, true))
+            .or_else(|| tail(stdout).find(|l| gateway(l, false)))
             .map(str::to_owned),
     }?;
     Some(Hit {
@@ -139,6 +138,9 @@ fn claude(stdout: &str) -> Option<String> {
         && text
             .strip_prefix("Claude AI usage limit reached|")
             .is_some_and(|e| !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit()));
+    if exact && !r.is_error {
+        return Some("Claude AI usage limit reached".to_owned());
+    }
     if exact {
         return Some(text.to_owned());
     }
@@ -169,16 +171,25 @@ fn codex(line: &str) -> bool {
         || (l.starts_with('■') && l.contains("hit your usage limit"))
 }
 
-fn gateway(line: &str) -> bool {
+fn gateway(line: &str, bare: bool) -> bool {
     let l = cli_line(line);
-    let status = l
-        .strip_prefix("error:")
-        .or_else(|| l.strip_prefix("error"))
-        .unwrap_or(&l)
-        .trim_start();
+    let status = match l.strip_prefix("error:").or_else(|| l.strip_prefix("error")) {
+        Some(s) => s.trim_start(),
+        None if bare => &l,
+        None => return false,
+    };
     status
         .strip_prefix("429")
         .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+fn offload_verdict(stdout: &str) -> bool {
+    stdout
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .is_some_and(|v| v.get("status").is_some())
 }
 
 fn after<'a>(s: &'a str, needle: &str) -> Option<&'a str> {
