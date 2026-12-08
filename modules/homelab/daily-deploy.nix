@@ -43,6 +43,7 @@ let
     deployTimeout = 21600;
     probeWait = 1200;
     probeInterval = 20;
+    stopWait = 120;
   };
 in
 {

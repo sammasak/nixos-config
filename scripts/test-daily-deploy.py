@@ -85,6 +85,9 @@ with (t / "calls").open("a") as f:
     f.write(json.dumps(["just", host, head, "DEPLOY_UNGATED" in os.environ]) + "\n")
 out = world["deploy"].get(host, {"rc": 0, "text": "deploy ok"})
 import time
+if out.get("grandchild"):
+    trap = "trap '' TERM" if out["grandchild"] == "stubborn" else f"trap 'sleep 1; echo stopped > {t}/gc; exit 0' TERM"
+    gc = subprocess.Popen(["bash", "-c", f"{trap}; echo $$ > {t}/gc.pid; while :; do sleep 0.1; done"])
 time.sleep(out.get("sleep", 0))
 print(out["text"])
 sys.exit(out["rc"])
@@ -252,6 +255,27 @@ with tempfile.TemporaryDirectory() as tmp:
                                     cfg={**config, "deployTimeout": 2})
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and "exited 124" in r.stderr and not records,
           f"a deploy over its bound stops the run as exit 124 ({deploys}; {r.stderr.strip()[-200:]})")
+    for f in ("gc", "gc.pid"):
+        (t / f).unlink(missing_ok=True)
+    r, calls, records, deploys = go(world(deploy={"acer-swift": {"rc": 0, "text": "slow", "sleep": 30,
+                                                               "grandchild": "stops"}}),
+                                    cfg={**config, "deployTimeout": 2, "stopWait": 20})
+    check(r.returncode == 1 and (t / "gc").exists() and "was killed" not in r.stderr,
+          f"on a timeout the run waits for the whole process group, a grandchild finishing its stop (nixwork_run "
+          f"stopping its unit) included, before it ends ({(t / 'gc').exists()}; {r.stderr.strip()[-200:]})")
+    (t / "gc.pid").unlink(missing_ok=True)
+    r, calls, records, deploys = go(world(deploy={"acer-swift": {"rc": 0, "text": "slow", "sleep": 30,
+                                                               "grandchild": "stubborn"}}),
+                                    cfg={**config, "deployTimeout": 2, "stopWait": 2})
+    pid = int((t / "gc.pid").read_text())
+    try:
+        os.kill(pid, 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    check(r.returncode == 1 and not alive and "was killed" in r.stderr and "nixwork-*" in r.stderr,
+          f"a group member that ignores SIGTERM is killed after stopWait and the run names the unit to look for "
+          f"(alive {alive}; {r.stderr.strip()[-200:]})")
     skipped = [{"inv": "old", "start": TARGET_NOW - 200, "exit": TARGET_NOW - 190, "state": "inactive"},
                {"inv": "r0", "start": TARGET_NOW + 5, "exit": TARGET_NOW + 8, "state": "inactive"},
                {"inv": "r1", "start": TARGET_NOW + 305, "exit": TARGET_NOW + 308, "state": "inactive"}]

@@ -12,6 +12,7 @@ Usage: DAILY_DEPLOY_CONFIG=JSON daily-deploy [--now EPOCH]"""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -44,6 +45,7 @@ class Config:
     deploy_timeout: int
     probe_wait: int
     probe_interval: int
+    stop_wait: int
     never: list[str] = field(default_factory=list)
 
 
@@ -70,6 +72,7 @@ def load_config(text: str) -> Config:
         deploy_timeout=int(raw["deployTimeout"]),
         probe_wait=int(raw["probeWait"]),
         probe_interval=int(raw["probeInterval"]),
+        stop_wait=int(raw.get("stopWait", 120)),
         never=[str(h) for h in raw.get("never", [])],
     )
     banned = sorted(set(cfg.order) & set(cfg.never))
@@ -217,6 +220,20 @@ def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tup
     return wrong, failed, skipped
 
 
+def group_gone(proc: subprocess.Popen[bytes], wait: float) -> bool:
+    """Whether every process of proc's group has exited within `wait` seconds, proc reaped."""
+    deadline = time.monotonic() + wait
+    while True:
+        proc.poll()
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+
+
 def deploy_all(cfg: Config, started: float) -> int:
     offset = started - time.time()
     green = gate_green(cfg)
@@ -272,13 +289,12 @@ def deploy_all(cfg: Config, started: float) -> int:
                 say(f"{host}: just deploy ran past {bound} s: SIGTERM to its process group, which stops its nixwork "
                     "unit (deploy-rs) and clears the pool drain")
                 os.killpg(proc.pid, signal.SIGTERM)
-                try:
-                    proc.wait(timeout=120)
-                except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
-                    say(f"{host}: still running 120 s after SIGTERM, killed; a nixwork-* unit may remain: "
-                        "ssh deploy@127.0.0.1 sudo systemctl list-units 'nixwork-*'")
+                if not group_gone(proc, cfg.stop_wait):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    group_gone(proc, 10)
+                    say(f"{host}: its process group outlived SIGTERM by {cfg.stop_wait} s and was killed; a nixwork-* "
+                        "unit may remain: ssh deploy@127.0.0.1 sudo systemctl list-units 'nixwork-*'")
         text = log.read_text(errors="replace")
         if rc != 0 or "rolled back to previous generation" in text:
             for line in text.splitlines()[-15:]:
