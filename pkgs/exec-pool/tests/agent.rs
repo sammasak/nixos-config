@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use exec_pool::agent::{
     AGENT_SOCKET, Error, OFFLOAD_LIST_MAX, OFFLOAD_TEXT_BYTES, OffloadStatus, PI_CHECK_MODEL,
-    PI_CHECK_PREFIX, PREFIX, RunEnd, SESSION_WAIT, Turn, argv, branch, offload, outcome,
-    session_argv, settled_offload, transcript_probe, turn_input,
+    PI_CHECK_PREFIX, PREFIX, RunEnd, SESSION_WAIT, Turn, argv, branch, codex_session_argv, offload,
+    outcome, session_argv, settled_offload, transcript_probe, turn_input,
 };
 use exec_pool::{Agent, Outcome, TaskSpec};
 use serde_json::json;
@@ -327,6 +327,93 @@ fn a_session_is_claude_only_with_a_uuid_and_some_input() {
         );
     }
     assert_eq!(turn_input(&t, "", Turn::Resume), Err(Error::Input));
+}
+
+#[test]
+fn standalone_codex_interactive_start_and_resume_use_the_native_uuid_only() {
+    let t = task("codex", &["prompt sent by Herdr", "gpt-6-luna"]);
+    let start = codex_session_argv(&t, None, TOOLS).unwrap();
+    assert_eq!(
+        start,
+        [
+            "/dtach",
+            "-N",
+            AGENT_SOCKET,
+            "/env",
+            "TERM=xterm-256color",
+            "HERDR_AUTOATTACH_DISABLED=1",
+            "CODEX_HOME=/session/cur/home/.exec-pool-codex",
+            "fish",
+            "-c",
+            "codex $argv",
+            "--",
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--model",
+            "gpt-6-luna",
+        ]
+    );
+    assert!(!start.iter().any(|arg| arg == "prompt sent by Herdr"));
+
+    let resume = codex_session_argv(&t, Some(UUID), TOOLS).unwrap();
+    assert_eq!(
+        resume,
+        [
+            "/dtach",
+            "-N",
+            AGENT_SOCKET,
+            "/env",
+            "TERM=xterm-256color",
+            "HERDR_AUTOATTACH_DISABLED=1",
+            "CODEX_HOME=/session/cur/home/.exec-pool-codex",
+            "fish",
+            "-c",
+            "codex $argv",
+            "--",
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--model",
+            "gpt-6-luna",
+            "resume",
+            UUID,
+        ]
+    );
+    assert!(
+        !resume
+            .iter()
+            .any(|arg| arg == "--last" || arg == "prompt sent by Herdr")
+    );
+}
+
+#[test]
+fn standalone_codex_session_rejects_bad_agent_model_and_native_uuid() {
+    let codex = task("codex", &["go"]);
+    let other = task("claude", &["go"]);
+    assert_eq!(
+        codex_session_argv(&other, None, TOOLS),
+        Err(Error::NoSession(Agent::Claude))
+    );
+    for bad in [
+        "",
+        "not-a-uuid",
+        "A3A7C578-9125-8A32-A933-73A095D4A27B",
+        UUID.trim_end_matches('b'),
+    ] {
+        assert_eq!(
+            codex_session_argv(&codex, Some(bad), TOOLS),
+            Err(Error::SessionId(bad.to_owned()))
+        );
+    }
+    assert_eq!(
+        codex_session_argv(&task("codex", &["go", "--model"]), None, TOOLS),
+        Err(Error::Model("--model".to_owned()))
+    );
+    assert_eq!(
+        codex_session_argv(&task("codex", &[""]), None, TOOLS),
+        Err(Error::Argv(Agent::Codex))
+    );
 }
 
 #[test]
