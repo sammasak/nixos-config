@@ -2340,7 +2340,10 @@ fn waiting(tx: &mut Transaction<'_>, out: &mut String, hosts: &[String]) -> Resu
     )? {
         let (host, task, secs): (String, String, i64) =
             (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
-        let task = safe_label(&task, b"");
+        if safe_label(&task, b"") != task {
+            continue;
+        }
+        let host = safe_label(&host, b"");
         let _ = writeln!(
             out,
             "exec_pool_session_reply_unread_seconds{{host=\"{host}\",task=\"{task}\"}} {secs}"
