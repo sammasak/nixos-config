@@ -547,6 +547,14 @@ fn the_submitter_queues_an_agentless_task_only_in_the_shape_check_builds() {
         *t.pointer_mut(at).unwrap() = v;
         refused(&mut c, &format!("SELECT submit_task('{t}')"), "22023");
     }
+    let mut carrying = check();
+    carrying["idempotency_key"] = json!("cli:carrying-a-check");
+    carrying["command"]["check"] = json!({ "cmd": "true", "rounds": 3, "timeout_secs": 900 });
+    refused(
+        &mut c,
+        &format!("SELECT submit_task('{carrying}')"),
+        "22023",
+    );
     let mut quota = check();
     quota["quota"] = json!({ "account": "a", "class": "c", "estimatedTokens": 1 });
     refused(&mut c, &format!("SELECT submit_task('{quota}')"), "22023");
