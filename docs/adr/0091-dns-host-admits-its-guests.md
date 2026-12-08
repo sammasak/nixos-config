@@ -12,8 +12,10 @@ firewall had no rule for it and dropped it. Every lookup in a lenovo slot timed 
 ## Decision
 
 The host that is its own guests' resolver opens udp 53 on `ve-+`, nspawn's host-side veth prefix, while it runs a
-guest (`networking.firewall.interfaces`, modules/workers/default.nix), under a `sam.fleet.public` entry naming that
-interface. No other host opens it.
+guest, any instance and not only a pool slot (`networking.firewall.interfaces`, modules/workers/default.nix). The
+DNS host is the host of the `lan` port-53 entry of `sam.fleet.public`; the module takes interface, port and protocol
+from that host's interface entry for the same port, and modules/core/fleet.nix gives both entries one host. No other
+host opens it.
 
 - **By interface, not by source.** The guard already holds every `ve-*` veth by pattern (ADR 0067), and a public
   entry scopes by interface (modules/core/network.nix). A source rule for `10.233.0.0/16` would be a rule the

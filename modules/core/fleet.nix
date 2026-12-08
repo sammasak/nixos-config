@@ -158,6 +158,11 @@ let
     host = "lenovo-21CB001PMX";
     port = 2586;
   };
+  dns = {
+    host = "lenovo-21CB001PMX";
+    port = 53;
+    proto = "udp";
+  };
 in
 {
   options.sam.fleet = mkOption {
@@ -640,18 +645,14 @@ in
         why = "DHCP for the rf-lab AP's own clients, on its radio only (rf-lab/ap.nix; off while nothing enables it).";
       }
       {
-        host = "lenovo-21CB001PMX";
-        port = 53;
-        proto = "udp";
+        inherit (dns) host port proto;
         lan = true;
         why = "AdGuard, the LAN's resolver; the tailnet reaches it on tailscale0 (adguardhome.nix).";
       }
       {
-        host = "lenovo-21CB001PMX";
-        port = 53;
-        proto = "udp";
+        inherit (dns) host port proto;
         interface = "ve-+";
-        why = "AdGuard for lenovo's own pool slots: their resolver is this host's LAN address, which they reach on their veth from 10.233.0.0/16, outside lanCidr (modules/workers/default.nix).";
+        why = "AdGuard for the DNS host's own nspawn guests: the rule admits every veth `ve-+` on it while any instance runs, pool slot or not. Their resolver is this host's LAN address, which they reach on their veth from 10.233.0.0/16, outside lanCidr (modules/workers/default.nix).";
       }
       {
         host = "lenovo-21CB001PMX";
