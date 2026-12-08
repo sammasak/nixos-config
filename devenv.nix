@@ -2232,6 +2232,11 @@ in
   };
 
   git-hooks.hooks = {
+    nixfmt = {
+      enable = true;
+      package = pkgs.nixfmt;
+      excludes = [ "^flake-modules/hosts\\.nix$" ];
+    };
     nixos-lint-pointers = hook "Path pointers" "pre-commit" lintPointers;
     nixos-lint-nix-ratchet = hook "statix and deadnix ratchet" "pre-commit" nixRatchet // {
       entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe nixRatchet}";
