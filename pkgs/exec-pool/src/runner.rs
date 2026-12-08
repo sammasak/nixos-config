@@ -358,10 +358,10 @@ impl Manifest {
 
     /// The guest commands that hand a `pi` task's passed check back: apply pi-offload's patch to the checkout's index,
     /// commit it on the task's [`agent::branch`] and push that branch, each within [`HAND_OFF_SECS`] and running no
-    /// hook the agent's worktree could have planted in the checkout. None for a run
-    /// that did not pass.
+    /// hook the agent's worktree could have planted in the checkout.
     ///
     /// # Errors
+    /// [`StepsError::NotPassed`] for a verdict that is not `passed` (the run exited 0 all the same),
     /// [`StepsError::Patch`] for a passed run whose patch is missing or not pi-offload's own,
     /// `<HOME>/.cache/pi-offload/<run>/change.patch`, or what [`agent::branch`] rejects.
     pub fn hand_off(
@@ -371,7 +371,7 @@ impl Manifest {
         offload: &agent::Offload,
     ) -> Result<Vec<Step>, StepsError> {
         if offload.status != agent::OffloadStatus::Passed {
-            return Ok(Vec::new());
+            return Err(StepsError::NotPassed(offload.status));
         }
         let patch = offload.patch.as_deref().unwrap_or_default();
         let ours = patch
@@ -438,6 +438,27 @@ impl Manifest {
                 git(&["push", "--quiet", "origin", &format!("refs/heads/{branch}")]),
             ),
         ])
+    }
+
+    /// What a one-shot check task's run that exited 0 hands off: [`Manifest::hand_off`] of pi-offload's verdict, the
+    /// last line of its `stdout` (`whole`: the capture held all of it, so no earlier line can pass for the last).
+    ///
+    /// # Errors
+    /// Why the run fails instead: no verdict as the last line of a whole output, or what [`Manifest::hand_off`]
+    /// refuses.
+    pub fn hand_off_after(
+        &self,
+        ws: &Workspace,
+        tools: (&str, &str),
+        (check, stdout, whole): (&crate::Check, &str, bool),
+    ) -> Result<Vec<Step>, String> {
+        let verdict = agent::offload(check, stdout)
+            .filter(|_| whole)
+            .ok_or_else(|| {
+                "pi-offload exited 0 with no verdict as its whole output's last line".to_owned()
+            })?;
+        self.hand_off(ws, tools, &verdict)
+            .map_err(|e| e.to_string())
     }
 
     /// The guest command that lists the task's branch on its repository once the run is over, through the same config
@@ -701,6 +722,20 @@ pub enum StepsError {
         "pi-offload's patch {0:?} is not its change.patch under the attempt's HOME/.cache/pi-offload"
     )]
     Patch(String),
+    #[error("pi-offload exited 0 with status {0:?}: only a passed check is handed back")]
+    NotPassed(agent::OffloadStatus),
+}
+
+/// How a run ended, for a check task's result: what stopped it first (the slot's run timeout, a cancel, a drain), else
+/// its `exit`.
+#[must_use]
+pub const fn run_end(result: Option<&ExecResult>, exit: Option<i32>) -> agent::RunEnd {
+    match result {
+        Some(r) if r.timed_out => agent::RunEnd::TimedOut,
+        Some(r) if r.cancelled => agent::RunEnd::Cancelled,
+        Some(r) if r.drained => agent::RunEnd::Drained,
+        _ => agent::RunEnd::Exit(exit),
+    }
 }
 
 /// The exit code `systemd-run --wait --service-type=oneshot` reports for its unit, `None` for none.
@@ -1112,6 +1147,62 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_exited_0_hands_off_only_a_passed_verdict_read_whole() {
+        let m = checked();
+        let ws = m.workspace("/home/u").unwrap();
+        let check = m.task.command.check.clone().unwrap();
+        let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
+        let line = |status: &str| {
+            format!(
+                "noise\n{}\n",
+                json!({ "status": status, "rounds": 1, "patch": patch })
+            )
+        };
+        let tools = ("/git", "/env");
+        assert_eq!(
+            m.hand_off_after(&ws, tools, (&check, &line("passed"), true))
+                .unwrap()
+                .len(),
+            3
+        );
+        for (stdout, whole, why) in [
+            (line("passed"), false, "no verdict"),
+            ("Traceback\n".to_owned(), true, "no verdict"),
+            (format!("{}trailing\n", line("passed")), true, "no verdict"),
+            (line("failed"), true, "only a passed check"),
+            (line("invalid"), true, "only a passed check"),
+        ] {
+            let got = m.hand_off_after(&ws, tools, (&check, &stdout, whole));
+            assert!(
+                got.as_ref().is_err_and(|e| e.contains(why)),
+                "{stdout:?} whole={whole}: {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_check_run_s_end_is_what_stopped_it_first_else_its_exit() {
+        use agent::RunEnd;
+        let r = |timed_out, cancelled, drained| ExecResult {
+            timed_out,
+            cancelled,
+            drained,
+            ..result(Stage::Run, Some(0))
+        };
+        assert_eq!(run_end(None, Some(3)), RunEnd::Exit(Some(3)));
+        assert_eq!(
+            run_end(Some(&r(false, false, false)), Some(0)),
+            RunEnd::Exit(Some(0))
+        );
+        assert_eq!(run_end(Some(&r(true, true, true)), None), RunEnd::TimedOut);
+        assert_eq!(
+            run_end(Some(&r(false, true, true)), None),
+            RunEnd::Cancelled
+        );
+        assert_eq!(run_end(Some(&r(false, false, true)), None), RunEnd::Drained);
+    }
+
+    #[test]
     fn a_passed_check_s_patch_is_applied_committed_and_pushed_on_the_task_s_branch() {
         let m = checked();
         let ws = m.workspace("/home/u").unwrap();
@@ -1160,10 +1251,11 @@ mod tests {
         assert_eq!(tail(2), ["push", "--quiet", "origin", "refs/heads/pool/t1"]);
         for status in ["failed", "invalid", "error"] {
             assert!(
-                m.hand_off(&ws, ("/git", "/env"), &verdict(status, Some(&patch)))
-                    .unwrap()
-                    .is_empty(),
-                "{status}"
+                matches!(
+                    m.hand_off(&ws, ("/git", "/env"), &verdict(status, Some(&patch))),
+                    Err(StepsError::NotPassed(_))
+                ),
+                "an exit 0 that did not pass is no hand-off but a failure: {status}"
             );
         }
         let home = ws.home();

@@ -164,12 +164,13 @@ fn task_result_of(manifest: &Manifest, result: Option<&ExecResult>, stdout: &str
         stdout
     };
     let mut task_result = TaskResult::of(task.command.agent, result, stdout);
+    let end = exec_pool::runner::run_end(result, task_result.exit_code);
     task_result.offload = task.command.check.as_ref().map(|c| {
         agent::settled_offload(
             c,
             stdout,
             task_result.outcome == Some(exec_pool::Outcome::Succeeded),
-            task_result.exit_code,
+            end,
         )
     });
     task_result
@@ -3441,21 +3442,15 @@ fn hand_off(
 ) {
     let stdout = dir.join("stdout");
     let whole = fs::metadata(&stdout).is_ok_and(|m| m.len() < CAPTURE_BYTES);
-    let verdict =
-        agent::offload(check, &String::from_utf8_lossy(&read_capture(&stdout))).filter(|_| whole);
-    match verdict
-        .ok_or_else(|| {
-            "pi-offload exited 0 with no verdict as its whole output's last line".to_owned()
-        })
-        .and_then(|o| match o.status {
-            agent::OffloadStatus::Passed => Ok(o),
-            other => Err(format!("pi-offload exited 0 with status {other:?}")),
-        })
-        .and_then(|o| {
-            manifest
-                .hand_off(ws, (git, env), &o)
-                .map_err(|e| e.to_string())
-        }) {
+    match manifest.hand_off_after(
+        ws,
+        (git, env),
+        (
+            check,
+            &String::from_utf8_lossy(&read_capture(&stdout)),
+            whole,
+        ),
+    ) {
         Ok(steps) => {
             let (prepare_ms, run_ms, started) = (result.prepare_ms, result.run_ms, Instant::now());
             guest.steps(steps, (timeout, t), (out, err), result, &mut never);

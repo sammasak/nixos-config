@@ -118,6 +118,12 @@ and prompts stay in the log line, never in a label. Each slot's exec helper coun
 `prepare failed at <step> (exit N):` and its stderr tail, so `exec-pool result` shows why. When the render fails for any reason it prints only `exec_pool_queue_up 0`
 and exits non-zero; the collector installs stdout whatever the exit code, so a missing source reads as absent, not as
 zero traffic or as the last good counts.
+Every 5 minutes on each host with slots, `exec-pool-slot-probe` writes `exec_pool_slot_probe_ok{slot,check}` (1 passed,
+0 failed) for each running, booted slot, from inside it as its user and with no model call: `dns` (github.com resolves),
+`model` (a claude slot's model proxy lists models), `github` (the GitHub proxy serves a listed repository's refs) and
+`run` (the probe ran and reported within 75 s, or 0 for a running slot whose manager does not answer); the file is
+published whole or not at all, and a failed write exits 0 and leaves the file to age; alerts ExecPoolSlotProbeFailed
+and ExecPoolSlotProbeStale (#1230).
 
 On acer (`modules/homelab/exec-pool.nix`): database and role `exec_pool` in the host's one PostgreSQL server
 (`modules/homelab/postgresql.nix`, which Authentik's database shares), peer over `/run/postgresql` alone; `exec-pool-migrate.service` runs `migrate` at start, and the minutely
@@ -143,13 +149,13 @@ timeout_secs }` on the task (rounds 1 to 8, default 3; seconds 1 to 3600, defaul
 `agent::argv` then runs `pi-offload --class other --via exec-pool --repo . --model homelab/local --rounds N
 --check-timeout S --check CMD --task PROMPT` (with `--project WORKDIR` when the workdir is not `.`) instead of `pi -p`,
 the prompt behind `agent::PI_CHECK_PREFIX`: Pi works in pi-offload's own worktree and does not commit or push.
-pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task); then the helper takes its JSON line, which must be the last line of a stdout the
+pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task: `runner::StepsError::NotPassed`); then the helper takes its JSON line, which must be the last line of a stdout the
 capture holds whole (`agent::offload`), and runs `Manifest::hand_off` in the guest, each step within 120 s: `git apply
 --index` of its patch (only `<HOME>/.cache/pi-offload/<run>/change.patch`), a commit on `pool/<task id>` with a `Why:`
 line, and a push of that branch. A failure of any of them fails the task. The result keeps the verdict in
 `results.offload` (`status`, `rounds`, `pi_tokens`, `served_models`, `models`, `summary`, and for a task that did not
 succeed `reason`: a rate limit when its summary holds the number 429, a failure after its last round or before it, an
-empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). A failed run is never retried on the lane
+empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). The slot's run timeout (`homelab.execPool.timeoutSecs`, 1800 s by default) bounds pi-offload's whole loop, rounds and check runs included; a run it stops, a cancelled one or one stopped by a drain has its reason say so (`agent::RunEnd`). A failed run is never retried on the lane
 (`max_attempts` is 1); routing it elsewhere is the submitter's. pi-offload (`pkgs/pi-offload`, devenv-platform's
 script, shellchecked at build) is in the guest of every slot offering `pi`, which an assertion in
 `modules/workers/execution-pool.nix` holds.
