@@ -4,6 +4,7 @@
 //! transaction that also appends the event; a claim takes rows with `FOR UPDATE SKIP LOCKED`, so two claimers never
 //! get the same attempt.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::str::FromStr;
 
@@ -17,7 +18,7 @@ use crate::codex_state::{self, CodexState};
 use crate::task_result::TaskResult;
 use crate::wake::Wake;
 use crate::{
-    Attempt, CheckpointRef, Error, Event, Kind, ParkReason, Placement, Receipt, Resolution,
+    Agent, Attempt, CheckpointRef, Error, Event, Kind, ParkReason, Placement, Receipt, Resolution,
     RetryPolicy, SchemaVersion, Settle, Slot, Status, TaskSpec, transition,
 };
 
@@ -1143,6 +1144,20 @@ impl Store {
     /// # Errors
     /// What [`Slot::validate`] rejects, or what the database reports (a slot with a live lease already included).
     pub fn claim(&mut self, slot: &Slot, lease_secs: u32) -> Result<Option<Claim>, QueueError> {
+        self.claim_except(slot, lease_secs, &BTreeSet::new())
+    }
+
+    /// [`Self::claim`] of no task whose agent is in `limited`: a limit its runner met holds them back, queued, while
+    /// the slot still offers them, so a submit of one is not refused.
+    ///
+    /// # Errors
+    /// As [`Self::claim`].
+    pub fn claim_except(
+        &mut self,
+        slot: &Slot,
+        lease_secs: u32,
+        limited: &BTreeSet<Agent>,
+    ) -> Result<Option<Claim>, QueueError> {
         slot.validate()?;
         if lease_secs == 0 {
             return Err(QueueError::Range("lease_secs"));
@@ -1185,7 +1200,7 @@ impl Store {
                 else {
                     continue;
                 };
-                if task.fits(slot).is_err() {
+                if task.fits(slot).is_err() || limited.contains(&task.command.agent) {
                     continue;
                 }
                 let id: &str = candidate.try_get(0)?;

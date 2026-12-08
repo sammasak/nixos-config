@@ -67,7 +67,7 @@ leases. Each lease is one **turn**, and a turn ends in a **park** to `waiting`, 
 agent finished its turn, `turn_error` when its call failed or left no verdict (`turn_memory_kill` when the kernel's
 OOM killer also killed a process of the slot during it: continued as an error is, told what was killed; the agent's
 unit runs with `OOMPolicy=continue`, so such a kill alone ends only that process), `turn_timeout` when it was stopped at
-the turn's time limit, `waiting_until` when it finished and asked for a timer (later also `host_draining`,
+the turn's time limit, `waiting_until` when it finished and asked for a timer or met a provider limit (later also `host_draining`,
 `preempted`). A failed turn never fails the session. The time limit is `homelab.execPool.timeoutSecs`
 (default 1800 s, the same bound as a one-shot run); while the host's scheduled gate holds
 `/run/work-locks/scheduled-gate.lock` (a slot's evaluations do not wait on it), a run step's limit starts again from the
@@ -118,6 +118,12 @@ and prompts stay in the log line, never in a label. Each slot's exec helper coun
 `prepare failed at <step> (exit N):` and its stderr tail, so `exec-pool result` shows why. When the render fails for any reason it prints only `exec_pool_queue_up 0`
 and exits non-zero; the collector installs stdout whatever the exit code, so a missing source reads as absent, not as
 zero traffic or as the last good counts.
+Every 5 minutes on each host with slots, `exec-pool-slot-probe` writes `exec_pool_slot_probe_ok{slot,check}` (1 passed,
+0 failed) for each running, booted slot, from inside it as its user and with no model call: `dns` (github.com resolves),
+`model` (a claude slot's model proxy lists models), `github` (the GitHub proxy serves a listed repository's refs) and
+`run` (the probe ran and reported within 75 s, or 0 for a running slot whose manager does not answer); the file is
+published whole or not at all, and a failed write exits 0 and leaves the file to age; alerts ExecPoolSlotProbeFailed
+and ExecPoolSlotProbeStale (#1230).
 
 On acer (`modules/homelab/exec-pool.nix`): database and role `exec_pool` in the host's one PostgreSQL server
 (`modules/homelab/postgresql.nix`, which Authentik's database shares), peer over `/run/postgresql` alone; `exec-pool-migrate.service` runs `migrate` at start, and the minutely
@@ -131,9 +137,37 @@ needs before a runner lands.
 `exec_pool::agent::argv(&task)` is what a runner executes in the task's workdir: a `none` task's own argv, or for an
 agent task, whose argv is `[prompt]` or `[prompt, model]`, the agent's non-interactive call (`claude -p
 --output-format json`, `codex exec`, `pi -p`, unattended as the workers run them, the prompt after `--`) under the
-slot's own credentials and egress. `agent::outcome(agent, exit, stdout)` maps the exit to the settle: Claude's final
+slot's own credentials and egress. `agent::outcome(agent, exit, stdout, stderr)` maps the exit to the settle: Claude's final
 JSON `is_error` decides for Claude, the exit code for the rest; a signal, or a Claude run with no result, is
 `needs_review`. Neither `failed` nor `needs_review` requeues, so no ambiguous external effect is replayed.
+
+A run that met a provider limit (`exec_pool::limit::hit`, #1243) is never `succeeded`: `agent::outcome` makes it
+`failed` whatever its exit, but a signal still makes it `needs_review`. A limit is a line in the shape the agent's
+CLI prints one; for Claude only text Claude Code wrote for an error counts, for Codex and Pi a model line in that
+shape cannot be told from the CLI's:
+
+- Claude: the last stdout line's JSON, when Claude Code wrote it for an error (print mode's `is_error`, or a pane
+  turn's last message Claude Code wrote for an API error, the verdict's `api_error`) and its text, at most 300 bytes,
+  says the usage limit was reached or an API error 429; it resets at its `|<unix seconds>` or
+  `resets <time or date> [(Zone)]` (the runner's zone without one), else 30 minutes on. Print mode's exact
+  `Claude AI usage limit reached|<unix seconds>` counts whatever its `is_error`, but then resets 30 minutes on.
+  A native Codex session turn's verdict (`codex::verdict`) is read by this rule too: when the turn failed on an
+  `error` event Codex itself wrote, its message is the verdict's result with `api_error` set, so a `hit your usage
+  limit` there parks the session the same way, its reset read as Codex's; the model's last message is never one.
+- Codex: among the last five non-empty lines of stderr, an `ERROR: …usage limit…` line or a
+  `■ …hit your usage limit…` one; it resets at its `try again at …` or `try again in …`, else 30 minutes on.
+- Pi: among the last five non-empty lines of stderr, the gateway's `Error: 429 …` or `429 …`, which resets after its
+  `retry-after`, else 5 minutes on; or an `Error: 429 …` among the last five of stdout, which resets 5 minutes on
+  whatever it names. A pi-offload run (a pi task's check) is read the same way: a limit fails it whatever its verdict.
+
+"stderr" here is the agent step's own, as it stood when that step returned (`ExecResult::run_stderr_tail`), before the
+helper's hand-off, park and hand-back steps add their lines. A reset is kept between one minute and eight days on. A one-shot run that met one is `failed` (one stopped at its
+time limit or whose guest went away is still `needs_review`, and its result's `outcome` says so too, whatever the
+agent printed); a session turn that ended on one parks `waiting_until` the reset with a timer row naming the agent
+and the time, not the line. When a run settled `failed` or parked `waiting_until` for its limit, that slot's runner
+claims no task of that agent until the reset (`Store::claim_except`): they stay queued, and it goes on claiming the
+others; it logs `limited` and `limit_reset`. The limit is that runner process's alone: another slot, or the runner
+after a restart, meets it once more.
 
 ### A pi task's check (#1213)
 
@@ -143,13 +177,13 @@ timeout_secs }` on the task (rounds 1 to 8, default 3; seconds 1 to 3600, defaul
 `agent::argv` then runs `pi-offload --class other --via exec-pool --repo . --model homelab/local --rounds N
 --check-timeout S --check CMD --task PROMPT` (with `--project WORKDIR` when the workdir is not `.`) instead of `pi -p`,
 the prompt behind `agent::PI_CHECK_PREFIX`: Pi works in pi-offload's own worktree and does not commit or push.
-pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task); then the helper takes its JSON line, which must be the last line of a stdout the
+pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task: `runner::StepsError::NotPassed`); then the helper takes its JSON line, which must be the last line of a stdout the
 capture holds whole (`agent::offload`), and runs `Manifest::hand_off` in the guest, each step within 120 s: `git apply
 --index` of its patch (only `<HOME>/.cache/pi-offload/<run>/change.patch`), a commit on `pool/<task id>` with a `Why:`
 line, and a push of that branch. A failure of any of them fails the task. The result keeps the verdict in
 `results.offload` (`status`, `rounds`, `pi_tokens`, `served_models`, `models`, `summary`, and for a task that did not
 succeed `reason`: a rate limit when its summary holds the number 429, a failure after its last round or before it, an
-empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). A failed run is never retried on the lane
+empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). The slot's run timeout (`homelab.execPool.timeoutSecs`, 1800 s by default) bounds pi-offload's whole loop, rounds and check runs included; a run it stops, a cancelled one or one stopped by a drain has its reason say so (`agent::RunEnd`). A failed run is never retried on the lane
 (`max_attempts` is 1); routing it elsewhere is the submitter's. pi-offload (`pkgs/pi-offload`, devenv-platform's
 script, shellchecked at build) is in the guest of every slot offering `pi`, which an assertion in
 `modules/workers/execution-pool.nix` holds.
@@ -367,8 +401,8 @@ these gates. Missing or unsupported state remains an explicit failure, and unava
 
 Settling a one-shot run (`runner::decide`): a cancel is `cancelled`; a clone or checkout that fails never started the
 task's argv, so the attempt goes back to `queued`. A timeout, a guest that went away, or a missing result (or one for
-another attempt or epoch) goes to `needs_review`. Otherwise `agent::outcome` decides from the exit code and the
-captured stdout. A session turn (`runner::decide_turn`) parks instead on every end of the agent's call, a timeout
+another attempt or epoch) goes to `needs_review`. Otherwise `agent::outcome` decides from the exit code, the
+captured stdout and the stderr tail, a provider limit first. A session turn (`runner::decide_turn`) parks instead on every end of the agent's call, a timeout
 included. The command runs as a oneshot unit, so only exit 0 is clean, and systemd-run's 255 (killed by a signal)
 counts as no exit code. A helper that finds its attempt's run directory already there refuses to run it again. An
 event the queue refuses, or one whose commit is unknown, is never re-sent: the lease expires and `reconcile` decides.

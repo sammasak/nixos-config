@@ -316,15 +316,34 @@ pub fn offload(check: &Check, stdout: &str) -> Option<Offload> {
     })
 }
 
-/// The verdict a check task's result keeps: [`offload`] of its stdout, with a reason whenever the task did not
-/// succeed; an [`OffloadStatus::Error`] naming the exit when pi-offload printed none.
+/// How a check task's run ended, as its result names it: its exit, or what stopped it first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    Exit(Option<i32>),
+    TimedOut,
+    Cancelled,
+    Drained,
+}
+
+/// The verdict a check task's result keeps: [`offload`] of its stdout.
+///
+/// It has a reason whenever the task did not succeed, and is an [`OffloadStatus::Error`] naming how the run ended
+/// ([`RunEnd`]) when pi-offload printed none.
 #[must_use]
-pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, exit: Option<i32>) -> Offload {
-    let exit = exit.map_or_else(|| "none".to_owned(), |c| c.to_string());
+pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, end: RunEnd) -> Offload {
+    let exit = match end {
+        RunEnd::Exit(code) => format!(
+            "exit {}",
+            code.map_or_else(|| "none".to_owned(), |c| c.to_string())
+        ),
+        RunEnd::TimedOut => "stopped at the slot's run timeout".to_owned(),
+        RunEnd::Cancelled => "cancelled".to_owned(),
+        RunEnd::Drained => "stopped as its host drained".to_owned(),
+    };
     match offload(check, stdout) {
         Some(mut o) if o.status == OffloadStatus::Passed && !succeeded => {
             o.reason = Some(format!(
-                "pi-offload passed, but the task did not succeed (exit {exit}): the run's stderr names the hand-off \
+                "pi-offload passed, but the task did not succeed ({exit}): the run's stderr names the hand-off \
                  step that failed or why its verdict or patch was refused"
             ));
             o
@@ -338,7 +357,7 @@ pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, exit: Optio
             models: Vec::new(),
             summary: String::new(),
             reason: Some(format!(
-                "pi-offload printed no verdict as its last line (exit {exit})"
+                "pi-offload printed no verdict as its last line ({exit})"
             )),
             patch: None,
         },
@@ -578,15 +597,17 @@ struct ClaudeResult {
     is_error: bool,
 }
 
-/// The attempt's outcome from the command's exit code (`None`: killed by a signal) and its stdout.
+/// The attempt's outcome from the command's exit code (`None`: killed by a signal), its stdout and its stderr's tail.
 ///
-/// Claude's final JSON line decides for Claude, the exit code for everything else. A signal, or a Claude run that
+/// A run that met a provider limit ([`crate::limit::hit`]) is `failed`, whatever its exit; otherwise Claude's final
+/// JSON line decides for Claude, the exit code for everything else. A signal, or a Claude run that
 /// left no result, may have stopped mid-effect: `needs_review`, which only an operator resolves. Neither `failed` nor
 /// `needs_review` requeues, so no outcome here replays an external effect.
 #[must_use]
-pub fn outcome(agent: Agent, exit: Option<i32>, stdout: &str) -> Outcome {
+pub fn outcome(agent: Agent, exit: Option<i32>, stdout: &str, stderr: &str) -> Outcome {
     match (agent, exit) {
         (_, None) => Outcome::NeedsReview,
+        _ if crate::limit::hit(agent, stdout, stderr).is_some() => Outcome::Failed,
         (Agent::Claude, Some(_)) => verdict_outcome(exit, stdout),
         (_, Some(0)) => Outcome::Succeeded,
         (_, Some(_)) => Outcome::Failed,
