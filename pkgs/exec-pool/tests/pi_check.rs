@@ -180,7 +180,7 @@ fn a_passed_check_s_patch_lands_on_the_task_s_branch_of_the_remote() {
     let s = |p: &Path| p.display().to_string();
     let remote = &f.remote;
 
-    let pushed = |what: &str| git(&["--git-dir", &s(&remote), "show", "-s", what, "pool/t1"]);
+    let pushed = |what: &str| git(&["--git-dir", &s(remote), "show", "-s", what, "pool/t1"]);
     assert_eq!(pushed("--format=%s").trim(), "pool: make lib two");
     assert!(pushed("--format=%b").contains("Why: exec-pool task t1 ran pi-offload"));
     assert_eq!(
@@ -188,11 +188,11 @@ fn a_passed_check_s_patch_lands_on_the_task_s_branch_of_the_remote() {
         "Pool <pool@example.org>"
     );
     assert_eq!(
-        git(&["--git-dir", &s(&remote), "show", "pool/t1:lib.txt"]),
+        git(&["--git-dir", &s(remote), "show", "pool/t1:lib.txt"]),
         "two\n"
     );
     assert_eq!(
-        git(&["--git-dir", &s(&remote), "show", "main:lib.txt"]),
+        git(&["--git-dir", &s(remote), "show", "main:lib.txt"]),
         "one\n"
     );
 }

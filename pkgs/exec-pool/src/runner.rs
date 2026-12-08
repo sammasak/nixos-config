@@ -431,22 +431,7 @@ impl Manifest {
         );
         let url = github_push_url(&self.task.source.repo)
             .ok_or_else(|| StepsError::NoPushUrl(self.task.source.repo.clone()))?;
-        let no_ssh = Path::new(env).with_file_name("false").display().to_string();
-        let ssh_env = format!("GIT_SSH_COMMAND={no_ssh}");
-        let git = |at: &[&str], args: &[&str]| {
-            let mut v = [env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"]
-                .iter()
-                .map(|&a| a.to_owned())
-                .collect::<Vec<_>>();
-            v.push(ssh_env.clone());
-            v.push(git.to_owned());
-            for pin in HAND_OFF_PINS {
-                v.extend(["-c".to_owned(), pin.to_owned()]);
-            }
-            v.extend(["-c".to_owned(), format!("core.sshCommand={no_ssh}")]);
-            v.extend(at.iter().chain(args).map(|&a| a.to_owned()));
-            v
-        };
+        let git = |at: &[&str], args: &[&str]| pinned_git((git, env), at, args);
         let bounded = |unit, argv| Step {
             limit_secs: Some(HAND_OFF_SECS),
             ..step(Stage::Run, unit, argv)
@@ -737,6 +722,22 @@ pub fn github_push_url(repo: &str) -> Option<String> {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
     };
     (part(owner) && part(name)).then(|| format!("git@github.com:{owner}/{name}.git"))
+}
+
+fn pinned_git((git, env): (&str, &str), at: &[&str], args: &[&str]) -> Vec<String> {
+    let no_ssh = Path::new(env).with_file_name("false").display().to_string();
+    let mut v: Vec<String> = [env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"]
+        .iter()
+        .map(|&a| a.to_owned())
+        .collect();
+    v.push(format!("GIT_SSH_COMMAND={no_ssh}"));
+    v.push(git.to_owned());
+    for pin in HAND_OFF_PINS {
+        v.extend(["-c".to_owned(), pin.to_owned()]);
+    }
+    v.extend(["-c".to_owned(), format!("core.sshCommand={no_ssh}")]);
+    v.extend(at.iter().chain(args).map(|&a| a.to_owned()));
+    v
 }
 
 /// The commit `ls_remote`, the output of [`Manifest::pushed_check`], shows for `branch`; `None` when it shows none.
@@ -1574,6 +1575,13 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn a_verdict_that_did_not_pass_or_a_foreign_patch_is_no_hand_off() {
+        let m = checked();
+        let ws = m.workspace("/home/u").unwrap();
+        let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
         for status in ["failed", "invalid", "error"] {
             assert!(
                 matches!(
