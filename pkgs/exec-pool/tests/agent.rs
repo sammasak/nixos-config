@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use exec_pool::agent::{
-    AGENT_SOCKET, Error, PREFIX, SESSION_WAIT, Turn, argv, branch, outcome, session_argv,
-    transcript_probe, turn_input,
+    AGENT_SOCKET, Error, OFFLOAD_LIST_MAX, OFFLOAD_TEXT_BYTES, OffloadStatus, PI_CHECK_MODEL,
+    PI_CHECK_PREFIX, PREFIX, RunEnd, SESSION_WAIT, Turn, argv, branch, codex_session_argv, offload,
+    outcome, session_argv, settled_offload, transcript_probe, turn_input,
 };
 use exec_pool::{Agent, Outcome, TaskSpec};
 use serde_json::json;
@@ -145,30 +146,62 @@ fn a_malformed_agent_argv_is_refused() {
 fn claude_outcome_follows_its_result_not_its_subtype() {
     let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
     let err = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}"#;
-    assert_eq!(outcome(Agent::Claude, Some(0), ok), Outcome::Succeeded);
+    assert_eq!(outcome(Agent::Claude, Some(0), ok, ""), Outcome::Succeeded);
     assert_eq!(
-        outcome(Agent::Claude, Some(1), &format!("{err}\n\n")),
+        outcome(Agent::Claude, Some(1), &format!("{err}\n\n"), ""),
         Outcome::Failed
     );
 }
 
 #[test]
 fn an_unknown_result_needs_review() {
-    assert_eq!(outcome(Agent::Claude, Some(0), ""), Outcome::NeedsReview);
     assert_eq!(
-        outcome(Agent::Claude, Some(1), "panic: oom"),
+        outcome(Agent::Claude, Some(0), "", ""),
+        Outcome::NeedsReview
+    );
+    assert_eq!(
+        outcome(Agent::Claude, Some(1), "panic: oom", ""),
         Outcome::NeedsReview
     );
     for agent in [Agent::None, Agent::Claude, Agent::Codex, Agent::Pi] {
-        assert_eq!(outcome(agent, None, ""), Outcome::NeedsReview);
+        assert_eq!(outcome(agent, None, "", ""), Outcome::NeedsReview);
     }
 }
 
 #[test]
 fn other_agents_follow_the_exit_code() {
-    assert_eq!(outcome(Agent::Codex, Some(0), ""), Outcome::Succeeded);
-    assert_eq!(outcome(Agent::Pi, Some(1), ""), Outcome::Failed);
-    assert_eq!(outcome(Agent::None, Some(127), ""), Outcome::Failed);
+    assert_eq!(outcome(Agent::Codex, Some(0), "", ""), Outcome::Succeeded);
+    assert_eq!(outcome(Agent::Pi, Some(1), "", ""), Outcome::Failed);
+    assert_eq!(outcome(Agent::None, Some(127), "", ""), Outcome::Failed);
+}
+
+#[test]
+fn a_run_that_met_a_provider_limit_failed_whatever_its_exit() {
+    let limit = r#"{"is_error":true,"result":"Claude AI usage limit reached|1796637600"}"#;
+    assert_eq!(outcome(Agent::Claude, Some(0), limit, ""), Outcome::Failed);
+    assert_eq!(
+        outcome(
+            Agent::Codex,
+            Some(0),
+            "done",
+            "ERROR: You've hit your usage limit."
+        ),
+        Outcome::Failed
+    );
+    assert_eq!(
+        outcome(Agent::Pi, Some(0), "Error: 429 Too Many Requests", ""),
+        Outcome::Failed
+    );
+    assert_eq!(
+        outcome(
+            Agent::Pi,
+            Some(0),
+            "Fixed the error handler for HTTP 429 responses.",
+            ""
+        ),
+        Outcome::Succeeded,
+        "prose about a 429 is no limit"
+    );
 }
 
 const UUID: &str = "a3a7c578-9125-8a32-a933-73a095d4a27b";
@@ -329,6 +362,93 @@ fn a_session_is_claude_only_with_a_uuid_and_some_input() {
 }
 
 #[test]
+fn standalone_codex_interactive_start_and_resume_use_the_native_uuid_only() {
+    let t = task("codex", &["prompt sent by Herdr", "gpt-6-luna"]);
+    let start = codex_session_argv(&t, None, TOOLS).unwrap();
+    assert_eq!(
+        start,
+        [
+            "/dtach",
+            "-N",
+            AGENT_SOCKET,
+            "/env",
+            "TERM=xterm-256color",
+            "HERDR_AUTOATTACH_DISABLED=1",
+            "CODEX_HOME=/session/cur/home/.exec-pool-codex",
+            "fish",
+            "-c",
+            "codex $argv",
+            "--",
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--model",
+            "gpt-6-luna",
+        ]
+    );
+    assert!(!start.iter().any(|arg| arg == "prompt sent by Herdr"));
+
+    let resume = codex_session_argv(&t, Some(UUID), TOOLS).unwrap();
+    assert_eq!(
+        resume,
+        [
+            "/dtach",
+            "-N",
+            AGENT_SOCKET,
+            "/env",
+            "TERM=xterm-256color",
+            "HERDR_AUTOATTACH_DISABLED=1",
+            "CODEX_HOME=/session/cur/home/.exec-pool-codex",
+            "fish",
+            "-c",
+            "codex $argv",
+            "--",
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--model",
+            "gpt-6-luna",
+            "resume",
+            UUID,
+        ]
+    );
+    assert!(
+        !resume
+            .iter()
+            .any(|arg| arg == "--last" || arg == "prompt sent by Herdr")
+    );
+}
+
+#[test]
+fn standalone_codex_session_rejects_bad_agent_model_and_native_uuid() {
+    let codex = task("codex", &["go"]);
+    let other = task("claude", &["go"]);
+    assert_eq!(
+        codex_session_argv(&other, None, TOOLS),
+        Err(Error::NoSession(Agent::Claude))
+    );
+    for bad in [
+        "",
+        "not-a-uuid",
+        "A3A7C578-9125-8A32-A933-73A095D4A27B",
+        UUID.trim_end_matches('b'),
+    ] {
+        assert_eq!(
+            codex_session_argv(&codex, Some(bad), TOOLS),
+            Err(Error::SessionId(bad.to_owned()))
+        );
+    }
+    assert_eq!(
+        codex_session_argv(&task("codex", &["go", "--model"]), None, TOOLS),
+        Err(Error::Model("--model".to_owned()))
+    );
+    assert_eq!(
+        codex_session_argv(&task("codex", &[""]), None, TOOLS),
+        Err(Error::Argv(Agent::Codex))
+    );
+}
+
+#[test]
 fn the_probe_looks_for_the_transcript_by_the_session_id_only() {
     assert_eq!(
         transcript_probe("/find", "/session/cur/home", UUID),
@@ -346,5 +466,199 @@ fn the_probe_looks_for_the_transcript_by_the_session_id_only() {
             "-print",
             "-quit"
         ]
+    );
+}
+
+fn checked(agent: &str, args: &[&str]) -> Result<TaskSpec, exec_pool::Error> {
+    let v = json!({
+        "schema_version": 1,
+        "id": "t-655",
+        "idempotency_key": "issue-655",
+        "source": { "repo": "sammasak/nixos-config", "rev": "55b0086" },
+        "command": { "agent": agent, "argv": args, "workdir": ".",
+                     "check": { "cmd": "cargo test -p x", "rounds": 4, "timeout_secs": 600 } },
+        "capabilities": [],
+        "resource_class": "small",
+        "credential_class": "claude",
+        "retry": { "max_attempts": 1 }
+    });
+    TaskSpec::parse(&v.to_string(), &BTreeSet::new())
+}
+
+#[test]
+fn a_pi_task_with_a_check_runs_pi_offload_on_the_local_route() {
+    let t = checked("pi", &["-fix the lint"]).unwrap();
+    let got = argv(&t).unwrap();
+    let task_text = format!(
+        "{}-fix the lint",
+        PI_CHECK_PREFIX.replace("{branch}", "pool/t-655")
+    );
+    assert_eq!(
+        got,
+        [
+            "pi-offload",
+            "--class",
+            "other",
+            "--via",
+            "exec-pool",
+            "--repo",
+            ".",
+            "--model",
+            PI_CHECK_MODEL,
+            "--rounds",
+            "4",
+            "--check-timeout",
+            "600",
+            "--check",
+            "cargo test -p x",
+            "--task",
+            &task_text,
+        ]
+    );
+    assert_eq!(PI_CHECK_MODEL, "homelab/local");
+    assert!(task_text.contains("Do not commit, push"), "{task_text}");
+    for model in ["homelab/best", "-x"] {
+        assert!(
+            matches!(
+                checked("pi", &["go", model]),
+                Err(exec_pool::Error::Check(_))
+            ),
+            "a check names no model: {model}"
+        );
+    }
+    let mut two = t.clone();
+    two.command.argv.push("homelab/best".to_owned());
+    assert_eq!(
+        argv(&two),
+        Err(Error::Argv(Agent::Pi)),
+        "unvalidated, still no model"
+    );
+    let mut nested = t;
+    nested.command.workdir = "crates/x".to_owned().try_into().unwrap();
+    let got = argv(&nested).unwrap();
+    assert_eq!(got[got.len() - 2..], ["--project", "crates/x"]);
+}
+
+#[test]
+fn a_check_on_any_agent_but_pi_is_refused() {
+    for agent in ["claude", "codex", "none"] {
+        assert!(
+            matches!(
+                checked(agent, &["go"]),
+                Err(exec_pool::Error::CheckAgent(_))
+            ),
+            "{agent}"
+        );
+    }
+}
+
+#[test]
+fn pi_offload_s_verdict_is_read_bounded_and_names_why_it_failed() {
+    let check = exec_pool::Check {
+        cmd: "true".to_owned(),
+        rounds: 3,
+        timeout_secs: 60,
+    };
+    let line = |status: &str, rounds: u32, summary: &str| {
+        format!(
+            "noise\n{}\n",
+            json!({ "status": status, "rounds": rounds, "pi_tokens": 10, "served_models": ["qwen"],
+                    "models": ["homelab/local"], "summary": summary, "patch": "/h/p", "extra": 1 })
+        )
+    };
+    let passed = offload(&check, &line("passed", 1, "done")).unwrap();
+    assert_eq!(passed.status, OffloadStatus::Passed);
+    assert_eq!(passed.reason, None);
+    assert_eq!(passed.served_models, ["qwen"]);
+    assert_eq!(passed.patch.as_deref(), Some("/h/p"));
+    let cases = [
+        ("failed", 1, "HTTP 429 rate limited", "rate limited"),
+        ("failed", 3, "test x failed", "after all 3 rounds"),
+        ("failed", 2, "timeout", "round 2 of 3"),
+        ("invalid", 1, "", "no change"),
+        ("error", 0, "", "internal error"),
+    ];
+    for (status, rounds, summary, want) in cases {
+        let o = offload(&check, &line(status, rounds, summary)).unwrap();
+        let reason = o.reason.unwrap();
+        assert!(reason.contains(want), "{status} {rounds}: {reason}");
+    }
+    let digits = offload(&check, &line("failed", 3, "4290 tests ran, 1 failed")).unwrap();
+    assert!(
+        digits.reason.unwrap().contains("after all 3 rounds"),
+        "429 is a number of its own"
+    );
+    let long = format!("{} HTTP 429", "x".repeat(400));
+    let late = offload(&check, &line("failed", 1, &long)).unwrap();
+    assert!(
+        late.reason.unwrap().starts_with("rate limited"),
+        "read before the summary is cut"
+    );
+    assert_eq!(
+        offload(&check, &format!("{}trailing\n", line("passed", 1, "done"))),
+        None,
+        "the verdict is the last line or none"
+    );
+    assert_eq!(offload(&check, ""), None);
+    assert_eq!(offload(&check, "{\"status\":\"maybe\"}\n"), None);
+    assert_eq!(offload(&check, "[1]\n"), None);
+    let many: Vec<String> = (0..40)
+        .map(|i| format!("m{i}\n{}", "é".repeat(400)))
+        .collect();
+    let big = json!({ "status": "failed", "rounds": 1, "served_models": many, "summary": "é".repeat(400) });
+    let o = offload(&check, &big.to_string()).unwrap();
+    assert_eq!(o.served_models.len(), OFFLOAD_LIST_MAX);
+    assert!(
+        o.served_models
+            .iter()
+            .all(|m| m.len() <= OFFLOAD_TEXT_BYTES && !m.contains('\n'))
+    );
+    assert!(o.summary.len() <= OFFLOAD_TEXT_BYTES);
+}
+
+#[test]
+fn a_check_task_s_result_names_why_it_did_not_succeed() {
+    let check = exec_pool::Check {
+        cmd: "true".to_owned(),
+        rounds: 2,
+        timeout_secs: 60,
+    };
+    let passed = json!({ "status": "passed", "rounds": 1, "served_models": ["qwen"] }).to_string();
+    let kept = settled_offload(&check, &passed, true, RunEnd::Exit(Some(0)));
+    assert_eq!((kept.status, kept.reason), (OffloadStatus::Passed, None));
+    let refused = settled_offload(&check, &passed, false, RunEnd::Exit(Some(1)));
+    assert_eq!(refused.status, OffloadStatus::Passed);
+    assert!(
+        refused.reason.unwrap().contains("did not succeed (exit 1)"),
+        "a passed check whose hand-off failed names it"
+    );
+    let silent = settled_offload(&check, "Traceback\n", false, RunEnd::Exit(Some(64)));
+    assert_eq!(silent.status, OffloadStatus::Error);
+    assert!(
+        silent
+            .reason
+            .unwrap()
+            .contains("no verdict as its last line (exit 64)")
+    );
+    let killed = settled_offload(&check, "", false, RunEnd::Exit(None));
+    assert!(killed.reason.unwrap().contains("(exit none)"));
+    for (end, named) in [
+        (RunEnd::TimedOut, "(stopped at the slot's run timeout)"),
+        (RunEnd::Cancelled, "(cancelled)"),
+        (RunEnd::Drained, "(stopped as its host drained)"),
+    ] {
+        let stopped = settled_offload(&check, "", false, end);
+        assert_eq!(stopped.status, OffloadStatus::Error);
+        let reason = stopped.reason.unwrap();
+        assert!(
+            reason.contains(named),
+            "a run the slot stopped says how: {reason}"
+        );
+    }
+    let cut = settled_offload(&check, &passed, false, RunEnd::TimedOut);
+    assert!(
+        cut.reason
+            .unwrap()
+            .contains("did not succeed (stopped at the slot's run timeout)")
     );
 }

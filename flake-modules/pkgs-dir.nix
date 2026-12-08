@@ -18,6 +18,7 @@
           llm-gateway = pkgs.llmGateway;
           nix-audit = pkgs.nixAudit;
           herman-web = pkgs.hermanWeb;
+          pi-offload = pkgs.piOffload;
         };
       called = lib.genAttrs (lib.filter (d: builtins.pathExists ../pkgs/${d}/package.nix) dirs) (
         d: pkgs.callPackage ../pkgs/${d}/package.nix { }

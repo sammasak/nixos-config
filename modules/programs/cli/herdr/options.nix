@@ -58,7 +58,7 @@ in
       interval = mkOption {
         type = types.strMatching "(1[5-9]|2[0-9]|30)min";
         default = "20min";
-        description = "Pause between two `coord:changed` runs (systemd `OnUnitInactiveSec`), 15min to 30min; one run costs about 0.6 s and 80 MB and no model call.";
+        description = "Pause between two `coord:changed` runs (systemd `OnUnitInactiveSec`), 15min to 30min; one run makes no model call: `coord:changed` costs about 0.6 s and 80 MB, plus the approved-issue dispatch (one search, one read per newly approved issue, at most five `pool:start` evaluations, bounded to 10 min).";
       };
       wakeMaxPerHour = mkOption {
         type = types.ints.positive;
@@ -96,6 +96,18 @@ in
         );
         default = null;
         description = "URL of the issue comment quoting the owner's decision that `mayApprove` rests on (skills `coordinator.approvalDecision`).";
+      };
+      mayDeploy = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Owner switch: `coordinator-act deploy:host` from the interactive Coordinator also runs a chat-order issue the Coordinator opened (a `gh:issue` done line in its audit log, `needs-live`, the owner's line under `Owner order (chat, <RFC 3339>):`) without `approved`; never from the wake-up unit. Needs `deployDecision`.";
+      };
+      deployDecision = mkOption {
+        type = types.nullOr (
+          types.strMatching "https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*"
+        );
+        default = null;
+        description = "URL of the issue comment quoting the owner's decision that `mayDeploy` rests on; the result comment of every chat-order deploy cites it.";
       };
       panes = mkOption {
         type = types.listOf types.str;

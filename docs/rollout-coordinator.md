@@ -35,6 +35,41 @@ counted from session starts in `changed/sessions.log`), does the service start o
 pool sessions (`pool:start`, `pool:send`, `pool:submit`), never to a Herdr pane; the pool acts' label gate stays the
 authority for every dispatch (docs/records/execution-pool-contract.md#how-work-is-dispatched).
 
+### Approved issues dispatch without a session (#1237)
+
+Every tick, before `coord:changed` and whatever the quiet hours or the session budget, the service starts the pool
+session of each newly approved issue that has none, with no model call, in at most 10 min. One `gh` search finds the
+owner's own open issues (`author:` the owner) labelled `approved`, not `blocked`, `needs-decision` or `needs-live`, and
+updated since `changed/dispatch.since`, the time the dispatcher first ran, latest updated first (50 read; a larger total
+is logged); PRs are skipped. An issue is started only when all hold:
+
+- the audit log holds no `pool:start` attempt for its key `coord:OWNER/REPO#N` whose outcome is `done`,
+  `outcome_unknown` or `interrupted` (no outcome line), the rule `coord:brief` counts sessions by: such a key is never
+  submitted again (`pool:status` and the Coordinator take it from there);
+- it was refused fewer than three times with a final refusal (`authorization_missing`, `not_delegated`, `owner_hold`,
+  `invalid_input`, `pool_refused`), which the dispatcher counts in `changed/dispatch.failures` (a refusal of the label
+  gate writes no audit line). A transient one (`busy` or a devenv failure before the attempt, `pool_unavailable` or
+  `capability_unoffered` after it, nothing queued) is retried next tick and not counted. The third final refusal
+  appends a `dispatch ... approved with no session` line to
+  `changed/pending.txt`, which starts a Coordinator session like any kept line; delete the key's lines from the
+  failures file to let the dispatcher try it again;
+- one GraphQL read of the issue shows its last `approved` label event no older than `dispatch.since` (issues approved
+  before it stay with the Coordinator as before; delete the file to move the cutoff to the next tick), the issue open,
+  written by the owner, `approved` and without a hold (search results lag), and its text not edited after that approval
+  (re-approving it lifts that; the first tick that finds such an edit appends one pending line for it, as above);
+- fewer than five starts were made this tick (the rest wait for the next).
+
+It then runs `coordinator-act pool:start` with `authorized_by` the issue and `approved`, the repository's
+default-branch head as `rev`, workdir `.` and a fixed first prompt: the title and text inside a data block (the text
+cut to keep the prompt within 8000 bytes, with the issue's link) and the rules of ROLE.md's step 7, the reviewer line
+naming the session id the key gives. The skills label gate stays the authority. It sets no `model` or `requires`: an
+issue that needs a particular host or a heavy build is placed on any slot, whose session comments the blocker and
+stops. A failed search, issue or head read, an input it cannot build, or an audit log that is not JSON lines starts
+nothing, and the tick goes on. The 10 min bound is checked between issues, so one slow issue can run past it and
+leave the Coordinator session that follows in the same run less of the unit's 30 min. Each start is one journal line with its outcome or refusal (`dispatch:
+coord:OWNER/REPO#N at <rev>: pool:start exited <rc>: ...`). `needs-live` issues and follow-ups to parked sessions
+(`pool:send`) still need a Coordinator turn.
+
 The session runs `--permission-mode dontAsk`: anything outside its allow list is refused, not asked. The allow list is
 pinned word for word by `scripts/test-coordinator-wiring.py`:
 
@@ -52,7 +87,10 @@ more is reported as ready to merge, and the interactive coordinator session merg
 ## Approved deploys (`deploy:host`)
 
 `coordinator-act deploy:host '{"issue":N,"host":HOST,"sha":SHA}'` runs `deploy-approved start`, which exists only in
-`coordinator-act`'s closure, so only on the coordinator host (lenovo), where `just deploy` works. No pool slot gets it, the
+`coordinator-act`'s closure, so only on the coordinator host (lenovo), where `just deploy` works. `coordinator-act` is on
+the wake-up script's PATH and, for the interactive Coordinator, in the user profile; the wake-up script exports
+`COORDINATOR_WAKE=1`, which the session cannot unset (no shell beyond its allow list). `sha` may be omitted: `run` then
+takes the sha it would require (below) and names it in its comment. No pool slot gets it, the
 deploy key or a route: a slot's capabilities are an enum without `deploy`, so `pool:start` with `requires: ["deploy"]` is
 refused as `capability_unoffered`. It writes no coordinator audit line: its record is the issue comment. `HOST` is a flake attribute, `SHA` 40 lower-case hex, `N` an issue of the owner's
 `nixos-config`; any other key or shape is refused (exit 3).
@@ -85,6 +123,27 @@ the target does not answer ssh (asleep: never woken), or an `exec-pool-exec@*` u
 Otherwise it checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset, bounded to 8 h, or on a
 windowed host to 15 min before its power-off; it writes the done record on success.
 
+### Chat orders (`mayDeploy`)
+
+`sam.herdr.coordinatorWakeup.mayDeploy` (default `false`, in lenovo's config only) is the owner's switch for a deploy
+ordered in the interactive chat. It needs `deployDecision`, the URL of the owner's decision comment (evaluation fails
+without it); both are baked into `deploy-approved`'s closure, so no session can set them. With it on, an issue without
+`approved` whose body has a line starting `Owner order (chat, <RFC 3339 time>):` is a chat-order issue and needs,
+instead of the label and the 👍:
+
+- the switch on (otherwise refused as `not_switched`, naming the switch) and no `COORDINATOR_WAKE` (the wake-up script
+  exports it before its session, which takes no orders; the marker is passed to `run` too);
+- a `gh:issue` act with outcome `done` for this repository and number in `~/.local/state/coordinator/audit.jsonl` (the
+  coordinator opened it; a missing or unreadable log refuses), a body never edited since, opened at most 24 h ago;
+- `needs-live`, no `blocked` or `needs-decision`, the owner's account as author and `HOST` on its `deploy-hosts:` line.
+
+`SHA` must then be the `origin/main` head `run` fetched. Every other check, the one deploy per host per issue and the
+rollback are as above, and the result comment cites `deployDecision`. Residual risk: the issue the coordinator opens is the
+authorization, so a line injected into the interactive session as the owner's would deploy merged main to a named host,
+inside those checks. The audit line shows where the issue came from; it is not authentication: any process of the
+user on lenovo can append to the log and holds the same `gh` token (as it could add `approved` and a 👍). Withdraw it with `mayDeploy = false` plus a switch of lenovo; until then
+`systemctl --user stop 'deploy-approved-*'` stops a running one.
+
 Every `run` ends in one comment on the issue: the result with the deploy and post-deploy check lines (the log tail too
 on a failure) and the log's path, a refusal with its reason, or, for any other exit (a failed fetch or evaluation, a
 stop or `TERM`), the stage it ended in and that whether it activated is unknown if that stage was the deploy. A stop gets 300 s (`TimeoutStopSec`) to post it. Only a
@@ -95,7 +154,8 @@ it, but anything writing as the owner can change labels back, and only the react
 ## Owner skills config
 
 The owner's skills config for the host is `sam.herdr.coordinatorWakeup` (`mayApprove`, `approvalDecision`, `panes`,
-`interactiveQuietSeconds`, `poolHost`, required). `mayApprove` requires `approvalDecision`, the URL of a comment on one of the owner's own
+`interactiveQuietSeconds`, `poolHost`, required; `mayDeploy` and `deployDecision` are `deploy-approved`'s alone, see
+[Chat orders](#chat-orders-maydeploy)). `mayApprove` requires `approvalDecision`, the URL of a comment on one of the owner's own
 issues quoting the decision. The timer and the devenv wrappers append the config to every devenv call as fixed
 `--option` flags (`coordinator.mayApprove`, `.approvalDecision`, `.panes`, `.interactiveQuietSeconds`, `.poolCommand`); the caller
 passes none, so a session can neither widen the delegation nor drop the pane rule. Home Manager also renders

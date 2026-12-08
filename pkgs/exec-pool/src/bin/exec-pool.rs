@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use exec_pool::queue::{QueueError, Store};
 use exec_pool::ship::ledger::{Mode, ShipEventRow, ShipStage, ShipTask};
-use exec_pool::{Agent, Command, Pins, RelPath, RetryPolicy, SchemaVersion, Source, TaskSpec};
+use exec_pool::{
+    Agent, Check, Command, Pins, RelPath, RetryPolicy, SchemaVersion, Source, TaskSpec,
+};
 use exec_pool::{pane, wake};
 use jiff::ZonedDateTime;
 use serde_json::{Value, json};
@@ -25,15 +27,25 @@ const REPOS: &str = "/etc/exec-pool/repos";
 const USAGE: &str = "usage: exec-pool COMMAND
   submit --agent claude|codex|pi --repo URL --rev REV --workdir PATH --prompt TEXT|--prompt-file FILE [--model M]
         [--key K] [--priority N] [--requires NAME]... [--quota-file FILE]
+        [--check CMD [--rounds N] [--check-timeout S]]
         prints the task id. The checkout of REV at URL is cloned into the slot and the agent runs in PATH, relative
         to it, and is refused unless it is in the pool's repository list (homelab.execPool.repos, /etc/exec-pool/repos). FILE - reads the prompt from stdin, which no shell re-splits (an ssh command line). K is the idempotency key, by default derived from the rest: the same submission again is the same
         task, so give a new --key to run it once more. N, -100 to 100 (0), orders the claim: higher first, and a
         queued task gains one for every 10 minutes it waits, so a low one still runs; a running task is never stopped
         for another. The same key again keeps the priority it was first given. Each --requires NAME is a capability
-        the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, and host-HOST for the slot's host); a task no slot seen in
-        the last 4 days offers them to, with its agent, is refused, naming the capability.
-  start             submit's flags, claude only: starts a session, whose first turn runs the prompt and parks it
-                    waiting; prints its id
+        the slot must offer (homelab.execPool.capabilities: github, monitoring, always-on, host-HOST for the
+        slot's host, and paddock once asus offers it, #1221); a task no slot seen in the last 4 days offers them to,
+        with its agent, is refused, naming the capability. A sammasak/paddock task requires paddock unless --no-gpu
+        says it needs no GPU host (refused on any other repository): asus's slots offer it (claude in the reserved
+        Paddock slot, pi in the Pi slot), and such a task queues while asus is off, if asus was seen in the last 4
+        days, waking nothing. --check, pi only and with no
+        --model: the slot runs pi-offload's loop on homelab/local instead of pi -p, up to N rounds (3, at most 8) with CMD run
+        after each under S seconds (900, at most 3600); a passed run's patch is committed on pool/<task id> and pushed,
+        and the result keeps pi-offload's status, rounds, pi_tokens, served_models and why a run that did not pass
+        failed. A failed run is not retried.
+  start             submit's flags, claude|codex: starts a session, whose first turn runs the prompt and parks it
+                    waiting; prints its id. A codex session requires codex-sessions, which only the slots of a host
+                    with homelab.execPool.codexSessions offer
   send ID [--at HH:MM|RFC3339] --prompt TEXT|--prompt-file FILE
                     the session's next turn runs TEXT: a waiting session (or one in needs_review, which this resumes)
                     is queued for it, a running one takes it once its turn ends. With --at, a timer: TEXT is delivered
@@ -99,7 +111,7 @@ const ATTACH_PROMPT: &str = "The owner opened this session in its pane to work w
 are, then wait for their input.";
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(600);
 /// Flags that take no value.
-const SWITCHES: [&str; 5] = ["follow", "merged", "exceptions", "all", "off"];
+const SWITCHES: [&str; 6] = ["follow", "merged", "exceptions", "all", "off", "no-gpu"];
 /// Flags that may be given more than once, each value kept.
 const REPEATED: [&str; 1] = ["requires"];
 /// How often `logs -f` reads the queue.
@@ -225,7 +237,11 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "key",
             "priority",
             "requires",
+            "no-gpu",
             "quota-file",
+            "check",
+            "rounds",
+            "check-timeout",
         ],
         0,
     )?;
@@ -236,9 +252,9 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
                 "--agent {agent_name:?} is not claude, codex or pi"
             )));
         }
-        Ok(Agent::Codex | Agent::Pi) if session => {
+        Ok(Agent::Pi) if session => {
             return Err(Fail::Usage(format!(
-                "--agent {agent_name:?}: a session is claude only"
+                "--agent {agent_name:?}: a session supports claude or codex"
             )));
         }
         Ok(a) => a,
@@ -252,21 +268,17 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "--quota-file requires an explicit --model".to_owned(),
         ));
     }
-    let requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
-    if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
-        return Err(Fail::Usage(format!(
-            "--requires {bad:?} is not a capability name (a-z, 0-9 and -, from a letter, at most 32)"
-        )));
-    }
-    if requires.len() > MAX_REQUIRES {
-        return Err(Fail::Usage(format!("at most {MAX_REQUIRES} --requires")));
-    }
-    // a task with no requirement keeps the key it had before --requires
-    let identity = if requires.is_empty() {
+    let requires = requires(args, repo, session && agent == Agent::Codex)?;
+    let check = check(args)?;
+    // a task with no requirement keeps the key it had before --requires, and one with no check before --check
+    let mut identity = if requires.is_empty() {
         json!([agent, repo, rev, workdir, prompt, model])
     } else {
         json!([agent, repo, rev, workdir, prompt, model, requires])
     };
+    if let (Some(c), Value::Array(items)) = (&check, &mut identity) {
+        items.push(json!(["check", c]));
+    }
     let key = task_key(args, identity, quota.as_ref(), session);
     let task = TaskSpec {
         schema_version: SchemaVersion::CURRENT,
@@ -284,6 +296,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
                 .collect(),
             workdir: RelPath::try_from(workdir.to_owned())
                 .map_err(|e| Fail::Usage(format!("--workdir: {e}")))?,
+            check,
         },
         capabilities: requires,
         resource_class: "small".to_owned(),
@@ -297,6 +310,58 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
         .map_err(|e| Fail::Usage(e.to_string()))?;
     exec_pool::agent::argv(&task).map_err(|e| Fail::Usage(e.to_string()))?;
     Ok(task)
+}
+
+fn requires(args: &Args, repo: &str, codex_session: bool) -> Result<BTreeSet<String>, Fail> {
+    let mut requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
+    let no_gpu = args.opt("no-gpu").is_some();
+    if no_gpu && !is_paddock_repo(repo) {
+        return Err(Fail::Usage(format!(
+            "--no-gpu is for {PADDOCK_OWNER}/{PADDOCK_NAME} tasks only"
+        )));
+    }
+    let implicit =
+        is_paddock_repo(repo) && !no_gpu && requires.insert(PADDOCK_CAPABILITY.to_owned());
+    if codex_session {
+        requires.insert(CODEX_SESSIONS.to_owned());
+    }
+    if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
+        return Err(Fail::Usage(format!(
+            "--requires {bad:?} is not a capability name (a-z, 0-9 and -, from a letter, at most 32)"
+        )));
+    }
+    if requires.len() > MAX_REQUIRES {
+        return Err(Fail::Usage(if implicit {
+            format!(
+                "at most {MAX_REQUIRES} --requires, {PADDOCK_CAPABILITY} included: a {PADDOCK_OWNER}/{PADDOCK_NAME} task requires it unless --no-gpu"
+            )
+        } else {
+            format!("at most {MAX_REQUIRES} --requires")
+        }));
+    }
+    Ok(requires)
+}
+
+fn check(args: &Args) -> Result<Option<Check>, Fail> {
+    let Some(cmd) = args.opt("check") else {
+        return ["rounds", "check-timeout"]
+            .iter()
+            .find(|f| args.opt(f).is_some())
+            .map_or(Ok(None), |f| {
+                Err(Fail::Usage(format!("--{f} needs --check")))
+            });
+    };
+    let number = |flag: &str, default: u32| {
+        args.opt(flag).map_or(Ok(default), |n| {
+            n.parse::<u32>()
+                .map_err(|_| Fail::Usage(format!("--{flag} must be a number")))
+        })
+    };
+    Ok(Some(Check {
+        cmd: cmd.to_owned(),
+        rounds: number("rounds", Check::DEFAULT_ROUNDS)?,
+        timeout_secs: number("check-timeout", Check::DEFAULT_TIMEOUT_SECS)?,
+    }))
 }
 
 fn task_key(
@@ -341,6 +406,35 @@ fn task_quota(args: &Args) -> Result<Option<exec_pool::quota::TaskQuota>, Fail> 
 
 /// What `submit_task` takes (`0028_requires.up.sql`): at most 8 names of `[a-z][a-z0-9-]{0,31}`.
 const MAX_REQUIRES: usize = 8;
+const PADDOCK_CAPABILITY: &str = "paddock";
+const CODEX_SESSIONS: &str = "codex-sessions";
+const PADDOCK_OWNER: &str = "sammasak";
+const PADDOCK_NAME: &str = "paddock";
+
+fn is_paddock_repo(url: &str) -> bool {
+    github_repo(url).is_some_and(|(owner, name)| {
+        owner.eq_ignore_ascii_case(PADDOCK_OWNER) && name.eq_ignore_ascii_case(PADDOCK_NAME)
+    })
+}
+
+fn queue_fail(task: &TaskSpec, e: QueueError) -> Fail {
+    match e {
+        QueueError::Unoffered(m) if task.capabilities.contains(CODEX_SESSIONS) => {
+            Fail::Refused(format!(
+                "{m}; a codex session requires {CODEX_SESSIONS}, which only the slots of a host with homelab.execPool.codexSessions offer"
+            ))
+        }
+        QueueError::Unoffered(m)
+            if is_paddock_repo(&task.source.repo)
+                && task.capabilities.contains(PADDOCK_CAPABILITY) =>
+        {
+            Fail::Refused(format!(
+                "{m}; a {PADDOCK_OWNER}/{PADDOCK_NAME} task requires {PADDOCK_CAPABILITY}, which only asus's pool slots offer, unless --no-gpu says it needs no GPU host"
+            ))
+        }
+        e => Fail::Queue(e),
+    }
+}
 
 fn capability_name(name: &str) -> bool {
     name.len() <= 32
@@ -380,11 +474,12 @@ fn submit(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
             .filter(|n| (-100..=100).contains(n))
             .ok_or_else(|| Fail::Usage("--priority must be -100 to 100".to_owned()))
     })?;
-    let (id, duplicate) = if cmd == "start" {
-        store.start_session(&task, priority)?
+    let queued = if cmd == "start" {
+        store.start_session(&task, priority)
     } else {
-        store.submit_task(&task, priority)?
+        store.submit_task(&task, priority)
     };
+    let (id, duplicate) = queued.map_err(|e| queue_fail(&task, e))?;
     if duplicate {
         eprintln!("exec-pool: already submitted under its key; see exec-pool status {id}");
     }
@@ -1552,8 +1647,109 @@ mod tests {
         assert!(spec(&many).unwrap_err().contains("at most 8"));
     }
 
+    fn on_repo(repo: &'static str, extra: &[&'static str]) -> Vec<&'static str> {
+        let mut a = with(extra);
+        let at = a.iter().position(|f| *f == "--repo").unwrap() + 1;
+        a[at] = repo;
+        a
+    }
+
+    fn paddock(extra: &[&'static str]) -> Vec<&'static str> {
+        on_repo("git@github.com:Sammasak/Paddock.git", extra)
+    }
+
     #[test]
-    fn a_session_is_claude_only_and_keyed_apart_from_its_one_shot() {
+    fn a_paddock_task_or_session_requires_paddock() {
+        let want = BTreeSet::from(["paddock".to_owned()]);
+        assert_eq!(spec(&paddock(&[])).unwrap().capabilities, want);
+        let session = task_spec("start", &args(&paddock(&[]))).ok();
+        assert_eq!(session.map(|s| s.capabilities), Some(want));
+    }
+
+    #[test]
+    fn the_implicit_paddock_requirement_keys_like_the_explicit_one() {
+        assert_eq!(
+            spec(&paddock(&["--requires", "paddock"]))
+                .unwrap()
+                .idempotency_key,
+            spec(&paddock(&[])).unwrap().idempotency_key
+        );
+    }
+
+    #[test]
+    fn no_gpu_leaves_paddock_out_and_keeps_the_unconstrained_key() {
+        let anywhere = spec(&paddock(&["--no-gpu"])).unwrap();
+        assert!(anywhere.capabilities.is_empty());
+        assert_ne!(
+            anywhere.idempotency_key,
+            spec(&paddock(&[])).unwrap().idempotency_key
+        );
+        assert_eq!(
+            spec(&paddock(&["--no-gpu", "--requires", "github"]))
+                .unwrap()
+                .capabilities,
+            BTreeSet::from(["github".to_owned()])
+        );
+    }
+
+    #[test]
+    fn other_repositories_get_no_paddock_and_refuse_no_gpu() {
+        for other in [
+            "https://github.com/sammasak/paddock-fork",
+            "https://github.com/other/paddock",
+            "/srv/git/paddock",
+        ] {
+            let got = spec(&on_repo(other, &[])).unwrap();
+            assert!(got.capabilities.is_empty(), "{other}");
+        }
+        let got = spec(&with(&["--no-gpu"])).unwrap_err();
+        assert!(got.contains("sammasak/paddock tasks only"), "{got}");
+    }
+
+    #[test]
+    fn an_implicit_ninth_requirement_is_named_in_the_refusal() {
+        let eight: Vec<&str> = paddock(&[])
+            .into_iter()
+            .chain(
+                ["a", "b", "c", "d", "e", "f", "g", "h"]
+                    .iter()
+                    .flat_map(|n| ["--requires", *n]),
+            )
+            .collect();
+        let got = spec(&eight).unwrap_err();
+        assert!(
+            got.contains("at most 8 --requires, paddock included"),
+            "{got}"
+        );
+    }
+
+    #[test]
+    fn a_paddock_task_no_slot_offers_is_refused_naming_no_gpu() {
+        let unoffered = || QueueError::Unoffered("no slot offers capability paddock".to_owned());
+        match queue_fail(&spec(&paddock(&[])).unwrap(), unoffered()) {
+            Fail::Refused(m) => {
+                assert!(m.starts_with("no slot offers capability paddock; "), "{m}");
+                assert!(m.contains("--no-gpu"), "{m}");
+            }
+            _ => panic!("not refused"),
+        }
+        for task in [
+            spec(&BASE).unwrap(),
+            spec(&paddock(&["--no-gpu", "--requires", "github"])).unwrap(),
+        ] {
+            assert!(
+                matches!(
+                    queue_fail(&task, unoffered()),
+                    Fail::Queue(QueueError::Unoffered(_))
+                ),
+                "{}",
+                task.source.repo
+            );
+        }
+    }
+
+    #[test]
+    fn a_session_supports_claude_and_codex_and_is_keyed_apart_from_its_one_shot() {
         let start = |a: &[&str]| task_spec("start", &args(a)).map_err(|_| ());
         let session = start(&BASE).unwrap();
         assert_eq!(session.command, spec(&BASE).unwrap().command);
@@ -1563,8 +1759,46 @@ mod tests {
         );
         let mut codex = BASE.to_vec();
         codex[1] = "codex";
-        assert!(start(&codex).is_err());
+        let codex_session = start(&codex).unwrap();
+        assert_eq!(codex_session.command.agent, Agent::Codex);
+        assert_ne!(
+            codex_session.idempotency_key,
+            spec(&codex).unwrap().idempotency_key
+        );
         assert!(spec(&codex).is_ok());
+        let mut pi = BASE.to_vec();
+        pi[1] = "pi";
+        assert!(start(&pi).is_err());
+    }
+
+    #[test]
+    fn a_codex_session_requires_codex_sessions_and_a_one_shot_codex_task_does_not() {
+        let mut codex = BASE.to_vec();
+        codex[1] = "codex";
+        let session = task_spec("start", &args(&codex)).ok().unwrap();
+        assert_eq!(
+            session.capabilities,
+            BTreeSet::from(["codex-sessions".to_owned()])
+        );
+        assert!(spec(&codex).unwrap().capabilities.is_empty());
+        assert!(
+            task_spec("start", &args(&BASE))
+                .ok()
+                .unwrap()
+                .capabilities
+                .is_empty()
+        );
+        codex.extend(["--requires", "github"]);
+        assert_eq!(
+            task_spec("start", &args(&codex)).ok().unwrap().capabilities,
+            BTreeSet::from(["codex-sessions".to_owned(), "github".to_owned()])
+        );
+        let unoffered =
+            QueueError::Unoffered("no slot offers capability codex-sessions".to_owned());
+        match queue_fail(&session, unoffered) {
+            Fail::Refused(m) => assert!(m.contains("homelab.execPool.codexSessions"), "{m}"),
+            _ => panic!("not refused"),
+        }
     }
 
     #[test]
@@ -1891,6 +2125,162 @@ mod tests {
             let got = spec(&bad).unwrap_err();
             assert!(got.contains(want), "{v:?}: {got}");
             bad[i] = old;
+        }
+    }
+
+    fn pi(extra: &[&'static str]) -> Vec<&'static str> {
+        let mut a = with(extra);
+        a[1] = "pi";
+        a
+    }
+
+    #[test]
+    fn a_check_is_a_pi_task_s_with_pi_offload_s_budget() {
+        let t = spec(&pi(&["--check", "cargo test"])).unwrap();
+        assert_eq!(
+            t.command.check,
+            Some(Check {
+                cmd: "cargo test".to_owned(),
+                rounds: 3,
+                timeout_secs: 900,
+            })
+        );
+        let argv = exec_pool::agent::argv(&t).unwrap().join(" ");
+        for part in [
+            "pi-offload ",
+            " --check cargo test ",
+            " --rounds 3 ",
+            " --check-timeout 900 ",
+            " --model homelab/local ",
+            " --project pkgs/exec-pool",
+        ] {
+            assert!(argv.contains(part), "{part}: {argv}");
+        }
+        let budget = spec(&pi(&[
+            "--check",
+            "cargo test",
+            "--rounds",
+            "8",
+            "--check-timeout",
+            "3600",
+        ]))
+        .unwrap();
+        assert_eq!(
+            budget
+                .command
+                .check
+                .as_ref()
+                .map(|c| (c.rounds, c.timeout_secs)),
+            Some((8, 3600))
+        );
+        let least = spec(&pi(&[
+            "--check",
+            "x",
+            "--rounds",
+            "1",
+            "--check-timeout",
+            "1",
+        ]))
+        .unwrap();
+        assert_eq!(
+            least
+                .command
+                .check
+                .as_ref()
+                .map(|c| (c.rounds, c.timeout_secs)),
+            Some((1, 1))
+        );
+        let plain = spec(&pi(&[])).unwrap();
+        assert_eq!(plain.command.check, None);
+        assert_ne!(
+            t.idempotency_key, plain.idempotency_key,
+            "the check is part of the key"
+        );
+        assert_ne!(budget.idempotency_key, t.idempotency_key);
+        let claude = spec(&BASE).unwrap();
+        assert_eq!(
+            claude.idempotency_key,
+            task_key(
+                &args(&BASE),
+                json!([
+                    Agent::Claude,
+                    "https://github.com/sammasak/nixos-config.git",
+                    "abc123",
+                    "pkgs/exec-pool",
+                    "fix the test",
+                    null
+                ]),
+                None,
+                false
+            ),
+            "a task without a check keeps its key"
+        );
+    }
+
+    #[test]
+    fn a_bad_check_is_refused_before_the_queue_is_asked() {
+        let long = "x".repeat(4097);
+        let long: &'static str = Box::leak(long.into_boxed_str());
+        for (a, want) in [
+            (with(&["--check", "cargo test"]), "a pi task's alone"),
+            (
+                pi(&["--check", "x", "--model", "homelab/best"]),
+                "names no model",
+            ),
+            (
+                {
+                    let mut a = with(&["--check", "cargo test"]);
+                    a[1] = "codex";
+                    a
+                },
+                "a pi task's alone",
+            ),
+            (pi(&["--rounds", "2"]), "--rounds needs --check"),
+            (
+                pi(&["--check-timeout", "60"]),
+                "--check-timeout needs --check",
+            ),
+            (pi(&["--check", ""]), "the command is empty"),
+            (pi(&["--check", "  "]), "the command is empty"),
+            (pi(&["--check", long]), "over 4096 bytes"),
+            (pi(&["--check", "a\0b"]), "NUL"),
+            (
+                pi(&["--check", "x", "--rounds", "0"]),
+                "rounds must be 1 to 8",
+            ),
+            (
+                pi(&["--check", "x", "--rounds", "9"]),
+                "rounds must be 1 to 8",
+            ),
+            (
+                pi(&["--check", "x", "--rounds", "three"]),
+                "--rounds must be a number",
+            ),
+            (
+                pi(&["--check", "x", "--rounds", "-1"]),
+                "--rounds must be a number",
+            ),
+            (
+                pi(&["--check", "x", "--check-timeout", "0"]),
+                "1 to 3600 seconds",
+            ),
+            (
+                pi(&["--check", "x", "--check-timeout", "3601"]),
+                "1 to 3600 seconds",
+            ),
+            (
+                pi(&["--check", "x", "--check-timeout", "1.5"]),
+                "--check-timeout must be a number",
+            ),
+        ] {
+            let got = spec(&a).unwrap_err();
+            assert!(got.contains(want), "{a:?}: {got}");
+        }
+        match task_spec("start", &args(&pi(&["--check", "x"]))) {
+            Err(Fail::Usage(m)) => assert!(m.contains("a session supports claude or codex"), "{m}"),
+            _ => panic!(
+                "no session runs a check: sessions are claude's or codex's, and a check pi's"
+            ),
         }
     }
 

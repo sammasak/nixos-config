@@ -20,6 +20,16 @@ let
   skills = flake.inputs.skills.outPath;
   wakeup = lib.findFirst (p: (p.name or "") == "coordinator-wakeup") null (hm lenovo).home.packages;
   report = lib.findFirst (p: (p.name or "") == "coordinator-report") null (hm lenovo).home.packages;
+  actOf = c: lib.findFirst (p: (p.name or "") == "coordinator-act") null (hm c).home.packages;
+  decision = "https://github.com/sammasak/nixos-config/issues/1227#issuecomment-1";
+  lenovoDeploy = extend "lenovo" [
+    {
+      sam.herdr.coordinatorWakeup = {
+        mayDeploy = true;
+        deployDecision = decision;
+      };
+    }
+  ];
 
   claudeOf = c: {
     inherit (hm c) home-files;
@@ -185,7 +195,12 @@ let
       failing = {
         lenovo = failing lenovo;
         acerWakeup = failing (extend "acer-swift" [ { sam.herdr.coordinatorWakeup.enable = true; } ]);
+        mayDeployAlone = failing (extend "lenovo" [ { sam.herdr.coordinatorWakeup.mayDeploy = true; } ]);
+        lenovoDeploy = failing lenovoDeploy;
       };
+      actOff = (actOf lenovo).outPath or null;
+      actOn = (actOf lenovoDeploy).outPath or null;
+      inherit decision;
     };
 
     # the worker "host" is the guest of a probe instance declared only here (the committed config declares none)
@@ -679,6 +694,85 @@ let
                     where = "/run/resume-wrapped";
                     wantedBy = lib.mkAfter [ "suspend.target" ];
                   }
+                ];
+              }
+            )
+          ]
+        );
+        mountElementWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.mounts = [
+                  (lib.mkIf true {
+                    what = "tmpfs";
+                    where = lib.mkDefault "/run/resume-element";
+                    type = "tmpfs";
+                    requiredBy = [ "hybrid-sleep.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
+        sleepScriptTarget = failing (
+          extend "msi-ms7758" [
+            {
+              environment.etc.resume-renamed = {
+                target = "systemd/system-sleep/resume-renamed";
+                text = "true";
+              };
+            }
+          ]
+        );
+        disabledUnit = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-disabled = {
+                enable = false;
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        splitEnable = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                systemd.services.resume-split = {
+                  enable = lib.mkDefault false;
+                  wantedBy = [ "suspend.target" ];
+                  script = "true";
+                };
+                environment.etc.resume-split-script = {
+                  enable = lib.mkDefault false;
+                  target = "systemd/system-sleep/resume-split-script";
+                  text = "true";
+                };
+              }
+            )
+            {
+              systemd.services.resume-split.enable = true;
+              environment.etc.resume-split-script.enable = true;
+            }
+          ]
+        );
+        sleepScriptOff = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                environment.etc."systemd/system-sleep/resume-off" = lib.mkIf false { text = "true"; };
+                systemd.mounts = [
+                  (lib.mkIf false {
+                    what = "tmpfs";
+                    where = "/run/resume-off";
+                    type = "tmpfs";
+                    wantedBy = [ "suspend.target" ];
+                  })
                 ];
               }
             )

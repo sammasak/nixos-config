@@ -92,12 +92,17 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   A deploy of a HOST already being deployed is refused at once (result=locked, naming the holder); one of another host waits
 #   while one runs its checks, drain and deploy-rs (a Pi's build on a cache miss included), up to DEPLOY_LOCK_WAIT s (default 1800; result=waited, or result=lock-timeout).
 #   Unattended: `coordinator-act deploy:host` on lenovo runs it for a host on an approved needs-live issue's `deploy-hosts:`
-#   line that the owner gave a thumbs-up (main as of that reaction, one deploy per host per issue; docs/rollout-coordinator.md).
+#   line that the owner gave a thumbs-up (main as of that reaction, one deploy per host per issue; docs/rollout-coordinator.md),
+#   or, with sam.herdr.coordinatorWakeup.mayDeploy on (default off), the coordinator's own chat-order issue (main's head).
 #   lenovo      loopback self-push, proves the deploy-rs path
 #   acer-swift  builds on acer (remoteBuild)
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
 #   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
-#   black-pi    builds on the Pi; run inside zellij, it takes hours on a cache miss
+#   black-pi    builds on the Pi; run inside zellij, it takes hours on a cache miss. Inside msi's window, first
+#               `just prebuild black-pi`: msi builds its deploy profile (aarch64 under binfmt, its heavy lock, never
+#               woken, refused within an hour of its poweroff or on a tree deploy would refuse) and lenovo copies it
+#               to the Pi through deploy's sudo there (--no-check-sigs, as naked-pi's step): the Pi takes what msi's
+#               store holds unverified; msi's build substitutes only from the Pi's own substituters
 #   naked-pi    Pi 3 rf-lab; builds on the Pi, cache hits only, except the patched deploy-rs (not cached, a
 #               2.3 GiB Rust build): first, from lenovo,
 #               nix copy --no-check-sigs --from ssh-ng://deploy@black-pi \
@@ -122,6 +127,11 @@ runbook `~/knowledge/homelab/runbooks/naked-pi-rf-lab.md`).
 `HOST` is the **flake attribute**, which for lenovo is not its hostname — the
 `host` variable at the top of the Justfile does that mapping, so `switch`, `build`, `diff` and `audit-candidate` need
 the argument only when targeting another machine; `deploy`, `dry-activate` and `checks` always need it.
+
+Host roles set by the owner (7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model
+(#1208; until it is live msi's slots still take claude); asus = Paddock and Pi agents (#1209, #1210). `exec-pool`
+makes a sammasak/paddock pool task require `paddock`, which only asus's slots offer once #1221 is live (refused until
+then), unless `--no-gpu` (`docs/records/execution-pool-contract.md`, Submitting).
 
 ## Architecture
 

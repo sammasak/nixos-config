@@ -67,6 +67,20 @@ in
         default = "200%";
         description = "A light slot's CPUQuota: its ceiling even while other cores sit idle.";
       };
+      agents = mkOption {
+        type = types.nullOr (
+          types.listOf (
+            types.enum [
+              "claude"
+              "codex"
+              "pi"
+            ]
+          )
+        );
+        default = null;
+        example = [ "claude" ];
+        description = "The agents a light slot offers in place of `agents`, each with its egress route (null: `agents`), so a host can keep a light slot for hosted work beside slots for one local agent.";
+      };
       reservedFor = mkOption {
         type = types.nullOr (types.strMatching "[a-z][a-z0-9-]{0,31}");
         default = null;
@@ -108,6 +122,17 @@ in
       example = [ "claude" ];
       description = "Agents a task may run in a slot, each through its egress proxy with no credential in the guest (anthropic; openai with sam.workers.codexAuthFile; llm-gateway with the host's Pi key). Sessions run claude only. The CLIs are the workers' guest packages (modules/workers/default.nix).";
     };
+    modelless = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Each slot also claims model-less tasks (agent `none`: a build or check with no model). Off, a slot claims only tasks for its own agents.";
+    };
+    slotAgents = mkOption {
+      type = types.attrsOf (types.listOf types.str);
+      readOnly = true;
+      internal = true;
+      description = "Each slot's agents, as the queue sees them and as its guest gets routes for: `light.agents` on a light slot when set, `agents` on the others; `none` first with `modelless`.";
+    };
     agentMarkers = mkOption {
       type = types.attrsOf types.str;
       default = { };
@@ -120,10 +145,17 @@ in
           "github"
           "monitoring"
           "always-on"
+          "paddock"
+          "codex-sessions"
         ]
       );
       default = [ ];
-      description = "The capabilities each slot offers, set from the host's own facts: `github` with `repos` (fetch, push and gh through the sidecar), `monitoring` with `monitoring`, `always-on` on a host with no power window that never sleeps (sam.fleet.hosts); a host's own definition adds to them. Each slot also always offers `host-<networking.hostName>`, lower-cased (`host-acer-swift`, `host-lenovo-21cb001pmx`), so `--requires host-acer-swift` places a task on that host. A task claims a slot only when it offers every one the task names (`exec-pool submit --requires NAME`), and submit refuses a task no slot seen in the last 4 days offers them to.";
+      description = "The capabilities each slot offers, set from the host's own facts: `github` with `repos` (fetch, push and gh through the sidecar), `monitoring` with `monitoring`, `always-on` on a host with no power window that never sleeps (sam.fleet.hosts); a host's own definition adds to them, `paddock` on the host serving Paddock for sammasak/paddock work. Each slot also always offers `host-<networking.hostName>`, lower-cased (`host-acer-swift`, `host-lenovo-21cb001pmx`), so `--requires host-acer-swift` places a task on that host. A task claims a slot only when it offers every one the task names (`exec-pool submit --requires NAME`), and submit refuses a task no slot seen in the last 4 days offers them to.";
+    };
+    codexSessions = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Whether this host's slots take Codex sessions (`exec-pool start --agent codex`): they offer the `codex-sessions` capability, which the queue requires of every Codex session (migration 0038), so a runner on a host that leaves this false never claims one. Needs `codex` in `agents`.";
     };
     timeoutSecs = mkOption {
       type = types.ints.positive;
@@ -196,11 +228,24 @@ in
     };
   };
 
-  config.homelab.execPool.capabilities = lib.mkIf cfg.enable (
-    lib.optional (cfg.repos != [ ]) "github"
-    ++ lib.optional cfg.monitoring "monitoring"
-    ++ lib.optional (!(fleetHost.sleeps or true) && fleetHost.power or null == null) "always-on"
-  );
+  config.homelab.execPool = {
+    slotAgents =
+      let
+        names = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
+        light = lib.drop (cfg.slots - cfg.light.slots) names;
+      in
+      lib.genAttrs names (
+        n:
+        lib.optional cfg.modelless "none"
+        ++ (if lib.elem n light && cfg.light.agents != null then cfg.light.agents else cfg.agents)
+      );
+    capabilities = lib.mkIf cfg.enable (
+      lib.optional (cfg.repos != [ ]) "github"
+      ++ lib.optional cfg.monitoring "monitoring"
+      ++ lib.optional (!(fleetHost.sleeps or true) && fleetHost.power or null == null) "always-on"
+      ++ lib.optional cfg.codexSessions "codex-sessions"
+    );
+  };
 
   config.assertions = [
     {
@@ -244,6 +289,14 @@ in
         cfg.light.reservedFor == null
         || (cfg.light.slots > 0 && lib.elem cfg.light.reservedFor cfg.capabilities);
       message = "homelab.execPool.light.reservedFor: needs light.slots > 0 and a capability of homelab.execPool.capabilities, for submit to find a slot offering it.";
+    }
+    {
+      assertion = cfg.light.agents == null || (cfg.light.slots > 0 && cfg.light.agents != [ ]);
+      message = "homelab.execPool.light.agents: needs light.slots > 0 and at least one agent.";
+    }
+    {
+      assertion = !cfg.codexSessions || lib.elem "codex" cfg.agents;
+      message = "homelab.execPool.codexSessions: needs codex in homelab.execPool.agents.";
     }
     {
       assertion = !cfg.remoteRunners || has "queue";

@@ -18,6 +18,7 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use exec_pool::codex_state::{CodexState, MAX_BYTES};
 use exec_pool::queue::{
     Arm, Logs, METRICS_UNAVAILABLE, Park, QueueError, Store, Submitted, TIMEOUTS_IN_A_ROW,
     TRANSCRIPT_BYTES, Transcript, Turn, TurnLog,
@@ -37,6 +38,7 @@ use postgres::{Client, NoTls};
 use serde_json::json;
 
 static CLUSTERS: AtomicUsize = AtomicUsize::new(0);
+static CODEX_SESSIONS: AtomicUsize = AtomicUsize::new(0);
 
 struct Pg {
     root: PathBuf,
@@ -245,7 +247,7 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 35);
+    assert_eq!(version, 38);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
@@ -1718,6 +1720,40 @@ fn claude_slot() -> Slot {
     claude
 }
 
+fn codex_slot(id: &str) -> Slot {
+    let mut codex = slot(id);
+    codex.agents = BTreeSet::from([Agent::Codex]);
+    codex.capabilities.insert("codex-sessions".to_owned());
+    codex
+}
+
+fn codex_session(pg: &Pg) -> (Store, String) {
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut submitter = Store::open(&conninfo).unwrap();
+    let mut task: TaskSpec = serde_json::from_value(agent_task()).unwrap();
+    task.command.agent = Agent::Codex;
+    task.capabilities.insert("codex-sessions".to_owned());
+    task.idempotency_key = format!(
+        "cli:codex-test-{}",
+        CODEX_SESSIONS.fetch_add(1, Ordering::SeqCst)
+    );
+    assert!(
+        pg.store()
+            .claim(&codex_slot("codex-admission"), 60)
+            .unwrap()
+            .is_none()
+    );
+    let (id, duplicate) = submitter.start_session(&task, 0).unwrap();
+    assert!(!duplicate);
+    assert_eq!(
+        submitter.start_session(&task, 0).unwrap(),
+        (id.clone(), true)
+    );
+    (submitter, id)
+}
+
 #[test]
 fn the_submitter_cancels_its_own_queued_task_at_once_and_no_other() {
     let pg = Pg::new();
@@ -2129,6 +2165,7 @@ fn park(reason: ParkReason, upto: i64) -> Park {
         undelivered: false,
         wake: None,
         transcript: None,
+        codex_state: None,
         arm: None,
         memory_killed: Vec::new(),
     }
@@ -2259,7 +2296,10 @@ fn only_a_reply_parked_past_the_window_with_an_empty_inbox_counts_as_unread() {
     );
     assert_eq!(oldest(&metrics, "preempted"), 0);
     for id in [&old, &fresh, &sent, &timed, &closed] {
-        assert!(!metrics.contains(id.as_str()), "no id in the metrics: {id}");
+        assert!(
+            !id_outside_open_rows(&metrics, id),
+            "no id in the metrics but the open-session rows: {id}"
+        );
     }
     s.cancel(&old).unwrap();
     let age = oldest(&owner.metrics().unwrap(), "turn_end");
@@ -3025,11 +3065,25 @@ fn a_one_shot_or_settled_task_takes_no_message() {
     ));
     let mut codex: TaskSpec = serde_json::from_value(agent_task()).unwrap();
     codex.command.agent = Agent::Codex;
+    codex.capabilities.insert("codex-sessions".to_owned());
     codex.idempotency_key = "cli:codex".to_owned();
     assert!(
-        s.start_session(&codex, 0).is_err(),
-        "a session is claude only"
+        pg.store()
+            .claim(&codex_slot("codex-one-shot-check"), 60)
+            .unwrap()
+            .is_none()
     );
+    let (codex_id, duplicate) = s.start_session(&codex, 0).unwrap();
+    assert!(!duplicate);
+    assert_eq!(
+        s.start_session(&codex, 0).unwrap(),
+        (codex_id.clone(), true)
+    );
+    let mut pi = codex.clone();
+    pi.command.agent = Agent::Pi;
+    pi.idempotency_key = "cli:pi-session".to_owned();
+    assert!(matches!(s.start_session(&pi, 0), Err(QueueError::Db { code, .. }) if code == "22023"));
+    s.cancel(&codex_id).unwrap();
     let one_shot: TaskSpec = serde_json::from_value(agent_task()).unwrap();
     assert!(
         matches!(s.start_session(&one_shot, 0), Err(QueueError::Db { code, .. }) if code == "23505"),
@@ -3128,6 +3182,88 @@ fn the_submitter_cli_starts_a_session_messages_it_and_waits_for_its_park() {
     assert_eq!(
         submitter(&["send", id, "--at", "soon", "--prompt", "x"]).0,
         Some(2)
+    );
+}
+
+#[test]
+fn the_submitter_cli_starts_and_sends_to_a_codex_session_claimed_by_a_new_runner() {
+    let pg = Pg::new();
+    let mut runner = pg.migrated();
+    let submitter = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_exec-pool"))
+            .args(args)
+            .env("EXEC_POOL_REPOS", "/nonexistent")
+            .env(
+                "EXEC_POOL_DB",
+                pg.conninfo()
+                    .replace("user=exec_pool ", "user=exec_pool_submit "),
+            )
+            .stderr(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    assert!(
+        runner
+            .claim(&codex_slot("codex-cli"), 60)
+            .unwrap()
+            .is_none()
+    );
+    let out = submitter(&[
+        "start",
+        "--agent",
+        "codex",
+        "--repo",
+        "https://example.org/r.git",
+        "--rev",
+        "abc",
+        "--workdir",
+        "w",
+        "--prompt",
+        "first",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let first = runner.claim(&codex_slot("codex-cli"), 60).unwrap().unwrap();
+    assert_eq!(first.attempt.id, format!("{id}.a"));
+    assert!(first.turn.as_ref().unwrap().first);
+    let epoch = first.attempt.lease_epoch;
+    runner
+        .apply(&first.attempt.id, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    let mut parked = park(ParkReason::TurnEnd, first.turn.unwrap().upto);
+    parked.codex_state = Some(
+        CodexState::new(
+            "f89eefb0-9abc-4622-9f19-d9fabbd97764".to_owned(),
+            b"native archive".to_vec(),
+        )
+        .unwrap(),
+    );
+    runner.park(&first.attempt.id, epoch, &parked).unwrap();
+
+    let out = submitter(&["send", &id, "--prompt", "continue"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let next = runner.claim(&codex_slot("codex-cli"), 60).unwrap().unwrap();
+    assert!(!next.turn.as_ref().unwrap().first);
+    assert_eq!(next.turn.as_ref().unwrap().input, "continue");
+    assert_eq!(
+        next.turn
+            .as_ref()
+            .unwrap()
+            .codex_state
+            .as_ref()
+            .unwrap()
+            .native_session(),
+        "f89eefb0-9abc-4622-9f19-d9fabbd97764"
     );
 }
 
@@ -3481,7 +3617,10 @@ fn session_metrics_count_turns_wakes_and_tokens() {
     has(
         "exec_pool_sessions_parked_seconds_bucket{host=\"msi-ms7758\",agent=\"claude\",le=\"86400\"} 1",
     );
-    assert!(!m.contains(&id), "no id in a label");
+    assert!(
+        !id_outside_open_rows(&m, &id),
+        "no id in a label but the open-session rows"
+    );
 }
 
 #[test]
@@ -3517,7 +3656,10 @@ fn a_turn_s_subagent_calls_show_in_its_result_and_count_in_the_metrics() {
             == "exec_pool_session_subagent_calls_total{host=\"msi-ms7758\",variant=\"unknown\",shunt=\"unknown\",agent=\"claude\"} 2"),
         "{m}"
     );
-    assert!(!m.contains(&id), "no id in a label");
+    assert!(
+        !id_outside_open_rows(&m, &id),
+        "no id in a label but the open-session rows"
+    );
     // the next turn's result is its own: one the runner read no transcript of shows none, not the last turn's
     s.send(&id, "next").unwrap();
     let (_, epoch, turn) = started(&mut runner);
@@ -4294,6 +4436,493 @@ fn a_cancelled_turns_transcript_is_kept_14_days_for_its_audit_then_dropped() {
 }
 
 #[test]
+fn codex_state_stays_paired_with_its_native_uuid_across_hosts_and_final_cleanup() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (mut submitter, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+
+    let first = runner.claim(&codex_slot("codex-a"), 60).unwrap().unwrap();
+    assert!(first.turn.as_ref().unwrap().first);
+    assert_eq!(first.turn.as_ref().unwrap().codex_state, None);
+    let attempt = first.attempt.id;
+    let epoch = first.attempt.lease_epoch;
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+
+    let native = "8c9d0d44-37da-4c21-b266-38fdb6e40430";
+    let state = CodexState::new(native.to_owned(), b"bounded native archive".to_vec()).unwrap();
+    assert_ne!(native, first.turn.as_ref().unwrap().session_uuid);
+    let mut first_park = park(ParkReason::TurnEnd, first.turn.unwrap().upto);
+    first_park.codex_state = Some(state.clone());
+    first_park.undelivered = true;
+    runner.park(&attempt, epoch, &first_park).unwrap();
+
+    let stored: (String, Vec<u8>, i64) = pg
+        .sql()
+        .query_one(
+            "SELECT native_session::text, body, lease_epoch FROM codex_states WHERE task_id = $1",
+            &[&id],
+        )
+        .map(|r| (r.get(0), r.get(1), r.get(2)))
+        .unwrap();
+    assert_eq!(
+        stored,
+        (
+            native.to_owned(),
+            state.body().to_vec(),
+            i64::try_from(epoch).unwrap()
+        )
+    );
+    assert!(stored.1.len() <= MAX_BYTES);
+
+    let immutable = pg
+        .sql()
+        .batch_execute(
+            "UPDATE codex_states SET native_session = '11111111-1111-4111-8111-111111111111'",
+        )
+        .unwrap_err();
+    assert_eq!(immutable.code().unwrap().code(), "XP409");
+
+    submitter.send(&id, "continue").unwrap();
+    let next = runner.claim(&codex_slot("codex-b"), 60).unwrap().unwrap();
+    let turn = next.turn.unwrap();
+    assert!(turn.first, "the undelivered prompt is still the first turn");
+    assert_eq!(turn.codex_state.as_ref(), Some(&state));
+    runner
+        .apply(
+            &next.attempt.id,
+            &ev(next.attempt.lease_epoch, Kind::Start),
+            None,
+        )
+        .unwrap();
+    runner
+        .park(
+            &next.attempt.id,
+            next.attempt.lease_epoch,
+            &park(ParkReason::TurnEnd, turn.upto),
+        )
+        .unwrap();
+
+    submitter.send(&id, "again").unwrap();
+    let later = runner.claim(&codex_slot("codex-c"), 60).unwrap().unwrap();
+    let turn = later.turn.unwrap();
+    assert!(!turn.first);
+    assert_eq!(turn.codex_state.as_ref(), Some(&state));
+    runner
+        .apply(
+            &later.attempt.id,
+            &ev(later.attempt.lease_epoch, Kind::Start),
+            None,
+        )
+        .unwrap();
+    runner
+        .park(
+            &later.attempt.id,
+            later.attempt.lease_epoch,
+            &park(ParkReason::TurnEnd, turn.upto),
+        )
+        .unwrap();
+
+    submitter.cancel(&id).unwrap();
+    let remaining: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT count(*) FROM codex_states WHERE task_id = $1",
+            &[&id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        remaining, 0,
+        "a final session has no resumable native state"
+    );
+}
+
+#[test]
+fn a_runner_cannot_replace_parked_codex_state() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (_, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+    let claimed = runner
+        .claim(&codex_slot("parked-state"), 60)
+        .unwrap()
+        .unwrap();
+    let attempt = claimed.attempt.id;
+    let epoch = claimed.attempt.lease_epoch;
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    let state = CodexState::new(
+        "8c9d0d44-37da-4c21-b266-38fdb6e40430".to_owned(),
+        b"original parked state".to_vec(),
+    )
+    .unwrap();
+    let mut saved = park(ParkReason::TurnEnd, claimed.turn.unwrap().upto);
+    saved.codex_state = Some(state.clone());
+    runner.park(&attempt, epoch, &saved).unwrap();
+
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_runner ");
+    let mut direct = Client::connect(&conninfo, NoTls).unwrap();
+    let denied = direct
+        .execute(
+            "UPDATE codex_states SET body = $1 WHERE task_id = $2",
+            &[&&b"replacement"[..], &id],
+        )
+        .unwrap_err();
+    assert_eq!(denied.code().unwrap().code(), "42501");
+    assert_eq!(
+        pg.sql()
+            .query_one("SELECT body FROM codex_states WHERE task_id = $1", &[&id])
+            .unwrap()
+            .get::<_, Vec<u8>>(0),
+        state.body()
+    );
+}
+
+#[test]
+fn stale_and_invalid_codex_state_writes_roll_back_and_native_ids_cannot_be_reused() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (mut submitter, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+    let first = runner.claim(&codex_slot("codex-a"), 60).unwrap().unwrap();
+    let attempt = first.attempt.id;
+    let epoch = first.attempt.lease_epoch;
+    let turn = first.turn.unwrap();
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    let native = "f89eefb0-9abc-4628-9f19-d9fabbd97764";
+    let archive = CodexState::new(native.to_owned(), b"archive".to_vec()).unwrap();
+    let mut first_park = park(ParkReason::TurnEnd, turn.upto);
+    first_park.codex_state = Some(archive);
+    runner.park(&attempt, epoch, &first_park).unwrap();
+
+    submitter.send(&id, "resume").unwrap();
+    let next = runner.claim(&codex_slot("codex-b"), 60).unwrap().unwrap();
+    let next_epoch = next.attempt.lease_epoch;
+    let next_turn = next.turn.unwrap();
+    runner
+        .apply(&attempt, &ev(next_epoch, Kind::Start), None)
+        .unwrap();
+    let before: (i64, i64) = pg
+        .sql()
+        .query_one(
+            "SELECT (SELECT count(*) FROM results WHERE attempt_id = $1), \
+                    (SELECT count(*) FROM codex_states WHERE task_id = $2)",
+            &[&attempt, &id],
+        )
+        .map(|r| (r.get(0), r.get(1)))
+        .unwrap();
+    let mut invalid_mapping = park(ParkReason::TurnEnd, next_turn.upto);
+    invalid_mapping.codex_state = Some(
+        CodexState::new(
+            "22222222-2222-4222-8222-222222222222".to_owned(),
+            b"identity cannot change".to_vec(),
+        )
+        .unwrap(),
+    );
+    assert!(matches!(
+        runner.park(&attempt, next_epoch, &invalid_mapping),
+        Err(QueueError::Fenced(_))
+    ));
+    let mut stale = park(ParkReason::TurnEnd, next_turn.upto);
+    stale.codex_state = Some(CodexState::new(native.to_owned(), b"stale write".to_vec()).unwrap());
+    assert!(matches!(
+        runner.park(&attempt, epoch, &stale),
+        Err(QueueError::Contract(Error::StaleEpoch { .. }))
+    ));
+    let after: (i64, i64) = pg
+        .sql()
+        .query_one(
+            "SELECT (SELECT count(*) FROM results WHERE attempt_id = $1), \
+                    (SELECT count(*) FROM codex_states WHERE task_id = $2)",
+            &[&attempt, &id],
+        )
+        .map(|r| (r.get(0), r.get(1)))
+        .unwrap();
+    assert_eq!(after, before);
+    assert_eq!(status(&pg, &attempt).0, "running");
+    assert!(CodexState::new(native.to_owned(), vec![b'x'; MAX_BYTES + 1]).is_err());
+    assert!(CodexState::new("not-a-uuid".to_owned(), b"archive".to_vec()).is_err());
+
+    runner
+        .park(
+            &attempt,
+            next_epoch,
+            &park(ParkReason::TurnEnd, next_turn.upto),
+        )
+        .unwrap();
+
+    let (mut second_submitter, second_id) = codex_session(&pg);
+    let second = runner.claim(&codex_slot("codex-c"), 60).unwrap().unwrap();
+    let second_attempt = second.attempt.id;
+    let second_epoch = second.attempt.lease_epoch;
+    let second_turn = second.turn.unwrap();
+    runner
+        .apply(&second_attempt, &ev(second_epoch, Kind::Start), None)
+        .unwrap();
+    let mut reused = park(ParkReason::TurnEnd, second_turn.upto);
+    reused.codex_state = Some(CodexState::new(native.to_owned(), b"other task".to_vec()).unwrap());
+    assert!(matches!(
+        runner.park(&second_attempt, second_epoch, &reused),
+        Err(QueueError::Db { code, .. }) if code == "23505"
+    ));
+    assert_eq!(status(&pg, &second_attempt).0, "running");
+    assert_eq!(
+        pg.sql()
+            .query_one(
+                "SELECT count(*) FROM codex_states WHERE task_id = $1",
+                &[&second_id]
+            )
+            .unwrap()
+            .get::<_, i64>(0),
+        0
+    );
+    second_submitter.cancel(&second_id).unwrap();
+    submitter.cancel(&id).unwrap();
+}
+
+#[test]
+fn connected_old_runner_cannot_claim_codex_even_without_protocol_setting() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (_submitter, id) = codex_session(&pg);
+    let attempt = format!("{id}.a");
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_runner ");
+    let mut old_runner = Client::connect(&conninfo, NoTls).unwrap();
+    let mut owner = pg.store();
+    let other = submit(&mut owner, &task("old-runner-work", 1));
+    let candidates = old_runner.query(
+        "SELECT a.id FROM attempts a JOIN tasks t ON t.id = a.task_id WHERE a.status = 'queued' ORDER BY t.priority DESC, a.changed_at, a.id",
+        &[],
+    ).unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].get::<_, String>(0), other);
+    assert_eq!(
+        old_runner
+            .execute(
+                "UPDATE attempts SET status = 'leased', lease_epoch = lease_epoch + 1, \
+         tries = tries + 1, host = 'old-runner', slot = 'old-slot', \
+         lease_deadline = now() + interval '60 seconds', fence = lease_epoch WHERE id = $1",
+                &[&other],
+            )
+            .unwrap(),
+        1
+    );
+    assert_eq!(status(&pg, &attempt).0, "queued");
+    assert_eq!(status(&pg, &other).0, "leased");
+    let error = pg
+        .sql()
+        .execute(
+            "UPDATE attempts SET status = 'leased', lease_epoch = lease_epoch + 1, \
+         tries = tries + 1, host = 'bypass', slot = 'bypass', \
+         lease_deadline = now() + interval '60 seconds', fence = lease_epoch WHERE id = $1",
+            &[&attempt],
+        )
+        .unwrap_err();
+    assert_eq!(error.code().unwrap().code(), "XP409");
+    pg.sql()
+        .execute(
+            "UPDATE attempts SET status = 'waiting', fence = lease_epoch WHERE id = $1",
+            &[&attempt],
+        )
+        .unwrap();
+    assert!(
+        old_runner
+            .query(
+                "SELECT id FROM attempts WHERE status = 'waiting' AND id = $1",
+                &[&attempt]
+            )
+            .unwrap()
+            .is_empty(),
+        "old reconcilers skip native sessions too"
+    );
+}
+
+#[test]
+fn a_codex_session_needs_codex_sessions_and_only_a_slot_offering_it_claims_one() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut submitter = Store::open(&conninfo).unwrap();
+    let mut task: TaskSpec = serde_json::from_value(agent_task()).unwrap();
+    task.command.agent = Agent::Codex;
+    task.idempotency_key = "cli:codex-gated".to_owned();
+    let mut unopted = slot("codex-unopted");
+    unopted.agents = BTreeSet::from([Agent::Codex]);
+    assert!(owner.claim(&unopted, 60).unwrap().is_none());
+    match submitter.start_session(&task, 0) {
+        Err(QueueError::Db { code, message }) => {
+            assert_eq!(code, "22023");
+            assert!(message.contains("codex-sessions"), "{message}");
+        }
+        other => panic!("a codex session without codex-sessions: {other:?}"),
+    }
+    task.capabilities.insert("codex-sessions".to_owned());
+    assert!(matches!(
+        submitter.start_session(&task, 0),
+        Err(QueueError::Unoffered(_))
+    ));
+    assert!(
+        owner
+            .claim(&codex_slot("codex-opted"), 60)
+            .unwrap()
+            .is_none()
+    );
+    let (id, _) = submitter.start_session(&task, 0).unwrap();
+    assert!(owner.claim(&unopted, 60).unwrap().is_none());
+    let claim = owner
+        .claim(&codex_slot("codex-opted"), 60)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.attempt.id, format!("{id}.a"));
+    let mut one_shot: TaskSpec = serde_json::from_value(agent_task()).unwrap();
+    one_shot.command.agent = Agent::Codex;
+    one_shot.idempotency_key = "cli:codex-one-shot".to_owned();
+    submitter.submit_task(&one_shot, 0).unwrap();
+    assert!(owner.claim(&unopted, 60).unwrap().is_some());
+}
+
+#[test]
+fn a_later_codex_turn_fails_closed_when_the_prior_park_saved_no_state() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (mut submitter, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+    let first = runner.claim(&codex_slot("codex-a"), 60).unwrap().unwrap();
+    let attempt = first.attempt.id;
+    let epoch = first.attempt.lease_epoch;
+    let turn = first.turn.unwrap();
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    runner
+        .park(&attempt, epoch, &park(ParkReason::TurnEnd, turn.upto))
+        .unwrap();
+    submitter.send(&id, "resume").unwrap();
+    let mut other = task("other-work", 1);
+    other.command.agent = Agent::Codex;
+    let other = submit(&mut pg.store(), &other);
+    assert_eq!(
+        runner
+            .claim(&codex_slot("codex-b"), 60)
+            .unwrap()
+            .unwrap()
+            .attempt
+            .id,
+        other
+    );
+    assert_eq!(status(&pg, &attempt).0, "needs_review");
+    let reason: String = pg
+        .sql()
+        .query_one(
+            "SELECT reason FROM events WHERE attempt_id = $1 ORDER BY id DESC LIMIT 1",
+            &[&attempt],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(reason, "missing codex state");
+    submitter.cancel(&id).unwrap();
+}
+
+#[test]
+fn corrupt_codex_state_needs_review_without_blocking_other_work() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (mut submitter, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+    let first = runner.claim(&codex_slot("corrupt-a"), 60).unwrap().unwrap();
+    let attempt = first.attempt.id;
+    let epoch = first.attempt.lease_epoch;
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    let mut saved = park(ParkReason::TurnEnd, first.turn.unwrap().upto);
+    saved.codex_state = Some(
+        CodexState::new(
+            "8c9d0d44-37da-4c21-b266-38fdb6e40430".to_owned(),
+            b"state".to_vec(),
+        )
+        .unwrap(),
+    );
+    runner.park(&attempt, epoch, &saved).unwrap();
+    pg.sql().batch_execute("ALTER TABLE codex_states DROP CONSTRAINT codex_states_format_version_check; ALTER TABLE codex_states DISABLE TRIGGER codex_states_identity; UPDATE codex_states SET format_version = 2; ALTER TABLE codex_states ENABLE TRIGGER codex_states_identity").unwrap();
+    submitter.send(&id, "resume").unwrap();
+    let mut other = task("corrupt-other", 1);
+    other.command.agent = Agent::Codex;
+    let other = submit(&mut pg.store(), &other);
+    assert_eq!(
+        runner
+            .claim(&codex_slot("corrupt-b"), 60)
+            .unwrap()
+            .unwrap()
+            .attempt
+            .id,
+        other
+    );
+    assert_eq!(status(&pg, &attempt).0, "needs_review");
+    let reason: String = pg
+        .sql()
+        .query_one(
+            "SELECT reason FROM events WHERE attempt_id = $1 ORDER BY id DESC LIMIT 1",
+            &[&attempt],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(reason, "codex state version");
+}
+
+#[test]
+fn expired_codex_lease_cannot_park_state() {
+    let pg = Pg::new();
+    let _owner = pg.migrated();
+    let (_, id) = codex_session(&pg);
+    let mut runner = runner(&pg);
+    let first = runner
+        .claim(&codex_slot("expired-state"), 60)
+        .unwrap()
+        .unwrap();
+    let attempt = first.attempt.id;
+    let epoch = first.attempt.lease_epoch;
+    runner
+        .apply(&attempt, &ev(epoch, Kind::Start), None)
+        .unwrap();
+    pg.sql().execute("UPDATE attempts SET lease_deadline = now() - interval '1 second', fence = lease_epoch WHERE id = $1", &[&attempt]).unwrap();
+    let mut saved = park(ParkReason::TurnEnd, first.turn.unwrap().upto);
+    saved.codex_state = Some(
+        CodexState::new(
+            "8c9d0d44-37da-4c21-b266-38fdb6e40430".to_owned(),
+            b"state".to_vec(),
+        )
+        .unwrap(),
+    );
+    assert!(matches!(
+        runner.park(&attempt, epoch, &saved),
+        Err(QueueError::NotLive(_))
+    ));
+    assert_eq!(
+        pg.sql()
+            .query_one(
+                "SELECT count(*) FROM codex_states WHERE task_id = $1",
+                &[&id]
+            )
+            .unwrap()
+            .get::<_, i64>(0),
+        0
+    );
+}
+
+#[test]
 fn a_session_whose_pane_or_prompt_keeps_failing_parks_and_a_send_wakes_it() {
     let pg = Pg::new();
     let mut owner = pg.migrated();
@@ -4569,6 +5198,114 @@ fn a_second_session_stalling_on_the_same_host_and_reason_is_its_own_series() {
         per_session(&owner.metrics().unwrap()).len(),
         1,
         "only while stalled"
+    );
+}
+
+fn id_outside_open_rows(metrics: &str, id: &str) -> bool {
+    metrics
+        .lines()
+        .filter(|l| !l.starts_with("exec_pool_session_open_"))
+        .any(|l| l.contains(id))
+}
+
+#[test]
+fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let (mut s, id) = session(&pg);
+    let rows = |m: &str| -> Vec<String> {
+        m.lines()
+            .filter(|l| l.starts_with("exec_pool_session_open_"))
+            .map(|l| l.rsplit_once(' ').map_or(l, |(k, _)| k).to_owned())
+            .collect()
+    };
+    let value = |m: &str, prefix: &str| -> String {
+        m.lines()
+            .find(|l| l.starts_with(prefix))
+            .and_then(|l| l.rsplit_once(' '))
+            .map_or_else(|| panic!("no {prefix} in {m}"), |(_, v)| v.to_owned())
+    };
+    let queued = owner.metrics().unwrap();
+    assert_eq!(
+        rows(&queued),
+        [
+            format!(
+                "exec_pool_session_open_age_seconds{{task=\"{id}\",host=\"none\",slot=\"none\",state=\"queued\",\
+                 repo=\"\",issue=\"\",pr=\"\",ship=\"\"}}"
+            ),
+            format!("exec_pool_session_open_turns{{task=\"{id}\"}}"),
+            format!("exec_pool_session_open_sends{{task=\"{id}\"}}"),
+        ],
+        "a session the shipper does not hold has empty ship labels"
+    );
+    assert!(
+        value(&queued, "exec_pool_session_open_age_seconds{")
+            .parse::<f64>()
+            .unwrap()
+            >= 0.0
+    );
+    owner
+        .ship_enrol(&id, "sammasak/nixos-config", Some(1226))
+        .unwrap();
+    let mut runner = runner(&pg);
+    let (a, epoch, turn) = started(&mut runner);
+    let running = owner.metrics().unwrap();
+    assert!(
+        running.contains(&format!(
+            "exec_pool_session_open_age_seconds{{task=\"{id}\",host=\"msi-ms7758\",slot=\"pool1\",\
+             state=\"running\",repo=\"sammasak/nixos-config\",issue=\"1226\",pr=\"\",ship=\"running\"}} "
+        )),
+        "{running}"
+    );
+    runner
+        .park(&a, epoch, &park(ParkReason::TurnEnd, turn.upto))
+        .unwrap();
+    s.send(&id, "go on").unwrap();
+    let parked = owner.metrics().unwrap();
+    assert_eq!(
+        value(
+            &parked,
+            &format!("exec_pool_session_open_turns{{task=\"{id}\"}}")
+        ),
+        "1"
+    );
+    assert_eq!(
+        value(
+            &parked,
+            &format!("exec_pool_session_open_sends{{task=\"{id}\"}}")
+        ),
+        "1"
+    );
+    assert!(
+        parked.contains(&format!(
+            "task=\"{id}\",host=\"msi-ms7758\",slot=\"none\",state=\""
+        )),
+        "parked off its slot, on the host it last ran on: {parked}"
+    );
+    let mut other = agent_task();
+    other["idempotency_key"] = json!("cli:2");
+    let (second, _) = s
+        .start_session(&serde_json::from_value(other).unwrap(), 0)
+        .unwrap();
+    owner
+        .ship_enrol(&second, "evil\"} 1\nexec_pool_forged 1", None)
+        .unwrap();
+    let forged = owner.metrics().unwrap();
+    assert!(
+        forged.contains(&format!(
+            "task=\"{second}\",host=\"none\",slot=\"none\",state=\"queued\",repo=\"other\",issue=\"\""
+        )),
+        "a repo outside the label shape is other: {forged}"
+    );
+    assert!(
+        !forged.lines().any(|l| l.starts_with("exec_pool_forged")),
+        "no line injected: {forged}"
+    );
+    s.cancel(&id).unwrap();
+    s.cancel(&second).unwrap();
+    assert!(
+        rows(&owner.metrics().unwrap()).is_empty(),
+        "a closed session has no row"
     );
 }
 
@@ -5775,4 +6512,169 @@ fn a_runner_transaction_cannot_reserve_after_its_account_reset() {
         .unwrap()
         .get(0);
     assert_eq!(active, 0);
+}
+
+#[test]
+fn a_pi_task_s_check_is_queued_and_its_result_keeps_pi_offload_s_verdict() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let mut pi_slot = claude_slot();
+    pi_slot.agents.insert(Agent::Pi);
+    assert!(owner.claim(&pi_slot, 60).unwrap().is_none());
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut s = Store::open(&conninfo).unwrap();
+    let checked = || {
+        let mut t = agent_task();
+        t["command"]["agent"] = json!("pi");
+        t["command"]["argv"] = json!([ARGV_MARKER]);
+        t["command"]["check"] = json!({ "cmd": "cargo test", "rounds": 3, "timeout_secs": 900 });
+        t
+    };
+    let task: TaskSpec = serde_json::from_value(checked()).unwrap();
+    let (id, _) = s.submit_task(&task, 0).unwrap();
+    let claim = owner.claim(&pi_slot, 60).unwrap().unwrap();
+    assert_eq!(claim.task.id, id);
+    assert_eq!(claim.task.command.check, task.command.check);
+
+    let mut c = Client::connect(&conninfo, NoTls).unwrap();
+    let bad: [(&str, serde_json::Value); 9] = [
+        ("/command/agent", json!("claude")),
+        ("/command/check/rounds", json!(0)),
+        ("/command/check/rounds", json!(9)),
+        ("/command/check/rounds", json!("3")),
+        ("/command/check/timeout_secs", json!(3601)),
+        ("/command/check/timeout_secs", json!(0)),
+        ("/command/check/cmd", json!(" ")),
+        ("/command/check/cmd", json!("x".repeat(4097))),
+        ("/command/check", json!("cargo test")),
+    ];
+    for (at, v) in bad {
+        let mut t = checked();
+        t["idempotency_key"] = json!(format!("cli:{at}"));
+        *t.pointer_mut(at).unwrap() = v;
+        let e = c
+            .batch_execute(&format!("SELECT submit_task('{t}')"))
+            .unwrap_err();
+        assert_eq!(
+            e.code().map(postgres::error::SqlState::code),
+            Some("22023"),
+            "{at}: {e}"
+        );
+    }
+    let mut named = checked();
+    named["idempotency_key"] = json!("cli:named");
+    named["command"]["argv"] = json!(["p", "homelab/best"]);
+    assert!(
+        c.batch_execute(&format!("SELECT submit_task('{named}')"))
+            .is_err()
+    );
+    let mut extra = checked();
+    extra["idempotency_key"] = json!("cli:extra");
+    extra["command"]["check"]["env"] = json!({});
+    assert!(
+        c.batch_execute(&format!("SELECT submit_task('{extra}')"))
+            .is_err()
+    );
+
+    let a = claim.attempt.id;
+    owner.apply(&a, &ev(1, Kind::Start), None).unwrap();
+    owner.apply(&a, &ev(1, Kind::Checkpoint), None).unwrap();
+    owner
+        .apply(
+            &a,
+            &ev(1, Kind::Settle(Settle::Failed)),
+            Some(&receipt(&a, &id, 1, "failed")),
+        )
+        .unwrap();
+    let line = json!({ "status": "failed", "rounds": 2, "pi_tokens": 1234,
+        "served_models": ["qwen3-coder"], "models": ["homelab/local"],
+        "summary": "429 Too Many Requests", "patch": "/h/.cache/pi-offload/1-2-x/change.patch" });
+    let mut r = TaskResult::new(Some(Outcome::Failed), Some(1), &line.to_string());
+    r.offload = exec_pool::agent::offload(task.command.check.as_ref().unwrap(), &line.to_string());
+    assert!(owner.record_result(&a, 1, &r).unwrap());
+    let shown = s.result(&id).unwrap().unwrap();
+    let kept = &shown["result"]["offload"];
+    assert_eq!(kept["status"], "failed");
+    assert_eq!(kept["rounds"], 2);
+    assert_eq!(kept["pi_tokens"], 1234);
+    assert_eq!(kept["served_models"], json!(["qwen3-coder"]));
+    assert!(
+        kept["reason"].as_str().unwrap().starts_with("rate limited"),
+        "{kept}"
+    );
+    assert!(kept.get("patch").is_none(), "the slot's path is not kept");
+}
+
+#[test]
+fn a_check_waits_for_every_runner_seen_to_read_one() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let mut pi_slot = claude_slot();
+    pi_slot.agents.insert(Agent::Pi);
+    assert!(owner.claim(&pi_slot, 60).unwrap().is_none());
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut s = Store::open(&conninfo).unwrap();
+    let checked = || {
+        let mut t = agent_task();
+        t["command"]["agent"] = json!("pi");
+        t["command"]["argv"] = json!([ARGV_MARKER]);
+        t["command"]["check"] = json!({ "cmd": "cargo test", "rounds": 3, "timeout_secs": 900 });
+        t
+    };
+    pg.sql()
+        .batch_execute(
+            "INSERT INTO slots (host, id, agents) VALUES ('msi-ms7758', 'pool9', '[\"pi\"]')",
+        )
+        .unwrap();
+    let mut later = checked();
+    later["idempotency_key"] = json!("cli:later");
+    match s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0) {
+        Err(QueueError::Unoffered(m)) => assert!(m.contains("msi-ms7758/pool9"), "{m}"),
+        other => panic!("a runner that cannot read a check is still seen: {other:?}"),
+    }
+    let mut plain = later.clone();
+    plain["command"].as_object_mut().unwrap().remove("check");
+    plain["idempotency_key"] = json!("cli:plain");
+    s.submit_task(&serde_json::from_value(plain).unwrap(), 0)
+        .unwrap();
+    pg.sql()
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '31 days' WHERE id = 'pool9'")
+        .unwrap();
+    s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0)
+        .unwrap();
+    pg.sql()
+        .batch_execute("UPDATE slots SET seen_at = now() WHERE id = 'pool1'")
+        .unwrap();
+    later["idempotency_key"] = json!("cli:rolled-back");
+    assert!(
+        matches!(
+            s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0),
+            Err(QueueError::Unoffered(_))
+        ),
+        "an upsert that does not mark the slot, as a runner before 36 makes, clears its mark"
+    );
+    owner.claim(&pi_slot, 60).unwrap();
+    s.submit_task(&serde_json::from_value(later).unwrap(), 0)
+        .unwrap();
+}
+
+#[test]
+fn a_claim_skips_a_task_it_cannot_read_and_takes_the_next() {
+    let pg = Pg::new();
+    let mut s = pg.migrated();
+    let unread = submit(&mut s, &task("t-new", 1));
+    pg.sql()
+        .execute(
+            "UPDATE tasks SET spec = jsonb_set(spec, '{command,future}', 'true') WHERE id = 't-new'",
+            &[],
+        )
+        .unwrap();
+    let readable = submit(&mut s, &task("t-old", 1));
+    let claim = s.claim(&slot("s0"), 60).unwrap().unwrap();
+    assert_eq!(claim.attempt.id, readable);
+    assert_ne!(claim.attempt.id, unread);
 }

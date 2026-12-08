@@ -296,7 +296,20 @@ def main():
           and act.index("deploy:host ] || exec") < act.index("exec devenv"),
           "coordinator-act routes deploy:host to deploy-approved start with the checked object, before devenv and lock fd closed")
     check("deploy:host takes {\"issue\":N,\"host\":HOST,\"sha\":SHA} for one host on the deploy-hosts: line" in script, "the wake prompt names deploy:host and its input")
-    deploy_checks(pathlib.Path(deployers[0]), pathlib.Path(act_dirs[0], "coordinator-act"))
+    check("\nexport COORDINATOR_WAKE=1\n" in script and script.index("export COORDINATOR_WAKE=1") < script.index("claude -p"),
+          "the wake script exports COORDINATOR_WAKE=1 before its session, the marker deploy:host refuses a chat order under")
+    check(P["actOff"] is not None and str(pathlib.Path(P["actOff"], "bin")) == act_dirs[0],
+          "the interactive Coordinator's PATH gets coordinator-act, the same wrapper the wake script runs")
+    switch_msg = "sam.herdr.coordinatorWakeup.mayDeploy needs deployDecision"
+    check(any(switch_msg in m for m in P["failing"]["mayDeployAlone"])
+          and not any("mayDeploy" in m or "deployDecision" in m for m in P["failing"]["lenovo"] + P["failing"]["lenovoDeploy"]),
+          "mayDeploy without deployDecision fails evaluation; with it, and with the switch off, lenovo passes")
+    on_act = pathlib.Path(P["actOn"], "bin", "coordinator-act")
+    on_deployers = set(re.findall(r"/nix/store/[a-z0-9]+-deploy-approved/bin/deploy-approved", on_act.read_text()))
+    check(len(on_deployers) == 1 and on_deployers != set(deployers) and "may_deploy=0" in pathlib.Path(deployers[0]).read_text()
+          and "may_deploy=1" in pathlib.Path(min(on_deployers)).read_text() and f"decision='{P['decision']}'" in pathlib.Path(min(on_deployers)).read_text(),
+          "the switch and its decision are baked into deploy-approved's closure: off on lenovo, on only in the switched variant")
+    deploy_checks(pathlib.Path(deployers[0]), pathlib.Path(act_dirs[0], "coordinator-act"), pathlib.Path(min(on_deployers)), on_act, P["decision"])
 
 
 def behaviour_checks(script_path, read_path, act_path, pool):
@@ -315,6 +328,13 @@ def behaviour_checks(script_path, read_path, act_path, pool):
             "#!/bin/sh\n"
             'echo "devenv $*" >> "$XDG_STATE_HOME/devenv.log"\n'
             'if [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED; else echo FD9_CLOSED; fi\n'
+            'if [ "$3" = pool:start ]; then printf \'%s\\n\' "$5" >> "$XDG_STATE_HOME/starts.jsonl"\n'
+            '  key="coord:$(printf \'%s\' "$5" | jq -r \'.authorized_by.issue_url | capture("github.com/(?<r>.+)/issues/(?<n>[0-9]+)") | "\\(.r)#\\(.n)"\')"\n'
+            '  if [ -n "${FAKE_START_GATE:-}" ]; then echo "{\\"task\\":\\"pool:start\\",\\"error\\":{\\"kind\\":\\"$FAKE_START_GATE\\",\\"message\\":\\"refused by the gate\\"}}"; exit 2; fi\n'
+            '  o=${FAKE_START_OUTCOME:-done}; mkdir -p "$XDG_STATE_HOME/coordinator"\n'
+            '  a=$(date +%s%N); jq -cn --arg k "$key" --arg a "$a" \'{audit_id:$a,phase:"pool",stage:"attempt",task:"pool:start",key:$k,session_id:"cli-0000000000000000"}\' >> "$XDG_STATE_HOME/coordinator/audit.jsonl"\n'
+            '  [ "$o" = none ] || jq -cn --arg k "$key" --arg a "$a" --arg o "$o" \'{audit_id:$a,phase:"pool",stage:"outcome",task:"pool:start",key:$k,outcome:$o}\' >> "$XDG_STATE_HOME/coordinator/audit.jsonl"\n'
+            '  jq -cn --arg o "$o" \'{task:"pool:start",outcome:$o,session_id:"cli-0000000000000000",error:null}\'; [ "$o" = done ]; exit; fi\n'
             'case "$*" in *coord:brief*) echo \'{"task":"herdr:inventory","hosts":[{"agents":[]}]}\'; echo \'{"task":"coord:brief","items":[]}\'\n'
             '  if [ -n "${FAKE_BRIEF_MD:-}" ]; then mkdir -p "$XDG_STATE_HOME/coordinator/brief"; printf \'%s\\n\' "$FAKE_BRIEF_MD" > "$XDG_STATE_HOME/coordinator/brief/latest.md"; fi\n'
             '  exit "${FAKE_BRIEF_RC:-0}";; esac\n'
@@ -323,8 +343,32 @@ def behaviour_checks(script_path, read_path, act_path, pool):
             'case "${FAKE_STALE:-}" in none) exit 0;; touch) touch "$XDG_STATE_HOME/coordinator/changed/latest.json"; exit 0;; esac\n'
             'printf \'{"schema_version":1,"task":"coord:changed","observed_at":"now","changes":%s%s}\\n\' "${FAKE_CHANGES:-[]}" "${FAKE_EXTRA:-}" > "$XDG_STATE_HOME/coordinator/changed/.rec.tmp"\n'
             'mv "$XDG_STATE_HOME/coordinator/changed/.rec.tmp" "$XDG_STATE_HOME/coordinator/changed/latest.json"\n')
+        (fakes / "gh").write_text(
+            f"#!{sys.executable}\nimport json, os, sys\n"
+            "open(os.environ['XDG_STATE_HOME'] + '/gh.log', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "src = os.environ.get('FAKE_GH_SEARCH')\n"
+            "args = sys.argv[1:]\n"
+            "if 'search/issues' in args:\n"
+            "    if src == 'fail':\n        print('gh: HTTP 403', file=sys.stderr); sys.exit(1)\n"
+            "    print(open(src).read() if src else '{\"total_count\":0,\"items\":[]}'); sys.exit(0)\n"
+            "if args[1].endswith('/commits/HEAD'):\n"
+            "    head = os.environ.get('FAKE_GH_HEAD', 'a' * 40)\n"
+            "    sys.exit(1) if head == 'fail' else print(head); sys.exit(0)\n"
+            "if args[1] != 'graphql' or not src or src == 'fail':\n    sys.exit(1)\n"
+            "q = next(a[6:] for a in args if a.startswith('query='))\n"
+            "if not all(f in q for f in ('query($o: String!, $r: String!, $n: Int!)', 'issue(number: $n)', 'lastEditedAt', 'author { login }', 'labels(first: 100) { nodes { name } }',\n"
+            "                           'timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes { ... on LabeledEvent { createdAt label { name } } } }')) or args[args.index(next(a for a in args if a.startswith('n='))) - 1] != '-F':\n"
+            "    print('gh: Field error', file=sys.stderr); sys.exit(1)\n"
+            "v = dict(a.split('=', 1) for a in args[2:] if '=' in a and not a.startswith('query='))\n"
+            "url = f\"https://github.com/{v['o']}/{v['r']}/issues/{v['n']}\"\n"
+            "item = next((i for i in json.load(open(src))['items'] if i.get('html_url') == url), None)\n"
+            "if item is None:\n    sys.exit(1)\n"
+            "print(json.dumps({'data': {'repository': {'issue': {'state': item.get('state', 'OPEN'), 'title': item['title'], 'body': item['body'], 'url': url,\n"
+            "    'lastEditedAt': item.get('edited_at'), 'author': item['user'], 'labels': {'nodes': [{'name': n} for n in item.get('live_labels', ['approved'])]},\n"
+            "    'timelineItems': {'nodes': [{'createdAt': '2001-01-01T00:00:00Z', 'label': {'name': 'approved'}}, {'createdAt': item.get('labeled_at', '2099-01-01T00:00:00Z'), 'label': {'name': 'approved'}},\n"
+            "                                {'createdAt': '2999-01-01T00:00:00Z', 'label': {'name': 'other'}}]}}}}}))\n")
         (fakes / "herdr").write_text('#!/bin/sh\necho "herdr $*" >> "$XDG_STATE_HOME/toasts.log"\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED >> "$XDG_STATE_HOME/toasts.log"; fi\n')
-        (fakes / "claude").write_text('#!/bin/sh\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED; else echo FD9_CLOSED; fi; echo "oauth token ${CLAUDE_CODE_OAUTH_TOKEN:+set}${CLAUDE_CODE_OAUTH_TOKEN:-unset}" | sed "s/set.*/set/"\n')
+        (fakes / "claude").write_text('#!/bin/sh\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED; else echo FD9_CLOSED; fi; echo "oauth token ${CLAUDE_CODE_OAUTH_TOKEN:+set}${CLAUDE_CODE_OAUTH_TOKEN:-unset}" | sed "s/set.*/set/"; echo "wake marker ${COORDINATOR_WAKE:-unset}"\n')
         for f in fakes.iterdir():
             f.chmod(0o755)
         env = {"PATH": f"{fakes}:/run/current-system/sw/bin", "HOME": str(tmp), "XDG_STATE_HOME": str(tmp / "state"),
@@ -441,6 +485,8 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         check(all(act(*a).returncode == 3 for a in foreign) and devenv_log.read_text() == before,
               "coordinator-act refuses gh:comment and gh:label for any repository outside the owner's account (or with no repo) without touching devenv")
 
+        dispatch_checks(run, tmp, state)
+
         lock = open(state / "session.lock", "w")
         fcntl.flock(lock, fcntl.LOCK_EX)
         r = run()
@@ -448,7 +494,7 @@ def behaviour_checks(script_path, read_path, act_path, pool):
               "a held lock ends the run with exit 75 after the wait, logged and toasted (not silently passed)")
         fcntl.flock(lock, fcntl.LOCK_UN); lock.close()
 
-        (tmp / ".claude").mkdir(); (tmp / ".claude" / ".credentials.json").write_text("{}")
+        (tmp / ".claude").mkdir(exist_ok=True); (tmp / ".claude" / ".credentials.json").write_text("{}")
         claude_log = tmp / "state" / "claude.log"
         (fakes / "claude").write_text('#!/bin/sh\necho call >> "$XDG_STATE_HOME/claude.log"\n' + (fakes / "claude").read_text().split("\n", 1)[1])
         (fakes / "claude").chmod(0o755)
@@ -507,6 +553,7 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         (state / "sessions.log").unlink()
         r = run({"FAKE_CHANGES": '[{"kind":"session","line":"session coord:o/r#1 pool/cli-1 failed wants a look"}]', "COORDINATOR_WAKEUP_NOW": noon})
         report = next(state.glob("wake-*.md")).read_text() if list(state.glob("wake-*.md")) else ""
+        check("wake marker 1" in report, f"the session runs with COORDINATOR_WAKE=1, even with none in the caller's environment ({report[:200]!r})")
         check(r.returncode == 0 and "FD9_CLOSED" in report and "credential source:" in r.stdout
               and "FD9_LEAKED" not in (tmp / "state" / "toasts.log").read_text() and (state / "pending.txt").read_text() == "",
               "a session sees no lock fd (nor does the toast), the credential source is logged, pending is cleared on success")
@@ -516,7 +563,131 @@ def behaviour_checks(script_path, read_path, act_path, pool):
             r = run({"FAKE_CHANGES": '[{"kind":"session","line":"session coord:o/r#2 pool/cli-2 needs_review wants a look"}]', "COORDINATOR_WAKEUP_NOW": str(int(noon) + 7200)})
             check(r.returncode == 1 and "no Claude credential" in r.stdout, "without any credential no session is started and the run fails loudly")
 
-def deploy_checks(deployer, act_path):
+def dispatch_checks(run, tmp, state):
+    """#1237: an approved issue without a session gets one pool:start per tick of the wake-up, through coordinator-act and
+    the fake devenv, with no model call. Any pool:start the audit holds for the key ends it; three final refusals of the
+    label gate hand it to a Coordinator session; only the owner's issues approved since the dispatcher first ran, still
+    open, unheld and unedited since, are started, five a tick."""
+    starts, gh_log, claude = tmp / "state" / "starts.jsonl", tmp / "state" / "gh.log", tmp / "state" / "claude.log"
+    audit = tmp / "state" / "coordinator" / "audit.jsonl"
+    for f in (audit, starts, gh_log, claude, state / "dispatch.since", state / "dispatch.failures"):
+        f.unlink(missing_ok=True)
+    fake_claude = tmp / "bin" / "claude"
+    original = fake_claude.read_text()
+    fake_claude.write_text('#!/bin/sh\necho call >> "$XDG_STATE_HOME/claude.log"\n')
+    (tmp / ".claude").mkdir(exist_ok=True); (tmp / ".claude" / ".credentials.json").write_text("{}")
+    issue = lambda repo, n, body="Do the thing.\r\nAcceptance: a test.", **x: dict(
+        {"repository_url": f"https://api.github.com/repos/{repo}", "number": n, "title": f"Issue {n}", "user": {"login": "sammasak"},
+         "html_url": f"https://github.com/{repo}/issues/{n}", "body": body, "labels": [{"name": "approved"}]}, **x)
+    found = tmp / "search.json"
+    count = lambda: len(starts.read_text().splitlines()) if starts.exists() else 0
+    calls = lambda: claude.read_text().count("call") if claude.exists() else 0
+    found.write_text(json.dumps({"total_count": 8, "items": [
+        issue("sammasak/nixos-config", 1237), issue("someone-else/repo", 5),
+        issue("sammasak/skills", 9, pull_request={"url": "x"}), issue("sammasak/skills", 10, body=None),
+        issue("sammasak/skills", 12, labeled_at="2020-01-01T00:00:00Z"),
+        issue("sammasak/skills", 13, live_labels=["approved", "blocked"]),
+        issue("sammasak/skills", 14, user={"login": "someone-else"}),
+        issue("sammasak/skills", 16, state="CLOSED")]}))
+    sha = "c" * 40
+    r = run({"FAKE_GH_SEARCH": str(found), "FAKE_GH_HEAD": sha})
+    since = (state / "dispatch.since").read_text().strip() if (state / "dispatch.since").exists() else "?"
+    sent = [json.loads(line) for line in starts.read_text().splitlines()] if starts.exists() else []
+    query = next((a for a in map(json.loads, gh_log.read_text().splitlines()) if "search/issues" in a), [])
+    check(r.returncode == 0 and query[-7:-6] == ["q=user:sammasak author:sammasak is:issue is:open archived:false label:approved -label:blocked -label:needs-decision -label:needs-live updated:>=" + since]
+          and [s["authorized_by"]["issue_url"] for s in sent] == ["https://github.com/sammasak/nixos-config/issues/1237", "https://github.com/sammasak/skills/issues/10"],
+          f"one tick searches the owner's own open approved issues without a hold updated since the dispatcher's first tick and pool:starts each, never a PR, another account's, one approved before that tick, held, closed, not the owner's or edited after its approval (got {r.returncode}, {query}, {sent}, {r.stdout!r})")
+    check("sammasak/skills#12" not in r.stdout and "dispatch: coord:sammasak/skills#13: not open, not the owner's, not approved or held now" in r.stdout
+          and "dispatch: coord:sammasak/skills#14: not open, not the owner's" in r.stdout and "dispatch: coord:sammasak/skills#16: not open, not the owner's" in r.stdout
+          and query[-6:-2] == ["-f", "sort=updated", "-f", "order=desc"],
+          f"an issue approved before the first tick is left to the Coordinator silently; one held, closed or not the owner's is logged; the search reads the latest updated first (got {r.stdout!r})")
+    tid = "cli-" + __import__("hashlib").sha256(b"coord:sammasak/nixos-config#1237").hexdigest()[:16]
+    first = sent[0] if sent else {}
+    check(set(first) == {"authorized_by", "repo", "rev", "workdir", "prompt"} and first["authorized_by"]["label"] == "approved"
+          and first["repo"] == "https://github.com/sammasak/nixos-config" and first["rev"] == sha and first["workdir"] == "."
+          and "-----\nIssue 1237\n\nDo the thing.\nAcceptance: a test.\n-----" in first["prompt"] and f"-- pool/{tid} reviewer" in first["prompt"]
+          and "Grade: N/10 (head <sha>)" in first["prompt"] and "Stop before any deploy" in first["prompt"] and "naming #1237" in first["prompt"],
+          f"the start names the approved label, the https repo, the default branch head, the root workdir and a prompt with the title and text inside the data block and the rules, its reviewer line on the session's own id (got {first})")
+    check(calls() == 0 and "dispatch: coord:sammasak/nixos-config#1237 at " + sha + ": pool:start exited 0: done" in r.stdout
+          and "the search found" not in r.stdout,
+          f"the dispatch makes no model call (a logging claude with a credential present saw none) and logs each start with its outcome (got {r.stdout!r})")
+    r = run({"FAKE_GH_SEARCH": str(found), "FAKE_GH_HEAD": "d" * 40})
+    check(r.returncode == 0 and count() == 2 and "pool:start exited" not in r.stdout,
+          f"the next tick starts nothing, the head moved or not: the audit holds a pool:start for each key (got {r.stdout!r})")
+    found.write_text(json.dumps({"items": [issue("sammasak/skills", 20)]}))
+    run({"FAKE_GH_SEARCH": str(found), "FAKE_START_OUTCOME": "outcome_unknown"})
+    r = run({"FAKE_GH_SEARCH": str(found), "FAKE_GH_HEAD": "d" * 40})
+    check(count() == 3 and "skills#20" not in r.stdout, "a start whose outcome was unknown is never submitted again (the skill's rule; exec-pool would refuse a new rev under the key)")
+    found.write_text(json.dumps({"items": [issue("sammasak/skills", 21)]}))
+    for e in ({"FAKE_START_GATE": "busy"}, {"FAKE_START_GATE": "busy"}, {"FAKE_START_OUTCOME": "pool_unavailable"}, {"FAKE_START_OUTCOME": "capability_unoffered"}):
+        r = run(dict(e, FAKE_GH_SEARCH=str(found), FAKE_GH_HEAD="e" * 40))
+    check(count() == 7 and not (state / "dispatch.failures").exists() and "pool:start exited 1: capability_unoffered" in r.stdout,
+          f"a transient failure, before the attempt line (busy) or after it with nothing queued (pool_unavailable, capability_unoffered), is logged and retried every tick, never counted (got {r.stdout!r})")
+    r = run({"FAKE_GH_SEARCH": str(found), "FAKE_START_OUTCOME": "none"})
+    r = run({"FAKE_GH_SEARCH": str(found)})
+    check(count() == 8 and "skills#21" not in r.stdout, "an attempt with no outcome line (interrupted) counts as started, as coord:brief counts it")
+    found.write_text(json.dumps({"items": [issue("sammasak/skills", 22)]}))
+    run({"FAKE_GH_SEARCH": str(found), "FAKE_START_OUTCOME": "pool_refused"})
+    check(count() == 9 and (state / "dispatch.failures").read_text() == "coord:sammasak/skills#22\n", "a pool_refused start (a key conflict) is a final refusal, counted")
+    found.write_text(json.dumps({"total_count": 60, "items": [issue("sammasak/factum", 3, body="ü" * 9000)]}))
+    out = []
+    for i in range(4):
+        out.append(run({"FAKE_GH_SEARCH": str(found), "FAKE_START_GATE": "authorization_missing", "COORDINATOR_WAKEUP_NOW": "1796558400"}).stdout)
+    sent = starts.read_text().splitlines()
+    big = json.loads(sent[9])["prompt"] if len(sent) > 9 else ""
+    pending = (state / "pending.txt").read_text() if (state / "pending.txt").exists() else ""
+    check(len(sent) == 12 and "pool:start exited 2: authorization_missing  refused by the gate" in out[0]
+          and "dispatch: coord:sammasak/factum#3: refused three times (authorization_missing); left to a Coordinator session" in out[2]
+          and calls() == 1 and "factum" not in out[3],
+          f"a final refusal of the label gate is counted; the third starts a Coordinator session with it as its pending line, and the dispatcher stops trying it (got {len(sent)} starts, {calls()} sessions, {out!r})")
+    check("dispatch: the search found 60 issues and read the first 1" in out[0], "a search with more results than it read says so")
+    check(7990 <= len(big.encode()) <= 8000 and "[truncated; the full text is at https://github.com/sammasak/factum/issues/3]" in big and "-- pool/cli-" in big,
+          f"a body over the prompt limit is cut to 8000 bytes, multibyte text included, the rules and the issue link kept (got {len(big.encode())} bytes)")
+    found.write_text(json.dumps({"items": [issue("sammasak/skills", 11)]}))
+    r = run({"FAKE_GH_SEARCH": str(found), "FAKE_GH_HEAD": "fail"})
+    check(r.returncode == 0 and count() == 12 and "could not read the head commit of sammasak/skills; not started" in r.stdout,
+          "an unreadable head commit starts nothing and says so")
+    found.write_text(json.dumps({"items": [issue("sammasak/many", n) for n in range(1, 8)]}))
+    r = run({"FAKE_GH_SEARCH": str(found)})
+    check(r.returncode == 0 and count() == 17 and "dispatch: five starts this tick; coord:sammasak/many#6 and any later issue wait for the next" in r.stdout,
+          f"at most five starts a tick (got {count() - 12}, {r.stdout!r})")
+    r = run({"FAKE_GH_SEARCH": str(found)})
+    check(r.returncode == 0 and count() == 19, "the next tick starts the rest")
+    r = run({"FAKE_GH_SEARCH": "fail"})
+    check(r.returncode == 0 and "dispatch: the approved-issue search failed (gh: HTTP 403 (gh exited 1) ); nothing started" in r.stdout and "FD9_CLOSED" in (state / "run.log").read_text(),
+          f"a failed search is logged and the wake-up still runs coord:changed (got {r.stdout!r})")
+    (tmp / "odd.json").write_text('{"items":{"number":1}}')
+    r = run({"FAKE_GH_SEARCH": str(tmp / "odd.json")})
+    check(r.returncode == 0 and count() == 19 and "dispatch: the approved-issue search failed" in r.stdout,
+          "a search answer whose items is not a list starts nothing")
+    found.write_text(json.dumps({"items": [issue("sammasak/gone", 1)]}))
+    r = run({"FAKE_GH_SEARCH": str(found)}); found.write_text(json.dumps({"items": [issue("sammasak/gone", 1, html_url="x")]}))
+    r = run({"FAKE_GH_SEARCH": str(found)})
+    check(r.returncode == 0 and count() == 20 and "dispatch: coord:sammasak/gone#1: could not read the issue; not started" not in r.stdout,
+          "a started key is skipped before its issue is read")
+    found.write_text(json.dumps({"items": [issue("sammasak/gone", 2, html_url="x")]}))
+    r = run({"FAKE_GH_SEARCH": str(found)})
+    check(r.returncode == 0 and count() == 20 and "dispatch: coord:sammasak/gone#2: could not read the issue; not started" in r.stdout,
+          "an issue the GraphQL read cannot return starts nothing and says so")
+    found.write_text(json.dumps({"items": [issue("sammasak/skills", 15, edited_at="2099-06-01T00:00:00Z")]}))
+    edited = [run({"FAKE_GH_SEARCH": str(found), "COORDINATOR_WAKEUP_NOW": str(1796558400 + 7200 * i)}).stdout for i in (1, 2)]
+    check("dispatch: coord:sammasak/skills#15: its text was edited after the approval (2099-01-01T00:00:00Z); not started until it is approved again" in edited[0]
+          and calls() == 2 and "skills#15" not in edited[1] and calls() == 2 and count() == 20,
+          f"an issue edited after its last approval is not started; the first tick hands it to one Coordinator session, later ticks stay silent (got {calls()} sessions, {edited!r})")
+    audit.write_text("not json\n")
+    found.write_text(json.dumps({"items": [issue("sammasak/skills", 11)]}))
+    r = run({"FAKE_GH_SEARCH": str(found)})
+    check(r.returncode == 0 and count() == 20 and "is not JSON lines; nothing started" in r.stdout,
+          "an unreadable audit log starts nothing: a session there cannot be ruled out")
+    check(calls() == 2, "no dispatch tick called the model; only the Coordinator sessions the third refusal and the edit asked for")
+    for f in (audit, claude, tmp / ".claude" / ".credentials.json", state / "pending.txt", state / "sessions.log", state / "quiet.last", state / "pending.attempts"):
+        f.unlink(missing_ok=True)
+    for f in [*state.glob("wake-*.md"), *state.glob("wake-*.err")]:
+        f.unlink()
+    fake_claude.write_text(original)
+
+
+def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
     """deploy-approved against a local origin, a fake Justfile and fake gh, ssh, nix and systemd-run, its clock set by
     faketime (TZ=UTC): what it refuses, what it runs and the one comment it posts per host."""
     faketime = shutil.which("faketime")
@@ -759,5 +930,96 @@ def deploy_checks(deployer, act_path):
               f"coordinator-act deploy:host reaches deploy-approved start, never devenv ({r.stderr.strip()[:160]})")
         r = subprocess.run([str(act_path), "deploy:host", '{"issue":1219}'], env=env, capture_output=True, text=True)
         check(r.returncode == 3, "coordinator-act deploy:host passes deploy-approved's refusal of a short object through")
+
+        audit = state / "coordinator" / "audit.jsonl"
+        audit.parent.mkdir()
+        opened = {"audit_id": "a1", "phase": "gh", "stage": "outcome", "task": "gh:issue", "repo": "sammasak/nixos-config",
+                  "title": "deploy black-pi", "at": "2026-12-07T09:58:01Z", "outcome": "done", "number": 1219,
+                  "issue_url": "https://github.com/sammasak/nixos-config/issues/1219", "labels": ["needs-live"]}
+        audit.write_text(json.dumps({**opened, "stage": "attempt", "outcome": None}) + "\n" + json.dumps(opened) + "\n")
+        order = ("Owner order (chat, 2026-12-07T10:58:00+01:00): deploy black-pi\r\ndeploy-hosts: black-pi\n\n"
+                 "-- Coordinator (automated; not the owner)")
+
+        def chat(labels=("needs-live",), **over):
+            return issue(labels, **{"approved": None, "body": order, "createdAt": "2026-12-07T09:58:00Z", **over})
+        oneshot = json.dumps({"issue": 1219, "host": "black-pi"})
+        for d in (deployer, on_deployer):
+            r = subprocess.run([faketime, "2026-12-07 10:00:00", str(d), "start", oneshot], env=env, capture_output=True, text=True)
+            args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
+            check(r.returncode == 0 and args[-4:] == ["run", "1219", "black-pi", "origin/main"],
+                  f"an owner-approved issue without sha is started as run ISSUE HOST origin/main, switch {'on' if d == on_deployer else 'off'} ({r.stderr.strip()[:120]})")
+        r = start(oneshot, FAKE_ISSUE=chat())
+        check(r.returncode == 3 and "not_switched" in r.stderr and "sam.herdr.coordinatorWakeup.mayDeploy" in r.stderr
+              and not (tmp / "systemd-run.args").exists() and comments() == "",
+              f"with the switch off a chat-order issue is refused as not_switched, naming the switch ({r.stderr.strip()[:160]})")
+
+        def on_start(inp=oneshot, via=None, **e):
+            fresh()
+            argv = [str(on_act), "deploy:host", inp] if via == "act" else [str(on_deployer), "start", inp]
+            return subprocess.run([faketime, "2026-12-07 10:00:00", *argv], env=dict(env, **{"FAKE_ISSUE": chat(), **e}), capture_output=True, text=True)
+        for via in (None, "act"):
+            r = on_start(via=via)
+            args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
+            check(r.returncode == 0 and args[-5:] == [str(on_deployer.resolve()), "run", "1219", "black-pi", "origin/main"]
+                  and "--setenv=COORDINATOR_WAKE=" in args and comments() == "" and "devenv" not in calls(),
+                  f"switch on, interactive{' through coordinator-act' if via else ''}: the chat-order issue is started without approved ({r.stderr.strip()[:160]})")
+        r = on_start(json.dumps({"issue": 1219, "host": "black-pi", "sha": sha}))
+        check(r.returncode == 0, "a chat-order start may name the sha; run checks it against the origin/main head")
+        for via in (None, "act"):
+            r = on_start(via=via, COORDINATOR_WAKE="1")
+            check(r.returncode == 3 and "wake-up session" in r.stderr and not (tmp / "systemd-run.args").exists(),
+                  f"from the wake unit (COORDINATOR_WAKE=1{', through coordinator-act' if via else ''}) a chat-order issue is refused")
+        for why, iss, aud in (("with a hold", chat(("needs-live", "blocked")), None),
+                              ("without needs-live", chat(("enhancement",)), None),
+                              ("whose host is not on its deploy-hosts: line", chat(body=order.replace("deploy-hosts: black-pi", "deploy-hosts: msi-ms7758")), None),
+                              ("edited after it was opened", chat(lastEditedAt="2026-12-07T09:59:00Z"), None),
+                              ("opened more than 24 h ago", chat(createdAt="2026-12-06T09:59:00Z"), None),
+                              ("someone else wrote", chat(author={"login": "mallory"}), None),
+                              ("without the audit line (only its attempt)", chat(), json.dumps({**opened, "stage": "attempt"}) + "\n"),
+                              ("the coordinator did not open (its gh:issue was another number)", chat(), json.dumps({**opened, "number": 1218}) + "\n"),
+                              ("whose gh:issue did not finish", chat(), json.dumps({**opened, "outcome": "interrupted"}) + "\n"),
+                              ("with no audit log", chat(), "")):
+            saved = audit.read_text()
+            if aud == "":
+                audit.unlink()
+            elif aud is not None:
+                audit.write_text(aud)
+            r = on_start(FAKE_ISSUE=iss)
+            audit.write_text(saved)
+            check(r.returncode == 3 and "refused" in r.stderr and not (tmp / "systemd-run.args").exists() and comments() == "",
+                  f"switch on: a chat-order issue {why} is refused, nothing started or posted ({r.stderr.strip()[:160]})")
+
+        for why, iss, want in (("carrying approved too takes the owner route and needs the thumbs-up", chat(("approved", "needs-live")), "thumbs-up"),
+                               ("with neither approved nor an order line", chat(body="deploy-hosts: black-pi"), "does not carry both"),
+                               ("whose order line has no RFC 3339 time", chat(body=order.replace("2026-12-07T10:58:00+01:00", "today")), "does not carry both"),
+                               ("whose order line is quoted, not at the line start", chat(body="> " + order), "does not carry both")):
+            r = on_start(FAKE_ISSUE=iss)
+            check(r.returncode == 3 and want in r.stderr and not (tmp / "systemd-run.args").exists(),
+                  f"switch on: an issue {why} is not a chat order ({r.stderr.strip()[:160]})")
+
+        def on_run(rev="origin/main", **e):
+            fresh()
+            return subprocess.run([faketime, "2026-12-07 10:00:00", str(on_deployer), "run", "1219", "black-pi", rev],
+                                  env=dict(env, **{"FAKE_ISSUE": chat(), **e}), capture_output=True, text=True)
+        for f in done.glob("1219-*"):
+            f.unlink()
+        r = on_run(rev=sha)
+        check(r.returncode == 3 and f"is not the origin/main head, which is {sha2}" in comments() and "Authorized by" not in comments(),
+              f"run refuses a chat order at a sha other than the origin/main head, naming it, and claims no authorization ({comments()[:200]!r})")
+        r = on_run(COORDINATOR_WAKE="1")
+        check(r.returncode == 3 and "wake-up session" in comments() and "deploy: fake" not in comments(), "run refuses a chat order under the wake marker too")
+        r = on_run()
+        c = comments()
+        check(r.returncode == 0 and f"Deploy of `black-pi` at `{sha2}`: **ok**" in c and c.count("=====") == 1
+              and f"under sam.herdr.coordinatorWakeup.mayDeploy ({decision})" in c and (done / "1219-black-pi").read_text().strip() == sha2
+              and git("rev-parse", "HEAD", cwd=checkout) == sha2,
+              f"run deploys a chat order at the origin/main head it fetched, names that sha and cites the decision ({r.stderr.strip()[:160]}, {c[:300]!r})")
+        r = on_run()
+        check(r.returncode == 3 and "deployed under" in comments(), "a second chat-order deploy of the host under the same issue is refused")
+        (done / "1219-black-pi").unlink()
+        r = run(rev="origin/main")
+        check(r.returncode == 0 and f"Deploy of `black-pi` at `{sha}`: **ok**" in comments() and git("rev-parse", "HEAD", cwd=checkout) == sha
+              and "mayDeploy" not in comments(),
+              f"an owner-approved run without sha deploys main as it stood at the thumbs-up, not the later head ({r.stderr.strip()[:160]})")
 
 main()

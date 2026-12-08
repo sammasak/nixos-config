@@ -53,7 +53,8 @@ Verified on the pinned 1.1.0 build:
     `homelabProvider`). It holds the provider
     keys and fails over across free tiers itself. Pi authenticates with the
     project key `llm_gateway_pi_key` (`secrets/claude/llm-gateway.yaml`, every
-    pi host, declared in `modules/core/sops.nix`), read per request via
+    pi host, declared in `modules/core/sops.nix`; on a pool runner offering `pi` without
+    `sam.profile.pi`, root-only for its egress proxy, in `modules/homelab/exec-pool-runner.nix`), read per request via
     `apiKey: "!cat /run/secrets/llm_gateway_pi_key"`.
 
 ## Credentials

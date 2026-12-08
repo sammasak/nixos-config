@@ -13,7 +13,8 @@ pub const OUTPUT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskResult {
-    /// [`agent::outcome`] of the run; `None` when the task's argv never started or the helper left no result.
+    /// [`agent::outcome`] of the run, `needs_review` for one stopped at its time limit or whose guest went away, as
+    /// [`crate::runner::decide`] settles it; `None` when the task's argv never started or the helper left no result.
     pub outcome: Option<Outcome>,
     pub exit_code: Option<i32>,
     /// Claude's `result` text, from its start; for any other agent, or a Claude run with none, the end of stdout
@@ -40,6 +41,9 @@ pub struct TaskResult {
     /// How many there were, `subagent_calls` bounded or not.
     #[serde(default)]
     pub subagent_call_count: Option<u32>,
+    /// A `pi` task's pi-offload verdict ([`agent::offload`]); `None` for any other task or a run that printed none.
+    #[serde(default)]
+    pub offload: Option<agent::Offload>,
 }
 
 /// The most subagent calls a result lists; its count goes on past it.
@@ -126,6 +130,7 @@ impl TaskResult {
             handed_back: None,
             subagent_calls: None,
             subagent_call_count: None,
+            offload: None,
         }
     }
 
@@ -140,7 +145,15 @@ impl TaskResult {
         // a run stopped for a cancel has no verdict, whatever its exit
         let ran = result.filter(|r| r.stage == Stage::Run && !r.cancelled);
         let exit_code = result.and_then(|r| r.exit_code);
-        let mut claude = (agent == Agent::Claude)
+        let native = agent == Agent::Codex && result.is_some_and(|r| r.native_verdict.is_some());
+        let stdout = if native {
+            result
+                .and_then(|r| r.native_verdict.as_deref())
+                .unwrap_or("")
+        } else {
+            stdout
+        };
+        let mut claude = (agent == Agent::Claude || native)
             .then(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
             .flatten()
             .and_then(|l| serde_json::from_str::<ClaudeText>(l).ok());
@@ -183,7 +196,15 @@ impl TaskResult {
             (None, None) => end(&stdout.replace('\0', "")),
         };
         Self {
-            outcome: ran.map(|r| agent::outcome(agent, r.exit_code, stdout)),
+            outcome: ran.map(|r| {
+                if r.timed_out || !r.container_active {
+                    Outcome::NeedsReview
+                } else if native {
+                    agent::verdict_outcome(r.exit_code, stdout)
+                } else {
+                    agent::outcome(agent, r.exit_code, stdout, r.agent_stderr())
+                }
+            }),
             exit_code,
             output,
             branch: result.and_then(|r| r.branch.clone()),
@@ -192,6 +213,7 @@ impl TaskResult {
             handed_back: result.and_then(|r| r.handed_back),
             subagent_calls,
             subagent_call_count,
+            offload: None,
         }
     }
 }
@@ -218,6 +240,29 @@ mod tests {
     use super::*;
     use crate::SchemaVersion;
 
+    #[test]
+    fn native_verdict_reports_failure_and_leaves_unreported_usage_unknown() {
+        let mut result = exec(Stage::Run, Some(0));
+        result.native_verdict = Some(
+            serde_json::json!({"is_error": true, "result": "usage limit reached"}).to_string(),
+        );
+        let parsed = TaskResult::of(Agent::Codex, Some(&result), "terminal escape sequences");
+        assert_eq!(parsed.outcome, Some(Outcome::Failed));
+        assert_eq!(parsed.output(), "usage limit reached");
+        assert_eq!(parsed.usage, None);
+        result.native_verdict =
+            Some(serde_json::json!({"is_error": false, "result": "completed"}).to_string());
+        assert_eq!(
+            TaskResult::of(Agent::Codex, Some(&result), "").outcome,
+            Some(Outcome::Succeeded)
+        );
+        result.native_verdict = None;
+        assert_eq!(
+            TaskResult::of(Agent::Codex, Some(&result), "raw").output(),
+            "raw"
+        );
+    }
+
     fn exec(stage: Stage, exit_code: Option<i32>) -> ExecResult {
         ExecResult {
             schema_version: SchemaVersion::CURRENT,
@@ -234,6 +279,9 @@ mod tests {
             unkept: None,
             reach: None,
             transcript: None,
+            native_session: None,
+            native_stopped: false,
+            native_verdict: None,
             handed_back: None,
             wake: None,
             upto: None,
@@ -243,6 +291,7 @@ mod tests {
             container_active: true,
             stdout_tail: String::new(),
             stderr_tail: String::new(),
+            run_stderr_tail: None,
             prepare_ms: 1,
             run_ms: 1,
         }
@@ -364,5 +413,114 @@ mod tests {
         let r = TaskResult::of(Agent::Codex, Some(&exec(Stage::Prepare, Some(128))), "");
         assert_eq!((r.outcome, r.exit_code), (None, Some(128)));
         assert_eq!(TaskResult::of(Agent::Codex, None, "x").outcome, None);
+    }
+
+    #[test]
+    fn a_rate_limited_run_of_any_agent_is_never_recorded_succeeded() {
+        let limited = [
+            (
+                Agent::Claude,
+                r#"{"is_error":true,"result":"Claude AI usage limit reached|1796637600"}"#,
+                "",
+            ),
+            (
+                Agent::Claude,
+                r#"{"is_error":false,"result":"Claude AI usage limit reached|1796637600"}"#,
+                "",
+            ),
+            (Agent::Codex, "done", "ERROR: You've hit your usage limit."),
+            (Agent::Pi, "Error: 429 Too Many Requests", ""),
+        ];
+        for (agent, stdout, stderr) in limited {
+            for (exit, timed_out, container_active) in [
+                (Some(0), false, true),
+                (Some(143), true, true),
+                (Some(0), false, false),
+            ] {
+                let r = ExecResult {
+                    timed_out,
+                    container_active,
+                    stderr_tail: stderr.to_owned(),
+                    ..exec(Stage::Run, exit)
+                };
+                let settle = crate::runner::decide("t1.a", 1, agent, Some(&r), stdout);
+                let outcome = TaskResult::of(agent, Some(&r), stdout).outcome;
+                let want = if timed_out || !container_active {
+                    (crate::Settle::NeedsReview, Some(Outcome::NeedsReview))
+                } else {
+                    (crate::Settle::Failed, Some(Outcome::Failed))
+                };
+                assert_eq!(
+                    (settle, outcome),
+                    want,
+                    "{agent:?} {stdout} {stderr} exit {exit:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_one_shot_stopped_at_its_time_limit_records_needs_review_as_it_settles() {
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
+        let r = ExecResult {
+            timed_out: true,
+            ..exec(Stage::Run, Some(143))
+        };
+        assert_eq!(
+            (
+                crate::runner::decide("t1.a", 1, Agent::Claude, Some(&r), ok),
+                TaskResult::of(Agent::Claude, Some(&r), ok).outcome
+            ),
+            (crate::Settle::NeedsReview, Some(Outcome::NeedsReview)),
+            "exit 143 at the time limit was recorded succeeded beside a needs_review settle"
+        );
+    }
+
+    #[test]
+    fn a_session_turn_whose_verdict_met_a_limit_parks_turn_end_for_its_wake() {
+        let codex =
+            r#"{"is_error":true,"result":"You've hit your usage limit. Try again at 3:04 PM."}"#;
+        let prose = r#"{"is_error":false,"result":"Done: I hit your usage limit check."}"#;
+        let r = ExecResult {
+            reach: Some(crate::runner::Reach::Ran),
+            ..exec(Stage::Run, Some(0))
+        };
+        let turn = |stdout| crate::runner::decide_turn("t1.a", 1, Some(&r), stdout);
+        assert_eq!(
+            turn(codex),
+            crate::runner::TurnSettle::Park(crate::ParkReason::TurnEnd)
+        );
+        assert_eq!(
+            crate::limit::hit(Agent::Claude, codex, "").map(|h| h.line),
+            Some("You've hit your usage limit. Try again at 3:04 PM.".to_owned())
+        );
+        assert_eq!(crate::limit::hit(Agent::Claude, prose, ""), None);
+    }
+
+    #[test]
+    fn a_limit_is_read_from_the_agents_own_stderr_not_the_hand_backs_after_it() {
+        let after = "exec-pool-exec: pushing\nTo github.com:o/r.git\n * [new branch]\nok\nls-remote\ndone\n";
+        let r = ExecResult {
+            stderr_tail: format!("ERROR: You've hit your usage limit.\n{after}"),
+            run_stderr_tail: Some("ERROR: You've hit your usage limit.\n".to_owned()),
+            ..exec(Stage::Run, Some(0))
+        };
+        assert_eq!(
+            (
+                crate::runner::decide("t1.a", 1, Agent::Codex, Some(&r), "done"),
+                TaskResult::of(Agent::Codex, Some(&r), "done").outcome
+            ),
+            (crate::Settle::Failed, Some(Outcome::Failed)),
+            "the hand-back's lines pushed the limit out of the whole run's tail"
+        );
+        let older = ExecResult {
+            run_stderr_tail: None,
+            ..r
+        };
+        assert_eq!(
+            crate::runner::decide("t1.a", 1, Agent::Codex, Some(&older), "done"),
+            crate::Settle::Succeeded,
+            "a helper before the field: the whole run's tail, as before"
+        );
     }
 }

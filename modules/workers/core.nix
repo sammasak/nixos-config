@@ -358,12 +358,29 @@ let
             ${
               if w.sessionDock then
                 ''
-                  exec -a ${cfg.dock.agent} ${ssh w attachOpts} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a ${cfg.dock.socket} -E -z -r winch"}
+                  kind=''${2-${cfg.dock.agent}}
+                  case $kind in
+                    ${
+                      lib.concatMapStringsSep "|" lib.escapeShellArg (
+                        lib.unique [
+                          "claude"
+                          "codex"
+                          cfg.dock.agent
+                        ]
+                      )
+                    }) ;;
+                    *) echo "usage: ${cfg.unitPrefix}-${w.name} turn [claude|codex]" >&2; exit 2 ;;
+                  esac
+                  if [[ $kind == codex ]] && ! ${if lib.elem "codex" w.headlessAgents then "true" else "false"}; then
+                    echo "Codex is not configured in ${w.name}; refusing to open its session dock" >&2
+                    exit 2
+                  fi
+                  exec -a "$kind" ${ssh w attachOpts} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a ${cfg.dock.socket} -E -z -r winch"}
                 ''
               else
                 "exit 2"
             } ;;
-          *) echo "usage: ${cfg.unitPrefix}-${w.name} wait|resumable|attach [fresh|continue]|turn" >&2; exit 2 ;;
+          *) echo "usage: ${cfg.unitPrefix}-${w.name} wait|resumable|attach [fresh|continue]|turn [claude|codex]" >&2; exit 2 ;;
         esac
       '';
     };
@@ -629,6 +646,17 @@ let
         type = types.enum ([ "none" ] ++ lib.attrNames cfg.agents);
         default = "claude";
         description = "One of `agents`, or `none` for a shell.";
+      };
+      headlessAgents = mkOption {
+        type = types.listOf (
+          types.enum [
+            "claude"
+            "codex"
+            "pi"
+          ]
+        );
+        default = [ ];
+        description = "Agents something other than the session surface starts in the instance, beside `agent`: each gets the egress route an instance with that `agent` does, and no session.";
       };
       model = mkOption {
         type = types.nullOr (types.strMatching "[][A-Za-z0-9._:-]+");

@@ -8,14 +8,20 @@ let
   cfg = config.homelab.execPool;
   dev = config.services.devEnvironments;
   guestHome = config.users.users.${dev.user}.home or "/home/${dev.user}";
-  guest = lib.optionalAttrs (cfg.slots > 0) config.containers.pool1.config;
   routeVars = lib.concatMap (e: lib.attrNames e.guest.env) (lib.attrValues dev.egress);
-  agentEnv = lib.filterAttrs (k: _: lib.elem k routeVars) (guest.environment.variables or { }) // {
-    PATH = "/run/wrappers/bin:/etc/profiles/per-user/${dev.user}/bin:/run/current-system/sw/bin";
-  };
+  agentEnv =
+    lib.foldl' (
+      env: n:
+      env
+      // lib.filterAttrs (k: _: lib.elem k routeVars) config.containers.${n}.config.environment.variables
+    ) { } slotNames
+    // {
+      PATH = "/run/wrappers/bin:/etc/profiles/per-user/${dev.user}/bin:/run/current-system/sw/bin";
+    };
   pkg = pkgs.callPackage ../../pkgs/exec-pool/package.nix { };
   exe = "${pkg}/bin/exec-pool-runner";
-  marked = lib.filterAttrs (a: _: lib.elem a cfg.agents) cfg.agentMarkers;
+  offered = lib.unique (lib.concatLists (lib.attrValues cfg.slotAgents));
+  marked = lib.filterAttrs (a: _: lib.elem a offered) cfg.agentMarkers;
   run = pkgs.writeShellApplication {
     name = "exec-pool-runner-run";
     runtimeInputs = [ pkgs.jq ];
@@ -49,7 +55,7 @@ let
         id = n;
         state = "idle";
         capabilities = cfg.capabilities ++ [ "host-${lib.toLower config.networking.hostName}" ];
-        agents = [ "none" ] ++ cfg.agents;
+        agents = cfg.slotAgents.${n};
       }
       // lib.optionalAttrs (cfg.light.reservedFor != null && lib.elem n lightSlots) {
         reserved = cfg.light.reservedFor;
@@ -140,6 +146,7 @@ in
           EXEC_POOL_FIND = "${pkgs.findutils}/bin/find";
           EXEC_POOL_INSTALL = "${pkgs.coreutils}/bin/install";
           EXEC_POOL_CAT = "${pkgs.coreutils}/bin/cat";
+          EXEC_POOL_CODEX_STATE = "${pkg}/libexec/exec-pool-codex-state";
           EXEC_POOL_DTACH = "${pkgs.dtach}/bin/dtach";
           EXEC_POOL_HERDR = lib.mkIf (cfg.sessionSurface == "pane") (
             builtins.toJSON [
@@ -256,13 +263,21 @@ in
       sopsFile = ../../secrets/homelab/exec-pool-runner.yaml;
       mode = "0400";
     };
+    sops.secrets.llm_gateway_pi_key = lib.mkIf (lib.elem "pi" offered && !config.sam.profile.pi) {
+      sopsFile = ../../secrets/claude/llm-gateway.yaml;
+      mode = "0400";
+      restartUnits = [ "dev-env-egress.service" ];
+    };
 
     systemd = {
       timers = lib.mapAttrs (_: at: {
         wantedBy = [ "timers.target" ];
         timerConfig.OnCalendar = "*-*-* ${at}:00";
       }) window;
-      tmpfiles.rules = [ "e ${execDir} - - - 30d" ];
+      tmpfiles.rules = [
+        "e ${execDir} - - - 30d"
+        "x ${execDir}/*/*/native-state/body - - - -"
+      ];
     };
 
     security.polkit.extraConfig = ''
