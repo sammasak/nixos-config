@@ -306,9 +306,10 @@ only acer, so it is checked from acer or on asus itself.
 Daily gated deploy (owner, 8 Dec): once a scheduled gate is green on main's head, `just deploy acer-swift` from lenovo
 goes first; then the running generation, migrations and service health are verified (docs/shipping.md,
 verify-service), then the other hosts in their up windows, daily, with the existing tooling. Routine deploys need no
-per-deploy owner approval while the safety constraints above hold (dry-activate first on lenovo, Paddock idle for asus,
-AdGuard checked). `mayDeploy` (#1276) is chat-order only, not a cadence. Unchanged owner gates: secrets recipients,
-gateway credentials, a production migration, a manual host wake, an upstream submission and destructive operations.
+per-deploy owner approval when existing safety constraints hold (dry-activate first on lenovo, Paddock idle for asus,
+AdGuard checked). `mayDeploy` (#1276) is chat-order only, not a cadence. Owner gates, unchanged: physical access,
+spending money, a real-terminal sudo, secrets recipients, gateway credentials, a production migration, a manual host
+wake, an upstream submission and destructive operations. Never, by anyone: force-push and hook bypass (--no-verify, SKIP=).
 
 From lenovo's deploy log of 2 Dec. Owed: merges after a host's head whose parity moves it (shipper log movers).
 
