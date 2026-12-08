@@ -161,6 +161,10 @@ in
       nativeOtel = true;
     };
     hardware.windowsDualBoot.enable = true;
+    workers = {
+      piGatewayKey = "llm_gateway_pi_lane_key";
+      piGatewayKeyFile = ../../secrets/claude/llm-gateway-pi-lane.yaml;
+    };
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "nixos-config"
       ".cache/wt"

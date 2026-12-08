@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }:
@@ -646,6 +647,17 @@ in
       example = "/home/alice/.codex/auth.json";
       description = "The host user's Codex `auth.json` (a ChatGPT login, or `codex login --with-api-key`), file store, which the slots' Codex calls are signed from; never bound into a guest or copied. null when the host user has no such login.";
     };
+    piGatewayKey = mkOption {
+      type = types.strMatching "[A-Za-z0-9_]+";
+      default = "llm_gateway_pi_key";
+      example = "llm_gateway_pi_lane_key";
+      description = "The sops secret holding the llm-gateway project key the pi instances' calls are signed with; the host, or its pool runner from piGatewayKeyFile, declares it.";
+    };
+    piGatewayKeyFile = mkOption {
+      type = types.path;
+      default = ../../secrets/claude/llm-gateway.yaml;
+      description = "The sops file a pool runner reads piGatewayKey from. Another key than the Pi key needs a file of its own: a host that can decrypt a file can decrypt every key in it.";
+    };
     ntfyUrl = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -876,18 +888,18 @@ in
             ${refuseOddPath}
             @other not path_regexp ^/v1/
             respond @other 403
-            ${upstream gateway.url "Bearer {file.${dev.paths.egress.credentials}/llm_gateway_pi_key}"}
+            ${upstream gateway.url "Bearer {file.${dev.paths.egress.credentials}/${cfg.piGatewayKey}}"}
           '';
           port = 4104;
-          secrets.llm_gateway_pi_key =
+          secrets.${cfg.piGatewayKey} =
             if
-              config.sops.secrets ? llm_gateway_pi_key
+              config.sops.secrets ? ${cfg.piGatewayKey}
               && lib.elem config.networking.hostName ([ gateway.host ] ++ gateway.from)
             then
-              config.sops.secrets.llm_gateway_pi_key.path
+              config.sops.secrets.${cfg.piGatewayKey}.path
             else
               null;
-          missing = "sam.workers: a pi instance's calls are signed with the sops secret llm_gateway_pi_key (sam.profile.pi) and go to sam.fleet.listeners.gateway-api, which must admit this host.";
+          missing = "sam.workers: a pi instance's calls are signed with the sops secret ${cfg.piGatewayKey} (sam.workers.piGatewayKey) and go to sam.fleet.listeners.gateway-api, which must admit this host.";
           guest.env = {
             PI_CODING_AGENT_DIR = "${home}/.pi/agent";
             PI_SKIP_VERSION_CHECK = "1";
@@ -1063,6 +1075,12 @@ in
     ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; };
 
     assertions = [
+      {
+        assertion =
+          cfg.piGatewayKey != options.sam.workers.piGatewayKey.default
+          -> baseNameOf (toString cfg.piGatewayKeyFile) != "llm-gateway.yaml";
+        message = "sam.workers.piGatewayKey is ${cfg.piGatewayKey}, so sam.workers.piGatewayKeyFile must be its own sops file, not ${toString cfg.piGatewayKeyFile}: a recipient of secrets/claude/llm-gateway.yaml could decrypt the unrestricted Pi key, and of secrets/homelab/llm-gateway.yaml the gateway's provider and project keys.";
+      }
       {
         assertion =
           config.sam.herdr.machines != [ ] -> sameHosts (map (m: m.target) config.sam.herdr.machines);
