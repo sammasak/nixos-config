@@ -7,8 +7,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
+use std::path::Path;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -255,6 +257,22 @@ pub fn parse_report(report: &str, wanted: &[Check]) -> Result<Vec<Outcome>, Stri
                 .ok_or_else(|| format!("{} not reported", c.as_str()))
         })
         .collect()
+}
+
+/// Replaces `file` with `text` whole.
+///
+/// Written beside it under a name node-exporter does not read, then renamed over it, so a reader sees the old file or
+/// the new one. On a failure the temporary file is removed and `file` is untouched.
+///
+/// # Errors
+/// What writing or renaming reports.
+pub fn publish(file: &Path, text: &str) -> io::Result<()> {
+    let tmp = file.with_extension("prom.tmp");
+    let written = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// The textfile: per slot, its `run` sample and each check's, `1` passed, `0` failed.
@@ -510,6 +528,57 @@ mod tests {
             .is_err()
         );
         assert!(parse_report("not json", &[Check::Dns]).is_err());
+    }
+
+    #[test]
+    fn publication_is_whole_or_nothing() {
+        let dir = std::env::temp_dir().join(format!("slot-probe-publish-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("p.prom");
+        publish(&file, "old\n").unwrap();
+        publish(&file, "new\n").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "new\n");
+        let blocked = dir.join("blocked.prom");
+        fs::create_dir(&blocked).unwrap();
+        fs::write(blocked.join("keep"), "x").unwrap();
+        assert!(publish(&blocked, "new\n").is_err());
+        assert!(blocked.join("keep").exists());
+        assert!(publish(&dir.join("missing").join("p.prom"), "new\n").is_err());
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains("tmp"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "new\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_hung_check_does_not_hold_the_others() {
+        let hung = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (ok, h) = serve("HTTP/1.1 200 OK\r\n\r\n");
+        let t = Targets {
+            name: "localhost:443".to_owned(),
+            model: hung.local_addr().unwrap(),
+            github: ok,
+            repo: "a/b".to_owned(),
+        };
+        let got = run_checks(
+            &[Check::Model, Check::Github, Check::Dns],
+            &t,
+            Duration::from_millis(400),
+        );
+        h.join().unwrap();
+        assert_eq!(
+            got.iter().map(|o| (o.check, o.ok)).collect::<Vec<_>>(),
+            [
+                (Check::Model, false),
+                (Check::Github, true),
+                (Check::Dns, true)
+            ]
+        );
     }
 
     #[test]

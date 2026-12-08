@@ -683,51 +683,72 @@ tests:
   - interval: 1m
     input_series:
       - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX",slot="pool2",check="dns"}'
-        values: '1x4 0x25'
+        values: '1x4 0x30'
       - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX",slot="pool2",check="github"}'
-        values: '1x30'
+        values: '1x35'
       - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX",slot="pool1",check="dns"}'
-        values: '1x4 0x4 1x20'
+        values: '1x4 0x4 1x25'
       - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift",slot="pool3",check="model"}'
-        values: '0x4 stale 0x24'
+        values: '1x4 0x4 stale'
       - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift",slot="pool4",check="run"}'
-        values: '0x30'
+        values: '0x4 stale _x3 0x25'
     alert_rule_test:
-      - eval_time: 12m
+      - eval_time: 11m
+        alertname: ExecPoolSlotProbeFailed
+        exp_alerts: []
+      - eval_time: 13m
         alertname: ExecPoolSlotProbeFailed
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool4, check: run}
             exp_annotations:
               summary: "Pool slot pool4 on acer-swift fails its run probe"
-              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check on two runs in a row, 5 minutes apart (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
+              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
               query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
-      - eval_time: 14m
+      - eval_time: 16m
+        alertname: ExecPoolSlotProbeFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool4, check: run}
+            exp_annotations:
+              summary: "Pool slot pool4 on acer-swift fails its run probe"
+              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+      - eval_time: 18m
         alertname: ExecPoolSlotProbeFailed
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, node: lenovo-21CB001PMX, slot: pool2, check: dns}
             exp_annotations:
               summary: "Pool slot pool2 on lenovo-21CB001PMX fails its dns probe"
-              description: "exec-pool-slot-probe on lenovo-21CB001PMX found slot pool2 failing its dns check on two runs in a row, 5 minutes apart (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX for each check's error (runbook)."
+              description: "exec-pool-slot-probe on lenovo-21CB001PMX found slot pool2 failing its dns check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX for each check's error (runbook)."
               query: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX"}'
-              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
-          - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool3, check: model}
-            exp_annotations:
-              summary: "Pool slot pool3 on acer-swift fails its model probe"
-              description: "exec-pool-slot-probe on acer-swift found slot pool3 failing its model check on two runs in a row, 5 minutes apart (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
-              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
           - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool4, check: run}
             exp_annotations:
               summary: "Pool slot pool4 on acer-swift fails its run probe"
-              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check on two runs in a row, 5 minutes apart (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
+              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+      - eval_time: 30m
+        alertname: ExecPoolSlotProbeFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: lenovo-21CB001PMX, slot: pool2, check: dns}
+            exp_annotations:
+              summary: "Pool slot pool2 on lenovo-21CB001PMX fails its dns probe"
+              description: "exec-pool-slot-probe on lenovo-21CB001PMX found slot pool2 failing its dns check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool4, check: run}
+            exp_annotations:
+              summary: "Pool slot pool4 on acer-swift fails its run probe"
+              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
               query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
 
   - interval: 1m
     input_series:
       - series: 'node_textfile_mtime_seconds{job="node-exporter",node="msi-ms7758",file="/run/node-exporter-textfile/exec-pool-slot-probe.prom"}'
-        values: '0+300x60'
+        values: '0x4 300x4 600x4 900x4 1200x4 1500x4 1800x4 2100x4'
       - series: 'node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file="/run/node-exporter-textfile/exec-pool-slot-probe.prom"}'
         values: '0x60'
       - series: 'node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file="/run/node-exporter-textfile/adguard.prom"}'

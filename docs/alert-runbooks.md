@@ -528,15 +528,19 @@ Rollback: none; the alert clears with the shipper's next event.
 ## ExecPoolSlotProbeFailed
 
 Fires: `exec-pool-slot-probe` (`modules/workers/execution-pool.nix`, every 5 minutes on each host with pool slots)
-found one `check` failing in pool slot `slot` on `node` on two runs in a row (`exec_pool_slot_probe_ok == 0` for 8
-minutes). It runs in every slot whose container is up and whose system has booted, as the slot's user through
+found one `check` failing in pool slot `slot` on `node` with no pass for 12 minutes: its last sample in the past 6 minutes
+is 0 (`last_over_time(exec_pool_slot_probe_ok[6m]) == 0`) for 12 minutes, so at least two failed runs, and one run the
+slot skipped between them (a reset) does not restart the count; one failed run that then passes, or whose slot then
+goes away, does not fire. It runs in every slot whose container is up and whose system has booted, as the slot's user through
 `systemd-run -M`, and makes no model call: `dns` resolves github.com through the slot's resolver; `model` (slots
 offering claude) asks the model proxy (`127.0.0.1:4100` in the slot) for `/v1/models`, which needs the host's route and
 credential to reach the provider; `github` asks the GitHub proxy (`127.0.0.1:4102`) for the first
 `homelab.execPool.repos` repository's refs, as a fetch does; `run` 0 means the probe could not run in the slot or its
 report did not parse, or gave no result within 75 s (each check has 10 s; the guest's details reach the probe's journal
 cut to 200 characters and escaped), or the slot's container is up but its system manager cannot be reached
-(`systemctl -M <slot> is-system-running` fails or prints anything but a running, degraded or booting state). A slot that
+(`systemctl -M <slot> is-system-running` fails or prints anything but a running, degraded or booting state). Each slot
+is probed on its own thread under its own deadline, and each check under its own, so one slot's or one check's hang
+costs only its own samples. The guest's unit is a oneshot bounded by `TimeoutStartSec=60`. A slot that
 is down, paused, or starting or stopping has no sample, so a reset between runs does not fire; a slot whose system never
 finishes booting has none either, and this alert does not cover it.
 A failure across a host's slots is a host or network cause (#1257: the slots' resolver, lenovo's AdGuard, stopped
@@ -553,10 +557,13 @@ Rollback: none; the alert clears once a run passes. To silence the probe, stop `
 
 Fires: `exec-pool-slot-probe` on `node` has not rewritten `/run/node-exporter-textfile/exec-pool-slot-probe.prom` for
 over 15 minutes (`node_textfile_mtime_seconds`), for 5 minutes, though its timer runs it every 5 minutes: the last
-samples stand, so ExecPoolSlotProbeFailed can neither fire nor clear. A failed run (it could not write the file) or a
-stopped timer; also a host whose pool was turned off keeps its last file in `/run` until it reboots.
+samples stand, so ExecPoolSlotProbeFailed can neither fire nor clear. The probe publishes the file whole or not at all
+(a temporary file renamed over it) and exits 0 when it could not, logging `not published`, so a failed write never fails
+the unit or degrades the host (a deploy's post-deploy check is not failed by it): this alert is that failure's one
+signal. Also a stopped timer, or a host whose pool was turned off, which keeps its last file in `/run` until it reboots.
 First: `systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer` and
-`journalctl -u exec-pool-slot-probe -n 40` on `node`.
+`journalctl -u exec-pool-slot-probe -n 40` on `node` (`not published` names the write's error, often a full `/run`:
+`df -h /run`).
 Do not: delete the file on a host whose pool is on: the alert would clear and the probe still not run.
 Rollback: none; the alert clears with the next written run. On a host with no pool slots, remove the file.
 

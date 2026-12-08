@@ -121,7 +121,9 @@ zero traffic or as the last good counts.
 Every 5 minutes on each host with slots, `exec-pool-slot-probe` writes `exec_pool_slot_probe_ok{slot,check}` (1 passed,
 0 failed) for each running, booted slot, from inside it as its user and with no model call: `dns` (github.com resolves),
 `model` (a claude slot's model proxy lists models), `github` (the GitHub proxy serves a listed repository's refs) and
-`run` (the probe ran and reported within 75 s); alerts ExecPoolSlotProbeFailed and ExecPoolSlotProbeStale (#1230).
+`run` (the probe ran and reported within 75 s, or 0 for a running slot whose manager does not answer); the file is
+published whole or not at all, and a failed write exits 0 and leaves the file to age; alerts ExecPoolSlotProbeFailed
+and ExecPoolSlotProbeStale (#1230).
 
 On acer (`modules/homelab/exec-pool.nix`): database and role `exec_pool` in the host's one PostgreSQL server
 (`modules/homelab/postgresql.nix`, which Authentik's database shares), peer over `/run/postgresql` alone; `exec-pool-migrate.service` runs `migrate` at start, and the minutely

@@ -2,15 +2,17 @@
 //!
 //! `run` (root, from `exec-pool-slot-probe.service`) runs `check` in every running slot whose system has booted, as
 //! the slot's user through `systemd-run -M`, and writes `exec_pool_slot_probe_ok{slot,check}` to the textfile `PATH`
-//! (through a temporary file and a rename): `check="run"` 0 when the probe did not run there or its report did not
-//! parse, else one sample per check. A slot that is not running, or still booting, has no sample. The details go to
-//! stderr, the unit's journal. Exit 0 written (whatever the checks found), 1 not, 2 usage.
+//! ([`publish`]: whole or not at all): `check="run"` 0 when the probe did not run there, its report did not parse or
+//! came late, or the slot runs but its manager does not answer, else one sample per check. A slot that is not running,
+//! or is starting or stopping, has no sample. Each slot is probed on its own thread under its own deadline, so one
+//! slot's hang or failure costs only its own samples. The details go to stderr, the unit's journal. Exit 0 whether or
+//! not the file was published, so a failed write never fails the unit or degrades the host: a file left unwritten
+//! ages, which `ExecPoolSlotProbeStale` reports. Exit 2 usage.
 //!
 //! `check` (in the slot) prints one JSON [`Outcome`] line per check: dns resolves github.com, model lists the model
 //! proxy's models, github lists the repository's refs through the GitHub proxy.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -20,15 +22,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use exec_pool::slot_probe::{
-    CHECK_TIMEOUT, Check, Outcome, REPORT_BYTES, Targets, parse_report, render, run_checks, shown,
-    valid_repo, valid_slot,
+    CHECK_TIMEOUT, Check, Outcome, REPORT_BYTES, Targets, parse_report, publish, render,
+    run_checks, shown, valid_repo, valid_slot,
 };
 
 const USAGE: &str = "usage: exec-pool-slot-probe check --checks C[,C...] --model-port N --github-port N --repo OWNER/NAME
        exec-pool-slot-probe run --user USER --textfile PATH --model-port N --github-port N --repo OWNER/NAME SLOT=C[,C...]...
   C: dns, model or github";
 const RESOLVE: &str = "github.com:443";
-const GUEST_LIMIT: &str = "RuntimeMaxSec=60";
+const GUEST_LIMIT: &str = "TimeoutStartSec=60";
 const SLOT_DEADLINE: Duration = Duration::from_secs(75);
 
 #[derive(Clone)]
@@ -168,27 +170,36 @@ fn booted(slot: &str) -> Reach {
     reach(active, state.as_deref().map_err(Clone::clone))
 }
 
+fn guest_argv(slot: &str, user: &str, exe: &str, c: &Common, wanted: &[Check]) -> Vec<String> {
+    let list: Vec<&str> = wanted.iter().map(|c| c.as_str()).collect();
+    [
+        "-M",
+        slot,
+        &format!("--uid={user}"),
+        "--expand-environment=no",
+        "--wait",
+        "--pipe",
+        "--quiet",
+        "--collect",
+        "--service-type=oneshot",
+        "-p",
+        GUEST_LIMIT,
+        "--",
+        exe,
+        "check",
+        "--checks",
+        &list.join(","),
+    ]
+    .iter()
+    .map(|a| (*a).to_owned())
+    .chain(c.args())
+    .collect()
+}
+
 fn probe(slot: &str, user: &str, c: &Common, wanted: &[Check]) -> Result<Vec<Outcome>, String> {
     let exe = std::env::current_exe().map_err(|e| format!("own path: {e}"))?;
-    let list: Vec<&str> = wanted.iter().map(|c| c.as_str()).collect();
     let mut child = Command::new("systemd-run")
-        .args([
-            "-M",
-            slot,
-            &format!("--uid={user}"),
-            "--expand-environment=no",
-            "--wait",
-            "--pipe",
-            "--quiet",
-            "--collect",
-            "--service-type=oneshot",
-            "-p",
-            GUEST_LIMIT,
-            "--",
-        ])
-        .arg(exe)
-        .args(["check", "--checks", &list.join(",")])
-        .args(c.args())
+        .args(guest_argv(slot, user, &exe.to_string_lossy(), c, wanted))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -335,10 +346,7 @@ fn run(
     }
     drop(tx);
     let results = gather(&rx, slots.keys(), SLOT_DEADLINE);
-    let tmp = file.with_extension("tmp");
-    fs::write(&tmp, render(&results))
-        .and_then(|()| fs::rename(&tmp, file))
-        .map_err(|e| format!("{}: {e}", file.display()))
+    publish(file, &render(&results)).map_err(|e| format!("{}: not published: {e}", file.display()))
 }
 
 fn main() -> ExitCode {
@@ -364,7 +372,7 @@ fn main() -> ExitCode {
         Ok(Ok(())) => ExitCode::SUCCESS,
         Ok(Err(e)) => {
             eprintln!("exec-pool-slot-probe: {e}");
-            ExitCode::FAILURE
+            ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("exec-pool-slot-probe: {e}\n{USAGE}");
@@ -521,6 +529,39 @@ mod tests {
             reach(true, Err("systemctl -M pool1: denied".to_owned())),
             Reach::Unreachable("systemctl -M pool1: denied".to_owned())
         );
+    }
+
+    #[test]
+    fn the_guest_unit_is_bounded_as_a_oneshot() {
+        let c = check(&args(
+            "--checks dns --model-port 4100 --github-port 4102 --repo a/b",
+        ))
+        .unwrap()
+        .0;
+        let argv = guest_argv(
+            "pool1",
+            "lukas",
+            "/nix/store/x/bin/p",
+            &c,
+            &[Check::Dns, Check::Github],
+        );
+        let unit_type = argv.iter().position(|a| a == "--service-type=oneshot");
+        let limit = argv
+            .windows(2)
+            .position(|w| w == ["-p", "TimeoutStartSec=60"]);
+        assert!(unit_type.is_some() && limit.is_some(), "{argv:?}");
+        assert!(
+            !argv.iter().any(|a| a.starts_with("RuntimeMaxSec")),
+            "{argv:?}"
+        );
+        let sep = argv.iter().position(|a| a == "--").unwrap();
+        assert!(limit.unwrap() < sep);
+        assert_eq!(
+            argv[sep + 1..].join(" "),
+            "/nix/store/x/bin/p check --checks dns,github --model-port 4100 --github-port 4102 --repo a/b"
+        );
+        assert_eq!(argv[..2], ["-M", "pool1"]);
+        assert!(argv.contains(&"--uid=lukas".to_owned()));
     }
 
     #[test]
