@@ -118,9 +118,10 @@ let
         timeout 60 gh api "repos/$repo/issues/$issue/comments" -F body=@"$body" >/dev/null || { say "could not post the result on $url"; rm -f "$body"; exit 2; }
         rm -f "$body"
       }
+      subject() { if [ "$sha" = origin/main ]; then echo "Deploy of \`$host\`"; else echo "Deploy of \`$host\` at \`$sha\`"; fi; }
       refuse() {
         say "refused: $1"
-        [ "$mode" != run ] || post "Deploy of \`$host\` at \`$sha\` refused: $1. Nothing was deployed."
+        [ "$mode" != run ] || post "$(subject) refused: $1. Nothing was deployed."
         exit 3
       }
       fail() { why=$1; say "$1"; exit 2; }
@@ -128,7 +129,7 @@ let
       finish() {
         local rc=$?
         [ "$mode" = run ] && [ "$posted" = 0 ] || return 0
-        post "Deploy of \`$host\` at \`$sha\` did not finish: $stage ended with exit $rc''${why:+ ($why)}. If that was the deploy itself, whether it activated is unknown: read \`journalctl --user -u deploy-approved-$host\` on lenovo before another attempt."
+        post "$(subject) did not finish: $stage ended with exit $rc''${why:+ ($why)}. If that was the deploy itself, whether it activated is unknown: read \`journalctl --user -u deploy-approved-$host\` on lenovo before another attempt."
       }
       trap finish EXIT
       trap 'exit 143' TERM INT HUP
@@ -165,11 +166,15 @@ let
           jq -e '.lastEditedAt == null' <<<"$data" >/dev/null || refuse "the body of $url was edited after the coordinator opened it; a chat order is deployed only as recorded"
           created=$(jq -r '.createdAt' <<<"$data")
           [ $(( $(date +%s) - $(date -d "$created" +%s) )) -le 86400 ] || refuse "the chat order $url ($created) is older than 24 h"
+          ordered=$(jq -r '(.body // "") | split("\n") | map(sub("\r$"; "")) | map(select(test("^Owner order \\(chat, [0-9]{4}-")))[0] // "" | capture("^Owner order \\(chat, (?<t>[^)]*)\\)").t // ""' <<<"$data")
+          ordered_at=$(date -d "$ordered" +%s 2>/dev/null) || refuse "the order time of $url ($ordered) is not a time"
+          [ $(( $(date -d "$created" +%s) - ordered_at )) -le 3600 ] && [ $(( ordered_at - $(date -d "$created" +%s) )) -le 300 ] \
+            || refuse "the order time of $url ($ordered) is not within an hour before it was opened ($created)"
           audit="$state_home/coordinator/audit.jsonl"
           [ -r "$audit" ] || refuse "no audit log $audit shows the coordinator opened $url"
           opened=$(jq -n --arg r "$repo" --argjson n "$issue" '[inputs | objects | select(.phase == "gh" and .stage == "outcome" and .task == "gh:issue"
-            and .repo == $r and .number == $n and .outcome == "done")] | length' "$audit" 2>/dev/null) || refuse "the audit log $audit is unreadable"
-          [ "$opened" -gt 0 ] || refuse "$url was not opened by a coordinator gh:issue act (no done line in $audit)"
+            and .repo == $r and .number == $n and .outcome == "done" and ((.labels // []) | index("needs-live") != null))] | length' "$audit" 2>/dev/null) || refuse "the audit log $audit is unreadable"
+          [ "$opened" -gt 0 ] || refuse "$url was not opened by a coordinator gh:issue act (no done line carrying needs-live in $audit)"
           if [ -e "$state/done/$issue-$host" ]; then
             refuse "$host was deployed under $url already (at $(head -c 40 "$state/done/$issue-$host")); another deploy needs a new order issue"
           fi
@@ -186,8 +191,25 @@ let
           refuse "$host was deployed under $url already (at $(head -c 40 "$state/done/$issue-$host")); another deploy needs a new approved issue"
         fi
       }
+      approval_sha() {
+        if [ "$route" = chat ]; then
+          git -C "$checkout" rev-parse --verify --quiet origin/main || true
+        else
+          git -C "$checkout" rev-list --first-parent -1 --before="$approved_at" origin/main
+        fi
+      }
       authorized
       if [ "$mode" = start ]; then
+        if [ "$sha" != origin/main ] && [ -d "$checkout/.git" ]; then
+          mkdir -p "$state"
+          exec 8>"$state/checkout.lock"
+          if flock -w 60 8; then
+            timeout 300 git -C "$checkout" fetch --quiet origin || fail "git fetch origin failed"
+            expected=$(approval_sha)
+            exec 8>&-
+            [ -n "$expected" ] && [ "$sha" = "$expected" ] || refuse "$sha is not the approved sha, which is ''${expected:-no commit}: origin/main as it stood at the owner's approval ($approved_at), or for a chat order the origin/main head"
+          fi
+        fi
         unit="deploy-approved-$host"
         systemd-run --user --unit="$unit" --collect --quiet -p MemoryMax=7G -p MemorySwapMax=0 -p TimeoutStopSec=300 \
           --setenv=PATH=/run/current-system/sw/bin:${config.home.profileDirectory}/bin --setenv=XDG_STATE_HOME="$state_home" \
@@ -208,11 +230,10 @@ let
       cd "$checkout"
       [ -z "$(git status --porcelain)" ] || refuse "the deploy checkout $checkout is dirty"
       timeout 300 git fetch --quiet origin || fail "git fetch origin failed"
+      expected=$(approval_sha)
       if [ "$route" = chat ]; then
-        expected=$(git rev-parse --verify --quiet origin/main) || expected=""
         where="the origin/main head"
       else
-        expected=$(git rev-list --first-parent -1 --before="$approved_at" origin/main)
         where="origin/main as it stood at the owner's approval ($approved_at)"
       fi
       [ "$sha" != origin/main ] || [ -z "$expected" ] || sha=$expected
@@ -255,7 +276,7 @@ let
       start=$SECONDS; rc=0
       timeout "$bound" just deploy "$host" </dev/null >"$log" 2>&1 || rc=$?
       minutes=$(( (SECONDS - start + 59) / 60 ))
-      if [ "$rc" -eq 0 ]; then result=ok; printf '%s\n' "$sha" > "$state/done/$issue-$host"; else result="failed (exit $rc)"; fi
+      if [ "$rc" -eq 0 ]; then result=ok; printf '%s\n' "$sha" > "$state/done/$issue-$host"; elif [ "$rc" -eq 124 ]; then result="failed (exit 124, timed out after $((bound / 60)) min; whether it activated is unknown, read \`journalctl --user -u deploy-approved-$host\` on lenovo before another attempt)"; else result="failed (exit $rc)"; fi
       clip() { cut -c1-300 | tr '\140' "'"; }
       lines=$(grep -E '^(deploy|post-deploy|WARNING)|rolled back|not on the profile' "$log" | tail -n 40 | clip || true)
       [ "$rc" -eq 0 ] || lines="$lines"$'\n'"$(tail -n 15 "$log" | clip)"
