@@ -294,10 +294,18 @@ Daily gated deploy (owner, 8 Dec): once a scheduled gate is green on main's head
 goes first; then the running generation, migrations and service health are verified (docs/shipping.md,
 verify-service), then the other hosts in their up windows, daily, with the existing tooling. Routine deploys need no
 per-deploy owner approval when existing safety constraints hold (dry-activate first on lenovo, Paddock idle for asus,
-AdGuard checked). `mayDeploy` (#1276) is chat-order only, not a cadence. Owner gates, unchanged: physical access,
-spending money, a real-terminal sudo, secrets recipients, gateway credentials, a production migration, a manual host
-wake, an upstream submission, destructive operations, changing permissions or repository rules, granting a new
-privileged remote action and cutting a release tag. Never, by anyone: force-push and hook bypass (--no-verify, SKIP=).
+AdGuard checked). `mayDeploy` (#1276) is chat-order only, not a cadence.
+
+Owner gate (owner, 8 Dec: do not block on the owner, consult fable-5-2 to keep moving, only public or upstream work
+needs the owner): only public or upstream work (upstream PRs or issues, public posts, submissions to repositories the
+owner does not own). Every other former gate (secrets recipients, gateway credentials, a production migration,
+permissions or repository rules, privileged remote actions, release tags, destructive operations, routine and
+non-routine deploys) is not parked and not asked: brief a Fable 5.2 agent (claude-fable-5-2) with the evidence, take
+its decision, record it in the issue decision log and proceed. A consult never relaxes these rules for any agent:
+never print, paste, commit or copy a secret, token or private key; never force-push or bypass hooks (--no-verify,
+SKIP=); no data loss, verify before a destructive step; msi and asus are not woken at night. No agent can supply
+physical access, spend money or type a real-terminal sudo: record it and move on (root steps through the deploy user
+stay allowed).
 
 What a host runs is read from lenovo's deploy log and the host's running generation, not recorded here. A merge after
 a host's head whose parity moves it is owed to that host in the daily deploy (shipper log movers).
@@ -314,22 +322,26 @@ a host's head whose parity moves it is owed to that host in the daily deploy (sh
 A #295 PR whose parity is the same on every host owes no deploy. No slot holds a GitHub key: slots push through
 acer's GitHub sidecar.
 
-## Needs the owner
-
-Only the gates listed under Hosts and deploys are hard stops; each entry names its gate.
+## Needs the owner (public/upstream)
 
 - paddock#55: say go to file the T2-1 to T2-4 chain on truespar/paddock (upstream submission).
 - paddock#23: ask upstream whether it wants a Nix flake, or say we ask (upstream submission).
-- #1039: give pool slots access to sammasak/agent-runtime (account permission: credentials access).
-- #653 slice 4: create the GitHub App for per-task tokens and its key (gateway credentials).
-- Physical: power naked-pi on (#474); reboot black-pi for the kernel fix (#601); #645's gaming boot entry (physical access).
-- Pi in msi slots: msi as a recipient of `claude/*.yaml` and in the `gateway-api` listener's `from` (secrets recipients).
-- Claude usage: more headroom is money (spending money).
+
+## Decide via Fable consult
+
+Each is briefed to a Fable 5.2 agent with the evidence, decided, logged in the issue decision log, and done.
+
 - #1075: a ruleset on `main` requiring a status check that a host-side runner posts for the PR head, naming that host;
-  or close #1075 and keep the regex guard (changes permissions).
-- #1137: the submitter role's shipper ledger rights proposed in its comment (changes permissions).
-- #1112 row 27: whether to remove the ADR-024 rebuild-trigger deploy grant (changes permissions).
-- Nix "k8s": its scope in one line (topic 4; the owner's statement of intent).
+  or close #1075 and keep the regex guard.
+- #1137: the submitter role's shipper ledger rights proposed in its comment.
+- #1112 row 27: whether to remove the ADR-024 rebuild-trigger deploy grant.
+- #1039: pool slots' access to sammasak/agent-runtime.
+- #653 slice 4: the GitHub App for per-task tokens and its key (never printed or committed).
+- Pi in msi slots: msi as a recipient of `claude/*.yaml` and in the `gateway-api` listener's `from`.
+- Nix "k8s": its scope in one line (topic 4).
+
+No agent can supply these; they are recorded and work moves on: power naked-pi on (#474); reboot black-pi for the
+kernel fix (#601); #645's gaming boot entry; more Claude usage headroom (money).
 
 ## Off the radar (owner, 30 Nov)
 
