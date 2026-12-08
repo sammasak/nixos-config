@@ -109,6 +109,11 @@ let
   gateway = config.sam.fleet.listeners.gateway-api;
   ghFleet = config.sam.fleet.listeners.github-egress;
   hostName = config.networking.hostName;
+  dnsHost =
+    (lib.findFirst (
+      p: p.port == 53 && p.host != null
+    ) (throw "sam.workers: no DNS host in sam.fleet.public") config.sam.fleet.public).host;
+  guestsResolveHere = dev.running != [ ] && dnsHost == hostName;
   ghForward = ghFleet.host != hostName && lib.elem hostName ghFleet.from;
   ghServes = ghFleet.host == hostName;
   fleetSlots = lib.foldl' (
@@ -674,13 +679,7 @@ in
       stateDir = "/var/lib/workers";
       guestModules = [ fleetGuest ];
       sharedLocks = workLocks;
-      nameservers = [
-        config.sam.fleet.hosts.${
-          (lib.findFirst (
-            p: p.port == 53 && p.host != null
-          ) (throw "sam.workers: no DNS host in sam.fleet.public") config.sam.fleet.public).host
-        }.address
-      ];
+      nameservers = [ config.sam.fleet.hosts.${dnsHost}.address ];
       credentials = lib.optionalAttrs (cfg.ghHostsFile != null) { "gh-hosts.yml" = cfg.ghHostsFile; };
       sessionSurface = {
         name = "herdr";
@@ -975,6 +974,8 @@ in
       };
     };
 
+    networking.firewall.interfaces = lib.mkIf guestsResolveHere { "ve-+".allowedUDPPorts = [ 53 ]; };
+
     services.prometheus.exporters.node.extraFlags = lib.mkIf (refsHeld != [ ]) [
       "--collector.textfile.directory=${filterMetrics}"
     ];
@@ -1083,6 +1084,10 @@ in
       {
         assertion = dev.jumpHosts != { } -> sameHosts (lib.attrValues dev.jumpHosts);
         message = "services.devEnvironments.jumpHosts names ${toString (lib.attrValues dev.jumpHosts)}, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the jump host.";
+      }
+      {
+        assertion = guestsResolveHere -> config.networking.firewall.backend == "iptables";
+        message = "sam.workers: ${hostName} is its own guests' resolver and admits them to port 53 on `ve-+`, which only the iptables backend reads as every veth; under ${config.networking.firewall.backend} name them its way, here and in sam.fleet.public.";
       }
     ]
     ++ lib.optionals (dev.instances != { }) (
