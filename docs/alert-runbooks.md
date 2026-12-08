@@ -482,7 +482,8 @@ Rollback: none; the increase ages out of the hour once prepares succeed.
 Fires: the session `task`, last run on `host`, has waited for 5 minutes after a turn that parked as `reason`
 (`turn_error`, `turn_memory_kill` or `turn_timeout`) with no automatic continue left and nothing in its inbox but input
 held past the backoff (`exec_pool_session_stalled`, one series per session, the queue's textfile on acer; so a second
-stall on the same host and reason pages on its own). A turn whose input never reached the agent (its pane or prompt
+stall on the same host and reason pages on its own). A session whose `exec_pool_session_open_age_seconds` row has `ship="merged"` or `"done"` (PR merged, issue
+closed) is finished work and does not count; one the shipper does not track (`ship=""`) still does. A turn whose input never reached the agent (its pane or prompt
 failed) counts as an error turn, its input held until the next continue is due. A turn that ends in an error gets up to three continues in a row, due 10, 30 and 90 minutes after
 it (a rate limit is not met again at once); one stopped at its time limit up to two at once, the third waits. Each
 continue is a new turn told what happened, never a replay of its last action. Errors and timeouts mixed share one

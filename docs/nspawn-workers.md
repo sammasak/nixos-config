@@ -208,7 +208,9 @@ it off (`services.devEnvironments.alert` is the program they call).
 A session's last turn parked as `turn_end` (its final reply written, often a pull request open) over 15 minutes ago,
 for 5 minutes, with nothing unread in its inbox (no message, no `send --at` timer): `exec_pool_waiting_oldest_seconds{reason="turn_end"}`,
 which acer's queue renders per host and park reason, from the park's event. A shipped session is cancelled and a
-sent message re-queues it, so neither counts.
+sent message re-queues it, so neither counts; nor does a session the shipper has merged or finished (its
+`exec_pool_session_open_age_seconds` row has `ship="merged"` or `"done"`: PR merged, issue closed). The alert reads the
+per-session `exec_pool_session_reply_unread_seconds{host,task}` (same condition, one series per session) minus those.
 
 1. On acer, `exec-pool list --limit 200`: the sessions waiting on `turn_end` (the list is newest first).
 2. `exec-pool status ID` for each: its reply and pull request.
