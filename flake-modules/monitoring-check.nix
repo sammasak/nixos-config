@@ -407,6 +407,7 @@ in
           route ntfy alertname=NodeTemperatureHigh severity=warning team=homelab node=black-pi
           route null alertname=SeedAlert severity=info node=acer-swift
           route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
+          route ntfy alertname=ExecPoolSlotProbeFailed severity=warning team=homelab node=lenovo-21CB001PMX slot=pool1 check=dns
           # seeded: without the label the same alert would notify
           if route null alertname=SeedAlert severity=warning team=homelab node=msi-ms7758; then
             echo "monitoring-alert-routes: the seed without notify=none reached no one" >&2
