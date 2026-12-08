@@ -528,8 +528,8 @@ Rollback: none; the alert clears with the shipper's next event.
 ## ExecPoolSlotProbeFailed
 
 Fires: `exec-pool-slot-probe` (`modules/workers/execution-pool.nix`, every 5 minutes on each host with pool slots)
-found one `check` failing in pool slot `slot` on `node` with no pass for 12 minutes: its last sample in the past 6 minutes
-is 0 (`last_over_time(exec_pool_slot_probe_ok[6m]) == 0`) for 12 minutes, so at least two failed runs, and one run the
+found one `check` failing in pool slot `slot` on `node` with no pass for 12 minutes: its last sample in the past 8 minutes
+is 0 (`last_over_time(exec_pool_slot_probe_ok[8m]) == 0`) for 12 minutes, so at least two failed runs, and one run the
 slot skipped between them (a reset) does not restart the count; one failed run that then passes, or whose slot then
 goes away, does not fire. It runs in every slot whose container is up and whose system has booted, as the slot's user through
 `systemd-run -M`, and makes no model call: `dns` resolves github.com through the slot's resolver; `model` (slots
@@ -556,11 +556,14 @@ Rollback: none; the alert clears once a run passes. To silence the probe, stop `
 ## ExecPoolSlotProbeStale
 
 Fires: `exec-pool-slot-probe` on `node` has not rewritten `/run/node-exporter-textfile/exec-pool-slot-probe.prom` for
-over 15 minutes (`node_textfile_mtime_seconds`), for 5 minutes, though its timer runs it every 5 minutes: the last
-samples stand, so ExecPoolSlotProbeFailed can neither fire nor clear. The probe publishes the file whole or not at all
+over 15 minutes (`node_textfile_mtime_seconds`), or its timer is active (`node_systemd_unit_state`) and the file does
+not exist on a host up for over 15 minutes, for 5 minutes, though the timer runs it every 5 minutes: the last samples
+stand, or there are none, so ExecPoolSlotProbeFailed can neither fire nor clear. The probe publishes the file whole or not at all
 (a temporary file renamed over it) and exits 0 when it could not, logging `not published`, so a failed write never fails
-the unit or degrades the host (a deploy's post-deploy check is not failed by it): this alert is that failure's one
-signal. Also a stopped timer, or a host whose pool was turned off, which keeps its last file in `/run` until it reboots.
+the unit or degrades the host (a deploy's post-deploy check is not failed by it): this alert reports that failure,
+whether the write failed after earlier ones succeeded (the file ages) or from the first run after boot (the file never
+appears while the timer runs). A timer that never fired after boot is the second arm too; a timer stopped later ages the
+file; a host whose pool was turned off keeps its last file in `/run` until it reboots and ages it.
 First: `systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer` and
 `journalctl -u exec-pool-slot-probe -n 40` on `node` (`not published` names the write's error, often a full `/run`:
 `df -h /run`).

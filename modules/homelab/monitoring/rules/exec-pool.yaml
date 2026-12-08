@@ -292,7 +292,7 @@ groups:
 
       - alert: ExecPoolSlotProbeFailed
         expr: |
-          max by (node, slot, check) (last_over_time(exec_pool_slot_probe_ok{job="node-exporter"}[6m])) == 0
+          max by (node, slot, check) (last_over_time(exec_pool_slot_probe_ok{job="node-exporter"}[8m])) == 0
         for: 12m
         labels:
           severity: warning
@@ -306,12 +306,17 @@ groups:
       - alert: ExecPoolSlotProbeStale
         expr: |
           max by (node) (time() - node_textfile_mtime_seconds{job="node-exporter",file=~".*/exec-pool-slot-probe[.]prom"}) > 900
+          or (
+            max by (node) (node_systemd_unit_state{job="node-exporter",name="exec-pool-slot-probe.timer",state="active"} == 1)
+            unless on (node) max by (node) (node_textfile_mtime_seconds{job="node-exporter",file=~".*/exec-pool-slot-probe[.]prom"})
+          )
+          and on (node) max by (node) (time() - node_boot_time_seconds{job="node-exporter"}) > 900
         for: 5m
         labels:
           severity: warning
           team: homelab
         annotations:
           summary: "The pool slot probe on {{ $labels.node }} has not written its results for over 15 minutes"
-          description: "exec-pool-slot-probe on {{ $labels.node }} last rewrote its textfile {{ $value | humanizeDuration }} ago, though it runs every 5 minutes: its last samples stand, so ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer on {{ $labels.node }} (runbook)."
-          query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="{{ $labels.node }}",file=~".*/exec-pool-slot-probe[.]prom"}'
+          description: "exec-pool-slot-probe on {{ $labels.node }} has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on {{ $labels.node }} (runbook)."
+          query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="{{ $labels.node }}",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="{{ $labels.node }}",name="exec-pool-slot-probe.timer",state="active"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"

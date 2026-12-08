@@ -749,10 +749,32 @@ tests:
     input_series:
       - series: 'node_textfile_mtime_seconds{job="node-exporter",node="msi-ms7758",file="/run/node-exporter-textfile/exec-pool-slot-probe.prom"}'
         values: '0x4 300x4 600x4 900x4 1200x4 1500x4 1800x4 2100x4'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="msi-ms7758",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '1x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="msi-ms7758"}'
+        values: '0x40'
       - series: 'node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file="/run/node-exporter-textfile/exec-pool-slot-probe.prom"}'
-        values: '0x60'
+        values: '0x40'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '1x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="acer-swift"}'
+        values: '0x40'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '1x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="lenovo-21CB001PMX"}'
+        values: '0x40'
+      - series: 'node_textfile_mtime_seconds{job="node-exporter",node="asus-b460m",file="/run/node-exporter-textfile/exec-pool-slot-probe.prom"}'
+        values: '_x5 300x4 600x4 900x4 1200x4 1500x4 1800x4 2100x4'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="asus-b460m",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '1x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="asus-b460m"}'
+        values: '0x40'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="black-pi",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '0x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="black-pi"}'
+        values: '0x40'
       - series: 'node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file="/run/node-exporter-textfile/adguard.prom"}'
-        values: '0x60'
+        values: '0x40'
     alert_rule_test:
       - eval_time: 19m
         alertname: ExecPoolSlotProbeStale
@@ -763,6 +785,27 @@ tests:
           - exp_labels: {severity: warning, team: homelab, node: acer-swift}
             exp_annotations:
               summary: "The pool slot probe on acer-swift has not written its results for over 15 minutes"
-              description: "exec-pool-slot-probe on acer-swift last rewrote its textfile 21m 0s ago, though it runs every 5 minutes: its last samples stand, so ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer on acer-swift (runbook)."
-              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file=~".*/exec-pool-slot-probe[.]prom"}'
+              description: "exec-pool-slot-probe on acer-swift has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on acer-swift (runbook)."
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="acer-swift",name="exec-pool-slot-probe.timer",state="active"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
+          - exp_labels: {severity: warning, team: homelab, node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "The pool slot probe on lenovo-21CB001PMX has not written its results for over 15 minutes"
+              description: "exec-pool-slot-probe on lenovo-21CB001PMX has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX (runbook)."
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="lenovo-21CB001PMX",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="exec-pool-slot-probe.timer",state="active"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
+      - eval_time: 35m
+        alertname: ExecPoolSlotProbeStale
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "The pool slot probe on acer-swift has not written its results for over 15 minutes"
+              description: "exec-pool-slot-probe on acer-swift has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on acer-swift (runbook)."
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="acer-swift",name="exec-pool-slot-probe.timer",state="active"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
+          - exp_labels: {severity: warning, team: homelab, node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "The pool slot probe on lenovo-21CB001PMX has not written its results for over 15 minutes"
+              description: "exec-pool-slot-probe on lenovo-21CB001PMX has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX (runbook)."
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="lenovo-21CB001PMX",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="exec-pool-slot-probe.timer",state="active"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
