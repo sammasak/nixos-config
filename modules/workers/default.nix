@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }:
@@ -661,7 +662,12 @@ in
       type = types.strMatching "[A-Za-z0-9_]+";
       default = "llm_gateway_pi_key";
       example = "llm_gateway_pi_lane_key";
-      description = "The sops secret holding the llm-gateway project key the pi instances' calls are signed with; the host declares it.";
+      description = "The sops secret holding the llm-gateway project key the pi instances' calls are signed with; the host, or its pool runner from piGatewayKeyFile, declares it.";
+    };
+    piGatewayKeyFile = mkOption {
+      type = types.path;
+      default = ../../secrets/claude/llm-gateway.yaml;
+      description = "The sops file a pool runner reads piGatewayKey from. Another key than the Pi key needs a file of its own: a host that can decrypt a file can decrypt every key in it.";
     };
     ntfyUrl = mkOption {
       type = types.nullOr types.str;
@@ -1080,6 +1086,12 @@ in
     ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; };
 
     assertions = [
+      {
+        assertion =
+          cfg.piGatewayKey != options.sam.workers.piGatewayKey.default
+          -> cfg.piGatewayKeyFile != options.sam.workers.piGatewayKeyFile.default;
+        message = "sam.workers.piGatewayKey is ${cfg.piGatewayKey}, so sam.workers.piGatewayKeyFile must be its own sops file, not the Pi key's ${toString options.sam.workers.piGatewayKeyFile.default}: a recipient of that file could decrypt the unrestricted Pi key too.";
+      }
       {
         assertion =
           config.sam.herdr.machines != [ ] -> sameHosts (map (m: m.target) config.sam.herdr.machines);

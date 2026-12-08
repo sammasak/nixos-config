@@ -1,6 +1,23 @@
-{ lib, ... }:
+{ config, lib, ... }:
 let
-  inherit (builtins.fromTOML (builtins.readFile ../modules/homelab/llm-gateway.toml)) projects;
+  host = config.flake.nixosConfigurations.acer-swift;
+  acer = host.config;
+  inherit (host) pkgs;
+  execStart = text: "${lib.getExe pkgs.llmGateway} ${pkgs.writeText "llm-gateway.toml" text}";
+  deployed =
+    lib.replaceStrings [ "@asus@" ] [ acer.sam.fleet.hosts.asus-b460m.address ] (
+      builtins.readFile ../modules/homelab/llm-gateway-asus.toml
+    )
+    +
+      lib.replaceStrings
+        [ "@msi@" "@acer@" ]
+        [ acer.sam.fleet.hosts.msi-ms7758.address acer.sam.fleet.hosts.acer-swift.address ]
+        (builtins.readFile ../modules/homelab/llm-gateway.toml);
+  on = (host.extendModules { modules = [ { homelab.llmGateway.piLane.enable = true; } ]; }).config;
+  fragment = builtins.readFile ../modules/homelab/llm-gateway-pi-lane.toml;
+  inherit (builtins.fromTOML (builtins.readFile ../modules/homelab/llm-gateway-pi-lane.toml))
+    projects
+    ;
   failing =
     lane:
     map (a: a.message) (
@@ -39,7 +56,21 @@ let
 in
 {
   x86Checks.llm-gateway-pi-lane =
-    { pkgs, ... }:
+    _:
+    assert lib.assertMsg
+      (
+        !host.options.homelab.llmGateway.piLane.enable.default
+        && !acer.homelab.llmGateway.piLane.enable
+        && acer.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart deployed
+        && !lib.hasInfix "pi-lane" deployed
+      )
+      "llm-gateway-pi-lane: acer's deployed gateway config names pi-lane, or homelab.llmGateway.piLane.enable is not off by default and on acer";
+    assert lib.assertMsg
+      (
+        on.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart (deployed + fragment)
+        && lib.all (a: a.assertion) on.assertions
+      )
+      "llm-gateway-pi-lane: with piLane on, acer's gateway config is not its config with llm-gateway-pi-lane.toml appended, or an assertion fails";
     assert lib.assertMsg (failing projects.pi-lane == [ ])
       "llm-gateway-pi-lane: the deployed [projects.pi-lane] fails: ${toString (failing projects.pi-lane)}";
     assert lib.all (

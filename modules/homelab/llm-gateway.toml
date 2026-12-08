@@ -42,11 +42,6 @@ rpm = 30
 # so chat offers no model twice and no pinned physical cloud model (intended).
 models = ["auto", "best", "local"]
 
-[projects.pi-lane]
-priority = "batch"
-tiers = [3]
-models = ["local"]
-
 [projects.factum]
 priority = "batch"
 rpm = 10

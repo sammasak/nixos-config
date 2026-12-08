@@ -28,7 +28,10 @@ let
       lib.replaceStrings
         [ "@msi@" "@acer@" ]
         [ config.sam.fleet.hosts.msi-ms7758.address config.sam.fleet.hosts.acer-swift.address ]
-        (builtins.readFile ./llm-gateway.toml);
+        (builtins.readFile ./llm-gateway.toml)
+    + lib.optionalString config.homelab.llmGateway.piLane.enable (
+      builtins.readFile ./llm-gateway-pi-lane.toml
+    );
   configFile = pkgs.writeText "llm-gateway.toml" configText;
   # every key file the config names, so a provider added there needs its key in the sops file to build: the gateway
   # reads each one at startup, enabled or not
@@ -92,6 +95,10 @@ in
     {
       options.homelab.llmGateway.asus.enable =
         lib.mkEnableOption "asus's Ollama as a tier-3 provider beside msi, a floor that may be off (llm-gateway-asus.toml)";
+    }
+    {
+      options.homelab.llmGateway.piLane.enable =
+        lib.mkEnableOption "the pi-lane project (llm-gateway-pi-lane.toml), which needs its pi-lane entry in the project-keys secret: a project without a key stops the gateway";
     }
   ];
   homelab.sqliteBackups.llm-gateway = {
@@ -184,7 +191,12 @@ in
       } need provider (a declared one), id, tier, cost_class (free, prepaid-capped, trial-credit, paid or unknown), enabled and context_window; an enabled one must be free, or prepaid-capped on a provider with billing.";
     }
   ]
-  ++ import ./llm-gateway-pi-lane.nix catalog.projects
+  ++ import ./llm-gateway-pi-lane.nix (builtins.fromTOML (
+    builtins.readFile ./llm-gateway-pi-lane.toml
+  )).projects
+  ++ lib.optionals config.homelab.llmGateway.piLane.enable (
+    import ./llm-gateway-pi-lane.nix catalog.projects
+  )
   ++ import ./llm-gateway-asus.nix { inherit lib; } {
     base = builtins.readFile ./llm-gateway.toml;
     fragment = asusText;

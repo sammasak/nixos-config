@@ -582,11 +582,11 @@ def check_github_forward():
           f"asus's pool slot forwards GitHub to acer's {l.get('url')} through its push filter, and asus's proxy loads no GitHub token ({pool1!r}, {asus.get('creds')})")
     pi = sites_of(asus.get("caddy", "")).get("bind unix//run/dev-env-egress/pool1/llm-gateway.sock", "")
     pool_secrets = {"llm_gateway_pi_lane_key", "llm_gateway_pi_key", "exec_pool_runner_password"}
-    check(asus.get("piKey") in ({"owner": None, "mode": "0400", "name": "llm_gateway_pi_lane_key", "file": "llm-gateway.yaml"}, {"owner": "root", "mode": "0400", "name": "llm_gateway_pi_lane_key", "file": "llm-gateway.yaml"})
+    check(asus.get("piKey") in ({"owner": None, "mode": "0400", "name": "llm_gateway_pi_lane_key", "file": "llm-gateway-pi-lane.yaml"}, {"owner": "root", "mode": "0400", "name": "llm_gateway_pi_lane_key", "file": "llm-gateway-pi-lane.yaml"})
           and asus.get("piKeyDeclared") is False and "llm_gateway_pi_lane_key:/run/secrets/llm_gateway_pi_lane_key" in asus.get("creds", [])
           and not any(c.startswith("llm_gateway_pi_key:") for c in asus.get("creds", [])) and f"reverse_proxy {asus.get('gatewayUrl')}" in pi
           and not pool_secrets & set(asus.get("gamingSecrets", pool_secrets)) and (on or not pool_secrets & set(asus.get("offSecrets", pool_secrets))),
-          f"asus's Pi slot signs acer's gateway with the root-only pi-lane key (sam.workers.piGatewayKey) its egress proxy loads, never the Pi key; neither its gaming boot nor its runner staged off declares the pool's secrets ({asus.get('piKey')}, {pi[:200]!r}, {asus.get('gamingSecrets')}, {asus.get('offSecrets')})")
+          f"asus's Pi slot signs acer's gateway with the pi-lane key (sam.workers.piGatewayKey), root 0400 from its own sops file, never the Pi key or its file; neither its gaming boot nor its runner staged off declares the pool's secrets ({asus.get('piKey')}, {pi[:200]!r}, {asus.get('gamingSecrets')}, {asus.get('offSecrets')})")
     s1, s2 = (asus.get("slots") or [{}, {}])
     asus_sites = sites_of(asus.get("caddy", ""))
     check(s1.get("agents") == ["pi"] and "reserved" not in s1 and s2.get("agents") == ["claude"] and s2.get("reserved") == "paddock"
@@ -1503,6 +1503,7 @@ POOL_CASES = [(name, without_msi_pool(case), want) for name, case, want in [
     ("pi on a host without the Pi key", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; }', "signed with the sops secret llm_gateway_pi_key"),
     ("pi on a host without the key it names", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"; }',
      "signed with the sops secret llm_gateway_pi_lane_key (sam.workers.piGatewayKey)"),
+    ("another gateway key from the Pi key's file", '{ sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"; }', "must be its own sops file, not the Pi key's"),
 ]]
 # acer (a pi host, the gateway's own) with every agent: one proxy route each, placeholders in the guest, no credential bound
 POOL_ALL = r"""
@@ -1528,7 +1529,8 @@ let
   c = (flake.nixosConfigurations.acer-swift.extendModules { modules = [ {
     homelab.execPool.agents = [ "pi" ];
     sam.workers.piGatewayKey = "llm_gateway_pi_lane_key";
-    sops.secrets.llm_gateway_pi_lane_key = { sopsFile = %(root)s + "/secrets/claude/llm-gateway.yaml"; key = "llm_gateway_pi_key"; };
+    sam.workers.piGatewayKeyFile = %(root)s + "/secrets/claude/llm-cloud.yaml";
+    sops.secrets.llm_gateway_pi_lane_key = { sopsFile = %(root)s + "/secrets/claude/llm-cloud.yaml"; };
   } ]; }).config;
 in {
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);

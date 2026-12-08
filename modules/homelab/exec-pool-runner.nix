@@ -265,7 +265,7 @@ in
     sops.secrets.${config.sam.workers.piGatewayKey} =
       lib.mkIf (lib.elem "pi" offered && !config.sam.profile.pi)
         {
-          sopsFile = ../../secrets/claude/llm-gateway.yaml;
+          sopsFile = config.sam.workers.piGatewayKeyFile;
           mode = "0400";
           restartUnits = [ "dev-env-egress.service" ];
         };
