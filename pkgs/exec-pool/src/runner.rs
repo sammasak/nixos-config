@@ -1537,14 +1537,54 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_passed_check_s_patch_is_applied_committed_and_pushed_on_the_task_s_branch() {
+    const CLEAN: [&str; 7] = [
+        "/env",
+        "-i",
+        "PATH=/:/",
+        "GIT_CONFIG_SYSTEM=/etc/gitconfig",
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_TERMINAL_PROMPT=0",
+        "GIT_SSH_COMMAND=/false",
+    ];
+    const PINNED: [&str; 15] = [
+        "/git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "credential.helper=",
+        "-c",
+        "core.gitProxy=",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.sshCommand=/false",
+    ];
+    const WORK: &str = "/home/u/attempts/74312e61-3/work";
+    const PRISTINE: &str = "/home/u/attempts/74312e61-3/hand-off.git";
+
+    fn passed_hand_off() -> (Vec<Step>, String) {
         let m = checked();
         let ws = m.workspace("/home/u").unwrap();
         let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
         let steps = m
             .hand_off(&ws, ("/git", "/env"), &verdict("passed", Some(&patch)))
             .unwrap();
+        (steps, patch)
+    }
+
+    fn after_git(step: &Step) -> &[String] {
+        let git: Vec<String> = CLEAN.iter().chain(&PINNED).map(|&a| a.to_owned()).collect();
+        assert!(step.argv.starts_with(&git), "{:?}", step.argv);
+        step.argv.get(git.len()..).unwrap()
+    }
+
+    #[test]
+    fn a_passed_check_s_hand_off_runs_its_steps_in_order_within_their_bounds() {
+        let (steps, _) = passed_hand_off();
         let units: Vec<_> = steps.iter().map(|s| (s.stage, s.unit)).collect();
         assert_eq!(
             units,
@@ -1570,80 +1610,20 @@ mod tests {
                 .iter()
                 .all(|s| s.limit_secs == Some(HAND_OFF_SECS / HAND_OFF_PUSHES))
         );
-        let clean = [
-            "/env",
-            "-i",
-            "PATH=/:/",
-            "GIT_CONFIG_SYSTEM=/etc/gitconfig",
-            "GIT_CONFIG_GLOBAL=/dev/null",
-            "GIT_TERMINAL_PROMPT=0",
-            "GIT_SSH_COMMAND=/false",
-        ];
-        let git = [
-            "/env",
-            "-i",
-            "PATH=/:/",
-            "GIT_CONFIG_SYSTEM=/etc/gitconfig",
-            "GIT_CONFIG_GLOBAL=/dev/null",
-            "GIT_TERMINAL_PROMPT=0",
-            "GIT_SSH_COMMAND=/false",
-            "/git",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "protocol.ext.allow=never",
-            "-c",
-            "credential.helper=",
-            "-c",
-            "core.gitProxy=",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.sshCommand=/false",
-        ];
-        let at = |i: usize, n: usize| {
-            steps[i]
-                .argv
-                .get(git.len()..git.len() + n)
-                .unwrap()
-                .to_vec()
-        };
-        let tail = |i: usize, n: usize| steps[i].argv.get(git.len() + n..).unwrap().to_vec();
-        let work = "/home/u/attempts/74312e61-3/work";
-        let pristine = "/home/u/attempts/74312e61-3/hand-off.git";
-        for (i, s) in steps.iter().enumerate() {
-            if i == 2 || i == 4 {
-                assert!(s.argv.starts_with(&clean.map(str::to_owned)), "{i}");
-            } else {
-                assert!(s.argv.starts_with(&git.map(str::to_owned)), "{i}");
-            }
-        }
+    }
+
+    #[test]
+    fn a_passed_check_s_patch_is_applied_committed_and_pushed_on_the_task_s_branch() {
+        let (steps, patch) = passed_hand_off();
         assert_eq!(
-            steps[2].argv.get(clean.len()..).unwrap(),
-            ["/mkdir", "-m", "0700", "--", pristine]
+            after_git(&steps[0]),
+            ["-C", WORK, "apply", "--index", &patch]
         );
         assert_eq!(
-            steps[4].argv.get(clean.len()..).unwrap(),
-            ["/rm", "--", &format!("{pristine}/config")]
-        );
-        assert_eq!(
-            tail(5, 0),
+            after_git(&steps[1]),
             [
-                "config",
-                "--file",
-                &format!("{pristine}/config"),
-                "core.bare",
-                "true"
-            ]
-        );
-        assert_eq!(at(0, 2), ["-C", work]);
-        assert_eq!(at(1, 2), ["-C", work]);
-        assert_eq!(tail(0, 2), ["apply", "--index", &patch]);
-        assert_eq!(
-            tail(1, 2),
-            [
+                "-C",
+                WORK,
                 "commit",
                 "--quiet",
                 "-m",
@@ -1652,8 +1632,33 @@ mod tests {
                 "Why: exec-pool task t1 ran pi-offload, which passed its check in 2 of 3 rounds."
             ]
         );
+        for step in &steps[6..] {
+            assert_eq!(
+                after_git(step),
+                [
+                    "--git-dir",
+                    PRISTINE,
+                    "push",
+                    "--quiet",
+                    "git@github.com:o/r.git",
+                    "refs/heads/pool/t1"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn the_push_s_clone_is_made_by_the_runner_and_its_config_replaced() {
+        let (steps, _) = passed_hand_off();
+        let clean = CLEAN.map(str::to_owned);
+        let config = format!("{PRISTINE}/config");
+        assert!(steps[2].argv.starts_with(&clean));
         assert_eq!(
-            tail(3, 0),
+            steps[2].argv.get(CLEAN.len()..).unwrap(),
+            ["/mkdir", "-m", "0700", "--", PRISTINE]
+        );
+        assert_eq!(
+            after_git(&steps[3]),
             [
                 "clone",
                 "--quiet",
@@ -1664,22 +1669,19 @@ mod tests {
                 "--branch",
                 "pool/t1",
                 "--",
-                work,
-                pristine
+                WORK,
+                PRISTINE
             ]
         );
-        for i in 6..steps.len() {
-            assert_eq!(at(i, 2), ["--git-dir", pristine]);
-            assert_eq!(
-                tail(i, 2),
-                [
-                    "push",
-                    "--quiet",
-                    "git@github.com:o/r.git",
-                    "refs/heads/pool/t1"
-                ]
-            );
-        }
+        assert!(steps[4].argv.starts_with(&clean));
+        assert_eq!(
+            steps[4].argv.get(CLEAN.len()..).unwrap(),
+            ["/rm", "--", &config]
+        );
+        assert_eq!(
+            after_git(&steps[5]),
+            ["config", "--file", &config, "core.bare", "true"]
+        );
     }
 
     #[test]
