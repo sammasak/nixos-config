@@ -2434,26 +2434,30 @@ fn safe_label<'a>(value: &'a str, extra: &[u8]) -> &'a str {
 }
 
 fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueError> {
-    let shipped: bool = tx
+    let has_ship_tasks: bool = tx
         .query_one("SELECT to_regclass('ship_tasks') IS NOT NULL", &[])?
         .try_get(0)?;
-    let ship = if shipped {
+    let ship_cols = if has_ship_tasks {
+        "coalesce(s.repo, ''), coalesce(s.issue::text, ''), coalesce(s.pr::text, ''), coalesce(s.state, '')"
+    } else {
+        "'', '', '', ''"
+    };
+    let ship_join = if has_ship_tasks {
         "LEFT JOIN ship_tasks s ON s.task_id = t.id"
     } else {
-        "LEFT JOIN (SELECT NULL::text AS task_id, NULL::text AS repo, NULL::int AS issue, NULL::int AS pr, \
-         NULL::text AS state) s ON false"
+        ""
     };
     let rows = tx.query(
         &format!(
             "SELECT t.id, coalesce({LAST_HOST}, 'none'), coalesce(a.slot, 'none'), \
-             CASE WHEN a.status IN {LIVE} THEN 'running' ELSE a.status END, \
-             coalesce(s.repo, ''), coalesce(s.issue::text, ''), coalesce(s.pr::text, ''), coalesce(s.state, ''), \
-             extract(epoch FROM now() - a.changed_at)::float8, \
-             (SELECT count(*) FROM events e WHERE e.task_id = t.id AND {PARKED}), \
-             (SELECT count(*) FROM inbox i WHERE i.task_id = t.id AND i.kind = 'message') \
-             FROM attempts a JOIN tasks t ON t.id = a.task_id {ship} \
-             WHERE t.session AND a.status NOT IN ('succeeded', 'failed', 'cancelled') \
-             AND t.id ~ '^[A-Za-z0-9._-]{{1,64}}$' ORDER BY t.id"
+             CASE WHEN a.status IN {LIVE} THEN 'running' ELSE a.status END, {ship_cols}, \
+             extract(epoch FROM now() - a.changed_at)::float8, coalesce(pt.n, 0), coalesce(im.n, 0) \
+             FROM attempts a JOIN tasks t ON t.id = a.task_id {ship_join} \
+             LEFT JOIN (SELECT e.task_id, count(*) AS n FROM events e WHERE {PARKED} GROUP BY 1) pt \
+               ON pt.task_id = t.id \
+             LEFT JOIN (SELECT task_id, count(*) AS n FROM inbox WHERE kind = 'message' GROUP BY 1) im \
+               ON im.task_id = t.id \
+             WHERE t.session AND a.status NOT IN ('succeeded', 'failed', 'cancelled') ORDER BY t.id"
         ),
         &[],
     )?;
@@ -2472,26 +2476,31 @@ fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), Queue
     );
     for r in rows {
         let task: &str = r.try_get(0)?;
-        let (host, slot, state): (&str, &str, &str) = (r.try_get(1)?, r.try_get(2)?, r.try_get(3)?);
-        let (host, slot, repo): (&str, &str, &str) =
-            (safe_label(host, b""), safe_label(slot, b""), r.try_get(4)?);
+        if safe_label(task, b"") != task {
+            continue;
+        }
+        let host = safe_label(r.try_get(1)?, b"");
+        let slot = safe_label(r.try_get(2)?, b"");
+        let state = safe_label(r.try_get(3)?, b"");
+        let repo: &str = r.try_get(4)?;
         let repo = if repo.is_empty() {
             repo
         } else {
             safe_label(repo, b"/")
         };
-        let (issue, pr, ship, secs, n_turns, n_sends): (&str, &str, &str, f64, i64, i64) = (
-            r.try_get(5)?,
-            r.try_get(6)?,
-            r.try_get(7)?,
-            r.try_get(8)?,
-            r.try_get(9)?,
-            r.try_get(10)?,
-        );
+        let (issue, pr): (&str, &str) = (r.try_get(5)?, r.try_get(6)?);
+        let ship_state: &str = r.try_get(7)?;
+        let ship_state = if ship_state.is_empty() {
+            ship_state
+        } else {
+            safe_label(ship_state, b"")
+        };
+        let (secs, n_turns, n_sends): (f64, i64, i64) =
+            (r.try_get(8)?, r.try_get(9)?, r.try_get(10)?);
         let _ = writeln!(
             age,
             "exec_pool_session_open_age_seconds{{task=\"{task}\",host=\"{host}\",slot=\"{slot}\",state=\"{state}\",\
-             repo=\"{repo}\",issue=\"{issue}\",pr=\"{pr}\",ship=\"{ship}\"}} {secs}"
+             repo=\"{repo}\",issue=\"{issue}\",pr=\"{pr}\",ship=\"{ship_state}\"}} {secs}"
         );
         let _ = writeln!(
             turns,

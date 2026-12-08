@@ -4662,7 +4662,27 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
         )),
         "parked off its slot, on the host it last ran on: {parked}"
     );
+    let mut other = agent_task();
+    other["idempotency_key"] = json!("cli:2");
+    let (second, _) = s
+        .start_session(&serde_json::from_value(other).unwrap(), 0)
+        .unwrap();
+    owner
+        .ship_enrol(&second, "evil\"} 1\nexec_pool_forged 1", None)
+        .unwrap();
+    let forged = owner.metrics().unwrap();
+    assert!(
+        forged.contains(&format!(
+            "task=\"{second}\",host=\"none\",slot=\"none\",state=\"queued\",repo=\"other\",issue=\"\""
+        )),
+        "a repo outside the label shape is other: {forged}"
+    );
+    assert!(
+        !forged.lines().any(|l| l.starts_with("exec_pool_forged")),
+        "no line injected: {forged}"
+    );
     s.cancel(&id).unwrap();
+    s.cancel(&second).unwrap();
     assert!(
         rows(&owner.metrics().unwrap()).is_empty(),
         "a closed session has no row"

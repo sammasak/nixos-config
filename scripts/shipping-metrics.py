@@ -233,11 +233,11 @@ def prs(gh, out, owner, deploy_repo, now, cache_path):
     since = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     items, total = gh.search("issues", f"user:{owner} is:pr is:merged merged:>={since}")
     out.add("shipping_prs_merged", total, window="7d")
-    day = (now - timedelta(days=1)).timestamp()
+    day_ago = (now - timedelta(days=1)).timestamp()
     for repo in sorted({repo_of(it) for it in items}):
-        mine = [ts(it["pull_request"]["merged_at"]).timestamp() for it in items if repo_of(it) == repo]
-        out.add("shipping_prs_merged_repo", len(mine), repo=repo, window="7d")
-        out.add("shipping_prs_merged_repo", sum(t >= day for t in mine), repo=repo, window="24h")
+        merge_times = [ts(it["pull_request"]["merged_at"]).timestamp() for it in items if repo_of(it) == repo]
+        out.add("shipping_prs_merged_repo", len(merge_times), repo=repo, window="7d")
+        out.add("shipping_prs_merged_repo", sum(t >= day_ago for t in merge_times), repo=repo, window="24h")
     cache, kept, measured = load_cache(cache_path), {}, []
     stop = time.monotonic() + LEAD_BUDGET
     for it in items:
@@ -480,7 +480,8 @@ def deploys(loki, gh, out, owner, repo, hostnames, now):
             rolled[d["node"]] = rolled.get(d["node"], 0) + 1
     for host in sorted(set(good) | set(rolled)):
         out.add("shipping_deploy_rollbacks_open", rolled.get(host, 0), host=host, node=node_of(host, hostnames), window="24h")
-    last = {d["node"]: d["sha"] for _, d in reversed(recs) if d.get("result") == "ok" and d.get("sha") and d.get("node")}
+    last = {d["node"]: d["sha"] for _, d in reversed(recs)
+            if d.get("result") == "ok" and re.fullmatch(r"[0-9a-f]{7,40}", d.get("sha", "")) and d.get("node")}
     for host, sha in sorted(last.items()):
         out.add("shipping_deployed_info", 1, host=host, node=node_of(host, hostnames), sha=sha[:12])
         cmp = gh.get(f"/repos/{owner}/{repo}/compare/{sha}...HEAD")

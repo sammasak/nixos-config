@@ -41,7 +41,7 @@
       "id": 2,
       "type": "stat",
       "title": "Sessions by state",
-      "description": "Execution pool sessions not closed, by state: running holds a slot (leased, running or checkpointing); waiting is parked.",
+      "description": "Execution pool sessions not closed, by state: running holds a slot (leased, running or checkpointing), queued waits for one, waiting is parked between turns, needs_review waits for its owner.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -83,7 +83,7 @@
       "id": 3,
       "type": "bargauge",
       "title": "Slots per host: idle (free), busy, quarantined",
-      "description": "Slots whose runner claimed in the last two minutes, by host and state; idle is free for queued work.",
+      "description": "Slots by host and state: busy holds a live lease, quarantined failed its reset, idle polled for work in the last two minutes and is free for a queued attempt.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -120,7 +120,7 @@
       "id": 4,
       "type": "stat",
       "title": "Oldest wait",
-      "description": "The oldest queued attempt an idle slot offers the agent of, the longest-unchanged waiting session, and the sessions whose automatic continues are spent (only a message moves them).",
+      "description": "Age of the oldest queued attempt that an idle slot could run now, age of the longest-unchanged parked session, and the number of stalled sessions (their automatic continues are spent; only a message moves them).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -199,7 +199,7 @@
       "id": 5,
       "type": "table",
       "title": "Open sessions: issue, PR, age of the last change, turns, sends",
-      "description": "Every session not closed, one row each: the host it holds or last ran on, its slot (none when parked), the shipper's repo, issue, PR and state for it, seconds since its state last changed, its parked turns and the messages sent to it.",
+      "description": "Every session not closed, one row each, the longest unchanged first: the host it holds or last ran on, its slot (none when parked), the shipper's repo, issue, PR and state for it (empty, and their links dead, when the shipper does not hold it), seconds since its state last changed, its parked turns and the messages sent to it.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -249,7 +249,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "no open session"
+        },
         "overrides": [
           {
             "matcher": {
@@ -349,7 +351,8 @@
           "options": {
             "sort": [
               {
-                "field": "since last change"
+                "field": "since last change",
+                "desc": true
               }
             ]
           }
@@ -386,7 +389,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "none stalled"
+        },
         "overrides": []
       },
       "transformations": [
@@ -416,7 +421,7 @@
       "id": 7,
       "type": "bargauge",
       "title": "Shipper: seconds the oldest session sits in each state",
-      "description": "Seconds the longest-held shipped session has sat in each non-terminal shipper state (0 with none).",
+      "description": "The shipper is the pool step that takes a session's PR through review, merge and deploy. Per shipper state, seconds the session that has held it longest has sat there (0 with none).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -454,8 +459,8 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Sessions by state",
-      "description": "Sessions not closed over time, by state.",
+      "title": "Sessions by host and state over time",
+      "description": "Sessions not closed over time, by the host each holds or last ran on, and state.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -468,8 +473,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (state) (exec_pool_sessions{state!=\"closed\"})",
-          "legendFormat": "{{state}}",
+          "expr": "sum by (host, state) (exec_pool_sessions{state!=\"closed\"})",
+          "legendFormat": "{{host}} {{state}}",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -486,7 +491,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Free slots per host",
-      "description": "Idle slots per host over time: free for a queued attempt they offer the agent of.",
+      "description": "Idle slots per host over time: slots free to take a queued attempt.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -529,8 +534,8 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "PRs merged in the last 24 h, per repo",
-      "description": "Each repo's PRs merged in the trailing 24 h, every 30 min (scripts/shipping-metrics.py); read at a point, merges that day.",
+      "title": "PRs merged in the trailing 24 h, per repo",
+      "description": "Each point is the count of a repo's PRs merged in the 24 h before it, written every 30 min (scripts/shipping-metrics.py).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -598,7 +603,7 @@
       "id": 13,
       "type": "stat",
       "title": "Merged, 7 d",
-      "description": "Every PR the owner's repos merged in 7 d, and the merges the pool's shipper made.",
+      "description": "Every PR the owner's repos merged in 7 d, and the live merges the pool's shipper made in 7 d.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -622,7 +627,7 @@
           "range": false
         },
         {
-          "expr": "sum(increase(exec_pool_ship_events_total{stage=\"merged\",dry_run=\"false\"}[7d]))",
+          "expr": "round(sum(increase(exec_pool_ship_events_total{stage=\"merged\",dry_run=\"false\"}[7d])))",
           "legendFormat": "by the shipper",
           "refId": "B",
           "datasource": {
@@ -634,7 +639,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "decimals": 0
+        },
         "overrides": []
       },
       "options": {
@@ -664,7 +671,7 @@
       "id": 15,
       "type": "table",
       "title": "Per host: deployed commit, commits on main not live, hours behind",
-      "description": "Each host's last good deploy (the deploy records in Loki) against nixos-config main: the commits main has that it lacks, hours since the oldest of them was made, and the PRs merged in 7 d it does not have yet.",
+      "description": "Each host's last good deploy (the deploy records in Loki) against nixos-config main: the commits main has that it lacks, hours since the oldest merge among them, and the PRs merged in 7 d it does not have yet.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -834,7 +841,7 @@
       "id": 16,
       "type": "timeseries",
       "title": "Hours behind main, per host",
-      "description": "Hours since the oldest commit on main a host's last good deploy lacks was made (0 when current).",
+      "description": "Hours since the oldest merge on main that a host's last good deploy lacks (0 when current).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -867,7 +874,7 @@
       "id": 17,
       "type": "bargauge",
       "title": "Deploys the shipper owes, per host",
-      "description": "Deploys the pool's shipper recorded as owed after a merge, not cleared yet.",
+      "description": "Deploys the pool's shipper recorded as owed after a merge; a host's next good deploy containing the merge clears it (just deploy <host> from lenovo).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -892,7 +899,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "nothing owed"
+        },
         "overrides": []
       },
       "options": {
