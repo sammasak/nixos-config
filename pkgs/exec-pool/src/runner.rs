@@ -127,13 +127,18 @@ pub const PUSH_UNIT: &str = "exec-pool-push";
 /// The unit that clones the committed branch bare into a directory the push alone reads.
 pub const CLONE_UNIT: &str = "exec-pool-pristine";
 /// The config every hand-off git command is given on its command line, over any file: no hook, no `ext::` transport,
-/// no credential helper, no proxy command.
-pub const HAND_OFF_PINS: [&str; 4] = [
+/// no credential helper, no proxy command, no signing program, no fsmonitor hook.
+pub const HAND_OFF_PINS: [&str; 6] = [
     "core.hooksPath=/dev/null",
     "protocol.ext.allow=never",
     "credential.helper=",
     "core.gitProxy=",
+    "commit.gpgsign=false",
+    "core.fsmonitor=false",
 ];
+/// The git variables a hand-off step's `env` unsets, so none it inherits points it at another repository or adds
+/// config over [`HAND_OFF_PINS`].
+pub const HAND_OFF_UNSET: [&str; 3] = ["GIT_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];
 
 const fn step(stage: Stage, unit: &'static str, argv: Vec<String>) -> Step {
     Step {
@@ -373,12 +378,14 @@ impl Manifest {
     }
 
     /// The guest commands that hand a `pi` task's passed check back: apply pi-offload's patch to the checkout's index,
-    /// commit it on the task's [`agent::branch`], clone that branch bare into [`Workspace::hand_off_dir`] and push it
-    /// from there, each within [`HAND_OFF_SECS`] and running no hook the agent's worktree could have planted.
+    /// commit it on the task's [`agent::branch`], create [`Workspace::hand_off_dir`] (refused when anything, a symlink
+    /// included, is already there), clone that branch bare into it, replace the clone's config with one holding only
+    /// `core.bare`, and push from there, each within [`HAND_OFF_SECS`] and running no hook the agent's worktree could
+    /// have planted.
     ///
     /// The push reads no config the agent could write: not the checkout's (`url.*.insteadOf`, `include.path`,
     /// `core.gitProxy`, `credential.*` and the rest stay in a repository the push never opens), not the user's, only the
-    /// host-written system config, the clone's own and the pins of [`HAND_OFF_PINS`]. Its URL is
+    /// host-written system config, the replaced `core.bare` of the clone and the pins of [`HAND_OFF_PINS`]. Its URL is
     /// [`github_push_url`]'s, never a remote's.
     ///
     /// # Errors
@@ -431,11 +438,8 @@ impl Manifest {
         );
         let url = github_push_url(&self.task.source.repo)
             .ok_or_else(|| StepsError::NoPushUrl(self.task.source.repo.clone()))?;
-        let git = |at: &[&str], args: &[&str]| pinned_git((git, env), at, args);
-        let bounded = |unit, argv| Step {
-            limit_secs: Some(HAND_OFF_SECS),
-            ..step(Stage::Run, unit, argv)
-        };
+        let git_bin = git;
+        let git = |at: &[&str], args: &[&str]| pinned_git((git_bin, env), at, args);
         let inside = ["-C", checkout.as_str()];
         let pristine = ws.hand_off_dir();
         let push = Step {
@@ -458,26 +462,8 @@ impl Manifest {
                 "exec-pool-commit",
                 git(&inside, &["commit", "--quiet", "-m", &subject, "-m", &body]),
             ),
-            bounded(
-                CLONE_UNIT,
-                git(
-                    &[],
-                    &[
-                        "clone",
-                        "--quiet",
-                        "--bare",
-                        "--no-local",
-                        "--template=",
-                        "--single-branch",
-                        "--branch",
-                        &branch,
-                        "--",
-                        &checkout,
-                        &pristine,
-                    ],
-                ),
-            ),
         ];
+        steps.extend(pristine_steps((git_bin, env), &checkout, &pristine, &branch));
         steps.extend((0..HAND_OFF_PUSHES).map(|_| push.clone()));
         Ok(steps)
     }
@@ -724,12 +710,83 @@ pub fn github_push_url(repo: &str) -> Option<String> {
     (part(owner) && part(name)).then(|| format!("git@github.com:{owner}/{name}.git"))
 }
 
+fn bounded(unit: &'static str, argv: Vec<String>) -> Step {
+    Step {
+        limit_secs: Some(HAND_OFF_SECS),
+        ..step(Stage::Run, unit, argv)
+    }
+}
+
+fn pristine_steps(
+    (git, env): (&str, &str),
+    checkout: &str,
+    pristine: &str,
+    branch: &str,
+) -> [Step; 4] {
+    let config = format!("{pristine}/config");
+    let tool = |name: &str, args: &[&str]| {
+        let mut v = clean_env(env);
+        v.push(coreutil(env, name));
+        v.extend(args.iter().map(|&a| a.to_owned()));
+        v
+    };
+    [
+        bounded(
+            "exec-pool-pristine-dir",
+            tool("mkdir", &["-m", "0700", "--", pristine]),
+        ),
+        bounded(
+            CLONE_UNIT,
+            pinned_git(
+                (git, env),
+                &[],
+                &[
+                    "clone",
+                    "--quiet",
+                    "--bare",
+                    "--no-local",
+                    "--template=",
+                    "--single-branch",
+                    "--branch",
+                    branch,
+                    "--",
+                    checkout,
+                    pristine,
+                ],
+            ),
+        ),
+        bounded("exec-pool-pristine-reset", tool("rm", &["--", &config])),
+        bounded(
+            "exec-pool-pristine-config",
+            pinned_git(
+                (git, env),
+                &[],
+                &["config", "--file", &config, "core.bare", "true"],
+            ),
+        ),
+    ]
+}
+
+fn clean_env(env: &str) -> Vec<String> {
+    let mut v = vec![env.to_owned()];
+    for name in HAND_OFF_UNSET {
+        v.extend(["-u".to_owned(), name.to_owned()]);
+    }
+    v
+}
+
+fn coreutil(env: &str, tool: &str) -> String {
+    Path::new(env).with_file_name(tool).display().to_string()
+}
+
 fn pinned_git((git, env): (&str, &str), at: &[&str], args: &[&str]) -> Vec<String> {
-    let no_ssh = Path::new(env).with_file_name("false").display().to_string();
-    let mut v: Vec<String> = [env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"]
-        .iter()
-        .map(|&a| a.to_owned())
-        .collect();
+    let no_ssh = coreutil(env, "false");
+    let mut v = clean_env(env);
+    v.extend(
+        ["GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"]
+            .iter()
+            .map(|&a| a.to_owned()),
+    );
     v.push(format!("GIT_SSH_COMMAND={no_ssh}"));
     v.push(git.to_owned());
     for pin in HAND_OFF_PINS {
@@ -1293,7 +1350,7 @@ mod tests {
             m.hand_off_after(&ws, tools, (&check, &line("passed"), true))
                 .unwrap()
                 .len(),
-            3 + usize::try_from(HAND_OFF_PUSHES).unwrap()
+            6 + usize::try_from(HAND_OFF_PUSHES).unwrap()
         );
         for (stdout, whole, why) in [
             (line("passed"), false, "no verdict"),
@@ -1359,40 +1416,25 @@ mod tests {
             });
             (failed, tried)
         };
-        let (failed, tried) = run(&[
-            Ran::Passed,
-            Ran::Passed,
-            Ran::Passed,
-            Ran::Failed,
-            Ran::Passed,
-        ]);
+        let before = |then: &[Ran]| [&[Ran::Passed; 6][..], then].concat();
+        let (failed, tried) = run(&before(&[Ran::Failed, Ran::Passed]));
         assert_eq!(failed, None);
         assert_eq!(tried.iter().filter(|u| **u == PUSH_UNIT).count(), 2);
-        let (failed, tried) = run(&[
-            Ran::Passed,
-            Ran::Passed,
-            Ran::Passed,
-            Ran::Failed,
-            Ran::Failed,
-            Ran::Failed,
-        ]);
+        let (failed, tried) = run(&before(&[Ran::Failed, Ran::Failed, Ran::Failed]));
         assert_eq!(failed, Some(PUSH_UNIT));
-        assert_eq!(tried.len(), 6);
-        let (failed, tried) = run(&[Ran::Passed, Ran::Passed, Ran::Failed]);
+        assert_eq!(tried.len(), 9);
+        let (failed, tried) = run(&[Ran::Passed, Ran::Passed, Ran::Passed, Ran::Failed]);
         assert_eq!(failed, Some(CLONE_UNIT));
+        assert_eq!(tried.len(), 4);
+        let (failed, tried) = run(&[Ran::Passed, Ran::Passed, Ran::Failed]);
+        assert_eq!(failed, Some("exec-pool-pristine-dir"));
         assert_eq!(tried.len(), 3);
         let (failed, tried) = run(&[Ran::Failed]);
         assert_eq!(failed, Some("exec-pool-apply"));
         assert_eq!(tried, ["exec-pool-apply"]);
-        let (failed, tried) = run(&[
-            Ran::Passed,
-            Ran::Passed,
-            Ran::Passed,
-            Ran::Failed,
-            Ran::Stopped,
-        ]);
+        let (failed, tried) = run(&before(&[Ran::Failed, Ran::Stopped]));
         assert_eq!(failed, None);
-        assert_eq!(tried.len(), 5);
+        assert_eq!(tried.len(), 8);
         assert_eq!(
             run_hand_off(&[unit("exec-pool-commit")], |_| Ran::Failed),
             Some("exec-pool-commit")
@@ -1487,22 +1529,42 @@ mod tests {
             [
                 (Stage::Run, "exec-pool-apply"),
                 (Stage::Run, "exec-pool-commit"),
+                (Stage::Run, "exec-pool-pristine-dir"),
                 (Stage::Run, "exec-pool-pristine"),
+                (Stage::Run, "exec-pool-pristine-reset"),
+                (Stage::Run, "exec-pool-pristine-config"),
                 (Stage::Run, "exec-pool-push"),
                 (Stage::Run, "exec-pool-push"),
                 (Stage::Run, "exec-pool-push")
             ]
         );
-        assert_eq!(steps[0].limit_secs, Some(HAND_OFF_SECS));
-        assert_eq!(steps[1].limit_secs, Some(HAND_OFF_SECS));
-        assert_eq!(steps[2].limit_secs, Some(HAND_OFF_SECS));
         assert!(
-            steps[3..]
+            steps[..6]
+                .iter()
+                .all(|s| s.limit_secs == Some(HAND_OFF_SECS))
+        );
+        assert!(
+            steps[6..]
                 .iter()
                 .all(|s| s.limit_secs == Some(HAND_OFF_SECS / HAND_OFF_PUSHES))
         );
+        let unset = [
+            "/env",
+            "-u",
+            "GIT_DIR",
+            "-u",
+            "GIT_CONFIG_PARAMETERS",
+            "-u",
+            "GIT_CONFIG_COUNT",
+        ];
         let git = [
             "/env",
+            "-u",
+            "GIT_DIR",
+            "-u",
+            "GIT_CONFIG_PARAMETERS",
+            "-u",
+            "GIT_CONFIG_COUNT",
             "GIT_CONFIG_GLOBAL=/dev/null",
             "GIT_TERMINAL_PROMPT=0",
             "GIT_SSH_COMMAND=/false",
@@ -1516,6 +1578,10 @@ mod tests {
             "-c",
             "core.gitProxy=",
             "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
             "core.sshCommand=/false",
         ];
         let at = |i: usize, n: usize| {
@@ -1528,10 +1594,30 @@ mod tests {
         let tail = |i: usize, n: usize| steps[i].argv.get(git.len() + n..).unwrap().to_vec();
         let work = "/home/u/attempts/74312e61-3/work";
         let pristine = "/home/u/attempts/74312e61-3/hand-off.git";
-        assert!(
-            steps
-                .iter()
-                .all(|s| s.argv.starts_with(&git.map(str::to_owned)))
+        for (i, s) in steps.iter().enumerate() {
+            if i == 2 || i == 4 {
+                assert!(s.argv.starts_with(&unset.map(str::to_owned)), "{i}");
+            } else {
+                assert!(s.argv.starts_with(&git.map(str::to_owned)), "{i}");
+            }
+        }
+        assert_eq!(
+            steps[2].argv.get(unset.len()..).unwrap(),
+            ["/mkdir", "-m", "0700", "--", pristine]
+        );
+        assert_eq!(
+            steps[4].argv.get(unset.len()..).unwrap(),
+            ["/rm", "--", &format!("{pristine}/config")]
+        );
+        assert_eq!(
+            tail(5, 0),
+            [
+                "config",
+                "--file",
+                &format!("{pristine}/config"),
+                "core.bare",
+                "true"
+            ]
         );
         assert_eq!(at(0, 2), ["-C", work]);
         assert_eq!(at(1, 2), ["-C", work]);
@@ -1548,7 +1634,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            tail(2, 0),
+            tail(3, 0),
             [
                 "clone",
                 "--quiet",
@@ -1563,7 +1649,7 @@ mod tests {
                 pristine
             ]
         );
-        for i in 3..steps.len() {
+        for i in 6..steps.len() {
             assert_eq!(at(i, 2), ["--git-dir", pristine]);
             assert_eq!(
                 tail(i, 2),

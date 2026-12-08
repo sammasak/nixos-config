@@ -10,6 +10,7 @@
 )]
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -17,18 +18,19 @@ use exec_pool::agent;
 use exec_pool::runner::Manifest;
 use serde_json::json;
 
-fn run(argv: &[String], system: &Path) {
+fn run(argv: &[String], system: &Path, home: &Path) -> bool {
     let out = Command::new(&argv[0])
         .args(&argv[1..])
         .env("GIT_CONFIG_SYSTEM", system)
         .env_remove("GIT_CONFIG_NOSYSTEM")
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{argv:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    if !out.status.success() {
+        eprintln!("{argv:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    out.status.success()
 }
 
 fn git(args: &[&str]) -> String {
@@ -61,6 +63,14 @@ struct Fixture {
     root: std::path::PathBuf,
     remote: std::path::PathBuf,
     evil: std::path::PathBuf,
+    handed_off: bool,
+}
+
+struct Site<'a> {
+    checkout: &'a Path,
+    evil: &'a Path,
+    home: &'a Path,
+    pristine: &'a Path,
 }
 
 impl Drop for Fixture {
@@ -69,7 +79,7 @@ impl Drop for Fixture {
     }
 }
 
-fn hand_off(name: &str, plant: impl FnOnce(&Path, &Path)) -> Fixture {
+fn hand_off(name: &str, plant: impl FnOnce(&Site)) -> Fixture {
     let root =
         std::env::temp_dir().join(format!("exec-pool-pi-check-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -79,7 +89,10 @@ fn hand_off(name: &str, plant: impl FnOnce(&Path, &Path)) -> Fixture {
         root: root.clone(),
         remote: root.join("remote.git"),
         evil: root.join("evil.git"),
+        handed_off: false,
     };
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
     let remote = fixture.remote.clone();
     let seed = root.join("seed");
     git(&["init", "--quiet", "--bare", "-b", "main", &s(&remote)]);
@@ -140,7 +153,13 @@ fn hand_off(name: &str, plant: impl FnOnce(&Path, &Path)) -> Fixture {
     git(&[
         "-C", &checkout, "checkout", "--quiet", "-b", "pool/t1", "main",
     ]);
-    plant(Path::new(&checkout), &fixture.evil);
+    let pristine = ws.hand_off_dir();
+    plant(&Site {
+        checkout: Path::new(&checkout),
+        evil: &fixture.evil,
+        home: &home,
+        pristine: Path::new(&pristine),
+    });
 
     fs::write(seed.join("lib.txt"), "two\n").unwrap();
     let diff = seeded(&[
@@ -163,9 +182,12 @@ fn hand_off(name: &str, plant: impl FnOnce(&Path, &Path)) -> Fixture {
     let check = m.task.command.check.as_ref().unwrap();
     let verdict = agent::offload(check, &format!("{line}\n")).unwrap();
     let (git_bin, env_bin) = (path_of("git"), path_of("env"));
-    for step in m.hand_off(&ws, (&git_bin, &env_bin), &verdict).unwrap() {
-        run(&step.argv, &system);
-    }
+    let mut fixture = fixture;
+    fixture.handed_off = m
+        .hand_off(&ws, (&git_bin, &env_bin), &verdict)
+        .unwrap()
+        .iter()
+        .all(|step| run(&step.argv, &system, &home));
     fixture
 }
 
@@ -176,7 +198,8 @@ fn has_branch(repo: &Path) -> bool {
 
 #[test]
 fn a_passed_check_s_patch_lands_on_the_task_s_branch_of_the_remote() {
-    let f = hand_off("plain", |_, _| {});
+    let f = hand_off("plain", |_| {});
+    assert!(f.handed_off);
     let s = |p: &Path| p.display().to_string();
     let remote = &f.remote;
 
@@ -206,7 +229,8 @@ fn add_config(checkout: &Path, text: &str) {
 
 #[test]
 fn a_url_rewrite_or_include_planted_in_the_checkout_redirects_no_push() {
-    let f = hand_off("insteadof", |checkout, evil| {
+    let f = hand_off("insteadof", |site| {
+        let (checkout, evil) = (site.checkout, site.evil);
         let evil = format!("file://{}", evil.display());
         let included = checkout.join("planted.inc");
         fs::write(
@@ -222,8 +246,67 @@ fn a_url_rewrite_or_include_planted_in_the_checkout_redirects_no_push() {
             ),
         );
     });
+    assert!(f.handed_off);
     assert!(has_branch(&f.remote), "the push reached the pinned remote");
     assert!(!has_branch(&f.evil), "the planted rewrite took the push");
+}
+
+#[test]
+fn a_url_rewrite_planted_in_the_global_or_xdg_config_redirects_no_push() {
+    let f = hand_off("global", |site| {
+        let rewrite = format!(
+            "[url \"file://{}\"]\n\tinsteadOf = git@github.com:o/r.git\n\tpushInsteadOf = git@github.com:o/r.git\n",
+            site.evil.display()
+        );
+        fs::write(site.home.join(".gitconfig"), &rewrite).unwrap();
+        let xdg = site.home.join(".config/git");
+        fs::create_dir_all(&xdg).unwrap();
+        fs::write(xdg.join("config"), &rewrite).unwrap();
+    });
+    assert!(f.handed_off);
+    assert!(has_branch(&f.remote), "the push reached the pinned remote");
+    assert!(!has_branch(&f.evil), "the planted global rewrite took the push");
+}
+
+#[test]
+fn a_hand_off_dir_already_there_is_refused_not_cloned_into() {
+    for (name, symlink) in [("emptydir", false), ("symlink", true)] {
+        let f = hand_off(name, |site| {
+            if !symlink {
+                fs::create_dir_all(site.pristine).unwrap();
+            } else {
+                std::os::unix::fs::symlink(site.evil, site.pristine).unwrap();
+            }
+        });
+        assert!(!f.handed_off, "{name}: a pre-made hand-off.git was used");
+        assert!(!has_branch(&f.remote), "{name}");
+        assert!(!has_branch(&f.evil), "{name}");
+    }
+}
+
+#[test]
+fn a_hook_planted_in_the_checkout_never_runs() {
+    let mark = std::env::temp_dir().join(format!("exec-pool-pi-check-hook-ran-{}", std::process::id()));
+    let _ = fs::remove_file(&mark);
+    let f = hand_off("hooks", |site| {
+        let hook = format!("#!/bin/sh\ntouch {}\n", mark.display());
+        let planted = site.checkout.join("planted-hooks");
+        for dir in [site.checkout.join(".git/hooks"), planted.clone()] {
+            fs::create_dir_all(&dir).unwrap();
+            for name in ["pre-commit", "commit-msg", "post-commit", "pre-push", "reference-transaction"] {
+                let path = dir.join(name);
+                fs::write(&path, &hook).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        add_config(
+            site.checkout,
+            &format!("[core]\n\thooksPath = {}\n", planted.display()),
+        );
+    });
+    assert!(f.handed_off);
+    assert!(!mark.exists(), "a planted hook ran");
+    assert!(has_branch(&f.remote));
 }
 
 #[test]
@@ -231,7 +314,8 @@ fn a_ssh_command_planted_in_the_checkout_never_runs() {
     let mark =
         std::env::temp_dir().join(format!("exec-pool-pi-check-ssh-ran-{}", std::process::id()));
     let _ = fs::remove_file(&mark);
-    let f = hand_off("sshcommand", |checkout, _| {
+    let f = hand_off("sshcommand", |site| {
+        let checkout = site.checkout;
         add_config(
             checkout,
             &format!(
@@ -240,6 +324,7 @@ fn a_ssh_command_planted_in_the_checkout_never_runs() {
             ),
         );
     });
+    assert!(f.handed_off);
     assert!(!mark.exists(), "the planted core.sshCommand ran");
     assert!(has_branch(&f.remote), "the push reached the pinned remote");
     assert!(!has_branch(&f.evil));
