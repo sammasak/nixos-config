@@ -63,6 +63,22 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #   /run/current-system, so a switch mid-run leaves its green unrecorded and the next push of that tree gates in full.
 #   `gh` is not signed in on asus-b460m and msi-ms7758 (no sam.workers.ghHostsFile there): git pushes over SSH work,
 #   `gh` (PRs, comments, reviews) fails; leave the PR text in a file for a host with a login to post.
+# ── Check lane (#1208): msi runs gates and narrow checks by day, with no model ──
+#   On acer (lukas, or another exec_pool_submit user; the coordinator through its wrapper):
+#   `exec-pool check --repo https://github.com/OWNER/REPO --rev <40-hex> --gate NAME --timeout SECS
+#   --requires host-msi-ms7758 [-- COMMAND...]` (COMMAND by default `devenv tasks run NAME`; one of your own only under
+#   `--gate check:NAME`, so no record claims a gate that did not run). msi clones the commit
+#   fresh in a slot and runs it; check waits, writes the gate record and prints its path, exit, host, seconds and
+#   log (`exec-pool logs ID`); exit 0 only for a command that exited 0. Then, on acer,
+#   `devenv tasks run gate:verify --input gate=NAME --input repo=github.com/OWNER/REPO --input head=<sha>`.
+#   A heavy gate takes the heavy lock itself (nixos:qa) or in COMMAND (`flock -o /run/work-locks/heavy-work.lock ...`),
+#   and must fit msi's slot limit below: a gate over 1800 s (a cold nixos:qa) cannot finish in the lane.
+#   msi off (21:00 to 08:30, weekends): the task waits queued, nothing wakes msi; `--wait SECS` returns 124 meanwhile
+#   and the same flags later find the task. Not worth the wait: run it in the acer lane as before.
+#   The same flags always find the same task, a failed one too: a rerun needs a new `--key`. msi's slot stops a run at
+#   homelab.execPool.timeoutSecs (1800 s) whatever `--timeout` says (then no passing exit); a `--requires` no slot seen
+#   in the last 4 days offers is refused.
+#   Pool sessions run their checks in their own slot: a guest has no queue access.
 
 nix fmt                             # nixfmt over every .nix file except the flake-modules/hosts.nix table; nixos:qa runs it
                                     # in CI mode (nixos:fmt-check), so an unformatted file fails the gate

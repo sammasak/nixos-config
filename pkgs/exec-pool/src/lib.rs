@@ -4,9 +4,14 @@
 //! checked by `validate()` before anything acts on it. A version or path that is wrong does not deserialise at all.
 
 pub mod agent;
+pub mod check_lane;
+pub mod codex;
+pub mod codex_state;
+pub mod limit;
 pub mod pane;
 pub mod queue;
 pub mod quota;
+mod quota_metrics;
 mod quota_store;
 pub mod runner;
 pub mod ship;

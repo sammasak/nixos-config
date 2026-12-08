@@ -16,7 +16,10 @@ pkgs.writeShellApplication {
       remote+=("'$1'")
     }
     while [ "$#" -gt 0 ]; do
-      if [ "$1" = --prompt ] && [ "$#" -ge 2 ]; then
+      if [ "$1" = -- ]; then
+        for a in "$@"; do quote "$a"; done
+        break
+      elif [ "$1" = --prompt ] && [ "$#" -ge 2 ]; then
         prompt=$2; piped=true; remote+=("'--prompt-file'" "'-'"); shift 2
       elif [ "$1" = --prompt-file ] && [ "$#" -ge 2 ]; then
         # a path is read here, not on the queue's host

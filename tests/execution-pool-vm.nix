@@ -37,6 +37,7 @@ pkgs.testers.runNixOSTest {
       };
       # the slots' default homelab.execPool.repos need it: without one the VM fails its assertions
       sam.workers.ghHostsFile = "/home/lukas/.config/gh/hosts.yml";
+      services.prometheus.exporters.node.enable = true;
       homelab.execPool = {
         enable = true;
         slots = 2;
@@ -67,6 +68,7 @@ pkgs.testers.runNixOSTest {
         "d /home/lukas/.config/gh 0700 lukas users -"
         "f /home/lukas/.config/gh/hosts.yml 0600 lukas users - github.com:\\n    oauth_token: stub\\n"
         "d /run/secrets.d 0751 root root -"
+        "d /run/node-exporter-textfile 0755 root root -"
       ];
     };
 

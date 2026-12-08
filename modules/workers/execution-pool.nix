@@ -366,7 +366,8 @@ in
             )
             (
               lib.filter (
-                n: lib.elem "pi" dev.instances.${n}.headlessAgents && config.containers ? ${n}
+                n:
+                dev.instances ? ${n} && lib.elem "pi" dev.instances.${n}.headlessAgents && config.containers ? ${n}
               ) slotNames
             );
         message = "homelab.execPool: a slot offering pi runs a task's check through pi-offload, which is not in its guest's packages.";

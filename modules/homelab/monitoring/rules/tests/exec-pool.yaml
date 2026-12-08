@@ -162,7 +162,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, node: acer-swift}
             exp_annotations:
               summary: "An execution pool task in the queue on acer-swift waits beside an idle slot"
-              description: "The oldest queued attempt in the queue on acer-swift has waited 22m 0s while a slot that offers its agent polls idle, so its claim keeps skipping it (its capabilities, a session pinned to another host, or a claim error). Read the idle slots' runner journals and the task's spec (runbook)."
+              description: "The oldest queued attempt in the queue on acer-swift has waited 22m 0s while a slot that offers its agent and capabilities polls idle, so its claim keeps skipping it (its resource class, a session pinned to another host, or a claim error). Read the idle slots' runner journals and the task's spec (runbook)."
               query: 'exec_pool_queued_claimable_oldest_seconds{job="node-exporter",node="acer-swift"} > 900'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolqueuedwithidleslot"
       - eval_time: 35m
@@ -809,3 +809,54 @@ tests:
               description: "exec-pool-slot-probe on lenovo-21CB001PMX has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX (runbook)."
               query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="lenovo-21CB001PMX",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="exec-pool-slot-probe.timer",state="active"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_quota_enabled{job="node-exporter",node="acer-swift"}'
+        values: '1x60'
+      - series: 'exec_pool_quota_parks_total{job="node-exporter",node="acer-swift"}'
+        values: '0x10 1x50'
+      - series: 'exec_pool_quota_account_paused_seconds{job="node-exporter",node="acer-swift",account="shared-claude"}'
+        values: '0x60'
+      - series: 'exec_pool_quota_enabled{job="node-exporter",node="msi-ms7758"}'
+        values: '0x60'
+      - series: 'exec_pool_quota_parks_total{job="node-exporter",node="msi-ms7758"}'
+        values: '0x10 4x50'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ExecPoolQuotaParking
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: ExecPoolQuotaParking
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "Quota admission on acer-swift is parking pool work"
+              description: "The enforced quota policy on acer-swift's queue parked a claim in the last 30 minutes or holds an account paused: that account's work stays queued and nothing resumes it on its own. Run exec-pool quota-status there for the park reasons and each account's pause (runbook)."
+              query: 'exec_pool_quota_parks{job="node-exporter",node="acer-swift"} or exec_pool_quota_account_paused_seconds{job="node-exporter",node="acer-swift"} > 0'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolquotaparking"
+      - eval_time: 55m
+        alertname: ExecPoolQuotaParking
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_quota_enabled{job="node-exporter",node="acer-swift"}'
+        values: '1x30'
+      - series: 'exec_pool_quota_parks_total{job="node-exporter",node="acer-swift"}'
+        values: '3x30'
+      - series: 'exec_pool_quota_account_paused_seconds{job="node-exporter",node="acer-swift",account="shared-claude"}'
+        values: '0x5 60+60x25'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ExecPoolQuotaParking
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ExecPoolQuotaParking
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "Quota admission on acer-swift is parking pool work"
+              description: "The enforced quota policy on acer-swift's queue parked a claim in the last 30 minutes or holds an account paused: that account's work stays queued and nothing resumes it on its own. Run exec-pool quota-status there for the park reasons and each account's pause (runbook)."
+              query: 'exec_pool_quota_parks{job="node-exporter",node="acer-swift"} or exec_pool_quota_account_paused_seconds{job="node-exporter",node="acer-swift"} > 0'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolquotaparking"

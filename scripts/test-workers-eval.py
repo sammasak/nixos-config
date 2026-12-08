@@ -535,7 +535,8 @@ in {
   asusFrom = { off = froms acer; on = froms on.nixosConfigurations.acer-swift.config; };
   asus = { caddy = caddy asus; creds = asus.systemd.services.dev-env-egress.serviceConfig.LoadCredential; paths = builtins.attrNames asus.systemd.paths;
            filtered = asus.systemd.services ? exec-pool-push-filter;
-           piKey = { inherit (asus.sops.secrets.llm_gateway_pi_key) owner mode; file = baseNameOf (toString asus.sops.secrets.llm_gateway_pi_key.sopsFile); };
+           piKey = let k = asus.sops.secrets.${asus.sam.workers.piGatewayKey}; in { inherit (k) owner mode; name = asus.sam.workers.piGatewayKey; file = baseNameOf (toString k.sopsFile); };
+           piKeyDeclared = asus.sops.secrets ? llm_gateway_pi_key;
            gatewayUrl = asus.sam.fleet.listeners.gateway-api.url;
            gamingSecrets = builtins.attrNames asus.specialisation.gaming.configuration.sops.secrets;
            offSecrets = builtins.attrNames flake.nixosConfigurations.asus-b460m.config.sops.secrets;
@@ -580,11 +581,12 @@ def check_github_forward():
           and not any("gh-hosts" in c for c in asus.get("creds", [])) and "dev-env-egress-gh" not in asus.get("paths", []),
           f"asus's pool slot forwards GitHub to acer's {l.get('url')} through its push filter, and asus's proxy loads no GitHub token ({pool1!r}, {asus.get('creds')})")
     pi = sites_of(asus.get("caddy", "")).get("bind unix//run/dev-env-egress/pool1/llm-gateway.sock", "")
-    pool_secrets = {"llm_gateway_pi_key", "exec_pool_runner_password"}
-    check(asus.get("piKey") in ({"owner": None, "mode": "0400", "file": "llm-gateway.yaml"}, {"owner": "root", "mode": "0400", "file": "llm-gateway.yaml"})
-          and "llm_gateway_pi_key:/run/secrets/llm_gateway_pi_key" in asus.get("creds", []) and f"reverse_proxy {asus.get('gatewayUrl')}" in pi
+    pool_secrets = {"llm_gateway_pi_lane_key", "llm_gateway_pi_key", "exec_pool_runner_password"}
+    check(asus.get("piKey") in ({"owner": None, "mode": "0400", "name": "llm_gateway_pi_lane_key", "file": "llm-gateway-pi-lane.yaml"}, {"owner": "root", "mode": "0400", "name": "llm_gateway_pi_lane_key", "file": "llm-gateway-pi-lane.yaml"})
+          and asus.get("piKeyDeclared") is False and "llm_gateway_pi_lane_key:/run/secrets/llm_gateway_pi_lane_key" in asus.get("creds", [])
+          and not any(c.startswith("llm_gateway_pi_key:") for c in asus.get("creds", [])) and f"reverse_proxy {asus.get('gatewayUrl')}" in pi
           and not pool_secrets & set(asus.get("gamingSecrets", pool_secrets)) and (on or not pool_secrets & set(asus.get("offSecrets", pool_secrets))),
-          f"asus's Pi slot signs acer's gateway with the root-only Pi key its egress proxy loads; neither its gaming boot nor its runner staged off declares the pool's secrets ({asus.get('piKey')}, {pi[:200]!r}, {asus.get('gamingSecrets')}, {asus.get('offSecrets')})")
+          f"asus's Pi slot signs acer's gateway with the pi-lane key (sam.workers.piGatewayKey), root 0400 from its own sops file, never the Pi key or its file; neither its gaming boot nor its runner staged off declares the pool's secrets ({asus.get('piKey')}, {pi[:200]!r}, {asus.get('gamingSecrets')}, {asus.get('offSecrets')})")
     s1, s2 = (asus.get("slots") or [{}, {}])
     asus_sites = sites_of(asus.get("caddy", ""))
     check(s1.get("agents") == ["pi"] and "reserved" not in s1 and s2.get("agents") == ["claude"] and s2.get("reserved") == "paddock"
@@ -1499,6 +1501,9 @@ POOL_CASES = [(name, without_msi_pool(case), want) for name, case, want in [
     ("a slot's name retired", '{ homelab.execPool = { enable = true; slots = 1; }; services.devEnvironments.retired = [ "pool1" ]; }', "pool1 is a pool slot's name"),
     ("light agents without light slots", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "claude" ]; light.agents = [ "claude" ]; }; }', "light.agents: needs light.slots > 0"),
     ("pi on a host without the Pi key", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; }', "signed with the sops secret llm_gateway_pi_key"),
+    ("pi on a host without the key it names", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"; }',
+     "signed with the sops secret llm_gateway_pi_lane_key (sam.workers.piGatewayKey)"),
+    ("another gateway key from the Pi key's file", '{ sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"; }', "must be its own sops file, not"),
 ]]
 # acer (a pi host, the gateway's own) with every agent: one proxy route each, placeholders in the guest, no credential bound
 POOL_ALL = r"""
@@ -1516,6 +1521,23 @@ in {
   codexUrl = builtins.head (builtins.match ".*(base_url = [^\n]*).*" g.environment.etc."codex/config.toml".text);
   pi = builtins.any (p: (p.pname or "") == "pi-coding-agent") g.home-manager.users.lukas.home.packages;
   creds = c.systemd.services.dev-env-egress.serviceConfig.LoadCredential;
+}
+"""
+POOL_LANE = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  c = (flake.nixosConfigurations.acer-swift.extendModules { modules = [ {
+    homelab.execPool.agents = [ "pi" ];
+    sam.workers.piGatewayKey = "llm_gateway_pi_lane_key";
+    sam.workers.piGatewayKeyFile = %(root)s + "/secrets/claude/llm-cloud.yaml";
+    sops.secrets.llm_gateway_pi_lane_key = { sopsFile = %(root)s + "/secrets/claude/llm-cloud.yaml"; };
+  } ]; }).config;
+in {
+  failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+  creds = c.systemd.services.dev-env-egress.serviceConfig.LoadCredential;
+  site = c.services.devEnvironments.egress.llm-gateway.site { };
+  asus = flake.nixosConfigurations.asus-b460m.config.sam.workers.piGatewayKey;
+  default = flake.nixosConfigurations.acer-swift.config.sam.workers.piGatewayKey;
 }
 """
 POOL_TYPED = [(name, without_msi_pool(case), want) for name, case, want in [
@@ -1583,6 +1605,12 @@ def check_pool_compat():
           and a.get("codexKey") == "held-by-the-host" and a.get("codexUrl") == 'base_url = "http://127.0.0.1:4103/v1"' and a.get("pi") is True
           and "llm_gateway_pi_key:/run/secrets/llm_gateway_pi_key" in a.get("creds", []) and not any("codex" in c for c in a.get("creds", [])),
           f"homelab.execPool.agents = [ \"claude\" \"codex\" \"pi\" ] on acer: pool1 gets the anthropic, github, openai, llm-gateway and OTLP proxies and the monitoring ones (homelab.execPool.monitoring), Codex and Pi pointed at them with placeholders, the keys only in the proxy's credentials and Codex's login in none ({a.get('error') or {**a, 'leaked': leaked} })")
+    out = run_eval(POOL_LANE % {"root": json.dumps(ROOT)})
+    a = json.loads(out.stdout) if out.returncode == 0 else {"error": out.stderr.strip()[-600:]}
+    check(a.get("failing") == [] and a.get("asus") == "llm_gateway_pi_lane_key" and a.get("default") == "llm_gateway_pi_key"
+          and "llm_gateway_pi_lane_key:/run/secrets/llm_gateway_pi_lane_key" in a.get("creds", []) and not any(c.startswith("llm_gateway_pi_key:") for c in a.get("creds", []))
+          and "/llm_gateway_pi_lane_key}" in a.get("site", "") and "/llm_gateway_pi_key}" not in a.get("site", ""),
+          f"sam.workers.piGatewayKey: asus names the pi-lane key and every other host the Pi key; set, the pi proxy loads and signs with that secret alone ({a.get('error') or a})")
     # POOL_CASES were prefetched; a whole msi per type error, one at a time
     outs = [run_eval(fleet(c[1])) for c in POOL_CASES]
     typed = [subprocess.run(["nix", "eval", "--impure", "--json", "--expr", POOL_THROW % {"root": json.dumps(ROOT), "case": c[1]}], capture_output=True, text=True)
@@ -1617,8 +1645,14 @@ in { acer = host "acer-swift" 3; msi = host "msi-ms7758" 4; named = of named "t"
 DOCK_OPTIONS = ('{ services.devEnvironments = { instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; '
                 'dock = { socket = "/run/s.sock"; agent = "zed"; }; }; }')
 DOCK_WHAT = r"""
-let c = sys.config; parked = (sys.extendModules { modules = [ { services.devEnvironments.parkedSessions = true; } ]; }).config; in {
-  turn = (builtins.head (builtins.filter (p: (p.name or "") == "dev-env-ok") c.environment.systemPackages)).text;
+let
+  c = sys.config;
+  script = c: (builtins.head (builtins.filter (p: (p.name or "") == "dev-env-ok") c.environment.systemPackages)).text;
+  codex = (sys.extendModules { modules = [ { services.devEnvironments.instances.ok.headlessAgents = [ "codex" ]; } ]; }).config;
+  parked = (sys.extendModules { modules = [ { services.devEnvironments.parkedSessions = true; } ]; }).config;
+in {
+  turn = script c;
+  native = script codex;
   gcroots = c.systemd.services.dev-environments-gcroots.script;
   parked = parked.systemd.services.dev-environments-gcroots.script;
 }
@@ -1628,9 +1662,28 @@ let c = sys.config; parked = (sys.extendModules { modules = [ { services.devEnvi
 def check_dock_options():
     out = nix_eval(DOCK_OPTIONS, DOCK_WHAT)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
-    turn = re.search(r"^ *turn\)\n *(exec .*)$", got.get("turn", ""), re.M)
-    check(turn is not None and turn.group(1).startswith("exec -a zed ssh ") and "/bin/dtach -a /run/s.sock -E" in turn.group(1),
-          f"a docked instance's turn attaches to dock.socket under dock.agent's name ({turn and turn.group(1) or out.stderr.strip()[-300:]})")
+    check(out.returncode == 0, f"the standalone core evaluates a dock, with default and explicit headless agents ({out.stderr.strip()[-300:]})")
+    if out.returncode == 0:
+        with tempfile.TemporaryDirectory() as d:
+            for field in ("turn", "native"):
+                script = pathlib.Path(d, field)
+                script.write_text(got[field])
+                for args, agent in (([], "zed"), (["zed"], "zed"), (["claude"], "claude"), (["codex"], "codex"),
+                                    (["other"], None), (["codex; exit 0"], None), (["$(printf codex)"], None), ([""], None)):
+                    run = subprocess.run([shutil.which("bash"), "--noprofile", "--norc", "-c",
+                                          'exec() { printf \'%s\\0\' "$@"; }; script=$1; shift; source "$script" "$@"',
+                                          "dock-test", str(script), "turn", *args], capture_output=True, text=True)
+                    argv = run.stdout.split("\0")[:-1]
+                    allowed = agent is not None and (agent != "codex" or field == "native")
+                    if allowed:
+                        ok = (run.returncode == 0 and argv[:4] == ["-a", agent, "ssh", "-tt"]
+                              and argv[4:8] == ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30"]
+                              and re.fullmatch(r"alice@10[.]233[.][0-9]+[.]2", argv[-2]) is not None
+                              and re.fullmatch(r"/nix/store/[^/]+/bin/dtach -a /run/s.sock -E -z -r winch", argv[-1]) is not None)
+                    else:
+                        reason = "Codex is not configured" if agent == "codex" else "usage:"
+                        ok = run.returncode == 2 and not argv and reason in run.stderr
+                    check(ok, f"dock {field} turn {args!r}: {'attaches as ' + agent if allowed else 'rejects without exec'} ({run.returncode}, {argv}, {run.stderr.strip()})")
     off = got.get("gcroots", "")
     check('for home in "$s"/dock/*/cur/work; do' in off and "dev-env-sessions/dock/*" in off and "/tree/work" not in off and "k=parked/" not in off
           and 'for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do' in got.get("parked", "")
@@ -1788,6 +1841,10 @@ in {
   slot2 = builtins.fromJSON acer.systemd.services.exec-pool-runner-pool2.environment.EXEC_POOL_SLOT;
   msiSlots = map (n: (builtins.fromJSON msi.systemd.services."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).agents) (slots 4);
   capabilities = { acer = caps acer; msi = caps msi; noMonitoring = caps (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.monitoring = flake.inputs.nixpkgs.lib.mkForce false; } ]; }).config; };
+  codexSessions = {
+    acer = caps (flake.nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.codexSessions = true; } ]; }).config;
+    msiRefused = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*codexSessions.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.codexSessions = true; } ]; }).config.assertions);
+  };
   # a runner hostname that cannot be a capability name fails its host's evaluation
   badHost = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*host-<hostName>.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { networking.hostName = flake.inputs.nixpkgs.lib.mkForce "Msi_MS7758"; } ]; }).config.assertions);
   limits = { acer = limits acer 4; msi = limits msi 4; };
@@ -1818,6 +1875,11 @@ def check_runner():
           and [sorted(c) for c in caps.get("noMonitoring", [])] == [["github", "host-msi-ms7758"]] * 4
           and len(got.get("badHost", [])) == 1,
           f"each slot offers the capabilities its host's facts give it, which a task's --requires names: github with repos, monitoring with homelab.execPool.monitoring (msi with it off: github alone), always-on on acer and not on msi, which has a power window, and host-<hostName> always, a runner hostname that is no capability name failing evaluation ({caps or out.stderr.strip()[-300:]})")
+    codex = got.get("codexSessions", {})
+    check([sorted(c) for c in codex.get("acer", [])] == [["always-on", "codex-sessions", "github", "host-acer-swift", "monitoring"]] * 4
+          and "codex-sessions" not in {c for s in caps.get("acer", []) for c in s}
+          and codex.get("msiRefused") == ["homelab.execPool.codexSessions: needs codex in homelab.execPool.agents."],
+          f"homelab.execPool.codexSessions adds codex-sessions, which every Codex session requires, to each slot (off by default, so no slot of acer's takes one), and fails a host whose agents lack codex ({codex or out.stderr.strip()[-300:]})")
     polkit = got.get("polkit", "")
     resets = json.dumps([f"dev-env-reset@{n}.service" for n in acer_slots], separators=(",", ":"))
     check(f'var resets = {resets};' in polkit
