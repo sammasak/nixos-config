@@ -52,7 +52,10 @@ more is reported as ready to merge, and the interactive coordinator session merg
 ## Approved deploys (`deploy:host`)
 
 `coordinator-act deploy:host '{"issue":N,"host":HOST,"sha":SHA}'` runs `deploy-approved start`, which exists only in
-`coordinator-act`'s closure, so only on the coordinator host (lenovo), where `just deploy` works. No pool slot gets it, the
+`coordinator-act`'s closure, so only on the coordinator host (lenovo), where `just deploy` works. `coordinator-act` is on
+the wake-up script's PATH and, for the interactive Coordinator, in the user profile; the wake-up script exports
+`COORDINATOR_WAKE=1`, which the session cannot unset (no shell beyond its allow list). `sha` may be omitted: `run` then
+takes the sha it would require (below) and names it in its comment. No pool slot gets it, the
 deploy key or a route: a slot's capabilities are an enum without `deploy`, so `pool:start` with `requires: ["deploy"]` is
 refused as `capability_unoffered`. It writes no coordinator audit line: its record is the issue comment. `HOST` is a flake attribute, `SHA` 40 lower-case hex, `N` an issue of the owner's
 `nixos-config`; any other key or shape is refused (exit 3).
@@ -85,6 +88,27 @@ the target does not answer ssh (asleep: never woken), or an `exec-pool-exec@*` u
 Otherwise it checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset, bounded to 8 h, or on a
 windowed host to 15 min before its power-off; it writes the done record on success.
 
+### Chat orders (`mayDeploy`)
+
+`sam.herdr.coordinatorWakeup.mayDeploy` (default `false`, in lenovo's config only) is the owner's switch for a deploy
+ordered in the interactive chat. It needs `deployDecision`, the URL of the owner's decision comment (evaluation fails
+without it); both are baked into `deploy-approved`'s closure, so no session can set them. With it on, an issue without
+`approved` whose body has a line starting `Owner order (chat, <RFC 3339 time>):` is a chat-order issue and needs,
+instead of the label and the 👍:
+
+- the switch on (otherwise refused as `not_switched`, naming the switch) and no `COORDINATOR_WAKE` (the wake-up script
+  exports it before its session, which takes no orders; the marker is passed to `run` too);
+- a `gh:issue` act with outcome `done` for this repository and number in `~/.local/state/coordinator/audit.jsonl` (the
+  coordinator opened it; a missing or unreadable log refuses), a body never edited since, opened at most 24 h ago;
+- `needs-live`, no `blocked` or `needs-decision`, the owner's account as author and `HOST` on its `deploy-hosts:` line.
+
+`SHA` must then be the `origin/main` head `run` fetched. Every other check, the one deploy per host per issue and the
+rollback are as above, and the result comment cites `deployDecision`. Residual risk: the issue the coordinator opens is the
+authorization, so a line injected into the interactive session as the owner's would deploy merged main to a named host,
+inside those checks. The audit line shows where the issue came from; it is not authentication: any process of the
+user on lenovo can append to the log and holds the same `gh` token (as it could add `approved` and a 👍). Withdraw it with `mayDeploy = false` plus a switch of lenovo; until then
+`systemctl --user stop 'deploy-approved-*'` stops a running one.
+
 Every `run` ends in one comment on the issue: the result with the deploy and post-deploy check lines (the log tail too
 on a failure) and the log's path, a refusal with its reason, or, for any other exit (a failed fetch or evaluation, a
 stop or `TERM`), the stage it ended in and that whether it activated is unknown if that stage was the deploy. A stop gets 300 s (`TimeoutStopSec`) to post it. Only a
@@ -95,7 +119,8 @@ it, but anything writing as the owner can change labels back, and only the react
 ## Owner skills config
 
 The owner's skills config for the host is `sam.herdr.coordinatorWakeup` (`mayApprove`, `approvalDecision`, `panes`,
-`interactiveQuietSeconds`, `poolHost`, required). `mayApprove` requires `approvalDecision`, the URL of a comment on one of the owner's own
+`interactiveQuietSeconds`, `poolHost`, required; `mayDeploy` and `deployDecision` are `deploy-approved`'s alone, see
+[Chat orders](#chat-orders-maydeploy)). `mayApprove` requires `approvalDecision`, the URL of a comment on one of the owner's own
 issues quoting the decision. The timer and the devenv wrappers append the config to every devenv call as fixed
 `--option` flags (`coordinator.mayApprove`, `.approvalDecision`, `.panes`, `.interactiveQuietSeconds`, `.poolCommand`); the caller
 passes none, so a session can neither widen the delegation nor drop the pane rule. Home Manager also renders
