@@ -60,11 +60,12 @@ in
     assert lib.assertMsg
       (
         !host.options.homelab.llmGateway.piLane.enable.default
-        && !acer.homelab.llmGateway.piLane.enable
-        && acer.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart deployed
         && !lib.hasInfix "pi-lane" deployed
+        &&
+          acer.systemd.services.llm-gateway.serviceConfig.ExecStart
+          == execStart (deployed + lib.optionalString acer.homelab.llmGateway.piLane.enable fragment)
       )
-      "llm-gateway-pi-lane: acer's deployed gateway config names pi-lane, or homelab.llmGateway.piLane.enable is not off by default and on acer";
+      "llm-gateway-pi-lane: homelab.llmGateway.piLane.enable is not off by default, llm-gateway.toml names pi-lane, or acer's gateway config is not llm-gateway.toml's plus the fragment exactly when acer sets it";
     assert lib.assertMsg
       (
         on.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart (deployed + fragment)

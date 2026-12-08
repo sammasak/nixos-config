@@ -1078,8 +1078,8 @@ in
       {
         assertion =
           cfg.piGatewayKey != options.sam.workers.piGatewayKey.default
-          -> cfg.piGatewayKeyFile != options.sam.workers.piGatewayKeyFile.default;
-        message = "sam.workers.piGatewayKey is ${cfg.piGatewayKey}, so sam.workers.piGatewayKeyFile must be its own sops file, not the Pi key's ${toString options.sam.workers.piGatewayKeyFile.default}: a recipient of that file could decrypt the unrestricted Pi key too.";
+          -> baseNameOf (toString cfg.piGatewayKeyFile) != "llm-gateway.yaml";
+        message = "sam.workers.piGatewayKey is ${cfg.piGatewayKey}, so sam.workers.piGatewayKeyFile must be its own sops file, not ${toString cfg.piGatewayKeyFile}: a recipient of secrets/claude/llm-gateway.yaml could decrypt the unrestricted Pi key, and of secrets/homelab/llm-gateway.yaml the gateway's provider and project keys.";
       }
       {
         assertion =
