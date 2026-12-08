@@ -6,14 +6,15 @@
 use serde::{Deserialize, Serialize};
 
 use crate::runner::{ExecResult, Stage};
-use crate::{Agent, Outcome, agent, limit};
+use crate::{Agent, Outcome, agent};
 
 /// The `results.output` bound in migration 0003.
 pub const OUTPUT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskResult {
-    /// [`agent::outcome`] of the run, `failed` for one that met a provider limit ([`limit::hit`]); `None` when the task's argv never started or the helper left no result.
+    /// [`agent::outcome`] of the run, `needs_review` for one stopped at its time limit or whose guest went away, as
+    /// [`crate::runner::decide`] settles it; `None` when the task's argv never started or the helper left no result.
     pub outcome: Option<Outcome>,
     pub exit_code: Option<i32>,
     /// Claude's `result` text, from its start; for any other agent, or a Claude run with none, the end of stdout
@@ -184,10 +185,10 @@ impl TaskResult {
         };
         Self {
             outcome: ran.map(|r| {
-                if limit::hit(agent, stdout, &r.stderr_tail).is_some() {
-                    Outcome::Failed
+                if r.timed_out || !r.container_active {
+                    Outcome::NeedsReview
                 } else {
-                    agent::outcome(agent, r.exit_code, stdout)
+                    agent::outcome(agent, r.exit_code, stdout, &r.stderr_tail)
                 }
             }),
             exit_code,
@@ -370,5 +371,66 @@ mod tests {
         let r = TaskResult::of(Agent::Codex, Some(&exec(Stage::Prepare, Some(128))), "");
         assert_eq!((r.outcome, r.exit_code), (None, Some(128)));
         assert_eq!(TaskResult::of(Agent::Codex, None, "x").outcome, None);
+    }
+
+    #[test]
+    fn a_rate_limited_run_of_any_agent_is_never_recorded_succeeded() {
+        let limited = [
+            (
+                Agent::Claude,
+                r#"{"is_error":true,"result":"Claude AI usage limit reached|1796637600"}"#,
+                "",
+            ),
+            (
+                Agent::Claude,
+                r#"{"is_error":false,"result":"Claude AI usage limit reached|1796637600"}"#,
+                "",
+            ),
+            (Agent::Codex, "done", "ERROR: You've hit your usage limit."),
+            (Agent::Pi, "Error: 429 Too Many Requests", ""),
+        ];
+        for (agent, stdout, stderr) in limited {
+            for (exit, timed_out, container_active) in [
+                (Some(0), false, true),
+                (Some(143), true, true),
+                (Some(0), false, false),
+            ] {
+                let r = ExecResult {
+                    timed_out,
+                    container_active,
+                    stderr_tail: stderr.to_owned(),
+                    ..exec(Stage::Run, exit)
+                };
+                let settle = crate::runner::decide("t1.a", 1, agent, Some(&r), stdout);
+                let outcome = TaskResult::of(agent, Some(&r), stdout).outcome;
+                let want = if timed_out || !container_active {
+                    (crate::Settle::NeedsReview, Some(Outcome::NeedsReview))
+                } else {
+                    (crate::Settle::Failed, Some(Outcome::Failed))
+                };
+                assert_eq!(
+                    (settle, outcome),
+                    want,
+                    "{agent:?} {stdout} {stderr} exit {exit:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_one_shot_stopped_at_its_time_limit_records_needs_review_as_it_settles() {
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
+        let r = ExecResult {
+            timed_out: true,
+            ..exec(Stage::Run, Some(143))
+        };
+        assert_eq!(
+            (
+                crate::runner::decide("t1.a", 1, Agent::Claude, Some(&r), ok),
+                TaskResult::of(Agent::Claude, Some(&r), ok).outcome
+            ),
+            (crate::Settle::NeedsReview, Some(Outcome::NeedsReview)),
+            "exit 143 at the time limit was recorded succeeded beside a needs_review settle"
+        );
     }
 }

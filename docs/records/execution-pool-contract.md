@@ -135,15 +135,24 @@ slot's own credentials and egress. `agent::outcome(agent, exit, stdout)` maps th
 JSON `is_error` decides for Claude, the exit code for the rest; a signal, or a Claude run with no result, is
 `needs_review`. Neither `failed` nor `needs_review` requeues, so no ambiguous external effect is replayed.
 
-A run that met a provider limit (`exec_pool::limit::hit`, #1243) is never `succeeded`, whatever its exit: Claude's
-result line when it is an error (or a pane turn's last message Claude Code wrote for an API error, the verdict's
-`api_error`) saying a usage limit reached or a 429; for Codex a line saying it hit its usage limit; for Pi a gateway
-429 among the last lines of stdout or stderr. A one-shot run that met one is `failed`; a session turn parks
-`waiting_until` the reset with a timer row telling it so. The reset is the time the line names (Claude's
-`|<unix seconds>` or `resets 3pm (Zone)`, Codex's `try again at`/`in`, the gateway's `retry-after`), else 30 minutes
-on (5 for a 429), between one minute and eight days on. Until then that slot's runner claims no task of that agent
-(`Store::claim_except`), which stays queued, and goes on claiming the others; it logs `limited` and `limit_reset`.
-The limit is that runner process's alone: another slot, or the runner after a restart, meets it once more.
+A run that met a provider limit (`exec_pool::limit::hit`, #1243) is never `succeeded`, whatever its exit
+(`agent::outcome` makes it `failed`). A limit is a line the agent's CLI wrote, never the model's own text:
+
+- Claude: its result line's text when Claude Code wrote it for an error (print mode's `is_error`, or a pane turn's
+  last message Claude Code wrote for an API error, the verdict's `api_error`) saying the usage limit was reached or
+  an API error 429, and print mode's `Claude AI usage limit reached|<unix seconds>` whatever its `is_error`; it resets at its `|<unix seconds>` or `resets 3pm (Zone)`, else 30 minutes on.
+- Codex: among the last five non-empty lines of stderr or stdout, an `ERROR: …usage limit…` line or a
+  `■ …hit your usage limit…` one; it resets at its `try again at …` or `try again in …`, else 30 minutes on.
+- Pi: among the same lines, the gateway's `Error: 429 …` or `429 …`; it resets after its `retry-after`, else 5
+  minutes on.
+
+A reset is kept between one minute and eight days on. A one-shot run that met one is `failed` (one stopped at its
+time limit or whose guest went away is still `needs_review`, and its result's `outcome` says so too, whatever the
+agent printed); a session turn that ended on one parks `waiting_until`
+the reset with a timer row naming the agent and the time, not the line. When a run settled `failed` or parked
+`turn_end` for its limit, that slot's runner claims no task of that agent until the reset (`Store::claim_except`):
+they stay queued, and it goes on claiming the others; it logs `limited` and `limit_reset`. The limit is that runner
+process's alone: another slot, or the runner after a restart, meets it once more.
 
 ## Runner (#652)
 

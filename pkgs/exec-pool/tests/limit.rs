@@ -5,7 +5,9 @@
 )]
 
 use exec_pool::Agent;
-use exec_pool::limit::{GATEWAY_RETRY_SECS, Hit, MAX_SECS, MIN_SECS, UNKNOWN_RESET_SECS, hit};
+use exec_pool::limit::{
+    GATEWAY_RETRY_SECS, Hit, LINE_BYTES, MAX_SECS, MIN_SECS, UNKNOWN_RESET_SECS, hit,
+};
 use exec_pool::pane::verdict;
 use jiff::ZonedDateTime;
 use serde_json::json;
@@ -19,7 +21,11 @@ fn at(s: &str) -> i64 {
 }
 
 fn claude(is_error: bool, api_error: bool, text: &str) -> String {
-    json!({ "is_error": is_error, "api_error": api_error, "result": text }).to_string()
+    if api_error {
+        json!({ "is_error": is_error, "api_error": true, "result": text }).to_string()
+    } else {
+        json!({ "is_error": is_error, "result": text }).to_string()
+    }
 }
 
 fn until(agent: Agent, stdout: &str, stderr: &str) -> Option<i64> {
@@ -135,6 +141,9 @@ fn a_claude_answer_that_only_speaks_of_a_limit_is_none() {
         "Claude AI usage limit reached|1765000000".to_owned(),
         String::new(),
         claude(false, true, ""),
+        json!({ "is_error": true, "api_error": false,
+                "result": "Claude AI usage limit reached|1765000000" })
+        .to_string(),
     ] {
         assert_eq!(hit(Agent::Claude, &stdout, ""), None, "{stdout}");
     }
@@ -203,6 +212,8 @@ fn a_codex_line_that_is_no_error_or_is_far_from_the_end_is_none() {
         ("The usage limit error: none seen.", ""),
         ("", "warning: near your usage limit"),
         ("Nothing here would hit your quota.", ""),
+        ("Done; codex would hit your usage limit at this pace.", ""),
+        ("", "I saw ERROR: usage limit in the logs"),
         (earlier.as_str(), ""),
         ("", ""),
     ] {
@@ -226,7 +237,7 @@ fn a_gateway_429_limits_pi_until_its_retry_after() {
         Some(now + GATEWAY_RETRY_SECS)
     );
     assert_eq!(
-        until(Agent::Pi, "", "error: status 429, Retry-After=5"),
+        until(Agent::Pi, "", "Error: 429 Too Many Requests, Retry-After=5"),
         Some(now + MIN_SECS),
         "a reset sooner than a minute is a minute"
     );
@@ -234,6 +245,9 @@ fn a_gateway_429_limits_pi_until_its_retry_after() {
         "Error: 4290 tokens over budget",
         "rate limit reached",
         "wrote 429 lines",
+        "Fixed the error handler for HTTP 429 responses.",
+        "tests: 429 passed, 0 errors",
+        "fixed error on line 429",
         "",
     ] {
         assert_eq!(hit(Agent::Pi, line, ""), None, "{line}");
@@ -256,7 +270,7 @@ fn a_reset_is_kept_within_its_bounds_and_its_line_to_one_bounded_line() {
     assert_eq!(far.until(&monday_10()), now + MAX_SECS);
     let long = format!("ERROR: usage limit \0{}", "é".repeat(400));
     let h = hit(Agent::Codex, &long, "").unwrap();
-    assert!(h.line.len() <= 300 && !h.line.contains('\0'));
+    assert!(h.line.len() <= LINE_BYTES && !h.line.contains('\0'));
 }
 
 #[test]
@@ -267,10 +281,11 @@ fn the_wake_of_a_limit_is_due_at_its_reset_and_names_it() {
     };
     let w = h.wake(1_796_637_600).unwrap();
     assert_eq!(w.due_at, "2026-12-07T10:00:00Z");
+    let note = w.note.unwrap();
+    assert!(note.contains("claude") && note.contains("2026-12-07T10:00:00Z"));
     assert!(
-        w.note
-            .unwrap()
-            .contains("Claude AI usage limit reached|1796637600")
+        !note.contains("usage limit reached"),
+        "the line, model text perhaps, is not echoed"
     );
 }
 

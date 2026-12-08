@@ -145,30 +145,62 @@ fn a_malformed_agent_argv_is_refused() {
 fn claude_outcome_follows_its_result_not_its_subtype() {
     let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
     let err = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}"#;
-    assert_eq!(outcome(Agent::Claude, Some(0), ok), Outcome::Succeeded);
+    assert_eq!(outcome(Agent::Claude, Some(0), ok, ""), Outcome::Succeeded);
     assert_eq!(
-        outcome(Agent::Claude, Some(1), &format!("{err}\n\n")),
+        outcome(Agent::Claude, Some(1), &format!("{err}\n\n"), ""),
         Outcome::Failed
     );
 }
 
 #[test]
 fn an_unknown_result_needs_review() {
-    assert_eq!(outcome(Agent::Claude, Some(0), ""), Outcome::NeedsReview);
     assert_eq!(
-        outcome(Agent::Claude, Some(1), "panic: oom"),
+        outcome(Agent::Claude, Some(0), "", ""),
+        Outcome::NeedsReview
+    );
+    assert_eq!(
+        outcome(Agent::Claude, Some(1), "panic: oom", ""),
         Outcome::NeedsReview
     );
     for agent in [Agent::None, Agent::Claude, Agent::Codex, Agent::Pi] {
-        assert_eq!(outcome(agent, None, ""), Outcome::NeedsReview);
+        assert_eq!(outcome(agent, None, "", ""), Outcome::NeedsReview);
     }
 }
 
 #[test]
 fn other_agents_follow_the_exit_code() {
-    assert_eq!(outcome(Agent::Codex, Some(0), ""), Outcome::Succeeded);
-    assert_eq!(outcome(Agent::Pi, Some(1), ""), Outcome::Failed);
-    assert_eq!(outcome(Agent::None, Some(127), ""), Outcome::Failed);
+    assert_eq!(outcome(Agent::Codex, Some(0), "", ""), Outcome::Succeeded);
+    assert_eq!(outcome(Agent::Pi, Some(1), "", ""), Outcome::Failed);
+    assert_eq!(outcome(Agent::None, Some(127), "", ""), Outcome::Failed);
+}
+
+#[test]
+fn a_run_that_met_a_provider_limit_failed_whatever_its_exit() {
+    let limit = r#"{"is_error":true,"result":"Claude AI usage limit reached|1796637600"}"#;
+    assert_eq!(outcome(Agent::Claude, Some(0), limit, ""), Outcome::Failed);
+    assert_eq!(
+        outcome(
+            Agent::Codex,
+            Some(0),
+            "done",
+            "ERROR: You've hit your usage limit."
+        ),
+        Outcome::Failed
+    );
+    assert_eq!(
+        outcome(Agent::Pi, Some(0), "Error: 429 Too Many Requests", ""),
+        Outcome::Failed
+    );
+    assert_eq!(
+        outcome(
+            Agent::Pi,
+            Some(0),
+            "Fixed the error handler for HTTP 429 responses.",
+            ""
+        ),
+        Outcome::Succeeded,
+        "prose about a 429 is no limit"
+    );
 }
 
 const UUID: &str = "a3a7c578-9125-8a32-a933-73a095d4a27b";

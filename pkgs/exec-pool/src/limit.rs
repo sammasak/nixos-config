@@ -1,8 +1,7 @@
 //! A provider limit an agent's run met: Claude's and Codex's usage limits, llm-gateway's 429 for Pi.
 //!
-//! [`hit`] reads it from what the run printed, [`Hit::until`] when it resets. A run that met one is never
-//! `succeeded`: a one-shot fails, a session turn parks until the reset ([`Hit::wake`]), and its slot's runner claims
-//! no task of that agent until then while it goes on claiming the others.
+//! [`hit`] reads it from what the run printed, [`Hit::until`] when it resets; what a limit does to a run is
+//! [`crate::agent::outcome`]'s and the runner's (docs/records/execution-pool-contract.md).
 
 use jiff::ZonedDateTime;
 use jiff::civil::{Date, Weekday};
@@ -18,8 +17,9 @@ pub const LINE_BYTES: usize = 300;
 pub const UNKNOWN_RESET_SECS: i64 = 30 * 60;
 /// When a gateway 429 with no retry-after is tried again.
 pub const GATEWAY_RETRY_SECS: i64 = 5 * 60;
-/// The bounds of a reset from now: a weekly limit is the longest.
+/// The soonest a reset is taken to be from now.
 pub const MIN_SECS: i64 = 60;
+/// The latest a reset is taken to be from now: a weekly limit is the longest.
 pub const MAX_SECS: i64 = 8 * 24 * 3600;
 const TAIL_LINES: usize = 5;
 
@@ -36,16 +36,19 @@ struct ClaudeResult {
     #[serde(default)]
     is_error: bool,
     #[serde(default)]
-    api_error: bool,
+    api_error: Option<bool>,
     #[serde(default)]
     result: String,
 }
 
 /// The limit a run of `agent` met, from its `stdout` and `stderr`; `None` for a run that met none.
 ///
-/// Claude's is its result line's text when that line is an error, so an answer that only speaks of a limit is none.
-/// Codex's is a line saying it hit its usage limit or an `ERROR:` line naming it, Pi's a line with a 429 status that
-/// says it is an error, a rate limit or too many requests, among the last five non-empty lines of either stream.
+/// Claude's is its result line's text when Claude Code wrote it for an error: print mode's `is_error`, or a pane
+/// verdict's `api_error` (whose `is_error` only says the turn did not end), so the model's own text is never one;
+/// print mode's `Claude AI usage limit reached|<unix seconds>` is one whatever its `is_error`.
+/// Codex's and Pi's are lines their CLI formats as errors, among the last five non-empty lines of stderr or stdout:
+/// Codex's `ERROR: …usage limit…` or `■ …hit your usage limit…`, Pi's `Error: 429 …` or `429 …`; a line of prose
+/// that only mentions a limit or a 429 is none.
 #[must_use]
 pub fn hit(agent: Agent, stdout: &str, stderr: &str) -> Option<Hit> {
     let line = match agent {
@@ -100,9 +103,12 @@ impl Hit {
         Wake::new(
             &due_at,
             Some(format!(
-                "Your last turn met a provider limit ({}), which has reset now. Check the state of your last action, \
-                 then continue where you left off.",
-                self.line
+                "Your last turn met the {} provider limit, which has reset now ({due_at}). Check the state of your \
+                 last action, then continue where you left off.",
+                serde_json::to_value(self.agent)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default()
             )),
         )
     }
@@ -129,6 +135,16 @@ fn claude(stdout: &str) -> Option<String> {
     let last = stdout.lines().rev().find(|l| !l.trim().is_empty())?;
     let r: ClaudeResult = serde_json::from_str(last).ok()?;
     let text = r.result.trim();
+    let exact = r.api_error.is_none()
+        && text
+            .strip_prefix("Claude AI usage limit reached|")
+            .is_some_and(|e| !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit()));
+    if exact {
+        return Some(text.to_owned());
+    }
+    if !r.api_error.unwrap_or(r.is_error) || text.len() > LINE_BYTES {
+        return None;
+    }
     let l = text.to_ascii_lowercase();
     let limit = l.starts_with("claude ai usage limit reached")
         || l.starts_with("api error: 429")
@@ -136,26 +152,38 @@ fn claude(stdout: &str) -> Option<String> {
             || l.contains("hit your limit")
             || l.contains("usage limit"))
             && l.contains("reset"));
-    ((r.is_error || r.api_error) && text.len() <= LINE_BYTES && limit).then(|| text.to_owned())
+    limit.then(|| text.to_owned())
+}
+
+fn cli_line(line: &str) -> String {
+    let l = line.trim_start().to_ascii_lowercase();
+    match l.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((_, rest)) => rest.trim_start().to_owned(),
+        None => l,
+    }
 }
 
 fn codex(line: &str) -> bool {
-    let l = line.to_ascii_lowercase();
-    l.contains("hit your usage limit")
-        || matches!((l.find("error:"), l.find("usage limit")), (Some(e), Some(u)) if e < u)
+    let l = cli_line(line);
+    (l.starts_with("error:") && l.contains("usage limit"))
+        || (l.starts_with('■') && l.contains("hit your usage limit"))
 }
 
 fn gateway(line: &str) -> bool {
-    let l = line.to_ascii_lowercase();
-    let status = l.match_indices("429").any(|(i, _)| {
-        let before = i.checked_sub(1).and_then(|j| l.as_bytes().get(j));
-        let after = l.as_bytes().get(i.saturating_add(3));
-        !before.is_some_and(u8::is_ascii_digit) && !after.is_some_and(u8::is_ascii_digit)
-    });
+    let l = cli_line(line);
+    let status = l
+        .strip_prefix("error:")
+        .or_else(|| l.strip_prefix("error"))
+        .unwrap_or(&l)
+        .trim_start();
     status
-        && ["error", "rate limit", "rate_limit", "too many requests"]
-            .iter()
-            .any(|w| l.contains(w))
+        .strip_prefix("429")
+        .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+fn after<'a>(s: &'a str, needle: &str) -> Option<&'a str> {
+    s.find(needle)
+        .and_then(|i| s.get(i.checked_add(needle.len())?..))
 }
 
 fn claude_reset(line: &str, now: &ZonedDateTime) -> Option<i64> {
@@ -165,11 +193,11 @@ fn claude_reset(line: &str, now: &ZonedDateTime) -> Option<i64> {
         return Some(s);
     }
     let l = line.to_ascii_lowercase();
-    let rest = l.get(l.find("resets ")?.checked_add(7)?..)?;
+    let rest = after(&l, "resets ")?;
     let (spec, zone) = match rest.split_once('(') {
-        Some((spec, z)) => {
-            let name = line.get(line.len().checked_sub(z.len())?..)?;
-            let name = name.split(')').next()?.trim();
+        Some((spec, _)) => {
+            let (_, z) = line.rsplit_once('(')?;
+            let name = z.split(')').next()?.trim();
             let zone = match name {
                 "UTC" | "GMT" => TimeZone::UTC,
                 _ => TimeZone::get(name).ok()?,
@@ -183,10 +211,10 @@ fn claude_reset(line: &str, now: &ZonedDateTime) -> Option<i64> {
 
 fn codex_reset(line: &str, now: &ZonedDateTime) -> Option<i64> {
     let l = line.to_ascii_lowercase();
-    if let Some(i) = l.find("try again at ") {
-        return when(l.get(i.checked_add(13)?..)?, now.time_zone(), now);
+    if let Some(at) = after(&l, "try again at ") {
+        return when(at, now.time_zone(), now);
     }
-    let rest = l.get(l.find("try again in ")?.checked_add(13)?..)?;
+    let rest = after(&l, "try again in ")?;
     let words: Vec<&str> = rest
         .split(|c: char| c.is_whitespace() || c == ',' || c == '.')
         .filter(|w| !w.is_empty())
@@ -211,8 +239,7 @@ fn codex_reset(line: &str, now: &ZonedDateTime) -> Option<i64> {
 
 fn retry_after(line: &str) -> Option<i64> {
     let l = line.to_ascii_lowercase();
-    let i = l.find("retry-after").or_else(|| l.find("retry after"))?;
-    let rest = l.get(i.checked_add(11)?..)?;
+    let rest = after(&l, "retry-after").or_else(|| after(&l, "retry after"))?;
     let digits: String = rest
         .trim_start_matches([':', '=', ' ', '"'])
         .chars()

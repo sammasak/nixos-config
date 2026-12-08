@@ -512,7 +512,7 @@ pub fn decide_turn(
     if limit::hit(Agent::Claude, stdout, &r.stderr_tail).is_some() {
         return TurnSettle::Park(ParkReason::TurnEnd);
     }
-    match agent::outcome(Agent::Claude, r.exit_code, stdout) {
+    match agent::outcome(Agent::Claude, r.exit_code, stdout, &r.stderr_tail) {
         Outcome::Succeeded => TurnSettle::Park(ParkReason::TurnEnd),
         _ if r.oom_kills.is_some_and(|n| n > 0) => TurnSettle::Park(ParkReason::TurnMemoryKill),
         _ => TurnSettle::Park(ParkReason::TurnError),
@@ -755,9 +755,9 @@ impl TurnHint {
 /// powers off is `drained` (run again elsewhere, its try given back) while it was preparing, and `interrupted` (to
 /// review, as an ambiguous external mutation is never replayed) once its agent started. Otherwise only a run that never started the task's argv goes back to
 /// `queued`. No result (or someone else's), a timeout or
-/// a guest that went away is `needs_review`, never replayed; a run that met a provider limit ([`limit::hit`]) is
-/// `failed`, never `succeeded`; otherwise [`agent::outcome`] of the exit and `stdout`
-/// (the task's whole captured stdout: Claude's verdict is its last line) decides.
+/// a guest that went away is `needs_review`, never replayed; otherwise [`agent::outcome`] of the exit, `stdout` (the
+/// task's whole captured stdout: Claude's verdict is its last line) and the stderr tail decides, `failed` for a run
+/// that met a provider limit.
 #[must_use]
 pub fn decide(
     attempt: &str,
@@ -787,10 +787,7 @@ pub fn decide(
     if r.timed_out || !r.container_active {
         return Settle::NeedsReview;
     }
-    if limit::hit(agent, stdout, &r.stderr_tail).is_some() {
-        return Settle::Failed;
-    }
-    match agent::outcome(agent, r.exit_code, stdout) {
+    match agent::outcome(agent, r.exit_code, stdout, &r.stderr_tail) {
         Outcome::Succeeded => Settle::Succeeded,
         Outcome::Failed => Settle::Failed,
         Outcome::NeedsReview => Settle::NeedsReview,

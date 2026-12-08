@@ -509,7 +509,7 @@ impl Runner {
             match store.claim_except(
                 &self.slot,
                 self.lease_secs,
-                &self.limited(jiff::Timestamp::now().as_second()),
+                &self.limited_agents(jiff::Timestamp::now().as_second()),
             ) {
                 Ok(Some(claim)) => {
                     log_change(&claim.change);
@@ -525,7 +525,7 @@ impl Runner {
         }
     }
 
-    fn limited(&self, now: i64) -> BTreeSet<Agent> {
+    fn limited_agents(&self, now: i64) -> BTreeSet<Agent> {
         let mut limits = self.limits.borrow_mut();
         limits.retain(|agent, until| {
             let holds = *until > now;
@@ -537,18 +537,19 @@ impl Runner {
         limits.keys().copied().collect()
     }
 
-    fn limit(&self, hit: &limit::Hit) -> Option<Wake> {
+    fn record_limit(&self, hit: &limit::Hit) -> i64 {
         let until = hit.until(&jiff::ZonedDateTime::now());
-        let mut limits = self.limits.borrow_mut();
-        let until = limits.get(&hit.agent).map_or(until, |u| until.max(*u));
-        limits.insert(hit.agent, until);
+        let until = *self
+            .limits
+            .borrow_mut()
+            .entry(hit.agent)
+            .and_modify(|u| *u = (*u).max(until))
+            .or_insert(until);
         line(
             &json!({ "msg": "limited", "slot": self.slot.id, "agent": hit.agent, "until": until,
                       "line": hit.line }),
         );
-        hit.wake(until)
-            .inspect_err(|e| self.error("limit_wake", e))
-            .ok()
+        until
     }
 
     /// Renews the attempt's lease; once a cancel is asked for, the lease is lost, the host's poweroff is within the
@@ -706,11 +707,22 @@ impl Runner {
             (Some(_), Ok(_)) => decide_turn(id, epoch, result, stdout),
         };
         let transcript = transcript.ok().flatten();
-        let limited = result
-            .filter(|r| r.stage == Stage::Run)
-            .and_then(|r| limit::hit(task.command.agent, stdout, &r.stderr_tail))
-            .and_then(|h| self.limit(&h))
-            .filter(|_| to == TurnSettle::Park(ParkReason::TurnEnd));
+        let hit = result
+            .filter(|r| r.attempt_id == id && r.lease_epoch == epoch && r.stage == Stage::Run)
+            .filter(|_| {
+                matches!(
+                    to,
+                    TurnSettle::Settle(Settle::Failed) | TurnSettle::Park(ParkReason::TurnEnd)
+                )
+            })
+            .and_then(|r| limit::hit(task.command.agent, stdout, &r.stderr_tail));
+        let limit_wake = hit.and_then(|h| {
+            let until = self.record_limit(&h);
+            h.wake(until)
+                .inspect_err(|e| self.error("limit_wake", e))
+                .ok()
+                .filter(|_| manifest.session.is_some())
+        });
         // a queue restarting (its host deployed) is waited out while the lease lasts; no heartbeat renews it here
         let patience = Duration::from_secs(self.lease_secs.into());
         if let (TurnSettle::Settle(_), Some(t)) = (&to, &transcript)
@@ -745,7 +757,7 @@ impl Runner {
                     ),
                     (
                         result.and_then(|r| r.parked_at.as_ref()),
-                        limited
+                        limit_wake
                             .clone()
                             .or_else(|| result.and_then(|r| r.wake.clone())),
                         transcript.clone(),
@@ -4120,7 +4132,7 @@ esac"#,
         };
         let now = jiff::Timestamp::now().as_second();
         let claim = |store: &mut Store| {
-            let limited = runner.limited(jiff::Timestamp::now().as_second());
+            let limited = runner.limited_agents(jiff::Timestamp::now().as_second());
             let claim = store.claim_except(&runner.slot, 60, &limited).unwrap()?;
             store
                 .apply(
@@ -4177,7 +4189,7 @@ esac"#,
             ("waiting_until".to_owned(), reset),
             "the session parks until the reset its limit named"
         );
-        assert_eq!(runner.limited(now), [Agent::Claude].into());
+        assert_eq!(runner.limited_agents(now), [Agent::Claude].into());
 
         for (agent, id) in [("claude", "c-1"), ("codex", "x-1"), ("pi", "p-1")] {
             store.submit(&task(agent, id)).unwrap();
@@ -4210,7 +4222,7 @@ esac"#,
         );
         assert_eq!(pg.status(&pi.attempt.id), "failed");
         assert_eq!(
-            runner.limited(now),
+            runner.limited_agents(now),
             [Agent::Claude, Agent::Codex, Agent::Pi].into()
         );
         assert!(
@@ -4228,12 +4240,12 @@ esac"#,
         assert_eq!(held, "queued", "a limited agent's task stays queued");
 
         assert_eq!(
-            runner.limited(reset),
+            runner.limited_agents(reset),
             [Agent::Codex].into(),
             "claude's and pi's reset"
         );
         store
-            .claim_except(&runner.slot, 60, &runner.limited(codex_until))
+            .claim_except(&runner.slot, 60, &runner.limited_agents(codex_until))
             .unwrap()
             .filter(|c| c.task.id == "c-1")
             .expect("once its limit resets the slot claims that agent again");

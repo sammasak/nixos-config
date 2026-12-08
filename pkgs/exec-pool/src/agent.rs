@@ -338,15 +338,17 @@ struct ClaudeResult {
     is_error: bool,
 }
 
-/// The attempt's outcome from the command's exit code (`None`: killed by a signal) and its stdout.
+/// The attempt's outcome from the command's exit code (`None`: killed by a signal), its stdout and its stderr's tail.
 ///
-/// Claude's final JSON line decides for Claude, the exit code for everything else. A signal, or a Claude run that
+/// A run that met a provider limit ([`crate::limit::hit`]) is `failed`, whatever its exit; otherwise Claude's final
+/// JSON line decides for Claude, the exit code for everything else. A signal, or a Claude run that
 /// left no result, may have stopped mid-effect: `needs_review`, which only an operator resolves. Neither `failed` nor
 /// `needs_review` requeues, so no outcome here replays an external effect.
 #[must_use]
-pub fn outcome(agent: Agent, exit: Option<i32>, stdout: &str) -> Outcome {
+pub fn outcome(agent: Agent, exit: Option<i32>, stdout: &str, stderr: &str) -> Outcome {
     match (agent, exit) {
         (_, None) => Outcome::NeedsReview,
+        _ if crate::limit::hit(agent, stdout, stderr).is_some() => Outcome::Failed,
         (Agent::Claude, Some(_)) => stdout
             .lines()
             .rev()
