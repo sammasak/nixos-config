@@ -247,8 +247,8 @@ fn a_gateway_429_limits_pi_until_its_retry_after() {
     assert_eq!(
         until(
             Agent::Pi,
-            "Error: 429 Too Many Requests (retry-after: 120)",
-            ""
+            "",
+            "Error: 429 Too Many Requests (retry-after: 120)"
         ),
         Some(now + 120)
     );
@@ -278,11 +278,19 @@ fn a_gateway_429_limits_pi_until_its_retry_after() {
         hit(Agent::Pi, "", "429 passed, 0 failed").is_some(),
         "the bare form is the gateway's only on stderr"
     );
-    let verdict = r#"{"status":"passed","rounds":2,"summary":"retried after a 429"}"#;
+    let verdict = r#"{"status":"done"}"#;
+    assert!(
+        hit(Agent::Pi, verdict, "Error: 429 Too Many Requests").is_some(),
+        "a JSON line on stdout does not hide the gateway's 429"
+    );
     assert_eq!(
-        hit(Agent::Pi, verdict, "Error: 429 Too Many Requests"),
-        None,
-        "a pi-offload run's verdict is its own"
+        until(
+            Agent::Pi,
+            "Error: 429 Too Many Requests (retry-after: 691200)",
+            ""
+        ),
+        Some(monday_10().timestamp().as_second() + GATEWAY_RETRY_SECS),
+        "a reset named on stdout, the model's, is not taken"
     );
     assert_eq!(hit(Agent::None, "Error: 429 Too Many Requests", ""), None);
 }

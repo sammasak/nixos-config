@@ -48,19 +48,18 @@ struct ClaudeResult {
 /// print mode's `Claude AI usage limit reached|<unix seconds>` is one whatever its `is_error`, its time kept only
 /// when `is_error` is set. Codex's and Pi's are lines their CLI formats as errors, among the last five non-empty
 /// lines of stderr: Codex's `ERROR: …usage limit…` or `■ …hit your usage limit…`, Pi's `Error: 429 …` or `429 …`,
-/// and for Pi an `Error: 429 …` among the last five of stdout too, which holds the model's answer; a Pi run that
-/// ends on pi-offload's verdict has its own (`crate::agent::offload`).
+/// and for Pi an `Error: 429 …` among the last five of stdout too, which holds the model's answer, so its
+/// `retry-after` is not read. A pi-offload run's stderr counts as any Pi run's: a limit fails it whatever its verdict.
 #[must_use]
 pub fn hit(agent: Agent, stdout: &str, stderr: &str) -> Option<Hit> {
     let line = match agent {
         Agent::None => None,
         Agent::Claude => claude(stdout),
         Agent::Codex => tail(stderr).find(|l| codex(l)).map(str::to_owned),
-        Agent::Pi if offload_verdict(stdout) => None,
         Agent::Pi => tail(stderr)
             .find(|l| gateway(l, true))
-            .or_else(|| tail(stdout).find(|l| gateway(l, false)))
-            .map(str::to_owned),
+            .map(str::to_owned)
+            .or_else(|| tail(stdout).find(|l| gateway(l, false)).map(unnamed_reset)),
     }?;
     Some(Hit {
         agent,
@@ -183,13 +182,12 @@ fn gateway(line: &str, bare: bool) -> bool {
         .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_digit()))
 }
 
-fn offload_verdict(stdout: &str) -> bool {
-    stdout
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .is_some_and(|v| v.get("status").is_some())
+fn unnamed_reset(line: &str) -> String {
+    let cut = line
+        .to_ascii_lowercase()
+        .find("retry")
+        .unwrap_or(line.len());
+    line.get(..cut).unwrap_or(line).trim_end().to_owned()
 }
 
 fn after<'a>(s: &'a str, needle: &str) -> Option<&'a str> {

@@ -147,8 +147,9 @@ shape cannot be told from the CLI's:
   `Claude AI usage limit reached|<unix seconds>` counts whatever its `is_error`, but then resets 30 minutes on.
 - Codex: among the last five non-empty lines of stderr, an `ERROR: …usage limit…` line or a
   `■ …hit your usage limit…` one; it resets at its `try again at …` or `try again in …`, else 30 minutes on.
-- Pi: among the last five non-empty lines of stderr, the gateway's `Error: 429 …` or `429 …`, or an `Error: 429 …`
-  among the last five of stdout; it resets after its `retry-after`, else 5 minutes on.
+- Pi: among the last five non-empty lines of stderr, the gateway's `Error: 429 …` or `429 …`, which resets after its
+  `retry-after`, else 5 minutes on; or an `Error: 429 …` among the last five of stdout, which resets 5 minutes on
+  whatever it names. A pi-offload run (a pi task's check) is read the same way: a limit fails it whatever its verdict.
 
 A reset is kept between one minute and eight days on. A one-shot run that met one is `failed` (one stopped at its
 time limit or whose guest went away is still `needs_review`, and its result's `outcome` says so too, whatever the
