@@ -44,7 +44,7 @@ use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_B
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
     PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Reach, Session, Stage, Step,
-    TurnHint, TurnSettle, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back,
+    TurnHint, TurnSettle, ahead_check, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back,
     holds_tree, oom_victims, parks_undelivered, read_bytes, read_regular, read_regular_up_to,
     receipt, relink, remote_head, session_checkpoint, tail, tree_check, while_unavailable,
     window_open,
@@ -1458,6 +1458,71 @@ impl Guest {
             }
         };
         result.handed_back = Some(holds_tree(&after, status.as_deref()));
+        let head = status
+            .as_deref()
+            .and_then(|s| s.lines().find_map(|l| l.strip_prefix("# branch.oid ")));
+        let ahead = self.output(
+            "exec-pool-ahead",
+            &ahead_check(git, env, &checkout),
+            (dir, err),
+        );
+        result.unpushed = match (head, ahead) {
+            (Some(h), Ok(n)) => {
+                n.parse::<u64>().is_ok_and(|n| n > 0) && !matches!(&after, Listed::At(p) if p == h)
+            }
+            _ => false,
+        };
+    }
+
+    fn keep(
+        &self,
+        (m, ws): (&Manifest, &Workspace),
+        tools: (&str, &str),
+        (dir, err): (&Path, &File),
+        result: &mut ExecResult,
+    ) {
+        let note = note_to(err);
+        let at = match Dock::push_once((m, ws, self), tools, (dir, err)) {
+            Ok(at) => at,
+            Err(e) => {
+                note("snapshot", &e);
+                result.unkept = Some(e);
+                return;
+            }
+        };
+        if let (Some(commit), Ok(branch)) = (&at.commit, agent::branch(&m.task))
+            && at.name.starts_with("refs/pool-wip/")
+        {
+            let checkout = ws.checkout();
+            let g = Git {
+                env: tools.1,
+                git: tools.0,
+                checkout: &checkout,
+            };
+            let wip = snapshot::wip_ref(&m.task).unwrap_or_default();
+            let pushed = self
+                .output(
+                    "exec-pool-push-branch",
+                    &g.push_branch(&m.task.source.repo, commit, &branch),
+                    (dir, err),
+                )
+                .and_then(|_| {
+                    self.output(
+                        "exec-pool-landed-branch",
+                        &g.list(&m.task.source.repo, &branch, &wip),
+                        (dir, err),
+                    )
+                });
+            match pushed {
+                Ok(listing) if listed(&listing, &format!("refs/heads/{branch}")).as_ref() == Some(commit) => {
+                    result.branch = Some(branch);
+                    result.head = Some(commit.clone());
+                }
+                Ok(_) => note("snapshot branch", &"the remote shows another commit"),
+                Err(e) => note("snapshot branch", &e),
+            }
+        }
+        result.parked_at = Some(at);
     }
 
     /// Runs `steps` in order until one fails or times out, recording in `result` where it stopped; `t` is when the
@@ -3181,10 +3246,14 @@ impl<'a> Dock<'a> {
         (git, env): (&str, &str),
         dir: (&Path, &File),
     ) -> Result<ParkedAt, String> {
+        let checkout = match &m.session {
+            Some(_) => SESSION_WORK.to_owned(),
+            None => ws.checkout(),
+        };
         let g = Git {
             env,
             git,
-            checkout: SESSION_WORK,
+            checkout: &checkout,
         };
         let branch = agent::branch(&m.task).map_err(|e| e.to_string())?;
         let wip = snapshot::wip_ref(&m.task).map_err(|e| e.to_string())?;
@@ -3598,6 +3667,37 @@ fn exec(slot: &str) -> Result<(), String> {
     .inspect_err(|e| note("manifest", e))
     .ok()
     .filter(|s| !s.is_empty());
+    let steps = steps.map(|mut s| {
+        if dock.is_none()
+            && admitted
+            && manifest.task.command.agent != Agent::None
+            && let Ok(resume) = guest.resume(&manifest, (&git, &env), (&dir, &err))
+            && resume != Resume::Rev
+            && let (Ok(branch), Ok(wip)) = (
+                agent::branch(&manifest.task),
+                snapshot::wip_ref(&manifest.task),
+            )
+        {
+            let checkout = ws.checkout();
+            let g = Git {
+                env: &env,
+                git: &git,
+                checkout: &checkout,
+            };
+            let at = s.len().saturating_sub(1);
+            let again = resume
+                .steps(&g, (&branch, &manifest.task.source.rev, &wip))
+                .into_iter()
+                .map(|(unit, argv)| Step {
+                    stage: Stage::Prepare,
+                    unit,
+                    argv,
+                    limit_secs: None,
+                });
+            s.splice(at..at, again);
+        }
+        s
+    });
     let runs = admitted && (manifest.session.is_none() || resume.is_some());
     // an agent task's branch as it was, so an earlier run's push is not taken for this one's
     let agentic = manifest.task.command.agent != Agent::None;
@@ -3639,6 +3739,15 @@ fn exec(slot: &str) -> Result<(), String> {
                 (&dir, &err),
                 &mut result,
             );
+        }
+        if dock.is_none()
+            && agentic
+            && result.stage == Stage::Run
+            && !result.cancelled
+            && (result.unpushed
+                || ((result.timed_out || result.drained) && result.handed_back != Some(true)))
+        {
+            guest.keep((&manifest, &ws), (&git, &env), (&dir, &err), &mut result);
         }
         if let Some(d) = &dock {
             d.park(

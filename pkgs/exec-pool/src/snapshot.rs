@@ -112,6 +112,25 @@ impl Git<'_> {
     }
 }
 
+impl Git<'_> {
+    #[must_use]
+    pub fn push_branch(&self, repo: &str, commit: &str, branch: &str) -> Vec<String> {
+        let spec = format!("{commit}:refs/heads/{branch}");
+        self.argv(
+            &[],
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "push",
+                "--quiet",
+                "--",
+                repo,
+                &spec,
+            ],
+        )
+    }
+}
+
 /// Whether the remote's listing `ls_remote` shows the snapshot ref `wip` as a push of `commit` (`None`: removed) left
 /// it.
 #[must_use]
@@ -263,6 +282,26 @@ mod tests {
                 .last()
                 .map(String::as_str),
             Some(":refs/pool-wip/t-1")
+        );
+    }
+
+    #[test]
+    fn the_branch_push_is_a_fast_forward_without_the_hooks() {
+        let push = g().push_branch("https://github.com/o/r", "abc", "pool/t-1");
+        assert_eq!(
+            push.get(3..).unwrap_or_default(),
+            [
+                "git",
+                "-C",
+                "/session/cur/work",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "push",
+                "--quiet",
+                "--",
+                "https://github.com/o/r",
+                "abc:refs/heads/pool/t-1"
+            ]
         );
     }
 

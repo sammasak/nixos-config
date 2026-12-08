@@ -202,7 +202,10 @@ impl TaskResult {
                 } else if native {
                     agent::verdict_outcome(r.exit_code, stdout)
                 } else {
-                    agent::outcome(agent, r.exit_code, stdout, r.agent_stderr())
+                    match agent::outcome(agent, r.exit_code, stdout, r.agent_stderr()) {
+                        Outcome::Succeeded if r.unpushed => Outcome::NeedsReview,
+                        o => o,
+                    }
                 }
             }),
             exit_code,
@@ -283,6 +286,7 @@ mod tests {
             native_stopped: false,
             native_verdict: None,
             handed_back: None,
+            unpushed: false,
             wake: None,
             upto: None,
             drained: false,
@@ -501,6 +505,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_success_with_unpushed_commits_records_needs_review_as_it_settles() {
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
+        let r = ExecResult {
+            unpushed: true,
+            ..exec(Stage::Run, Some(0))
+        };
+        assert_eq!(
+            (
+                crate::runner::decide("t1.a", 1, Agent::Claude, Some(&r), ok),
+                TaskResult::of(Agent::Claude, Some(&r), ok).outcome
+            ),
+            (crate::Settle::NeedsReview, Some(Outcome::NeedsReview))
+        );
     }
 
     #[test]

@@ -507,6 +507,26 @@ pub fn tree_check(git: &str, env: &str, checkout: &str) -> Vec<String> {
     .to_vec()
 }
 
+#[must_use]
+pub fn ahead_check(git: &str, env: &str, checkout: &str) -> Vec<String> {
+    [
+        env,
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_OPTIONAL_LOCKS=0",
+        git,
+        "-C",
+        checkout,
+        "rev-list",
+        "--count",
+        "HEAD",
+        "--not",
+        "--remotes",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
 /// Whether the task's branch as listed after the run (`after`) holds the whole tree.
 ///
 /// That is: its commit is the checkout's HEAD and [`tree_check`]'s `status` (`None`: it failed) shows no change.
@@ -819,6 +839,8 @@ pub struct ExecResult {
     /// [`holds_tree`] once the run's agent ran: the branch's head is the checkout's HEAD and nothing is uncommitted.
     #[serde(default)]
     pub handed_back: Option<bool>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unpushed: bool,
     /// What the session turn's agent asked with `pool-wait`, taken from its tree after the detach.
     #[serde(default)]
     pub wake: Option<Wake>,
@@ -854,6 +876,11 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl ExecResult {
+    #[must_use]
+    pub fn work_kept(&self) -> bool {
+        self.parked_at.as_ref().is_some_and(|a| a.commit.is_some())
+    }
+
     /// The agent's own stderr tail: [`Self::run_stderr_tail`], else the whole run's.
     #[must_use]
     pub fn agent_stderr(&self) -> &str {
@@ -882,6 +909,7 @@ impl ExecResult {
             native_stopped: false,
             native_verdict: None,
             handed_back: None,
+            unpushed: false,
             wake: None,
             upto: None,
             drained: false,
@@ -948,7 +976,7 @@ pub fn decide(
     // drained before its agent started, a run starts again elsewhere, its try given back; after, what it did is
     // unknown, and it is not replayed
     if r.drained {
-        return if r.stage == Stage::Prepare {
+        return if r.stage == Stage::Prepare || r.work_kept() {
             Settle::Drained
         } else {
             Settle::Interrupted
@@ -957,10 +985,14 @@ pub fn decide(
     if r.stage == Stage::Prepare {
         return Settle::Queued;
     }
+    if r.timed_out && r.work_kept() {
+        return Settle::Queued;
+    }
     if r.timed_out || !r.container_active {
         return Settle::NeedsReview;
     }
     match agent::outcome(agent, r.exit_code, stdout, r.agent_stderr()) {
+        Outcome::Succeeded if r.unpushed => Settle::NeedsReview,
         Outcome::Succeeded => Settle::Succeeded,
         Outcome::Failed => Settle::Failed,
         Outcome::NeedsReview => Settle::NeedsReview,
@@ -1408,6 +1440,7 @@ mod tests {
             native_stopped: false,
             native_verdict: None,
             handed_back: None,
+            unpushed: false,
             wake: None,
             upto: None,
             drained: false,
@@ -2192,6 +2225,81 @@ mod tests {
             assert_eq!(d("t1.a", 2, Some(&stopped)), Settle::NeedsReview);
         }
         assert_eq!(receipt("t1", "t1.a", 3, Settle::Cancelled), None);
+    }
+
+    #[test]
+    fn a_one_shot_cut_by_a_drain_or_the_limit_continues_from_its_kept_work() {
+        let kept = Some(ParkedAt {
+            name: "refs/pool-wip/t1".to_owned(),
+            commit: Some("abc".to_owned()),
+        });
+        let run = |f: fn(&mut ExecResult)| {
+            let mut r = result(Stage::Run, None);
+            f(&mut r);
+            decide("t1.a", 3, Agent::Claude, Some(&r), "")
+        };
+        assert_eq!(run(|r| r.drained = true), Settle::Interrupted, "nothing kept");
+        assert_eq!(run(|r| r.timed_out = true), Settle::NeedsReview, "nothing kept");
+        let with = |mut r: ExecResult| {
+            r.parked_at.clone_from(&kept);
+            r
+        };
+        let drained = with(ExecResult {
+            drained: true,
+            ..result(Stage::Run, None)
+        });
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&drained), ""),
+            Settle::Drained
+        );
+        let cut = with(ExecResult {
+            timed_out: true,
+            ..result(Stage::Run, None)
+        });
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&cut), ""),
+            Settle::Queued
+        );
+        let nothing = ExecResult {
+            parked_at: Some(ParkedAt {
+                name: "refs/heads/pool/t1".to_owned(),
+                commit: None,
+            }),
+            timed_out: true,
+            ..result(Stage::Run, None)
+        };
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&nothing), ""),
+            Settle::NeedsReview
+        );
+    }
+
+    #[test]
+    fn a_success_with_commits_the_remote_lacks_is_not_a_success() {
+        let ok = ExecResult {
+            unpushed: true,
+            ..result(Stage::Run, Some(0))
+        };
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&ok), "{\"is_error\":false}\n"),
+            Settle::NeedsReview
+        );
+        let pushed = ExecResult {
+            unpushed: false,
+            ..ok
+        };
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&pushed), "{\"is_error\":false}\n"),
+            Settle::Succeeded
+        );
+    }
+
+    #[test]
+    fn the_unpushed_count_asks_for_commits_no_remote_branch_holds() {
+        assert_eq!(
+            ahead_check("git", "env", "/w")[4..],
+            ["git", "-C", "/w", "rev-list", "--count", "HEAD", "--not", "--remotes"]
+        );
     }
 
     #[test]
