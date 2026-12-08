@@ -73,8 +73,9 @@ The pool's Pi slots on asus (the Pi lane, #1209) sign with another project,
 `sam.workers.piGatewayKeyFile`, its own sops file, in
 `hosts/asus-b460m/configuration.nix`. asus's runner
 (`modules/homelab/exec-pool-runner.nix`) declares that key from that file and
-never the Pi key; a host with another key than the Pi key's in the Pi key's
-file fails evaluation, since a recipient of a file decrypts every key in it.
+never the Pi key; a host with another key than the Pi key read from a file named
+`llm-gateway.yaml` (the Pi key's in `secrets/claude/`, the gateway's in
+`secrets/homelab/`) fails evaluation, since a recipient of a file decrypts every key in it.
 `modules/homelab/llm-gateway-pi-lane.toml` is the project: `priority = "batch"`,
 `tiers = [3]`, `models = ["local"]`, so the gateway, not the prompt, keeps the
 lane on tier-3 models of Ollama-kind providers (`local`). `batch` only holds a
@@ -88,8 +89,10 @@ stops the gateway. The owner step (#1211), in one commit: a `pi-lane` entry in
 the project-keys secret (`secrets/homelab/llm-gateway.yaml`), the same key as
 `llm_gateway_pi_lane_key` in a new `secrets/claude/llm-gateway-pi-lane.yaml`
 encrypted to the personal key and asus alone, its `.sops.yaml` rule before the
-`claude/` catch-all and its CLAUDE.md table row, its two lines dropped from
-`scripts/path-pointers.allow`, and `homelab.llmGateway.piLane.enable = true` on
+`claude/` catch-all and its CLAUDE.md table row, its lines (the reason and both
+entries) dropped from `scripts/path-pointers.allow`, an `AWAITING` entry for the
+file and asus in `scripts/test-ssh-known-hosts.py` unless asus's pool is turned
+on in the same commit (until then asus declares nothing from it), and `homelab.llmGateway.piLane.enable = true` on
 acer. One commit, because the switch without the key and the key without the
 switch both stop acer's gateway. acer is deployed before asus; then a
 `homelab/auto` request with the lane key must be refused and a `homelab/local`
@@ -242,8 +245,8 @@ its files named, no secrets, no guards, no host access.
 exec-pool submit --agent pi --requires host-asus-b460m --check <Verification> --rounds <Budget> ...
 ```
 
-`--requires host-asus-b460m` exists today; `--check` and `--rounds` (pi-offload's loop on `homelab/local`) are
-[#1213](https://github.com/sammasak/nixos-config/issues/1213). The slot pushes `pool/<task>` through acer's GitHub
+`--requires host-asus-b460m`, `--check` and `--rounds` (pi-offload's loop on `homelab/local`,
+[#1213](https://github.com/sammasak/nixos-config/issues/1213)) are merged. The slot pushes `pool/<task>` through acer's GitHub
 sidecar; acer, which has a `gh` login, opens the draft PR, and an independent hosted reviewer grades its head.
 
 **Routing and escalation.** An `agent:pi-ready` issue goes to Pi first. A 429, two failed check runs or `invalid`

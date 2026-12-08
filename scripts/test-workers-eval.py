@@ -1503,7 +1503,7 @@ POOL_CASES = [(name, without_msi_pool(case), want) for name, case, want in [
     ("pi on a host without the Pi key", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; }', "signed with the sops secret llm_gateway_pi_key"),
     ("pi on a host without the key it names", '{ homelab.execPool = { enable = true; slots = 1; agents = [ "pi" ]; }; sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"; }',
      "signed with the sops secret llm_gateway_pi_lane_key (sam.workers.piGatewayKey)"),
-    ("another gateway key from the Pi key's file", '{ sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"; }', "must be its own sops file, not the Pi key's"),
+    ("another gateway key from the Pi key's file", '{ sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"; }', "must be its own sops file, not"),
 ]]
 # acer (a pi host, the gateway's own) with every agent: one proxy route each, placeholders in the guest, no credential bound
 POOL_ALL = r"""
