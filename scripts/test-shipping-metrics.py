@@ -69,6 +69,11 @@ COMMENTS = {10: ["Grade: 9/10 (head a)"], 11: ["Grade: 6/10 (head b)", "Grade: 9
             13: ["Grade: 9/10 (head d)"]}
 
 
+check([sm.evidence(b, "a" * 40) for b in ("", None, f"```pool-evidence\nhead: {'a' * 40}\nparity: n/a\n```",
+                                            f"```pool-evidence\nhead: {'a' * 12}\ncheck: x rc=0 seconds=1\n```",
+                                            f"```pool-evidence\nhead: {'a' * 40}\ncheck: x rc=0 s=1\ncheck: y rc=1 s=1\n```")]
+      == ["none", "none", "none", "stale", "red"],
+      "seeded: evidence is none without a block or a check line, stale for a short or other head, red on any rc but 0")
 HEAD40, HEAD41, HEAD42, HEAD43 = ("4" * 40, "41" + "1" * 38, "42" + "2" * 38, "43" + "3" * 38)
 EVIDENCE_GREEN = f"```pool-evidence\nhead: {HEAD40}\ncheck: nix build .#x rc=0 seconds=9\nparity: n/a\n```"
 EVIDENCE_RED = f"```pool-evidence\nhead: {HEAD41}\ncheck: nix build .#x rc=0 seconds=9\ncheck: test rc=10 seconds=1\n```"

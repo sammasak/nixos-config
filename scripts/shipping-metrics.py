@@ -307,14 +307,16 @@ def reviews(gh, out, merged, want, grade):
 
 
 def evidence(body, head):
-    """A PR body's pool-evidence block against the PR's head: none, stale (another head), red (a check rc not 0), green."""
+    """A PR body's pool-evidence block against the PR's head: none (no block, or no check line), stale (another head),
+    red (a check rc not 0), green."""
     block = EVIDENCE.search(body or "")
     if not block:
         return "none"
     at = re.search(r"^head:\s*([0-9a-f]{40})\s*$", block.group(1), re.M)
     if not at or at.group(1) != head:
         return "stale"
-    return "red" if re.search(r"^check:.* rc=(?!0\b)\d+", block.group(1), re.M) else "green"
+    rcs = re.findall(r"^check:.* rc=(\d+)\b", block.group(1), re.M)
+    return "none" if not rcs else "green" if set(rcs) == {"0"} else "red"
 
 
 def open_prs(gh, out, owner, grade, now):
