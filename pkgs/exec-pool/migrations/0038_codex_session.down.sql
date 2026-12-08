@@ -1,4 +1,4 @@
--- Restore the Claude-only admission function before migration 36's down removes the Codex claim fence and state table.
+-- Restore the Claude-only admission function before migration 37's down removes the Codex claim fence and state table.
 CREATE OR REPLACE FUNCTION start_session(p_spec jsonb, OUT o_task text, OUT o_attempt text, OUT o_duplicate boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN

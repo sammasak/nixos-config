@@ -89,4 +89,4 @@ CREATE TRIGGER codex_claim_protocol BEFORE UPDATE OF status ON attempts
   FOR EACH ROW EXECUTE FUNCTION codex_claim_protocol();
 
 -- Other agents and one-shot work retain compatibility; the targeted database fence protects Codex sessions.
-INSERT INTO schema_migrations (version, floor) VALUES (36, 9);
+INSERT INTO schema_migrations (version, floor) VALUES (37, 9);

@@ -155,7 +155,7 @@ in
     codexSessions = mkOption {
       type = types.bool;
       default = false;
-      description = "Whether this host's slots take Codex sessions (`exec-pool start --agent codex`): they offer the `codex-sessions` capability, which the queue requires of every Codex session (migration 0037), so a runner on a host that leaves this false never claims one. Needs `codex` in `agents`.";
+      description = "Whether this host's slots take Codex sessions (`exec-pool start --agent codex`): they offer the `codex-sessions` capability, which the queue requires of every Codex session (migration 0038), so a runner on a host that leaves this false never claims one. Needs `codex` in `agents`.";
     };
     timeoutSecs = mkOption {
       type = types.ints.positive;

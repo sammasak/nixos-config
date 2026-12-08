@@ -27,7 +27,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 37] = [
+const STEPS: [(i32, &str); 38] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -87,11 +87,12 @@ const STEPS: [(i32, &str); 37] = [
         include_str!("../migrations/0034_quota_admission.up.sql"),
     ),
     (35, include_str!("../migrations/0035_weekend_window.up.sql")),
-    (36, include_str!("../migrations/0036_codex_state.up.sql")),
-    (37, include_str!("../migrations/0037_codex_session.up.sql")),
+    (36, include_str!("../migrations/0036_pi_check.up.sql")),
+    (37, include_str!("../migrations/0037_codex_state.up.sql")),
+    (38, include_str!("../migrations/0038_codex_session.up.sql")),
 ];
-const DOWN_CODEX_SESSION: &str = include_str!("../migrations/0037_codex_session.down.sql");
-const DOWN_CODEX_STATE: &str = include_str!("../migrations/0036_codex_state.down.sql");
+const DOWN_CODEX_SESSION: &str = include_str!("../migrations/0038_codex_session.down.sql");
+const DOWN_CODEX_STATE: &str = include_str!("../migrations/0037_codex_state.down.sql");
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
 const DOWN_CANCEL: &str = include_str!("../migrations/0005_cancel.down.sql");
@@ -114,7 +115,8 @@ const DOWN_SHIP: &str = include_str!("../migrations/0032_ship.down.sql");
 const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.down.sql");
 const DOWN_QUOTA: &str = include_str!("../migrations/0034_quota_admission.down.sql");
 const DOWN_WEEKEND_WINDOW: &str = include_str!("../migrations/0035_weekend_window.down.sql");
-const VERSION: i32 = 37;
+const DOWN_PI_CHECK: &str = include_str!("../migrations/0036_pi_check.down.sql");
+const VERSION: i32 = 38;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0035_weekend_window.up.sql`).
@@ -669,6 +671,33 @@ struct Locked {
     durations: Durations,
 }
 
+fn unreadable_codex_state(
+    mut tx: Transaction<'_>,
+    row: Locked,
+    reason: &'static str,
+) -> Result<(), QueueError> {
+    tx.execute(
+        "UPDATE attempts SET status = 'needs_review', fence = lease_epoch, changed_at = now() WHERE id = $1",
+        &[&row.attempt.id],
+    )?;
+    append(
+        &mut tx,
+        &Change {
+            task_id: row.attempt.task_id.clone(),
+            attempt: row.attempt.id.clone(),
+            lease_epoch: row.attempt.lease_epoch,
+            host: None,
+            slot: None,
+            from: Some(Status::Queued),
+            to: Status::NeedsReview,
+            reason,
+            durations: row.durations,
+        },
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn locked(row: &Row) -> Result<Locked, QueueError> {
     let host: Option<String> = row.try_get("host")?;
     let slot: Option<String> = row.try_get("slot")?;
@@ -997,9 +1026,9 @@ impl Store {
             None => Err(QueueError::NotMigrated),
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
             Some(v) => {
-                let down_codex_session = if v >= 37 { DOWN_CODEX_SESSION } else { "" };
+                let down_codex_session = if v >= 38 { DOWN_CODEX_SESSION } else { "" };
                 Ok(tx.batch_execute(&format!(
-                    "{down_codex_session}{DOWN_CODEX_STATE}{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                    "{down_codex_session}{DOWN_CODEX_STATE}{DOWN_PI_CHECK}{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
                 ))?)
             }
         })
@@ -1125,6 +1154,12 @@ impl Store {
                  capabilities = excluded.capabilities, seen_at = now()",
                 &[&slot.host, &slot.id, &agents, &capabilities],
             )?;
+            if has_column(tx, "slots", "reads_check")? {
+                tx.execute(
+                    "UPDATE slots SET reads_check = true WHERE host = $1 AND id = $2",
+                    &[&slot.host, &slot.id],
+                )?;
+            }
             // read every queued task unlocked, then lock only the one taken, so a claimer holds no row it skips; a
             // session's checkpoint as it was read
             let candidates = tx.query(
@@ -1135,7 +1170,9 @@ impl Store {
                 &[],
             )?;
             for candidate in &candidates {
-                let task: TaskSpec = serde_json::from_value(candidate.try_get(1)?)?;
+                let Ok(task) = serde_json::from_value::<TaskSpec>(candidate.try_get(1)?) else {
+                    continue;
+                };
                 let raw: Option<Value> = candidate.try_get(2)?;
                 // one this runner cannot read is not its to take, and does not stop it taking another
                 let Ok(checkpoint) = raw
@@ -1163,14 +1200,7 @@ impl Store {
                 let turn = match turn(&mut candidate_tx, &task, &row.attempt.id, checkpoint) {
                     Ok(turn) => turn,
                     Err(QueueError::Range(reason @ ("missing codex state" | "codex state version" | "codex native session" | "codex state"))) => {
-                        candidate_tx.execute("UPDATE attempts SET status = 'needs_review', fence = lease_epoch, changed_at = now() WHERE id = $1", &[&id])?;
-                        append(&mut candidate_tx, &Change {
-                            task_id: row.attempt.task_id.clone(), attempt: row.attempt.id.clone(),
-                            lease_epoch: row.attempt.lease_epoch, host: None, slot: None,
-                            from: Some(Status::Queued), to: Status::NeedsReview, reason,
-                            durations: row.durations,
-                        })?;
-                        candidate_tx.commit()?;
+                        unreadable_codex_state(candidate_tx, row, reason)?;
                         continue;
                     }
                     Err(error) => return Err(error),
@@ -1708,7 +1738,8 @@ impl Store {
                      jsonb_build_object('lease_epoch', r.lease_epoch, 'outcome', r.outcome, \
                      'exit_code', r.exit_code, 'output', r.output, 'branch', r.branch, 'recorded_at', r.recorded_at, \
                      'subagent_calls', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_calls' END, \
-                     'subagent_call_count', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_call_count' END) END) \
+                     'subagent_call_count', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_call_count' END, \
+                     'offload', to_jsonb(r)->'offload') END) \
                      FROM task_summaries t JOIN attempts a ON a.task_id = t.id \
                      LEFT JOIN results r ON r.attempt_id = a.id AND (r.lease_epoch = a.lease_epoch OR t.session) WHERE t.id = $1 OR a.id = $1"
                 ),
@@ -1962,6 +1993,17 @@ fn insert_result(
             "UPDATE results SET subagent_calls = $2, subagent_call_count = $3::bigint, subagent_epoch = $4 \
              WHERE attempt_id = $1",
             &[&attempt, &calls, &count, &epoch],
+        )?;
+    }
+    if n == 1 && has_column(tx, "results", "offload")? {
+        let offload = result
+            .offload
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()?;
+        tx.execute(
+            "UPDATE results SET offload = $2 WHERE attempt_id = $1",
+            &[&attempt, &offload],
         )?;
     }
     Ok(n == 1)

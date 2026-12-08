@@ -1,4 +1,4 @@
--- A Codex session uses the native-state protocol installed by 0036. Older connected runners remain fenced there.
+-- A Codex session uses the native-state protocol installed by 0037. Older connected runners remain fenced there.
 -- Keep submit_task as the single owner/idempotency/capability path; only widen which session agent may enter it.
 -- A Codex session requires codex-sessions, so only a slot whose host opted in (homelab.execPool.codexSessions) claims it.
 CREATE OR REPLACE FUNCTION start_session(p_spec jsonb, OUT o_task text, OUT o_attempt text, OUT o_duplicate boolean)
@@ -25,5 +25,5 @@ END $$;
 REVOKE ALL ON FUNCTION start_session(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION start_session(jsonb) TO exec_pool_submit;
 
--- Additive to floor 9; migration 36 continues to fence Codex claims from old runners.
-INSERT INTO schema_migrations (version, floor) VALUES (37, 9);
+-- Additive to floor 9; migration 37 continues to fence Codex claims from old runners.
+INSERT INTO schema_migrations (version, floor) VALUES (38, 9);

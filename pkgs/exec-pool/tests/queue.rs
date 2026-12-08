@@ -247,7 +247,7 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 37);
+    assert_eq!(version, 38);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
@@ -6434,4 +6434,169 @@ fn a_runner_transaction_cannot_reserve_after_its_account_reset() {
         .unwrap()
         .get(0);
     assert_eq!(active, 0);
+}
+
+#[test]
+fn a_pi_task_s_check_is_queued_and_its_result_keeps_pi_offload_s_verdict() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let mut pi_slot = claude_slot();
+    pi_slot.agents.insert(Agent::Pi);
+    assert!(owner.claim(&pi_slot, 60).unwrap().is_none());
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut s = Store::open(&conninfo).unwrap();
+    let checked = || {
+        let mut t = agent_task();
+        t["command"]["agent"] = json!("pi");
+        t["command"]["argv"] = json!([ARGV_MARKER]);
+        t["command"]["check"] = json!({ "cmd": "cargo test", "rounds": 3, "timeout_secs": 900 });
+        t
+    };
+    let task: TaskSpec = serde_json::from_value(checked()).unwrap();
+    let (id, _) = s.submit_task(&task, 0).unwrap();
+    let claim = owner.claim(&pi_slot, 60).unwrap().unwrap();
+    assert_eq!(claim.task.id, id);
+    assert_eq!(claim.task.command.check, task.command.check);
+
+    let mut c = Client::connect(&conninfo, NoTls).unwrap();
+    let bad: [(&str, serde_json::Value); 9] = [
+        ("/command/agent", json!("claude")),
+        ("/command/check/rounds", json!(0)),
+        ("/command/check/rounds", json!(9)),
+        ("/command/check/rounds", json!("3")),
+        ("/command/check/timeout_secs", json!(3601)),
+        ("/command/check/timeout_secs", json!(0)),
+        ("/command/check/cmd", json!(" ")),
+        ("/command/check/cmd", json!("x".repeat(4097))),
+        ("/command/check", json!("cargo test")),
+    ];
+    for (at, v) in bad {
+        let mut t = checked();
+        t["idempotency_key"] = json!(format!("cli:{at}"));
+        *t.pointer_mut(at).unwrap() = v;
+        let e = c
+            .batch_execute(&format!("SELECT submit_task('{t}')"))
+            .unwrap_err();
+        assert_eq!(
+            e.code().map(postgres::error::SqlState::code),
+            Some("22023"),
+            "{at}: {e}"
+        );
+    }
+    let mut named = checked();
+    named["idempotency_key"] = json!("cli:named");
+    named["command"]["argv"] = json!(["p", "homelab/best"]);
+    assert!(
+        c.batch_execute(&format!("SELECT submit_task('{named}')"))
+            .is_err()
+    );
+    let mut extra = checked();
+    extra["idempotency_key"] = json!("cli:extra");
+    extra["command"]["check"]["env"] = json!({});
+    assert!(
+        c.batch_execute(&format!("SELECT submit_task('{extra}')"))
+            .is_err()
+    );
+
+    let a = claim.attempt.id;
+    owner.apply(&a, &ev(1, Kind::Start), None).unwrap();
+    owner.apply(&a, &ev(1, Kind::Checkpoint), None).unwrap();
+    owner
+        .apply(
+            &a,
+            &ev(1, Kind::Settle(Settle::Failed)),
+            Some(&receipt(&a, &id, 1, "failed")),
+        )
+        .unwrap();
+    let line = json!({ "status": "failed", "rounds": 2, "pi_tokens": 1234,
+        "served_models": ["qwen3-coder"], "models": ["homelab/local"],
+        "summary": "429 Too Many Requests", "patch": "/h/.cache/pi-offload/1-2-x/change.patch" });
+    let mut r = TaskResult::new(Some(Outcome::Failed), Some(1), &line.to_string());
+    r.offload = exec_pool::agent::offload(task.command.check.as_ref().unwrap(), &line.to_string());
+    assert!(owner.record_result(&a, 1, &r).unwrap());
+    let shown = s.result(&id).unwrap().unwrap();
+    let kept = &shown["result"]["offload"];
+    assert_eq!(kept["status"], "failed");
+    assert_eq!(kept["rounds"], 2);
+    assert_eq!(kept["pi_tokens"], 1234);
+    assert_eq!(kept["served_models"], json!(["qwen3-coder"]));
+    assert!(
+        kept["reason"].as_str().unwrap().starts_with("rate limited"),
+        "{kept}"
+    );
+    assert!(kept.get("patch").is_none(), "the slot's path is not kept");
+}
+
+#[test]
+fn a_check_waits_for_every_runner_seen_to_read_one() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let mut pi_slot = claude_slot();
+    pi_slot.agents.insert(Agent::Pi);
+    assert!(owner.claim(&pi_slot, 60).unwrap().is_none());
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut s = Store::open(&conninfo).unwrap();
+    let checked = || {
+        let mut t = agent_task();
+        t["command"]["agent"] = json!("pi");
+        t["command"]["argv"] = json!([ARGV_MARKER]);
+        t["command"]["check"] = json!({ "cmd": "cargo test", "rounds": 3, "timeout_secs": 900 });
+        t
+    };
+    pg.sql()
+        .batch_execute(
+            "INSERT INTO slots (host, id, agents) VALUES ('msi-ms7758', 'pool9', '[\"pi\"]')",
+        )
+        .unwrap();
+    let mut later = checked();
+    later["idempotency_key"] = json!("cli:later");
+    match s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0) {
+        Err(QueueError::Unoffered(m)) => assert!(m.contains("msi-ms7758/pool9"), "{m}"),
+        other => panic!("a runner that cannot read a check is still seen: {other:?}"),
+    }
+    let mut plain = later.clone();
+    plain["command"].as_object_mut().unwrap().remove("check");
+    plain["idempotency_key"] = json!("cli:plain");
+    s.submit_task(&serde_json::from_value(plain).unwrap(), 0)
+        .unwrap();
+    pg.sql()
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '31 days' WHERE id = 'pool9'")
+        .unwrap();
+    s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0)
+        .unwrap();
+    pg.sql()
+        .batch_execute("UPDATE slots SET seen_at = now() WHERE id = 'pool1'")
+        .unwrap();
+    later["idempotency_key"] = json!("cli:rolled-back");
+    assert!(
+        matches!(
+            s.submit_task(&serde_json::from_value(later.clone()).unwrap(), 0),
+            Err(QueueError::Unoffered(_))
+        ),
+        "an upsert that does not mark the slot, as a runner before 36 makes, clears its mark"
+    );
+    owner.claim(&pi_slot, 60).unwrap();
+    s.submit_task(&serde_json::from_value(later).unwrap(), 0)
+        .unwrap();
+}
+
+#[test]
+fn a_claim_skips_a_task_it_cannot_read_and_takes_the_next() {
+    let pg = Pg::new();
+    let mut s = pg.migrated();
+    let unread = submit(&mut s, &task("t-new", 1));
+    pg.sql()
+        .execute(
+            "UPDATE tasks SET spec = jsonb_set(spec, '{command,future}', 'true') WHERE id = 't-new'",
+            &[],
+        )
+        .unwrap();
+    let readable = submit(&mut s, &task("t-old", 1));
+    let claim = s.claim(&slot("s0"), 60).unwrap().unwrap();
+    assert_eq!(claim.attempt.id, readable);
+    assert_ne!(claim.attempt.id, unread);
 }

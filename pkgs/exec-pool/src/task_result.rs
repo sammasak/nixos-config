@@ -40,6 +40,9 @@ pub struct TaskResult {
     /// How many there were, `subagent_calls` bounded or not.
     #[serde(default)]
     pub subagent_call_count: Option<u32>,
+    /// A `pi` task's pi-offload verdict ([`agent::offload`]); `None` for any other task or a run that printed none.
+    #[serde(default)]
+    pub offload: Option<agent::Offload>,
 }
 
 /// The most subagent calls a result lists; its count goes on past it.
@@ -126,6 +129,7 @@ impl TaskResult {
             handed_back: None,
             subagent_calls: None,
             subagent_call_count: None,
+            offload: None,
         }
     }
 
@@ -206,6 +210,7 @@ impl TaskResult {
             handed_back: result.and_then(|r| r.handed_back),
             subagent_calls,
             subagent_call_count,
+            offload: None,
         }
     }
 }
