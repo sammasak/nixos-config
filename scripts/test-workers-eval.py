@@ -1,6 +1,7 @@
 """The developer-environment core (modules/workers/core.nix) rejects a wrong configuration at evaluation: each case is
 one small NixOS evaluation of only that module on a stub host. A valid host passes, and the agent's command line
-survives quotes, backslashes and newlines through the guest's login shell (fish and bash)."""
+survives quotes, backslashes and newlines through the guest's login shell (fish and bash).
+Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix, fish, bash, caddy, git, find, nft and unshare on PATH."""
 import atexit
 import fcntl
 import hashlib
@@ -24,6 +25,14 @@ from concurrent.futures import ThreadPoolExecutor
 from gate_probe import check, finish
 
 ROOT = os.getcwd()
+
+NEEDED_TOOLS = ("nix", "nix-store", "git", "find", "bash", "fish", "caddy", "nft", "unshare")
+
+
+def require_tools():
+    missing = [t for t in NEEDED_TOOLS if shutil.which(t) is None]
+    if missing:
+        sys.exit(f"test-workers-eval: not on PATH: {', '.join(missing)}; run `devenv tasks run nixos:workers-eval-test`")
 
 BASE = r"""
 { lib, pkgs, ... }: {
@@ -2457,6 +2466,7 @@ def check_legacy_sessions():
 
 
 def main():
+    require_tools()
     # every evaluation below that is not expected to throw, in chunks of PREFETCH_CHUNK per process instead of one process
     # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
     prefetch([stub_expr(c, w) for c, w in [
