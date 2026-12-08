@@ -7,7 +7,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use postgres::config::Host;
 use postgres::error::SqlState;
@@ -25,22 +24,11 @@ use crate::{
 
 pub const UP: &str = include_str!("../migrations/0001_queue.up.sql");
 pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
-/// Each migration, ascending, by the version it records; `migrate` applies every one the database has not recorded.
-/// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
-/// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
-/// its writes records its own version.
-static UNREADABLE_SPECS: AtomicU64 = AtomicU64::new(0);
-
-#[must_use]
-pub fn unreadable_specs() -> u64 {
-    UNREADABLE_SPECS.load(Ordering::Relaxed)
-}
 
 fn read_spec(attempt: &str, spec: Value) -> Option<TaskSpec> {
     match serde_json::from_value::<TaskSpec>(spec) {
         Ok(task) => Some(task),
         Err(e) => {
-            UNREADABLE_SPECS.fetch_add(1, Ordering::Relaxed);
             eprintln!(
                 "{}",
                 serde_json::json!({ "msg": "claim_skipped_unreadable_spec", "attempt": attempt, "error": e.to_string() })
@@ -50,6 +38,10 @@ fn read_spec(attempt: &str, spec: Value) -> Option<TaskSpec> {
     }
 }
 
+/// Each migration, ascending, by the version it records; `migrate` applies every one the database has not recorded.
+/// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
+/// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
+/// its writes records its own version.
 const STEPS: [(i32, &str); 39] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
@@ -3029,9 +3021,7 @@ mod spec_tests {
     use super::*;
 
     #[test]
-    fn an_unreadable_spec_is_skipped_and_counted() {
-        let before = unreadable_specs();
+    fn an_unreadable_spec_is_skipped() {
         assert!(read_spec("a1", serde_json::json!({ "schema_version": 99 })).is_none());
-        assert!(unreadable_specs() > before);
     }
 }

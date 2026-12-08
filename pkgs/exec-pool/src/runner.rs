@@ -124,6 +124,16 @@ pub const HAND_OFF_SECS: u64 = 120;
 pub const HAND_OFF_PUSHES: u64 = 3;
 /// The unit of a hand-off's push.
 pub const PUSH_UNIT: &str = "exec-pool-push";
+/// The unit that clones the committed branch bare into a directory the push alone reads.
+pub const CLONE_UNIT: &str = "exec-pool-pristine";
+/// The config every hand-off git command is given on its command line, over any file: no hook, no `ext::` transport,
+/// no credential helper, no proxy command.
+pub const HAND_OFF_PINS: [&str; 4] = [
+    "core.hooksPath=/dev/null",
+    "protocol.ext.allow=never",
+    "credential.helper=",
+    "core.gitProxy=",
+];
 
 const fn step(stage: Stage, unit: &'static str, argv: Vec<String>) -> Step {
     Step {
@@ -363,13 +373,19 @@ impl Manifest {
     }
 
     /// The guest commands that hand a `pi` task's passed check back: apply pi-offload's patch to the checkout's index,
-    /// commit it on the task's [`agent::branch`] and push that branch, each within [`HAND_OFF_SECS`] and running no
-    /// hook the agent's worktree could have planted in the checkout.
+    /// commit it on the task's [`agent::branch`], clone that branch bare into [`Workspace::hand_off_dir`] and push it
+    /// from there, each within [`HAND_OFF_SECS`] and running no hook the agent's worktree could have planted.
+    ///
+    /// The push reads no config the agent could write: not the checkout's (`url.*.insteadOf`, `include.path`,
+    /// `core.gitProxy`, `credential.*` and the rest stay in a repository the push never opens), not the user's, only the
+    /// host-written system config, the clone's own and the pins of [`HAND_OFF_PINS`]. Its URL is
+    /// [`github_push_url`]'s, never a remote's.
     ///
     /// # Errors
     /// [`StepsError::NotPassed`] for a verdict that is not `passed` (the run exited 0 all the same),
     /// [`StepsError::Patch`] for a passed run whose patch is missing or not pi-offload's own,
-    /// `<HOME>/.cache/pi-offload/<run>/change.patch`, or what [`agent::branch`] rejects.
+    /// `<HOME>/.cache/pi-offload/<run>/change.patch`, [`StepsError::NoPushUrl`] for a source with no pinned push URL,
+    /// or what [`agent::branch`] rejects.
     pub fn hand_off(
         &self,
         ws: &Workspace,
@@ -413,42 +429,68 @@ impl Manifest {
             offload.rounds,
             self.task.command.check.as_ref().map_or(0, |c| c.rounds)
         );
-        let git = |args: &[&str]| {
-            [
-                env,
-                "GIT_CONFIG_GLOBAL=/dev/null",
-                "GIT_TERMINAL_PROMPT=0",
-                git,
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "core.sshCommand=ssh",
-                "-C",
-                &checkout,
-            ]
-            .iter()
-            .chain(args)
-            .map(|&a| a.to_owned())
-            .collect::<Vec<_>>()
+        let url = github_push_url(&self.task.source.repo)
+            .ok_or_else(|| StepsError::NoPushUrl(self.task.source.repo.clone()))?;
+        let no_ssh = Path::new(env).with_file_name("false").display().to_string();
+        let ssh_env = format!("GIT_SSH_COMMAND={no_ssh}");
+        let git = |at: &[&str], args: &[&str]| {
+            let mut v = [env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"]
+                .iter()
+                .map(|&a| a.to_owned())
+                .collect::<Vec<_>>();
+            v.push(ssh_env.clone());
+            v.push(git.to_owned());
+            for pin in HAND_OFF_PINS {
+                v.extend(["-c".to_owned(), pin.to_owned()]);
+            }
+            v.extend(["-c".to_owned(), format!("core.sshCommand={no_ssh}")]);
+            v.extend(at.iter().chain(args).map(|&a| a.to_owned()));
+            v
         };
         let bounded = |unit, argv| Step {
             limit_secs: Some(HAND_OFF_SECS),
             ..step(Stage::Run, unit, argv)
         };
-        let remote = github_push_url(&self.task.source.repo).unwrap_or_else(|| "origin".to_owned());
+        let inside = ["-C", checkout.as_str()];
+        let pristine = ws.hand_off_dir();
         let push = Step {
             limit_secs: Some(HAND_OFF_SECS / HAND_OFF_PUSHES),
             ..step(
                 Stage::Run,
                 PUSH_UNIT,
-                git(&["push", "--quiet", &remote, &format!("refs/heads/{branch}")]),
+                git(
+                    &["--git-dir", &pristine],
+                    &["push", "--quiet", &url, &format!("refs/heads/{branch}")],
+                ),
             )
         };
         let mut steps = vec![
-            bounded("exec-pool-apply", git(&["apply", "--index", patch])),
+            bounded(
+                "exec-pool-apply",
+                git(&inside, &["apply", "--index", patch]),
+            ),
             bounded(
                 "exec-pool-commit",
-                git(&["commit", "--quiet", "-m", &subject, "-m", &body]),
+                git(&inside, &["commit", "--quiet", "-m", &subject, "-m", &body]),
+            ),
+            bounded(
+                CLONE_UNIT,
+                git(
+                    &[],
+                    &[
+                        "clone",
+                        "--quiet",
+                        "--bare",
+                        "--no-local",
+                        "--template=",
+                        "--single-branch",
+                        "--branch",
+                        &branch,
+                        "--",
+                        &checkout,
+                        &pristine,
+                    ],
+                ),
             ),
         ];
         steps.extend((0..HAND_OFF_PUSHES).map(|_| push.clone()));
@@ -743,6 +785,8 @@ pub enum StepsError {
     Patch(String),
     #[error("pi-offload exited 0 with status {0:?}: only a passed check is handed back")]
     NotPassed(agent::OffloadStatus),
+    #[error("{0:?} has no pinned push URL (https://github.com/OWNER/NAME): nothing is handed back")]
+    NoPushUrl(String),
 }
 
 /// How a run ended, for a check task's result: what stopped it first (the slot's run timeout, a cancel, a drain), else
@@ -1212,8 +1256,14 @@ mod tests {
         )
     }
 
+    fn checked_command() -> serde_json::Value {
+        json!({ "agent": "pi", "argv": ["fix x"], "workdir": "crates/x",
+                "check": { "cmd": "cargo test", "rounds": 3, "timeout_secs": 60 } })
+    }
+
     fn checked() -> Manifest {
         let mut t = task();
+        t["source"]["repo"] = json!("https://github.com/o/r.git");
         t["command"] = json!({ "agent": "pi", "argv": ["\n  \nfix x\nand more"], "workdir": "crates/x",
                                "check": { "cmd": "cargo test", "rounds": 3, "timeout_secs": 60 } });
         manifest(&t).unwrap()
@@ -1242,7 +1292,7 @@ mod tests {
             m.hand_off_after(&ws, tools, (&check, &line("passed"), true))
                 .unwrap()
                 .len(),
-            2 + usize::try_from(HAND_OFF_PUSHES).unwrap()
+            3 + usize::try_from(HAND_OFF_PUSHES).unwrap()
         );
         for (stdout, whole, why) in [
             (line("passed"), false, "no verdict"),
@@ -1308,10 +1358,17 @@ mod tests {
             });
             (failed, tried)
         };
-        let (failed, tried) = run(&[Ran::Passed, Ran::Passed, Ran::Failed, Ran::Passed]);
+        let (failed, tried) = run(&[
+            Ran::Passed,
+            Ran::Passed,
+            Ran::Passed,
+            Ran::Failed,
+            Ran::Passed,
+        ]);
         assert_eq!(failed, None);
         assert_eq!(tried.iter().filter(|u| **u == PUSH_UNIT).count(), 2);
         let (failed, tried) = run(&[
+            Ran::Passed,
             Ran::Passed,
             Ran::Passed,
             Ran::Failed,
@@ -1319,13 +1376,22 @@ mod tests {
             Ran::Failed,
         ]);
         assert_eq!(failed, Some(PUSH_UNIT));
-        assert_eq!(tried.len(), 5);
+        assert_eq!(tried.len(), 6);
+        let (failed, tried) = run(&[Ran::Passed, Ran::Passed, Ran::Failed]);
+        assert_eq!(failed, Some(CLONE_UNIT));
+        assert_eq!(tried.len(), 3);
         let (failed, tried) = run(&[Ran::Failed]);
         assert_eq!(failed, Some("exec-pool-apply"));
         assert_eq!(tried, ["exec-pool-apply"]);
-        let (failed, tried) = run(&[Ran::Passed, Ran::Passed, Ran::Failed, Ran::Stopped]);
+        let (failed, tried) = run(&[
+            Ran::Passed,
+            Ran::Passed,
+            Ran::Passed,
+            Ran::Failed,
+            Ran::Stopped,
+        ]);
         assert_eq!(failed, None);
-        assert_eq!(tried.len(), 4);
+        assert_eq!(tried.len(), 5);
         assert_eq!(
             run_hand_off(&[unit("exec-pool-commit")], |_| Ran::Failed),
             Some("exec-pool-commit")
@@ -1367,7 +1433,6 @@ mod tests {
 
     #[test]
     fn a_failed_hand_off_step_settles_needs_review_not_failed() {
-        let m = checked();
         let mut r = result(Stage::Run, Some(1));
         r.attempt_id = "t1.a".to_owned();
         r.lease_epoch = 3;
@@ -1379,29 +1444,32 @@ mod tests {
         );
         r.hand_off_failed = Some(agent::HandOffFailure::Refused("x".to_owned()));
         assert_eq!(decide("t1.a", 3, Agent::Pi, Some(&r), ""), Settle::Failed);
-        assert!(m.task.command.check.is_some());
     }
 
     #[test]
-    fn a_github_repo_s_push_goes_to_its_explicit_ssh_url() {
+    fn a_source_with_no_pinned_push_url_is_refused_not_pushed_to_origin() {
         let ws = checked().workspace("/home/u").unwrap();
         let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
-        let mut gh = task();
-        gh["source"]["repo"] = json!("https://github.com/o/r.git");
-        gh["command"] = json!({ "agent": "pi", "argv": ["fix x"], "workdir": "crates/x", "check": { "cmd": "cargo test", "rounds": 3, "timeout_secs": 60 } });
-        let m = manifest(&gh).unwrap();
-        let steps = m
-            .hand_off(&ws, ("/git", "/env"), &verdict("passed", Some(&patch)))
-            .unwrap();
-        assert_eq!(
-            steps[2].argv.get(10..).unwrap(),
-            [
-                "push",
-                "--quiet",
-                "git@github.com:o/r.git",
-                "refs/heads/pool/t1"
-            ]
-        );
+        for repo in [
+            "https://example.org/r.git",
+            "/srv/r.git",
+            "https://github.com/o",
+            "https://github.com/-o/r.git",
+            "git@github.com:o/r.git",
+        ] {
+            let mut t = task();
+            t["source"]["repo"] = json!(repo);
+            t["command"] = checked_command();
+            let got = manifest(&t).unwrap().hand_off(
+                &ws,
+                ("/git", "/env"),
+                &verdict("passed", Some(&patch)),
+            );
+            assert!(
+                matches!(got, Err(StepsError::NoPushUrl(_))),
+                "{repo}: {got:?}"
+            );
+        }
     }
 
     #[test]
@@ -1418,6 +1486,7 @@ mod tests {
             [
                 (Stage::Run, "exec-pool-apply"),
                 (Stage::Run, "exec-pool-commit"),
+                (Stage::Run, "exec-pool-pristine"),
                 (Stage::Run, "exec-pool-push"),
                 (Stage::Run, "exec-pool-push"),
                 (Stage::Run, "exec-pool-push")
@@ -1425,8 +1494,9 @@ mod tests {
         );
         assert_eq!(steps[0].limit_secs, Some(HAND_OFF_SECS));
         assert_eq!(steps[1].limit_secs, Some(HAND_OFF_SECS));
+        assert_eq!(steps[2].limit_secs, Some(HAND_OFF_SECS));
         assert!(
-            steps[2..]
+            steps[3..]
                 .iter()
                 .all(|s| s.limit_secs == Some(HAND_OFF_SECS / HAND_OFF_PUSHES))
         );
@@ -1434,23 +1504,39 @@ mod tests {
             "/env",
             "GIT_CONFIG_GLOBAL=/dev/null",
             "GIT_TERMINAL_PROMPT=0",
+            "GIT_SSH_COMMAND=/false",
             "/git",
             "-c",
             "core.hooksPath=/dev/null",
             "-c",
-            "core.sshCommand=ssh",
-            "-C",
-            "/home/u/attempts/74312e61-3/work",
+            "protocol.ext.allow=never",
+            "-c",
+            "credential.helper=",
+            "-c",
+            "core.gitProxy=",
+            "-c",
+            "core.sshCommand=/false",
         ];
-        let tail = |i: usize| steps[i].argv.get(git.len()..).unwrap().to_vec();
+        let at = |i: usize, n: usize| {
+            steps[i]
+                .argv
+                .get(git.len()..git.len() + n)
+                .unwrap()
+                .to_vec()
+        };
+        let tail = |i: usize, n: usize| steps[i].argv.get(git.len() + n..).unwrap().to_vec();
+        let work = "/home/u/attempts/74312e61-3/work";
+        let pristine = "/home/u/attempts/74312e61-3/hand-off.git";
         assert!(
             steps
                 .iter()
                 .all(|s| s.argv.starts_with(&git.map(str::to_owned)))
         );
-        assert_eq!(tail(0), ["apply", "--index", &patch]);
+        assert_eq!(at(0, 2), ["-C", work]);
+        assert_eq!(at(1, 2), ["-C", work]);
+        assert_eq!(tail(0, 2), ["apply", "--index", &patch]);
         assert_eq!(
-            tail(1),
+            tail(1, 2),
             [
                 "commit",
                 "--quiet",
@@ -1460,7 +1546,34 @@ mod tests {
                 "Why: exec-pool task t1 ran pi-offload, which passed its check in 2 of 3 rounds."
             ]
         );
-        assert_eq!(tail(2), ["push", "--quiet", "origin", "refs/heads/pool/t1"]);
+        assert_eq!(
+            tail(2, 0),
+            [
+                "clone",
+                "--quiet",
+                "--bare",
+                "--no-local",
+                "--template=",
+                "--single-branch",
+                "--branch",
+                "pool/t1",
+                "--",
+                work,
+                pristine
+            ]
+        );
+        for i in 3..steps.len() {
+            assert_eq!(at(i, 2), ["--git-dir", pristine]);
+            assert_eq!(
+                tail(i, 2),
+                [
+                    "push",
+                    "--quiet",
+                    "git@github.com:o/r.git",
+                    "refs/heads/pool/t1"
+                ]
+            );
+        }
         for status in ["failed", "invalid", "error"] {
             assert!(
                 matches!(
