@@ -1,1 +1,1 @@
-scripts/shipping-metrics.py	python	538	#1226	when the Work queue and open-PR sections move into a typed package under pkgs/ with its own tests
+scripts/shipping-metrics.py	python	551	#1226	when the shipper (pkgs/exec-pool/src/ship) exports the open PRs and the queue with its own evidence and grade parsers

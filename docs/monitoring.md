@@ -102,7 +102,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
     `exec_pool_session_open_turns` and `exec_pool_session_open_sends` (the issue and PR cells link GitHub).
   - Queue: `shipping_queue_issue_age_days{repo,issue,label}`; approved issues with no session are those no
     `exec_pool_session_open_age_seconds` row names (its `repo` is `owner/name`, the queue's the bare name).
-  - PRs: `shipping_pr_open_age_hours{repo,pr,review,grade,mergeable,evidence}` and `shipping_pr_lead_time_hours`.
+  - PRs: `shipping_pr_open_age_hours{repo,pr,review,grade,mergeable,evidence}`, `shipping_prs_open_unread` and
+    `shipping_pr_lead_time_hours`.
   - Shipped: `shipping_prs_merged_repo`, `shipping_prs_merged` and the shipper's live
     merges, `exec_pool_ship_events_total{stage="merged"}`.
   - Deploy lag: `shipping_deployed_info{host,node,sha}`, `shipping_deploy_lag_commits`, `shipping_deploy_lag_hours`,

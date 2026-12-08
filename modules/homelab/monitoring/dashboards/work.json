@@ -535,7 +535,7 @@
       "id": 20,
       "type": "table",
       "title": "Approved issues with no open pool session",
-      "description": "Open actionable issues labelled approved (scripts/shipping-metrics.py, every 30 min) that no open pool session's shipper row names, oldest first; the issue cell links GitHub.",
+      "description": "Open actionable issues labelled approved (scripts/shipping-metrics.py, every 30 min) that no open pool session's shipper row names, oldest first; the issue cell links GitHub. With the queue's exporter on acer down (exec_pool_queue_up absent) every approved issue shows here: check the Now row first.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -829,7 +829,7 @@
       "id": 25,
       "type": "table",
       "title": "Open PRs: review at the head, latest grade, mergeable, evidence",
-      "description": "Every open PR of the owner's repos, oldest first. review: passed (a Grade at its current head at or over the policy's pass grade), findings (under it), stale (graded on an earlier head only), unreviewed. evidence: its pool-evidence block's head against the PR head (green: every check rc=0, red: one is not, stale: another head, none: no block). mergeable as GitHub last computed it.",
+      "description": "Every open PR of the owner's repos but the parked ones, oldest first. review: passed (a `Grade: N/10 (head <40 hex>)` comment naming its current head at or over the policy's pass grade), findings (under it), stale (grades name earlier heads only), unreviewed. evidence: its pool-evidence block read as the shipper reads it (green: every check rc=0 at this head, red: one is not, invalid: a block the shipper would refuse, stale: another head, none: no block). mergeable as GitHub last computed it.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -928,7 +928,7 @@
       "id": 26,
       "type": "bargauge",
       "title": "Open PRs by review state",
-      "description": "Open PRs per review state at their current head.",
+      "description": "Open PRs per review state at their current head, and the open PRs the last collector run left unread (a failed call, or its 40 s budget spent).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -944,6 +944,17 @@
           "expr": "count by (review) (shipping_pr_open_age_hours)",
           "legendFormat": "{{review}}",
           "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "expr": "shipping_prs_open_unread",
+          "legendFormat": "unread this run",
+          "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
