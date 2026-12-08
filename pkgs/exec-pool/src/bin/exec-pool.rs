@@ -12,10 +12,12 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use exec_pool::check::{self, Check};
+use exec_pool::check_lane::{self, GateCheck};
 use exec_pool::queue::{QueueError, Store};
 use exec_pool::ship::ledger::{Mode, ShipEventRow, ShipStage, ShipTask};
-use exec_pool::{Agent, Command, Pins, RelPath, RetryPolicy, SchemaVersion, Source, TaskSpec};
+use exec_pool::{
+    Agent, Check, Command, Pins, RelPath, RetryPolicy, SchemaVersion, Source, TaskSpec,
+};
 use exec_pool::{pane, wake};
 use jiff::ZonedDateTime;
 use serde_json::{Value, json};
@@ -27,6 +29,7 @@ const REPOS: &str = "/etc/exec-pool/repos";
 const USAGE: &str = "usage: exec-pool COMMAND
   submit --agent claude|codex|pi --repo URL --rev REV --workdir PATH --prompt TEXT|--prompt-file FILE [--model M]
         [--key K] [--priority N] [--requires NAME]... [--quota-file FILE]
+        [--check CMD [--rounds N] [--check-timeout S]]
         prints the task id. The checkout of REV at URL is cloned into the slot and the agent runs in PATH, relative
         to it, and is refused unless it is in the pool's repository list (homelab.execPool.repos, /etc/exec-pool/repos). FILE - reads the prompt from stdin, which no shell re-splits (an ssh command line). K is the idempotency key, by default derived from the rest: the same submission again is the same
         task, so give a new --key to run it once more. N, -100 to 100 (0), orders the claim: higher first, and a
@@ -37,7 +40,11 @@ const USAGE: &str = "usage: exec-pool COMMAND
         with its agent, is refused, naming the capability. A sammasak/paddock task requires paddock unless --no-gpu
         says it needs no GPU host (refused on any other repository): asus's slots offer it (claude in the reserved
         Paddock slot, pi in the Pi slot), and such a task queues while asus is off, if asus was seen in the last 4
-        days, waking nothing.
+        days, waking nothing. --check, pi only and with no
+        --model: the slot runs pi-offload's loop on homelab/local instead of pi -p, up to N rounds (3, at most 8) with CMD run
+        after each under S seconds (900, at most 3600); a passed run's patch is committed on pool/<task id> and pushed,
+        and the result keeps pi-offload's status, rounds, pi_tokens, served_models and why a run that did not pass
+        failed. A failed run is not retried.
   check --repo URL --rev SHA --gate NAME --timeout SECS [--requires NAME]... [--workdir PATH] [--wait SECS]
         [--key K] [--priority N] [-- COMMAND ARG...]
                     the check lane: COMMAND (by default devenv tasks run NAME; one of your own only under NAME check:...)
@@ -254,6 +261,9 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "requires",
             "no-gpu",
             "quota-file",
+            "check",
+            "rounds",
+            "check-timeout",
         ],
         0,
     )?;
@@ -280,6 +290,51 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "--quota-file requires an explicit --model".to_owned(),
         ));
     }
+    let requires = requires(args, repo)?;
+    let check = check(args)?;
+    // a task with no requirement keeps the key it had before --requires, and one with no check before --check
+    let mut identity = if requires.is_empty() {
+        json!([agent, repo, rev, workdir, prompt, model])
+    } else {
+        json!([agent, repo, rev, workdir, prompt, model, requires])
+    };
+    if let (Some(c), Value::Array(items)) = (&check, &mut identity) {
+        items.push(json!(["check", c]));
+    }
+    let key = task_key(args, identity, quota.as_ref(), session);
+    let task = TaskSpec {
+        schema_version: SchemaVersion::CURRENT,
+        id: "cli".to_owned(),
+        idempotency_key: key,
+        source: Source {
+            repo: repo.to_owned(),
+            rev: rev.to_owned(),
+        },
+        command: Command {
+            agent,
+            argv: std::iter::once(prompt.as_str())
+                .chain(model)
+                .map(str::to_owned)
+                .collect(),
+            workdir: RelPath::try_from(workdir.to_owned())
+                .map_err(|e| Fail::Usage(format!("--workdir: {e}")))?,
+            check,
+        },
+        capabilities: requires,
+        resource_class: "small".to_owned(),
+        credential_class: "slot".to_owned(),
+        // an agent's effects are not known to be safe to replay
+        retry: RetryPolicy { max_attempts: 1 },
+        pins: Pins::default(),
+        quota,
+    };
+    task.validate(&task.capabilities)
+        .map_err(|e| Fail::Usage(e.to_string()))?;
+    exec_pool::agent::argv(&task).map_err(|e| Fail::Usage(e.to_string()))?;
+    Ok(task)
+}
+
+fn requires(args: &Args, repo: &str) -> Result<BTreeSet<String>, Fail> {
     let mut requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
     let no_gpu = args.opt("no-gpu").is_some();
     if no_gpu && !is_paddock_repo(repo) {
@@ -303,42 +358,29 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             format!("at most {MAX_REQUIRES} --requires")
         }));
     }
-    // a task with no requirement keeps the key it had before --requires
-    let identity = if requires.is_empty() {
-        json!([agent, repo, rev, workdir, prompt, model])
-    } else {
-        json!([agent, repo, rev, workdir, prompt, model, requires])
+    Ok(requires)
+}
+
+fn check(args: &Args) -> Result<Option<Check>, Fail> {
+    let Some(cmd) = args.opt("check") else {
+        return ["rounds", "check-timeout"]
+            .iter()
+            .find(|f| args.opt(f).is_some())
+            .map_or(Ok(None), |f| {
+                Err(Fail::Usage(format!("--{f} needs --check")))
+            });
     };
-    let key = task_key(args, identity, quota.as_ref(), session);
-    let task = TaskSpec {
-        schema_version: SchemaVersion::CURRENT,
-        id: "cli".to_owned(),
-        idempotency_key: key,
-        source: Source {
-            repo: repo.to_owned(),
-            rev: rev.to_owned(),
-        },
-        command: Command {
-            agent,
-            argv: std::iter::once(prompt.as_str())
-                .chain(model)
-                .map(str::to_owned)
-                .collect(),
-            workdir: RelPath::try_from(workdir.to_owned())
-                .map_err(|e| Fail::Usage(format!("--workdir: {e}")))?,
-        },
-        capabilities: requires,
-        resource_class: "small".to_owned(),
-        credential_class: "slot".to_owned(),
-        // an agent's effects are not known to be safe to replay
-        retry: RetryPolicy { max_attempts: 1 },
-        pins: Pins::default(),
-        quota,
+    let number = |flag: &str, default: u32| {
+        args.opt(flag).map_or(Ok(default), |n| {
+            n.parse::<u32>()
+                .map_err(|_| Fail::Usage(format!("--{flag} must be a number")))
+        })
     };
-    task.validate(&task.capabilities)
-        .map_err(|e| Fail::Usage(e.to_string()))?;
-    exec_pool::agent::argv(&task).map_err(|e| Fail::Usage(e.to_string()))?;
-    Ok(task)
+    Ok(Some(Check {
+        cmd: cmd.to_owned(),
+        rounds: number("rounds", Check::DEFAULT_ROUNDS)?,
+        timeout_secs: number("check-timeout", Check::DEFAULT_TIMEOUT_SECS)?,
+    }))
 }
 
 fn task_key(
@@ -462,7 +504,7 @@ fn priority(args: &Args) -> Result<i32, Fail> {
     })
 }
 
-fn check_spec(args: &Args) -> Result<(Check, TaskSpec, PathBuf), Fail> {
+fn check_spec(args: &Args) -> Result<(GateCheck, TaskSpec, PathBuf), Fail> {
     args.only(
         "check",
         &[
@@ -474,7 +516,7 @@ fn check_spec(args: &Args) -> Result<(Check, TaskSpec, PathBuf), Fail> {
         .get("timeout")?
         .parse()
         .map_err(|_| Fail::Usage("--timeout must be a number of seconds".to_owned()))?;
-    let check = Check::new(
+    let check = GateCheck::new(
         args.get("repo")?,
         args.get("rev")?,
         args.get("gate")?,
@@ -482,12 +524,13 @@ fn check_spec(args: &Args) -> Result<(Check, TaskSpec, PathBuf), Fail> {
         &args.command,
     )
     .map_err(Fail::Usage)?;
-    let records = check::records_dir(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
-        .ok_or_else(|| {
-            Fail::Usage(
-                "no absolute XDG_STATE_HOME or HOME to keep the gate record under".to_owned(),
-            )
-        })?;
+    let records =
+        check_lane::records_dir(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
+            .ok_or_else(|| {
+                Fail::Usage(
+                    "no absolute XDG_STATE_HOME or HOME to keep the gate record under".to_owned(),
+                )
+            })?;
     let requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
     if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
         return Err(Fail::Usage(format!(
@@ -514,7 +557,7 @@ fn check_spec(args: &Args) -> Result<(Check, TaskSpec, PathBuf), Fail> {
     Ok((check, task, records))
 }
 
-fn check(args: &Args, store: &mut Store) -> Result<(), Fail> {
+fn check_lane(args: &Args, store: &mut Store) -> Result<(), Fail> {
     let (check, task, records) = check_spec(args)?;
     let wait_for = args
         .opt("wait")
@@ -582,7 +625,7 @@ fn write_record(path: &Path, record: &Value) -> io::Result<()> {
 fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
     match cmd {
         "submit" | "start" => submit(cmd, args, store)?,
-        "check" => check(args, store)?,
+        "check" => check_lane(args, store)?,
         "status" => {
             args.only("status", &[], 1)?;
             match args.positional.first() {
@@ -2253,6 +2296,160 @@ mod tests {
             let got = spec(&bad).unwrap_err();
             assert!(got.contains(want), "{v:?}: {got}");
             bad[i] = old;
+        }
+    }
+
+    fn pi(extra: &[&'static str]) -> Vec<&'static str> {
+        let mut a = with(extra);
+        a[1] = "pi";
+        a
+    }
+
+    #[test]
+    fn a_check_is_a_pi_task_s_with_pi_offload_s_budget() {
+        let t = spec(&pi(&["--check", "cargo test"])).unwrap();
+        assert_eq!(
+            t.command.check,
+            Some(Check {
+                cmd: "cargo test".to_owned(),
+                rounds: 3,
+                timeout_secs: 900,
+            })
+        );
+        let argv = exec_pool::agent::argv(&t).unwrap().join(" ");
+        for part in [
+            "pi-offload ",
+            " --check cargo test ",
+            " --rounds 3 ",
+            " --check-timeout 900 ",
+            " --model homelab/local ",
+            " --project pkgs/exec-pool",
+        ] {
+            assert!(argv.contains(part), "{part}: {argv}");
+        }
+        let budget = spec(&pi(&[
+            "--check",
+            "cargo test",
+            "--rounds",
+            "8",
+            "--check-timeout",
+            "3600",
+        ]))
+        .unwrap();
+        assert_eq!(
+            budget
+                .command
+                .check
+                .as_ref()
+                .map(|c| (c.rounds, c.timeout_secs)),
+            Some((8, 3600))
+        );
+        let least = spec(&pi(&[
+            "--check",
+            "x",
+            "--rounds",
+            "1",
+            "--check-timeout",
+            "1",
+        ]))
+        .unwrap();
+        assert_eq!(
+            least
+                .command
+                .check
+                .as_ref()
+                .map(|c| (c.rounds, c.timeout_secs)),
+            Some((1, 1))
+        );
+        let plain = spec(&pi(&[])).unwrap();
+        assert_eq!(plain.command.check, None);
+        assert_ne!(
+            t.idempotency_key, plain.idempotency_key,
+            "the check is part of the key"
+        );
+        assert_ne!(budget.idempotency_key, t.idempotency_key);
+        let claude = spec(&BASE).unwrap();
+        assert_eq!(
+            claude.idempotency_key,
+            task_key(
+                &args(&BASE),
+                json!([
+                    Agent::Claude,
+                    "https://github.com/sammasak/nixos-config.git",
+                    "abc123",
+                    "pkgs/exec-pool",
+                    "fix the test",
+                    null
+                ]),
+                None,
+                false
+            ),
+            "a task without a check keeps its key"
+        );
+    }
+
+    #[test]
+    fn a_bad_check_is_refused_before_the_queue_is_asked() {
+        let long = "x".repeat(4097);
+        let long: &'static str = Box::leak(long.into_boxed_str());
+        for (a, want) in [
+            (with(&["--check", "cargo test"]), "a pi task's alone"),
+            (
+                pi(&["--check", "x", "--model", "homelab/best"]),
+                "names no model",
+            ),
+            (
+                {
+                    let mut a = with(&["--check", "cargo test"]);
+                    a[1] = "codex";
+                    a
+                },
+                "a pi task's alone",
+            ),
+            (pi(&["--rounds", "2"]), "--rounds needs --check"),
+            (
+                pi(&["--check-timeout", "60"]),
+                "--check-timeout needs --check",
+            ),
+            (pi(&["--check", ""]), "the command is empty"),
+            (pi(&["--check", "  "]), "the command is empty"),
+            (pi(&["--check", long]), "over 4096 bytes"),
+            (pi(&["--check", "a\0b"]), "NUL"),
+            (
+                pi(&["--check", "x", "--rounds", "0"]),
+                "rounds must be 1 to 8",
+            ),
+            (
+                pi(&["--check", "x", "--rounds", "9"]),
+                "rounds must be 1 to 8",
+            ),
+            (
+                pi(&["--check", "x", "--rounds", "three"]),
+                "--rounds must be a number",
+            ),
+            (
+                pi(&["--check", "x", "--rounds", "-1"]),
+                "--rounds must be a number",
+            ),
+            (
+                pi(&["--check", "x", "--check-timeout", "0"]),
+                "1 to 3600 seconds",
+            ),
+            (
+                pi(&["--check", "x", "--check-timeout", "3601"]),
+                "1 to 3600 seconds",
+            ),
+            (
+                pi(&["--check", "x", "--check-timeout", "1.5"]),
+                "--check-timeout must be a number",
+            ),
+        ] {
+            let got = spec(&a).unwrap_err();
+            assert!(got.contains(want), "{a:?}: {got}");
+        }
+        match task_spec("start", &args(&pi(&["--check", "x"]))) {
+            Err(Fail::Usage(m)) => assert!(m.contains("a session is claude only"), "{m}"),
+            _ => panic!("no session runs a check: sessions are claude's, and a check pi's"),
         }
     }
 

@@ -341,7 +341,7 @@ fn the_ship_migration_goes_down_and_up_again() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 36);
+    assert_eq!(version, 37);
 }
 
 #[test]

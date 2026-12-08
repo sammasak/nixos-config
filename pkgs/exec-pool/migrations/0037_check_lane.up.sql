@@ -1,3 +1,5 @@
+-- exec-pool check (#1208): the submitter may also queue an agentless command, only as `check` shapes it, under
+-- coreutils timeout and with no quota; an agent task keeps 0036's shape (a pi task's check included).
 CREATE OR REPLACE FUNCTION submit_task_shaped(p_spec jsonb, OUT o_task text, OUT o_attempt text,
   OUT o_duplicate boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -8,6 +10,7 @@ DECLARE
   caps jsonb := p_spec->'capabilities';
   known jsonb;
   quota jsonb := p_spec->'quota';
+  unready text;
 BEGIN
   IF jsonb_typeof(p_spec) IS DISTINCT FROM 'object' OR jsonb_typeof(cmd) IS DISTINCT FROM 'object'
      OR jsonb_typeof(src) IS DISTINCT FROM 'object' OR jsonb_typeof(argv) IS DISTINCT FROM 'array'
@@ -21,7 +24,7 @@ BEGIN
       'source', 'command', 'capabilities', 'resource_class', 'credential_class', 'retry', 'pins']
     AND (SELECT array_agg(k) FROM jsonb_object_keys(src) k) <@ ARRAY['repo', 'rev']
     AND (SELECT array_agg(k) FROM jsonb_object_keys(src) k) @> ARRAY['repo', 'rev']
-    AND (SELECT array_agg(k) FROM jsonb_object_keys(cmd) k) <@ ARRAY['agent', 'argv', 'workdir']
+    AND (SELECT array_agg(k) FROM jsonb_object_keys(cmd) k) <@ ARRAY['agent', 'argv', 'workdir', 'check']
     AND (SELECT array_agg(k) FROM jsonb_object_keys(cmd) k) @> ARRAY['agent', 'argv', 'workdir']
     AND p_spec->'schema_version' = '1' AND p_spec->'pins' = '{}'
     AND jsonb_array_length(caps) <= 8
@@ -34,12 +37,15 @@ BEGIN
     AND jsonb_typeof(p_spec->'idempotency_key') = 'string' AND p_spec->>'idempotency_key' <> ''
     AND jsonb_typeof(src->'repo') = 'string' AND src->>'repo' LIKE 'https://_%'
     AND jsonb_typeof(src->'rev') = 'string' AND src->>'rev' <> '' AND src->>'rev' NOT LIKE '-%'
-    AND cmd->'agent' IN ('"claude"', '"codex"', '"pi"')
     AND jsonb_typeof(cmd->'workdir') = 'string' AND cmd->>'workdir' <> '' AND cmd->>'workdir' NOT LIKE '/%'
     AND cmd->>'workdir' !~ '(^|/)\.\.(/|$)'
-    AND jsonb_array_length(argv) IN (1, 2)
     AND NOT EXISTS (SELECT FROM jsonb_array_elements(argv) a WHERE jsonb_typeof(a) <> 'string')
-    AND argv->>0 <> '' AND (jsonb_array_length(argv) = 1 OR (argv->>1 <> '' AND argv->>1 NOT LIKE '-%'))
+    AND ((cmd->'agent' IN ('"claude"', '"codex"', '"pi"') AND jsonb_array_length(argv) IN (1, 2)
+        AND argv->>0 <> '' AND (jsonb_array_length(argv) = 1 OR (argv->>1 <> '' AND argv->>1 NOT LIKE '-%')))
+      OR (cmd->'agent' = '"none"' AND NOT p_spec ? 'quota' AND jsonb_array_length(argv) BETWEEN 4 AND 64
+        AND argv->0 = '"timeout"' AND argv->1 = '"--kill-after=30"'
+        AND CASE WHEN argv->>2 ~ '^[1-9][0-9]{0,4}$' THEN (argv->>2)::int <= 86400 ELSE false END
+        AND argv->>3 <> '' AND src->>'rev' ~ '^[0-9a-f]{40}$'))
   ) IS NOT TRUE THEN
     RAISE EXCEPTION 'submit_task: not a task exec-pool submit makes' USING ERRCODE = '22023';
   END IF;
@@ -70,6 +76,28 @@ BEGIN
       RAISE EXCEPTION 'submit_task: quota integer overflow' USING ERRCODE = '22023';
     END IF;
   END IF;
+  IF cmd ? 'check' THEN
+    IF (
+      cmd->'agent' = '"pi"' AND jsonb_typeof(cmd->'check') = 'object' AND jsonb_array_length(argv) = 1
+      AND (SELECT array_agg(k) FROM jsonb_object_keys(cmd->'check') k) <@ ARRAY['cmd', 'rounds', 'timeout_secs']
+      AND (SELECT array_agg(k) FROM jsonb_object_keys(cmd->'check') k) @> ARRAY['cmd', 'rounds', 'timeout_secs']
+      AND jsonb_typeof(cmd->'check'->'cmd') = 'string' AND btrim(cmd->'check'->>'cmd') <> ''
+      AND octet_length(cmd->'check'->>'cmd') <= 4096
+      AND jsonb_typeof(cmd->'check'->'rounds') = 'number' AND cmd->'check'->>'rounds' ~ '^[1-8]$'
+      AND jsonb_typeof(cmd->'check'->'timeout_secs') = 'number'
+      AND cmd->'check'->>'timeout_secs' ~ '^[1-9][0-9]{0,3}$'
+      AND (cmd->'check'->>'timeout_secs')::integer <= 3600
+    ) IS NOT TRUE THEN
+      RAISE EXCEPTION 'submit_task: a check is a pi task''s {cmd, rounds 1-8, timeout_secs 1-3600}, with no model'
+        USING ERRCODE = '22023';
+    END IF;
+    SELECT string_agg(s.host || '/' || s.id, ', ' ORDER BY s.host, s.id) INTO unready FROM slots s
+      WHERE NOT s.reads_check AND s.seen_at > now() - interval '30 days';
+    IF unready IS NOT NULL THEN
+      RAISE EXCEPTION 'submit_task: the runners of % cannot read a task with a check yet; deploy them first', unready
+        USING ERRCODE = 'XP412';
+    END IF;
+  END IF;
   o_task := 'cli-' || left(encode(sha256(convert_to(p_spec->>'idempotency_key', 'UTF8')), 'hex'), 16);
   o_attempt := o_task || '.a';
   p_spec := p_spec || jsonb_build_object('id', o_task);
@@ -90,6 +118,9 @@ BEGIN
     VALUES (o_task, o_attempt, 0, NULL, 'queued', 'submit', 0, 0);
   o_duplicate := false;
 END $$;
+
+-- 0035's agent checks, and for an agentless task the capabilities against the slots seen in the same 4 days, which a
+-- host off over a weekend still is
 CREATE OR REPLACE FUNCTION submit_task(p_spec jsonb, OUT o_task text, OUT o_attempt text, OUT o_duplicate boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
@@ -125,6 +156,14 @@ BEGIN
       coalesce(missing, (SELECT string_agg(w, ' and ' ORDER BY w) FROM jsonb_array_elements_text(wanted) w)
         || ' together'), agent, coalesce(offered, 'nothing') USING ERRCODE = 'XP412';
   END IF;
+  IF agent = 'none' AND jsonb_array_length(wanted) > 0 AND NOT EXISTS (
+    SELECT FROM slots WHERE agents ? 'none' AND capabilities @> wanted AND seen_at > seen_since
+  ) THEN
+    RAISE EXCEPTION 'no slot seen in the last 4 days offers capability % to an agentless task, so nothing would claim it',
+      (SELECT string_agg(w, ' and ' ORDER BY w) FROM jsonb_array_elements_text(wanted) w) USING ERRCODE = 'XP412';
+  END IF;
   SELECT s.o_task, s.o_attempt, s.o_duplicate INTO o_task, o_attempt, o_duplicate FROM submit_task_shaped(p_spec) s;
 END $$;
-DELETE FROM schema_migrations WHERE version = 36;
+
+-- additive: a binary at 9 to 36 submits no agentless task, and its own submissions keep their shape
+INSERT INTO schema_migrations (version, floor) VALUES (37, 9);

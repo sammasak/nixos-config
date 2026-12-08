@@ -21,7 +21,7 @@ const SETTLED: [&str; 4] = ["succeeded", "failed", "needs_review", "cancelled"];
 /// A check as submitted: the repository by its URL and by `gate:verify`'s slug of it, the 40-hex head, the gate it is
 /// recorded under and the argv the slot runs, its timeout first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Check {
+pub struct GateCheck {
     pub repo: String,
     pub slug: String,
     pub head: String,
@@ -29,7 +29,7 @@ pub struct Check {
     pub argv: Vec<String>,
 }
 
-impl Check {
+impl GateCheck {
     /// The check of `gate` at `head`: `devenv tasks run GATE`, or `command` under a gate named `check:...`, stopped by
     /// coreutils `timeout` after `timeout_secs` (exit 124).
     ///
@@ -102,6 +102,7 @@ impl Check {
                 agent: Agent::None,
                 argv: self.argv.clone(),
                 workdir,
+                check: None,
             },
             capabilities: requires,
             resource_class: "small".to_owned(),
@@ -237,8 +238,8 @@ mod tests {
 
     const HEAD: &str = "881f311ff728f31921f3b7247a467d7a38a70ad1";
 
-    fn check(repo: &str, head: &str, gate: &str, secs: u64) -> Result<Check, String> {
-        Check::new(repo, head, gate, secs, &[])
+    fn check(repo: &str, head: &str, gate: &str, secs: u64) -> Result<GateCheck, String> {
+        GateCheck::new(repo, head, gate, secs, &[])
     }
 
     #[test]
@@ -327,12 +328,12 @@ mod tests {
         );
         let own = ["python3".to_owned(), "scripts/test-qa-push.py".to_owned()];
         assert!(
-            Check::new(repo, HEAD, "nixos:qa", 60, &own)
+            GateCheck::new(repo, HEAD, "nixos:qa", 60, &own)
                 .unwrap_err()
                 .starts_with("--gate")
         );
         assert!(
-            Check::new(
+            GateCheck::new(
                 "git@github.com:sammasak/nixos-config.git",
                 HEAD,
                 "qa",
@@ -342,7 +343,7 @@ mod tests {
             .unwrap_err()
             .starts_with("--repo")
         );
-        let c = Check::new(repo, HEAD, "check:qa-push", 60, &own).unwrap();
+        let c = GateCheck::new(repo, HEAD, "check:qa-push", 60, &own).unwrap();
         assert_eq!(c.argv[3..], own);
         let t = c.task(
             RelPath::try_from(".".to_owned()).unwrap(),
