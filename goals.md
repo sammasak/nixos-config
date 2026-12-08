@@ -11,26 +11,31 @@
 > The owner, 30 Nov 2026.
 
 Four topics in the owner's order, then hosts and deploys, check tuning, what only the owner can do, what is off the
-radar and the gaps against [vision.md](vision.md). Realigned on 2 Dec 2026 at 10:50 UTC (11:50 CET), main `af851059`,
-against every open issue and pull request in sammasak/nixos-config, sammasak/devenv-platform, sammasak/skills and the
-fork sammasak/paddock, everything merged or closed there since 1 Dec 20:00 UTC, and the shipper, deploy and Paddock
-logs on lenovo up to 11:36 CET; updated at 11:06 UTC for the merges of #1164 and #1136. Each open nixos-config issue
-and pull request has one linked entry below (an epic also its progress line).
-
-Progress, one line per epic (closed / open · effort left · blockers), counted with gh at 10:50 UTC over nixos-config,
-skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts slices, #1063 its PR; effort estimated.
-
-- [#295](https://github.com/sammasak/nixos-config/issues/295) cleanup: 3 / 18 · 6 L, 7 M, 5 S · owed deploys; the 11:20 CET gate result; the epic closed by #1136, to reopen
-- [#1060](https://github.com/sammasak/nixos-config/issues/1060) comment ban: 2 / 19 · 1 L, 12 M, 6 S · #1075 needs a ruleset (Needs the owner)
-- [#1061](https://github.com/sammasak/nixos-config/issues/1061) deglue: 2 / 7 · 1 L, 4 M, 2 S · #1112 row 27 (Needs the owner)
-- [#646](https://github.com/sammasak/nixos-config/issues/646) agent runtime: 2 / 15 · 4 L, 7 M, 4 S · #1039 and #653 slice 4 (Needs the owner)
-- [#1137](https://github.com/sammasak/nixos-config/issues/1137) shipper: 9 / 4 slices (0 to 7 and 11 merged; 8 briefed; 9, 10, 12 open) · 4 M · the submitter grants gate on #1137
-- [#1063](https://github.com/sammasak/nixos-config/issues/1063) acer slice and lenovo nights: 0 / 1 (PR 1165) · 1 M · none
-- Paddock track 2: 4 / 5 (paddock#30, #31, #52, #53, #55) · 1 M, 4 S · paddock#55 (Needs the owner)
-- Paddock track 1: 0 / 3 (paddock#23, #24, #25) · 3 S · paddock#23's upstream question (Needs the owner)
+radar and the gaps against [vision.md](vision.md). Status (epic progress, deployed revisions) is read live from gh and
+the hosts, not kept here. Each open nixos-config issue and pull request has one linked entry below.
 
 ## Rules of the road
 
+- Objective (owner, 8 Dec, [#1195](https://github.com/sammasak/nixos-config/issues/1195#issuecomment-7518169535)):
+  verified, useful outcomes per unit of model capacity. Not worker utilisation, not merged PRs; a merged PR is
+  supporting evidence. Idle capacity is acceptable when meaningful work is blocked.
+- Main red (owner, 8 Dec): the red gate is fixed first and unrelated merges pause until main is green. Coordinator rule
+  (not directive text): a PR touching exec-pool needs `nix build .#checks.x86_64-linux.execution-pool-vm` with rc=0
+  recorded on its head before merge.
+- Platform freeze (owner, 8 Dec): finish the acceptance criteria of #1195, #1208, #1213 and #1230; per capability
+  (shipper, model-free checks, quota handling, native execution lanes) decide activate, correct, defer or retire. No new
+  dashboards, orchestration abstractions or speculative features unless a demonstrated operational blocker needs them.
+  Once stable, workers go to real homelab improvements, upstream contributions and approved projects.
+- Local model lane (owner, 8 Dec): by Friday 11 Dec, one end-to-end fixture and one useful implementation task through
+  the local Pi lane, checking model routing, no hosted fallback, correctness, throughput and hosted token use; on a
+  failure the lane's development is parked and the reason documented. Paddock and SSD-backed MoE upstream work is separate.
+- Models and tokens (owner, 8 Dec): Sonnet or Codex by default for implementation and reviews; frontier models only for
+  hard reasoning; a fresh session at each task boundary; deterministic tooling for status, checks, waiting and routine
+  operations; coordinator overhead is cut as hard as worker overhead; tokens per verified delivery are measured.
+- Coordinator rules (not directive text): one reviewer per head, not multi-reviewer rounds, unless the work is
+  `risk:high`; an operational issue a merge keyword closed is reopened.
+- Closing (owner, 8 Dec): an operational issue is never closed without live evidence.
+- Reports lead with verified outcomes, remaining blockers and deployed revisions.
 - One queue, no calendar. Sections follow the owner's order. Inside a section: breaks first (an alert firing with no
   cause, a host off main, DNS), then the order of the list. An urgent break (DNS, state deleted for no reason) jumps
   everything.
@@ -77,9 +82,9 @@ skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts
 - Work is dispatched as pool sessions (`exec-pool start`, then `exec-pool send`); exceptions: the agent `paddock` on
   asus (GPU), and the Herdr agents `lenovo-light` and `lenovo-evidence` on lenovo.
 - Every monitor pass covers all agent surfaces: pool slots, lenovo Herdr agents, and the Herdr agents on other hosts
-  (asus `paddock`). An idle or done host-bound agent on an up host with a queued row that needs that host gets that
-  row in the same pass, and an idle host-bound agent is logged like an empty slot. Host-bound rows go first when msi
-  and asus come up at 08:30 CET. Host-bound agents push their branches before 21:00 CET.
+  (asus `paddock`). An idle or done host-bound agent on an up host with a queued row that needs that host and is not
+  blocked gets that row in the same pass; an idle agent or empty slot with nothing unblocked is not a defect. Host-bound
+  rows go first when msi and asus come up at 08:30 CET. Host-bound agents push their branches before 21:00 CET.
 
 ### Night mode
 
@@ -88,7 +93,7 @@ skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts
 - msi and asus are off 21:00 to 08:30 CET and are never woken. lenovo works at night (owner, 1 Dec): today as the two
   Herdr agents above; the declared form is PR 1165 (topic 3, row 3).
 - acer: three sessions by day; at night two, a third only while about 10 GiB stays available (#1063). acer deploys
-  are batched (about 02:30 or 07:30 CET, or the morning batch).
+  follow the daily gated deploy (Hosts and deploys).
 
 ## 1. nixos-config
 
@@ -96,7 +101,7 @@ End goal: "One modular NixOS configuration. A machine gets a role by turning on 
 under [#295](https://github.com/sammasak/nixos-config/issues/295) every module earns an independent 9/10. The record
 is [docs/modernization.md](docs/modernization.md): inventory, lanes, start order, "Unit to done".
 
-Unit count (tracker batch 3 in docs/modernization.md, unchanged on main `af851059`; no batch 4 yet): **confirmed 4,
+Unit count (tracker batch 3 in docs/modernization.md; no batch 4 yet): **confirmed 4,
 in closing 20, reviewed 31 of 181**.
 
 Three drives under #295:
@@ -115,12 +120,12 @@ Next, in order:
 
 | # | Issue or PR | Next action (size) |
 |---|-------------|-----------|
-| 1 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed and [#826](https://github.com/sammasak/nixos-config/issues/826) RetroDueStepFailsRepeat: the 19:20 and 03:20 CET gates failed at seventh-host-test (#1154, a KeyError on lenovo's flake name), fixed by #1159 at 08:12 UTC. The 11:20 CET gate was still running at 12:06 CET; result unknown. #1136's merge at 11:04 UTC closed the epic #295 through its closing wording | read the gate record; if green close both; reopen #295 (S) |
-| 2 | Owed deploys (Hosts and deploys): acer and msi for #1163, #1158, #1166, #1164, #1136; asus for #1158, #1136; lenovo for #1136 | acer and msi in the next batch, asus with Paddock idle, lenovo with dry-activate first and AdGuard checked (S) |
+| 1 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed and [#826](https://github.com/sammasak/nixos-config/issues/826) RetroDueStepFailsRepeat: read the scheduled gate record for the result; #295 was closed by #1136's closing wording | read the gate record; if green close both; reopen #295 (S) |
+| 2 | Owed deploys (Hosts and deploys): read each host's running generation against main | acer first in the daily gated deploy, then msi, asus with Paddock idle, lenovo with dry-activate first and AdGuard checked (S) |
 | 3 | Stalled #295 PRs: [#1109](https://github.com/sammasak/nixos-config/pull/1109) alloy AO-3, AO-4, JC-1 (head `66df44f9`, MERGEABLE, no evidence or grade on it yet; last 6/10 on `71ffa6b2`: ADR numbers clash with main, stale evidence); [#1133](https://github.com/sammasak/nixos-config/pull/1133) no-suspend NS-1, NS-2, WD-3, WD-4 (head `93048e72`, `agent:pool-parked`, CONFLICTING; last 7/10 on it: ADR 0069 clashes with main, body not current). #1109 says "Closes #295's ... rows", which would close #295 again: reword to "Refs #295" | #1109: evidence, then a delta review; #1133: merge main, renumber the ADR, delta review (S each) |
 | 4 | [#1139](https://github.com/sammasak/nixos-config/pull/1139) for [#1083](https://github.com/sammasak/nixos-config/issues/1083) prepareDirs lock (head `e12d507a`, parked; last 8/10 on it: no blocker, two criteria at 8; now CONFLICTING) | merge main, delta review; a stale body no longer blocks (S) |
 | 5 | Comment ban, nixos-config: [#1110](https://github.com/sammasak/nixos-config/issues/1110) by directory (scripts, pkgs, modules/homelab, monitoring, then the rest) | the next directory brief, baseline lowered in each PR (M each) |
-| 6 | Comment ban, excuse issues and the other repos: [#1082](https://github.com/sammasak/nixos-config/issues/1082) (`agent:pool-running`), [#1074](https://github.com/sammasak/nixos-config/issues/1074), [#1075](https://github.com/sammasak/nixos-config/issues/1075) (`agent:pool-hold`: a ruleset, Needs the owner); skills [#186](https://github.com/sammasak/skills/issues/186) to [#198](https://github.com/sammasak/skills/issues/198) and [#202](https://github.com/sammasak/skills/issues/202); devenv-platform [#174](https://github.com/sammasak/devenv-platform/issues/174) | one brief per issue; #174 its own sweep, then the ban there (M) |
+| 6 | Comment ban, excuse issues and the other repos: [#1082](https://github.com/sammasak/nixos-config/issues/1082) (`agent:pool-running`), [#1074](https://github.com/sammasak/nixos-config/issues/1074), [#1075](https://github.com/sammasak/nixos-config/issues/1075) (`agent:pool-hold`: a ruleset, decide via Fable consult); skills [#186](https://github.com/sammasak/skills/issues/186) to [#198](https://github.com/sammasak/skills/issues/198) and [#202](https://github.com/sammasak/skills/issues/202); devenv-platform [#174](https://github.com/sammasak/devenv-platform/issues/174) | one brief per issue; #174 its own sweep, then the ban there (M) |
 | 7 | Deglue, smallest risk first: [#1153](https://github.com/sammasak/nixos-config/issues/1153) a grown rename escapes the glue ratchet; [#1111](https://github.com/sammasak/nixos-config/issues/1111) spent tooling (rows 4, 10, 11, 29, 35); [#1114](https://github.com/sammasak/nixos-config/issues/1114) modules/core (rows 13, 34; row 34 needs a read on msi and asus); [#1112](https://github.com/sammasak/nixos-config/issues/1112) modules/homelab and pkgs (rows 3, 6, 23, 27, 37); [#1113](https://github.com/sammasak/nixos-config/issues/1113) modules/workers (rows 7, 15, 16, 21, 25, 28, 36); skills [#209](https://github.com/sammasak/skills/issues/209) `/deglue` skill | #1153 first (S), then one PR per issue at the #295 bar with upstream source lines and parity (M each) |
 | 8 | Closings by directory: [#1117](https://github.com/sammasak/nixos-config/issues/1117) modules/core, [#1118](https://github.com/sammasak/nixos-config/issues/1118) modules/homelab, [#1119](https://github.com/sammasak/nixos-config/issues/1119) monitoring, [#1120](https://github.com/sammasak/nixos-config/issues/1120) modules/workers (WC rows running), [#1121](https://github.com/sammasak/nixos-config/issues/1121) programs and home, [#1122](https://github.com/sammasak/nixos-config/issues/1122) desktop and themes, [#1123](https://github.com/sammasak/nixos-config/issues/1123) roles and rf-lab, [#1124](https://github.com/sammasak/nixos-config/issues/1124) hardware and embedded, [#1125](https://github.com/sammasak/nixos-config/issues/1125) hosts/asus-b460m (deploy in its window, Paddock idle), [#1126](https://github.com/sammasak/nixos-config/issues/1126) flake-modules, [#1127](https://github.com/sammasak/nixos-config/issues/1127) docs | every row merged at the #295 bar, then the directory's units regraded (L for modules/homelab and workers, M otherwise) |
 | 9 | [#1128](https://github.com/sammasak/nixos-config/issues/1128) regrades: the 20 units in closing and the unreviewed ones, by reviewers that did not review the closing PRs | posted on #295; tracker batch 4 with the new count (M) |
@@ -159,8 +164,8 @@ Next, in order:
 | 3 | Track 1: PR [44](https://github.com/sammasak/paddock/pull/44) (T1-1, [paddock#23](https://github.com/sammasak/paddock/issues/23); the pack's `--rebuild` determinism check failed on msi), PR [57](https://github.com/sammasak/paddock/pull/57) (T1-2, [paddock#24](https://github.com/sammasak/paddock/issues/24); the msi rerun at `fe44356`: result unknown), PR [59](https://github.com/sammasak/paddock/pull/59) (T1-3, [paddock#25](https://github.com/sammasak/paddock/issues/25)) | read 57's rerun; the pack bit-reproducible or the cause on #23; 57 and 59 at 9/10 (S each) |
 | 4 | Upstream-ready chain for #55: PRs [35](https://github.com/sammasak/paddock/pull/35), [43](https://github.com/sammasak/paddock/pull/43), [48](https://github.com/sammasak/paddock/pull/48), [49](https://github.com/sammasak/paddock/pull/49), [50](https://github.com/sammasak/paddock/pull/50), with [34](https://github.com/sammasak/paddock/pull/34) and [46](https://github.com/sammasak/paddock/pull/46); PR [51](https://github.com/sammasak/paddock/pull/51) is superseded by 56 | each kept at 9/10 on a single commit; close 51 with a pointer to 56 (S) |
 | 5 | [#874](https://github.com/sammasak/nixos-config/issues/874) phase C | Paddock serves real Pi work; the four-agent result posted (M) |
-| 6 | [#807](https://github.com/sammasak/nixos-config/issues/807) local-model lane | 20 lane tasks on Paddock at a local share of 50 percent or more (M) |
-| 7 | [#838](https://github.com/sammasak/nixos-config/issues/838) biggest MoE (122B, then 397B) | after 5 and 6 (L) |
+| 6 | [#807](https://github.com/sammasak/nixos-config/issues/807) local-model lane | by Fri 11 Dec: one end-to-end fixture and one useful implementation task through the local Pi lane, with model routing, no hosted fallback, correctness, throughput and hosted token use checked; on a failure park the lane and document why (M) |
+| 7 | [#838](https://github.com/sammasak/nixos-config/issues/838) biggest MoE (122B, then 397B) | after 5; separate from the local lane, which does not gate it (L) |
 
 Trackers: [paddock#33](https://github.com/sammasak/paddock/issues/33) (track 2) and
 [paddock#32](https://github.com/sammasak/paddock/issues/32) (track 1). Not now: fork drafts
@@ -173,8 +178,8 @@ estimate only on the fork.
 All machine-checked, under 5 minutes, never taking the model's word: (1) a check prepared by a hosted agent fails on
 the base and passes on the head; (2) the check file is byte-identical to the prepared one; (3) only in-scope files, at
 most 60 changed lines; (4) the repository's fast lints pass; (5) one cheap hosted review that may only say "unsafe"
-or "does not fix the problem". Fail: one retry with the check's output; a second fail is rescued by a hosted agent. A
-model keeps the lane while its local share holds 50 percent or more after 20 tasks. `scripts/local-lane.py` runs it.
+or "does not fix the problem". Fail: one retry with the check's output; a second fail is rescued by a hosted agent.
+`scripts/local-lane.py` runs it. The lane's acceptance is the Friday 11 Dec proof in Rules of the road, not a task count.
 
 ## 3. agent runtime
 
@@ -193,9 +198,9 @@ without credentials, work that stops and continues on any host with its state in
 | 7 | [#1130](https://github.com/sammasak/nixos-config/issues/1130) v0.1 acceptance script | runs in a VM and prints PASS, FAIL or UNTESTED per criterion (M) |
 | 8 | [#653](https://github.com/sammasak/nixos-config/issues/653) slices 1 to 3 | the push filter on for msi after one passed and one refused push on acer (M) |
 | 9 | [#625](https://github.com/sammasak/nixos-config/issues/625) Shunt | kept or removed on acer pool1 from a full 24 h per-arm window (S) |
-| 10 | [#806](https://github.com/sammasak/nixos-config/issues/806) ledger | merged changes and cost per merged change per agent and model; shipper slice 10 feeds it (M) |
+| 10 | [#806](https://github.com/sammasak/nixos-config/issues/806) ledger | verified deliveries and tokens per verified delivery per agent and model; shipper slice 10 feeds it (M) |
 | 11 | [#971](https://github.com/sammasak/nixos-config/issues/971) Codex native resume (draft [#972](https://github.com/sammasak/nixos-config/pull/972), not ours, untouched) | the harness exposes a whole-tree shutdown result, or the issue waits on upstream Codex (L) |
-| 12 | [#1039](https://github.com/sammasak/nixos-config/issues/1039) the app move to sammasak/agent-runtime (heavy lock first) | slots reach that repository (Needs the owner); then boundary plan A (L) |
+| 12 | [#1039](https://github.com/sammasak/nixos-config/issues/1039) the app move to sammasak/agent-runtime (heavy lock first) | slots reach that repository (decide via Fable consult); then boundary plan A (L) |
 
 ## 4. nix "k8s"
 
@@ -216,7 +221,7 @@ Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`
 29 Nov pass on `ccd37f0a` in 1540 s; 30 Nov 11:20 CET red on `fb40fbbc` in 2051 s (fixed by #1019); 30 Nov 19:20 CET
 red on `dc758f16` in 3614 s; 1 Dec 03:20 CET red on `ae472765` in 6717 s; 1 Dec `e5181fe0` red in 48 min on
 `workers-eval-test` (fixed by #1094); 1 Dec `db951488` pass, 11:20 to 12:09 CET; 1 Dec 19:20 and 2 Dec 03:20 CET red
-on `seventh-host-test` (#1154, fixed by #1159); 2 Dec 11:20 CET still running at 12:06 CET.
+on `seventh-host-test` (#1154, fixed by #1159). Later runs are in the gate record.
 
 | Check or step | Typical minutes | Real defects caught (commit or PR) | Depends on |
 |---|---|---|---|
@@ -254,7 +259,7 @@ on `seventh-host-test` (#1154, fixed by #1159); 2 Dec 11:20 CET still running at
 
 Cuts, slowest first: (1) host evaluation repeated by the probe, flake check, seventh-host and workers-eval: one shared
 evaluation (#924's tree-keyed record); (2) push evaluations sharing acer's slot memory: a counted lane (#1161);
-(3) the flake check under slot load: the gate alone on acer; (4) an acer deploy beside busy slots: night batches.
+(3) the flake check under slot load: the gate alone on acer; (4) an acer deploy beside busy slots: the daily gated deploy.
 
 | Escape | Smallest check that would catch it |
 |---|---|
@@ -285,39 +290,58 @@ A deploy of asus can restart
 `paddock.service` and resets the GPU power limit: none while the agent `paddock` measures. `paddock.service` answers
 only acer, so it is checked from acer or on asus itself.
 
-From lenovo's deploy log of 2 Dec. Owed: merges after a host's head whose parity moves it (shipper log movers).
+Daily gated deploy (owner, 8 Dec): once a scheduled gate is green on main's head, `just deploy acer-swift` from lenovo
+goes first; then the running generation, migrations and service health are verified (docs/shipping.md,
+verify-service), then the other hosts in their up windows, daily, with the existing tooling. Routine deploys need no
+per-deploy owner approval when existing safety constraints hold (dry-activate first on lenovo, Paddock idle for asus,
+AdGuard checked). `mayDeploy` (#1276) is chat-order only, not a cadence.
 
-| Host | Slots | Deployed | Owed |
-|------|-------|----------|------|
-| acer-swift | `pool1` to `pool4`; hosted sessions: claude, pi, codex | 2 Dec 10:17 CET, `393c2f11` (the 08:30 deploy of `84272fab` failed, fixed by #1162) | #1163, #1158, #1166, #1164, #1136 |
-| msi-ms7758 | `pool1` to `pool4`; claude until #1208 (builds and checks, no model) | 2 Dec 10:21 CET, `393c2f11` | #1163, #1158, #1166, #1164, #1136 |
-| asus-b460m | none yet; PR 1221 adds the Pi lane's slot (`agent:pi-ready`, [#1209](https://github.com/sammasak/nixos-config/issues/1209)) and a slot reserved for sammasak/paddock (#1215); ollama (130 W cap), `paddock.service` on the #1102 pin, agent `paddock` | 2 Dec 08:19 CET, `84272fab` | #1158, #1136, when Paddock is idle |
-| lenovo | coordinator, AdGuard; Herdr agents `lenovo-light` and `lenovo-evidence` | 2 Dec 08:31 CET, `84272fab` (AdGuard answering before and after) | #1136 (dry-activate first, AdGuard checked); #1165 when merged |
-| black-pi | monitoring | 2 Dec 10:22 CET, `393c2f11` | nothing |
-| naked-pi | none | powered off | #1053 and earlier, behind [#474](https://github.com/sammasak/nixos-config/issues/474); not owed while off |
+Owner gate (owner, 8 Dec: do not block on the owner, consult fable-5-2 to keep moving, only public or upstream work
+needs the owner): only public or upstream work (upstream PRs or issues, public posts, submissions to repositories the
+owner does not own). Every other former gate (secrets recipients, gateway credentials, a production migration,
+permissions or repository rules, privileged remote actions, release tags, destructive operations, routine and
+non-routine deploys) is not parked and not asked: brief a Fable 5.2 agent (claude-fable-5-2) with the evidence, take
+its decision, record it in the issue decision log and proceed. A consult never relaxes these rules for any agent:
+never print, paste, commit or copy a secret, token or private key; never force-push or bypass hooks (--no-verify,
+SKIP=); no data loss, verify before a destructive step; msi and asus are not woken at night. No agent can supply
+physical access, spend money or type a real-terminal sudo: record it and move on (root steps through the deploy user
+stay allowed).
 
-Post-deploy readings still owed (none in the deploy log): #1045's watchdog check on acer; #1065's steps on lenovo,
-acer, msi, asus and black-pi; #1067's `systemctl is-active alloy` per journal host; #1069's restore check on acer
-(timers listed, last runs success); #1080's authentik units on acer.
+What a host runs is read from lenovo's deploy log and the host's running generation, not recorded here. A merge after
+a host's head whose parity moves it is owed to that host in the daily deploy (shipper log movers).
+
+| Host | Slots |
+|------|-------|
+| acer-swift | `pool1` to `pool4`; hosted sessions: claude, pi, codex |
+| msi-ms7758 | `pool1` to `pool4`; claude until #1208 (builds and checks, no model) |
+| asus-b460m | none yet; PR 1221 adds the Pi lane's slot (`agent:pi-ready`, [#1209](https://github.com/sammasak/nixos-config/issues/1209)) and a slot reserved for sammasak/paddock (#1215); ollama (130 W cap), `paddock.service` on the #1102 pin, agent `paddock` |
+| lenovo | coordinator, AdGuard; Herdr agents `lenovo-light` and `lenovo-evidence` (dry-activate first, AdGuard checked) |
+| black-pi | monitoring |
+| naked-pi | none; powered off, behind [#474](https://github.com/sammasak/nixos-config/issues/474), not owed while off |
 
 A #295 PR whose parity is the same on every host owes no deploy. No slot holds a GitHub key: slots push through
 acer's GitHub sidecar.
 
-## Needs the owner
+## Needs the owner (public/upstream)
 
-- #1075: add a ruleset on `main` in sammasak/nixos-config requiring a status check that a host-side runner posts for
-  the PR head (the scheduled gate's `nixos:qa` or a fast-set job on acer), and name that host; or close #1075 and
-  keep the regex guard.
-- Nix "k8s": state its scope in one line (topic 4).
-- paddock#55: say go to file the T2-1 to T2-4 chain on truespar/paddock.
-- paddock#23: ask upstream whether it wants a Nix flake, or say we ask.
-- #1137 (comment of 2 Dec 09:35 UTC): grant the submitter role the shipper ledger rights proposed there.
-- #1039: give pool slots access to sammasak/agent-runtime (account permission).
-- #653 slice 4: create the GitHub App for per-task tokens and its key.
-- #1112 row 27: yes or no on removing the ADR-024 rebuild-trigger deploy grant.
-- Physical: power naked-pi on (#474); reboot black-pi for the kernel fix (#601); #645's gaming boot entry.
-- Pi in msi slots: msi as a recipient of `claude/*.yaml` and in the `gateway-api` listener's `from` (secrets).
-- Claude usage: more headroom is money.
+- paddock#55: say go to file the T2-1 to T2-4 chain on truespar/paddock (upstream submission).
+- paddock#23: ask upstream whether it wants a Nix flake, or say we ask (upstream submission).
+
+## Decide via Fable consult
+
+Each is briefed to a Fable 5.2 agent with the evidence, decided, logged in the issue decision log, and done.
+
+- #1075: a ruleset on `main` requiring a status check that a host-side runner posts for the PR head, naming that host;
+  or close #1075 and keep the regex guard.
+- #1137: the submitter role's shipper ledger rights proposed in its comment.
+- #1112 row 27: whether to remove the ADR-024 rebuild-trigger deploy grant.
+- #1039: pool slots' access to sammasak/agent-runtime.
+- #653 slice 4: the GitHub App for per-task tokens and its key (never printed or committed).
+- Pi in msi slots: msi as a recipient of `claude/*.yaml` and in the `gateway-api` listener's `from`.
+- Nix "k8s": its scope in one line (topic 4).
+
+No agent can supply these; they are recorded and work moves on: power naked-pi on (#474); reboot black-pi for the
+kernel fix (#601); #645's gaming boot entry; more Claude usage headroom (money).
 
 ## Off the radar (owner, 30 Nov)
 
