@@ -262,11 +262,13 @@ in
       sopsFile = ../../secrets/homelab/exec-pool-runner.yaml;
       mode = "0400";
     };
-    sops.secrets.llm_gateway_pi_key = lib.mkIf (lib.elem "pi" offered && !config.sam.profile.pi) {
-      sopsFile = ../../secrets/claude/llm-gateway.yaml;
-      mode = "0400";
-      restartUnits = [ "dev-env-egress.service" ];
-    };
+    sops.secrets.${config.sam.workers.piGatewayKey} =
+      lib.mkIf (lib.elem "pi" offered && !config.sam.profile.pi)
+        {
+          sopsFile = ../../secrets/claude/llm-gateway.yaml;
+          mode = "0400";
+          restartUnits = [ "dev-env-egress.service" ];
+        };
 
     systemd = {
       timers = lib.mapAttrs (_: at: {

@@ -74,10 +74,12 @@ The pool's Pi slots on asus (the Pi lane, #1209) sign with another project,
 `models = ["local"]`, so the gateway, not the prompt, keeps the lane on local
 models behind interactive callers; `llm-gateway.nix` asserts those three values
 (`modules/homelab/llm-gateway-pi-lane.nix`, seeded by the `llm-gateway-pi-lane`
-check). Its key is an owner step (#1211): a `pi-lane` entry in the gateway's
-`project-keys.toml`, which lands with the section (a section without a key
-stops the gateway), and the asus key file, without which asus's Pi slots fail
-evaluation.
+check). asus's runner (`modules/homelab/exec-pool-runner.nix`) declares the key
+`sam.workers.piGatewayKey` names, from `secrets/claude/llm-gateway.yaml`, and
+never the Pi key. The key is an owner step (#1211): a `pi-lane` entry in the
+gateway's `project-keys.toml`, which lands with the section (a section without
+a key stops the gateway), and `llm_gateway_pi_lane_key` in
+`secrets/claude/llm-gateway.yaml`, without which asus cannot install its secrets.
 
 `secrets/claude/llm-cloud.yaml` now holds only factum's keys: its direct
 benchmark arms and `llm_gateway_factum_key`. It is encrypted to the personal key

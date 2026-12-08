@@ -535,7 +535,8 @@ in {
   asusFrom = { off = froms acer; on = froms on.nixosConfigurations.acer-swift.config; };
   asus = { caddy = caddy asus; creds = asus.systemd.services.dev-env-egress.serviceConfig.LoadCredential; paths = builtins.attrNames asus.systemd.paths;
            filtered = asus.systemd.services ? exec-pool-push-filter;
-           piKey = { inherit (asus.sops.secrets.llm_gateway_pi_key) owner mode; file = baseNameOf (toString asus.sops.secrets.llm_gateway_pi_key.sopsFile); };
+           piKey = let k = asus.sops.secrets.${asus.sam.workers.piGatewayKey}; in { inherit (k) owner mode; name = asus.sam.workers.piGatewayKey; file = baseNameOf (toString k.sopsFile); };
+           piKeyDeclared = asus.sops.secrets ? llm_gateway_pi_key;
            gatewayUrl = asus.sam.fleet.listeners.gateway-api.url;
            gamingSecrets = builtins.attrNames asus.specialisation.gaming.configuration.sops.secrets;
            offSecrets = builtins.attrNames flake.nixosConfigurations.asus-b460m.config.sops.secrets;
@@ -580,11 +581,12 @@ def check_github_forward():
           and not any("gh-hosts" in c for c in asus.get("creds", [])) and "dev-env-egress-gh" not in asus.get("paths", []),
           f"asus's pool slot forwards GitHub to acer's {l.get('url')} through its push filter, and asus's proxy loads no GitHub token ({pool1!r}, {asus.get('creds')})")
     pi = sites_of(asus.get("caddy", "")).get("bind unix//run/dev-env-egress/pool1/llm-gateway.sock", "")
-    pool_secrets = {"llm_gateway_pi_key", "exec_pool_runner_password"}
-    check(asus.get("piKey") in ({"owner": None, "mode": "0400", "file": "llm-gateway.yaml"}, {"owner": "root", "mode": "0400", "file": "llm-gateway.yaml"})
-          and "llm_gateway_pi_key:/run/secrets/llm_gateway_pi_key" in asus.get("creds", []) and f"reverse_proxy {asus.get('gatewayUrl')}" in pi
+    pool_secrets = {"llm_gateway_pi_lane_key", "llm_gateway_pi_key", "exec_pool_runner_password"}
+    check(asus.get("piKey") in ({"owner": None, "mode": "0400", "name": "llm_gateway_pi_lane_key", "file": "llm-gateway.yaml"}, {"owner": "root", "mode": "0400", "name": "llm_gateway_pi_lane_key", "file": "llm-gateway.yaml"})
+          and asus.get("piKeyDeclared") is False and "llm_gateway_pi_lane_key:/run/secrets/llm_gateway_pi_lane_key" in asus.get("creds", [])
+          and not any(c.startswith("llm_gateway_pi_key:") for c in asus.get("creds", [])) and f"reverse_proxy {asus.get('gatewayUrl')}" in pi
           and not pool_secrets & set(asus.get("gamingSecrets", pool_secrets)) and (on or not pool_secrets & set(asus.get("offSecrets", pool_secrets))),
-          f"asus's Pi slot signs acer's gateway with the root-only Pi key its egress proxy loads; neither its gaming boot nor its runner staged off declares the pool's secrets ({asus.get('piKey')}, {pi[:200]!r}, {asus.get('gamingSecrets')}, {asus.get('offSecrets')})")
+          f"asus's Pi slot signs acer's gateway with the root-only pi-lane key (sam.workers.piGatewayKey) its egress proxy loads, never the Pi key; neither its gaming boot nor its runner staged off declares the pool's secrets ({asus.get('piKey')}, {pi[:200]!r}, {asus.get('gamingSecrets')}, {asus.get('offSecrets')})")
     s1, s2 = (asus.get("slots") or [{}, {}])
     asus_sites = sites_of(asus.get("caddy", ""))
     check(s1.get("agents") == ["pi"] and "reserved" not in s1 and s2.get("agents") == ["claude"] and s2.get("reserved") == "paddock"
