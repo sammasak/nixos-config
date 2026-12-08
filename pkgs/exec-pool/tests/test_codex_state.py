@@ -456,40 +456,30 @@ class CodexStateTests(unittest.TestCase):
             }}},
         }}) + "\n")
 
-    def test_identify_ignores_subagent_and_reads_only_top_level_identity(self):
-        self.write_top_level_meta(self.rollout, self.thread)
-        child = str(uuid.uuid4())
-        child_path = self.rollout.parent / f"rollout-2026-11-28T13-01-00-{child}.jsonl"
-        child_path.write_text(json.dumps({"type": "session_meta", "payload": {
-            "id": child, "source": {"subagent": {"name": "worker"}}, "session_id": self.thread,
-        }}) + "\n" + "not-read-by-identify\n")
-        self.assertEqual(state.identify(str(self.home)), self.thread)
-        self.assertEqual(state.identify(str(self.home), self.thread), self.thread)
-
-    def test_identify_ambiguity_expected_mismatch_missing_and_bad_metadata_fail(self):
+    def test_read_ambiguity_expected_mismatch_missing_and_bad_metadata_fail(self):
         self.write_top_level_meta(self.rollout, self.thread)
         second = str(uuid.uuid4())
         second_path = self.rollout.parent / f"rollout-2026-11-28T13-01-00-{second}.jsonl"
         self.write_top_level_meta(second_path, second)
         with self.assertRaisesRegex(state.StateError, "ambiguous"):
-            state.identify(str(self.home))
-        self.assertEqual(state.identify(str(self.home), second), second)
+            state.read_state(str(self.home))
+        second_path.unlink()
         with self.assertRaisesRegex(state.StateError, "missing"):
-            state.identify(str(self.home), str(uuid.uuid4()))
+            state.read_state(str(self.home), str(uuid.uuid4()))
         self.write_top_level_meta(second_path, second, str(uuid.uuid4()))
         with self.assertRaisesRegex(state.StateError, "mismatch"):
-            state.identify(str(self.home), self.thread)
+            state.read_state(str(self.home), self.thread)
         second_path.write_text("{broken\n")
         with self.assertRaises(state.StateError):
-            state.identify(str(self.home))
+            state.read_state(str(self.home))
 
-    def test_identify_rejects_symlink_rollout(self):
+    def test_read_rejects_symlink_rollout(self):
         self.rollout.unlink()
         self.rollout.symlink_to(self.home / "auth.json")
         with self.assertRaises(state.StateError):
-            state.identify(str(self.home))
+            state.read_state(str(self.home), live=True)
 
-    def test_read_transcript_drops_partial_final_record_and_refuses_revisions(self):
+    def test_read_drops_partial_final_record_and_refuses_revisions(self):
         self.write_top_level_meta(self.rollout, self.thread)
         self.rollout.write_text(self.rollout.read_text() + json.dumps({"type": "event"}) + "\n{partial")
         child_id = str(uuid.uuid4())
@@ -508,7 +498,6 @@ class CodexStateTests(unittest.TestCase):
         self.assertEqual(len(children), 1)
         self.assertIn('"turn_complete"', children[0])
         self.assertNotIn("{active", children[0])
-        self.assertEqual(state.read_transcript(str(self.home), self.thread), (native_id, transcript))
         child_revision = self.rollout.parent / f"rollout-2026-11-28T13-02-00-{child_id}_{uuid.uuid4()}.jsonl"
         child_revision.write_text(json.dumps(child_meta) + "\n")
         with self.assertRaisesRegex(state.StateError, "subagent rollout.*ambiguous"):
@@ -517,7 +506,7 @@ class CodexStateTests(unittest.TestCase):
         revision = self.rollout.parent / f"rollout-2026-11-28T13-02-00-{self.thread}_{uuid.uuid4()}.jsonl"
         self.write_top_level_meta(revision, self.thread)
         with self.assertRaisesRegex(state.StateError, "ambiguous"):
-            state.read_transcript(str(self.home), self.thread)
+            state.read_state(str(self.home), self.thread)
 
     def test_read_rejects_unrelated_cli_root_with_expected_identity(self):
         self.write_top_level_meta(self.rollout, self.thread)
@@ -567,6 +556,45 @@ class CodexStateTests(unittest.TestCase):
         }}) + "\n")
         with self.assertRaisesRegex(state.StateError, "parent is missing"):
             state.read_state(str(self.home), self.thread)
+
+    def test_a_live_read_takes_a_growing_file_to_its_size_at_open(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        with self.rollout.open("a") as rollout:
+            rollout.write(json.dumps({"type": "turn_complete"}) + "\n")
+        size = self.rollout.stat().st_size
+        real = os.fstat
+
+        def grown_since(fd):
+            found = real(fd)
+            fields = list(found)
+            fields[6] = found.st_size - 5
+            return os.stat_result(fields)
+
+        parent = os.open(self.rollout.parent, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, parent)
+        with mock.patch.object(state.os, "fstat", grown_since):
+            data = state.read_file(parent, self.rollout.name, size, live=True)
+            self.assertEqual(data, self.rollout.read_bytes()[:size - 5])
+            with self.assertRaisesRegex(state.StateError, "file changed"):
+                state.read_file(parent, self.rollout.name, size)
+
+    def test_a_live_read_skips_a_moved_rollout_and_a_child_not_yet_begun(self):
+        self.write_top_level_meta(self.rollout, self.thread)
+        parent = os.open(self.rollout.parent, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, parent)
+        self.assertIsNone(state.read_file(parent, "rollout-moved.jsonl", 1 << 20, live=True))
+        with self.assertRaisesRegex(state.StateError, "cannot safely read"):
+            state.read_file(parent, "rollout-moved.jsonl", 1 << 20)
+        child = str(uuid.uuid4())
+        beginning = self.rollout.parent / f"rollout-2026-11-28T13-08-00-{child}.jsonl"
+        beginning.write_text('{"type": "session_meta", "payl')
+        native_id, _, children = state.read_state(str(self.home), self.thread, live=True)
+        self.assertEqual((native_id, children), (self.thread, []))
+        with self.assertRaisesRegex(state.StateError, "no complete session metadata"):
+            state.read_state(str(self.home), self.thread)
+        self.write_subagent_meta(beginning, child, self.thread)
+        _, _, children = state.read_state(str(self.home), self.thread, live=True)
+        self.assertEqual(len(children), 1)
 
     def test_mismatched_thread_metadata_and_corrupt_rollout_fail(self):
         for data in (

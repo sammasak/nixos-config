@@ -1813,6 +1813,10 @@ in {
   slot2 = builtins.fromJSON acer.systemd.services.exec-pool-runner-pool2.environment.EXEC_POOL_SLOT;
   msiSlots = map (n: (builtins.fromJSON msi.systemd.services."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).agents) (slots 4);
   capabilities = { acer = caps acer; msi = caps msi; noMonitoring = caps (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.monitoring = flake.inputs.nixpkgs.lib.mkForce false; } ]; }).config; };
+  codexSessions = {
+    acer = caps (flake.nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.codexSessions = true; } ]; }).config;
+    msiRefused = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*codexSessions.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.codexSessions = true; } ]; }).config.assertions);
+  };
   # a runner hostname that cannot be a capability name fails its host's evaluation
   badHost = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*host-<hostName>.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { networking.hostName = flake.inputs.nixpkgs.lib.mkForce "Msi_MS7758"; } ]; }).config.assertions);
   limits = { acer = limits acer 4; msi = limits msi 4; };
@@ -1843,6 +1847,11 @@ def check_runner():
           and [sorted(c) for c in caps.get("noMonitoring", [])] == [["github", "host-msi-ms7758"]] * 4
           and len(got.get("badHost", [])) == 1,
           f"each slot offers the capabilities its host's facts give it, which a task's --requires names: github with repos, monitoring with homelab.execPool.monitoring (msi with it off: github alone), always-on on acer and not on msi, which has a power window, and host-<hostName> always, a runner hostname that is no capability name failing evaluation ({caps or out.stderr.strip()[-300:]})")
+    codex = got.get("codexSessions", {})
+    check([sorted(c) for c in codex.get("acer", [])] == [["always-on", "codex-sessions", "github", "host-acer-swift", "monitoring"]] * 4
+          and "codex-sessions" not in {c for s in caps.get("acer", []) for c in s}
+          and codex.get("msiRefused") == ["homelab.execPool.codexSessions: needs codex in homelab.execPool.agents."],
+          f"homelab.execPool.codexSessions adds codex-sessions, which every Codex session requires, to each slot (off by default, so no slot of acer's takes one), and fails a host whose agents lack codex ({codex or out.stderr.strip()[-300:]})")
     polkit = got.get("polkit", "")
     resets = json.dumps([f"dev-env-reset@{n}.service" for n in acer_slots], separators=(",", ":"))
     check(f'var resets = {resets};' in polkit

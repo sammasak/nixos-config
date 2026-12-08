@@ -104,7 +104,8 @@ def open_directory(path):
         raise StateError(f"unsafe directory {path}: {error}") from error
 
 
-def read_file(parent_fd, name, remaining):
+def read_file(parent_fd, name, remaining, live=False):
+    """The file's bytes; `live`: its first st_size bytes, growth after fstat ignored, None once it moved away."""
     try:
         fd = os.open(name, FLAGS | os.O_NONBLOCK, dir_fd=parent_fd)
         with os.fdopen(fd, "rb") as source:
@@ -113,15 +114,19 @@ def read_file(parent_fd, name, remaining):
                 raise StateError(f"unsafe file: {name}")
             if mode.st_size > remaining:
                 raise StateError("state exceeds byte limit")
-            data = source.read(remaining + 1)
-            if len(data) > remaining or len(data) != mode.st_size:
+            data = source.read(mode.st_size if live else remaining + 1)
+            if len(data) != mode.st_size:
                 raise StateError(f"file changed or exceeds limit: {name}")
             return data
+    except FileNotFoundError as error:
+        if live:
+            return None
+        raise StateError(f"cannot safely read {name}: {error}") from error
     except OSError as error:
         raise StateError(f"cannot safely read {name}: {error}") from error
 
 
-def walk_rollouts(root_fd, root, files, budget):
+def walk_rollouts(root_fd, root, files, budget, live=False):
     try:
         directory = os.open(root, FLAGS | os.O_DIRECTORY, dir_fd=root_fd)
     except FileNotFoundError:
@@ -149,6 +154,10 @@ def walk_rollouts(root_fd, root, files, budget):
                         raise StateError(f"unexpected rollout directory: {path}")
                     try:
                         child = os.open(name, FLAGS | os.O_DIRECTORY, dir_fd=fd)
+                    except FileNotFoundError as error:
+                        if live:
+                            continue
+                        raise StateError(f"unsafe rollout directory: {path}: {error}") from error
                     except OSError as error:
                         raise StateError(f"unsafe rollout directory: {path}: {error}") from error
                     try:
@@ -158,7 +167,9 @@ def walk_rollouts(root_fd, root, files, budget):
                 else:
                     if not checked_path(path):
                         raise StateError(f"unexpected rollout file: {path}")
-                    data = read_file(fd, name, budget[0])
+                    data = read_file(fd, name, budget[0], live)
+                    if data is None:
+                        continue
                     budget[0] -= len(data)
                     files[path] = data
 
@@ -345,8 +356,12 @@ def inspect_rollouts(files):
     return rollouts
 
 
-def identify(home, expected_thread_id=None):
-    """Identify one top-level CLI session from bounded rollout metadata only."""
+def read_state(home, expected_thread_id=None, live=False):
+    """Read one top-level transcript and its subagent transcripts from bounded rollouts.
+
+    `live`: Codex may still write; a rollout is read to its size at open, one moved away is skipped, and one whose
+    session metadata record is not complete yet is not counted.
+    """
     expected = canonical_id(expected_thread_id) if expected_thread_id is not None else None
     home = os.fspath(home)
     root = open_directory(home)
@@ -354,65 +369,7 @@ def identify(home, expected_thread_id=None):
     budget = [MAX_BYTES, MAX_ENTRIES]
     try:
         for name in ("sessions", "archived_sessions"):
-            walk_rollouts(root, name, files, budget)
-    finally:
-        os.close(root)
-
-    roots = []
-    expanded = 0
-    for name, raw in files.items():
-        try:
-            if name.endswith(".zst"):
-                with compression.zstd.ZstdFile(io.BytesIO(raw)) as reader:
-                    data = reader.read(MAX_BYTES - expanded + 1)
-            else:
-                data = raw
-            expanded += len(data)
-            if expanded > MAX_BYTES:
-                raise StateError("decompressed rollout metadata exceeds byte limit")
-            first, separator, _ = data.partition(b"\n")
-            if not separator:
-                raise StateError(f"rollout has no stable session metadata record: {name}")
-            meta = json.loads(first)
-            payload = meta["payload"]
-            filename = ROLLOUT.fullmatch(name.rsplit("/", 1)[-1])
-            if filename is None or meta["type"] != "session_meta":
-                raise StateError(f"invalid session metadata: {name}")
-            native_id = canonical_id(payload["id"])
-            if native_id != filename.group("thread"):
-                raise StateError(f"session metadata identity does not match filename: {name}")
-            source = payload.get("source")
-            if source == "cli":
-                session_id = canonical_id(payload.get("session_id"))
-                if native_id != session_id:
-                    raise StateError(f"top-level session id mismatch: {name}")
-                roots.append(native_id)
-        except StateError:
-            raise
-        except (ValueError, TypeError, KeyError, IndexError, OSError, EOFError,
-                compression.zstd.ZstdError) as error:
-            raise StateError(f"invalid session metadata {name}: {error}") from error
-
-    root_ids = set(roots)
-    if expected is not None:
-        if expected not in root_ids:
-            raise StateError("expected native session is missing or ambiguous")
-        return expected
-    if len(root_ids) != 1:
-        raise StateError("native session is missing or ambiguous")
-    return next(iter(root_ids))
-
-
-def read_state(home, expected_thread_id=None):
-    """Read one top-level transcript and its subagent transcripts from bounded rollouts."""
-    expected = canonical_id(expected_thread_id) if expected_thread_id is not None else None
-    home = os.fspath(home)
-    root = open_directory(home)
-    files = {}
-    budget = [MAX_BYTES, MAX_ENTRIES]
-    try:
-        for name in ("sessions", "archived_sessions"):
-            walk_rollouts(root, name, files, budget)
+            walk_rollouts(root, name, files, budget, live)
     finally:
         os.close(root)
 
@@ -431,6 +388,8 @@ def read_state(home, expected_thread_id=None):
                 raise StateError("decompressed rollout exceeds byte limit")
             first, separator, _ = data.partition(b"\n")
             if not separator:
+                if live:
+                    continue
                 raise StateError(f"rollout has no complete session metadata record: {name}")
             meta = json.loads(first)
             payload = meta["payload"]
@@ -513,12 +472,6 @@ def read_state(home, expected_thread_id=None):
                          for _, _, data, name in children]
     transcript = complete_transcript(root_data, root_candidates[0][2])
     return native_id, transcript, child_transcripts
-
-
-def read_transcript(home, expected_thread_id=None):
-    """Compatibility tuple API for callers that need only the top-level transcript."""
-    native_id, transcript, _ = read_state(home, expected_thread_id)
-    return native_id, transcript
 
 
 def inspect_thread(files, thread_id, home):
@@ -697,7 +650,7 @@ def configure(home):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("identify", "read", "export", "restore", "configure"))
+    parser.add_argument("action", choices=("read", "export", "restore", "configure"))
     parser.add_argument("--home", required=True)
     parser.add_argument("--logical-home")
     parser.add_argument("--thread-id")
@@ -709,14 +662,10 @@ def main():
             if args.writers_stopped or args.thread_id is not None:
                 raise StateError("configure accepts only a native home")
             configure(args.home)
-        elif args.action == "identify":
-            if args.writers_stopped:
-                raise StateError("--writers-stopped applies only to export")
-            print(identify(args.home, args.thread_id))
         elif args.action == "read":
             if args.writers_stopped:
                 raise StateError("--writers-stopped applies only to export")
-            native_id, transcript, children = read_state(args.home, args.thread_id)
+            native_id, transcript, children = read_state(args.home, args.thread_id, live=True)
             result = json.dumps({"native_session": native_id, "transcript": transcript,
                                  "children": children},
                                 separators=(",", ":"))

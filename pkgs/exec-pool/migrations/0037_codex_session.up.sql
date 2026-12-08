@@ -1,5 +1,6 @@
 -- A Codex session uses the native-state protocol installed by 0036. Older connected runners remain fenced there.
 -- Keep submit_task as the single owner/idempotency/capability path; only widen which session agent may enter it.
+-- A Codex session requires codex-sessions, so only a slot whose host opted in (homelab.execPool.codexSessions) claims it.
 CREATE OR REPLACE FUNCTION start_session(p_spec jsonb, OUT o_task text, OUT o_attempt text, OUT o_duplicate boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
@@ -7,6 +8,11 @@ BEGIN
      OR (p_spec->'command'->'agent' IS DISTINCT FROM '"claude"'
          AND p_spec->'command'->'agent' IS DISTINCT FROM '"codex"') THEN
     RAISE EXCEPTION 'start_session: a session must be a claude or codex task' USING ERRCODE = '22023';
+  END IF;
+  IF p_spec->'command'->'agent' = '"codex"'
+     AND NOT (jsonb_typeof(p_spec->'capabilities') = 'array' AND p_spec->'capabilities' ? 'codex-sessions') THEN
+    RAISE EXCEPTION 'start_session: a codex session requires codex-sessions, which only a host with homelab.execPool.codexSessions offers'
+      USING ERRCODE = '22023';
   END IF;
   SELECT s.o_task, s.o_attempt, s.o_duplicate INTO o_task, o_attempt, o_duplicate FROM submit_task(p_spec) s;
   IF NOT o_duplicate THEN

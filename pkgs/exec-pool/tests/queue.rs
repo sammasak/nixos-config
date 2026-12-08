@@ -1723,6 +1723,7 @@ fn claude_slot() -> Slot {
 fn codex_slot(id: &str) -> Slot {
     let mut codex = slot(id);
     codex.agents = BTreeSet::from([Agent::Codex]);
+    codex.capabilities.insert("codex-sessions".to_owned());
     codex
 }
 
@@ -1733,6 +1734,7 @@ fn codex_session(pg: &Pg) -> (Store, String) {
     let mut submitter = Store::open(&conninfo).unwrap();
     let mut task: TaskSpec = serde_json::from_value(agent_task()).unwrap();
     task.command.agent = Agent::Codex;
+    task.capabilities.insert("codex-sessions".to_owned());
     task.idempotency_key = format!(
         "cli:codex-test-{}",
         CODEX_SESSIONS.fetch_add(1, Ordering::SeqCst)
@@ -3063,6 +3065,7 @@ fn a_one_shot_or_settled_task_takes_no_message() {
     ));
     let mut codex: TaskSpec = serde_json::from_value(agent_task()).unwrap();
     codex.command.agent = Agent::Codex;
+    codex.capabilities.insert("codex-sessions".to_owned());
     codex.idempotency_key = "cli:codex".to_owned();
     assert!(
         pg.store()
@@ -4742,6 +4745,52 @@ fn connected_old_runner_cannot_claim_codex_even_without_protocol_setting() {
             .is_empty(),
         "old reconcilers skip native sessions too"
     );
+}
+
+#[test]
+fn a_codex_session_needs_codex_sessions_and_only_a_slot_offering_it_claims_one() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut submitter = Store::open(&conninfo).unwrap();
+    let mut task: TaskSpec = serde_json::from_value(agent_task()).unwrap();
+    task.command.agent = Agent::Codex;
+    task.idempotency_key = "cli:codex-gated".to_owned();
+    let mut unopted = slot("codex-unopted");
+    unopted.agents = BTreeSet::from([Agent::Codex]);
+    assert!(owner.claim(&unopted, 60).unwrap().is_none());
+    match submitter.start_session(&task, 0) {
+        Err(QueueError::Db { code, message }) => {
+            assert_eq!(code, "22023");
+            assert!(message.contains("codex-sessions"), "{message}");
+        }
+        other => panic!("a codex session without codex-sessions: {other:?}"),
+    }
+    task.capabilities.insert("codex-sessions".to_owned());
+    assert!(matches!(
+        submitter.start_session(&task, 0),
+        Err(QueueError::Unoffered(_))
+    ));
+    assert!(
+        owner
+            .claim(&codex_slot("codex-opted"), 60)
+            .unwrap()
+            .is_none()
+    );
+    let (id, _) = submitter.start_session(&task, 0).unwrap();
+    assert!(owner.claim(&unopted, 60).unwrap().is_none());
+    let claim = owner
+        .claim(&codex_slot("codex-opted"), 60)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.attempt.id, format!("{id}.a"));
+    let mut one_shot: TaskSpec = serde_json::from_value(agent_task()).unwrap();
+    one_shot.command.agent = Agent::Codex;
+    one_shot.idempotency_key = "cli:codex-one-shot".to_owned();
+    submitter.submit_task(&one_shot, 0).unwrap();
+    assert!(owner.claim(&unopted, 60).unwrap().is_some());
 }
 
 #[test]

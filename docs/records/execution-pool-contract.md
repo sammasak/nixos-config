@@ -276,7 +276,7 @@ and drops their `hosts`. The result's `reach` (#1079) is additive the same way f
 back across it cannot parse a result a newer helper wrote: drain the session slots first, or expect turns in flight
 to go to `needs_review`, settled by `exec-pool cancel ID` or a new `exec-pool send`.
 
-**Codex persistence foundation** (#971, admission still closed): migration 0036 adds `codex_states` beside the
+**Codex persistence foundation** (#971): migration 0036 adds `codex_states` beside the
 Claude transcripts. Its bounded payload and canonical native session UUID are written in the same transaction as
 the park, result and inbox consumption. The native UUID is separate from the pool UUID, immutable for that task,
 and unique across tasks. Format 1 is pinned to Codex 0.162.1; final attempts remove their state. A later Codex turn
@@ -286,12 +286,14 @@ see Codex sessions through the attempts row policy, and a database trigger also 
 on a Codex session claim. New runner transactions set that protocol locally. The migration keeps floor 9 for
 existing Claude sessions and one-shot tasks.
 
-Migration 0037 admits `start --agent codex --model MODEL` alongside Claude through the existing session function.
-The protocol fence still rejects old runners. Live admission waits for reviewed release and canary activation;
-source support does not activate a host. The adapter uses the existing Herdr turn, dock, snapshot and park paths. Codex gets
+Migration 0037 admits `start --agent codex --model MODEL` alongside Claude through the existing session function,
+and only with the `codex-sessions` capability, which `exec-pool start --agent codex` adds. Only the slots of a host with
+`homelab.execPool.codexSessions` offer it, so a Codex session is refused while no such slot was seen in the last 4
+days and is claimed only by one; no host sets it, so none takes a Codex session until a host opts in. One-shot Codex
+tasks are unaffected. The protocol fence still rejects old runners. The adapter uses the existing Herdr turn, dock, snapshot and park paths. Codex gets
 a dedicated native home at `/session/cur/home/.exec-pool-codex`; its absolute guest path stays fixed when a task
 moves slots. The installed `exec-pool-codex-state` helper checks identity, bounded transcripts and child transcripts,
-and restores only the allowlisted native state. The Python validator has a measured 604-statement glue exception under #972,
+and restores only the allowlisted native state. The Python validator has a measured 558-statement glue exception under #972,
 retired when a supported native export/import API provides equivalent identity, bounded-state and recovery checks. Each fresh or restored native home receives a private config that
 trusts only `/session/cur/work`; it is reconstructed rather than transported. Credentials stay with the existing
 host egress proxy. The `turn codex` attach uses the existing SSH/dtach wrapper with Codex's process identity, while
@@ -319,7 +321,12 @@ The archive handoff keeps a private attempt-and-epoch body until the queue confi
 rejected commits retain it for recovery. Once the private archive is written and fsynced, the raw hold is removed;
 failed exports retain it outside the guest bind for review. Raw holds are not automatically replayed. The guest
 is restarted for its existing reset only after both retention and stop succeeded. Interrupted harness exits retain
-state for review. Outstanding tools and child work prevent an ordinary idle park and defer Codex follow-up mail.
+state for review; a turn the runner closed once its native transcript showed it complete and Herdr showed it idle
+ended cleanly whatever the close exited with, as a Claude turn does, so its state is archived.
+
+While a turn runs, the runner reads the native state every 10 s, and on every 2 s poll once Herdr shows the agent
+settled. A read takes each rollout to its size when opened, skips one Codex moved away during the read and one whose
+session record is not written yet. A read that still fails is retried; the fifth failure in a row stops the turn. Outstanding tools and child work prevent an ordinary idle park and defer Codex follow-up mail.
 The inbox cursor advances only after Herdr observes prompt activity; uncertain delivery stops the turn with the
 message retained for review.
 
@@ -370,8 +377,9 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 | `light.reservedFor` | null | a capability of `capabilities` the light slots are reserved for: they claim only tasks requiring it (`reserved` in their slot JSON); other slots offering it still claim those too |
 | `light.agents` | null | the agents the light slots offer in place of `agents`, each slot getting only its own agents' egress routes; null: `agents` |
 | `repos` | the owner's repositories | what the GitHub sidecar signs for a slot: fetch, push (branch and snapshot ref), gh |
-| `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions support Claude and Codex, with Codex live admission gated as above |
-| `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), `paddock` (set by the host serving Paddock), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
+| `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions run Claude, and Codex on a host with `codexSessions` |
+| `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), `paddock` (set by the host serving Paddock), `codex-sessions` (with `codexSessions`), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
+| `codexSessions` | false | the slots take Codex sessions: they offer `codex-sessions`, which each requires; needs `codex` in `agents` |
 | `timeoutSecs` | 1800 | a one-shot run's or a session turn's time limit |
 | `queueListener` | null | a runner's remote queue (a `sam.fleet` listener); null: this host's |
 | `remoteRunners` | false | the queue admits `exec_pool_runner` over TCP |
