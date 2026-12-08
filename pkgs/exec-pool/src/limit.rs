@@ -149,6 +149,7 @@ fn claude(stdout: &str) -> Option<String> {
     let l = text.to_ascii_lowercase();
     let limit = l.starts_with("claude ai usage limit reached")
         || l.starts_with("api error: 429")
+        || l.contains("hit your usage limit")
         || ((l.contains("limit reached")
             || l.contains("hit your limit")
             || l.contains("usage limit"))

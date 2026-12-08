@@ -100,6 +100,9 @@ pub struct Session {
     /// manifest; `None` before there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<String>,
+    /// Codex's own identity, separate from `uuid`; absent only before a native session exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_session: Option<String>,
 }
 
 /// One guest command of a run, under its transient unit's name; `limit_secs` bounds a quick one tighter than its
@@ -136,9 +139,20 @@ impl Manifest {
         m.task.validate(&m.task.capabilities)?;
         agent::argv(&m.task).map_err(|e| Error::Json(e.to_string()))?;
         if let Some(s) = &m.session {
-            agent::session_argv(&m.task, &s.uuid, agent::Turn::Start, ("dtach", "env"))
-                .and_then(|_| agent::turn_input(&m.task, &s.input, agent::Turn::Start))
-                .map_err(|e| Error::Json(e.to_string()))?;
+            if (m.task.command.agent == Agent::Claude && s.native_session.is_some())
+                || (m.task.command.agent == Agent::Codex && s.transcript.is_some())
+            {
+                return Err(Error::Json(
+                    "session state belongs to a different harness".to_owned(),
+                ));
+            }
+            (if m.task.command.agent == Agent::Codex {
+                agent::codex_session_argv(&m.task, s.native_session.as_deref(), ("dtach", "env"))
+            } else {
+                agent::session_argv(&m.task, &s.uuid, agent::Turn::Start, ("dtach", "env"))
+            })
+            .and_then(|_| agent::turn_input(&m.task, &s.input, agent::Turn::Start))
+            .map_err(|e| Error::Json(e.to_string()))?;
             if let Some(p) = s
                 .transcript
                 .as_deref()
@@ -290,6 +304,9 @@ impl Manifest {
             .as_ref()
             .ok_or(agent::Error::NoSession(self.task.command.agent))?;
         let argv = match dtach {
+            Some(dtach) if self.task.command.agent == Agent::Codex => {
+                agent::codex_session_argv(&self.task, s.native_session.as_deref(), (dtach, env))?
+            }
             Some(dtach) => agent::session_argv(&self.task, &s.uuid, turn, (dtach, env))?,
             None => agent::headless_argv(&self.task, &s.uuid, &s.input, turn)?,
         };
@@ -598,7 +615,7 @@ pub fn decide_turn(
     if limit::hit(Agent::Claude, stdout, &r.stderr_tail).is_some() {
         return TurnSettle::Park(ParkReason::TurnEnd);
     }
-    match agent::outcome(Agent::Claude, r.exit_code, stdout, &r.stderr_tail) {
+    match agent::verdict_outcome(r.exit_code, stdout) {
         Outcome::Succeeded => TurnSettle::Park(ParkReason::TurnEnd),
         _ if r.oom_kills.is_some_and(|n| n > 0) => TurnSettle::Park(ParkReason::TurnMemoryKill),
         _ => TurnSettle::Park(ParkReason::TurnError),
@@ -755,6 +772,15 @@ pub struct ExecResult {
     /// The directory under `~/.claude/projects` of the transcript the helper put beside the manifest for the park.
     #[serde(default)]
     pub transcript: Option<String>,
+    /// Native identity of the Codex state durably captured beside this run's result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_session: Option<String>,
+    /// The whole guest was positively verified stopped before exporting its isolated native home.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub native_stopped: bool,
+    /// Bounded normalized Codex verdict, kept separately from the terminal capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_verdict: Option<String>,
     /// [`holds_tree`] once the run's agent ran: the branch's head is the checkout's HEAD and nothing is uncommitted.
     #[serde(default)]
     pub handed_back: Option<bool>,
@@ -780,6 +806,14 @@ pub struct ExecResult {
     pub run_ms: u64,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if takes a reference"
+)]
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 impl ExecResult {
     /// The result of `m`'s run before its first step: in preparing, nothing exited yet.
     #[must_use]
@@ -799,6 +833,9 @@ impl ExecResult {
             unkept: None,
             reach: None,
             transcript: None,
+            native_session: None,
+            native_stopped: false,
+            native_verdict: None,
             handed_back: None,
             wake: None,
             upto: None,
@@ -1264,6 +1301,9 @@ mod tests {
             unkept: None,
             reach: None,
             transcript: None,
+            native_session: None,
+            native_stopped: false,
+            native_verdict: None,
             handed_back: None,
             wake: None,
             upto: None,
@@ -1335,6 +1375,43 @@ mod tests {
             .to_string(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn native_turn_resumes_only_its_explicit_identity_and_rejects_mixed_state() {
+        let mut json = serde_json::to_value(session("follow up")).unwrap();
+        json["task"]["command"]["agent"] = serde_json::json!("codex");
+        json["task"]["command"]["argv"] = serde_json::json!(["initial", "gpt-6-luna"]);
+        json["session"]["transcript"] = serde_json::Value::Null;
+        let first = Manifest::parse(&json.to_string()).unwrap();
+        let ws = Workspace::new("/home/worker", &first.attempt_id, first.lease_epoch).unwrap();
+        let start = first
+            .turn(&ws, (Some("dtach"), "env"), agent::Turn::Start)
+            .unwrap();
+        assert!(!start.argv.iter().any(|a| a == "resume" || a == "--latest"));
+        let native = "8c9d0d44-37da-4c21-b266-38fdb6e40430";
+        json["session"]["native_session"] = serde_json::json!(native);
+        let resumed = Manifest::parse(&json.to_string()).unwrap();
+        let call = resumed
+            .turn(&ws, (Some("dtach"), "env"), agent::Turn::Resume)
+            .unwrap();
+        assert_eq!(&call.argv[call.argv.len() - 2..], ["resume", native]);
+        assert!(
+            !call
+                .argv
+                .iter()
+                .any(|a| a == &resumed.session.as_ref().unwrap().uuid)
+        );
+        assert!(
+            resumed
+                .turn(&ws, (None, "env"), agent::Turn::Resume)
+                .is_err()
+        );
+        json["session"]["transcript"] = serde_json::json!("-session-cur-work");
+        assert!(Manifest::parse(&json.to_string()).is_err());
+        json["session"]["transcript"] = serde_json::Value::Null;
+        json["task"]["command"]["agent"] = serde_json::json!("claude");
+        assert!(Manifest::parse(&json.to_string()).is_err());
     }
 
     fn session_steps(m: &Manifest, resume: &Resume) -> Vec<Step> {
@@ -1674,6 +1751,20 @@ mod tests {
             TurnSettle::Settle(Settle::NeedsReview),
             "work the park could not push is never parked as kept"
         );
+        for drained in [false, true] {
+            let unrestored = ExecResult {
+                stage: Stage::Prepare,
+                failed_step: Some("restore".to_owned()),
+                unkept: Some("the prior native state could not be restored".to_owned()),
+                drained,
+                ..ok.clone()
+            };
+            assert_eq!(
+                turn(Some(&unrestored), ""),
+                TurnSettle::Settle(Settle::NeedsReview),
+                "invalid durable state must not retry a fresh session, even during drain"
+            );
+        }
         assert_eq!(
             decide_turn("t1.a", 2, Some(&ok), ""),
             TurnSettle::Settle(Settle::NeedsReview),
