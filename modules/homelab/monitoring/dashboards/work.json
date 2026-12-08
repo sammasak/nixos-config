@@ -519,6 +519,482 @@
       }
     },
     {
+      "id": 19,
+      "type": "row",
+      "title": "Queue",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "panels": []
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Approved issues with no open pool session",
+      "description": "Open actionable issues labelled approved (scripts/shipping-metrics.py, every 30 min) that no open pool session's shipper row names, oldest first; the issue cell links GitHub.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 14,
+        "x": 0,
+        "y": 30
+      },
+      "targets": [
+        {
+          "expr": "shipping_queue_issue_age_days{label=\"approved\"} unless on (repo, issue) label_replace(exec_pool_session_open_age_seconds, \"repo\", \"$1\", \"repo\", \".*/(.*)\")",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "every approved issue has a session"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "issue"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Issue ${__value.raw}",
+                    "url": "https://github.com/sammasak/${__data.fields.repo}/issues/${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "d"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "node": true,
+              "exported_node": true,
+              "label": true
+            },
+            "renameByName": {
+              "Value": "age"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "age",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "bargauge",
+      "title": "Approved with no session, per repo",
+      "description": "How many approved issues of each repo no open pool session holds.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 10,
+        "x": 14,
+        "y": 30
+      },
+      "targets": [
+        {
+          "expr": "count by (repo) (shipping_queue_issue_age_days{label=\"approved\"} unless on (repo, issue) label_replace(exec_pool_session_open_age_seconds, \"repo\", \"$1\", \"repo\", \".*/(.*)\"))",
+          "legendFormat": "{{repo}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal"
+      }
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "Held: needs-live, blocked, needs-decision",
+      "description": "Open actionable issues carrying a hold label, one row per issue and label, oldest first; the issue cell links GitHub.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 14,
+        "x": 0,
+        "y": 39
+      },
+      "targets": [
+        {
+          "expr": "shipping_queue_issue_age_days{label=~\"needs-live|blocked|needs-decision\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "nothing held"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "issue"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Issue ${__value.raw}",
+                    "url": "https://github.com/sammasak/${__data.fields.repo}/issues/${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "d"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "node": true,
+              "exported_node": true
+            },
+            "renameByName": {
+              "Value": "age",
+              "label": "held by"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "age",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "stat",
+      "title": "Queue by label",
+      "description": "Open actionable issues per queue label; an issue with two labels counts under each.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 10,
+        "x": 14,
+        "y": 39
+      },
+      "targets": [
+        {
+          "expr": "count by (label) (shipping_queue_issue_age_days)",
+          "legendFormat": "{{label}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "textMode": "value_and_name",
+        "colorMode": "none"
+      }
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "PRs",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      },
+      "panels": []
+    },
+    {
+      "id": 25,
+      "type": "table",
+      "title": "Open PRs: review at the head, latest grade, mergeable, evidence",
+      "description": "Every open PR of the owner's repos, oldest first. review: passed (a Grade at its current head at or over the policy's pass grade), findings (under it), stale (graded on an earlier head only), unreviewed. evidence: its pool-evidence block's head against the PR head (green: every check rc=0, red: one is not, stale: another head, none: no block). mergeable as GitHub last computed it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 49
+      },
+      "targets": [
+        {
+          "expr": "shipping_pr_open_age_hours",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no open PR"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pr"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "PR ${__value.raw}",
+                    "url": "https://github.com/sammasak/${__data.fields.repo}/pull/${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "open for"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "node": true,
+              "exported_node": true
+            },
+            "renameByName": {
+              "Value": "open for"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "open for",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "type": "bargauge",
+      "title": "Open PRs by review state",
+      "description": "Open PRs per review state at their current head.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 58
+      },
+      "targets": [
+        {
+          "expr": "count by (review) (shipping_pr_open_age_hours)",
+          "legendFormat": "{{review}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal"
+      }
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Lead time to merge, PRs merged in 7 d",
+      "description": "Earliest own commit (or, without one, open time) to merge, median and p90 of the PRs merged in the last 7 d (the Shipping dashboard's series).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 58
+      },
+      "targets": [
+        {
+          "expr": "shipping_pr_lead_time_hours",
+          "legendFormat": "p{{quantile}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h"
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 10,
       "type": "row",
       "title": "Shipped",
@@ -527,7 +1003,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 65
       },
       "panels": []
     },
@@ -544,7 +1020,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 30
+        "y": 66
       },
       "targets": [
         {
@@ -575,7 +1051,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 30
+        "y": 66
       },
       "targets": [
         {
@@ -612,7 +1088,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 30
+        "y": 66
       },
       "targets": [
         {
@@ -663,7 +1139,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 74
       },
       "panels": []
     },
@@ -680,7 +1156,7 @@
         "h": 8,
         "w": 14,
         "x": 0,
-        "y": 39
+        "y": 75
       },
       "targets": [
         {
@@ -850,7 +1326,7 @@
         "h": 8,
         "w": 10,
         "x": 14,
-        "y": 39
+        "y": 75
       },
       "targets": [
         {
@@ -883,7 +1359,7 @@
         "h": 5,
         "w": 12,
         "x": 0,
-        "y": 47
+        "y": 83
       },
       "targets": [
         {
@@ -922,7 +1398,7 @@
         "h": 5,
         "w": 12,
         "x": 12,
-        "y": 47
+        "y": 83
       },
       "targets": [
         {
