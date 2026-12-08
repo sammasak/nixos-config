@@ -604,17 +604,6 @@ let
         default = false;
         description = "Read-only query access to black-pi's Prometheus, Alertmanager and Loki through the host's proxy, which holds the routes to sam.fleet.listeners.{prometheus,alertmanager,loki}; this host must be in each one's `from`.";
       };
-      headlessAgents = mkOption {
-        type = types.listOf (
-          types.enum [
-            "claude"
-            "codex"
-            "pi"
-          ]
-        );
-        default = [ ];
-        description = "Agents something other than the session surface starts in the instance, beside `agent`: each gets the egress route an instance with that `agent` does, and no session.";
-      };
       telemetry = mkOption {
         type = types.bool;
         default = profile.nativeOtel;
@@ -928,7 +917,10 @@ in
               );
             in
             {
-              home.packages = [ pkgs.pi-coding-agent ];
+              home.packages = [
+                pkgs.pi-coding-agent
+                pkgs.piOffload
+              ];
               home.activation.piGateway = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
                 run install -D -m 0644 ${models} "${dev.egress.llm-gateway.guest.env.PI_CODING_AGENT_DIR}/models.json"
                 run install -D -m 0644 ${settings} "${dev.egress.llm-gateway.guest.env.PI_CODING_AGENT_DIR}/settings.json"

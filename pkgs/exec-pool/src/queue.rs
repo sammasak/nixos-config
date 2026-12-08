@@ -13,6 +13,7 @@ use postgres::{Client, Config, GenericClient, NoTls, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::codex_state::{self, CodexState};
 use crate::task_result::TaskResult;
 use crate::wake::Wake;
 use crate::{
@@ -26,7 +27,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 35] = [
+const STEPS: [(i32, &str); 38] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -86,7 +87,12 @@ const STEPS: [(i32, &str); 35] = [
         include_str!("../migrations/0034_quota_admission.up.sql"),
     ),
     (35, include_str!("../migrations/0035_weekend_window.up.sql")),
+    (36, include_str!("../migrations/0036_pi_check.up.sql")),
+    (37, include_str!("../migrations/0037_codex_state.up.sql")),
+    (38, include_str!("../migrations/0038_codex_session.up.sql")),
 ];
+const DOWN_CODEX_SESSION: &str = include_str!("../migrations/0038_codex_session.down.sql");
+const DOWN_CODEX_STATE: &str = include_str!("../migrations/0037_codex_state.down.sql");
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
 const DOWN_CANCEL: &str = include_str!("../migrations/0005_cancel.down.sql");
@@ -109,7 +115,8 @@ const DOWN_SHIP: &str = include_str!("../migrations/0032_ship.down.sql");
 const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.down.sql");
 const DOWN_QUOTA: &str = include_str!("../migrations/0034_quota_admission.down.sql");
 const DOWN_WEEKEND_WINDOW: &str = include_str!("../migrations/0035_weekend_window.down.sql");
-const VERSION: i32 = 35;
+const DOWN_PI_CHECK: &str = include_str!("../migrations/0036_pi_check.down.sql");
+const VERSION: i32 = 38;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0035_weekend_window.up.sql`).
@@ -294,6 +301,7 @@ pub struct Turn {
     pub checkpoint: Option<CheckpointRef>,
     /// The agent's transcript as the last park that had one left it; `None` on the first turn.
     pub transcript: Option<Transcript>,
+    pub codex_state: Option<CodexState>,
 }
 
 /// The largest transcript the queue keeps for a session, as `transcripts.body` bounds it.
@@ -340,6 +348,8 @@ pub struct Park {
     /// The agent's transcript after the turn, replacing the session's; `None` keeps the one it has.
     #[serde(skip)]
     pub transcript: Option<Transcript>,
+    #[serde(skip)]
+    pub codex_state: Option<CodexState>,
     /// The slot's declared settings the turn ran under, recorded with its usage; `None`: not known.
     #[serde(default)]
     pub arm: Option<Arm>,
@@ -661,6 +671,33 @@ struct Locked {
     durations: Durations,
 }
 
+fn unreadable_codex_state(
+    mut tx: Transaction<'_>,
+    row: Locked,
+    reason: &'static str,
+) -> Result<(), QueueError> {
+    tx.execute(
+        "UPDATE attempts SET status = 'needs_review', fence = lease_epoch, changed_at = now() WHERE id = $1",
+        &[&row.attempt.id],
+    )?;
+    append(
+        &mut tx,
+        &Change {
+            task_id: row.attempt.task_id.clone(),
+            attempt: row.attempt.id.clone(),
+            lease_epoch: row.attempt.lease_epoch,
+            host: None,
+            slot: None,
+            from: Some(Status::Queued),
+            to: Status::NeedsReview,
+            reason,
+            durations: row.durations,
+        },
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn locked(row: &Row) -> Result<Locked, QueueError> {
     let host: Option<String> = row.try_get("host")?;
     let slot: Option<String> = row.try_get("slot")?;
@@ -916,6 +953,7 @@ impl Store {
     ) -> Result<T, QueueError> {
         let result = (|| {
             let mut tx = self.client()?.transaction()?;
+            tx.batch_execute("SET LOCAL exec_pool.codex_session_protocol = '1'")?;
             let out = f(&mut tx)?;
             tx.commit().map_err(|e| match QueueError::from(e) {
                 QueueError::Unavailable(m) => QueueError::OutcomeUnknown(m),
@@ -987,9 +1025,12 @@ impl Store {
         self.tx(|tx| match Self::version(tx)? {
             None => Err(QueueError::NotMigrated),
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
-            Some(_) => Ok(tx.batch_execute(&format!(
-                "{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
-            ))?),
+            Some(v) => {
+                let down_codex_session = if v >= 38 { DOWN_CODEX_SESSION } else { "" };
+                Ok(tx.batch_execute(&format!(
+                    "{down_codex_session}{DOWN_CODEX_STATE}{DOWN_PI_CHECK}{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                ))?)
+            }
         })
     }
 
@@ -1008,12 +1049,10 @@ impl Store {
         self.queue_through("submit_task", task, priority)
     }
 
-    /// Starts `task`, a claude task in the shape [`Store::submit_task`] takes, as a session through `start_session`:
     /// its first turn runs the prompt, and each later one what [`Store::send`] put in its inbox. Every turn is claimed at
     /// `priority`, as there.
     ///
     /// # Errors
-    /// What `start_session` or the database reports: an agent other than claude, or a key that names a one-shot task.
     pub fn start_session(
         &mut self,
         task: &TaskSpec,
@@ -1115,6 +1154,12 @@ impl Store {
                  capabilities = excluded.capabilities, seen_at = now()",
                 &[&slot.host, &slot.id, &agents, &capabilities],
             )?;
+            if has_column(tx, "slots", "reads_check")? {
+                tx.execute(
+                    "UPDATE slots SET reads_check = true WHERE host = $1 AND id = $2",
+                    &[&slot.host, &slot.id],
+                )?;
+            }
             // read every queued task unlocked, then lock only the one taken, so a claimer holds no row it skips; a
             // session's checkpoint as it was read
             let candidates = tx.query(
@@ -1125,7 +1170,9 @@ impl Store {
                 &[],
             )?;
             for candidate in &candidates {
-                let task: TaskSpec = serde_json::from_value(candidate.try_get(1)?)?;
+                let Ok(task) = serde_json::from_value::<TaskSpec>(candidate.try_get(1)?) else {
+                    continue;
+                };
                 let raw: Option<Value> = candidate.try_get(2)?;
                 // one this runner cannot read is not its to take, and does not stop it taking another
                 let Ok(checkpoint) = raw
@@ -1150,6 +1197,14 @@ impl Store {
                 )?;
                 let Some(row) = rows.first() else { continue };
                 let row = locked(row)?;
+                let turn = match turn(&mut candidate_tx, &task, &row.attempt.id, checkpoint) {
+                    Ok(turn) => turn,
+                    Err(QueueError::Range(reason @ ("missing codex state" | "codex state version" | "codex native session" | "codex state"))) => {
+                        unreadable_codex_state(candidate_tx, row, reason)?;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 let next_epoch = row
                     .attempt
                     .lease_epoch
@@ -1176,7 +1231,6 @@ impl Store {
                 };
                 let (attempt, change) =
                     write(&mut candidate_tx, row, &event, None, None, lease_secs)?;
-                let turn = turn(&mut candidate_tx, &task, &attempt.id, checkpoint)?;
                 candidate_tx.commit()?;
                 return Ok(Some(Claim {
                     task,
@@ -1290,6 +1344,7 @@ impl Store {
                 epoch,
                 kind: Kind::Park(reason),
             };
+            put_codex_state(tx, park.codex_state.as_ref())?;
             let (mut parked, change) = write(tx, row, &event, None, checkpoint.as_ref(), 0)?;
             let mut changes = vec![change];
             let epoch = i64_of("epoch", epoch)?;
@@ -1683,7 +1738,8 @@ impl Store {
                      jsonb_build_object('lease_epoch', r.lease_epoch, 'outcome', r.outcome, \
                      'exit_code', r.exit_code, 'output', r.output, 'branch', r.branch, 'recorded_at', r.recorded_at, \
                      'subagent_calls', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_calls' END, \
-                     'subagent_call_count', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_call_count' END) END) \
+                     'subagent_call_count', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_call_count' END, \
+                     'offload', to_jsonb(r)->'offload') END) \
                      FROM task_summaries t JOIN attempts a ON a.task_id = t.id \
                      LEFT JOIN results r ON r.attempt_id = a.id AND (r.lease_epoch = a.lease_epoch OR t.session) WHERE t.id = $1 OR a.id = $1"
                 ),
@@ -1939,6 +1995,17 @@ fn insert_result(
             &[&attempt, &calls, &count, &epoch],
         )?;
     }
+    if n == 1 && has_column(tx, "results", "offload")? {
+        let offload = result
+            .offload
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()?;
+        tx.execute(
+            "UPDATE results SET offload = $2 WHERE attempt_id = $1",
+            &[&attempt, &offload],
+        )?;
+    }
     Ok(n == 1)
 }
 
@@ -1962,6 +2029,28 @@ fn turn(
     }
     let session_uuid = row.try_get(1)?;
     let first: bool = row.try_get(2)?;
+    let codex_state = if task.command.agent == crate::Agent::Codex {
+        let state = tx
+            .query_opt(
+                "SELECT native_session::text, body, format_version, harness_version FROM codex_states WHERE task_id = $1",
+                &[&task.id],
+            )?
+            .map(|r| {
+                if r.try_get::<_, i32>(2)? != codex_state::FORMAT_VERSION
+                    || r.try_get::<_, String>(3)? != codex_state::HARNESS_VERSION
+                {
+                    return Err(QueueError::Range("codex state version"));
+                }
+                CodexState::new(r.try_get(0)?, r.try_get(1)?).map_err(QueueError::Range)
+            })
+            .transpose()?;
+        if !first && state.is_none() {
+            return Err(QueueError::Range("missing codex state"));
+        }
+        state
+    } else {
+        None
+    };
     if first {
         return Ok(Some(Turn {
             session_uuid,
@@ -1970,6 +2059,7 @@ fn turn(
             first,
             checkpoint,
             transcript: None,
+            codex_state,
         }));
     }
     let parked: Option<String> = tx
@@ -2026,6 +2116,7 @@ fn turn(
         first,
         checkpoint,
         transcript,
+        codex_state,
     }))
 }
 
@@ -2070,6 +2161,17 @@ fn put_transcript(
          body = EXCLUDED.body, updated_at = now() WHERE transcripts.lease_epoch <= EXCLUDED.lease_epoch",
         &[&task, &epoch, &t.project, &t.body],
     )?;
+    Ok(())
+}
+
+fn put_codex_state(tx: &mut Transaction<'_>, state: Option<&CodexState>) -> Result<(), QueueError> {
+    if let Some(state) = state {
+        tx.execute(
+            "SELECT set_config('exec_pool.codex_native_session', $1, true), \
+             set_config('exec_pool.codex_state', encode($2::bytea, 'base64'), true)",
+            &[&state.native_session(), &state.body()],
+        )?;
+    }
     Ok(())
 }
 

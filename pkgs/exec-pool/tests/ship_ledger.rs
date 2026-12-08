@@ -240,6 +240,7 @@ fn a_park_notifies_the_shipper_and_a_running_turn_does_not() {
         undelivered: false,
         wake: None,
         transcript: None,
+        codex_state: None,
         arm: None,
         memory_killed: Vec::new(),
     };
@@ -341,7 +342,7 @@ fn the_ship_migration_goes_down_and_up_again() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 35);
+    assert_eq!(version, 38);
 }
 
 #[test]

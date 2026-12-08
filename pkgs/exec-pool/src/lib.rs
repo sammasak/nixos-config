@@ -4,6 +4,8 @@
 //! checked by `validate()` before anything acts on it. A version or path that is wrong does not deserialise at all.
 
 pub mod agent;
+pub mod codex;
+pub mod codex_state;
 pub mod pane;
 pub mod queue;
 pub mod quota;
@@ -147,6 +149,10 @@ pub enum Error {
     Json(String),
     #[error("wake: {0}")]
     Wake(String),
+    #[error("check: {0}")]
+    Check(String),
+    #[error("a check runs pi-offload's loop: a pi task's alone, not {0:?}'s")]
+    CheckAgent(Agent),
 }
 
 impl From<serde_json::Error> for Error {
@@ -238,6 +244,55 @@ pub struct Command {
     pub argv: Vec<String>,
     /// Relative to the task's checkout.
     pub workdir: RelPath,
+    /// A `pi` task's check: the slot runs pi-offload's loop against it instead of `pi -p` ([`agent::argv`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
+}
+
+/// The command a `pi` task's change must pass, and pi-offload's budget for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    /// Run by `bash -c` in pi-offload's worktree.
+    pub cmd: String,
+    /// Pi rounds before the run is `failed`: 1 to [`Check::MAX_ROUNDS`].
+    pub rounds: u32,
+    /// Each check run's bound in seconds: 1 to [`Check::MAX_TIMEOUT_SECS`].
+    pub timeout_secs: u32,
+}
+
+impl Check {
+    pub const MAX_CMD_BYTES: usize = 4096;
+    pub const MAX_ROUNDS: u32 = 8;
+    pub const MAX_TIMEOUT_SECS: u32 = 3600;
+    pub const DEFAULT_ROUNDS: u32 = 3;
+    pub const DEFAULT_TIMEOUT_SECS: u32 = 900;
+
+    /// # Errors
+    /// [`Error::Check`] for an empty command, one over [`Check::MAX_CMD_BYTES`] or holding a NUL, or a budget out of
+    /// its range.
+    pub fn validate(&self) -> Result<(), Error> {
+        let bad = |why: String| Err(Error::Check(why));
+        if self.cmd.trim().is_empty() {
+            return bad("the command is empty".to_owned());
+        }
+        if self.cmd.len() > Self::MAX_CMD_BYTES || self.cmd.contains('\0') {
+            return bad(format!(
+                "the command is over {} bytes or holds a NUL",
+                Self::MAX_CMD_BYTES
+            ));
+        }
+        if !(1..=Self::MAX_ROUNDS).contains(&self.rounds) {
+            return bad(format!("rounds must be 1 to {}", Self::MAX_ROUNDS));
+        }
+        if !(1..=Self::MAX_TIMEOUT_SECS).contains(&self.timeout_secs) {
+            return bad(format!(
+                "the check timeout must be 1 to {} seconds",
+                Self::MAX_TIMEOUT_SECS
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -385,7 +440,8 @@ impl TaskSpec {
 
     /// # Errors
     /// An empty `id`, `idempotency_key`, `source.repo`, `source.rev` or `command.argv`, an agent task whose id
-    /// [`agent::branch`] refuses, a zero `retry.max_attempts`, or a capability outside `granted`.
+    /// [`agent::branch`] refuses, a zero `retry.max_attempts`, a `command.check` on an agent other than `pi`, with a model, or one
+    /// [`Check::validate`] refuses, or a capability outside `granted`.
     pub fn validate(&self, granted: &BTreeSet<String>) -> Result<(), Error> {
         non_empty("id", &self.id)?;
         if self.command.agent != Agent::None && agent::branch(self).is_err() {
@@ -399,6 +455,17 @@ impl TaskSpec {
         }
         if self.retry.max_attempts == 0 {
             return Err(Error::NoAttempts);
+        }
+        if let Some(check) = &self.command.check {
+            if self.command.agent != Agent::Pi {
+                return Err(Error::CheckAgent(self.command.agent));
+            }
+            if self.command.argv.len() != 1 {
+                return Err(Error::Check(
+                    "a check runs on homelab/local: the task names no model".to_owned(),
+                ));
+            }
+            check.validate()?;
         }
         self.capabilities
             .difference(granted)
