@@ -639,6 +639,18 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-scheduled-gate.py
       '';
+  dailyDeployTest =
+    gate "daily-deploy-test"
+      (with pkgs; [
+        nix
+        python3
+        git
+        coreutils
+        bash
+      ])
+      ''
+        ${pkgs.python3}/bin/python scripts/test-daily-deploy.py
+      '';
 
   # sam.claude.bulkReader: shunt hooks only when on and pinned, appended after the fleet's; guests via a guest module
   bulkReaderTest =
@@ -1412,6 +1424,7 @@ let
     hmBackupsTest
     guestRecordsTest
     scheduledGateTest
+    dailyDeployTest
     shippingMetricsTest
     navMetricsTest
     shuntMetricsTest
@@ -2160,6 +2173,8 @@ in
       task "The host ships guest platform records on a fake Loki: each line once, also after a rewrite; host labels only; label keys, unknown kinds, oversize and too-old lines dropped; 500 per run; a link or FIFO on the spool's path refused; trashOne ships before its rename" guestRecordsTest;
     "nixos:scheduled-gate-test" =
       task "The scheduled full gate on a throwaway origin, devenv stubbed: nixos:qa once per new main head, mode=scheduled, in a clean worktree at it; a red run names its first failed step and the last green head (unrecorded with no record) and lists every failed step; a run killed mid-gate records nothing; the textfile is what --list names" scheduledGateTest;
+    "nixos:daily-deploy-test" =
+      task "lenovo's daily gated deploy against a throwaway origin, ssh, nix and just stubbed: the head the scheduled gate last passed on, in order, stopping at the first failure, rollback or failed check; down, current and late hosts skipped; then its unit, timer and off switch from the gate probe" dailyDeployTest;
     "nixos:platform-records-test" =
       task "Platform health records: dashboard kinds match the helper and its callers, labels job/kind/host only, a down Loki or unknown kind never fails the caller" platformRecordsTest;
     "nixos:measurement-test" =

@@ -203,6 +203,37 @@ let
       inherit decision;
     };
 
+    daily-deploy =
+      let
+        unit = c: {
+          enable = c.homelab.dailyDeploy.enable or null;
+          service =
+            if c.systemd.user.services ? daily-deploy then
+              let
+                u = c.systemd.user.services.daily-deploy;
+              in
+              {
+                inherit (u.serviceConfig) ExecStart Type TimeoutStartSec;
+                inherit (u) unitConfig;
+                config = u.environment.DAILY_DEPLOY_CONFIG;
+              }
+            else
+              null;
+          timer =
+            if c.systemd.user.timers ? daily-deploy then
+              { inherit (c.systemd.user.timers.daily-deploy) timerConfig wantedBy unitConfig; }
+            else
+              null;
+        };
+      in
+      {
+        lenovo = unit lenovo;
+        off = unit (extend "lenovo" [ { homelab.dailyDeploy.enable = false; } ]);
+        acer-swift = unit acer;
+        msi-ms7758 = unit msi;
+        failingLenovo = failing lenovo;
+      };
+
     # the worker "host" is the guest of a probe instance declared only here (the committed config declares none)
     worker-permissions = {
       "acer-swift/probe" =

@@ -1,0 +1,94 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.homelab.dailyDeploy;
+  user = config.sam.profile.username;
+  fleet = config.sam.fleet;
+  pkg = pkgs.callPackage ../../pkgs/daily-deploy/package.nix { };
+  order = [
+    "acer-swift"
+    "msi-ms7758"
+    "asus-b460m"
+    "black-pi"
+  ];
+  settings = builtins.toJSON {
+    repo = "git@github.com:${config.sam.userConfig.git.userName}/nixos-config.git";
+    state = "/home/${user}/.local/state/daily-deploy";
+    gateHost = "acer-swift";
+    gateState = "/var/lib/scheduled-gate/state.json";
+    inherit order;
+    never = [
+      "lenovo"
+      fleet.deployer
+    ];
+    timezone = config.time.timeZone;
+    cutoff = "20:30";
+    windowed = lib.genAttrs (builtins.filter (h: (fleet.hosts.${h}.power or null) != null) order) (
+      _: fleet.night.start
+    );
+    checks = {
+      acer-swift = {
+        migrate = "required";
+        probe = "required";
+      };
+      msi-ms7758 = {
+        migrate = "if-present";
+        probe = "required";
+      };
+    };
+    deployTimeout = 28800;
+    probeWait = 1200;
+    probeInterval = 20;
+  };
+in
+{
+  options.homelab.dailyDeploy.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = config.networking.hostName == fleet.deployer;
+    description = "The afternoon deploy of the head the scheduled gate last passed on to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy); on by default on the fleet's deployer only. Set false to stop it.";
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = config.networking.hostName == fleet.deployer;
+        message = "homelab.dailyDeploy runs `just deploy` with the deployer's keys and locks: only on sam.fleet.deployer (${fleet.deployer}).";
+      }
+    ];
+    systemd.user.services.daily-deploy = {
+      description = "Deploy the head the scheduled gate last passed on, host by host";
+      unitConfig.ConditionUser = user;
+      path = [
+        config.nix.package
+        pkgs.git
+        pkgs.openssh
+        pkgs.just
+        pkgs.python3
+        "/run/wrappers"
+        "/etc/profiles/per-user/${user}"
+        "/run/current-system/sw"
+      ];
+      environment.DAILY_DEPLOY_CONFIG = settings;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = lib.getExe pkg;
+        TimeoutStartSec = "12h";
+        MemoryMax = "7G";
+        MemorySwapMax = 0;
+      };
+    };
+    systemd.user.timers.daily-deploy = {
+      description = "The daily gated deploy, in the afternoon";
+      unitConfig.ConditionUser = user;
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "*-*-* 14:00:00";
+        Persistent = true;
+      };
+    };
+  };
+}

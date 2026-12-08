@@ -110,6 +110,12 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   Unattended: `coordinator-act deploy:host` on lenovo runs it for a host on an approved needs-live issue's `deploy-hosts:`
 #   line that the owner gave a thumbs-up (main as of that reaction, one deploy per host per issue; docs/rollout-coordinator.md),
 #   or, with sam.herdr.coordinatorWakeup.mayDeploy on (default off), the coordinator's own chat-order issue (main's head).
+#   Daily: lenovo's user timer daily-deploy (14:00, modules/homelab/daily-deploy.nix, pkgs/daily-deploy; off with
+#   homelab.dailyDeploy.enable = false) deploys the head acer's scheduled gate last passed on, nothing on a red gate,
+#   with `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout, stopping at
+#   the first failure, rollback or failed check; a down or current host is skipped, msi and asus never after 20:30,
+#   lenovo never. After each it checks failed units, on acer exec-pool-migrate and on acer and msi the slot probe's
+#   second run, recorded as a deploy record result=verified|verify-failed (`journalctl --user -u daily-deploy`).
 #   lenovo      loopback self-push, proves the deploy-rs path
 #   acer-swift  builds on acer (remoteBuild)
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
