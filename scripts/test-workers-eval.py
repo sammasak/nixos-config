@@ -375,6 +375,20 @@ let
   dns = (builtins.head (builtins.filter (p: p.port == 53 && p.host != null) c.sam.fleet.public)).host;
 in { want = c.sam.fleet.hosts.${dns}.address; got = builtins.mapAttrs (_: g: { ns = g.config.networking.nameservers; host = g.config.networking.useHostResolvConf; }) c.containers; }
 """
+FLEET_RESOLVER_FIREWALL = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+  inherit (flake.inputs.nixpkgs) lib;
+  open = c: lib.filterAttrs (_: s: s != { }) (lib.mapAttrs (_: s: lib.filterAttrs (n: v: lib.hasPrefix "allowed" n && v != [ ]) s) c.networking.firewall.interfaces);
+  lenovo = flake.nixosConfigurations.lenovo;
+  seeded = m: (lenovo.extendModules { modules = [ m ]; }).config;
+in {
+  lenovo = open lenovo.config;
+  msi = open flake.nixosConfigurations.msi-ms7758.config;
+  idle = open (seeded ({ lib, ... }: { homelab.execPool.slots = lib.mkForce 0; }));
+  nft = builtins.filter (lib.hasInfix "its own guests' resolver") (map (a: a.message) (builtins.filter (a: !a.assertion) (seeded { networking.nftables.enable = true; }).assertions));
+}
+"""
 NO_ROOT = ('{ allowed = sys.config.nix.settings.allowed-users; '
            'mounts = builtins.mapAttrs (_: f: f.options) (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); '
            'nosuid = builtins.attrNames (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); }')
@@ -2469,6 +2483,13 @@ def main():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("got") and all(g == {"ns": [got["want"]], "host": False} for g in got["got"].values()),
           f"msi's guests resolve through the fleet's DNS host, not the host's resolv.conf ({got or out.stderr.strip()[-300:]})")
+    out = run_eval(FLEET_RESOLVER_FIREWALL % {"root": json.dumps(ROOT)})
+    got = json.loads(out.stdout) if out.returncode == 0 else {}
+    check(got.get("lenovo") == {"ve-+": {"allowedUDPPorts": [53]}} and got.get("msi") == {} and got.get("idle") == {},
+          f"the fleet's DNS host admits its own guests' queries on their veths, udp 53 alone and only while it runs a guest; "
+          f"msi, whose guests' queries leave it masqueraded, opens nothing to them ({got or out.stderr.strip()[-300:]})")
+    check(len(got.get("nft", [])) == 1 and "under nftables" in got["nft"][0],
+          f"seeded: the DNS host on the nftables backend, which reads `ve-+` as one interface's name, fails an assertion ({got.get('nft', out.stderr.strip()[-300:])})")
     out = nix_eval("{ }", LIMITS)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     want = {"memory_reserved": str(2 << 30), "pool_memory": str(8 << 30), "pool_swap": str(got.get("swap")), "cpu_weight": "200",

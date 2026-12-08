@@ -648,6 +648,13 @@ in
       }
       {
         host = "lenovo-21CB001PMX";
+        port = 53;
+        proto = "udp";
+        interface = "ve-+";
+        why = "AdGuard for lenovo's own pool slots: their resolver is this host's LAN address, which they reach on their veth from 10.233.0.0/16, outside lanCidr (modules/workers/default.nix).";
+      }
+      {
+        host = "lenovo-21CB001PMX";
         port = 853;
         lan = true;
         why = "AdGuard DNS-over-TLS, Android Private DNS on home Wi-Fi or the tailnet (adguardhome.nix).";
