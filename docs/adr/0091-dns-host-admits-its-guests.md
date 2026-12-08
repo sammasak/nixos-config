@@ -15,8 +15,10 @@ not resolve github.com to push, and devenv could not fetch its inputs.
 The host that is its own guests' resolver opens udp 53 on `ve-+`, nspawn's host-side veth prefix, while it runs a
 guest (`networking.firewall.interfaces`, modules/workers/default.nix), under a `sam.fleet.public` entry naming that
 interface. No other host opens it. Today that host is lenovo: the entry is written for it in modules/core/fleet.nix.
-Moving the DNS host means moving the entry with it, or modules/core/network.nix fails the new host's evaluation for a
-rule no entry derives.
+Moving the DNS host means moving the entry with it: read from modules/core/network.nix, its assertion fails a host
+whose rendered firewall holds an accept line that no listener or public entry for that host derives (`strayLines`), so
+the new host, whose rule is rendered and whose entry still names lenovo, would fail evaluation. Not run with
+`nix eval`; the old host keeps an entry with no rule, which that assertion does not flag.
 
 - **By interface, not by source.** The guard already holds every `ve-*` veth by pattern (ADR 0067), and a public
   entry scopes by interface (modules/core/network.nix). "The contract" is that module's check: it reads every accept
@@ -47,14 +49,17 @@ lookup whose answer does not fit in udp fails. The LAN entry is udp alone too, w
 
 ## Verification
 
-No check in the tree runs these from a slot; the packet-level proof is a manual probe. Run it in a lenovo slot:
+The dns half is covered: `exec-pool-slot-probe` runs a `dns` check (github.com resolves from inside the slot, every
+5 minutes; docs/records/execution-pool-contract.md). Only the isolation half, the `nc` line, is manual. Run both in a
+lenovo slot:
 
 ```
 getent hosts github.com
 nc -z -w 3 192.168.10.154 22
 ```
 
-`192.168.10.154` is lenovo's own LAN address, so the second command tries the host's sshd from a guest.
+The address is lenovo's own LAN address (its `sam.fleet.hosts` entry in modules/core/fleet.nix; substitute it if it
+changes), so the second command tries the host's sshd from a guest.
 
 - `getent` times out: the udp 53 rule is missing (the entry, or no guest is running so the rule is not rendered).
 - `nc` connects: the guard of ADR 0067 leaks and the guest reaches its host. It must time out.
