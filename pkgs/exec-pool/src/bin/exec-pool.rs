@@ -267,29 +267,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "--quota-file requires an explicit --model".to_owned(),
         ));
     }
-    let mut requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
-    let no_gpu = args.opt("no-gpu").is_some();
-    if no_gpu && !is_paddock_repo(repo) {
-        return Err(Fail::Usage(format!(
-            "--no-gpu is for {PADDOCK_OWNER}/{PADDOCK_NAME} tasks only"
-        )));
-    }
-    let implicit =
-        is_paddock_repo(repo) && !no_gpu && requires.insert(PADDOCK_CAPABILITY.to_owned());
-    if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
-        return Err(Fail::Usage(format!(
-            "--requires {bad:?} is not a capability name (a-z, 0-9 and -, from a letter, at most 32)"
-        )));
-    }
-    if requires.len() > MAX_REQUIRES {
-        return Err(Fail::Usage(if implicit {
-            format!(
-                "at most {MAX_REQUIRES} --requires, {PADDOCK_CAPABILITY} included: a {PADDOCK_OWNER}/{PADDOCK_NAME} task requires it unless --no-gpu"
-            )
-        } else {
-            format!("at most {MAX_REQUIRES} --requires")
-        }));
-    }
+    let requires = requires(args, repo)?;
     let check = check(args)?;
     // a task with no requirement keeps the key it had before --requires, and one with no check before --check
     let mut identity = if requires.is_empty() {
@@ -331,6 +309,33 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
         .map_err(|e| Fail::Usage(e.to_string()))?;
     exec_pool::agent::argv(&task).map_err(|e| Fail::Usage(e.to_string()))?;
     Ok(task)
+}
+
+fn requires(args: &Args, repo: &str) -> Result<BTreeSet<String>, Fail> {
+    let mut requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
+    let no_gpu = args.opt("no-gpu").is_some();
+    if no_gpu && !is_paddock_repo(repo) {
+        return Err(Fail::Usage(format!(
+            "--no-gpu is for {PADDOCK_OWNER}/{PADDOCK_NAME} tasks only"
+        )));
+    }
+    let implicit =
+        is_paddock_repo(repo) && !no_gpu && requires.insert(PADDOCK_CAPABILITY.to_owned());
+    if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
+        return Err(Fail::Usage(format!(
+            "--requires {bad:?} is not a capability name (a-z, 0-9 and -, from a letter, at most 32)"
+        )));
+    }
+    if requires.len() > MAX_REQUIRES {
+        return Err(Fail::Usage(if implicit {
+            format!(
+                "at most {MAX_REQUIRES} --requires, {PADDOCK_CAPABILITY} included: a {PADDOCK_OWNER}/{PADDOCK_NAME} task requires it unless --no-gpu"
+            )
+        } else {
+            format!("at most {MAX_REQUIRES} --requires")
+        }));
+    }
+    Ok(requires)
 }
 
 fn check(args: &Args) -> Result<Option<Check>, Fail> {
