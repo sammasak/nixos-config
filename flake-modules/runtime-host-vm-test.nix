@@ -40,5 +40,11 @@
         };
       };
     in
-    lib.optionalAttrs (system == "x86_64-linux") { checks = vmTests; };
+    lib.optionalAttrs (system == "x86_64-linux") {
+      checks = vmTests;
+      packages.post-deploy-check-nspawn = import ../tests/post-deploy-check-vm.nix {
+        inherit pkgs;
+        nativeContainer = true;
+      };
+    };
 }
