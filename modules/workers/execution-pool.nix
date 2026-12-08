@@ -11,6 +11,7 @@ let
   slotNames = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
   lightSlots = lib.drop (cfg.slots - cfg.light.slots) slotNames;
   isLight = n: lib.elem n lightSlots;
+  slotAgents = n: lib.remove "none" cfg.slotAgents.${n};
   declaredElsewhere = lib.unique (
     lib.concatMap (d: lib.attrNames d.value) (
       lib.filter (
@@ -55,8 +56,8 @@ in
     services.devEnvironments = {
       instances = lib.genAttrs slotNames (n: {
         agent = "none";
-        telemetry = config.sam.profile.nativeOtel && cfg.agents != [ ];
-        headlessAgents = cfg.agents;
+        telemetry = config.sam.profile.nativeOtel && slotAgents n != [ ];
+        headlessAgents = slotAgents n;
         egress = {
           github.repos = cfg.repos;
           github.ownRefs = lib.mkIf cfg.ownRefsOnly "/run/exec-pool-runner/${n}/manifest.json";

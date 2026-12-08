@@ -322,9 +322,10 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 | `slot.memory`, `slot.cpu` | `"2G"`, 2 | each slot's reserve |
 | `light.slots`, `light.memory`, `light.cpu`, `light.cpuQuota` | 0, `"1G"`, 1, `"200%"` | the last `light.slots` slots reserve less and get a CPUQuota ceiling |
 | `light.reservedFor` | null | a capability of `capabilities` the light slots are reserved for: they claim only tasks requiring it (`reserved` in their slot JSON); other slots offering it still claim those too |
+| `light.agents` | null | the agents the light slots offer in place of `agents`, each slot getting only its own agents' egress routes; null: `agents` |
 | `repos` | the owner's repositories | what the GitHub sidecar signs for a slot: fetch, push (branch and snapshot ref), gh |
 | `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions run claude |
-| `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
+| `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), `paddock` (set by the host serving Paddock), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
 | `timeoutSecs` | 1800 | a one-shot run's or a session turn's time limit |
 | `queueListener` | null | a runner's remote queue (a `sam.fleet` listener); null: this host's |
 | `remoteRunners` | false | the queue admits `exec_pool_runner` over TCP |
@@ -332,7 +333,7 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 
 Refused at evaluation: `queue` in `roles` without `exec-pool.nix` imported, or that module without it; a runner with
 no slots or no agents; a runner with the local queue and a `queueListener`, or without both; `remoteRunners` without
-the queue; `light.reservedFor` without light slots or outside `capabilities`; `roles` without `enable`; a slot name another instance uses. A slot holds no credential and no root. The
+the queue; `light.reservedFor` without light slots or outside `capabilities`; `light.agents` without light slots or empty; `roles` without `enable`; a slot name another instance uses. A slot holds no credential and no root. The
 agent CLIs are the workers' guest packages (`modules/workers/default.nix`), not pool options. A host with the queue and
 three slots, and one with four slots claiming from it:
 
@@ -390,12 +391,22 @@ nothing would claim. Migration 0028 adds the capabilities alike: each claim reco
 naming the capability. Migration 0035 widens both windows from a day to 4 days, so a
 task for a host off for a weekend outside its Mon-Fri power window (59.5 h) queues until its slot claims it on Monday
 instead of being refused. The price: a task for a host retired less than 4 days ago queues unclaimed, and one for a host
-off longer than 4 days is refused again. 0035 replaces only `submit_task`, keeps floor 9, and its down migration restores the day. `submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
+off longer than 4 days is refused again. 0035 replaces only `submit_task`, keeps floor 9, and its down migration restores the day.
+`submit` prints the task id; the idempotency key is `--key`, or else derived from the flags, so the same
 submission again returns the same task. `exec-pool-migrate` is ordered after `postgresql-setup.service`, which
 creates the role. From lenovo, the coordinator's host, `exec-pool` is a wrapper
 (`sam.herdr.coordinatorWakeup.poolHost`, `modules/programs/cli/coordinator-wakeup.nix`) that runs acer's over ssh as
 the same user, each argument single-quoted and the prompt on stdin (`--prompt-file -`), so the database stays
 socket-only and lenovo holds no credential for it; skills `coordinator.poolCommand` names the wrapper.
+
+A task (or session) on sammasak/paddock gets the `paddock` requirement from `submit` and `start` themselves (#1215),
+so it claims only a slot of asus's that offers `paddock` (#1221: claude in the slot reserved for it, pi in the Pi slot).
+It queues while asus is off, waking nothing, as long as asus was seen in the last 4 days; lenovo still wakes asus on
+its Mon-Fri schedule. `--no-gpu` leaves the requirement out for a task that needs no GPU host, and is refused on any
+other repository. Until a slot offering `paddock` has been seen in the last 4 days (#1221 not live, or asus off
+longer), such a task is refused as unoffered and the refusal names `--no-gpu`; a codex task on it is refused alike,
+since no Paddock slot offers codex. The requirement is part of the derived key, so a paddock task queued before it
+and submitted again without `--key` is a second task: cancel the first.
 
 ## Sessions
 
@@ -461,7 +472,9 @@ wake-up session's `coordinator-act` and `coordinator-read` reach the skills `poo
 wrapper above (`start`, `send`, `submit`, `wait`, `status`, `result`).
 
 - An issue gets one session: `pool:start` under the key `coord:OWNER/REPO#N`, the issue text and rules as the first
-  prompt. Its branch is `pool/<task id>`.
+  prompt. Its branch is `pool/<task id>`. The owner's own issue, approved after the dispatcher first ran, without a
+  hold (`needs-live` included) and unedited since the approval, gets it from the wake-up tick itself, with no model
+  call (docs/rollout-coordinator.md#approved-issues-dispatch-without-a-session-1237).
 - Follow-up work on it (review findings, a merge conflict) is `pool:send` to that same session, never a new one: the
   turn resumes the same transcript, branch and snapshot.
 - A session runs the narrow check on its own head; it does not merge main and does not re-run for a moved main. A
