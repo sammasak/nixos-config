@@ -35,6 +35,7 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -248,7 +249,30 @@ fn main_status(file: &Path) -> Result<String, String> {
 
 /// Whether a park's push tries again by `waited`, after `cancelled` failures under a cancel: one more after the first.
 fn push_again(cancelled: u32, waited: Duration) -> bool {
-    waited <= PARK_PUSH_WAIT && cancelled < 2
+    push_within(cancelled, waited, PARK_PUSH_WAIT)
+}
+
+fn push_within(cancelled: u32, waited: Duration, bound: Duration) -> bool {
+    waited <= bound && cancelled < 2
+}
+
+fn push_bound(drained: bool, drain_secs: Option<&str>) -> Duration {
+    match drain_secs.and_then(|s| s.parse::<u64>().ok()) {
+        Some(secs) if drained => Duration::from_secs(secs).min(PARK_PUSH_WAIT),
+        _ => PARK_PUSH_WAIT,
+    }
+}
+
+fn writes(pulse: Arc<AtomicU64>) -> impl FnMut() -> Watch {
+    let mut seen = pulse.load(Ordering::Relaxed);
+    move || {
+        let now = pulse.load(Ordering::Relaxed);
+        if std::mem::replace(&mut seen, now) == now {
+            Watch::Busy
+        } else {
+            Watch::Idle
+        }
+    }
 }
 
 /// `reset` unless the slot's dock is marked `stuck`, whose mark is the refusal; a refusal says whether `reset` ran.
@@ -1185,6 +1209,7 @@ struct Guest {
     env: Vec<String>,
     /// Where the agent step's streams go as well, as they come; none if the run's log could not be started.
     log: Option<Arc<turn_log::Writer>>,
+    pulse: Arc<AtomicU64>,
 }
 
 struct StepEnd {
@@ -1221,6 +1246,7 @@ impl Guest {
         from: impl io::Read + Send + 'static,
         (to, keep): (&File, u64),
         log: Option<Arc<turn_log::Writer>>,
+        pulse: Arc<AtomicU64>,
     ) -> io::Result<thread::JoinHandle<io::Result<()>>> {
         let mut to = to.try_clone()?;
         Ok(thread::spawn(move || {
@@ -1234,6 +1260,7 @@ impl Guest {
                     Err(e) => return Err(e),
                 };
                 let got = buf.get(..n).unwrap_or_default();
+                pulse.fetch_add(u64::try_from(n).unwrap_or(1), Ordering::Relaxed);
                 let kept = got
                     .get(..usize::try_from(left).unwrap_or(usize::MAX).min(n))
                     .unwrap_or_default();
@@ -1316,12 +1343,12 @@ impl Guest {
             child
                 .stdout
                 .take()
-                .map(|s| Self::capture(s, (out, keep), log.cloned()))
+                .map(|s| Self::capture(s, (out, keep), log.cloned(), self.pulse.clone()))
                 .transpose()?,
             child
                 .stderr
                 .take()
-                .map(|s| Self::capture(s, (err, CAPTURE_BYTES), log.cloned()))
+                .map(|s| Self::capture(s, (err, CAPTURE_BYTES), log.cloned(), self.pulse.clone()))
                 .transpose()?,
         ];
         let mut t = (Instant::now(), Instant::now());
@@ -1480,9 +1507,14 @@ impl Guest {
     ) {
         let note = note_to(err);
         let counts = std::env::var_os("EXEC_POOL_TEXTFILE").map(PathBuf::from);
+        let bound = push_bound(
+            result.drained,
+            std::env::var("EXEC_POOL_DRAIN_SECS").ok().as_deref(),
+        );
         let kept = Dock::push_retrying(
             counts.as_deref(),
             &self.slot,
+            bound,
             (m, ws, self),
             tools,
             (dir, err),
@@ -3227,12 +3259,20 @@ impl<'a> Dock<'a> {
         tools: (&str, &str),
         dir: (&Path, &File),
     ) -> Result<ParkedAt, String> {
-        Self::push_retrying(self.counts.as_deref(), self.slot, task, tools, dir)
+        Self::push_retrying(
+            self.counts.as_deref(),
+            self.slot,
+            PARK_PUSH_WAIT,
+            task,
+            tools,
+            dir,
+        )
     }
 
     fn push_retrying(
         counts: Option<&Path>,
         slot: &str,
+        bound: Duration,
         (m, ws, guest): (&Manifest, &Workspace, &Guest),
         tools: (&str, &str),
         (dir, err): (&Path, &File),
@@ -3260,7 +3300,7 @@ impl<'a> Dock<'a> {
             if guest.cancel_asked() {
                 cancelled = cancelled.saturating_add(1);
             }
-            if !push_again(cancelled, t.elapsed().saturating_add(pause)) {
+            if !push_within(cancelled, t.elapsed().saturating_add(pause), bound) {
                 return Err(format!("the park's push: {e}"));
             }
             thread::sleep(pause);
@@ -3581,6 +3621,7 @@ fn begin(slot: &str) -> Result<Begun, String> {
             .inspect_err(|e| eprintln!("exec-pool-exec: turn log: {e}"))
             .ok()
             .map(Arc::new),
+        pulse: Arc::new(AtomicU64::new(0)),
     };
     Ok(Begun {
         manifest,
@@ -3727,7 +3768,10 @@ fn exec(slot: &str) -> Result<(), String> {
         Listed::Unknown
     };
     if let (true, Some(steps)) = (runs, steps) {
-        let prepared = guest.steps(steps, (timeout, t), (&out, &err), &mut result, &mut never);
+        let mut writing = writes(guest.pulse.clone());
+        let mut silent = never;
+        let watch: &mut dyn FnMut() -> Watch = if agentic { &mut writing } else { &mut silent };
+        let prepared = guest.steps(steps, (timeout, t), (&out, &err), &mut result, watch);
         if dock.is_none() && result.stage == Stage::Run {
             result.run_stderr_tail = Some(tail(&read_capture(&dir.join("stderr"))));
         }
@@ -4375,6 +4419,58 @@ mod tests {
         assert_eq!(watch.end().2, 2);
         assert!(count().contains(&format!("{line} 2")), "{}", count());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_one_shot_that_keeps_writing_is_not_cut_and_a_silent_one_is() {
+        let timeout = Duration::from_secs(100);
+        let base = Instant::now();
+        let pulse = Arc::new(AtomicU64::new(0));
+        let mut watch = writes(pulse.clone());
+        let mut t = (base, base);
+        let mut at = base;
+        for _ in 0..(10 * PROGRESS_BOUND) {
+            at += Duration::from_secs(90);
+            pulse.fetch_add(10, Ordering::Relaxed);
+            let ran_out;
+            (t, ran_out) = limit(t, watch(), at, timeout);
+            assert!(!ran_out, "writing every 90 s of a 100 s limit");
+        }
+        assert_eq!(watch(), Watch::Busy, "nothing written since the last poll");
+        let mut cut = None;
+        for secs in 1..=101_u64 {
+            let now = at + Duration::from_secs(secs);
+            let (next, ran_out) = limit(t, watch(), now, timeout);
+            t = next;
+            if ran_out {
+                cut = Some(secs);
+                break;
+            }
+        }
+        assert_eq!(cut, Some(101), "cut only after the limit with no writes");
+        let mut never_writes = never;
+        let (_, ran_out) = limit(
+            (base, base),
+            never_writes(),
+            base + Duration::from_secs(101),
+            timeout,
+        );
+        assert!(ran_out, "the never watch cuts at the limit");
+    }
+
+    #[test]
+    fn the_snapshot_retry_ends_with_the_drain_time_left() {
+        let early = Duration::from_secs(60);
+        assert_eq!(push_bound(true, Some("600")), Duration::from_secs(600));
+        assert_eq!(push_bound(true, Some("999999")), PARK_PUSH_WAIT);
+        assert_eq!(push_bound(false, Some("600")), PARK_PUSH_WAIT);
+        assert_eq!(push_bound(true, None), PARK_PUSH_WAIT);
+        assert_eq!(push_bound(true, Some("soon")), PARK_PUSH_WAIT);
+        assert_eq!(push_bound(true, Some("")), PARK_PUSH_WAIT);
+        let bound = push_bound(true, Some("600"));
+        assert!(push_within(0, early, bound));
+        assert!(!push_within(0, Duration::from_secs(601), bound));
+        assert!(!push_within(2, early, bound));
     }
 
     #[test]
