@@ -525,6 +525,24 @@ pub fn turn_input(task: &TaskSpec, input: &str, turn: Turn) -> Result<String, Er
 ///
 /// It is empty if not: `find` (a store path) over `.claude/projects/*/<session>.jsonl`, following no symlink.
 #[must_use]
+pub fn progress_probe(find: &str, home: &str, minutes: u32) -> Vec<String> {
+    [
+        find,
+        &format!("{home}/.claude/projects"),
+        "-type",
+        "f",
+        "-name",
+        "*.jsonl",
+        "-mmin",
+        &format!("-{minutes}"),
+        "-print",
+        "-quit",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+#[must_use]
 pub fn transcript_probe(find: &str, home: &str, session: &str) -> Vec<String> {
     [
         find,

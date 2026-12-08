@@ -93,6 +93,9 @@ const RESET_STATUS: &str = "/run/dev-env-reset";
 const TRANSCRIPT_IN: &str = "transcript-in.jsonl";
 const TRANSCRIPT_OUT: &str = "transcript-out.jsonl";
 /// How long a park tries to push the turn's work, and its pauses between tries: within the helper unit's timeout.
+const PROGRESS_CEILING: u32 = 4;
+const PROGRESS_PROBE_SECS: u64 = 30;
+const PROGRESS_MINUTES: u32 = 1;
 const PARK_PUSH_WAIT: Duration = Duration::from_secs(1800);
 const PARK_PUSH_PAUSE: Duration = Duration::from_secs(30);
 const PARK_PUSH_PAUSE_MAX: Duration = Duration::from_secs(300);
@@ -248,10 +251,6 @@ fn main_status(file: &Path) -> Result<String, String> {
 }
 
 /// Whether a park's push tries again by `waited`, after `cancelled` failures under a cancel: one more after the first.
-fn push_again(cancelled: u32, waited: Duration) -> bool {
-    push_within(cancelled, waited, PARK_PUSH_WAIT)
-}
-
 fn push_within(cancelled: u32, waited: Duration, bound: Duration) -> bool {
     waited <= bound && cancelled < 2
 }
@@ -263,15 +262,29 @@ fn push_bound(drained: bool, drain_secs: Option<&str>) -> Duration {
     }
 }
 
-fn writes(pulse: Arc<AtomicU64>) -> impl FnMut() -> Watch {
+fn writes(
+    pulse: Arc<AtomicU64>,
+    ceiling: Instant,
+    (every, mut probe): (Duration, impl FnMut() -> bool),
+) -> impl FnMut() -> Watch {
     let mut seen = pulse.load(Ordering::Relaxed);
+    let mut probed = Instant::now();
     move || {
         let now = pulse.load(Ordering::Relaxed);
-        if std::mem::replace(&mut seen, now) == now {
-            Watch::Busy
-        } else {
-            Watch::Idle
+        let wrote = std::mem::replace(&mut seen, now) != now;
+        if Instant::now() > ceiling {
+            return Watch::Busy;
         }
+        if wrote {
+            return Watch::Idle;
+        }
+        if probed.elapsed() >= every {
+            probed = Instant::now();
+            if probe() {
+                return Watch::Idle;
+            }
+        }
+        Watch::Busy
     }
 }
 
@@ -3251,7 +3264,7 @@ impl<'a> Dock<'a> {
         taken.map(|()| Some(project))
     }
 
-    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause by [`push_again`]; a drain
+    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause by [`push_within`]; a drain
     /// never stops it. Every failure is noted and counted in the slot's textfile, `exec_pool_park_push_failures_total`.
     fn push(
         &self,
@@ -3290,9 +3303,9 @@ impl<'a> Dock<'a> {
                 format!("exec-pool-exec: park push: {e}\n").as_bytes(),
             );
             if let Some(d) = counts {
-                let file = d.join(format!("exec-pool-park-{}.prom", slot));
+                let file = d.join(format!("exec-pool-park-{slot}.prom"));
                 if let Err(e) =
-                    textfile::bump(&file, PARK_PUSH_FAILURES, &format!("slot=\"{}\"", slot), 1)
+                    textfile::bump(&file, PARK_PUSH_FAILURES, &format!("slot=\"{slot}\""), 1)
                 {
                     eprintln!("exec-pool-exec: {}: {e}", file.display());
                 }
@@ -3768,7 +3781,25 @@ fn exec(slot: &str) -> Result<(), String> {
         Listed::Unknown
     };
     if let (true, Some(steps)) = (runs, steps) {
-        let mut writing = writes(guest.pulse.clone());
+        let find = std::env::var("EXEC_POOL_FIND").ok();
+        let home = ws.home();
+        let probe = || {
+            find.as_ref().is_some_and(|f| {
+                guest
+                    .output(
+                        "exec-pool-progress",
+                        &agent::progress_probe(f, &home, PROGRESS_MINUTES),
+                        (&dir, &err),
+                    )
+                    .is_ok_and(|o| !o.is_empty())
+            })
+        };
+        let ceiling = Instant::now() + timeout.saturating_mul(PROGRESS_CEILING);
+        let mut writing = writes(
+            guest.pulse.clone(),
+            ceiling,
+            (Duration::from_secs(PROGRESS_PROBE_SECS), probe),
+        );
         let mut silent = never;
         let watch: &mut dyn FnMut() -> Watch = if agentic { &mut writing } else { &mut silent };
         let prepared = guest.steps(steps, (timeout, t), (&out, &err), &mut result, watch);
@@ -4193,17 +4224,18 @@ mod tests {
     fn a_cancelled_turns_park_tries_its_push_once_more_and_a_drained_one_until_the_wait_ends() {
         let early = PARK_PUSH_PAUSE;
         assert!(
-            push_again(1, early),
+            push_within(1, early, PARK_PUSH_WAIT),
             "a transient failure at a cancel, however late"
         );
-        assert!(!push_again(2, early));
+        assert!(!push_within(2, early, PARK_PUSH_WAIT));
         assert!(
-            push_again(0, PARK_PUSH_WAIT),
+            push_within(0, PARK_PUSH_WAIT, PARK_PUSH_WAIT),
             "a drain tries until the wait ends"
         );
-        assert!(!push_again(
+        assert!(!push_within(
             0,
-            PARK_PUSH_WAIT.saturating_add(Duration::from_millis(1))
+            PARK_PUSH_WAIT.saturating_add(Duration::from_millis(1)),
+            PARK_PUSH_WAIT
         ));
     }
 
@@ -4426,7 +4458,11 @@ mod tests {
         let timeout = Duration::from_secs(100);
         let base = Instant::now();
         let pulse = Arc::new(AtomicU64::new(0));
-        let mut watch = writes(pulse.clone());
+        let mut watch = writes(
+            pulse.clone(),
+            base + Duration::from_secs(86_400),
+            (Duration::from_secs(30), || false),
+        );
         let mut t = (base, base);
         let mut at = base;
         for _ in 0..(10 * PROGRESS_BOUND) {
@@ -4448,14 +4484,67 @@ mod tests {
             }
         }
         assert_eq!(cut, Some(101), "cut only after the limit with no writes");
-        let mut never_writes = never;
         let (_, ran_out) = limit(
             (base, base),
-            never_writes(),
+            never(),
             base + Duration::from_secs(101),
             timeout,
         );
         assert!(ran_out, "the never watch cuts at the limit");
+    }
+
+    #[test]
+    fn a_chatty_one_shot_past_its_ceiling_and_a_transcript_writer_are_told_apart() {
+        let pulse = Arc::new(AtomicU64::new(0));
+        let now = Instant::now();
+        let mut past = writes(
+            pulse.clone(),
+            now.checked_sub(Duration::from_secs(1)).unwrap(),
+            (Duration::ZERO, || true),
+        );
+        pulse.fetch_add(5, Ordering::Relaxed);
+        assert_eq!(past(), Watch::Busy, "writing, but past the ceiling");
+        let mut quiet = writes(
+            pulse.clone(),
+            now + Duration::from_secs(3600),
+            (Duration::ZERO, || false),
+        );
+        assert_eq!(quiet(), Watch::Busy, "no stream write, no transcript write");
+        let mut transcript = writes(
+            pulse,
+            now + Duration::from_secs(3600),
+            (Duration::ZERO, || true),
+        );
+        assert_eq!(
+            transcript(),
+            Watch::Idle,
+            "a transcript written in the last minute"
+        );
+        let mut slow = writes(
+            Arc::new(AtomicU64::new(0)),
+            now + Duration::from_secs(3600),
+            (Duration::from_secs(3600), || true),
+        );
+        assert_eq!(slow(), Watch::Busy, "the probe waits its interval");
+    }
+
+    #[test]
+    fn the_progress_probe_asks_for_a_transcript_written_in_the_last_minutes() {
+        assert_eq!(
+            agent::progress_probe("/bin/find", "/h", 1),
+            [
+                "/bin/find",
+                "/h/.claude/projects",
+                "-type",
+                "f",
+                "-name",
+                "*.jsonl",
+                "-mmin",
+                "-1",
+                "-print",
+                "-quit"
+            ]
+        );
     }
 
     #[test]
