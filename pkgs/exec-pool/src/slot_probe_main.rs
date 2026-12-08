@@ -133,23 +133,39 @@ fn check(args: &[String]) -> Result<(Common, Vec<Check>), String> {
     ))
 }
 
-fn booted(slot: &str) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+enum Reach {
+    Skip,
+    Probe,
+    Unreachable(String),
+}
+
+fn reach(active: bool, state: Result<&str, String>) -> Reach {
+    if !active {
+        return Reach::Skip;
+    }
+    match state {
+        Ok("running" | "degraded") => Reach::Probe,
+        Ok("initializing" | "starting" | "stopping") => Reach::Skip,
+        Ok("") => Reach::Unreachable("is-system-running printed nothing".to_owned()),
+        Ok(other) => Reach::Unreachable(format!("is-system-running: {}", shown(other))),
+        Err(e) => Reach::Unreachable(e),
+    }
+}
+
+fn booted(slot: &str) -> Reach {
     let active = Command::new("systemctl")
         .args(["is-active", "--quiet", &format!("container@{slot}.service")])
         .status()
         .is_ok_and(|s| s.success());
-    active
-        && Command::new("systemctl")
-            .args(["-M", slot, "is-system-running"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .is_ok_and(|o| {
-                matches!(
-                    String::from_utf8_lossy(&o.stdout).trim(),
-                    "running" | "degraded"
-                )
-            })
+    let state = Command::new("systemctl")
+        .args(["-M", slot, "is-system-running"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .map_err(|e| format!("systemctl -M {slot}: {e}"));
+    reach(active, state.as_deref().map_err(Clone::clone))
 }
 
 fn probe(slot: &str, user: &str, c: &Common, wanted: &[Check]) -> Result<Vec<Outcome>, String> {
@@ -309,7 +325,11 @@ fn run(
             wanted.clone(),
         );
         thread::spawn(move || {
-            let got = booted(&slot).then(|| probe(&slot, &user, &c, &wanted));
+            let got = match booted(&slot) {
+                Reach::Skip => None,
+                Reach::Probe => Some(probe(&slot, &user, &c, &wanted)),
+                Reach::Unreachable(why) => Some(Err(why)),
+            };
             let _ = tx.send((slot, got));
         });
     }
@@ -479,6 +499,27 @@ mod tests {
                 ("pool1".to_owned(), BTreeMap::from([(Check::Run, true)])),
                 ("pool3".to_owned(), BTreeMap::from([(Check::Run, false)])),
             ])
+        );
+    }
+
+    #[test]
+    fn a_running_slot_the_probe_cannot_reach_is_a_failed_run() {
+        assert_eq!(reach(false, Ok("running")), Reach::Skip);
+        assert_eq!(reach(false, Err("no bus".to_owned())), Reach::Skip);
+        assert_eq!(reach(true, Ok("running")), Reach::Probe);
+        assert_eq!(reach(true, Ok("degraded")), Reach::Probe);
+        for booting in ["initializing", "starting", "stopping"] {
+            assert_eq!(reach(true, Ok(booting)), Reach::Skip, "{booting}");
+        }
+        for broken in ["", "offline", "maintenance", "unknown", "running\nforged"] {
+            assert!(
+                matches!(reach(true, Ok(broken)), Reach::Unreachable(_)),
+                "{broken:?}"
+            );
+        }
+        assert_eq!(
+            reach(true, Err("systemctl -M pool1: denied".to_owned())),
+            Reach::Unreachable("systemctl -M pool1: denied".to_owned())
         );
     }
 

@@ -535,8 +535,10 @@ offering claude) asks the model proxy (`127.0.0.1:4100` in the slot) for `/v1/mo
 credential to reach the provider; `github` asks the GitHub proxy (`127.0.0.1:4102`) for the first
 `homelab.execPool.repos` repository's refs, as a fetch does; `run` 0 means the probe could not run in the slot or its
 report did not parse, or gave no result within 75 s (each check has 10 s; the guest's details reach the probe's journal
-cut to 200 characters and escaped). A slot that is down, paused or still booting has no sample, so a reset between runs
-does not fire; a slot whose system never finishes booting has none either, and this alert does not cover it.
+cut to 200 characters and escaped), or the slot's container is up but its system manager cannot be reached
+(`systemctl -M <slot> is-system-running` fails or prints anything but a running, degraded or booting state). A slot that
+is down, paused, or starting or stopping has no sample, so a reset between runs does not fire; a slot whose system never
+finishes booting has none either, and this alert does not cover it.
 A failure across a host's slots is a host or network cause (#1257: the slots' resolver, lenovo's AdGuard, stopped
 answering them), one slot alone that slot's.
 First: `journalctl -u exec-pool-slot-probe -n 40` on `node` names each check's error; for `dns`, `cat /etc/resolv.conf`
