@@ -624,15 +624,15 @@ fn a_check_task_s_result_names_why_it_did_not_succeed() {
         timeout_secs: 60,
     };
     let passed = json!({ "status": "passed", "rounds": 1, "served_models": ["qwen"] }).to_string();
-    let kept = settled_offload(&check, &passed, true, RunEnd::Exit(Some(0)));
+    let kept = settled_offload(&check, &passed, true, (RunEnd::Exit(Some(0)), None));
     assert_eq!((kept.status, kept.reason), (OffloadStatus::Passed, None));
-    let refused = settled_offload(&check, &passed, false, RunEnd::Exit(Some(1)));
+    let refused = settled_offload(&check, &passed, false, (RunEnd::Exit(Some(1)), None));
     assert_eq!(refused.status, OffloadStatus::Passed);
     assert!(
         refused.reason.unwrap().contains("did not succeed (exit 1)"),
         "a passed check whose hand-off failed names it"
     );
-    let silent = settled_offload(&check, "Traceback\n", false, RunEnd::Exit(Some(64)));
+    let silent = settled_offload(&check, "Traceback\n", false, (RunEnd::Exit(Some(64)), None));
     assert_eq!(silent.status, OffloadStatus::Error);
     assert!(
         silent
@@ -640,14 +640,17 @@ fn a_check_task_s_result_names_why_it_did_not_succeed() {
             .unwrap()
             .contains("no verdict as its last line (exit 64)")
     );
-    let killed = settled_offload(&check, "", false, RunEnd::Exit(None));
+    let killed = settled_offload(&check, "", false, (RunEnd::Exit(None), None));
     assert!(killed.reason.unwrap().contains("(exit none)"));
     for (end, named) in [
-        (RunEnd::TimedOut, "(stopped at the slot's run timeout)"),
+        (
+            RunEnd::TimedOut,
+            "(timed_out: stopped at the slot's run timeout)",
+        ),
         (RunEnd::Cancelled, "(cancelled)"),
-        (RunEnd::Drained, "(stopped as its host drained)"),
+        (RunEnd::Drained, "(drained: stopped as its host drained)"),
     ] {
-        let stopped = settled_offload(&check, "", false, end);
+        let stopped = settled_offload(&check, "", false, (end, None));
         assert_eq!(stopped.status, OffloadStatus::Error);
         let reason = stopped.reason.unwrap();
         assert!(
@@ -655,10 +658,10 @@ fn a_check_task_s_result_names_why_it_did_not_succeed() {
             "a run the slot stopped says how: {reason}"
         );
     }
-    let cut = settled_offload(&check, &passed, false, RunEnd::TimedOut);
+    let cut = settled_offload(&check, &passed, false, (RunEnd::TimedOut, None));
     assert!(
         cut.reason
             .unwrap()
-            .contains("did not succeed (stopped at the slot's run timeout)")
+            .contains("did not succeed (timed_out: stopped at the slot's run timeout)")
     );
 }

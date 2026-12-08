@@ -117,8 +117,13 @@ pub struct Step {
 
 /// The bound of a quick step: a relink or the transcript probe.
 pub const QUICK_SECS: u64 = 30;
-/// The bound of each step of a passed check's hand-off ([`Manifest::hand_off`]): its push goes over the network.
+/// The bound of a passed check's hand-off ([`Manifest::hand_off`]): the apply and the commit each, and the pushes
+/// together, which go over the network.
 pub const HAND_OFF_SECS: u64 = 120;
+/// How many times the hand-off tries its push; each is bound by [`HAND_OFF_SECS`] over this.
+pub const HAND_OFF_PUSHES: u64 = 3;
+/// The unit of a hand-off's push.
+pub const PUSH_UNIT: &str = "exec-pool-push";
 
 const fn step(stage: Stage, unit: &'static str, argv: Vec<String>) -> Step {
     Step {
@@ -416,6 +421,8 @@ impl Manifest {
                 git,
                 "-c",
                 "core.hooksPath=/dev/null",
+                "-c",
+                "core.sshCommand=ssh",
                 "-C",
                 &checkout,
             ]
@@ -428,17 +435,24 @@ impl Manifest {
             limit_secs: Some(HAND_OFF_SECS),
             ..step(Stage::Run, unit, argv)
         };
-        Ok(vec![
+        let remote = github_push_url(&self.task.source.repo).unwrap_or_else(|| "origin".to_owned());
+        let push = Step {
+            limit_secs: Some(HAND_OFF_SECS / HAND_OFF_PUSHES),
+            ..step(
+                Stage::Run,
+                PUSH_UNIT,
+                git(&["push", "--quiet", &remote, &format!("refs/heads/{branch}")]),
+            )
+        };
+        let mut steps = vec![
             bounded("exec-pool-apply", git(&["apply", "--index", patch])),
             bounded(
                 "exec-pool-commit",
                 git(&["commit", "--quiet", "-m", &subject, "-m", &body]),
             ),
-            bounded(
-                "exec-pool-push",
-                git(&["push", "--quiet", "origin", &format!("refs/heads/{branch}")]),
-            ),
-        ])
+        ];
+        steps.extend((0..HAND_OFF_PUSHES).map(|_| push.clone()));
+        Ok(steps)
     }
 
     /// What a one-shot check task's run that exited 0 hands off: [`Manifest::hand_off`] of pi-offload's verdict, the
@@ -736,11 +750,51 @@ pub enum StepsError {
 #[must_use]
 pub const fn run_end(result: Option<&ExecResult>, exit: Option<i32>) -> agent::RunEnd {
     match result {
-        Some(r) if r.timed_out => agent::RunEnd::TimedOut,
         Some(r) if r.cancelled => agent::RunEnd::Cancelled,
         Some(r) if r.drained => agent::RunEnd::Drained,
+        Some(r) if r.timed_out => agent::RunEnd::TimedOut,
         _ => agent::RunEnd::Exit(exit),
     }
+}
+
+/// How one hand-off step went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ran {
+    Passed,
+    Failed,
+    /// A cancel or a drain stopped it: named by the run's own flags, not a hand-off failure.
+    Stopped,
+}
+
+/// Runs a hand-off's `steps` with `run` in order, the push's tries ([`PUSH_UNIT`], adjacent) until one passes.
+///
+/// `None` when the hand-off went through or was stopped; else the unit of the step that failed, a push's after its
+/// last try.
+pub fn run_hand_off(steps: &[Step], mut run: impl FnMut(&Step) -> Ran) -> Option<&'static str> {
+    let mut pushed = false;
+    let mut failed = None;
+    for step in steps {
+        if step.unit == PUSH_UNIT {
+            if pushed {
+                continue;
+            }
+            match run(step) {
+                Ran::Passed => pushed = true,
+                Ran::Failed => failed = Some(step.unit),
+                Ran::Stopped => return None,
+            }
+            continue;
+        }
+        if failed.is_some() {
+            break;
+        }
+        match run(step) {
+            Ran::Passed => {}
+            Ran::Failed => return Some(step.unit),
+            Ran::Stopped => return None,
+        }
+    }
+    if pushed { None } else { failed }
 }
 
 /// The exit code `systemd-run --wait --service-type=oneshot` reports for its unit, `None` for none.
@@ -795,6 +849,10 @@ pub struct ExecResult {
     /// `turn` outside one; `None` once its agent started, or for a run stopped by a cancel or a drain.
     #[serde(default)]
     pub failed_step: Option<String>,
+    /// How a passed check's hand-off failed: the failing step, or the refusal. A step failure settles `needs_review`,
+    /// as the check passed and its change is lost with the guest.
+    #[serde(default)]
+    pub hand_off_failed: Option<agent::HandOffFailure>,
     /// Where the park left a session turn's work on the remote, once its prepare steps ran and the work got there.
     #[serde(default)]
     pub parked_at: Option<ParkedAt>,
@@ -874,6 +932,7 @@ impl ExecResult {
             branch: None,
             head: None,
             failed_step: None,
+            hand_off_failed: None,
             parked_at: None,
             unkept: None,
             reach: None,
@@ -957,7 +1016,10 @@ pub fn decide(
     if r.stage == Stage::Prepare {
         return Settle::Queued;
     }
-    if r.timed_out || !r.container_active {
+    if r.timed_out
+        || !r.container_active
+        || matches!(r.hand_off_failed, Some(agent::HandOffFailure::Step(_)))
+    {
         return Settle::NeedsReview;
     }
     match agent::outcome(agent, r.exit_code, stdout, r.agent_stderr()) {
@@ -1180,7 +1242,7 @@ mod tests {
             m.hand_off_after(&ws, tools, (&check, &line("passed"), true))
                 .unwrap()
                 .len(),
-            3
+            2 + usize::try_from(HAND_OFF_PUSHES).unwrap()
         );
         for (stdout, whole, why) in [
             (line("passed"), false, "no verdict"),
@@ -1211,12 +1273,135 @@ mod tests {
             run_end(Some(&r(false, false, false)), Some(0)),
             RunEnd::Exit(Some(0))
         );
-        assert_eq!(run_end(Some(&r(true, true, true)), None), RunEnd::TimedOut);
+        assert_eq!(run_end(Some(&r(true, true, true)), None), RunEnd::Cancelled);
+        assert_eq!(
+            run_end(Some(&r(true, false, false)), None),
+            RunEnd::TimedOut
+        );
         assert_eq!(
             run_end(Some(&r(false, true, true)), None),
             RunEnd::Cancelled
         );
         assert_eq!(run_end(Some(&r(false, false, true)), None), RunEnd::Drained);
+    }
+
+    fn unit(unit: &'static str) -> Step {
+        step(Stage::Run, unit, Vec::new())
+    }
+
+    fn hand_off_steps() -> Vec<Step> {
+        let m = checked();
+        let ws = m.workspace("/home/u").unwrap();
+        let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
+        m.hand_off(&ws, ("/git", "/env"), &verdict("passed", Some(&patch)))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_push_is_tried_again_until_one_passes_and_only_a_last_failure_fails_the_hand_off() {
+        let run = |script: &[Ran]| {
+            let mut tried = Vec::new();
+            let mut script = script.iter();
+            let failed = run_hand_off(&hand_off_steps(), |s| {
+                tried.push(s.unit);
+                *script.next().unwrap()
+            });
+            (failed, tried)
+        };
+        let (failed, tried) = run(&[Ran::Passed, Ran::Passed, Ran::Failed, Ran::Passed]);
+        assert_eq!(failed, None);
+        assert_eq!(tried.iter().filter(|u| **u == PUSH_UNIT).count(), 2);
+        let (failed, tried) = run(&[
+            Ran::Passed,
+            Ran::Passed,
+            Ran::Failed,
+            Ran::Failed,
+            Ran::Failed,
+        ]);
+        assert_eq!(failed, Some(PUSH_UNIT));
+        assert_eq!(tried.len(), 5);
+        let (failed, tried) = run(&[Ran::Failed]);
+        assert_eq!(failed, Some("exec-pool-apply"));
+        assert_eq!(tried, ["exec-pool-apply"]);
+        let (failed, tried) = run(&[Ran::Passed, Ran::Passed, Ran::Failed, Ran::Stopped]);
+        assert_eq!(failed, None);
+        assert_eq!(tried.len(), 4);
+        assert_eq!(
+            run_hand_off(&[unit("exec-pool-commit")], |_| Ran::Failed),
+            Some("exec-pool-commit")
+        );
+    }
+
+    #[test]
+    fn a_stopped_run_and_a_failed_hand_off_name_their_cause_in_the_reason() {
+        use agent::{HandOffFailure, RunEnd};
+        let m = checked();
+        let check = m.task.command.check.unwrap();
+        let line = json!({ "status": "passed", "rounds": 1, "patch": "/p" }).to_string();
+        let reason = |stdout: &str, end, failed: Option<&HandOffFailure>| {
+            agent::settled_offload(&check, stdout, false, (end, failed))
+                .reason
+                .unwrap()
+        };
+        for (end, want) in [
+            (RunEnd::TimedOut, "timed_out"),
+            (RunEnd::Cancelled, "cancelled"),
+            (RunEnd::Drained, "drained"),
+        ] {
+            assert!(reason("", end, None).contains(want), "{end:?}");
+        }
+        let push = HandOffFailure::Step(PUSH_UNIT.to_owned());
+        let got = reason(&line, RunEnd::Exit(Some(128)), Some(&push));
+        assert!(
+            got.contains("exec-pool-push") && got.contains("exit 128"),
+            "{got}"
+        );
+        let got = reason(&line, RunEnd::TimedOut, Some(&push));
+        assert!(
+            got.contains("exec-pool-push timed_out") && !got.contains("run timeout"),
+            "{got}"
+        );
+        let refused = HandOffFailure::Refused("bad patch".to_owned());
+        assert!(reason("", RunEnd::Exit(Some(1)), Some(&refused)).contains("bad patch"));
+    }
+
+    #[test]
+    fn a_failed_hand_off_step_settles_needs_review_not_failed() {
+        let m = checked();
+        let mut r = result(Stage::Run, Some(1));
+        r.attempt_id = "t1.a".to_owned();
+        r.lease_epoch = 3;
+        assert_eq!(decide("t1.a", 3, Agent::Pi, Some(&r), ""), Settle::Failed);
+        r.hand_off_failed = Some(agent::HandOffFailure::Step(PUSH_UNIT.to_owned()));
+        assert_eq!(
+            decide("t1.a", 3, Agent::Pi, Some(&r), ""),
+            Settle::NeedsReview
+        );
+        r.hand_off_failed = Some(agent::HandOffFailure::Refused("x".to_owned()));
+        assert_eq!(decide("t1.a", 3, Agent::Pi, Some(&r), ""), Settle::Failed);
+        assert!(m.task.command.check.is_some());
+    }
+
+    #[test]
+    fn a_github_repo_s_push_goes_to_its_explicit_ssh_url() {
+        let ws = checked().workspace("/home/u").unwrap();
+        let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
+        let mut gh = task();
+        gh["source"]["repo"] = json!("https://github.com/o/r.git");
+        gh["command"] = json!({ "agent": "pi", "argv": ["fix x"], "workdir": "crates/x", "check": { "cmd": "cargo test", "rounds": 3, "timeout_secs": 60 } });
+        let m = manifest(&gh).unwrap();
+        let steps = m
+            .hand_off(&ws, ("/git", "/env"), &verdict("passed", Some(&patch)))
+            .unwrap();
+        assert_eq!(
+            steps[2].argv.get(10..).unwrap(),
+            [
+                "push",
+                "--quiet",
+                "git@github.com:o/r.git",
+                "refs/heads/pool/t1"
+            ]
+        );
     }
 
     #[test]
@@ -1227,15 +1412,23 @@ mod tests {
         let steps = m
             .hand_off(&ws, ("/git", "/env"), &verdict("passed", Some(&patch)))
             .unwrap();
-        assert!(steps.iter().all(|s| s.limit_secs == Some(HAND_OFF_SECS)));
         let units: Vec<_> = steps.iter().map(|s| (s.stage, s.unit)).collect();
         assert_eq!(
             units,
             [
                 (Stage::Run, "exec-pool-apply"),
                 (Stage::Run, "exec-pool-commit"),
+                (Stage::Run, "exec-pool-push"),
+                (Stage::Run, "exec-pool-push"),
                 (Stage::Run, "exec-pool-push")
             ]
+        );
+        assert_eq!(steps[0].limit_secs, Some(HAND_OFF_SECS));
+        assert_eq!(steps[1].limit_secs, Some(HAND_OFF_SECS));
+        assert!(
+            steps[2..]
+                .iter()
+                .all(|s| s.limit_secs == Some(HAND_OFF_SECS / HAND_OFF_PUSHES))
         );
         let git = [
             "/env",
@@ -1244,6 +1437,8 @@ mod tests {
             "/git",
             "-c",
             "core.hooksPath=/dev/null",
+            "-c",
+            "core.sshCommand=ssh",
             "-C",
             "/home/u/attempts/74312e61-3/work",
         ];
@@ -1400,6 +1595,7 @@ mod tests {
             branch: None,
             head: None,
             failed_step: None,
+            hand_off_failed: None,
             parked_at: None,
             unkept: None,
             reach: None,
