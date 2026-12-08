@@ -167,14 +167,21 @@ check(sorted(P["insideNames"]) == inside and "ntfy" in inside,
       f"black-pi's inside-names job probes exactly the tcp names on awake hosts whose rendered firewall admits it "
       f"({sorted(P['insideNames'])} vs {inside})")
 
-# lenovo's firewall admits AdGuard and ntfy from lanCidr and tailscale0 only (lan entries); ntfy's edge site is separate
-dns = {(p["port"], p["proto"]): p["lan"] for p in mine("lenovo-21CB001PMX") if p["port"] in (53, 853, ports["ntfy"])}
-dnsRules = [f"iptables -w -A nixos-fw -s {P['lanCidr']} -p {proto} --dport {port} -j nixos-fw-accept" for port, proto in dns]
-check(dns == {(53, "udp"): True, (853, "tcp"): True, (ports["ntfy"], "tcp"): True}
-      and all(r in FW["lenovo-21CB001PMX"]["extraCommands"] for r in dnsRules)
-      and ports["ntfy"] not in FW["lenovo-21CB001PMX"]["allowedTCPPorts"]
-      and "tailscale0" in FW["lenovo-21CB001PMX"]["trustedInterfaces"],
-      f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0 only, no source else; ntfy's edge site is not this rule ({dns})")
+# lenovo's firewall admits AdGuard and ntfy from lanCidr and tailscale0 (lan entries) and udp 53 from its own guests' veths (#1257)
+LENOVO = "lenovo-21CB001PMX"
+dns = {(p["port"], p["proto"], p["interface"]): p["lan"] for p in mine(LENOVO) if p["port"] in (53, 853, ports["ntfy"])}
+dnsRules = [f"iptables -w -A nixos-fw -s {P['lanCidr']} -p {proto} --dport {port} -j nixos-fw-accept" for (port, proto, _), lan in dns.items() if lan]
+veths = {i: {k: v for k, v in sc.items() if v} for i, sc in FW[LENOVO]["interfaces"].items() if any(sc.values())}
+check(dns == {(53, "udp", None): True, (853, "tcp", None): True, (ports["ntfy"], "tcp", None): True, (53, "udp", "ve-+"): False}
+      and len(dnsRules) == 3 and all(r in FW[LENOVO]["extraCommands"] for r in dnsRules)
+      and veths == {"ve-+": {"allowedUDPPorts": [53]}}
+      and 53 not in FW[LENOVO]["allowedUDPPorts"] + FW[LENOVO]["allowedTCPPorts"]
+      and ports["ntfy"] not in FW[LENOVO]["allowedTCPPorts"]
+      and "tailscale0" in FW[LENOVO]["trustedInterfaces"],
+      f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0, and udp 53 from its guests' veths, "
+      f"no source else; ntfy's edge site is not this rule ({dns}, {veths})")
+others = {h: i for h, fw in FW.items() if h != LENOVO for i, sc in fw["interfaces"].items() if i.startswith("ve-") and any(sc.values())}
+check(others == {}, f"no other host opens a port to its guests' veths: their queries leave it masqueraded ({others})")
 
 # Each serving module takes its port from its listener (or asserts it: store-cache, loki, the gateway's
 # toml), so a new listener is one edit in modules/core/fleet.nix. scripts/gate-probe.nix `bound` reads the ports it
