@@ -100,13 +100,14 @@ fn a_completed_turn_pairs_tool_outputs_and_reports_only_the_final_message() {
             output: Some("final answer".to_owned()),
             valid: true,
             failed: false,
+            error: None,
         }
     );
     let (json, delivered) = verdict(Some(&transcript), 0, true);
     assert!(delivered);
     assert_eq!(
         serde_json::from_str::<Value>(&json).unwrap(),
-        json!({"is_error": false, "result": "final answer"})
+        json!({"is_error": false, "api_error": false, "result": "final answer"})
     );
 }
 
@@ -397,4 +398,52 @@ fn verdict_output_is_bounded_without_splitting_utf8() {
     assert!(result.len() <= exec_pool::task_result::OUTPUT_BYTES);
     assert!(result.is_char_boundary(result.len()));
     assert_eq!(parsed.get("is_error").and_then(Value::as_bool), Some(false));
+}
+
+#[test]
+fn a_codex_usage_limit_error_event_is_the_verdict_and_parks_the_turn_for_its_reset() {
+    let limit = "You've hit your usage limit. Try again at 3:04 PM.";
+    let limited = [
+        line(&user_message()),
+        line(&started("turn-1")),
+        line(&event("error", json!({"message": limit}))),
+        line(&completed("turn-1", "partial work")),
+    ]
+    .join("\n");
+    let (json, _) = verdict(Some(&limited), 0, true);
+    assert_eq!(
+        serde_json::from_str::<Value>(&json).unwrap(),
+        json!({"is_error": true, "api_error": true, "result": limit})
+    );
+    let hit = exec_pool::limit::hit(exec_pool::Agent::Claude, &json, "").unwrap();
+    assert_eq!(hit.line, limit);
+
+    let on_completion = [
+        line(&user_message()),
+        line(&started("turn-1")),
+        line(&event(
+            "task_complete",
+            json!({"turn_id": "turn-1", "error": {"message": limit}}),
+        )),
+    ]
+    .join("\n");
+    let (json, _) = verdict(Some(&on_completion), 0, true);
+    assert!(exec_pool::limit::hit(exec_pool::Agent::Claude, &json, "").is_some());
+
+    let prose = [
+        line(&user_message()),
+        line(&started("turn-1")),
+        line(&event("turn_aborted", json!({"turn_id": "turn-1"}))),
+        line(&completed(
+            "turn-1",
+            "You've hit your usage limit, resets Mon 9am",
+        )),
+    ]
+    .join("\n");
+    let (json, _) = verdict(Some(&prose), 0, true);
+    assert_eq!(
+        exec_pool::limit::hit(exec_pool::Agent::Claude, &json, ""),
+        None,
+        "the model's own last message is never a limit"
+    );
 }

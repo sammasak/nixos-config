@@ -206,8 +206,12 @@ fn claude_reset(line: &str, now: &ZonedDateTime) -> Option<i64> {
     let rest = after(&l, "resets ")?;
     let (spec, zone) = match rest.split_once('(') {
         Some((spec, _)) => {
-            let (_, z) = line.rsplit_once('(')?;
-            let name = z.split(')').next()?.trim();
+            let at = l
+                .len()
+                .checked_sub(rest.len())?
+                .checked_add(spec.len())?
+                .checked_add(1)?;
+            let name = line.get(at..)?.split(')').next()?.trim();
             let zone = match name {
                 "UTC" | "GMT" => TimeZone::UTC,
                 _ => TimeZone::get(name).ok()?,

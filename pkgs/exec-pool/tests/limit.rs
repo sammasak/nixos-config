@@ -62,7 +62,11 @@ fn claudes_limit_is_its_error_result_and_resets_when_it_says() {
     assert_eq!(
         until(
             Agent::Claude,
-            &claude(false, true, "You've hit your limit · resets 3:30pm (UTC)"),
+            &claude(
+                false,
+                true,
+                "You've hit your limit · resets 3:30pm (UTC) (upgrade for more)"
+            ),
             ""
         ),
         Some(at("2026-12-07T15:30:00+00:00"))

@@ -145,8 +145,9 @@ shape cannot be told from the CLI's:
   says the usage limit was reached or an API error 429; it resets at its `|<unix seconds>` or
   `resets <time or date> [(Zone)]` (the runner's zone without one), else 30 minutes on. Print mode's exact
   `Claude AI usage limit reached|<unix seconds>` counts whatever its `is_error`, but then resets 30 minutes on.
-  A native Codex session turn's verdict, in the same result shape, is read by this rule (its `hit your usage limit`
-  included) and parks the session the same way; its reset is read as Codex's.
+  A native Codex session turn's verdict (`codex::verdict`) is read by this rule too: when the turn failed on an
+  `error` event Codex itself wrote, its message is the verdict's result with `api_error` set, so a `hit your usage
+  limit` there parks the session the same way, its reset read as Codex's; the model's last message is never one.
 - Codex: among the last five non-empty lines of stderr, an `ERROR: …usage limit…` line or a
   `■ …hit your usage limit…` one; it resets at its `try again at …` or `try again in …`, else 30 minutes on.
 - Pi: among the last five non-empty lines of stderr, the gateway's `Error: 429 …` or `429 …`, which resets after its
