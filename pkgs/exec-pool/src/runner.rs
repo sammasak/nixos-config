@@ -113,6 +113,8 @@ pub struct Step {
 
 /// The bound of a quick step: a relink or the transcript probe.
 pub const QUICK_SECS: u64 = 30;
+/// The bound of each step of a passed check's hand-off ([`Manifest::hand_off`]): its push goes over the network.
+pub const HAND_OFF_SECS: u64 = 120;
 
 const fn step(stage: Stage, unit: &'static str, argv: Vec<String>) -> Step {
     Step {
@@ -335,6 +337,90 @@ impl Manifest {
         clone.extend(s(&["--", &t.source.repo, checkout]));
         let clone: Vec<&str> = clone.iter().map(String::as_str).collect();
         Ok([git(&clone), git(&checkout_args)])
+    }
+
+    /// The guest commands that hand a `pi` task's passed check back: apply pi-offload's patch to the checkout's index,
+    /// commit it on the task's [`agent::branch`] and push that branch, each within [`HAND_OFF_SECS`] and running no
+    /// hook the agent's worktree could have planted in the checkout. None for a run
+    /// that did not pass.
+    ///
+    /// # Errors
+    /// [`StepsError::Patch`] for a passed run whose patch is missing or not pi-offload's own,
+    /// `<HOME>/.cache/pi-offload/<run>/change.patch`, or what [`agent::branch`] rejects.
+    pub fn hand_off(
+        &self,
+        ws: &Workspace,
+        (git, env): (&str, &str),
+        offload: &agent::Offload,
+    ) -> Result<Vec<Step>, StepsError> {
+        if offload.status != agent::OffloadStatus::Passed {
+            return Ok(Vec::new());
+        }
+        let patch = offload.patch.as_deref().unwrap_or_default();
+        let ours = patch
+            .strip_prefix(&format!("{}/.cache/pi-offload/", ws.home()))
+            .and_then(|p| p.strip_suffix("/change.patch"))
+            .is_some_and(|run| {
+                !run.is_empty()
+                    && !run.starts_with('.')
+                    && run
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+            });
+        if !ours {
+            return Err(StepsError::Patch(patch.to_owned()));
+        }
+        let branch = agent::branch(&self.task)?;
+        let checkout = ws.checkout();
+        let line = self
+            .task
+            .command
+            .argv
+            .first()
+            .and_then(|p| p.lines().find(|l| !l.trim().is_empty()))
+            .unwrap_or("pi-offload change");
+        let cut = (0..=60.min(line.len()))
+            .rev()
+            .find(|&i| line.is_char_boundary(i))
+            .unwrap_or(0);
+        let subject = format!("pool: {}", line.get(..cut).unwrap_or_default().trim());
+        let body = format!(
+            "Why: exec-pool task {} ran pi-offload, which passed its check in {} of {} rounds.",
+            self.task.id,
+            offload.rounds,
+            self.task.command.check.as_ref().map_or(0, |c| c.rounds)
+        );
+        let git = |args: &[&str]| {
+            [
+                env,
+                "GIT_CONFIG_GLOBAL=/dev/null",
+                "GIT_TERMINAL_PROMPT=0",
+                git,
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-C",
+                &checkout,
+            ]
+            .iter()
+            .chain(args)
+            .map(|&a| a.to_owned())
+            .collect::<Vec<_>>()
+        };
+        let bounded = |unit, argv| Step {
+            limit_secs: Some(HAND_OFF_SECS),
+            ..step(Stage::Run, unit, argv)
+        };
+        Ok(vec![
+            bounded("exec-pool-apply", git(&["apply", "--index", patch])),
+            bounded(
+                "exec-pool-commit",
+                git(&["commit", "--quiet", "-m", &subject, "-m", &body]),
+            ),
+            bounded(
+                "exec-pool-push",
+                git(&["push", "--quiet", "origin", &format!("refs/heads/{branch}")]),
+            ),
+        ])
     }
 
     /// The guest command that lists the task's branch on its repository once the run is over, through the same config
@@ -594,6 +680,10 @@ pub enum StepsError {
     Agent(#[from] agent::Error),
     #[error(transparent)]
     Workspace(#[from] workspace::Error),
+    #[error(
+        "pi-offload's patch {0:?} is not its change.patch under the attempt's HOME/.cache/pi-offload"
+    )]
+    Patch(String),
 }
 
 /// The exit code `systemd-run --wait --service-type=oneshot` reports for its unit, `None` for none.
@@ -969,6 +1059,102 @@ mod tests {
             &json!({ "schema_version": 1, "slot": "pool1", "attempt_id": "t1.a", "lease_epoch": 3, "task": task })
                 .to_string(),
         )
+    }
+
+    fn checked() -> Manifest {
+        let mut t = task();
+        t["command"] = json!({ "agent": "pi", "argv": ["\n  \nfix x\nand more"], "workdir": "crates/x",
+                               "check": { "cmd": "cargo test", "rounds": 3, "timeout_secs": 60 } });
+        manifest(&t).unwrap()
+    }
+
+    fn verdict(status: &str, patch: Option<&str>) -> agent::Offload {
+        let line = json!({ "status": status, "rounds": 2, "patch": patch }).to_string();
+        let m = checked();
+        agent::offload(m.task.command.check.as_ref().unwrap(), &line).unwrap()
+    }
+
+    #[test]
+    fn a_passed_check_s_patch_is_applied_committed_and_pushed_on_the_task_s_branch() {
+        let m = checked();
+        let ws = m.workspace("/home/u").unwrap();
+        let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
+        let steps = m
+            .hand_off(&ws, ("/git", "/env"), &verdict("passed", Some(&patch)))
+            .unwrap();
+        assert!(steps.iter().all(|s| s.limit_secs == Some(HAND_OFF_SECS)));
+        let units: Vec<_> = steps.iter().map(|s| (s.stage, s.unit)).collect();
+        assert_eq!(
+            units,
+            [
+                (Stage::Run, "exec-pool-apply"),
+                (Stage::Run, "exec-pool-commit"),
+                (Stage::Run, "exec-pool-push")
+            ]
+        );
+        let git = [
+            "/env",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "GIT_TERMINAL_PROMPT=0",
+            "/git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-C",
+            "/home/u/attempts/74312e61-3/work",
+        ];
+        let tail = |i: usize| steps[i].argv.get(git.len()..).unwrap().to_vec();
+        assert!(
+            steps
+                .iter()
+                .all(|s| s.argv.starts_with(&git.map(str::to_owned)))
+        );
+        assert_eq!(tail(0), ["apply", "--index", &patch]);
+        assert_eq!(
+            tail(1),
+            [
+                "commit",
+                "--quiet",
+                "-m",
+                "pool: fix x",
+                "-m",
+                "Why: exec-pool task t1 ran pi-offload, which passed its check in 2 of 3 rounds."
+            ]
+        );
+        assert_eq!(tail(2), ["push", "--quiet", "origin", "refs/heads/pool/t1"]);
+        for status in ["failed", "invalid", "error"] {
+            assert!(
+                m.hand_off(&ws, ("/git", "/env"), &verdict(status, Some(&patch)))
+                    .unwrap()
+                    .is_empty(),
+                "{status}"
+            );
+        }
+        let home = ws.home();
+        for bad in [
+            None,
+            Some(String::new()),
+            Some("/etc/change.patch".to_owned()),
+            Some(format!("{home}/change.patch")),
+            Some(format!("{home}/../x/change.patch")),
+            Some(format!("{home}/a//change.patch")),
+            Some(format!("{home}/a/../../x/change.patch")),
+            Some(format!("{home}/a\nb/change.patch")),
+            Some(format!("{home}/a/other.patch")),
+            Some(format!("{home}x/a/change.patch")),
+            Some(format!("{home}/a/change.patch")),
+            Some(format!("{home}/.cache/pi-offload/change.patch")),
+            Some(format!("{home}/.cache/pi-offload/a/b/change.patch")),
+            Some(format!("{home}/.cache/pi-offload/../change.patch")),
+            Some(format!("{home}/.cache/pi-offload/.x/change.patch")),
+        ] {
+            assert!(
+                matches!(
+                    m.hand_off(&ws, ("/git", "/env"), &verdict("passed", bad.as_deref())),
+                    Err(StepsError::Patch(_))
+                ),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

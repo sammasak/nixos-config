@@ -135,13 +135,39 @@ slot's own credentials and egress. `agent::outcome(agent, exit, stdout)` maps th
 JSON `is_error` decides for Claude, the exit code for the rest; a signal, or a Claude run with no result, is
 `needs_review`. Neither `failed` nor `needs_review` requeues, so no ambiguous external effect is replayed.
 
+### A pi task's check (#1213)
+
+`exec-pool submit --agent pi --check CMD [--rounds N] [--check-timeout S]` puts `command.check { cmd, rounds,
+timeout_secs }` on the task (rounds 1 to 8, default 3; seconds 1 to 3600, default 900; the command at most 4096 bytes).
+`submit_task` takes it on a pi task with no model alone (migration 0036), and the check is part of the derived key.
+`agent::argv` then runs `pi-offload --class other --via exec-pool --repo . --model homelab/local --rounds N
+--check-timeout S --check CMD --task PROMPT` (with `--project WORKDIR` when the workdir is not `.`) instead of `pi -p`,
+the prompt behind `agent::PI_CHECK_PREFIX`: Pi works in pi-offload's own worktree and does not commit or push.
+pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task); then the helper takes its JSON line, which must be the last line of a stdout the
+capture holds whole (`agent::offload`), and runs `Manifest::hand_off` in the guest, each step within 120 s: `git apply
+--index` of its patch (only `<HOME>/.cache/pi-offload/<run>/change.patch`), a commit on `pool/<task id>` with a `Why:`
+line, and a push of that branch. A failure of any of them fails the task. The result keeps the verdict in
+`results.offload` (`status`, `rounds`, `pi_tokens`, `served_models`, `models`, `summary`, and for a task that did not
+succeed `reason`: a rate limit when its summary holds the number 429, a failure after its last round or before it, an
+empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). A failed run is never retried on the lane
+(`max_attempts` is 1); routing it elsewhere is the submitter's. pi-offload (`pkgs/pi-offload`, devenv-platform's
+script, shellchecked at build) is in the guest of every slot offering `pi`, which an assertion in
+`modules/workers/execution-pool.nix` holds.
+
+A runner before 36 cannot parse a task with a check, and its claim fails on any queued one. So a runner at 36 skips a
+spec it cannot parse and marks its slot `reads_check` after each claim's upsert; any upsert that does not mark it (a
+runner before 36, a rolled-back one included) clears the mark, and `submit_task` refuses a check (`XP412`, naming the
+slots) while any slot seen in the last 30 days is unmarked: deploy every runner before the first check, and cancel
+queued check tasks before rolling a runner back below 36. A host off for longer than 30 days that comes back on an older
+runner is outside the gate.
+
 ## Runner (#652)
 
 `exec-pool-runner-<slot>` (`modules/homelab/exec-pool-runner.nix`, `homelab.execPool`'s `runner` role; on acer for `pool1` to `pool4`, and
 on msi for its slots against acer's queue as `exec_pool_runner` over TCP) loops: `reconcile`, `claim` for its slot
 (its agents and capabilities; with a poweroff timer only while the claim's hold ends before it), `start`, then
 `systemctl start exec-pool-exec@<slot>`, then `checkpoint` and the settle or park, the result recorded
-(`Store::record_result`: outcome, exit code, up to 16 KiB of output, the branch), then `dev-env-reset@<slot>`. The lease
+(`Store::record_result`: outcome, exit code, up to 16 KiB of output, the branch, a pi check's verdict), then `dev-env-reset@<slot>`. The lease
 is 300 s and the runner renews it every 10 s while the helper runs; each heartbeat reads a cancel its submitter asked
 for, and a cancel, or a lease found lost, writes the marker the helper stops the run at. A polkit rule lets `exec_pool`
 start those two units of its own slots, and clear the failed state of its reset, and nothing else.
