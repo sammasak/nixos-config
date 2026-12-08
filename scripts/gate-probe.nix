@@ -699,6 +699,85 @@ let
             )
           ]
         );
+        mountElementWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.mounts = [
+                  (lib.mkIf true {
+                    what = "tmpfs";
+                    where = lib.mkDefault "/run/resume-element";
+                    type = "tmpfs";
+                    requiredBy = [ "hybrid-sleep.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
+        sleepScriptTarget = failing (
+          extend "msi-ms7758" [
+            {
+              environment.etc.resume-renamed = {
+                target = "systemd/system-sleep/resume-renamed";
+                text = "true";
+              };
+            }
+          ]
+        );
+        disabledUnit = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-disabled = {
+                enable = false;
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        splitEnable = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                systemd.services.resume-split = {
+                  enable = lib.mkDefault false;
+                  wantedBy = [ "suspend.target" ];
+                  script = "true";
+                };
+                environment.etc.resume-split-script = {
+                  enable = lib.mkDefault false;
+                  target = "systemd/system-sleep/resume-split-script";
+                  text = "true";
+                };
+              }
+            )
+            {
+              systemd.services.resume-split.enable = true;
+              environment.etc.resume-split-script.enable = true;
+            }
+          ]
+        );
+        sleepScriptOff = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                environment.etc."systemd/system-sleep/resume-off" = lib.mkIf false { text = "true"; };
+                systemd.mounts = [
+                  (lib.mkIf false {
+                    what = "tmpfs";
+                    where = "/run/resume-off";
+                    type = "tmpfs";
+                    wantedBy = [ "suspend.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
         sleepDir = failing (extend "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]);
         sleepScript = failing (
           extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]

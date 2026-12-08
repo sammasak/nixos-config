@@ -51,8 +51,8 @@ def issue(repo, n, hours_ago, labels=(), updated_ago=None):
             "updated_at": iso(hours_ago if updated_ago is None else updated_ago), "labels": [{"name": x} for x in labels]}
 
 
-def pr(n, opened, merged):
-    return dict(issue("nixos-config", n, opened), pull_request={"merged_at": iso(merged)})
+def pr(n, opened, merged, repo="nixos-config"):
+    return dict(issue(repo, n, opened), pull_request={"merged_at": iso(merged)})
 
 
 parked = json.loads(POLICY.read_text())["issues"]["parkedRepos"]["value"][0]
@@ -355,6 +355,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check(m.get('shipping_deploy_lag_commits{host="lenovo",node="lenovo-21CB001PMX"}') == 2
           and 4.9 < m.get('shipping_deploy_lag_hours{host="lenovo",node="lenovo-21CB001PMX"}', 0) < 5.1,
           "a deploy record's flake attribute joins its host; lag hours run from the oldest merge it lacks")
+    check(m.get('shipping_deployed_info{host="lenovo",node="lenovo-21CB001PMX",sha="abc1234"}') == 1
+          and sum(k.startswith("shipping_deployed_info") for k in m) == 1,
+          "a host's newest good deploy is written with its sha; acer's good deploy has no sha, so no row")
+    check(m.get('shipping_prs_merged_repo{repo="nixos-config",window="7d"}') == 4
+          and m.get('shipping_prs_merged_repo{repo="nixos-config",window="24h"}') == 4
+          and sum(k.startswith("shipping_prs_merged_repo") for k in m) == 2,
+          "merged PRs are counted per repo in both windows")
     check(m.get('shipping_deploy_rollbacks{window="24h"}') == 2, "a rolled-back deploy is counted")
     check(m.get('shipping_deploy_rollbacks_open{host="acer-swift",node="acer-swift",window="24h"}') == 1
           and m.get('shipping_deploy_rollbacks_open{host="lenovo",node="lenovo-21CB001PMX",window="24h"}') == 0,
@@ -629,6 +636,46 @@ with tempfile.TemporaryDirectory() as tmp:
     pathlib.Path(f"{tmp}/phase-cache.json").write_text(json.dumps({k: {"deployed": v["deployed"], "tried": v["tried"]} for k, v in cached.items()}))
     check(phases_run(CompareGitHub(answers)) == pm, "an entry cached before per-host matching is matched again, same series")
 sm.LOKI_READ.clear()
+
+
+def deploy(node, sha):
+    return f"node={node} result=ok seconds=20 rolled_back=0" + (f" sha={sha}" if sha else "")
+
+
+seed({sm.DEPLOY_QUERY: [(3, deploy("lenovo", "e1e1e1e")), (0.2, deploy("lenovo", "e2e2e2e")), (2, deploy("asus-b460m", "a0a0a0a")),
+                        (0.1, deploy("asus-b460m", None)), (0.3, deploy("msi-ms7758", "a1a1a1a")), (0.05, deploy("msi-ms7758", 'ab"}c\\1'))]})
+dep = sm.Out()
+sm.deploys("http://loki.invalid", StubGitHub([{"ahead_by": 0, "commits": []}] * 3), dep, "sammasak", "nixos-config",
+           ["lenovo-21CB001PMX", "asus-b460m", "msi-ms7758"], datetime.fromtimestamp(NOW, timezone.utc))
+want = ['shipping_deployed_info{host="asus-b460m",node="asus-b460m",sha="a0a0a0a"} 1',
+        'shipping_deployed_info{host="lenovo",node="lenovo-21CB001PMX",sha="e2e2e2e"} 1',
+        'shipping_deployed_info{host="msi-ms7758",node="msi-ms7758",sha="a1a1a1a"} 1']
+check(sorted(dep.lines["shipping_deployed_info"]) == want,
+      "seeded: of two good deploys of one host the newer sha is written; a newer one without a sha, or with one that is not "
+      "7 to 40 hex, leaves the older sha")
+sm.LOKI_READ.clear()
+
+
+class SearchGitHub:
+    token = ""
+
+    def __init__(self, items):
+        self.items = items
+
+    def search(self, kind, q, limit=1000):
+        return self.items, len(self.items)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    merged = [pr(30, 30, 1), pr(31, 50, 24), pr(32, 60, 30), pr(33, 90, 80, "skills")]
+    mo = sm.Out()
+    sm.prs(SearchGitHub(merged), mo, "sammasak", "nixos-config", datetime.fromtimestamp(NOW, timezone.utc), f"{tmp}/lead.json")
+    check(sorted(mo.lines["shipping_prs_merged_repo"]) == ['shipping_prs_merged_repo{repo="nixos-config",window="24h"} 2',
+                                                          'shipping_prs_merged_repo{repo="nixos-config",window="7d"} 3',
+                                                          'shipping_prs_merged_repo{repo="skills",window="24h"} 0',
+                                                          'shipping_prs_merged_repo{repo="skills",window="7d"} 1'],
+          "seeded: merges per repo in 24 h and 7 d; one merged exactly 24 h ago counts in 24 h; a repo with only older merges "
+          f"writes its 24 h row at 0 {sorted(mo.lines['shipping_prs_merged_repo'])}")
 
 try:
     sm.Out().add("shipping_not_declared", 1)

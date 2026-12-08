@@ -94,6 +94,16 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   compacts less per request than a default one with the same Shunt. Today no worker sets the window and acer's host sends no Claude
   events, so neither claim isolates until two workers differ in one setting.
   A guest's token and cost series carry `worker` (the relay's stamp), so tokens per session split by worker too.
+- Work (`work.json`, #1226): what the pool runs, what shipped and what is live, from exporters only (no model call).
+  Rows planned in #1226 and not built yet: queue, PRs, usage, lanes, goals. Series per row:
+  - Now: `exec_pool_sessions`, `exec_pool_slots`, `exec_pool_queued_claimable_oldest_seconds`,
+    `exec_pool_sessions_parked_oldest_seconds`, `exec_pool_sessions_stalled`, `exec_pool_session_stalled`,
+    `exec_pool_ship_oldest_seconds`, and per open session `exec_pool_session_open_age_seconds`,
+    `exec_pool_session_open_turns` and `exec_pool_session_open_sends` (the issue and PR cells link GitHub).
+  - Shipped: `shipping_prs_merged_repo`, `shipping_prs_merged` and the shipper's live
+    merges, `exec_pool_ship_events_total{stage="merged"}`.
+  - Deploy lag: `shipping_deployed_info{host,node,sha}`, `shipping_deploy_lag_commits`, `shipping_deploy_lag_hours`,
+    `shipping_pr_not_deployed`, `shipping_deploys` and `exec_pool_ship_owed_deploys`.
 
 ## Rules and paging
 

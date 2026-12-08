@@ -30,6 +30,7 @@ METRICS = {
     "shipping_issue_age_days": "Age of open actionable issues, by quantile.",
     "shipping_issues_untouched": "Open actionable issues per repo with no update for the policy's days.",
     "shipping_prs_merged": "PRs merged in the window.",
+    "shipping_prs_merged_repo": "PRs merged in the window, by repo: every repo with a merge in 7 d, 0 in 24 h included.",
     "shipping_pr_lead_time_hours": "Earliest author date of a PR's own commits (its open time without a token) to merge, PRs merged in the last 7 d, by quantile.",
     "shipping_pr_lead_time_fallbacks": "PRs merged in the last 7 d whose lead time fell back to their open time, by reason.",
     "shipping_collector_section_failed": "1 when the section failed this run (an error or the run deadline), else 0.",
@@ -49,6 +50,7 @@ METRICS = {
     "shipping_deploy_rollbacks_open": "Per host, deploys rolled back in the last 24 h with no good deploy of that host since.",
     "shipping_deploy_lag_commits": "Commits on main the host's last good deploy does not have.",
     "shipping_deploy_lag_hours": "Hours since the oldest commit on main the host does not have was made (0 when current).",
+    "shipping_deployed_info": "1 per host, labelled with the sha (12 hex) of its last good deploy.",
     "shipping_pr_phase_hours": "Hours per phase of deploy-repo PRs merged in the last 7 d, by quantile: idle (last commit to the start of its first passing gate: a full gate, the push hook's fast set or a pool merge check; gate queue wait included: the records carry none), gate, gate_to_merge, merge_to_deploy (to the end of the first good deploy of any host containing the merge).",
     "shipping_pr_phase_prs": "Deploy-repo PRs merged in the last 7 d behind each phase's quantiles.",
     "shipping_pr_gate_retries": "Failed gates (full, fast push set, pool merge check) on a deploy-repo PR's commits before its passing one, PRs merged in the last 7 d, by quantile.",
@@ -231,6 +233,11 @@ def prs(gh, out, owner, deploy_repo, now, cache_path):
     since = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     items, total = gh.search("issues", f"user:{owner} is:pr is:merged merged:>={since}")
     out.add("shipping_prs_merged", total, window="7d")
+    day_ago = (now - timedelta(days=1)).timestamp()
+    for repo in sorted({repo_of(it) for it in items}):
+        merge_times = [ts(it["pull_request"]["merged_at"]).timestamp() for it in items if repo_of(it) == repo]
+        out.add("shipping_prs_merged_repo", len(merge_times), repo=repo, window="7d")
+        out.add("shipping_prs_merged_repo", sum(t >= day_ago for t in merge_times), repo=repo, window="24h")
     cache, kept, measured = load_cache(cache_path), {}, []
     stop = time.monotonic() + LEAD_BUDGET
     for it in items:
@@ -459,11 +466,8 @@ def deploy_records(loki, hostnames):
 def deploys(loki, gh, out, owner, repo, hostnames, now):
     recs = deploy_records(loki, hostnames)
     week = [d for t, d in recs if t >= now.timestamp() - 7 * 86400]
-    by = {}
-    for d in week:
-        by[d.get("result", "?")] = by.get(d.get("result", "?"), 0) + 1
-    for result, n in sorted(by.items()):
-        out.add("shipping_deploys", n, result=result, window="7d")
+    for result in sorted({d.get("result", "?") for d in week}):
+        out.add("shipping_deploys", sum(d.get("result", "?") == result for d in week), result=result, window="7d")
     for window, secs in (("24h", 86400), ("7d", 7 * 86400)):
         out.add("shipping_deploy_rollbacks", sum(d.get("rolled_back") == "1" for t, d in recs if t >= now.timestamp() - secs), window=window)
     # a good deploy of the host after its rollback is the rollback handled: DeployRolledBack reads this one
@@ -476,11 +480,10 @@ def deploys(loki, gh, out, owner, repo, hostnames, now):
             rolled[d["node"]] = rolled.get(d["node"], 0) + 1
     for host in sorted(set(good) | set(rolled)):
         out.add("shipping_deploy_rollbacks_open", rolled.get(host, 0), host=host, node=node_of(host, hostnames), window="24h")
-    last = {}
-    for _, d in recs:
-        if d.get("result") == "ok" and d.get("sha") and d.get("node"):
-            last.setdefault(d["node"], d["sha"])
+    last = {d["node"]: d["sha"] for _, d in reversed(recs)
+            if d.get("result") == "ok" and re.fullmatch(r"[0-9a-f]{7,40}", d.get("sha", "")) and d.get("node")}
     for host, sha in sorted(last.items()):
+        out.add("shipping_deployed_info", 1, host=host, node=node_of(host, hostnames), sha=sha[:12])
         cmp = gh.get(f"/repos/{owner}/{repo}/compare/{sha}...HEAD")
         commits = cmp["commits"]
         # the oldest merge the host lacks; branch commits behind a merge carry their own, older dates

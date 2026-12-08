@@ -58,7 +58,7 @@ in
       interval = mkOption {
         type = types.strMatching "(1[5-9]|2[0-9]|30)min";
         default = "20min";
-        description = "Pause between two `coord:changed` runs (systemd `OnUnitInactiveSec`), 15min to 30min; one run costs about 0.6 s and 80 MB and no model call.";
+        description = "Pause between two `coord:changed` runs (systemd `OnUnitInactiveSec`), 15min to 30min; one run makes no model call: `coord:changed` costs about 0.6 s and 80 MB, plus the approved-issue dispatch (one search, one read per newly approved issue, at most five `pool:start` evaluations, bounded to 10 min).";
       };
       wakeMaxPerHour = mkOption {
         type = types.ints.positive;
