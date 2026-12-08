@@ -44,10 +44,10 @@ use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_B
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
     PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Reach, Session, Stage, Step,
-    TurnHint, TurnSettle, ahead_check, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back,
-    holds_tree, oom_victims, parks_undelivered, read_bytes, read_regular, read_regular_up_to,
-    receipt, relink, remote_head, session_checkpoint, tail, tree_check, while_unavailable,
-    window_open,
+    TurnHint, TurnSettle, ahead_check, claim_fits, decide, decide_turn, drain_holds, guest_exit,
+    handed_back, holds_tree, keeps, oom_victims, parks_undelivered, read_bytes, read_regular,
+    read_regular_up_to, receipt, record_kept, relink, remote_head, resume_before_run,
+    session_checkpoint, tail, tree_check, unpushed_after, while_unavailable, window_open,
 };
 use exec_pool::snapshot::{self, Git, Plan, Resume, landed, listed, plan};
 use exec_pool::task_result::TaskResult;
@@ -1461,17 +1461,14 @@ impl Guest {
         let head = status
             .as_deref()
             .and_then(|s| s.lines().find_map(|l| l.strip_prefix("# branch.oid ")));
-        let ahead = self.output(
-            "exec-pool-ahead",
-            &ahead_check(git, env, &checkout),
-            (dir, err),
-        );
-        result.unpushed = match (head, ahead) {
-            (Some(h), Ok(n)) => {
-                n.parse::<u64>().is_ok_and(|n| n > 0) && !matches!(&after, Listed::At(p) if p == h)
-            }
-            _ => false,
-        };
+        let ahead = self
+            .output(
+                "exec-pool-ahead",
+                &ahead_check(git, env, &checkout),
+                (dir, err),
+            )
+            .ok();
+        result.unpushed = unpushed_after(head, ahead.as_deref(), &after);
     }
 
     fn keep(
@@ -1482,47 +1479,72 @@ impl Guest {
         result: &mut ExecResult,
     ) {
         let note = note_to(err);
-        let at = match Dock::push_once((m, ws, self), tools, (dir, err)) {
-            Ok(at) => at,
+        let counts = std::env::var_os("EXEC_POOL_TEXTFILE").map(PathBuf::from);
+        let kept = Dock::push_retrying(
+            counts.as_deref(),
+            &self.slot,
+            (m, ws, self),
+            tools,
+            (dir, err),
+        );
+        let branch = match &kept {
+            Ok(at) => self.keep_branch((m, ws), tools, (dir, err), at),
             Err(e) => {
-                note("snapshot", &e);
-                result.unkept = Some(e);
-                return;
+                note("snapshot", e);
+                None
             }
         };
-        if let (Some(commit), Ok(branch)) = (&at.commit, agent::branch(&m.task))
-            && at.name.starts_with("refs/pool-wip/")
-        {
-            let checkout = ws.checkout();
-            let g = Git {
-                env: tools.1,
-                git: tools.0,
-                checkout: &checkout,
-            };
-            let wip = snapshot::wip_ref(&m.task).unwrap_or_default();
-            let pushed = self
-                .output(
-                    "exec-pool-push-branch",
-                    &g.push_branch(&m.task.source.repo, commit, &branch),
+        record_kept(result, kept, branch);
+    }
+
+    fn keep_branch(
+        &self,
+        (m, ws): (&Manifest, &Workspace),
+        tools: (&str, &str),
+        (dir, err): (&Path, &File),
+        at: &ParkedAt,
+    ) -> Option<(String, String)> {
+        let note = note_to(err);
+        let commit = at.commit.as_ref()?;
+        if !at.name.starts_with("refs/pool-wip/") {
+            return None;
+        }
+        let branch = agent::branch(&m.task).ok()?;
+        let wip = snapshot::wip_ref(&m.task).ok()?;
+        let checkout = ws.checkout();
+        let g = Git {
+            env: tools.1,
+            git: tools.0,
+            checkout: &checkout,
+        };
+        let pushed = self
+            .output(
+                "exec-pool-push-branch",
+                &g.push_branch(&m.task.source.repo, commit, &branch),
+                (dir, err),
+            )
+            .and_then(|_| {
+                self.output(
+                    "exec-pool-landed-branch",
+                    &g.list(&m.task.source.repo, &branch, &wip),
                     (dir, err),
                 )
-                .and_then(|_| {
-                    self.output(
-                        "exec-pool-landed-branch",
-                        &g.list(&m.task.source.repo, &branch, &wip),
-                        (dir, err),
-                    )
-                });
-            match pushed {
-                Ok(listing) if listed(&listing, &format!("refs/heads/{branch}")).as_ref() == Some(commit) => {
-                    result.branch = Some(branch);
-                    result.head = Some(commit.clone());
-                }
-                Ok(_) => note("snapshot branch", &"the remote shows another commit"),
-                Err(e) => note("snapshot branch", &e),
+            });
+        match pushed {
+            Ok(listing)
+                if listed(&listing, &format!("refs/heads/{branch}")).as_ref() == Some(commit) =>
+            {
+                Some((branch, commit.clone()))
+            }
+            Ok(_) => {
+                note("snapshot branch", &"the remote shows another commit");
+                None
+            }
+            Err(e) => {
+                note("snapshot branch", &e);
+                None
             }
         }
-        result.parked_at = Some(at);
     }
 
     /// Runs `steps` in order until one fails or times out, recording in `result` where it stopped; `t` is when the
@@ -3201,6 +3223,16 @@ impl<'a> Dock<'a> {
     /// never stops it. Every failure is noted and counted in the slot's textfile, `exec_pool_park_push_failures_total`.
     fn push(
         &self,
+        task: (&Manifest, &Workspace, &Guest),
+        tools: (&str, &str),
+        dir: (&Path, &File),
+    ) -> Result<ParkedAt, String> {
+        Self::push_retrying(self.counts.as_deref(), self.slot, task, tools, dir)
+    }
+
+    fn push_retrying(
+        counts: Option<&Path>,
+        slot: &str,
         (m, ws, guest): (&Manifest, &Workspace, &Guest),
         tools: (&str, &str),
         (dir, err): (&Path, &File),
@@ -3217,14 +3249,11 @@ impl<'a> Dock<'a> {
                 &mut &*err,
                 format!("exec-pool-exec: park push: {e}\n").as_bytes(),
             );
-            if let Some(d) = &self.counts {
-                let file = d.join(format!("exec-pool-park-{}.prom", self.slot));
-                if let Err(e) = textfile::bump(
-                    &file,
-                    PARK_PUSH_FAILURES,
-                    &format!("slot=\"{}\"", self.slot),
-                    1,
-                ) {
+            if let Some(d) = counts {
+                let file = d.join(format!("exec-pool-park-{}.prom", slot));
+                if let Err(e) =
+                    textfile::bump(&file, PARK_PUSH_FAILURES, &format!("slot=\"{}\"", slot), 1)
+                {
                     eprintln!("exec-pool-exec: {}: {e}", file.display());
                 }
             }
@@ -3684,17 +3713,8 @@ fn exec(slot: &str) -> Result<(), String> {
                 git: &git,
                 checkout: &checkout,
             };
-            let at = s.len().saturating_sub(1);
-            let again = resume
-                .steps(&g, (&branch, &manifest.task.source.rev, &wip))
-                .into_iter()
-                .map(|(unit, argv)| Step {
-                    stage: Stage::Prepare,
-                    unit,
-                    argv,
-                    limit_secs: None,
-                });
-            s.splice(at..at, again);
+            let again = resume.steps(&g, (&branch, &manifest.task.source.rev, &wip));
+            s = resume_before_run(s, again);
         }
         s
     });
@@ -3740,13 +3760,7 @@ fn exec(slot: &str) -> Result<(), String> {
                 &mut result,
             );
         }
-        if dock.is_none()
-            && agentic
-            && result.stage == Stage::Run
-            && !result.cancelled
-            && (result.unpushed
-                || ((result.timed_out || result.drained) && result.handed_back != Some(true)))
-        {
+        if dock.is_none() && agentic && keeps(&result) {
             guest.keep((&manifest, &ws), (&git, &env), (&dir, &err), &mut result);
         }
         if let Some(d) = &dock {
