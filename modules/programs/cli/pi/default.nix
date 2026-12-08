@@ -116,18 +116,7 @@ let
     export PI_OFFLOAD_LOKI_URL="''${PI_OFFLOAD_LOKI_URL:-${osConfig.sam.fleet.listeners.loki.url}}"
   '';
 
-  piOffload = pkgs.writeShellApplication {
-    name = "pi-offload";
-    runtimeInputs = with pkgs; [
-      git
-      jq
-      coreutils
-      util-linux
-      curl
-      openssh
-    ];
-    text = lokiDefault + builtins.readFile "${devenvPlatform}/agents/pi/offload/pi-offload";
-  };
+  piOffload = pkgs.piOffload.override { lokiUrl = osConfig.sam.fleet.listeners.loki.url; };
 in
 {
   config = {
