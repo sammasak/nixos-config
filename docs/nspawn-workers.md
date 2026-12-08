@@ -390,13 +390,15 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
 - Network: a veth pair, `10.233.<i>.1` host side and `10.233.<i>.2` inside,
   `i` hashed from the name (a collision fails eval); NAT for egress. DNS is
   the host's `resolv.conf` at start; the container waits up to 30 s for it to
-  carry a nameserver. A fleet guest instead resolves through the fleet's DNS
-  host (`services.devEnvironments.nameservers`, lenovo's AdGuard at its LAN
-  address): masqueraded on acer, msi and asus, and on lenovo itself straight
-  from the slot's veth, which lenovo's firewall admits on udp 53 alone
-  (`ve-+`, docs/adr/0091-dns-host-admits-its-guests.md).
+  carry a nameserver. The wait runs only while
+  `services.devEnvironments.nameservers` is empty; a fleet guest sets it, so it
+  skips the wait and resolves through the fleet's DNS host
+  (`services.devEnvironments.nameservers`, lenovo's AdGuard at its LAN
+  address). On acer, msi and asus the query is masqueraded. On lenovo itself it
+  comes straight from the slot's veth, which lenovo's firewall admits on udp 53
+  alone (`ve-+`, docs/adr/0091-dns-host-admits-its-guests.md).
   `services.devEnvironments.blockedNetworks` (the private
-  and link-local ranges on acer, msi and asus) drops forwarding from every
+  and link-local ranges on acer, msi, asus and lenovo) drops forwarding from every
   `ve-*` interface to those networks and new connections from a guest to the
   host itself, DNS and the fleet's store caches (port 5000) excepted: an
   environment reaches the internet, not the LAN, another environment or its
