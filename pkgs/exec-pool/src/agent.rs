@@ -408,6 +408,56 @@ pub fn session_argv(
     Ok(out)
 }
 
+/// A standalone interactive Codex turn in the slot's Herdr pane, with an optional exact native-session resume.
+///
+/// Queue admission uses the native-state protocol: the Codex CLI owns its UUID, while the queue stores
+/// bounded state paired with that UUID. No prompt is an argument because Herdr sends turn input.
+///
+/// # Errors
+/// [`Error::NoSession`] for any agent but Codex, [`Error::SessionId`] for a non-canonical lowercase UUID, or what
+/// [`call`] rejects about the task's prompt/model shape.
+pub fn codex_session_argv(
+    task: &TaskSpec,
+    native_session: Option<&str>,
+    (dtach, env): (&str, &str),
+) -> Result<Vec<String>, Error> {
+    if task.command.agent != Agent::Codex {
+        return Err(Error::NoSession(task.command.agent));
+    }
+    if let Some(session) = native_session
+        && (!is_uuid(session) || session.bytes().any(|b| b.is_ascii_uppercase()))
+    {
+        return Err(Error::SessionId(session.to_owned()));
+    }
+    let (call, _) = call(task)?;
+    let model = call.into_iter().skip_while(|arg| arg != "--model").nth(1);
+    let mut out: Vec<String> = [
+        dtach,
+        "-N",
+        AGENT_SOCKET,
+        env,
+        "TERM=xterm-256color",
+        "HERDR_AUTOATTACH_DISABLED=1",
+        "CODEX_HOME=/session/cur/home/.exec-pool-codex",
+        "fish",
+        "-c",
+        "codex $argv",
+        "--",
+        "--no-daemon",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--dangerously-bypass-hook-trust",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(model) = model {
+        out.extend(["--model".to_owned(), model]);
+    }
+    if let Some(session) = native_session {
+        out.extend(["resume".to_owned(), session.to_owned()]);
+    }
+    Ok(out)
+}
+
 /// A headless session turn's agent call, on a host whose runner has no pane for it.
 ///
 /// Claude's print mode with `--session-id` or `--resume` of `session` and [`turn_input`] as its prompt, the task's
@@ -537,19 +587,28 @@ struct ClaudeResult {
 pub fn outcome(agent: Agent, exit: Option<i32>, stdout: &str) -> Outcome {
     match (agent, exit) {
         (_, None) => Outcome::NeedsReview,
-        (Agent::Claude, Some(_)) => stdout
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .and_then(|l| serde_json::from_str::<ClaudeResult>(l).ok())
-            .map_or(Outcome::NeedsReview, |r| {
-                if r.is_error {
-                    Outcome::Failed
-                } else {
-                    Outcome::Succeeded
-                }
-            }),
+        (Agent::Claude, Some(_)) => verdict_outcome(exit, stdout),
         (_, Some(0)) => Outcome::Succeeded,
         (_, Some(_)) => Outcome::Failed,
     }
+}
+
+/// A session adapter's normalized verdict; a missing verdict or interrupted process needs review.
+#[must_use]
+pub fn verdict_outcome(exit: Option<i32>, stdout: &str) -> Outcome {
+    if exit.is_none() {
+        return Outcome::NeedsReview;
+    }
+    stdout
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| serde_json::from_str::<ClaudeResult>(l).ok())
+        .map_or(Outcome::NeedsReview, |r| {
+            if r.is_error {
+                Outcome::Failed
+            } else {
+                Outcome::Succeeded
+            }
+        })
 }

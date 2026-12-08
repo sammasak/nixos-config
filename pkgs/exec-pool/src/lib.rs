@@ -5,6 +5,8 @@
 
 pub mod agent;
 pub mod check_lane;
+pub mod codex;
+pub mod codex_state;
 pub mod pane;
 pub mod queue;
 pub mod quota;

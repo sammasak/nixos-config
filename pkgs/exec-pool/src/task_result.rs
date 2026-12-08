@@ -144,7 +144,15 @@ impl TaskResult {
         // a run stopped for a cancel has no verdict, whatever its exit
         let ran = result.filter(|r| r.stage == Stage::Run && !r.cancelled);
         let exit_code = result.and_then(|r| r.exit_code);
-        let mut claude = (agent == Agent::Claude)
+        let native = agent == Agent::Codex && result.is_some_and(|r| r.native_verdict.is_some());
+        let stdout = if native {
+            result
+                .and_then(|r| r.native_verdict.as_deref())
+                .unwrap_or("")
+        } else {
+            stdout
+        };
+        let mut claude = (agent == Agent::Claude || native)
             .then(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
             .flatten()
             .and_then(|l| serde_json::from_str::<ClaudeText>(l).ok());
@@ -187,7 +195,13 @@ impl TaskResult {
             (None, None) => end(&stdout.replace('\0', "")),
         };
         Self {
-            outcome: ran.map(|r| agent::outcome(agent, r.exit_code, stdout)),
+            outcome: ran.map(|r| {
+                if native {
+                    agent::verdict_outcome(r.exit_code, stdout)
+                } else {
+                    agent::outcome(agent, r.exit_code, stdout)
+                }
+            }),
             exit_code,
             output,
             branch: result.and_then(|r| r.branch.clone()),
@@ -223,6 +237,29 @@ mod tests {
     use super::*;
     use crate::SchemaVersion;
 
+    #[test]
+    fn native_verdict_reports_failure_and_leaves_unreported_usage_unknown() {
+        let mut result = exec(Stage::Run, Some(0));
+        result.native_verdict = Some(
+            serde_json::json!({"is_error": true, "result": "usage limit reached"}).to_string(),
+        );
+        let parsed = TaskResult::of(Agent::Codex, Some(&result), "terminal escape sequences");
+        assert_eq!(parsed.outcome, Some(Outcome::Failed));
+        assert_eq!(parsed.output(), "usage limit reached");
+        assert_eq!(parsed.usage, None);
+        result.native_verdict =
+            Some(serde_json::json!({"is_error": false, "result": "completed"}).to_string());
+        assert_eq!(
+            TaskResult::of(Agent::Codex, Some(&result), "").outcome,
+            Some(Outcome::Succeeded)
+        );
+        result.native_verdict = None;
+        assert_eq!(
+            TaskResult::of(Agent::Codex, Some(&result), "raw").output(),
+            "raw"
+        );
+    }
+
     fn exec(stage: Stage, exit_code: Option<i32>) -> ExecResult {
         ExecResult {
             schema_version: SchemaVersion::CURRENT,
@@ -239,6 +276,9 @@ mod tests {
             unkept: None,
             reach: None,
             transcript: None,
+            native_session: None,
+            native_stopped: false,
+            native_verdict: None,
             handed_back: None,
             wake: None,
             upto: None,

@@ -1,5 +1,3 @@
--- exec-pool check (#1208): the submitter may also queue an agentless command, only as `check` shapes it, under
--- coreutils timeout and with no quota; an agent task keeps 0036's shape (a pi task's check included).
 CREATE OR REPLACE FUNCTION submit_task_shaped(p_spec jsonb, OUT o_task text, OUT o_attempt text,
   OUT o_duplicate boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -37,15 +35,12 @@ BEGIN
     AND jsonb_typeof(p_spec->'idempotency_key') = 'string' AND p_spec->>'idempotency_key' <> ''
     AND jsonb_typeof(src->'repo') = 'string' AND src->>'repo' LIKE 'https://_%'
     AND jsonb_typeof(src->'rev') = 'string' AND src->>'rev' <> '' AND src->>'rev' NOT LIKE '-%'
+    AND cmd->'agent' IN ('"claude"', '"codex"', '"pi"')
     AND jsonb_typeof(cmd->'workdir') = 'string' AND cmd->>'workdir' <> '' AND cmd->>'workdir' NOT LIKE '/%'
     AND cmd->>'workdir' !~ '(^|/)\.\.(/|$)'
+    AND jsonb_array_length(argv) IN (1, 2)
     AND NOT EXISTS (SELECT FROM jsonb_array_elements(argv) a WHERE jsonb_typeof(a) <> 'string')
-    AND ((cmd->'agent' IN ('"claude"', '"codex"', '"pi"') AND jsonb_array_length(argv) IN (1, 2)
-        AND argv->>0 <> '' AND (jsonb_array_length(argv) = 1 OR (argv->>1 <> '' AND argv->>1 NOT LIKE '-%')))
-      OR (cmd->'agent' = '"none"' AND NOT p_spec ? 'quota' AND jsonb_array_length(argv) BETWEEN 4 AND 64
-        AND argv->0 = '"timeout"' AND argv->1 = '"--kill-after=30"'
-        AND CASE WHEN argv->>2 ~ '^[1-9][0-9]{0,4}$' THEN (argv->>2)::int <= 86400 ELSE false END
-        AND argv->>3 <> '' AND src->>'rev' ~ '^[0-9a-f]{40}$'))
+    AND argv->>0 <> '' AND (jsonb_array_length(argv) = 1 OR (argv->>1 <> '' AND argv->>1 NOT LIKE '-%'))
   ) IS NOT TRUE THEN
     RAISE EXCEPTION 'submit_task: not a task exec-pool submit makes' USING ERRCODE = '22023';
   END IF;
@@ -118,9 +113,6 @@ BEGIN
     VALUES (o_task, o_attempt, 0, NULL, 'queued', 'submit', 0, 0);
   o_duplicate := false;
 END $$;
-
--- 0035's agent checks, and for an agentless task the capabilities against the slots seen in the same 4 days, which a
--- host off over a weekend still is
 CREATE OR REPLACE FUNCTION submit_task(p_spec jsonb, OUT o_task text, OUT o_attempt text, OUT o_duplicate boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
@@ -156,14 +148,6 @@ BEGIN
       coalesce(missing, (SELECT string_agg(w, ' and ' ORDER BY w) FROM jsonb_array_elements_text(wanted) w)
         || ' together'), agent, coalesce(offered, 'nothing') USING ERRCODE = 'XP412';
   END IF;
-  IF agent = 'none' AND jsonb_array_length(wanted) > 0 AND NOT EXISTS (
-    SELECT FROM slots WHERE agents ? 'none' AND capabilities @> wanted AND seen_at > seen_since
-  ) THEN
-    RAISE EXCEPTION 'no slot seen in the last 4 days offers capability % to an agentless task, so nothing would claim it',
-      (SELECT string_agg(w, ' and ' ORDER BY w) FROM jsonb_array_elements_text(wanted) w) USING ERRCODE = 'XP412';
-  END IF;
   SELECT s.o_task, s.o_attempt, s.o_duplicate INTO o_task, o_attempt, o_duplicate FROM submit_task_shaped(p_spec) s;
 END $$;
-
--- additive: a binary at 9 to 36 submits no agentless task, and its own submissions keep their shape
-INSERT INTO schema_migrations (version, floor) VALUES (37, 9);
+DELETE FROM schema_migrations WHERE version = 39;
