@@ -32,3 +32,6 @@ goals.md tools/perf-metrics/gate-tests.sh
 goals.md tools/web/web.sh
 # written beside the shard flake when devenv.nix flakeShow runs it
 scripts/flake-show-shard.nix ./shard.json
+# The asus pi-lane key, a sops file only the owner can create (#1211); drop this line in the commit that adds it
+hosts/asus-b460m/configuration.nix ../../secrets/claude/llm-gateway-pi-lane.yaml
+docs/pi.md secrets/claude/llm-gateway-pi-lane.yaml

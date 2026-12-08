@@ -53,8 +53,9 @@ Verified on the pinned 1.1.0 build:
     `homelabProvider`). It holds the provider
     keys and fails over across free tiers itself. Pi authenticates with the
     project key `llm_gateway_pi_key` (`secrets/claude/llm-gateway.yaml`, every
-    pi host, declared in `modules/core/sops.nix`; on a pool runner offering `pi` without
-    `sam.profile.pi`, root-only for its egress proxy, in `modules/homelab/exec-pool-runner.nix`), read per request via
+    pi host, declared in `modules/core/sops.nix`; a pool runner offering `pi` without
+    `sam.profile.pi` declares `sam.workers.piGatewayKey` instead, root 0400 for its egress proxy, in
+    `modules/homelab/exec-pool-runner.nix`, the Pi key unless the host names another), read per request via
     `apiKey: "!cat /run/secrets/llm_gateway_pi_key"`.
 
 ## Credentials
@@ -66,6 +67,37 @@ is the only path to cloud models. It holds the Gemini, Workers AI, Groq and Cere
 WebUI and factum. Pi authenticates with its project key `llm_gateway_pi_key`
 (above). Adding or rotating a provider key is a gateway change: edit that
 SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
+
+The pool's Pi slots on asus (the Pi lane, #1209) sign with another project,
+`pi-lane`: `sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"` and
+`sam.workers.piGatewayKeyFile`, its own sops file, in
+`hosts/asus-b460m/configuration.nix`. asus's runner
+(`modules/homelab/exec-pool-runner.nix`) declares that key from that file and
+never the Pi key; a host with another key than the Pi key read from a file named
+`llm-gateway.yaml` (the Pi key's in `secrets/claude/`, the gateway's in
+`secrets/homelab/`) fails evaluation, since a recipient of a file decrypts every key in it.
+`modules/homelab/llm-gateway-pi-lane.toml` is the project: `priority = "batch"`,
+`tiers = [3]`, `models = ["local"]`, so the gateway, not the prompt, keeps the
+lane on tier-3 models of Ollama-kind providers (`local`). `batch` only holds a
+project out of a daily quota's interactive reserve, and tier-3 models have no
+daily quota: it does not queue the lane behind interactive callers on a
+provider's slot. `llm-gateway.nix` asserts the three values
+(`modules/homelab/llm-gateway-pi-lane.nix`, seeded by the `llm-gateway-pi-lane`
+check) and appends the project to the gateway's config only with
+`homelab.llmGateway.piLane.enable` (default off): a project without a key
+stops the gateway. The owner step (#1211), in one commit: a `pi-lane` entry in
+the project-keys secret (`secrets/homelab/llm-gateway.yaml`), the same key as
+`llm_gateway_pi_lane_key` in a new `secrets/claude/llm-gateway-pi-lane.yaml`
+encrypted to the personal key and asus alone, its `.sops.yaml` rule before the
+`claude/` catch-all and its CLAUDE.md table row, its lines (the reason and both
+entries) dropped from `scripts/path-pointers.allow`, an `AWAITING` entry for the
+file and asus in `scripts/test-ssh-known-hosts.py` unless asus's pool is turned
+on in the same commit (until then asus declares nothing from it), and `homelab.llmGateway.piLane.enable = true` on
+acer. One commit, because the switch without the key and the key without the
+switch both stop acer's gateway. acer is deployed before asus; then a
+`homelab/auto` request with the lane key must be refused and a `homelab/local`
+one answered by a tier-3 provider. Until the file exists asus's build with its
+pool on fails.
 
 `secrets/claude/llm-cloud.yaml` now holds only factum's keys: its direct
 benchmark arms and `llm_gateway_factum_key`. It is encrypted to the personal key
@@ -213,8 +245,8 @@ its files named, no secrets, no guards, no host access.
 exec-pool submit --agent pi --requires host-asus-b460m --check <Verification> --rounds <Budget> ...
 ```
 
-`--requires host-asus-b460m` exists today; `--check` and `--rounds` (pi-offload's loop on `homelab/local`) are
-[#1213](https://github.com/sammasak/nixos-config/issues/1213). The slot pushes `pool/<task>` through acer's GitHub
+`--requires host-asus-b460m`, `--check` and `--rounds` (pi-offload's loop on `homelab/local`,
+[#1213](https://github.com/sammasak/nixos-config/issues/1213)) are merged. The slot pushes `pool/<task>` through acer's GitHub
 sidecar; acer, which has a `gh` login, opens the draft PR, and an independent hosted reviewer grades its head.
 
 **Routing and escalation.** An `agent:pi-ready` issue goes to Pi first. A 429, two failed check runs or `invalid`
@@ -227,8 +259,10 @@ Codex. Nothing re-runs on another model by itself.
 **Sharing the GPU with Paddock.** The lane's model calls reach Paddock through acer's gateway; the slots get no GPU.
 Lane slots follow Paddock's batch (`homelab.paddock.maxBatch`, [#1193](https://github.com/sammasak/nixos-config/issues/1193);
 one slot until then), and the `pi-lane` gateway project runs at `batch` priority, tier 3, model `local` only
-([#1211](https://github.com/sammasak/nixos-config/issues/1211)), so it yields to interactive callers. Yield order:
-the gaming boot (runner and Paddock off), then interactive gateway callers, then the lane.
+([#1211](https://github.com/sammasak/nixos-config/issues/1211)). `batch` does not queue the lane behind interactive
+callers on Paddock's one sequence (see Credentials); until the gateway does, the lane and interactive callers share
+Paddock first come, first served. The gaming boot stops the runner and Paddock.
 
-**State.** Not live. asus's runner is PR [#1221](https://github.com/sammasak/nixos-config/pull/1221) (staged off until
-the owner makes asus a sops recipient); #1193, #1211, #1213 and devenv-platform#178 are open.
+**State.** Not live. asus's runner ([#1221](https://github.com/sammasak/nixos-config/pull/1221)) and a pi task's
+`--check`/`--rounds` (#1246, #1213) are merged; the runner is staged off until the owner makes asus a recipient of `secrets/homelab/exec-pool-runner.yaml` and of the `pi-lane` key file (never of `secrets/claude/llm-gateway.yaml`, which holds the Pi key).
+The `pi-lane` project and its key (#1211) wait on the owner's key commit; #1193 and devenv-platform#178 are open.
