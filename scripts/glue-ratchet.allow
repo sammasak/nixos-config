@@ -1,1 +1,0 @@
-pkgs/exec-pool/codex_state.py	python	558	#972	Retire when a supported Codex native-state export/import API replaces the bounded SQLite and archive validator with equivalent identity and recovery checks
