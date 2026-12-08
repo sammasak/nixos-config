@@ -636,10 +636,10 @@ impl Runner {
             .and_then(|r| {
                 let agent = manifest.task.command.agent;
                 if manifest.session.is_some() {
-                    limit::hit(Agent::Claude, stdout, &r.stderr_tail)
+                    limit::hit(Agent::Claude, stdout, r.agent_stderr())
                         .map(|h| limit::Hit { agent, ..h })
                 } else {
-                    limit::hit(agent, stdout, &r.stderr_tail)
+                    limit::hit(agent, stdout, r.agent_stderr())
                 }
             })?;
         let until = self.record_limit(&hit);
@@ -3613,6 +3613,9 @@ fn exec(slot: &str) -> Result<(), String> {
     };
     if let (true, Some(steps)) = (runs, steps) {
         let prepared = guest.steps(steps, (timeout, t), (&out, &err), &mut result, &mut never);
+        if dock.is_none() && result.stage == Stage::Run {
+            result.run_stderr_tail = Some(tail(&read_capture(&dir.join("stderr"))));
+        }
         if let (None, true, Some(check)) = (&dock, prepared, &manifest.task.command.check) {
             hand_off(
                 (&manifest, &ws, &guest, check),
@@ -3628,6 +3631,9 @@ fn exec(slot: &str) -> Result<(), String> {
                 ((timeout, t), &dir, &out, &err),
                 &mut result,
             );
+            if result.stage == Stage::Run {
+                result.run_stderr_tail = Some(tail(&read_capture(&dir.join("stderr"))));
+            }
         }
         // whatever the run's end: a push may have landed before it failed
         if result.stage == Stage::Run && agentic {

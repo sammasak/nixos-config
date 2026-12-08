@@ -612,7 +612,7 @@ pub fn decide_turn(
     if r.timed_out {
         return TurnSettle::Park(ParkReason::TurnTimeout);
     }
-    if limit::hit(Agent::Claude, stdout, &r.stderr_tail).is_some() {
+    if limit::hit(Agent::Claude, stdout, r.agent_stderr()).is_some() {
         return TurnSettle::Park(ParkReason::TurnEnd);
     }
     match agent::verdict_outcome(r.exit_code, stdout) {
@@ -802,6 +802,10 @@ pub struct ExecResult {
     pub container_active: bool,
     pub stdout_tail: String,
     pub stderr_tail: String,
+    /// The end of stderr when the agent's own step returned, before the hand-off, park and hand-back steps wrote to
+    /// it: what [`ExecResult::agent_stderr`] reads a provider limit from. `None` from a helper before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_stderr_tail: Option<String>,
     pub prepare_ms: u64,
     pub run_ms: u64,
 }
@@ -815,6 +819,12 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl ExecResult {
+    /// The agent's own stderr tail: [`Self::run_stderr_tail`], else the whole run's.
+    #[must_use]
+    pub fn agent_stderr(&self) -> &str {
+        self.run_stderr_tail.as_deref().unwrap_or(&self.stderr_tail)
+    }
+
     /// The result of `m`'s run before its first step: in preparing, nothing exited yet.
     #[must_use]
     pub fn begun(m: &Manifest) -> Self {
@@ -845,6 +855,7 @@ impl ExecResult {
             container_active: true,
             stdout_tail: String::new(),
             stderr_tail: String::new(),
+            run_stderr_tail: None,
             prepare_ms: 0,
             run_ms: 0,
         }
@@ -914,7 +925,7 @@ pub fn decide(
     if r.timed_out || !r.container_active {
         return Settle::NeedsReview;
     }
-    match agent::outcome(agent, r.exit_code, stdout, &r.stderr_tail) {
+    match agent::outcome(agent, r.exit_code, stdout, r.agent_stderr()) {
         Outcome::Succeeded => Settle::Succeeded,
         Outcome::Failed => Settle::Failed,
         Outcome::NeedsReview => Settle::NeedsReview,
@@ -1313,6 +1324,7 @@ mod tests {
             container_active: true,
             stdout_tail: String::new(),
             stderr_tail: String::new(),
+            run_stderr_tail: None,
             prepare_ms: 1,
             run_ms: 1,
         }

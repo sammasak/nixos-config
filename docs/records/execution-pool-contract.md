@@ -153,7 +153,8 @@ shape cannot be told from the CLI's:
   `retry-after`, else 5 minutes on; or an `Error: 429 …` among the last five of stdout, which resets 5 minutes on
   whatever it names. A pi-offload run (a pi task's check) is read the same way: a limit fails it whatever its verdict.
 
-A reset is kept between one minute and eight days on. A one-shot run that met one is `failed` (one stopped at its
+"stderr" here is the agent step's own, as it stood when that step returned (`ExecResult::run_stderr_tail`), before the
+helper's hand-off, park and hand-back steps add their lines. A reset is kept between one minute and eight days on. A one-shot run that met one is `failed` (one stopped at its
 time limit or whose guest went away is still `needs_review`, and its result's `outcome` says so too, whatever the
 agent printed); a session turn that ended on one parks `waiting_until` the reset with a timer row naming the agent
 and the time, not the line. When a run settled `failed` or parked `waiting_until` for its limit, that slot's runner

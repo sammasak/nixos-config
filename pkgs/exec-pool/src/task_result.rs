@@ -202,7 +202,7 @@ impl TaskResult {
                 } else if native {
                     agent::verdict_outcome(r.exit_code, stdout)
                 } else {
-                    agent::outcome(agent, r.exit_code, stdout, &r.stderr_tail)
+                    agent::outcome(agent, r.exit_code, stdout, r.agent_stderr())
                 }
             }),
             exit_code,
@@ -291,6 +291,7 @@ mod tests {
             container_active: true,
             stdout_tail: String::new(),
             stderr_tail: String::new(),
+            run_stderr_tail: None,
             prepare_ms: 1,
             run_ms: 1,
         }
@@ -494,5 +495,32 @@ mod tests {
             Some("You've hit your usage limit. Try again at 3:04 PM.".to_owned())
         );
         assert_eq!(crate::limit::hit(Agent::Claude, prose, ""), None);
+    }
+
+    #[test]
+    fn a_limit_is_read_from_the_agents_own_stderr_not_the_hand_backs_after_it() {
+        let after = "exec-pool-exec: pushing\nTo github.com:o/r.git\n * [new branch]\nok\nls-remote\ndone\n";
+        let r = ExecResult {
+            stderr_tail: format!("ERROR: You've hit your usage limit.\n{after}"),
+            run_stderr_tail: Some("ERROR: You've hit your usage limit.\n".to_owned()),
+            ..exec(Stage::Run, Some(0))
+        };
+        assert_eq!(
+            (
+                crate::runner::decide("t1.a", 1, Agent::Codex, Some(&r), "done"),
+                TaskResult::of(Agent::Codex, Some(&r), "done").outcome
+            ),
+            (crate::Settle::Failed, Some(Outcome::Failed)),
+            "the hand-back's lines pushed the limit out of the whole run's tail"
+        );
+        let older = ExecResult {
+            run_stderr_tail: None,
+            ..r
+        };
+        assert_eq!(
+            crate::runner::decide("t1.a", 1, Agent::Codex, Some(&older), "done"),
+            crate::Settle::Succeeded,
+            "a helper before the field: the whole run's tail, as before"
+        );
     }
 }
