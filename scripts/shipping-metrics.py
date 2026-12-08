@@ -65,9 +65,10 @@ METRICS = {
 LABELS = ["needs-live", "needs-decision", "blocked", "approved", "ready-for-agent"]
 QUEUE_LABELS = {"approved", "needs-live", "blocked", "needs-decision"}
 GRADE = re.compile(r"Grade:\s*(\d+)\s*/\s*10")
-HEAD_GRADE = re.compile(r"^\s*Grade:\s*(\d+)/10 \(head ([0-9a-fA-F]{40})\)", re.M)
+HEAD_GRADE = re.compile(r"^[ \t]*Grade:[ \t]*(10|[0-9])/10 \(head ([0-9a-fA-F]{40})\)[ \t]*$", re.M)
 EVIDENCE_LINE = re.compile(r"(check|head|parity|closes):\s*(.*)")
-CHECK = re.compile(r"\S.*?\s+rc=(-?\d+)\s+seconds=-?\d+")
+CHECK = re.compile(r"\S.*?\s+rc=(-?[0-9]+)\s+seconds=[0-9]+")
+EVIDENCE_VALUE = {"parity": re.compile(r"same|n/a|moved(\s+\S+)+"), "closes": re.compile(r"none|#0*[1-9][0-9]*")}
 OPEN_BUDGET = 40
 LOKI_DAYS = 14  # how far back a host's last good deploy is looked for; Loki keeps the platform stream 720 h
 DEADLINE = time.monotonic() + 240  # the unit's TimeoutStartSec is above this; a slow API ends a run, not the timer
@@ -310,16 +311,20 @@ def reviews(gh, out, merged, want, grade):
 
 
 def evidence(body, head):
-    """A PR body's pool-evidence block read as the shipper reads it (pkgs/exec-pool/src/ship/evidence.rs): none (no
-    closed block), invalid (more than one, a line that is not a known key, a malformed check or none), stale (its head is
-    not the PR head), red (a check rc not 0), green."""
+    """A PR body's pool-evidence block read as the shipper reads it (pkgs/exec-pool/src/ship/evidence.rs), less what needs
+    the diff (a missing parity line passes, as for a docs-only change; the closes issue and parity hosts are not
+    matched): none (no closed block), invalid (more than one, an unknown or repeated key, no closes line, a malformed
+    value, no check), stale (its head is not the PR head), red (a check rc not 0), green."""
     lines = [line.strip() for line in (body or "").splitlines()]
     starts = [i for i, line in enumerate(lines) if line == "```pool-evidence" and "```" in lines[i + 1:]]
     if not starts:
         return "none"
     fields = [EVIDENCE_LINE.fullmatch(line) for line in lines[starts[0] + 1:lines.index("```", starts[0] + 1)] if line]
+    keys = [f.group(1) for f in fields if f]
     checks = [CHECK.fullmatch(f.group(2)) for f in fields if f and f.group(1) == "check"]
-    if len(starts) > 1 or not all(fields) or not checks or not all(checks):
+    if (len(starts) > 1 or not all(fields) or not checks or not all(checks) or "closes" not in keys
+            or any(keys.count(k) > 1 for k in ("head", "parity", "closes"))
+            or not all(EVIDENCE_VALUE[f.group(1)].fullmatch(f.group(2)) for f in fields if f.group(1) in EVIDENCE_VALUE)):
         return "invalid"
     if [f.group(2) for f in fields if f.group(1) == "head"] != [head]:
         return "stale"
@@ -327,9 +332,9 @@ def evidence(body, head):
 
 
 def open_prs(gh, out, owner, parked, grade, now):
-    """Each open PR of the owner's repos but the parked ones, two calls each (the pull, for its head and mergeable, and
+    """Each open PR of the owner's repos but the parked and archived ones, two calls each (the pull, for its head and mergeable, and
     its first 100 comments), for at most OPEN_BUDGET seconds; a PR whose calls fail, or past the budget, is unread."""
-    items, _ = gh.search("issues", f"user:{owner} is:pr is:open")
+    items, _ = gh.search("issues", f"user:{owner} is:pr is:open archived:false")
     stop, unread = time.monotonic() + OPEN_BUDGET, 0
     for it in (it for it in items if repo_of(it) not in parked):
         path = it["repository_url"].split("/repos/", 1)[1]
@@ -338,7 +343,7 @@ def open_prs(gh, out, owner, parked, grade, now):
                 raise TimeoutError("open_prs budget spent")
             pull = gh.get(f"/repos/{path}/pulls/{it['number']}")
             comments = gh.get(f"/repos/{path}/issues/{it['number']}/comments", per_page=100)
-        except (urllib.error.HTTPError, TimeoutError) as e:
+        except (OSError, ValueError) as e:
             print(f"shipping-metrics: open PR {path}#{it['number']} unread: {e!r}", file=sys.stderr)
             unread += 1
             continue

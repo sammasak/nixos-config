@@ -829,7 +829,7 @@
       "id": 25,
       "type": "table",
       "title": "Open PRs: review at the head, latest grade, mergeable, evidence",
-      "description": "Every open PR of the owner's repos but the parked ones, oldest first. review: passed (a `Grade: N/10 (head <40 hex>)` comment naming its current head at or over the policy's pass grade), findings (under it), stale (grades name earlier heads only), unreviewed. evidence: its pool-evidence block read as the shipper reads it (green: every check rc=0 at this head, red: one is not, invalid: a block the shipper would refuse, stale: another head, none: no block). mergeable as GitHub last computed it.",
+      "description": "Every open PR of the owner's repos but the parked and archived ones, oldest first. review: passed (a whole comment line `Grade: N/10 (head <40 hex>)` naming its current head at or over the policy's pass grade), findings (under it), stale (grades name earlier heads only), unreviewed. evidence: its pool-evidence block as the shipper reads it, less the checks that need the diff (green: every check rc=0 at this head, red: one is not, invalid: a block the shipper refuses for its shape, stale: another head, none: no block). mergeable as GitHub last computed it.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

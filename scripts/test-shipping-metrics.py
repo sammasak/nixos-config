@@ -74,27 +74,37 @@ def block(*lines, fence="```pool-evidence"):
 
 
 H = "a" * 40
-SHAPES = [("", "none"), (None, "none"), ("```pool-evidence\nhead: " + H + "\ncheck: x rc=0 seconds=1\n", "none"),
-          (block(f"head: {H}", "parity: n/a"), "invalid"),
-          (block(f"head: {H}", "check: x rc=0 s=1"), "invalid"),
-          (block(f"head: {H}", "check: x rc=0 seconds=1", "note: hi"), "invalid"),
-          (block(f"head: {'b' * 40}", "check: x rc=0 seconds=1") + "\n" + block(f"head: {H}", "check: x rc=0 seconds=1"), "invalid"),
-          (block(f"head: {H[:12]}", "check: x rc=0 seconds=1"), "stale"),
-          (block(f"head: {H}", "check: x rc=0 seconds=1", "check: y rc=1 seconds=2"), "red"),
-          (block(f"head: {H}", "check: x y z rc=0 seconds=1", "parity: same", "closes: none").replace("\n", "\r\n"), "green")]
+C = "closes: none"
+SHAPES = [("", "none"), (None, "none"), ("```pool-evidence\nhead: " + H + "\ncheck: x rc=0 seconds=1\n" + C + "\n", "none"),
+          (block(f"head: {H}", "parity: n/a", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 s=1", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", C, "note: hi"), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1"), "invalid"),
+          (block(f"head: {H}", f"head: {H}", "check: x rc=0 seconds=1", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", "parity: maybe", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=-1", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=\u0660 seconds=1", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", "closes: #0"), "invalid"),
+          (block(f"head: {'b' * 40}", "check: x rc=0 seconds=1", C) + "\n" + block(f"head: {H}", "check: x rc=0 seconds=1", C), "invalid"),
+          (block(f"head: {H[:12]}", "check: x rc=0 seconds=1", C), "stale"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", "check: y rc=1 seconds=2", C), "red"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", "closes: #1226"), "green"),
+          (block(f"head: {H}", "check: x y z rc=0 seconds=1", "parity: moved lenovo black-pi", C).replace("\n", "\r\n"), "green")]
 check([sm.evidence(b, H) for b, _ in SHAPES] == [want for _, want in SHAPES],
-      "seeded: evidence as the shipper reads it: none without a closed block; invalid for a block with no check, a malformed "
-      "check, an unknown key or a second block; stale for another head; red on any rc but 0; green with CRLF lines "
+      "seeded: evidence as the shipper reads it: none without a closed block; invalid for no check, a malformed check, an "
+      "unknown or repeated key, a bad parity, negative seconds, a non-ASCII digit, no or a bad closes, a second block; stale "
+      "for another head; red on any rc but 0; green with or without parity and with CRLF lines "
       f"{[sm.evidence(b, H) for b, _ in SHAPES]}")
 check([[m.groups() for m in [sm.HEAD_GRADE.search(t)] if m] for t in
-       (f"Grade: 9/10 (head {H})", "Grade: 9/10 (head abcdef0)", "Grade: 9/10", f"x\n  Grade: 4/10 (head {H.upper()})")]
-      == [[("9", H)], [], [], [("4", H.upper())]],
-      "seeded: a grade counts only as `Grade: N/10 (head <40 hex>)` at the start of a line, the reviewer's shape")
-HEAD40, HEAD41, HEAD42, HEAD43 = ("4" * 40, "41" + "1" * 38, "42" + "2" * 38, "43" + "3" * 38)
+       (f"Grade: 9/10 (head {H})", "Grade: 9/10 (head abcdef0)", "Grade: 9/10", f"x\n  Grade: 4/10 (head {H.upper()})",
+        f"Grade: 99/10 (head {H})", f"Grade: 9/10 (head {H}) but", f"quoted Grade: 9/10 (head {H})")]
+      == [[("9", H)], [], [], [("4", H.upper())], [], [], []],
+      "seeded: a grade counts only as a whole line `Grade: N/10 (head <40 hex>)` with N 0 to 10, the reviewer's shape")
+HEAD40, HEAD41, HEAD42, HEAD43 = ("4a" * 20, "41" + "1" * 38, "42" + "2" * 38, "43" + "3" * 38)
 OLD = "0" * 40
-EVIDENCE_GREEN = f"```pool-evidence\nhead: {HEAD40}\ncheck: nix build .#x rc=0 seconds=9\nparity: n/a\n```"
-EVIDENCE_RED = f"```pool-evidence\nhead: {HEAD41}\ncheck: nix build .#x rc=0 seconds=9\ncheck: test rc=10 seconds=1\n```"
-OPEN_PRS = {40: (HEAD40, True, EVIDENCE_GREEN, [f"Grade: 9/10 (head {HEAD40})\n\nok"]),
+EVIDENCE_GREEN = f"```pool-evidence\nhead: {HEAD40}\ncheck: nix build .#x rc=0 seconds=9\nparity: n/a\ncloses: #1226\n```"
+EVIDENCE_RED = f"```pool-evidence\nhead: {HEAD41}\ncheck: nix build .#x rc=0 seconds=9\ncheck: test rc=10 seconds=1\ncloses: none\n```"
+OPEN_PRS = {40: (HEAD40, True, EVIDENCE_GREEN, [f"Grade: 9/10 (head {HEAD40.upper()})\n\nok"]),
             41: (HEAD41, False, EVIDENCE_RED, [f"Grade: 9/10 (head {OLD})", f"Grade: 4/10 (head {HEAD41})"]),
             42: (HEAD42, True, EVIDENCE_GREEN, ["looks fine", f"Grade: 8/10 (head {OLD})", "Grade: 9/10 (head 4222222)"]),
             43: (HEAD43, None, "no block", []),
@@ -174,7 +184,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             # a closed escape issue (8) is left out by the query's is:open
             items = ([issue("nixos-config", 9, 2, ["escape"])] + ([] if "is:open" in s else [issue("nixos-config", 8, 3, ["escape"])])
                      if "label:escape" in s else [issue("nixos-config", n, 2 * n - 70) for n in OPEN_PRS] + [issue(parked, 45, 1)]
-                     if "is:pr is:open" in s
+                     + ([] if "archived:false" in s else [issue("old", 46, 1)]) if "is:pr is:open" in s
                      else OPEN if "is:open" in s else PRS if "is:merged" in s else [])
             body = {"total_count": len(items) if items else (7 if "created:" in s else 4), "items": items}
         elif u.path == "/search/commits":
@@ -413,8 +423,15 @@ with tempfile.TemporaryDirectory() as tmp:
         ('shipping_pr_open_age_hours{evidence="stale",grade="8",mergeable="true",pr="42",repo="nixos-config",review="stale"}', 14),
         ('shipping_pr_open_age_hours{evidence="none",grade="",mergeable="unknown",pr="43",repo="nixos-config",review="unreviewed"}', 16)]),
           f"an open PR: its review at the current head, latest grade, mergeable and evidence against its head {prs_open}")
-    check(m.get("shipping_prs_open_unread") == 1 and not any('pr="44"' in k or 'pr="45"' in k for k in m),
-          "an open PR whose pull fails is unread, the others still written; a parked repo's PR is not read")
+    check(m.get("shipping_prs_open_unread") == 1 and not any(f'pr="{n}"' in k for n in (44, 45, 46) for k in m),
+          "an open PR whose pull fails is unread, the others still written; a parked or archived repo's PR is not read")
+    budget, sm.OPEN_BUDGET = sm.OPEN_BUDGET, -1
+    with contextlib.redirect_stderr(io.StringIO()):
+        _, spent = run(out)
+    sm.OPEN_BUDGET = budget
+    check(spent.get("shipping_prs_open_unread") == 5 and not any(k.startswith("shipping_pr_open_age_hours") for k in spent)
+          and spent.get('shipping_collector_section_failed{section="open_prs"}') == 0,
+          "past the open_prs budget every open PR is counted unread and the section still succeeds")
     check(m.get('shipping_deploy_rollbacks{window="24h"}') == 2, "a rolled-back deploy is counted")
     check(m.get('shipping_deploy_rollbacks_open{host="acer-swift",node="acer-swift",window="24h"}') == 1
           and m.get('shipping_deploy_rollbacks_open{host="lenovo",node="lenovo-21CB001PMX",window="24h"}') == 0,
