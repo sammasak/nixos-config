@@ -16,6 +16,10 @@ name = "exec-pool-runner"
 path = "src/runner_main.rs"
 
 [[bin]]
+name = "exec-pool-slot-probe"
+path = "src/slot_probe_main.rs"
+
+[[bin]]
 name = "pool-wait"
 path = "src/pool_wait.rs"
 

@@ -605,17 +605,6 @@ let
         default = false;
         description = "Read-only query access to black-pi's Prometheus, Alertmanager and Loki through the host's proxy, which holds the routes to sam.fleet.listeners.{prometheus,alertmanager,loki}; this host must be in each one's `from`.";
       };
-      headlessAgents = mkOption {
-        type = types.listOf (
-          types.enum [
-            "claude"
-            "codex"
-            "pi"
-          ]
-        );
-        default = [ ];
-        description = "Agents something other than the session surface starts in the instance, beside `agent`: each gets the egress route an instance with that `agent` does, and no session.";
-      };
       telemetry = mkOption {
         type = types.bool;
         default = profile.nativeOtel;

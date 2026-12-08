@@ -118,6 +118,12 @@ and prompts stay in the log line, never in a label. Each slot's exec helper coun
 `prepare failed at <step> (exit N):` and its stderr tail, so `exec-pool result` shows why. When the render fails for any reason it prints only `exec_pool_queue_up 0`
 and exits non-zero; the collector installs stdout whatever the exit code, so a missing source reads as absent, not as
 zero traffic or as the last good counts.
+Every 5 minutes on each host with slots, `exec-pool-slot-probe` writes `exec_pool_slot_probe_ok{slot,check}` (1 passed,
+0 failed) for each running, booted slot, from inside it as its user and with no model call: `dns` (github.com resolves),
+`model` (a claude slot's model proxy lists models), `github` (the GitHub proxy serves a listed repository's refs) and
+`run` (the probe ran and reported within 75 s, or 0 for a running slot whose manager does not answer); the file is
+published whole or not at all, and a failed write exits 0 and leaves the file to age; alerts ExecPoolSlotProbeFailed
+and ExecPoolSlotProbeStale (#1230).
 
 On acer (`modules/homelab/exec-pool.nix`): database and role `exec_pool` in the host's one PostgreSQL server
 (`modules/homelab/postgresql.nix`, which Authentik's database shares), peer over `/run/postgresql` alone; `exec-pool-migrate.service` runs `migrate` at start, and the minutely
@@ -143,13 +149,13 @@ timeout_secs }` on the task (rounds 1 to 8, default 3; seconds 1 to 3600, defaul
 `agent::argv` then runs `pi-offload --class other --via exec-pool --repo . --model homelab/local --rounds N
 --check-timeout S --check CMD --task PROMPT` (with `--project WORKDIR` when the workdir is not `.`) instead of `pi -p`,
 the prompt behind `agent::PI_CHECK_PREFIX`: Pi works in pi-offload's own worktree and does not commit or push.
-pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task); then the helper takes its JSON line, which must be the last line of a stdout the
+pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task: `runner::StepsError::NotPassed`); then the helper takes its JSON line, which must be the last line of a stdout the
 capture holds whole (`agent::offload`), and runs `Manifest::hand_off` in the guest, each step within 120 s: `git apply
 --index` of its patch (only `<HOME>/.cache/pi-offload/<run>/change.patch`), a commit on `pool/<task id>` with a `Why:`
 line, and a push of that branch. A failure of any of them fails the task. The result keeps the verdict in
 `results.offload` (`status`, `rounds`, `pi_tokens`, `served_models`, `models`, `summary`, and for a task that did not
 succeed `reason`: a rate limit when its summary holds the number 429, a failure after its last round or before it, an
-empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). A failed run is never retried on the lane
+empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). The slot's run timeout (`homelab.execPool.timeoutSecs`, 1800 s by default) bounds pi-offload's whole loop, rounds and check runs included; a run it stops, a cancelled one or one stopped by a drain has its reason say so (`agent::RunEnd`). A failed run is never retried on the lane
 (`max_attempts` is 1); routing it elsewhere is the submitter's. pi-offload (`pkgs/pi-offload`, devenv-platform's
 script, shellchecked at build) is in the guest of every slot offering `pi`, which an assertion in
 `modules/workers/execution-pool.nix` holds.
@@ -291,7 +297,7 @@ bound for a branch. It is the one ref the pool overwrites (`+`), and only that s
 receive-pack for a listed repository whole, so it limits no ref. The helper marks the dock busy before making it, so
 whatever stops it before the close leaves the runner to quarantine the slot rather than reset and reuse it. Known
 limits: a guest process outside the step units would keep running in the dock past the turn (none is started);
-Codex and Pi run no sessions yet; a needs_review session sent a message before its kept dock was pushed resumes
+Pi runs no sessions; Codex's source support and rollout gates are described below. A needs_review session sent a message before its kept dock was pushed resumes
 without that work, and nothing retries a kept dock's push after the park's 30 minutes (an operator pushes it); a
 session whose transcript outgrows 32 MiB goes to review at every park; a branch pushed by someone else after the park
 is not merged in at the resume (the checkout is the park's, so the agent's next push is refused until it merges); an
@@ -301,6 +307,69 @@ checkpoint and sends the turn to review (no work lost, nothing replayed); this b
 and drops their `hosts`. The result's `reach` (#1079) is additive the same way for a newer runner, but a runner rolled
 back across it cannot parse a result a newer helper wrote: drain the session slots first, or expect turns in flight
 to go to `needs_review`, settled by `exec-pool cancel ID` or a new `exec-pool send`.
+
+**Codex persistence foundation** (#971): migration 0037 adds `codex_states` beside the
+Claude transcripts. Its bounded payload and canonical native session UUID are written in the same transaction as
+the park, result and inbox consumption. The native UUID is separate from the pool UUID, immutable for that task,
+and unique across tasks. Format 1 is pinned to Codex 0.162.1; final attempts remove their state. A later Codex turn
+without valid prior state goes to `needs_review`, allowing other queued tasks to be claimed. Only the live lease's
+park transition can publish state; runners cannot write a parked archive directly. Old runner connections cannot
+see Codex sessions through the attempts row policy, and a database trigger also requires native-state protocol 1
+on a Codex session claim. New runner transactions set that protocol locally. The migration keeps floor 9 for
+existing Claude sessions and one-shot tasks.
+
+Migration 0038 admits `start --agent codex --model MODEL` alongside Claude through the existing session function,
+and only with the `codex-sessions` capability, which `exec-pool start --agent codex` adds. Only the slots of a host with
+`homelab.execPool.codexSessions` offer it, so a Codex session is refused while no such slot was seen in the last 4
+days and is claimed only by one; no host sets it, so none takes a Codex session until a host opts in. One-shot Codex
+tasks are unaffected. The protocol fence still rejects old runners. The adapter uses the existing Herdr turn, dock, snapshot and park paths. Codex gets
+a dedicated native home at `/session/cur/home/.exec-pool-codex`; its absolute guest path stays fixed when a task
+moves slots. The installed `exec-pool-codex-state` helper checks identity, bounded transcripts and child transcripts,
+and restores only the allowlisted native state. The Python validator has a measured 558-statement glue exception under #972,
+retired when a supported native export/import API provides equivalent identity, bounded-state and recovery checks. Each fresh or restored native home receives a private config that
+trusts only `/session/cur/work`; it is reconstructed rather than transported. Credentials stay with the existing
+host egress proxy. The `turn codex` attach uses the existing SSH/dtach wrapper with Codex's process identity, while
+plain `turn` keeps Claude's identity, so Herdr selects the correct agent integration.
+
+A native checkpoint requires an offline state directory, rather than a harness-specific durable-shutdown receipt.
+The runner atomically moves the native home outside the guest's `/session` bind before stopping the guest. This
+prevents a subsequent guest start from reopening that home by pathname. It then verifies the guest inactive and
+its entire cgroup empty, so existing handles have no surviving guest writer. Retention and stop are both attempted
+even after an interrupted exit or uncertain prompt delivery; a failure quarantines the dock without runner reset
+or restart. A retained or unreadable dock marker is checked before reset, including when the guest is stopped.
+
+For a completed turn with a verified native identity, the helper exports the isolated home with `--writers-stopped`.
+This declares the offline boundary; it does not assert that Codex acknowledged every durable write. SQLite backup,
+WAL framing and checksums, identity, rollout lineage, bounded directory traversal and transfer, and archive hashes
+validate the captured state. Incomplete or recycled WAL tails are conservatively retained for review. Codex 0.162.1 can
+report normal shutdown despite a persistence error, so actual restore/resume behavior is the acceptance criterion:
+in an nspawn guest through Herdr, a follow-up must retain the conversation, exact native ID and checkout after
+parking and movement. Failed native state validation or restore goes visibly to review, never a fresh conversation.
+SQLite connections also bound SQL values and execution work. The thread index must be an ordinary table; its
+rows are validated incrementally with a file-count ceiling, so a small database cannot expand a recursive view
+into unbounded host-side results. Exceeding these limits requires review.
+
+The archive handoff keeps a private attempt-and-epoch body until the queue confirms the atomic park. Unknown or
+rejected commits retain it for recovery. Once the private archive is written and fsynced, the raw hold is removed;
+failed exports retain it outside the guest bind for review. Raw holds are not automatically replayed. The guest
+is restarted for its existing reset only after both retention and stop succeeded. Interrupted harness exits retain
+state for review; a turn the runner closed once its native transcript showed it complete and Herdr showed it idle
+ended cleanly whatever the close exited with, as a Claude turn does, so its state is archived.
+
+While a turn runs, the runner reads the native state every 10 s, and on every 2 s poll once Herdr shows the agent
+settled. A read takes each rollout to its size when opened, skips one Codex moved away during the read and one whose
+session record is not written yet. A read that still fails is retried; the fifth failure in a row stops the turn. Outstanding tools and child work prevent an ordinary idle park and defer Codex follow-up mail.
+The inbox cursor advances only after Herdr observes prompt activity; uncertain delivery stops the turn with the
+message retained for review.
+
+The bounded native probe in [#971](https://github.com/sammasak/nixos-config/issues/971#issuecomment-7253108665)
+used the candidate helper, real Luna account through existing egress, a private checkout in drained Acer slots,
+explicit native-ID restore after slot movement, and a tool-free remembered-token follow-up through Herdr. The
+checkpoint file survived, corrupt input was rejected, and cleanup restored every slot and released the drain.
+This proves helper/native behavior, not a full queued runner turn or release activation. Live admission still
+requires independent review and actual queued nspawn/Herdr acceptance, including a parked follow-up, isolation and
+failure paths. No privileges, credentials or builder capabilities may change to pass
+these gates. Missing or unsupported state remains an explicit failure, and unavailable usage or price remains unknown.
 
 Settling a one-shot run (`runner::decide`): a cancel is `cancelled`; a clone or checkout that fails never started the
 task's argv, so the attempt goes back to `queued`. A timeout, a guest that went away, or a missing result (or one for
@@ -340,8 +409,9 @@ PostgreSQL, so it is imported only where the queue runs; it imports the other tw
 | `light.reservedFor` | null | a capability of `capabilities` the light slots are reserved for: they claim only tasks requiring it (`reserved` in their slot JSON); other slots offering it still claim those too |
 | `light.agents` | null | the agents the light slots offer in place of `agents`, each slot getting only its own agents' egress routes; null: `agents` |
 | `repos` | the owner's repositories | what the GitHub sidecar signs for a slot: fetch, push (branch and snapshot ref), gh |
-| `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions run claude |
-| `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), `paddock` (set by the host serving Paddock), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
+| `agents` | `[ ]` | `claude`, `codex`, `pi`; sessions run Claude, and Codex on a host with `codexSessions` |
+| `capabilities` | from the host's facts | what each slot offers a task: `github` (with `repos`), `monitoring` (with `monitoring`), `always-on` (no power window, never sleeps), `paddock` (set by the host serving Paddock), `codex-sessions` (with `codexSessions`), and always `host-<hostName>` (the runner adds it; placement, not isolation: a runner reports its own) |
+| `codexSessions` | false | the slots take Codex sessions: they offer `codex-sessions`, which each requires; needs `codex` in `agents` |
 | `timeoutSecs` | 1800 | a one-shot run's or a session turn's time limit |
 | `queueListener` | null | a runner's remote queue (a `sam.fleet` listener); null: this host's |
 | `remoteRunners` | false | the queue admits `exec_pool_runner` over TCP |

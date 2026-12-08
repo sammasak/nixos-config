@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use exec_pool::agent::{
     AGENT_SOCKET, Error, OFFLOAD_LIST_MAX, OFFLOAD_TEXT_BYTES, OffloadStatus, PI_CHECK_MODEL,
-    PI_CHECK_PREFIX, PREFIX, SESSION_WAIT, Turn, argv, branch, offload, outcome, session_argv,
-    settled_offload, transcript_probe, turn_input,
+    PI_CHECK_PREFIX, PREFIX, RunEnd, SESSION_WAIT, Turn, argv, branch, codex_session_argv, offload,
+    outcome, session_argv, settled_offload, transcript_probe, turn_input,
 };
 use exec_pool::{Agent, Outcome, TaskSpec};
 use serde_json::json;
@@ -330,6 +330,93 @@ fn a_session_is_claude_only_with_a_uuid_and_some_input() {
 }
 
 #[test]
+fn standalone_codex_interactive_start_and_resume_use_the_native_uuid_only() {
+    let t = task("codex", &["prompt sent by Herdr", "gpt-6-luna"]);
+    let start = codex_session_argv(&t, None, TOOLS).unwrap();
+    assert_eq!(
+        start,
+        [
+            "/dtach",
+            "-N",
+            AGENT_SOCKET,
+            "/env",
+            "TERM=xterm-256color",
+            "HERDR_AUTOATTACH_DISABLED=1",
+            "CODEX_HOME=/session/cur/home/.exec-pool-codex",
+            "fish",
+            "-c",
+            "codex $argv",
+            "--",
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--model",
+            "gpt-6-luna",
+        ]
+    );
+    assert!(!start.iter().any(|arg| arg == "prompt sent by Herdr"));
+
+    let resume = codex_session_argv(&t, Some(UUID), TOOLS).unwrap();
+    assert_eq!(
+        resume,
+        [
+            "/dtach",
+            "-N",
+            AGENT_SOCKET,
+            "/env",
+            "TERM=xterm-256color",
+            "HERDR_AUTOATTACH_DISABLED=1",
+            "CODEX_HOME=/session/cur/home/.exec-pool-codex",
+            "fish",
+            "-c",
+            "codex $argv",
+            "--",
+            "--no-daemon",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--model",
+            "gpt-6-luna",
+            "resume",
+            UUID,
+        ]
+    );
+    assert!(
+        !resume
+            .iter()
+            .any(|arg| arg == "--last" || arg == "prompt sent by Herdr")
+    );
+}
+
+#[test]
+fn standalone_codex_session_rejects_bad_agent_model_and_native_uuid() {
+    let codex = task("codex", &["go"]);
+    let other = task("claude", &["go"]);
+    assert_eq!(
+        codex_session_argv(&other, None, TOOLS),
+        Err(Error::NoSession(Agent::Claude))
+    );
+    for bad in [
+        "",
+        "not-a-uuid",
+        "A3A7C578-9125-8A32-A933-73A095D4A27B",
+        UUID.trim_end_matches('b'),
+    ] {
+        assert_eq!(
+            codex_session_argv(&codex, Some(bad), TOOLS),
+            Err(Error::SessionId(bad.to_owned()))
+        );
+    }
+    assert_eq!(
+        codex_session_argv(&task("codex", &["go", "--model"]), None, TOOLS),
+        Err(Error::Model("--model".to_owned()))
+    );
+    assert_eq!(
+        codex_session_argv(&task("codex", &[""]), None, TOOLS),
+        Err(Error::Argv(Agent::Codex))
+    );
+}
+
+#[test]
 fn the_probe_looks_for_the_transcript_by_the_session_id_only() {
     assert_eq!(
         transcript_probe("/find", "/session/cur/home", UUID),
@@ -505,15 +592,15 @@ fn a_check_task_s_result_names_why_it_did_not_succeed() {
         timeout_secs: 60,
     };
     let passed = json!({ "status": "passed", "rounds": 1, "served_models": ["qwen"] }).to_string();
-    let kept = settled_offload(&check, &passed, true, Some(0));
+    let kept = settled_offload(&check, &passed, true, RunEnd::Exit(Some(0)));
     assert_eq!((kept.status, kept.reason), (OffloadStatus::Passed, None));
-    let refused = settled_offload(&check, &passed, false, Some(1));
+    let refused = settled_offload(&check, &passed, false, RunEnd::Exit(Some(1)));
     assert_eq!(refused.status, OffloadStatus::Passed);
     assert!(
         refused.reason.unwrap().contains("did not succeed (exit 1)"),
         "a passed check whose hand-off failed names it"
     );
-    let silent = settled_offload(&check, "Traceback\n", false, Some(64));
+    let silent = settled_offload(&check, "Traceback\n", false, RunEnd::Exit(Some(64)));
     assert_eq!(silent.status, OffloadStatus::Error);
     assert!(
         silent
@@ -521,6 +608,25 @@ fn a_check_task_s_result_names_why_it_did_not_succeed() {
             .unwrap()
             .contains("no verdict as its last line (exit 64)")
     );
-    let killed = settled_offload(&check, "", false, None);
+    let killed = settled_offload(&check, "", false, RunEnd::Exit(None));
     assert!(killed.reason.unwrap().contains("(exit none)"));
+    for (end, named) in [
+        (RunEnd::TimedOut, "(stopped at the slot's run timeout)"),
+        (RunEnd::Cancelled, "(cancelled)"),
+        (RunEnd::Drained, "(stopped as its host drained)"),
+    ] {
+        let stopped = settled_offload(&check, "", false, end);
+        assert_eq!(stopped.status, OffloadStatus::Error);
+        let reason = stopped.reason.unwrap();
+        assert!(
+            reason.contains(named),
+            "a run the slot stopped says how: {reason}"
+        );
+    }
+    let cut = settled_offload(&check, &passed, false, RunEnd::TimedOut);
+    assert!(
+        cut.reason
+            .unwrap()
+            .contains("did not succeed (stopped at the slot's run timeout)")
+    );
 }

@@ -316,15 +316,34 @@ pub fn offload(check: &Check, stdout: &str) -> Option<Offload> {
     })
 }
 
-/// The verdict a check task's result keeps: [`offload`] of its stdout, with a reason whenever the task did not
-/// succeed; an [`OffloadStatus::Error`] naming the exit when pi-offload printed none.
+/// How a check task's run ended, as its result names it: its exit, or what stopped it first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    Exit(Option<i32>),
+    TimedOut,
+    Cancelled,
+    Drained,
+}
+
+/// The verdict a check task's result keeps: [`offload`] of its stdout.
+///
+/// It has a reason whenever the task did not succeed, and is an [`OffloadStatus::Error`] naming how the run ended
+/// ([`RunEnd`]) when pi-offload printed none.
 #[must_use]
-pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, exit: Option<i32>) -> Offload {
-    let exit = exit.map_or_else(|| "none".to_owned(), |c| c.to_string());
+pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, end: RunEnd) -> Offload {
+    let exit = match end {
+        RunEnd::Exit(code) => format!(
+            "exit {}",
+            code.map_or_else(|| "none".to_owned(), |c| c.to_string())
+        ),
+        RunEnd::TimedOut => "stopped at the slot's run timeout".to_owned(),
+        RunEnd::Cancelled => "cancelled".to_owned(),
+        RunEnd::Drained => "stopped as its host drained".to_owned(),
+    };
     match offload(check, stdout) {
         Some(mut o) if o.status == OffloadStatus::Passed && !succeeded => {
             o.reason = Some(format!(
-                "pi-offload passed, but the task did not succeed (exit {exit}): the run's stderr names the hand-off \
+                "pi-offload passed, but the task did not succeed ({exit}): the run's stderr names the hand-off \
                  step that failed or why its verdict or patch was refused"
             ));
             o
@@ -338,7 +357,7 @@ pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, exit: Optio
             models: Vec::new(),
             summary: String::new(),
             reason: Some(format!(
-                "pi-offload printed no verdict as its last line (exit {exit})"
+                "pi-offload printed no verdict as its last line ({exit})"
             )),
             patch: None,
         },
@@ -405,6 +424,56 @@ pub fn session_argv(
         Turn::Resume => "--resume",
     };
     out.extend([flag.to_owned(), session.to_owned()]);
+    Ok(out)
+}
+
+/// A standalone interactive Codex turn in the slot's Herdr pane, with an optional exact native-session resume.
+///
+/// Queue admission uses the native-state protocol: the Codex CLI owns its UUID, while the queue stores
+/// bounded state paired with that UUID. No prompt is an argument because Herdr sends turn input.
+///
+/// # Errors
+/// [`Error::NoSession`] for any agent but Codex, [`Error::SessionId`] for a non-canonical lowercase UUID, or what
+/// [`call`] rejects about the task's prompt/model shape.
+pub fn codex_session_argv(
+    task: &TaskSpec,
+    native_session: Option<&str>,
+    (dtach, env): (&str, &str),
+) -> Result<Vec<String>, Error> {
+    if task.command.agent != Agent::Codex {
+        return Err(Error::NoSession(task.command.agent));
+    }
+    if let Some(session) = native_session
+        && (!is_uuid(session) || session.bytes().any(|b| b.is_ascii_uppercase()))
+    {
+        return Err(Error::SessionId(session.to_owned()));
+    }
+    let (call, _) = call(task)?;
+    let model = call.into_iter().skip_while(|arg| arg != "--model").nth(1);
+    let mut out: Vec<String> = [
+        dtach,
+        "-N",
+        AGENT_SOCKET,
+        env,
+        "TERM=xterm-256color",
+        "HERDR_AUTOATTACH_DISABLED=1",
+        "CODEX_HOME=/session/cur/home/.exec-pool-codex",
+        "fish",
+        "-c",
+        "codex $argv",
+        "--",
+        "--no-daemon",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--dangerously-bypass-hook-trust",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(model) = model {
+        out.extend(["--model".to_owned(), model]);
+    }
+    if let Some(session) = native_session {
+        out.extend(["resume".to_owned(), session.to_owned()]);
+    }
     Ok(out)
 }
 
@@ -537,19 +606,28 @@ struct ClaudeResult {
 pub fn outcome(agent: Agent, exit: Option<i32>, stdout: &str) -> Outcome {
     match (agent, exit) {
         (_, None) => Outcome::NeedsReview,
-        (Agent::Claude, Some(_)) => stdout
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .and_then(|l| serde_json::from_str::<ClaudeResult>(l).ok())
-            .map_or(Outcome::NeedsReview, |r| {
-                if r.is_error {
-                    Outcome::Failed
-                } else {
-                    Outcome::Succeeded
-                }
-            }),
+        (Agent::Claude, Some(_)) => verdict_outcome(exit, stdout),
         (_, Some(0)) => Outcome::Succeeded,
         (_, Some(_)) => Outcome::Failed,
     }
+}
+
+/// A session adapter's normalized verdict; a missing verdict or interrupted process needs review.
+#[must_use]
+pub fn verdict_outcome(exit: Option<i32>, stdout: &str) -> Outcome {
+    if exit.is_none() {
+        return Outcome::NeedsReview;
+    }
+    stdout
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| serde_json::from_str::<ClaudeResult>(l).ok())
+        .map_or(Outcome::NeedsReview, |r| {
+            if r.is_error {
+                Outcome::Failed
+            } else {
+                Outcome::Succeeded
+            }
+        })
 }

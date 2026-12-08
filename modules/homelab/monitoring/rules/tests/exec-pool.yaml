@@ -679,3 +679,133 @@ tests:
       - eval_time: 195m
         alertname: ExecPoolShipperDown
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX",slot="pool2",check="dns"}'
+        values: '1x4 0x30'
+      - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX",slot="pool2",check="github"}'
+        values: '1x35'
+      - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX",slot="pool1",check="dns"}'
+        values: '1x4 0x4 1x25'
+      - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift",slot="pool3",check="model"}'
+        values: '1x4 0x4 stale'
+      - series: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift",slot="pool4",check="run"}'
+        values: '0x4 stale _x3 0x25'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: ExecPoolSlotProbeFailed
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: ExecPoolSlotProbeFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool4, check: run}
+            exp_annotations:
+              summary: "Pool slot pool4 on acer-swift fails its run probe"
+              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+      - eval_time: 16m
+        alertname: ExecPoolSlotProbeFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool4, check: run}
+            exp_annotations:
+              summary: "Pool slot pool4 on acer-swift fails its run probe"
+              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+      - eval_time: 18m
+        alertname: ExecPoolSlotProbeFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: lenovo-21CB001PMX, slot: pool2, check: dns}
+            exp_annotations:
+              summary: "Pool slot pool2 on lenovo-21CB001PMX fails its dns probe"
+              description: "exec-pool-slot-probe on lenovo-21CB001PMX found slot pool2 failing its dns check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool4, check: run}
+            exp_annotations:
+              summary: "Pool slot pool4 on acer-swift fails its run probe"
+              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+      - eval_time: 30m
+        alertname: ExecPoolSlotProbeFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: lenovo-21CB001PMX, slot: pool2, check: dns}
+            exp_annotations:
+              summary: "Pool slot pool2 on lenovo-21CB001PMX fails its dns probe"
+              description: "exec-pool-slot-probe on lenovo-21CB001PMX found slot pool2 failing its dns check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="lenovo-21CB001PMX"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift, slot: pool4, check: run}
+            exp_annotations:
+              summary: "Pool slot pool4 on acer-swift fails its run probe"
+              description: "exec-pool-slot-probe on acer-swift found slot pool4 failing its run check with no pass for 12 minutes, at least two runs 5 minutes apart, a run it skipped between them included (dns: github.com does not resolve; model: the model proxy does not list models; github: the GitHub proxy does not serve the repository's refs; run: the probe could not run in the slot): its sessions cannot start devenv, call the model or push. Run journalctl -u exec-pool-slot-probe -n 40 on acer-swift for each check's error (runbook)."
+              query: 'exec_pool_slot_probe_ok{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobefailed"
+
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{job="node-exporter",node="msi-ms7758",file="/run/node-exporter-textfile/exec-pool-slot-probe.prom"}'
+        values: '0x4 300x4 600x4 900x4 1200x4 1500x4 1800x4 2100x4'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="msi-ms7758",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '1x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="msi-ms7758"}'
+        values: '0x40'
+      - series: 'node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file="/run/node-exporter-textfile/exec-pool-slot-probe.prom"}'
+        values: '0x40'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '1x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="acer-swift"}'
+        values: '0x40'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '1x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="lenovo-21CB001PMX"}'
+        values: '0x40'
+      - series: 'node_textfile_mtime_seconds{job="node-exporter",node="asus-b460m",file="/run/node-exporter-textfile/exec-pool-slot-probe.prom"}'
+        values: '_x5 300x4 600x4 900x4 1200x4 1500x4 1800x4 2100x4'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="asus-b460m",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '1x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="asus-b460m"}'
+        values: '0x40'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="black-pi",name="exec-pool-slot-probe.timer",state="active",type="realtime"}'
+        values: '0x40'
+      - series: 'node_boot_time_seconds{job="node-exporter",node="black-pi"}'
+        values: '0x40'
+      - series: 'node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file="/run/node-exporter-textfile/adguard.prom"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: ExecPoolSlotProbeStale
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: ExecPoolSlotProbeStale
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "The pool slot probe on acer-swift has not written its results for over 15 minutes"
+              description: "exec-pool-slot-probe on acer-swift has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on acer-swift (runbook)."
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="acer-swift",name="exec-pool-slot-probe.timer",state="active"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
+          - exp_labels: {severity: warning, team: homelab, node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "The pool slot probe on lenovo-21CB001PMX has not written its results for over 15 minutes"
+              description: "exec-pool-slot-probe on lenovo-21CB001PMX has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX (runbook)."
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="lenovo-21CB001PMX",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="exec-pool-slot-probe.timer",state="active"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
+      - eval_time: 35m
+        alertname: ExecPoolSlotProbeStale
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "The pool slot probe on acer-swift has not written its results for over 15 minutes"
+              description: "exec-pool-slot-probe on acer-swift has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on acer-swift (runbook)."
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="acer-swift",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="acer-swift",name="exec-pool-slot-probe.timer",state="active"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
+          - exp_labels: {severity: warning, team: homelab, node: lenovo-21CB001PMX}
+            exp_annotations:
+              summary: "The pool slot probe on lenovo-21CB001PMX has not written its results for over 15 minutes"
+              description: "exec-pool-slot-probe on lenovo-21CB001PMX has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on lenovo-21CB001PMX (runbook)."
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="lenovo-21CB001PMX",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="exec-pool-slot-probe.timer",state="active"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
