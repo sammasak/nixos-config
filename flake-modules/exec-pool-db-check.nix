@@ -1,4 +1,4 @@
-# acer's queue PostgreSQL for msi's and lenovo's runners (homelab.execPool.remoteRunners, on for acer), evaluated only: off, no TCP,
+# acer's queue PostgreSQL for the remote runners (homelab.execPool.remoteRunners, on for acer), evaluated only: off, no TCP,
 # no host rule and no password unit, but the role migration 0004 grants to; on, the role's password from sops by
 # LoadCredential, one scram rule for each runner host's address and the exec_pool_runner role, bound to acer's fleet address at the
 # exec-pool-db listener's port, which acer's firewall admits from those hosts alone; each wrong remote role fails its assertion.
@@ -27,6 +27,7 @@ let
   on = acer.config;
   pw = on.systemd.services.exec-pool-runner-password;
   msi = config.flake.nixosConfigurations.msi-ms7758.config;
+  asusOn = config.flake.nixosConfigurations.asus-b460m.config.homelab.execPool.enable;
   msiRunner = msi.systemd.services.exec-pool-runner-pool1;
   acerRunner = on.systemd.services.exec-pool-runner-pool1;
   remote = role: listener: {
@@ -50,6 +51,7 @@ in
             "lenovo-21CB001PMX"
             "msi-ms7758"
           ]
+          ++ lib.optional asusOn "asus-b460m"
       ) "exec-pool-db-check: the listener is ${builtins.toJSON l}";
       assert lib.assertMsg
         (
@@ -71,6 +73,7 @@ in
           "host exec_pool exec_pool_runner ${hosts.lenovo-21CB001PMX.address}/32 scram-sha-256"
           "host exec_pool exec_pool_runner ${hosts.msi-ms7758.address}/32 scram-sha-256"
         ]
+        ++ lib.optional asusOn "host exec_pool exec_pool_runner ${hosts.asus-b460m.address}/32 scram-sha-256"
       ) "exec-pool-db-check: the host rules are ${builtins.toJSON (hostRules on)}";
       assert lib.assertMsg (lib.any (u: u.name == "exec_pool_runner" && !(u.ensureDBOwnership or false))
         on.services.postgresql.ensureUsers
@@ -78,10 +81,11 @@ in
       assert lib.assertMsg (
         admits hosts.msi-ms7758.address
         && admits hosts.lenovo-21CB001PMX.address
+        && admits hosts.asus-b460m.address == asusOn
         && !admits hosts.black-pi.address
         && !admits on.sam.fleet.lanCidr
         && !lib.elem l.port fw.allowedTCPPorts
-      ) "exec-pool-db-check: acer's firewall admits port ${toString l.port} beyond msi and lenovo";
+      ) "exec-pool-db-check: acer's firewall admits port ${toString l.port} beyond msi, asus and lenovo";
       assert lib.assertMsg (
         on.homelab.execPool.remoteRunners
         && !(off.systemd.services ? exec-pool-runner-password)

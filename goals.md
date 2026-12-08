@@ -274,9 +274,14 @@ check, not a longer gate.
 
 ## Hosts and deploys
 
-Placement (owner, 7 Dec, #1208): acer = sessions; msi = builds and checks by day, through the check lane
-(`exec-pool check --requires host-msi-ms7758`, CLAUDE.md's gate section; no model); asus = Paddock, and the Pi lane
-next (#1209); lenovo at night. A deploy of asus can restart
+Placement by role (owner, 7 Dec, #1215): acer = hosted sessions; msi = builds and checks with no model (the check lane,
+`exec-pool check --requires host-msi-ms7758`, CLAUDE.md's gate section); asus =
+Paddock and Pi agents; lenovo at night. Until #1208 is live, msi's four slots still take claude. Paddock is its own
+track with its own slot, not ranked under nixos-config work: `exec-pool` makes a sammasak/paddock task require
+`paddock` unless `--no-gpu`. Once #1221's slot reserved for it is live, such a task queues for it while asus is off,
+as long as asus was seen in the last 4 days; until then it is refused.
+
+A deploy of asus can restart
 `paddock.service` and resets the GPU power limit: none while the agent `paddock` measures. `paddock.service` answers
 only acer, so it is checked from acer or on asus itself.
 
@@ -284,9 +289,9 @@ From lenovo's deploy log of 2 Dec. Owed: merges after a host's head whose parity
 
 | Host | Slots | Deployed | Owed |
 |------|-------|----------|------|
-| acer-swift | `pool1` to `pool4`; sessions: claude, pi, codex | 2 Dec 10:17 CET, `393c2f11` (the 08:30 deploy of `84272fab` failed, fixed by #1162) | #1163, #1158, #1166, #1164, #1136 |
-| msi-ms7758 | `pool1` to `pool4`; builds and checks by day (check lane, agent none), claude | 2 Dec 10:21 CET, `393c2f11` | #1163, #1158, #1166, #1164, #1136 |
-| asus-b460m | none yet; the Pi lane (`agent:pi-ready`, [#1209](https://github.com/sammasak/nixos-config/issues/1209), runner in PR 1221) comes next; ollama (130 W cap), `paddock.service` on the #1102 pin, agent `paddock` | 2 Dec 08:19 CET, `84272fab` | #1158, #1136, when Paddock is idle |
+| acer-swift | `pool1` to `pool4`; hosted sessions: claude, pi, codex | 2 Dec 10:17 CET, `393c2f11` (the 08:30 deploy of `84272fab` failed, fixed by #1162) | #1163, #1158, #1166, #1164, #1136 |
+| msi-ms7758 | `pool1` to `pool4`; claude until #1208 (builds and checks, no model) | 2 Dec 10:21 CET, `393c2f11` | #1163, #1158, #1166, #1164, #1136 |
+| asus-b460m | none yet; PR 1221 adds the Pi lane's slot (`agent:pi-ready`, [#1209](https://github.com/sammasak/nixos-config/issues/1209)) and a slot reserved for sammasak/paddock (#1215); ollama (130 W cap), `paddock.service` on the #1102 pin, agent `paddock` | 2 Dec 08:19 CET, `84272fab` | #1158, #1136, when Paddock is idle |
 | lenovo | coordinator, AdGuard; Herdr agents `lenovo-light` and `lenovo-evidence` | 2 Dec 08:31 CET, `84272fab` (AdGuard answering before and after) | #1136 (dry-activate first, AdGuard checked); #1165 when merged |
 | black-pi | monitoring | 2 Dec 10:22 CET, `393c2f11` | nothing |
 | naked-pi | none | powered off | #1053 and earlier, behind [#474](https://github.com/sammasak/nixos-config/issues/474); not owed while off |
