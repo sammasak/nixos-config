@@ -116,7 +116,9 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   with `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout, stopping at
 #   the first failure, rollback or failed check; a down or current host is skipped, msi and asus never after 20:30,
 #   lenovo never. After each it checks failed units, on acer exec-pool-migrate and on acer and msi the slot probe's
-#   second run, recorded as a deploy record result=verified|verify-failed (`journalctl --user -u daily-deploy`).
+#   second run, recorded as a deploy record result=verified|verify-failed (verify-skipped when msi's power-off leaves no
+#   time for the probe; the run goes on); a deploy past its bound gets SIGTERM to its process group, which stops its
+#   nixwork unit and clears the drain (`journalctl --user -u daily-deploy`).
 #   lenovo      loopback self-push, proves the deploy-rs path
 #   acer-swift  builds on acer (remoteBuild)
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window

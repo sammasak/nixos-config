@@ -265,6 +265,8 @@ with tempfile.TemporaryDirectory() as tmp:
           f"a green that deferred a check still waiting for its owner (deferred-checks exit 1) deploys nothing ({deploys})")
     r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=2))
     check(r.returncode == 1 and not deploys, "deferred-checks unable to say (exit 2) deploys nothing and fails the unit")
+    r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=124))
+    check(r.returncode == 1 and not deploys, "deferred-checks timing out (124) fails the unit, never a quiet 0")
     r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=0))
     check(r.returncode == 0 and [d[0] for d in deploys] == ORDER, "deferred checks all covered (exit 0) deploy as usual")
 
@@ -275,10 +277,10 @@ with tempfile.TemporaryDirectory() as tmp:
     spec.loader.exec_module(dd)
     (t / "world.json").write_text(json.dumps(world(probe={})))
     os.environ.update({"PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t)})
-    wrong, _ = dd.verify(dd.load_config(json.dumps({**config, "probeWait": 600})), "msi-ms7758", "msi-ms7758",
-                         TARGET_NOW, at("20:59"))
-    check(any("powers off at 21:00 before a second slot probe run" in w for w in wrong),
-          f"the probe wait never runs past msi's power-off: at 20:59 there is no time for it ({wrong})")
+    wrong, _, skipped = dd.verify(dd.load_config(json.dumps({**config, "probeWait": 600})), "msi-ms7758",
+                                  "msi-ms7758", TARGET_NOW, at("20:59"))
+    check(not wrong and "powers off at 21:00 before a second slot probe run" in (skipped or ""),
+          f"the probe wait never runs past msi's power-off: at 20:59 it is skipped, not failed ({wrong}, {skipped})")
 
     r, calls, records, deploys = go(world(), cfg={**config, "order": ["acer-swift", "lenovo"]})
     check(r.returncode == 1 and not calls and "never deployed" in r.stderr,

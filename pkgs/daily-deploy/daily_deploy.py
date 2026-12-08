@@ -16,6 +16,7 @@ import fcntl
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import time
@@ -181,9 +182,11 @@ def second_probe(target: str, since: float, wait: float, interval: int) -> str |
         time.sleep(interval)
 
 
-def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tuple[list[str], str]:
-    """What is wrong on host after its deploy, and its failed unit count."""
+def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tuple[list[str], str, str | None]:
+    """What is wrong on host after its deploy, its failed unit count, and why the probe went unchecked (None when it
+    was checked or is not required)."""
     wrong: list[str] = []
+    skipped: str | None = None
     out = ssh(target, "systemctl --failed --no-legend --plain")
     failed = "unknown"
     if out.returncode != 0:
@@ -205,11 +208,13 @@ def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tup
     if checks.get("probe") == "required":
         left = window_left(cfg, host, now)
         wait = float(cfg.probe_wait) if left is None else min(float(cfg.probe_wait), left - 60)
-        why = (second_probe(target, since, wait, cfg.probe_interval) if wait > 0
-               else f"{host} powers off at {cfg.windowed[host]} before a second slot probe run")
-        if why:
-            wrong.append(why)
-    return wrong, failed
+        if wait > 0:
+            why = second_probe(target, since, wait, cfg.probe_interval)
+            if why:
+                wrong.append(why)
+        else:
+            skipped = f"{host} powers off at {cfg.windowed[host]} before a second slot probe run"
+    return wrong, failed, skipped
 
 
 def deploy_all(cfg: Config, started: float) -> int:
@@ -224,7 +229,7 @@ def deploy_all(cfg: Config, started: float) -> int:
         if owed.returncode != 0:
             say(f"the gate on {sha[:12]} deferred {len(deferred)} check(s) to their owner host and "
                 f"scripts/deferred-checks.py exits {owed.returncode}: nothing deployed")
-            return 1 if owed.returncode == 2 else 0
+            return 0 if owed.returncode == 1 else 1
     say(f"the scheduled gate passed on {sha[:12]}: deploying it to {', '.join(cfg.order)}")
     for host in cfg.order:
         now = time.time() + offset
@@ -256,13 +261,24 @@ def deploy_all(cfg: Config, started: float) -> int:
             continue
         log = cfg.state / f"{host}-{datetime.now(ZoneInfo(cfg.timezone)).strftime('%Y%m%dT%H%M%S')}.log"
         say(f"{host}: just deploy {host} (bounded to {bound // 60} min, log {log})")
-        try:
-            with log.open("w") as f:
-                rc = subprocess.run(["just", "deploy", host], cwd=tree, stdin=subprocess.DEVNULL, stdout=f,
-                                    stderr=subprocess.STDOUT, timeout=bound, check=False,
-                                    env={k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"}).returncode
-        except subprocess.TimeoutExpired:
-            rc = 124
+        with log.open("w") as f:
+            proc = subprocess.Popen(["just", "deploy", host], cwd=tree, stdin=subprocess.DEVNULL, stdout=f,
+                                    stderr=subprocess.STDOUT, start_new_session=True,
+                                    env={k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"})
+            try:
+                rc = proc.wait(timeout=bound)
+            except subprocess.TimeoutExpired:
+                rc = 124
+                say(f"{host}: just deploy ran past {bound} s: SIGTERM to its process group, which stops its nixwork "
+                    "unit (deploy-rs) and clears the pool drain")
+                os.killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=120)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                    say(f"{host}: still running 120 s after SIGTERM, killed; a nixwork-* unit may remain: "
+                        "ssh deploy@127.0.0.1 sudo systemctl list-units 'nixwork-*'")
         text = log.read_text(errors="replace")
         if rc != 0 or "rolled back to previous generation" in text:
             for line in text.splitlines()[-15:]:
@@ -274,8 +290,12 @@ def deploy_all(cfg: Config, started: float) -> int:
         activated = ssh(target, "stat -c %Y /run/current-system")
         since = float(activated.stdout.strip()) if activated.returncode == 0 and activated.stdout.strip().isdigit() \
             else time.time()
-        wrong, failed = verify(cfg, host, target, since, time.time() + offset)
-        record(tree, host, "verify-failed" if wrong else "verified", round(time.monotonic() - start), failed, sha)
+        wrong, failed, skipped = verify(cfg, host, target, since, time.time() + offset)
+        result = "verify-failed" if wrong else "verify-skipped" if skipped else "verified"
+        record(tree, host, result, round(time.monotonic() - start), failed, sha)
+        if skipped and not wrong:
+            say(f"{host}: deployed {sha[:12]}; {skipped}, so the probe is unchecked (verify-skipped), going on")
+            continue
         if wrong:
             say(f"{host}: deployed, but {'; '.join(wrong)}: stopping, no further host is deployed")
             return 1
@@ -304,6 +324,9 @@ def main(argv: list[str]) -> int:
                 say("another daily deploy is running: nothing done")
                 return 1
             return deploy_all(cfg, a.now if a.now is not None else time.time())
+    except OSError as e:
+        say(f"stopped: {e}")
+        return 1
     except Refused as e:
         say(f"refused: {e}")
         return 1
