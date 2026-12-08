@@ -7,7 +7,16 @@ let
   inherit (host) pkgs;
   off =
     (host.extendModules {
-      modules = [ { homelab.llmGateway.asus.enable = lib.mkForce false; } ];
+      modules = [
+        {
+          homelab.llmGateway.asus.enable = lib.mkForce false;
+          homelab.llmGateway.piLane.enable = lib.mkForce false;
+        }
+      ];
+    }).config;
+  withoutLane =
+    (host.extendModules {
+      modules = [ { homelab.llmGateway.piLane.enable = lib.mkForce false; } ];
     }).config;
   base = builtins.readFile ../modules/homelab/llm-gateway.toml;
   fragment = builtins.readFile ../modules/homelab/llm-gateway-asus.toml;
@@ -96,7 +105,10 @@ in
       off.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart rendered
     ) "llm-gateway: with asus off the deployed config moved from llm-gateway.toml's rendering";
     assert lib.assertMsg
-      (acer.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart (facts.fragment + rendered))
+      (
+        withoutLane.systemd.services.llm-gateway.serviceConfig.ExecStart
+        == execStart (facts.fragment + rendered)
+      )
       "llm-gateway: with asus on the deployed config is not llm-gateway-asus.toml then llm-gateway.toml";
     assert lib.assertMsg (lib.all (
       a: a.assertion

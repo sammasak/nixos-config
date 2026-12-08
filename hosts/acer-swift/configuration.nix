@@ -30,6 +30,7 @@
   # the always-on heavy host: msi and asus are off at night
   homelab.scheduledGate.enable = true;
   homelab.llmGateway.asus.enable = true;
+  homelab.llmGateway.piLane.enable = true;
   sam.profile = {
     username = "lukas";
     hostname = "acer-swift";

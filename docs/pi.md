@@ -85,19 +85,15 @@ provider's slot. `llm-gateway.nix` asserts the three values
 (`modules/homelab/llm-gateway-pi-lane.nix`, seeded by the `llm-gateway-pi-lane`
 check) and appends the project to the gateway's config only with
 `homelab.llmGateway.piLane.enable` (default off): a project without a key
-stops the gateway. The owner step (#1211), in one commit: a `pi-lane` entry in
-the project-keys secret (`secrets/homelab/llm-gateway.yaml`), the same key as
-`llm_gateway_pi_lane_key` in a new `secrets/claude/llm-gateway-pi-lane.yaml`
-encrypted to the personal key and asus alone, its `.sops.yaml` rule before the
-`claude/` catch-all and its CLAUDE.md table row, its lines (the reason and both
-entries) dropped from `scripts/path-pointers.allow`, an `AWAITING` entry for the
-file and asus in `scripts/test-ssh-known-hosts.py` unless asus's pool is turned
-on in the same commit (until then asus declares nothing from it), and `homelab.llmGateway.piLane.enable = true` on
-acer. One commit, because the switch without the key and the key without the
+stops the gateway. The key (#1211) is a `pi-lane` entry in the project-keys secret
+(`secrets/homelab/llm-gateway.yaml`) and the same key as `llm_gateway_pi_lane_key`
+in `secrets/claude/llm-gateway-pi-lane.yaml`, encrypted to the personal key and
+asus alone; `homelab.llmGateway.piLane.enable = true` is set on acer. They land
+in one commit, because the switch without the key and the key without the
 switch both stop acer's gateway. acer is deployed before asus; then a
 `homelab/auto` request with the lane key must be refused and a `homelab/local`
-one answered by a tier-3 provider. Until the file exists asus's build with its
-pool on fails.
+one answered by a tier-3 provider. Until asus's pool is on, `AWAITING` in
+`scripts/test-ssh-known-hosts.py` names asus as the file's undeclared recipient.
 
 `secrets/claude/llm-cloud.yaml` now holds only factum's keys: its direct
 benchmark arms and `llm_gateway_factum_key`. It is encrypted to the personal key
@@ -265,4 +261,4 @@ Paddock first come, first served. The gaming boot stops the runner and Paddock.
 
 **State.** Not live. asus's runner ([#1221](https://github.com/sammasak/nixos-config/pull/1221)) and a pi task's
 `--check`/`--rounds` (#1246, #1213) are merged; the runner is staged off until the owner makes asus a recipient of `secrets/homelab/exec-pool-runner.yaml` and of the `pi-lane` key file (never of `secrets/claude/llm-gateway.yaml`, which holds the Pi key).
-The `pi-lane` project and its key (#1211) wait on the owner's key commit; #1193 and devenv-platform#178 are open.
+The `pi-lane` project and its key (#1211) are in the key commit, deployed acer then asus; #1193 and devenv-platform#178 are open.
