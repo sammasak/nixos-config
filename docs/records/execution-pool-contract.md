@@ -746,6 +746,11 @@ remains an estimated charge. Unsupported conversion and ambiguous failures requi
 uses the owner-only `exec-pool-queue quota-policy --file FILE --reason TEXT`; the database records the authenticated
 identity, old and new policy, and reason. A stale or unrelated import does not resume a paused account. A fresh
 confirmed allowance or explicit budget authorization may resume it without erasing charges in the current window.
+`exec-pool-queue metrics` renders the same state without prompts or task ids: `exec_pool_quota_enabled`,
+`exec_pool_quota_policy_revision`, per account `exec_pool_quota_account_paused_seconds` and
+`exec_pool_quota_reserved_tokens`, `exec_pool_quota_parks_total` (every revision) and `exec_pool_quota_parks` by
+reason (the installed revision). An account or reason outside a short identifier pattern is labelled `other`.
+ExecPoolQuotaParking (docs/alert-runbooks.md) fires while an enforced policy parks claims or holds an account paused.
 
 Disabling admission is an audited operator action; it preserves reservations, charges and audit history. Schema
 34 is additive over 33 and retains runner floor 9. Keep admission disabled and omit quota assignments until

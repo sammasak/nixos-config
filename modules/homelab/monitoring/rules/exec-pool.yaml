@@ -320,3 +320,22 @@ groups:
           description: "exec-pool-slot-probe on {{ $labels.node }} has not rewritten its textfile for over 15 minutes, or its timer is active and the file was never written since boot (up over 15 minutes), though it runs every 5 minutes: ExecPoolSlotProbeFailed can neither fire nor clear. Run systemctl status exec-pool-slot-probe.service exec-pool-slot-probe.timer and journalctl -u exec-pool-slot-probe -n 40 on {{ $labels.node }} (runbook)."
           query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="{{ $labels.node }}",file=~".*/exec-pool-slot-probe[.]prom"} or node_systemd_unit_state{job="node-exporter",node="{{ $labels.node }}",name="exec-pool-slot-probe.timer",state="active"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolslotprobestale"
+
+  - name: exec-pool.quota
+    rules:
+      - alert: ExecPoolQuotaParking
+        expr: |
+          (
+            sum by (node) (increase(exec_pool_quota_parks_total{job="node-exporter"}[30m])) > 0
+            or max by (node) (exec_pool_quota_account_paused_seconds{job="node-exporter"}) > 0
+          )
+          and on (node) max by (node) (exec_pool_quota_enabled{job="node-exporter"}) == 1
+        for: 1m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "Quota admission on {{ $labels.node }} is parking pool work"
+          description: "The enforced quota policy on {{ $labels.node }}'s queue parked a claim in the last 30 minutes or holds an account paused: that account's work stays queued and nothing resumes it on its own. Run exec-pool quota-status there for the park reasons and each account's pause (runbook)."
+          query: 'exec_pool_quota_parks{job="node-exporter",node="{{ $labels.node }}"} or exec_pool_quota_account_paused_seconds{job="node-exporter",node="{{ $labels.node }}"} > 0'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolquotaparking"
