@@ -7,25 +7,57 @@ modules/workers/default.nix), not its host's resolv.conf. On acer, msi and asus 
 masqueraded, so AdGuard sees a LAN source and the `lan` entry for udp 53 admits it. lenovo is the DNS host: its own
 pool slots (ADR 0088) send the query to lenovo itself, so it arrives on INPUT from `10.233.<i>.2` on the slot's
 veth, unmasqueraded and outside `sam.fleet.lanCidr`. The guests' guard (ADR 0067) lets port 53 through; the host
-firewall had no rule for it and dropped it. Every lookup in a lenovo slot timed out (#1257): no push, no devenv.
+firewall had no rule for it and dropped it. Every lookup in a lenovo slot timed out (#1257), so a slot could
+not resolve github.com to push, and devenv could not fetch its inputs.
 
 ## Decision
 
 The host that is its own guests' resolver opens udp 53 on `ve-+`, nspawn's host-side veth prefix, while it runs a
 guest (`networking.firewall.interfaces`, modules/workers/default.nix), under a `sam.fleet.public` entry naming that
-interface. No other host opens it.
+interface. No other host opens it. Today that host is lenovo: the entry is written for it in modules/core/fleet.nix.
+Moving the DNS host means moving the entry with it, or modules/core/network.nix fails the new host's evaluation for a
+rule no entry derives.
 
 - **By interface, not by source.** The guard already holds every `ve-*` veth by pattern (ADR 0067), and a public
-  entry scopes by interface (modules/core/network.nix). A source rule for `10.233.0.0/16` would be a rule the
-  contract does not read.
-- **udp alone**, as the LAN gets: AdGuard serves the LAN udp 53 and DoT, and the guests' resolv.conf names no port
-  but 53. A truncated answer's retry over tcp fails for a guest as it does for a LAN client.
+  entry scopes by interface (modules/core/network.nix). "The contract" is that module's check: it reads every accept
+  line of the rendered firewall and fails one that no listener or public entry derives, so a source rule for
+  `10.233.0.0/16` would have to be an entry too. It would also admit a LAN packet carrying a spoofed `10.233` source
+  address, which the match on the veth cannot.
+- **udp alone**, by parity with the LAN entry, which is udp 53 plus DoT (853) and no tcp 53. The cost is below.
 - **iptables only.** `ve-+` is iptables' wildcard; the nftables backend reads it as one interface's name and would
   open nothing, so the module fails evaluation there instead.
+
+## Alternatives
+
+- **NAT on lenovo, as on the other hosts.** The query would leave the slot's veth, be masqueraded and come back as a
+  LAN source. That sends a packet to the host's own address through the forward path and the NAT table for no gain
+  over one input rule, and it changes the source AdGuard logs from the slot to lenovo.
+- **Trust `ve-+` outright.** Every port of the host would open to every guest, undoing the guard of ADR 0067, which
+  exists to keep a guest off its host.
 
 ## Consequence
 
 A guest on lenovo reaches one more thing on its host: AdGuard's udp 53, the resolver it was already given, with the
-filtering and query log every LAN client gets. Its other ports, ping and the LAN stay dropped. The packet-level proof
-is the deploy check: from a lenovo slot, `getent hosts github.com` answers and `nc -z -w 3 192.168.10.154 22` times
-out.
+filtering and query log every LAN client gets. Its other ports, ping and the LAN stay dropped. The rule covers every
+nspawn guest on the DNS host, not only pool slots and not only inside the claim window (ADR 0088), for as long as
+`services.devEnvironments.running` is non-empty.
+
+A truncated answer is retried over tcp, which the host firewall does not open on `ve-+`: in a guest on lenovo a
+lookup whose answer does not fit in udp fails. The LAN entry is udp alone too, which is the parity this keeps.
+
+## Verification
+
+No check in the tree runs these from a slot; the packet-level proof is a manual probe. Run it in a lenovo slot:
+
+```
+getent hosts github.com
+nc -z -w 3 192.168.10.154 22
+```
+
+`192.168.10.154` is lenovo's own LAN address, so the second command tries the host's sshd from a guest.
+
+- `getent` times out: the udp 53 rule is missing (the entry, or no guest is running so the rule is not rendered).
+- `nc` connects: the guard of ADR 0067 leaks and the guest reaches its host. It must time out.
+
+Record the result in the issue or pull request that changed the rule. Running it automatically is the slot probe of
+#1230, not a new check here.
