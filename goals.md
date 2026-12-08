@@ -31,6 +31,24 @@ skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts
 
 ## Rules of the road
 
+- Objective (owner, 8 Dec, [#1195](https://github.com/sammasak/nixos-config/issues/1195#issuecomment-7518169535)):
+  verified, useful outcomes per unit of model capacity. Not worker utilisation, not merged PRs; a merged PR is
+  supporting evidence. Idle capacity is acceptable when meaningful work is blocked.
+- Main red: the red gate is fixed first and unrelated merges pause until main is green. A PR touching exec-pool needs
+  `nix build .#checks.x86_64-linux.execution-pool-vm` with rc=0 recorded on its head before merge.
+- Platform freeze (owner, 8 Dec): finish the acceptance criteria of #1195, #1208, #1213 and #1230; per capability
+  (shipper, model-free checks, quota handling, native execution lanes) decide activate, correct, defer or retire. No new
+  dashboards, orchestration abstractions or speculative features unless a demonstrated operational blocker needs them.
+  Once stable, workers go to real homelab improvements, upstream contributions and approved projects.
+- Local model lane (owner, 8 Dec): by Friday 11 Dec, one end-to-end fixture and one useful implementation task through
+  the local Pi lane, checking model routing, no hosted fallback, correctness, throughput and hosted token use; on a
+  failure the lane's development is parked and the reason documented. Paddock and SSD-backed MoE upstream work is separate.
+- Models and tokens (owner, 8 Dec): Sonnet or Codex by default for implementation and reviews; frontier models only for
+  hard reasoning; a fresh session at each task boundary; deterministic tooling for status, checks, waiting and routine
+  operations; one reviewer per head, not multi-reviewer rounds, unless the work is `risk:high`; coordinator overhead
+  is cut as hard as worker overhead; tokens per verified delivery are measured.
+- Closing: an operational issue is never closed without live evidence; one a merge keyword closed is reopened.
+- Reports lead with verified outcomes, remaining blockers and deployed revisions.
 - One queue, no calendar. Sections follow the owner's order. Inside a section: breaks first (an alert firing with no
   cause, a host off main, DNS), then the order of the list. An urgent break (DNS, state deleted for no reason) jumps
   everything.
@@ -77,9 +95,9 @@ skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts
 - Work is dispatched as pool sessions (`exec-pool start`, then `exec-pool send`); exceptions: the agent `paddock` on
   asus (GPU), and the Herdr agents `lenovo-light` and `lenovo-evidence` on lenovo.
 - Every monitor pass covers all agent surfaces: pool slots, lenovo Herdr agents, and the Herdr agents on other hosts
-  (asus `paddock`). An idle or done host-bound agent on an up host with a queued row that needs that host gets that
-  row in the same pass, and an idle host-bound agent is logged like an empty slot. Host-bound rows go first when msi
-  and asus come up at 08:30 CET. Host-bound agents push their branches before 21:00 CET.
+  (asus `paddock`). An idle or done host-bound agent on an up host with a queued row that needs that host and is not
+  blocked gets that row in the same pass; an idle agent or empty slot with nothing unblocked is not a defect. Host-bound
+  rows go first when msi and asus come up at 08:30 CET. Host-bound agents push their branches before 21:00 CET.
 
 ### Night mode
 
@@ -88,7 +106,7 @@ skills and devenv-platform: issues whose body carries "Part of #N"; #1137 counts
 - msi and asus are off 21:00 to 08:30 CET and are never woken. lenovo works at night (owner, 1 Dec): today as the two
   Herdr agents above; the declared form is PR 1165 (topic 3, row 3).
 - acer: three sessions by day; at night two, a third only while about 10 GiB stays available (#1063). acer deploys
-  are batched (about 02:30 or 07:30 CET, or the morning batch).
+  follow the daily gated deploy (Hosts and deploys).
 
 ## 1. nixos-config
 
@@ -193,7 +211,7 @@ without credentials, work that stops and continues on any host with its state in
 | 7 | [#1130](https://github.com/sammasak/nixos-config/issues/1130) v0.1 acceptance script | runs in a VM and prints PASS, FAIL or UNTESTED per criterion (M) |
 | 8 | [#653](https://github.com/sammasak/nixos-config/issues/653) slices 1 to 3 | the push filter on for msi after one passed and one refused push on acer (M) |
 | 9 | [#625](https://github.com/sammasak/nixos-config/issues/625) Shunt | kept or removed on acer pool1 from a full 24 h per-arm window (S) |
-| 10 | [#806](https://github.com/sammasak/nixos-config/issues/806) ledger | merged changes and cost per merged change per agent and model; shipper slice 10 feeds it (M) |
+| 10 | [#806](https://github.com/sammasak/nixos-config/issues/806) ledger | verified deliveries and tokens per verified delivery per agent and model; shipper slice 10 feeds it (M) |
 | 11 | [#971](https://github.com/sammasak/nixos-config/issues/971) Codex native resume (draft [#972](https://github.com/sammasak/nixos-config/pull/972), not ours, untouched) | the harness exposes a whole-tree shutdown result, or the issue waits on upstream Codex (L) |
 | 12 | [#1039](https://github.com/sammasak/nixos-config/issues/1039) the app move to sammasak/agent-runtime (heavy lock first) | slots reach that repository (Needs the owner); then boundary plan A (L) |
 
@@ -284,6 +302,13 @@ as long as asus was seen in the last 4 days; until then it is refused.
 A deploy of asus can restart
 `paddock.service` and resets the GPU power limit: none while the agent `paddock` measures. `paddock.service` answers
 only acer, so it is checked from acer or on asus itself.
+
+Daily gated deploy (owner, 8 Dec): once a scheduled gate is green on main's head, `just deploy acer-swift` from lenovo
+goes first; then the running generation, migrations and service health are verified (docs/shipping.md,
+verify-service), then the other hosts in their up windows, daily, with the existing tooling. Routine deploys need no
+per-deploy owner approval while the safety constraints above hold (dry-activate first on lenovo, Paddock idle for asus,
+AdGuard checked). `mayDeploy` (#1276) is chat-order only, not a cadence. Unchanged owner gates: secrets recipients,
+gateway credentials, a production migration, a manual host wake, an upstream submission and destructive operations.
 
 From lenovo's deploy log of 2 Dec. Owed: merges after a host's head whose parity moves it (shipper log movers).
 
