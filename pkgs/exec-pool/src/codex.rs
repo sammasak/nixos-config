@@ -17,6 +17,8 @@ pub struct Observation {
     pub output: Option<String>,
     pub valid: bool,
     pub failed: bool,
+    /// The message of the last `error` event Codex itself wrote this turn, never the model's text.
+    pub error: Option<String>,
 }
 
 #[derive(Default)]
@@ -31,6 +33,7 @@ struct Tracker {
     completed: bool,
     terminal_event: bool,
     failed: bool,
+    error: Option<String>,
     output: Option<String>,
     assistant_fallback: Option<String>,
     function_calls: BTreeSet<String>,
@@ -115,7 +118,10 @@ impl Tracker {
             "user_message" => self.delivered = true,
             "task_started" | "turn_started" => self.start(payload),
             "task_complete" | "turn_complete" => self.complete(payload),
-            "error" => self.failed = true,
+            "error" => {
+                self.failed = true;
+                self.error = str_at(payload, "message").map(str::to_owned);
+            }
             "turn_aborted" => self.abort(payload),
             "collab_agent_spawn_begin" => track_call(
                 payload,
@@ -199,6 +205,9 @@ impl Tracker {
             self.failed |= payload
                 .get("error")
                 .is_some_and(|e| !e.is_null() && e != &Value::Bool(false));
+            if let Some(message) = payload.pointer("/error/message").and_then(Value::as_str) {
+                self.error = Some(message.to_owned());
+            }
             self.output = nonempty(str_at(payload, "last_agent_message"))
                 .or_else(|| self.assistant_fallback.take());
         }
@@ -262,6 +271,7 @@ impl Tracker {
             output: self.completed.then_some(self.output).flatten(),
             valid: self.valid,
             failed: self.failed,
+            error: self.error,
         }
     }
 
@@ -402,6 +412,7 @@ pub fn verdict(transcript: Option<&str>, from: usize, ended: bool) -> (String, b
             output: None,
             valid: false,
             failed: false,
+            error: None,
         },
         |text| observation(text, from),
     );
@@ -411,7 +422,8 @@ pub fn verdict(transcript: Option<&str>, from: usize, ended: bool) -> (String, b
         && !observation.active
         && observation.valid
         && !observation.failed;
-    let result = observation.output.unwrap_or_else(|| {
+    let error = observation.error.filter(|_| observation.failed && !success);
+    let result = error.clone().or(observation.output).unwrap_or_else(|| {
         if !observation.valid {
             "Codex transcript is malformed".to_owned()
         } else if !observation.delivered {
@@ -430,7 +442,8 @@ pub fn verdict(transcript: Option<&str>, from: usize, ended: bool) -> (String, b
     });
     let result = bound(&result, OUTPUT_BYTES);
     (
-        serde_json::json!({"is_error": !success, "result": result}).to_string(),
+        serde_json::json!({"is_error": !success, "api_error": error.is_some(), "result": result})
+            .to_string(),
         observation.delivered,
     )
 }
