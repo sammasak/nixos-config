@@ -40,7 +40,7 @@ let
         probe = "required";
       };
     };
-    deployTimeout = 28800;
+    deployTimeout = 21600;
     probeWait = 1200;
     probeInterval = 20;
   };
@@ -76,7 +76,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = lib.getExe pkg;
-        TimeoutStartSec = "12h";
+        TimeoutStartSec = "26h";
         MemoryMax = "7G";
         MemorySwapMax = 0;
       };
@@ -87,7 +87,7 @@ in
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = "*-*-* 14:00:00";
-        Persistent = true;
+        Persistent = false;
       };
     };
   };

@@ -79,32 +79,33 @@ def load_config(text: str) -> Config:
 
 def run(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"}
-    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
-                          stdin=subprocess.DEVNULL, check=False)
+    try:
+        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout} s")
 
 
 def ssh(target: str, command: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
-    try:
-        return run([*SSH, f"deploy@{target}", command], timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess([], 124, "", "timed out")
+    return run([*SSH, f"deploy@{target}", command], timeout=timeout)
 
 
-def gate_green(cfg: Config) -> str | None:
-    """The head the last finished scheduled gate passed on, or None when it is red or has not passed; Refused when
-    its state cannot be read."""
+def gate_green(cfg: Config) -> tuple[str, list[str]] | None:
+    """The head the last finished scheduled gate passed on and the checks it deferred to their owner host, or None
+    when it is red or has not passed; Refused when its state cannot be read."""
     out = ssh(cfg.gate_host, f"cat {cfg.gate_state}")
     if out.returncode != 0:
         raise Refused(f"could not read the scheduled gate's state on {cfg.gate_host} (exit {out.returncode})")
     try:
         st = json.loads(out.stdout)
         head, result, green = str(st["head"]), str(st["result"]), str(st["green"])
+        deferred = [str(u) for u in st.get("green_deferred", [])]
     except (ValueError, KeyError, TypeError) as e:
         raise Refused(f"the scheduled gate's state on {cfg.gate_host} does not parse") from e
     if result != "pass" or head != green or len(green) != 40:
         say(f"the last scheduled gate ran on {head[:12] or 'none'} with result {result or 'none'}: nothing deployed")
         return None
-    return green
+    return green, deferred
 
 
 def checkout(cfg: Config, sha: str) -> pathlib.Path:
@@ -149,12 +150,17 @@ def stamp(value: str) -> float:
     return float(value[1:]) if value.startswith("@") else 0.0
 
 
-def second_probe(cfg: Config, target: str, since: float) -> str | None:
+def window_left(cfg: Config, host: str, now: float) -> float | None:
+    """Seconds until host powers off today, None for a host without a power window."""
+    return clock(cfg, now, cfg.windowed[host]) - now if host in cfg.windowed else None
+
+
+def second_probe(target: str, since: float, wait: float, interval: int) -> str | None:
     """None once the second slot probe run that started after `since` ended in success with every check up, else why
-    not."""
+    not, waiting up to `wait` seconds."""
     props = ["InvocationID", "ExecMainStartTimestamp", "ExecMainExitTimestamp", "ActiveState", "Result"]
     seen: list[str] = []
-    deadline = time.monotonic() + cfg.probe_wait
+    deadline = time.monotonic() + wait
     while True:
         p = unit_props(target, PROBE_UNIT, props)
         start, end = stamp(p.get("ExecMainStartTimestamp", "")), stamp(p.get("ExecMainExitTimestamp", ""))
@@ -171,11 +177,11 @@ def second_probe(cfg: Config, target: str, since: float) -> str | None:
                 return f"could not read {PROBE_TEXTFILE}"
             return f"slot probe checks down: {'; '.join(down)}" if down else None
         if time.monotonic() >= deadline:
-            return f"no second slot probe run ended within {cfg.probe_wait} s of the activation ({len(seen)} seen)"
-        time.sleep(cfg.probe_interval)
+            return f"no second slot probe run ended within {round(wait)} s ({len(seen)} seen since the activation)"
+        time.sleep(interval)
 
 
-def verify(cfg: Config, host: str, target: str, since: float) -> tuple[list[str], str]:
+def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tuple[list[str], str]:
     """What is wrong on host after its deploy, and its failed unit count."""
     wrong: list[str] = []
     out = ssh(target, "systemctl --failed --no-legend --plain")
@@ -197,7 +203,10 @@ def verify(cfg: Config, host: str, target: str, since: float) -> tuple[list[str]
         elif migrate == "required":
             wrong.append(f"{MIGRATE_UNIT} is not loaded ({p.get('LoadState', 'unread')})")
     if checks.get("probe") == "required":
-        why = second_probe(cfg, target, since)
+        left = window_left(cfg, host, now)
+        wait = float(cfg.probe_wait) if left is None else min(float(cfg.probe_wait), left - 60)
+        why = (second_probe(target, since, wait, cfg.probe_interval) if wait > 0
+               else f"{host} powers off at {cfg.windowed[host]} before a second slot probe run")
         if why:
             wrong.append(why)
     return wrong, failed
@@ -205,10 +214,17 @@ def verify(cfg: Config, host: str, target: str, since: float) -> tuple[list[str]
 
 def deploy_all(cfg: Config, started: float) -> int:
     offset = started - time.time()
-    sha = gate_green(cfg)
-    if sha is None:
+    green = gate_green(cfg)
+    if green is None:
         return 0
+    sha, deferred = green
     tree = checkout(cfg, sha)
+    if deferred:
+        owed = run(["python3", "scripts/deferred-checks.py", sha], cwd=tree, timeout=300)
+        if owed.returncode != 0:
+            say(f"the gate on {sha[:12]} deferred {len(deferred)} check(s) to their owner host and "
+                f"scripts/deferred-checks.py exits {owed.returncode}: nothing deployed")
+            return 1 if owed.returncode == 2 else 0
     say(f"the scheduled gate passed on {sha[:12]}: deploying it to {', '.join(cfg.order)}")
     for host in cfg.order:
         now = time.time() + offset
@@ -229,9 +245,15 @@ def deploy_all(cfg: Config, started: float) -> int:
         if top.returncode == 0 and running.returncode == 0 and top.stdout.strip() == running.stdout.strip():
             say(f"{host}: already runs {sha[:12]}'s system, nothing to deploy")
             continue
-        bound = cfg.deploy_timeout
-        if host in cfg.windowed:
-            bound = min(bound, int(clock(cfg, now, cfg.windowed[host]) - now) - 300)
+        now = time.time() + offset
+        if host in cfg.windowed and now >= clock(cfg, now, cfg.cutoff):
+            say(f"{host}: skipped, it is past {cfg.cutoff} and {host} powers off at {cfg.windowed[host]}")
+            continue
+        left = window_left(cfg, host, now)
+        bound = cfg.deploy_timeout if left is None else min(cfg.deploy_timeout, int(left) - 300)
+        if left is not None and bound < 60:
+            say(f"{host}: skipped, {host} powers off at {cfg.windowed[host]}, too soon for a deploy")
+            continue
         log = cfg.state / f"{host}-{datetime.now(ZoneInfo(cfg.timezone)).strftime('%Y%m%dT%H%M%S')}.log"
         say(f"{host}: just deploy {host} (bounded to {bound // 60} min, log {log})")
         try:
@@ -249,10 +271,10 @@ def deploy_all(cfg: Config, started: float) -> int:
                 + ": stopping, no further host is deployed")
             return 1
         start = time.monotonic()
-        clock_out = ssh(target, "date +%s")
-        since = float(clock_out.stdout.strip()) if clock_out.returncode == 0 and clock_out.stdout.strip().isdigit() \
+        activated = ssh(target, "stat -c %Y /run/current-system")
+        since = float(activated.stdout.strip()) if activated.returncode == 0 and activated.stdout.strip().isdigit() \
             else time.time()
-        wrong, failed = verify(cfg, host, target, since)
+        wrong, failed = verify(cfg, host, target, since, time.time() + offset)
         record(tree, host, "verify-failed" if wrong else "verified", round(time.monotonic() - start), failed, sha)
         if wrong:
             say(f"{host}: deployed, but {'; '.join(wrong)}: stopping, no further host is deployed")
@@ -267,6 +289,13 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     try:
         cfg = load_config(os.environ.get("DAILY_DEPLOY_CONFIG", ""))
+    except (ValueError, KeyError, TypeError) as e:
+        say(f"DAILY_DEPLOY_CONFIG does not parse: {e}")
+        return 2
+    except Refused as e:
+        say(f"refused: {e}")
+        return 1
+    try:
         cfg.state.mkdir(parents=True, exist_ok=True)
         with (cfg.state / "run.lock").open("w") as lock:
             try:
@@ -275,9 +304,6 @@ def main(argv: list[str]) -> int:
                 say("another daily deploy is running: nothing done")
                 return 1
             return deploy_all(cfg, a.now if a.now is not None else time.time())
-    except (ValueError, KeyError, TypeError) as e:
-        say(f"DAILY_DEPLOY_CONFIG does not parse: {e}")
-        return 2
     except Refused as e:
         say(f"refused: {e}")
         return 1

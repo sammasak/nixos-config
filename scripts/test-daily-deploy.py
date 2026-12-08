@@ -44,7 +44,7 @@ elif cmd == "true":
     pass
 elif cmd == "readlink -f /run/current-system":
     print(world["running"].get(target, "/nix/store/old-system"))
-elif cmd == "date +%s":
+elif cmd == "stat -c %Y /run/current-system":
     print(world["targetNow"])
 elif cmd.startswith("systemctl --failed"):
     print(world["failed"].get(target, ""), end="")
@@ -84,6 +84,8 @@ head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=Tr
 with (t / "calls").open("a") as f:
     f.write(json.dumps(["just", host, head, "DEPLOY_UNGATED" in os.environ]) + "\n")
 out = world["deploy"].get(host, {"rc": 0, "text": "deploy ok"})
+import time
+time.sleep(out.get("sleep", 0))
 print(out["text"])
 sys.exit(out["rc"])
 '''
@@ -118,7 +120,12 @@ with tempfile.TemporaryDirectory() as tmp:
     git("clone", "--quiet", str(origin), str(work), cwd=t)
     for rel, text in (("scripts/nixwork_run.py", '#!/usr/bin/env bash\nexec "$@"\n'),
                       ("pkgs/platform-record/platform_record.py",
-                       '#!/usr/bin/env bash\necho "$*" >> "$T/records"\n')):
+                       '#!/usr/bin/env bash\necho "$*" >> "$T/records"\n'),
+                      ("scripts/deferred-checks.py",
+                       'import json, os, pathlib, sys\n'
+                       'w = json.loads(pathlib.Path(os.environ["T"], "world.json").read_text())\n'
+                       'pathlib.Path(os.environ["T"], "deferred-called").write_text(sys.argv[1])\n'
+                       'sys.exit(w["deferredRc"])\n')):
         p = work / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
@@ -144,14 +151,14 @@ with tempfile.TemporaryDirectory() as tmp:
     migrated = "LoadState=loaded\nActiveState=active\nResult=success"
 
     def world(**over):
-        w = {"gate": gate_pass, "down": [], "running": {}, "targetNow": TARGET_NOW, "failed": {},
+        w = {"gate": gate_pass, "down": [], "running": {}, "targetNow": TARGET_NOW, "failed": {}, "deferredRc": 0,
              "migrate": {"acer-swift": migrated}, "deploy": {}, "textfile": {},
              "probe": {"acer-swift": probe_runs(TARGET_NOW), "msi-ms7758": probe_runs(TARGET_NOW)}}
         w.update(over)
         return w
 
     def go(w, now="14:00", cfg=None, extra_env=None):
-        for f in ("calls", "records", *(p.name for p in t.glob("probe-*"))):
+        for f in ("calls", "records", "deferred-called", *(p.name for p in t.glob("probe-*"))):
             (t / f).unlink(missing_ok=True)
         (t / "world.json").write_text(json.dumps(w))
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t),
@@ -178,7 +185,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(all(d[1] == green for d in deploys) and green != newer,
           "it deploys the exact head the gate passed on, not origin/main's newer head")
     check(not any(d[2] for d in deploys), "DEPLOY_UNGATED in its environment never reaches just deploy")
-    check(not any(c[0] == "ssh" and "lenovo" in c[1] for c in calls), "lenovo is never touched")
+    check(not (t / "deferred-called").exists(), "a green run that deferred nothing does not ask deferred-checks")
     check(len(records) == 4 and all("result=verified" in ln and f"sha={green[:7]}" in ln for ln in records)
           and all(ln.startswith("deploy node=") for ln in records),
           f"each host's checks after its deploy are recorded as a platform deploy record, result=verified ({records})")
@@ -233,6 +240,45 @@ with tempfile.TemporaryDirectory() as tmp:
           f"past 20:30 no deploy starts on msi or asus, not even an ssh to them ({deploys})")
     r, calls, records, deploys = go(world(), now="20:29")
     check([d[0] for d in deploys] == ORDER, f"before 20:30 they are still deployed ({deploys})")
+
+    r, calls, records, deploys = go(world(), now="20:20", cfg={**config, "deployTimeout": 7200})
+    check([d[0] for d in deploys] == ORDER and any(f"msi-ms7758: just deploy msi-ms7758 (bounded to {m} min" in r.stderr for m in (34, 35))
+          and "black-pi: just deploy black-pi (bounded to 120 min" in r.stderr,
+          f"msi's deploy at 20:20 is bounded to 5 min before its 21:00 power-off, black-pi's to deployTimeout ({r.stderr[-400:]})")
+    r, calls, records, deploys = go(world(), now="20:56", cfg={**config, "cutoff": "20:59"})
+    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "black-pi"] and "too soon for a deploy" in r.stderr,
+          f"before the cutoff but within 5 min of the power-off, msi and asus are skipped ({deploys})")
+    r, calls, records, deploys = go(world(deploy={"acer-swift": {"rc": 0, "text": "slow", "sleep": 5}}),
+                                    cfg={**config, "deployTimeout": 2})
+    check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and "exited 124" in r.stderr and not records,
+          f"a deploy over its bound stops the run as exit 124 ({deploys}; {r.stderr.strip()[-200:]})")
+    skipped = [{"inv": "old", "start": TARGET_NOW - 200, "exit": TARGET_NOW - 190, "state": "inactive"},
+               {"inv": "r0", "start": TARGET_NOW + 5, "exit": TARGET_NOW + 8, "state": "inactive"},
+               {"inv": "r1", "start": TARGET_NOW + 305, "exit": TARGET_NOW + 308, "state": "inactive"}]
+    r, calls, records, deploys = go(world(probe={"acer-swift": skipped, "msi-ms7758": skipped}))
+    check(r.returncode == 0 and len(records) == 4,
+          f"runs that start and end between two polls still count: the second is the inactive unit's last ({records})")
+    deferred_gate = json.dumps({"head": green, "result": "pass", "green": green,
+                                "green_deferred": ["nixos-flake-check\tchecks.x86_64-linux.cuda"]})
+    r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=1))
+    check(r.returncode == 0 and not deploys and (t / "deferred-called").read_text() == green,
+          f"a green that deferred a check still waiting for its owner (deferred-checks exit 1) deploys nothing ({deploys})")
+    r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=2))
+    check(r.returncode == 1 and not deploys, "deferred-checks unable to say (exit 2) deploys nothing and fails the unit")
+    r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=0))
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER, "deferred checks all covered (exit 0) deploy as usual")
+
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("daily_deploy", PROG)
+    dd = importlib.util.module_from_spec(spec)
+    sys.modules["daily_deploy"] = dd
+    spec.loader.exec_module(dd)
+    (t / "world.json").write_text(json.dumps(world(probe={})))
+    os.environ.update({"PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t)})
+    wrong, _ = dd.verify(dd.load_config(json.dumps({**config, "probeWait": 600})), "msi-ms7758", "msi-ms7758",
+                         TARGET_NOW, at("20:59"))
+    check(any("powers off at 21:00 before a second slot probe run" in w for w in wrong),
+          f"the probe wait never runs past msi's power-off: at 20:59 there is no time for it ({wrong})")
 
     r, calls, records, deploys = go(world(), cfg={**config, "order": ["acer-swift", "lenovo"]})
     check(r.returncode == 1 and not calls and "never deployed" in r.stderr,
