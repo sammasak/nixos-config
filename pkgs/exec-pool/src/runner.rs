@@ -136,9 +136,9 @@ pub const HAND_OFF_PINS: [&str; 6] = [
     "commit.gpgsign=false",
     "core.fsmonitor=false",
 ];
-/// The git variables a hand-off step's `env` unsets, so none it inherits points it at another repository or adds
-/// config over [`HAND_OFF_PINS`].
-pub const HAND_OFF_UNSET: [&str; 3] = ["GIT_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];
+/// The system git config a hand-off step reads: the guest's, Nix-written, whose `insteadOf` takes GitHub to the slot's
+/// egress proxy. A step's `env -i` passes it and nothing it inherits.
+pub const SYSTEM_GITCONFIG: &str = "/etc/gitconfig";
 
 const fn step(stage: Stage, unit: &'static str, argv: Vec<String>) -> Step {
     Step {
@@ -396,8 +396,22 @@ impl Manifest {
     pub fn hand_off(
         &self,
         ws: &Workspace,
+        tools: (&str, &str),
+        offload: &agent::Offload,
+    ) -> Result<Vec<Step>, StepsError> {
+        self.hand_off_in(ws, tools, offload, SYSTEM_GITCONFIG)
+    }
+
+    /// [`Manifest::hand_off`] with `system` as the system git config its steps read.
+    ///
+    /// # Errors
+    /// As [`Manifest::hand_off`].
+    pub fn hand_off_in(
+        &self,
+        ws: &Workspace,
         (git, env): (&str, &str),
         offload: &agent::Offload,
+        system: &str,
     ) -> Result<Vec<Step>, StepsError> {
         if offload.status != agent::OffloadStatus::Passed {
             return Err(StepsError::NotPassed(offload.status));
@@ -439,7 +453,7 @@ impl Manifest {
         let url = github_push_url(&self.task.source.repo)
             .ok_or_else(|| StepsError::NoPushUrl(self.task.source.repo.clone()))?;
         let git_bin = git;
-        let git = |at: &[&str], args: &[&str]| pinned_git((git_bin, env), at, args);
+        let git = |at: &[&str], args: &[&str]| pinned_git((git_bin, env, system), at, args);
         let inside = ["-C", checkout.as_str()];
         let pristine = ws.hand_off_dir();
         let push = Step {
@@ -463,7 +477,12 @@ impl Manifest {
                 git(&inside, &["commit", "--quiet", "-m", &subject, "-m", &body]),
             ),
         ];
-        steps.extend(pristine_steps((git_bin, env), &checkout, &pristine, &branch));
+        steps.extend(pristine_steps(
+            (git_bin, env, system),
+            &checkout,
+            &pristine,
+            &branch,
+        ));
         steps.extend((0..HAND_OFF_PUSHES).map(|_| push.clone()));
         Ok(steps)
     }
@@ -718,14 +737,14 @@ fn bounded(unit: &'static str, argv: Vec<String>) -> Step {
 }
 
 fn pristine_steps(
-    (git, env): (&str, &str),
+    (git, env, system): (&str, &str, &str),
     checkout: &str,
     pristine: &str,
     branch: &str,
 ) -> [Step; 4] {
     let config = format!("{pristine}/config");
     let tool = |name: &str, args: &[&str]| {
-        let mut v = clean_env(env);
+        let mut v = clean_env((git, env, system));
         v.push(coreutil(env, name));
         v.extend(args.iter().map(|&a| a.to_owned()));
         v
@@ -738,7 +757,7 @@ fn pristine_steps(
         bounded(
             CLONE_UNIT,
             pinned_git(
-                (git, env),
+                (git, env, system),
                 &[],
                 &[
                     "clone",
@@ -759,7 +778,7 @@ fn pristine_steps(
         bounded(
             "exec-pool-pristine-config",
             pinned_git(
-                (git, env),
+                (git, env, system),
                 &[],
                 &["config", "--file", &config, "core.bare", "true"],
             ),
@@ -767,27 +786,30 @@ fn pristine_steps(
     ]
 }
 
-fn clean_env(env: &str) -> Vec<String> {
-    let mut v = vec![env.to_owned()];
-    for name in HAND_OFF_UNSET {
-        v.extend(["-u".to_owned(), name.to_owned()]);
-    }
-    v
+fn clean_env((git, env, system): (&str, &str, &str)) -> Vec<String> {
+    let dir = |p: &str| {
+        Path::new(p)
+            .parent()
+            .map_or_else(String::new, |d| d.display().to_string())
+    };
+    vec![
+        env.to_owned(),
+        "-i".to_owned(),
+        format!("PATH={}:{}", dir(git), dir(env)),
+        format!("GIT_CONFIG_SYSTEM={system}"),
+        "GIT_CONFIG_GLOBAL=/dev/null".to_owned(),
+        "GIT_TERMINAL_PROMPT=0".to_owned(),
+        format!("GIT_SSH_COMMAND={}", coreutil(env, "false")),
+    ]
 }
 
 fn coreutil(env: &str, tool: &str) -> String {
     Path::new(env).with_file_name(tool).display().to_string()
 }
 
-fn pinned_git((git, env): (&str, &str), at: &[&str], args: &[&str]) -> Vec<String> {
+fn pinned_git((git, env, system): (&str, &str, &str), at: &[&str], args: &[&str]) -> Vec<String> {
     let no_ssh = coreutil(env, "false");
-    let mut v = clean_env(env);
-    v.extend(
-        ["GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"]
-            .iter()
-            .map(|&a| a.to_owned()),
-    );
-    v.push(format!("GIT_SSH_COMMAND={no_ssh}"));
+    let mut v = clean_env((git, env, system));
     v.push(git.to_owned());
     for pin in HAND_OFF_PINS {
         v.extend(["-c".to_owned(), pin.to_owned()]);
@@ -1548,23 +1570,20 @@ mod tests {
                 .iter()
                 .all(|s| s.limit_secs == Some(HAND_OFF_SECS / HAND_OFF_PUSHES))
         );
-        let unset = [
+        let clean = [
             "/env",
-            "-u",
-            "GIT_DIR",
-            "-u",
-            "GIT_CONFIG_PARAMETERS",
-            "-u",
-            "GIT_CONFIG_COUNT",
+            "-i",
+            "PATH=/:/",
+            "GIT_CONFIG_SYSTEM=/etc/gitconfig",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "GIT_TERMINAL_PROMPT=0",
+            "GIT_SSH_COMMAND=/false",
         ];
         let git = [
             "/env",
-            "-u",
-            "GIT_DIR",
-            "-u",
-            "GIT_CONFIG_PARAMETERS",
-            "-u",
-            "GIT_CONFIG_COUNT",
+            "-i",
+            "PATH=/:/",
+            "GIT_CONFIG_SYSTEM=/etc/gitconfig",
             "GIT_CONFIG_GLOBAL=/dev/null",
             "GIT_TERMINAL_PROMPT=0",
             "GIT_SSH_COMMAND=/false",
@@ -1596,17 +1615,17 @@ mod tests {
         let pristine = "/home/u/attempts/74312e61-3/hand-off.git";
         for (i, s) in steps.iter().enumerate() {
             if i == 2 || i == 4 {
-                assert!(s.argv.starts_with(&unset.map(str::to_owned)), "{i}");
+                assert!(s.argv.starts_with(&clean.map(str::to_owned)), "{i}");
             } else {
                 assert!(s.argv.starts_with(&git.map(str::to_owned)), "{i}");
             }
         }
         assert_eq!(
-            steps[2].argv.get(unset.len()..).unwrap(),
+            steps[2].argv.get(clean.len()..).unwrap(),
             ["/mkdir", "-m", "0700", "--", pristine]
         );
         assert_eq!(
-            steps[4].argv.get(unset.len()..).unwrap(),
+            steps[4].argv.get(clean.len()..).unwrap(),
             ["/rm", "--", &format!("{pristine}/config")]
         );
         assert_eq!(
