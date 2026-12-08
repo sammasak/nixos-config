@@ -36,7 +36,7 @@ const USAGE: &str = "usage: exec-pool COMMAND
         says it needs no GPU host (refused on any other repository): asus's slots offer it (claude in the reserved
         Paddock slot, pi in the Pi slot), and such a task queues while asus is off, if asus was seen in the last 4
         days, waking nothing.
-  start             submit's flags, claude only: starts a session, whose first turn runs the prompt and parks it
+  start             submit's flags, claude|codex: starts a session, whose first turn runs the prompt and parks it
                     waiting; prints its id
   send ID [--at HH:MM|RFC3339] --prompt TEXT|--prompt-file FILE
                     the session's next turn runs TEXT: a waiting session (or one in needs_review, which this resumes)
@@ -241,9 +241,9 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
                 "--agent {agent_name:?} is not claude, codex or pi"
             )));
         }
-        Ok(Agent::Codex | Agent::Pi) if session => {
+        Ok(Agent::Pi) if session => {
             return Err(Fail::Usage(format!(
-                "--agent {agent_name:?}: a session is claude only"
+                "--agent {agent_name:?}: a session supports claude or codex"
             )));
         }
         Ok(a) => a,
@@ -1697,7 +1697,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_claude_only_and_keyed_apart_from_its_one_shot() {
+    fn a_session_supports_claude_and_codex_and_is_keyed_apart_from_its_one_shot() {
         let start = |a: &[&str]| task_spec("start", &args(a)).map_err(|_| ());
         let session = start(&BASE).unwrap();
         assert_eq!(session.command, spec(&BASE).unwrap().command);
@@ -1707,8 +1707,16 @@ mod tests {
         );
         let mut codex = BASE.to_vec();
         codex[1] = "codex";
-        assert!(start(&codex).is_err());
+        let codex_session = start(&codex).unwrap();
+        assert_eq!(codex_session.command.agent, Agent::Codex);
+        assert_ne!(
+            codex_session.idempotency_key,
+            spec(&codex).unwrap().idempotency_key
+        );
         assert!(spec(&codex).is_ok());
+        let mut pi = BASE.to_vec();
+        pi[1] = "pi";
+        assert!(start(&pi).is_err());
     }
 
     #[test]
