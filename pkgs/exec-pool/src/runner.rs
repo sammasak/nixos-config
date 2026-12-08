@@ -341,10 +341,10 @@ impl Manifest {
 
     /// The guest commands that hand a `pi` task's passed check back: apply pi-offload's patch to the checkout's index,
     /// commit it on the task's [`agent::branch`] and push that branch, each within [`HAND_OFF_SECS`] and running no
-    /// hook the agent's worktree could have planted in the checkout. None for a run
-    /// that did not pass.
+    /// hook the agent's worktree could have planted in the checkout.
     ///
     /// # Errors
+    /// [`StepsError::NotPassed`] for a verdict that is not `passed` (the run exited 0 all the same),
     /// [`StepsError::Patch`] for a passed run whose patch is missing or not pi-offload's own,
     /// `<HOME>/.cache/pi-offload/<run>/change.patch`, or what [`agent::branch`] rejects.
     pub fn hand_off(
@@ -354,7 +354,7 @@ impl Manifest {
         offload: &agent::Offload,
     ) -> Result<Vec<Step>, StepsError> {
         if offload.status != agent::OffloadStatus::Passed {
-            return Ok(Vec::new());
+            return Err(StepsError::NotPassed(offload.status));
         }
         let patch = offload.patch.as_deref().unwrap_or_default();
         let ours = patch
@@ -684,6 +684,8 @@ pub enum StepsError {
         "pi-offload's patch {0:?} is not its change.patch under the attempt's HOME/.cache/pi-offload"
     )]
     Patch(String),
+    #[error("pi-offload exited 0 with status {0:?}: only a passed check is handed back")]
+    NotPassed(agent::OffloadStatus),
 }
 
 /// The exit code `systemd-run --wait --service-type=oneshot` reports for its unit, `None` for none.
@@ -1123,10 +1125,11 @@ mod tests {
         assert_eq!(tail(2), ["push", "--quiet", "origin", "refs/heads/pool/t1"]);
         for status in ["failed", "invalid", "error"] {
             assert!(
-                m.hand_off(&ws, ("/git", "/env"), &verdict(status, Some(&patch)))
-                    .unwrap()
-                    .is_empty(),
-                "{status}"
+                matches!(
+                    m.hand_off(&ws, ("/git", "/env"), &verdict(status, Some(&patch))),
+                    Err(StepsError::NotPassed(_))
+                ),
+                "an exit 0 that did not pass is no hand-off but a failure: {status}"
             );
         }
         let home = ws.home();

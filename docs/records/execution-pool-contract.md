@@ -143,13 +143,13 @@ timeout_secs }` on the task (rounds 1 to 8, default 3; seconds 1 to 3600, defaul
 `agent::argv` then runs `pi-offload --class other --via exec-pool --repo . --model homelab/local --rounds N
 --check-timeout S --check CMD --task PROMPT` (with `--project WORKDIR` when the workdir is not `.`) instead of `pi -p`,
 the prompt behind `agent::PI_CHECK_PREFIX`: Pi works in pi-offload's own worktree and does not commit or push.
-pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task); then the helper takes its JSON line, which must be the last line of a stdout the
+pi-offload exits 0 only on `passed` (an exit 0 with any other status fails the task: `runner::StepsError::NotPassed`); then the helper takes its JSON line, which must be the last line of a stdout the
 capture holds whole (`agent::offload`), and runs `Manifest::hand_off` in the guest, each step within 120 s: `git apply
 --index` of its patch (only `<HOME>/.cache/pi-offload/<run>/change.patch`), a commit on `pool/<task id>` with a `Why:`
 line, and a push of that branch. A failure of any of them fails the task. The result keeps the verdict in
 `results.offload` (`status`, `rounds`, `pi_tokens`, `served_models`, `models`, `summary`, and for a task that did not
 succeed `reason`: a rate limit when its summary holds the number 429, a failure after its last round or before it, an
-empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). A failed run is never retried on the lane
+empty diff, an internal error, no verdict at all, or a passed check whose hand-off failed; `agent::settled_offload`). The slot's run timeout (`homelab.execPool.timeoutSecs`, 1800 s by default) bounds pi-offload's whole loop, rounds and check runs included; a run it stops, a cancelled one or one stopped by a drain has its reason say so (`agent::RunEnd`). A failed run is never retried on the lane
 (`max_attempts` is 1); routing it elsewhere is the submitter's. pi-offload (`pkgs/pi-offload`, devenv-platform's
 script, shellchecked at build) is in the guest of every slot offering `pi`, which an assertion in
 `modules/workers/execution-pool.nix` holds.

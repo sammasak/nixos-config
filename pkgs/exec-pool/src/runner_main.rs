@@ -663,12 +663,18 @@ impl Runner {
             &manifest.task,
         );
         let mut task_result = TaskResult::of(task.command.agent, result, stdout);
+        let end = match result {
+            Some(r) if r.timed_out => agent::RunEnd::TimedOut,
+            Some(r) if r.cancelled => agent::RunEnd::Cancelled,
+            Some(r) if r.drained => agent::RunEnd::Drained,
+            _ => agent::RunEnd::Exit(task_result.exit_code),
+        };
         task_result.offload = task.command.check.as_ref().map(|c| {
             agent::settled_offload(
                 c,
                 stdout,
                 task_result.outcome == Some(exec_pool::Outcome::Succeeded),
-                task_result.exit_code,
+                end,
             )
         });
         // a park that cannot keep the transcript the helper took would resume the session without its last turn
@@ -2787,10 +2793,6 @@ fn hand_off(
     match verdict
         .ok_or_else(|| {
             "pi-offload exited 0 with no verdict as its whole output's last line".to_owned()
-        })
-        .and_then(|o| match o.status {
-            agent::OffloadStatus::Passed => Ok(o),
-            other => Err(format!("pi-offload exited 0 with status {other:?}")),
         })
         .and_then(|o| {
             manifest
