@@ -98,8 +98,9 @@ refused as `capability_unoffered`. It writes no coordinator audit line: its reco
 **The owner's approval is a 👍 reaction on the issue, not a label.** The owner and every agent write to GitHub as one
 account, so a label proves nothing about who set it. A pool slot's GitHub site refuses `approved` and `needs-live` on
 every route that adds a label (issue creation, edit, label addition, the repository's labels; exec-pool-push-filter,
-#1224), but the owner's own sessions still write labels. A slot's site passes no `/reactions` route and, with `ownRefs`, no GraphQL
-(`modules/workers/default.nix`; `scripts/test-workers-eval.py` pins both), so a slot cannot approve. Agents that hold
+#1224), but the owner's own sessions still write labels. A slot's site passes no `/reactions` route, and with `ownRefs` its GraphQL goes to the push filter, which passes
+only one `markPullRequestReadyForReview` mutation (`modules/workers/default.nix`, `pkgs/exec-pool-push-filter/push_filter.py`;
+`scripts/test-workers-eval.py` pins the reactions refusal and the filtered `/graphql` route), so a slot cannot approve. Agents that hold
 the owner's full token (the owner's own sessions) still can: the gate keeps pool slots out, not every agent. The issue
 names its hosts on a line `deploy-hosts: black-pi acer-swift` (space or comma separated); the text elsewhere does not count.
 
@@ -113,11 +114,16 @@ Refused (exit 3) unless all hold, read through GitHub's GraphQL:
 - `HOST` was not deployed under this issue before (`~/.local/state/deploy-approved/done/<N>-<HOST>`): one approval,
   one deploy per host; a failed deploy leaves no record and may be retried.
 
+`start` makes the same sha check when it can: with the deploy checkout present and its lock free within 60 s it
+fetches and refuses (exit 3, no comment) a `SHA` that is not the approval-time sha, naming the right one; without
+either, `run` is the only check.
+
 Then it starts the transient user unit `deploy-approved-<HOST>` (a second one for the host is refused; 7G, no swap) and
 returns `{"outcome":"started",...}`. The unit runs `deploy-approved run N HOST SHA`, which waits up to 30 min for the
 deploy checkout `~/.local/state/deploy-approved/nixos-config` (its own clone, never `~/nixos-config`), checks the
 approval again, and refuses when the checkout is dirty, `SHA` is not `origin/main` as it stood at the 👍 (the last
-first-parent commit before it, so neither later merges nor an older commit; the refusal names the right sha), `HOST` is
+first-parent commit before it by committer date, which holds under `gh pr merge` but not for a fast-forwarded commit
+with an old date; so neither later merges nor an older commit; the refusal names the right sha), `HOST` is
 not in the hosts table, now is outside the host's `sam.fleet` power window (matched by flake attribute or deploy hostname, name or address) or within 2 h of its power-off (msi, asus),
 the target does not answer ssh (asleep: never woken), or an `exec-pool-exec@*` unit (a pool session turn) runs there.
 Otherwise it checks out `SHA` detached and runs `just deploy HOST` with `DEPLOY_UNGATED` unset, bounded to 8 h, or on a
@@ -137,7 +143,8 @@ instead of the label and the 👍:
   coordinator opened it; a missing or unreadable log refuses), a body never edited since, opened at most 24 h ago;
 - `needs-live`, no `blocked` or `needs-decision`, the owner's account as author and `HOST` on its `deploy-hosts:` line.
 
-`SHA` must then be the `origin/main` head `run` fetched. Every other check, the one deploy per host per issue and the
+The `gh:issue` audit line must carry `needs-live` in its `labels`, and the order line's time must lie at most 1 h
+before the issue's creation (5 min after at most). `SHA` must then be the `origin/main` head `run` fetched. Assumption, not tested here (Claude Code's matcher): under `dontAsk`, `Bash(coordinator-act:*)` does not admit `COORDINATOR_WAKE= coordinator-act …`, the only way a session could clear the marker; the wake session's allow list has no other shell. Every other check, the one deploy per host per issue and the
 rollback are as above, and the result comment cites `deployDecision`. Residual risk: the issue the coordinator opens is the
 authorization, so a line injected into the interactive session as the owner's would deploy merged main to a named host,
 inside those checks. The audit line shows where the issue came from; it is not authentication: any process of the

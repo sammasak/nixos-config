@@ -1423,6 +1423,8 @@ let
           ntfy = lenovo.sam.fleet.ntfy.port;
           loki = listeners.loki.port;
         };
+        windowed = lib.attrNames (lib.filterAttrs (_: h: h.power != null) lenovo.sam.fleet.hosts);
+        deployNodes = lib.attrNames flake.deploy.nodes;
         # pkgs/platform-record/platform_record.py's default Loki, run without Nix, is checked against this
         lokiUrl = listeners.loki.url;
         listeners = lib.mapAttrs (_: l: {
