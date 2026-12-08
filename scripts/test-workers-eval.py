@@ -1056,6 +1056,25 @@ def check_reset_timeout():
           f"({got.get('TimeoutStartSec') or out.stderr.strip()[-300:]}, {trap}, placed {placed}, {ends})")
 
 
+PROBE_ORDER = r"""
+let c = (builtins.getFlake (toString %(root)s)).nixosConfigurations.%(host)s.config; in {
+  after = c.systemd.services.exec-pool-slot-probe.after;
+  slots = c.homelab.execPool.slots;
+  egress = c.systemd.services ? dev-env-egress;
+}
+"""
+
+
+def check_probe_order():
+    """The slot probe never runs between an activation's stop and start of the egress proxy or a slot's container."""
+    for host in ("acer-swift", "lenovo"):
+        out = run_eval(PROBE_ORDER % {"root": json.dumps(ROOT), "host": host})
+        got = json.loads(out.stdout) if out.returncode == 0 else {}
+        want = ["dev-env-egress.service"] + [f"container@pool{n}.service" for n in range(1, got.get("slots", 0) + 1)]
+        check(got.get("egress") is True and got.get("slots", 0) > 0 and all(u in got.get("after", []) for u in want),
+              f"{host}: exec-pool-slot-probe is ordered after {want} ({got or out.stderr.strip()[-300:]})")
+
+
 def check_busy_agents():
     """Runs dev-env-reset@'s busy test, as the unit carries it, on argv shapes: every declared agent counts, not a fixed list."""
     out = nix_eval(BUSY_CASE, BUSY)
@@ -2560,6 +2579,7 @@ def main():
     check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
     check_activation()
     check_reset_timeout()
+    check_probe_order()
     check_busy_agents()
     check_bounded()
     check_paused()
