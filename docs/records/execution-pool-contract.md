@@ -434,7 +434,12 @@ reached, the helper lists `pool/<task id>` and runs `git status --porcelain=v2` 
 branch's commit is HEAD and nothing is uncommitted or untracked (`runner::holds_tree`). The textfile's
 `exec_pool_session*` series count sessions by state and waiting reason, turns by park reason, turn and wake latency,
 closed sessions' turns and age, parked sessions by idle age, host changes between turns and the reported tokens and
-cost, each by host; the Agent harnesses dashboard's Sessions row draws them. There is nothing on a host to remove once a
+cost, each by host; the Agent harnesses dashboard's Sessions row draws them. Each session not closed is also one
+`exec_pool_session_open_age_seconds` series (seconds since its attempt last changed, labelled `task`, `host`, `slot`,
+`state` and the shipper's `repo`, `issue`, `pr` and `ship` state; those four are empty when the shipper does not hold
+it or the queue is before migration 0032, an unsafe repo reads `other`, an unknown host or a parked slot `none`), with
+`exec_pool_session_open_turns` and `exec_pool_session_open_sends` by task; a task id outside the queue's own shape has
+none. The Work dashboard's Now row draws them. There is nothing on a host to remove once a
 session ends; its snapshot ref stays on the remote until a later park of it deletes it.
 A park's own time (the agent's exit to the settle) is not
 measured: no exit time reaches the queue. Wake latency starts when a row is due: when it was sent, or a timer's
