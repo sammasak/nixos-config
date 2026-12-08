@@ -257,6 +257,39 @@ fn a_queue_before_0032_renders_its_metrics_byte_for_byte() {
 }
 
 #[test]
+fn an_open_session_before_0032_has_empty_ship_labels_and_an_unsafe_task_id_has_no_row() {
+    let pg = Pg::new();
+    let mut s = ready(&pg);
+    let id = session(&mut s, "cli:pre-0032");
+    pg.sql()
+        .batch_execute(include_str!("../migrations/0032_ship.down.sql"))
+        .unwrap();
+    pg.sql()
+        .batch_execute(
+            "INSERT INTO tasks (id, idempotency_key, spec, max_attempts, session) \
+             VALUES ('bad\"id', 'key:bad', '{}', 1, true); \
+             INSERT INTO attempts (id, task_id) VALUES ('bad\"id.a', 'bad\"id')",
+        )
+        .unwrap();
+    let out = s.metrics().unwrap();
+    assert!(
+        out.contains(&format!(
+            "exec_pool_session_open_age_seconds{{task=\"{id}\",host=\"none\",slot=\"none\",state=\"queued\",\
+             repo=\"\",issue=\"\",pr=\"\",ship=\"\"}} "
+        )),
+        "{out}"
+    );
+    assert_eq!(
+        out.lines()
+            .filter(|l| l.starts_with("exec_pool_session_open_turns{"))
+            .count(),
+        1,
+        "the unsafe id has no row: {out}"
+    );
+    assert!(!out.contains("bad\""), "{out}");
+}
+
+#[test]
 fn a_shipped_session_shows_its_wait_rounds_exception_and_owed_hosts() {
     let pg = Pg::new();
     let mut s = ready(&pg);

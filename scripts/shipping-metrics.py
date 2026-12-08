@@ -57,10 +57,19 @@ METRICS = {
     "shipping_pr_phase_unmatched": "Deploy-repo PRs merged in the last 7 d with no passing gate on their commits (no_gate), no good deploy containing their merge yet (not_deployed), or merged before deploys were recorded (before_records).",
     "shipping_pr_merge_to_deploy_hours": "Hours from a deploy-repo PR's merge to the end of the host's first good deploy containing it, PRs merged in the last 7 d, by host and quantile.",
     "shipping_pr_merge_to_deploy_prs": "Deploy-repo PRs merged in the last 7 d behind a host's merge_to_deploy quantiles, by host.",
+    "shipping_queue_issue_age_days": "Days since an open actionable issue was opened, one series per issue and queue label it carries (approved, needs-live, blocked, needs-decision).",
+    "shipping_pr_open_age_hours": "Hours since an open PR of the owner's repos was opened, one series per PR: its review at the current head (passed, findings, stale: graded on another head only, unreviewed), latest grade, GitHub's mergeable and its pool-evidence block (green, red, invalid: a block the shipper refuses, stale: another head, none).",
+    "shipping_prs_open_unread": "Open PRs the run did not read (a failed call for that PR, or the section's time budget spent).",
     "shipping_pr_not_deployed": "Deploy-repo PRs merged in the last 7 d (after deploys were recorded) that no good deploy of the host contains yet, by host.",
 }
 LABELS = ["needs-live", "needs-decision", "blocked", "approved", "ready-for-agent"]
+QUEUE_LABELS = {"approved", "needs-live", "blocked", "needs-decision"}
 GRADE = re.compile(r"Grade:\s*(\d+)\s*/\s*10")
+HEAD_GRADE = re.compile(r"^[ \t]*Grade:[ \t]*(10|[0-9])/10 \(head ([0-9a-fA-F]{40})\)[ \t]*$", re.M)
+EVIDENCE_LINE = re.compile(r"(check|head|parity|closes):\s*(.*)")
+CHECK = re.compile(r"\S.*?\s+rc=(-?[0-9]+)\s+seconds=[0-9]+")
+EVIDENCE_VALUE = {"parity": re.compile(r"same|n/a|moved(\s+\S+)+"), "closes": re.compile(r"none|#0*[1-9][0-9]*")}
+OPEN_BUDGET = 40
 LOKI_DAYS = 14  # how far back a host's last good deploy is looked for; Loki keeps the platform stream 720 h
 DEADLINE = time.monotonic() + 240  # the unit's TimeoutStartSec is above this; a slow API ends a run, not the timer
 # seconds a run may spend on commits calls for PRs not yet in the lead cache: a week holds hundreds of merged PRs
@@ -175,6 +184,10 @@ def issues(gh, out, owner, parked, untouched_days, now):
     idle = timedelta(days=untouched_days)
     for repo in sorted({repo_of(it) for it in actionable}):
         out.add("shipping_issues_untouched", sum(repo_of(it) == repo and now - ts(it["updated_at"]) > idle for it in actionable), repo=repo)
+    for it in actionable:
+        for label in sorted(QUEUE_LABELS & {x["name"] for x in it["labels"]}):
+            out.add("shipping_queue_issue_age_days", (now - ts(it["created_at"])).total_seconds() / 86400,
+                    repo=repo_of(it), issue=it["number"], label=label)
     for label in LABELS:
         out.add("shipping_issues_open_labelled", sum(label in {x["name"] for x in it["labels"]} for it in actionable), label=label)
     ages = [(now - ts(it["created_at"])).total_seconds() / 86400 for it in actionable]
@@ -295,6 +308,53 @@ def reviews(gh, out, merged, want, grade):
         out.add("shipping_review_first_pass_ratio", sum(first) / len(first))
         for q in (0.5, 0.9):
             out.add("shipping_review_rounds", quantile(rounds, q), quantile=str(q))
+
+
+def evidence(body, head):
+    """A PR body's pool-evidence block read as the shipper reads it (pkgs/exec-pool/src/ship/evidence.rs), less what needs
+    the diff (a missing parity line passes, as for a docs-only change; the closes issue and parity hosts are not
+    matched): none (no closed block), invalid (more than one, an unknown or repeated key, no closes line, a malformed
+    value, no check), stale (its head is not the PR head), red (a check rc not 0), green."""
+    lines = [line.strip() for line in (body or "").splitlines()]
+    starts = [i for i, line in enumerate(lines) if line == "```pool-evidence" and "```" in lines[i + 1:]]
+    if not starts:
+        return "none"
+    fields = [EVIDENCE_LINE.fullmatch(line) for line in lines[starts[0] + 1:lines.index("```", starts[0] + 1)] if line]
+    keys = [f.group(1) for f in fields if f]
+    checks = [CHECK.fullmatch(f.group(2)) for f in fields if f and f.group(1) == "check"]
+    if (len(starts) > 1 or not all(fields) or not checks or not all(checks) or "closes" not in keys
+            or any(keys.count(k) > 1 for k in ("head", "parity", "closes"))
+            or not all(EVIDENCE_VALUE[f.group(1)].fullmatch(f.group(2)) for f in fields if f.group(1) in EVIDENCE_VALUE)):
+        return "invalid"
+    if [f.group(2) for f in fields if f.group(1) == "head"] != [head]:
+        return "stale"
+    return "green" if all(int(c.group(1)) == 0 for c in checks) else "red"
+
+
+def open_prs(gh, out, owner, parked, grade, now):
+    """Each open PR of the owner's repos but the parked and archived ones, two calls each (the pull, for its head and mergeable, and
+    its first 100 comments), for at most OPEN_BUDGET seconds; a PR whose calls fail, or past the budget, is unread."""
+    items, _ = gh.search("issues", f"user:{owner} is:pr is:open archived:false")
+    stop, unread = time.monotonic() + OPEN_BUDGET, 0
+    for it in (it for it in items if repo_of(it) not in parked):
+        path = it["repository_url"].split("/repos/", 1)[1]
+        try:
+            if time.monotonic() > stop:
+                raise TimeoutError("open_prs budget spent")
+            pull = gh.get(f"/repos/{path}/pulls/{it['number']}")
+            comments = gh.get(f"/repos/{path}/issues/{it['number']}/comments", per_page=100)
+        except (OSError, ValueError) as e:
+            print(f"shipping-metrics: open PR {path}#{it['number']} unread: {e!r}", file=sys.stderr)
+            unread += 1
+            continue
+        graded = [(int(m.group(1)), m.group(2).lower()) for c in comments for m in [HEAD_GRADE.search(c.get("body") or "")] if m]
+        at_head = [g for g, h in graded if h == pull["head"]["sha"]]
+        review = ("passed" if at_head[-1] >= grade else "findings") if at_head else "stale" if graded else "unreviewed"
+        out.add("shipping_pr_open_age_hours", (now - ts(it["created_at"])).total_seconds() / 3600, repo=repo_of(it),
+                pr=it["number"], review=review, grade=graded[-1][0] if graded else "",
+                mergeable={True: "true", False: "false"}.get(pull.get("mergeable"), "unknown"),
+                evidence=evidence(pull.get("body"), pull["head"]["sha"]))
+    out.add("shipping_prs_open_unread", unread)
 
 
 def subject(c):
@@ -697,7 +757,9 @@ def main(argv=None):
     section("deploys", lambda o: deploys(a.loki, gh, o, a.owner, a.deploy_repo, hostnames, now))
     if merged is not None:
         section("phases", lambda o: phases(gh, a.loki, o, merged, a.owner, a.deploy_repo, now, os.path.join(state, "phase-cache.json"), hostnames))
-    for name in ("issues", "prs", "reviews", "escapes", "gates", "deploys", "phases"):
+    section("open_prs", lambda o: open_prs(gh, o, a.owner, set(policy["issues"]["parkedRepos"]["value"]),
+                                           policy["review"]["passGrade"]["value"], now))
+    for name in ("issues", "prs", "reviews", "escapes", "gates", "deploys", "phases", "open_prs"):
         # a section that did not succeed this run failed, a skipped reviews or phases (no prs list) included
         out.add("shipping_collector_section_failed", failed.get(name, 1), section=name)
         if name in stamps:
