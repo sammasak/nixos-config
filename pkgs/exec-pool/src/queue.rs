@@ -28,7 +28,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 38] = [
+const STEPS: [(i32, &str); 39] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -91,6 +91,7 @@ const STEPS: [(i32, &str); 38] = [
     (36, include_str!("../migrations/0036_pi_check.up.sql")),
     (37, include_str!("../migrations/0037_codex_state.up.sql")),
     (38, include_str!("../migrations/0038_codex_session.up.sql")),
+    (39, include_str!("../migrations/0039_check_lane.up.sql")),
 ];
 const DOWN_CODEX_SESSION: &str = include_str!("../migrations/0038_codex_session.down.sql");
 const DOWN_CODEX_STATE: &str = include_str!("../migrations/0037_codex_state.down.sql");
@@ -117,7 +118,8 @@ const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.do
 const DOWN_QUOTA: &str = include_str!("../migrations/0034_quota_admission.down.sql");
 const DOWN_WEEKEND_WINDOW: &str = include_str!("../migrations/0035_weekend_window.down.sql");
 const DOWN_PI_CHECK: &str = include_str!("../migrations/0036_pi_check.down.sql");
-const VERSION: i32 = 38;
+const DOWN_CHECK_LANE: &str = include_str!("../migrations/0039_check_lane.down.sql");
+const VERSION: i32 = 39;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0035_weekend_window.up.sql`).
@@ -1028,8 +1030,9 @@ impl Store {
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
             Some(v) => {
                 let down_codex_session = if v >= 38 { DOWN_CODEX_SESSION } else { "" };
+                let down_check_lane = if v >= 39 { DOWN_CHECK_LANE } else { "" };
                 Ok(tx.batch_execute(&format!(
-                    "{down_codex_session}{DOWN_CODEX_STATE}{DOWN_PI_CHECK}{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                    "{down_check_lane}{down_codex_session}{DOWN_CODEX_STATE}{DOWN_PI_CHECK}{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
                 ))?)
             }
         })
@@ -1909,7 +1912,8 @@ impl Store {
                 &format!(
                     "SELECT coalesce(extract(epoch FROM now() - min(a.changed_at)), 0)::float8, \
                      coalesce(extract(epoch FROM now() - min(a.changed_at) FILTER (WHERE EXISTS ( \
-                     SELECT FROM ({IDLE_SLOTS}) s WHERE s.agents ? (t.spec->'command'->>'agent')))), 0)::float8 \
+                     SELECT FROM ({IDLE_SLOTS}) s WHERE s.agents ? (t.spec->'command'->>'agent') \
+                     AND s.capabilities @> coalesce(t.spec->'capabilities', '[]')))), 0)::float8 \
                      FROM attempts a JOIN tasks t ON t.id = a.task_id WHERE a.status = 'queued'"
                 ),
                 &[],
@@ -1919,7 +1923,7 @@ impl Store {
                 out,
                 "# HELP exec_pool_queued_oldest_seconds Age of the oldest queued attempt (0 with none).\n\
                  # TYPE exec_pool_queued_oldest_seconds gauge\nexec_pool_queued_oldest_seconds {oldest}\n\
-                 # HELP exec_pool_queued_claimable_oldest_seconds Age of the oldest queued attempt whose agent an idle slot offers (0 with none).\n\
+                 # HELP exec_pool_queued_claimable_oldest_seconds Age of the oldest queued attempt whose agent and capabilities an idle slot offers (0 with none).\n\
                  # TYPE exec_pool_queued_claimable_oldest_seconds gauge\nexec_pool_queued_claimable_oldest_seconds {claimable}\n"
             );
             waiting(tx, &mut out, &hosts)?;
@@ -2245,7 +2249,7 @@ const EPOCH_HOST: &str = "coalesce(e.host, (SELECT h.host FROM events h WHERE h.
 
 /// Slots whose runner claimed in the last two minutes (an idle one polls every ten seconds) and that hold no live
 /// lease and no quarantine: free for a queued attempt they offer the agent of.
-const IDLE_SLOTS: &str = "SELECT s.host, s.agents FROM slots s WHERE s.seen_at > now() - interval '2 minutes' \
+const IDLE_SLOTS: &str = "SELECT s.host, s.agents, s.capabilities FROM slots s WHERE s.seen_at > now() - interval '2 minutes' \
     AND NOT EXISTS (SELECT FROM attempts l WHERE l.host = s.host AND l.slot = s.id \
     AND l.status IN ('leased', 'running', 'checkpointing')) \
     AND NOT EXISTS (SELECT FROM quarantined_slots q WHERE q.host = s.host AND q.slot = s.id)";

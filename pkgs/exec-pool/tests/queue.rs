@@ -247,7 +247,7 @@ fn migration_goes_up_down_and_up_and_refuses_a_newer_schema() {
         .query_one("SELECT max(version) FROM schema_migrations", &[])
         .unwrap()
         .get(0);
-    assert_eq!(version, 38);
+    assert_eq!(version, 39);
     submit(&mut s, &task("t-1", 1));
     // a newer binary's additive migration keeps the floor: this one still serves the database, as after a rollback
     pg.sql()
@@ -460,6 +460,150 @@ fn the_submitter_queues_through_submit_task_and_reads_no_prompt() {
     extra["command"]["env"] = json!({});
     refused(&mut c, &format!("SELECT submit_task('{extra}')"), "22023");
     refused(&mut c, "SELECT submit_task('[]')", "22023");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one accepted agentless shape beside each refused one"
+)]
+fn the_submitter_queues_an_agentless_task_only_in_the_shape_check_builds() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let conninfo = pg
+        .conninfo()
+        .replace("user=exec_pool ", "user=exec_pool_submit ");
+    let mut c = Client::connect(&conninfo, NoTls).unwrap();
+    let refused = |c: &mut Client, sql: &str, code: &str| {
+        let e = c.batch_execute(sql).unwrap_err();
+        assert_eq!(
+            e.code().map(postgres::error::SqlState::code),
+            Some(code),
+            "{sql}: {e}"
+        );
+    };
+    let check = || {
+        let mut t = agent_task();
+        t["pins"] = json!({});
+        t["idempotency_key"] = json!("cli:check");
+        t["source"]["rev"] = json!("881f311ff728f31921f3b7247a467d7a38a70ad1");
+        t.as_object_mut().unwrap().remove("id");
+        t["command"] = json!({ "agent": "none", "workdir": ".",
+            "argv": ["timeout", "--kill-after=30", "900", "devenv", "tasks", "run", "nixos:x"] });
+        t
+    };
+    c.batch_execute(&format!("SELECT submit_task('{}')", check()))
+        .unwrap();
+    let long: Vec<String> = std::iter::repeat_n("x".to_owned(), 62).collect();
+    let agentless: [(&str, serde_json::Value); 12] = [
+        ("/source/rev", json!("881f311")),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "86401", "x"]),
+        ),
+        ("/command/argv", json!(["devenv", "tasks", "run", "x"])),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=1", "900", "x"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "0", "x"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "100000", "x"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "1e3", "x"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "900", ""]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "900"]),
+        ),
+        (
+            "/command/argv",
+            json!(["timeout", "--kill-after=30", "900", "x", 1]),
+        ),
+        (
+            "/command/argv",
+            json!(
+                ["timeout", "--kill-after=30", "900"]
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .chain(long)
+                    .collect::<Vec<_>>()
+            ),
+        ),
+        ("/retry", json!({ "max_attempts": 2 })),
+    ];
+    for (at, v) in agentless {
+        let mut t = check();
+        *t.pointer_mut(at).unwrap() = v;
+        refused(&mut c, &format!("SELECT submit_task('{t}')"), "22023");
+    }
+    let mut carrying = check();
+    carrying["idempotency_key"] = json!("cli:carrying-a-check");
+    carrying["command"]["check"] = json!({ "cmd": "true", "rounds": 3, "timeout_secs": 900 });
+    refused(
+        &mut c,
+        &format!("SELECT submit_task('{carrying}')"),
+        "22023",
+    );
+    let mut quota = check();
+    quota["quota"] = json!({ "account": "a", "class": "c", "estimatedTokens": 1 });
+    refused(&mut c, &format!("SELECT submit_task('{quota}')"), "22023");
+    let mut runner = Client::connect(
+        &pg.conninfo()
+            .replace("user=exec_pool ", "user=exec_pool_runner "),
+        NoTls,
+    )
+    .unwrap();
+    let mut other = check();
+    other["idempotency_key"] = json!("cli:not-a-submitter");
+    refused(
+        &mut runner,
+        &format!("SELECT submit_task('{other}')"),
+        "42501",
+    );
+    let mut there = slot("pool1");
+    there.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
+    owner.claim(&there, 60).unwrap();
+    let on_msi = |key: &str| {
+        let mut t = check();
+        t["idempotency_key"] = json!(key);
+        t["capabilities"] = json!(["host-msi-ms7758"]);
+        format!("SELECT submit_task('{t}')")
+    };
+    let seen = |days: i32| {
+        pg.sql()
+            .execute(
+                "UPDATE slots SET seen_at = now() - make_interval(days => $1)",
+                &[&days],
+            )
+            .unwrap();
+    };
+    seen(3);
+    c.batch_execute(&on_msi("cli:three-days")).unwrap();
+    seen(5);
+    refused(&mut c, &on_msi("cli:five-days"), "XP412");
+    pg.sql()
+        .batch_execute(include_str!("../migrations/0039_check_lane.down.sql"))
+        .unwrap();
+    seen(0);
+    refused(&mut c, &on_msi("cli:after-down"), "22023");
+    let mut session = check();
+    session["idempotency_key"] = json!("cli:session");
+    assert!(
+        c.batch_execute(&format!("SELECT start_session('{session}', 0)"))
+            .is_err(),
+        "a session is never agentless"
+    );
 }
 
 #[test]
@@ -1554,6 +1698,34 @@ fn an_idle_queue_renders_slots_leases_and_durations_at_zero() {
     assert!(has("exec_pool_slots{host=\"msi-ms7758\",state=\"idle\"} 1"));
     assert!(has("exec_pool_slots_declared{host=\"msi-ms7758\"} 1"));
     assert!(has("exec_pool_queued_claimable_oldest_seconds 0"));
+    let mut elsewhere = task("t-away", 1);
+    elsewhere.capabilities = BTreeSet::from(["host-acer-swift".to_owned()]);
+    submit(&mut s, &elsewhere);
+    pg.sql()
+        .batch_execute(
+            "UPDATE attempts SET changed_at = now() - interval '1000 seconds', fence = lease_epoch",
+        )
+        .unwrap();
+    let waiting = s.metrics().unwrap();
+    assert!(
+        waiting
+            .lines()
+            .any(|l| l == "exec_pool_queued_claimable_oldest_seconds 0"),
+        "an idle slot without the task's capability does not count it claimable"
+    );
+    submit(&mut s, &task("t-here", 1));
+    pg.sql()
+        .batch_execute(
+            "UPDATE attempts SET changed_at = now() - interval '1000 seconds', fence = lease_epoch",
+        )
+        .unwrap();
+    assert!(
+        !s.metrics()
+            .unwrap()
+            .lines()
+            .any(|l| l == "exec_pool_queued_claimable_oldest_seconds 0"),
+        "one it offers everything to is"
+    );
     for state in ["leased", "running", "checkpointing"] {
         assert!(has(&format!(
             "exec_pool_lease_overdue{{host=\"msi-ms7758\",state=\"{state}\"}} 0"
@@ -2021,6 +2193,232 @@ fn the_submitter_cli_cancels_its_task_and_wait_returns_on_it() {
     assert!(out.contains(r#""status":"cancelled""#), "{out}");
     assert_eq!(submitter(&["cancel", &theirs]).0, Some(1), "not its own");
     assert_eq!(submitter(&["cancel"]).0, Some(2));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one check's way from submit to the record gate:verify reads"
+)]
+fn the_check_lane_runs_on_its_host_only_and_records_what_gate_verify_reads() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let state = pg.root.join("state");
+    let head = "881f311ff728f31921f3b7247a467d7a38a70ad1";
+    let check = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_exec-pool"))
+            .args([
+                "check",
+                "--repo",
+                "https://github.com/sammasak/nixos-config",
+                "--rev",
+                head,
+                "--gate",
+                "nixos:qa-push-test",
+                "--timeout",
+                "900",
+            ])
+            .args(extra)
+            .env("EXEC_POOL_REPOS", "/nonexistent")
+            .env(
+                "EXEC_POOL_DB",
+                pg.conninfo()
+                    .replace("user=exec_pool ", "user=exec_pool_submit "),
+            )
+            .env("XDG_STATE_HOME", &state)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let record = state
+        .join("devenv-platform/gate-records/github.com/sammasak/nixos-config")
+        .join(head)
+        .join("nixos_qa-push-test.json");
+    let mut acer = slot("pool1");
+    acer.host = "acer-swift".to_owned();
+    acer.capabilities = BTreeSet::from(["host-acer-swift".to_owned()]);
+    let mut msi = slot("pool1");
+    msi.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
+    assert!(owner.claim(&acer, 60).unwrap().is_none());
+    assert!(owner.claim(&msi, 60).unwrap().is_none());
+    let typo = check(&["--requires", "host-msi-ms7578"])
+        .wait_with_output()
+        .unwrap();
+    let stderr = String::from_utf8(typo.stderr).unwrap();
+    assert_eq!(typo.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("in the last 4 days"), "{stderr}");
+    let unclaimed = check(&["--requires", "host-msi-ms7758", "--wait", "1"])
+        .wait_with_output()
+        .unwrap();
+    assert_eq!(unclaimed.status.code(), Some(124), "left queued");
+    assert!(!record.exists());
+
+    let child = check(&["--requires", "host-msi-ms7758"]);
+    let started = Instant::now();
+    let claim = loop {
+        assert!(owner.claim(&acer, 60).unwrap().is_none(), "not acer's");
+        if let Some(c) = owner.claim(&msi, 60).unwrap() {
+            break c;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "never queued");
+        thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(claim.task.command.agent, Agent::None);
+    assert_eq!(
+        claim.task.command.argv,
+        [
+            "timeout",
+            "--kill-after=30",
+            "900",
+            "devenv",
+            "tasks",
+            "run",
+            "nixos:qa-push-test"
+        ]
+    );
+    assert_eq!(claim.task.source.rev, head);
+    let a = claim.attempt.id;
+    for kind in [Kind::Start, Kind::Checkpoint] {
+        owner.apply(&a, &ev(1, kind), None).unwrap();
+    }
+    owner
+        .apply(
+            &a,
+            &ev(1, Kind::Settle(Settle::Succeeded)),
+            Some(&receipt(&a, &claim.task.id, 1, "succeeded")),
+        )
+        .unwrap();
+    assert!(
+        owner
+            .record_result(
+                &a,
+                1,
+                &TaskResult::new(Some(Outcome::Succeeded), Some(0), "ok")
+            )
+            .unwrap()
+    );
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let printed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(printed["record"], written);
+    assert_eq!(printed["path"], json!(record));
+    for (k, v) in [
+        ("kind", json!("gate-record")),
+        ("schema_version", json!(1)),
+        ("repo", json!("github.com/sammasak/nixos-config")),
+        ("head", json!(head)),
+        ("gate", json!("nixos:qa-push-test")),
+        ("exit", json!(0)),
+        ("host", json!("msi-ms7758")),
+        ("task", json!(claim.task.id)),
+        ("log", json!(format!("exec-pool logs {}", claim.task.id))),
+    ] {
+        assert_eq!(written[k], v, "{k}");
+    }
+    assert!(written["seconds"].is_u64(), "{written}");
+    assert_eq!(written["argv"], json!(claim.task.command.argv));
+    assert_eq!(written["workdir"], json!("."));
+    let spent: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT (SELECT count(*) FROM turns u JOIN attempts t ON t.id = u.attempt_id WHERE t.task_id = $1) \
+             + (SELECT count(*) FROM session_usage_turns WHERE task = $1) \
+             + (SELECT count(*) FROM session_usage_events WHERE task = $1) \
+             + (SELECT count(*) FROM session_summaries WHERE task = $1)",
+            &[&claim.task.id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        spent, 0,
+        "an agentless check has no turn, no usage and no session cost"
+    );
+
+    let called_off = check(&[
+        "--requires",
+        "host-msi-ms7758",
+        "--key",
+        "called-off",
+        "--wait",
+        "300",
+    ]);
+    let id: String = loop {
+        let rows = pg
+            .sql()
+            .query(
+                "SELECT id FROM tasks WHERE idempotency_key = 'called-off'",
+                &[],
+            )
+            .unwrap();
+        if let Some(r) = rows.first() {
+            break r.get(0);
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "never queued");
+        thread::sleep(Duration::from_millis(200));
+    };
+    let cancel = Command::new(env!("CARGO_BIN_EXE_exec-pool"))
+        .args(["cancel", &id])
+        .env(
+            "EXEC_POOL_DB",
+            pg.conninfo()
+                .replace("user=exec_pool ", "user=exec_pool_submit "),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(0));
+    let out = called_off.wait_with_output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a cancel inside --wait is no timeout: {stderr}"
+    );
+    assert!(stderr.contains("settled with no result"), "{stderr}");
+
+    let again = check(&["--requires", "host-msi-ms7758", "--key", "rerun"]);
+    let claim = loop {
+        if let Some(c) = owner.claim(&msi, 60).unwrap() {
+            break c;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "never queued");
+        thread::sleep(Duration::from_millis(200));
+    };
+    let a = claim.attempt.id;
+    for kind in [Kind::Start, Kind::Checkpoint] {
+        owner.apply(&a, &ev(1, kind), None).unwrap();
+    }
+    owner
+        .apply(
+            &a,
+            &ev(1, Kind::Settle(Settle::Failed)),
+            Some(&receipt(&a, &claim.task.id, 1, "failed")),
+        )
+        .unwrap();
+    assert!(
+        owner
+            .record_result(
+                &a,
+                1,
+                &TaskResult::new(Some(Outcome::Failed), Some(3), "no")
+            )
+            .unwrap()
+    );
+    let out = again.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a failing command fails the check"
+    );
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    assert_eq!(
+        (&written["exit"], &written["task"]),
+        (&json!(3), &json!(claim.task.id))
+    );
 }
 
 #[test]
@@ -5548,6 +5946,84 @@ fn reservation_boundary_admits_eighty_five_percent_and_blocks_the_next_token() {
         .unwrap()
         .get(0);
     assert_eq!(reserved, 850);
+}
+
+#[test]
+fn quota_metrics_render_the_policy_accounts_and_parks_with_bounded_labels() {
+    let pg = Pg::new();
+    let mut store = pg.migrated();
+    let idle = store.quota_metrics().unwrap();
+    assert!(idle.contains("\nexec_pool_quota_enabled 0\n"), "{idle}");
+    assert!(
+        idle.contains("\nexec_pool_quota_policy_revision 1\n"),
+        "{idle}"
+    );
+    assert!(idle.contains("\nexec_pool_quota_parks_total 0\n"), "{idle}");
+    assert!(!idle.contains("exec_pool_quota_parks{"), "{idle}");
+    store
+        .install_quota_policy(&quota_policy(Some(1_000), 10_000), "metrics fixture")
+        .unwrap();
+    let admitted = submit(&mut store, &quota_task("quota-metrics-admitted", 850));
+    let denied = submit(&mut store, &quota_task("quota-metrics-denied", 1));
+    assert!(store.claim(&slot("quota-metrics-a"), 60).unwrap().is_some());
+    assert!(store.claim(&slot("quota-metrics-b"), 60).unwrap().is_none());
+    assert_eq!(status(&pg, &admitted).0, "leased");
+    assert_eq!(status(&pg, &denied), ("queued".to_owned(), 0));
+    pg.sql()
+        .batch_execute(&format!(
+            "UPDATE quota_account_locks SET paused_at = now() - interval '90 seconds', pause_reason = 'fixture'; \
+             INSERT INTO quota_account_locks (account_key) VALUES ('evil\"}} 1'); \
+             INSERT INTO quota_decisions (attempt_id, epoch, revision, reason) \
+               SELECT '{denied}', 2, revision, 'Bad\"reason' FROM quota_policy"
+        ))
+        .unwrap();
+    let text = store.quota_metrics().unwrap();
+    assert!(text.contains("\nexec_pool_quota_enabled 1\n"), "{text}");
+    assert!(
+        text.contains("\nexec_pool_quota_policy_revision 2\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("exec_pool_quota_reserved_tokens{account=\"shared-chatgpt\"} 850\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("exec_pool_quota_reserved_tokens{account=\"other\"} 0\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("exec_pool_quota_account_paused_seconds{account=\"other\"} 0\n"),
+        "{text}"
+    );
+    let paused: f64 = text
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("exec_pool_quota_account_paused_seconds{account=\"shared-chatgpt\"} ")
+        })
+        .expect("the paused account's series")
+        .parse()
+        .unwrap();
+    assert!(paused >= 90.0, "{text}");
+    assert!(text.contains("\nexec_pool_quota_parks_total 2\n"), "{text}");
+    assert!(
+        text.contains("exec_pool_quota_parks{reason=\"other\"} 1\n"),
+        "{text}"
+    );
+    let reasons = text
+        .lines()
+        .filter(|l| l.starts_with("exec_pool_quota_parks{"))
+        .count();
+    assert_eq!(reasons, 2, "{text}");
+    assert!(!text.contains("evil") && !text.contains("Bad"), "{text}");
+    store
+        .install_quota_policy(
+            &quota_policy(Some(1_000), 10_000),
+            "metrics fixture revision",
+        )
+        .unwrap();
+    let next = store.quota_metrics().unwrap();
+    assert!(next.contains("\nexec_pool_quota_parks_total 2\n"), "{next}");
+    assert!(!next.contains("exec_pool_quota_parks{"), "{next}");
 }
 
 #[test]

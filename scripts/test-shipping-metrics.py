@@ -60,13 +60,55 @@ idle_hours = json.loads(POLICY.read_text())["alerts"]["OpenIssuesUntouched"]["da
 # issue 1 is older than the policy's untouched days but updated since; parked and archived issues never count; skills
 # has only a fresh issue
 OPEN = [issue("nixos-config", 1, idle_hours + 10, ["needs-live"], 10), issue("nixos-config", 2, idle_hours + 50, ["approved"]),
-        issue(parked, 3, idle_hours + 100), issue("old", 4, idle_hours + 1000), issue("skills", 5, 5)]
+        issue(parked, 3, idle_hours + 100, ["approved"]), issue("old", 4, idle_hours + 1000, ["blocked"]), issue("skills", 5, 5, ["ready-for-agent"])]
 PRS = [pr(10, 5, 1), pr(11, 30, 2), pr(12, 3, 2.5), pr(13, 4.2, 0.2)]
 # PR 10 is a batch: opened 5 h ago, its lanes' commits authored 40 and 20 h ago; PR 11's oldest commit is on its
 # second page; PR 12's commits answer 404 (a deleted repo), so it falls back to its open time
 COMMITS = {10: [40, 20], 11: [30] * 100 + [60, 31], 13: [3, 2.5]}
 COMMENTS = {10: ["Grade: 9/10 (head a)"], 11: ["Grade: 6/10 (head b)", "Grade: 9/10 (head c)"], 12: ["looks fine"],
             13: ["Grade: 9/10 (head d)"]}
+
+
+def block(*lines, fence="```pool-evidence"):
+    return "\n".join([fence, *lines, "```"])
+
+
+H = "a" * 40
+C = "closes: none"
+SHAPES = [("", "none"), (None, "none"), ("```pool-evidence\nhead: " + H + "\ncheck: x rc=0 seconds=1\n" + C + "\n", "none"),
+          (block(f"head: {H}", "parity: n/a", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 s=1", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", C, "note: hi"), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1"), "invalid"),
+          (block(f"head: {H}", f"head: {H}", "check: x rc=0 seconds=1", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", "parity: maybe", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=-1", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=\u0660 seconds=1", C), "invalid"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", "closes: #0"), "invalid"),
+          (block(f"head: {'b' * 40}", "check: x rc=0 seconds=1", C) + "\n" + block(f"head: {H}", "check: x rc=0 seconds=1", C), "invalid"),
+          (block(f"head: {H[:12]}", "check: x rc=0 seconds=1", C), "stale"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", "check: y rc=1 seconds=2", C), "red"),
+          (block(f"head: {H}", "check: x rc=0 seconds=1", "closes: #1226"), "green"),
+          (block(f"head: {H}", "check: x y z rc=0 seconds=1", "parity: moved lenovo black-pi", C).replace("\n", "\r\n"), "green")]
+check([sm.evidence(b, H) for b, _ in SHAPES] == [want for _, want in SHAPES],
+      "seeded: evidence as the shipper reads it: none without a closed block; invalid for no check, a malformed check, an "
+      "unknown or repeated key, a bad parity, negative seconds, a non-ASCII digit, no or a bad closes, a second block; stale "
+      "for another head; red on any rc but 0; green with or without parity and with CRLF lines "
+      f"{[sm.evidence(b, H) for b, _ in SHAPES]}")
+check([[m.groups() for m in [sm.HEAD_GRADE.search(t)] if m] for t in
+       (f"Grade: 9/10 (head {H})", "Grade: 9/10 (head abcdef0)", "Grade: 9/10", f"x\n  Grade: 4/10 (head {H.upper()})",
+        f"Grade: 99/10 (head {H})", f"Grade: 9/10 (head {H}) but", f"quoted Grade: 9/10 (head {H})")]
+      == [[("9", H)], [], [], [("4", H.upper())], [], [], []],
+      "seeded: a grade counts only as a whole line `Grade: N/10 (head <40 hex>)` with N 0 to 10, the reviewer's shape")
+HEAD40, HEAD41, HEAD42, HEAD43 = ("4a" * 20, "41" + "1" * 38, "42" + "2" * 38, "43" + "3" * 38)
+OLD = "0" * 40
+EVIDENCE_GREEN = f"```pool-evidence\nhead: {HEAD40}\ncheck: nix build .#x rc=0 seconds=9\nparity: n/a\ncloses: #1226\n```"
+EVIDENCE_RED = f"```pool-evidence\nhead: {HEAD41}\ncheck: nix build .#x rc=0 seconds=9\ncheck: test rc=10 seconds=1\ncloses: none\n```"
+OPEN_PRS = {40: (HEAD40, True, EVIDENCE_GREEN, [f"Grade: 9/10 (head {HEAD40.upper()})\n\nok"]),
+            41: (HEAD41, False, EVIDENCE_RED, [f"Grade: 9/10 (head {OLD})", f"Grade: 4/10 (head {HEAD41})"]),
+            42: (HEAD42, True, EVIDENCE_GREEN, ["looks fine", f"Grade: 8/10 (head {OLD})", "Grade: 9/10 (head 4222222)"]),
+            43: (HEAD43, None, "no block", []),
+            44: None}
 
 
 def sha(n, i):
@@ -141,7 +183,9 @@ class Fake(http.server.BaseHTTPRequestHandler):
             s = q["q"][0]
             # a closed escape issue (8) is left out by the query's is:open
             items = ([issue("nixos-config", 9, 2, ["escape"])] + ([] if "is:open" in s else [issue("nixos-config", 8, 3, ["escape"])])
-                     if "label:escape" in s else OPEN if "is:open" in s else PRS if "is:merged" in s else [])
+                     if "label:escape" in s else [issue("nixos-config", n, 2 * n - 70) for n in OPEN_PRS] + [issue(parked, 45, 1)]
+                     + ([] if "archived:false" in s else [issue("old", 46, 1)]) if "is:pr is:open" in s
+                     else OPEN if "is:open" in s else PRS if "is:merged" in s else [])
             body = {"total_count": len(items) if items else (7 if "created:" in s else 4), "items": items}
         elif u.path == "/search/commits":
             items = [{"repository": {"full_name": "sammasak/nixos-config"}, "commit": {"message": msg, "committer": {"date": iso(h)}}}
@@ -155,6 +199,11 @@ class Fake(http.server.BaseHTTPRequestHandler):
             n = int(m.group(1))
             body = [{"sha": sha(n, i), "commit": {"author": {"date": iso(h)}, "committer": {"date": iso(h)}}}
                     for i, h in enumerate(COMMITS[n]) if (page - 1) * 100 <= i < page * 100]
+        elif (m := re.match(r"/repos/sammasak/nixos-config/(pulls|issues)/(\d+)(/comments)?$", u.path)) and int(m.group(2)) in OPEN_PRS:
+            if OPEN_PRS[int(m.group(2))] is None:
+                return self.send_error(404)
+            head, mergeable, text, comments = OPEN_PRS[int(m.group(2))]
+            body = [{"body": b} for b in comments] if m.group(3) else {"head": {"sha": head}, "mergeable": mergeable, "body": text}
         elif m := re.match(r"/repos/sammasak/nixos-config/pulls/(\d+)$", u.path):
             pull_calls.append(int(m.group(1)))
             body = {"merge_commit_sha": MERGES[int(m.group(1))]}
@@ -205,7 +254,7 @@ def failures(err):
     return [line for line in lines if " failed, its series are left out: " in line]
 
 
-SECTIONS = ("issues", "prs", "reviews", "escapes", "gates", "deploys", "phases")
+SECTIONS = ("issues", "prs", "reviews", "escapes", "gates", "deploys", "phases", "open_prs")
 # step_failures: what RetroDueStepFailsRepeat counts. Records as the gate writes them: the step's own (sha=<short>)
 # and, inside the flake check, one per check (check=, head=<full>).
 H1, H2, H3 = "a" * 40, "b" * 40, "c" * 40
@@ -362,6 +411,27 @@ with tempfile.TemporaryDirectory() as tmp:
           and m.get('shipping_prs_merged_repo{repo="nixos-config",window="24h"}') == 4
           and sum(k.startswith("shipping_prs_merged_repo") for k in m) == 2,
           "merged PRs are counted per repo in both windows")
+    queue = sorted(k for k in m if k.startswith("shipping_queue_issue_age_days"))
+    check(queue == ['shipping_queue_issue_age_days{issue="1",label="needs-live",repo="nixos-config"}',
+                    'shipping_queue_issue_age_days{issue="2",label="approved",repo="nixos-config"}']
+          and abs(m[queue[1]] - (idle_hours + 50) / 24) < 1e-3,
+          f"each actionable issue with a queue label is a series aged in days; parked, archived and unlabelled ones are not {queue}")
+    prs_open = sorted((k, round(v)) for k, v in m.items() if k.startswith("shipping_pr_open_age_hours"))
+    check(prs_open == sorted([
+        ('shipping_pr_open_age_hours{evidence="green",grade="9",mergeable="true",pr="40",repo="nixos-config",review="passed"}', 10),
+        ('shipping_pr_open_age_hours{evidence="red",grade="4",mergeable="false",pr="41",repo="nixos-config",review="findings"}', 12),
+        ('shipping_pr_open_age_hours{evidence="stale",grade="8",mergeable="true",pr="42",repo="nixos-config",review="stale"}', 14),
+        ('shipping_pr_open_age_hours{evidence="none",grade="",mergeable="unknown",pr="43",repo="nixos-config",review="unreviewed"}', 16)]),
+          f"an open PR: its review at the current head, latest grade, mergeable and evidence against its head {prs_open}")
+    check(m.get("shipping_prs_open_unread") == 1 and not any(f'pr="{n}"' in k for n in (44, 45, 46) for k in m),
+          "an open PR whose pull fails is unread, the others still written; a parked or archived repo's PR is not read")
+    budget, sm.OPEN_BUDGET = sm.OPEN_BUDGET, -1
+    with contextlib.redirect_stderr(io.StringIO()):
+        _, spent = run(out)
+    sm.OPEN_BUDGET = budget
+    check(spent.get("shipping_prs_open_unread") == 5 and not any(k.startswith("shipping_pr_open_age_hours") for k in spent)
+          and spent.get('shipping_collector_section_failed{section="open_prs"}') == 0,
+          "past the open_prs budget every open PR is counted unread and the section still succeeds")
     check(m.get('shipping_deploy_rollbacks{window="24h"}') == 2, "a rolled-back deploy is counted")
     check(m.get('shipping_deploy_rollbacks_open{host="acer-swift",node="acer-swift",window="24h"}') == 1
           and m.get('shipping_deploy_rollbacks_open{host="lenovo",node="lenovo-21CB001PMX",window="24h"}') == 0,
@@ -370,7 +440,7 @@ with tempfile.TemporaryDirectory() as tmp:
           "a revert on a default branch is an escape in its window only, unless reapplied since or marked Escape: no")
     check(m.get('shipping_escapes{kind="label",window="24h"}') == 1, "a closed escape issue is handled: open ones count")
     sections = {k for k in m if k.startswith("shipping_collector_success_timestamp_seconds")}
-    check(len(sections) == 7, f"every section is stamped ({len(sections)})")
+    check(len(sections) == 8, f"every section is stamped ({len(sections)})")
     check(all(m.get(f'shipping_collector_section_failed{{section="{s}"}}') == 0 for s in SECTIONS),
           "a full run writes section_failed 0 for every section")
 
@@ -481,7 +551,7 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, m = run(out)
     sm.DEADLINE = deadline
     check(failures(err) == [f"shipping-metrics: {s} failed, its series are left out: TimeoutError('run deadline reached')"
-                             for s in ("issues", "prs", "escapes", "gates", "deploys")],
+                             for s in ("issues", "prs", "escapes", "gates", "deploys", "open_prs")],
           "past the run deadline each section that reads says so on stderr, captured")
     check(rc == 0 and all(m.get(f'shipping_collector_section_failed{{section="{s}"}}') == 1 for s in SECTIONS),
           "past the run deadline each section writes section_failed 1, so a timeout is a series, not a gap")
@@ -492,7 +562,7 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, m = run(out)
     check(rc == 0, "GitHub down: still exits 0, no restart loop")
     check(failures(err) == [f"shipping-metrics: {s} failed, its series are left out: <HTTPError 503: 'Service Unavailable'>"
-                             for s in ("issues", "prs", "escapes", "deploys")],
+                             for s in ("issues", "prs", "escapes", "deploys", "open_prs")],
           "GitHub down: each GitHub section says so on stderr, captured")
     check(not any(k.startswith(("shipping_issues", "shipping_pr", "shipping_review", "shipping_escapes")) for k in m),
           "GitHub down: no GitHub series, no 0 in their place")

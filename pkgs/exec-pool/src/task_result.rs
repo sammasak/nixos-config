@@ -367,6 +367,50 @@ mod tests {
     }
 
     #[test]
+    fn a_check_lane_task_runs_its_own_argv_and_records_no_model_usage() {
+        let check = crate::check_lane::GateCheck::new(
+            "https://github.com/sammasak/nixos-config",
+            "881f311ff728f31921f3b7247a467d7a38a70ad1",
+            "nixos:qa-push-test",
+            900,
+            &[],
+        )
+        .unwrap();
+        let task = check.task(
+            crate::RelPath::try_from(".".to_owned()).unwrap(),
+            std::collections::BTreeSet::new(),
+            "k".to_owned(),
+        );
+        let argv = crate::agent::argv(&task).unwrap();
+        assert_eq!(
+            argv, check.argv,
+            "the slot runs the lane's argv and nothing else"
+        );
+        for agent in ["claude", "codex", "pi", "pi-offload", "herdr"] {
+            assert!(!argv.iter().any(|a| a.ends_with(agent)), "{argv:?}");
+        }
+        let priced = serde_json::json!({
+            "is_error": false, "result": "x", "total_cost_usd": 0.5,
+            "usage": { "input_tokens": 5, "output_tokens": 7, "cache_read_input_tokens": 1,
+                       "cache_creation_input_tokens": 1 }
+        })
+        .to_string();
+        let run = exec(Stage::Run, Some(0));
+        assert!(
+            TaskResult::of(Agent::Claude, Some(&run), &priced)
+                .usage
+                .is_some(),
+            "the same output from a claude run is priced"
+        );
+        let r = TaskResult::of(Agent::None, Some(&run), &priced);
+        assert!(
+            r.usage.is_none(),
+            "a model-free run records no usage, whatever it prints"
+        );
+        assert_eq!(r.outcome, Some(Outcome::Succeeded));
+    }
+
+    #[test]
     fn a_cancelled_run_has_no_verdict() {
         let stopped = ExecResult {
             cancelled: true,

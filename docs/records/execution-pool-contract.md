@@ -105,8 +105,8 @@ holds ids, states and reason codes.
 Instrumentation (#658's first slice): every change is one JSON line on stdout, `{"msg":"state_change","change":{
 task_id, attempt, lease_epoch, host, slot, from, to, reason, durations: {in_state_ms, since_submit_ms}}}`, and
 `exec-pool-queue metrics` renders `exec_pool_queue_up`, `exec_pool_attempts{host,state,agent}`,
-`exec_pool_queued_oldest_seconds`, `exec_pool_queued_claimable_oldest_seconds` (the oldest queued attempt whose agent an
-idle slot offers), `exec_pool_lease_overdue{host,state}`, `exec_pool_slots{host,state}` (busy, quarantined, idle: polled
+`exec_pool_queued_oldest_seconds`, `exec_pool_queued_claimable_oldest_seconds` (the oldest queued attempt whose agent and
+capabilities an idle slot offers), `exec_pool_lease_overdue{host,state}`, `exec_pool_slots{host,state}` (busy, quarantined, idle: polled
 in the last two minutes with no lease), `exec_pool_slots_declared{host}` (slots claimed for in the last week), the
 histograms `exec_pool_queue_wait_seconds{host,agent}` and `exec_pool_run_seconds{host,agent}` and
 `exec_pool_transitions_total{host,from,to,reason}` for a textfile collector; lease expiries are the transitions with
@@ -522,6 +522,22 @@ longer), such a task is refused as unoffered and the refusal names `--no-gpu`; a
 since no Paddock slot offers codex. The requirement is part of the derived key, so a paddock task queued before it
 and submitted again without `--key` is a second task: cancel the first.
 
+`exec-pool check` (#1208) is the check lane: a gate or narrow check with no model. It queues an agent `none` task
+whose argv is `timeout --kill-after=30 SECS` and the command (by default `devenv tasks run GATE`), at a 40-hex rev,
+on the slots its `--requires` names (`host-msi-ms7758`: msi by day); migration 0039 lets `submit_task` take that one
+agentless shape, with no quota, beside 0036's agent shapes (a pi task's check included). The runner runs it as any one-shot task (a fresh clone,
+the exit code, 16 KiB of output in `results`, the log in `turn_logs`), and the accounting views leave agentless tasks
+out. `check` waits for the result and writes it as devenv-platform's gate record
+(`$XDG_STATE_HOME/devenv-platform/gate-records/<host/owner/repo>/<sha>/<gate>.json`: exit, host, seconds, outcome,
+task and `log`, `exec-pool logs ID`), which `gate:verify` reads on the submitter's host, trusted as the queue it was
+read from. A command of the caller's own records only under a gate named `check:...`, and the record names its argv,
+so no record claims a gate task that did not run. `submit_task` refuses an agentless task whose `--requires` no slot
+seen in the last 4 days offers (XP412), a typo; one submitted while msi is off waits queued until msi's runners claim
+it in its power window; nothing wakes a host for it. A record's `exit` is 0 only when the task settled
+`succeeded`: an exit 0 under the slot's own time limit (`needs_review`) is written as null. The metrics' claimable wait
+counts a queued task only against idle slots offering its capabilities, so a check waiting for msi does not raise
+ExecPoolQueuedWithIdleSlot on acer.
+
 ## Sessions
 
 `exec-pool start` (submit's flags, claude only) queues a session through `start_session` (migration 0009): a task
@@ -730,6 +746,11 @@ remains an estimated charge. Unsupported conversion and ambiguous failures requi
 uses the owner-only `exec-pool-queue quota-policy --file FILE --reason TEXT`; the database records the authenticated
 identity, old and new policy, and reason. A stale or unrelated import does not resume a paused account. A fresh
 confirmed allowance or explicit budget authorization may resume it without erasing charges in the current window.
+`exec-pool-queue metrics` renders the same state without prompts or task ids: `exec_pool_quota_enabled`,
+`exec_pool_quota_policy_revision`, per account `exec_pool_quota_account_paused_seconds` and
+`exec_pool_quota_reserved_tokens`, `exec_pool_quota_parks_total` (every revision) and `exec_pool_quota_parks` by
+reason (the installed revision). An account or reason outside a short identifier pattern is labelled `other`.
+ExecPoolQuotaParking (docs/alert-runbooks.md) fires while an enforced policy parks claims or holds an account paused.
 
 Disabling admission is an audited operator action; it preserves reservations, charges and audit history. Schema
 34 is additive over 33 and retains runner floor 9. Keep admission disabled and omit quota assignments until
