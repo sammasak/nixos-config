@@ -548,6 +548,19 @@ fn the_submitter_queues_an_agentless_task_only_in_the_shape_check_builds() {
     let mut quota = check();
     quota["quota"] = json!({ "account": "a", "class": "c", "estimatedTokens": 1 });
     refused(&mut c, &format!("SELECT submit_task('{quota}')"), "22023");
+    let mut runner = Client::connect(
+        &pg.conninfo()
+            .replace("user=exec_pool ", "user=exec_pool_runner "),
+        NoTls,
+    )
+    .unwrap();
+    let mut other = check();
+    other["idempotency_key"] = json!("cli:not-a-submitter");
+    refused(
+        &mut runner,
+        &format!("SELECT submit_task('{other}')"),
+        "42501",
+    );
     let mut there = slot("pool1");
     there.capabilities = BTreeSet::from(["host-msi-ms7758".to_owned()]);
     owner.claim(&there, 60).unwrap();
@@ -2263,6 +2276,23 @@ fn the_check_lane_runs_on_its_host_only_and_records_what_gate_verify_reads() {
         assert_eq!(written[k], v, "{k}");
     }
     assert!(written["seconds"].is_u64(), "{written}");
+    assert_eq!(written["argv"], json!(claim.task.command.argv));
+    assert_eq!(written["workdir"], json!("."));
+    let spent: i64 = pg
+        .sql()
+        .query_one(
+            "SELECT (SELECT count(*) FROM turns u JOIN attempts t ON t.id = u.attempt_id WHERE t.task_id = $1) \
+             + (SELECT count(*) FROM session_usage_turns WHERE task = $1) \
+             + (SELECT count(*) FROM session_usage_events WHERE task = $1) \
+             + (SELECT count(*) FROM session_summaries WHERE task = $1)",
+            &[&claim.task.id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        spent, 0,
+        "an agentless check has no turn, no usage and no session cost"
+    );
 
     let called_off = check(&[
         "--requires",
