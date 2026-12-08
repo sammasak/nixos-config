@@ -120,8 +120,8 @@ Next, in order:
 
 | # | Issue or PR | Next action (size) |
 |---|-------------|-----------|
-| 1 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed and [#826](https://github.com/sammasak/nixos-config/issues/826) RetroDueStepFailsRepeat: the 19:20 and 03:20 CET gates failed at seventh-host-test (#1154, a KeyError on lenovo's flake name), fixed by #1159 at 08:12 UTC. The 11:20 CET gate was still running at 12:06 CET; result unknown. #1136's merge at 11:04 UTC closed the epic #295 through its closing wording | read the gate record; if green close both; reopen #295 (S) |
-| 2 | Owed deploys (Hosts and deploys): acer and msi for #1163, #1158, #1166, #1164, #1136; asus for #1158, #1136; lenovo for #1136 | acer first in the daily gated deploy, then msi, asus with Paddock idle, lenovo with dry-activate first and AdGuard checked (S) |
+| 1 | [#825](https://github.com/sammasak/nixos-config/issues/825) ScheduledGateRed and [#826](https://github.com/sammasak/nixos-config/issues/826) RetroDueStepFailsRepeat: read the scheduled gate record for the result; #295 was closed by #1136's closing wording | read the gate record; if green close both; reopen #295 (S) |
+| 2 | Owed deploys (Hosts and deploys): read each host's running generation against main | acer first in the daily gated deploy, then msi, asus with Paddock idle, lenovo with dry-activate first and AdGuard checked (S) |
 | 3 | Stalled #295 PRs: [#1109](https://github.com/sammasak/nixos-config/pull/1109) alloy AO-3, AO-4, JC-1 (head `66df44f9`, MERGEABLE, no evidence or grade on it yet; last 6/10 on `71ffa6b2`: ADR numbers clash with main, stale evidence); [#1133](https://github.com/sammasak/nixos-config/pull/1133) no-suspend NS-1, NS-2, WD-3, WD-4 (head `93048e72`, `agent:pool-parked`, CONFLICTING; last 7/10 on it: ADR 0069 clashes with main, body not current). #1109 says "Closes #295's ... rows", which would close #295 again: reword to "Refs #295" | #1109: evidence, then a delta review; #1133: merge main, renumber the ADR, delta review (S each) |
 | 4 | [#1139](https://github.com/sammasak/nixos-config/pull/1139) for [#1083](https://github.com/sammasak/nixos-config/issues/1083) prepareDirs lock (head `e12d507a`, parked; last 8/10 on it: no blocker, two criteria at 8; now CONFLICTING) | merge main, delta review; a stale body no longer blocks (S) |
 | 5 | Comment ban, nixos-config: [#1110](https://github.com/sammasak/nixos-config/issues/1110) by directory (scripts, pkgs, modules/homelab, monitoring, then the rest) | the next directory brief, baseline lowered in each PR (M each) |
@@ -178,7 +178,7 @@ estimate only on the fork.
 All machine-checked, under 5 minutes, never taking the model's word: (1) a check prepared by a hosted agent fails on
 the base and passes on the head; (2) the check file is byte-identical to the prepared one; (3) only in-scope files, at
 most 60 changed lines; (4) the repository's fast lints pass; (5) one cheap hosted review that may only say "unsafe"
-or "does not fix the problem". Fail: one retry with the check's output; a second fail is rescued by a hosted agent. 
+or "does not fix the problem". Fail: one retry with the check's output; a second fail is rescued by a hosted agent.
 `scripts/local-lane.py` runs it. The lane's acceptance is the Friday 11 Dec proof in Rules of the road, not a task count.
 
 ## 3. agent runtime
@@ -221,7 +221,7 @@ Runs: 27 Nov pass on `4fc17399` in 7401 s; 29 Nov red on `16b40fcb` in 3393 s (`
 29 Nov pass on `ccd37f0a` in 1540 s; 30 Nov 11:20 CET red on `fb40fbbc` in 2051 s (fixed by #1019); 30 Nov 19:20 CET
 red on `dc758f16` in 3614 s; 1 Dec 03:20 CET red on `ae472765` in 6717 s; 1 Dec `e5181fe0` red in 48 min on
 `workers-eval-test` (fixed by #1094); 1 Dec `db951488` pass, 11:20 to 12:09 CET; 1 Dec 19:20 and 2 Dec 03:20 CET red
-on `seventh-host-test` (#1154, fixed by #1159); 2 Dec 11:20 CET still running at 12:06 CET.
+on `seventh-host-test` (#1154, fixed by #1159). Later runs are in the gate record.
 
 | Check or step | Typical minutes | Real defects caught (commit or PR) | Depends on |
 |---|---|---|---|
@@ -315,19 +315,23 @@ acer's GitHub sidecar.
 
 ## Needs the owner
 
-- #1075: add a ruleset on `main` in sammasak/nixos-config requiring a status check that a host-side runner posts for
-  the PR head (the scheduled gate's `nixos:qa` or a fast-set job on acer), and name that host; or close #1075 and
-  keep the regex guard.
-- Nix "k8s": state its scope in one line (topic 4).
-- paddock#55: say go to file the T2-1 to T2-4 chain on truespar/paddock.
-- paddock#23: ask upstream whether it wants a Nix flake, or say we ask.
-- #1137 (comment of 2 Dec 09:35 UTC): grant the submitter role the shipper ledger rights proposed there.
-- #1039: give pool slots access to sammasak/agent-runtime (account permission).
-- #653 slice 4: create the GitHub App for per-task tokens and its key.
-- #1112 row 27: yes or no on removing the ADR-024 rebuild-trigger deploy grant.
-- Physical: power naked-pi on (#474); reboot black-pi for the kernel fix (#601); #645's gaming boot entry.
-- Pi in msi slots: msi as a recipient of `claude/*.yaml` and in the `gateway-api` listener's `from` (secrets).
-- Claude usage: more headroom is money.
+Only the gates listed under Hosts and deploys are hard stops; each entry names its gate.
+
+- paddock#55: say go to file the T2-1 to T2-4 chain on truespar/paddock (upstream submission).
+- paddock#23: ask upstream whether it wants a Nix flake, or say we ask (upstream submission).
+- #1039: give pool slots access to sammasak/agent-runtime (account permission: credentials access).
+- #653 slice 4: create the GitHub App for per-task tokens and its key (gateway credentials).
+- Physical: power naked-pi on (#474); reboot black-pi for the kernel fix (#601); #645's gaming boot entry (physical access).
+- Pi in msi slots: msi as a recipient of `claude/*.yaml` and in the `gateway-api` listener's `from` (secrets recipients).
+- Claude usage: more headroom is money (spending money).
+
+Coordinator-decided, not owner gates (a backlog of decisions, decided on evidence):
+
+- #1075: a ruleset on `main` requiring a status check that a host-side runner posts for the PR head, naming that host;
+  or close #1075 and keep the regex guard.
+- Nix "k8s": its scope in one line (topic 4).
+- #1137: the submitter role's shipper ledger rights proposed in its comment.
+- #1112 row 27: whether to remove the ADR-024 rebuild-trigger deploy grant.
 
 ## Off the radar (owner, 30 Nov)
 
