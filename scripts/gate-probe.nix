@@ -20,6 +20,16 @@ let
   skills = flake.inputs.skills.outPath;
   wakeup = lib.findFirst (p: (p.name or "") == "coordinator-wakeup") null (hm lenovo).home.packages;
   report = lib.findFirst (p: (p.name or "") == "coordinator-report") null (hm lenovo).home.packages;
+  actOf = c: lib.findFirst (p: (p.name or "") == "coordinator-act") null (hm c).home.packages;
+  decision = "https://github.com/sammasak/nixos-config/issues/1227#issuecomment-1";
+  lenovoDeploy = extend "lenovo" [
+    {
+      sam.herdr.coordinatorWakeup = {
+        mayDeploy = true;
+        deployDecision = decision;
+      };
+    }
+  ];
 
   claudeOf = c: {
     inherit (hm c) home-files;
@@ -185,7 +195,12 @@ let
       failing = {
         lenovo = failing lenovo;
         acerWakeup = failing (extend "acer-swift" [ { sam.herdr.coordinatorWakeup.enable = true; } ]);
+        mayDeployAlone = failing (extend "lenovo" [ { sam.herdr.coordinatorWakeup.mayDeploy = true; } ]);
+        lenovoDeploy = failing lenovoDeploy;
       };
+      actOff = (actOf lenovo).outPath or null;
+      actOn = (actOf lenovoDeploy).outPath or null;
+      inherit decision;
     };
 
     # the worker "host" is the guest of a probe instance declared only here (the committed config declares none)

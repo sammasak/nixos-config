@@ -207,7 +207,7 @@
   "pkgs/exec-pool/src/lib.rs": 2,
   "pkgs/exec-pool/src/main.rs": 1,
   "pkgs/exec-pool/src/pane.rs": 21,
-  "pkgs/exec-pool/src/queue.rs": 105,
+  "pkgs/exec-pool/src/queue.rs": 104,
   "pkgs/exec-pool/src/runner.rs": 15,
   "pkgs/exec-pool/src/runner_main.rs": 301,
   "pkgs/exec-pool/src/task_result.rs": 11,

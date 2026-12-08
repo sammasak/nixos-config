@@ -26,7 +26,7 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 35] = [
+const STEPS: [(i32, &str); 36] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -86,6 +86,7 @@ const STEPS: [(i32, &str); 35] = [
         include_str!("../migrations/0034_quota_admission.up.sql"),
     ),
     (35, include_str!("../migrations/0035_weekend_window.up.sql")),
+    (36, include_str!("../migrations/0036_pi_check.up.sql")),
 ];
 const DOWN_SUBMITTER: &str = include_str!("../migrations/0002_submitter.down.sql");
 const DOWN_RESULT: &str = include_str!("../migrations/0003_result.down.sql");
@@ -109,7 +110,8 @@ const DOWN_SHIP: &str = include_str!("../migrations/0032_ship.down.sql");
 const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.down.sql");
 const DOWN_QUOTA: &str = include_str!("../migrations/0034_quota_admission.down.sql");
 const DOWN_WEEKEND_WINDOW: &str = include_str!("../migrations/0035_weekend_window.down.sql");
-const VERSION: i32 = 35;
+const DOWN_PI_CHECK: &str = include_str!("../migrations/0036_pi_check.down.sql");
+const VERSION: i32 = 36;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0035_weekend_window.up.sql`).
@@ -988,7 +990,7 @@ impl Store {
             None => Err(QueueError::NotMigrated),
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
             Some(_) => Ok(tx.batch_execute(&format!(
-                "{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                "{DOWN_PI_CHECK}{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
             ))?),
         })
     }
@@ -1115,6 +1117,12 @@ impl Store {
                  capabilities = excluded.capabilities, seen_at = now()",
                 &[&slot.host, &slot.id, &agents, &capabilities],
             )?;
+            if has_column(tx, "slots", "reads_check")? {
+                tx.execute(
+                    "UPDATE slots SET reads_check = true WHERE host = $1 AND id = $2",
+                    &[&slot.host, &slot.id],
+                )?;
+            }
             // read every queued task unlocked, then lock only the one taken, so a claimer holds no row it skips; a
             // session's checkpoint as it was read
             let candidates = tx.query(
@@ -1125,7 +1133,9 @@ impl Store {
                 &[],
             )?;
             for candidate in &candidates {
-                let task: TaskSpec = serde_json::from_value(candidate.try_get(1)?)?;
+                let Ok(task) = serde_json::from_value::<TaskSpec>(candidate.try_get(1)?) else {
+                    continue;
+                };
                 let raw: Option<Value> = candidate.try_get(2)?;
                 // one this runner cannot read is not its to take, and does not stop it taking another
                 let Ok(checkpoint) = raw
@@ -1683,7 +1693,8 @@ impl Store {
                      jsonb_build_object('lease_epoch', r.lease_epoch, 'outcome', r.outcome, \
                      'exit_code', r.exit_code, 'output', r.output, 'branch', r.branch, 'recorded_at', r.recorded_at, \
                      'subagent_calls', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_calls' END, \
-                     'subagent_call_count', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_call_count' END) END) \
+                     'subagent_call_count', CASE WHEN {SUBAGENT_EPOCH} THEN to_jsonb(r)->'subagent_call_count' END, \
+                     'offload', to_jsonb(r)->'offload') END) \
                      FROM task_summaries t JOIN attempts a ON a.task_id = t.id \
                      LEFT JOIN results r ON r.attempt_id = a.id AND (r.lease_epoch = a.lease_epoch OR t.session) WHERE t.id = $1 OR a.id = $1"
                 ),
@@ -1937,6 +1948,17 @@ fn insert_result(
             "UPDATE results SET subagent_calls = $2, subagent_call_count = $3::bigint, subagent_epoch = $4 \
              WHERE attempt_id = $1",
             &[&attempt, &calls, &count, &epoch],
+        )?;
+    }
+    if n == 1 && has_column(tx, "results", "offload")? {
+        let offload = result
+            .offload
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()?;
+        tx.execute(
+            "UPDATE results SET offload = $2 WHERE attempt_id = $1",
+            &[&attempt, &offload],
         )?;
     }
     Ok(n == 1)
@@ -2345,6 +2367,7 @@ fn sessions(
         );
     }
     stalled(tx, out, hosts)?;
+    open_sessions(tx, out)?;
     out.push_str(
         "# HELP exec_pool_session_turns_total Session turns parked, by host and park reason.\n\
          # TYPE exec_pool_session_turns_total counter\n",
@@ -2408,22 +2431,111 @@ fn stalled(tx: &mut Transaction<'_>, out: &mut String, hosts: &[String]) -> Resu
         &format!("SELECT coalesce({LAST_HOST}, 'none'), p.reason, t.id {from} ORDER BY 3"),
         &[],
     )? {
-        let (host, why, mut task): (String, String, String) =
+        let (host, why, task): (String, String, String) =
             (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
-        // an owner may submit any id; only the queue's own shape is a safe label
-        if task.is_empty()
-            || task.len() > 64
-            || !task
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        {
-            "other".clone_into(&mut task);
-        }
+        let task = safe_label(&task, b"");
         let _ = writeln!(
             out,
             "exec_pool_session_stalled{{host=\"{host}\",reason=\"{why}\",task=\"{task}\"}} 1"
         );
     }
+    Ok(())
+}
+
+fn safe_label<'a>(value: &'a str, extra: &[u8]) -> &'a str {
+    if value.is_empty()
+        || value.len() > 64
+        || !value.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-') || extra.contains(&b)
+        })
+    {
+        "other"
+    } else {
+        value
+    }
+}
+
+fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueError> {
+    let has_ship_tasks: bool = tx
+        .query_one("SELECT to_regclass('ship_tasks') IS NOT NULL", &[])?
+        .try_get(0)?;
+    let ship_cols = if has_ship_tasks {
+        "coalesce(s.repo, ''), coalesce(s.issue::text, ''), coalesce(s.pr::text, ''), coalesce(s.state, '')"
+    } else {
+        "'', '', '', ''"
+    };
+    let ship_join = if has_ship_tasks {
+        "LEFT JOIN ship_tasks s ON s.task_id = t.id"
+    } else {
+        ""
+    };
+    let rows = tx.query(
+        &format!(
+            "SELECT t.id, coalesce({LAST_HOST}, 'none'), coalesce(a.slot, 'none'), \
+             CASE WHEN a.status IN {LIVE} THEN 'running' ELSE a.status END, {ship_cols}, \
+             extract(epoch FROM now() - a.changed_at)::float8, coalesce(pt.n, 0), coalesce(im.n, 0) \
+             FROM attempts a JOIN tasks t ON t.id = a.task_id {ship_join} \
+             LEFT JOIN (SELECT e.task_id, count(*) AS n FROM events e WHERE {PARKED} GROUP BY 1) pt \
+               ON pt.task_id = t.id \
+             LEFT JOIN (SELECT task_id, count(*) AS n FROM inbox WHERE kind = 'message' GROUP BY 1) im \
+               ON im.task_id = t.id \
+             WHERE t.session AND a.status NOT IN ('succeeded', 'failed', 'cancelled') ORDER BY t.id"
+        ),
+        &[],
+    )?;
+    let mut age = String::from(
+        "# HELP exec_pool_session_open_age_seconds Seconds since a session not closed last changed state, by task, \
+         host, slot, state and the shipper's repo, issue, PR and state for it.\n\
+         # TYPE exec_pool_session_open_age_seconds gauge\n",
+    );
+    let mut turns = String::from(
+        "# HELP exec_pool_session_open_turns Parked turns of a session not closed, by task.\n\
+         # TYPE exec_pool_session_open_turns gauge\n",
+    );
+    let mut sends = String::from(
+        "# HELP exec_pool_session_open_sends Messages sent to a session not closed, by task.\n\
+         # TYPE exec_pool_session_open_sends gauge\n",
+    );
+    for r in rows {
+        let task: &str = r.try_get(0)?;
+        if safe_label(task, b"") != task {
+            continue;
+        }
+        let host = safe_label(r.try_get(1)?, b"");
+        let slot = safe_label(r.try_get(2)?, b"");
+        let state = safe_label(r.try_get(3)?, b"");
+        let repo: &str = r.try_get(4)?;
+        let repo = if repo.is_empty() {
+            repo
+        } else {
+            safe_label(repo, b"/")
+        };
+        let (issue, pr): (&str, &str) = (r.try_get(5)?, r.try_get(6)?);
+        let ship_state: &str = r.try_get(7)?;
+        let ship_state = if ship_state.is_empty() {
+            ship_state
+        } else {
+            safe_label(ship_state, b"")
+        };
+        let (secs, n_turns, n_sends): (f64, i64, i64) =
+            (r.try_get(8)?, r.try_get(9)?, r.try_get(10)?);
+        let _ = writeln!(
+            age,
+            "exec_pool_session_open_age_seconds{{task=\"{task}\",host=\"{host}\",slot=\"{slot}\",state=\"{state}\",\
+             repo=\"{repo}\",issue=\"{issue}\",pr=\"{pr}\",ship=\"{ship_state}\"}} {secs}"
+        );
+        let _ = writeln!(
+            turns,
+            "exec_pool_session_open_turns{{task=\"{task}\"}} {n_turns}"
+        );
+        let _ = writeln!(
+            sends,
+            "exec_pool_session_open_sends{{task=\"{task}\"}} {n_sends}"
+        );
+    }
+    out.push_str(&age);
+    out.push_str(&turns);
+    out.push_str(&sends);
     Ok(())
 }
 

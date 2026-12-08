@@ -356,6 +356,22 @@ in
         message = "homelab.execPool: exec-pool-slot-probe lists a repository of homelab.execPool.repos through each slot's GitHub proxy and writes node-exporter's textfile directory: set repos and import modules/homelab/monitoring/node-exporter.nix.";
       }
       {
+        assertion =
+          lib.all
+            (
+              n:
+              lib.any (
+                p: lib.getName p == "pi-offload"
+              ) config.containers.${n}.config.home-manager.users.${dev.user}.home.packages
+            )
+            (
+              lib.filter (
+                n: lib.elem "pi" dev.instances.${n}.headlessAgents && config.containers ? ${n}
+              ) slotNames
+            );
+        message = "homelab.execPool: a slot offering pi runs a task's check through pi-offload, which is not in its guest's packages.";
+      }
+      {
         assertion = collisions == [ ];
         message = "homelab.execPool: ${lib.concatStringsSep ", " collisions} is a pool slot's name, also declared in services.devEnvironments.instances or retired.";
       }

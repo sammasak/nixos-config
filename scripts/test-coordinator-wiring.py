@@ -296,7 +296,20 @@ def main():
           and act.index("deploy:host ] || exec") < act.index("exec devenv"),
           "coordinator-act routes deploy:host to deploy-approved start with the checked object, before devenv and lock fd closed")
     check("deploy:host takes {\"issue\":N,\"host\":HOST,\"sha\":SHA} for one host on the deploy-hosts: line" in script, "the wake prompt names deploy:host and its input")
-    deploy_checks(pathlib.Path(deployers[0]), pathlib.Path(act_dirs[0], "coordinator-act"))
+    check("\nexport COORDINATOR_WAKE=1\n" in script and script.index("export COORDINATOR_WAKE=1") < script.index("claude -p"),
+          "the wake script exports COORDINATOR_WAKE=1 before its session, the marker deploy:host refuses a chat order under")
+    check(P["actOff"] is not None and str(pathlib.Path(P["actOff"], "bin")) == act_dirs[0],
+          "the interactive Coordinator's PATH gets coordinator-act, the same wrapper the wake script runs")
+    switch_msg = "sam.herdr.coordinatorWakeup.mayDeploy needs deployDecision"
+    check(any(switch_msg in m for m in P["failing"]["mayDeployAlone"])
+          and not any("mayDeploy" in m or "deployDecision" in m for m in P["failing"]["lenovo"] + P["failing"]["lenovoDeploy"]),
+          "mayDeploy without deployDecision fails evaluation; with it, and with the switch off, lenovo passes")
+    on_act = pathlib.Path(P["actOn"], "bin", "coordinator-act")
+    on_deployers = set(re.findall(r"/nix/store/[a-z0-9]+-deploy-approved/bin/deploy-approved", on_act.read_text()))
+    check(len(on_deployers) == 1 and on_deployers != set(deployers) and "may_deploy=0" in pathlib.Path(deployers[0]).read_text()
+          and "may_deploy=1" in pathlib.Path(min(on_deployers)).read_text() and f"decision='{P['decision']}'" in pathlib.Path(min(on_deployers)).read_text(),
+          "the switch and its decision are baked into deploy-approved's closure: off on lenovo, on only in the switched variant")
+    deploy_checks(pathlib.Path(deployers[0]), pathlib.Path(act_dirs[0], "coordinator-act"), pathlib.Path(min(on_deployers)), on_act, P["decision"])
 
 
 def behaviour_checks(script_path, read_path, act_path, pool):
@@ -355,7 +368,7 @@ def behaviour_checks(script_path, read_path, act_path, pool):
             "    'timelineItems': {'nodes': [{'createdAt': '2001-01-01T00:00:00Z', 'label': {'name': 'approved'}}, {'createdAt': item.get('labeled_at', '2099-01-01T00:00:00Z'), 'label': {'name': 'approved'}},\n"
             "                                {'createdAt': '2999-01-01T00:00:00Z', 'label': {'name': 'other'}}]}}}}}))\n")
         (fakes / "herdr").write_text('#!/bin/sh\necho "herdr $*" >> "$XDG_STATE_HOME/toasts.log"\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED >> "$XDG_STATE_HOME/toasts.log"; fi\n')
-        (fakes / "claude").write_text('#!/bin/sh\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED; else echo FD9_CLOSED; fi; echo "oauth token ${CLAUDE_CODE_OAUTH_TOKEN:+set}${CLAUDE_CODE_OAUTH_TOKEN:-unset}" | sed "s/set.*/set/"\n')
+        (fakes / "claude").write_text('#!/bin/sh\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED; else echo FD9_CLOSED; fi; echo "oauth token ${CLAUDE_CODE_OAUTH_TOKEN:+set}${CLAUDE_CODE_OAUTH_TOKEN:-unset}" | sed "s/set.*/set/"; echo "wake marker ${COORDINATOR_WAKE:-unset}"\n')
         for f in fakes.iterdir():
             f.chmod(0o755)
         env = {"PATH": f"{fakes}:/run/current-system/sw/bin", "HOME": str(tmp), "XDG_STATE_HOME": str(tmp / "state"),
@@ -540,6 +553,7 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         (state / "sessions.log").unlink()
         r = run({"FAKE_CHANGES": '[{"kind":"session","line":"session coord:o/r#1 pool/cli-1 failed wants a look"}]', "COORDINATOR_WAKEUP_NOW": noon})
         report = next(state.glob("wake-*.md")).read_text() if list(state.glob("wake-*.md")) else ""
+        check("wake marker 1" in report, f"the session runs with COORDINATOR_WAKE=1, even with none in the caller's environment ({report[:200]!r})")
         check(r.returncode == 0 and "FD9_CLOSED" in report and "credential source:" in r.stdout
               and "FD9_LEAKED" not in (tmp / "state" / "toasts.log").read_text() and (state / "pending.txt").read_text() == "",
               "a session sees no lock fd (nor does the toast), the credential source is logged, pending is cleared on success")
@@ -673,7 +687,7 @@ def dispatch_checks(run, tmp, state):
     fake_claude.write_text(original)
 
 
-def deploy_checks(deployer, act_path):
+def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
     """deploy-approved against a local origin, a fake Justfile and fake gh, ssh, nix and systemd-run, its clock set by
     faketime (TZ=UTC): what it refuses, what it runs and the one comment it posts per host."""
     faketime = shutil.which("faketime")
@@ -916,5 +930,96 @@ def deploy_checks(deployer, act_path):
               f"coordinator-act deploy:host reaches deploy-approved start, never devenv ({r.stderr.strip()[:160]})")
         r = subprocess.run([str(act_path), "deploy:host", '{"issue":1219}'], env=env, capture_output=True, text=True)
         check(r.returncode == 3, "coordinator-act deploy:host passes deploy-approved's refusal of a short object through")
+
+        audit = state / "coordinator" / "audit.jsonl"
+        audit.parent.mkdir()
+        opened = {"audit_id": "a1", "phase": "gh", "stage": "outcome", "task": "gh:issue", "repo": "sammasak/nixos-config",
+                  "title": "deploy black-pi", "at": "2026-12-07T09:58:01Z", "outcome": "done", "number": 1219,
+                  "issue_url": "https://github.com/sammasak/nixos-config/issues/1219", "labels": ["needs-live"]}
+        audit.write_text(json.dumps({**opened, "stage": "attempt", "outcome": None}) + "\n" + json.dumps(opened) + "\n")
+        order = ("Owner order (chat, 2026-12-07T10:58:00+01:00): deploy black-pi\r\ndeploy-hosts: black-pi\n\n"
+                 "-- Coordinator (automated; not the owner)")
+
+        def chat(labels=("needs-live",), **over):
+            return issue(labels, **{"approved": None, "body": order, "createdAt": "2026-12-07T09:58:00Z", **over})
+        oneshot = json.dumps({"issue": 1219, "host": "black-pi"})
+        for d in (deployer, on_deployer):
+            r = subprocess.run([faketime, "2026-12-07 10:00:00", str(d), "start", oneshot], env=env, capture_output=True, text=True)
+            args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
+            check(r.returncode == 0 and args[-4:] == ["run", "1219", "black-pi", "origin/main"],
+                  f"an owner-approved issue without sha is started as run ISSUE HOST origin/main, switch {'on' if d == on_deployer else 'off'} ({r.stderr.strip()[:120]})")
+        r = start(oneshot, FAKE_ISSUE=chat())
+        check(r.returncode == 3 and "not_switched" in r.stderr and "sam.herdr.coordinatorWakeup.mayDeploy" in r.stderr
+              and not (tmp / "systemd-run.args").exists() and comments() == "",
+              f"with the switch off a chat-order issue is refused as not_switched, naming the switch ({r.stderr.strip()[:160]})")
+
+        def on_start(inp=oneshot, via=None, **e):
+            fresh()
+            argv = [str(on_act), "deploy:host", inp] if via == "act" else [str(on_deployer), "start", inp]
+            return subprocess.run([faketime, "2026-12-07 10:00:00", *argv], env=dict(env, **{"FAKE_ISSUE": chat(), **e}), capture_output=True, text=True)
+        for via in (None, "act"):
+            r = on_start(via=via)
+            args = (tmp / "systemd-run.args").read_text().splitlines() if (tmp / "systemd-run.args").exists() else []
+            check(r.returncode == 0 and args[-5:] == [str(on_deployer.resolve()), "run", "1219", "black-pi", "origin/main"]
+                  and "--setenv=COORDINATOR_WAKE=" in args and comments() == "" and "devenv" not in calls(),
+                  f"switch on, interactive{' through coordinator-act' if via else ''}: the chat-order issue is started without approved ({r.stderr.strip()[:160]})")
+        r = on_start(json.dumps({"issue": 1219, "host": "black-pi", "sha": sha}))
+        check(r.returncode == 0, "a chat-order start may name the sha; run checks it against the origin/main head")
+        for via in (None, "act"):
+            r = on_start(via=via, COORDINATOR_WAKE="1")
+            check(r.returncode == 3 and "wake-up session" in r.stderr and not (tmp / "systemd-run.args").exists(),
+                  f"from the wake unit (COORDINATOR_WAKE=1{', through coordinator-act' if via else ''}) a chat-order issue is refused")
+        for why, iss, aud in (("with a hold", chat(("needs-live", "blocked")), None),
+                              ("without needs-live", chat(("enhancement",)), None),
+                              ("whose host is not on its deploy-hosts: line", chat(body=order.replace("deploy-hosts: black-pi", "deploy-hosts: msi-ms7758")), None),
+                              ("edited after it was opened", chat(lastEditedAt="2026-12-07T09:59:00Z"), None),
+                              ("opened more than 24 h ago", chat(createdAt="2026-12-06T09:59:00Z"), None),
+                              ("someone else wrote", chat(author={"login": "mallory"}), None),
+                              ("without the audit line (only its attempt)", chat(), json.dumps({**opened, "stage": "attempt"}) + "\n"),
+                              ("the coordinator did not open (its gh:issue was another number)", chat(), json.dumps({**opened, "number": 1218}) + "\n"),
+                              ("whose gh:issue did not finish", chat(), json.dumps({**opened, "outcome": "interrupted"}) + "\n"),
+                              ("with no audit log", chat(), "")):
+            saved = audit.read_text()
+            if aud == "":
+                audit.unlink()
+            elif aud is not None:
+                audit.write_text(aud)
+            r = on_start(FAKE_ISSUE=iss)
+            audit.write_text(saved)
+            check(r.returncode == 3 and "refused" in r.stderr and not (tmp / "systemd-run.args").exists() and comments() == "",
+                  f"switch on: a chat-order issue {why} is refused, nothing started or posted ({r.stderr.strip()[:160]})")
+
+        for why, iss, want in (("carrying approved too takes the owner route and needs the thumbs-up", chat(("approved", "needs-live")), "thumbs-up"),
+                               ("with neither approved nor an order line", chat(body="deploy-hosts: black-pi"), "does not carry both"),
+                               ("whose order line has no RFC 3339 time", chat(body=order.replace("2026-12-07T10:58:00+01:00", "today")), "does not carry both"),
+                               ("whose order line is quoted, not at the line start", chat(body="> " + order), "does not carry both")):
+            r = on_start(FAKE_ISSUE=iss)
+            check(r.returncode == 3 and want in r.stderr and not (tmp / "systemd-run.args").exists(),
+                  f"switch on: an issue {why} is not a chat order ({r.stderr.strip()[:160]})")
+
+        def on_run(rev="origin/main", **e):
+            fresh()
+            return subprocess.run([faketime, "2026-12-07 10:00:00", str(on_deployer), "run", "1219", "black-pi", rev],
+                                  env=dict(env, **{"FAKE_ISSUE": chat(), **e}), capture_output=True, text=True)
+        for f in done.glob("1219-*"):
+            f.unlink()
+        r = on_run(rev=sha)
+        check(r.returncode == 3 and f"is not the origin/main head, which is {sha2}" in comments() and "Authorized by" not in comments(),
+              f"run refuses a chat order at a sha other than the origin/main head, naming it, and claims no authorization ({comments()[:200]!r})")
+        r = on_run(COORDINATOR_WAKE="1")
+        check(r.returncode == 3 and "wake-up session" in comments() and "deploy: fake" not in comments(), "run refuses a chat order under the wake marker too")
+        r = on_run()
+        c = comments()
+        check(r.returncode == 0 and f"Deploy of `black-pi` at `{sha2}`: **ok**" in c and c.count("=====") == 1
+              and f"under sam.herdr.coordinatorWakeup.mayDeploy ({decision})" in c and (done / "1219-black-pi").read_text().strip() == sha2
+              and git("rev-parse", "HEAD", cwd=checkout) == sha2,
+              f"run deploys a chat order at the origin/main head it fetched, names that sha and cites the decision ({r.stderr.strip()[:160]}, {c[:300]!r})")
+        r = on_run()
+        check(r.returncode == 3 and "deployed under" in comments(), "a second chat-order deploy of the host under the same issue is refused")
+        (done / "1219-black-pi").unlink()
+        r = run(rev="origin/main")
+        check(r.returncode == 0 and f"Deploy of `black-pi` at `{sha}`: **ok**" in comments() and git("rev-parse", "HEAD", cwd=checkout) == sha
+              and "mayDeploy" not in comments(),
+              f"an owner-approved run without sha deploys main as it stood at the thumbs-up, not the later head ({r.stderr.strip()[:160]})")
 
 main()

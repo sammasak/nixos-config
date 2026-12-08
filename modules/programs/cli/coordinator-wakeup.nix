@@ -85,31 +85,36 @@ let
       state_home=''${XDG_STATE_HOME:-$HOME/.local/state}
       state="$state_home/deploy-approved"
       checkout="$state/nixos-config"
+      may_deploy=${if wk.mayDeploy then "1" else "0"}
+      decision=${lib.escapeShellArg (toString wk.deployDecision)}
+      wake_session=''${COORDINATOR_WAKE:-}
       say() { printf 'deploy-approved: %s\n' "$*" >&2; }
       mode=''${1:-}
       case "$mode" in
-        start) [ "$#" -eq 2 ] || { say "usage: deploy-approved start '{\"issue\":N,\"host\":HOST,\"sha\":SHA}'"; exit 3; } ;;
+        start) [ "$#" -eq 2 ] || { say "usage: deploy-approved start '{\"issue\":N,\"host\":HOST[,\"sha\":SHA]}'"; exit 3; } ;;
         run) [ "$#" -eq 4 ] || { say "usage: deploy-approved run ISSUE HOST SHA"; exit 3; } ;;
         *) say "usage: deploy-approved start '<input-json>' | run ISSUE HOST SHA"; exit 3 ;;
       esac
       if [ "$mode" = start ]; then
-        input=$(jq -c 'select(type == "object" and (keys == ["host", "issue", "sha"])
+        input=$(jq -c 'select(type == "object" and (keys == ["host", "issue", "sha"] or keys == ["host", "issue"])
           and (.issue | type == "number" and . == floor and . > 0 and . < 1000000000)
           and (.host | type == "string" and test("^[a-z][a-z0-9-]{0,62}\\z"))
-          and (.sha | type == "string" and test("^[0-9a-f]{40}\\z")))' <<<"$2" 2>/dev/null) || input=""
-        [ -n "$input" ] || { say "the input must be exactly {\"issue\":N,\"host\":\"<flake attribute>\",\"sha\":\"<40 lower-case hex>\"}"; exit 3; }
-        issue=$(jq -r '.issue | floor' <<<"$input"); host=$(jq -r .host <<<"$input"); sha=$(jq -r .sha <<<"$input")
+          and ((has("sha") | not) or (.sha | type == "string" and test("^[0-9a-f]{40}\\z"))))' <<<"$2" 2>/dev/null) || input=""
+        [ -n "$input" ] || { say "the input must be exactly {\"issue\":N,\"host\":\"<flake attribute>\"} or with \"sha\":\"<40 lower-case hex>\""; exit 3; }
+        issue=$(jq -r '.issue | floor' <<<"$input"); host=$(jq -r .host <<<"$input"); sha=$(jq -r '.sha // "origin/main"' <<<"$input")
       else
         issue=$2; host=$3; sha=$4
       fi
-      [[ "$issue" =~ ^[1-9][0-9]{0,8}$ && "$host" =~ ^[a-z][a-z0-9-]{0,62}$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || { say "ISSUE HOST SHA: a number, a flake attribute, 40 lower-case hex"; exit 3; }
+      [[ "$issue" =~ ^[1-9][0-9]{0,8}$ && "$host" =~ ^[a-z][a-z0-9-]{0,62}$ && "$sha" =~ ^([0-9a-f]{40}|origin/main)$ ]] || { say "ISSUE HOST SHA: a number, a flake attribute, 40 lower-case hex or origin/main"; exit 3; }
       url="https://github.com/$repo/issues/$issue"
-      posted=0; stage="the approval check"; why=""
+      posted=0; stage="the approval check"; why=""; route=""; approved_at=""
       post() {
         local body
         posted=1
         body=$(mktemp)
-        printf '%s\n\n-- deploy-approved on lenovo (automated; not the owner)\n' "$1" > "$body"
+        { printf '%s\n\n' "$1"
+          [ "''${2:-}" != result ] || [ "$route" != chat ] || printf "Authorized by the owner's chat order quoted in this issue, under sam.herdr.coordinatorWakeup.mayDeploy (%s).\n" "$decision"
+          printf -- '-- deploy-approved on lenovo (automated; not the owner)\n'; } > "$body"
         timeout 60 gh api "repos/$repo/issues/$issue/comments" -F body=@"$body" >/dev/null || { say "could not post the result on $url"; rm -f "$body"; exit 2; }
         rm -f "$body"
       }
@@ -138,13 +143,38 @@ let
         data=$(jq -c '.data.repository.issue // empty' <<<"$data" 2>/dev/null) || data=""
         [ -n "$data" ] || refuse "$url is not an issue"
         jq -e --arg o "$owner" '.state == "OPEN" and .author.login == $o' <<<"$data" >/dev/null || refuse "$url is not an open issue the owner wrote"
-        jq -e '[.labels.nodes[].name] | any(. == "approved") and any(. == "needs-live")' <<<"$data" >/dev/null \
-          || refuse "$url does not carry both approved and needs-live"
+        route=owner
+        if ! jq -e '[.labels.nodes[].name] | any(. == "approved")' <<<"$data" >/dev/null \
+          && jq -e '(.body // "") | split("\n") | map(sub("\r$"; "")) | any(test("^Owner order \\(chat, [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})\\):"))' <<<"$data" >/dev/null; then
+          route=chat
+          [ "$may_deploy" = 1 ] || refuse "not_switched: $url is a chat-order issue without approved, and sam.herdr.coordinatorWakeup.mayDeploy is off; the owner adds approved and a thumbs-up, or switches mayDeploy on"
+          [ -z "$wake_session" ] || refuse "$url is a chat-order issue and this is the wake-up session, which takes no orders; only the interactive session runs it"
+        fi
+        if [ "$route" = owner ]; then
+          jq -e '[.labels.nodes[].name] | any(. == "approved") and any(. == "needs-live")' <<<"$data" >/dev/null \
+            || refuse "$url does not carry both approved and needs-live"
+        else
+          jq -e '[.labels.nodes[].name] | any(. == "needs-live")' <<<"$data" >/dev/null || refuse "$url does not carry needs-live"
+        fi
         hold=$(jq -r '[.labels.nodes[].name | select(. == "blocked" or . == "needs-decision")] | first // empty' <<<"$data")
         [ -z "$hold" ] || refuse "$url carries $hold"
         jq -e --arg h "$host" '[(.body // "") | split("\n")[] | sub("\r$"; "") | select(startswith("deploy-hosts:"))
           | ltrimstr("deploy-hosts:") | splits("[ ,]+") | select(. != "")] | any(. == $h)' <<<"$data" >/dev/null \
           || refuse "$host is not on a deploy-hosts: line of $url"
+        if [ "$route" = chat ]; then
+          jq -e '.lastEditedAt == null' <<<"$data" >/dev/null || refuse "the body of $url was edited after the coordinator opened it; a chat order is deployed only as recorded"
+          created=$(jq -r '.createdAt' <<<"$data")
+          [ $(( $(date +%s) - $(date -d "$created" +%s) )) -le 86400 ] || refuse "the chat order $url ($created) is older than 24 h"
+          audit="$state_home/coordinator/audit.jsonl"
+          [ -r "$audit" ] || refuse "no audit log $audit shows the coordinator opened $url"
+          opened=$(jq -n --arg r "$repo" --argjson n "$issue" '[inputs | objects | select(.phase == "gh" and .stage == "outcome" and .task == "gh:issue"
+            and .repo == $r and .number == $n and .outcome == "done")] | length' "$audit" 2>/dev/null) || refuse "the audit log $audit is unreadable"
+          [ "$opened" -gt 0 ] || refuse "$url was not opened by a coordinator gh:issue act (no done line in $audit)"
+          if [ -e "$state/done/$issue-$host" ]; then
+            refuse "$host was deployed under $url already (at $(head -c 40 "$state/done/$issue-$host")); another deploy needs a new order issue"
+          fi
+          return 0
+        fi
         approved_at=$(jq -r --arg o "$owner" '[.reactions.nodes[] | select(.user.login == $o) | .createdAt] | max // empty' <<<"$data")
         [ -n "$approved_at" ] || refuse "the owner has not approved $url with a thumbs-up reaction"
         edited=$(jq -r '.lastEditedAt // .createdAt' <<<"$data")
@@ -161,7 +191,7 @@ let
         unit="deploy-approved-$host"
         systemd-run --user --unit="$unit" --collect --quiet -p MemoryMax=7G -p MemorySwapMax=0 -p TimeoutStopSec=300 \
           --setenv=PATH=/run/current-system/sw/bin:${config.home.profileDirectory}/bin --setenv=XDG_STATE_HOME="$state_home" \
-          "$(readlink -f "$0")" run "$issue" "$host" "$sha" || { say "could not start $unit (is a deploy of $host running already?)"; exit 2; }
+          --setenv=COORDINATOR_WAKE="$wake_session" "$(readlink -f "$0")" run "$issue" "$host" "$sha" || { say "could not start $unit (is a deploy of $host running already?)"; exit 2; }
         jq -cn --arg u "$unit" --arg i "$url" '{outcome: "started", unit: $u, result: ("one comment on " + $i)}'
         exit 0
       fi
@@ -178,9 +208,15 @@ let
       cd "$checkout"
       [ -z "$(git status --porcelain)" ] || refuse "the deploy checkout $checkout is dirty"
       timeout 300 git fetch --quiet origin || fail "git fetch origin failed"
-      expected=$(git rev-list --first-parent -1 --before="$approved_at" origin/main)
-      [ -n "$expected" ] && [ "$sha" = "$expected" ] \
-        || refuse "$sha is not origin/main as it stood at the owner's approval ($approved_at), which is ''${expected:-no commit}"
+      if [ "$route" = chat ]; then
+        expected=$(git rev-parse --verify --quiet origin/main) || expected=""
+        where="the origin/main head"
+      else
+        expected=$(git rev-list --first-parent -1 --before="$approved_at" origin/main)
+        where="origin/main as it stood at the owner's approval ($approved_at)"
+      fi
+      [ "$sha" != origin/main ] || [ -z "$expected" ] || sha=$expected
+      [ -n "$expected" ] && [ "$sha" = "$expected" ] || refuse "$sha is not $where, which is ''${expected:-no commit}"
       git checkout --quiet --detach "$sha"
       [ "$(git rev-parse HEAD)" = "$sha" ] && [ -z "$(git status --porcelain)" ] || refuse "the deploy checkout is not clean at $sha"
       scripts/hosts-table.sh check "$host" >/dev/null 2>&1 || refuse "$host is not a deploy node"
@@ -228,7 +264,7 @@ let
       \`\`\`
       ''${lines:-no deploy or post-deploy lines}
       \`\`\`
-      Full log on lenovo: $log"
+      Full log on lenovo: $log" result
       exit "$rc"
     '';
   };
@@ -362,6 +398,7 @@ let
       actTask
     ];
     text = ''
+      export COORDINATOR_WAKE=1
       skills="''${COORDINATOR_SKILLS_DIR:-${skillsDir}}"
       state="''${XDG_STATE_HOME:-$HOME/.local/state}/coordinator/changed"
       budget="''${COORDINATOR_WAKEUP_BUDGET_USD:-${wk.maxBudgetUsd}}"
@@ -603,6 +640,15 @@ in
         message = "sam.herdr.coordinatorWakeup.approvalDecision must be a comment on one of ${ghOwner}'s own issues (the skills gate accepts no other)";
       }
       {
+        assertion = wk.mayDeploy -> wk.deployDecision != null;
+        message = "sam.herdr.coordinatorWakeup.mayDeploy needs deployDecision: the URL of the issue comment quoting the owner's decision";
+      }
+      {
+        assertion =
+          wk.deployDecision == null || lib.hasPrefix "https://github.com/${ghOwner}/" wk.deployDecision;
+        message = "sam.herdr.coordinatorWakeup.deployDecision must be a comment on one of ${ghOwner}'s own issues";
+      }
+      {
         assertion = wk.poolHost != null;
         message = "sam.herdr.coordinatorWakeup.poolHost must name the execution pool's host: the Coordinator dispatches work only as pool sessions";
       }
@@ -611,6 +657,7 @@ in
       wakeup
       report
       pool
+      actTask
     ];
     home.file."claude-code-skills/devenv.local.nix".text = localConfig;
 

@@ -26,6 +26,9 @@ let
     "herdr.coordinatorWakeup.mayApprove" = pin types.bool false;
     "herdr.coordinatorWakeup.approvalDecision" =
       pin (types.nullOr (types.strMatching "https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*")) null;
+    "herdr.coordinatorWakeup.mayDeploy" = pin types.bool false;
+    "herdr.coordinatorWakeup.deployDecision" =
+      pin (types.nullOr (types.strMatching "https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*")) null;
     "herdr.coordinatorWakeup.panes" = pin (types.listOf types.str) [ ];
     "herdr.coordinatorWakeup.interactiveQuietSeconds" = pin (types.nullOr types.ints.unsigned) null;
     "herdr.coordinatorWakeup.poolHost" = pin (types.nullOr types.str) null;
