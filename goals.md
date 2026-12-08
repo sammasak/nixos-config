@@ -274,7 +274,8 @@ check, not a longer gate.
 
 ## Hosts and deploys
 
-Placement by role (owner, 7 Dec, #1215): acer = hosted sessions; msi = builds and checks with no model; asus =
+Placement by role (owner, 7 Dec, #1215): acer = hosted sessions; msi = builds and checks with no model (the check lane,
+`exec-pool check --requires host-msi-ms7758`, CLAUDE.md's gate section); asus =
 Paddock and Pi agents; lenovo at night. Until #1208 is live, msi's four slots still take claude. Paddock is its own
 track with its own slot, not ranked under nixos-config work: `exec-pool` makes a sammasak/paddock task require
 `paddock` unless `--no-gpu`. Once #1221's slot reserved for it is live, such a task queues for it while asus is off,

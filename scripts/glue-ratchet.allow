@@ -1,1 +1,0 @@
-scripts/shipping-metrics.py	python	553	#1226	when the shipper (pkgs/exec-pool/src/ship) exports the open PRs and the queue with its own evidence and grade parsers
