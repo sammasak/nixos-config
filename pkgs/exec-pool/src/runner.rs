@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::limit;
 use crate::queue::{QueueError, Transcript};
 use crate::snapshot::{Git, Resume};
 use crate::wake::Wake;
@@ -592,7 +593,8 @@ pub enum TurnSettle {
 /// failed, its transcript is too large; a cancelled turn too) is `needs_review`, the work left in the slot's dock; a
 /// cancel is `cancelled`; a turn that never reached the agent goes back to `queued`, except one whose pane or prompt
 /// failed ([`PANE_STEPS`]), which parks as `turn_error` with its input left unread. Every end of the agent's call parks
-/// the session: `turn_timeout` for a call stopped at the time limit, `turn_end` for Claude's verdict of success,
+/// the session: `turn_timeout` for a call stopped at the time limit, `turn_end` for Claude's verdict of success or a
+/// provider limit it met ([`limit::hit`]; the runner parks that one until the reset),
 /// `turn_memory_kill` when the OOM killer killed a process of the slot during it, else `turn_error`; never a failure.
 #[must_use]
 pub fn decide_turn(
@@ -630,6 +632,9 @@ pub fn decide_turn(
     }
     if r.timed_out {
         return TurnSettle::Park(ParkReason::TurnTimeout);
+    }
+    if limit::hit(Agent::Claude, stdout, r.agent_stderr()).is_some() {
+        return TurnSettle::Park(ParkReason::TurnEnd);
     }
     match agent::verdict_outcome(r.exit_code, stdout) {
         Outcome::Succeeded => TurnSettle::Park(ParkReason::TurnEnd),
@@ -832,6 +837,10 @@ pub struct ExecResult {
     pub container_active: bool,
     pub stdout_tail: String,
     pub stderr_tail: String,
+    /// The end of stderr when the agent's own step returned, before the hand-off, park and hand-back steps wrote to
+    /// it: what [`ExecResult::agent_stderr`] reads a provider limit from. `None` from a helper before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_stderr_tail: Option<String>,
     pub prepare_ms: u64,
     pub run_ms: u64,
 }
@@ -845,6 +854,12 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl ExecResult {
+    /// The agent's own stderr tail: [`Self::run_stderr_tail`], else the whole run's.
+    #[must_use]
+    pub fn agent_stderr(&self) -> &str {
+        self.run_stderr_tail.as_deref().unwrap_or(&self.stderr_tail)
+    }
+
     /// The result of `m`'s run before its first step: in preparing, nothing exited yet.
     #[must_use]
     pub fn begun(m: &Manifest) -> Self {
@@ -875,6 +890,7 @@ impl ExecResult {
             container_active: true,
             stdout_tail: String::new(),
             stderr_tail: String::new(),
+            run_stderr_tail: None,
             prepare_ms: 0,
             run_ms: 0,
         }
@@ -912,8 +928,9 @@ impl TurnHint {
 /// powers off is `drained` (run again elsewhere, its try given back) while it was preparing, and `interrupted` (to
 /// review, as an ambiguous external mutation is never replayed) once its agent started. Otherwise only a run that never started the task's argv goes back to
 /// `queued`. No result (or someone else's), a timeout or
-/// a guest that went away is `needs_review`, never replayed; otherwise [`agent::outcome`] of the exit and `stdout`
-/// (the task's whole captured stdout: Claude's verdict is its last line) decides.
+/// a guest that went away is `needs_review`, never replayed; otherwise [`agent::outcome`] of the exit, `stdout` (the
+/// task's whole captured stdout: Claude's verdict is its last line) and the stderr tail decides, `failed` for a run
+/// that met a provider limit.
 #[must_use]
 pub fn decide(
     attempt: &str,
@@ -943,7 +960,7 @@ pub fn decide(
     if r.timed_out || !r.container_active {
         return Settle::NeedsReview;
     }
-    match agent::outcome(agent, r.exit_code, stdout) {
+    match agent::outcome(agent, r.exit_code, stdout, r.agent_stderr()) {
         Outcome::Succeeded => Settle::Succeeded,
         Outcome::Failed => Settle::Failed,
         Outcome::NeedsReview => Settle::NeedsReview,
@@ -1399,6 +1416,7 @@ mod tests {
             container_active: true,
             stdout_tail: String::new(),
             stderr_tail: String::new(),
+            run_stderr_tail: None,
             prepare_ms: 1,
             run_ms: 1,
         }
