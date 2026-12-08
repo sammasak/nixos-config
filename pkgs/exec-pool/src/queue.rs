@@ -2367,6 +2367,7 @@ fn sessions(
         );
     }
     stalled(tx, out, hosts)?;
+    open_sessions(tx, out)?;
     out.push_str(
         "# HELP exec_pool_session_turns_total Session turns parked, by host and park reason.\n\
          # TYPE exec_pool_session_turns_total counter\n",
@@ -2430,22 +2431,111 @@ fn stalled(tx: &mut Transaction<'_>, out: &mut String, hosts: &[String]) -> Resu
         &format!("SELECT coalesce({LAST_HOST}, 'none'), p.reason, t.id {from} ORDER BY 3"),
         &[],
     )? {
-        let (host, why, mut task): (String, String, String) =
+        let (host, why, task): (String, String, String) =
             (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
-        // an owner may submit any id; only the queue's own shape is a safe label
-        if task.is_empty()
-            || task.len() > 64
-            || !task
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        {
-            "other".clone_into(&mut task);
-        }
+        let task = safe_label(&task, b"");
         let _ = writeln!(
             out,
             "exec_pool_session_stalled{{host=\"{host}\",reason=\"{why}\",task=\"{task}\"}} 1"
         );
     }
+    Ok(())
+}
+
+fn safe_label<'a>(value: &'a str, extra: &[u8]) -> &'a str {
+    if value.is_empty()
+        || value.len() > 64
+        || !value.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-') || extra.contains(&b)
+        })
+    {
+        "other"
+    } else {
+        value
+    }
+}
+
+fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueError> {
+    let has_ship_tasks: bool = tx
+        .query_one("SELECT to_regclass('ship_tasks') IS NOT NULL", &[])?
+        .try_get(0)?;
+    let ship_cols = if has_ship_tasks {
+        "coalesce(s.repo, ''), coalesce(s.issue::text, ''), coalesce(s.pr::text, ''), coalesce(s.state, '')"
+    } else {
+        "'', '', '', ''"
+    };
+    let ship_join = if has_ship_tasks {
+        "LEFT JOIN ship_tasks s ON s.task_id = t.id"
+    } else {
+        ""
+    };
+    let rows = tx.query(
+        &format!(
+            "SELECT t.id, coalesce({LAST_HOST}, 'none'), coalesce(a.slot, 'none'), \
+             CASE WHEN a.status IN {LIVE} THEN 'running' ELSE a.status END, {ship_cols}, \
+             extract(epoch FROM now() - a.changed_at)::float8, coalesce(pt.n, 0), coalesce(im.n, 0) \
+             FROM attempts a JOIN tasks t ON t.id = a.task_id {ship_join} \
+             LEFT JOIN (SELECT e.task_id, count(*) AS n FROM events e WHERE {PARKED} GROUP BY 1) pt \
+               ON pt.task_id = t.id \
+             LEFT JOIN (SELECT task_id, count(*) AS n FROM inbox WHERE kind = 'message' GROUP BY 1) im \
+               ON im.task_id = t.id \
+             WHERE t.session AND a.status NOT IN ('succeeded', 'failed', 'cancelled') ORDER BY t.id"
+        ),
+        &[],
+    )?;
+    let mut age = String::from(
+        "# HELP exec_pool_session_open_age_seconds Seconds since a session not closed last changed state, by task, \
+         host, slot, state and the shipper's repo, issue, PR and state for it.\n\
+         # TYPE exec_pool_session_open_age_seconds gauge\n",
+    );
+    let mut turns = String::from(
+        "# HELP exec_pool_session_open_turns Parked turns of a session not closed, by task.\n\
+         # TYPE exec_pool_session_open_turns gauge\n",
+    );
+    let mut sends = String::from(
+        "# HELP exec_pool_session_open_sends Messages sent to a session not closed, by task.\n\
+         # TYPE exec_pool_session_open_sends gauge\n",
+    );
+    for r in rows {
+        let task: &str = r.try_get(0)?;
+        if safe_label(task, b"") != task {
+            continue;
+        }
+        let host = safe_label(r.try_get(1)?, b"");
+        let slot = safe_label(r.try_get(2)?, b"");
+        let state = safe_label(r.try_get(3)?, b"");
+        let repo: &str = r.try_get(4)?;
+        let repo = if repo.is_empty() {
+            repo
+        } else {
+            safe_label(repo, b"/")
+        };
+        let (issue, pr): (&str, &str) = (r.try_get(5)?, r.try_get(6)?);
+        let ship_state: &str = r.try_get(7)?;
+        let ship_state = if ship_state.is_empty() {
+            ship_state
+        } else {
+            safe_label(ship_state, b"")
+        };
+        let (secs, n_turns, n_sends): (f64, i64, i64) =
+            (r.try_get(8)?, r.try_get(9)?, r.try_get(10)?);
+        let _ = writeln!(
+            age,
+            "exec_pool_session_open_age_seconds{{task=\"{task}\",host=\"{host}\",slot=\"{slot}\",state=\"{state}\",\
+             repo=\"{repo}\",issue=\"{issue}\",pr=\"{pr}\",ship=\"{ship_state}\"}} {secs}"
+        );
+        let _ = writeln!(
+            turns,
+            "exec_pool_session_open_turns{{task=\"{task}\"}} {n_turns}"
+        );
+        let _ = writeln!(
+            sends,
+            "exec_pool_session_open_sends{{task=\"{task}\"}} {n_sends}"
+        );
+    }
+    out.push_str(&age);
+    out.push_str(&turns);
+    out.push_str(&sends);
     Ok(())
 }
 
