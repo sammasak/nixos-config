@@ -112,6 +112,12 @@ in
       AllowHibernation = false;
     };
 
+    services.logind.settings.Login = {
+      HandleLidSwitch = "ignore";
+      HandleLidSwitchExternalPower = "ignore";
+      HandleLidSwitchDocked = "ignore";
+    };
+
     assertions = [
       {
         assertion = dead == [ ];
