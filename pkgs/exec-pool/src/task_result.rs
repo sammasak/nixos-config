@@ -197,7 +197,10 @@ impl TaskResult {
         };
         Self {
             outcome: ran.map(|r| {
-                if r.timed_out || !r.container_active {
+                if r.timed_out
+                    || !r.container_active
+                    || matches!(r.hand_off_failed, Some(agent::HandOffFailure::Step(_)))
+                {
                     Outcome::NeedsReview
                 } else if native {
                     agent::verdict_outcome(r.exit_code, stdout)
@@ -275,6 +278,7 @@ mod tests {
             branch: None,
             head: None,
             failed_step: None,
+            hand_off_failed: None,
             parked_at: None,
             unkept: None,
             reach: None,

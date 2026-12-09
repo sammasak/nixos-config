@@ -358,6 +358,12 @@ impl Workspace {
         format!("{}/work", self.dir)
     }
 
+    /// Where a passed check's hand-off clones the task's branch bare and pushes from, beside the checkout, outside it.
+    #[must_use]
+    pub fn hand_off_dir(&self) -> String {
+        format!("{}/hand-off.git", self.dir)
+    }
+
     #[must_use]
     pub fn tmp(&self) -> String {
         format!("{}/tmp", self.dir)
