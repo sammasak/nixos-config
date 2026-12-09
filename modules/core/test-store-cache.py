@@ -1,7 +1,9 @@
 """A fleet store cache (modules/core/store-cache.nix): harmonia binds the host's store-cache listener port, and an awake
 host admits the Prometheus host on it, since Prometheus scrapes harmonia's /metrics there (harmonia_http_requests_total
-by status: 200 served, 404 a path the cache does not hold). The facts come from the module as a JSON file; each seeded
-break must be reported."""
+by path and status: on /{hash}.narinfo 200 is a path the cache holds, 404 one it does not). The Prometheus host's own
+facts (modules/homelab/monitoring/prometheus.nix) carry the store-cache scrape job, whose targets must be exactly the
+awake caches' listeners from sam.fleet. The facts come from the module as a JSON file; each seeded break must be
+reported."""
 
 import json
 import sys
@@ -31,9 +33,34 @@ def problems(P: dict[str, Any]) -> list[str]:
     return out
 
 
+def scrape_problems(S: dict[str, Any]) -> list[str]:
+    if len(S["jobs"]) != 1:
+        return [f"{len(S['jobs'])} store-cache scrape jobs, not one"]
+    got = sorted(S["jobs"][0]["targets"])
+    want = sorted(S["expected"])
+    return [] if got == want else [f"store-cache scrape targets {got}, not the awake caches' {want}"]
+
+
+def main_scrape(S: dict[str, Any]) -> int:
+    found = scrape_problems(S)
+    check(found == [] and S["expected"] != [], f"the store-cache scrape job targets the awake caches ({found})")
+    job = S["jobs"][0] if S["jobs"] else {"job_name": "store-cache", "targets": []}
+    seeds = {
+        "no job": {"jobs": []},
+        "two jobs": {"jobs": S["jobs"] * 2},
+        "a missing target": {"jobs": [{**job, "targets": job["targets"][1:]}]},
+        "a foreign target": {"jobs": [{**job, "targets": job["targets"] + ["x:1"]}]},
+    }
+    for name, change in seeds.items():
+        check(scrape_problems({**S, **change}) != [], f"seeded: {name} is reported")
+    return 1 if failed else 0
+
+
 def main(path: str) -> int:
     with open(path) as f:
         P: dict[str, Any] = json.load(f)
+    if "scrape" in P:
+        return main_scrape(P["scrape"])
     found = problems(P)
     check(found == [], f"{P['host']}'s store cache: harmonia on its listener port, scrapeable by Prometheus unless the host sleeps ({found})")
     seeds = {
