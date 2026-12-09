@@ -134,6 +134,9 @@ in
           };
         }).sam.fleet.listeners.store-cache-msi-ms7758.from == [ (eval { }).sam.fleet.storeUploadReceiver ]
       );
+      assert expect "a substitutes that is no bool passes" (rejected {
+        hosts.black-pi.substitutes = "yes";
+      });
       assert expect "a host with a storeCacheKey does not substitute by default"
         (eval { }).sam.fleet.hosts.msi-ms7758.substitutes;
       assert expect "an awake cache stops admitting the Prometheus host's probe" (
