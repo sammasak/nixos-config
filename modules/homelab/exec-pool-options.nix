@@ -145,7 +145,11 @@ in
         "**/.claude/"
         ".sops.yaml"
         "pkgs/exec-pool/"
-        "modules/homelab/exec-pool-options.nix"
+        "modules/homelab/exec-pool*.nix"
+        "lib/exec-pool-ssh.nix"
+        "flake-modules/"
+        "tests/"
+        "hosts/"
       ];
 
       description = "Paths a `pi` task's patch may never touch (a path, a `dir/`, a `*` glob over one level, or `**/` before either to match at any depth): the ratchet allow files, hook and gate config, CI and secrets. A patch that does is refused by the runner and the task settles needs_review with the work kept in its slot, nothing committed or pushed. A task's own `allowed_files` narrows it further.";

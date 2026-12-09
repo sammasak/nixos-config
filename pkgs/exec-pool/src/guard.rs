@@ -11,7 +11,11 @@ impl Guard {
     /// # Errors
     /// The refusal text: the value is not a JSON list of patterns.
     pub fn parse(raw: &str) -> Result<Self, String> {
-        serde_json::from_str(raw).map_err(|e| format!("{GUARD_ENV}: {e}"))
+        let guard: Self = serde_json::from_str(raw).map_err(|e| format!("{GUARD_ENV}: {e}"))?;
+        if guard.0.is_empty() {
+            return Err(format!("{GUARD_ENV}: the list is empty"));
+        }
+        Ok(guard)
     }
 }
 
@@ -143,7 +147,11 @@ mod tests {
                 "**/CLAUDE.md",
                 "**/.claude/",
                 "pkgs/exec-pool/",
-                "modules/homelab/exec-pool-options.nix",
+                "modules/homelab/exec-pool*.nix",
+                "lib/exec-pool-ssh.nix",
+                "flake-modules/",
+                "tests/",
+                "hosts/",
             ]
             .map(str::to_owned)
             .to_vec(),
@@ -158,6 +166,11 @@ mod tests {
             "a/.claude/x",
             "pkgs/exec-pool/src/guard.rs",
             "modules/homelab/exec-pool-options.nix",
+            "modules/homelab/exec-pool-runner.nix",
+            "lib/exec-pool-ssh.nix",
+            "flake-modules/exec-pool-db-check.nix",
+            "tests/execution-pool-vm.nix",
+            "hosts/acer-swift/configuration.nix",
         ] {
             assert!(refusal(&f(&[path]), &default, &[]).is_some(), "{path}");
         }
@@ -197,7 +210,7 @@ mod tests {
         assert!(refusal(&f(&["../x"]), &guard(), &[]).is_some());
         assert!(refusal(&f(&["a/./b"]), &guard(), &[]).is_some());
         assert!(Guard::parse("not json").is_err());
-        assert_eq!(Guard::parse("[]").unwrap(), Guard::default());
+        assert!(Guard::parse("[]").is_err());
         assert!(Guard::parse("{}").is_err());
     }
 }
