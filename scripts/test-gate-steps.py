@@ -200,8 +200,7 @@ for mode, dryrun in dryruns.items():
         t = pathlib.Path(t)
         calls, rec, deferred = t / "calls", t / "records", t / "deferred"
         (t / "nix").write_text("#!/usr/bin/env python3\nimport json, re, sys\n"
-                               f"SAMMODE = {mode!r}\n"
-                               f"ACERSAM = {EXPECTED['acer-swift']!r}\n"
+                               f"SAMMODE = {mode!r}\nACER = {EXPECTED['acer-swift']!r}\n"
                                "a = sys.argv[1:]\n"
                                f"open({str(calls)!r}, 'a').write(' '.join(a).replace('\\n', ' ') + '\\n')\n"
                                f"names = {pair_names if mode.startswith('pair') else names!r}\n"
@@ -209,7 +208,7 @@ for mode, dryrun in dryruns.items():
                                "if a[:2] == ['flake', 'show']: print(json.dumps({k: 0 for k in ['checks','deploy','formatter','legacyPackages','nixosConfigurations','overlays','packages','templates']}))\n"
                                "elif attr == 'legacyPackages': print('{}')\n"
                                + ("elif '--expr' in a and 'getFlake' in a[a.index('--expr') + 1]: print('error: seeded', file=sys.stderr); sys.exit(1)\n" if mode == "pairfail" else "") +
-                               "elif '--expr' in a and 'getFlake' in a[a.index('--expr') + 1]: e = a[a.index('--expr') + 1]; print(json.dumps({'pair': ['/nix/store/x-checks.' + re.search(r'f[.]checks[.]([^;]+);', e)[1] + '.' + n + '.drv' for n in re.findall(r'\"([^\"]+)\"', e)], 'sam': {} if 'acer-swift' not in e or SAMMODE == 'pairsamgone' else {**{n: '/nix/store/x-sam-' + n + '.drv' for n in ACERSAM}, **({'surplus': '/nix/store/x-sam-surplus.drv'} if SAMMODE == 'pairsamextra' else {})}}))\n"
+                               "elif '--expr' in a and 'getFlake' in a[a.index('--expr') + 1]: e = a[a.index('--expr') + 1]; print(json.dumps({'pair': ['/nix/store/x-checks.' + re.search(r'f[.]checks[.]([^;]+);', e)[1] + '.' + n + '.drv' for n in re.findall(r'\"([^\"]+)\"', e)], 'sam': {} if 'acer-swift' not in e or SAMMODE == 'pairsamgone' else {**{n: '/nix/store/x-sam-' + n + '.drv' for n in ACER}, **({'surplus': '/nix/store/x-sam-surplus.drv'} if SAMMODE == 'pairsamextra' else {})}}))\n"
                                "elif '--expr' in a: print('x86_64-linux', end='')\n"
                                "elif any('? driver' in x for x in a): print(json.dumps([]))\n"
                                "elif 'builtins.attrNames' in a: print(json.dumps(names.get(attr, [])))\n"
@@ -319,11 +318,11 @@ for mode, dryrun in dryruns.items():
                   f"seeded: a deploy check with no activatable leaves its host out of NIXOS_QA_TOPLEVELS, said ({r.returncode}, {tops}, {r.stderr[-400:]!r})")
         elif mode == "pairsamgone":
             built = [c for c in built if "deploy-" in c]
-            check(r.returncode != 0 and not built and f"acer-swift's sam.checks are [] but the gate expects [{' '.join(EXPECTED['acer-swift'])}]" in r.stderr,
+            check(r.returncode != 0 and not built and f"acer-swift's sam.checks are [] but the gate expects [{' '.join(sorted(EXPECTED['acer-swift']))}]" in r.stderr,
                   f"seeded: a host whose expected sam.checks entry is gone fails the step by name before anything is built ({r.returncode}, {built}, {r.stderr[-300:]!r})")
         elif mode == "pairsamextra":
             built = [c for c in built if "deploy-" in c]
-            check(r.returncode != 0 and not built and f"acer-swift's sam.checks are [{' '.join(EXPECTED['acer-swift'])} surplus] but the gate expects [{' '.join(EXPECTED['acer-swift'])}]" in r.stderr,
+            check(r.returncode != 0 and not built and f"acer-swift's sam.checks are [{' '.join(sorted([*EXPECTED['acer-swift'], 'surplus']))}] but the gate expects [{' '.join(sorted(EXPECTED['acer-swift']))}]" in r.stderr,
                   f"seeded: a host declaring a check outside its expected list fails the step by name before anything is built ({r.returncode}, {built}, {r.stderr[-300:]!r})")
         elif mode == "pairnohost":
             check(r.returncode != 0 and "samExpected names ghost, which is not a nixosConfigurations host" in r.stderr and not [c for c in built if "deploy-" in c],
