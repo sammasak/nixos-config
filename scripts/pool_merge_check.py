@@ -53,6 +53,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import json
 import os
 import pathlib
 import re
@@ -368,6 +369,39 @@ def main() -> int:
         shutil.rmtree(tree, ignore_errors=True)
 
 
+def repo_slug(url: str) -> str | None:
+    rest = url.split("://", 1)[-1].rsplit("@", 1)[-1].replace(":", "/", 1).strip("/").removesuffix(".git").strip("/")
+    parts = rest.lower().split("/")
+    ok = len(parts) >= 2 and all(p not in ("", ".", "..") and re.fullmatch(r"[a-z0-9._-]+", p) for p in parts)
+    return "/".join(parts) if ok else None
+
+
+def lane_record(head: str, url: str, state: str | None = None) -> tuple[str, str]:
+    """The check lane's record of nixos:push-eval on `head` (pkgs/exec-pool/src/check_lane.rs): ("pass", ""), ("fail",
+    its log) for a non-zero exit, else ("none", "") for one missing, unparsable, without an integer exit or naming
+    another head."""
+    slug = repo_slug(url)
+    base = state or os.environ.get("XDG_STATE_HOME") or f"{os.environ.get('HOME', '')}/.local/state"
+    if not slug or not os.path.isabs(base):
+        return "none", ""
+    try:
+        rec = json.loads((pathlib.Path(base) / "devenv-platform/gate-records" / slug / head / "nixos_push-eval.json")
+                         .read_text())
+        exit_, log = rec["exit"], rec.get("log")
+        if rec["head"] != head or isinstance(exit_, bool) or not isinstance(exit_, int):
+            return "none", ""
+    except (OSError, ValueError, KeyError, TypeError):
+        return "none", ""
+    return ("pass", "") if exit_ == 0 else ("fail", str(log))
+
+
+def head_lane_record(head: str) -> tuple[str, str]:
+    try:
+        return lane_record(head, git("remote", "get-url", "origin"))
+    except subprocess.CalledProcessError:
+        return "none", ""
+
+
 def push_eval_passed(head: str, commit: str) -> bool:
     """The merge is the branch head's own tree and this checkout's push hook passed nixos-push-eval on that head: it
     writes `full QA not run for <head>,` to nixos-qa-times only after that evaluation passed or its tree's evaluated
@@ -375,6 +409,8 @@ def push_eval_passed(head: str, commit: str) -> bool:
     eval inferred ...),`, which is not taken here."""
     if git("rev-parse", f"{head}^{{tree}}") != git("rev-parse", f"{commit}^{{tree}}"):
         return False
+    if head_lane_record(head)[0] == "pass":
+        return True
     times = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "nixos-qa-times"
     try:
         return f"full QA not run for {head}," in times.read_text(errors="replace")
@@ -391,6 +427,10 @@ def check_tree(tree: pathlib.Path, branch: str, head: str, main_: str, commit: s
         pkgdirs = subprocess.run([*nix, f"{tree}#pkgsDir"], check=True, capture_output=True, text=True).stdout.split()
     checks = plan(paths, hosts, pkgdirs)
     sha = commit[:12]
+    lane, log = head_lane_record(head)
+    if lane == "fail":
+        say(f"{branch} ({head}) failed nixos:push-eval in the check lane; log: {log}", err=True)
+        return 1
     skipped = [Check("eval", h) for h in hosts if Check("eval", h) not in checks]
     show = Check("show", SHOW)
     # the merge's own tree, clean as just added: the key of its eval record (scripts/eval_record.py)

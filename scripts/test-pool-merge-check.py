@@ -742,6 +742,28 @@ with tempfile.TemporaryDirectory() as tmp:
     for ok_, what in recs:
         check(ok_, what)
 
+with tempfile.TemporaryDirectory() as state_:
+    url, h1, h2 = "git@github.com:SamMasak/Nixos-Config.git", "a" * 40, "b" * 40
+    check(pmc.repo_slug(url) == "github.com/sammasak/nixos-config" and pmc.repo_slug("https://github.com/o/r") == "github.com/o/r"
+          and pmc.repo_slug("") is None and pmc.repo_slug("x/../y") is None, "the lane's repo slug rule")
+
+    def lane(name: str, text: str | None, head: str = h1) -> tuple[str, str]:
+        d = pathlib.Path(state_) / name / "devenv-platform/gate-records/github.com/sammasak/nixos-config" / h1
+        d.mkdir(parents=True)
+        if text is not None:
+            (d / "nixos_push-eval.json").write_text(text)
+        return pmc.lane_record(head, url, str(pathlib.Path(state_) / name))
+
+    rec = lambda exit_, head=h1: json.dumps({"head": head, "exit": exit_, "log": "exec-pool logs t1"})
+    check(lane("green", rec(0)) == ("pass", ""), "a lane record with exit 0 on the head passes")
+    check(lane("red", rec(1)) == ("fail", "exec-pool logs t1"), "a lane record with exit 1 fails and names its log")
+    check(lane("null", rec(None)) == ("none", ""), "a lane record with a null exit is not a pass")
+    check(lane("missing", None) == ("none", ""), "a missing lane record falls back")
+    check(lane("bad", "{not json") == ("none", ""), "a malformed lane record falls back")
+    check(lane("other", rec(0, h2)) == ("none", ""), "a record naming another head falls back")
+    check(lane("dir", rec(0), h2) == ("none", ""), "a record under another head's directory is not read")
+    check(pmc.lane_record(h1, url, "relative") == ("none", ""), "a relative state dir falls back")
+
 repo = HERE.parent / "pkgs/exec-pool/migrations"
 check(pmc.migrations_problem(repo) is None, f"this tree's exec-pool migrations ({pmc.migrations_problem(repo)})")
 
