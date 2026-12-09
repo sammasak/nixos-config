@@ -92,10 +92,15 @@ const RESET_STATUS: &str = "/run/dev-env-reset";
 /// Beside the manifest, the runner's: the transcript a session turn resumes, and the one its park keeps.
 const TRANSCRIPT_IN: &str = "transcript-in.jsonl";
 const TRANSCRIPT_OUT: &str = "transcript-out.jsonl";
-/// How long a park tries to push the turn's work, and its pauses between tries: within the helper unit's timeout.
+/// Times `timeoutSecs`, counted from before the prepare and resume steps, after which writes stop restarting the limit.
 const PROGRESS_CEILING: u32 = 4;
+/// How often a one-shot's transcript is probed for a write.
 const PROGRESS_PROBE_SECS: u64 = 30;
+/// How recent a transcript write the probe counts.
 const PROGRESS_MINUTES: u32 = 1;
+/// The probe's own time bound, so a wedged guest cannot stall the watch for a prepare step's.
+const PROGRESS_PROBE_LIMIT: Duration = Duration::from_secs(QUICK_SECS);
+/// How long a park tries to push the turn's work, and its pauses between tries: within the helper unit's timeout.
 const PARK_PUSH_WAIT: Duration = Duration::from_secs(1800);
 const PARK_PUSH_PAUSE: Duration = Duration::from_secs(30);
 const PARK_PUSH_PAUSE_MAX: Duration = Duration::from_secs(300);
@@ -1724,15 +1729,20 @@ impl Guest {
 
     /// `argv` as the quick step `unit`, its stdout in the run directory's file of the unit's name; that stdout, its
     /// end trimmed, when it exits 0.
-    fn output(
+    fn output(&self, unit: &str, argv: &[String], dir: (&Path, &File)) -> Result<String, String> {
+        self.output_within(unit, argv, PREPARE_TIMEOUT, dir)
+    }
+
+    fn output_within(
         &self,
         unit: &str,
         argv: &[String],
+        limit: Duration,
         (dir, err): (&Path, &File),
     ) -> Result<String, String> {
         let path = dir.join(unit);
         let end = File::create(&path)
-            .and_then(|f| self.step((unit, false), argv, PREPARE_TIMEOUT, (&f, err), None))
+            .and_then(|f| self.step((unit, false), argv, limit, (&f, err), None))
             .map_err(|e| format!("{unit}: {e}"))?;
         match end.exit_code {
             Some(0) => Ok(String::from_utf8_lossy(&read_capture(&path))
@@ -2105,7 +2115,8 @@ enum Watch {
     /// Its agent wrote to its session's transcript since the last poll, or waits on its own job or subagent: its time
     /// limit starts again, within [`PROGRESS_BOUND`].
     Progress,
-    /// Its agent waits for input: its time limit starts again.
+    /// Its agent waits for input, or a one-shot's [`writes`] saw output or a transcript write (never [`Watch::Progress`]):
+    /// its time limit starts again, bounded only by [`PROGRESS_CEILING`].
     Idle,
     Stop,
 }
@@ -3786,9 +3797,10 @@ fn exec(slot: &str) -> Result<(), String> {
         let probe = || {
             find.as_ref().is_some_and(|f| {
                 guest
-                    .output(
+                    .output_within(
                         "exec-pool-progress",
                         &agent::progress_probe(f, &home, PROGRESS_MINUTES),
+                        PROGRESS_PROBE_LIMIT,
                         (&dir, &err),
                     )
                     .is_ok_and(|o| !o.is_empty())
@@ -4525,6 +4537,13 @@ mod tests {
     }
 
     #[test]
+    fn the_progress_probe_is_bounded_well_under_a_prepare_step() {
+        assert!(PROGRESS_PROBE_LIMIT <= Duration::from_secs(QUICK_SECS));
+        assert!(PROGRESS_PROBE_LIMIT < PREPARE_TIMEOUT);
+        assert!(PROGRESS_PROBE_LIMIT < Duration::from_secs(PROGRESS_PROBE_SECS.saturating_mul(2)));
+    }
+
+    #[test]
     fn the_progress_probe_asks_for_a_transcript_written_in_the_last_minutes() {
         assert_eq!(
             agent::progress_probe("/bin/find", "/h", 1),
@@ -4691,7 +4710,6 @@ mod tests {
             }
         };
         let slots: Vec<_> = ["pool1", "pool2", "pool3", "pool4"].map(runner).into();
-        // the host's drain request is a file beside the slots' directories, not one of them
         fs::write(tmp.join("run").join(DRAIN_REQUEST), "0\n").unwrap();
         fs::write(&mark, "").unwrap();
         let open = |paused: &mut [bool; 4]| {
@@ -4749,7 +4767,6 @@ mod tests {
         assert_eq!(run(60, 0), 1801);
         assert_eq!(run(60, 3000), 3000 + 1801);
         assert_eq!(run(60, u64::MAX), 4 * 1800 + 1);
-        // an idle pause starts the bound again
         let mut t = (t0, t0);
         let cut;
         (t, _) = limit(t, Watch::Idle, t0 + Duration::from_secs(7000), timeout);
@@ -4801,7 +4818,6 @@ mod tests {
         .unwrap();
         fs::write(dir.join("agent-a1.jsonl"), "{}\n").unwrap();
         assert!(subagents(&home, uuid, since));
-        // another session's, or one from before the turn, does not count
         assert!(!subagents(&home, "another", since));
         assert!(!subagents(
             &home,
@@ -4814,7 +4830,6 @@ mod tests {
         )
         .unwrap();
         assert!(!subagents(&home, uuid, since));
-        // a link is not read
         let link = dir.join("agent-a2.meta.json");
         std::os::unix::fs::symlink(home.join("elsewhere.json"), &link).unwrap();
         fs::write(home.join("elsewhere.json"), "{}").unwrap();
@@ -5077,7 +5092,6 @@ esac"#,
         );
         let (herdr, _) = fake_listing("moved", false, stalled, &moved);
         assert_eq!(herdr.prompt("w1:p1", "go", true), Ok(()));
-        // no agent in the pane is not a prompt left unsubmitted
         let (mut herdr, _) = fake_listing("gone", false, stalled, NO_AGENTS);
         herdr.counts = Some(dir.clone());
         let e = herdr.prompt("w1:p1", "go", true).unwrap_err();

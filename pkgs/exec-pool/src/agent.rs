@@ -521,9 +521,6 @@ pub fn turn_input(task: &TaskSpec, input: &str, turn: Turn) -> Result<String, Er
     })
 }
 
-/// The guest command whose output names the session's transcript under `home` if Claude has written one.
-///
-/// It is empty if not: `find` (a store path) over `.claude/projects/*/<session>.jsonl`, following no symlink.
 #[must_use]
 pub fn progress_probe(find: &str, home: &str, minutes: u32) -> Vec<String> {
     [
@@ -542,6 +539,9 @@ pub fn progress_probe(find: &str, home: &str, minutes: u32) -> Vec<String> {
     .to_vec()
 }
 
+/// The guest command whose output names the session's transcript under `home` if Claude has written one.
+///
+/// It is empty if not: `find` (a store path) over `.claude/projects/*/<session>.jsonl`, following no symlink.
 #[must_use]
 pub fn transcript_probe(find: &str, home: &str, session: &str) -> Vec<String> {
     [
