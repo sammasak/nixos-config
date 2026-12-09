@@ -891,8 +891,11 @@ def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
         check(r.returncode == 3 and "is outside the power window" in comments(), f"outside UTC (TZ=CET-1) 08:15 local is still before the window ({r.stderr.strip()[:160]})")
         r = run("msi-ms7758", "2026-12-07 08:45:00", TZ="CET-1")
         check(r.returncode == 0 and "**ok**" in comments(), f"outside UTC (TZ=CET-1) 08:45 local is inside the window ({r.stderr.strip()[:160]})")
+        began = time.monotonic()
         r = run("asus-b460m", "2026-12-11 18:55:00", rev=sha2, FAKE_ISSUE=issue(approved="2026-12-11T06:00:00Z"))
-        check(r.returncode == 0 and "**ok**" in comments() and "(bounded to 110 min)" in comments(),
+        slack = int(time.monotonic() - began) + 1
+        bound = re.search(r"\(bounded to (\d+) min\)", comments())
+        check(r.returncode == 0 and "**ok**" in comments() and bound and (6600 - slack) // 60 <= int(bound[1]) <= 110,
               f"asus-b460m on a Friday 2 h 5 min before 21:00 is deployed, bounded to end 15 min before the power-off ({r.stderr.strip()[:160]})")
         fresh()
         p = subprocess.Popen([faketime, "2026-12-07 10:00:00", str(deployer), "run", "1219", "black-pi", sha], env=dict(env, FAKE_DEPLOY_SLEEP="30"),
