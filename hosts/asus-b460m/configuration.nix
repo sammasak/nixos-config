@@ -136,6 +136,22 @@ in
       enable = lib.mkForce false;
       roles = lib.mkForce [ ];
     };
+    networking.firewall.extraCommands =
+      let
+        inherit (config.sam.fleet) hosts listeners;
+        refuse =
+          name:
+          let
+            l = listeners.${name};
+            rule = "OUTPUT -d ${hosts.${l.host}.address} -p ${l.proto} --dport ${toString l.port} -m owner ! --uid-owner 0 -j REJECT";
+          in
+          "iptables -w -D ${rule} 2>/dev/null || true\niptables -w -A ${rule}\n";
+      in
+      lib.concatMapStrings refuse [
+        "gateway-api"
+        "exec-pool-db"
+        "github-egress"
+      ];
   };
   # grub-reboot: the only way into that entry on a host with no keyboard
   environment.systemPackages = [ pkgs.grub2_efi ];

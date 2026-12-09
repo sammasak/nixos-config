@@ -58,9 +58,9 @@ def render(qa, lints, gen, docs, fresh, push_lints, ev, record, light, evrec, sg
     /run/current-system replaced."""
     if re.search(r"\bdate\b", BODY):
         sys.exit("FAIL (scripts/test-qa-push.py): qaPush reads the clock: every push gets the fast set at any hour")
-    text = (BODY.replace("${lib.getExe qa}", str(qa)).replace("${run lints}", str(lints)).replace("${lib.getExe docTests}", str(docs))
-            .replace("${lib.getExe devenvFresh}", str(fresh)).replace("${run pushLints}", str(push_lints))
-            .replace("${lib.getExe pushEval}", str(ev)).replace("${pushEval.name}", "nixos-push-eval")
+    text = (BODY.replace("${lib.getExe qa}", str(qa)).replace("${timedEach lints}", str(lints)).replace("${lib.getExe docTests}", str(docs))
+            .replace("${lib.getExe devenvFresh}", str(fresh)).replace("${timedEach pushLints}", str(push_lints))
+            .replace("${lib.getExe pushEval}", str(ev)).replace("${pushEval.name}", "nixos-push-eval").replace("${pushEvalTask}", "nixos:push-eval")
             .replace("${lib.getExe record}", str(record)).replace("${lib.getExe evalRecord}", str(evrec))
             .replace("${lib.getExe pkgsRuffLint}", str(sg_lint))
             .replace("${lightHeld}", LIGHT_HELD.replace("/run/work-locks/light-work.lock", str(light))))
@@ -191,6 +191,45 @@ with tempfile.TemporaryDirectory() as t:
           f"A one strict owed gate record and the owed line in nixos-qa-times ({rec.strip()!r})")
     check(not green.exists(), "A a push records no green tree")
     case("B the same commit again: still owed", a, "FAST")
+
+    slot = {"HOME": "/session/cur/home"}
+    lane_bin = t / "lane-bin"
+    lane_bin.mkdir()
+    (lane_bin / "exec-pool").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{t}/lane-calls"\necho "exec-pool: refused" >&2\nexit "${{LANE_RC:-124}}"\n')
+    (lane_bin / "exec-pool").chmod(0o755)
+    on_lane = {**slot, "PATH": f"{lane_bin}:{os.environ['PATH']}"}
+    sl = commit({"flake.nix": "slot\n"}, "code from a slot")
+    for rc, what in ((124, "queued"), (0, "queued")):
+        records.write_text("")
+        (t / "lane-calls").write_text("")
+        times.write_text("")
+        case(f"SL a slot's push with the lane taking it (exit {rc}): the fast set, no push eval", sl, "PUSHLINTS", LANE_RC=str(rc), **on_lane)
+        calls = (t / "lane-calls").read_text().splitlines()
+        step, _, rec = records.read_text().partition("\n")
+        check(calls == [f"check --repo https://github.com/sammasak/nixos-config --rev {sl} --gate nixos:push-eval --timeout 3600 --wait 0"]
+              and f"nixos-push-eval submitted to the check lane for {sl}" in times.read_text()
+              and re.fullmatch(rf" gate-step gate=nixos-qa-push step=nixos-push-eval seconds=0 wait_seconds=0 result=deferred sha={sl[:7]}", step)
+              and f"full QA not run for {sl} (push eval deferred to the check lane), owed" in times.read_text()
+              and f"full QA not run for {sl}," not in times.read_text(),
+              f"SL {what}: one submission with --wait 0, a deferred step record, and no line the merge step takes for a passed eval ({calls}, {step!r}, {times.read_text()!r})")
+    records.write_text("")
+    times.write_text("")
+    case("SLn the lane refusing the slot (no queue credential): the push still passes, owing the eval", sl, "PUSHLINTS", LANE_RC="1", **on_lane)
+    check(f"nixos-push-eval NOT run for {sl}: this slot cannot reach the queue" in times.read_text()
+          and f"exec-pool check --repo https://github.com/sammasak/nixos-config --rev {sl} --gate nixos:push-eval --timeout 3600 --wait 0 --wait 1800" in times.read_text()
+          and "deferred" in records.read_text(),
+          f"SLn the coordinator's command to submit it is printed and recorded ({times.read_text()!r})")
+    records.write_text("")
+    times.write_text("")
+    case("SLp no exec-pool at all in a slot", sl, "PUSHLINTS", **slot)
+    check("exec-pool not on PATH" in times.read_text(), f"SLp it says so ({times.read_text()!r})")
+    records.write_text("")
+    times.write_text("")
+    case("SLh the same commit from a host checkout still runs the push eval", sl, "FAST")
+    check("deferred" not in records.read_text() and "submitted to the check lane" not in times.read_text(),
+          "SLh a normal host checkout keeps today's behaviour")
+    git("reset", "-q", "--hard", a)
+    records.write_text("")
     tree_a = git("rev-parse", "HEAD^{tree}")
     greened(a)
     records.write_text("")
@@ -1042,8 +1081,11 @@ with tempfile.TemporaryDirectory() as t:
             .replace('${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}', f"{stubs['flake-check']} {stubs['push-a']} {stubs['push-b']}")
             .replace('${lib.concatMapStringsSep " " lib.getExe tests}', f"{stubs['push-a']} {stubs['push-b']}")
             .replace('${lib.concatMapStringsSep " " lib.getExe sideBySide}', str(stubs["flake-check"]))
-            .replace('${lib.concatMapStringsSep " " lib.getExe lints}', str(stubs["lint"])))
+            .replace('${lib.concatMapStringsSep " " lib.getExe lints}', str(stubs["lint"]))
+            .replace("${lib.getExe record}", str(t / "step-record")))
     check("${lib." not in body, "docTests: every Nix interpolation of its body is replaced by a stub")
+    (t / "step-record").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{t}/step-records"\n')
+    (t / "step-record").chmod(0o755)
     (t / "flake-modules").mkdir()
     (t / "flake-modules/py-check.nix").write_text('{ pythonCheck, ... }: pythonCheck "py" {\n  scripts = {\n    py-only = [ ];\n  };\n}\n')
     (t / "flake-modules/path-check.nix").write_text('{ runCommand }: runCommand "p" { } "python3 scripts/test-path-only.py"\n')
@@ -1056,6 +1098,9 @@ with tempfile.TemporaryDirectory() as t:
 
     rc, ran, out = doc_tests("scripts/test-shared.py", "scripts/test-push-a.py")
     check(rc == 0 and ran == ["flake-check", "push-a", "push-b"], f"docTests: each gate naming a doc's test runs once ({rc} {ran})")
+    steps = (t / "step-records").read_text().splitlines() if (t / "step-records").exists() else []
+    check([re.sub(r" sha=.*", "", x) for x in steps][:3] == [f"gate-step gate=nixos-qa-push step={n} seconds=0 result=pass" for n in ("flake-check", "push-a", "push-b")],
+          f"docTests: one gate-step record per test run, with its seconds and result ({steps})")
     rc, ran, out = doc_tests("scripts/test-none.py")
     check(rc == 1 and ran == [] and "no gate runs scripts/test-none.py" in out, f"docTests: a doc's test no gate runs fails ({rc} {out})")
     rc, ran, out = doc_tests("--unrun-owed", "scripts/test-shared.py", "scripts/test-flake-check.py")
@@ -1117,6 +1162,26 @@ with tempfile.TemporaryDirectory() as t:
         for k, v in (("GATE_PROBE", saved[2]), ("WORK_LOCKS_HELD", saved[3])):
             if v is not None:
                 os.environ[k] = v
+
+tm = re.search(r"\n  timedRun = gate \"nixos-timed\" \[ pkgs.git \] ''\n(.*?)\n  '';\n", src, re.DOTALL)
+check(tm is not None, "timedRun found in devenv.nix")
+if tm:
+    with tempfile.TemporaryDirectory() as td:
+        td = pathlib.Path(td)
+        (td / "record").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{td}/seen"\n')
+        (td / "record").chmod(0o755)
+        body = textwrap.dedent(tm.group(1)).replace("''${", "${").replace("${lib.getExe record}", str(td / "record"))
+        check("${" not in body.replace("${lib", "") and "${lib" not in body, "timedRun: every Nix interpolation of its body is replaced by a stub")
+        (td / "timed").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
+        for name, rc in (("nixos-lint-ok", 0), ("nixos-lint-bad", 3)):
+            (td / name).write_text(f"#!/usr/bin/env bash\nexit {rc}\n")
+            (td / name).chmod(0o755)
+        for name, rc in (("nixos-lint-ok", 0), ("nixos-lint-bad", 3)):
+            (td / "seen").write_text("")
+            r = subprocess.run(["bash", str(td / "timed"), str(td / name)], cwd=td, capture_output=True, text=True)
+            seen = (td / "seen").read_text().strip()
+            check(r.returncode == rc and re.fullmatch(rf"gate-step gate=nixos-qa-push step={name} seconds=\d+ result={'pass' if rc == 0 else 'fail'} sha=.*", seen),
+                  f"nixos-timed: {name} exits {rc}, one step record with its seconds and result ({r.returncode}, {seen!r})")
 
 print(f"{failed} failed" if failed else "all passed")
 sys.exit(1 if failed else 0)

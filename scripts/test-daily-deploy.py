@@ -319,9 +319,9 @@ check(lenovo["enable"] is True and lenovo["service"] and lenovo["service"]["Type
       and lenovo["service"]["unitConfig"].get("ConditionUser") == "lukas"
       and lenovo["service"]["ExecStart"].endswith("/bin/daily-deploy"),
       f"lenovo runs daily-deploy by default as a oneshot user unit of lukas ({lenovo['service']})")
-check(lenovo["timer"] and lenovo["timer"]["timerConfig"].get("OnCalendar") == "*-*-* 14:00:00"
+check(lenovo["timer"] and lenovo["timer"]["timerConfig"].get("OnCalendar") == "*-*-* 09..20:00:00"
       and lenovo["timer"]["wantedBy"] == ["timers.target"],
-      f"its timer fires once a day in the afternoon ({lenovo['timer']})")
+      f"its timer fires hourly from 09:00 to 20:00 ({lenovo['timer']})")
 check(cfg.get("order") == ORDER and "lenovo" in cfg.get("never", []) and cfg.get("cutoff") == "20:30"
       and set(cfg.get("windowed", {})) == {"msi-ms7758", "asus-b460m"} and cfg.get("timezone") == ZONE
       and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json",

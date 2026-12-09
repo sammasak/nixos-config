@@ -179,7 +179,7 @@ in
     };
     timeoutSecs = mkOption {
       type = types.ints.positive;
-      default = 1800;
+      default = 3600;
       description = "How long a task's command, or a session's agent since it last idled, wrote its transcript or ran its own background job (four times this since it last idled), may run in its slot before it is stopped, counted from the end of a scheduled gate that held /run/work-locks/scheduled-gate.lock meanwhile: a one-shot attempt then goes to needs_review, a session's turn parks as turn_timeout and continues in a new turn, up to three in a row with no message between.";
     };
     sessionSurface = mkOption {
