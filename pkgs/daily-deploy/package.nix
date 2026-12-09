@@ -33,7 +33,7 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
   meta = {
-    description = "Deploys the head the scheduled gate last passed on to the fleet, host by host, and checks each after";
+    description = "Deploys origin/main's head to the fleet, host by host, and checks each after";
     mainProgram = "daily-deploy";
   };
 }

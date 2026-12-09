@@ -113,8 +113,8 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   or, with sam.herdr.coordinatorWakeup.mayDeploy on (default off), the coordinator's own chat-order issue (main's head), from the
 #   interactive session only (the wake-up session is refused).
 #   Daily: lenovo's user timer daily-deploy (14:00, modules/homelab/daily-deploy.nix, pkgs/daily-deploy; off with
-#   homelab.dailyDeploy.enable = false) deploys the head acer's scheduled gate last passed on (its deferred checks covered,
-#   scripts/deferred-checks.py), nothing on a red gate,
+#   homelab.dailyDeploy.enable = false) deploys origin/main's current head by sha, no green full gate required (owner, 9 Dec: a merged head is deployed at once, the scheduled gate is only a backstop);
+#   nothing only when the scheduled gate's last run failed on exactly that head,
 #   with `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout, stopping at
 #   the first failure, rollback or failed check; a down or current host is skipped, msi and asus never after 20:30,
 #   lenovo never. After each it checks failed units, on acer exec-pool-migrate and on acer and msi the slot probe's

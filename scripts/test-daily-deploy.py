@@ -1,6 +1,7 @@
 """pkgs/daily-deploy against a throwaway origin, without Nix or a network: ssh, nix and just are stubs driven by a
-world file, platform-record and nixwork_run.py are committed stubs. It deploys the head the scheduled gate last passed
-on, never origin/main's newer head, in the configured order; nothing on a red, unread or not-yet-passed gate; skips a
+world file, platform-record and nixwork_run.py are committed stubs. It deploys origin/main's current head by sha with
+no green gate required, in the configured order; nothing when the scheduled gate failed on exactly that head (an
+unreadable, empty, older or passing record does not block); skips a
 host already on that head's system, one that does not answer ssh and, past the cutoff, the hosts with a power window;
 stops at the first failed or rolled-back deploy and at the first failed check after one (failed units,
 exec-pool-migrate, the slot probe's second run after the activation, not its first); records verified or
@@ -174,22 +175,28 @@ with tempfile.TemporaryDirectory() as tmp:
         return r, calls, records, deploys
 
     r, calls, records, deploys = go(world(gate=json.dumps({"head": newer, "result": "fail", "green": green})))
-    check(r.returncode == 0 and not deploys and not (state / "nixos-config").exists(),
-          f"a red gate deploys nothing and clones nothing, even with an older green ({deploys}; {r.stderr.strip()[-200:]})")
+    check(r.returncode == 0 and not deploys and f"failed on {newer[:12]}" in r.stderr,
+          f"a gate that failed on exactly origin/main's head deploys nothing and says so ({deploys}; {r.stderr.strip()[-200:]})")
+    r, calls, records, deploys = go(world(gate=json.dumps({"head": green, "result": "fail", "green": ""})))
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER and all(d[1] == newer for d in deploys),
+          f"a fail on an older head does not block main ({deploys})")
     r, calls, records, deploys = go(world(gate=None))
-    check(r.returncode == 1 and not deploys and "could not read" in r.stderr,
-          f"an unreadable gate state deploys nothing and fails the unit ({deploys})")
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER and "not blocking" in r.stderr,
+          f"no gate record (unreadable state) deploys main ({deploys}; {r.stderr.strip()[-200:]})")
     r, calls, records, deploys = go(world(gate=json.dumps({"head": "", "result": "", "green": ""})))
-    check(r.returncode == 0 and not deploys, f"a gate that has not passed yet deploys nothing ({deploys})")
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER, f"an empty gate record deploys main ({deploys})")
+    r, calls, records, deploys = go(world(gate="not json"))
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER and "does not parse" in r.stderr,
+          f"an unparsable gate record deploys main ({deploys})")
 
     r, calls, records, deploys = go(world(), extra_env={"DEPLOY_UNGATED": "1"})
     check(r.returncode == 0 and [d[0] for d in deploys] == ORDER,
-          f"a green gate deploys every host in order acer, msi, asus, black-pi ({deploys}; {r.stderr.strip()[-300:]})")
-    check(all(d[1] == green for d in deploys) and green != newer,
-          "it deploys the exact head the gate passed on, not origin/main's newer head")
+          f"with a pass on an older head every host is deployed in order acer, msi, asus, black-pi ({deploys}; {r.stderr.strip()[-300:]})")
+    check(all(d[1] == newer for d in deploys) and green != newer,
+          "it deploys origin/main's current head, not the older head the gate passed on")
     check(not any(d[2] for d in deploys), "DEPLOY_UNGATED in its environment never reaches just deploy")
-    check(not (t / "deferred-called").exists(), "a green run that deferred nothing does not ask deferred-checks")
-    check(len(records) == 4 and all("result=verified" in ln and f"sha={green[:7]}" in ln for ln in records)
+    check(not (t / "deferred-called").exists(), "it never asks deferred-checks")
+    check(len(records) == 4 and all("result=verified" in ln and f"sha={newer[:7]}" in ln for ln in records)
           and all(ln.startswith("deploy node=") for ln in records),
           f"each host's checks after its deploy are recorded as a platform deploy record, result=verified ({records})")
     probe_calls = [c for c in calls if c[0] == "ssh" and "exec-pool-slot-probe.service" in c[2]]
@@ -234,7 +241,7 @@ with tempfile.TemporaryDirectory() as tmp:
     r, calls, records, deploys = go(world(down=["msi-ms7758"]))
     check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "asus-b460m", "black-pi"]
           and "does not answer ssh" in r.stderr, f"a host that is down is skipped, never woken; the rest go on ({deploys})")
-    r, calls, records, deploys = go(world(running={"asus-b460m": f"/nix/store/top-asus-b460m-{green[:12]}"}))
+    r, calls, records, deploys = go(world(running={"asus-b460m": f"/nix/store/top-asus-b460m-{newer[:12]}"}))
     check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "msi-ms7758", "black-pi"]
           and "already runs" in r.stderr, f"a host already on that head's system is not deployed again ({deploys})")
     r, calls, records, deploys = go(world(), now="20:45")
@@ -282,18 +289,6 @@ with tempfile.TemporaryDirectory() as tmp:
     r, calls, records, deploys = go(world(probe={"acer-swift": skipped, "msi-ms7758": skipped}))
     check(r.returncode == 0 and len(records) == 4,
           f"runs that start and end between two polls still count: the second is the inactive unit's last ({records})")
-    deferred_gate = json.dumps({"head": green, "result": "pass", "green": green,
-                                "green_deferred": ["nixos-flake-check\tchecks.x86_64-linux.cuda"]})
-    r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=1))
-    check(r.returncode == 0 and not deploys and (t / "deferred-called").read_text() == green,
-          f"a green that deferred a check still waiting for its owner (deferred-checks exit 1) deploys nothing ({deploys})")
-    r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=2))
-    check(r.returncode == 1 and not deploys, "deferred-checks unable to say (exit 2) deploys nothing and fails the unit")
-    r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=124))
-    check(r.returncode == 1 and not deploys, "deferred-checks timing out (124) fails the unit, never a quiet 0")
-    r, calls, records, deploys = go(world(gate=deferred_gate, deferredRc=0))
-    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER, "deferred checks all covered (exit 0) deploy as usual")
-
     import importlib.util
     spec = importlib.util.spec_from_file_location("daily_deploy", PROG)
     dd = importlib.util.module_from_spec(spec)
