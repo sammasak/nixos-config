@@ -40,7 +40,9 @@ let
         probe = "required";
       };
     };
-    prebuild = [ "black-pi" ];
+    prebuild = builtins.filter (h: (fleet.hosts.${h} or { }).prebuilt or false) order;
+    prebuilder = fleet.aarch64Builder;
+    prebuildTimeout = 10800;
     deployTimeout = 21600;
     probeWait = 1200;
     probeInterval = 20;

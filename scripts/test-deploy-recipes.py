@@ -43,7 +43,7 @@ case "$*" in
   run*) [ -z "${DEPLOY_SLEEP:-}" ] || exec sleep 30
         flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "deploy-rs shared=free" >> "$LOG" || echo "deploy-rs shared=held" >> "$LOG"
         echo "Success activating, done!"; exit "${DEPLOY_RC:-0}" ;;
-  *hostPlatform*) printf '{"system":"%s","subs":["https://pi.cache","%s","https://cache.nixos.org/"],"checks":["/nix/store/c.drv"],"receiver":"acer-swift","cache":"http://acer:5000"}' "${PI_SYSTEM:-aarch64-linux}" "${PI_SUB:-http://acer:5000}" ;;
+  *hostPlatform*) printf '{"system":"%s","subs":["https://pi.cache","%s","https://cache.nixos.org/"],"checks":["/nix/store/c.drv"],"receiver":"acer-swift","cache":"http://acer:5000","builder":"msi-ms7758"}' "${PI_SYSTEM:-aarch64-linux}" "${PI_SUB:-http://acer:5000}" ;;
   *profiles.system.path.drvPath*) printf /nix/store/p.drv ;;
   *msi-ms7758.hostname*) printf builder ;;
   build*--print-out-paths*) exit "${BUILD_RC:-0}" ;;

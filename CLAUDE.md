@@ -116,7 +116,9 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   homelab.dailyDeploy.enable = false) deploys origin/main's current head by sha, no green full gate required (owner, 9 Dec: a merged head is deployed at once, the scheduled gate is only a backstop);
 #   nothing only when the scheduled gate's last run failed on exactly that head,
 #   with `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout (black-pi
-#   after `just prebuild black-pi`; when that fails, msi off, its deploy builds on the Pi), stopping at
+#   after `just prebuild black-pi`, for each sam.fleet `prebuilt` host on sam.fleet.aarch64Builder, capped at 3 h and
+#   msi's power-off apart from the deploy's bound, skipped at once when msi is down or powers off within the hour;
+#   when it fails the deploy builds on the Pi), stopping at
 #   the first failure, rollback or failed check; a down or current host is skipped, msi and asus never after 20:30,
 #   lenovo never. After each it checks failed units, on acer exec-pool-migrate and on acer and msi the slot probe's
 #   second run, recorded as a deploy record result=verified|verify-failed (verify-skipped when msi's power-off leaves no

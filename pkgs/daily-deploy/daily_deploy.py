@@ -5,10 +5,11 @@ required; the one check kept is the scheduled gate's last finished run on acer: 
 nothing is deployed (an unreadable, older or passing record does not block). A host already running that head's
 toplevel is left alone, a host that does not answer ssh is skipped and never woken, and a host with a power window
 gets no deploy started after the cutoff. A host in `prebuild` (black-pi) first gets `just prebuild HOST`, its closure
-built on msi into the upload receiver's store cache; when that fails (msi off) its deploy builds on the host. The run
-stops at the first failed deploy, rollback or failed check after it. After each deploy it checks the host's failed
-units and, on the pool hosts, exec-pool-migrate and the slot probe's second run after the activation, and records that
-verdict as a platform `deploy` record (result=verified or verify-failed).
+built on `prebuilder` (msi) into the upload receiver's store cache, bounded apart from its deploy; when the builder is
+down or that fails, its deploy builds on the host. The run stops at the first failed deploy, rollback or failed
+check after it. After each deploy it checks the host's failed units and, on the pool hosts, exec-pool-migrate and the
+slot probe's second run after the activation, and records that verdict as a platform `deploy` record (result=verified
+or verify-failed).
 
 Usage: DAILY_DEPLOY_CONFIG=JSON daily-deploy [--now EPOCH]"""
 
@@ -51,6 +52,8 @@ class Config:
     stop_wait: int
     never: list[str] = field(default_factory=list)
     prebuild: list[str] = field(default_factory=list)
+    prebuilder: str = ""
+    prebuild_timeout: int = 10800
 
 
 class Refused(Exception):
@@ -79,6 +82,8 @@ def load_config(text: str) -> Config:
         stop_wait=int(raw.get("stopWait", 120)),
         never=[str(h) for h in raw.get("never", [])],
         prebuild=[str(h) for h in raw.get("prebuild", [])],
+        prebuilder=str(raw.get("prebuilder", "")),
+        prebuild_timeout=int(raw.get("prebuildTimeout", 10800)),
     )
     banned = sorted(set(cfg.order) & set(cfg.never))
     if banned:
@@ -87,9 +92,10 @@ def load_config(text: str) -> Config:
 
 
 def run(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"}
     try:
-        return subprocess.run(cmd, cwd=cwd, env={k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"},
-                              capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, check=False)
+        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout} s")
 
@@ -107,16 +113,17 @@ def gate_red_on(cfg: Config, sha: str) -> bool:
         return False
     try:
         st = json.loads(out.stdout)
-        return str(st["head"]) == sha and str(st["result"]) == "fail"
+        head, result = str(st["head"]), str(st["result"])
     except (ValueError, KeyError, TypeError):
         say(f"the scheduled gate's state on {cfg.gate_host} does not parse: not blocking")
         return False
+    return head == sha and result == "fail"
 
 
 def checkout(cfg: Config) -> tuple[pathlib.Path, str]:
     tree = cfg.state / "nixos-config"
-    if not (tree / ".git").exists() and run(["git", "clone", "--quiet", cfg.repo, str(tree)],
-                                            timeout=600).returncode != 0:
+    clone = ["git", "clone", "--quiet", cfg.repo, str(tree)]
+    if not (tree / ".git").exists() and run(clone, timeout=600).returncode != 0:
         raise Refused(f"could not clone {cfg.repo}")
     if run(["git", "status", "--porcelain"], cwd=tree).stdout.strip():
         raise Refused(f"the deploy checkout {tree} is dirty")
@@ -135,7 +142,8 @@ def checkout(cfg: Config) -> tuple[pathlib.Path, str]:
 
 
 def clock(cfg: Config, now: float, hhmm: str) -> float:
-    day = datetime.fromtimestamp(now, ZoneInfo(cfg.timezone))
+    zone = ZoneInfo(cfg.timezone)
+    day = datetime.fromtimestamp(now, zone)
     hour, minute = (int(x) for x in hhmm.split(":"))
     return day.replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
 
@@ -148,7 +156,9 @@ def record(tree: pathlib.Path, host: str, result: str, seconds: int, failed_unit
 
 def unit_props(target: str, unit: str, props: list[str]) -> dict[str, str]:
     out = ssh(target, f"systemctl show --timestamp=unix {' '.join('-p ' + p for p in props)} {unit}")
-    return dict(ln.split("=", 1) for ln in out.stdout.splitlines() if "=" in ln) if out.returncode == 0 else {}
+    if out.returncode != 0:
+        return {}
+    return dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
 
 
 def stamp(value: str) -> float:
@@ -201,7 +211,8 @@ def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tup
         if units:
             wrong.append(f"failed units: {' '.join(units)}")
     checks = cfg.checks.get(host, {})
-    if migrate := checks.get("migrate"):
+    migrate = checks.get("migrate")
+    if migrate:
         p = unit_props(target, MIGRATE_UNIT, ["LoadState", "ActiveState", "Result"])
         if p.get("LoadState") == "loaded":
             if (p.get("ActiveState"), p.get("Result")) != ("active", "success"):
@@ -257,6 +268,23 @@ def just(cfg: Config, tree: pathlib.Path, recipe: str, host: str, bound: int) ->
     return rc, log.read_text(errors="replace")
 
 
+def prebuild(cfg: Config, tree: pathlib.Path, host: str, bound: int, down: set[str], now: float) -> None:
+    """`just prebuild HOST` on cfg.prebuilder before HOST's deploy, bounded by prebuildTimeout, the deploy's bound and
+    the builder's power-off, so the deploy keeps its whole bound; skipped at once when the builder did not answer ssh
+    in this run or now, or powers off within the hour (the recipe would refuse)."""
+    left = window_left(cfg, cfg.prebuilder, now)
+    cap = min(cfg.prebuild_timeout, bound, cfg.prebuild_timeout if left is None else int(left) - 300)
+    if not cfg.prebuilder or cfg.prebuilder in down or (left is not None and left < 3600) \
+            or ssh(cfg.prebuilder, "true").returncode != 0:
+        say(f"{host}: no prebuild, {cfg.prebuilder or 'no builder'} is down or powers off within the hour: the deploy "
+            f"builds what the caches lack on {host}")
+        return
+    pre, out = just(cfg, tree, "prebuild", host, cap)
+    why = next((ln[:300] for ln in reversed(out.splitlines()) if ln.startswith("prebuild: ")), "")
+    say(f"{host}: its closure is prebuilt and in the upload receiver's cache" if pre == 0 else
+        f"{host}: prebuild exited {pre} ({why}): the deploy builds what the caches lack on {host}")
+
+
 def deploy_all(cfg: Config, started: float) -> int:
     offset = started - time.time()
     tree, sha = checkout(cfg)
@@ -264,6 +292,7 @@ def deploy_all(cfg: Config, started: float) -> int:
         say(f"the scheduled gate failed on {sha[:12]}, origin/main's head: nothing deployed")
         return 0
     say(f"deploying origin/main's head {sha[:12]} to {', '.join(cfg.order)}")
+    down: set[str] = set()
     for host in cfg.order:
         now = time.time() + offset
         if host in cfg.windowed and now >= clock(cfg, now, cfg.cutoff):
@@ -275,6 +304,7 @@ def deploy_all(cfg: Config, started: float) -> int:
             return 1
         target = node.stdout.strip()
         if ssh(target, "true").returncode != 0:
+            down.add(host)
             say(f"{host}: skipped, {target} does not answer ssh (asleep or down; never woken)")
             continue
         top = run(["scripts/nixwork_run.py", "nix", "eval", "--raw",
@@ -293,12 +323,7 @@ def deploy_all(cfg: Config, started: float) -> int:
             say(f"{host}: skipped, {host} powers off at {cfg.windowed[host]}, too soon for a deploy")
             continue
         if host in cfg.prebuild:
-            begun = time.monotonic()
-            pre, out = just(cfg, tree, "prebuild", host, bound)
-            why = next((ln[:300] for ln in reversed(out.splitlines()) if ln.startswith("prebuild: ")), "")
-            say(f"{host}: its closure is prebuilt and in the upload receiver's cache" if pre == 0 else
-                f"{host}: prebuild exited {pre} ({why}): the deploy builds what the caches lack on {host}")
-            bound = max(60, bound - round(time.monotonic() - begun))
+            prebuild(cfg, tree, host, bound, down, time.time() + offset)
         rc, text = just(cfg, tree, "deploy", host, bound)
         if rc != 0 or "rolled back to previous generation" in text:
             for line in text.splitlines()[-15:]:
@@ -307,11 +332,12 @@ def deploy_all(cfg: Config, started: float) -> int:
                 + ": stopping, no further host is deployed")
             return 1
         start = time.monotonic()
-        since = float(at.stdout.strip()) if (at := ssh(target, "stat -c %Y /run/current-system")).returncode == 0 \
-            and at.stdout.strip().isdigit() else time.time()
+        activated = ssh(target, "stat -c %Y /run/current-system")
+        since = float(activated.stdout.strip()) if activated.returncode == 0 and activated.stdout.strip().isdigit() \
+            else time.time()
         wrong, failed, skipped = verify(cfg, host, target, since, time.time() + offset)
-        record(tree, host, "verify-failed" if wrong else "verify-skipped" if skipped else "verified",
-               round(time.monotonic() - start), failed, sha)
+        result = "verify-failed" if wrong else "verify-skipped" if skipped else "verified"
+        record(tree, host, result, round(time.monotonic() - start), failed, sha)
         if skipped and not wrong:
             say(f"{host}: deployed {sha[:12]}; {skipped}, so the probe is unchecked (verify-skipped), going on")
             continue

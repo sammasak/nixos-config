@@ -164,7 +164,8 @@ checks HOST:
 
 # An aarch64 node (black-pi) builds its own closure on deploy, hours on a cache miss. This builds the node's deploy
 # profile (the toplevel and deploy-rs's activation, its patched deploy-rs included) and its system.checks on
-# msi-ms7758 instead (aarch64 under binfmt emulation, hosts/msi-ms7758/configuration.nix), under msi's heavy-work lock,
+# sam.fleet.aarch64Builder (msi-ms7758) instead (aarch64 under binfmt emulation, asserted in
+# modules/core/store-upload.nix), under its heavy-work lock,
 # substituting from HOST's own substituters, and waits until sam.fleet.storeUploadReceiver's store cache holds every
 # output: msi's post-build-hook queues what it builds and store-upload hands it there (modules/core/store-upload.nix).
 # HOST substitutes from that cache with its key (sam.fleet storeCacheCaller, modules/core/store-cache.nix), so
@@ -185,14 +186,14 @@ prebuild HOST:
       else ungated=""; fi; \
       if [ -n "$ungated" ] && [ "${DEPLOY_UNGATED:-}" != 1 ]; then \
         echo "prebuild: refused, $ungated: \`just deploy {{HOST}}\` would refuse this tree too; DEPLOY_UNGATED=1 to break glass" >&2; exit 1; fi
-    exec </dev/null; builder=msi-ms7758; \
+    exec </dev/null; \
       shared=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deploy.lock; exec {all}<>"$shared"; \
       flock -w "${DEPLOY_LOCK_WAIT:-1800}" "$all" || { echo "prebuild: gave up waiting for the deploy of $(cat "$shared")" >&2; exit 1; }; \
       echo "prebuild {{HOST}}, pid $$, since $(date +%T)" >"$shared"; \
       plan=$({{nixwork}} nix eval --json .#nixosConfigurations.{{HOST}}.config --apply \
-        'c: { system = c.nixpkgs.hostPlatform.system; subs = c.nix.settings.substituters; checks = map (k: k.drvPath) c.system.checks; receiver = c.sam.fleet.storeUploadReceiver; cache = c.sam.fleet.listeners."store-cache-${c.sam.fleet.storeUploadReceiver}".url; }'); \
+        'c: { system = c.nixpkgs.hostPlatform.system; subs = c.nix.settings.substituters; checks = map (k: k.drvPath) c.system.checks; receiver = c.sam.fleet.storeUploadReceiver; cache = c.sam.fleet.listeners."store-cache-${c.sam.fleet.storeUploadReceiver}".url; builder = c.sam.fleet.aarch64Builder; }'); \
       profile=$({{nixwork}} nix eval --raw .#deploy.nodes.{{HOST}}.profiles.system.path.drvPath); \
-      from=$(nix eval --raw .#deploy.nodes.$builder.hostname); \
+      builder=$(jq -r .builder <<<"$plan"); from=$(nix eval --raw ".#deploy.nodes.$builder.hostname"); \
       exec {all}>&-; \
       [ "$(jq -r .system <<<"$plan")" = aarch64-linux ] || { echo "prebuild: {{HOST}} is $(jq -r .system <<<"$plan"), not aarch64-linux: it builds where its deploy builds" >&2; exit 1; }; \
       receiver=$(jq -r .receiver <<<"$plan"); cache=$(jq -r .cache <<<"$plan"); \

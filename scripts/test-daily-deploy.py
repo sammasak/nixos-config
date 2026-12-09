@@ -6,7 +6,8 @@ host already on that head's system, one that does not answer ssh and, past the c
 stops at the first failed or rolled-back deploy and at the first failed check after one (failed units,
 exec-pool-migrate, the slot probe's second run after the activation, not its first); records verified or
 verify-failed through platform-record's deploy kind; never passes DEPLOY_UNGATED on; refuses lenovo in its order;
-runs `just prebuild` right before the deploy of a host in `prebuild`, and deploys it whether that passed or not.
+runs `just prebuild` right before the deploy of a host in `prebuild`, capped apart from the deploy's bound and msi's
+power-off, skips it at once when msi is down or about to power off, and deploys the host whether it passed or not.
 Then the wiring, from the gate probe: on lenovo by default, a user unit and an afternoon timer, off with the switch,
 absent elsewhere."""
 import json
@@ -151,7 +152,7 @@ with tempfile.TemporaryDirectory() as tmp:
               "timezone": ZONE, "cutoff": "20:30", "windowed": {"msi-ms7758": "21:00", "asus-b460m": "21:00"},
               "checks": {"acer-swift": {"migrate": "required", "probe": "required"},
                          "msi-ms7758": {"migrate": "if-present", "probe": "required"}},
-              "prebuild": ["black-pi"], "deployTimeout": 600, "probeWait": 3, "probeInterval": 0}
+              "prebuild": ["black-pi"], "prebuilder": "msi-ms7758", "prebuildTimeout": 300, "deployTimeout": 600, "probeWait": 3, "probeInterval": 0}
     gate_pass = json.dumps({"head": green, "result": "pass", "green": green})
     migrated = "LoadState=loaded\nActiveState=active\nResult=success"
 
@@ -222,14 +223,37 @@ with tempfile.TemporaryDirectory() as tmp:
     check(r.returncode == 0 and not any(c[4] == "prebuild" for c in calls if c[0] == "just"),
           f"black-pi already on the head is not prebuilt ({[c for c in calls if c[0] == 'just']})")
     r, calls, records, deploys = go(world(prebuild={"black-pi": {"rc": 0, "text": "slow", "sleep": 5}}),
-                                    cfg={**config, "deployTimeout": 2})
-    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "black-pi"]
-          and "black-pi: just prebuild ran past 2 s" in r.stderr
-          and "black-pi: just deploy black-pi (bounded to 1 min" in r.stderr
-          and "prebuild exited 124" in r.stderr,
-          f"a prebuild past its bound is stopped as exit 124 and black-pi is still deployed, its deploy bounded "
-          f"by what the prebuild left, at least a minute "
+                                    cfg={**config, "prebuildTimeout": 2})
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER
+          and "black-pi: just prebuild ran past 2 s" in r.stderr and "prebuild exited 124" in r.stderr
+          and "black-pi: just deploy black-pi (bounded to 10 min" in r.stderr,
+          f"a prebuild past its own cap is stopped as exit 124 and black-pi is still deployed with its whole bound "
           f"({deploys}; {r.stderr.strip()[-300:]})")
+    real = {**config, "deployTimeout": 21600, "prebuildTimeout": 10800}
+    r, calls, records, deploys = go(world(), cfg=real)
+    check("black-pi: just prebuild black-pi (bounded to 180 min" in r.stderr
+          and "black-pi: just deploy black-pi (bounded to 360 min" in r.stderr,
+          f"with the module's numbers at 14:00 the prebuild is capped at 3 h and the deploy keeps its 6 h "
+          f"({r.stderr.strip()[-400:]})")
+    r, calls, records, deploys = go(world(), now="19:30", cfg=real)
+    check(any(f"black-pi: just prebuild black-pi (bounded to {m} min" in r.stderr for m in (84, 85))
+          and "black-pi: just deploy black-pi (bounded to 360 min" in r.stderr,
+          f"at 19:30 the prebuild ends 5 min before msi's 21:00 power-off, the deploy still gets 6 h "
+          f"({r.stderr.strip()[-400:]})")
+    r, calls, records, deploys = go(world(), now="20:15", cfg=real)
+    check([d[0] for d in deploys] == ORDER and not any(c[0] == "just" and c[4] == "prebuild" for c in calls)
+          and "black-pi: no prebuild" in r.stderr,
+          f"within the hour before msi's power-off no prebuild starts and black-pi deploys at once ({deploys})")
+    r, calls, records, deploys = go(world(down=["msi-ms7758"]))
+    probes = [c for c in calls if c[0] == "ssh" and c[1] == "msi-ms7758"]
+    check([d[0] for d in deploys] == ["acer-swift", "asus-b460m", "black-pi"] and len(probes) == 1
+          and not any(c[0] == "just" and c[4] == "prebuild" for c in calls) and "black-pi: no prebuild" in r.stderr,
+          f"msi down earlier in the run: black-pi's prebuild is skipped without another ssh to msi, no evaluation "
+          f"({probes}; {r.stderr.strip()[-300:]})")
+    r, calls, records, deploys = go(world(), cfg={**config, "order": ["acer-swift", "black-pi"]})
+    check(any(c[0] == "ssh" and c[1] == "msi-ms7758" and c[2] == "true" for c in calls)
+          and any(c[0] == "just" and c[4] == "prebuild" for c in calls),
+          f"msi not in the run's order is probed with ssh before the prebuild ({[c for c in calls if c[1] == 'msi-ms7758']})")
 
     one_run = world(probe={"acer-swift": probe_runs(TARGET_NOW, 1), "msi-ms7758": probe_runs(TARGET_NOW)})
     r, calls, records, deploys = go(one_run)
@@ -348,7 +372,8 @@ check(lenovo["timer"] and lenovo["timer"]["timerConfig"].get("OnCalendar") == "*
       f"its timer fires hourly from 09:00 to 20:00 ({lenovo['timer']})")
 check(cfg.get("order") == ORDER and "lenovo" in cfg.get("never", []) and cfg.get("cutoff") == "20:30"
       and set(cfg.get("windowed", {})) == {"msi-ms7758", "asus-b460m"} and cfg.get("timezone") == ZONE
-      and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json" and cfg.get("prebuild") == ["black-pi"],
+      and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json" and cfg.get("prebuild") == ["black-pi"]
+      and cfg.get("prebuilder") == "msi-ms7758" and cfg.get("prebuildTimeout") == 10800,
       f"its settings: the order, lenovo never, the 20:30 cutoff for the windowed hosts, the gate's state, black-pi "
       f"prebuilt ({cfg})")
 check(P["off"]["enable"] is False and P["off"]["service"] is None and P["off"]["timer"] is None,
