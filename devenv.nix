@@ -221,16 +221,20 @@ let
         cudahost=0
         if nix-store -qR /run/current-system 2>/dev/null | grep -qE -e "$heavy"; then cudahost=1; fi
         deferred=()
-        cur=vm-list
         here=$(nix eval --raw --impure --expr builtins.currentSystem)
         # VM checks (NixOS tests, the ones with a driver) boot QEMU, up to 4 GiB: the gate refuses to run on lenovo
-        # shellcheck disable=SC2016 # the single-quoted ''${n} is Nix's, not the shell's
-        vms=$(nix eval --json --no-write-lock-file ".#checks.$here" \
-          --apply 'cs: builtins.filter (n: cs.''${n} ? driver) (builtins.attrNames cs)' | jq -r '.[]')
-        if [ -n "$vms" ] && [ "$(${pkgs.coreutils}/bin/uname -n)" = lenovo-21CB001PMX ]; then
-          cur=""
-          echo "nixos-flake-check: refused on lenovo: $(tr '\n' ' ' <<<"$vms")boot a QEMU VM (memory); run the gate on msi or acer" >&2
-          exit 1
+        if [ "$(${pkgs.coreutils}/bin/uname -n)" = lenovo-21CB001PMX ]; then
+          cur=vm-list
+          t=$SECONDS
+          # shellcheck disable=SC2016 # the single-quoted ''${n} is Nix's, not the shell's
+          vms=$(nix eval --json --no-write-lock-file ".#checks.$here" \
+            --apply 'cs: builtins.filter (n: cs.''${n} ? driver) (builtins.attrNames cs)' | jq -r '.[]')
+          took vm-list "$t"
+          if [ -n "$vms" ]; then
+            cur=""
+            echo "nixos-flake-check: refused on lenovo: $(tr '\n' ' ' <<<"$vms")boot a QEMU VM (memory); run the gate on msi or acer" >&2
+            exit 1
+          fi
         fi
         # scripts/test-flake-output-kinds.py compares the flake with flakeKinds in seconds, without evaluating an output
         cur=flake-output-kinds
@@ -248,13 +252,19 @@ let
           || ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check=flake-output-kinds owner="$me" seconds=0 result=cached head="''${NIXOS_QA_HEAD:-}"
         # flake show omits legacyPackages' contents: pkgsDir's entries are evaluated here, built only by pool-merge-check
         cur=legacyPackages
+        t=$SECONDS
         nix eval --no-write-lock-file .#legacyPackages \
           --apply 'builtins.mapAttrs (_: s: builtins.mapAttrs (_: p: p.drvPath) s.pkgsDir)' >/dev/null
+        took legacyPackages "$t"
         cur=overlays
+        t=$SECONDS
         nix eval --no-write-lock-file .#overlays --apply 'builtins.mapAttrs (_: o: assert builtins.isFunction o; true)' >/dev/null
+        took overlays "$t"
         cur=templates
+        t=$SECONDS
         nix eval --no-write-lock-file .#templates \
           --apply 'builtins.mapAttrs (_: t: assert builtins.pathExists t.path && builtins.isString t.description; true)' >/dev/null
+        took templates "$t"
         cur=output-list
         all=()
         for kind in packages checks; do

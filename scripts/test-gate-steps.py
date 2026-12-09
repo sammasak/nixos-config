@@ -440,7 +440,7 @@ for want, fail in {"vm-list": "any('? driver' in x for x in a)", "flake-output-k
                                "elif 'builtins.attrNames' in a: print(json.dumps([]))\n"
                                "elif attr in ('legacyPackages', 'overlays', 'templates'): print('{}')\n")
         (t / "nix-store").write_text("#!/usr/bin/env bash\nexit 0\n")
-        (t / "uname").write_text("#!/usr/bin/env bash\necho acer-swift\n")
+        (t / "uname").write_text(f"#!/usr/bin/env bash\necho {'lenovo-21CB001PMX' if want == 'vm-list' else 'acer-swift'}\n")
         (t / "record").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{rec}"\n')
         for f in ("nix", "nix-store", "uname", "record"):
             (t / f).chmod(0o755)
@@ -452,6 +452,40 @@ for want, fail in {"vm-list": "any('? driver' in x for x in a)", "flake-output-k
         check(r.returncode != 0 and len(lines) == 1 and f"check={want} " in lines[0] and "result=fail" in lines[0]
               and "step=nixos-flake-check" in lines[0],
               f"seeded: a failed {want} records check={want} ({r.returncode}, {lines}, {r.stderr[-200:]!r})")
+
+for host, vm_checks in (("acer-swift", ["vm"]), ("lenovo-21CB001PMX", []), ("lenovo-21CB001PMX", ["vm"])):
+    with tempfile.TemporaryDirectory() as t:
+        t = pathlib.Path(t)
+        calls = t / "calls"
+        (t / "nix").write_text("#!/usr/bin/env python3\nimport json, sys\na = sys.argv[1:]\n"
+                               f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
+                               "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
+                               "if a[:2] == ['flake', 'show']: print(json.dumps({k: 0 for k in ['checks','deploy','formatter','legacyPackages','nixosConfigurations','overlays','packages','templates']}))\n"
+                               "elif '--expr' in a: print('x86_64-linux', end='')\n"
+                               f"elif any('? driver' in x for x in a): print(json.dumps({vm_checks!r}))\n"
+                               "elif 'builtins.attrNames' in a: print(json.dumps([]))\n"
+                               "elif attr in ('legacyPackages', 'overlays', 'templates'): print('{}')\n")
+        (t / "nix-store").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (t / "uname").write_text(f"#!/usr/bin/env bash\necho {host}\n")
+        (t / "record").write_text("#!/usr/bin/env bash\nexit 0\n")
+        for f in ("nix", "nix-store", "uname", "record"):
+            (t / f).chmod(0o755)
+        body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("''$", "$")
+        r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
+                           env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_HEAD": "0123abc"})
+        listed_vms = "? driver" in calls.read_text() if calls.exists() else False
+        lenovo = host.startswith("lenovo")
+        label = f"{host} with {len(vm_checks)} VM check(s)"
+        check(listed_vms == lenovo, f"{label}: the VM list is evaluated only on lenovo ({listed_vms})")
+        if lenovo and vm_checks:
+            check(r.returncode == 1 and "refused on lenovo: vm boot a QEMU VM" in r.stderr and "legacyPackages took" not in r.stderr,
+                  f"{label}: the gate is refused before any later evaluation ({r.returncode}, {r.stderr[-300:]!r})")
+        else:
+            check(r.returncode == 0 and "refused on lenovo" not in r.stderr, f"{label}: the gate is not refused ({r.returncode}, {r.stderr[-300:]!r})")
+            took = ["legacyPackages", "overlays", "templates"] + (["vm-list"] if lenovo else [])
+            check(all(f"nixos-flake-check: {n} took " in r.stderr for n in took) and (lenovo or "vm-list took" not in r.stderr),
+                  f"{label}: each silent evaluation prints a took line ({r.stderr[-400:]!r})")
 
 # one listing failing while the rest succeed: `for s in $(names packages)` would drop its exit status and pass short
 listing_names = {"nixosConfigurations": [], "formatter": ["x86_64-linux"], "packages": ["x86_64-linux"], "checks": ["x86_64-linux"],
