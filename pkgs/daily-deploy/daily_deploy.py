@@ -4,10 +4,12 @@ sha, with `just deploy HOST` per host in the configured order, from its own clea
 required; the one check kept is the scheduled gate's last finished run on acer: when it failed on exactly that head,
 nothing is deployed (an unreadable, older or passing record does not block). A host already running that head's
 toplevel is left alone, a host that does not answer ssh is skipped and never woken, and a host with a power window
-gets no deploy started after the cutoff. The run stops at the first failed deploy, rollback or failed check after
-it. After each deploy it checks the host's failed units and, on the pool hosts, exec-pool-migrate and the slot
-probe's second run after the activation, and records that verdict as a platform `deploy` record (result=verified or
-verify-failed).
+gets no deploy started after the cutoff. A host in `prebuild` (black-pi) first gets `just prebuild HOST`, its closure
+built on `prebuilder` (msi) into the upload receiver's store cache, bounded apart from its deploy; when the builder is
+down or that fails, its deploy builds on the host. The run stops at the first failed deploy, rollback or failed
+check after it. After each deploy it checks the host's failed units and, on the pool hosts, exec-pool-migrate and the
+slot probe's second run after the activation, and records that verdict as a platform `deploy` record (result=verified
+or verify-failed).
 
 Usage: DAILY_DEPLOY_CONFIG=JSON daily-deploy [--now EPOCH]"""
 
@@ -49,6 +51,9 @@ class Config:
     probe_interval: int
     stop_wait: int
     never: list[str] = field(default_factory=list)
+    prebuild: list[str] = field(default_factory=list)
+    prebuilder: str = ""
+    prebuild_timeout: int = 10800
 
 
 class Refused(Exception):
@@ -76,6 +81,9 @@ def load_config(text: str) -> Config:
         probe_interval=int(raw["probeInterval"]),
         stop_wait=int(raw.get("stopWait", 120)),
         never=[str(h) for h in raw.get("never", [])],
+        prebuild=[str(h) for h in raw.get("prebuild", [])],
+        prebuilder=str(raw.get("prebuilder", "")),
+        prebuild_timeout=int(raw.get("prebuildTimeout", 10800)),
     )
     banned = sorted(set(cfg.order) & set(cfg.never))
     if banned:
@@ -237,6 +245,46 @@ def group_gone(proc: subprocess.Popen[bytes], wait: float) -> bool:
         time.sleep(0.2)
 
 
+def just(cfg: Config, tree: pathlib.Path, recipe: str, host: str, bound: int) -> tuple[int, str]:
+    log = cfg.state / f"{host}-{recipe}-{datetime.now(ZoneInfo(cfg.timezone)).strftime('%Y%m%dT%H%M%S')}.log"
+    say(f"{host}: just {recipe} {host} (bounded to {bound // 60} min, log {log})")
+    with log.open("w") as f:
+        proc = subprocess.Popen(["just", recipe, host], cwd=tree, stdin=subprocess.DEVNULL, stdout=f,
+                                stderr=subprocess.STDOUT, start_new_session=True,
+                                env={k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"})
+        try:
+            rc = proc.wait(timeout=bound)
+        except subprocess.TimeoutExpired:
+            rc = 124
+            say(f"{host}: just {recipe} ran past {bound} s: SIGTERM to its process group, which stops its nixwork "
+                "unit and, for a deploy, clears the pool drain")
+            os.killpg(proc.pid, signal.SIGTERM)
+            if not group_gone(proc, cfg.stop_wait):
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                group_gone(proc, 10)
+                say(f"{host}: its process group outlived SIGTERM by {cfg.stop_wait} s and was killed; a nixwork-* "
+                    "unit may remain: ssh deploy@127.0.0.1 sudo systemctl list-units 'nixwork-*'")
+    return rc, log.read_text(errors="replace")
+
+
+def prebuild(cfg: Config, tree: pathlib.Path, host: str, bound: int, down: set[str], now: float) -> None:
+    """`just prebuild HOST` on cfg.prebuilder before HOST's deploy, bounded by prebuildTimeout, the deploy's bound and
+    the builder's power-off, so the deploy keeps its whole bound; skipped at once when the builder did not answer ssh
+    in this run or now, or powers off within the hour (the recipe would refuse)."""
+    left = window_left(cfg, cfg.prebuilder, now)
+    cap = min(cfg.prebuild_timeout, bound, cfg.prebuild_timeout if left is None else int(left) - 300)
+    if not cfg.prebuilder or cfg.prebuilder in down or (left is not None and left < 3600) \
+            or ssh(cfg.prebuilder, "true").returncode != 0:
+        say(f"{host}: no prebuild, {cfg.prebuilder or 'no builder'} is down or powers off within the hour: the deploy "
+            f"builds what the caches lack on {host}")
+        return
+    pre, out = just(cfg, tree, "prebuild", host, cap)
+    why = next((ln[:300] for ln in reversed(out.splitlines()) if ln.startswith("prebuild: ")), "")
+    say(f"{host}: its closure is prebuilt and in the upload receiver's cache" if pre == 0 else
+        f"{host}: prebuild exited {pre} ({why}): the deploy builds what the caches lack on {host}")
+
+
 def deploy_all(cfg: Config, started: float) -> int:
     offset = started - time.time()
     tree, sha = checkout(cfg)
@@ -244,6 +292,7 @@ def deploy_all(cfg: Config, started: float) -> int:
         say(f"the scheduled gate failed on {sha[:12]}, origin/main's head: nothing deployed")
         return 0
     say(f"deploying origin/main's head {sha[:12]} to {', '.join(cfg.order)}")
+    down: set[str] = set()
     for host in cfg.order:
         now = time.time() + offset
         if host in cfg.windowed and now >= clock(cfg, now, cfg.cutoff):
@@ -255,6 +304,7 @@ def deploy_all(cfg: Config, started: float) -> int:
             return 1
         target = node.stdout.strip()
         if ssh(target, "true").returncode != 0:
+            down.add(host)
             say(f"{host}: skipped, {target} does not answer ssh (asleep or down; never woken)")
             continue
         top = run(["scripts/nixwork_run.py", "nix", "eval", "--raw",
@@ -272,26 +322,9 @@ def deploy_all(cfg: Config, started: float) -> int:
         if left is not None and bound < 60:
             say(f"{host}: skipped, {host} powers off at {cfg.windowed[host]}, too soon for a deploy")
             continue
-        log = cfg.state / f"{host}-{datetime.now(ZoneInfo(cfg.timezone)).strftime('%Y%m%dT%H%M%S')}.log"
-        say(f"{host}: just deploy {host} (bounded to {bound // 60} min, log {log})")
-        with log.open("w") as f:
-            proc = subprocess.Popen(["just", "deploy", host], cwd=tree, stdin=subprocess.DEVNULL, stdout=f,
-                                    stderr=subprocess.STDOUT, start_new_session=True,
-                                    env={k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"})
-            try:
-                rc = proc.wait(timeout=bound)
-            except subprocess.TimeoutExpired:
-                rc = 124
-                say(f"{host}: just deploy ran past {bound} s: SIGTERM to its process group, which stops its nixwork "
-                    "unit (deploy-rs) and clears the pool drain")
-                os.killpg(proc.pid, signal.SIGTERM)
-                if not group_gone(proc, cfg.stop_wait):
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    group_gone(proc, 10)
-                    say(f"{host}: its process group outlived SIGTERM by {cfg.stop_wait} s and was killed; a nixwork-* "
-                        "unit may remain: ssh deploy@127.0.0.1 sudo systemctl list-units 'nixwork-*'")
-        text = log.read_text(errors="replace")
+        if host in cfg.prebuild:
+            prebuild(cfg, tree, host, bound, down, time.time() + offset)
+        rc, text = just(cfg, tree, "deploy", host, bound)
         if rc != 0 or "deploy: rolled_back=1" in text.splitlines():
             for line in text.splitlines()[-15:]:
                 say(f"{host}: | {line[:300]}")
