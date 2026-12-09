@@ -150,22 +150,29 @@ let
       "edge-inside-names"
       "exec-pool-quota"
       "host-negatives"
+      "store-cache"
     ];
     asus-b460m = [
       "dual-boot"
       "host-negatives"
+      "store-cache"
     ];
-    black-pi = [ "host-negatives" ];
+    black-pi = [
+      "host-negatives"
+      "store-cache-scrape"
+    ];
     lenovo = [
       "adguard-dns"
       "host-negatives"
       "ollama-portforward"
+      "store-cache"
       "switch-safety"
       "tailscale"
     ];
     msi-ms7758 = [
       "dual-boot"
       "host-negatives"
+      "store-cache"
     ];
     naked-pi = [ "host-negatives" ];
   };
