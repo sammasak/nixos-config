@@ -304,7 +304,7 @@ tests:
             exp_annotations:
               summary: "Execution pool session cli-1, last run on acer-swift, stopped after repeated turn_error turns"
               description: "Session cli-1, last run on acer-swift, has waited 5 minutes after its last turn parked as turn_error with no automatic continue left, so nothing wakes it until you run exec-pool send cli-1 --prompt TEXT. Read exec-pool status cli-1 and exec-pool logs cli-1 for what failed, fix the cause, then send it on with a prompt telling it what happened (runbook)."
-              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-1"} > 0'
+              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-1"} > 0 unless on (task) exec_pool_session_open_age_seconds{job="node-exporter",ship=~"merged|done"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolsessionstalled"
       - eval_time: 16m
         alertname: ExecPoolSessionStalled
@@ -313,7 +313,7 @@ tests:
             exp_annotations:
               summary: "Execution pool session cli-1, last run on acer-swift, stopped after repeated turn_error turns"
               description: "Session cli-1, last run on acer-swift, has waited 5 minutes after its last turn parked as turn_error with no automatic continue left, so nothing wakes it until you run exec-pool send cli-1 --prompt TEXT. Read exec-pool status cli-1 and exec-pool logs cli-1 for what failed, fix the cause, then send it on with a prompt telling it what happened (runbook)."
-              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-1"} > 0'
+              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-1"} > 0 unless on (task) exec_pool_session_open_age_seconds{job="node-exporter",ship=~"merged|done"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolsessionstalled"
       - eval_time: 17m
         alertname: ExecPoolSessionStalled
@@ -322,13 +322,59 @@ tests:
             exp_annotations:
               summary: "Execution pool session cli-1, last run on acer-swift, stopped after repeated turn_error turns"
               description: "Session cli-1, last run on acer-swift, has waited 5 minutes after its last turn parked as turn_error with no automatic continue left, so nothing wakes it until you run exec-pool send cli-1 --prompt TEXT. Read exec-pool status cli-1 and exec-pool logs cli-1 for what failed, fix the cause, then send it on with a prompt telling it what happened (runbook)."
-              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-1"} > 0'
+              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-1"} > 0 unless on (task) exec_pool_session_open_age_seconds{job="node-exporter",ship=~"merged|done"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolsessionstalled"
           - exp_labels: {severity: warning, team: homelab, host: acer-swift, reason: turn_error, task: cli-2}
             exp_annotations:
               summary: "Execution pool session cli-2, last run on acer-swift, stopped after repeated turn_error turns"
               description: "Session cli-2, last run on acer-swift, has waited 5 minutes after its last turn parked as turn_error with no automatic continue left, so nothing wakes it until you run exec-pool send cli-2 --prompt TEXT. Read exec-pool status cli-2 and exec-pool logs cli-2 for what failed, fix the cause, then send it on with a prompt telling it what happened (runbook)."
-              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-2"} > 0'
+              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-2"} > 0 unless on (task) exec_pool_session_open_age_seconds{job="node-exporter",ship=~"merged|done"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolsessionstalled"
+
+  - interval: 1m
+    input_series:
+      - series: 'exec_pool_session_stalled{job="node-exporter",node="acer-swift",host="acer-swift",reason="turn_error",task="cli-merged"}'
+        values: '1x30'
+      - series: 'exec_pool_session_stalled{job="node-exporter",node="acer-swift",host="acer-swift",reason="turn_error",task="cli-done"}'
+        values: '1x30'
+      - series: 'exec_pool_session_stalled{job="node-exporter",node="acer-swift",host="acer-swift",reason="turn_error",task="cli-late"}'
+        values: '1x30'
+      - series: 'exec_pool_session_stalled{job="node-exporter",node="acer-swift",host="acer-swift",reason="turn_error",task="cli-open"}'
+        values: '1x30'
+      - series: 'exec_pool_session_open_age_seconds{job="node-exporter",node="acer-swift",task="cli-merged",host="acer-swift",slot="none",state="waiting",repo="o/r",issue="1",pr="2",ship="merged"}'
+        values: '0+60x30'
+      - series: 'exec_pool_session_open_age_seconds{job="node-exporter",node="acer-swift",task="cli-done",host="acer-swift",slot="none",state="waiting",repo="o/r",issue="1",pr="2",ship="done"}'
+        values: '0+60x30'
+      - series: 'exec_pool_session_open_age_seconds{job="node-exporter",node="acer-swift",task="cli-late",host="acer-swift",slot="none",state="waiting",repo="o/r",issue="1",pr="2",ship="review_queued"}'
+        values: '0+60x11 _x19'
+      - series: 'exec_pool_session_open_age_seconds{job="node-exporter",node="acer-swift",task="cli-late",host="acer-swift",slot="none",state="waiting",repo="o/r",issue="1",pr="2",ship="merged"}'
+        values: '_x11 0+60x19'
+      - series: 'exec_pool_session_open_age_seconds{job="node-exporter",node="acer-swift",task="cli-open",host="acer-swift",slot="none",state="waiting",repo="o/r",issue="1",pr="2",ship="review_queued"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ExecPoolSessionStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, host: acer-swift, reason: turn_error, task: cli-late}
+            exp_annotations:
+              summary: "Execution pool session cli-late, last run on acer-swift, stopped after repeated turn_error turns"
+              description: "Session cli-late, last run on acer-swift, has waited 5 minutes after its last turn parked as turn_error with no automatic continue left, so nothing wakes it until you run exec-pool send cli-late --prompt TEXT. Read exec-pool status cli-late and exec-pool logs cli-late for what failed, fix the cause, then send it on with a prompt telling it what happened (runbook)."
+              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-late"} > 0 unless on (task) exec_pool_session_open_age_seconds{job="node-exporter",ship=~"merged|done"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolsessionstalled"
+          - exp_labels: {severity: warning, team: homelab, host: acer-swift, reason: turn_error, task: cli-open}
+            exp_annotations:
+              summary: "Execution pool session cli-open, last run on acer-swift, stopped after repeated turn_error turns"
+              description: "Session cli-open, last run on acer-swift, has waited 5 minutes after its last turn parked as turn_error with no automatic continue left, so nothing wakes it until you run exec-pool send cli-open --prompt TEXT. Read exec-pool status cli-open and exec-pool logs cli-open for what failed, fix the cause, then send it on with a prompt telling it what happened (runbook)."
+              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-open"} > 0 unless on (task) exec_pool_session_open_age_seconds{job="node-exporter",ship=~"merged|done"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolsessionstalled"
+      - eval_time: 20m
+        alertname: ExecPoolSessionStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, host: acer-swift, reason: turn_error, task: cli-open}
+            exp_annotations:
+              summary: "Execution pool session cli-open, last run on acer-swift, stopped after repeated turn_error turns"
+              description: "Session cli-open, last run on acer-swift, has waited 5 minutes after its last turn parked as turn_error with no automatic continue left, so nothing wakes it until you run exec-pool send cli-open --prompt TEXT. Read exec-pool status cli-open and exec-pool logs cli-open for what failed, fix the cause, then send it on with a prompt telling it what happened (runbook)."
+              query: 'exec_pool_session_stalled{job="node-exporter",host="acer-swift",reason="turn_error",task="cli-open"} > 0 unless on (task) exec_pool_session_open_age_seconds{job="node-exporter",ship=~"merged|done"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#execpoolsessionstalled"
 
 
@@ -573,11 +619,17 @@ tests:
   # was shipped (closed, back to 0) at 18m, inside for:; a preempted session past 900 s is not a reply
   - interval: 1m
     input_series:
-      - series: 'exec_pool_waiting_oldest_seconds{job="node-exporter",node="acer-swift",host="acer-swift",reason="turn_end"}'
+      - series: 'exec_pool_session_reply_unread_seconds{job="node-exporter",node="acer-swift",host="acer-swift",task="cli-a"}'
         values: '0+60x30'
-      - series: 'exec_pool_waiting_oldest_seconds{job="node-exporter",node="acer-swift",host="msi-ms7758",reason="turn_end"}'
-        values: '0+60x17 0x12'
-      - series: 'exec_pool_waiting_oldest_seconds{job="node-exporter",node="acer-swift",host="msi-ms7758",reason="preempted"}'
+      - series: 'exec_pool_session_reply_unread_seconds{job="node-exporter",node="acer-swift",host="acer-swift",task="cli-m"}'
+        values: '0+60x30'
+      - series: 'exec_pool_session_reply_unread_seconds{job="node-exporter",node="acer-swift",host="msi-ms7758",task="cli-b"}'
+        values: '0+60x17 0x13'
+      - series: 'exec_pool_session_reply_unread_seconds{job="node-exporter",node="acer-swift",host="msi-ms7758",task="cli-d"}'
+        values: '0+60x30'
+      - series: 'exec_pool_session_open_age_seconds{job="node-exporter",node="acer-swift",task="cli-m",host="acer-swift",slot="none",state="waiting",repo="o/r",issue="1",pr="2",ship="merged"}'
+        values: '0+60x30'
+      - series: 'exec_pool_session_open_age_seconds{job="node-exporter",node="acer-swift",task="cli-d",host="msi-ms7758",slot="none",state="waiting",repo="o/r",issue="1",pr="2",ship="done"}'
         values: '0+60x30'
     alert_rule_test:
       - eval_time: 20m
@@ -590,7 +642,7 @@ tests:
             exp_annotations:
               summary: "An execution pool session last run on acer-swift has waited over 15 minutes with its reply unread"
               description: "The oldest session on acer-swift whose last turn parked as turn_end, with nothing unread in its inbox, has waited 21m 0s: its final reply, often an open pull request, sits unshipped. Run exec-pool list --limit 200 on acer for the sessions waiting on turn_end, read each with exec-pool status ID, then ship it and close it with exec-pool cancel ID, or send it on with exec-pool send ID --prompt TEXT (runbook)."
-              query: 'exec_pool_waiting_oldest_seconds{job="node-exporter",host="acer-swift",reason="turn_end"}'
+              query: 'exec_pool_session_reply_unread_seconds{job="node-exporter",host="acer-swift"} unless on (task) exec_pool_session_open_age_seconds{job="node-exporter",ship=~"merged|done"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/nspawn-workers.md#execpoolreplyunread"
 
   # the series absent (a queue that renders none, or no queue host scraped): never fires

@@ -487,6 +487,9 @@ failed) counts as an error turn, its input held until the next continue is due. 
 it (a rate limit is not met again at once); one stopped at its time limit up to two at once, the third waits. Each
 continue is a new turn told what happened, never a replay of its last action. Errors and timeouts mixed share one
 run, at most four turns. A message starts the count again.
+Finished work does not page: a session whose `exec_pool_session_open_age_seconds` row has `ship="merged"` or
+`ship="done"` (its PR merged, its issue closed) is left out. A session the shipper does not track (`ship=""`) still
+pages, and so does one in `exception`, where the shipper puts a PR closed unmerged for a person to decide.
 First: the alert names it (`task`); `exec-pool status ID` has its turns and
 `exec-pool logs ID` (`--turn N` for an older one) what the agent printed: a rate limit or expired login, a broken
 slot (`exec-pool result ID`), or a task too big for one turn. Fix that, then

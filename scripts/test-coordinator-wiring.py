@@ -328,7 +328,7 @@ def behaviour_checks(script_path, read_path, act_path, pool):
             "#!/bin/sh\n"
             'echo "devenv $*" >> "$XDG_STATE_HOME/devenv.log"\n'
             'if [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED; else echo FD9_CLOSED; fi\n'
-            'if [ "$3" = pool:start ]; then printf \'%s\\n\' "$5" >> "$XDG_STATE_HOME/starts.jsonl"\n'
+            'if [ "$3" = pool:start ]; then printf \'%s\\n\' "$5" >> "$XDG_STATE_HOME/starts.jsonl"; echo "${COORDINATOR_WAKE:-unset}" >> "$XDG_STATE_HOME/start-wake.log"\n'
             '  key="coord:$(printf \'%s\' "$5" | jq -r \'.authorized_by.issue_url | capture("github.com/(?<r>.+)/issues/(?<n>[0-9]+)") | "\\(.r)#\\(.n)"\')"\n'
             '  if [ -n "${FAKE_START_GATE:-}" ]; then echo "{\\"task\\":\\"pool:start\\",\\"error\\":{\\"kind\\":\\"$FAKE_START_GATE\\",\\"message\\":\\"refused by the gate\\"}}"; exit 2; fi\n'
             '  o=${FAKE_START_OUTCOME:-done}; mkdir -p "$XDG_STATE_HOME/coordinator"\n'
@@ -570,7 +570,7 @@ def dispatch_checks(run, tmp, state):
     open, unheld and unedited since, are started, five a tick."""
     starts, gh_log, claude = tmp / "state" / "starts.jsonl", tmp / "state" / "gh.log", tmp / "state" / "claude.log"
     audit = tmp / "state" / "coordinator" / "audit.jsonl"
-    for f in (audit, starts, gh_log, claude, state / "dispatch.since", state / "dispatch.failures"):
+    for f in (audit, starts, gh_log, claude, tmp / "state" / "start-wake.log", state / "dispatch.since", state / "dispatch.failures"):
         f.unlink(missing_ok=True)
     fake_claude = tmp / "bin" / "claude"
     original = fake_claude.read_text()
@@ -590,9 +590,14 @@ def dispatch_checks(run, tmp, state):
         issue("sammasak/skills", 14, user={"login": "someone-else"}),
         issue("sammasak/skills", 16, state="CLOSED")]}))
     sha = "c" * 40
+    devenv_log = tmp / "state" / "devenv.log"
+    seen = len(devenv_log.read_text()) if devenv_log.exists() else 0
     r = run({"FAKE_GH_SEARCH": str(found), "FAKE_GH_HEAD": sha})
     since = (state / "dispatch.since").read_text().strip() if (state / "dispatch.since").exists() else "?"
     sent = [json.loads(line) for line in starts.read_text().splitlines()] if starts.exists() else []
+    wake_marks = (tmp / "state" / "start-wake.log").read_text().split() if (tmp / "state" / "start-wake.log").exists() else []
+    check(len(wake_marks) >= len(sent) > 0 and set(wake_marks) == {"1"} and "deploy:host" not in devenv_log.read_text()[seen:],
+          f"the dispatcher's pool:start runs under COORDINATOR_WAKE=1 and the tick opens no deploy ({wake_marks})")
     query = next((a for a in map(json.loads, gh_log.read_text().splitlines()) if "search/issues" in a), [])
     check(r.returncode == 0 and query[-7:-6] == ["q=user:sammasak author:sammasak is:issue is:open archived:false label:approved -label:blocked -label:needs-decision -label:needs-live updated:>=" + since]
           and [s["authorized_by"]["issue_url"] for s in sent] == ["https://github.com/sammasak/nixos-config/issues/1237", "https://github.com/sammasak/skills/issues/10"],
@@ -787,6 +792,13 @@ def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
               and args[-5:] == [str(deployer.resolve()), "run", "1219", "black-pi", sha] and "ssh" not in calls() and comments() == ""
               and "gh api graphql" in calls(),
               f"start reads the issue over GraphQL, then hands run ISSUE HOST SHA to a transient user unit, posting nothing (rc {r.returncode}, {r.stderr.strip()}, {args})")
+        later = json.dumps({"issue": 1219, "host": "black-pi", "sha": sha2})
+        r = start(later)
+        check(r.returncode == 3 and sha in r.stderr and sha2 in r.stderr and not (tmp / "systemd-run.args").exists() and comments() == "",
+              f"start refuses a later main sha, names the approved one, starts no unit and posts nothing (rc {r.returncode}, {r.stderr.strip()[:200]})")
+        r = start(json.dumps({"issue": 1219, "host": "black-pi", "sha": "d" * 40}))
+        check(r.returncode == 3 and sha in r.stderr and not (tmp / "systemd-run.args").exists() and comments() == "",
+              f"start refuses a sha that is not on main at all ({r.stderr.strip()[:200]})")
         shapes = ["{}", '{"issue":"1219","host":"black-pi","sha":"%s"}' % sha, '{"issue":1219,"host":"black-pi","sha":"%s","x":1}' % sha,
                   '{"issue":1219,"host":"black-pi","sha":"%s"}' % sha.upper(), '{"issue":1219,"host":"black-pi","sha":"%s"}' % sha[:39],
                   '{"issue":1219,"host":"black-pi\\n","sha":"%s"}' % sha, '{"issue":0,"host":"black-pi","sha":"%s"}' % sha,
@@ -879,9 +891,9 @@ def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
         check(r.returncode == 3 and "is outside the power window" in comments(), f"outside UTC (TZ=CET-1) 08:15 local is still before the window ({r.stderr.strip()[:160]})")
         r = run("msi-ms7758", "2026-12-07 08:45:00", TZ="CET-1")
         check(r.returncode == 0 and "**ok**" in comments(), f"outside UTC (TZ=CET-1) 08:45 local is inside the window ({r.stderr.strip()[:160]})")
-        r = run("asus-b460m", "2026-12-11 18:59:00", rev=sha2, FAKE_ISSUE=issue(approved="2026-12-11T06:00:00Z"))
-        check(r.returncode == 0 and "**ok**" in comments() and "(bounded to 106 min)" in comments(),
-              f"asus-b460m on a Friday 2 h 1 min before 21:00 is deployed, bounded to end 15 min before the power-off ({r.stderr.strip()[:160]})")
+        r = run("asus-b460m", "2026-12-11 18:55:00", rev=sha2, FAKE_ISSUE=issue(approved="2026-12-11T06:00:00Z"))
+        check(r.returncode == 0 and "**ok**" in comments() and "(bounded to 110 min)" in comments(),
+              f"asus-b460m on a Friday 2 h 5 min before 21:00 is deployed, bounded to end 15 min before the power-off ({r.stderr.strip()[:160]})")
         fresh()
         p = subprocess.Popen([faketime, "2026-12-07 10:00:00", str(deployer), "run", "1219", "black-pi", sha], env=dict(env, FAKE_DEPLOY_SLEEP="30"),
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
@@ -964,7 +976,10 @@ def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
                   and "--setenv=COORDINATOR_WAKE=" in args and comments() == "" and "devenv" not in calls(),
                   f"switch on, interactive{' through coordinator-act' if via else ''}: the chat-order issue is started without approved ({r.stderr.strip()[:160]})")
         r = on_start(json.dumps({"issue": 1219, "host": "black-pi", "sha": sha}))
-        check(r.returncode == 0, "a chat-order start may name the sha; run checks it against the origin/main head")
+        check(r.returncode == 3 and sha2 in r.stderr and not (tmp / "systemd-run.args").exists() and comments() == "",
+              f"a chat-order start naming a sha other than the origin/main head is refused, naming the head ({r.stderr.strip()[:200]})")
+        r = on_start(json.dumps({"issue": 1219, "host": "black-pi", "sha": sha2}))
+        check(r.returncode == 0 and "unit" in r.stdout, f"a chat-order start may name the origin/main head ({r.stderr.strip()[:200]})")
         for via in (None, "act"):
             r = on_start(via=via, COORDINATOR_WAKE="1")
             check(r.returncode == 3 and "wake-up session" in r.stderr and not (tmp / "systemd-run.args").exists(),
@@ -978,6 +993,10 @@ def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
                               ("without the audit line (only its attempt)", chat(), json.dumps({**opened, "stage": "attempt"}) + "\n"),
                               ("the coordinator did not open (its gh:issue was another number)", chat(), json.dumps({**opened, "number": 1218}) + "\n"),
                               ("whose gh:issue did not finish", chat(), json.dumps({**opened, "outcome": "interrupted"}) + "\n"),
+                              ("whose gh:issue line did not carry needs-live", chat(), json.dumps({**opened, "labels": []}) + "\n"),
+                              ("whose gh:issue line has no labels", chat(), json.dumps({k: v for k, v in opened.items() if k != "labels"}) + "\n"),
+                              ("whose order time is 2 h before it was opened", chat(body=order.replace("2026-12-07T10:58:00+01:00", "2026-12-07T07:58:00Z")), None),
+                              ("whose order time is 10 min after it was opened", chat(body=order.replace("2026-12-07T10:58:00+01:00", "2026-12-07T10:08:00Z")), None),
                               ("with no audit log", chat(), "")):
             saved = audit.read_text()
             if aud == "":
@@ -1021,5 +1040,14 @@ def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
         check(r.returncode == 0 and f"Deploy of `black-pi` at `{sha}`: **ok**" in comments() and git("rev-parse", "HEAD", cwd=checkout) == sha
               and "mayDeploy" not in comments(),
               f"an owner-approved run without sha deploys main as it stood at the thumbs-up, not the later head ({r.stderr.strip()[:160]})")
+        (done / "1219-black-pi").unlink()
+        r = run(rev="origin/main", FAKE_ISSUE=issue(("approved",)))
+        c = comments()
+        check(r.returncode == 3 and "Deploy of `black-pi` refused: " in c and "origin/main`" not in c,
+              f"a refusal before the sha is resolved does not claim to be at origin/main ({c[:200]!r})")
+        r = run(FAKE_DEPLOY_RC="124")
+        c = comments()
+        check(r.returncode == 124 and "failed (exit 124, timed out" in c and "whether it activated is unknown" in c and not (done / "1219-black-pi").exists(),
+              f"a deploy that exits 124 says it timed out and that whether it activated is unknown ({c[:300]!r})")
 
 main()

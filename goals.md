@@ -273,6 +273,7 @@ evaluation (#924's tree-keyed record); (2) push evaluations sharing acer's slot 
 | #1032: `workers-eval-test` read acer's own Codex login (fixed by #1094) | the test runs against an empty login directory |
 | #1154: PR 1132 keyed `storeCachePorts` by hostName; seventh-host-test red on two gates (fixed by #1159) | a PR changing fleet.nix runs seventh-host-test before the merge |
 | acer's deploy of `84272fab` failed at activation (exit 4) on migration 0032's role (fixed by #1162) | a PR adding an exec-pool migration applies it on a copy of acer's database before the merge |
+| #1257: lenovo's own slots could not resolve a name, latent from 2 Dec (`4a0e1d49`, 08:24 CET) and met on 7 Dec at the first busy claim window: their resolver is lenovo's LAN address, which they reach on INPUT from 10.233.0.0/16, outside lanCidr (fixed by #1259, `03ce2b83`, 8 Dec 00:01 UTC) | a pool host's deploy ends with one name resolved from each of its slots (#1258's dependency canary); before the merge, `scripts/test-fleet-contract.py` and `scripts/test-workers-eval.py` hold the DNS host's veth rule (#1259) |
 
 Rule: a reply states the minutes of each check it ran and what any failure caught. An escape gets a row and a narrow
 check, not a longer gate.

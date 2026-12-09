@@ -25,6 +25,7 @@ let
     n: [ "dns" ] ++ lib.optional (lib.elem "claude" (slotAgents n)) "model" ++ [ "github" ];
   probe = {
     description = "Probe each running pool slot's DNS, model proxy and GitHub proxy from inside it";
+    after = [ "dev-env-egress.service" ] ++ map (n: "container@${n}.service") slotNames;
     path = [ config.systemd.package ];
     serviceConfig = {
       Type = "oneshot";

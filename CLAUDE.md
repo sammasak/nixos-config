@@ -12,6 +12,7 @@ A NixOS + Home Manager configuration repository using **flake-parts**. Manages L
 # ── Verification: devenv tasks, also run by the git hooks. nixos:qa runs every gate; most
 #    gates also have their own nixos:* task, listed with descriptions in devenv.nix `tasks`. ──
 devenv tasks run nixos:qa           # every gate (= just check): lints, secrets-verify, the probe, flake check, then the tests; on asus the flake check and the four slowest tests run side by side
+devenv tasks run nixos:workers-eval-test  # scripts/test-workers-eval.py; run it only so (needs caddy, nft on PATH), never as bare python
 devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks, one output per nix process (a node's two deploy checks share one; a host's toplevel is evaluated inside its deploy-activate check): evaluates every output and builds every x86 check (incl. the QEMU tests; it, and so `just verify`, refuses on lenovo, which must not boot them) except one that would compile against CUDA off its own node, which is deferred to that node's gate and listed; evaluates the Pis (= just verify)
 # Hooks: the shims in .githooks/ (core.hooksPath) run prek on the checkout's .pre-commit-config.yaml,
 # which entering the devenv generates (.envrc does it on cd); without one, the main checkout's:
@@ -109,7 +110,8 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   while one runs its checks, drain and deploy-rs (a Pi's build on a cache miss included), up to DEPLOY_LOCK_WAIT s (default 1800; result=waited, or result=lock-timeout).
 #   Unattended: `coordinator-act deploy:host` on lenovo runs it for a host on an approved needs-live issue's `deploy-hosts:`
 #   line that the owner gave a thumbs-up (main as of that reaction, one deploy per host per issue; docs/rollout-coordinator.md),
-#   or, with sam.herdr.coordinatorWakeup.mayDeploy on (default off), the coordinator's own chat-order issue (main's head).
+#   or, with sam.herdr.coordinatorWakeup.mayDeploy on (default off), the coordinator's own chat-order issue (main's head), from the
+#   interactive session only (the wake-up session is refused).
 #   Daily: lenovo's user timer daily-deploy (14:00, modules/homelab/daily-deploy.nix, pkgs/daily-deploy; off with
 #   homelab.dailyDeploy.enable = false) deploys the head acer's scheduled gate last passed on (its deferred checks covered,
 #   scripts/deferred-checks.py), nothing on a red gate,
@@ -194,6 +196,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, acer `lukas`, msi-ms7758, asus-b460m | Claude OAuth token |
 | `claude/native-otlp-auth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | OTLP auth |
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
+| `claude/llm-gateway-pi-lane.yaml` | Personal + asus-b460m | the asus Pi lane's llm-gateway key (`pi-lane` in `homelab/llm-gateway.yaml`'s project keys) |
 | `claude/*.yaml` | Personal + lenovo, acer-swift, acer `lukas` | Pi's gateway key |
 
 Every acer-swift recipient except `native-otlp-auth.yaml`, `open-webui.yaml`, `llm-gateway.yaml`, `authentik.yaml` and `exec-pool-runner.yaml` also includes acer's own `lukas` user

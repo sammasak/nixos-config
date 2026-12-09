@@ -208,7 +208,9 @@ it off (`services.devEnvironments.alert` is the program they call).
 A session's last turn parked as `turn_end` (its final reply written, often a pull request open) over 15 minutes ago,
 for 5 minutes, with nothing unread in its inbox (no message, no `send --at` timer): `exec_pool_waiting_oldest_seconds{reason="turn_end"}`,
 which acer's queue renders per host and park reason, from the park's event. A shipped session is cancelled and a
-sent message re-queues it, so neither counts.
+sent message re-queues it, so neither counts; nor does a session the shipper has merged or finished (its
+`exec_pool_session_open_age_seconds` row has `ship="merged"` or `"done"`: PR merged, issue closed). The alert reads the
+per-session `exec_pool_session_reply_unread_seconds{host,task}` (same condition, one series per session) minus those.
 
 1. On acer, `exec-pool list --limit 200`: the sessions waiting on `turn_end` (the list is newest first).
 2. `exec-pool status ID` for each: its reply and pull request.
@@ -388,13 +390,15 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
 - Network: a veth pair, `10.233.<i>.1` host side and `10.233.<i>.2` inside,
   `i` hashed from the name (a collision fails eval); NAT for egress. DNS is
   the host's `resolv.conf` at start; the container waits up to 30 s for it to
-  carry a nameserver. A fleet guest instead resolves through the fleet's DNS
-  host (`services.devEnvironments.nameservers`, lenovo's AdGuard at its LAN
-  address): masqueraded on acer, msi and asus, and on lenovo itself straight
-  from the slot's veth, which lenovo's firewall admits on udp 53 alone
-  (`ve-+`, docs/adr/0091-dns-host-admits-its-guests.md).
+  carry a nameserver. The wait runs only while
+  `services.devEnvironments.nameservers` is empty; a fleet guest sets it, so it
+  skips the wait and resolves through the fleet's DNS host
+  (`services.devEnvironments.nameservers`, lenovo's AdGuard at its LAN
+  address). On acer, msi and asus the query is masqueraded. On lenovo itself it
+  comes straight from the slot's veth, which lenovo's firewall admits on udp 53
+  alone (`ve-+`, docs/adr/0091-dns-host-admits-its-guests.md).
   `services.devEnvironments.blockedNetworks` (the private
-  and link-local ranges on acer, msi and asus) drops forwarding from every
+  and link-local ranges on acer, msi, asus and lenovo) drops forwarding from every
   `ve-*` interface to those networks and new connections from a guest to the
   host itself, DNS and the fleet's store caches (port 5000) excepted: an
   environment reaches the internet, not the LAN, another environment or its

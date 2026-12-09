@@ -8,7 +8,7 @@ interface each fail evaluation), black-pi's inside-names probe covers exactly th
 rendered firewall admits it, each listener's service binds its port, no tracked file names a listener or ntfy by
 its evaluated address:port instead of its inside name <name>.<zone>:<port>, lenovo's sam.herdr.machines and jump
 hosts must be the runtime hosts of flake-modules/hosts.nix: one left out, one the table no longer has, and the table
-with asus-b460m removed each fail evaluation; a collector on a host without a fleet address fails too."""
+with asus-b460m removed each fail evaluation; a collector on a host without a fleet address fails too, and every host with a power window is a deploy.nodes attribute of its own name."""
 import importlib.util
 import os
 import pathlib
@@ -233,6 +233,8 @@ check(any("naked-pi has no address in sam.fleet.hosts" in m for m in F["collecto
       f"seeded: a collector on naked-pi, which has no fleet address, fails ({F['collectorOffFleet']})")
 
 runtime = ["acer-swift", "asus-b460m", "msi-ms7758"]
+check(P["windowed"] and set(P["windowed"]) <= set(P["deployNodes"]),
+      f"every sam.fleet host with a power window is a deploy.nodes attribute of the same name, as deploy-approved's window lookup needs ({P['windowed']}, {P['deployNodes']})")
 check(sorted(P["machines"]) == runtime and sorted(P["jumpHosts"].values()) == runtime,
       f"lenovo's machines and jump hosts are the runtime hosts ({P['machines']}, {P['jumpHosts']})")
 check(any("sam.herdr.machines targets acer-swift msi-ms7758, not the runtime hosts" in m for m in F["machineForgotten"]),

@@ -1,6 +1,7 @@
 """The developer-environment core (modules/workers/core.nix) rejects a wrong configuration at evaluation: each case is
 one small NixOS evaluation of only that module on a stub host. A valid host passes, and the agent's command line
-survives quotes, backslashes and newlines through the guest's login shell (fish and bash)."""
+survives quotes, backslashes and newlines through the guest's login shell (fish and bash).
+Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix, fish, bash, caddy, git, find, nft and unshare on PATH."""
 import atexit
 import fcntl
 import hashlib
@@ -24,6 +25,14 @@ from concurrent.futures import ThreadPoolExecutor
 from gate_probe import check, finish
 
 ROOT = os.getcwd()
+
+NEEDED_TOOLS = ("nix", "nix-store", "git", "find", "bash", "fish", "caddy", "nft", "unshare")
+
+
+def require_tools():
+    missing = [t for t in NEEDED_TOOLS if shutil.which(t) is None]
+    if missing:
+        sys.exit(f"test-workers-eval: not on PATH: {', '.join(missing)}; run `devenv tasks run nixos:workers-eval-test`")
 
 BASE = r"""
 { lib, pkgs, ... }: {
@@ -1054,6 +1063,25 @@ def check_reset_timeout():
           and ends == {"killed": (1, "start --no-block container@pool1.service"), "done": (0, None)},
           f"a reset that hangs on a holder fails after 10min and, past its stop, starts the container again; a reset that ends leaves it alone "
           f"({got.get('TimeoutStartSec') or out.stderr.strip()[-300:]}, {trap}, placed {placed}, {ends})")
+
+
+PROBE_ORDER = r"""
+let c = (builtins.getFlake (toString %(root)s)).nixosConfigurations.%(host)s.config; in {
+  after = c.systemd.services.exec-pool-slot-probe.after;
+  slots = c.homelab.execPool.slots;
+  egress = c.systemd.services ? dev-env-egress;
+}
+"""
+
+
+def check_probe_order():
+    """The slot probe never runs between an activation's stop and start of the egress proxy or a slot's container."""
+    for host in ("acer-swift", "lenovo"):
+        out = run_eval(PROBE_ORDER % {"root": json.dumps(ROOT), "host": host})
+        got = json.loads(out.stdout) if out.returncode == 0 else {}
+        want = ["dev-env-egress.service"] + [f"container@pool{n}.service" for n in range(1, got.get("slots", 0) + 1)]
+        check(got.get("egress") is True and got.get("slots", 0) > 0 and all(u in got.get("after", []) for u in want),
+              f"{host}: exec-pool-slot-probe is ordered after {want} ({got or out.stderr.strip()[-300:]})")
 
 
 def check_busy_agents():
@@ -2457,6 +2485,7 @@ def check_legacy_sessions():
 
 
 def main():
+    require_tools()
     # every evaluation below that is not expected to throw, in chunks of PREFETCH_CHUNK per process instead of one process
     # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
     prefetch([stub_expr(c, w) for c, w in [
@@ -2560,6 +2589,7 @@ def main():
     check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
     check_activation()
     check_reset_timeout()
+    check_probe_order()
     check_busy_agents()
     check_bounded()
     check_paused()
