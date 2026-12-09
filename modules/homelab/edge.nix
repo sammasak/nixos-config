@@ -5,6 +5,8 @@
 # herman is a static site from its Nix build.
 {
   config,
+  extendModules,
+  failedAssertions,
   lib,
   pkgs,
   ...
@@ -229,4 +231,27 @@ in
       message = "modules/homelab/edge.nix: ${toString insideServed} is in sam.fleet.zone, the inside names with no Authentik: the edge must not serve or certify one.";
     }
   ];
+
+  sam.checks.edge-inside-names =
+    pkgs.runCommand "edge-inside-names-check" { nativeBuildInputs = [ pkgs.python3 ]; }
+      ''
+        python3 -I ${./test-edge.py} ${
+          pkgs.writeText "edge-inside-names-facts.json" (
+            builtins.toJSON {
+              inherit (config.sam.fleet) zone;
+              failing = {
+                host = failedAssertions config;
+                edgeSite =
+                  failedAssertions
+                    (extendModules {
+                      modules = [
+                        { services.caddy.virtualHosts."loki.${config.sam.fleet.zone}".extraConfig = "respond 200"; }
+                      ];
+                    }).config;
+              };
+            }
+          )
+        }
+        touch $out
+      '';
 }
