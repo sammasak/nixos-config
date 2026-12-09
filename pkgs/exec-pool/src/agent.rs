@@ -521,6 +521,7 @@ pub fn turn_input(task: &TaskSpec, input: &str, turn: Turn) -> Result<String, Er
     })
 }
 
+/// The guest command that prints a transcript under `home` written in the last `minutes`, nothing if none.
 #[must_use]
 pub fn progress_probe(find: &str, home: &str, minutes: u32) -> Vec<String> {
     [

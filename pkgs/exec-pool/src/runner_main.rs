@@ -92,7 +92,8 @@ const RESET_STATUS: &str = "/run/dev-env-reset";
 /// Beside the manifest, the runner's: the transcript a session turn resumes, and the one its park keeps.
 const TRANSCRIPT_IN: &str = "transcript-in.jsonl";
 const TRANSCRIPT_OUT: &str = "transcript-out.jsonl";
-/// Times `timeoutSecs`, counted from before the prepare and resume steps, after which writes stop restarting the limit.
+/// Times `timeoutSecs` since before the prepare and resume steps, after which writes stop restarting the limit.
+/// [`PROGRESS_BOUND`] bounds a session turn's progress between idles; this bounds a one-shot, which never idles.
 const PROGRESS_CEILING: u32 = 4;
 /// How often a one-shot's transcript is probed for a write.
 const PROGRESS_PROBE_SECS: u64 = 30;
@@ -1228,6 +1229,7 @@ struct Guest {
     /// Where the agent step's streams go as well, as they come; none if the run's log could not be started.
     log: Option<Arc<turn_log::Writer>>,
     pulse: Arc<AtomicU64>,
+    bins: (String, String),
 }
 
 struct StepEnd {
@@ -1322,7 +1324,7 @@ impl Guest {
         log: Option<&Arc<turn_log::Writer>>,
         watch: &mut dyn FnMut() -> Watch,
     ) -> io::Result<StepEnd> {
-        let mut child: Child = Command::new("systemd-run")
+        let mut child: Child = Command::new(&self.bins.0)
             .args([
                 "-M",
                 &self.slot,
@@ -1389,7 +1391,7 @@ impl Guest {
             }
             if !stopped && (timed_out || cancelled || watched == Watch::Stop) {
                 stopped = true;
-                let _ = Command::new("systemctl")
+                let _ = Command::new(&self.bins.1)
                     .args(["-M", &self.slot, "stop", unit])
                     .status();
             }
@@ -1731,6 +1733,16 @@ impl Guest {
     /// end trimmed, when it exits 0.
     fn output(&self, unit: &str, argv: &[String], dir: (&Path, &File)) -> Result<String, String> {
         self.output_within(unit, argv, PREPARE_TIMEOUT, dir)
+    }
+
+    fn wrote(&self, find: &str, home: &str, limit: Duration, dir: (&Path, &File)) -> bool {
+        self.output_within(
+            "exec-pool-progress",
+            &agent::progress_probe(find, home, PROGRESS_MINUTES),
+            limit,
+            dir,
+        )
+        .is_ok_and(|o| !o.is_empty())
     }
 
     fn output_within(
@@ -3646,6 +3658,7 @@ fn begin(slot: &str) -> Result<Begun, String> {
             .ok()
             .map(Arc::new),
         pulse: Arc::new(AtomicU64::new(0)),
+        bins: ("systemd-run".to_owned(), "systemctl".to_owned()),
     };
     Ok(Begun {
         manifest,
@@ -3795,16 +3808,8 @@ fn exec(slot: &str) -> Result<(), String> {
         let find = std::env::var("EXEC_POOL_FIND").ok();
         let home = ws.home();
         let probe = || {
-            find.as_ref().is_some_and(|f| {
-                guest
-                    .output_within(
-                        "exec-pool-progress",
-                        &agent::progress_probe(f, &home, PROGRESS_MINUTES),
-                        PROGRESS_PROBE_LIMIT,
-                        (&dir, &err),
-                    )
-                    .is_ok_and(|o| !o.is_empty())
-            })
+            find.as_ref()
+                .is_some_and(|f| guest.wrote(f, &home, PROGRESS_PROBE_LIMIT, (&dir, &err)))
         };
         let ceiling = Instant::now().checked_add(timeout.saturating_mul(PROGRESS_CEILING));
         let mut writing = writes(
@@ -4536,11 +4541,53 @@ mod tests {
         assert_eq!(slow(), Watch::Busy, "the probe waits its interval");
     }
 
+    fn stub_guest(dir: &Path, run: &str, stop: &str) -> Guest {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).unwrap();
+        let put = |name: &str, body: &str| {
+            let path = dir.join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path.display().to_string()
+        };
+        Guest {
+            slot: "pool9".to_owned(),
+            user: "u".to_owned(),
+            cancel: (dir.join("cancel"), "c".to_owned(), "d".to_owned()),
+            env: Vec::new(),
+            log: None,
+            pulse: Arc::new(AtomicU64::new(0)),
+            bins: (put("run", run), put("stop", stop)),
+        }
+    }
+
     #[test]
-    fn the_progress_probe_is_bounded_well_under_a_prepare_step() {
-        assert!(PROGRESS_PROBE_LIMIT <= Duration::from_secs(QUICK_SECS));
-        assert!(PROGRESS_PROBE_LIMIT < PREPARE_TIMEOUT);
-        assert!(PROGRESS_PROBE_LIMIT < Duration::from_secs(PROGRESS_PROBE_SECS.saturating_mul(2)));
+    fn a_hung_progress_probe_is_cut_at_its_limit_and_read_as_no_progress() {
+        let dir = std::env::temp_dir().join(format!("exec-pool-probe-{}", std::process::id()));
+        let pid = dir.join("pid").display().to_string();
+        let guest = stub_guest(
+            &dir,
+            &format!("echo $$ > {pid}; exec sleep 30"),
+            &format!("kill $(cat {pid})"),
+        );
+        let err = File::create(dir.join("err")).unwrap();
+        let t = Instant::now();
+        let limit = Duration::from_secs(1);
+        assert!(!guest.wrote("find", "/h", limit, (&dir, &err)));
+        assert!(t.elapsed() >= limit, "not cut before its limit");
+        assert!(t.elapsed() < Duration::from_secs(20), "cut at the limit");
+        let guest = stub_guest(&dir, "echo /h/.claude/projects/p/s.jsonl", "true");
+        assert!(
+            guest.wrote("find", "/h", limit, (&dir, &err)),
+            "a write is progress"
+        );
+        let guest = stub_guest(&dir, "true", "true");
+        assert!(
+            !guest.wrote("find", "/h", limit, (&dir, &err)),
+            "nothing printed"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5085,7 +5132,6 @@ esac"#,
             counted.contains("exec_pool_prompts_unsubmitted_total{slot=\"pool9\"} 1\n"),
             "{counted}"
         );
-        // a state change since the first Enter is work started, even settled again
         let moved = format!(
             r#"if [ -e '{0}' ]; then printf '%s' '{{"result":{{"agents":[{{"pane_id":"w1:p1","agent_status":"done","state_change_seq":5}}]}}}}'; else : > '{0}'; {idle}; fi"#,
             dir.join("listed").display()
@@ -5213,7 +5259,6 @@ esac"#,
             }))
             .unwrap()
         };
-        // the session's start needs a slot seen offering claude
         assert!(store.claim(&slot, 60).unwrap().is_none());
         store
             .start_session(&task("claude", "ignored", "slot"), 0)
@@ -5257,7 +5302,6 @@ esac"#,
             .unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(pg.status(&waiting.id), "waiting");
-        // the slot's own turn, a one-shot task, runs while the timer comes due
         store.submit(&task("none", "t-1", "none")).unwrap();
         let claim = store.claim(&slot, 60).unwrap().unwrap();
         start(&mut store, &claim.attempt.id, claim.attempt.lease_epoch);
