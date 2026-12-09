@@ -3953,7 +3953,9 @@ fn exec(slot: &str) -> Result<(), String> {
         d.close(&manifest, &guest, &note, &mut result);
     }
     if let Some(e) = &refused {
-        result.failed_step.get_or_insert_with(|| format!("refused: {e}"));
+        result
+            .failed_step
+            .get_or_insert_with(|| format!("refused: {e}"));
     }
     if result.stage == Stage::Prepare {
         result.prepare_ms = ms(t);
@@ -5552,7 +5554,8 @@ esac"#,
             serde_json::from_value(json!({
                 "schema_version": 1, "id": id, "idempotency_key": format!("key-{id}"),
                 "source": { "repo": "https://github.com/sammasak/nixos-config.git", "rev": "6266701" },
-                "command": { "agent": agent, "argv": ["go"], "workdir": "pkgs/exec-pool" },
+                "command": { "agent": agent, "argv": ["go"], "workdir": "pkgs/exec-pool",
+                             "check": (agent == "pi").then(|| json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 })) },
                 "capabilities": [], "resource_class": "small", "credential_class": "slot",
                 "retry": { "max_attempts": 1 }
             }))

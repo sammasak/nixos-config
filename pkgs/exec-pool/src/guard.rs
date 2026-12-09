@@ -17,6 +17,12 @@ impl Guard {
 
 #[must_use]
 pub fn matches(pattern: &str, path: &str) -> bool {
+    if let Some(inner) = pattern.strip_prefix("**/") {
+        return matches(inner, path)
+            || path
+                .split_once('/')
+                .is_some_and(|(_, rest)| matches(pattern, rest));
+    }
     if let Some(dir) = pattern.strip_suffix('/') {
         return path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
     }
@@ -115,6 +121,47 @@ mod tests {
         assert!(!matches(".github/", ".githubx/a"));
         assert!(matches("devenv.nix", "devenv.nix"));
         assert!(!matches("devenv.nix", "sub/devenv.nix"));
+    }
+
+    #[test]
+    fn any_depth_patterns_match_at_every_level() {
+        assert!(matches("**/CLAUDE.md", "CLAUDE.md"));
+        assert!(matches("**/CLAUDE.md", "a/b/CLAUDE.md"));
+        assert!(!matches("**/CLAUDE.md", "a/XCLAUDE.md"));
+        assert!(matches("**/.claude/", "x/.claude/settings.json"));
+        assert!(matches("**/.claude/", ".claude/a"));
+        assert!(!matches("**/.claude/", "x/.claudex/a"));
+    }
+
+    #[test]
+    fn the_default_list_guards_scripts_the_flake_and_the_guard_itself() {
+        let default = Guard(
+            [
+                "scripts/",
+                "flake.nix",
+                ".envrc",
+                "**/CLAUDE.md",
+                "**/.claude/",
+                "pkgs/exec-pool/",
+                "modules/homelab/exec-pool-options.nix",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        );
+        for path in [
+            "scripts/lane-checks/x.py",
+            "scripts/gate-probe.nix",
+            "scripts/glue-ratchet.allow",
+            "flake.nix",
+            ".envrc",
+            "docs/CLAUDE.md",
+            "a/.claude/x",
+            "pkgs/exec-pool/src/guard.rs",
+            "modules/homelab/exec-pool-options.nix",
+        ] {
+            assert!(refusal(&f(&[path]), &default, &[]).is_some(), "{path}");
+        }
+        assert!(refusal(&f(&["src/lib.txt"]), &default, &[]).is_none());
     }
 
     #[test]

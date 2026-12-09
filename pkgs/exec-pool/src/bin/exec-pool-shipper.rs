@@ -1091,6 +1091,8 @@ impl<'a, G: GitHub, C: GitHubReads> Shipper<'a, G, C> {
         "review".clone_into(&mut spec.id);
         head.clone_into(&mut spec.source.rev);
         spec.command.agent = Agent::Claude;
+        spec.command.check = None;
+        spec.command.allowed_files.clear();
         spec.command.argv = vec![prompt, self.cfg.review_model.clone()];
         spec.capabilities = BTreeSet::from(["review".to_owned()]);
         Ok(spec)

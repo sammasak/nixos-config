@@ -478,12 +478,14 @@ fn a_patch_touching_the_glue_ratchet_allow_file_is_refused_before_any_hand_off_s
     assert!(why.contains("allowed list"), "{why}");
 
     let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
-    let failed = agent::HandOffFailure::Guarded(
-        exec_pool::guard::refusal(&bad, &guard, allowed).unwrap(),
-    );
+    let failed =
+        agent::HandOffFailure::Guarded(exec_pool::guard::refusal(&bad, &guard, allowed).unwrap());
     let settled = agent::settled_offload(
         check,
-        &format!("{}\n", json!({ "status": "passed", "rounds": 1, "patch": patch })),
+        &format!(
+            "{}\n",
+            json!({ "status": "passed", "rounds": 1, "patch": patch })
+        ),
         false,
         (agent::RunEnd::Exit(Some(1)), Some(&failed)),
     );

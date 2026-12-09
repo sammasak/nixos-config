@@ -125,7 +125,9 @@ in
     piGuardPaths = mkOption {
       type = types.listOf types.str;
       default = [
-        "scripts/*.allow"
+        "scripts/"
+        "flake.nix"
+        ".envrc"
         "comment-ban-baseline.json"
         ".pre-commit-config.yaml"
         ".githooks/"
@@ -139,13 +141,14 @@ in
         "Justfile"
         "flake.lock"
         "docs/adr/"
-        "CLAUDE.md"
-        ".claude/"
+        "**/CLAUDE.md"
+        "**/.claude/"
         ".sops.yaml"
-        "scripts/*.sh"
-        "scripts/*.py"
+        "pkgs/exec-pool/"
+        "modules/homelab/exec-pool-options.nix"
       ];
-      description = "Paths a `pi` task's patch may never touch (a path, a `dir/` or a `*` glob over one level): the ratchet allow files, hook and gate config, CI and secrets. A patch that does is refused by the runner and the task settles needs_review with the work kept in its slot, nothing committed or pushed. A task's own `allowed_files` narrows it further.";
+
+      description = "Paths a `pi` task's patch may never touch (a path, a `dir/`, a `*` glob over one level, or `**/` before either to match at any depth): the ratchet allow files, hook and gate config, CI and secrets. A patch that does is refused by the runner and the task settles needs_review with the work kept in its slot, nothing committed or pushed. A task's own `allowed_files` narrows it further.";
     };
     modelless = mkOption {
       type = types.bool;
@@ -273,6 +276,10 @@ in
   };
 
   config.assertions = [
+    {
+      assertion = cfg.piGuardPaths != [ ];
+      message = "homelab.execPool.piGuardPaths: an empty list would leave a pi patch unguarded.";
+    }
     {
       assertion = cfg.enable || cfg.roles == [ ];
       message = "homelab.execPool.roles: set, but the pool is not enabled.";

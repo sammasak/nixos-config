@@ -3068,7 +3068,8 @@ mod spec_tests {
             "retry": { "max_attempts": 1 }
         });
         assert!(read_spec("a1", v.clone()).is_none());
-        v["command"]["check"] = serde_json::json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 });
+        v["command"]["check"] =
+            serde_json::json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 });
         assert!(read_spec("a1", v).is_some());
     }
 

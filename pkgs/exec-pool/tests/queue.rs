@@ -740,6 +740,7 @@ fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_4_days_offers() {
         let mut t = agent_task();
         t["idempotency_key"] = json!(key);
         t["command"]["agent"] = json!("pi");
+        t["command"]["argv"] = json!([ARGV_MARKER]);
         t["command"]["check"] = json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 });
         serde_json::from_value::<TaskSpec>(t).unwrap()
     };
@@ -766,11 +767,11 @@ fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_4_days_offers() {
     assert!(owner.claim(&both, 60).unwrap().is_none());
     s.submit_task(&pi("cli:pi"), 0).unwrap();
     pg.sql()
-        .batch_execute("UPDATE slots SET seen_at = now() - interval '60 hours'")
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '60 hours'; UPDATE slots SET reads_check = true")
         .unwrap();
     s.submit_task(&pi("cli:pi-weekend"), 0).unwrap();
     pg.sql()
-        .batch_execute("UPDATE slots SET seen_at = now() - interval '97 hours'")
+        .batch_execute("UPDATE slots SET seen_at = now() - interval '97 hours'; UPDATE slots SET reads_check = true")
         .unwrap();
     let (_, message) = refusal(&mut s, &pi("cli:stale"));
     assert!(message.contains("offered: nothing"), "{message}");
@@ -3553,7 +3554,8 @@ fn a_one_shot_or_settled_task_takes_no_message() {
         s.start_session(&pi, 0),
         Err(QueueError::Contract(exec_pool::Error::PiNeedsCheck))
     ));
-    pi.command.check = serde_json::from_value(json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 })).unwrap();
+    pi.command.check =
+        serde_json::from_value(json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 })).unwrap();
     assert!(matches!(s.start_session(&pi, 0), Err(QueueError::Db { code, .. }) if code == "22023"));
     s.cancel(&codex_id).unwrap();
     let one_shot: TaskSpec = serde_json::from_value(agent_task()).unwrap();
@@ -7114,11 +7116,6 @@ fn a_check_waits_for_every_runner_seen_to_read_one() {
         Err(QueueError::Unoffered(m)) => assert!(m.contains("msi-ms7758/pool9"), "{m}"),
         other => panic!("a runner that cannot read a check is still seen: {other:?}"),
     }
-    let mut plain = later.clone();
-    plain["command"].as_object_mut().unwrap().remove("check");
-    plain["idempotency_key"] = json!("cli:plain");
-    s.submit_task(&serde_json::from_value(plain).unwrap(), 0)
-        .unwrap();
     pg.sql()
         .batch_execute("UPDATE slots SET seen_at = now() - interval '31 days' WHERE id = 'pool9'")
         .unwrap();
