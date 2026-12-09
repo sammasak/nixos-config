@@ -11,6 +11,9 @@
     queueListener = "exec-pool-db";
     monitoring = true;
     ownRefsOnly = true;
-    slot.privateUsers = true;
+    slot = {
+      privateUsers = true;
+      nixExtraJobs = 1;
+    };
   };
 }
