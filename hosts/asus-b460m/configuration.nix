@@ -171,10 +171,6 @@ in
   };
 
   sam = {
-    buildBudget = {
-      ollamaMiB = if config.homelab.paddock.enable then 6144 else 8192;
-      reservedMiB = if config.homelab.paddock.enable then 19456 else 0;
-    };
     profile = {
       username = "lukas";
       hostname = "asus-b460m";

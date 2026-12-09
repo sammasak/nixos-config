@@ -90,8 +90,6 @@ let
     };
     acer-swift = {
       address = "192.168.10.110";
-      cpuThreads = 8;
-      ramMiB = 15974;
       storeCacheKey = "acer-swift-store-1:iDCzz1UQib6s9pZ818Evy6d8naQ+4jaI6YYZmlGsz5A=";
       quiet = {
         driver = "intel_pstate";
@@ -101,8 +99,6 @@ let
     # dual-boot towers, often off or in Windows; both power off nights and weekends (power-schedule.nix)
     msi-ms7758 = {
       address = "192.168.10.235";
-      cpuThreads = 8;
-      ramMiB = 15900;
       sleeps = true;
       storeCacheKey = "msi-ms7758-store-1:xIr/Ee7u3rhCm4bhycovNFbfA2UAB6OITroVVWmv7wQ=";
       power = {
@@ -114,8 +110,6 @@ let
     };
     asus-b460m = {
       address = "192.168.10.113";
-      cpuThreads = 10;
-      ramMiB = 32000;
       sleeps = true;
       storeCacheKey = "asus-b460m-store-1:UkdmV23WWg1N85R4uTEl0JHp5MB6Inx36T+08F/cpdg=";
       gpu = "nvidia";
@@ -132,6 +126,7 @@ let
     black-pi = {
       address = "192.168.10.137";
       storeCacheCaller = true;
+      prebuilt = true;
       extraAddresses = [ "192.168.10.136" ];
     };
   };
@@ -190,16 +185,6 @@ in
                   type = types.listOf ipv4;
                   description = "Other LAN addresses the host can send from (another NIC), for a source-scoped rule.";
                   default = [ ];
-                };
-                cpuThreads = mkOption {
-                  type = types.nullOr types.ints.positive;
-                  default = null;
-                  description = "The host's logical CPUs (nproc); the runtime-host role derives its nix daemon's jobs from it (modules/roles/runtime-host.nix). null: not stated.";
-                };
-                ramMiB = mkOption {
-                  type = types.nullOr types.ints.positive;
-                  default = null;
-                  description = "The host's MemTotal in MiB, rounded down; the runtime-host role derives its nix daemon's memory limits from it. null: not stated.";
                 };
                 sleeps = mkOption {
                   type = types.bool;
@@ -269,6 +254,11 @@ in
                   type = types.bool;
                   default = false;
                   description = "The host substitutes from the awake store caches and trusts their keys without serving one (modules/core/store-cache.nix); the awake caches admit it on their store-cache listeners (docs/adr/0085-store-cache-callers.md). A host with a storeCacheKey is a caller already.";
+                };
+                prebuilt = mkOption {
+                  type = types.bool;
+                  default = false;
+                  description = "The daily deploy runs `just prebuild` for the host first: aarch64Builder builds its deploy closure and store-upload hands it to storeUploadReceiver, whose cache it substitutes from (modules/homelab/daily-deploy.nix). The host must be aarch64-linux and a storeCacheCaller (asserted in modules/core/store-upload.nix).";
                 };
                 sunshine = mkOption {
                   type = types.nullOr types.port;
@@ -351,6 +341,10 @@ in
         storeUploadReceiver = mkOption {
           type = hostName fleet.config;
           description = "networking.hostName of the host that takes the sleeping store caches' builds (modules/core/store-upload.nix): it pulls them from their caches, so it is a sleeping cache's one caller. It serves a store cache itself and does not sleep.";
+        };
+        aarch64Builder = mkOption {
+          type = hostName fleet.config;
+          description = "networking.hostName of the host that builds the prebuilt hosts' aarch64 closures under binfmt emulation (`just prebuild`); it must emulate aarch64-linux and hand its builds to storeUploadReceiver (asserted in modules/core/store-upload.nix).";
         };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
@@ -562,6 +556,7 @@ in
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
     storeUploadReceiver = "acer-swift";
+    aarch64Builder = "msi-ms7758";
     inherit ntfy;
     listeners = {
       inherit loki;

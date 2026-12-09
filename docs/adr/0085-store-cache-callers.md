@@ -26,3 +26,6 @@ host, reaches no cache. A guest reaches a cache through its host's NAT, so it is
 black-pi now trusts paths signed by acer-swift-store-1 and lenovo-21CB001PMX-store-1: any path either host holds,
 including what msi and asus uploaded and what a guest built there. Its nix.conf gains two plain-HTTP substituters, so
 the transport adds no integrity beyond those signatures. Every client-only host added later takes the same trust.
+With `just prebuild` (sam.fleet `prebuilt`, #1316), black-pi's system closure is by design code that msi builds and
+acer re-signs, so a compromised msi reaches black-pi's root through acer's signature, as it did through the unsigned
+copy that prebuild replaced.

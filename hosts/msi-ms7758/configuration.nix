@@ -22,6 +22,8 @@
     sam.gaming.streaming = false;
   };
 
+  nix.settings.max-jobs = 3;
+
   # 15.9 GiB RAM, ~2.8G of it the host's own: a 10G pool reserves 2G each for at most 5, 3 recommended
   # (docs/nspawn-workers.md, Sizing). No ghHostsFile: msi's lukas has no gh login (git push works over the SSH key).
   services.devEnvironments = {
@@ -37,7 +39,6 @@
   };
 
   sam = {
-    buildBudget.ollamaMiB = 8192;
     profile = {
       username = "lukas";
       hostname = "msi-ms7758";

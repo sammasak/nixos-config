@@ -189,6 +189,24 @@ let
 in
 {
   config = lib.mkMerge [
+    {
+      assertions = [
+        {
+          assertion =
+            host == config.sam.fleet.aarch64Builder
+            -> (lib.elem "aarch64-linux" config.boot.binfmt.emulatedSystems && (uploader || receiving));
+          message = "modules/core/store-upload.nix: ${host} is sam.fleet.aarch64Builder, so it must emulate aarch64-linux (boot.binfmt.emulatedSystems) and hand its builds to ${receiver} (a store cache that sleeps, or the receiver).";
+        }
+        {
+          assertion =
+            (hosts.${host}.prebuilt or false)
+            -> (
+              config.nixpkgs.hostPlatform.system == "aarch64-linux" && (hosts.${host}.storeCacheCaller or false)
+            );
+          message = "modules/core/store-upload.nix: ${host} is sam.fleet prebuilt, so it must be aarch64-linux and a storeCacheCaller: its closure comes from ${receiver}'s cache.";
+        }
+      ];
+    }
     (lib.mkIf (uploader || receiving) {
       nix.settings.post-build-hook = hook;
     })

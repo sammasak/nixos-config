@@ -164,19 +164,21 @@ checks HOST:
 
 # An aarch64 node (black-pi) builds its own closure on deploy, hours on a cache miss. This builds the node's deploy
 # profile (the toplevel and deploy-rs's activation, its patched deploy-rs included) and its system.checks on
-# msi-ms7758 instead (aarch64 under binfmt emulation, hosts/msi-ms7758/configuration.nix), under msi's heavy-work lock,
-# and copies them to HOST as the naked-pi step does: through the deploy user's sudo on HOST with --no-check-sigs, so
-# HOST takes unverified whatever msi's store holds for that closure. No key is added to HOST's trust, but this widens
-# it: msi substitutes only from HOST's own substituters for the build (not acer's or lenovo's cache), yet a path
-# already valid on msi is used as it is, wherever it came from. What HOST's substituters hold is fetched there rather
-# than through lenovo. `just deploy HOST` then finds it valid and builds nothing. Run from lenovo, then deploy at once:
-# the copied paths are not rooted on HOST until the deploy does. Like deploy, it refuses a dirty tree or a HEAD not on
-# origin/main (DEPLOY_UNGATED=1 breaks glass), and its evaluations wait for $XDG_RUNTIME_DIR/deploy.lock (two do not
-# fit lenovo's memory), freed for the build. msi is only reached, never woken: off or unreachable (outside its
-# Mon-Fri ~08:30-21:00 window) refuses, and so does less than PREBUILD_MIN_WINDOW seconds (default 3600) before its
-# scheduled poweroff, which ends a build regardless of the lock; `just deploy HOST` builds on HOST as before.
-# Refuses an x86 HOST.
-[doc("Build aarch64 HOST's deploy closure on msi-ms7758 (heavy lock, never woken) and copy it to HOST before its deploy")]
+# sam.fleet.aarch64Builder (msi-ms7758) instead (aarch64 under binfmt emulation, asserted in
+# modules/core/store-upload.nix), under its heavy-work lock,
+# substituting from HOST's own substituters, and waits until sam.fleet.storeUploadReceiver's store cache holds every
+# output: msi's post-build-hook queues what it builds and store-upload hands it there (modules/core/store-upload.nix).
+# HOST substitutes from that cache with its key (sam.fleet storeCacheCaller, modules/core/store-cache.nix), so
+# `just deploy HOST` then downloads the closure signed by the receiver and builds nothing; nothing is copied to HOST
+# and no key is added to its trust. An output msi already held is not built, so not queued again: one the receiver no
+# longer keeps (store-upload's retention) fails the wait, and the deploy builds it on HOST. Run from lenovo. Like
+# deploy, it refuses a dirty tree or a HEAD not on origin/main (DEPLOY_UNGATED=1 breaks glass), and its evaluations
+# wait for $XDG_RUNTIME_DIR/deploy.lock (two do not fit lenovo's memory), freed for the build. msi is only reached,
+# never woken: off or unreachable (outside its Mon-Fri ~08:30-21:00 window) refuses, and so does less than
+# PREBUILD_MIN_WINDOW seconds (default 3600) before its scheduled poweroff, which ends a build regardless of the lock;
+# `just deploy HOST` builds on HOST as before. The wait is PREBUILD_UPLOAD_WAIT seconds (default 1800). Refuses an
+# x86 HOST, and one that does not substitute from the receiver's cache.
+[doc("Build aarch64 HOST's deploy closure on msi-ms7758 (heavy lock, never woken) and wait until the upload receiver's store cache serves it")]
 prebuild HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
     if [ -n "$(git status --porcelain --untracked-files=no)" ]; then ungated="uncommitted changes"; \
@@ -184,16 +186,18 @@ prebuild HOST:
       else ungated=""; fi; \
       if [ -n "$ungated" ] && [ "${DEPLOY_UNGATED:-}" != 1 ]; then \
         echo "prebuild: refused, $ungated: \`just deploy {{HOST}}\` would refuse this tree too; DEPLOY_UNGATED=1 to break glass" >&2; exit 1; fi
-    exec </dev/null; builder=msi-ms7758; \
+    exec </dev/null; \
       shared=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deploy.lock; exec {all}<>"$shared"; \
       flock -w "${DEPLOY_LOCK_WAIT:-1800}" "$all" || { echo "prebuild: gave up waiting for the deploy of $(cat "$shared")" >&2; exit 1; }; \
       echo "prebuild {{HOST}}, pid $$, since $(date +%T)" >"$shared"; \
       plan=$({{nixwork}} nix eval --json .#nixosConfigurations.{{HOST}}.config --apply \
-        'c: { system = c.nixpkgs.hostPlatform.system; subs = c.nix.settings.substituters; checks = map (k: k.drvPath) c.system.checks; }'); \
+        'c: { system = c.nixpkgs.hostPlatform.system; subs = c.nix.settings.substituters; checks = map (k: k.drvPath) c.system.checks; receiver = c.sam.fleet.storeUploadReceiver; cache = c.sam.fleet.listeners."store-cache-${c.sam.fleet.storeUploadReceiver}".url; builder = c.sam.fleet.aarch64Builder; }'); \
       profile=$({{nixwork}} nix eval --raw .#deploy.nodes.{{HOST}}.profiles.system.path.drvPath); \
-      to=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); from=$(nix eval --raw .#deploy.nodes.$builder.hostname); \
+      builder=$(jq -r .builder <<<"$plan"); from=$(nix eval --raw ".#deploy.nodes.$builder.hostname"); \
       exec {all}>&-; \
       [ "$(jq -r .system <<<"$plan")" = aarch64-linux ] || { echo "prebuild: {{HOST}} is $(jq -r .system <<<"$plan"), not aarch64-linux: it builds where its deploy builds" >&2; exit 1; }; \
+      receiver=$(jq -r .receiver <<<"$plan"); cache=$(jq -r .cache <<<"$plan"); \
+      jq -e --arg c "$cache" '.subs | index($c)' <<<"$plan" >/dev/null || { echo "prebuild: {{HOST}} does not substitute from $receiver's store cache $cache (sam.fleet storeCacheCaller): a prebuild would not reach it" >&2; exit 1; }; \
       sshc=(ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10); \
       on() { timeout --foreground "$1" "${sshc[@]}" "deploy@$from" "$(printf '%q ' "${@:2}")"; }; \
       on 60 test -e /proc/sys/fs/binfmt_misc/aarch64-linux || { echo "prebuild: $builder is off, unreachable or cannot run aarch64-linux (not woken; its window is Mon-Fri ~08:30-21:00): \`just deploy {{HOST}}\` builds on {{HOST}}" >&2; exit 1; }; \
@@ -201,7 +205,6 @@ prebuild HOST:
       at=""; [ -z "$off" ] || at=$(date -d "$off" +%s 2>/dev/null) || at=""; \
       if [[ $at =~ ^[0-9]+$ ]] && left=$((at - $(date +%s))) && [ "$left" -lt "${PREBUILD_MIN_WINDOW:-3600}" ]; then \
         echo "prebuild: $builder powers off at $off, in $((left / 60)) min, and the poweroff ends a build; \`just deploy {{HOST}}\` builds on {{HOST}}" >&2; exit 1; fi; \
-      timeout --foreground 60 "${sshc[@]}" "deploy@$to" true || { echo "prebuild: {{HOST}} ($to) is unreachable; nothing built" >&2; exit 1; }; \
       mapfile -t drvs < <(printf '%s\n' "$profile"; jq -r '.checks[]' <<<"$plan"); \
       export NIX_SSHOPTS="-o StrictHostKeyChecking=yes -o ConnectTimeout=10"; \
       nix copy --derivation --to "ssh-ng://deploy@$from" "${drvs[@]}"; \
@@ -210,9 +213,15 @@ prebuild HOST:
         --option substituters "$(jq -r '.subs | join(" ")' <<<"$plan")" "${drvs[@]/%/^*}") \
         || { echo "prebuild: the build on $builder failed (exit $?), or $builder powered off at the end of its window; \`just deploy {{HOST}}\` still builds on {{HOST}}" >&2; exit 1; }; \
       mapfile -t outs <<<"$built"; \
-      nix copy --substitute-on-destination --no-check-sigs --from "ssh-ng://deploy@$from" \
-        --to "ssh://deploy@$to?remote-program=sudo%20nix-store" "${outs[@]}"; \
-      echo "prebuild: {{HOST}} holds its deploy profile $profile; run \`just deploy {{HOST}}\` now" >&2
+      echo "prebuild: waiting for $builder's store-upload to hand the ${#outs[@]} output(s) to $receiver's cache $cache" >&2; \
+      deadline=$(($(date +%s) + ${PREBUILD_UPLOAD_WAIT:-1800})); \
+      while :; do missing=(); \
+        for o in "${outs[@]}"; do n=${o#/nix/store/}; \
+          curl -sf -o /dev/null --connect-timeout 10 --max-time 30 "$cache/${n%%-*}.narinfo" || missing+=("$o"); done; \
+        [ ${#missing[@]} -gt 0 ] || break; \
+        [ "$(date +%s)" -lt "$deadline" ] || { echo "prebuild: after ${PREBUILD_UPLOAD_WAIT:-1800} s $receiver's cache still lacks ${missing[*]} (msi: journalctl -u store-upload; an output msi held before is not queued again): \`just deploy {{HOST}}\` builds what it lacks on {{HOST}}" >&2; exit 1; }; \
+        sleep "${PREBUILD_UPLOAD_POLL:-15}"; done; \
+      echo "prebuild: $receiver's cache serves {{HOST}}'s deploy profile $profile; run \`just deploy {{HOST}}\` now" >&2
 
 # Boot the runtime-host role in QEMU (tests/runtime-host-role-vm.nix); BREAK=1
 # runs the copy with Home Manager's activation broken, which must fail. The plain
