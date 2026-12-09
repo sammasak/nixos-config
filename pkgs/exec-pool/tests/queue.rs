@@ -3382,6 +3382,43 @@ fn a_one_shot_run_drained_while_preparing_runs_again_one_drained_mid_run_goes_to
 }
 
 #[test]
+fn a_one_shot_cut_mid_run_with_its_work_kept_requeues_within_max_attempts() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let tries = |a: &str| -> i32 {
+        pg.sql()
+            .query_one("SELECT tries FROM attempts WHERE id = $1", &[&a])
+            .unwrap()
+            .get(0)
+    };
+    let cut = |owner: &mut Store, a: &str, settle: Settle| {
+        let epoch = owner
+            .claim(&slot("s0"), 60)
+            .unwrap()
+            .unwrap()
+            .attempt
+            .lease_epoch;
+        for kind in [Kind::Start, Kind::Checkpoint, Kind::Settle(settle)] {
+            owner.apply(a, &ev(epoch, kind), None).unwrap();
+        }
+    };
+    let a = submit(&mut owner, &task("t-1", 1));
+    cut(&mut owner, &a, Settle::Drained);
+    assert_eq!((status(&pg, &a).0.as_str(), tries(&a)), ("queued", 0));
+    cut(&mut owner, &a, Settle::Queued);
+    assert_eq!(
+        (status(&pg, &a).0.as_str(), tries(&a)),
+        ("failed", 1),
+        "a limit cut spends its try: none left"
+    );
+    let b = submit(&mut owner, &task("t-2", 2));
+    cut(&mut owner, &b, Settle::Queued);
+    assert_eq!((status(&pg, &b).0.as_str(), tries(&b)), ("queued", 1));
+    let again = owner.claim(&slot("s1"), 60).unwrap().unwrap();
+    assert_eq!(again.attempt.tries, 2, "the next attempt is the second");
+}
+
+#[test]
 fn a_preempted_turn_continues_at_once() {
     let pg = Pg::new();
     let mut owner = pg.migrated();
