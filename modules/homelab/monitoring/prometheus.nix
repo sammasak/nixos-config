@@ -128,6 +128,14 @@ in
         scrape_timeout = "8s";
         static_configs = hostTargets "nvidia-gpu" hosts;
       }
+      {
+        job_name = "store-cache";
+        static_configs = hostTargets "store-cache" (
+          lib.filterAttrs (
+            n: _: listeners ? "store-cache-${n}" && lib.elem me listeners."store-cache-${n}".from
+          ) hosts
+        );
+      }
       (static "prometheus" [ (at cfg.port) ])
       (static "alertmanager" [ (at cfg.alertmanager.port) ])
       (static "grafana" [ (at config.services.grafana.settings.server.http_port) ])
