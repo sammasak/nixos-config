@@ -707,7 +707,7 @@ let
       nix.extraJobs = mkOption {
         type = types.ints.unsigned;
         default = 0;
-        description = "A static raise of the guest's Nix max-jobs above the host's, each job with the same cores. It reserves nothing and observes nothing: the extra builds run whether or not a sibling is idle, bounded by the pool's unreserved memory (an assertion: the instances' extraJobs x nixJobPeak must fit pool.memory minus their memory.reserved) and, under contention, by cpu.reserved's CPUWeight. Borrowing only what siblings leave idle is a later slice of #1316. 0: the host's max-jobs alone.";
+        description = "A static raise of the guest's Nix max-jobs above the host's, each job with the same cores. It reserves nothing and observes nothing: the extra builds run whether or not a sibling is idle, and under contention cpu.reserved's CPUWeight arbitrates the cores. The evaluation check on the declared value (the instances' extraJobs x nixJobPeak must fit pool.memory minus their memory.reserved) is a sanity guard, not an OOM bound: memory.reserved is only MemoryMin and MemoryLow, a floor the instance's first jobs and daemon already use, and nothing caps a job, an instance or the guests (no MemoryHigh, the pool's slice has no oomd on a pool host, guest oomd is off), so a failure is a kernel cgroup kill at pool.memory. A per-instance ceiling and borrowing only what siblings leave idle are later slices of #1316. 0: the host's max-jobs alone.";
       };
       sessionDock = mkOption {
         type = types.bool;
@@ -921,9 +921,8 @@ in
     nixJobPeak = mkOption {
       type = size;
       default = "512M";
-      description = "The peak memory assumed for one build job above an instance's floor, which sizes the nix.extraJobs bound. One gcc -O2 compile of the 9.5 MB sqlite3.c amalgamation peaked at 321 MiB on msi-ms7758 (systemd-run, 48 s); 512M is that with a margin. Heavier jobs (rustc, a final link, an evaluation) belong to the floor that memory.reserved protects, not to the extra.";
+      description = "The peak memory assumed for one extra build job, which sizes the sanity guard on nix.extraJobs (a guard on the declared value, not an OOM bound). One gcc -O2 compile of the 9.5 MB sqlite3.c amalgamation peaked at 321 MiB on msi-ms7758 (systemd-run, 48 s); 512M is that with a margin. Heavier jobs (rustc, a final link, an evaluation, several GiB) are not covered: nothing caps them below pool.memory.";
     };
-
     pool.memory = mkOption {
       type = size;
       description = "MemoryMax of the environments' slice, the only ceiling: every instance's reserve fits in it, swap is capped at a quarter of it. The host must have both free: the swap is zram, held in RAM.";
@@ -1291,16 +1290,16 @@ in
             message = "${p}.retired: ${lib.concatStringsSep ", " bothRetired} is also declared in instances.";
           }
           {
+            assertion = reservedMem <= cfg.pool.memory;
+            message = "${p}.instances: their memory.reserved adds up to ${showSize reservedMem}, more than pool.memory ${showSize cfg.pool.memory}.";
+          }
+          {
             assertion = extraJobs * cfg.nixJobPeak <= cfg.pool.memory - reservedMem;
             message = "${p}.instances: their nix.extraJobs add up to ${toString extraJobs}, which at nixJobPeak ${showSize cfg.nixJobPeak} need ${
               showSize (extraJobs * cfg.nixJobPeak)
             }, more than the ${
               showSize (cfg.pool.memory - reservedMem)
-            } of pool.memory (${showSize cfg.pool.memory}) their memory.reserved leaves unreserved; lower the extra jobs, or give the pool memory.";
-          }
-          {
-            assertion = reservedMem <= cfg.pool.memory;
-            message = "${p}.instances: their memory.reserved adds up to ${showSize reservedMem}, more than pool.memory ${showSize cfg.pool.memory}.";
+            } of pool.memory (${showSize cfg.pool.memory}) their memory.reserved leaves unreserved; lower the extra jobs, or give the pool memory (this is a sanity guard on the declared value: a heavy job above nixJobPeak is covered by nothing short of the pool's own limit).";
           }
           {
             assertion = lib.allUnique (map (w: w.index) instances);
