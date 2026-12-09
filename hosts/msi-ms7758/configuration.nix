@@ -37,6 +37,7 @@
   };
 
   sam = {
+    buildBudget.ollamaMiB = 8192;
     profile = {
       username = "lukas";
       hostname = "msi-ms7758";

@@ -51,8 +51,10 @@ the host's `services.devEnvironments.pool.memory` (protecting the host and its s
 own and the pool no `MemoryHigh`: the only limit is the pool's `MemoryMax`,
 with the pool's swap (zram) capped at a quarter of it, so one gate alone uses what
 its neighbours leave idle, down to their reserves (`MemoryMin`). nix builds
-run in the host's daemon, outside the pool; acer, msi and asus bound that daemon
-(2 jobs of 2 cores, `MemoryHigh` 4G, `MemoryMax` 6G), so a build
+run in the host's daemon, outside the pool; the runtime-host role derives that daemon's bound
+from `sam.fleet.hosts.<host>.cpuThreads` and `ramMiB` (`sam.buildBudget`, `modules/roles/runtime-host.nix`:
+acer 3 jobs of 2 cores, `MemoryHigh` 8704M, `MemoryMax` 9216M; msi 3 jobs, 4636M and 5148M; asus with Paddock on
+2 jobs, 3328M and 3840M; lenovo keeps 2 jobs, 4G and 6G), so a build
 fails before the host's services do. msi powers off at 21:00
 (Mon-Fri window); its environments come back at its next boot.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).

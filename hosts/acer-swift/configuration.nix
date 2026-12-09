@@ -31,6 +31,8 @@
   homelab.scheduledGate.enable = true;
   homelab.llmGateway.asus.enable = true;
   homelab.llmGateway.piLane.enable = true;
+  sam.buildBudget.ollamaMiB = 4096;
+
   sam.profile = {
     username = "lukas";
     hostname = "acer-swift";

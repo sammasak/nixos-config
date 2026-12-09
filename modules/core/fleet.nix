@@ -90,6 +90,8 @@ let
     };
     acer-swift = {
       address = "192.168.10.110";
+      cpuThreads = 8;
+      ramMiB = 15974;
       storeCacheKey = "acer-swift-store-1:iDCzz1UQib6s9pZ818Evy6d8naQ+4jaI6YYZmlGsz5A=";
       quiet = {
         driver = "intel_pstate";
@@ -99,6 +101,8 @@ let
     # dual-boot towers, often off or in Windows; both power off nights and weekends (power-schedule.nix)
     msi-ms7758 = {
       address = "192.168.10.235";
+      cpuThreads = 8;
+      ramMiB = 15900;
       sleeps = true;
       storeCacheKey = "msi-ms7758-store-1:xIr/Ee7u3rhCm4bhycovNFbfA2UAB6OITroVVWmv7wQ=";
       power = {
@@ -110,6 +114,8 @@ let
     };
     asus-b460m = {
       address = "192.168.10.113";
+      cpuThreads = 10;
+      ramMiB = 32000;
       sleeps = true;
       storeCacheKey = "asus-b460m-store-1:UkdmV23WWg1N85R4uTEl0JHp5MB6Inx36T+08F/cpdg=";
       gpu = "nvidia";
@@ -184,6 +190,16 @@ in
                   type = types.listOf ipv4;
                   description = "Other LAN addresses the host can send from (another NIC), for a source-scoped rule.";
                   default = [ ];
+                };
+                cpuThreads = mkOption {
+                  type = types.nullOr types.ints.positive;
+                  default = null;
+                  description = "The host's logical CPUs (nproc); the runtime-host role derives its nix daemon's jobs from it (modules/roles/runtime-host.nix). null: not stated.";
+                };
+                ramMiB = mkOption {
+                  type = types.nullOr types.ints.positive;
+                  default = null;
+                  description = "The host's MemTotal in MiB, rounded down; the runtime-host role derives its nix daemon's memory limits from it. null: not stated.";
                 };
                 sleeps = mkOption {
                   type = types.bool;
