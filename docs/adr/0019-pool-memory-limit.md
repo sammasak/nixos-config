@@ -16,3 +16,10 @@ pool the kernel kills the largest process in the slice; the guest runs no oomd.
 ## Consequence
 
 One runaway is killed, not the host.
+
+## Amendment (#1316)
+
+With up to 12 concurrent jobs on msi's 10G pool, the pool-wide kill could take any slot. A pool host's container
+units now carry MemoryHigh and MemoryMax, derived per running instance (reserve plus an equal share of the unreserved
+pool, and a quarter above), so a runaway is throttled and killed inside its own slot. A lone instance's ceiling is the
+pool, which keeps the 6G kill above from recurring.

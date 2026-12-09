@@ -238,6 +238,17 @@ let
   running = lib.filter (w: !w.paused) instances;
   reservedMem = lib.foldl' (s: w: s + w.memory.reserved) 0 running;
   extraJobs = lib.foldl' (s: w: s + w.nix.extraJobs) 0 running;
+  memoryHigh =
+    w:
+    if w.memory.high != null then
+      w.memory.high
+    else
+      w.memory.reserved + (cfg.pool.memory - reservedMem) / lib.max 1 (lib.length running);
+  belowReserve = map (w: w.name) (
+    lib.filter (w: memoryHigh w < w.memory.reserved || memoryMax w < memoryHigh w) running
+  );
+  memoryMax =
+    w: if w.memory.max != null then w.memory.max else lib.min cfg.pool.memory (memoryHigh w * 5 / 4);
 
   egressDir = "/run/dev-env-egress";
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
@@ -694,10 +705,22 @@ let
         example = [ ".cache/wt" ];
         description = "Paths under a `scratch` directory, relative to the home, that dev-env-reset@ still checks for unpushed work.";
       };
-      memory.reserved = mkOption {
-        type = size;
-        default = "2G";
-        description = "MemoryMin: never reclaimed for a neighbour, and what the pool must fit. Above it an instance uses whatever the pool has idle.";
+      memory = {
+        reserved = mkOption {
+          type = size;
+          default = "2G";
+          description = "MemoryMin: never reclaimed for a neighbour, and what the pool must fit. Above it an instance uses whatever the pool has idle.";
+        };
+        high = mkOption {
+          type = types.nullOr size;
+          default = null;
+          description = "MemoryHigh of the instance's container: above it the kernel throttles and reclaims inside that instance, so its builds slow down before they reach the pool's limit. null: its memory.reserved plus an equal share of what pool.memory leaves unreserved, among the running instances. Not set on a host that lends its spare memory (pool.expendable).";
+        };
+        max = mkOption {
+          type = types.nullOr size;
+          default = null;
+          description = "MemoryMax of the instance's container: the hard ceiling, where the kernel's OOM kill takes a process of that instance and no other's. null: a quarter above memory.high, at most pool.memory. Not set on a host that lends its spare memory (pool.expendable).";
+        };
       };
       cpu.reserved = mkOption {
         type = types.ints.positive;
@@ -1294,6 +1317,10 @@ in
             message = "${p}.instances: their memory.reserved adds up to ${showSize reservedMem}, more than pool.memory ${showSize cfg.pool.memory}.";
           }
           {
+            assertion = belowReserve == [ ];
+            message = "${p}.instances: ${lib.concatStringsSep ", " belowReserve} get a memory.high or memory.max below their memory.reserved.";
+          }
+          {
             assertion = extraJobs * cfg.nixJobPeak <= cfg.pool.memory - reservedMem;
             message = "${p}.instances: their nix.extraJobs add up to ${toString extraJobs}, which at nixJobPeak ${showSize cfg.nixJobPeak} need ${
               showSize (extraJobs * cfg.nixJobPeak)
@@ -1456,6 +1483,12 @@ in
                 MemoryLow = if expendable then 0 else w.memory.reserved;
                 MemoryMin = if expendable then 0 else w.memory.reserved;
                 CPUWeight = lib.min 10000 (100 * w.cpu.reserved);
+              }
+              // lib.optionalAttrs (!expendable) {
+                MemoryHigh = memoryHigh w;
+                MemoryMax = memoryMax w;
+              }
+              // {
                 ExecStartPre = lib.mkBefore (
                   lib.optional (cfg.nameservers == [ ])
                     "-${pkgs.writeShellScript "worker-wait-resolv-conf" ''
