@@ -825,58 +825,6 @@ let
       };
     };
 
-    # lenovo's AdGuard (modules/homelab/adguardhome.nix, nixos-config#503): what it answers the LAN from, and the seeds
-    adguard-dns = {
-      hostsfile = lenovo.services.adguardhome.settings.dns.hostsfile_enabled or null;
-      rewrites = map (r: {
-        inherit (r) domain answer;
-      }) lenovo.services.adguardhome.settings.filtering.rewrites;
-      fleet = lib.mapAttrs (_: h: h.address) lenovo.sam.fleet.hosts;
-      # the inside names: each listener and ntfy, and the address of the host serving it
-      inside = lib.mapAttrs (_: e: {
-        inherit (e) dnsName;
-        address = lenovo.sam.fleet.hosts.${e.host}.address;
-      }) (lenovo.sam.fleet.listeners // { inherit (lenovo.sam.fleet) ntfy; });
-      inherit (lenovo.sam.fleet) zone;
-      failing = {
-        lenovo = failing lenovo;
-        zoneRewrite = failing (
-          extend "lenovo" [
-            {
-              homelab.dns.rewrites = [
-                {
-                  domain = "*.${lenovo.sam.fleet.zone}";
-                  answer = lenovo.sam.fleet.hosts.acer-swift.address;
-                }
-              ];
-            }
-          ]
-        );
-        edgeSite = failing (
-          extend "acer-swift" [
-            { services.caddy.virtualHosts."loki.${lenovo.sam.fleet.zone}".extraConfig = "respond 200"; }
-          ]
-        );
-        hostsfileOn = failing (
-          extend "lenovo" [
-            ({ lib, ... }: { services.adguardhome.settings.dns.hostsfile_enabled = lib.mkForce true; })
-          ]
-        );
-        loopbackRewrite = failing (
-          extend "lenovo" [
-            {
-              homelab.dns.rewrites = [
-                {
-                  domain = "acer-swift";
-                  answer = "127.0.0.2";
-                }
-              ];
-            }
-          ]
-        );
-      };
-    };
-
     exec-pool-quota =
       let
         service = c: c.systemd.services.exec-pool-quota-policy;

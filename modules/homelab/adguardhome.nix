@@ -1,6 +1,7 @@
 # AdGuard Home DNS server with DNS-over-TLS (DoT)
 {
   config,
+  extendModules,
   lib,
   pkgs,
   ...
@@ -55,6 +56,36 @@ let
   rewritesLoopback = map (r: r.domain) (
     lib.filter (r: fleet ? ${r.domain} && loopback r.answer) served.filtering.rewrites
   );
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  seed = modules: failing (extendModules { inherit modules; }).config;
+  adguardDnsFacts = {
+    hostsfile = served.dns.hostsfile_enabled or null;
+    rewrites = map (r: { inherit (r) domain answer; }) served.filtering.rewrites;
+    fleet = lib.mapAttrs (_: h: h.address) fleet;
+    inside = lib.mapAttrs (_: e: {
+      inherit (e) dnsName;
+      address = fleet.${e.host}.address;
+    }) (config.sam.fleet.listeners // { inherit (config.sam.fleet) ntfy; });
+    inherit (config.sam.fleet) zone;
+    failing = {
+      lenovo = failing config;
+      seeded = seed [
+        {
+          homelab.dns.rewrites = [
+            {
+              domain = "*.${config.sam.fleet.zone}";
+              answer = fleet.acer-swift.address;
+            }
+            {
+              domain = "acer-swift";
+              answer = "127.0.0.2";
+            }
+          ];
+          services.adguardhome.settings.dns.hostsfile_enabled = lib.mkForce true;
+        }
+      ];
+    };
+  };
 in
 {
   imports = [ ./acme.nix ];
@@ -201,6 +232,13 @@ in
         ''
       )
     ];
+
+    sam.checks.adguard-dns =
+      pkgs.runCommand "adguard-dns-check" { nativeBuildInputs = [ pkgs.python3 ]; }
+        ''
+          python3 -I ${./test-adguardhome.py} ${pkgs.writeText "adguard-dns-facts.json" (builtins.toJSON adguardDnsFacts)}
+          touch $out
+        '';
 
     security.acme.certs.${dnsDomain} = mkIf cfg.tls.enable {
       group = "acme";

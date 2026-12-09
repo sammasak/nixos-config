@@ -2,6 +2,7 @@
   imports = [
     ../core/automation.nix
     ../core/boot.nix
+    ../core/checks.nix
     ../core/system.nix
     ../programs/cli/herdr/options.nix
     ../programs/cli/claude-code/options.nix

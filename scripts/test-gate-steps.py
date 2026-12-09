@@ -179,16 +179,16 @@ for mode, dryrun in dryruns.items():
         t = pathlib.Path(t)
         calls, rec, deferred = t / "calls", t / "records", t / "deferred"
         (t / "nix").write_text("#!/usr/bin/env python3\nimport json, re, sys\na = sys.argv[1:]\n"
-                               f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
+                               f"open({str(calls)!r}, 'a').write(' '.join(a).replace('\\n', ' ') + '\\n')\n"
                                f"names = {pair_names if mode.startswith('pair') else names!r}\n"
                                "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
                                "if a[:2] == ['flake', 'show']: print(json.dumps({k: 0 for k in ['checks','deploy','formatter','legacyPackages','nixosConfigurations','overlays','packages','templates']}))\n"
                                "elif attr == 'legacyPackages': print('{}')\n"
+                               + ("elif '--expr' in a and 'getFlake' in a[a.index('--expr') + 1]: print('error: seeded', file=sys.stderr); sys.exit(1)\n" if mode == "pairfail" else "") +
+                               "elif '--expr' in a and 'getFlake' in a[a.index('--expr') + 1]: e = a[a.index('--expr') + 1]; print(json.dumps({'pair': ['/nix/store/x-checks.' + re.search(r'f[.]checks[.]([^;]+);', e)[1] + '.' + n + '.drv' for n in re.findall(r'\"([^\"]+)\"', e)], 'sam': {'probe': '/nix/store/x-sam-probe.drv'} if 'x86_64' in e else {}}))\n"
                                "elif '--expr' in a: print('x86_64-linux', end='')\n"
                                "elif any('? driver' in x for x in a): print(json.dumps([]))\n"
                                "elif 'builtins.attrNames' in a: print(json.dumps(names.get(attr, [])))\n"
-                               + ("elif '--apply' in a and 'drvPath' in a[a.index('--apply') + 1]: print('error: seeded', file=sys.stderr); sys.exit(1)\n" if mode == "pairfail" else "") +
-                               "elif '--apply' in a and 'drvPath' in a[a.index('--apply') + 1]: print(json.dumps(['/nix/store/x-' + attr + '.' + n + '.drv' for n in re.findall(r'\"([^\"]+)\"', a[a.index('--apply') + 1])]))\n"
                                "elif a[:2] == ['eval', '--raw'] and attr.endswith('.drvPath'): print('/nix/store/x-' + attr[:-8] + '.drv', end='')\n"
                                + ("elif '--dry-run' in a and 'asus' in a[-1]: print('error: path is not valid', file=sys.stderr); sys.exit(1)\n" if dryrun is None else
                                   f"elif '--dry-run' in a and 'asus' in a[-1]: print({dryrun!r}.replace('\\\\n', '\\n'), file=sys.stderr)\n"))
@@ -238,8 +238,8 @@ for mode, dryrun in dryruns.items():
             applied = [l for l in lines if "drvPath) [" in l]
             alone = [l for l in lines if l.startswith("eval --raw") and l.endswith(".drvPath")]
             check(r.returncode == 0 and len(applied) == 2
-                  and any("checks.x86_64-linux " in l and '"deploy-activate-acer-swift" "deploy-schema-acer-swift"' in l for l in applied)
-                  and any("checks.aarch64-linux " in l and "deploy-schema-pi" in l for l in applied) and not any("deploy-" in l for l in alone),
+                  and any("f.checks.x86_64-linux;" in l and '"deploy-activate-acer-swift" "deploy-schema-acer-swift"' in l for l in applied)
+                  and any("f.checks.aarch64-linux;" in l and "deploy-schema-pi" in l for l in applied) and not any("deploy-" in l for l in alone),
                   f"each node's deploy-activate and deploy-schema checks are evaluated in one process, on either system ({r.returncode}, {applied}, {r.stderr[-300:]!r})")
             jobs = [json.loads(l) for l in (t / "jobs").read_text().splitlines()] if (t / "jobs").exists() else []
             via = (t / "jobs-evaluated").read_text().splitlines() if (t / "jobs-evaluated").exists() else []
@@ -259,7 +259,7 @@ for mode, dryrun in dryruns.items():
                                                                       "aarch64-linux": ["deploy-schema-acer-swift", "recurseForDerivations"]},
                   f"real nix: the select drops each system's own deploy pairs alone and recurses into every system ({kept.stdout or kept.stderr!r})")
             listed = {f"checks.{s}.{n}" for s in pair_names["checks"] for n in pair_names[f"checks.{s}"]}
-            paired = [f"{w[2:]}.{n}" for l in applied for w in l.split() if w.startswith(".#checks.")
+            paired = [f"checks.{m[1]}.{n}" for l in applied if (m := re.search(r"f[.]checks[.]([^;]+);", l))
                       for n in re.findall(r'"(deploy-[^"]+)"', l)]
             evaluated = via + paired + [w[2:-8] for l in alone for w in l.split() if w.startswith(".#checks.")]
             check(sorted(evaluated) == sorted(listed),
@@ -281,6 +281,9 @@ for mode, dryrun in dryruns.items():
             check(all(any(f"check=checks.x86_64-linux.{c}-acer-swift " in l and f"drv=/nix/store/x-checks.x86_64-linux.{c}-acer-swift.drv" in l for l in recs)
                       for c in ("deploy-activate", "deploy-schema")),
                   f"both checks of the pair are recorded, each with its own drv ({recs})")
+            check(any("check=sam.acer-swift.probe " in l and "owner=acer-swift " in l and "drv=/nix/store/x-sam-probe.drv" in l for l in recs)
+                  and not any("sam.pi." in l for l in recs),
+                  f"a host's sam.checks come from its pair's process and are recorded as sam.<host>.<name> on this system only ({recs})")
             check(any("check=checks.x86_64-linux.deploy-activate-acer-swift " in l and "eval_with=checks.x86_64-linux.deploy-schema-acer-swift " in l for l in recs)
                   and any("check=checks.x86_64-linux.deploy-schema-acer-swift " in l and "eval_seconds=0 eval_with=checks.x86_64-linux.deploy-activate-acer-swift " in l for l in recs)
                   and any("check=checks.x86_64-linux.plain " in l and "eval_seconds=2 eval_with=nix-eval-jobs " in l for l in recs),
