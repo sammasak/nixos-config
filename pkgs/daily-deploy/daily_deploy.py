@@ -285,9 +285,19 @@ def prebuild(cfg: Config, tree: pathlib.Path, host: str, bound: int, down: set[s
         f"{host}: prebuild exited {pre} ({why}): the deploy builds what the caches lack on {host}")
 
 
+def stopped(cfg: Config, sha: str) -> int:
+    (cfg.state / "stopped-sha").write_text(sha)
+    return 1
+
+
 def deploy_all(cfg: Config, started: float) -> int:
     offset = started - time.time()
     tree, sha = checkout(cfg)
+    marker = cfg.state / "stopped-sha"
+    if marker.exists() and marker.read_text().strip() == sha:
+        say(f"{sha[:12]} already ended in a rollback or a failed deploy or verify: skipped until origin/main moves")
+        return 0
+    marker.unlink(missing_ok=True)
     if gate_red_on(cfg, sha):
         say(f"the scheduled gate failed on {sha[:12]}, origin/main's head: nothing deployed")
         return 0
@@ -330,7 +340,7 @@ def deploy_all(cfg: Config, started: float) -> int:
                 say(f"{host}: | {line[:300]}")
             say(f"{host}: just deploy exited {rc}" + (", rolled back" if rc == 0 else "")
                 + ": stopping, no further host is deployed")
-            return 1
+            return stopped(cfg, sha)
         start = time.monotonic()
         activated = ssh(target, "stat -c %Y /run/current-system")
         since = float(activated.stdout.strip()) if activated.returncode == 0 and activated.stdout.strip().isdigit() \
@@ -343,7 +353,7 @@ def deploy_all(cfg: Config, started: float) -> int:
             continue
         if wrong:
             say(f"{host}: deployed, but {'; '.join(wrong)}: stopping, no further host is deployed")
-            return 1
+            return stopped(cfg, sha)
         say(f"{host}: deployed {sha[:12]} and verified")
     return 0
 

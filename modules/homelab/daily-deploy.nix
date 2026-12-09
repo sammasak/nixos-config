@@ -59,7 +59,7 @@ in
   options.homelab.dailyDeploy.calendar = lib.mkOption {
     type = lib.types.str;
     default = "*-*-* 09..20:00:00";
-    description = "The systemd OnCalendar expression of the deploy timer: hourly from 09:00 to 20:00 by default. A run with nothing new on origin/main deploys nothing, and pkgs/daily-deploy's own rules (the 20:30 cutoff for windowed hosts, never lenovo, stop on first failure) apply to each run.";
+    description = "The systemd OnCalendar expression of the deploy timer: hourly from 09:00 to 20:00 by default. A run with nothing new on origin/main deploys nothing, and pkgs/daily-deploy's own rules (the 20:30 cutoff for windowed hosts, never lenovo, stop on first failure) apply to each run, and a head that ended in a rollback or a failed deploy or verify is skipped until origin/main moves. Not validated here: a malformed expression fails the timer unit, not the evaluation.";
   };
 
   config = lib.mkIf cfg.enable {

@@ -163,7 +163,9 @@ with tempfile.TemporaryDirectory() as tmp:
         w.update(over)
         return w
 
-    def go(w, now="14:00", cfg=None, extra_env=None):
+    def go(w, now="14:00", cfg=None, extra_env=None, keep_marker=False):
+        if not keep_marker:
+            (state / "stopped-sha").unlink(missing_ok=True)
         for f in ("calls", "records", "deferred-called", *(p.name for p in t.glob("probe-*"))):
             (t / f).unlink(missing_ok=True)
         (t / "world.json").write_text(json.dumps(w))
@@ -285,6 +287,24 @@ with tempfile.TemporaryDirectory() as tmp:
     r, calls, records, deploys = go(world(deploy={"acer-swift": {"rc": 0, "text": "deploy: rolled_back=1"}}))
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and not records,
           f"a rollback stops the run, even with exit 0 ({deploys})")
+
+    r, calls, records, deploys = go(world(deploy={"acer-swift": {"rc": 0, "text": "deploy: rolled_back=1"}}))
+    check((state / "stopped-sha").read_text() == newer, "a rollback records the head's sha")
+    r, calls, records, deploys = go(world(), keep_marker=True)
+    check(r.returncode == 0 and not deploys and "skipped until origin/main moves" in r.stderr,
+          f"the next run skips a head that was rolled back and says so ({deploys}; {r.stderr.strip()[-200:]})")
+    newer = commit("three")
+    r, calls, records, deploys = go(world(), keep_marker=True)
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER and not (state / "stopped-sha").exists(),
+          f"once main moves the run deploys again and clears the marker ({deploys})")
+    r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 1, "text": "deploy failed"}}))
+    check((state / "stopped-sha").exists(), "a failed deploy records the head's sha too")
+    bad = probe_runs(TARGET_NOW)
+    bad[-1]["result"] = "exit-code"
+    r, calls, records, deploys = go(world(probe={"acer-swift": bad}))
+    check((state / "stopped-sha").exists(), "a failed verify records the head's sha too")
+    r, calls, records, deploys = go(world())
+    check(r.returncode == 0 and not (state / "stopped-sha").exists(), "a clean run leaves no marker")
 
     recipe = (ROOT / "Justfile").read_text().splitlines()
     echo = "just deploy msi\n" + "\n".join(line for line in recipe if "rolled=0;" in line or "rolled_back" in line)
