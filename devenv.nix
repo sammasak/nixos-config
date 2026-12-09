@@ -146,14 +146,35 @@ let
   gateHeavy = "-cuda[0-9._]*-|cuda_|nvidia-x11";
   # the output kinds the flake check evaluates, as `nix flake show --json | jq -c keys` prints them
   samExpected = builtins.toJSON {
-    acer-swift = [ "edge-inside-names" ];
-    asus-b460m = [ "dual-boot" ];
+    acer-swift = [
+      "edge-inside-names"
+      "exec-pool-quota"
+      "host-negatives"
+      "store-cache"
+    ];
+    asus-b460m = [
+      "dual-boot"
+      "host-negatives"
+      "store-cache"
+    ];
+    black-pi = [
+      "host-negatives"
+      "store-cache-scrape"
+    ];
     lenovo = [
       "adguard-dns"
+      "host-negatives"
       "ollama-portforward"
+      "store-cache"
+      "switch-safety"
       "tailscale"
     ];
-    msi-ms7758 = [ "dual-boot" ];
+    msi-ms7758 = [
+      "dual-boot"
+      "host-negatives"
+      "store-cache"
+    ];
+    naked-pi = [ "host-negatives" ];
   };
   flakeKinds = builtins.toJSON (lib.importJSON ./scripts/flake-output-kinds.json);
   flakeCheck =
@@ -778,16 +799,6 @@ let
     nix build --no-link -L .#exec-pool
   '';
 
-  execPoolQuotaTest =
-    gate "exec-pool-quota-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        python3 scripts/test-exec-pool-quota.py
-      '';
-
   # In nixos:qa's tests (about 110 s on asus, its on-demand gate-step record, 18 Nov) and on demand. Not named test-*:
   # a docs-only push that edits a host table it reads would run it, and docs-only pushes run on lenovo, which it refuses.
   seventhHostTest =
@@ -967,16 +978,6 @@ let
       '';
 
   # ~/.claude.json activation
-  switchSafetyTest =
-    gate "switch-safety-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-switch-safety.py
-      '';
-
   ollamaPullPinnedTest =
     gate "ollama-pull-pinned-test"
       (with pkgs; [
@@ -1442,7 +1443,6 @@ let
     fleetEndpointsTest
     fleetContractTest
     execPoolTest
-    execPoolQuotaTest
     seventhHostTest
     caddyEdgeTest
     codexEgressTest
@@ -1466,7 +1466,6 @@ let
     waitMetricsTest
     authentikAkTest
     tailscaleGroTest
-    switchSafetyTest
     rfBeaconsTest
     qaPushTest
     drvParityTest
@@ -2207,8 +2206,6 @@ in
       task "No file but fleet.nix names the ntfy or Loki port; every host's firewall admits each sam.fleet listener from its callers alone and opens nothing else, no service the probe reads binds off its listener's port; lenovo's machines and jump hosts are hosts.nix's runtime hosts (seeded: an open port, an upstream openFirewall, a stray rule, a trusted interface, a host removed)" fleetContractTest;
     "nixos:exec-pool-test" =
       task "pkgs/exec-pool, the execution pool contract (#649) and queue (#651): versioned records reject an unknown schema, capability, path or field; the state machine rejects a stale epoch and an illegal transition, reconciles an expired lease and bounds retries; against throwaway PostgreSQL clusters, two claimers get one lease, the database refuses a stale write (seeded: the fence dropped), an expired running attempt waits for an operator, and an outage is reported; the exec-pool-queue CLI logs one JSON line per state change and its metrics carry no id and read absent, not zero, without the database; clippy and rustfmt clean" execPoolTest;
-    "nixos:exec-pool-quota-test" =
-      task "Declarative shared-account quota policy: unknown budgets stay null, provider allowances and operator token proxies keep distinct units, percentage metadata never becomes an allowance, routes default unqualified for low risk, and the queue-role installer is ordered after migrations and before its consumers" execPoolQuotaTest;
     "nixos:seventh-host-test" =
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
@@ -2253,7 +2250,6 @@ in
       task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
     "nixos:tailscale-gro-test" =
       task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
-    "nixos:switch-safety-test" = task "A switch survives a bad ~/.claude.json" switchSafetyTest;
     "nixos:qa" = task "Every gate above, in order" qa;
     "nixos:step" =
       task "One nixos:qa step by its recorded name, NIXOS_STEP=<step>: the rerun a red gate's alert names" stepRun;

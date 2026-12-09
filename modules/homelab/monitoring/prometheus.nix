@@ -1,5 +1,6 @@
 {
   config,
+  factsCheck,
   lib,
   pkgs,
   ...
@@ -64,6 +65,9 @@ let
         type == "regular" && lib.hasSuffix ".yaml" f && !(files ? "${lib.removeSuffix ".yaml" f}.nix")
       ) files
     );
+  storeCacheHosts = lib.filterAttrs (
+    n: _: listeners ? "store-cache-${n}" && lib.elem me listeners."store-cache-${n}".from
+  ) hosts;
 in
 {
   imports = [
@@ -72,6 +76,18 @@ in
   ];
 
   config = lib.mkIf config.homelab.monitoring.server.enable {
+    sam.checks.store-cache-scrape =
+      factsCheck pkgs "store-cache-scrape" ../../core/test-store-cache.py
+        {
+          scrape = {
+            jobs = map (j: {
+              inherit (j) job_name;
+              targets = lib.concatMap (c: c.targets) j.static_configs;
+            }) (lib.filter (j: j.job_name == "store-cache") config.homelab.monitoring.server.scrapeConfigs);
+            expected = lib.mapAttrsToList (n: _: hostPort listeners."store-cache-${n}") storeCacheHosts;
+          };
+        };
+
     services.prometheus = {
       enable = true;
       listenAddress = address;
@@ -127,6 +143,10 @@ in
         scrape_interval = "10s";
         scrape_timeout = "8s";
         static_configs = hostTargets "nvidia-gpu" hosts;
+      }
+      {
+        job_name = "store-cache";
+        static_configs = hostTargets "store-cache" storeCacheHosts;
       }
       (static "prometheus" [ (at cfg.port) ])
       (static "alertmanager" [ (at cfg.alertmanager.port) ])

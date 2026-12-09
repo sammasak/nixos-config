@@ -301,7 +301,6 @@
   "scripts/test-shipping-metrics.py": 44,
   "scripts/test-shunt-metrics.py": 28,
   "scripts/test-ssh-known-hosts.py": 12,
-  "scripts/test-switch-safety.py": 2,
   "scripts/test-system-checks.py": 2,
   "scripts/test-systemd-verify.py": 2,
   "scripts/test-trash-sweep.sh": 12,
