@@ -778,9 +778,9 @@ def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
             fresh()
             return subprocess.run([faketime, at, str(deployer), "start", inp], env=dict(env, **e), capture_output=True, text=True)
 
-        def run(host="black-pi", at="2026-12-07 10:00:00", rev=None, **e):
+        def run(host="black-pi", at="2026-12-07 10:00:00", rev=None, frozen=False, **e):
             fresh()
-            return subprocess.run([faketime, at, str(deployer), "run", "1219", host, rev or sha],
+            return subprocess.run([faketime, *(["-f"] if frozen else []), at, str(deployer), "run", "1219", host, rev or sha],
                                   env=dict(env, **e), capture_output=True, text=True)
 
         good = json.dumps({"issue": 1219, "host": "black-pi", "sha": sha})
@@ -891,11 +891,8 @@ def deploy_checks(deployer, act_path, on_deployer, on_act, decision):
         check(r.returncode == 3 and "is outside the power window" in comments(), f"outside UTC (TZ=CET-1) 08:15 local is still before the window ({r.stderr.strip()[:160]})")
         r = run("msi-ms7758", "2026-12-07 08:45:00", TZ="CET-1")
         check(r.returncode == 0 and "**ok**" in comments(), f"outside UTC (TZ=CET-1) 08:45 local is inside the window ({r.stderr.strip()[:160]})")
-        began = time.monotonic()
-        r = run("asus-b460m", "2026-12-11 18:55:00", rev=sha2, FAKE_ISSUE=issue(approved="2026-12-11T06:00:00Z"))
-        slack = int(time.monotonic() - began) + 1
-        bound = re.search(r"\(bounded to (\d+) min\)", comments())
-        check(r.returncode == 0 and "**ok**" in comments() and bound and (6600 - slack) // 60 <= int(bound[1]) <= 110,
+        r = run("asus-b460m", "2026-12-11 18:55:00", rev=sha2, frozen=True, FAKE_ISSUE=issue(approved="2026-12-11T06:00:00Z"))
+        check(r.returncode == 0 and "**ok**" in comments() and "(bounded to 110 min)" in comments(),
               f"asus-b460m on a Friday 2 h 5 min before 21:00 is deployed, bounded to end 15 min before the power-off ({r.stderr.strip()[:160]})")
         fresh()
         p = subprocess.Popen([faketime, "2026-12-07 10:00:00", str(deployer), "run", "1219", "black-pi", sha], env=dict(env, FAKE_DEPLOY_SLEEP="30"),
