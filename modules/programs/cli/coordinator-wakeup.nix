@@ -427,7 +427,7 @@ let
       budget="''${COORDINATOR_WAKEUP_BUDGET_USD:-${wk.maxBudgetUsd}}"
       log() { printf 'coordinator-wakeup: %s\n' "$*"; }
       # herdr comes from the profile on PATH (not this script's closure) so a test can stand in for it; a toast is best effort
-      toast_rc() { timeout 20 herdr notification show "$1" --body "$2" --sound request >/dev/null 2>&1 9>&-; }
+      toast_rc() { timeout 20 herdr notification show "$1" --body "$2" --sound request >/dev/null 2>&1 8>&- 9>&-; }
       toast() { toast_rc "$@" || true; }
       pane=${lib.escapeShellArg interactivePane}
       pane="''${COORDINATOR_WAKEUP_PANE-$pane}"
@@ -437,12 +437,17 @@ let
         [ -n "$pane" ] || return 3
         [[ "$pane" =~ $re ]] || { log "the interactive pane '$pane' is not host/agent; not prompting"; return 1; }
         [ "''${BASH_REMATCH[1]}" = "$self" ] || via=(--machine "''${BASH_REMATCH[1]}")
-        timeout 20 herdr "''${via[@]}" agent prompt "''${BASH_REMATCH[2]}" "Coordinator wake-up: $1. It waits on a question for the owner; the service did not answer it." >/dev/null 2>&1 9>&-
+        timeout 20 herdr "''${via[@]}" agent prompt "''${BASH_REMATCH[2]}" "Coordinator wake-up: $1. It waits on a question for the owner; the service did not answer it." >/dev/null 2>&1 8>&- 9>&-
       }
       # a line is recorded (stamped) only when a route worked, and re-sent every 15 min while it stays in the set
-      deliver_blocked() { # <state file> <now>, the blocked lines on stdin
-        local file=$1 now=$2 bl s ok rc
-        local -A sent=()
+      deliver_blocked() { # <state file> <now> [the other route's state file], the blocked lines on stdin
+        local file=$1 now=$2 other=''${3:-} bl s ok rc key
+        local -A sent=() seen=()
+        if [ -r "$other" ]; then
+          while IFS=$'\t' read -r s bl; do
+            if [[ "$s" =~ ^[0-9]+$ ]] && [ $((now - s)) -lt 900 ]; then read -r _ key _ <<<"$bl"; seen["$key"]=1; fi
+          done < "$other"
+        fi
         touch "$file"
         while IFS=$'\t' read -r s bl; do
           if [[ "$s" =~ ^[0-9]+$ ]] && [ -n "$bl" ]; then sent["$bl"]=$s; fi
@@ -451,6 +456,8 @@ let
         while IFS= read -r bl; do
           [ -n "$bl" ] || continue
           s=''${sent["$bl"]:-}
+          read -r _ key _ <<<"$bl"
+          if [ -z "$s" ] && [ -n "''${seen["$key"]:-}" ]; then continue; fi
           if [ -n "$s" ] && [ $((now - s)) -lt 900 ]; then printf '%s\t%s\n' "$s" "$bl" >> "$file.new"; continue; fi
           log "handing the owner's question to the interactive Coordinator: $bl"
           ok=0; rc=0
@@ -469,12 +476,17 @@ let
         mkdir -p "$state"
         exec 8>"$state/blocked.lock"
         flock -n 8 || { log "another blocked-only check is running"; exit 0; }
-        lines=""
+        lines=""; answered=0
         for label in ${machineLabels}; do
-          out=$(timeout 20 herdr --machine "$label" agent list 2>/dev/null 9>&-) || { log "herdr agent list on $label failed"; continue; }
+          out=$(timeout 20 herdr --machine "$label" agent list 2>/dev/null 8>&- 9>&-) || { log "herdr agent list on $label failed"; continue; }
+          answered=$((answered + 1))
           lines+=$(jq -r --arg l "$label" '.result.agents[]? | select(type == "object" and .agent_status == "blocked" and (.pane_id | type) == "string" and (.pane_id | test("^[A-Za-z0-9_:.@#-]+$"))) | "blocked \($l)/\(.pane_id) needs the owner"' <<<"$out" 2>/dev/null || true)$'\n'
         done
-        deliver_blocked "$state/blocked.polled" "''${COORDINATOR_WAKEUP_NOW:-$(date +%s)}" <<<"$lines"
+        now=''${COORDINATOR_WAKEUP_NOW:-$(date +%s)}
+        if [ "$answered" = 0 ]; then
+          deliver_blocked "$state/blocked.blind" "$now" <<<"blocked check blind: no saved machine answered the poll"
+        else rm -f "$state/blocked.blind"; fi
+        deliver_blocked "$state/blocked.polled" "$now" "$state/blocked.delivered" <<<"$lines"
         exit 0
       fi
       [ -r "$skills/devenv.nix" ] || { log "no skills checkout at $skills; nothing checked"; exit 0; }
@@ -603,7 +615,7 @@ let
       else rm -f "$state/parked.toasted"; fi
       if jq -e '.wake.deferred == true and .wake.reason == "interactive_coordinator"' "$rec" >/dev/null 2>&1; then
         blocked=$(jq -r '.wake.pending[]? | select(type == "object" and .kind == "blocked" and (.line | type) == "string") | .line' "$rec")
-        deliver_blocked "$state/blocked.delivered" "$now" <<<"$blocked"
+        deliver_blocked "$state/blocked.delivered" "$now" "$state/blocked.polled" <<<"$blocked"
       else rm -f "$state/blocked.delivered"; fi
       # a quiet tick says why once, deduplicated (quiet.last) so the journal explains a long idle stretch in one line (skills#28, the overnight no-wake)
       if [ ! -s "$pending" ]; then

@@ -195,8 +195,10 @@ not this one; an entry that is not `host/agent_id` fails evaluation). A line is 
 time only when the toast or the prompt succeeded, a failed route is logged, a line no route delivered is retried on the
 next tick, and a line still blocked is re-sent every 15 minutes. `coordinator-blocked-check.timer` (every 150 s) runs
 `coordinator-wakeup blocked-only`: `herdr --machine <label> agent list` on each `sam.herdr.machines` label (not this
-host's own agents; no gh, no model, no session) and the same routes for each blocked agent, deduplicated apart in
-`blocked.polled`; a machine that does not answer is logged and skipped. The service never answers the agent's question.
+host's own agents; no gh, no model, no session) and the same routes for each blocked agent, deduplicated in
+`blocked.polled`, and not re-sent while the wake-up's `blocked.delivered` holds the same agent under 15 minutes (nor the
+reverse); a machine that does not answer is logged and skipped, and when none answers one "blocked check blind" message
+goes through the same routes (`blocked.blind`, every 15 minutes). The service never answers the agent's question.
 Parked lines that are not `blocked` are kept and re-announced daily.
 
 ## Denied, audit, auth, lock, pending

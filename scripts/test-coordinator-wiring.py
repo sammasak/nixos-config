@@ -371,6 +371,7 @@ def behaviour_checks(script_path, read_path, act_path, pool):
             "    'timelineItems': {'nodes': [{'createdAt': '2001-01-01T00:00:00Z', 'label': {'name': 'approved'}}, {'createdAt': item.get('labeled_at', '2099-01-01T00:00:00Z'), 'label': {'name': 'approved'}},\n"
             "                                {'createdAt': '2999-01-01T00:00:00Z', 'label': {'name': 'other'}}]}}}}}))\n")
         (fakes / "herdr").write_text('#!/bin/sh\necho "herdr $*" >> "$XDG_STATE_HOME/toasts.log"\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED >> "$XDG_STATE_HOME/toasts.log"; fi\n'
+                                     'if [ -e /proc/$$/fd/8 ]; then echo FD8_LEAKED >> "$XDG_STATE_HOME/toasts.log"; fi\n'
                                      'case "$*" in *"agent list"*) printf \'%s\\n\' "${FAKE_AGENTS:-}";; esac\n'
                                      'case "$*" in *"${FAKE_HERDR_FAIL:-@@}"*) exit 1;; esac\n')
         (fakes / "claude").write_text('#!/bin/sh\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED; else echo FD9_CLOSED; fi; echo "oauth token ${CLAUDE_CODE_OAUTH_TOKEN:+set}${CLAUDE_CODE_OAUTH_TOKEN:-unset}" | sed "s/set.*/set/"; echo "wake marker ${COORDINATOR_WAKE:-unset}"\n')
@@ -650,8 +651,8 @@ def behaviour_checks(script_path, read_path, act_path, pool):
             check(f"herdr notification show Agent waits on a question --body blocked {label}/wB:p1 needs the owner" in log_text
                   and f"agent prompt wM:p1 Coordinator wake-up: blocked {label}/wB:p1 needs the owner." in log_text,
                   f"the blocked agent on {label} goes through the same toast and prompt routes")
-        check("wW:p2 needs" not in log_text and "bad id" not in log_text and claude_log.read_text().count("call") == calls
-,
+        check("FD8_LEAKED" not in log_text, "the blocked-only lock descriptor is closed for every herdr call, so a long-lived child cannot hold the lock")
+        check("wW:p2 needs" not in log_text and "bad id" not in log_text and claude_log.read_text().count("call") == calls,
               "a working agent and a malformed pane id are not delivered, and no session starts")
         n2 = toasts.read_text().count("Agent waits on a question")
         polled(60)
@@ -659,8 +660,37 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         polled(1000)
         check(toasts.read_text().count("Agent waits on a question") == base + 2 * (n2 - base), "and is re-sent after 15 minutes while it stays blocked")
         r = polled(2000, FAKE_HERDR_FAIL="agent list")
-        check(r.returncode == 0 and "herdr agent list on " in r.stdout and toasts.read_text().count("Agent waits on a question") == base + 2 * (n2 - base),
+        check(r.returncode == 0 and "herdr agent list on " in r.stdout and toasts.read_text().count("Agent waits on a question") == base + 2 * (n2 - base) + 1,
               f"a machine whose agent list fails is logged and skipped ({r.stdout.strip()!r})")
+
+        blind = "blocked check blind: no saved machine answered the poll"
+        check(toasts.read_text().count(blind) == 2 and "FD8_LEAKED" not in toasts.read_text(),
+              "when every saved machine is unreachable one message is delivered (toast and prompt)")
+        polled(2060, FAKE_HERDR_FAIL="agent list")
+        check(toasts.read_text().count(blind) == 2, "and it is not repeated within 15 minutes")
+        polled(2000 + 901, FAKE_HERDR_FAIL="agent list")
+        check(toasts.read_text().count(blind) == 4, "and is repeated after 15 minutes while the check stays blind")
+        polled(5000)
+        check(not (state / "blocked.blind").exists(), "a machine answering again clears the blind state")
+
+        (state / "blocked.delivered").unlink(missing_ok=True)
+        (state / "blocked.polled").unlink(missing_ok=True)
+        label = labels[0]
+        dup = f"blocked {label}/wB:p1 #93 claude seq 3 needs the owner"
+        dwait = json.dumps({"deferred": True, "reason": "interactive_coordinator", "pending": [{"kind": "blocked", "line": dup}]})
+        polled_line = f"--body blocked {label}/wB:p1 needs the owner"
+        n = toasts.read_text().count(polled_line)
+        run({"FAKE_EXTRA": ',"wake":' + dwait, "COORDINATOR_WAKEUP_NOW": str(int(noon) + 6000)})
+        polled(6060)
+        log_text = toasts.read_text()
+        check(log_text.count(f"--body {dup}") == 1 and log_text.count(polled_line) == n and log_text.count(f"--body blocked {labels[-1]}/wB:p1 needs the owner") > 0,
+              "an agent the wake-up delivered is not delivered again by the poll within 15 minutes")
+        (state / "blocked.delivered").unlink()
+        polled(7000)
+        n = toasts.read_text().count(polled_line)
+        run({"FAKE_EXTRA": ',"wake":' + dwait, "COORDINATOR_WAKEUP_NOW": str(int(noon) + 7060)})
+        check(n > 0 and toasts.read_text().count(f"--body {dup}") == 1,
+              "nor the reverse: a wake-up line for an agent the poll just delivered is skipped")
 
         before = toasts.read_text().count("Agent waits on a question")
         run({"FAKE_EXTRA": ',"wake":' + wait.replace("interactive_coordinator", "min_gap"), "COORDINATOR_WAKEUP_NOW": str(int(noon) + 9600)})
