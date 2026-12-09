@@ -546,6 +546,9 @@ in {
            piKey = let k = asus.sops.secrets.${asus.sam.workers.piGatewayKey}; in { inherit (k) owner mode; name = asus.sam.workers.piGatewayKey; file = baseNameOf (toString k.sopsFile); };
            piKeyDeclared = asus.sops.secrets ? llm_gateway_pi_key;
            gatewayUrl = asus.sam.fleet.listeners.gateway-api.url;
+           refuse = let fw = c: c.networking.firewall.extraCommands; ls = c: builtins.filter (l: flake.inputs.nixpkgs.lib.hasInfix "-A OUTPUT -d" l) (flake.inputs.nixpkgs.lib.splitString "\n" (fw c));
+                        want = map (n: "-A OUTPUT -d ${asus.sam.fleet.hosts.${asus.sam.fleet.listeners.${n}.host}.address} -p tcp --dport ${toString asus.sam.fleet.listeners.${n}.port} -m owner ! --uid-owner 0 -j REJECT") [ "gateway-api" "exec-pool-db" "github-egress" ];
+                    in { inherit want; gaming = map (l: flake.inputs.nixpkgs.lib.removePrefix "iptables -w " l) (ls asus.specialisation.gaming.configuration); off = ls asus; };
            gamingSecrets = builtins.attrNames asus.specialisation.gaming.configuration.sops.secrets;
            offSecrets = builtins.attrNames flake.nixosConfigurations.asus-b460m.config.sops.secrets;
            slots = map (n: builtins.fromJSON asus.systemd.services."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT) [ "pool1" "pool2" ]; };
@@ -595,6 +598,9 @@ def check_github_forward():
           and not any(c.startswith("llm_gateway_pi_key:") for c in asus.get("creds", [])) and f"reverse_proxy {asus.get('gatewayUrl')}" in pi
           and not pool_secrets & set(asus.get("gamingSecrets", pool_secrets)) and (on or not pool_secrets & set(asus.get("offSecrets", pool_secrets))),
           f"asus's Pi slot signs acer's gateway with the pi-lane key (sam.workers.piGatewayKey), root 0400 from its own sops file, never the Pi key or its file; neither its gaming boot nor its runner staged off declares the pool's secrets ({asus.get('piKey')}, {pi[:200]!r}, {asus.get('gamingSecrets')}, {asus.get('offSecrets')})")
+    refuse = asus.get("refuse", {})
+    check(len(refuse.get("want", [])) == 3 and sorted(refuse.get("gaming", [])) == sorted(refuse["want"]) and refuse.get("off") == [],
+          f"asus's gaming boot refuses non-root outbound traffic to acer on gateway-api, exec-pool-db and github-egress, read from sam.fleet; its default boot holds no such rule ({refuse})")
     s1, s2 = (asus.get("slots") or [{}, {}])
     asus_sites = sites_of(asus.get("caddy", ""))
     check(s1.get("agents") == ["pi"] and "reserved" not in s1 and s2.get("agents") == ["claude"] and s2.get("reserved") == "paddock"
