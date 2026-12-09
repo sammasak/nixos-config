@@ -628,6 +628,11 @@ let
           inherit (config.sam.profile) roles;
           noSuspend = config.sam.noSuspend.enable;
           sleep = config.environment.etc."systemd/sleep.conf".text;
+          lid = lib.genAttrs [
+            "HandleLidSwitch"
+            "HandleLidSwitchExternalPower"
+            "HandleLidSwitchDocked"
+          ] (key: config.services.logind.settings.Login.${key} or null);
           watchdog = {
             runtime = config.systemd.settings.Manager.RuntimeWatchdogSec or null;
             reboot = config.systemd.settings.Manager.RebootWatchdogSec or null;

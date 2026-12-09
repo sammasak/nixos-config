@@ -2,7 +2,7 @@
 """Power settings as the hosts render them from their roles.
 
 sam.noSuspend (modules/core/no-suspend.nix): every host with a role that never sleeps (homelab-server, homelab-agent,
-runtime-host) refuses suspend and hibernation in sleep.conf, which implies no hybrid sleep or suspend-then-hibernate;
+runtime-host) refuses suspend and hibernation in sleep.conf and ignores the lid switch in logind (three Handle keys), which implies no hybrid sleep or suspend-then-hibernate;
 any other host keeps systemd's defaults. Its assertion refuses what a module outside nixpkgs hangs off a sleep target,
 where it would never run: the wantedBy, requiredBy or upheldBy of a service, socket, timer, path, target, slice, mount,
 automount or systemd.units entry, each definition merged on its own through the option's type (mkIf, mkAfter or
@@ -29,6 +29,7 @@ H = P["hosts"]
 never_sleeping = {"homelab-server", "homelab-agent", "runtime-host"}
 watched = {"homelab-server", "runtime-host"}
 refused = ["AllowSuspend=false", "AllowHibernation=false"]
+lid_keys = ["HandleLidSwitch", "HandleLidSwitchExternalPower", "HandleLidSwitchDocked"]
 on = {host for host, h in H.items() if never_sleeping & set(h["roles"])}
 laptops = {host for host, h in H.items() if "laptop" in h["roles"]}
 check(on and on != set(H), f"some hosts never sleep, some may ({sorted(on)})")
@@ -41,6 +42,7 @@ for host, h in sorted(H.items()):
     lines = h["sleep"].splitlines()
     if host in on:
         check(h["noSuspend"] and all(r in lines for r in refused), f"{host}: sleep.conf refuses every sleep ({lines})")
+        check(h["lid"] == dict.fromkeys(lid_keys, "ignore"), f"{host}: logind ignores the lid switch ({h['lid']})")
     else:
         check(not h["noSuspend"] and not any(line.startswith("Allow") for line in lines),
               f"{host}: sam.noSuspend off, sleep.conf as systemd ships it ({lines})")
