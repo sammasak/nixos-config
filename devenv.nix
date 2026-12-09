@@ -1211,7 +1211,14 @@ let
         ${pkgs.python3}/bin/python scripts/test-check-tuning.py
       '';
 
-  run = lib.concatMapStringsSep "\n" lib.getExe;
+  timedRun = gate "nixos-timed" [ pkgs.git ] ''
+    step=$(basename "$1")
+    t=$SECONDS rc=0
+    "$@" || rc=$?
+    ${lib.getExe record} gate-step gate=nixos-qa-push step="$step" seconds=$((SECONDS - t)) result="$([ "$rc" = 0 ] && echo pass || echo fail)" sha="$(git rev-parse --short HEAD)" || true
+    exit "$rc"
+  '';
+  timedEach = lib.concatMapStringsSep "\n" (g: "${lib.getExe timedRun} ${lib.getExe g}");
   lints = [
     lintComments
     lintPointers
@@ -1333,6 +1340,7 @@ let
   # the push (the light lane, per process, as eval-only). flakeShow runs its checks 8 to a nix process under a 3G heap cap,
   # a batch over it one check per process, 3.65 GiB at most measured on 2 Dec. No check's derivation is evaluated,
   # and nothing is built: a check failing only when built waits for the scheduled full gate or a `just full-gate`.
+  pushEvalTask = "nixos:push-eval";
   pushEval =
     gate "nixos-push-eval"
       (with pkgs; [
@@ -1497,6 +1505,7 @@ let
     gate "nixos-doc-tests"
       (with pkgs; [
         coreutils
+        git
         gnugrep
       ])
       ''
@@ -1534,9 +1543,11 @@ let
           fi
         done
         for g in "''${run[@]}"; do
-          t=$SECONDS
-          "$g"
+          t=$SECONDS rc=0
+          "$g" || rc=$?
           echo "nixos-qa: $(basename "$g") took $((SECONDS - t)) s"
+          ${lib.getExe record} gate-step gate=nixos-qa-push step="$(basename "$g")" seconds=$((SECONDS - t)) result="$([ "$rc" = 0 ] && echo pass || echo fail)" sha="$(git rev-parse --short HEAD)" || true
+          [ "$rc" = 0 ] || exit "$rc"
         done
       '';
   sideBySide = [
@@ -1794,13 +1805,13 @@ let
         }
         if base=$(git merge-base HEAD origin/main) && docs_only "$base"; then
           echo "nixos-qa: $(git rev-parse --short HEAD) changes only documentation since origin/main, lints only"
-          ${run lints}
+          ${timedEach lints}
           exit
         fi
         if [ -n "$base" ] && r=$(readers "$base"); then
           mapfile -t read_by <<<"$r"
           echo "nixos-qa: $(git rev-parse --short HEAD) changes only documentation since origin/main, read by ''${read_by[*]}: the lints and those tests"
-          ${run lints}
+          ${timedEach lints}
           ${lib.getExe docTests} "''${read_by[@]}"
           exit
         fi
@@ -1813,7 +1824,7 @@ let
           if [ "$with" = "$gate" ] && [[ $passed =~ ^[0-9a-f]{40,64}$ ]] \
             && { [ "$passed" = "$this" ] || docs_only "$passed" 2>/dev/null; }; then
             echo "nixos-qa: $(git rev-parse --short HEAD) is tree ''${passed:0:12} green under this gate and generation, or that plus documentation: lints only"
-            { ${run lints}; } </dev/null
+            { ${timedEach lints}; } </dev/null
             exit
           fi
         done < <(tail -n 50 "$green" 2>/dev/null || true)
@@ -1821,7 +1832,7 @@ let
         # the scheduled gate runs it on main, `just full-gate` on a branch. result=owed is never a pass, nor a green tree.
         trim "$gitdir/nixos-qa-times" 2000
         t=$SECONDS
-        ${run pushLints}
+        ${timedEach pushLints}
         # every package with no merge-base (the changed paths are unknown) or a flake.lock change (it moves their ruff);
         # -z: a quoted non-ASCII path would not match
         if [ -z "$base" ] || ! git diff --quiet "$base" HEAD -- flake.lock; then
@@ -1839,6 +1850,22 @@ let
         elif basis=$(${lib.getExe evalRecord} basis); then
           r=cached light_run=0 light_wait=0
           echo "nixos-qa: ${pushEval.name} skipped: ''${basis:0:8} passed it under this nix and since then only files the flake show never reads as text were modified (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
+        elif [[ ''${HOME:-} == /session/cur/* ]]; then
+          basis=
+          r=deferred light_run=0 light_wait=0
+          head=$(git rev-parse HEAD)
+          submit=(exec-pool check --repo https://github.com/sammasak/nixos-config --rev "$head" --gate ${pushEvalTask} --timeout 3600 --wait 0)
+          lane=none
+          if command -v exec-pool >/dev/null; then
+            lane_rc=0
+            "''${submit[@]}" >/dev/null 2>"$gitdir/nixos-qa-lane.err" || lane_rc=$?
+            case $lane_rc in 0 | 124) lane=queued ;; *) lane="refused, exit $lane_rc: $(tail -n 1 "$gitdir/nixos-qa-lane.err")" ;; esac
+          fi
+          if [ "$lane" = queued ]; then
+            echo "nixos-qa: ${pushEval.name} submitted to the check lane for $head, not waited for; the merge step reads its gate record" | tee -a "$gitdir/nixos-qa-times"
+          else
+            echo "nixos-qa: ${pushEval.name} NOT run for $head: this slot cannot reach the queue (''${lane/#none/exec-pool not on PATH}); owed to the check lane, which the coordinator submits with: ''${submit[*]} --wait 1800" | tee -a "$gitdir/nixos-qa-times"
+          fi
         else
           basis=
           waits=$(mktemp)
@@ -1865,7 +1892,7 @@ let
             ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
           fi
         fi
-        echo "nixos-qa: full QA not run for $(git rev-parse HEAD)''${basis:+ (push eval inferred from ''${basis:0:8}, not run)}, owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
+        echo "nixos-qa: full QA not run for $(git rev-parse HEAD)''${basis:+ (push eval inferred from ''${basis:0:8}, not run)}''${lane:+ (push eval deferred to the check lane)}, owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
         PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast ''${basis:+"basis=''${basis:0:8}"} head="$(git rev-parse HEAD)" checkout=clean
       '';
 
@@ -2199,6 +2226,8 @@ in
       task "nix-daemon builds are bounded (cores, jobs, MemoryHigh/Max) on lenovo and the environment hosts; lenovo's user slice has a ceiling" buildBoundsTest;
     "nixos:qa-push-test" =
       task "The pre-push hook without Nix: every push runs the fast set and records the full gate owed, never a green; a clean manual nixos:qa records its tree per gate and generation, lints only for it plus docs; a linked worktree is judged on the pushed commit; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner; pool-merge-check picks its checks from the changed paths" qaPushTest;
+    ${pushEvalTask} =
+      task "The push's one evaluation (nix flake show, IFD off), as the check lane runs it for a push from a pool slot: its gate record is what the merge step reads" pushEval;
     "nixos:drv-parity-test" =
       task "drv-parity on a fixture flake (real nix): a one-host change names that host alone and exits 1; one tree evaluates once; heavy, then light, an ancestor's heavy hold counts; TERM, HUP and INT clean up; a host failing on both sides counts once; no toplevel built, the lock as committed" drvParityTest;
     "nixos:journal-collector-test" =
