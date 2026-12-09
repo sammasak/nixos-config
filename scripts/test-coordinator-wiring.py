@@ -201,6 +201,8 @@ def main():
           and 'no skills checkout at $skills' in report,
           f"the report job passes exactly the host's fixed skills options to devenv and skips without a checkout ({report[:160]!r})")
     seeded = "sam.herdr.coordinatorWakeup (the wake-up and the coordinator-report timers) runs only on the coordinator host"
+    check(any("panes entries must be host/agent_id" in m for m in P["failing"]["badPane"]) and not any("panes entries" in m for m in P["failing"]["lenovo"]),
+          "a coordinatorWakeup.panes entry that is not host/agent_id fails evaluation; lenovo's passes")
     check(any(m.startswith(seeded) for m in P["failing"]["acerWakeup"]) and not any(m.startswith(seeded) for m in P["failing"]["lenovo"]),
           "coordinatorWakeup on acer, a host without sam.herdr.machines, fails evaluation; lenovo passes")
     check("does not exist" in script and "older than the pinned skills input" in script and "pull --ff-only origin main" in script,
@@ -270,8 +272,9 @@ def main():
           "a lock still held after 20 s ends the run non-zero and is toasted, never silently passed")
     for child, end in (("devenv tasks run coord:changed", "\n"), ("claude -p", "|| rc=$?"), ("herdr notification show", "\n")):
         check(" 9>&-" in script.split(child)[1].split(end)[0], f"fd 9 (the lock) is closed for the child '{child}'")
-    check('[ -s "$parked" ] && {' in script and script.index('[ -s "$parked" ] && {') < script.index("claude -p"),
-          "parked lines stop every later session until the owner clears pending.failed")
+    check('[ -s "$parked" ] && {' not in script and 'grep -vxFf "$parked" "$pending"' in script
+          and script.index('grep -vxFf "$parked" "$pending"') < script.index("claude -p"),
+          "a parked line no longer stops the run: it only suppresses a repeat of itself before a session starts")
     wrapper_dirs = re.findall(r"/nix/store/[a-z0-9]+-coordinator-read/bin", script)
     check(wrapper_dirs != [], "coordinator-read is on the wake-up script's PATH")
     wrapper = pathlib.Path(wrapper_dirs[0], "coordinator-read").read_text()
@@ -367,7 +370,9 @@ def behaviour_checks(script_path, read_path, act_path, pool):
             "    'lastEditedAt': item.get('edited_at'), 'author': item['user'], 'labels': {'nodes': [{'name': n} for n in item.get('live_labels', ['approved'])]},\n"
             "    'timelineItems': {'nodes': [{'createdAt': '2001-01-01T00:00:00Z', 'label': {'name': 'approved'}}, {'createdAt': item.get('labeled_at', '2099-01-01T00:00:00Z'), 'label': {'name': 'approved'}},\n"
             "                                {'createdAt': '2999-01-01T00:00:00Z', 'label': {'name': 'other'}}]}}}}}))\n")
-        (fakes / "herdr").write_text('#!/bin/sh\necho "herdr $*" >> "$XDG_STATE_HOME/toasts.log"\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED >> "$XDG_STATE_HOME/toasts.log"; fi\n')
+        (fakes / "herdr").write_text('#!/bin/sh\necho "herdr $*" >> "$XDG_STATE_HOME/toasts.log"\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED >> "$XDG_STATE_HOME/toasts.log"; fi\n'
+                                     'case "$*" in *"agent list"*) printf \'%s\\n\' "${FAKE_AGENTS:-}";; esac\n'
+                                     'case "$*" in *"${FAKE_HERDR_FAIL:-@@}"*) exit 1;; esac\n')
         (fakes / "claude").write_text('#!/bin/sh\nif [ -e /proc/$$/fd/9 ]; then echo FD9_LEAKED; else echo FD9_CLOSED; fi; echo "oauth token ${CLAUDE_CODE_OAUTH_TOKEN:+set}${CLAUDE_CODE_OAUTH_TOKEN:-unset}" | sed "s/set.*/set/"; echo "wake marker ${COORDINATOR_WAKE:-unset}"\n')
         for f in fakes.iterdir():
             f.chmod(0o755)
@@ -557,6 +562,110 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         check(r.returncode == 0 and "FD9_CLOSED" in report and "credential source:" in r.stdout
               and "FD9_LEAKED" not in (tmp / "state" / "toasts.log").read_text() and (state / "pending.txt").read_text() == "",
               "a session sees no lock fd (nor does the toast), the credential source is logged, pending is cleared on success")
+
+        for f in ("pending.txt", "sessions.log", "quiet.last", "pending.attempts"):
+            (state / f).unlink(missing_ok=True)
+        toasts = tmp / "state" / "toasts.log"
+        calls = claude_log.read_text().count("call")
+        repeat = "blocked asus/w1:p1 #93 claude seq 3 needs the owner"
+        (state / "snapshot.json").write_text(json.dumps({"hosts": {"h1": {"host": "asus", "agents": {"w1:p1": {"state": "blocked"}}}}}))
+        (state / "pending.failed").write_text(repeat + "\nblocked acer-swift/wW:p1 #93 claude seq 1 needs the owner\n\nsession coord:o/r#8 pool/cli-8 failed wants a look")
+        r = run({"FAKE_CHANGES": json.dumps([{"kind": "blocked", "line": repeat}]), "COORDINATOR_WAKEUP_NOW": noon})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == calls and (state / "pending.txt").read_text() == ""
+              and (state / "pending.failed").read_text() == repeat + "\nsession coord:o/r#8 pool/cli-8 failed wants a look\n"
+              and "dropped a parked line, its agent is gone or no longer blocked: blocked acer-swift/wW:p1" in r.stdout,
+              f"a parked line whose agent is gone is dropped, a still-blocked one is kept, and a repeat of a parked line starts no session (got {r.stdout.strip()!r})")
+        check(toasts.read_text().count("herdr notification show Coordinator wake-up: parked lines") == 1,
+              "a run with a parked line left says so through a toast")
+        (state / "pending.txt").write_text("")
+        r = run({"FAKE_CHANGES": json.dumps([{"kind": "session", "line": "session coord:o/r#9 pool/cli-9 failed wants a look"}]), "COORDINATOR_WAKEUP_NOW": str(int(noon) + 3600)})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == calls + 1 and "starting one Coordinator session" in r.stdout
+              and toasts.read_text().count("parked lines") == 1,
+              f"a new actionable line still wakes a session while a line is parked, and the toast does not repeat within a day (got {r.stdout.strip()!r})")
+        r = run({"COORDINATOR_WAKEUP_NOW": str(int(noon) + 3600 + 86400)})
+        check(toasts.read_text().count("herdr notification show Coordinator wake-up: parked lines") == 2,
+              "the parked-line toast comes again after a day")
+        (state / "snapshot.json").write_text(json.dumps({"hosts": {"h1": {"host": "asus", "agents": {"w1:p1": {"state": "idle"}}}}}))
+        (state / "pending.failed").write_text(repeat + "\n")
+        run({"COORDINATOR_WAKEUP_NOW": str(int(noon) + 3600 + 86400)})
+        check((state / "pending.failed").read_text() == "" and not (state / "parked.toasted").exists(),
+              "a parked blocked line whose agent is no longer blocked is dropped on the next run, and the toast stamp goes with the last line")
+
+        wait = json.dumps({"deferred": True, "reason": "interactive_coordinator", "pending": [{"kind": "blocked", "line": repeat}, {"kind": "grade", "line": "grade o/r#5 9/10 head abcdef0 on the PR head"}]})
+        r = run({"FAKE_EXTRA": ',"wake":' + wait, "COORDINATOR_WAKEUP_NOW": str(int(noon) + 7200)})
+        log_text = toasts.read_text()
+        check(r.returncode == 0 and claude_log.read_text().count("call") == calls + 1
+              and f"herdr notification show Agent waits on a question --body {repeat}" in log_text
+              and f"herdr agent prompt wM:p1 Coordinator wake-up: {repeat}. It waits on a question for the owner; the service did not answer it." in log_text
+              and "FD9_LEAKED" not in log_text and log_text.count("Agent waits on a question") == 1 and "9/10" not in log_text,
+              f"a blocked agent held back by the interactive Coordinator is toasted and prompted to its pane, no session, nothing else handed over (got {r.stdout.strip()!r})")
+        wake = lambda t, **e: run(dict({"FAKE_EXTRA": ',"wake":' + wait, "COORDINATOR_WAKEUP_NOW": str(int(noon) + t)}, **e))
+        wake(7500)
+        check(toasts.read_text().count("Agent waits on a question") == 1 and toasts.read_text().count("agent prompt") == 1,
+              "the same blocked line is not handed over again within 15 minutes while it stays pending")
+        wake(7200 + 901)
+        check(toasts.read_text().count("Agent waits on a question") == 2 and toasts.read_text().count("agent prompt") == 2,
+              "a line still blocked 15 minutes later is handed over again (toast and prompt)")
+        delivered = state / "blocked.delivered"
+        before = delivered.read_text()
+        r = wake(7200 + 901 + 901, FAKE_HERDR_FAIL="notification show")
+        check(toasts.read_text().count("agent prompt") == 3 and "could not toast" in r.stdout and delivered.read_text() != before,
+              f"one failing route is logged and the other still delivers, so the line counts as delivered ({r.stdout.strip()!r})")
+        before = delivered.read_text()
+        r = wake(7200 + 3 * 901, FAKE_HERDR_FAIL="needs the owner")
+        check(r.returncode == 0 and "could not toast" in r.stdout and "/wM:p1' (exit 1)" in r.stdout
+              and "no route delivered, retrying next tick" in r.stdout and delivered.read_text() == before,
+              f"with both routes failing both are logged and the line keeps its old stamp (got {r.stdout.strip()!r})")
+        wake(7200 + 3 * 901 + 5)
+        check(toasts.read_text().count("agent prompt") == 5 and delivered.read_text().split("\t")[0] == str(int(noon) + 7200 + 3 * 901 + 5),
+              "the next tick retries a line no route delivered at once, not after 15 minutes")
+        delivered.unlink()
+        r = wake(7200, COORDINATOR_WAKEUP_PANE="other-host/wX:p2")
+        check("herdr --machine other-host agent prompt wX:p2 Coordinator wake-up:" in toasts.read_text(),
+              "a pane on another host is prompted through herdr --machine <host>")
+        for bad in ("nohost", "h/", "/p1", "h/a b", "h/a/b"):
+            delivered.unlink()
+            n = toasts.read_text().count("agent prompt")
+            r = wake(7200, COORDINATOR_WAKEUP_PANE=bad)
+            check(toasts.read_text().count("agent prompt") == n and f"the interactive pane '{bad}' is not host/agent" in r.stdout and delivered.exists(),
+                  f"a malformed pane entry {bad!r} is refused and logged, the toast still delivers")
+        delivered.unlink()
+        n = toasts.read_text().count("agent prompt")
+        wake(7200, COORDINATOR_WAKEUP_PANE="")
+        check(toasts.read_text().count("agent prompt") == n and delivered.exists(), "no pane configured: only the toast, no failure logged")
+
+        agents = json.dumps({"result": {"agents": [{"pane_id": "wB:p1", "agent_status": "blocked"}, {"pane_id": "wW:p2", "agent_status": "working"},
+                                                  {"pane_id": "bad id", "agent_status": "blocked"}]}})
+        calls = claude_log.read_text().count("call")
+        n = toasts.read_text().count("agent prompt")
+        polled = lambda t, *a, **e: subprocess.run([str(script_path), "blocked-only"], env=dict(env, FAKE_AGENTS=agents, COORDINATOR_WAKEUP_NOW=str(int(noon) + t), **e), capture_output=True, text=True)
+        labels = re.search(r"for label in ([^;]*); do", script_path.read_text()).group(1).split()
+        check(labels != [], "the script polls the host's saved machines")
+        base = toasts.read_text().count("Agent waits on a question")
+        r = polled(0)
+        log_text = toasts.read_text()
+        check(r.returncode == 0 and all(f"herdr --machine {label} agent list" in log_text for label in labels),
+              f"the blocked-only check lists agents on each saved machine ({r.stdout.strip()!r})")
+        for label in labels:
+            check(f"herdr notification show Agent waits on a question --body blocked {label}/wB:p1 needs the owner" in log_text
+                  and f"agent prompt wM:p1 Coordinator wake-up: blocked {label}/wB:p1 needs the owner." in log_text,
+                  f"the blocked agent on {label} goes through the same toast and prompt routes")
+        check("wW:p2 needs" not in log_text and "bad id" not in log_text and claude_log.read_text().count("call") == calls
+,
+              "a working agent and a malformed pane id are not delivered, and no session starts")
+        n2 = toasts.read_text().count("Agent waits on a question")
+        polled(60)
+        check(toasts.read_text().count("Agent waits on a question") == n2, "a blocked agent seen again within 15 minutes is not re-sent by the blocked-only check")
+        polled(1000)
+        check(toasts.read_text().count("Agent waits on a question") == base + 2 * (n2 - base), "and is re-sent after 15 minutes while it stays blocked")
+        r = polled(2000, FAKE_HERDR_FAIL="agent list")
+        check(r.returncode == 0 and "herdr agent list on " in r.stdout and toasts.read_text().count("Agent waits on a question") == base + 2 * (n2 - base),
+              f"a machine whose agent list fails is logged and skipped ({r.stdout.strip()!r})")
+
+        before = toasts.read_text().count("Agent waits on a question")
+        run({"FAKE_EXTRA": ',"wake":' + wait.replace("interactive_coordinator", "min_gap"), "COORDINATOR_WAKEUP_NOW": str(int(noon) + 9600)})
+        check(toasts.read_text().count("Agent waits on a question") == before and not (state / "blocked.delivered").exists(),
+              "a wake held back for another reason hands nothing over and forgets the delivered set")
 
         (tmp / ".claude" / ".credentials.json").unlink()
         if not pathlib.Path("/run/secrets/claude_oauth_token").exists():

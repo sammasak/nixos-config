@@ -193,6 +193,7 @@ let
         acerWakeup = failing (extend "acer-swift" [ { sam.herdr.coordinatorWakeup.enable = true; } ]);
         mayDeployAlone = failing (extend "lenovo" [ { sam.herdr.coordinatorWakeup.mayDeploy = true; } ]);
         lenovoDeploy = failing lenovoDeploy;
+        badPane = failing (extend "lenovo" [ { sam.herdr.coordinatorWakeup.panes = [ "nohost" ]; } ]);
       };
       actOff = (actOf lenovo).outPath or null;
       actOn = (actOf lenovoDeploy).outPath or null;
