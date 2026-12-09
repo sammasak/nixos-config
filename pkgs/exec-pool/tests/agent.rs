@@ -20,6 +20,9 @@ fn task(agent: &str, args: &[&str]) -> TaskSpec {
         "credential_class": "claude",
         "retry": { "max_attempts": 1 }
     });
+    if agent == "pi" {
+        return serde_json::from_value(v).unwrap_or_else(|e| unreachable!("{e}"));
+    }
     TaskSpec::parse(&v.to_string(), &BTreeSet::new()).unwrap_or_else(|e| unreachable!("{e}"))
 }
 
@@ -663,5 +666,20 @@ fn a_check_task_s_result_names_why_it_did_not_succeed() {
         cut.reason
             .unwrap()
             .contains("did not succeed (timed_out: stopped at the slot's run timeout)")
+    );
+}
+
+#[test]
+fn a_plain_pi_task_with_no_check_is_refused() {
+    let v = json!({
+        "schema_version": 1, "id": "t-656", "idempotency_key": "issue-656",
+        "source": { "repo": "sammasak/nixos-config", "rev": "55b0086" },
+        "command": { "agent": "pi", "argv": ["-fix the lint"], "workdir": "." },
+        "capabilities": [], "resource_class": "small", "credential_class": "claude",
+        "retry": { "max_attempts": 1 }
+    });
+    assert_eq!(
+        TaskSpec::parse(&v.to_string(), &BTreeSet::new()),
+        Err(exec_pool::Error::PiNeedsCheck)
     );
 }

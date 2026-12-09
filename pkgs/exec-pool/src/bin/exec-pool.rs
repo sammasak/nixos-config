@@ -2410,11 +2410,9 @@ mod tests {
                 .map(|c| (c.rounds, c.timeout_secs)),
             Some((1, 1))
         );
-        let plain = spec(&pi(&[])).unwrap();
-        assert_eq!(plain.command.check, None);
-        assert_ne!(
-            t.idempotency_key, plain.idempotency_key,
-            "the check is part of the key"
+        assert!(
+            spec(&pi(&[])).unwrap_err().contains("needs --check"),
+            "a plain pi submit is refused"
         );
         assert_ne!(budget.idempotency_key, t.idempotency_key);
         let claude = spec(&BASE).unwrap();

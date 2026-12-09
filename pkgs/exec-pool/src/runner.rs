@@ -487,10 +487,10 @@ impl Manifest {
         Ok(steps)
     }
 
-    #[allow(
-        clippy::missing_errors_doc,
-        reason = "the error is the refusal text itself"
-    )]
+    /// The files the patch pi-offload left would change, for the guard.
+    ///
+    /// # Errors
+    /// What [`Manifest::hand_off`] refuses, before the patch is listed.
     pub fn patch_files(
         &self,
         ws: &Workspace,

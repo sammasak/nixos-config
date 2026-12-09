@@ -156,6 +156,10 @@ pub enum Error {
     Wake(String),
     #[error("check: {0}")]
     Check(String),
+    #[error(
+        "a pi task needs --check: the runner hands off a pi patch itself and guards it, and a plain pi task would push on its own"
+    )]
+    PiNeedsCheck,
     #[error("a check runs pi-offload's loop: a pi task's alone, not {0:?}'s")]
     CheckAgent(Agent),
 }
@@ -475,6 +479,9 @@ impl TaskSpec {
             check.validate()?;
         }
         let command = &self.command;
+        if command.agent == Agent::Pi && command.check.is_none() {
+            return Err(Error::PiNeedsCheck);
+        }
         if command.check.is_none() && !command.allowed_files.is_empty() {
             return Err(Error::Check(
                 "allowed_files bounds a check task's patch: the task has no check".to_owned(),

@@ -8,10 +8,8 @@ pub const NUMSTAT_UNIT: &str = "exec-pool-numstat";
 pub struct Guard(pub Vec<String>);
 
 impl Guard {
-    #[allow(
-        clippy::missing_errors_doc,
-        reason = "the error is the refusal text itself"
-    )]
+    /// # Errors
+    /// The refusal text: the value is not a JSON list of patterns.
     pub fn parse(raw: &str) -> Result<Self, String> {
         serde_json::from_str(raw).map_err(|e| format!("{GUARD_ENV}: {e}"))
     }

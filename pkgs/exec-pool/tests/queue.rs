@@ -2157,6 +2157,8 @@ fn the_submitter_cli_cancels_its_task_and_wait_returns_on_it() {
         "abc",
         "--workdir",
         "w",
+        "--check",
+        "true",
         "--prompt",
         "p",
     ]);

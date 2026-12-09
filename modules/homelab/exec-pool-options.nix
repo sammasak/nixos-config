@@ -130,6 +130,8 @@ in
         ".pre-commit-config.yaml"
         ".githooks/"
         ".github/"
+        ".gitattributes"
+        ".gitmodules"
         "secrets/"
         "devenv.nix"
         "devenv.yaml"
