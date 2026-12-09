@@ -69,7 +69,7 @@ OOM killer also killed a process of the slot during it: continued as an error is
 unit runs with `OOMPolicy=continue`, so such a kill alone ends only that process), `turn_timeout` when it was stopped at
 the turn's time limit, `waiting_until` when it finished and asked for a timer or met a provider limit (later also `host_draining`,
 `preempted`). A failed turn never fails the session. The time limit is `homelab.execPool.timeoutSecs`
-(default 1800 s, the same bound as a one-shot run); while the host's scheduled gate holds
+(default 3600 s, the same bound as a one-shot run); while the host's scheduled gate holds
 `/run/work-locks/scheduled-gate.lock` (a slot's evaluations do not wait on it), a run step's limit starts again from the
 gate's end, and only the host's first three slots claim. A timed-out turn leaves a `continue` row, so the session resumes
 its own transcript in a new turn told to check its last action; the third timeout in a row with no message read
