@@ -2,8 +2,8 @@
 """The daily deploy from lenovo (modules/homelab/daily-deploy.nix): deploy origin/main's current head, checked out by
 sha, with `just deploy HOST` per host in the configured order, from its own clean checkout. No green full gate is
 required; the one check kept is the scheduled gate's last finished run on acer: when it failed on exactly that head,
-nothing is deployed (an unreadable, older or passing record does not block). A host already running that head's toplevel is left
-alone, a host that does not answer ssh is skipped and never woken, and a host with a power window gets no deploy
+nothing is deployed (an unreadable, older or passing record does not block). A host already running that head's
+toplevel is left alone, a host that does not answer ssh is skipped and never woken, and a host with a power window gets no deploy
 started after the cutoff. The run stops at the first failed deploy, rollback or failed check after it. After each
 deploy it checks the host's failed units and, on the pool hosts, exec-pool-migrate and the slot probe's second run
 after the activation, and records that verdict as a platform `deploy` record (result=verified or verify-failed).
