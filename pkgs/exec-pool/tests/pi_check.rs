@@ -476,5 +476,20 @@ fn a_patch_touching_the_glue_ratchet_allow_file_is_refused_before_any_hand_off_s
     let unguarded = exec_pool::guard::Guard::default();
     let why = exec_pool::guard::refusal(&bad, &unguarded, allowed).unwrap();
     assert!(why.contains("allowed list"), "{why}");
+
+    let patch = format!("{}/.cache/pi-offload/1700-1-ab/change.patch", ws.home());
+    let failed = agent::HandOffFailure::Guarded(
+        exec_pool::guard::refusal(&bad, &guard, allowed).unwrap(),
+    );
+    let settled = agent::settled_offload(
+        check,
+        &format!("{}\n", json!({ "status": "passed", "rounds": 1, "patch": patch })),
+        false,
+        (agent::RunEnd::Exit(Some(1)), Some(&failed)),
+    );
+    assert!(settled.reason.unwrap().contains("kept in the slot"));
+    let kept = fs::read_to_string(&patch).unwrap();
+    assert!(kept.contains("scripts/glue-ratchet.allow"), "{kept}");
+    assert_eq!(git(&["-C", &ws.checkout(), "status", "--porcelain"]), "");
     let _ = fs::remove_dir_all(&root);
 }

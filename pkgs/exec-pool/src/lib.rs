@@ -450,6 +450,15 @@ impl TaskSpec {
     }
 
     /// # Errors
+    /// [`Error::PiNeedsCheck`] for a `pi` task with no check: the one rule every path that reads or stores a spec re-applies.
+    pub fn refuse_plain_pi(&self) -> Result<(), Error> {
+        if self.command.agent == Agent::Pi && self.command.check.is_none() {
+            return Err(Error::PiNeedsCheck);
+        }
+        Ok(())
+    }
+
+    /// # Errors
     /// An empty `id`, `idempotency_key`, `source.repo`, `source.rev` or `command.argv`, an agent task whose id
     /// [`agent::branch`] refuses, a zero `retry.max_attempts`, a `command.check` on an agent other than `pi`, with a model, or one
     /// [`Check::validate`] refuses, or a capability outside `granted`.
@@ -478,10 +487,8 @@ impl TaskSpec {
             }
             check.validate()?;
         }
+        self.refuse_plain_pi()?;
         let command = &self.command;
-        if command.agent == Agent::Pi && command.check.is_none() {
-            return Err(Error::PiNeedsCheck);
-        }
         if command.check.is_none() && !command.allowed_files.is_empty() {
             return Err(Error::Check(
                 "allowed_files bounds a check task's patch: the task has no check".to_owned(),

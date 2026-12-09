@@ -139,6 +139,11 @@ in
         "Justfile"
         "flake.lock"
         "docs/adr/"
+        "CLAUDE.md"
+        ".claude/"
+        ".sops.yaml"
+        "scripts/*.sh"
+        "scripts/*.py"
       ];
       description = "Paths a `pi` task's patch may never touch (a path, a `dir/` or a `*` glob over one level): the ratchet allow files, hook and gate config, CI and secrets. A patch that does is refused by the runner and the task settles needs_review with the work kept in its slot, nothing committed or pushed. A task's own `allowed_files` narrows it further.";
     };

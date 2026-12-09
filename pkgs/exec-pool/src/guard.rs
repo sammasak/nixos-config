@@ -73,7 +73,7 @@ pub fn refusal(files: &[String], guard: &Guard, allowed: &[String]) -> Option<St
         .collect();
     if !guarded.is_empty() {
         return Some(format!(
-            "the patch touches guard paths ({}); the work stays on its branch for review",
+            "the patch touches guard paths ({}); nothing was committed or pushed, the patch is kept in the slot's home (.cache/pi-offload/<run>/change.patch)",
             guarded.join(", ")
         ));
     }
@@ -84,7 +84,7 @@ pub fn refusal(files: &[String], guard: &Guard, allowed: &[String]) -> Option<St
         .collect();
     (!outside.is_empty()).then(|| {
         format!(
-            "the patch touches files outside the task's allowed list ({}); the work stays on its branch for review",
+            "the patch touches files outside the task's allowed list ({}); nothing was committed or pushed, the patch is kept in the slot's home (.cache/pi-offload/<run>/change.patch)",
             outside.join(", ")
         )
     })

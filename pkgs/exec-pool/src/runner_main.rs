@@ -3877,7 +3877,11 @@ fn exec(slot: &str) -> Result<(), String> {
         }
         s
     });
-    let runs = admitted && (manifest.session.is_none() || resume.is_some());
+    let refused = manifest.task.refuse_plain_pi().err();
+    if let Some(e) = &refused {
+        note("refused", e);
+    }
+    let runs = admitted && refused.is_none() && (manifest.session.is_none() || resume.is_some());
     // an agent task's branch as it was, so an earlier run's push is not taken for this one's
     let agentic = manifest.task.command.agent != Agent::None;
     let before = if runs && agentic {
@@ -3947,6 +3951,9 @@ fn exec(slot: &str) -> Result<(), String> {
     }
     if let (Some(d), true) = (&dock, opened) {
         d.close(&manifest, &guest, &note, &mut result);
+    }
+    if let Some(e) = &refused {
+        result.failed_step.get_or_insert_with(|| format!("refused: {e}"));
     }
     if result.stage == Stage::Prepare {
         result.prepare_ms = ms(t);

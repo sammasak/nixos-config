@@ -27,7 +27,16 @@ pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
 
 fn read_spec(attempt: &str, spec: Value) -> Option<TaskSpec> {
     match serde_json::from_value::<TaskSpec>(spec) {
-        Ok(task) => Some(task),
+        Ok(task) => match task.refuse_plain_pi() {
+            Ok(()) => Some(task),
+            Err(e) => {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({ "msg": "claim_skipped_plain_pi", "attempt": attempt, "error": e.to_string() })
+                );
+                None
+            }
+        },
         Err(e) => {
             eprintln!(
                 "{}",
@@ -1085,6 +1094,7 @@ impl Store {
         task: &TaskSpec,
         priority: i32,
     ) -> Result<(String, bool), QueueError> {
+        task.refuse_plain_pi()?;
         let mut spec = serde_json::to_value(task)?;
         if let Value::Object(m) = &mut spec {
             m.remove("id");
@@ -1103,6 +1113,7 @@ impl Store {
     /// # Errors
     /// [`Error::IdempotencyConflict`] when the key names a different task, or what the database reports.
     pub fn submit(&mut self, task: &TaskSpec) -> Result<Submitted, QueueError> {
+        task.refuse_plain_pi()?;
         let spec = serde_json::to_value(task)?;
         let attempt = format!("{}.a", task.id);
         self.tx(|tx| {
@@ -3046,6 +3057,20 @@ fn leases(tx: &mut Transaction<'_>, out: &mut String, hosts: &[String]) -> Resul
 #[cfg(test)]
 mod spec_tests {
     use super::*;
+
+    #[test]
+    fn a_plain_pi_spec_is_skipped_and_a_checked_one_read() {
+        let mut v = serde_json::json!({
+            "schema_version": 1, "id": "t", "idempotency_key": "k",
+            "source": { "repo": "o/r", "rev": "main" },
+            "command": { "agent": "pi", "argv": ["x"], "workdir": "." },
+            "capabilities": [], "resource_class": "small", "credential_class": "slot",
+            "retry": { "max_attempts": 1 }
+        });
+        assert!(read_spec("a1", v.clone()).is_none());
+        v["command"]["check"] = serde_json::json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 });
+        assert!(read_spec("a1", v).is_some());
+    }
 
     #[test]
     fn an_unreadable_spec_is_skipped() {

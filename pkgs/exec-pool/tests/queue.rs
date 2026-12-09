@@ -740,6 +740,7 @@ fn submit_task_refuses_an_agent_no_slot_seen_in_the_last_4_days_offers() {
         let mut t = agent_task();
         t["idempotency_key"] = json!(key);
         t["command"]["agent"] = json!("pi");
+        t["command"]["check"] = json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 });
         serde_json::from_value::<TaskSpec>(t).unwrap()
     };
     let refusal = |s: &mut Store, t: &TaskSpec| match s.submit_task(t, 0) {
@@ -3548,6 +3549,11 @@ fn a_one_shot_or_settled_task_takes_no_message() {
     let mut pi = codex.clone();
     pi.command.agent = Agent::Pi;
     pi.idempotency_key = "cli:pi-session".to_owned();
+    assert!(matches!(
+        s.start_session(&pi, 0),
+        Err(QueueError::Contract(exec_pool::Error::PiNeedsCheck))
+    ));
+    pi.command.check = serde_json::from_value(json!({ "cmd": "true", "rounds": 1, "timeout_secs": 60 })).unwrap();
     assert!(matches!(s.start_session(&pi, 0), Err(QueueError::Db { code, .. }) if code == "22023"));
     s.cancel(&codex_id).unwrap();
     let one_shot: TaskSpec = serde_json::from_value(agent_task()).unwrap();
@@ -7149,4 +7155,38 @@ fn a_claim_skips_a_task_it_cannot_read_and_takes_the_next() {
     let claim = s.claim(&slot("s0"), 60).unwrap().unwrap();
     assert_eq!(claim.attempt.id, readable);
     assert_ne!(claim.attempt.id, unread);
+}
+
+#[test]
+fn a_plain_pi_task_is_refused_by_the_store_and_never_claimed() {
+    let pg = Pg::new();
+    let mut owner = pg.migrated();
+    let mut plain = agent_task();
+    plain["command"]["agent"] = json!("pi");
+    let plain: TaskSpec = serde_json::from_value(plain).unwrap();
+    assert!(matches!(
+        owner.submit(&plain),
+        Err(QueueError::Contract(exec_pool::Error::PiNeedsCheck))
+    ));
+    assert!(matches!(
+        owner.submit_task(&plain, 0),
+        Err(QueueError::Contract(exec_pool::Error::PiNeedsCheck))
+    ));
+    assert!(owner.tasks(5).unwrap().is_empty());
+
+    let mut slot = claude_slot();
+    slot.agents.insert(Agent::Pi);
+    let mut inserted = plain.clone();
+    inserted.command.agent = Agent::None;
+    owner.submit(&inserted).unwrap();
+    pg.sql()
+        .execute(
+            "UPDATE tasks SET spec = jsonb_set(spec, '{command,agent}', '\"pi\"')",
+            &[],
+        )
+        .unwrap();
+    assert!(
+        owner.claim(&slot, 60).unwrap().is_none(),
+        "a plain pi record already in the queue is skipped, never run"
+    );
 }
