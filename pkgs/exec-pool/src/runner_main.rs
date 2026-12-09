@@ -264,7 +264,7 @@ fn push_bound(drained: bool, drain_secs: Option<&str>) -> Duration {
 
 fn writes(
     pulse: Arc<AtomicU64>,
-    ceiling: Instant,
+    ceiling: Option<Instant>,
     (every, mut probe): (Duration, impl FnMut() -> bool),
 ) -> impl FnMut() -> Watch {
     let mut seen = pulse.load(Ordering::Relaxed);
@@ -272,7 +272,7 @@ fn writes(
     move || {
         let now = pulse.load(Ordering::Relaxed);
         let wrote = std::mem::replace(&mut seen, now) != now;
-        if Instant::now() > ceiling {
+        if ceiling.is_some_and(|c| Instant::now() > c) {
             return Watch::Busy;
         }
         if wrote {
@@ -3794,7 +3794,7 @@ fn exec(slot: &str) -> Result<(), String> {
                     .is_ok_and(|o| !o.is_empty())
             })
         };
-        let ceiling = Instant::now() + timeout.saturating_mul(PROGRESS_CEILING);
+        let ceiling = Instant::now().checked_add(timeout.saturating_mul(PROGRESS_CEILING));
         let mut writing = writes(
             guest.pulse.clone(),
             ceiling,
@@ -4460,7 +4460,7 @@ mod tests {
         let pulse = Arc::new(AtomicU64::new(0));
         let mut watch = writes(
             pulse.clone(),
-            base + Duration::from_secs(86_400),
+            Some(base + Duration::from_secs(86_400)),
             (Duration::from_secs(30), || false),
         );
         let mut t = (base, base);
@@ -4497,22 +4497,18 @@ mod tests {
     fn a_chatty_one_shot_past_its_ceiling_and_a_transcript_writer_are_told_apart() {
         let pulse = Arc::new(AtomicU64::new(0));
         let now = Instant::now();
-        let mut past = writes(
-            pulse.clone(),
-            now.checked_sub(Duration::from_secs(1)).unwrap(),
-            (Duration::ZERO, || true),
-        );
+        let mut past = writes(pulse.clone(), Some(now), (Duration::ZERO, || true));
         pulse.fetch_add(5, Ordering::Relaxed);
         assert_eq!(past(), Watch::Busy, "writing, but past the ceiling");
         let mut quiet = writes(
             pulse.clone(),
-            now + Duration::from_secs(3600),
+            Some(now + Duration::from_secs(3600)),
             (Duration::ZERO, || false),
         );
         assert_eq!(quiet(), Watch::Busy, "no stream write, no transcript write");
         let mut transcript = writes(
             pulse,
-            now + Duration::from_secs(3600),
+            Some(now + Duration::from_secs(3600)),
             (Duration::ZERO, || true),
         );
         assert_eq!(
@@ -4522,7 +4518,7 @@ mod tests {
         );
         let mut slow = writes(
             Arc::new(AtomicU64::new(0)),
-            now + Duration::from_secs(3600),
+            Some(now + Duration::from_secs(3600)),
             (Duration::from_secs(3600), || true),
         );
         assert_eq!(slow(), Watch::Busy, "the probe waits its interval");
