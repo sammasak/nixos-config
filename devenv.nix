@@ -147,7 +147,13 @@ let
   # the output kinds the flake check evaluates, as `nix flake show --json | jq -c keys` prints them
   samExpected = builtins.toJSON {
     acer-swift = [ "edge-inside-names" ];
-    lenovo = [ "adguard-dns" ];
+    asus-b460m = [ "dual-boot" ];
+    lenovo = [
+      "adguard-dns"
+      "ollama-portforward"
+      "tailscale"
+    ];
+    msi-ms7758 = [ "dual-boot" ];
   };
   flakeKinds = builtins.toJSON (lib.importJSON ./scripts/flake-output-kinds.json);
   flakeCheck =
@@ -950,16 +956,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
 
-  tailscaleTest =
-    gate "tailscale-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-tailscale.py
-      '';
-
   tailscaleGroTest =
     gate "tailscale-gro-test"
       (with pkgs; [
@@ -979,16 +975,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-switch-safety.py
-      '';
-
-  ollamaPortforwardTest =
-    gate "ollama-portforward-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-ollama-portforward.py
       '';
 
   ollamaPullPinnedTest =
@@ -1058,16 +1044,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-local-lane.py
-      '';
-
-  dualBootTest =
-    gate "dual-boot-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-dual-boot.py
       '';
 
   powerRolesTest =
@@ -1441,14 +1417,12 @@ let
     coordinatorReportTest
     bulkReaderTest
     harnessTelemetryTest
-    ollamaPortforwardTest
     ollamaPullPinnedTest
     ollamaGpuTest
     ollamaCreatedTest
     piSdImageTest
     llmBenchTest
     localLaneTest
-    dualBootTest
     powerRolesTest
     rgbOffTest
     knownHostsTest
@@ -1483,7 +1457,6 @@ let
     triggerRollbackTest
     waitMetricsTest
     authentikAkTest
-    tailscaleTest
     tailscaleGroTest
     switchSafetyTest
     rfBeaconsTest
@@ -2151,8 +2124,6 @@ in
       task "The flake check over all systems, a deploy pair per nix process, the other checks in one nix-eval-jobs run: builds every x86 host, evaluates the Pis" flakeCheck;
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
-    "nixos:ollama-portforward-test" =
-      task "lenovo ollama-portforward: ssh itself to acer's keyless loopback listener, keepalives ending a dead link and Restart=always restarting it" ollamaPortforwardTest;
     "nixos:ollama-pull-pinned-test" =
       task "ollama-pull-pinned: a tag at its pin is left alone, a moved tag is removed again and fails the loader" ollamaPullPinnedTest;
     "nixos:ollama-gpu-test" =
@@ -2165,8 +2136,6 @@ in
       task "llm-bench (#493): #492's G1 bench and the capacity run against the fake Ollama, the G1 import and rule, quantile floors, the MSI import, no prompt in an aggregate" llmBenchTest;
     "nixos:local-lane-test" =
       task "The local-model lane's task gate (#807): a good result passes; a weakened check, a file out of scope, a check still failing, a long diff and a reviewer's refusal fail" localLaneTest;
-    "nixos:dual-boot-test" =
-      task "msi and asus GRUB from windows-dual-boot.nix: the Windows entry chainloads bootmgfw.efi, the ESP is a vfat mount, the seeded ESP breaks fail" dualBootTest;
     "nixos:power-roles-test" =
       task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
     "nixos:rgb-off-test" =
@@ -2253,8 +2222,6 @@ in
       task "acer's slots' Codex on the ChatGPT login: /v1/responses to the backend with the token and account id per request, client values replaced, nothing added, WebSocket 426, else 403; helpers print no secret and never retry a failed refresh; codex offered only with a login; no slot names the login" codexEgressTest;
     "nixos:authentik-ak-test" =
       task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
-    "nixos:tailscale-test" =
-      task "lenovo alone runs tailscale, by homelab.tailscale.enable; route and SSH prefs through upstream extraSetFlags, the autoconnect's up repeats them, upstream's key-sending autoconnect off" tailscaleTest;
     "nixos:tailscale-gro-test" =
       task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:switch-safety-test" = task "A switch survives a bad ~/.claude.json" switchSafetyTest;

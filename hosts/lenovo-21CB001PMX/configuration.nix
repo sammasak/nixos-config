@@ -25,6 +25,7 @@
     ../../modules/homelab/alert-investigations.nix
     ../../modules/homelab/daily-deploy.nix
     ./exec-pool.nix
+    ./ollama-portforward-check.nix
   ];
 
   homelab.journalCollector.enable = true;

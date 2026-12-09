@@ -1,5 +1,6 @@
 {
   config,
+  factsCheck,
   lib,
   pkgs,
   ...
@@ -12,7 +13,24 @@ let
   authKeyFile = config.sops.secrets."tailscale/authkey".path;
 in
 {
-  imports = [ ./sops.nix ];
+  imports = [
+    ./sops.nix
+    {
+      sam.checks = lib.mkIf cfg.enable {
+        tailscale = factsCheck pkgs "tailscale" ./test-tailscale.py {
+          option = config.homelab.tailscale.enable;
+          inherit (config.sam.fleet) lanCidr;
+          inherit (cfg) extraSetFlags port;
+          authKeyFile = cfg.authKeyFile or null;
+          udpPorts = config.networking.firewall.allowedUDPPorts;
+          restartIfChanged = config.systemd.services.tailscale-autoconnect.restartIfChanged or null;
+          script = builtins.unsafeDiscardStringContext (
+            config.systemd.services.tailscale-autoconnect.script or ""
+          );
+        };
+      };
+    }
+  ];
 
   options.homelab.tailscale.enable = lib.mkEnableOption "the Tailscale subnet router advertising the LAN to the tailnet";
 

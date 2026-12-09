@@ -1,5 +1,12 @@
 { lib, ... }:
 {
+  config._module.args.factsCheck =
+    pkgs: name: script: facts:
+    pkgs.runCommand "${name}-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+      python3 -I ${script} ${pkgs.writeText "${name}-facts.json" (builtins.toJSON facts)}
+      touch $out
+    '';
+
   config._module.args.failedAssertions =
     c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
 
