@@ -185,6 +185,20 @@ pane worked within that many seconds. `nixos:delegation-test` (`scripts/test-coo
 generated file against the pinned skills input with a fake `gh`: `gh:label approved` on an owner issue is accepted
 with the decision on both audit lines, and refused as `not_delegated` when the file says `mayApprove = false`.
 
+Parked lines and blocked agents (#1195). Two failed wake-up sessions move their lines to `pending.failed`. Those lines
+are kept for the record and only suppress a repeat of the same line; new actionable lines still wake a session. A parked
+`blocked host/agent` line is dropped on the next run once `snapshot.json` shows that agent gone or not blocked. While a
+line remains, the run toasts "parked lines" at most once a day (`parked.toasted`). When `coord:changed` defers the wake
+for `interactive_coordinator` (`interactiveQuietSeconds`), its `blocked` lines under `wake.pending` are toasted and
+prompted with `herdr agent prompt` (each call under `timeout 20`) to the first `panes` entry (`--machine` when its host is
+not this one; an entry that is not `host/agent_id` fails evaluation). A line is recorded in `blocked.delivered` with its
+time only when the toast or the prompt succeeded, a failed route is logged, a line no route delivered is retried on the
+next tick, and a line still blocked is re-sent every 15 minutes. `coordinator-blocked-check.timer` (every 150 s) runs
+`coordinator-wakeup blocked-only`: `herdr --machine <label> agent list` on each `sam.herdr.machines` label (not this
+host's own agents; no gh, no model, no session) and the same routes for each blocked agent, deduplicated apart in
+`blocked.polled`; a machine that does not answer is logged and skipped. The service never answers the agent's question.
+Parked lines that are not `blocked` are kept and re-announced daily.
+
 ## Denied, audit, auth, lock, pending
 
 Denied, and refused rather than asked: `devenv` itself (a free `--option` would swap `poolCommand` or `ghCommand`),

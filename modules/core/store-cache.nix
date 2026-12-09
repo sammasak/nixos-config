@@ -2,7 +2,9 @@
 # built the others download. Each signs with a key made on the host that never leaves it; sam.fleet has its public half.
 {
   config,
+  factsCheck,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -54,6 +56,14 @@ in
       ];
     }
     (lib.mkIf cfg.enable {
+      sam.checks.store-cache = factsCheck pkgs "store-cache" ./test-store-cache.py {
+        inherit host;
+        inherit (config.services.harmonia.cache) enable;
+        bindAddress = config.services.harmonia.cache.settings.bind;
+        listener = listeners."store-cache-${host}";
+        prometheusHost = listeners.prometheus.host;
+        inherit (config.sam.fleet.hosts.${host}) sleeps;
+      };
       services.harmonia.cache = {
         enable = true;
         signKeyPaths = [ "${dir}/secret-key" ];

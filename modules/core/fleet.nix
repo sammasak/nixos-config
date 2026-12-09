@@ -126,6 +126,7 @@ let
     black-pi = {
       address = "192.168.10.137";
       storeCacheCaller = true;
+      prebuilt = true;
       extraAddresses = [ "192.168.10.136" ];
     };
   };
@@ -254,6 +255,11 @@ in
                   default = false;
                   description = "The host substitutes from the awake store caches and trusts their keys without serving one (modules/core/store-cache.nix); the awake caches admit it on their store-cache listeners (docs/adr/0085-store-cache-callers.md). A host with a storeCacheKey is a caller already.";
                 };
+                prebuilt = mkOption {
+                  type = types.bool;
+                  default = false;
+                  description = "The daily deploy runs `just prebuild` for the host first: aarch64Builder builds its deploy closure and store-upload hands it to storeUploadReceiver, whose cache it substitutes from (modules/homelab/daily-deploy.nix). The host must be aarch64-linux and a storeCacheCaller (asserted in modules/core/store-upload.nix).";
+                };
                 sunshine = mkOption {
                   type = types.nullOr types.port;
                   default = null;
@@ -335,6 +341,10 @@ in
         storeUploadReceiver = mkOption {
           type = hostName fleet.config;
           description = "networking.hostName of the host that takes the sleeping store caches' builds (modules/core/store-upload.nix): it pulls them from their caches, so it is a sleeping cache's one caller. It serves a store cache itself and does not sleep.";
+        };
+        aarch64Builder = mkOption {
+          type = hostName fleet.config;
+          description = "networking.hostName of the host that builds the prebuilt hosts' aarch64 closures under binfmt emulation (`just prebuild`); it must emulate aarch64-linux and hand its builds to storeUploadReceiver (asserted in modules/core/store-upload.nix).";
         };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
@@ -546,6 +556,7 @@ in
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
     storeUploadReceiver = "acer-swift";
+    aarch64Builder = "msi-ms7758";
     inherit ntfy;
     listeners = {
       inherit loki;

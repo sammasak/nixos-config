@@ -10,7 +10,9 @@ DEPLOY_LOCK_WAIT, recording result=waited or result=lock-timeout. Every private 
 user fetches a new pin with that user's key; a github: input would need the root-only nix access token. Both recipes run deploy-rs and every evaluation
 through the real scripts/nixwork_run.py: a system unit in system-nixwork.slice as this user, through the deploy user's
 sudo on 127.0.0.1, never `systemd-run --user`, whose unit stays in user.slice; nixwork_run.py keeps the command's exit
-status and stops the unit when interrupted, and an interrupted deploy still records result=interrupted."""
+status and stops the unit when interrupted, and an interrupted deploy still records result=interrupted. `just prebuild`
+builds an aarch64 node's deploy closure on msi and waits, against a stub curl, until the upload receiver's store cache
+serves every output; it copies nothing to the node."""
 import fcntl
 import json
 import os
@@ -41,7 +43,7 @@ case "$*" in
   run*) [ -z "${DEPLOY_SLEEP:-}" ] || exec sleep 30
         flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "deploy-rs shared=free" >> "$LOG" || echo "deploy-rs shared=held" >> "$LOG"
         echo "Success activating, done!"; exit "${DEPLOY_RC:-0}" ;;
-  *hostPlatform*) printf '{"system":"%s","subs":["https://pi.cache","https://cache.nixos.org/"],"checks":["/nix/store/c.drv"]}' "${PI_SYSTEM:-aarch64-linux}" ;;
+  *hostPlatform*) printf '{"system":"%s","subs":["https://pi.cache","%s","https://cache.nixos.org/"],"checks":["/nix/store/c.drv"],"receiver":"acer-swift","cache":"http://acer:5000","builder":"msi-ms7758"}' "${PI_SYSTEM:-aarch64-linux}" "${PI_SUB:-http://acer:5000}" ;;
   *profiles.system.path.drvPath*) printf /nix/store/p.drv ;;
   *msi-ms7758.hostname*) printf builder ;;
   build*--print-out-paths*) exit "${BUILD_RC:-0}" ;;
@@ -63,10 +65,12 @@ case "$*" in *binfmt_misc/aarch64-linux*) exit "${BINFMT_RC:-0}" ;;
   "flock -o /run/work-locks/heavy-work.lock "*) echo "heavy-work locked" >> "$LOG"
     flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "build shared=free" >> "$LOG" || echo "build shared=held" >> "$LOG"
     set -- ${*#flock -o /run/work-locks/heavy-work.lock }
-    [ "${BUILD_RC:-0}" != 0 ] || printf '/nix/store/out-top\n/nix/store/out-check\n' ;;
+    [ "${BUILD_RC:-0}" != 0 ] || printf '/nix/store/aaa-top\n/nix/store/bbb-check\n' ;;
 esac
 exec bash -c "$*"
 """,
+    "bin/curl": """echo "curl ${*: -1}" >> "$LOG"; n=$(cat "$FIX/polls" 2>/dev/null || echo 0)
+case "${*: -1}" in *bbb.narinfo) echo $((n + 1)) > "$FIX/polls"; [ "$n" -ge "${UPLOAD_LAG:-0}" ] || exit 22 ;; esac""",
     "bin/sudo": 'echo "sudo $*" >> "$LOG"; exec "$@"',
     # a clean tree on origin/main
     "bin/git": 'case $1 in rev-parse) echo abc123 ;; status) [ -z "${GIT_DIRTY:-}" ] || echo " M x" ;; merge-base) exit "${GIT_AHEAD:-0}" ;; esac',
@@ -336,35 +340,43 @@ rc, out, log = run("dry-activate", DIFF_RC="1")
 check(rc != 0 and "closure diff on acer-swift failed (exit 1)" in out,
       f"dry-activate: a failing closure diff fails the recipe (rc {rc}: {out.strip()[-200:]})")
 
-rc, out, log = run("prebuild", host="black-pi")
-steps = [l for l in log.splitlines() if l.startswith(("nix copy", "heavy-work", "build shared", "nix build", "sudo nix"))]
+rc, out, log = run("prebuild", host="black-pi", UPLOAD_LAG="2", PREBUILD_UPLOAD_POLL="0")
+steps = [l for l in log.splitlines() if l.startswith(("nix copy", "heavy-work", "build shared", "nix build", "sudo nix",
+                                                       "curl"))]
 check(rc == 0 and steps == [
     "nix copy --derivation --to ssh-ng://deploy@builder /nix/store/p.drv /nix/store/c.drv",
     "heavy-work locked",
     "build shared=free",
-    "nix build --no-link --print-out-paths --option substituters https://pi.cache https://cache.nixos.org/ "
+    "nix build --no-link --print-out-paths --option substituters https://pi.cache http://acer:5000 https://cache.nixos.org/ "
     "/nix/store/p.drv^* /nix/store/c.drv^*",
-    "nix copy --substitute-on-destination --no-check-sigs --from ssh-ng://deploy@builder "
-    "--to ssh://deploy@target?remote-program=sudo%20nix-store /nix/store/out-top /nix/store/out-check"]
-    and "run `just deploy black-pi` now" in out,
+    "curl http://acer:5000/aaa.narinfo", "curl http://acer:5000/bbb.narinfo",
+    "curl http://acer:5000/aaa.narinfo", "curl http://acer:5000/bbb.narinfo",
+    "curl http://acer:5000/aaa.narinfo", "curl http://acer:5000/bbb.narinfo"]
+    and "acer-swift's cache serves black-pi's deploy profile" in out and "run `just deploy black-pi` now" in out,
       f"prebuild: the deploy profile's and checks' drvs go to msi, build there under its heavy-work lock with the "
-      f"deploy lock free, and the outputs go to the Pi through its deploy user's sudo, unsigned by any new key "
-      f"(rc {rc}: {steps}, {out.strip()[-200:]})")
+      f"deploy lock free, from the Pi's substituters, and it waits until the upload receiver's cache serves every "
+      f"output (rc {rc}: {steps}, {out.strip()[-200:]})")
+check("--no-check-sigs" not in log and "deploy@target" not in log and "sudo nix" not in log,
+      "prebuild: nothing is copied to the Pi, unsigned or otherwise; it substitutes the closure on its deploy")
 check(len([l for l in log.splitlines() if l.startswith(NIXWORK[0]) and ("hostPlatform" in l or "profiles.system.path" in l)]) == 2
-      and "ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 deploy@builder" in log
-      and "ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 deploy@target true" in log,
-      "prebuild: both evaluations run through nixwork_run.py; msi and the Pi are reached with a connect timeout, msi never woken")
+      and "ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 deploy@builder" in log,
+      "prebuild: both evaluations run through nixwork_run.py; msi is reached with a connect timeout, never woken")
+rc, out, log = run("prebuild", host="black-pi", UPLOAD_LAG="1000", PREBUILD_UPLOAD_WAIT="0")
+check(rc != 0 and "acer-swift's cache still lacks /nix/store/bbb-check" in out and "aaa-top" not in out.split("lacks")[1]
+      and "builds what it lacks on black-pi" in out,
+      f"prebuild: an output the receiver's cache never serves within PREBUILD_UPLOAD_WAIT fails it, naming the output "
+      f"(rc {rc}: {out.strip()[-300:]})")
 for env, why in (({"PI_SYSTEM": "x86_64-linux"}, "is x86_64-linux, not aarch64-linux"),
+                 ({"PI_SUB": "https://other.cache"}, "black-pi does not substitute from acer-swift's store cache http://acer:5000"),
                  ({"BINFMT_RC": "255"}, "msi-ms7758 is off, unreachable or cannot run aarch64-linux (not woken"),
-                 ({"PI_SSH_RC": "255"}, "black-pi (target) is unreachable; nothing built"),
                  ({"BUILD_RC": "1"}, "the build on msi-ms7758 failed"),
                  ({"OFF_IN": "+20 minutes"}, "msi-ms7758 powers off at "),
                  ({"GIT_DIRTY": "1"}, "prebuild: refused, uncommitted changes"),
                  ({"GIT_AHEAD": "1"}, "prebuild: refused, HEAD is not on origin/main")):
     rc, out, log = run("prebuild", host="black-pi", **env)
-    check(rc != 0 and why in out and "nix copy --substitute" not in log
+    check(rc != 0 and why in out and "curl" not in log
           and ("nix build" not in log or env.get("BUILD_RC")),
-          f"prebuild: {env} refuses before anything reaches the Pi (rc {rc}: {out.strip()[-200:]})")
+          f"prebuild: {env} refuses before it waits on the cache (rc {rc}: {out.strip()[-200:]})")
 with tempfile.TemporaryDirectory() as runtime:
     with open(pathlib.Path(runtime) / "deploy.lock", "w") as held:
         held.write("acer-swift, pid 1")
