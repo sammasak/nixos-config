@@ -50,7 +50,7 @@ in
   options.homelab.dailyDeploy.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.networking.hostName == fleet.deployer;
-    description = "The afternoon deploy of the head the scheduled gate last passed on to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy); on by default on the fleet's deployer only. Set false to stop it.";
+    description = "The afternoon deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy); on by default on the fleet's deployer only. Set false to stop it.";
   };
 
   config = lib.mkIf cfg.enable {
@@ -61,7 +61,7 @@ in
       }
     ];
     systemd.user.services.daily-deploy = {
-      description = "Deploy the head the scheduled gate last passed on, host by host";
+      description = "Deploy origin/main's head, host by host";
       unitConfig.ConditionUser = user;
       path = [
         config.nix.package
@@ -83,7 +83,7 @@ in
       };
     };
     systemd.user.timers.daily-deploy = {
-      description = "The daily gated deploy, in the afternoon";
+      description = "The daily deploy, in the afternoon";
       unitConfig.ConditionUser = user;
       wantedBy = [ "timers.target" ];
       timerConfig = {

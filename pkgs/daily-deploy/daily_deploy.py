@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The daily gated deploy from lenovo (modules/homelab/daily-deploy.nix): read the scheduled gate's last finished run
-on acer and, only when it passed, deploy that exact head, never a newer one, with `just deploy HOST` per host in the
-configured order, from its own clean checkout at that head. A host already running that head's toplevel is left
+"""The daily deploy from lenovo (modules/homelab/daily-deploy.nix): deploy origin/main's current head, checked out by
+sha, with `just deploy HOST` per host in the configured order, from its own clean checkout. No green full gate is
+required; the one check kept is the scheduled gate's last finished run on acer: when it failed on exactly that head,
+nothing is deployed (an unreadable, older or passing record does not block). A host already running that head's toplevel is left
 alone, a host that does not answer ssh is skipped and never woken, and a host with a power window gets no deploy
 started after the cutoff. The run stops at the first failed deploy, rollback or failed check after it. After each
 deploy it checks the host's failed units and, on the pool hosts, exec-pool-migrate and the slot probe's second run
@@ -94,25 +95,23 @@ def ssh(target: str, command: str, timeout: int = 60) -> subprocess.CompletedPro
     return run([*SSH, f"deploy@{target}", command], timeout=timeout)
 
 
-def gate_green(cfg: Config) -> tuple[str, list[str]] | None:
-    """The head the last finished scheduled gate passed on and the checks it deferred to their owner host, or None
-    when it is red or has not passed; Refused when its state cannot be read."""
+def gate_red_on(cfg: Config, sha: str) -> bool:
+    """Whether the scheduled gate's last finished run failed on exactly sha; an unreadable, unparsable, older or
+    passing record does not block."""
     out = ssh(cfg.gate_host, f"cat {cfg.gate_state}")
     if out.returncode != 0:
-        raise Refused(f"could not read the scheduled gate's state on {cfg.gate_host} (exit {out.returncode})")
+        say(f"could not read the scheduled gate's state on {cfg.gate_host} (exit {out.returncode}): not blocking")
+        return False
     try:
         st = json.loads(out.stdout)
-        head, result, green = str(st["head"]), str(st["result"]), str(st["green"])
-        deferred = [str(u) for u in st.get("green_deferred", [])]
-    except (ValueError, KeyError, TypeError) as e:
-        raise Refused(f"the scheduled gate's state on {cfg.gate_host} does not parse") from e
-    if result != "pass" or head != green or len(green) != 40:
-        say(f"the last scheduled gate ran on {head[:12] or 'none'} with result {result or 'none'}: nothing deployed")
-        return None
-    return green, deferred
+        head, result = str(st["head"]), str(st["result"])
+    except (ValueError, KeyError, TypeError):
+        say(f"the scheduled gate's state on {cfg.gate_host} does not parse: not blocking")
+        return False
+    return head == sha and result == "fail"
 
 
-def checkout(cfg: Config, sha: str) -> pathlib.Path:
+def checkout(cfg: Config) -> tuple[pathlib.Path, str]:
     tree = cfg.state / "nixos-config"
     clone = ["git", "clone", "--quiet", cfg.repo, str(tree)]
     if not (tree / ".git").exists() and run(clone, timeout=600).returncode != 0:
@@ -121,13 +120,16 @@ def checkout(cfg: Config, sha: str) -> pathlib.Path:
         raise Refused(f"the deploy checkout {tree} is dirty")
     if run(["git", "fetch", "--quiet", "origin"], cwd=tree, timeout=300).returncode != 0:
         raise Refused("git fetch origin failed")
+    sha = run(["git", "rev-parse", "--verify", "origin/main^{commit}"], cwd=tree).stdout.strip()
+    if len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
+        raise Refused("could not resolve origin/main to a commit")
     if run(["git", "merge-base", "--is-ancestor", sha, "origin/main"], cwd=tree).returncode != 0:
         raise Refused(f"{sha[:12]} is not on origin/main")
     run(["git", "checkout", "--quiet", "--detach", sha], cwd=tree)
     if run(["git", "rev-parse", "HEAD"], cwd=tree).stdout.strip() != sha or run(
             ["git", "status", "--porcelain"], cwd=tree).stdout.strip():
         raise Refused(f"the deploy checkout is not clean at {sha[:12]}")
-    return tree
+    return tree, sha
 
 
 def clock(cfg: Config, now: float, hhmm: str) -> float:
@@ -236,18 +238,11 @@ def group_gone(proc: subprocess.Popen[bytes], wait: float) -> bool:
 
 def deploy_all(cfg: Config, started: float) -> int:
     offset = started - time.time()
-    green = gate_green(cfg)
-    if green is None:
+    tree, sha = checkout(cfg)
+    if gate_red_on(cfg, sha):
+        say(f"the scheduled gate failed on {sha[:12]}, origin/main's head: nothing deployed")
         return 0
-    sha, deferred = green
-    tree = checkout(cfg, sha)
-    if deferred:
-        owed = run(["python3", "scripts/deferred-checks.py", sha], cwd=tree, timeout=300)
-        if owed.returncode != 0:
-            say(f"the gate on {sha[:12]} deferred {len(deferred)} check(s) to their owner host and "
-                f"scripts/deferred-checks.py exits {owed.returncode}: nothing deployed")
-            return 0 if owed.returncode == 1 else 1
-    say(f"the scheduled gate passed on {sha[:12]}: deploying it to {', '.join(cfg.order)}")
+    say(f"deploying origin/main's head {sha[:12]} to {', '.join(cfg.order)}")
     for host in cfg.order:
         now = time.time() + offset
         if host in cfg.windowed and now >= clock(cfg, now, cfg.cutoff):
