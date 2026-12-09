@@ -18,6 +18,17 @@ let
   # a sleeping host (sam.fleet): an absent cache costs every path lookup the connect timeout, so nobody asks it
   peers = lib.filter (c: !c.sleeps) (lib.attrValues (removeAttrs caches [ host ]));
   served = caches ? ${host};
+  caller =
+    !served && (config.sam.fleet.hosts.${host} or { storeCacheCaller = false; }).storeCacheCaller;
+  callerSettings = {
+    substituters = map (c: c.url) peers;
+    trusted-public-keys = map (c: c.publicKey) peers;
+    # a peer that is rebooting: give up quickly and build
+    connect-timeout = 3;
+    fallback = true;
+    # the default hour hides a path a neighbour built a minute after it was asked for
+    narinfo-cache-negative-ttl = 300;
+  };
 in
 {
   options.sam.storeCache = {
@@ -25,6 +36,7 @@ in
   };
 
   config = lib.mkMerge [
+    (lib.mkIf caller { nix.settings = callerSettings; })
     {
       assertions = [
         {
@@ -72,15 +84,7 @@ in
           mv ${dir}/secret-key.new ${dir}/secret-key
         '';
       };
-      nix.settings = {
-        substituters = map (c: c.url) peers;
-        trusted-public-keys = map (c: c.publicKey) peers;
-        # a peer that is rebooting: give up quickly and build
-        connect-timeout = 3;
-        fallback = true;
-        # the default hour hides a path a neighbour built a minute after it was asked for
-        narinfo-cache-negative-ttl = 300;
-      };
+      nix.settings = callerSettings;
     })
   ];
 }
