@@ -115,7 +115,8 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   Daily: lenovo's user timer daily-deploy (14:00, modules/homelab/daily-deploy.nix, pkgs/daily-deploy; off with
 #   homelab.dailyDeploy.enable = false) deploys origin/main's current head by sha, no green full gate required (owner, 9 Dec: a merged head is deployed at once, the scheduled gate is only a backstop);
 #   nothing only when the scheduled gate's last run failed on exactly that head,
-#   with `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout, stopping at
+#   with `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout (black-pi
+#   after `just prebuild black-pi`; when that fails, msi off, its deploy builds on the Pi), stopping at
 #   the first failure, rollback or failed check; a down or current host is skipped, msi and asus never after 20:30,
 #   lenovo never. After each it checks failed units, on acer exec-pool-migrate and on acer and msi the slot probe's
 #   second run, recorded as a deploy record result=verified|verify-failed (verify-skipped when msi's power-off leaves no
@@ -127,9 +128,10 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
 #   black-pi    builds on the Pi; run inside zellij, it takes hours on a cache miss. Inside msi's window, first
 #               `just prebuild black-pi`: msi builds its deploy profile (aarch64 under binfmt, its heavy lock, never
-#               woken, refused within an hour of its poweroff or on a tree deploy would refuse) and lenovo copies it
-#               to the Pi through deploy's sudo there (--no-check-sigs, as naked-pi's step): the Pi takes what msi's
-#               store holds unverified; msi's build substitutes only from the Pi's own substituters
+#               woken, refused within an hour of its poweroff or on a tree deploy would refuse) from the Pi's own
+#               substituters, store-upload hands it to acer, and the recipe waits until acer's cache serves every
+#               output; the Pi substitutes from acer's and lenovo's caches (sam.fleet substitutes), so its deploy
+#               downloads the closure signed by acer and copies nothing unsigned
 #   naked-pi    Pi 3 rf-lab; builds on the Pi, cache hits only, except the patched deploy-rs (not cached, a
 #               2.3 GiB Rust build): first, from lenovo,
 #               nix copy --no-check-sigs --from ssh-ng://deploy@black-pi \

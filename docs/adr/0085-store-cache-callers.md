@@ -16,5 +16,6 @@ cache and does not sleep.
 ## Consequence
 
 lenovo, acer, msi and asus each render narrower port 5000 rules, so all four move. A host that gains a
-`storeCacheKey` becomes a caller of the awake caches. A host without one, such as black-pi apart from its probe,
-naked-pi or a new host, reaches no cache. A guest reaches a cache through its host's NAT, so it is admitted as its host.
+`storeCacheKey` becomes a caller of the awake caches. A host without one, such as naked-pi or a new host, reaches no
+cache, unless its fleet entry sets `substitutes` (black-pi, #1316: it substitutes the aarch64 closure msi builds and
+store-upload hands to acer). A guest reaches a cache through its host's NAT, so it is admitted as its host.
