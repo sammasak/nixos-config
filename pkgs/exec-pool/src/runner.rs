@@ -487,6 +487,26 @@ impl Manifest {
         Ok(steps)
     }
 
+    #[allow(
+        clippy::missing_errors_doc,
+        reason = "the error is the refusal text itself"
+    )]
+    pub fn patch_files(
+        &self,
+        ws: &Workspace,
+        (git, env): (&str, &str),
+        offload: &agent::Offload,
+    ) -> Result<Vec<String>, StepsError> {
+        self.hand_off(ws, (git, env), offload)?;
+        let patch = offload.patch.clone().unwrap_or_default();
+        let checkout = ws.checkout();
+        Ok(pinned_git(
+            (git, env, SYSTEM_GITCONFIG),
+            &["-C", checkout.as_str()],
+            &["apply", "--numstat", "-z", &patch],
+        ))
+    }
+
     /// What a one-shot check task's run that exited 0 hands off: [`Manifest::hand_off`] of pi-offload's verdict, the
     /// last line of its `stdout` (`whole`: the capture held all of it, so no earlier line can pass for the last).
     ///
@@ -1227,7 +1247,10 @@ pub fn decide(
     }
     if r.timed_out
         || !r.container_active
-        || matches!(r.hand_off_failed, Some(agent::HandOffFailure::Step(_)))
+        || matches!(
+            r.hand_off_failed,
+            Some(agent::HandOffFailure::Step(_) | agent::HandOffFailure::Guarded(_))
+        )
     {
         return Settle::NeedsReview;
     }
@@ -1595,6 +1618,11 @@ mod tests {
         );
         r.hand_off_failed = Some(agent::HandOffFailure::Refused("x".to_owned()));
         assert_eq!(decide("t1.a", 3, Agent::Pi, Some(&r), ""), Settle::Failed);
+        r.hand_off_failed = Some(agent::HandOffFailure::Guarded("scripts/x.allow".to_owned()));
+        assert_eq!(
+            decide("t1.a", 3, Agent::Pi, Some(&r), ""),
+            Settle::NeedsReview
+        );
     }
 
     #[test]

@@ -324,6 +324,7 @@ pub enum HandOffFailure {
     Step(String),
     /// Why the verdict or the patch was refused before any step ran.
     Refused(String),
+    Guarded(String),
 }
 
 /// How a check task's run ended, as its result names it: its exit, or what stopped it first.
@@ -361,7 +362,9 @@ pub fn settled_offload(
             format!("the hand-off step {unit} timed_out")
         }
         HandOffFailure::Step(unit) => format!("the hand-off step {unit} failed ({exit})"),
-        HandOffFailure::Refused(why) => format!("the hand-off was refused: {why}"),
+        HandOffFailure::Refused(why) | HandOffFailure::Guarded(why) => {
+            format!("the hand-off was refused: {why}")
+        }
     });
     match offload(check, stdout) {
         Some(mut o) if o.status == OffloadStatus::Passed && !succeeded => {

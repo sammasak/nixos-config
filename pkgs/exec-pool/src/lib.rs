@@ -7,6 +7,7 @@ pub mod agent;
 pub mod check_lane;
 pub mod codex;
 pub mod codex_state;
+pub mod guard;
 pub mod limit;
 pub mod pane;
 pub mod queue;
@@ -251,6 +252,8 @@ pub struct Command {
     /// A `pi` task's check: the slot runs pi-offload's loop against it instead of `pi -p` ([`agent::argv`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_files: Vec<String>,
 }
 
 /// The command a `pi` task's change must pass, and pi-offload's budget for it.
@@ -470,6 +473,19 @@ impl TaskSpec {
                 ));
             }
             check.validate()?;
+        }
+        let command = &self.command;
+        if command.check.is_none() && !command.allowed_files.is_empty() {
+            return Err(Error::Check(
+                "allowed_files bounds a check task's patch: the task has no check".to_owned(),
+            ));
+        }
+        if let Some(bad) = command.allowed_files.iter().find(|f| {
+            f.is_empty() || f.starts_with('/') || f.split('/').any(|c| c == ".." || c == ".")
+        }) {
+            return Err(Error::Check(format!(
+                "allowed_files entry {bad:?} is empty or not relative to the checkout"
+            )));
         }
         self.capabilities
             .difference(granted)

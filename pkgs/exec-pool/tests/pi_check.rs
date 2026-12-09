@@ -404,3 +404,77 @@ fn a_git_variable_the_step_inherits_never_reaches_it() {
     assert!(!has_branch(&f.evil), "an inherited variable took the push");
     assert!(!mark.exists(), "an inherited GIT_SSH ran");
 }
+
+#[test]
+fn a_patch_touching_the_glue_ratchet_allow_file_is_refused_before_any_hand_off_step() {
+    let root = std::env::temp_dir().join(format!("exec-pool-pi-guard-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let s = |p: &Path| p.display().to_string();
+    let seed = root.join("seed");
+    fs::create_dir_all(seed.join("scripts")).unwrap();
+    git(&["init", "--quiet", "-b", "main", &s(&seed)]);
+    fs::write(seed.join("lib.txt"), "one\n").unwrap();
+    fs::write(seed.join("scripts/glue-ratchet.allow"), "ceiling 3\n").unwrap();
+    seeded(&seed, &["add", "-A"]);
+    seeded(&seed, &["commit", "--quiet", "-m", "seed"]);
+    let task = json!({
+        "schema_version": 1, "id": "t1", "idempotency_key": "k1",
+        "source": { "repo": "https://github.com/o/r.git", "rev": "main" },
+        "command": { "agent": "pi", "argv": ["make lib two"], "workdir": ".",
+                     "allowed_files": ["lib.txt"],
+                     "check": { "cmd": "true", "rounds": 3, "timeout_secs": 60 } },
+        "capabilities": [], "resource_class": "small", "credential_class": "slot",
+        "retry": { "max_attempts": 1 }
+    });
+    let m = Manifest::parse(
+        &json!({ "schema_version": 1, "slot": "pool1", "attempt_id": "t1.a", "lease_epoch": 1, "task": task })
+            .to_string(),
+    )
+    .unwrap();
+    let ws = m.workspace(&s(&root.join("guest"))).unwrap();
+    git(&["clone", "--quiet", "--", &s(&seed), &ws.checkout()]);
+    let check = m.task.command.check.as_ref().unwrap();
+    let verdict_for = |patch: &str| {
+        let line = json!({ "status": "passed", "rounds": 1, "patch": patch });
+        agent::offload(check, &format!("{line}\n")).unwrap()
+    };
+    let (git_bin, env_bin) = (path_of("git"), path_of("env"));
+    let listed = |files: &[(&str, &str)]| {
+        for (f, text) in files {
+            fs::write(seed.join(f), text).unwrap();
+        }
+        let diff = seeded(&seed, &["diff", "--no-ext-diff", "--binary"]);
+        seeded(&seed, &["checkout", "--quiet", "--", "."]);
+        let dir = format!("{}/.cache/pi-offload/1700-1-ab", ws.home());
+        fs::create_dir_all(&dir).unwrap();
+        let patch = format!("{dir}/change.patch");
+        fs::write(&patch, format!("pi-offload run 1700-1-ab\n\n{diff}")).unwrap();
+        let argv = m
+            .patch_files(&ws, (&git_bin, &env_bin), &verdict_for(&patch))
+            .unwrap();
+        let out = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        exec_pool::guard::files(&String::from_utf8(out.stdout).unwrap())
+    };
+    let guard = exec_pool::guard::Guard(vec!["scripts/*.allow".to_owned()]);
+    let allowed = &m.task.command.allowed_files;
+
+    let ok = listed(&[("lib.txt", "two\n")]);
+    assert_eq!(ok, ["lib.txt"]);
+    assert_eq!(exec_pool::guard::refusal(&ok, &guard, allowed), None);
+
+    let bad = listed(&[
+        ("lib.txt", "two\n"),
+        ("scripts/glue-ratchet.allow", "ceiling 9\n"),
+    ]);
+    let why = exec_pool::guard::refusal(&bad, &guard, allowed).unwrap();
+    assert!(why.contains("scripts/glue-ratchet.allow"), "{why}");
+    let unguarded = exec_pool::guard::Guard::default();
+    let why = exec_pool::guard::refusal(&bad, &unguarded, allowed).unwrap();
+    assert!(why.contains("allowed list"), "{why}");
+    let _ = fs::remove_dir_all(&root);
+}

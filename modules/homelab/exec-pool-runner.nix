@@ -167,6 +167,7 @@ in
           EXEC_POOL_GUEST_HOME = guestHome;
           EXEC_POOL_SLOT_HOME = "${dev.stateDir}/%i/home";
           EXEC_POOL_AGENT_ENV = builtins.toJSON agentEnv;
+          EXEC_POOL_PI_GUARD = builtins.toJSON cfg.piGuardPaths;
           EXEC_POOL_GIT_NAME = config.sam.userConfig.git.userName;
           EXEC_POOL_GIT_EMAIL = config.sam.userConfig.git.email;
           EXEC_POOL_TEXTFILE = "/run/node-exporter-textfile";

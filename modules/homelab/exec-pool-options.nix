@@ -122,6 +122,24 @@ in
       example = [ "claude" ];
       description = "Agents a task may run in a slot, each through its egress proxy with no credential in the guest (anthropic; openai with sam.workers.codexAuthFile; llm-gateway with the host's Pi key). Sessions run claude only. The CLIs are the workers' guest packages (modules/workers/default.nix).";
     };
+    piGuardPaths = mkOption {
+      type = types.listOf types.str;
+      default = [
+        "scripts/*.allow"
+        "comment-ban-baseline.json"
+        ".pre-commit-config.yaml"
+        ".githooks/"
+        ".github/"
+        "secrets/"
+        "devenv.nix"
+        "devenv.yaml"
+        "devenv.lock"
+        "Justfile"
+        "flake.lock"
+        "docs/adr/"
+      ];
+      description = "Paths a `pi` task's patch may never touch (a path, a `dir/` or a `*` glob over one level): the ratchet allow files, hook and gate config, CI and secrets. A patch that does is refused by the runner and the task settles needs_review with the work kept in its slot, nothing committed or pushed. A task's own `allowed_files` narrows it further.";
+    };
     modelless = mkOption {
       type = types.bool;
       default = true;

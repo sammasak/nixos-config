@@ -199,7 +199,10 @@ impl TaskResult {
             outcome: ran.map(|r| {
                 if r.timed_out
                     || !r.container_active
-                    || matches!(r.hand_off_failed, Some(agent::HandOffFailure::Step(_)))
+                    || matches!(
+                        r.hand_off_failed,
+                        Some(agent::HandOffFailure::Step(_) | agent::HandOffFailure::Guarded(_))
+                    )
                 {
                     Outcome::NeedsReview
                 } else if native {

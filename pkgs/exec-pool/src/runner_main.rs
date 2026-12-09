@@ -41,6 +41,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use exec_pool::codex_state::CodexState;
+use exec_pool::guard;
 use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_BYTES, Transcript};
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
@@ -1733,6 +1734,26 @@ impl Guest {
     /// end trimmed, when it exits 0.
     fn output(&self, unit: &str, argv: &[String], dir: (&Path, &File)) -> Result<String, String> {
         self.output_within(unit, argv, PREPARE_TIMEOUT, dir)
+    }
+
+    fn output_raw(
+        &self,
+        unit: &str,
+        argv: &[String],
+        (dir, err): (&Path, &File),
+    ) -> Result<String, String> {
+        let path = dir.join(unit);
+        let end = File::create(&path)
+            .and_then(|f| self.step((unit, false), argv, PREPARE_TIMEOUT, (&f, err), None))
+            .map_err(|e| format!("{unit}: {e}"))?;
+        let bytes = read_capture(&path);
+        match end.exit_code {
+            Some(0) if u64::try_from(bytes.len()).is_ok_and(|n| n < CAPTURE_BYTES) => {
+                Ok(String::from_utf8_lossy(&bytes).into_owned())
+            }
+            Some(0) => Err(format!("{unit}: the listing is over {CAPTURE_BYTES} bytes")),
+            other => Err(format!("{unit} ended with {other:?}")),
+        }
     }
 
     fn wrote(&self, find: &str, home: &str, limit: Duration, dir: (&Path, &File)) -> bool {
@@ -3684,6 +3705,31 @@ fn note_to(err: &File) -> impl Fn(&str, &dyn std::fmt::Display) + '_ {
 /// How long a failed push waits before its next try.
 const HAND_OFF_PAUSE: Duration = Duration::from_secs(2);
 
+fn guarded(
+    (manifest, ws, guest, check): (&Manifest, &Workspace, &Guest, &exec_pool::Check),
+    (git, env): (&str, &str),
+    (stdout, whole): (&str, bool),
+    (dir, err): (&Path, &File),
+) -> Option<String> {
+    let verdict = agent::offload(check, stdout)
+        .filter(|v| whole && v.status == agent::OffloadStatus::Passed)?;
+    let guard = match std::env::var(guard::GUARD_ENV) {
+        Ok(raw) => guard::Guard::parse(&raw),
+        Err(e) => Err(format!("{}: {e}", guard::GUARD_ENV)),
+    };
+    let listed = guard.and_then(|g| {
+        let argv = manifest
+            .patch_files(ws, (git, env), &verdict)
+            .map_err(|e| e.to_string())?;
+        let out = guest.output_raw(guard::NUMSTAT_UNIT, &argv, (dir, err))?;
+        Ok((g, guard::files(&out)))
+    });
+    match listed {
+        Ok((g, files)) => guard::refusal(&files, &g, &manifest.task.command.allowed_files),
+        Err(e) => Some(format!("the patch's files could not be checked: {e}")),
+    }
+}
+
 fn hand_off(
     (manifest, ws, guest, check): (&Manifest, &Workspace, &Guest, &exec_pool::Check),
     (git, env): (&str, &str),
@@ -3692,6 +3738,17 @@ fn hand_off(
 ) {
     let stdout = dir.join("stdout");
     let whole = fs::metadata(&stdout).is_ok_and(|m| m.len() < CAPTURE_BYTES);
+    if let Some(why) = guarded(
+        (manifest, ws, guest, check),
+        (git, env),
+        (&String::from_utf8_lossy(&read_capture(&stdout)), whole),
+        (dir, err),
+    ) {
+        note_to(err)("hand off", &why);
+        result.exit_code = Some(1);
+        result.hand_off_failed = Some(agent::HandOffFailure::Guarded(why));
+        return;
+    }
     match manifest.hand_off_after(
         ws,
         (git, env),

@@ -320,6 +320,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             workdir: RelPath::try_from(workdir.to_owned())
                 .map_err(|e| Fail::Usage(format!("--workdir: {e}")))?,
             check,
+            allowed_files: Vec::new(),
         },
         capabilities: requires,
         resource_class: "small".to_owned(),

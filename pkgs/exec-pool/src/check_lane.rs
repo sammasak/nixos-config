@@ -103,6 +103,7 @@ impl GateCheck {
                 argv: self.argv.clone(),
                 workdir,
                 check: None,
+                allowed_files: Vec::new(),
             },
             capabilities: requires,
             resource_class: "small".to_owned(),
