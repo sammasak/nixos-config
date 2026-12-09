@@ -150,9 +150,12 @@ in
         "flake-modules/"
         "tests/"
         "hosts/"
+        "pkgs/exec-pool-push-filter/"
+        "modules/workers/"
+        "lib/firewall.nix"
       ];
 
-      description = "Paths a `pi` task's patch may never touch (a path, a `dir/`, a `*` glob over one level, or `**/` before either to match at any depth): the ratchet allow files, hook and gate config, CI and secrets. A patch that does is refused by the runner and the task settles needs_review with the work kept in its slot, nothing committed or pushed. A task's own `allowed_files` narrows it further.";
+      description = "Paths a `pi` task's patch may never touch (a path, a `dir/`, a `*` glob over one level, or `**/` before either to match at any depth): the ratchet allow files, hook and gate config, CI and secrets, the pool's own modules, push filter, worker guests and firewall. A patch that does is refused by the runner and the task settles needs_review with the work kept in its slot, nothing committed or pushed. A task's own `allowed_files` narrows it further.";
     };
     modelless = mkOption {
       type = types.bool;

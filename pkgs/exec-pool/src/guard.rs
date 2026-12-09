@@ -144,18 +144,36 @@ mod tests {
                 "scripts/",
                 "flake.nix",
                 ".envrc",
+                "comment-ban-baseline.json",
+                ".pre-commit-config.yaml",
+                ".githooks/",
+                ".github/",
+                ".gitattributes",
+                ".gitmodules",
+                "secrets/",
+                "devenv.nix",
+                "devenv.yaml",
+                "devenv.lock",
+                "Justfile",
+                "flake.lock",
+                "docs/adr/",
                 "**/CLAUDE.md",
                 "**/.claude/",
+                ".sops.yaml",
                 "pkgs/exec-pool/",
                 "modules/homelab/exec-pool*.nix",
                 "lib/exec-pool-ssh.nix",
                 "flake-modules/",
                 "tests/",
                 "hosts/",
+                "pkgs/exec-pool-push-filter/",
+                "modules/workers/",
+                "lib/firewall.nix",
             ]
             .map(str::to_owned)
             .to_vec(),
         );
+        assert_eq!(default.0.len(), 28);
         for path in [
             "scripts/lane-checks/x.py",
             "scripts/gate-probe.nix",
@@ -171,6 +189,9 @@ mod tests {
             "flake-modules/exec-pool-db-check.nix",
             "tests/execution-pool-vm.nix",
             "hosts/acer-swift/configuration.nix",
+            "pkgs/exec-pool-push-filter/default.nix",
+            "modules/workers/default.nix",
+            "lib/firewall.nix",
         ] {
             assert!(refusal(&f(&[path]), &default, &[]).is_some(), "{path}");
         }
