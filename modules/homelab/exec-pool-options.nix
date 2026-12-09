@@ -40,6 +40,11 @@ in
         default = 2;
         description = "Each slot's cores, as an instance's cpu.reserved.";
       };
+      nixIdleExtraJobs = mkOption {
+        type = types.ints.unsigned;
+        default = 0;
+        description = "Each full slot's nix.idleExtraJobs: builds beyond the host's max-jobs that run on what the sibling slots leave idle (cpu.reserved's CPUWeight and memory.reserved's MemoryMin are the floor they fall back to). A light slot has none, its CPUQuota is its ceiling.";
+      };
       privateUsers = mkOption {
         type = types.bool;
         default = false;

@@ -497,7 +497,8 @@ let
       };
       settings = {
         flake-registry = "";
-        inherit (config.nix.settings) max-jobs cores;
+        inherit (config.nix.settings) cores;
+        max-jobs = config.nix.settings.max-jobs + w.nix.idleExtraJobs;
         substituters = lib.mkForce config.nix.settings.substituters;
         trusted-public-keys = lib.mkForce config.nix.settings.trusted-public-keys;
       }
@@ -701,6 +702,11 @@ let
         type = types.ints.positive;
         default = 2;
         description = "Cores: CPUWeight 100 per core, a share under contention, all idle cores otherwise.";
+      };
+      nix.idleExtraJobs = mkOption {
+        type = types.ints.unsigned;
+        default = 0;
+        description = "Parallel builds its Nix may run beyond the host's max-jobs, each with the same cores. Nothing reserves them: a build above the floor (max-jobs x cores threads, cpu.reserved's CPUWeight, memory.reserved's MemoryMin) runs on cores and pool memory the sibling instances leave idle, and when they claim them the kernel gives this instance back its weight share and reclaims its memory above MemoryMin first. 0: the floor alone.";
       };
       sessionDock = mkOption {
         type = types.bool;
