@@ -249,10 +249,12 @@ for h, use in sorted(P["cacheUse"].items()):
     awake = {c for c in caches if c != h and not P["sleeps"][c]} if P["substitutes"].get(h) else set()
     got = {c for c, url in caches.items() if url in use["subs"]}
     trusted = {c for c in caches if P["cacheKeys"][c] in use["keys"]}
-    check(got == awake and trusted - {"msi-ms7758", "asus-b460m"} == awake
+    senders = {c for c in caches if P["sleeps"][c]} if h == P["storeUploadReceiver"] else set()
+    check(got == awake and trusted == awake | senders
           and all(h in L[f"store-cache-{c}"]["from"] for c in awake),
           f"{h} substitutes from, trusts and is admitted by the awake store caches exactly when sam.fleet says it "
-          f"substitutes ({sorted(got)}, trusted {sorted(trusted)}, want {sorted(awake)})")
+          f"substitutes, and only the upload receiver trusts the sleeping caches' keys ({sorted(got)}, trusted "
+          f"{sorted(trusted)}, want {sorted(awake)} + {sorted(senders)})")
 check(P["substitutes"].get("black-pi") and "black-pi" in P["cacheUse"] and P["cacheKeys"].get("black-pi") is None,
       "black-pi substitutes from the fleet's caches without serving one")
 

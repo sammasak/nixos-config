@@ -225,8 +225,10 @@ with tempfile.TemporaryDirectory() as tmp:
                                     cfg={**config, "deployTimeout": 2})
     check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "black-pi"]
           and "black-pi: just prebuild ran past 2 s" in r.stderr
+          and "black-pi: just deploy black-pi (bounded to 1 min" in r.stderr
           and "prebuild exited 124" in r.stderr,
-          f"a prebuild past its bound is stopped as exit 124 and black-pi is still deployed "
+          f"a prebuild past its bound is stopped as exit 124 and black-pi is still deployed, its deploy bounded "
+          f"by what the prebuild left, at least a minute "
           f"({deploys}; {r.stderr.strip()[-300:]})")
 
     one_run = world(probe={"acer-swift": probe_runs(TARGET_NOW, 1), "msi-ms7758": probe_runs(TARGET_NOW)})

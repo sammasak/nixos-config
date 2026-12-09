@@ -1438,6 +1438,7 @@ let
         sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
         substitutes = lib.mapAttrs (_: h: h.substitutes) lenovo.sam.fleet.hosts;
         cacheKeys = lib.mapAttrs (_: h: h.storeCacheKey) lenovo.sam.fleet.hosts;
+        inherit (lenovo.sam.fleet) storeUploadReceiver;
         cacheUse = lib.mapAttrs' (
           _: h:
           lib.nameValuePair h.config.networking.hostName {

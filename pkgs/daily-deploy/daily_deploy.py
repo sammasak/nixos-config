@@ -293,10 +293,12 @@ def deploy_all(cfg: Config, started: float) -> int:
             say(f"{host}: skipped, {host} powers off at {cfg.windowed[host]}, too soon for a deploy")
             continue
         if host in cfg.prebuild:
+            begun = time.monotonic()
             pre, out = just(cfg, tree, "prebuild", host, bound)
             why = next((ln[:300] for ln in reversed(out.splitlines()) if ln.startswith("prebuild: ")), "")
             say(f"{host}: its closure is prebuilt and in the upload receiver's cache" if pre == 0 else
                 f"{host}: prebuild exited {pre} ({why}): the deploy builds what the caches lack on {host}")
+            bound = max(60, bound - round(time.monotonic() - begun))
         rc, text = just(cfg, tree, "deploy", host, bound)
         if rc != 0 or "rolled back to previous generation" in text:
             for line in text.splitlines()[-15:]:
@@ -305,12 +307,11 @@ def deploy_all(cfg: Config, started: float) -> int:
                 + ": stopping, no further host is deployed")
             return 1
         start = time.monotonic()
-        activated = ssh(target, "stat -c %Y /run/current-system")
-        since = float(activated.stdout.strip()) if activated.returncode == 0 and activated.stdout.strip().isdigit() \
-            else time.time()
+        since = float(at.stdout.strip()) if (at := ssh(target, "stat -c %Y /run/current-system")).returncode == 0 \
+            and at.stdout.strip().isdigit() else time.time()
         wrong, failed, skipped = verify(cfg, host, target, since, time.time() + offset)
-        result = "verify-failed" if wrong else "verify-skipped" if skipped else "verified"
-        record(tree, host, result, round(time.monotonic() - start), failed, sha)
+        record(tree, host, "verify-failed" if wrong else "verify-skipped" if skipped else "verified",
+               round(time.monotonic() - start), failed, sha)
         if skipped and not wrong:
             say(f"{host}: deployed {sha[:12]}; {skipped}, so the probe is unchecked (verify-skipped), going on")
             continue
