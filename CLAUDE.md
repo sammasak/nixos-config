@@ -187,7 +187,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/open-webui.yaml` | Personal + acer-swift | open-webui's gateway and session keys |
 | `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
 | `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key and the Grafana OIDC pair its blueprint reads |
-| `homelab/exec-pool-runner.yaml` | Personal + lenovo, acer-swift, msi-ms7758 | The `exec_pool_runner` role's scram password: acer sets it, msi's and lenovo's runners log in with it |
+| `homelab/exec-pool-runner.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | The `exec_pool_runner` role's scram password: acer sets it, msi's, asus's and lenovo's runners log in with it |
 | `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
 | `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift, acer `lukas` | ACME DNS token (lenovo, and acer's Caddy) |
 | `homelab/tailscale.yaml` | Personal + lenovo, acer `lukas` | Tailscale authkey |

@@ -260,5 +260,5 @@ callers on Paddock's one sequence (see Credentials); until the gateway does, the
 Paddock first come, first served. The gaming boot stops the runner and Paddock.
 
 **State.** Not live. asus's runner ([#1221](https://github.com/sammasak/nixos-config/pull/1221)) and a pi task's
-`--check`/`--rounds` (#1246, #1213) are merged; the runner is staged off until the owner makes asus a recipient of `secrets/homelab/exec-pool-runner.yaml` and of the `pi-lane` key file (never of `secrets/claude/llm-gateway.yaml`, which holds the Pi key).
+`--check`/`--rounds` (#1246, #1213) are merged; the runner is on in `hosts/asus-b460m/exec-pool.nix` once `sops updatekeys` has made asus a recipient of `secrets/homelab/exec-pool-runner.yaml` (the `pi-lane` key file already lists it; never of `secrets/claude/llm-gateway.yaml`, which holds the Pi key).
 The `pi-lane` project and its key (#1211) are in the key commit, deployed acer then asus; #1193 and devenv-platform#178 are open.
