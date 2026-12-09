@@ -1187,11 +1187,14 @@ pub fn record_kept(
     }
 }
 
+const CUT_RETRIES: u64 = 2;
+
 /// Where the attempt `attempt` at `epoch` settles after its run.
 ///
 /// A cancel is `cancelled`. A host power-off is `drained` before the agent started, or after it when its work was kept
 /// on the remote; `needs_review` when the keep failed ([`ExecResult::unkept`]), else `interrupted`. A time limit with
-/// work kept is `queued`, else `needs_review`, as is a guest that went away. Otherwise [`agent::outcome`] decides,
+/// work kept is `drained` (its try given back) for the first [`CUT_RETRIES`] leases, then `queued`, else `needs_review`,
+/// as is a guest that went away. Otherwise [`agent::outcome`] decides,
 /// `needs_review` for a success whose commits the remote lacks ([`ExecResult::unpushed`]).
 #[must_use]
 pub fn decide(
@@ -1223,7 +1226,11 @@ pub fn decide(
         return Settle::Queued;
     }
     if r.timed_out && r.work_kept() {
-        return Settle::Queued;
+        return if epoch <= CUT_RETRIES {
+            Settle::Drained
+        } else {
+            Settle::Queued
+        };
     }
     if r.timed_out
         || !r.container_active
@@ -2758,6 +2765,84 @@ mod tests {
             decide("t1.a", 3, Agent::Claude, Some(&nothing), ""),
             Settle::NeedsReview
         );
+    }
+
+    #[test]
+    fn a_cut_one_shot_settles_queued_and_its_next_attempt_resumes_from_what_was_kept() {
+        let wip = ParkedAt {
+            name: "refs/pool-wip/t1".to_owned(),
+            commit: Some("w1".to_owned()),
+        };
+        let at_branch = ParkedAt {
+            name: "refs/heads/pool/t1".to_owned(),
+            commit: Some("b1".to_owned()),
+        };
+        let cuts: [(&str, ExecResult, Settle); 3] = [
+            (
+                "limit",
+                ExecResult {
+                    timed_out: true,
+                    ..result(Stage::Run, Some(143))
+                },
+                Settle::Queued,
+            ),
+            (
+                "ceiling",
+                ExecResult {
+                    timed_out: true,
+                    run_ms: 4 * 1_800_000,
+                    ..result(Stage::Run, Some(143))
+                },
+                Settle::Queued,
+            ),
+            (
+                "drain",
+                ExecResult {
+                    drained: true,
+                    ..result(Stage::Run, Some(143))
+                },
+                Settle::Drained,
+            ),
+        ];
+        for (name, cut, want) in cuts {
+            assert!(keeps(&cut), "{name}: the work is kept");
+            if cut.timed_out {
+                let first = ExecResult {
+                    lease_epoch: 1,
+                    parked_at: Some(wip.clone()),
+                    ..cut.clone()
+                };
+                assert_eq!(
+                    decide("t1.a", 1, Agent::Claude, Some(&first), ""),
+                    Settle::Drained,
+                    "{name}: a first cut gives its try back, so one attempt is not spent"
+                );
+            }
+            for (kept, resume) in [
+                (wip.clone(), Resume::Snapshot("w1".to_owned())),
+                (at_branch.clone(), Resume::Branch("b1".to_owned())),
+            ] {
+                let mut r = cut.clone();
+                let branch = kept.commit.clone().map(|c| ("pool/t1".to_owned(), c));
+                record_kept(&mut r, Ok(kept.clone()), branch);
+                assert_eq!(
+                    decide("t1.a", 3, Agent::Claude, Some(&r), ""),
+                    want,
+                    "{name}"
+                );
+                let snapshot = r
+                    .parked_at
+                    .as_ref()
+                    .filter(|a| a.name.starts_with("refs/pool-wip/"))
+                    .and_then(|a| a.commit.clone());
+                let on_branch = r.head.clone().filter(|_| snapshot.is_none());
+                assert_eq!(
+                    Resume::of(on_branch, snapshot),
+                    resume,
+                    "{name}: the next attempt starts from it"
+                );
+            }
+        }
     }
 
     #[test]
