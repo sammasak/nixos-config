@@ -446,6 +446,13 @@ let
         }
         listed nixosConfigurations
         hosts=$list
+        for k in $(jq -r 'keys[]' <<<'${samExpected}'); do
+          cur=sam-expected.$k
+          grep -qxF -- "$k" <<<"$hosts" || { echo "nixos-flake-check: samExpected names $k, which is not a nixosConfigurations host" >&2; exit 1; }
+          [[ " ''${all[*]} " == *".deploy-activate-$k "* && " ''${all[*]} " == *".deploy-schema-$k "* ]] \
+            || { echo "nixos-flake-check: $k expects sam.checks but has no deploy pair (deploy-activate-$k and deploy-schema-$k) to evaluate them with" >&2; exit 1; }
+        done
+        cur=output-list
         listed formatter
         formatters=$list
         cur=""
