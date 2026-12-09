@@ -291,7 +291,8 @@ def deploy_all(cfg: Config, started: float) -> int:
                     group_gone(proc, 10)
                     say(f"{host}: its process group outlived SIGTERM by {cfg.stop_wait} s and was killed; a nixwork-* "
                         "unit may remain: ssh deploy@127.0.0.1 sudo systemctl list-units 'nixwork-*'")
-        text = log.read_text(errors="replace")
+        text = "\n".join(line for line in log.read_text(errors="replace").splitlines()
+                         if not ("rolled back to previous generation" in line and "grep" in line))
         if rc != 0 or "rolled back to previous generation" in text:
             for line in text.splitlines()[-15:]:
                 say(f"{host}: | {line[:300]}")

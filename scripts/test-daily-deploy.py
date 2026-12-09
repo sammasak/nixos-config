@@ -238,6 +238,15 @@ with tempfile.TemporaryDirectory() as tmp:
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and not records,
           f"a rollback stops the run, even with exit 0 ({deploys})")
 
+    echo = "just deploy msi\n      rolled=0; if grep -q 'rolled back to previous generation' \"$log\"; then rolled=1; fi; \\\ndeploy ok"
+    r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 0, "text": echo}}))
+    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "msi-ms7758", "asus-b460m", "black-pi"],
+          f"the recipe's own echoed grep is not a rollback: the run goes on ({deploys})")
+    echo_rb = echo + "\nerror: rolled back to previous generation"
+    r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 0, "text": echo_rb}}))
+    check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift", "msi-ms7758"],
+          f"a real rollback line after the echo still stops the run ({deploys})")
+
     r, calls, records, deploys = go(world(down=["msi-ms7758"]))
     check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "asus-b460m", "black-pi"]
           and "does not answer ssh" in r.stderr, f"a host that is down is skipped, never woken; the rest go on ({deploys})")
