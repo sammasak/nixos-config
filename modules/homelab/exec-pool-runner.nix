@@ -171,6 +171,9 @@ in
           EXEC_POOL_GIT_EMAIL = config.sam.userConfig.git.email;
           EXEC_POOL_TEXTFILE = "/run/node-exporter-textfile";
           EXEC_POOL_SLOT_CGROUP = "/environments.slice/container@%i.service";
+        }
+        // lib.optionalAttrs (powersOff || window != { }) {
+          EXEC_POOL_DRAIN_SECS = toString drainSecs;
         };
         serviceConfig = {
           Type = "oneshot";

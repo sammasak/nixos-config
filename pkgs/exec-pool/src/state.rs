@@ -16,7 +16,7 @@ pub enum Settle {
     /// with its try given back, as the host, not the task, ended it. It carries no receipt.
     Drained,
     /// The runner stopped the run after its agent started because its host powers off: what it did by then (a push,
-    /// a pull request) is unknown, so it goes to review, never replayed, as a lost lease does. Its receipt says so.
+    /// a pull request) is unknown unless its work was kept on the remote (then `Drained`), so it goes to review, never replayed, as a lost lease does. Its receipt says so.
     Interrupted,
 }
 

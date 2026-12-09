@@ -35,6 +35,7 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -44,10 +45,10 @@ use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_B
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
     PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Ran, Reach, Session, Stage, Step,
-    TurnHint, TurnSettle, claim_fits, decide, decide_turn, drain_holds, guest_exit, handed_back,
-    holds_tree, oom_victims, parks_undelivered, read_bytes, read_regular, read_regular_up_to,
-    receipt, relink, remote_head, session_checkpoint, tail, tree_check, while_unavailable,
-    window_open,
+    TurnHint, TurnSettle, ahead_check, claim_fits, decide, decide_turn, drain_holds, guest_exit,
+    handed_back, holds_tree, keeps, oom_victims, parks_undelivered, read_bytes, read_regular,
+    read_regular_up_to, receipt, record_kept, relink, remote_head, resume_before_run,
+    session_checkpoint, tail, tree_check, unpushed_after, while_unavailable, window_open,
 };
 use exec_pool::snapshot::{self, Git, Plan, Resume, landed, listed, plan};
 use exec_pool::task_result::TaskResult;
@@ -91,6 +92,15 @@ const RESET_STATUS: &str = "/run/dev-env-reset";
 /// Beside the manifest, the runner's: the transcript a session turn resumes, and the one its park keeps.
 const TRANSCRIPT_IN: &str = "transcript-in.jsonl";
 const TRANSCRIPT_OUT: &str = "transcript-out.jsonl";
+/// Times `timeoutSecs` since before the prepare and resume steps, after which writes stop restarting the limit.
+/// [`PROGRESS_BOUND`] bounds a session turn's progress between idles; this bounds a one-shot, which never idles.
+const PROGRESS_CEILING: u32 = 4;
+/// How often a one-shot's transcript is probed for a write.
+const PROGRESS_PROBE_SECS: u64 = 30;
+/// How recent a transcript write the probe counts.
+const PROGRESS_MINUTES: u32 = 1;
+/// The probe's own time bound, so a wedged guest cannot stall the watch for a prepare step's.
+const PROGRESS_PROBE_LIMIT: Duration = Duration::from_secs(QUICK_SECS);
 /// How long a park tries to push the turn's work, and its pauses between tries: within the helper unit's timeout.
 const PARK_PUSH_WAIT: Duration = Duration::from_secs(1800);
 const PARK_PUSH_PAUSE: Duration = Duration::from_secs(30);
@@ -247,8 +257,41 @@ fn main_status(file: &Path) -> Result<String, String> {
 }
 
 /// Whether a park's push tries again by `waited`, after `cancelled` failures under a cancel: one more after the first.
-fn push_again(cancelled: u32, waited: Duration) -> bool {
-    waited <= PARK_PUSH_WAIT && cancelled < 2
+fn push_within(cancelled: u32, waited: Duration, bound: Duration) -> bool {
+    waited <= bound && cancelled < 2
+}
+
+fn push_bound(drained: bool, drain_secs: Option<&str>) -> Duration {
+    match drain_secs.and_then(|s| s.parse::<u64>().ok()) {
+        Some(secs) if drained => Duration::from_secs(secs).min(PARK_PUSH_WAIT),
+        _ => PARK_PUSH_WAIT,
+    }
+}
+
+fn writes(
+    pulse: Arc<AtomicU64>,
+    ceiling: Option<Instant>,
+    (every, mut probe): (Duration, impl FnMut() -> bool),
+) -> impl FnMut() -> Watch {
+    let mut seen = pulse.load(Ordering::Relaxed);
+    let mut probed = Instant::now();
+    move || {
+        let now = pulse.load(Ordering::Relaxed);
+        let wrote = std::mem::replace(&mut seen, now) != now;
+        if ceiling.is_some_and(|c| Instant::now() > c) {
+            return Watch::Busy;
+        }
+        if wrote {
+            return Watch::Idle;
+        }
+        if probed.elapsed() >= every {
+            probed = Instant::now();
+            if probe() {
+                return Watch::Idle;
+            }
+        }
+        Watch::Busy
+    }
 }
 
 /// `reset` unless the slot's dock is marked `stuck`, whose mark is the refusal; a refusal says whether `reset` ran.
@@ -1185,6 +1228,8 @@ struct Guest {
     env: Vec<String>,
     /// Where the agent step's streams go as well, as they come; none if the run's log could not be started.
     log: Option<Arc<turn_log::Writer>>,
+    pulse: Arc<AtomicU64>,
+    bins: (String, String),
 }
 
 struct StepEnd {
@@ -1221,6 +1266,7 @@ impl Guest {
         from: impl io::Read + Send + 'static,
         (to, keep): (&File, u64),
         log: Option<Arc<turn_log::Writer>>,
+        pulse: Arc<AtomicU64>,
     ) -> io::Result<thread::JoinHandle<io::Result<()>>> {
         let mut to = to.try_clone()?;
         Ok(thread::spawn(move || {
@@ -1234,6 +1280,7 @@ impl Guest {
                     Err(e) => return Err(e),
                 };
                 let got = buf.get(..n).unwrap_or_default();
+                pulse.fetch_add(u64::try_from(n).unwrap_or(1), Ordering::Relaxed);
                 let kept = got
                     .get(..usize::try_from(left).unwrap_or(usize::MAX).min(n))
                     .unwrap_or_default();
@@ -1277,7 +1324,7 @@ impl Guest {
         log: Option<&Arc<turn_log::Writer>>,
         watch: &mut dyn FnMut() -> Watch,
     ) -> io::Result<StepEnd> {
-        let mut child: Child = Command::new("systemd-run")
+        let mut child: Child = Command::new(&self.bins.0)
             .args([
                 "-M",
                 &self.slot,
@@ -1316,12 +1363,12 @@ impl Guest {
             child
                 .stdout
                 .take()
-                .map(|s| Self::capture(s, (out, keep), log.cloned()))
+                .map(|s| Self::capture(s, (out, keep), log.cloned(), self.pulse.clone()))
                 .transpose()?,
             child
                 .stderr
                 .take()
-                .map(|s| Self::capture(s, (err, CAPTURE_BYTES), log.cloned()))
+                .map(|s| Self::capture(s, (err, CAPTURE_BYTES), log.cloned(), self.pulse.clone()))
                 .transpose()?,
         ];
         let mut t = (Instant::now(), Instant::now());
@@ -1344,7 +1391,7 @@ impl Guest {
             }
             if !stopped && (timed_out || cancelled || watched == Watch::Stop) {
                 stopped = true;
-                let _ = Command::new("systemctl")
+                let _ = Command::new(&self.bins.1)
                     .args(["-M", &self.slot, "stop", unit])
                     .status();
             }
@@ -1458,6 +1505,98 @@ impl Guest {
             }
         };
         result.handed_back = Some(holds_tree(&after, status.as_deref()));
+        let head = status
+            .as_deref()
+            .and_then(|s| s.lines().find_map(|l| l.strip_prefix("# branch.oid ")));
+        let ahead = self
+            .output(
+                "exec-pool-ahead",
+                &ahead_check(git, env, &checkout),
+                (dir, err),
+            )
+            .ok();
+        result.unpushed = unpushed_after(head, ahead.as_deref(), &after);
+    }
+
+    fn keep(
+        &self,
+        (m, ws): (&Manifest, &Workspace),
+        tools: (&str, &str),
+        (dir, err): (&Path, &File),
+        result: &mut ExecResult,
+    ) {
+        let note = note_to(err);
+        let counts = std::env::var_os("EXEC_POOL_TEXTFILE").map(PathBuf::from);
+        let bound = push_bound(
+            result.drained,
+            std::env::var("EXEC_POOL_DRAIN_SECS").ok().as_deref(),
+        );
+        let kept = Dock::push_retrying(
+            counts.as_deref(),
+            &self.slot,
+            bound,
+            (m, ws, self),
+            tools,
+            (dir, err),
+        );
+        let branch = match &kept {
+            Ok(at) => self.keep_branch((m, ws), tools, (dir, err), at),
+            Err(e) => {
+                note("snapshot", e);
+                None
+            }
+        };
+        record_kept(result, kept, branch);
+    }
+
+    fn keep_branch(
+        &self,
+        (m, ws): (&Manifest, &Workspace),
+        tools: (&str, &str),
+        (dir, err): (&Path, &File),
+        at: &ParkedAt,
+    ) -> Option<(String, String)> {
+        let note = note_to(err);
+        let commit = at.commit.as_ref()?;
+        if !at.name.starts_with("refs/pool-wip/") {
+            return None;
+        }
+        let branch = agent::branch(&m.task).ok()?;
+        let wip = snapshot::wip_ref(&m.task).ok()?;
+        let checkout = ws.checkout();
+        let g = Git {
+            env: tools.1,
+            git: tools.0,
+            checkout: &checkout,
+        };
+        let pushed = self
+            .output(
+                "exec-pool-push-branch",
+                &g.push_branch(&m.task.source.repo, commit, &branch),
+                (dir, err),
+            )
+            .and_then(|_| {
+                self.output(
+                    "exec-pool-landed-branch",
+                    &g.list(&m.task.source.repo, &branch, &wip),
+                    (dir, err),
+                )
+            });
+        match pushed {
+            Ok(listing)
+                if listed(&listing, &format!("refs/heads/{branch}")).as_ref() == Some(commit) =>
+            {
+                Some((branch, commit.clone()))
+            }
+            Ok(_) => {
+                note("snapshot branch", &"the remote shows another commit");
+                None
+            }
+            Err(e) => {
+                note("snapshot branch", &e);
+                None
+            }
+        }
     }
 
     /// Runs `steps` in order until one fails or times out, recording in `result` where it stopped; `t` is when the
@@ -1592,15 +1731,30 @@ impl Guest {
 
     /// `argv` as the quick step `unit`, its stdout in the run directory's file of the unit's name; that stdout, its
     /// end trimmed, when it exits 0.
-    fn output(
+    fn output(&self, unit: &str, argv: &[String], dir: (&Path, &File)) -> Result<String, String> {
+        self.output_within(unit, argv, PREPARE_TIMEOUT, dir)
+    }
+
+    fn wrote(&self, find: &str, home: &str, limit: Duration, dir: (&Path, &File)) -> bool {
+        self.output_within(
+            "exec-pool-progress",
+            &agent::progress_probe(find, home, PROGRESS_MINUTES),
+            limit,
+            dir,
+        )
+        .is_ok_and(|o| !o.is_empty())
+    }
+
+    fn output_within(
         &self,
         unit: &str,
         argv: &[String],
+        limit: Duration,
         (dir, err): (&Path, &File),
     ) -> Result<String, String> {
         let path = dir.join(unit);
         let end = File::create(&path)
-            .and_then(|f| self.step((unit, false), argv, PREPARE_TIMEOUT, (&f, err), None))
+            .and_then(|f| self.step((unit, false), argv, limit, (&f, err), None))
             .map_err(|e| format!("{unit}: {e}"))?;
         match end.exit_code {
             Some(0) => Ok(String::from_utf8_lossy(&read_capture(&path))
@@ -1973,7 +2127,8 @@ enum Watch {
     /// Its agent wrote to its session's transcript since the last poll, or waits on its own job or subagent: its time
     /// limit starts again, within [`PROGRESS_BOUND`].
     Progress,
-    /// Its agent waits for input: its time limit starts again.
+    /// Its agent waits for input, or a one-shot's [`writes`] saw output or a transcript write (never [`Watch::Progress`]):
+    /// its time limit starts again, bounded only by [`PROGRESS_CEILING`].
     Idle,
     Stop,
 }
@@ -3132,10 +3287,28 @@ impl<'a> Dock<'a> {
         taken.map(|()| Some(project))
     }
 
-    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause by [`push_again`]; a drain
+    /// The turn's work to its remote ([`Dock::push_once`]), tried again with a growing pause by [`push_within`]; a drain
     /// never stops it. Every failure is noted and counted in the slot's textfile, `exec_pool_park_push_failures_total`.
     fn push(
         &self,
+        task: (&Manifest, &Workspace, &Guest),
+        tools: (&str, &str),
+        dir: (&Path, &File),
+    ) -> Result<ParkedAt, String> {
+        Self::push_retrying(
+            self.counts.as_deref(),
+            self.slot,
+            PARK_PUSH_WAIT,
+            task,
+            tools,
+            dir,
+        )
+    }
+
+    fn push_retrying(
+        counts: Option<&Path>,
+        slot: &str,
+        bound: Duration,
         (m, ws, guest): (&Manifest, &Workspace, &Guest),
         tools: (&str, &str),
         (dir, err): (&Path, &File),
@@ -3152,21 +3325,18 @@ impl<'a> Dock<'a> {
                 &mut &*err,
                 format!("exec-pool-exec: park push: {e}\n").as_bytes(),
             );
-            if let Some(d) = &self.counts {
-                let file = d.join(format!("exec-pool-park-{}.prom", self.slot));
-                if let Err(e) = textfile::bump(
-                    &file,
-                    PARK_PUSH_FAILURES,
-                    &format!("slot=\"{}\"", self.slot),
-                    1,
-                ) {
+            if let Some(d) = counts {
+                let file = d.join(format!("exec-pool-park-{slot}.prom"));
+                if let Err(e) =
+                    textfile::bump(&file, PARK_PUSH_FAILURES, &format!("slot=\"{slot}\""), 1)
+                {
                     eprintln!("exec-pool-exec: {}: {e}", file.display());
                 }
             }
             if guest.cancel_asked() {
                 cancelled = cancelled.saturating_add(1);
             }
-            if !push_again(cancelled, t.elapsed().saturating_add(pause)) {
+            if !push_within(cancelled, t.elapsed().saturating_add(pause), bound) {
                 return Err(format!("the park's push: {e}"));
             }
             thread::sleep(pause);
@@ -3181,10 +3351,14 @@ impl<'a> Dock<'a> {
         (git, env): (&str, &str),
         dir: (&Path, &File),
     ) -> Result<ParkedAt, String> {
+        let checkout = match &m.session {
+            Some(_) => SESSION_WORK.to_owned(),
+            None => ws.checkout(),
+        };
         let g = Git {
             env,
             git,
-            checkout: SESSION_WORK,
+            checkout: &checkout,
         };
         let branch = agent::branch(&m.task).map_err(|e| e.to_string())?;
         let wip = snapshot::wip_ref(&m.task).map_err(|e| e.to_string())?;
@@ -3483,6 +3657,8 @@ fn begin(slot: &str) -> Result<Begun, String> {
             .inspect_err(|e| eprintln!("exec-pool-exec: turn log: {e}"))
             .ok()
             .map(Arc::new),
+        pulse: Arc::new(AtomicU64::new(0)),
+        bins: ("systemd-run".to_owned(), "systemctl".to_owned()),
     };
     Ok(Begun {
         manifest,
@@ -3622,6 +3798,28 @@ fn exec(slot: &str) -> Result<(), String> {
     .inspect_err(|e| note("manifest", e))
     .ok()
     .filter(|s| !s.is_empty());
+    let steps = steps.map(|mut s| {
+        if dock.is_none()
+            && admitted
+            && manifest.task.command.agent != Agent::None
+            && let Ok(resume) = guest.resume(&manifest, (&git, &env), (&dir, &err))
+            && resume != Resume::Rev
+            && let (Ok(branch), Ok(wip)) = (
+                agent::branch(&manifest.task),
+                snapshot::wip_ref(&manifest.task),
+            )
+        {
+            let checkout = ws.checkout();
+            let g = Git {
+                env: &env,
+                git: &git,
+                checkout: &checkout,
+            };
+            let again = resume.steps(&g, (&branch, &manifest.task.source.rev, &wip));
+            s = resume_before_run(s, again);
+        }
+        s
+    });
     let runs = admitted && (manifest.session.is_none() || resume.is_some());
     // an agent task's branch as it was, so an earlier run's push is not taken for this one's
     let agentic = manifest.task.command.agent != Agent::None;
@@ -3631,7 +3829,21 @@ fn exec(slot: &str) -> Result<(), String> {
         Listed::Unknown
     };
     if let (true, Some(steps)) = (runs, steps) {
-        let prepared = guest.steps(steps, (timeout, t), (&out, &err), &mut result, &mut never);
+        let find = std::env::var("EXEC_POOL_FIND").ok();
+        let home = ws.home();
+        let probe = || {
+            find.as_ref()
+                .is_some_and(|f| guest.wrote(f, &home, PROGRESS_PROBE_LIMIT, (&dir, &err)))
+        };
+        let ceiling = Instant::now().checked_add(timeout.saturating_mul(PROGRESS_CEILING));
+        let mut writing = writes(
+            guest.pulse.clone(),
+            ceiling,
+            (Duration::from_secs(PROGRESS_PROBE_SECS), probe),
+        );
+        let mut silent = never;
+        let watch: &mut dyn FnMut() -> Watch = if agentic { &mut writing } else { &mut silent };
+        let prepared = guest.steps(steps, (timeout, t), (&out, &err), &mut result, watch);
         if dock.is_none() && result.stage == Stage::Run {
             result.run_stderr_tail = Some(tail(&read_capture(&dir.join("stderr"))));
         }
@@ -3663,6 +3875,9 @@ fn exec(slot: &str) -> Result<(), String> {
                 (&dir, &err),
                 &mut result,
             );
+        }
+        if dock.is_none() && agentic && keeps(&result) {
+            guest.keep((&manifest, &ws), (&git, &env), (&dir, &err), &mut result);
         }
         if let Some(d) = &dock {
             d.park(
@@ -4050,17 +4265,18 @@ mod tests {
     fn a_cancelled_turns_park_tries_its_push_once_more_and_a_drained_one_until_the_wait_ends() {
         let early = PARK_PUSH_PAUSE;
         assert!(
-            push_again(1, early),
+            push_within(1, early, PARK_PUSH_WAIT),
             "a transient failure at a cancel, however late"
         );
-        assert!(!push_again(2, early));
+        assert!(!push_within(2, early, PARK_PUSH_WAIT));
         assert!(
-            push_again(0, PARK_PUSH_WAIT),
+            push_within(0, PARK_PUSH_WAIT, PARK_PUSH_WAIT),
             "a drain tries until the wait ends"
         );
-        assert!(!push_again(
+        assert!(!push_within(
             0,
-            PARK_PUSH_WAIT.saturating_add(Duration::from_millis(1))
+            PARK_PUSH_WAIT.saturating_add(Duration::from_millis(1)),
+            PARK_PUSH_WAIT
         ));
     }
 
@@ -4279,6 +4495,160 @@ mod tests {
     }
 
     #[test]
+    fn a_one_shot_that_keeps_writing_is_not_cut_and_a_silent_one_is() {
+        let timeout = Duration::from_secs(100);
+        let base = Instant::now();
+        let pulse = Arc::new(AtomicU64::new(0));
+        let mut watch = writes(
+            pulse.clone(),
+            Some(base + Duration::from_secs(86_400)),
+            (Duration::from_secs(30), || false),
+        );
+        let mut t = (base, base);
+        let mut at = base;
+        for _ in 0..(10 * PROGRESS_BOUND) {
+            at += Duration::from_secs(90);
+            pulse.fetch_add(10, Ordering::Relaxed);
+            let ran_out;
+            (t, ran_out) = limit(t, watch(), at, timeout);
+            assert!(!ran_out, "writing every 90 s of a 100 s limit");
+        }
+        assert_eq!(watch(), Watch::Busy, "nothing written since the last poll");
+        let mut cut = None;
+        for secs in 1..=101_u64 {
+            let now = at + Duration::from_secs(secs);
+            let (next, ran_out) = limit(t, watch(), now, timeout);
+            t = next;
+            if ran_out {
+                cut = Some(secs);
+                break;
+            }
+        }
+        assert_eq!(cut, Some(101), "cut only after the limit with no writes");
+        let (_, ran_out) = limit(
+            (base, base),
+            never(),
+            base + Duration::from_secs(101),
+            timeout,
+        );
+        assert!(ran_out, "the never watch cuts at the limit");
+    }
+
+    #[test]
+    fn a_chatty_one_shot_past_its_ceiling_and_a_transcript_writer_are_told_apart() {
+        let pulse = Arc::new(AtomicU64::new(0));
+        let now = Instant::now();
+        let mut past = writes(pulse.clone(), Some(now), (Duration::ZERO, || true));
+        pulse.fetch_add(5, Ordering::Relaxed);
+        assert_eq!(past(), Watch::Busy, "writing, but past the ceiling");
+        let mut quiet = writes(
+            pulse.clone(),
+            Some(now + Duration::from_secs(3600)),
+            (Duration::ZERO, || false),
+        );
+        assert_eq!(quiet(), Watch::Busy, "no stream write, no transcript write");
+        let mut transcript = writes(
+            pulse,
+            Some(now + Duration::from_secs(3600)),
+            (Duration::ZERO, || true),
+        );
+        assert_eq!(
+            transcript(),
+            Watch::Idle,
+            "a transcript written in the last minute"
+        );
+        let mut slow = writes(
+            Arc::new(AtomicU64::new(0)),
+            Some(now + Duration::from_secs(3600)),
+            (Duration::from_secs(3600), || true),
+        );
+        assert_eq!(slow(), Watch::Busy, "the probe waits its interval");
+    }
+
+    fn stub_guest(dir: &Path, run: &str, stop: &str) -> Guest {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).unwrap();
+        let put = |name: &str, body: &str| {
+            let path = dir.join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path.display().to_string()
+        };
+        Guest {
+            slot: "pool9".to_owned(),
+            user: "u".to_owned(),
+            cancel: (dir.join("cancel"), "c".to_owned(), "d".to_owned()),
+            env: Vec::new(),
+            log: None,
+            pulse: Arc::new(AtomicU64::new(0)),
+            bins: (put("run", run), put("stop", stop)),
+        }
+    }
+
+    #[test]
+    fn a_hung_progress_probe_is_cut_at_its_limit_and_read_as_no_progress() {
+        let dir = std::env::temp_dir().join(format!("exec-pool-probe-{}", std::process::id()));
+        let pid = dir.join("pid").display().to_string();
+        let guest = stub_guest(
+            &dir,
+            &format!("echo $$ > {pid}; exec sleep 30"),
+            &format!("kill $(cat {pid})"),
+        );
+        let err = File::create(dir.join("err")).unwrap();
+        let t = Instant::now();
+        let limit = Duration::from_secs(1);
+        assert!(!guest.wrote("find", "/h", limit, (&dir, &err)));
+        assert!(t.elapsed() >= limit, "not cut before its limit");
+        assert!(t.elapsed() < Duration::from_secs(20), "cut at the limit");
+        let guest = stub_guest(&dir, "echo /h/.claude/projects/p/s.jsonl", "true");
+        assert!(
+            guest.wrote("find", "/h", limit, (&dir, &err)),
+            "a write is progress"
+        );
+        let guest = stub_guest(&dir, "true", "true");
+        assert!(
+            !guest.wrote("find", "/h", limit, (&dir, &err)),
+            "nothing printed"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_progress_probe_asks_for_a_transcript_written_in_the_last_minutes() {
+        assert_eq!(
+            agent::progress_probe("/bin/find", "/h", 1),
+            [
+                "/bin/find",
+                "/h/.claude/projects",
+                "-type",
+                "f",
+                "-name",
+                "*.jsonl",
+                "-mmin",
+                "-1",
+                "-print",
+                "-quit"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_snapshot_retry_ends_with_the_drain_time_left() {
+        let early = Duration::from_secs(60);
+        assert_eq!(push_bound(true, Some("600")), Duration::from_secs(600));
+        assert_eq!(push_bound(true, Some("999999")), PARK_PUSH_WAIT);
+        assert_eq!(push_bound(false, Some("600")), PARK_PUSH_WAIT);
+        assert_eq!(push_bound(true, None), PARK_PUSH_WAIT);
+        assert_eq!(push_bound(true, Some("soon")), PARK_PUSH_WAIT);
+        assert_eq!(push_bound(true, Some("")), PARK_PUSH_WAIT);
+        let bound = push_bound(true, Some("600"));
+        assert!(push_within(0, early, bound));
+        assert!(!push_within(0, Duration::from_secs(601), bound));
+        assert!(!push_within(2, early, bound));
+    }
+
+    #[test]
     fn a_pane_waiting_on_its_background_command_is_not_parked_but_its_turn_bound_still_cuts() {
         let limit_secs = 1800;
         let seen = Some(pane::Seen {
@@ -4329,7 +4699,6 @@ mod tests {
         assert!(!gate_holds(&mark), "no marker, no gate");
         fs::write(&mark, "").unwrap();
         assert!(!gate_holds(&mark), "a free marker");
-        // another slot's probe, the way a slot's evaluation looks: shared, so no gate
         let probe = File::open(&mark).unwrap();
         probe.lock_shared().unwrap();
         assert!(!gate_holds(&mark), "a shared hold is no gate");
@@ -4411,7 +4780,6 @@ mod tests {
             }
         };
         let slots: Vec<_> = ["pool1", "pool2", "pool3", "pool4"].map(runner).into();
-        // the host's drain request is a file beside the slots' directories, not one of them
         fs::write(tmp.join("run").join(DRAIN_REQUEST), "0\n").unwrap();
         fs::write(&mark, "").unwrap();
         let open = |paused: &mut [bool; 4]| {
@@ -4469,7 +4837,6 @@ mod tests {
         assert_eq!(run(60, 0), 1801);
         assert_eq!(run(60, 3000), 3000 + 1801);
         assert_eq!(run(60, u64::MAX), 4 * 1800 + 1);
-        // an idle pause starts the bound again
         let mut t = (t0, t0);
         let cut;
         (t, _) = limit(t, Watch::Idle, t0 + Duration::from_secs(7000), timeout);
@@ -4521,7 +4888,6 @@ mod tests {
         .unwrap();
         fs::write(dir.join("agent-a1.jsonl"), "{}\n").unwrap();
         assert!(subagents(&home, uuid, since));
-        // another session's, or one from before the turn, does not count
         assert!(!subagents(&home, "another", since));
         assert!(!subagents(
             &home,
@@ -4534,7 +4900,6 @@ mod tests {
         )
         .unwrap();
         assert!(!subagents(&home, uuid, since));
-        // a link is not read
         let link = dir.join("agent-a2.meta.json");
         std::os::unix::fs::symlink(home.join("elsewhere.json"), &link).unwrap();
         fs::write(home.join("elsewhere.json"), "{}").unwrap();
@@ -4790,14 +5155,12 @@ esac"#,
             counted.contains("exec_pool_prompts_unsubmitted_total{slot=\"pool9\"} 1\n"),
             "{counted}"
         );
-        // a state change since the first Enter is work started, even settled again
         let moved = format!(
             r#"if [ -e '{0}' ]; then printf '%s' '{{"result":{{"agents":[{{"pane_id":"w1:p1","agent_status":"done","state_change_seq":5}}]}}}}'; else : > '{0}'; {idle}; fi"#,
             dir.join("listed").display()
         );
         let (herdr, _) = fake_listing("moved", false, stalled, &moved);
         assert_eq!(herdr.prompt("w1:p1", "go", true), Ok(()));
-        // no agent in the pane is not a prompt left unsubmitted
         let (mut herdr, _) = fake_listing("gone", false, stalled, NO_AGENTS);
         herdr.counts = Some(dir.clone());
         let e = herdr.prompt("w1:p1", "go", true).unwrap_err();
@@ -4919,7 +5282,6 @@ esac"#,
             }))
             .unwrap()
         };
-        // the session's start needs a slot seen offering claude
         assert!(store.claim(&slot, 60).unwrap().is_none());
         store
             .start_session(&task("claude", "ignored", "slot"), 0)
@@ -4963,7 +5325,6 @@ esac"#,
             .unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(pg.status(&waiting.id), "waiting");
-        // the slot's own turn, a one-shot task, runs while the timer comes due
         store.submit(&task("none", "t-1", "none")).unwrap();
         let claim = store.claim(&slot, 60).unwrap().unwrap();
         start(&mut store, &claim.attempt.id, claim.attempt.lease_epoch);

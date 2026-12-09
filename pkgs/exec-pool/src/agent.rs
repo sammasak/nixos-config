@@ -550,6 +550,25 @@ pub fn turn_input(task: &TaskSpec, input: &str, turn: Turn) -> Result<String, Er
     })
 }
 
+/// The guest command that prints a transcript under `home` written in the last `minutes`, nothing if none.
+#[must_use]
+pub fn progress_probe(find: &str, home: &str, minutes: u32) -> Vec<String> {
+    [
+        find,
+        &format!("{home}/.claude/projects"),
+        "-type",
+        "f",
+        "-name",
+        "*.jsonl",
+        "-mmin",
+        &format!("-{minutes}"),
+        "-print",
+        "-quit",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
 /// The guest command whose output names the session's transcript under `home` if Claude has written one.
 ///
 /// It is empty if not: `find` (a store path) over `.claude/projects/*/<session>.jsonl`, following no symlink.

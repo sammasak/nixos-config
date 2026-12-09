@@ -1,1 +1,0 @@
-pkgs/daily-deploy/daily_deploy.py	python	259	#1195	Retire when a deploy tool reads the scheduled gate, power windows and post-deploy checks itself

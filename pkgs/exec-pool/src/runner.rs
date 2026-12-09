@@ -553,6 +553,26 @@ pub fn tree_check(git: &str, env: &str, checkout: &str) -> Vec<String> {
     .to_vec()
 }
 
+#[must_use]
+pub fn ahead_check(git: &str, env: &str, checkout: &str) -> Vec<String> {
+    [
+        env,
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_OPTIONAL_LOCKS=0",
+        git,
+        "-C",
+        checkout,
+        "rev-list",
+        "--count",
+        "HEAD",
+        "--not",
+        "--remotes",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
 /// Whether the task's branch as listed after the run (`after`) holds the whole tree.
 ///
 /// That is: its commit is the checkout's HEAD and [`tree_check`]'s `status` (`None`: it failed) shows no change.
@@ -1001,6 +1021,8 @@ pub struct ExecResult {
     /// [`holds_tree`] once the run's agent ran: the branch's head is the checkout's HEAD and nothing is uncommitted.
     #[serde(default)]
     pub handed_back: Option<bool>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unpushed: bool,
     /// What the session turn's agent asked with `pool-wait`, taken from its tree after the detach.
     #[serde(default)]
     pub wake: Option<Wake>,
@@ -1036,6 +1058,11 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl ExecResult {
+    #[must_use]
+    pub fn work_kept(&self) -> bool {
+        self.parked_at.as_ref().is_some_and(|a| a.commit.is_some())
+    }
+
     /// The agent's own stderr tail: [`Self::run_stderr_tail`], else the whole run's.
     #[must_use]
     pub fn agent_stderr(&self) -> &str {
@@ -1065,6 +1092,7 @@ impl ExecResult {
             native_stopped: false,
             native_verdict: None,
             handed_back: None,
+            unpushed: false,
             wake: None,
             upto: None,
             drained: false,
@@ -1105,15 +1133,66 @@ impl TurnHint {
     }
 }
 
+#[must_use]
+pub fn unpushed_after(head: Option<&str>, ahead: Option<&str>, after: &Listed) -> bool {
+    let (Some(head), Some(ahead)) = (head, ahead) else {
+        return true;
+    };
+    match ahead.trim().parse::<u64>() {
+        Ok(0) => false,
+        Ok(_) => !matches!(after, Listed::At(pushed) if pushed == head),
+        Err(_) => true,
+    }
+}
+
+#[must_use]
+pub fn keeps(r: &ExecResult) -> bool {
+    r.stage == Stage::Run
+        && !r.cancelled
+        && (r.unpushed || ((r.timed_out || r.drained) && r.handed_back != Some(true)))
+}
+
+#[must_use]
+pub fn resume_before_run(
+    mut steps: Vec<Step>,
+    resume: Vec<(&'static str, Vec<String>)>,
+) -> Vec<Step> {
+    let at = steps.len().saturating_sub(1);
+    steps.splice(
+        at..at,
+        resume.into_iter().map(|(unit, argv)| Step {
+            stage: Stage::Prepare,
+            unit,
+            argv,
+            limit_secs: None,
+        }),
+    );
+    steps
+}
+
+pub fn record_kept(
+    result: &mut ExecResult,
+    kept: Result<ParkedAt, String>,
+    branch: Option<(String, String)>,
+) {
+    match kept {
+        Ok(at) => {
+            result.parked_at = Some(at);
+            if let Some((name, commit)) = branch {
+                result.branch = Some(name);
+                result.head = Some(commit);
+            }
+        }
+        Err(e) => result.unkept = Some(e),
+    }
+}
+
 /// Where the attempt `attempt` at `epoch` settles after its run.
 ///
-/// A run the helper stopped for a cancel is `cancelled`, whatever stage it reached. One it stopped because the host
-/// powers off is `drained` (run again elsewhere, its try given back) while it was preparing, and `interrupted` (to
-/// review, as an ambiguous external mutation is never replayed) once its agent started. Otherwise only a run that never started the task's argv goes back to
-/// `queued`. No result (or someone else's), a timeout or
-/// a guest that went away is `needs_review`, never replayed; otherwise [`agent::outcome`] of the exit, `stdout` (the
-/// task's whole captured stdout: Claude's verdict is its last line) and the stderr tail decides, `failed` for a run
-/// that met a provider limit.
+/// A cancel is `cancelled`. A host power-off is `drained` before the agent started, or after it when its work was kept
+/// on the remote; `needs_review` when the keep failed ([`ExecResult::unkept`]), else `interrupted`. A time limit with
+/// work kept is `queued`, else `needs_review`, as is a guest that went away. Otherwise [`agent::outcome`] decides,
+/// `needs_review` for a success whose commits the remote lacks ([`ExecResult::unpushed`]).
 #[must_use]
 pub fn decide(
     attempt: &str,
@@ -1128,16 +1207,22 @@ pub fn decide(
     if r.cancelled {
         return Settle::Cancelled;
     }
+    if r.unkept.is_some() && r.stage == Stage::Run && (r.drained || r.timed_out) {
+        return Settle::NeedsReview;
+    }
     // drained before its agent started, a run starts again elsewhere, its try given back; after, what it did is
     // unknown, and it is not replayed
     if r.drained {
-        return if r.stage == Stage::Prepare {
+        return if r.stage == Stage::Prepare || r.work_kept() {
             Settle::Drained
         } else {
             Settle::Interrupted
         };
     }
     if r.stage == Stage::Prepare {
+        return Settle::Queued;
+    }
+    if r.timed_out && r.work_kept() {
         return Settle::Queued;
     }
     if r.timed_out
@@ -1147,6 +1232,7 @@ pub fn decide(
         return Settle::NeedsReview;
     }
     match agent::outcome(agent, r.exit_code, stdout, r.agent_stderr()) {
+        Outcome::Succeeded if r.unpushed => Settle::NeedsReview,
         Outcome::Succeeded => Settle::Succeeded,
         Outcome::Failed => Settle::Failed,
         Outcome::NeedsReview => Settle::NeedsReview,
@@ -1832,6 +1918,7 @@ mod tests {
             native_stopped: false,
             native_verdict: None,
             handed_back: None,
+            unpushed: false,
             wake: None,
             upto: None,
             drained: false,
@@ -2616,6 +2703,232 @@ mod tests {
             assert_eq!(d("t1.a", 2, Some(&stopped)), Settle::NeedsReview);
         }
         assert_eq!(receipt("t1", "t1.a", 3, Settle::Cancelled), None);
+    }
+
+    #[test]
+    fn a_one_shot_cut_by_a_drain_or_the_limit_continues_from_its_kept_work() {
+        let kept = Some(ParkedAt {
+            name: "refs/pool-wip/t1".to_owned(),
+            commit: Some("abc".to_owned()),
+        });
+        let run = |f: fn(&mut ExecResult)| {
+            let mut r = result(Stage::Run, None);
+            f(&mut r);
+            decide("t1.a", 3, Agent::Claude, Some(&r), "")
+        };
+        assert_eq!(
+            run(|r| r.drained = true),
+            Settle::Interrupted,
+            "nothing kept"
+        );
+        assert_eq!(
+            run(|r| r.timed_out = true),
+            Settle::NeedsReview,
+            "nothing kept"
+        );
+        let with = |mut r: ExecResult| {
+            r.parked_at.clone_from(&kept);
+            r
+        };
+        let drained = with(ExecResult {
+            drained: true,
+            ..result(Stage::Run, None)
+        });
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&drained), ""),
+            Settle::Drained
+        );
+        let cut = with(ExecResult {
+            timed_out: true,
+            ..result(Stage::Run, None)
+        });
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&cut), ""),
+            Settle::Queued
+        );
+        let nothing = ExecResult {
+            parked_at: Some(ParkedAt {
+                name: "refs/heads/pool/t1".to_owned(),
+                commit: None,
+            }),
+            timed_out: true,
+            ..result(Stage::Run, None)
+        };
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&nothing), ""),
+            Settle::NeedsReview
+        );
+    }
+
+    #[test]
+    fn an_unread_unpushed_check_is_unpushed() {
+        let at = Listed::At("h1".to_owned());
+        assert!(!unpushed_after(Some("h1"), Some("0"), &Listed::Absent));
+        assert!(
+            !unpushed_after(Some("h1"), Some("2"), &at),
+            "pushed at HEAD"
+        );
+        assert!(
+            unpushed_after(Some("h2"), Some("2"), &at),
+            "pushed elsewhere"
+        );
+        assert!(unpushed_after(Some("h1"), Some("2"), &Listed::Absent));
+        assert!(unpushed_after(Some("h1"), Some("2"), &Listed::Unknown));
+        assert!(unpushed_after(None, Some("0"), &at), "no HEAD read");
+        assert!(unpushed_after(Some("h1"), None, &at), "rev-list failed");
+        assert!(unpushed_after(Some("h1"), Some(""), &at), "empty count");
+        assert!(unpushed_after(Some("h1"), Some("x"), &at), "not a count");
+    }
+
+    #[test]
+    fn only_a_run_whose_work_may_be_lost_is_kept() {
+        let run = result(Stage::Run, Some(0));
+        assert!(!keeps(&run), "a clean success");
+        assert!(keeps(&ExecResult {
+            unpushed: true,
+            ..result(Stage::Run, Some(0))
+        }));
+        for cut in [
+            ExecResult {
+                timed_out: true,
+                ..result(Stage::Run, None)
+            },
+            ExecResult {
+                drained: true,
+                ..result(Stage::Run, None)
+            },
+        ] {
+            assert!(keeps(&cut));
+            let held = ExecResult {
+                handed_back: Some(true),
+                ..cut.clone()
+            };
+            assert!(!keeps(&held), "the branch holds the whole tree");
+            let prep = ExecResult {
+                stage: Stage::Prepare,
+                ..cut.clone()
+            };
+            assert!(!keeps(&prep), "its agent never ran");
+            let cancelled = ExecResult {
+                cancelled: true,
+                ..cut
+            };
+            assert!(!keeps(&cancelled), "a cancel is not kept");
+        }
+    }
+
+    #[test]
+    fn the_resume_steps_go_before_the_agents_step() {
+        let step = |unit| Step {
+            stage: Stage::Prepare,
+            unit,
+            argv: Vec::new(),
+            limit_secs: None,
+        };
+        let steps = vec![
+            step("a"),
+            step("b"),
+            Step {
+                stage: Stage::Run,
+                ..step("run")
+            },
+        ];
+        let out = resume_before_run(
+            steps,
+            vec![("fetch", vec!["x".to_owned()]), ("restore", Vec::new())],
+        );
+        let units: Vec<_> = out.iter().map(|s| s.unit).collect();
+        assert_eq!(units, ["a", "b", "fetch", "restore", "run"]);
+        assert_eq!(out[2].stage, Stage::Prepare);
+        assert_eq!(out[2].argv, ["x"]);
+        assert_eq!(resume_before_run(Vec::new(), Vec::new()), Vec::new());
+    }
+
+    #[test]
+    fn a_kept_snapshot_records_where_it_went_and_a_lost_one_is_unkept() {
+        let at = ParkedAt {
+            name: "refs/pool-wip/t1".to_owned(),
+            commit: Some("abc".to_owned()),
+        };
+        let mut r = result(Stage::Run, None);
+        record_kept(
+            &mut r,
+            Ok(at.clone()),
+            Some(("pool/t1".to_owned(), "abc".to_owned())),
+        );
+        assert_eq!(r.parked_at, Some(at.clone()));
+        assert_eq!(
+            (r.branch.as_deref(), r.head.as_deref()),
+            (Some("pool/t1"), Some("abc"))
+        );
+        assert!(r.unkept.is_none());
+        let mut wip = result(Stage::Run, None);
+        record_kept(&mut wip, Ok(at), None);
+        assert!(wip.parked_at.is_some() && wip.branch.is_none() && wip.head.is_none());
+        let mut lost = result(Stage::Run, None);
+        record_kept(&mut lost, Err("the park's push: hung up".to_owned()), None);
+        assert!(lost.parked_at.is_none());
+        assert_eq!(lost.unkept.as_deref(), Some("the park's push: hung up"));
+        lost.drained = true;
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&lost), ""),
+            Settle::NeedsReview
+        );
+        lost.drained = false;
+        lost.timed_out = true;
+        assert_eq!(
+            decide("t1.a", 3, Agent::Claude, Some(&lost), ""),
+            Settle::NeedsReview
+        );
+    }
+
+    #[test]
+    fn a_success_with_commits_the_remote_lacks_is_not_a_success() {
+        let ok = ExecResult {
+            unpushed: true,
+            ..result(Stage::Run, Some(0))
+        };
+        assert_eq!(
+            decide(
+                "t1.a",
+                3,
+                Agent::Claude,
+                Some(&ok),
+                "{\"is_error\":false}\n"
+            ),
+            Settle::NeedsReview
+        );
+        let pushed = ExecResult {
+            unpushed: false,
+            ..ok
+        };
+        assert_eq!(
+            decide(
+                "t1.a",
+                3,
+                Agent::Claude,
+                Some(&pushed),
+                "{\"is_error\":false}\n"
+            ),
+            Settle::Succeeded
+        );
+    }
+
+    #[test]
+    fn the_unpushed_count_asks_for_commits_no_remote_branch_holds() {
+        assert_eq!(
+            ahead_check("git", "env", "/w")[4..],
+            [
+                "git",
+                "-C",
+                "/w",
+                "rev-list",
+                "--count",
+                "HEAD",
+                "--not",
+                "--remotes"
+            ]
+        );
     }
 
     #[test]
