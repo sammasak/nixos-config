@@ -316,6 +316,16 @@ pub fn offload(check: &Check, stdout: &str) -> Option<Offload> {
     })
 }
 
+/// How a passed check's hand-off failed, as the runner's result records it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandOffFailure {
+    /// The unit of the step that exited non-zero or timed out.
+    Step(String),
+    /// Why the verdict or the patch was refused before any step ran.
+    Refused(String),
+}
+
 /// How a check task's run ended, as its result names it: its exit, or what stopped it first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunEnd {
@@ -328,23 +338,41 @@ pub enum RunEnd {
 /// The verdict a check task's result keeps: [`offload`] of its stdout.
 ///
 /// It has a reason whenever the task did not succeed, and is an [`OffloadStatus::Error`] naming how the run ended
-/// ([`RunEnd`]) when pi-offload printed none.
+/// ([`RunEnd`]) when pi-offload printed none. A failed hand-off (`failed`) names its step or refusal, and a step the
+/// slot stopped says `timed_out`, not the run's timeout.
 #[must_use]
-pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, end: RunEnd) -> Offload {
+pub fn settled_offload(
+    check: &Check,
+    stdout: &str,
+    succeeded: bool,
+    (end, failed): (RunEnd, Option<&HandOffFailure>),
+) -> Offload {
     let exit = match end {
         RunEnd::Exit(code) => format!(
             "exit {}",
             code.map_or_else(|| "none".to_owned(), |c| c.to_string())
         ),
-        RunEnd::TimedOut => "stopped at the slot's run timeout".to_owned(),
+        RunEnd::TimedOut => "timed_out: stopped at the slot's run timeout".to_owned(),
         RunEnd::Cancelled => "cancelled".to_owned(),
-        RunEnd::Drained => "stopped as its host drained".to_owned(),
+        RunEnd::Drained => "drained: stopped as its host drained".to_owned(),
     };
+    let hand_off = failed.map(|f| match f {
+        HandOffFailure::Step(unit) if end == RunEnd::TimedOut => {
+            format!("the hand-off step {unit} timed_out")
+        }
+        HandOffFailure::Step(unit) => format!("the hand-off step {unit} failed ({exit})"),
+        HandOffFailure::Refused(why) => format!("the hand-off was refused: {why}"),
+    });
     match offload(check, stdout) {
         Some(mut o) if o.status == OffloadStatus::Passed && !succeeded => {
-            o.reason = Some(format!(
-                "pi-offload passed, but the task did not succeed ({exit}): the run's stderr names the hand-off \
-                 step that failed or why its verdict or patch was refused"
+            o.reason = Some(hand_off.map_or_else(
+                || {
+                    format!(
+                        "pi-offload passed, but the task did not succeed ({exit}): the run's stderr names the \
+                         hand-off step that failed or why its verdict or patch was refused"
+                    )
+                },
+                |h| format!("pi-offload passed, but {h}"),
             ));
             o
         }
@@ -357,7 +385,8 @@ pub fn settled_offload(check: &Check, stdout: &str, succeeded: bool, end: RunEnd
             models: Vec::new(),
             summary: String::new(),
             reason: Some(format!(
-                "pi-offload printed no verdict as its last line ({exit})"
+                "pi-offload printed no verdict as its last line ({exit}){}",
+                hand_off.map_or_else(String::new, |h| format!("; {h}"))
             )),
             patch: None,
         },

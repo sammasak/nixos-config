@@ -2693,10 +2693,39 @@ fn only_a_reply_parked_past_the_window_with_an_empty_inbox_counts_as_unread() {
         "the 20 minute one, not the re-queued, timed or closed ones: {age}"
     );
     assert_eq!(oldest(&metrics, "preempted"), 0);
+    let unread: Vec<&str> = metrics
+        .lines()
+        .filter(|l| l.starts_with("exec_pool_session_reply_unread_seconds{"))
+        .collect();
+    assert_eq!(unread.len(), 2, "the 20 and 5 minute ones only: {unread:?}");
+    assert!(
+        !id_outside_open_rows(
+            &format!(
+                "exec_pool_session_reply_unread_seconds{{host=\"msi-ms7758\",task=\"{old}\"}} 1"
+            ),
+            &old
+        ),
+        "the id as the unread series' task label is allowed"
+    );
+    assert!(
+        id_outside_open_rows(
+            &format!("exec_pool_session_reply_unread_seconds{{host=\"{old}\",task=\"{old}\"}} 1"),
+            &old
+        ),
+        "an id outside the task label leaks"
+    );
+    for id in [&old, &fresh] {
+        assert!(
+            unread
+                .iter()
+                .any(|l| l.contains("host=\"msi-ms7758\"") && l.contains(&format!("task=\"{id}\""))),
+            "{id}: {unread:?}"
+        );
+    }
     for id in [&old, &fresh, &sent, &timed, &closed] {
         assert!(
             !id_outside_open_rows(&metrics, id),
-            "no id in the metrics but the open-session rows: {id}"
+            "no id in the metrics but the open-session rows and the unread series' task label: {id}"
         );
     }
     s.cancel(&old).unwrap();
@@ -5600,9 +5629,15 @@ fn a_second_session_stalling_on_the_same_host_and_reason_is_its_own_series() {
 }
 
 fn id_outside_open_rows(metrics: &str, id: &str) -> bool {
+    let as_task = format!("task=\"{id}\"");
     metrics
         .lines()
         .filter(|l| !l.starts_with("exec_pool_session_open_"))
+        .filter(|l| {
+            !(l.starts_with("exec_pool_session_reply_unread_seconds{")
+                && l.matches(id).count() == 1
+                && l.contains(&as_task))
+        })
         .any(|l| l.contains(id))
 }
 

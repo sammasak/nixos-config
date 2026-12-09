@@ -23,6 +23,7 @@
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/alert-investigations.nix
+    ../../modules/homelab/daily-deploy.nix
     ./exec-pool.nix
   ];
 

@@ -21,6 +21,7 @@ import gate_probe
 from gate_probe import check, finish
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+LENOVO = "lenovo-21CB001PMX"
 SERIES_LABELS = "modules/homelab/monitoring/rules/tests/"
 PAIR_ALLOWED = {
     "docs/records/": "dated records of what was run, as it was run",
@@ -168,20 +169,21 @@ check(sorted(P["insideNames"]) == inside and "ntfy" in inside,
       f"({sorted(P['insideNames'])} vs {inside})")
 
 # lenovo's firewall admits AdGuard and ntfy from lanCidr and tailscale0 (lan entries) and udp 53 from its own guests' veths (#1257)
-LENOVO = "lenovo-21CB001PMX"
 dns = {(p["port"], p["proto"], p["interface"]): p["lan"] for p in mine(LENOVO) if p["port"] in (53, 853, ports["ntfy"])}
 dnsRules = [f"iptables -w -A nixos-fw -s {P['lanCidr']} -p {proto} --dport {port} -j nixos-fw-accept" for (port, proto, _), lan in dns.items() if lan]
-veths = {i: {k: v for k, v in sc.items() if v} for i, sc in FW[LENOVO]["interfaces"].items() if any(sc.values())}
+lenovoOpen = {i: {k: v for k, v in sc.items() if v} for i, sc in FW[LENOVO]["interfaces"].items() if any(sc.values())}
 check(dns == {(53, "udp", None): True, (853, "tcp", None): True, (ports["ntfy"], "tcp", None): True, (53, "udp", "ve-+"): False}
-      and len(dnsRules) == 3 and all(r in FW[LENOVO]["extraCommands"] for r in dnsRules)
-      and veths == {"ve-+": {"allowedUDPPorts": [53]}}
+      and all(r in FW[LENOVO]["extraCommands"] for r in dnsRules)
+      and lenovoOpen == {"ve-+": {"allowedUDPPorts": [53]}}
       and 53 not in FW[LENOVO]["allowedUDPPorts"] + FW[LENOVO]["allowedTCPPorts"]
       and ports["ntfy"] not in FW[LENOVO]["allowedTCPPorts"]
       and "tailscale0" in FW[LENOVO]["trustedInterfaces"],
       f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0, and udp 53 from its guests' veths, "
-      f"no source else; ntfy's edge site is not this rule ({dns}, {veths})")
-others = {h: i for h, fw in FW.items() if h != LENOVO for i, sc in fw["interfaces"].items() if i.startswith("ve-") and any(sc.values())}
-check(others == {}, f"no other host opens a port to its guests' veths: their queries leave it masqueraded ({others})")
+      f"no source else; ntfy's edge site is not this rule ({dns}, {lenovoOpen})")
+others = sorted((h, i) for h, fw in FW.items() if h != LENOVO for i, sc in fw["interfaces"].items() if i.startswith("ve-") and any(sc.values()))
+check(others == [], f"no other host opens a port to its guests' veths: their queries leave it masqueraded ({others})")
+trustedVeths = sorted((h, i) for h, fw in FW.items() for i in fw["trustedInterfaces"] if i.startswith("ve-"))
+check(trustedVeths == [], f"no host trusts its guests' veths: a guest reaches only the ports opened to it ({trustedVeths})")
 
 # Each serving module takes its port from its listener (or asserts it: store-cache, loki, the gateway's
 # toml), so a new listener is one edit in modules/core/fleet.nix. scripts/gate-probe.nix `bound` reads the ports it
@@ -200,9 +202,9 @@ check(drift(dict(P["bound"], prometheus=9091), L) == {"prometheus": (9091, L["pr
 OPENS = "firewall opens what sam.fleet does not list"
 for seed, host, marker, what in [("openPort", "acer-swift", '"port":9999', "allowedTCPPorts = [ 9999 ] on acer"),
                                  ("upstreamOpen", "msi-ms7758", "--dport 9100", "the node exporter's upstream openFirewall on msi"),
-                                 ("strayRule", "lenovo-21CB001PMX", "192.168.10.50", "a hand-written accept rule on lenovo"),
+                                 ("strayRule", LENOVO, "192.168.10.50", "a hand-written accept rule on lenovo"),
                                  ("trusted", "black-pi", "eth0", "trustedInterfaces = [ eth0 ] on black-pi"),
-                                 ("dnsAnySource", "lenovo-21CB001PMX", '"port":53', "AdGuard's 53/udp and 853/tcp to any source on lenovo"),
+                                 ("dnsAnySource", LENOVO, '"port":53', "AdGuard's 53/udp and 853/tcp to any source on lenovo"),
                                  ("lokiAnySource", "black-pi", f'"port":{ports["loki"]}', "Loki in black-pi's allowedTCPPorts"),
                                  ("ntfyElsewhere", "msi-ms7758", f'--dport {ports["ntfy"]}', "ntfy on msi, off its public entry's host")]:
     check(any(f"{host}'s {OPENS}" in m and marker in m for m in F[seed]), f"seeded: {what} fails ({F[seed]})")

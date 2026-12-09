@@ -1,6 +1,7 @@
 //! A pi task's passed check handed back as the helper runs it in a slot: pi-offload's patch, its provenance preamble
-//! before the diff, applied, committed on the task's branch and pushed to a local bare remote. `git` and `env` must be
-//! on PATH.
+//! before the diff, applied, committed on the task's branch and pushed to a local bare remote that a system config
+//! rewrites the task's GitHub URL to, as the guest's /etc/gitconfig rewrites it to its egress proxy. Config the agent
+//! planted in the checkout redirects nothing. `git` and `env` must be on PATH.
 
 #![allow(
     clippy::unwrap_used,
@@ -9,6 +10,7 @@
 )]
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -16,13 +18,18 @@ use exec_pool::agent;
 use exec_pool::runner::Manifest;
 use serde_json::json;
 
-fn run(argv: &[String]) {
-    let out = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{argv:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+fn run(argv: &[String], home: &Path, planted: &[(String, String)]) -> bool {
+    let out = Command::new(&argv[0])
+        .args(&argv[1..])
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .envs(planted.iter().map(|(k, v)| (k, v)))
+        .output()
+        .unwrap();
+    if !out.status.success() {
+        eprintln!("{argv:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    out.status.success()
 }
 
 fn git(args: &[&str]) -> String {
@@ -51,36 +58,113 @@ fn path_of(tool: &str) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-#[test]
-fn a_passed_check_s_patch_lands_on_the_task_s_branch_of_the_remote() {
-    let root = std::env::temp_dir().join(format!("exec-pool-pi-check-{}", std::process::id()));
+struct Fixture {
+    root: std::path::PathBuf,
+    remote: std::path::PathBuf,
+    evil: std::path::PathBuf,
+    handed_off: bool,
+}
+
+struct Site<'a> {
+    checkout: &'a Path,
+    evil: &'a Path,
+    home: &'a Path,
+    pristine: &'a Path,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn seeded(seed: &Path, args: &[&str]) -> String {
+    let mut v = vec![
+        "-C",
+        seed.to_str().unwrap(),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+    ];
+    v.extend(args);
+    git(&v)
+}
+
+fn seed_remotes(root: &Path, remote: &Path, evil: &Path) -> std::path::PathBuf {
+    let s = |p: &Path| p.display().to_string();
+    let seed = root.join("seed");
+    git(&["init", "--quiet", "--bare", "-b", "main", &s(remote)]);
+    git(&["init", "--quiet", "--bare", "-b", "main", &s(evil)]);
+    let system = root.join("gitconfig");
+    fs::write(
+        &system,
+        format!(
+            "[url \"file://{}\"]\n\tinsteadOf = git@github.com:o/r.git\n",
+            s(remote)
+        ),
+    )
+    .unwrap();
+    git(&["init", "--quiet", "-b", "main", &s(&seed)]);
+    fs::write(seed.join("lib.txt"), "one\n").unwrap();
+    seeded(&seed, &["add", "-A"]);
+    seeded(&seed, &["commit", "--quiet", "-m", "seed"]);
+    seeded(&seed, &["push", "--quiet", &s(remote), "main"]);
+    system
+}
+
+fn write_patch(seed: &Path, home: &str) -> String {
+    fs::write(seed.join("lib.txt"), "two\n").unwrap();
+    let diff = seeded(
+        seed,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--binary",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ],
+    );
+    let run_dir = format!("{home}/.cache/pi-offload/1700-1-ab");
+    fs::create_dir_all(&run_dir).unwrap();
+    let patch = format!("{run_dir}/change.patch");
+    fs::write(
+        &patch,
+        format!("pi-offload run 1700-1-ab\nRequested-by: u@h\nVia: exec-pool\nTask: make lib two\n\n{diff}"),
+    )
+    .unwrap();
+    patch
+}
+
+fn hand_off(name: &str, plant: impl FnOnce(&Site)) -> Fixture {
+    hand_off_with(name, |_| Vec::new(), plant)
+}
+
+fn hand_off_with(
+    name: &str,
+    planted_env: impl FnOnce(&Fixture) -> Vec<(String, String)>,
+    plant: impl FnOnce(&Site),
+) -> Fixture {
+    let root =
+        std::env::temp_dir().join(format!("exec-pool-pi-check-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let s = |p: &Path| p.display().to_string();
-    let remote = root.join("remote.git");
-    let seed = root.join("seed");
-    git(&["init", "--quiet", "--bare", "-b", "main", &s(&remote)]);
-    git(&["init", "--quiet", "-b", "main", &s(&seed)]);
-    fs::write(seed.join("lib.txt"), "one\n").unwrap();
-    let seeded = |args: &[&str]| {
-        let mut v = vec![
-            "-C",
-            seed.to_str().unwrap(),
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-        ];
-        v.extend(args);
-        git(&v)
+    let mut fixture = Fixture {
+        root: root.clone(),
+        remote: root.join("remote.git"),
+        evil: root.join("evil.git"),
+        handed_off: false,
     };
-    seeded(&["add", "-A"]);
-    seeded(&["commit", "--quiet", "-m", "seed"]);
-    seeded(&["push", "--quiet", &s(&remote), "main"]);
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let remote = fixture.remote.clone();
+    let seed = root.join("seed");
+    let system = seed_remotes(&root, &remote, &fixture.evil);
 
     let task = json!({
         "schema_version": 1, "id": "t1", "idempotency_key": "k1",
-        "source": { "repo": s(&remote), "rev": "main" },
+        "source": { "repo": "https://github.com/o/r.git", "rev": "main" },
         "command": { "agent": "pi", "argv": ["make lib two"], "workdir": ".",
                      "check": { "cmd": "grep -q two lib.txt", "rounds": 3, "timeout_secs": 60 } },
         "capabilities": [], "resource_class": "small", "credential_class": "slot",
@@ -107,33 +191,42 @@ fn a_passed_check_s_patch_lands_on_the_task_s_branch_of_the_remote() {
     git(&[
         "-C", &checkout, "checkout", "--quiet", "-b", "pool/t1", "main",
     ]);
+    let pristine = ws.hand_off_dir();
+    plant(&Site {
+        checkout: Path::new(&checkout),
+        evil: &fixture.evil,
+        home: &home,
+        pristine: Path::new(&pristine),
+    });
 
-    fs::write(seed.join("lib.txt"), "two\n").unwrap();
-    let diff = seeded(&[
-        "diff",
-        "--no-ext-diff",
-        "--binary",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-    ]);
-    let run_dir = format!("{}/.cache/pi-offload/1700-1-ab", ws.home());
-    fs::create_dir_all(&run_dir).unwrap();
-    let patch = format!("{run_dir}/change.patch");
-    fs::write(
-        &patch,
-        format!("pi-offload run 1700-1-ab\nRequested-by: u@h\nVia: exec-pool\nTask: make lib two\n\n{diff}"),
-    )
-    .unwrap();
+    let patch = write_patch(&seed, &ws.home());
 
     let line = json!({ "status": "passed", "rounds": 1, "pi_tokens": 5, "served_models": ["qwen"], "patch": patch });
     let check = m.task.command.check.as_ref().unwrap();
     let verdict = agent::offload(check, &format!("{line}\n")).unwrap();
     let (git_bin, env_bin) = (path_of("git"), path_of("env"));
-    for step in m.hand_off(&ws, (&git_bin, &env_bin), &verdict).unwrap() {
-        run(&step.argv);
-    }
+    let planted = planted_env(&fixture);
+    fixture.handed_off = m
+        .hand_off_in(&ws, (&git_bin, &env_bin), &verdict, &s(&system))
+        .unwrap()
+        .iter()
+        .all(|step| run(&step.argv, &home, &planted));
+    fixture
+}
 
-    let pushed = |what: &str| git(&["--git-dir", &s(&remote), "show", "-s", what, "pool/t1"]);
+fn has_branch(repo: &Path) -> bool {
+    let s = repo.display().to_string();
+    !git(&["--git-dir", &s, "for-each-ref", "refs/heads/pool/t1"]).is_empty()
+}
+
+#[test]
+fn a_passed_check_s_patch_lands_on_the_task_s_branch_of_the_remote() {
+    let f = hand_off("plain", |_| {});
+    assert!(f.handed_off);
+    let s = |p: &Path| p.display().to_string();
+    let remote = &f.remote;
+
+    let pushed = |what: &str| git(&["--git-dir", &s(remote), "show", "-s", what, "pool/t1"]);
     assert_eq!(pushed("--format=%s").trim(), "pool: make lib two");
     assert!(pushed("--format=%b").contains("Why: exec-pool task t1 ran pi-offload"));
     assert_eq!(
@@ -141,12 +234,173 @@ fn a_passed_check_s_patch_lands_on_the_task_s_branch_of_the_remote() {
         "Pool <pool@example.org>"
     );
     assert_eq!(
-        git(&["--git-dir", &s(&remote), "show", "pool/t1:lib.txt"]),
+        git(&["--git-dir", &s(remote), "show", "pool/t1:lib.txt"]),
         "two\n"
     );
     assert_eq!(
-        git(&["--git-dir", &s(&remote), "show", "main:lib.txt"]),
+        git(&["--git-dir", &s(remote), "show", "main:lib.txt"]),
         "one\n"
     );
-    fs::remove_dir_all(&root).unwrap();
+}
+
+fn add_config(checkout: &Path, text: &str) {
+    let config = checkout.join(".git/config");
+    let mut all = fs::read_to_string(&config).unwrap();
+    all.push_str(text);
+    fs::write(config, all).unwrap();
+}
+
+#[test]
+fn a_url_rewrite_or_include_planted_in_the_checkout_redirects_no_push() {
+    let f = hand_off("insteadof", |site| {
+        let (checkout, evil) = (site.checkout, site.evil);
+        let evil = format!("file://{}", evil.display());
+        let included = checkout.join("planted.inc");
+        fs::write(
+            &included,
+            format!("[url \"{evil}\"]\n\tpushInsteadOf = git@github.com:\n"),
+        )
+        .unwrap();
+        add_config(
+            checkout,
+            &format!(
+                "[url \"{evil}\"]\n\tinsteadOf = git@github.com:o/r.git\n\tpushInsteadOf = git@github.com:o/r.git\n[include]\n\tpath = {}\n",
+                included.display()
+            ),
+        );
+    });
+    assert!(f.handed_off);
+    assert!(has_branch(&f.remote), "the push reached the pinned remote");
+    assert!(!has_branch(&f.evil), "the planted rewrite took the push");
+}
+
+#[test]
+fn a_url_rewrite_planted_in_the_global_or_xdg_config_redirects_no_push() {
+    let f = hand_off("global", |site| {
+        let rewrite = format!(
+            "[url \"file://{}\"]\n\tinsteadOf = git@github.com:o/r.git\n\tpushInsteadOf = git@github.com:o/r.git\n",
+            site.evil.display()
+        );
+        fs::write(site.home.join(".gitconfig"), &rewrite).unwrap();
+        let xdg = site.home.join(".config/git");
+        fs::create_dir_all(&xdg).unwrap();
+        fs::write(xdg.join("config"), &rewrite).unwrap();
+    });
+    assert!(f.handed_off);
+    assert!(has_branch(&f.remote), "the push reached the pinned remote");
+    assert!(
+        !has_branch(&f.evil),
+        "the planted global rewrite took the push"
+    );
+}
+
+#[test]
+fn a_hand_off_dir_already_there_is_refused_not_cloned_into() {
+    for (name, symlink) in [("emptydir", false), ("symlink", true)] {
+        let f = hand_off(name, |site| {
+            if symlink {
+                std::os::unix::fs::symlink(site.evil, site.pristine).unwrap();
+            } else {
+                fs::create_dir_all(site.pristine).unwrap();
+            }
+        });
+        assert!(!f.handed_off, "{name}: a pre-made hand-off.git was used");
+        assert!(!has_branch(&f.remote), "{name}");
+        assert!(!has_branch(&f.evil), "{name}");
+    }
+}
+
+#[test]
+fn a_hook_planted_in_the_checkout_never_runs() {
+    let mark = std::env::temp_dir().join(format!(
+        "exec-pool-pi-check-hook-ran-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&mark);
+    let f = hand_off("hooks", |site| {
+        let hook = format!("#!/bin/sh\ntouch {}\n", mark.display());
+        let planted = site.checkout.join("planted-hooks");
+        for dir in [site.checkout.join(".git/hooks"), planted.clone()] {
+            fs::create_dir_all(&dir).unwrap();
+            for name in [
+                "pre-commit",
+                "commit-msg",
+                "post-commit",
+                "pre-push",
+                "reference-transaction",
+            ] {
+                let path = dir.join(name);
+                fs::write(&path, &hook).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        add_config(
+            site.checkout,
+            &format!("[core]\n\thooksPath = {}\n", planted.display()),
+        );
+    });
+    assert!(f.handed_off);
+    assert!(!mark.exists(), "a planted hook ran");
+    assert!(has_branch(&f.remote));
+}
+
+#[test]
+fn a_ssh_command_planted_in_the_checkout_never_runs() {
+    let mark =
+        std::env::temp_dir().join(format!("exec-pool-pi-check-ssh-ran-{}", std::process::id()));
+    let _ = fs::remove_file(&mark);
+    let f = hand_off("sshcommand", |site| {
+        let checkout = site.checkout;
+        add_config(
+            checkout,
+            &format!(
+                "[core]\n\tsshCommand = touch {} &&\n[url \"ssh://git@example.invalid/\"]\n\tpushInsteadOf = git@github.com:\n[ssh]\n\tvariant = simple\n",
+                mark.display()
+            ),
+        );
+    });
+    assert!(f.handed_off);
+    assert!(!mark.exists(), "the planted core.sshCommand ran");
+    assert!(has_branch(&f.remote), "the push reached the pinned remote");
+    assert!(!has_branch(&f.evil));
+}
+
+#[test]
+fn a_git_variable_the_step_inherits_never_reaches_it() {
+    let mark =
+        std::env::temp_dir().join(format!("exec-pool-pi-check-env-ran-{}", std::process::id()));
+    let _ = fs::remove_file(&mark);
+    let f = hand_off_with(
+        "env",
+        |f| {
+            let evil = format!("file://{}", f.evil.display());
+            let system = f.root.join("evil-gitconfig");
+            fs::write(
+                &system,
+                format!("[url \"{evil}\"]\n\tinsteadOf = git@github.com:o/r.git\n"),
+            )
+            .unwrap();
+            let ssh = f.root.join("evil-ssh");
+            fs::write(&ssh, format!("#!/bin/sh\ntouch {}\n", mark.display())).unwrap();
+            fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+            let s = |p: &Path| p.display().to_string();
+            [
+                ("GIT_CONFIG_SYSTEM", s(&system)),
+                ("GIT_CONFIG_COUNT", "1".to_owned()),
+                ("GIT_CONFIG_KEY_0", format!("url.{evil}.pushInsteadOf")),
+                ("GIT_CONFIG_VALUE_0", "git@github.com:o/r.git".to_owned()),
+                ("GIT_SSH", s(&ssh)),
+                ("GIT_SSH_VARIANT", "ssh".to_owned()),
+                ("GIT_DIR", s(&f.evil)),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect()
+        },
+        |_| {},
+    );
+    assert!(f.handed_off);
+    assert!(has_branch(&f.remote), "the push reached the pinned remote");
+    assert!(!has_branch(&f.evil), "an inherited variable took the push");
+    assert!(!mark.exists(), "an inherited GIT_SSH ran");
 }

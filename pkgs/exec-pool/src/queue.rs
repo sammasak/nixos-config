@@ -24,6 +24,20 @@ use crate::{
 
 pub const UP: &str = include_str!("../migrations/0001_queue.up.sql");
 pub const DOWN: &str = include_str!("../migrations/0001_queue.down.sql");
+
+fn read_spec(attempt: &str, spec: Value) -> Option<TaskSpec> {
+    match serde_json::from_value::<TaskSpec>(spec) {
+        Ok(task) => Some(task),
+        Err(e) => {
+            eprintln!(
+                "{}",
+                serde_json::json!({ "msg": "claim_skipped_unreadable_spec", "attempt": attempt, "error": e.to_string() })
+            );
+            None
+        }
+    }
+}
+
 /// Each migration, ascending, by the version it records; `migrate` applies every one the database has not recorded.
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
@@ -1188,7 +1202,7 @@ impl Store {
                 &[],
             )?;
             for candidate in &candidates {
-                let Ok(task) = serde_json::from_value::<TaskSpec>(candidate.try_get(1)?) else {
+                let Some(task) = read_spec(candidate.try_get(0)?, candidate.try_get(1)?) else {
                     continue;
                 };
                 let raw: Option<Value> = candidate.try_get(2)?;
@@ -2322,6 +2336,33 @@ fn waiting(tx: &mut Transaction<'_>, out: &mut String, hosts: &[String]) -> Resu
             "exec_pool_waiting_oldest_seconds{{host=\"{host}\",reason=\"{why}\"}} {secs}"
         );
     }
+    out.push_str(
+        "# HELP exec_pool_session_reply_unread_seconds Seconds since a session parked as turn_end with nothing unread in \
+         its inbox, by host and task, present only while it waits so.\n\
+         # TYPE exec_pool_session_reply_unread_seconds gauge\n",
+    );
+    for r in tx.query(
+        &format!(
+            "SELECT coalesce({LAST_HOST}, 'none'), a.task_id, extract(epoch FROM now() - p.at)::int8 FROM attempts a \
+             CROSS JOIN LATERAL (SELECT e.reason, e.at FROM events e WHERE e.attempt_id = a.id \
+             AND e.to_status = 'waiting' ORDER BY e.id DESC LIMIT 1) p WHERE a.status = 'waiting' \
+             AND p.reason = 'turn_end' \
+             AND NOT EXISTS (SELECT FROM inbox i WHERE i.task_id = a.task_id AND i.consumed_epoch IS NULL) \
+             ORDER BY 2"
+        ),
+        &[],
+    )? {
+        let (host, task, secs): (String, String, i64) =
+            (r.try_get(0)?, r.try_get(1)?, r.try_get(2)?);
+        if safe_label(&task, b"") != task {
+            continue;
+        }
+        let host = safe_label(&host, b"");
+        let _ = writeln!(
+            out,
+            "exec_pool_session_reply_unread_seconds{{host=\"{host}\",task=\"{task}\"}} {secs}"
+        );
+    }
     Ok(())
 }
 
@@ -3000,4 +3041,14 @@ fn leases(tx: &mut Transaction<'_>, out: &mut String, hosts: &[String]) -> Resul
         let _ = writeln!(out, "exec_pool_slots_declared{{host=\"{host}\"}} {n}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod spec_tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_spec_is_skipped() {
+        assert!(read_spec("a1", serde_json::json!({ "schema_version": 99 })).is_none());
+    }
 }

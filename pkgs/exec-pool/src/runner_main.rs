@@ -44,7 +44,7 @@ use exec_pool::codex_state::CodexState;
 use exec_pool::queue::{Arm, Change, Claim, Park, QueueError, Store, TRANSCRIPT_BYTES, Transcript};
 use exec_pool::runner::{
     CAPTURE_BYTES, DRAIN_REQUEST, ExecResult, Listed, MEMORY_KILLS, Manifest, PARK_PUSH_FAILURES,
-    PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Reach, Session, Stage, Step,
+    PREPARE_FAILURES, PROMPTS_UNSUBMITTED, ParkedAt, QUICK_SECS, Ran, Reach, Session, Stage, Step,
     TurnHint, TurnSettle, ahead_check, claim_fits, decide, decide_turn, drain_holds, guest_exit,
     handed_back, holds_tree, keeps, oom_victims, parks_undelivered, read_bytes, read_regular,
     read_regular_up_to, receipt, record_kept, relink, remote_head, resume_before_run,
@@ -181,7 +181,7 @@ fn task_result_of(manifest: &Manifest, result: Option<&ExecResult>, stdout: &str
             c,
             stdout,
             task_result.outcome == Some(exec_pool::Outcome::Succeeded),
-            end,
+            (end, result.and_then(|r| r.hand_off_failed.as_ref())),
         )
     });
     task_result
@@ -3681,6 +3681,9 @@ fn note_to(err: &File) -> impl Fn(&str, &dyn std::fmt::Display) + '_ {
     }
 }
 
+/// How long a failed push waits before its next try.
+const HAND_OFF_PAUSE: Duration = Duration::from_secs(2);
+
 fn hand_off(
     (manifest, ws, guest, check): (&Manifest, &Workspace, &Guest, &exec_pool::Check),
     (git, env): (&str, &str),
@@ -3700,13 +3703,34 @@ fn hand_off(
     ) {
         Ok(steps) => {
             let (prepare_ms, run_ms, started) = (result.prepare_ms, result.run_ms, Instant::now());
-            guest.steps(steps, (timeout, t), (out, err), result, &mut never);
+            let failed = exec_pool::runner::run_hand_off(&steps, |step| {
+                if guest.steps(
+                    vec![step.clone()],
+                    (timeout, t),
+                    (out, err),
+                    result,
+                    &mut never,
+                ) {
+                    Ran::Passed
+                } else if result.cancelled || result.drained {
+                    Ran::Stopped
+                } else {
+                    if step.unit == exec_pool::runner::PUSH_UNIT {
+                        thread::sleep(HAND_OFF_PAUSE);
+                    }
+                    Ran::Failed
+                }
+            });
+            if let Some(unit) = failed {
+                result.hand_off_failed = Some(agent::HandOffFailure::Step(unit.to_owned()));
+            }
             result.prepare_ms = prepare_ms;
             result.run_ms = run_ms.saturating_add(ms(started));
         }
         Err(e) => {
             note_to(err)("hand off", &e);
             result.exit_code = Some(1);
+            result.hand_off_failed = Some(agent::HandOffFailure::Refused(e));
         }
     }
 }
@@ -4675,7 +4699,6 @@ mod tests {
         assert!(!gate_holds(&mark), "no marker, no gate");
         fs::write(&mark, "").unwrap();
         assert!(!gate_holds(&mark), "a free marker");
-        // another slot's probe, the way a slot's evaluation looks: shared, so no gate
         let probe = File::open(&mark).unwrap();
         probe.lock_shared().unwrap();
         assert!(!gate_holds(&mark), "a shared hold is no gate");
