@@ -1,5 +1,5 @@
 # lenovo and the environment hosts serve their own /nix/store to their callers (harmonia), so what one machine
-# built the others download. Each signs with a key made on the host that never leaves it; sam.fleet has its public half.
+# built the others download, black-pi too, which serves none. Each signs with a key made on the host that never leaves it; sam.fleet has its public half.
 {
   config,
   lib,
@@ -18,10 +18,11 @@ let
   # a sleeping host (sam.fleet): an absent cache costs every path lookup the connect timeout, so nobody asks it
   peers = lib.filter (c: !c.sleeps) (lib.attrValues (removeAttrs caches [ host ]));
   served = caches ? ${host};
+  inherit (config.sam.fleet.hosts.${host} or { substitutes = false; }) substitutes;
 in
 {
   options.sam.storeCache = {
-    enable = lib.mkEnableOption "serving this host's Nix store as a signed binary cache to its callers in sam.fleet (docs/adr/0085-store-cache-callers.md), and substituting from the awake caches";
+    enable = lib.mkEnableOption "serving this host's Nix store as a signed binary cache to its callers in sam.fleet (docs/adr/0085-store-cache-callers.md); a host sam.fleet marks substitutes, by default each that serves one, substitutes from the awake caches";
   };
 
   config = lib.mkMerge [
@@ -33,10 +34,6 @@ in
             if cfg.enable then "its key" else "null"
           } (modules/core/fleet.nix).";
         }
-      ];
-    }
-    (lib.mkIf cfg.enable {
-      assertions = [
         {
           assertion = lib.all (c: c.sleeps -> !lib.elem c.url config.nix.settings.substituters) (
             lib.attrValues caches
@@ -44,6 +41,19 @@ in
           message = "modules/core/store-cache.nix: a host sam.fleet marks sleeps is a substituter here; every lookup would wait the connect timeout while it is off.";
         }
       ];
+    }
+    (lib.mkIf substitutes {
+      nix.settings = {
+        substituters = map (c: c.url) peers;
+        trusted-public-keys = map (c: c.publicKey) peers;
+        # a peer that is rebooting: give up quickly and build
+        connect-timeout = 3;
+        fallback = true;
+        # the default hour hides a path a neighbour built a minute after it was asked for
+        narinfo-cache-negative-ttl = 300;
+      };
+    })
+    (lib.mkIf cfg.enable {
       services.harmonia.cache = {
         enable = true;
         signKeyPaths = [ "${dir}/secret-key" ];
@@ -71,15 +81,6 @@ in
           chmod 0644 ${dir}/public-key
           mv ${dir}/secret-key.new ${dir}/secret-key
         '';
-      };
-      nix.settings = {
-        substituters = map (c: c.url) peers;
-        trusted-public-keys = map (c: c.publicKey) peers;
-        # a peer that is rebooting: give up quickly and build
-        connect-timeout = 3;
-        fallback = true;
-        # the default hour hides a path a neighbour built a minute after it was asked for
-        narinfo-cache-negative-ttl = 300;
       };
     })
   ];

@@ -4,10 +4,11 @@ sha, with `just deploy HOST` per host in the configured order, from its own clea
 required; the one check kept is the scheduled gate's last finished run on acer: when it failed on exactly that head,
 nothing is deployed (an unreadable, older or passing record does not block). A host already running that head's
 toplevel is left alone, a host that does not answer ssh is skipped and never woken, and a host with a power window
-gets no deploy started after the cutoff. The run stops at the first failed deploy, rollback or failed check after
-it. After each deploy it checks the host's failed units and, on the pool hosts, exec-pool-migrate and the slot
-probe's second run after the activation, and records that verdict as a platform `deploy` record (result=verified or
-verify-failed).
+gets no deploy started after the cutoff. A host in `prebuild` (black-pi) first gets `just prebuild HOST`, its closure
+built on msi into the upload receiver's store cache; when that fails (msi off) its deploy builds on the host. The run
+stops at the first failed deploy, rollback or failed check after it. After each deploy it checks the host's failed
+units and, on the pool hosts, exec-pool-migrate and the slot probe's second run after the activation, and records that
+verdict as a platform `deploy` record (result=verified or verify-failed).
 
 Usage: DAILY_DEPLOY_CONFIG=JSON daily-deploy [--now EPOCH]"""
 
@@ -49,6 +50,7 @@ class Config:
     probe_interval: int
     stop_wait: int
     never: list[str] = field(default_factory=list)
+    prebuild: list[str] = field(default_factory=list)
 
 
 class Refused(Exception):
@@ -76,6 +78,7 @@ def load_config(text: str) -> Config:
         probe_interval=int(raw["probeInterval"]),
         stop_wait=int(raw.get("stopWait", 120)),
         never=[str(h) for h in raw.get("never", [])],
+        prebuild=[str(h) for h in raw.get("prebuild", [])],
     )
     banned = sorted(set(cfg.order) & set(cfg.never))
     if banned:
@@ -84,10 +87,9 @@ def load_config(text: str) -> Config:
 
 
 def run(cmd: list[str], cwd: pathlib.Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"}
     try:
-        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
-                              stdin=subprocess.DEVNULL, check=False)
+        return subprocess.run(cmd, cwd=cwd, env={k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"},
+                              capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout} s")
 
@@ -105,17 +107,16 @@ def gate_red_on(cfg: Config, sha: str) -> bool:
         return False
     try:
         st = json.loads(out.stdout)
-        head, result = str(st["head"]), str(st["result"])
+        return str(st["head"]) == sha and str(st["result"]) == "fail"
     except (ValueError, KeyError, TypeError):
         say(f"the scheduled gate's state on {cfg.gate_host} does not parse: not blocking")
         return False
-    return head == sha and result == "fail"
 
 
 def checkout(cfg: Config) -> tuple[pathlib.Path, str]:
     tree = cfg.state / "nixos-config"
-    clone = ["git", "clone", "--quiet", cfg.repo, str(tree)]
-    if not (tree / ".git").exists() and run(clone, timeout=600).returncode != 0:
+    if not (tree / ".git").exists() and run(["git", "clone", "--quiet", cfg.repo, str(tree)],
+                                            timeout=600).returncode != 0:
         raise Refused(f"could not clone {cfg.repo}")
     if run(["git", "status", "--porcelain"], cwd=tree).stdout.strip():
         raise Refused(f"the deploy checkout {tree} is dirty")
@@ -134,8 +135,7 @@ def checkout(cfg: Config) -> tuple[pathlib.Path, str]:
 
 
 def clock(cfg: Config, now: float, hhmm: str) -> float:
-    zone = ZoneInfo(cfg.timezone)
-    day = datetime.fromtimestamp(now, zone)
+    day = datetime.fromtimestamp(now, ZoneInfo(cfg.timezone))
     hour, minute = (int(x) for x in hhmm.split(":"))
     return day.replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
 
@@ -148,9 +148,7 @@ def record(tree: pathlib.Path, host: str, result: str, seconds: int, failed_unit
 
 def unit_props(target: str, unit: str, props: list[str]) -> dict[str, str]:
     out = ssh(target, f"systemctl show --timestamp=unix {' '.join('-p ' + p for p in props)} {unit}")
-    if out.returncode != 0:
-        return {}
-    return dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
+    return dict(ln.split("=", 1) for ln in out.stdout.splitlines() if "=" in ln) if out.returncode == 0 else {}
 
 
 def stamp(value: str) -> float:
@@ -203,8 +201,7 @@ def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tup
         if units:
             wrong.append(f"failed units: {' '.join(units)}")
     checks = cfg.checks.get(host, {})
-    migrate = checks.get("migrate")
-    if migrate:
+    if migrate := checks.get("migrate"):
         p = unit_props(target, MIGRATE_UNIT, ["LoadState", "ActiveState", "Result"])
         if p.get("LoadState") == "loaded":
             if (p.get("ActiveState"), p.get("Result")) != ("active", "success"):
@@ -235,6 +232,29 @@ def group_gone(proc: subprocess.Popen[bytes], wait: float) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.2)
+
+
+def just(cfg: Config, tree: pathlib.Path, recipe: str, host: str, bound: int) -> tuple[int, str]:
+    log = cfg.state / f"{host}-{recipe}-{datetime.now(ZoneInfo(cfg.timezone)).strftime('%Y%m%dT%H%M%S')}.log"
+    say(f"{host}: just {recipe} {host} (bounded to {bound // 60} min, log {log})")
+    with log.open("w") as f:
+        proc = subprocess.Popen(["just", recipe, host], cwd=tree, stdin=subprocess.DEVNULL, stdout=f,
+                                stderr=subprocess.STDOUT, start_new_session=True,
+                                env={k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"})
+        try:
+            rc = proc.wait(timeout=bound)
+        except subprocess.TimeoutExpired:
+            rc = 124
+            say(f"{host}: just {recipe} ran past {bound} s: SIGTERM to its process group, which stops its nixwork "
+                "unit and, for a deploy, clears the pool drain")
+            os.killpg(proc.pid, signal.SIGTERM)
+            if not group_gone(proc, cfg.stop_wait):
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                group_gone(proc, 10)
+                say(f"{host}: its process group outlived SIGTERM by {cfg.stop_wait} s and was killed; a nixwork-* "
+                    "unit may remain: ssh deploy@127.0.0.1 sudo systemctl list-units 'nixwork-*'")
+    return rc, log.read_text(errors="replace")
 
 
 def deploy_all(cfg: Config, started: float) -> int:
@@ -272,26 +292,12 @@ def deploy_all(cfg: Config, started: float) -> int:
         if left is not None and bound < 60:
             say(f"{host}: skipped, {host} powers off at {cfg.windowed[host]}, too soon for a deploy")
             continue
-        log = cfg.state / f"{host}-{datetime.now(ZoneInfo(cfg.timezone)).strftime('%Y%m%dT%H%M%S')}.log"
-        say(f"{host}: just deploy {host} (bounded to {bound // 60} min, log {log})")
-        with log.open("w") as f:
-            proc = subprocess.Popen(["just", "deploy", host], cwd=tree, stdin=subprocess.DEVNULL, stdout=f,
-                                    stderr=subprocess.STDOUT, start_new_session=True,
-                                    env={k: v for k, v in os.environ.items() if k != "DEPLOY_UNGATED"})
-            try:
-                rc = proc.wait(timeout=bound)
-            except subprocess.TimeoutExpired:
-                rc = 124
-                say(f"{host}: just deploy ran past {bound} s: SIGTERM to its process group, which stops its nixwork "
-                    "unit (deploy-rs) and clears the pool drain")
-                os.killpg(proc.pid, signal.SIGTERM)
-                if not group_gone(proc, cfg.stop_wait):
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    group_gone(proc, 10)
-                    say(f"{host}: its process group outlived SIGTERM by {cfg.stop_wait} s and was killed; a nixwork-* "
-                        "unit may remain: ssh deploy@127.0.0.1 sudo systemctl list-units 'nixwork-*'")
-        text = log.read_text(errors="replace")
+        if host in cfg.prebuild:
+            pre, out = just(cfg, tree, "prebuild", host, bound)
+            why = next((ln[:300] for ln in reversed(out.splitlines()) if ln.startswith("prebuild: ")), "")
+            say(f"{host}: its closure is prebuilt and in the upload receiver's cache" if pre == 0 else
+                f"{host}: prebuild exited {pre} ({why}): the deploy builds what the caches lack on {host}")
+        rc, text = just(cfg, tree, "deploy", host, bound)
         if rc != 0 or "rolled back to previous generation" in text:
             for line in text.splitlines()[-15:]:
                 say(f"{host}: | {line[:300]}")

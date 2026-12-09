@@ -5,7 +5,8 @@ unreadable, empty, older or passing record does not block); skips a
 host already on that head's system, one that does not answer ssh and, past the cutoff, the hosts with a power window;
 stops at the first failed or rolled-back deploy and at the first failed check after one (failed units,
 exec-pool-migrate, the slot probe's second run after the activation, not its first); records verified or
-verify-failed through platform-record's deploy kind; never passes DEPLOY_UNGATED on; refuses lenovo in its order.
+verify-failed through platform-record's deploy kind; never passes DEPLOY_UNGATED on; refuses lenovo in its order;
+runs `just prebuild` right before the deploy of a host in `prebuild`, and deploys it whether that passed or not.
 Then the wiring, from the gate probe: on lenovo by default, a user unit and an afternoon timer, off with the switch,
 absent elsewhere."""
 import json
@@ -80,11 +81,11 @@ JUST_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys
 t = pathlib.Path(os.environ["T"])
 world = json.loads((t / "world.json").read_text())
-host = sys.argv[2]
+recipe, host = sys.argv[1], sys.argv[2]
 head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 with (t / "calls").open("a") as f:
-    f.write(json.dumps(["just", host, head, "DEPLOY_UNGATED" in os.environ]) + "\n")
-out = world["deploy"].get(host, {"rc": 0, "text": "deploy ok"})
+    f.write(json.dumps(["just", host, head, "DEPLOY_UNGATED" in os.environ, recipe]) + "\n")
+out = world[recipe].get(host, {"rc": 0, "text": f"{recipe} ok"})
 import time
 if out.get("grandchild"):
     trap = "trap '' TERM" if out["grandchild"] == "stubborn" else f"trap 'sleep 1; echo stopped > {t}/gc; exit 0' TERM"
@@ -150,13 +151,13 @@ with tempfile.TemporaryDirectory() as tmp:
               "timezone": ZONE, "cutoff": "20:30", "windowed": {"msi-ms7758": "21:00", "asus-b460m": "21:00"},
               "checks": {"acer-swift": {"migrate": "required", "probe": "required"},
                          "msi-ms7758": {"migrate": "if-present", "probe": "required"}},
-              "deployTimeout": 600, "probeWait": 3, "probeInterval": 0}
+              "prebuild": ["black-pi"], "deployTimeout": 600, "probeWait": 3, "probeInterval": 0}
     gate_pass = json.dumps({"head": green, "result": "pass", "green": green})
     migrated = "LoadState=loaded\nActiveState=active\nResult=success"
 
     def world(**over):
         w = {"gate": gate_pass, "down": [], "running": {}, "targetNow": TARGET_NOW, "failed": {}, "deferredRc": 0,
-             "migrate": {"acer-swift": migrated}, "deploy": {}, "textfile": {},
+             "migrate": {"acer-swift": migrated}, "deploy": {}, "prebuild": {}, "textfile": {},
              "probe": {"acer-swift": probe_runs(TARGET_NOW), "msi-ms7758": probe_runs(TARGET_NOW)}}
         w.update(over)
         return w
@@ -171,7 +172,7 @@ with tempfile.TemporaryDirectory() as tmp:
                            text=True, timeout=120)
         calls = [json.loads(ln) for ln in (t / "calls").read_text().splitlines()] if (t / "calls").exists() else []
         records = (t / "records").read_text().splitlines() if (t / "records").exists() else []
-        deploys = [c[1:] for c in calls if c[0] == "just"]
+        deploys = [c[1:] for c in calls if c[0] == "just" and c[4] == "deploy"]
         return r, calls, records, deploys
 
     r, calls, records, deploys = go(world(gate=json.dumps({"head": newer, "result": "fail", "green": green})))
@@ -206,6 +207,27 @@ with tempfile.TemporaryDirectory() as tmp:
     check(any(c[1] == "msi-ms7758" and "exec-pool-migrate.service" in c[2] for c in calls)
           and any("node=msi-ms7758 result=verified" in ln for ln in records),
           "msi, a runner without exec-pool-migrate, is looked at and passes: the unit is checked only where present")
+
+    justs = [(c[4], c[1]) for c in calls if c[0] == "just"]
+    check(justs == [("deploy", h) for h in ORDER[:-1]] + [("prebuild", "black-pi"), ("deploy", "black-pi")]
+          and not any(c[3] for c in calls if c[0] == "just") and "black-pi: its closure is prebuilt" in r.stderr,
+          f"black-pi, and only black-pi, is prebuilt on msi right before its deploy, without DEPLOY_UNGATED ({justs})")
+    off = "prebuild: msi-ms7758 is off, unreachable or cannot run aarch64-linux (not woken)"
+    r, calls, records, deploys = go(world(prebuild={"black-pi": {"rc": 1, "text": off + "\nerror: recipe failed"}}))
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER and len(records) == 4
+          and f"prebuild exited 1 ({off}): the deploy builds what the caches lack on black-pi" in r.stderr,
+          f"a failed prebuild (msi off) is said with its reason and black-pi is still deployed, building on itself "
+          f"({deploys}; {r.stderr.strip()[-300:]})")
+    r, calls, records, deploys = go(world(running={"black-pi": f"/nix/store/top-black-pi-{newer[:12]}"}))
+    check(r.returncode == 0 and not any(c[4] == "prebuild" for c in calls if c[0] == "just"),
+          f"black-pi already on the head is not prebuilt ({[c for c in calls if c[0] == 'just']})")
+    r, calls, records, deploys = go(world(prebuild={"black-pi": {"rc": 0, "text": "slow", "sleep": 5}}),
+                                    cfg={**config, "deployTimeout": 2})
+    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "black-pi"]
+          and "black-pi: just prebuild ran past 2 s" in r.stderr
+          and "prebuild exited 124" in r.stderr,
+          f"a prebuild past its bound is stopped as exit 124 and black-pi is still deployed "
+          f"({deploys}; {r.stderr.strip()[-300:]})")
 
     one_run = world(probe={"acer-swift": probe_runs(TARGET_NOW, 1), "msi-ms7758": probe_runs(TARGET_NOW)})
     r, calls, records, deploys = go(one_run)
@@ -324,8 +346,9 @@ check(lenovo["timer"] and lenovo["timer"]["timerConfig"].get("OnCalendar") == "*
       f"its timer fires once a day in the afternoon ({lenovo['timer']})")
 check(cfg.get("order") == ORDER and "lenovo" in cfg.get("never", []) and cfg.get("cutoff") == "20:30"
       and set(cfg.get("windowed", {})) == {"msi-ms7758", "asus-b460m"} and cfg.get("timezone") == ZONE
-      and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json",
-      f"its settings: the order, lenovo never, the 20:30 cutoff for the windowed hosts, the gate's state ({cfg})")
+      and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json" and cfg.get("prebuild") == ["black-pi"],
+      f"its settings: the order, lenovo never, the 20:30 cutoff for the windowed hosts, the gate's state, black-pi "
+      f"prebuilt ({cfg})")
 check(P["off"]["enable"] is False and P["off"]["service"] is None and P["off"]["timer"] is None,
       "homelab.dailyDeploy.enable = false removes the unit and the timer")
 check(all(P[h]["service"] is None and P[h]["timer"] is None for h in ("acer-swift", "msi-ms7758")),

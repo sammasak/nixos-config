@@ -126,6 +126,7 @@ let
     black-pi = {
       address = "192.168.10.137";
       extraAddresses = [ "192.168.10.136" ];
+      substitutes = true;
     };
   };
   edge = "acer-swift";
@@ -246,7 +247,13 @@ in
                 storeCacheKey = mkOption {
                   type = types.nullOr (types.strMatching "[A-Za-z0-9.-]+-store-1:[A-Za-z0-9+/]{43}=");
                   default = null;
-                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0085-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
+                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other hosts that substitute and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0085-store-cache-callers.md), and by default it substitutes from the awake caches (substitutes); and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
+                };
+                substitutes = mkOption {
+                  type = types.bool;
+                  default = host.config.storeCacheKey != null;
+                  defaultText = lib.literalMD "whether the host has a `storeCacheKey`";
+                  description = "The host substitutes from the awake store caches and trusts their keys (modules/core/store-cache.nix), and they admit it (docs/adr/0085-store-cache-callers.md), whether or not it serves one itself.";
                 };
                 sunshine = mkOption {
                   type = types.nullOr types.port;
@@ -411,6 +418,7 @@ in
         listeners =
           let
             caches = lib.filterAttrs (_: h: h.storeCacheKey != null) fleet.config.hosts;
+            callers = lib.filterAttrs (_: h: h.substitutes) fleet.config.hosts;
           in
           lib.mapAttrs' (
             h: v:
@@ -421,7 +429,11 @@ in
                 if v.sleeps then
                   [ fleet.config.storeUploadReceiver ]
                 else
-                  lib.remove h (lib.unique (lib.attrNames caches ++ [ fleet.config.listeners.prometheus.host ]));
+                  lib.remove h (
+                    lib.unique (
+                      lib.attrNames caches ++ lib.attrNames callers ++ [ fleet.config.listeners.prometheus.host ]
+                    )
+                  );
             }
           ) caches;
         # Moonlight runs on the TV and on laptops, which are no fleet hosts: the LAN, with Sunshine's pairing PIN

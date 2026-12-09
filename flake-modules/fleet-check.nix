@@ -117,6 +117,25 @@ in
           (eval { hosts.extra.address = "192.168.10.200"; })
           .sam.fleet.listeners.store-cache-lenovo-21CB001PMX.from
       );
+      assert expect "an awake cache does not admit a cacheless host that substitutes" (
+        lib.elem "extra"
+          (eval {
+            hosts.extra = {
+              address = "192.168.10.200";
+              substitutes = true;
+            };
+          }).sam.fleet.listeners.store-cache-lenovo-21CB001PMX.from
+      );
+      assert expect "a sleeping cache admits a host that substitutes" (
+        (eval {
+          hosts.extra = {
+            address = "192.168.10.200";
+            substitutes = true;
+          };
+        }).sam.fleet.listeners.store-cache-msi-ms7758.from == [ (eval { }).sam.fleet.storeUploadReceiver ]
+      );
+      assert expect "a host with a storeCacheKey does not substitute by default"
+        (eval { }).sam.fleet.hosts.msi-ms7758.substitutes;
       assert expect "an awake cache stops admitting the Prometheus host's probe" (
         lib.elem (eval { }).sam.fleet.listeners.prometheus.host
           (eval { }).sam.fleet.listeners.store-cache-lenovo-21CB001PMX.from
