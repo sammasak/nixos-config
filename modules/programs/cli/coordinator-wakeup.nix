@@ -24,6 +24,15 @@ let
     lib.optionalString (quietFrom != quietUntil)
       ''if [ "$hm" -ge ${toString quietFrom} ] ${quietJoin} [ "$hm" -lt ${toString quietUntil} ]; then hold="quiet hours ${wk.quietFrom}-${wk.quietUntil}"; fi'';
   coordinatorHost = osConfig.sam.herdr.machines != [ ];
+  interactivePane = lib.head wk.panes;
+  interactiveHost = lib.head (lib.splitString "/" interactivePane);
+  interactivePrompt = lib.optionalString (wk.panes != [ ]) ''
+    herdr ${
+      lib.optionalString (
+        interactiveHost != osConfig.networking.hostName
+      ) "--machine ${lib.escapeShellArg interactiveHost} "
+    }agent prompt ${lib.escapeShellArg (lib.removePrefix "${interactiveHost}/" interactivePane)} "Coordinator wake-up: $bl. It waits on a question for the owner; the service did not answer it." >/dev/null 2>&1 9>&- || true
+  '';
   skillsDir = "${config.home.homeDirectory}/claude-code-skills";
   platformRecord = pkgs.callPackage ../../../pkgs/platform-record/package.nix { };
   # a metric the report leaves null (its unknown_reason says why) is recorded as unknown, never as 0
@@ -528,6 +537,39 @@ let
       n=$(jq -r '.changes | length' "$rec" 2>/dev/null) || { log "no readable $rec after the run"; exit 1; }
       actionable=$(jq -r -f ${./coordinator-wake-filter.jq} "$rec") || { log "the wake filter could not read $rec"; exit 1; }
       [ -z "$actionable" ] || printf '%s\n' "$actionable" >> "$pending"
+      now="''${COORDINATOR_WAKEUP_NOW:-$(date +%s)}"
+      if [ -s "$parked" ]; then
+        : > "$parked.keep"
+        while IFS= read -r pl || [ -n "$pl" ]; do
+          [ -n "$pl" ] || continue
+          if [[ "$pl" =~ ^blocked\ ([^/\ ]+)/([^\ ]+)\  ]] && [ -r "$state/snapshot.json" ] \
+            && [ "$(jq -r --arg h "''${BASH_REMATCH[1]}" --arg a "''${BASH_REMATCH[2]}" 'any(.hosts[]?; .host == $h and .agents[$a].state == "blocked")' "$state/snapshot.json" 2>/dev/null)" = false ]; then
+            log "dropped a parked line, its agent is gone or no longer blocked: $pl"; continue
+          fi
+          printf '%s\n' "$pl" >> "$parked.keep"
+        done < "$parked"
+        mv "$parked.keep" "$parked"
+      fi
+      if [ -s "$parked" ]; then
+        if [ -s "$pending" ]; then grep -vxFf "$parked" "$pending" > "$pending.new" || true; mv "$pending.new" "$pending"; fi
+        stamp=$(cat "$state/parked.toasted" 2>/dev/null || echo 0); [[ "$stamp" =~ ^[0-9]+$ ]] || stamp=0
+        if [ $((now - stamp)) -ge 86400 ]; then
+          log "$(grep -c . "$parked") parked line(s) in $parked await the owner; new changes still wake a session"
+          toast "Coordinator wake-up: parked lines" "$(grep -c . "$parked") line(s) in $parked; new changes still wake a session"
+          printf '%s\n' "$now" > "$state/parked.toasted"
+        fi
+      else rm -f "$state/parked.toasted"; fi
+      if jq -e '.wake.deferred == true and .wake.reason == "interactive_coordinator"' "$rec" >/dev/null 2>&1; then
+        blocked=$(jq -r '.wake.pending[]? | select(type == "object" and .kind == "blocked" and (.line | type) == "string") | .line' "$rec")
+        seen="$state/blocked.delivered"; touch "$seen"
+        while IFS= read -r bl; do
+          [ -n "$bl" ] && ! grep -qxF -- "$bl" "$seen" || continue
+          log "the interactive Coordinator is working; handing it: $bl"
+          toast "Agent waits on a question" "$bl"
+          ${interactivePrompt}
+        done <<<"$blocked"
+        printf '%s\n' "$blocked" > "$seen"
+      else rm -f "$state/blocked.delivered"; fi
       # a quiet tick says why once, deduplicated (quiet.last) so the journal explains a long idle stretch in one line (skills#28, the overnight no-wake)
       if [ ! -s "$pending" ]; then
         snap=/dev/null; [ -r "$state/snapshot.json" ] && snap="$state/snapshot.json"
@@ -543,7 +585,6 @@ let
         [ "$quiet" = "$(cat "$state/quiet.last" 2>/dev/null)" ] || { log "no session: $quiet"; printf '%s\n' "$quiet" > "$state/quiet.last"; }
         exit 0
       fi
-      [ -s "$parked" ] && { log "$(grep -c . "$parked") parked line(s) in $parked await the owner; no session until it is cleared"; exit 0; }
       # two failed sessions park the lines: a cause that persists must not buy a new session every tick
       tries=$(cat "$attempts" 2>/dev/null || echo 0)
       if [ "$tries" -ge 2 ]; then
@@ -553,7 +594,7 @@ let
         exit 1
       fi
       sort -u -o "$pending" "$pending"
-      now="''${COORDINATOR_WAKEUP_NOW:-$(date +%s)}"; hm=$(date -d "@$now" +%H%M); hold=""
+      hm=$(date -d "@$now" +%H%M); hold=""
       ${quietHold}
       starts="$state/sessions.log"; gap=${toString wk.wakeMinGapSeconds}; window=$(( gap > 3600 ? gap : 3600 )); kept=""; last=0; hour=0; first=0
       if [ -r "$starts" ]; then

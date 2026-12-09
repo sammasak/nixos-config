@@ -185,6 +185,15 @@ pane worked within that many seconds. `nixos:delegation-test` (`scripts/test-coo
 generated file against the pinned skills input with a fake `gh`: `gh:label approved` on an owner issue is accepted
 with the decision on both audit lines, and refused as `not_delegated` when the file says `mayApprove = false`.
 
+Parked lines and blocked agents (#1195). Two failed wake-up sessions move their lines to `pending.failed`. Those lines
+are kept for the record and only suppress a repeat of the same line; new actionable lines still wake a session. A parked
+`blocked host/agent` line is dropped on the next run once `snapshot.json` shows that agent gone or not blocked. While a
+line remains, the run toasts "parked lines" at most once a day (`parked.toasted`). When `coord:changed` defers the wake
+for `interactive_coordinator` (`interactiveQuietSeconds`), its `blocked` lines under `wake.pending` are toasted and
+prompted with `herdr agent prompt` to the first `panes` entry (`--machine` when its host is not this one), once per
+line (`blocked.delivered`); the service never answers the agent's question. The timer period (20 min) is unchanged: a
+cheaper blocked-only poll would need its own dedupe against the snapshot, left to a follow-up.
+
 ## Denied, audit, auth, lock, pending
 
 Denied, and refused rather than asked: `devenv` itself (a free `--option` would swap `poolCommand` or `ghCommand`),

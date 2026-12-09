@@ -270,8 +270,9 @@ def main():
           "a lock still held after 20 s ends the run non-zero and is toasted, never silently passed")
     for child, end in (("devenv tasks run coord:changed", "\n"), ("claude -p", "|| rc=$?"), ("herdr notification show", "\n")):
         check(" 9>&-" in script.split(child)[1].split(end)[0], f"fd 9 (the lock) is closed for the child '{child}'")
-    check('[ -s "$parked" ] && {' in script and script.index('[ -s "$parked" ] && {') < script.index("claude -p"),
-          "parked lines stop every later session until the owner clears pending.failed")
+    check('[ -s "$parked" ] && {' not in script and 'grep -vxFf "$parked" "$pending"' in script
+          and script.index('grep -vxFf "$parked" "$pending"') < script.index("claude -p"),
+          "a parked line no longer stops the run: it only suppresses a repeat of itself before a session starts")
     wrapper_dirs = re.findall(r"/nix/store/[a-z0-9]+-coordinator-read/bin", script)
     check(wrapper_dirs != [], "coordinator-read is on the wake-up script's PATH")
     wrapper = pathlib.Path(wrapper_dirs[0], "coordinator-read").read_text()
@@ -557,6 +558,49 @@ def behaviour_checks(script_path, read_path, act_path, pool):
         check(r.returncode == 0 and "FD9_CLOSED" in report and "credential source:" in r.stdout
               and "FD9_LEAKED" not in (tmp / "state" / "toasts.log").read_text() and (state / "pending.txt").read_text() == "",
               "a session sees no lock fd (nor does the toast), the credential source is logged, pending is cleared on success")
+
+        for f in ("pending.txt", "sessions.log", "quiet.last", "pending.attempts"):
+            (state / f).unlink(missing_ok=True)
+        toasts = tmp / "state" / "toasts.log"
+        calls = claude_log.read_text().count("call")
+        repeat = "blocked asus/w1:p1 #93 claude seq 3 needs the owner"
+        (state / "snapshot.json").write_text(json.dumps({"hosts": {"h1": {"host": "asus", "agents": {"w1:p1": {"state": "blocked"}}}}}))
+        (state / "pending.failed").write_text(repeat + "\nblocked acer-swift/wW:p1 #93 claude seq 1 needs the owner\n\nsession coord:o/r#8 pool/cli-8 failed wants a look")
+        r = run({"FAKE_CHANGES": json.dumps([{"kind": "blocked", "line": repeat}]), "COORDINATOR_WAKEUP_NOW": noon})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == calls and (state / "pending.txt").read_text() == repeat + "\n"
+              and (state / "pending.failed").read_text() == repeat + "\nsession coord:o/r#8 pool/cli-8 failed wants a look\n"
+              and "dropped a parked line, its agent is gone or no longer blocked: blocked acer-swift/wW:p1" in r.stdout,
+              f"a parked line whose agent is gone is dropped, a still-blocked one is kept, and a repeat of a parked line starts no session (got {r.stdout.strip()!r})")
+        check(toasts.read_text().count("herdr notification show Coordinator wake-up: parked lines") == 1,
+              "a run with a parked line left says so through a toast")
+        (state / "pending.txt").write_text("")
+        r = run({"FAKE_CHANGES": json.dumps([{"kind": "session", "line": "session coord:o/r#9 pool/cli-9 failed wants a look"}]), "COORDINATOR_WAKEUP_NOW": str(int(noon) + 3600)})
+        check(r.returncode == 0 and claude_log.read_text().count("call") == calls + 1 and "starting one Coordinator session" in r.stdout
+              and toasts.read_text().count("parked lines") == 1,
+              f"a new actionable line still wakes a session while a line is parked, and the toast does not repeat within a day (got {r.stdout.strip()!r})")
+        r = run({"COORDINATOR_WAKEUP_NOW": str(int(noon) + 3600 + 86400)})
+        check(toasts.read_text().count("herdr notification show Coordinator wake-up: parked lines") == 2,
+              "the parked-line toast comes again after a day")
+        (state / "snapshot.json").write_text(json.dumps({"hosts": {"h1": {"host": "asus", "agents": {"w1:p1": {"state": "idle"}}}}}))
+        (state / "pending.failed").write_text(repeat + "\n")
+        run({"COORDINATOR_WAKEUP_NOW": str(int(noon) + 3600 + 86400)})
+        check((state / "pending.failed").read_text() == "" and not (state / "parked.toasted").exists(),
+              "a parked blocked line whose agent is no longer blocked is dropped on the next run, and the toast stamp goes with the last line")
+
+        wait = json.dumps({"deferred": True, "reason": "interactive_coordinator", "pending": [{"kind": "blocked", "line": repeat}, {"kind": "grade", "line": "grade o/r#5 9/10 head abcdef0 on the PR head"}]})
+        r = run({"FAKE_EXTRA": ',"wake":' + wait, "COORDINATOR_WAKEUP_NOW": str(int(noon) + 7200)})
+        log_text = toasts.read_text()
+        check(r.returncode == 0 and claude_log.read_text().count("call") == calls + 1
+              and f"herdr notification show Agent waits on a question --body {repeat}" in log_text
+              and f"herdr agent prompt wM:p1 Coordinator wake-up: {repeat}. It waits on a question for the owner; the service did not answer it." in log_text
+              and "FD9_LEAKED" not in log_text and log_text.count("Agent waits on a question") == 1 and "9/10" not in log_text,
+              f"a blocked agent held back by the interactive Coordinator is toasted and prompted to its pane, no session, nothing else handed over (got {r.stdout.strip()!r})")
+        run({"FAKE_EXTRA": ',"wake":' + wait, "COORDINATOR_WAKEUP_NOW": str(int(noon) + 8400)})
+        check(toasts.read_text().count("Agent waits on a question") == 1 and toasts.read_text().count("agent prompt") == 1,
+              "the same blocked line is not handed over again on the next tick while it stays pending")
+        run({"FAKE_EXTRA": ',"wake":' + wait.replace("interactive_coordinator", "min_gap"), "COORDINATOR_WAKEUP_NOW": str(int(noon) + 9600)})
+        check(toasts.read_text().count("Agent waits on a question") == 1 and not (state / "blocked.delivered").exists(),
+              "a wake held back for another reason hands nothing over and forgets the delivered set")
 
         (tmp / ".claude" / ".credentials.json").unlink()
         if not pathlib.Path("/run/secrets/claude_oauth_token").exists():
