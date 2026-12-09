@@ -34,7 +34,6 @@
   "flake-modules/rf-hwsim-test.nix": 3,
   "flake-modules/rf-lab-boundary-check.nix": 1,
   "flake-modules/role-adapters-check.nix": 9,
-  "flake-modules/runtime-host-vm-test.nix": 2,
   "flake-modules/shipping-check.nix": 5,
   "flake-modules/templates.nix": 2,
   "flake.nix": 7,
