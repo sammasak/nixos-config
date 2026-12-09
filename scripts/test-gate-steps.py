@@ -39,6 +39,10 @@ if not gate_heavy or not heavy:
 check("GATE_HEAVY='${gateHeavy}'" in src and "-cuda" not in src.replace(gate_heavy.group(0), ""),
       "the heavy pattern has one definition (gateHeavy): the flake check and ollama-gpu-test's GATE_HEAVY both read it")
 KINDS = json.dumps(json.loads((ROOT / "scripts/flake-output-kinds.json").read_text()), separators=(",", ":"))
+sam_block = re.search(r"\n *samExpected = builtins.toJSON \{\n(.*?)\n *\};\n", src, re.S)
+if not sam_block:
+    sys.exit("FAIL (scripts/test-gate-steps.py): samExpected not found in devenv.nix")
+SAM = json.dumps({m[1]: re.findall(r'"([^"]+)"', m[2]) for m in re.finditer(r"(\S+) = \[(.*?)\];", sam_block.group(1))}, separators=(",", ":"))
 DECIDE = f"heavy='{gate_heavy.group(1)}'\n" + function("decide")
 
 
@@ -171,6 +175,7 @@ dryruns = {
     "ownerdry": "these 2 derivations will be built:\\n  /nix/store/a-ollama-0.40.3.drv\\n  /nix/store/b-etc.drv",
     "pair": "",
     "pairfail": "",
+    "pairsamgone": "",
     # deploy-rs no longer naming its wrapper activatable-<system>: the toplevel is left out, and the flake check says so
     "pairbare": "",
 }
@@ -178,14 +183,16 @@ for mode, dryrun in dryruns.items():
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
         calls, rec, deferred = t / "calls", t / "records", t / "deferred"
-        (t / "nix").write_text("#!/usr/bin/env python3\nimport json, re, sys\na = sys.argv[1:]\n"
+        (t / "nix").write_text("#!/usr/bin/env python3\nimport json, re, sys\n"
+                               f"SAMGONE = {mode == 'pairsamgone'}\n"
+                               "a = sys.argv[1:]\n"
                                f"open({str(calls)!r}, 'a').write(' '.join(a).replace('\\n', ' ') + '\\n')\n"
                                f"names = {pair_names if mode.startswith('pair') else names!r}\n"
                                "attr = next((x[2:] for x in a if x.startswith('.#')), '')\n"
                                "if a[:2] == ['flake', 'show']: print(json.dumps({k: 0 for k in ['checks','deploy','formatter','legacyPackages','nixosConfigurations','overlays','packages','templates']}))\n"
                                "elif attr == 'legacyPackages': print('{}')\n"
                                + ("elif '--expr' in a and 'getFlake' in a[a.index('--expr') + 1]: print('error: seeded', file=sys.stderr); sys.exit(1)\n" if mode == "pairfail" else "") +
-                               "elif '--expr' in a and 'getFlake' in a[a.index('--expr') + 1]: e = a[a.index('--expr') + 1]; print(json.dumps({'pair': ['/nix/store/x-checks.' + re.search(r'f[.]checks[.]([^;]+);', e)[1] + '.' + n + '.drv' for n in re.findall(r'\"([^\"]+)\"', e)], 'sam': {'probe': '/nix/store/x-sam-probe.drv'} if 'x86_64' in e else {}}))\n"
+                               "elif '--expr' in a and 'getFlake' in a[a.index('--expr') + 1]: e = a[a.index('--expr') + 1]; print(json.dumps({'pair': ['/nix/store/x-checks.' + re.search(r'f[.]checks[.]([^;]+);', e)[1] + '.' + n + '.drv' for n in re.findall(r'\"([^\"]+)\"', e)], 'sam': {'edge-inside-names': '/nix/store/x-sam-edge.drv'} if 'acer-swift' in e and not SAMGONE else {}}))\n"
                                "elif '--expr' in a: print('x86_64-linux', end='')\n"
                                "elif any('? driver' in x for x in a): print(json.dumps([]))\n"
                                "elif 'builtins.attrNames' in a: print(json.dumps(names.get(attr, [])))\n"
@@ -207,7 +214,7 @@ for mode, dryrun in dryruns.items():
         for f in ("nix", "nix-store", "uname", "record"):
             (t / f).chmod(0o755)
         body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
-        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("''$", "$")
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("${samExpected}", SAM).replace("''$", "$")
         r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
                            env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_DEFERRED": str(deferred),
                                 "NIXOS_QA_TOPLEVELS": str(t / "toplevels"), "NIXOS_QA_HEAD": "0123abc", **({"NIXOS_FLAKE_CHECK_DRY": "1"} if mode == "ownerdry" else {})})
@@ -281,7 +288,7 @@ for mode, dryrun in dryruns.items():
             check(all(any(f"check=checks.x86_64-linux.{c}-acer-swift " in l and f"drv=/nix/store/x-checks.x86_64-linux.{c}-acer-swift.drv" in l for l in recs)
                       for c in ("deploy-activate", "deploy-schema")),
                   f"both checks of the pair are recorded, each with its own drv ({recs})")
-            check(any("check=sam.acer-swift.probe " in l and "owner=acer-swift " in l and "drv=/nix/store/x-sam-probe.drv" in l for l in recs)
+            check(any("check=sam.acer-swift.edge-inside-names " in l and "owner=acer-swift " in l and "drv=/nix/store/x-sam-edge.drv" in l for l in recs)
                   and not any("sam.pi." in l for l in recs),
                   f"a host's sam.checks come from its pair's process and are recorded as sam.<host>.<name> on this system only ({recs})")
             check(any("check=checks.x86_64-linux.deploy-activate-acer-swift " in l and "eval_with=checks.x86_64-linux.deploy-schema-acer-swift " in l for l in recs)
@@ -293,6 +300,10 @@ for mode, dryrun in dryruns.items():
             check(r.returncode == 0 and not any(l.startswith("acer-swift ") for l in tops)
                   and "no one system inside checks.x86_64-linux.deploy-activate-acer-swift's activatable: seventh-host-test evaluates acer-swift's toplevel again" in r.stderr,
                   f"seeded: a deploy check with no activatable leaves its host out of NIXOS_QA_TOPLEVELS, said ({r.returncode}, {tops}, {r.stderr[-400:]!r})")
+        elif mode == "pairsamgone":
+            built = [c for c in built if "deploy-" in c]
+            check(r.returncode != 0 and not built and "acer-swift's sam.checks are [] but the gate expects [edge-inside-names]" in r.stderr,
+                  f"seeded: a host whose expected sam.checks entry is gone fails the step by name before anything is built ({r.returncode}, {built}, {r.stderr[-300:]!r})")
         elif mode == "pairfail":
             built = [c for c in built if "deploy-" in c]
             check(r.returncode != 0 and not built and "error: seeded" in r.stderr,
@@ -369,7 +380,7 @@ for mode, (dryrun, build_rc) in plain_runs.items():
         for f in ("nix", "nix-store", "uname", "record"):
             (t / f).chmod(0o755)
         body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
-        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("''$", "$")
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("${samExpected}", SAM).replace("''$", "$")
         r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
                            env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_HEAD": "0123abc"})
         lines = rec.read_text().splitlines() if rec.exists() else []
@@ -408,7 +419,7 @@ for mode, how in fallbacks.items():
         for f in ("nix", "nix-store", "uname", "record"):
             (t / f).chmod(0o755)
         body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
-        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("''$", "$")
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("${samExpected}", SAM).replace("''$", "$")
         r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
                            env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_HEAD": "0123abc", "NIXOS_QA_TIMES": str(t / "times")})
         recs = rec.read_text().splitlines() if rec.exists() else []
@@ -448,7 +459,7 @@ for want, fail in {"vm-list": "any('? driver' in x for x in a)", "flake-output-k
         for f in ("nix", "nix-store", "uname", "record"):
             (t / f).chmod(0o755)
         body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
-        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("''$", "$")
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("${samExpected}", SAM).replace("''$", "$")
         r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
                            env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_HEAD": "0123abc"})
         lines = rec.read_text().splitlines() if rec.exists() else []
@@ -474,7 +485,7 @@ for host, vm_checks in (("acer-swift", ["vm"]), ("lenovo-21CB001PMX", []), ("len
         for f in ("nix", "nix-store", "uname", "record"):
             (t / f).chmod(0o755)
         body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
-        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("''$", "$")
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("${samExpected}", SAM).replace("''$", "$")
         r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
                            env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_HEAD": "0123abc"})
         listed_vms = "? driver" in calls.read_text() if calls.exists() else False
@@ -514,7 +525,7 @@ for kind in ("packages", "packages.x86_64-linux", "checks", "checks.x86_64-linux
         for f in ("nix", "nix-store", "uname", "record"):
             (t / f).chmod(0o755)
         body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
-        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("''$", "$")
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("${samExpected}", SAM).replace("''$", "$")
         r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
                            env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_HEAD": "0123abc"})
         lines = [l for l in (rec.read_text().splitlines() if rec.exists() else []) if "result=fail" in l]

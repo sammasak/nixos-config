@@ -145,6 +145,10 @@ let
   # flake check and scripts/gate_defer.py (GATE_HEAVY)
   gateHeavy = "-cuda[0-9._]*-|cuda_|nvidia-x11";
   # the output kinds the flake check evaluates, as `nix flake show --json | jq -c keys` prints them
+  samExpected = builtins.toJSON {
+    acer-swift = [ "edge-inside-names" ];
+    lenovo = [ "adguard-dns" ];
+  };
   flakeKinds = builtins.toJSON (lib.importJSON ./scripts/flake-output-kinds.json);
   flakeCheck =
     gate "nixos-flake-check"
@@ -333,7 +337,7 @@ let
         # the run names nix-eval-jobs, its own wallMs its eval seconds (evs), the run's wall time only in
         # NIXOS_QA_TIMES; a check evaluated alone names none.
         drvpath() {
-          local s=''${1#checks.} o out node a v
+          local s=''${1#checks.} o out node a v want
           o=''${s#*.}
           s=''${s%%.*}
           d=''${pre[$1]:-}
@@ -350,6 +354,11 @@ let
             pre[checks.$s.deploy-activate-$node]=$(jq -er '.pair[0]' <<<"$out") || return 1
             pre[checks.$s.deploy-schema-$node]=$(jq -er '.pair[1]' <<<"$out") || return 1
             samof[$node]=$(jq -er '.sam | keys | join(" ")' <<<"$out") || return 1
+            want=$(jq -r --arg h "$node" '.[$h] // [] | sort | join(" ")' <<<'${samExpected}')
+            [ "''${samof[$node]}" = "$want" ] || {
+              echo "nixos-flake-check: $node's sam.checks are [''${samof[$node]}] but the gate expects [$want] (samExpected in devenv.nix)" >&2
+              return 1
+            }
             while read -r a v; do
               [ -z "$a" ] || pre[sam.$node.$a]=$v
             done < <(jq -r '.sam | to_entries[] | "\(.key) \(.value)"' <<<"$out")
@@ -362,6 +371,15 @@ let
               | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
             d=$(nix eval --raw --no-write-lock-file ".#$1.drvPath")
             pre[$1]=$d
+            case $o in
+              deploy-*-*)
+                node=''${o#deploy-*-}
+                [ "$(jq -r --arg h "$node" '.[$h] // [] | length' <<<'${samExpected}')" = 0 ] || {
+                  echo "nixos-flake-check: $node expects sam.checks but is not paired: it needs both deploy-activate-$node and deploy-schema-$node" >&2
+                  return 1
+                }
+                ;;
+            esac
           fi
         }
         # eval, dry-run and build one check on this host; args: its name, and the name decide() reads (a deploy check's
@@ -460,6 +478,12 @@ let
             t=$SECONDS
             drvpath "$p"
             cur=""
+            case $o in
+              deploy-activate-*)
+                [ -z "''${samof[''${o#deploy-activate-}]:-}" ] \
+                  || echo "nixos-flake-check: sam.checks of ''${o#deploy-activate-} [''${samof[''${o#deploy-activate-}]}] evaluated, not built: checks.$s is not this host's system ($here)" >&2
+                ;;
+            esac
             echo "nixos-flake-check: eval $p took ''${evs[$p]:-$((SECONDS - t))} s" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
           else
             drv "$p"

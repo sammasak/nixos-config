@@ -1,5 +1,8 @@
 { lib, ... }:
 {
+  config._module.args.failedAssertions =
+    c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+
   options.sam.checks = lib.mkOption {
     type = lib.types.attrsOf lib.types.package;
     default = { };

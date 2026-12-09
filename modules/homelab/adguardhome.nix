@@ -2,6 +2,7 @@
 {
   config,
   extendModules,
+  failedAssertions,
   lib,
   pkgs,
   ...
@@ -56,8 +57,7 @@ let
   rewritesLoopback = map (r: r.domain) (
     lib.filter (r: fleet ? ${r.domain} && loopback r.answer) served.filtering.rewrites
   );
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
-  seed = modules: failing (extendModules { inherit modules; }).config;
+  seed = modules: failedAssertions (extendModules { inherit modules; }).config;
   adguardDnsFacts = {
     hostsfile = served.dns.hostsfile_enabled or null;
     rewrites = map (r: { inherit (r) domain answer; }) served.filtering.rewrites;
@@ -68,7 +68,7 @@ let
     }) (config.sam.fleet.listeners // { inherit (config.sam.fleet) ntfy; });
     inherit (config.sam.fleet) zone;
     failing = {
-      lenovo = failing config;
+      lenovo = failedAssertions config;
       seeded = seed [
         {
           homelab.dns.rewrites = [

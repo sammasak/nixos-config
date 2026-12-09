@@ -6,6 +6,7 @@
 {
   config,
   extendModules,
+  failedAssertions,
   lib,
   pkgs,
   ...
@@ -43,7 +44,6 @@ let
       lib.mapAttrsToList (_: c: [ c.domain ] ++ c.extraDomainNames) config.security.acme.certs
     )
   );
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   adminSocket = "unix//run/caddy/admin.sock|0200";
   authentik = "127.0.0.1:${toString config.homelab.authentik.port}";
   # the only OTLP pushers: each host's native-otel-relay, and black-pi's blackbox probe
@@ -240,9 +240,9 @@ in
             builtins.toJSON {
               inherit (config.sam.fleet) zone;
               failing = {
-                host = failing config;
+                host = failedAssertions config;
                 edgeSite =
-                  failing
+                  failedAssertions
                     (extendModules {
                       modules = [
                         { services.caddy.virtualHosts."loki.${config.sam.fleet.zone}".extraConfig = "respond 200"; }
