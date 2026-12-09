@@ -51,7 +51,13 @@ in
   options.homelab.dailyDeploy.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.networking.hostName == fleet.deployer;
-    description = "The afternoon deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy), black-pi's closure first through `just prebuild` on msi-ms7758 when msi is up; on by default on the fleet's deployer only. Set false to stop it.";
+    description = "The deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy), black-pi's closure first through `just prebuild` on msi-ms7758 when msi is up; on by default on the fleet's deployer only. Set false to stop it.";
+  };
+
+  options.homelab.dailyDeploy.calendar = lib.mkOption {
+    type = lib.types.str;
+    default = "*-*-* 09..20:00:00";
+    description = "The systemd OnCalendar expression of the deploy timer: hourly from 09:00 to 20:00 by default. A run with nothing new on origin/main deploys nothing, and pkgs/daily-deploy's own rules (the 20:30 cutoff for windowed hosts, never lenovo, stop on first failure) apply to each run.";
   };
 
   config = lib.mkIf cfg.enable {
@@ -84,11 +90,11 @@ in
       };
     };
     systemd.user.timers.daily-deploy = {
-      description = "The daily deploy, in the afternoon";
+      description = "The deploy of origin/main, hourly in the day";
       unitConfig.ConditionUser = user;
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        OnCalendar = "*-*-* 14:00:00";
+        OnCalendar = cfg.calendar;
         Persistent = false;
       };
     };

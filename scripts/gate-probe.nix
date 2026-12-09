@@ -1436,16 +1436,6 @@ let
         ) (lib.filterAttrs (_: h: h.config.sam.storeCache.enable) hosts);
         addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
         sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
-        substitutes = lib.mapAttrs (_: h: h.substitutes) lenovo.sam.fleet.hosts;
-        cacheKeys = lib.mapAttrs (_: h: h.storeCacheKey) lenovo.sam.fleet.hosts;
-        inherit (lenovo.sam.fleet) storeUploadReceiver;
-        cacheUse = lib.mapAttrs' (
-          _: h:
-          lib.nameValuePair h.config.networking.hostName {
-            subs = h.config.nix.settings.substituters;
-            keys = h.config.nix.settings.trusted-public-keys;
-          }
-        ) hosts;
         ntfyEndpoint = { inherit (lenovo.sam.fleet.ntfy) host port proto; };
         insideNames = lib.concatMap (j: map (c: c.labels.name) j.static_configs) (
           lib.filter (j: j.job_name == "inside-names")

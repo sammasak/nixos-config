@@ -73,11 +73,11 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #   log (`exec-pool logs ID`); exit 0 only for a command that exited 0. Then, on acer,
 #   `devenv tasks run gate:verify --input gate=NAME --input repo=github.com/OWNER/REPO --input head=<sha>`.
 #   A heavy gate takes the heavy lock itself (nixos:qa) or in COMMAND (`flock -o /run/work-locks/heavy-work.lock ...`),
-#   and must fit msi's slot limit below: a gate over 1800 s (a cold nixos:qa) cannot finish in the lane.
+#   and must fit msi's slot limit below: a gate over 3600 s (a cold nixos:qa) cannot finish in the lane.
 #   msi off (21:00 to 08:30, weekends): the task waits queued, nothing wakes msi; `--wait SECS` returns 124 meanwhile
 #   and the same flags later find the task. Not worth the wait: run it in the acer lane as before.
 #   The same flags always find the same task, a failed one too: a rerun needs a new `--key`. msi's slot stops a run at
-#   homelab.execPool.timeoutSecs (1800 s) whatever `--timeout` says (then no passing exit); a `--requires` no slot seen
+#   homelab.execPool.timeoutSecs (3600 s) whatever `--timeout` says (then no passing exit); a `--requires` no slot seen
 #   in the last 4 days offers is refused.
 #   Pool sessions run their checks in their own slot: a guest has no queue access.
 
@@ -112,7 +112,7 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   line that the owner gave a thumbs-up (main as of that reaction, one deploy per host per issue; docs/rollout-coordinator.md),
 #   or, with sam.herdr.coordinatorWakeup.mayDeploy on (default off), the coordinator's own chat-order issue (main's head), from the
 #   interactive session only (the wake-up session is refused).
-#   Daily: lenovo's user timer daily-deploy (14:00, modules/homelab/daily-deploy.nix, pkgs/daily-deploy; off with
+#   Daily: lenovo's user timer daily-deploy (hourly 09:00 to 20:00, option homelab.dailyDeploy.calendar, modules/homelab/daily-deploy.nix, pkgs/daily-deploy; off with
 #   homelab.dailyDeploy.enable = false) deploys origin/main's current head by sha, no green full gate required (owner, 9 Dec: a merged head is deployed at once, the scheduled gate is only a backstop);
 #   nothing only when the scheduled gate's last run failed on exactly that head,
 #   with `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout (black-pi
@@ -130,7 +130,7 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #               `just prebuild black-pi`: msi builds its deploy profile (aarch64 under binfmt, its heavy lock, never
 #               woken, refused within an hour of its poweroff or on a tree deploy would refuse) from the Pi's own
 #               substituters, store-upload hands it to acer, and the recipe waits until acer's cache serves every
-#               output; the Pi substitutes from acer's and lenovo's caches (sam.fleet substitutes), so its deploy
+#               output; the Pi substitutes from acer's and lenovo's caches (sam.fleet storeCacheCaller), so its deploy
 #               downloads the closure signed by acer and copies nothing unsigned
 #   naked-pi    Pi 3 rf-lab; builds on the Pi, cache hits only, except the patched deploy-rs (not cached, a
 #               2.3 GiB Rust build): first, from lenovo,

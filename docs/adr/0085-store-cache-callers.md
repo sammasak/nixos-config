@@ -3,19 +3,26 @@
 ## Context
 
 Every `store-cache-<host>` listener admitted every other fleet host to port 5000. Only some of them call it. The awake
-caches (lenovo, acer) are substituters for the other cache hosts, and black-pi's blackbox probes their inside names.
+caches (lenovo, acer) are substituters for the other cache hosts and for black-pi, a client-only host (`storeCacheCaller`,
+no cache of its own); black-pi's blackbox also probes their inside names.
 No host substitutes from a sleeping cache (msi, asus): only the store-upload receiver pulls their builds from it.
 
 ## Decision
 
 `modules/core/fleet.nix` derives each cache's `from` from the fleet facts. An awake cache admits the other hosts with a
-`storeCacheKey`, plus the Prometheus listener's host for its probe. A sleeping cache admits `sam.fleet.storeUploadReceiver`
+`storeCacheKey`, every host with `storeCacheCaller`, and the Prometheus listener's host for its probe. A host sets at
+most one of the two; fleet.nix asserts it. A sleeping cache admits `sam.fleet.storeUploadReceiver`
 alone. The receiver is a typed fleet fact, read by `modules/core/store-upload.nix`. fleet.nix asserts that it serves a
 cache and does not sleep.
 
 ## Consequence
 
-lenovo, acer, msi and asus each render narrower port 5000 rules, so all four move. A host that gains a
-`storeCacheKey` becomes a caller of the awake caches. A host without one, such as naked-pi or a new host, reaches no
-cache, unless its fleet entry sets `substitutes` (black-pi, #1316: it substitutes the aarch64 closure msi builds and
-store-upload hands to acer). A guest reaches a cache through its host's NAT, so it is admitted as its host.
+lenovo, acer, msi and asus each render narrower port 5000 rules, so all four move. A host that gains a `storeCacheKey` becomes a caller of the awake caches. A host without one but with `storeCacheCaller`
+(black-pi) also substitutes from them without serving one. A host with neither, apart from a probe, naked-pi or a new
+host, reaches no cache. A guest reaches a cache through its host's NAT, so it is admitted as its host.
+
+## Trust
+
+black-pi now trusts paths signed by acer-swift-store-1 and lenovo-21CB001PMX-store-1: any path either host holds,
+including what msi and asus uploaded and what a guest built there. Its nix.conf gains two plain-HTTP substituters, so
+the transport adds no integrity beyond those signatures. Every client-only host added later takes the same trust.

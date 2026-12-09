@@ -167,7 +167,7 @@ checks HOST:
 # msi-ms7758 instead (aarch64 under binfmt emulation, hosts/msi-ms7758/configuration.nix), under msi's heavy-work lock,
 # substituting from HOST's own substituters, and waits until sam.fleet.storeUploadReceiver's store cache holds every
 # output: msi's post-build-hook queues what it builds and store-upload hands it there (modules/core/store-upload.nix).
-# HOST substitutes from that cache with its key (sam.fleet substitutes, modules/core/store-cache.nix), so
+# HOST substitutes from that cache with its key (sam.fleet storeCacheCaller, modules/core/store-cache.nix), so
 # `just deploy HOST` then downloads the closure signed by the receiver and builds nothing; nothing is copied to HOST
 # and no key is added to its trust. An output msi already held is not built, so not queued again: one the receiver no
 # longer keeps (store-upload's retention) fails the wait, and the deploy builds it on HOST. Run from lenovo. Like
@@ -196,7 +196,7 @@ prebuild HOST:
       exec {all}>&-; \
       [ "$(jq -r .system <<<"$plan")" = aarch64-linux ] || { echo "prebuild: {{HOST}} is $(jq -r .system <<<"$plan"), not aarch64-linux: it builds where its deploy builds" >&2; exit 1; }; \
       receiver=$(jq -r .receiver <<<"$plan"); cache=$(jq -r .cache <<<"$plan"); \
-      jq -e --arg c "$cache" '.subs | index($c)' <<<"$plan" >/dev/null || { echo "prebuild: {{HOST}} does not substitute from $receiver's store cache $cache (sam.fleet substitutes): a prebuild would not reach it" >&2; exit 1; }; \
+      jq -e --arg c "$cache" '.subs | index($c)' <<<"$plan" >/dev/null || { echo "prebuild: {{HOST}} does not substitute from $receiver's store cache $cache (sam.fleet storeCacheCaller): a prebuild would not reach it" >&2; exit 1; }; \
       sshc=(ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10); \
       on() { timeout --foreground "$1" "${sshc[@]}" "deploy@$from" "$(printf '%q ' "${@:2}")"; }; \
       on 60 test -e /proc/sys/fs/binfmt_misc/aarch64-linux || { echo "prebuild: $builder is off, unreachable or cannot run aarch64-linux (not woken; its window is Mon-Fri ~08:30-21:00): \`just deploy {{HOST}}\` builds on {{HOST}}" >&2; exit 1; }; \

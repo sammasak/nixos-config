@@ -125,8 +125,8 @@ let
     # address is end0, extraAddresses wlan0
     black-pi = {
       address = "192.168.10.137";
+      storeCacheCaller = true;
       extraAddresses = [ "192.168.10.136" ];
-      substitutes = true;
     };
   };
   edge = "acer-swift";
@@ -247,13 +247,12 @@ in
                 storeCacheKey = mkOption {
                   type = types.nullOr (types.strMatching "[A-Za-z0-9.-]+-store-1:[A-Za-z0-9+/]{43}=");
                   default = null;
-                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other hosts that substitute and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0085-store-cache-callers.md), and by default it substitutes from the awake caches (substitutes); and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
+                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0085-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
                 };
-                substitutes = mkOption {
+                storeCacheCaller = mkOption {
                   type = types.bool;
-                  default = host.config.storeCacheKey != null;
-                  defaultText = lib.literalMD "whether the host has a `storeCacheKey`";
-                  description = "The host substitutes from the awake store caches and trusts their keys (modules/core/store-cache.nix), and they admit it (docs/adr/0085-store-cache-callers.md), whether or not it serves one itself.";
+                  default = false;
+                  description = "The host substitutes from the awake store caches and trusts their keys without serving one (modules/core/store-cache.nix); the awake caches admit it on their store-cache listeners (docs/adr/0085-store-cache-callers.md). A host with a storeCacheKey is a caller already.";
                 };
                 sunshine = mkOption {
                   type = types.nullOr types.port;
@@ -418,7 +417,6 @@ in
         listeners =
           let
             caches = lib.filterAttrs (_: h: h.storeCacheKey != null) fleet.config.hosts;
-            callers = lib.filterAttrs (_: h: h.substitutes) fleet.config.hosts;
           in
           lib.mapAttrs' (
             h: v:
@@ -431,7 +429,9 @@ in
                 else
                   lib.remove h (
                     lib.unique (
-                      lib.attrNames caches ++ lib.attrNames callers ++ [ fleet.config.listeners.prometheus.host ]
+                      lib.attrNames caches
+                      ++ lib.attrNames (lib.filterAttrs (_: c: c.storeCacheCaller) fleet.config.hosts)
+                      ++ [ fleet.config.listeners.prometheus.host ]
                     )
                   );
             }
@@ -478,6 +478,9 @@ in
         lib.filter (e: lib.count (o: o.socket == e.socket) endpoints > 1) endpoints
       );
       receiver = config.sam.fleet.hosts.${config.sam.fleet.storeUploadReceiver};
+      both = lib.attrNames (
+        lib.filterAttrs (_: h: h.storeCacheCaller && h.storeCacheKey != null) config.sam.fleet.hosts
+      );
       misnamed = lib.attrNames (
         lib.filterAttrs (
           n: h: h.storeCacheKey != null && !lib.hasPrefix "${n}-store-1:" h.storeCacheKey
@@ -510,6 +513,10 @@ in
       {
         assertion = misnamed == [ ];
         message = "sam.fleet: the storeCacheKey of ${lib.concatStringsSep ", " misnamed} is not named <hostName>-store-1, the name modules/core/store-cache.nix generates the host's key under.";
+      }
+      {
+        assertion = both == [ ];
+        message = "sam.fleet: ${lib.concatStringsSep ", " both} set storeCacheCaller and storeCacheKey; a host with a storeCacheKey is a caller already, so drop storeCacheCaller.";
       }
       {
         assertion = receiver.storeCacheKey != null && !receiver.sleeps;
