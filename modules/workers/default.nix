@@ -110,10 +110,16 @@ let
   gateway = config.sam.fleet.listeners.gateway-api;
   ghFleet = config.sam.fleet.listeners.github-egress;
   hostName = config.networking.hostName;
-  dnsHost =
-    (lib.findFirst (
-      p: p.port == 53 && p.host != null
-    ) (throw "sam.workers: no DNS host in sam.fleet.public") config.sam.fleet.public).host;
+  dnsLan =
+    lib.findFirst (p: p.port == 53 && p.lan && p.host != null)
+      (throw "sam.workers: no lan port-53 entry with a host in sam.fleet.public")
+      config.sam.fleet.public;
+  dnsHost = dnsLan.host;
+  dnsVeth =
+    lib.findFirst
+      (p: p.host == dnsHost && p.port == dnsLan.port && p.proto == dnsLan.proto && p.interface != null)
+      (throw "sam.workers: sam.fleet.public has no interface entry for ${dnsHost}'s guests on port ${toString dnsLan.port}/${dnsLan.proto}")
+      config.sam.fleet.public;
   guestsResolveHere = dev.running != [ ] && dnsHost == hostName;
   ghForward = ghFleet.host != hostName && lib.elem hostName ghFleet.from;
   ghServes = ghFleet.host == hostName;
@@ -975,7 +981,11 @@ in
       };
     };
 
-    networking.firewall.interfaces = lib.mkIf guestsResolveHere { "ve-+".allowedUDPPorts = [ 53 ]; };
+    networking.firewall.interfaces = lib.mkIf guestsResolveHere {
+      ${dnsVeth.interface}.${if dnsVeth.proto == "udp" then "allowedUDPPorts" else "allowedTCPPorts"} = [
+        dnsVeth.port
+      ];
+    };
 
     services.prometheus.exporters.node.extraFlags = lib.mkIf (refsHeld != [ ]) [
       "--collector.textfile.directory=${filterMetrics}"
@@ -1094,7 +1104,7 @@ in
       }
       {
         assertion = guestsResolveHere -> config.networking.firewall.backend == "iptables";
-        message = "sam.workers: ${hostName} is its own guests' resolver and admits them to port 53 on `ve-+`, which only the iptables backend reads as every veth; under ${config.networking.firewall.backend} name them its way, here and in sam.fleet.public.";
+        message = "sam.workers: ${hostName} is its own guests' resolver and opens ${toString dnsVeth.port}/${dnsVeth.proto} on `${dnsVeth.interface}`, which only the iptables networking.firewall.backend reads as every veth, not ${config.networking.firewall.backend}: set the interface of the ${hostName} port ${toString dnsVeth.port} interface entry of sam.fleet.public (modules/core/fleet.nix) to the pattern this backend matches every guest veth by; modules/workers/default.nix takes it from there.";
       }
     ]
     ++ lib.optionals (dev.instances != { }) (

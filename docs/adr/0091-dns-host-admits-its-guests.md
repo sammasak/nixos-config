@@ -13,12 +13,13 @@ not resolve github.com to push, and devenv could not fetch its inputs.
 ## Decision
 
 The host that is its own guests' resolver opens udp 53 on `ve-+`, nspawn's host-side veth prefix, while it runs a
-guest (`networking.firewall.interfaces`, modules/workers/default.nix), under a `sam.fleet.public` entry naming that
-interface. No other host opens it. Today that host is lenovo: the entry is written for it in modules/core/fleet.nix.
-Moving the DNS host means moving the entry with it: read from modules/core/network.nix, its assertion fails a host
-whose rendered firewall holds an accept line that no listener or public entry for that host derives (`strayLines`), so
-the new host, whose rule is rendered and whose entry still names lenovo, would fail evaluation. Not run with
-`nix eval`; the old host keeps an entry with no rule, which that assertion does not flag.
+guest, any instance and not only a pool slot (`networking.firewall.interfaces`, modules/workers/default.nix), under
+a `sam.fleet.public` entry naming that interface. No other host opens it. The DNS host is the host of the `lan`
+port-53 entry of `sam.fleet.public`; the module takes interface, port and protocol from that host's interface entry
+for the same port and protocol. Today that host is lenovo, and modules/core/fleet.nix gives both entries one host
+through its `dns` binding, so moving the DNS host moves the interface entry with it: neither the old host keeps an
+entry with no rule, nor does the new host render a rule with no entry, which modules/core/network.nix's assertion
+(`strayLines`: an accept line that no listener or public entry for that host derives) would fail.
 
 - **By interface, not by source.** The guard already holds every `ve-*` veth by pattern (ADR 0067), and a public
   entry scopes by interface (modules/core/network.nix). "The contract" is that module's check: it reads every accept
