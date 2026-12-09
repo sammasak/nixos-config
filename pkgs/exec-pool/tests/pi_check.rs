@@ -78,6 +78,64 @@ impl Drop for Fixture {
     }
 }
 
+fn seeded(seed: &Path, args: &[&str]) -> String {
+    let mut v = vec![
+        "-C",
+        seed.to_str().unwrap(),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+    ];
+    v.extend(args);
+    git(&v)
+}
+
+fn seed_remotes(root: &Path, remote: &Path, evil: &Path) -> std::path::PathBuf {
+    let s = |p: &Path| p.display().to_string();
+    let seed = root.join("seed");
+    git(&["init", "--quiet", "--bare", "-b", "main", &s(remote)]);
+    git(&["init", "--quiet", "--bare", "-b", "main", &s(evil)]);
+    let system = root.join("gitconfig");
+    fs::write(
+        &system,
+        format!(
+            "[url \"file://{}\"]\n\tinsteadOf = git@github.com:o/r.git\n",
+            s(remote)
+        ),
+    )
+    .unwrap();
+    git(&["init", "--quiet", "-b", "main", &s(&seed)]);
+    fs::write(seed.join("lib.txt"), "one\n").unwrap();
+    seeded(&seed, &["add", "-A"]);
+    seeded(&seed, &["commit", "--quiet", "-m", "seed"]);
+    seeded(&seed, &["push", "--quiet", &s(remote), "main"]);
+    system
+}
+
+fn write_patch(seed: &Path, home: &str) -> String {
+    fs::write(seed.join("lib.txt"), "two\n").unwrap();
+    let diff = seeded(
+        seed,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--binary",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ],
+    );
+    let run_dir = format!("{home}/.cache/pi-offload/1700-1-ab");
+    fs::create_dir_all(&run_dir).unwrap();
+    let patch = format!("{run_dir}/change.patch");
+    fs::write(
+        &patch,
+        format!("pi-offload run 1700-1-ab\nRequested-by: u@h\nVia: exec-pool\nTask: make lib two\n\n{diff}"),
+    )
+    .unwrap();
+    patch
+}
+
 fn hand_off(name: &str, plant: impl FnOnce(&Site)) -> Fixture {
     hand_off_with(name, |_| Vec::new(), plant)
 }
@@ -102,34 +160,7 @@ fn hand_off_with(
     fs::create_dir_all(&home).unwrap();
     let remote = fixture.remote.clone();
     let seed = root.join("seed");
-    git(&["init", "--quiet", "--bare", "-b", "main", &s(&remote)]);
-    git(&["init", "--quiet", "--bare", "-b", "main", &s(&fixture.evil)]);
-    let system = root.join("gitconfig");
-    fs::write(
-        &system,
-        format!(
-            "[url \"file://{}\"]\n\tinsteadOf = git@github.com:o/r.git\n",
-            s(&remote)
-        ),
-    )
-    .unwrap();
-    git(&["init", "--quiet", "-b", "main", &s(&seed)]);
-    fs::write(seed.join("lib.txt"), "one\n").unwrap();
-    let seeded = |args: &[&str]| {
-        let mut v = vec![
-            "-C",
-            seed.to_str().unwrap(),
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-        ];
-        v.extend(args);
-        git(&v)
-    };
-    seeded(&["add", "-A"]);
-    seeded(&["commit", "--quiet", "-m", "seed"]);
-    seeded(&["push", "--quiet", &s(&remote), "main"]);
+    let system = seed_remotes(&root, &remote, &fixture.evil);
 
     let task = json!({
         "schema_version": 1, "id": "t1", "idempotency_key": "k1",
@@ -168,22 +199,7 @@ fn hand_off_with(
         pristine: Path::new(&pristine),
     });
 
-    fs::write(seed.join("lib.txt"), "two\n").unwrap();
-    let diff = seeded(&[
-        "diff",
-        "--no-ext-diff",
-        "--binary",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-    ]);
-    let run_dir = format!("{}/.cache/pi-offload/1700-1-ab", ws.home());
-    fs::create_dir_all(&run_dir).unwrap();
-    let patch = format!("{run_dir}/change.patch");
-    fs::write(
-        &patch,
-        format!("pi-offload run 1700-1-ab\nRequested-by: u@h\nVia: exec-pool\nTask: make lib two\n\n{diff}"),
-    )
-    .unwrap();
+    let patch = write_patch(&seed, &ws.home());
 
     let line = json!({ "status": "passed", "rounds": 1, "pi_tokens": 5, "served_models": ["qwen"], "patch": patch });
     let check = m.task.command.check.as_ref().unwrap();
@@ -282,10 +298,10 @@ fn a_url_rewrite_planted_in_the_global_or_xdg_config_redirects_no_push() {
 fn a_hand_off_dir_already_there_is_refused_not_cloned_into() {
     for (name, symlink) in [("emptydir", false), ("symlink", true)] {
         let f = hand_off(name, |site| {
-            if !symlink {
-                fs::create_dir_all(site.pristine).unwrap();
-            } else {
+            if symlink {
                 std::os::unix::fs::symlink(site.evil, site.pristine).unwrap();
+            } else {
+                fs::create_dir_all(site.pristine).unwrap();
             }
         });
         assert!(!f.handed_off, "{name}: a pre-made hand-off.git was used");
