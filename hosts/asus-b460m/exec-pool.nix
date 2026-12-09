@@ -2,8 +2,8 @@
   imports = [ ../../modules/homelab/exec-pool-runner.nix ];
 
   homelab.execPool = {
-    enable = false;
-    roles = [ ];
+    enable = true;
+    roles = [ "runner" ];
     slots = 2;
     agents = [ "pi" ];
     modelless = false;
