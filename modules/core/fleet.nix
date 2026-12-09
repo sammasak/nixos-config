@@ -478,6 +478,9 @@ in
         lib.filter (e: lib.count (o: o.socket == e.socket) endpoints > 1) endpoints
       );
       receiver = config.sam.fleet.hosts.${config.sam.fleet.storeUploadReceiver};
+      both = lib.attrNames (
+        lib.filterAttrs (_: h: h.storeCacheCaller && h.storeCacheKey != null) config.sam.fleet.hosts
+      );
       misnamed = lib.attrNames (
         lib.filterAttrs (
           n: h: h.storeCacheKey != null && !lib.hasPrefix "${n}-store-1:" h.storeCacheKey
@@ -510,6 +513,10 @@ in
       {
         assertion = misnamed == [ ];
         message = "sam.fleet: the storeCacheKey of ${lib.concatStringsSep ", " misnamed} is not named <hostName>-store-1, the name modules/core/store-cache.nix generates the host's key under.";
+      }
+      {
+        assertion = both == [ ];
+        message = "sam.fleet: ${lib.concatStringsSep ", " both} set storeCacheCaller and storeCacheKey; a host with a storeCacheKey is a caller already, so drop storeCacheCaller.";
       }
       {
         assertion = receiver.storeCacheKey != null && !receiver.sleeps;

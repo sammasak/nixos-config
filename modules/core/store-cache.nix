@@ -32,7 +32,7 @@ let
 in
 {
   options.sam.storeCache = {
-    enable = lib.mkEnableOption "serving this host's Nix store as a signed binary cache to its callers in sam.fleet (docs/adr/0085-store-cache-callers.md), and substituting from the awake caches";
+    enable = lib.mkEnableOption "serving this host's Nix store as a signed binary cache to its callers in sam.fleet (docs/adr/0085-store-cache-callers.md); a serving host also substitutes from the awake caches, and a host that only calls them sets storeCacheCaller in sam.fleet instead";
   };
 
   config = lib.mkMerge [
@@ -45,10 +45,6 @@ in
             if cfg.enable then "its key" else "null"
           } (modules/core/fleet.nix).";
         }
-      ];
-    }
-    (lib.mkIf cfg.enable {
-      assertions = [
         {
           assertion = lib.all (c: c.sleeps -> !lib.elem c.url config.nix.settings.substituters) (
             lib.attrValues caches
@@ -56,6 +52,8 @@ in
           message = "modules/core/store-cache.nix: a host sam.fleet marks sleeps is a substituter here; every lookup would wait the connect timeout while it is off.";
         }
       ];
+    }
+    (lib.mkIf cfg.enable {
       services.harmonia.cache = {
         enable = true;
         signKeyPaths = [ "${dir}/secret-key" ];
