@@ -32,5 +32,5 @@ explained itself in comments. The pinned nixpkgs (`fe13242281a67641c0102cdb1087f
 - `tailscaled-set` is a oneshot without RemainAfterExit, wanted by `tailscaled.service`; a switch may start it each
   time it starts the active targets, and a failing `tailscale set` then fails that activation like any failed unit.
   `just dry-activate lenovo` shows which; the flags match the preferences the old autoconnect already set.
-- The autoconnect's failure paths are those of 966a667c minus the reapply branch; `scripts/test-tailscale.py` holds
+- The autoconnect's failure paths are those of 966a667c minus the reapply branch; `modules/homelab/test-tailscale.py` holds
   the flags, the single `tailscale up` and the unset `authKeyFile`.

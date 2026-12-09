@@ -254,8 +254,6 @@ let
       agentCommand = acer.services.devEnvironments.agents.claude.command;
     };
 
-    ollama-portforward.unit = lenovo.systemd.user.services.ollama-portforward.serviceConfig;
-
     known-hosts = {
       pinned = {
         lenovo = lenovo.programs.ssh.knownHosts;
@@ -513,43 +511,6 @@ let
         builtins.unsafeDiscardStringContext
           hosts.asus-b460m.config.systemd.units."rgb-off.service".text;
       stop = hosts.asus-b460m.config.systemd.services.rgb-off.serviceConfig.ExecStop;
-    };
-
-    # the dual-boot towers' GRUB (modules/hardware/windows-dual-boot.nix): the Windows entry and the ESP assertion's seeds
-    dual-boot = {
-      grub = lib.mapAttrs (_: h: {
-        inherit (h.config.boot.loader.grub)
-          enable
-          extraEntries
-          mirroredBoots
-          configurationLimit
-          ;
-        dualBoot = h.config.sam.hardware.windowsDualBoot.enable or false;
-        systemdBoot = h.config.boot.loader.systemd-boot.enable;
-      }) hosts;
-      failing = {
-        msi = failing msi;
-        asus = failing hosts.asus-b460m.config;
-        notVfat = failing (
-          extend "msi-ms7758" [ ({ lib, ... }: { fileSystems."/boot".fsType = lib.mkForce "ext4"; }) ]
-        );
-        noMount = failing (
-          extend "asus-b460m" [
-            (
-              { lib, ... }:
-              {
-                boot.loader.grub.mirroredBoots = lib.mkOverride 10 [
-                  {
-                    path = "/boot-nix";
-                    efiSysMountPoint = "/efi";
-                    devices = [ "nodev" ];
-                  }
-                ];
-              }
-            )
-          ]
-        );
-      };
     };
 
     pi-sd-image = {
@@ -1109,18 +1070,6 @@ let
         runtimeDirectory = acer.systemd.services.${n}.serviceConfig.RuntimeDirectory or null;
         multiprocDir = acer.systemd.services.${n}.environment.PROMETHEUS_MULTIPROC_DIR or null;
       });
-    };
-
-    tailscale = {
-      enabled = lib.mapAttrs (_: h: h.config.services.tailscale.enable) hosts;
-      option = lib.mapAttrs (_: h: h.config.homelab.tailscale.enable or null) hosts;
-      inherit (lenovo.sam.fleet) lanCidr;
-      inherit (lenovo.services.tailscale) extraSetFlags authKeyFile port;
-      udpPorts = lenovo.networking.firewall.allowedUDPPorts;
-      restartIfChanged = lenovo.systemd.services.tailscale-autoconnect.restartIfChanged or null;
-      script = builtins.unsafeDiscardStringContext (
-        lenovo.systemd.services.tailscale-autoconnect.script or ""
-      );
     };
 
     tailscale-gro = {
