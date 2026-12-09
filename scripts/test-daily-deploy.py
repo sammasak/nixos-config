@@ -153,6 +153,9 @@ with tempfile.TemporaryDirectory() as tmp:
     gate_pass = json.dumps({"head": green, "result": "pass", "green": green})
     migrated = "LoadState=loaded\nActiveState=active\nResult=success"
 
+    FREEZE = ("import runpy, sys, time\nprog, now = sys.argv[1:]\ntime.time = lambda: 1e9\n"
+              "sys.argv = [prog, '--now', now]\nrunpy.run_path(prog, run_name='__main__')")
+
     def world(**over):
         w = {"gate": gate_pass, "down": [], "running": {}, "targetNow": TARGET_NOW, "failed": {}, "deferredRc": 0,
              "migrate": {"acer-swift": migrated}, "deploy": {}, "textfile": {},
@@ -160,13 +163,14 @@ with tempfile.TemporaryDirectory() as tmp:
         w.update(over)
         return w
 
-    def go(w, now="14:00", cfg=None, extra_env=None):
+    def go(w, now="14:00", cfg=None, extra_env=None, frozen=False):
         for f in ("calls", "records", "deferred-called", *(p.name for p in t.glob("probe-*"))):
             (t / f).unlink(missing_ok=True)
         (t / "world.json").write_text(json.dumps(w))
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t),
                "DAILY_DEPLOY_CONFIG": json.dumps(cfg or config), **(extra_env or {})}
-        r = subprocess.run([sys.executable, str(PROG), "--now", str(at(now))], env=env, capture_output=True,
+        argv = [sys.executable, "-c", FREEZE, str(PROG), str(at(now))] if frozen else [sys.executable, str(PROG), "--now", str(at(now))]
+        r = subprocess.run(argv, env=env, capture_output=True,
                            text=True, timeout=120)
         calls = [json.loads(ln) for ln in (t / "calls").read_text().splitlines()] if (t / "calls").exists() else []
         records = (t / "records").read_text().splitlines() if (t / "records").exists() else []
@@ -244,8 +248,8 @@ with tempfile.TemporaryDirectory() as tmp:
     r, calls, records, deploys = go(world(), now="20:29")
     check([d[0] for d in deploys] == ORDER, f"before 20:30 they are still deployed ({deploys})")
 
-    r, calls, records, deploys = go(world(), now="20:20", cfg={**config, "deployTimeout": 7200})
-    check([d[0] for d in deploys] == ORDER and any(f"msi-ms7758: just deploy msi-ms7758 (bounded to {m} min" in r.stderr for m in (34, 35))
+    r, calls, records, deploys = go(world(), now="20:20", cfg={**config, "deployTimeout": 7200}, frozen=True)
+    check([d[0] for d in deploys] == ORDER and "msi-ms7758: just deploy msi-ms7758 (bounded to 35 min" in r.stderr
           and "black-pi: just deploy black-pi (bounded to 120 min" in r.stderr,
           f"msi's deploy at 20:20 is bounded to 5 min before its 21:00 power-off, black-pi's to deployTimeout ({r.stderr[-400:]})")
     r, calls, records, deploys = go(world(), now="20:56", cfg={**config, "cutoff": "20:59"})
