@@ -26,6 +26,7 @@
     ../../modules/homelab/daily-deploy.nix
     ./exec-pool.nix
     ./ollama-portforward-check.nix
+    ./switch-safety-check.nix
   ];
 
   homelab.journalCollector.enable = true;

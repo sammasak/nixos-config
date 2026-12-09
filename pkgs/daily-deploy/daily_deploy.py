@@ -325,10 +325,10 @@ def deploy_all(cfg: Config, started: float) -> int:
         if host in cfg.prebuild:
             prebuild(cfg, tree, host, bound, down, time.time() + offset)
         rc, text = just(cfg, tree, "deploy", host, bound)
-        if rc != 0 or "rolled back to previous generation" in text:
+        if rc != 0 or "deploy: rolled_back=1" in text.splitlines():
             for line in text.splitlines()[-15:]:
                 say(f"{host}: | {line[:300]}")
-            say(f"{host}: just deploy exited {rc}" + (", rolled back" if "rolled back" in text else "")
+            say(f"{host}: just deploy exited {rc}" + (", rolled back" if rc == 0 else "")
                 + ": stopping, no further host is deployed")
             return 1
         start = time.monotonic()

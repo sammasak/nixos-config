@@ -111,7 +111,7 @@ deploy HOST:
           || echo "deploy: {{HOST}} still runs a pool attempt after the drain's wait; deploying anyway, its restarted runner adopts it" >&2; fi; \
       rc=0; {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}; \
       exec {all}>&-; undrain; \
-      rolled=0; if grep -q 'rolled back to previous generation' "$log"; then rolled=1; fi; \
+      rolled=0; if grep -q 'rolled back to previous generation' "$log"; then rolled=1; echo "deploy: rolled_back=$rolled"; fi; \
       units=$(sed -n 's/.*restarting the following units: //p' "$log" | tr ',' '\n' | grep -c . || true); \
       check=255; \
       if [ -n "$target" ]; then check=0; timeout --foreground 300 ssh -o StrictHostKeyChecking=yes "deploy@$target" \

@@ -24,6 +24,8 @@ let
     lib.optionalString (quietFrom != quietUntil)
       ''if [ "$hm" -ge ${toString quietFrom} ] ${quietJoin} [ "$hm" -lt ${toString quietUntil} ]; then hold="quiet hours ${wk.quietFrom}-${wk.quietUntil}"; fi'';
   coordinatorHost = osConfig.sam.herdr.machines != [ ];
+  interactivePane = lib.concatStringsSep "" (lib.take 1 wk.panes);
+  machineLabels = lib.concatMapStringsSep " " (m: m.label) osConfig.sam.herdr.machines;
   skillsDir = "${config.home.homeDirectory}/claude-code-skills";
   platformRecord = pkgs.callPackage ../../../pkgs/platform-record/package.nix { };
   # a metric the report leaves null (its unknown_reason says why) is recorded as unknown, never as 0
@@ -425,7 +427,56 @@ let
       budget="''${COORDINATOR_WAKEUP_BUDGET_USD:-${wk.maxBudgetUsd}}"
       log() { printf 'coordinator-wakeup: %s\n' "$*"; }
       # herdr comes from the profile on PATH (not this script's closure) so a test can stand in for it; a toast is best effort
-      toast() { herdr notification show "$1" --body "$2" --sound request >/dev/null 2>&1 9>&- || true; }
+      toast_rc() { timeout 20 herdr notification show "$1" --body "$2" --sound request >/dev/null 2>&1 9>&-; }
+      toast() { toast_rc "$@" || true; }
+      pane=${lib.escapeShellArg interactivePane}
+      pane="''${COORDINATOR_WAKEUP_PANE-$pane}"
+      self=${lib.escapeShellArg osConfig.networking.hostName}
+      prompt_pane() {
+        local re='^([A-Za-z0-9_][A-Za-z0-9_.-]*)/([^/[:space:]]+)$' via=()
+        [ -n "$pane" ] || return 3
+        [[ "$pane" =~ $re ]] || { log "the interactive pane '$pane' is not host/agent; not prompting"; return 1; }
+        [ "''${BASH_REMATCH[1]}" = "$self" ] || via=(--machine "''${BASH_REMATCH[1]}")
+        timeout 20 herdr "''${via[@]}" agent prompt "''${BASH_REMATCH[2]}" "Coordinator wake-up: $1. It waits on a question for the owner; the service did not answer it." >/dev/null 2>&1 9>&-
+      }
+      # a line is recorded (stamped) only when a route worked, and re-sent every 15 min while it stays in the set
+      deliver_blocked() { # <state file> <now>, the blocked lines on stdin
+        local file=$1 now=$2 bl s ok rc
+        local -A sent=()
+        touch "$file"
+        while IFS=$'\t' read -r s bl; do
+          if [[ "$s" =~ ^[0-9]+$ ]] && [ -n "$bl" ]; then sent["$bl"]=$s; fi
+        done < "$file"
+        : > "$file.new"
+        while IFS= read -r bl; do
+          [ -n "$bl" ] || continue
+          s=''${sent["$bl"]:-}
+          if [ -n "$s" ] && [ $((now - s)) -lt 900 ]; then printf '%s\t%s\n' "$s" "$bl" >> "$file.new"; continue; fi
+          log "handing the owner's question to the interactive Coordinator: $bl"
+          ok=0; rc=0
+          if toast_rc "Agent waits on a question" "$bl"; then ok=1; else log "could not toast: $bl"; fi
+          prompt_pane "$bl" || rc=$?
+          if [ "$rc" = 0 ]; then ok=1; elif [ "$rc" != 3 ]; then log "could not prompt the interactive pane '$pane' (exit $rc): $bl"; fi
+          if [ "$ok" = 1 ]; then printf '%s\t%s\n' "$now" "$bl" >> "$file.new"
+          else
+            log "no route delivered, retrying next tick: $bl"
+            [ -z "$s" ] || printf '%s\t%s\n' "$s" "$bl" >> "$file.new"
+          fi
+        done
+        mv "$file.new" "$file"
+      }
+      if [ "''${1:-}" = blocked-only ]; then
+        mkdir -p "$state"
+        exec 8>"$state/blocked.lock"
+        flock -n 8 || { log "another blocked-only check is running"; exit 0; }
+        lines=""
+        for label in ${machineLabels}; do
+          out=$(timeout 20 herdr --machine "$label" agent list 2>/dev/null 9>&-) || { log "herdr agent list on $label failed"; continue; }
+          lines+=$(jq -r --arg l "$label" '.result.agents[]? | select(type == "object" and .agent_status == "blocked" and (.pane_id | type) == "string" and (.pane_id | test("^[A-Za-z0-9_:.@#-]+$"))) | "blocked \($l)/\(.pane_id) needs the owner"' <<<"$out" 2>/dev/null || true)$'\n'
+        done
+        deliver_blocked "$state/blocked.polled" "''${COORDINATOR_WAKEUP_NOW:-$(date +%s)}" <<<"$lines"
+        exit 0
+      fi
       [ -r "$skills/devenv.nix" ] || { log "no skills checkout at $skills; nothing checked"; exit 0; }
       mkdir -p "$state"
       # the lock is this process's alone: every child below closes fd 9 (9>&-), and a lock still held after 20 s is a visible failure
@@ -528,6 +579,32 @@ let
       n=$(jq -r '.changes | length' "$rec" 2>/dev/null) || { log "no readable $rec after the run"; exit 1; }
       actionable=$(jq -r -f ${./coordinator-wake-filter.jq} "$rec") || { log "the wake filter could not read $rec"; exit 1; }
       [ -z "$actionable" ] || printf '%s\n' "$actionable" >> "$pending"
+      now="''${COORDINATOR_WAKEUP_NOW:-$(date +%s)}"
+      if [ -s "$parked" ]; then
+        : > "$parked.keep"
+        while IFS= read -r pl || [ -n "$pl" ]; do
+          [ -n "$pl" ] || continue
+          if [[ "$pl" =~ ^blocked\ ([^/\ ]+)/([^\ ]+)\  ]] && [ -r "$state/snapshot.json" ] \
+            && [ "$(jq -r --arg h "''${BASH_REMATCH[1]}" --arg a "''${BASH_REMATCH[2]}" 'any(.hosts[]?; .host == $h and .agents[$a].state == "blocked")' "$state/snapshot.json" 2>/dev/null)" = false ]; then
+            log "dropped a parked line, its agent is gone or no longer blocked: $pl"; continue
+          fi
+          printf '%s\n' "$pl" >> "$parked.keep"
+        done < "$parked"
+        mv "$parked.keep" "$parked"
+      fi
+      if [ -s "$parked" ]; then
+        if [ -s "$pending" ]; then grep -vxFf "$parked" "$pending" > "$pending.new" || true; mv "$pending.new" "$pending"; fi
+        stamp=$(cat "$state/parked.toasted" 2>/dev/null || echo 0); [[ "$stamp" =~ ^[0-9]+$ ]] || stamp=0
+        if [ $((now - stamp)) -ge 86400 ]; then
+          log "$(grep -c . "$parked") parked line(s) in $parked await the owner; new changes still wake a session"
+          toast "Coordinator wake-up: parked lines" "$(grep -c . "$parked") line(s) in $parked; new changes still wake a session"
+          printf '%s\n' "$now" > "$state/parked.toasted"
+        fi
+      else rm -f "$state/parked.toasted"; fi
+      if jq -e '.wake.deferred == true and .wake.reason == "interactive_coordinator"' "$rec" >/dev/null 2>&1; then
+        blocked=$(jq -r '.wake.pending[]? | select(type == "object" and .kind == "blocked" and (.line | type) == "string") | .line' "$rec")
+        deliver_blocked "$state/blocked.delivered" "$now" <<<"$blocked"
+      else rm -f "$state/blocked.delivered"; fi
       # a quiet tick says why once, deduplicated (quiet.last) so the journal explains a long idle stretch in one line (skills#28, the overnight no-wake)
       if [ ! -s "$pending" ]; then
         snap=/dev/null; [ -r "$state/snapshot.json" ] && snap="$state/snapshot.json"
@@ -543,7 +620,6 @@ let
         [ "$quiet" = "$(cat "$state/quiet.last" 2>/dev/null)" ] || { log "no session: $quiet"; printf '%s\n' "$quiet" > "$state/quiet.last"; }
         exit 0
       fi
-      [ -s "$parked" ] && { log "$(grep -c . "$parked") parked line(s) in $parked await the owner; no session until it is cleared"; exit 0; }
       # two failed sessions park the lines: a cause that persists must not buy a new session every tick
       tries=$(cat "$attempts" 2>/dev/null || echo 0)
       if [ "$tries" -ge 2 ]; then
@@ -553,7 +629,7 @@ let
         exit 1
       fi
       sort -u -o "$pending" "$pending"
-      now="''${COORDINATOR_WAKEUP_NOW:-$(date +%s)}"; hm=$(date -d "@$now" +%H%M); hold=""
+      hm=$(date -d "@$now" +%H%M); hold=""
       ${quietHold}
       starts="$state/sessions.log"; gap=${toString wk.wakeMinGapSeconds}; window=$(( gap > 3600 ? gap : 3600 )); kept=""; last=0; hour=0; first=0
       if [ -r "$starts" ]; then
@@ -670,6 +746,12 @@ in
         message = "sam.herdr.coordinatorWakeup.deployDecision must be a comment on one of ${ghOwner}'s own issues";
       }
       {
+        assertion = lib.all (
+          p: builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*/[^/[:space:]]+" p != null
+        ) wk.panes;
+        message = "sam.herdr.coordinatorWakeup.panes entries must be host/agent_id (a machine label, a slash, a pane id without spaces or slashes)";
+      }
+      {
         assertion = wk.poolHost != null;
         message = "sam.herdr.coordinatorWakeup.poolHost must name the execution pool's host: the Coordinator dispatches work only as pool sessions";
       }
@@ -703,6 +785,23 @@ in
             MemoryMax = "3G";
           };
         };
+        coordinator-blocked-check = {
+          Unit = {
+            Description = "herdr agent list on each saved machine; blocked agents handed to the owner's pane, no gh, no model";
+            After = [ "herdr.service" ];
+          };
+          Service = {
+            Type = "oneshot";
+            ExecStart = "${wakeup}/bin/coordinator-wakeup blocked-only";
+            Environment = [
+              "PATH=/run/current-system/sw/bin:${config.home.profileDirectory}/bin"
+              "XDG_STATE_HOME=${config.home.homeDirectory}/.local/state"
+            ];
+            TimeoutStartSec = "5min";
+            Nice = 10;
+            MemoryMax = "256M";
+          };
+        };
         # feeds the Platform health dashboard's delivery row
         platform-delivery-record = {
           Unit.Description = "coord:report:daily for yesterday, then its delivery and review numbers to Loki";
@@ -731,6 +830,16 @@ in
           Timer = {
             OnCalendar = "*-*-* 06:30:00";
             Persistent = true;
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+        coordinator-blocked-check = {
+          Unit.Description = "blocked agents on every saved machine, every 150 s";
+          Timer = {
+            OnBootSec = "4min";
+            OnUnitInactiveSec = "150s";
+            AccuracySec = "15s";
+            Unit = "coordinator-blocked-check.service";
           };
           Install.WantedBy = [ "timers.target" ];
         };
