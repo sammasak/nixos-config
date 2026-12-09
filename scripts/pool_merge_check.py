@@ -97,15 +97,9 @@ PROBE_PATHS = {
     "scripts/test-ollama-gpu.py": (
         "hosts/asus-b460m/", "modules/homelab/ollama-host.nix", "modules/homelab/paddock.nix", "flake.lock",
     ),
-    "scripts/test-exec-pool-quota.py": (
-        "modules/homelab/exec-pool-quota.nix",
-        "modules/homelab/exec-pool-options.nix",
-        "modules/homelab/exec-pool.nix",
-    ),
 }
 PROBE_SECTIONS = {
     "scripts/test-ollama-gpu.py": "ollama-gpu",
-    "scripts/test-exec-pool-quota.py": "exec-pool-quota",
 }
 
 # Session-head runtime assertions for direct changes to the fixtures and behavior they exercise. These are existing

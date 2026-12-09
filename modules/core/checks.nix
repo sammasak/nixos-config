@@ -1,14 +1,30 @@
-{ lib, ... }:
 {
-  config._module.args.factsCheck =
-    pkgs: name: script: facts:
-    pkgs.runCommand "${name}-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-      python3 -I ${script} ${pkgs.writeText "${name}-facts.json" (builtins.toJSON facts)}
-      touch $out
-    '';
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+{
+  config = {
+    _module.args = {
+      factsCheck =
+        pkgs: name: script: facts:
+        pkgs.runCommand "${name}-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+          python3 -I ${script} ${pkgs.writeText "${name}-facts.json" (builtins.toJSON facts)}
+          touch $out
+        '';
+      failedAssertions = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+    };
 
-  config._module.args.failedAssertions =
-    c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+    sam.checks.host-negatives =
+      config._module.args.factsCheck pkgs "host-negatives" ./test-host-negatives.py
+        {
+          tailscale = config.services.tailscale.enable;
+          tailscaleModule = config.homelab.tailscale.enable or false;
+          windowsEntry = lib.hasInfix "Windows Boot Manager" config.boot.loader.grub.extraEntries;
+          windowsDualBoot = config.sam.hardware.windowsDualBoot.enable or false;
+        };
+  };
 
   options.sam.checks = lib.mkOption {
     type = lib.types.attrsOf lib.types.package;

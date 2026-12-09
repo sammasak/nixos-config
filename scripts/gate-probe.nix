@@ -128,10 +128,6 @@ let
           }).options;
     };
     # ~/.claude.json activation
-    switch-safety = {
-      claudeActivation = (hm lenovo).home.activation.acceptClaudeStartupDialogs.data;
-    };
-
     nvim-check = {
       nvim = (hm lenovo).programs.neovim.finalPackage;
       init = (hm lenovo).xdg.configFile."nvim/init.lua".text;
@@ -785,100 +781,6 @@ let
         );
       };
     };
-
-    exec-pool-quota =
-      let
-        service = c: c.systemd.services.exec-pool-quota-policy;
-        consumer = c: name: {
-          inherit (c.systemd.services.${name}) after requires;
-        };
-        policy = c: builtins.fromJSON (builtins.readFile (builtins.head (service c).restartTriggers));
-        fixture = extend "acer-swift" [
-          {
-            homelab.execPool.quota = {
-              enable = true;
-              accounts = {
-                unknown-budget = {
-                  provider = "openai";
-                  budget = null;
-                  maxConcurrency = 3;
-                };
-                operator-proxy = {
-                  provider = "openai";
-                  maxConcurrency = 2;
-                  budget = {
-                    source = "operatorBudget";
-                    units = "tokenProxy";
-                    provenance = "operator estimate for review fixture";
-                    allowance = null;
-                    resetPeriodSecs = 3600;
-                    resetTimezone = "UTC";
-                    validFrom = "2026-12-03T00:00:00Z";
-                    resetAt = "2026-12-03T01:00:00Z";
-                    observedAt = "2026-12-03T00:30:00Z";
-                    usagePercent = 42;
-                    exhausted = false;
-                    resetConfirmed = true;
-                  };
-                };
-                native-observation = {
-                  provider = "openai";
-                  maxConcurrency = 2;
-                  budget = {
-                    source = "observationOnly";
-                    units = "unknown";
-                    provenance = "native usage percentage and reset observation";
-                    usagePercent = 42;
-                    resetPeriodSecs = 3600;
-                    resetTimezone = "UTC";
-                    validFrom = "2026-12-03T00:00:00Z";
-                    resetAt = "2026-12-03T01:00:00Z";
-                    observedAt = "2026-12-03T00:30:00Z";
-                    exhausted = false;
-                    resetConfirmed = true;
-                  };
-                };
-              };
-              routes = [
-                {
-                  account = "operator-proxy";
-                  agent = "codex";
-                  model = "gpt-6-luna";
-                }
-              ];
-            };
-            homelab.execPool.shipper.enable = true;
-          }
-        ];
-        s = service acer;
-      in
-      {
-        default = {
-          policy = policy acer;
-          service = {
-            inherit (s)
-              after
-              before
-              requires
-              restartTriggers
-              ;
-            user = s.serviceConfig.User;
-            group = s.serviceConfig.Group;
-            execStart = s.serviceConfig.ExecStart;
-            remainAfterExit = s.serviceConfig.RemainAfterExit;
-          };
-          runnerRequires = (consumer acer "exec-pool-runner-pool1").requires;
-        };
-        configured = {
-          policy = policy fixture;
-          serviceBefore = (service fixture).before;
-          runner = consumer fixture "exec-pool-runner-pool1";
-          shipper = consumer fixture "exec-pool-shipper";
-        };
-        expectedConsumers = map (n: "exec-pool-runner-${n}.service") (
-          map (n: "pool${toString n}") (lib.range 1 acer.homelab.execPool.slots)
-        );
-      };
 
     # acer's slots' Codex on the owner's own login (modules/workers/codex-auth.nix): the proxy's route, the helpers
     # the test runs against stubs, and every place a slot's environment could name the login
