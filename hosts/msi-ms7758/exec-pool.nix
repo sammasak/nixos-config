@@ -13,7 +13,7 @@
     ownRefsOnly = true;
     slot = {
       privateUsers = true;
-      nixIdleExtraJobs = 2;
+      nixExtraJobs = 1;
     };
   };
 }

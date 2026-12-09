@@ -107,7 +107,7 @@ in
         scratchChecked = [ ".cache/wt" ];
         memory.reserved = if isLight n then cfg.light.memory else cfg.slot.memory;
         cpu.reserved = if isLight n then cfg.light.cpu else cfg.slot.cpu;
-        nix.idleExtraJobs = if isLight n then 0 else cfg.slot.nixIdleExtraJobs;
+        nix.extraJobs = if isLight n then 0 else cfg.slot.nixExtraJobs;
       });
       parkedSessions = true;
       dock = {

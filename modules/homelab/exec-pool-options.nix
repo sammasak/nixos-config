@@ -40,10 +40,10 @@ in
         default = 2;
         description = "Each slot's cores, as an instance's cpu.reserved.";
       };
-      nixIdleExtraJobs = mkOption {
+      nixExtraJobs = mkOption {
         type = types.ints.unsigned;
         default = 0;
-        description = "Each full slot's nix.idleExtraJobs: builds beyond the host's max-jobs that run on what the sibling slots leave idle (cpu.reserved's CPUWeight and memory.reserved's MemoryMin are the floor they fall back to). A light slot has none, its CPUQuota is its ceiling.";
+        description = "Each full slot's nix.extraJobs: a static raise of its Nix max-jobs above the host's, bounded by the pool's unreserved memory (services.devEnvironments.nixJobPeak; evaluation fails above it). Not a borrow of idle siblings' capacity. A light slot has none, its CPUQuota is its ceiling.";
       };
       privateUsers = mkOption {
         type = types.bool;

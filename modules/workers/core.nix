@@ -237,6 +237,7 @@ let
 
   running = lib.filter (w: !w.paused) instances;
   reservedMem = lib.foldl' (s: w: s + w.memory.reserved) 0 running;
+  extraJobs = lib.foldl' (s: w: s + w.nix.extraJobs) 0 running;
 
   egressDir = "/run/dev-env-egress";
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
@@ -498,7 +499,7 @@ let
       settings = {
         flake-registry = "";
         inherit (config.nix.settings) cores;
-        max-jobs = config.nix.settings.max-jobs + w.nix.idleExtraJobs;
+        max-jobs = config.nix.settings.max-jobs + w.nix.extraJobs;
         substituters = lib.mkForce config.nix.settings.substituters;
         trusted-public-keys = lib.mkForce config.nix.settings.trusted-public-keys;
       }
@@ -703,10 +704,10 @@ let
         default = 2;
         description = "Cores: CPUWeight 100 per core, a share under contention, all idle cores otherwise.";
       };
-      nix.idleExtraJobs = mkOption {
+      nix.extraJobs = mkOption {
         type = types.ints.unsigned;
         default = 0;
-        description = "Parallel builds its Nix may run beyond the host's max-jobs, each with the same cores. Nothing reserves them: a build above the floor (max-jobs x cores threads, cpu.reserved's CPUWeight, memory.reserved's MemoryMin) runs on cores and pool memory the sibling instances leave idle, and when they claim them the kernel gives this instance back its weight share and reclaims its memory above MemoryMin first. 0: the floor alone.";
+        description = "A static raise of the guest's Nix max-jobs above the host's, each job with the same cores. It reserves nothing and observes nothing: the extra builds run whether or not a sibling is idle, bounded by the pool's unreserved memory (an assertion: the instances' extraJobs x nixJobPeak must fit pool.memory minus their memory.reserved) and, under contention, by cpu.reserved's CPUWeight. Borrowing only what siblings leave idle is a later slice of #1316. 0: the host's max-jobs alone.";
       };
       sessionDock = mkOption {
         type = types.bool;
@@ -917,6 +918,12 @@ in
       default = [ ];
       description = "IPv4 resolvers every guest uses instead of the stock copy of the host's resolv.conf, which can list only an IPv6 router-advertised server an IPv4-only guest cannot reach; empty keeps the copy.";
     };
+    nixJobPeak = mkOption {
+      type = size;
+      default = "512M";
+      description = "The peak memory assumed for one build job above an instance's floor, which sizes the nix.extraJobs bound. One gcc -O2 compile of the 9.5 MB sqlite3.c amalgamation peaked at 321 MiB on msi-ms7758 (systemd-run, 48 s); 512M is that with a margin. Heavier jobs (rustc, a final link, an evaluation) belong to the floor that memory.reserved protects, not to the extra.";
+    };
+
     pool.memory = mkOption {
       type = size;
       description = "MemoryMax of the environments' slice, the only ceiling: every instance's reserve fits in it, swap is capped at a quarter of it. The host must have both free: the swap is zram, held in RAM.";
@@ -1282,6 +1289,14 @@ in
           {
             assertion = bothRetired == [ ];
             message = "${p}.retired: ${lib.concatStringsSep ", " bothRetired} is also declared in instances.";
+          }
+          {
+            assertion = extraJobs * cfg.nixJobPeak <= cfg.pool.memory - reservedMem;
+            message = "${p}.instances: their nix.extraJobs add up to ${toString extraJobs}, which at nixJobPeak ${showSize cfg.nixJobPeak} need ${
+              showSize (extraJobs * cfg.nixJobPeak)
+            }, more than the ${
+              showSize (cfg.pool.memory - reservedMem)
+            } of pool.memory (${showSize cfg.pool.memory}) their memory.reserved leaves unreserved; lower the extra jobs, or give the pool memory.";
           }
           {
             assertion = reservedMem <= cfg.pool.memory;
