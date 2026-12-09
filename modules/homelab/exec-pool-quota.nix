@@ -1,5 +1,7 @@
 {
   config,
+  extendModules,
+  factsCheck,
   lib,
   pkgs,
   ...
@@ -17,10 +19,14 @@ let
     after = [ "exec-pool-quota-policy.service" ];
     requires = [ "exec-pool-quota-policy.service" ];
   };
-  settings = pkgs.writeText "exec-pool-quota-policy.json" (
-    builtins.toJSON {
-      enabled = cfg.enable;
-      inherit (cfg)
+  policyOf =
+    c:
+    let
+      q = c.homelab.execPool.quota;
+    in
+    {
+      enabled = q.enable;
+      inherit (q)
         reserveBps
         observationMaxAgeSecs
         burstAllowanceTokens
@@ -28,8 +34,93 @@ let
         routes
         classes
         ;
-    }
-  );
+    };
+  settings = pkgs.writeText "exec-pool-quota-policy.json" (builtins.toJSON (policyOf config));
+  quotaFixture = {
+    homelab.execPool.quota = {
+      enable = true;
+      accounts = {
+        unknown-budget = {
+          provider = "openai";
+          budget = null;
+          maxConcurrency = 3;
+        };
+        operator-proxy = {
+          provider = "openai";
+          maxConcurrency = 2;
+          budget = {
+            source = "operatorBudget";
+            units = "tokenProxy";
+            provenance = "operator estimate for review fixture";
+            allowance = null;
+            resetPeriodSecs = 3600;
+            resetTimezone = "UTC";
+            validFrom = "2026-12-03T00:00:00Z";
+            resetAt = "2026-12-03T01:00:00Z";
+            observedAt = "2026-12-03T00:30:00Z";
+            usagePercent = 42;
+            exhausted = false;
+            resetConfirmed = true;
+          };
+        };
+        native-observation = {
+          provider = "openai";
+          maxConcurrency = 2;
+          budget = {
+            source = "observationOnly";
+            units = "unknown";
+            provenance = "native usage percentage and reset observation";
+            usagePercent = 42;
+            resetPeriodSecs = 3600;
+            resetTimezone = "UTC";
+            validFrom = "2026-12-03T00:00:00Z";
+            resetAt = "2026-12-03T01:00:00Z";
+            observedAt = "2026-12-03T00:30:00Z";
+            exhausted = false;
+            resetConfirmed = true;
+          };
+        };
+      };
+      routes = [
+        {
+          account = "operator-proxy";
+          agent = "codex";
+          model = "gpt-6-luna";
+        }
+      ];
+    };
+    homelab.execPool.shipper.enable = true;
+  };
+  unit = c: name: { inherit (c.systemd.services.${name}) after requires; };
+  quotaFacts = {
+    default =
+      let
+        s = config.systemd.services.exec-pool-quota-policy;
+      in
+      {
+        policy = policyOf config;
+        service = {
+          inherit (s) after before requires;
+          hasRestartTriggers = s.restartTriggers != [ ];
+          user = s.serviceConfig.User;
+          group = s.serviceConfig.Group;
+          execStart = builtins.unsafeDiscardStringContext s.serviceConfig.ExecStart;
+          remainAfterExit = s.serviceConfig.RemainAfterExit;
+        };
+        runnerRequires = (unit config "exec-pool-runner-pool1").requires;
+      };
+    configured =
+      let
+        c = (extendModules { modules = [ quotaFixture ]; }).config;
+      in
+      {
+        policy = policyOf c;
+        serviceBefore = c.systemd.services.exec-pool-quota-policy.before;
+        runner = unit c "exec-pool-runner-pool1";
+        shipper = unit c "exec-pool-shipper";
+      };
+    expectedConsumers = runnerUnits;
+  };
   timestamp = types.strMatching "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})";
   limits = types.submodule {
     options = {
@@ -271,6 +362,8 @@ in
         message = "homelab.execPool.quota.accounts.*.budget.resetPeriodSecs: must be positive.";
       }
     ];
+    sam.checks.exec-pool-quota = factsCheck pkgs "exec-pool-quota" ./test-exec-pool-quota.py quotaFacts;
+
     systemd.services = {
       exec-pool-quota-policy = {
         description = "Install the execution pool's declarative quota policy";
