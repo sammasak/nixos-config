@@ -268,14 +268,16 @@ def just(cfg: Config, tree: pathlib.Path, recipe: str, host: str, bound: int) ->
     return rc, log.read_text(errors="replace")
 
 
-def prebuild(cfg: Config, tree: pathlib.Path, host: str, bound: int, down: set[str], now: float) -> None:
+def prebuild(cfg: Config, tree: pathlib.Path, host: str, bound: int, down: set[str], targets: dict[str, str],
+             now: float) -> None:
     """`just prebuild HOST` on cfg.prebuilder before HOST's deploy, bounded by prebuildTimeout, the deploy's bound and
     the builder's power-off, so the deploy keeps its whole bound; skipped at once when the builder did not answer ssh
-    in this run or now, or powers off within the hour (the recipe would refuse)."""
+    in this run or now (one ssh to its deploy hostname, at most 15 s), or powers off within the hour (the recipe
+    would refuse)."""
     left = window_left(cfg, cfg.prebuilder, now)
     cap = min(cfg.prebuild_timeout, bound, cfg.prebuild_timeout if left is None else int(left) - 300)
     if not cfg.prebuilder or cfg.prebuilder in down or (left is not None and left < 3600) \
-            or ssh(cfg.prebuilder, "true").returncode != 0:
+            or ssh(targets.get(cfg.prebuilder, cfg.prebuilder), "true", 15).returncode != 0:
         say(f"{host}: no prebuild, {cfg.prebuilder or 'no builder'} is down or powers off within the hour: the deploy "
             f"builds what the caches lack on {host}")
         return
@@ -293,6 +295,7 @@ def deploy_all(cfg: Config, started: float) -> int:
         return 0
     say(f"deploying origin/main's head {sha[:12]} to {', '.join(cfg.order)}")
     down: set[str] = set()
+    targets: dict[str, str] = {}
     for host in cfg.order:
         now = time.time() + offset
         if host in cfg.windowed and now >= clock(cfg, now, cfg.cutoff):
@@ -302,7 +305,7 @@ def deploy_all(cfg: Config, started: float) -> int:
         if node.returncode != 0 or not node.stdout.strip():
             say(f"{host}: could not evaluate its deploy hostname: stopping")
             return 1
-        target = node.stdout.strip()
+        target = targets[host] = node.stdout.strip()
         if ssh(target, "true").returncode != 0:
             down.add(host)
             say(f"{host}: skipped, {target} does not answer ssh (asleep or down; never woken)")
@@ -323,7 +326,7 @@ def deploy_all(cfg: Config, started: float) -> int:
             say(f"{host}: skipped, {host} powers off at {cfg.windowed[host]}, too soon for a deploy")
             continue
         if host in cfg.prebuild:
-            prebuild(cfg, tree, host, bound, down, time.time() + offset)
+            prebuild(cfg, tree, host, bound, down, targets, time.time() + offset)
         rc, text = just(cfg, tree, "deploy", host, bound)
         if rc != 0 or "deploy: rolled_back=1" in text.splitlines():
             for line in text.splitlines()[-15:]:

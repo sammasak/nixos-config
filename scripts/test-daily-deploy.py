@@ -72,7 +72,7 @@ set -eu
 echo "[\"nix\", \"$PWD\", \"$*\"]" >> "$T/calls"
 attr=${@: -1}
 case $attr in
-  .#deploy.nodes.*.hostname) h=${attr#.#deploy.nodes.}; echo -n "${h%.hostname}" ;;
+  .#deploy.nodes.*.hostname) h=${attr#.#deploy.nodes.}; s=; [ "$h" = msi-ms7758.hostname ] && s=${DEPLOY_SUFFIX:-}; echo -n "${h%.hostname}$s" ;;
   *toplevel.outPath) h=${attr#.#nixosConfigurations.}; echo -n "/nix/store/top-${h%%.*}-$(git rev-parse --short=12 HEAD)" ;;
   *) exit 98 ;;
 esac
@@ -168,7 +168,7 @@ with tempfile.TemporaryDirectory() as tmp:
             (t / f).unlink(missing_ok=True)
         (t / "world.json").write_text(json.dumps(w))
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t),
-               "DAILY_DEPLOY_CONFIG": json.dumps(cfg or config), **(extra_env or {})}
+               "PYTHONPYCACHEPREFIX": str(t / "pyc"), "DAILY_DEPLOY_CONFIG": json.dumps(cfg or config), **(extra_env or {})}
         r = subprocess.run([sys.executable, str(PROG), "--now", str(at(now))], env=env, capture_output=True,
                            text=True, timeout=120)
         calls = [json.loads(ln) for ln in (t / "calls").read_text().splitlines()] if (t / "calls").exists() else []
@@ -213,6 +213,11 @@ with tempfile.TemporaryDirectory() as tmp:
     check(justs == [("deploy", h) for h in ORDER[:-1]] + [("prebuild", "black-pi"), ("deploy", "black-pi")]
           and not any(c[3] for c in calls if c[0] == "just") and "black-pi: its closure is prebuilt" in r.stderr,
           f"black-pi, and only black-pi, is prebuilt on msi right before its deploy, without DEPLOY_UNGATED ({justs})")
+    r, calls, records, deploys = go(world(probe={"acer-swift": probe_runs(TARGET_NOW), "msi-ms7758.lan": probe_runs(TARGET_NOW)}),
+                                    extra_env={"DEPLOY_SUFFIX": ".lan"})
+    msi_true = [c[1] for c in calls if c[0] == "ssh" and c[2] == "true" and c[1].startswith("msi-ms7758")]
+    check(r.returncode == 0 and set(msi_true) == {"msi-ms7758.lan"} and len(msi_true) >= 2 and "its closure is prebuilt" in r.stderr,
+          f"the builder probe ssh targets msi's deploy hostname, as the run's own probe of it does ({msi_true})")
     off = "prebuild: msi-ms7758 is off, unreachable or cannot run aarch64-linux (not woken)"
     r, calls, records, deploys = go(world(prebuild={"black-pi": {"rc": 1, "text": off + "\nerror: recipe failed"}}))
     check(r.returncode == 0 and [d[0] for d in deploys] == ORDER and len(records) == 4
