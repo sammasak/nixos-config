@@ -234,18 +234,19 @@ with tempfile.TemporaryDirectory() as tmp:
     r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 1, "text": "deploy failed"}}))
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift", "msi-ms7758"],
           f"a failed deploy stops the run: asus and black-pi are not deployed ({deploys})")
-    r, calls, records, deploys = go(world(deploy={"acer-swift": {"rc": 0, "text": "rolled back to previous generation"}}))
+    r, calls, records, deploys = go(world(deploy={"acer-swift": {"rc": 0, "text": "deploy: rolled_back=1"}}))
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and not records,
           f"a rollback stops the run, even with exit 0 ({deploys})")
 
-    echo = "just deploy msi\n      rolled=0; if grep -q 'rolled back to previous generation' \"$log\"; then rolled=1; fi; \\\ndeploy ok"
-    r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 0, "text": echo}}))
+    recipe = (ROOT / "Justfile").read_text().splitlines()
+    echo = "just deploy msi\n" + "\n".join(line for line in recipe if "rolled=0;" in line or "rolled_back" in line)
+    check("rolled_back" in echo and "rolled=0;" in echo, "the echo fixture is built from the Justfile's rollback lines")
+    r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 0, "text": echo + "\ndeploy ok"}}))
     check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "msi-ms7758", "asus-b460m", "black-pi"],
-          f"the recipe's own echoed grep is not a rollback: the run goes on ({deploys})")
-    echo_rb = echo + "\nerror: rolled back to previous generation"
-    r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 0, "text": echo_rb}}))
+          f"the recipe's own echoed text is not a rollback: the run goes on ({deploys})")
+    r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 0, "text": echo + "\ndeploy: rolled_back=1"}}))
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift", "msi-ms7758"],
-          f"a real rollback line after the echo still stops the run ({deploys})")
+          f"the recipe's rollback marker after the echo stops the run ({deploys})")
 
     r, calls, records, deploys = go(world(down=["msi-ms7758"]))
     check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "asus-b460m", "black-pi"]
