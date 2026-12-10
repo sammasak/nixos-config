@@ -1,1 +1,0 @@
-modules/workers/agents.nix	writeShellScript	4	#807	retire when the agent guest scripts move into a typed module

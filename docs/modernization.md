@@ -237,7 +237,7 @@ and names its plan rows).
 | modules/homelab/shipping-metrics.nix | 76 | GitHub/Loki shipping metrics | lenovo | 0 | 7 | Active on import, pinned by assertion; `--deploy-repo nixos-config` hard-coded; another hand-rolled textfile collector |
 | modules/homelab/ollama-host.nix (+ ollama-pull-pinned.sh) | 230 | Ollama tuning, power cap, pinned pulls, created models | acer, msi, asus | 7 | 6 | Gone (PR 1053, R8-U23): msi's `mkAfter` loader script, now the typed `homelab.ollama.createdModels`. Left: single-host options (`gpuPowerLimit`, `modelDigests` asus only, `promptCacheMiB` never set); mkForce over upstream model loader |
 | modules/homelab/paddock.nix | 186 | Paddock GPU MoE server | asus | 4 | 6 | asus facts in a reusable-looking module; shutdown unit name by splitting hostName; ad-hoc migration in pre-start |
-| modules/homelab/postgresql.nix | 159 | one PostgreSQL, peer/scram roles | acer | 5 | 7 | CAREFUL DB, firewall. Active on import; three justified mkForce over upstream auth; global `ip_nonlocal_bind`; PG 16 pin repeated |
+| modules/homelab/postgresql.nix | 58 | one PostgreSQL over its socket, peer roles only, no TCP | acer | 0 | 7 | CAREFUL DB. Active on import; three justified mkForce over upstream auth; PG 16 pin repeated |
 | modules/homelab/scheduled-gate.nix | 75 | timed full nixos:qa on main | acer | 1 | 8 | Hard-coded repo URL (:47); hand-built login-shell PATH; textfile boilerplate |
 | alert-investigations.nix (+ .json) | 128 | investigator sessions per alert | lenovo | 3 | 7 | Data file under modules/ loaded by the host with `importJSON ../../modules/...`; `repo`, `maxPerDay` never set; reads sam.herdr.coordinatorWakeup |
 
