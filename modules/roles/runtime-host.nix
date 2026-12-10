@@ -35,7 +35,7 @@ in
 
   nix = {
     settings = {
-      max-jobs = 2;
+      max-jobs = lib.mkDefault 2;
       cores = 2;
       min-free = lib.mkDefault (15 * 1024 * 1024 * 1024);
       max-free = lib.mkDefault (40 * 1024 * 1024 * 1024);
@@ -52,11 +52,11 @@ in
 
     services = {
       systemd-time-wait-sync.wantedBy = [ "sysinit.target" ];
-      # A guest may override max-jobs and cores per build, so CPUQuota holds the 2 x 2 bound; MemoryMax fails a build, never the host's services.
+      # A guest may override max-jobs and cores per build, so CPUQuota holds the max-jobs x cores bound; MemoryMax fails a build, never the host's services.
       nix-daemon.serviceConfig = {
         MemoryHigh = "4G";
         MemoryMax = "6G";
-        CPUQuota = "400%";
+        CPUQuota = "${toString (config.nix.settings.max-jobs * config.nix.settings.cores * 100)}%";
       };
       nix-optimise.after = [ "nix-gc.service" ];
     };
