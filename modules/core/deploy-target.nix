@@ -21,6 +21,7 @@ in
       ''from="${config.sam.fleet.hosts.${deployer}.address},127.0.0.1,::1" ${deployerKey}''
     ];
   };
+  systemd.tmpfiles.rules = [ "d /var/cache/nix-check 0700 deploy deploy -" ];
 
   services.openssh.settings.AllowUsers = [ "deploy" ];
   # deploy-rs copies closures (and remote-builds) over ssh-ng as this user.
