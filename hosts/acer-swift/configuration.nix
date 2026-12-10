@@ -43,10 +43,6 @@
   services.devEnvironments = {
     prefix = "acer";
     pool.memory = "9G";
-    retired = [
-      "herman"
-      "a1"
-    ];
   };
   sam.agents = {
     enable = true;

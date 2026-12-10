@@ -2,7 +2,6 @@
 one small NixOS evaluation of only that module on a stub host. A valid host passes, and the agent's command line
 survives quotes, backslashes and newlines through the guest's login shell (fish and bash).
 Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix, fish, bash, caddy, git, find, nft and unshare on PATH."""
-import fcntl
 import json
 import os
 import pathlib
@@ -10,9 +9,7 @@ import http.client
 import http.server
 import re
 import socket
-import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -76,9 +73,7 @@ ASSERTED = [
     ("networking.hosts clash", '{ networking.hosts."192.168.1.5" = [ "ok.box" ]; }', "networking.hosts already maps the name"),
     ("container declared twice", "{ containers.ok.extraFlags = [ ]; }", "containers.ok is also declared elsewhere"),
     ("subnet on an interface", '{ networking.interfaces.eth0.ipv4.addresses = [ { address = "10.233.7.1"; prefixLength = 24; } ]; }', "10.233.0.0/16 holds an address of this host (10.233.7.1)"),
-    ("retired and declared", '{ services.devEnvironments.retired = [ "ok" ]; }', "retired: ok is also declared in instances"),
     ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
-    ("agent started by an interpreter", '{ services.devEnvironments.agents.aider.command = [ "/usr/bin/python3" "-m" "aider" ]; }', "agents.aider.command: its first element names the process a reset waits for"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
     ("no linger", "{ users.users.alice.linger = lib.mkForce false; }", "needs users.users.alice.linger = true"),
@@ -103,7 +98,6 @@ TYPED = [
     ("zero cores", "{ services.devEnvironments.instances.ok.cpu.reserved = 0; }", "cpu.reserved' is not of type"),
     ("cidr syntax", '{ services.devEnvironments.blockedNetworks = [ "10.0.0.0" ]; }', "blockedNetworks"),
     ("state dir outside /var/lib", '{ services.devEnvironments.stateDir = "/home"; }', "stateDir' is not of type"),
-    ("retired name", '{ services.devEnvironments.retired = [ "Bad" ]; }', "retired.\"[definition 1-entry 1]\"' is not of type"),
 ]
 
 # the fleet adapter (modules/workers/default.nix) on msi with an instance of the test's own (the host may declare none): lazy, so still cheap
@@ -292,8 +286,7 @@ GUEST = "let g = sys.config.containers.ok.config; in { inherit (g.nix) nixPath; 
 ROOT_IN_GUEST_CASE = '{ services.devEnvironments.instances = { r.rootInGuest = true; s.rootInGuest = true; }; nix.settings.allowed-users = [ "alice" ]; }'
 ROOT_IN_GUEST = ('{ allowed = sys.config.nix.settings.allowed-users; trusted = sys.config.nix.settings.trusted-users or [ ]; '
                  'mounts = builtins.mapAttrs (_: f: f.options) (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); '
-                 'pre = builtins.listToAttrs (map (n: { name = n; value = sys.config.systemd.services."container@${n}".serviceConfig.ExecStartPre; }) [ "r" "s" "ok" ]); '
-                 'act = sys.config.systemd.services.dev-environments-prepare.script; ssh = sys.config.programs.ssh.extraConfig; } // ('
+                 'act = sys.config.systemd.services.dev-environments-prepare.script; tmp = sys.config.systemd.tmpfiles.rules; ssh = sys.config.programs.ssh.extraConfig; } // ('
                  'let f = n: let c = sys.config.containers.${n}; in { inherit (c) privateUsers extraFlags; '
                  'binds = map (b: { src = b.hostPath; dst = b.mountPoint; ro = b.isReadOnly; }) (builtins.attrValues c.bindMounts); '
                  'sudoPassword = c.config.security.sudo.wheelNeedsPassword; sub = c.config.users.users.alice.subUidRanges; }; in { r = f "r"; s = f "s"; ok = f "ok"; })')
@@ -607,69 +600,6 @@ def check_eval_cache(facts):
 
 
 ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
-BUSY_CASE = '{ services.devEnvironments.agents = { aider.command = [ "/opt/aider/bin/aider" "--yes" ]; odd.command = [ "/x/it\'s|*" ]; }; }'
-BUSY = 'sys.config.systemd.services."dev-env-reset@".script'
-BUSY_SHAPES = [
-    (["claude", "--dangerously-skip-permissions"], True), (["/nix/store/x-claude-code/bin/claude"], True),
-    (["bash", "/nix/store/x-claude-code/bin/.claude-wrapped"], True), (["node", "/nix/store/x-claude-code-2/lib/cli.js"], True),
-    (["codex"], True), (["/opt/aider/bin/aider", "--yes"], True), (["python3", "/usr/bin/aider"], True),
-    (["/x/it's|*"], True), (["it's"], False), (["its|x"], False), (["bash", "-l"], False), (["aider-helper"], False), (["vim", "claude.md"], False), (["a", "b", "c", "claude"], False),
-]
-
-
-RESET_TIMEOUT = 'let u = sys.config.systemd.services."dev-env-reset@"; in { inherit (u) script; TimeoutStartSec = u.serviceConfig.TimeoutStartSec or null; }'
-
-
-def check_reset_timeout():
-    """dev-env-reset@ is bounded by systemd; once it has stopped the container, the TERM of a timeout starts it again."""
-    out = nix_eval("{ }", RESET_TIMEOUT)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    lines = [l.strip() for l in got.get("script", "").splitlines()]
-    trap = next((l for l in lines if l.startswith("trap ") and l.endswith(" TERM")), None)
-    stop = lines.index('systemctl stop "container@$n.service"') if 'systemctl stop "container@$n.service"' in lines else None
-    steps = next((i for i, l in enumerate(lines) if "dev-env-reset-steps" in l), None)
-    placed = trap is not None and stop is not None and steps is not None and stop < lines.index(trap) < steps
-    ends = {}
-    if trap:
-        with tempfile.TemporaryDirectory() as d:
-            pathlib.Path(d, "systemctl").write_text(f'#!/bin/sh\necho "$@" > {d}/called\n')
-            pathlib.Path(d, "systemctl").chmod(0o755)
-            for how, nap in (("killed", "30"), ("done", "0")):
-                pathlib.Path(d, "called").unlink(missing_ok=True)
-                proc = subprocess.Popen(["bash", "-c", f"n=ok\n{trap}\nsleep {nap}\n"], start_new_session=True,
-                                        env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}"})
-                if how == "killed":
-                    time.sleep(1)
-                    os.killpg(proc.pid, signal.SIGTERM)
-                rc = proc.wait(timeout=30)
-                called = pathlib.Path(d, "called")
-                ends[how] = (rc, called.read_text().strip() if called.exists() else None)
-    check(got.get("TimeoutStartSec") == "10min" and placed
-          and ends == {"killed": (1, "start --no-block container@ok.service"), "done": (0, None)},
-          f"a reset that hangs on a holder fails after 10min and, past its stop, starts the container again; a reset that ends leaves it alone "
-          f"({got.get('TimeoutStartSec') or out.stderr.strip()[-300:]}, {trap}, placed {placed}, {ends})")
-
-
-def check_busy_agents():
-    """Runs dev-env-reset@'s busy test, as the unit carries it, on argv shapes: every declared agent counts, not a fixed list."""
-    out = nix_eval(BUSY_CASE, BUSY)
-    script = json.loads(out.stdout) if out.returncode == 0 else ""
-    m = re.search(r"^\s*(case \$a in .*?esac)$", script, re.M)
-    if not m:
-        check(False, f"the busy test is found in dev-env-reset@'s script ({out.stderr.strip()[-300:]})")
-        return
-    test = 'for a in "${@:0:3}"; do ' + m[1].replace('echo "$pid"', "echo busy") + "; done"
-    for argv, want in BUSY_SHAPES:
-        got = subprocess.run(["bash", "-c", test, *argv], capture_output=True, text=True).stdout.strip() == "busy"
-        check(got == want, f"a reset {'refuses' if want else 'proceeds'} while {argv} runs in the guest ({m[1]})")
-
-
-ACT = ('let u = sys.config.systemd.services; in { inherit (sys.config.services.devEnvironments) stateDir; text = u.dev-environments-prepare.script; '
-       'activation = sys.config.system.activationScripts ? devEnvironments; inherit (u.dev-environments-prepare) wantedBy; '
-       'mounts = u.dev-environments-prepare.unitConfig.RequiresMountsFor; type = u.dev-environments-prepare.serviceConfig; '
-       'okAfter = u."container@ok".after or [ ]; resetAfter = u."dev-env-reset@".after or [ ]; resetUnit = sys.config.systemd.units."dev-env-reset@.service".text; resetWantedBy = u."dev-env-reset@".wantedBy; okWants = u."container@ok".wants or [ ]; tmpfiles = sys.config.systemd.tmpfiles.rules; }')
-RETIRED = '{ services.devEnvironments.retired = [ "gone" "live" "link" ]; }'
-PAUSED_ONE = '{ services.devEnvironments.instances.idle.paused = true; }'
 PAUSED = '{ services.devEnvironments.instances = { a = { }; b = { }; c.paused = true; d.paused = true; }; }'
 PAUSED_FACTS = r"""{
   low = sys.config.systemd.slices.environments.sliceConfig.MemoryLow;
@@ -677,185 +607,6 @@ PAUSED_FACTS = r"""{
   units = builtins.filter (n: builtins.match ".*[-@][cd](\\.service)?" n != null) (builtins.attrNames sys.config.systemd.services);
   declared = builtins.listToAttrs (map (n: { name = n; value = sys.config.systemd.services ? "${sys.config.services.devEnvironments.unitPrefix}-${n}"; }) [ "ok" "a" "b" "c" "d" ]);
 }"""
-
-
-def userns(*argv, **kw):
-    return subprocess.run(["unshare", "-r", "--map-auto", *argv], capture_output=True, text=True,
-                          env={**os.environ, "PATH": f"/run/wrappers/bin:{os.environ['PATH']}"}, **kw)
-
-
-def activation_run(text, state, active=(), held=None):
-    """Runs dev-environments-prepare's script (its own ERR trap marks a failed step and the run goes on) as root in
-    a user namespace with the subuid range mapped, so the instance's user is a second uid that root-only directories
-    shut out, under umask 077 (what `devenv tasks run` inherits on msi): a mode left to the umask fails on every host.
-    Returns the exit status and a listing of what is under the state directory: path, mode, uid:gid. With held, the
-    state directory's .prepare.lock is held for two seconds after the start and held() is called before it is let go."""
-    stubs = pathlib.Path(state, "stubs")
-    stubs.mkdir(exist_ok=True)
-    stubs.joinpath("active").write_text("".join(f"container@{n}.service\n" for n in active))
-    systemctl = stubs / "systemctl"
-    systemctl.write_text(f'#!/bin/sh\ngrep -qx "$3" {stubs}/active\n')
-    systemctl.chmod(0o755)
-    text = re.sub(r"/nix/store/\S+/bin/systemctl", str(systemctl), text)
-    text = text.replace("/nix/var/nix/profiles/per-container", f"{state}/profiles").replace("/nix/var/nix/gcroots/per-container", f"{state}/gcroots")
-    text = re.sub(r"-o \S+ -g \S+", "-o 1000 -g 100", re.sub(r"chown -h \S+:\S+", "chown -h 1000:100", text))
-    harness = f"umask 077\n(\n{text}\n)\nrc=$?; cd {state}/files && find . -mindepth 1 -printf '%P %m %U:%G\\n' | sort; exit $rc"
-    if held is None:
-        run = userns("bash", "-c", harness)
-    else:
-        with open(pathlib.Path(state, "files", ".prepare.lock"), "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            proc = subprocess.Popen(["unshare", "-r", "--map-auto", "bash", "-c", harness], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                    env={**os.environ, "PATH": f"/run/wrappers/bin:{os.environ['PATH']}"})
-            time.sleep(2)
-            held()
-        out, err = proc.communicate(timeout=120)
-        run = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
-    return run.returncode, dict((line.split()[0], tuple(line.split()[1:])) for line in run.stdout.splitlines() if line), run.stderr
-
-
-def check_activation():
-    """dev-environments-prepare, executed: a fresh host, a second run, a planted symlink, retired instances."""
-    texts = {}
-    for key, case in (("fresh", "{ }"), ("retired", RETIRED), ("paused", PAUSED_ONE)):
-        out = nix_eval(case, ACT)
-        texts[key] = json.loads(out.stdout) if out.returncode == 0 else None
-        if texts[key] is None:
-            check(False, f"dev-environments-prepare evaluates ({out.stderr.strip()[-300:]})")
-            return
-    out = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "--expr",
-                          stub_expr("{ }", 'sys.pkgs.writeText "reset" sys.config.systemd.services."dev-env-reset@".script')], capture_output=True, text=True)
-    steps = re.search(r"/nix/store/\S+-dev-env-reset-steps", pathlib.Path(out.stdout.strip()).read_text()) if out.returncode == 0 else None
-    if steps is None:
-        check(False, f"dev-env-reset@ runs dev-env-reset-steps ({out.stderr.strip()[-300:]})")
-        return
-    texts["reset"] = {"stateDir": texts["fresh"]["stateDir"], "text": "set -- ok caches\n" + pathlib.Path(steps[0]).read_text()}
-    f = texts["fresh"]
-    check(f["activation"] is False and f["wantedBy"] == ["multi-user.target"] and f["type"].get("Type") == "oneshot"
-          and f["type"].get("RemainAfterExit") is True and f["type"].get("ProtectSystem") == "strict" and f["type"].get("ReadWritePaths") == f["mounts"]
-          and f["mounts"] == [f["stateDir"], "/nix/var/nix/profiles/per-container", "/nix/var/nix/gcroots/per-container"]
-          and "dev-environments-prepare.service" in f["okAfter"] and "dev-environments-prepare.service" in f["okWants"]
-          and "dev-env-trash-sweep" not in f["text"] and f["type"].get("TimeoutStartSec") == "5min",
-          f"retire and prepare run in dev-environments-prepare, not the activation: a oneshot at boot, after the state mounts, each container ordered after it; the trash sweep is left to its timer; a holder that hangs fails it after 5min, into its alert ({ {k: v for k, v in f.items() if k != 'text'} })")
-    check("dev-environments-prepare.service" in f["resetAfter"],
-          f"dev-env-reset@ is ordered after dev-environments-prepare: a reset started while a switch runs prepare waits for it ({f['resetAfter']})")
-    unit = f["resetUnit"].splitlines()
-    check("X-RestartIfChanged=false" in unit and not [l for l in unit if l.startswith(("Restart=", "RestartSec="))] and f["resetWantedBy"] == [],
-          f"a switch never starts dev-env-reset@ itself: not restarted when changed, so a reset the runner started finishes once instead of being stopped mid-run and run again, no Restart= and nothing wants it ({f['resetWantedBy']}, {[l for l in unit if 'Restart' in l]})")
-    made = {r.split()[1] for r in f["tmpfiles"] if r.split()[0] == "d"}
-    check(set(f["mounts"]) <= made and f"d {f['stateDir']} 0711 root root -" in f["tmpfiles"],
-          f"tmpfiles makes every ReadWritePaths entry of prepare: one missing fails its namespace (226/NAMESPACE) where no mount made it, as in a VM test ({sorted(set(f['mounts']) - made)})")
-    # what the script creates belongs to uids only the namespace can remove
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        os.chmod(tmp, 0o755)
-        state = pathlib.Path(tmp, "state")
-        try:
-
-            def fresh_state():
-                userns("rm", "-rf", str(state))
-                (state / "files").mkdir(parents=True)
-                return str(state / "files")
-
-            def run(key, **kw):
-                text = texts[key]["text"].replace(texts[key]["stateDir"], str(state / "files"))
-                return activation_run(text, state, **kw)
-
-            fresh_state()
-            rc, tree, err = run("fresh")
-            want = {"": None, ".nix-cache": ("700", "1000:100"), "ssh_host_ed25519_key": ("600", None), "known_hosts": ("644", None),
-                    "ok": ("700", "0:0"), "ok/home": ("700", "1000:100"), "ok/home/.cache": ("755", "1000:100"), "ok/eval-cache": ("700", "1000:100"),
-                    "ok/.id-base": ("644", "0:0")}
-            bad = [p for p, w in want.items() if p and (p not in tree or any(x is not None and x != y for x, y in zip(w, tree[p])))]
-            check(rc == 0 and not bad, f"a fresh host's prepare exits 0 and leaves each directory with its mode and owner (rc {rc}, wrong {bad}, {err.strip()[-300:]})")
-            kh = state / "files" / "known_hosts"
-            before = (kh.stat().st_ino, kh.read_text())
-            rc2, tree2, err2 = run("fresh")
-            check(rc2 == 0 and tree2 == tree, f"a second prepare changes nothing and exits 0 (rc {rc2}, {err2.strip()[-300:]})")
-            after = (kh.stat().st_ino, kh.read_text())
-            stale = state / "files" / ".known_hosts.Stale1"
-            stale.write_text("killed run")
-            rc4, tree4, err4 = run("fresh")
-            check(rc4 == 0 and not stale.exists() and tree4 == tree,
-                  f"a prepare that holds the lock removes a temporary known_hosts a killed run left (rc {rc4}, {stale.exists()}, {err4.strip()[-200:]})")
-            check(after[0] != before[0] and after[1] == before[1] and after[1].startswith("environments.box ssh-ed25519 "),
-                  f"prepare replaces known_hosts by a rename, never truncating the file another slot's ssh reads ({before} to {after})")
-            flocks = re.findall(r"(\S*/bin/flock) ([^\n]*?)\"\$prepareLock\"", texts["fresh"]["text"])
-            lock = str(state / "files/.prepare.lock")
-            holder = subprocess.Popen([flocks[0][0], lock, "sleep", "3"]) if flocks else None
-            deadline = time.monotonic() + 30
-            while holder and time.monotonic() < deadline and subprocess.run([flocks[0][0], "-n", lock, "true"]).returncode == 0:
-                time.sleep(0.1)
-            began = time.monotonic()
-            rc2, tree2, err2 = run("fresh") if holder else (None, {}, "")
-            waited = time.monotonic() - began
-            if holder:
-                holder.wait()
-            check(holder is not None and all(args == "" for _, args in flocks) and holder.returncode == 0 and waited >= 1.5 and rc2 == 0 and tree2 == tree,
-                  f"a prepare waits for one holding its lock, with no timeout to go on without it ({flocks}, waited {waited:.1f} s, rc {rc2}, {err2.strip()[-200:]})")
-            # dirs that exist are left as they are: owner, mode and the block their home was made in
-            userns("sh", "-c", f"chmod 0750 {state}/files/ok/eval-cache && chown 1001:100 {state}/files/ok/eval-cache && echo 7 > {state}/files/ok/.id-base")
-            rc3, tree3, err3 = run("fresh")
-            check(rc3 == 0 and tree3.get("ok/eval-cache") == ("750", "1001:100") and (state / "files/ok/.id-base").read_text().strip() == "7",
-                  f"prepare leaves an existing eval cache and the home's id-base marker alone (rc {rc3}, {tree3.get('ok/eval-cache')}, {err3.strip()[-200:]})")
-
-            files = pathlib.Path(fresh_state())
-            (files / ".nix-cache").write_text("in the way")
-            rc, tree, err = run("fresh")
-            check(rc != 0 and tree.get("ok/home") == ("700", "1000:100") and "known_hosts" in tree,
-                  f"a failed step fails the run and the steps after it still run (rc {rc}, {sorted(tree)}, {err.strip()[-200:]})")
-
-            files = pathlib.Path(fresh_state())
-            victim = pathlib.Path(tmp, "victim")
-            victim.mkdir(mode=0o700)
-            (files / "ok" / "home").mkdir(parents=True)
-            (files / "ok" / "home" / ".cache").symlink_to(victim)
-            before = victim.stat()
-            rc, tree, err = run("fresh")
-            after = victim.stat()
-            check(rc == 0 and (before.st_mode, before.st_uid, before.st_gid) == (after.st_mode, after.st_uid, after.st_gid),
-                  f"a ~/.cache symlink planted in the home leaves its target's mode and owner alone ({oct(before.st_mode)} to {oct(after.st_mode)}, rc {rc}, {err.strip()[-200:]})")
-
-            files = pathlib.Path(fresh_state())
-            for n in ("gone", "live", "kept"):
-                (files / n / "home").mkdir(parents=True)
-                (files / n / "home" / "work").write_text("unpushed")
-                (state / "profiles" / n).mkdir(parents=True)
-            (files / "link").symlink_to(victim)
-            rc, tree, err = run("retired", active=["live"])
-            trash = [p for p in tree if p.startswith(".trash/gone-") and p.count("/") == 1]
-            check(rc == 0 and "gone" not in tree and len(trash) == 1 and (files / trash[0] / "home/work").read_text() == "unpushed"
-                  and "live" in tree and "kept" in tree and (files / "link").is_symlink() and victim.is_dir()
-                  and not (state / "profiles" / "gone").exists() and (state / "profiles" / "live").exists(),
-                  f"a retired home moves to the trash and its profiles go, unless its container is active; a symlink is left (rc {rc}, {sorted(tree)}, {err.strip()[-200:]})")
-            rc2, tree2, err2 = run("retired", active=["live"])
-            check(rc2 == 0 and tree2 == tree, f"retiring again changes nothing and exits 0 (rc {rc2}, {err2.strip()[-200:]})")
-
-            files = pathlib.Path(fresh_state())
-            (files / "gone" / "home").mkdir(parents=True)
-            seen = {}
-            rc, tree, err = run("retired", held=lambda: seen.update(gone=(files / "gone").is_dir()))
-            check(rc == 0 and seen == {"gone": True} and "gone" not in tree and "ok/home" in tree,
-                  f"prepare retires a home only once it holds .prepare.lock, so it waits out a reset of a slot (rc {rc}, {seen}, {sorted(tree)}, {err.strip()[-200:]})")
-
-            files = pathlib.Path(fresh_state())
-            (files / ".trash").mkdir()
-            (files / "ok" / "home").mkdir(parents=True)
-            (files / "ok" / "home" / "work").write_text("unpushed")
-            seen = {}
-            rc, tree, err = run("reset", held=lambda: seen.update(home=(files / "ok" / "home" / "work").is_file()))
-            trash = [p for p in tree if p.startswith(".trash/ok-") and p.endswith("/home/work")]
-            check(rc == 0 and seen == {"home": True} and len(trash) == 1 and "ok/home" in tree and "ok/home/work" not in tree,
-                  f"a reset moves the slot's home only once it holds .prepare.lock, so a prepare cannot remake the home between its move and its check (rc {rc}, {seen}, {sorted(tree)}, {err.strip()[-200:]})")
-
-            files = pathlib.Path(fresh_state())
-            (files / "idle" / "home").mkdir(parents=True)
-            (files / "idle" / "home" / "work").write_text("kept")
-            (state / "profiles" / "idle").mkdir(parents=True)
-            rc, tree, err = run("paused")
-            check(rc == 0 and (files / "idle" / "home" / "work").exists() and (state / "profiles" / "idle").exists() and "idle/eval-cache" in tree,
-                  f"a paused instance is not retired: its home and profiles stay and the prepare still makes its directories (rc {rc}, {err.strip()[-200:]})")
-        finally:
-            userns("rm", "-rf", str(state))
 
 
 ALERTS = (r'{ onFailure = sys.config.systemd.services."container@ok".onFailure;'
@@ -996,99 +747,6 @@ def check_bounded():
           f"container@ stops restarting after {got.get('burst')} starts of {start} s (stop {stop} s) each within {got.get('interval')} s ({got or out.stderr.strip()[-300:]})")
 
 
-RESET_SCAN_CASE = '{ services.devEnvironments.instances.ok = { scratch = [ "attempts" ".cache" ]; scratchChecked = [ ".cache/wt" ]; }; }'
-RESET_SCRIPT = 'sys.config.systemd.services."dev-env-reset@".script'
-
-
-def plant(path, state):
-    """A clone at path: unpushed (a commit on no remote and a stash), dirty (an untracked file) or pushed (clean)."""
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    env = {"PATH": os.environ["PATH"], "HOME": str(path.parent), "GIT_CONFIG_NOSYSTEM": "1"}
-    run = lambda *a: subprocess.run([*git, *a], check=True, capture_output=True, env=env)
-    if state == "pushed":
-        origin = path.parent / (path.name + ".origin")
-        run("init", "-q", "--bare", origin)
-        run("clone", "-q", origin, path)
-        run("-C", path, "commit", "-q", "--allow-empty", "-m", "a")
-        run("-C", path, "push", "-q", "origin", "HEAD")
-        return
-    path.mkdir(exist_ok=True)
-    run("init", "-q", path)
-    (path / "f").write_text("a\n")
-    if state == "dirty":
-        return
-    run("-C", path, "add", "f")
-    run("-C", path, "commit", "-q", "-m", "a")
-    (path / "f").write_text("b\n")
-    run("-C", path, "stash", "-q")
-
-
-def unpushed(r):
-    return [f"{r}: commits on no remote", f"{r}: a stash"]
-
-
-SCAN_SHAPES = [
-    ("empty home", lambda h, o: None, []),
-    ("unpushed repo only in ~/.cache", lambda h, o: plant(h / ".cache/r", "unpushed"), []),
-    ("unpushed repo in a work dir", lambda h, o: plant(h / "work/r", "unpushed"), unpushed("./work/r")),
-    ("unpushed repos in both", lambda h, o: (plant(h / ".cache/r", "unpushed"), plant(h / "work/r", "unpushed")), unpushed("./work/r")),
-    ("uv's checkout, ~/.cache/uv/sdists-v10", lambda h, o: plant(h / ".cache/uv/sdists-v10", "unpushed"), []),
-    ("~/.cache itself a repo", lambda h, o: plant(h / ".cache", "unpushed"), []),
-    ("a nested .cache in a work dir", lambda h, o: plant(h / "work/p/.cache/r", "unpushed"), unpushed("./work/p/.cache/r")),
-    ("~/.cachex, a name ~/.cache prefixes", lambda h, o: plant(h / ".cachex/r", "unpushed"), unpushed("./.cachex/r")),
-    ("dirty repo in ~/.cache", lambda h, o: plant(h / ".cache/d", "dirty"), []),
-    ("dirty repo in a work dir", lambda h, o: plant(h / "work/d", "dirty"), ["./work/d: uncommitted changes or an unreadable repository"]),
-    ("pushed clean clone in a work dir", lambda h, o: plant(h / "work/c", "pushed"), []),
-    ("~/.cache a link to a dir holding a repo", lambda h, o: (plant(o / "r", "unpushed"), (h / ".cache").symlink_to(o)), []),
-    ("a work link into ~/.cache's repo", lambda h, o: (plant(h / ".cache/r", "unpushed"), (h / "work").mkdir(), (h / "work/r").symlink_to(h / ".cache/r")), []),
-    ("unreadable dir under ~/.cache", lambda h, o: ((h / ".cache/locked").mkdir(parents=True), (h / ".cache/locked").chmod(0)), []),
-    ("unreadable dir in a work dir", lambda h, o: ((h / "work/locked").mkdir(parents=True), (h / "work/locked").chmod(0)), ["paths under the home cannot be read"]),
-    ("unpushed repo in ~/attempts", lambda h, o: plant(h / "attempts/x/work", "unpushed"), []),
-    ("unpushed repo under ~/.cache/uv", lambda h, o: plant(h / ".cache/uv/r", "unpushed"), []),
-    ("unpushed repo under ~/.cache/wt", lambda h, o: plant(h / ".cache/wt/r", "unpushed"), unpushed("./.cache/wt/r")),
-    ("dirty repo under ~/.cache/wt", lambda h, o: plant(h / ".cache/wt/d", "dirty"), ["./.cache/wt/d: uncommitted changes or an unreadable repository"]),
-    ("~/.cache/wt itself a repo", lambda h, o: plant(h / ".cache/wt", "unpushed"), unpushed("./.cache/wt")),
-    ("~/.cache/wtx, a name ~/.cache/wt prefixes", lambda h, o: plant(h / ".cache/wtx/r", "unpushed"), []),
-    ("~/.cache/wt a link to a dir holding a repo", lambda h, o: (plant(o / "r", "unpushed"), (h / ".cache").mkdir(), (h / ".cache/wt").symlink_to(o)), []),
-    ("~/.cache a link to a dir whose wt holds a repo", lambda h, o: (plant(o / "wt/r", "unpushed"), (h / ".cache").symlink_to(o)), unpushed("./.cache/wt/r")),
-    ("unreadable dir under ~/.cache/wt", lambda h, o: ((h / ".cache/wt/locked").mkdir(parents=True), (h / ".cache/wt/locked").chmod(0)), ["paths under the home cannot be read"]),
-]
-LOCKED = (".cache/locked", ".cache/wt/locked", "work/locked")
-
-
-def check_reset_scan():
-    """Runs dev-env-reset@'s guest scan, as the unit carries it, on each planted home with an instance's scratch dirs."""
-    out = nix_eval(RESET_SCAN_CASE, RESET_SCRIPT)
-    script = json.loads(out.stdout) if out.returncode == 0 else ""
-    want = {"scratch": ["attempts", ".cache"], "scratchChecked": [".cache/wt"]}
-    line = re.search(r"^\s*ok\) scratch=\((.*?)\)(?: checked=\((.*?)\))? ;;$", script, re.M)
-    lists = line and {"scratch": shlex.split(line[1]), "scratchChecked": shlex.split(line[2] or "")}
-    check(lists == want, f"dev-env-reset@ hands an instance's scan its scratch and checked paths ({line and line[0]})")
-    m = re.search(r"/bin/bash -c '(.*?)' bash \"\$\{scratch\[@\]\}\" -- \"\$\{checked\[@\]\}\"", script, re.S)
-    tools = {t: shutil.which(t) for t in ("git", "find")}
-    if not m or not lists or None in tools.values():
-        check(False, f"the reset's guest scan is found in dev-env-reset@'s script, and git and find on PATH ({bool(m)}, {tools})")
-        return
-    body = re.sub(r"/nix/store/[^/' ]+/bin/(git|find)", lambda t: tools[t[1]], m[1])
-    for shape, setup, want in SCAN_SHAPES:
-        if "unreadable" in shape and os.geteuid() == 0:
-            print(f"SKIP: {shape}: root reads a mode 000 directory")
-            continue
-        with tempfile.TemporaryDirectory() as tmp:
-            h, o = pathlib.Path(tmp, "home"), pathlib.Path(tmp, "out")
-            h.mkdir(), o.mkdir()
-            setup(h, o)
-            out = subprocess.run(["bash", "-c", body, "bash", *lists["scratch"], "--", *lists["scratchChecked"]], cwd=h, capture_output=True, text=True,
-                                 env={"PATH": os.environ["PATH"], "HOME": str(h), "GIT_CONFIG_NOSYSTEM": "1"})
-            for d in (h / p for p in LOCKED):
-                if d.exists():
-                    d.chmod(0o700)
-        got_lines = sorted(out.stdout.splitlines())
-        check(out.returncode == 0 and got_lines == sorted(want),
-              f"reset scan, {shape}: {'proceeds' if not want else 'refuses with ' + '; '.join(want)} ({got_lines}, rc {out.returncode}, {out.stderr.strip()[-200:]!r})")
-
-
 def check_nested(facts):
     managed = json.loads(facts["managed"]) if facts.get("managed") else {}
     conf = facts.get("containers", "")
@@ -1128,15 +786,6 @@ def check_no_verify():
     check(got == cases, f"the guard denies (exit 2) a push that skips the pre-push gate, and nothing else ({got})")
 
 
-# the start check run for real against marker files: the block an instance's dirs were made in must be its own
-IDCHECK_BUILD = r"""
-let
-  flake = builtins.getFlake (toString %(root)s);
-  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t.rootInGuest = true; } ]; }).config;
-in flake.nixosConfigurations.msi-ms7758.pkgs.writeText "pre" (builtins.concatStringsSep "\n" c.systemd.services."container@t".serviceConfig.ExecStartPre)
-"""
-
-
 def host_network_expr():
     return ('let b = (builtins.getFlake %s).nixosConfigurations.acer-swift; f = i: (b.extendModules { modules = [ ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce i; }) ]; }).config; '
             'g = c: map (n: c.environment.etc.${n}.source.outPath) [ "NetworkManager/NetworkManager.conf" "sysctl.d/60-nixos.conf" "modules-load.d/nixos.conf" ] ++ [ c.systemd.units."NetworkManager.service".unit.outPath ]; in [ (g (f { })) (g (f { x = { }; })) ]' % nix_string(ROOT))
@@ -1148,31 +797,6 @@ def check_host_network():
     out = run_eval(host_network_expr())
     zero, one = json.loads(out.stdout) if out.returncode == 0 else ([0], [1])
     check(zero == one, f"a runtime-host's NetworkManager.conf, sysctl, modules-load and NetworkManager.service do not depend on any environment existing ({out.stderr.strip()[-300:] or zero})")
-
-
-def check_id_check():
-    out = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "--expr", IDCHECK_BUILD % {"root": json.dumps(ROOT)}],
-                         capture_output=True, text=True)
-    pre = pathlib.Path(out.stdout.strip()).read_text() if out.returncode == 0 else ""
-    exe = next((w for w in pre.split() if w.endswith("-dev-env-id-check")), None)
-    if exe is None:
-        check(False, f"the id check is in the container's ExecStartPre ({pre or out.stderr.strip()[-300:]})")
-        return
-    base = "1885143040"
-    with tempfile.TemporaryDirectory() as t:
-        def run(marker, want):
-            d = pathlib.Path(t, f"{marker}-{want}")
-            (d / "home").mkdir(parents=True)
-            if marker is not None:
-                (d / ".id-base").write_text(marker + "\n")
-            return subprocess.run([exe, str(d), want], capture_output=True, text=True)
-        cases = {"match": run(base, base), "mismatch": run("0", base), "plain, no marker": run(None, "0"), "plain, empty marker": run("", "0"),
-                 "rootInGuest, home without marker": run(None, base), "plain on a rootInGuest home": run(base, "0")}
-    got = {k: r.returncode for k, r in cases.items()}
-    msg = all("rootInGuest was toggled on an existing environment; retire it (or declare it under a new name)" in cases[k].stderr
-              for k in ("mismatch", "rootInGuest, home without marker", "plain on a rootInGuest home"))
-    check(got == {"match": 0, "mismatch": 1, "plain, no marker": 0, "plain, empty marker": 0, "rootInGuest, home without marker": 1, "plain on a rootInGuest home": 1} and msg,
-          f"a container starts only on dirs made in its own id block, and otherwise says to retire or rename it ({got})")
 
 
 def check_scripts():
@@ -1244,7 +868,7 @@ def main():
     # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
     prefetch([stub_expr(c, w) for c, w in [
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
-        ("{ }", ACT), (RETIRED, ACT), (PAUSED_ONE, ACT), (BUSY_CASE, BUSY), ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
+        ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
         ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
         (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
@@ -1284,14 +908,12 @@ def main():
     check(got.get("mounts") == want_mounts,
           f"the state dir is bound nosuid,nodev and the per-container profiles and roots nosuid,nodev,noexec, nothing else ({got.get('mounts')})")
     base = r.get("privateUsers")
-    owners = [(u, g, n, b) for b, n, u, g in re.findall(
-        r'echo (\S+) > "\$d/(r|ok)/\.id-base\.new" && chmod 0644 "\$d/(?:r|ok)/\.id-base\.new" && mv -f "\$d/(?:r|ok)/\.id-base\.new" "\$d/(?:r|ok)/\.id-base"\n *install -d -m 0700 -o (\S+) -g (\S+) "\$d/(?:r|ok)/home"', act)]
-    checks = {n: next((c for c in got.get("pre", {}).get(n, []) if "dev-env-id-check" in c), "").split()[1:] for n in ("r", "ok")}
-    check(isinstance(base, int) and sorted(owners) == sorted([(str(base + 1000), str(base + 100), "r", str(base)), ("alice", "users", "ok", "0")])
-          and checks == {"r": ["/var/lib/dev-environments/r", str(base)], "ok": ["/var/lib/dev-environments/ok", "0"]}
-          and "chown -hR" not in act and "dev-env-shift-ids" not in act,
-          f"a rootInGuest home is made with its mapped ids and its block in .id-base, which its container start checks; a plain one with the host's and 0 ({owners}, {checks})")
-    check_id_check()
+    tmp = got.get("tmp", [])
+    state = [t for t in tmp if "/var/lib/dev-environments" in t]
+    check(isinstance(base, int) and f"d /var/lib/dev-environments/r/home 0700 {base + 1000} {base + 100} -" in tmp
+          and "d /var/lib/dev-environments/ok/home 0700 alice users -" in tmp
+          and all(t.startswith("d ") and t.endswith(" -") for t in state),
+          f"tmpfiles makes a rootInGuest home with its mapped ids and a plain one with the host's, by d lines with no age ({state})")
     allowed, trusted = got.get("allowed", []), got.get("trusted", [])
     mapped = [str(i.get("privateUsers", 0) + 1000) for i in (r, s_)]
     check(sorted(allowed) == sorted(["alice", "vu-r-1000", "vu-s-1000"] + mapped) and not any(u.startswith("vu-") or u in mapped for u in trusted),
@@ -1305,7 +927,7 @@ def main():
           f"with no rootInGuest instance allowed-users keeps its default, and the nosuid mounts stay as long as the host declares instances ({got or out.stderr.strip()[-300:]})")
     out = nix_eval(NONE_DECLARED, NO_ROOT)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("nosuid") == [], f"a host that declares no instance and no retired name gets no mount ({got or out.stderr.strip()[-300:]})")
+    check(got.get("nosuid") == [], f"a host that declares no instance gets no mount ({got or out.stderr.strip()[-300:]})")
     for case, custom in (("{ }", False), (RESOLVER_SET, True)):
         out = nix_eval(case, RESOLVER)
         got = json.loads(out.stdout) if out.returncode == 0 else {}
@@ -1334,9 +956,6 @@ def main():
             "nix_max_jobs": str(got.get("max-jobs")), "nix_cores": str(got.get("cores"))}
     have = dict(l.split("=", 1) for l in got.get("text", "").splitlines() if "=" in l)
     check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
-    check_activation()
-    check_reset_timeout()
-    check_busy_agents()
     check_bounded()
     check_paused()
     check_blocked()
@@ -1356,7 +975,6 @@ def main():
 
     out = run_eval(fleet("{ }"))
     check(out.returncode == 0 and json.loads(out.stdout) == [], f"msi-ms7758 as committed fails no assertion ({out.stdout.strip() or out.stderr.strip()[-600:]})")
-    check_reset_scan()
     out = run_eval(fleet(FLEET_INSTANCE, FLEET_FACTS))
     facts = json.loads(out.stdout) if out.returncode == 0 else {}
     check(facts.get("assertions") == [], f"msi-ms7758 with a claude instance fails no assertion ({facts.get('assertions', out.stderr.strip()[-600:])})")

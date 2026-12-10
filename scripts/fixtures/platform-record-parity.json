@@ -121,21 +121,6 @@
       },
       "line": "day=2026-11-18 result=ok verified_deliveries=18 prs_reviewed=unknown review_passes=unknown rework_rounds=unknown repeated_reviews=unknown parked=0 lead_time_hours=2.5",
       "spool": "delivery day=2026-11-18 result=ok verified_deliveries=18 prs_reviewed=unknown review_passes=unknown rework_rounds=unknown repeated_reviews=unknown parked=0 lead_time_hours=2.5\n"
-    },
-    {
-      "kind": "trash-sweep",
-      "args": [
-        "seen=3",
-        "deleted=1",
-        "bytes=4096",
-        "result=ok"
-      ],
-      "labels": {
-        "job": "platform",
-        "kind": "trash-sweep"
-      },
-      "line": "seen=3 deleted=1 bytes=4096 result=ok",
-      "spool": "trash-sweep seen=3 deleted=1 bytes=4096 result=ok\n"
     }
   ]
 }

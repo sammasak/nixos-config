@@ -662,21 +662,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
       '';
 
-  trashSweepTest =
-    gate "trash-sweep-test"
-      (with pkgs; [
-        bash
-        coreutils
-        findutils
-        gawk
-        gnugrep
-        gnused
-        util-linux
-      ])
-      ''
-        bash scripts/test-trash-sweep.sh
-      '';
-
   hmBackupsTest =
     gate "hm-backups-test"
       (with pkgs; [
@@ -1369,7 +1354,6 @@ let
     platformRecordsTest
     measurementTest
     scorecardTest
-    trashSweepTest
     hmBackupsTest
     scheduledGateTest
     dailyDeployTest
@@ -1944,8 +1928,6 @@ in
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
       task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
-    "nixos:trash-sweep-test" =
-      task "The environments' .trash sweep, its core.nix text run: a week-old entry goes, a fresh one and a live dir stay, a .trash that is a link, a file or another mount is refused; each timer run records its counts, never a name" trashSweepTest;
     "nixos:hm-backups-test" =
       task "Each host's cleanup-hm-backups script run on a fake home: a week-old *.backup goes, a fresh one stays, the unreadable podman store and other sessions' ~/.cache dirs are skipped, an unreadable dir elsewhere and an empty list of Home Manager's ~/.cache dirs still fail the unit" hmBackupsTest;
     "nixos:scheduled-gate-test" =
