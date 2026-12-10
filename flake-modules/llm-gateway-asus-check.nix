@@ -44,19 +44,15 @@ let
       unit = (host.extendModules { modules = [ module ]; }).config.systemd.services.llm-gateway;
     };
   asus = config.flake.nixosConfigurations.asus-b460m;
-  served =
-    module:
-    lib.getAttrs [
-      "maxBatch"
-      "contextLength"
-    ] (asus.extendModules { modules = [ module ]; }).config.homelab.paddock
-    // {
-      inherit (facts) fragment;
-      inherit (relations) piModels;
-    };
+  paddockOn = module: (asus.extendModules { modules = [ module ]; }).config.homelab.paddock;
+  served = module: {
+    inherit (paddockOn module) maxBatch contextLength;
+    inherit (facts) fragment;
+  };
   real = served { };
+  gatewayEdit = from: to: real // { fragment = edit from to; };
   piLocalWindow =
-    w: map (m: if m.id == "local" then m // { contextWindow = w; } else m) real.piModels;
+    w: map (m: if m.id == "local" then m // { contextWindow = w; } else m) relations.piModels;
   gateway = f: expect: {
     list = "gateway";
     got = failing (relations.gateway f);
@@ -98,25 +94,24 @@ let
     }) [ "must not require" ];
     real-serving = serving real [ ];
     asus-batch-4 = serving (served { homelab.paddock.maxBatch = 4; }) [ "max_concurrency [1] is not" ];
-    gateway-two-slots =
-      serving (real // { fragment = edit "max_concurrency = 1" "max_concurrency = 2"; })
-        [
-          "max_concurrency [2] is not"
-        ];
+    gateway-two-slots = serving (gatewayEdit "max_concurrency = 1" "max_concurrency = 2") [
+      "max_concurrency [2] is not"
+    ];
     asus-context-16384 = serving (served { homelab.paddock.contextLength = 16384; }) [
-      "context_window [32768] must be 16384"
+      "context_window [32768] is not"
       "`local` contextWindow 32768 is not"
     ];
-    gateway-context-16384 = serving (
-      real // { fragment = edit "context_window = 32768" "context_window = 16384"; }
-    ) [ "context_window [16384] must be 32768" ];
-    gateway-no-model = serving (real // { fragment = edit "[[models]]" "[[unused]]"; }) [
-      "context_window [] must be 32768"
+    gateway-context-16384 = serving (gatewayEdit "context_window = 32768" "context_window = 16384") [
+      "context_window [16384] is not"
+    ];
+    gateway-no-model = serving (gatewayEdit "[[models]]" "[[unused]]") [ "context_window [] is not" ];
+    gateway-float-batch = serving (gatewayEdit "max_concurrency = 1" "max_concurrency = 1.0") [
+      "max_concurrency [1.0] is not"
     ];
     pi-context-16384 = serving (real // { piModels = piLocalWindow 16384; }) [
       "`local` contextWindow 16384 is not"
     ];
-    pi-no-local = serving (real // { piModels = lib.filter (m: m.id != "local") real.piModels; }) [
+    pi-no-local = serving (real // { piModels = lib.filter (m: m.id != "local") relations.piModels; }) [
       "models with id local, not one"
     ];
     agreeing-batch-4 = serving (
@@ -134,7 +129,9 @@ let
     ) [ ];
   };
   failsExactly =
-    c: lib.length c.got == lib.length c.expect && lib.all (e: lib.any (lib.hasInfix e) c.got) c.expect;
+    c:
+    lib.all (e: lib.count (lib.hasInfix e) c.got == 1) c.expect
+    && lib.all (m: lib.count (e: lib.hasInfix e m) c.expect == 1) c.got;
   onCatalog = builtins.fromTOML (facts.fragment + base);
   maxBatchType = asus.options.homelab.paddock.maxBatch.type;
   tier3 = map (m: m.provider) (lib.filter (m: m.tier == 3) onCatalog.models);

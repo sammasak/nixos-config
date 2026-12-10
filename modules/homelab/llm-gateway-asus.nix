@@ -109,12 +109,12 @@ in
     in
     [
       {
-        assertion = slots == [ maxBatch ];
+        assertion = lib.all builtins.isInt slots && slots == [ maxBatch ];
         message = "${where}: asus-paddock's max_concurrency ${builtins.toJSON slots} is not ${onAsus "maxBatch" maxBatch}";
       }
       {
         assertion = windows != [ ] && lib.all (w: w == contextLength) windows;
-        message = "${where}: context_window ${builtins.toJSON windows} must be ${toString contextLength} for every model, and there must be at least one model: ${onAsus "contextLength" contextLength}";
+        message = "${where}: context_window ${builtins.toJSON windows} is not, for every model and at least one, ${onAsus "contextLength" contextLength}";
       }
       {
         assertion = lib.length locals == 1;
