@@ -190,9 +190,7 @@ in
     };
   };
 
-  # the sweep's knee (qwen2.5-coder 7b, steady load): 75.6 tok/s at 60 C and 70 % fan, against 81.5 at 270 W, 85 C, 100 %.
-  # The RTX 3070 takes 100 to 270 W. Wanted, not required, and ordered before Paddock: a failed cap leaves the host
-  # degraded but Paddock starts at the driver default. No RemainAfterExit, so each Paddock (re)start applies it again.
+  # the sweep's knee (qwen2.5-coder 7b, steady load): 75.6 tok/s at 60 C and 70 % fan, against 81.5 at 270 W, 85 C, 100 %
   systemd.services.nvidia-power-limit = {
     description = "Cap the GPU's board power before Paddock starts";
     wantedBy = [
@@ -206,8 +204,6 @@ in
     ];
     serviceConfig = {
       Type = "oneshot";
-      # a oneshot has no start timeout by default: nvidia-smi hanging on a wedged GPU would hold Paddock's start, and
-      # a switch, forever; this turns the hang into the failed-unit case above
       TimeoutStartSec = "30s";
       ExecStart = "${lib.getBin config.hardware.nvidia.package}/bin/nvidia-smi -pl 130";
     };

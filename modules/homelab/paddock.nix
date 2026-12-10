@@ -188,6 +188,10 @@ in
         message = "modules/homelab/paddock.nix: homelab.paddock.model is ${toString (lib.length models)} GGUF file(s) and modelSource ${toString (lib.length sources)}; a shard with no source would never be staged.";
       }
       {
+        assertion = config.hardware.graphics.enable;
+        message = "modules/homelab/paddock.nix: set hardware.graphics.enable = true; Paddock loads libcuda.so from /run/opengl-driver/lib, which exists only with it.";
+      }
+      {
         assertion = listener.host == host;
         message = "modules/homelab/paddock.nix: sam.fleet.listeners.paddock-asus serves ${listener.host}, not ${host}; Paddock binds where its listener is.";
       }

@@ -35,7 +35,7 @@
   "flake.nix": 7,
   "hosts/acer-swift/configuration.nix": 13,
   "hosts/acer-swift/hardware-configuration.nix": 3,
-  "hosts/asus-b460m/configuration.nix": 39,
+  "hosts/asus-b460m/configuration.nix": 35,
   "hosts/asus-b460m/hardware-configuration.nix": 3,
   "hosts/black-pi/configuration.nix": 4,
   "hosts/lenovo-21CB001PMX/configuration.nix": 33,
