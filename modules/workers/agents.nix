@@ -10,13 +10,21 @@ let
   names = map (n: "agent${toString n}") (lib.range 1 cfg.slots);
   taskDir = n: "/run/agents/${n}";
   slice = "environments-agents";
+  memoryMax = "3G";
+  runtimeMax = "2h";
 
   agentRun = pkgs.writeShellApplication {
     name = "agent-run";
-    runtimeInputs = [ pkgs.systemd ];
+    runtimeInputs = [
+      pkgs.systemd
+      pkgs.util-linux
+      pkgs.findutils
+    ];
     text = ''
       repo=''${1:?usage: agent-run REPO REV ID < prompt} rev=''${2:?} id=''${3:?}
-      [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $rev =~ ^[0-9a-f]{40}$ && $id =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$ ]] || { echo "agent-run: bad argument" >&2; exit 2; }
+      [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $repo != *..* && $rev =~ ^[0-9a-f]{40}$ && $id =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$ ]] || { echo "agent-run: bad argument" >&2; exit 2; }
+      exec 9> /run/agents/.lock
+      flock 9
       slots=(${lib.escapeShellArgs names})
       slot=
       for s in "''${slots[@]}"; do
@@ -24,16 +32,24 @@ let
       done
       [[ -n $slot ]] || { echo "agent-run: every slot is busy" >&2; exit 1; }
       dir=/run/agents/$slot
-      cat > "$dir/prompt.md"
+      rm -f "$dir/prompt.md"
+      (umask 077 && cat > "$dir/prompt.md")
       printf 'REPO=%s\nREV=%s\nID=%s\n' "$repo" "$rev" "$id" > "$dir/spec.env"
       printf '{"task":{"id":"%s"}}\n' "$id" > "$dir/manifest.json"
+      home=${dev.stateDir}/$slot/home
+      find "$home" -mindepth 1 ! -path "$home/.cache" -delete
       systemctl start "container@$slot"
       echo "$slot: journalctl -M $slot -u agent"
     '';
   };
 
   guest =
-    { config, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       home = config.users.users.${dev.user}.home;
       work = "${home}/work";
@@ -49,7 +65,12 @@ let
           "network-online.target"
         ];
         unitConfig.ConditionPathExists = "/task/spec.env";
-        environment = config.environment.variables;
+        environment = lib.filterAttrs (_: v: !lib.hasInfix "$" v) config.environment.variables // {
+          GIT_AUTHOR_NAME = config.sam.userConfig.git.userName;
+          GIT_AUTHOR_EMAIL = config.sam.userConfig.git.email;
+          GIT_COMMITTER_NAME = config.sam.userConfig.git.userName;
+          GIT_COMMITTER_EMAIL = config.sam.userConfig.git.email;
+        };
         path = [
           pkgs.git
           pkgs.gh
@@ -59,7 +80,9 @@ let
           EnvironmentFile = "/task/spec.env";
           WorkingDirectory = "-${work}";
           StandardInput = "file:/task/prompt.md";
-          RuntimeMaxSec = cfg.runtimeMax;
+          RuntimeMaxSec = runtimeMax;
+          StandardOutput = "journal+console";
+          StandardError = "journal+console";
           TimeoutStopSec = "10min";
           ExecStartPre = [
             "${pkgs.coreutils}/bin/rm -rf ${work}"
@@ -84,16 +107,6 @@ in
       type = lib.types.ints.positive;
       default = 1;
       description = "How many containers agent1..agentN are declared.";
-    };
-    memoryMax = lib.mkOption {
-      type = lib.types.str;
-      default = "3G";
-      description = "MemoryMax of the slice holding the agent containers, inside the environments slice.";
-    };
-    runtimeMax = lib.mkOption {
-      type = lib.types.str;
-      default = "2h";
-      description = "RuntimeMaxSec of a task's agent service; it is then stopped, parked and the container powers off.";
     };
   };
 
@@ -122,14 +135,18 @@ in
     });
 
     systemd = {
-      slices.${slice}.sliceConfig.MemoryMax = cfg.memoryMax;
+      slices.${slice}.sliceConfig.MemoryMax = memoryMax;
       tmpfiles.rules = [
         "d /run/agents 0755 root root -"
       ]
       ++ map (n: "d ${taskDir n} 0755 root root -") names;
       services =
         lib.genAttrs (map (n: "container@${n}") names) (_: {
-          serviceConfig.Slice = lib.mkOverride 40 "${slice}.slice";
+          serviceConfig = {
+            Slice = lib.mkOverride 40 "${slice}.slice";
+            Restart = lib.mkForce "no";
+            ExecStopPost = "${pkgs.coreutils}/bin/rm -f /run/agents/%i/spec.env";
+          };
         })
         // lib.genAttrs (map (n: "${dev.unitPrefix}-${n}") names) (_: {
           wantedBy = lib.mkForce [ ];
