@@ -78,6 +78,14 @@ let
           exit 1
         }
       '';
+      park-and-push = pkgs.writeShellScript "agent-park-and-push" ''
+        for i in 1 2 3 4 5; do
+          ${git} add -A && ${git} commit -m "agent \${ID}: parked work" && ${git} push origin HEAD:refs/heads/pool/\${ID} && exit 0
+          sleep 10
+        done
+        echo "agent: park-and-push failed after 5 attempts" >&2
+        exit 1
+      '';
       start = pkgs.writeShellScript "agent-start" ''
         [[ -e /task/check ]] || exec ${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions
         set -o pipefail
@@ -140,9 +148,7 @@ let
           ];
           ExecStart = "${start}";
           ExecStopPost = [
-            "-${git} add -A"
-            "-${git} commit -m 'agent \${ID}: parked work'"
-            "-${git} push origin HEAD:refs/heads/pool/\${ID}"
+            "${park-and-push}"
             "-+${config.systemd.package}/bin/systemctl poweroff --no-block"
           ];
         };
