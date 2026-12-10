@@ -106,7 +106,6 @@ let
     "git@github.com:"
     "ssh://git@github.com/"
   ];
-  gateway = config.sam.fleet.listeners.gateway-api;
   hostName = config.networking.hostName;
   dnsLan =
     lib.findFirst (p: p.port == 53 && p.lan && p.host != null)
@@ -256,9 +255,7 @@ let
     '';
   };
 
-  agentNames = lib.attrNames (lib.filterAttrs (_: i: i.agent != "none") dev.instances);
   restartNotice = "This environment restarted: whatever you had running here, background shells and gates included, was killed and nothing restarted it. Check what finished (git status and unpushed commits in each clone), re-run what did not, and carry on; if your task was already done, say so and stop.";
-  shutdownNotice = "This host powers off soon and is back at its next scheduled wake. Commit and push work in progress to a wip branch now and start no long gate; after the restart you are told to resume.";
 
   hook =
     w:
@@ -475,22 +472,10 @@ in
   };
 
   options.sam.workers = {
-    shutdownNotice = mkOption {
-      type = types.nullOr types.nonEmptyStr;
-      default = null;
-      example = "Mon-Fri 20:40";
-      description = "A systemd calendar time, ahead of the host's scheduled poweroff, at which every agent is told to push its work.";
-    };
     ghHostsFile = mkOption {
       type = types.nullOr types.externalPath;
       default = null;
       description = "The host user's gh `hosts.yml`, bound read-only; null when the host user has no gh login.";
-    };
-    piGatewayKey = mkOption {
-      type = types.strMatching "[A-Za-z0-9_]+";
-      default = "llm_gateway_pi_key";
-      example = "llm_gateway_pi_lane_key";
-      description = "The sops secret holding the llm-gateway project key the pi instances' calls are signed with; the host declares it.";
     };
     ntfyUrl = mkOption {
       type = types.nullOr types.str;
@@ -635,63 +620,6 @@ in
             };
           };
         };
-        llm-gateway = {
-          for = headless "pi";
-          site = _: ''
-            ${refuseOddPath}
-            @other not path_regexp ^/v1/
-            respond @other 403
-            ${upstream gateway.url "Bearer {file.${dev.paths.egress.credentials}/${cfg.piGatewayKey}}"}
-          '';
-          port = 4104;
-          secrets.${cfg.piGatewayKey} =
-            if
-              config.sops.secrets ? ${cfg.piGatewayKey}
-              && lib.elem config.networking.hostName ([ gateway.host ] ++ gateway.from)
-            then
-              config.sops.secrets.${cfg.piGatewayKey}.path
-            else
-              null;
-          missing = "sam.workers: a pi instance's calls are signed with the sops secret ${cfg.piGatewayKey} (sam.workers.piGatewayKey) and go to sam.fleet.listeners.gateway-api, which must admit this host.";
-          guest.env = {
-            PI_CODING_AGENT_DIR = "${home}/.pi/agent";
-            PI_SKIP_VERSION_CHECK = "1";
-            PI_TELEMETRY = "0";
-          };
-          guest.config.home-manager.users.${user} =
-            { lib, ... }:
-            let
-              models = pkgs.writeText "pi-models.json" (
-                builtins.toJSON {
-                  providers.homelab = import ../programs/cli/pi/homelab-provider.nix {
-                    baseUrl = "http://127.0.0.1:${toString dev.egress.llm-gateway.port}/v1";
-                    apiKey = "held-by-the-host";
-                  };
-                }
-              );
-              settings = pkgs.writeText "pi-settings.json" (
-                builtins.toJSON {
-                  defaultProvider = "homelab";
-                  defaultModel = "auto";
-                  compaction = {
-                    reserveTokens = 6144;
-                    keepRecentTokens = 8000;
-                  };
-                  modelThinkingLevels."homelab/local" = "off";
-                }
-              );
-            in
-            {
-              home.packages = [
-                pkgs.pi-coding-agent
-                pkgs.piOffload
-              ];
-              home.activation.piGateway = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-                run install -D -m 0644 ${models} "${dev.egress.llm-gateway.guest.env.PI_CODING_AGENT_DIR}/models.json"
-                run install -D -m 0644 ${settings} "${dev.egress.llm-gateway.guest.env.PI_CODING_AGENT_DIR}/settings.json"
-              '';
-            };
-        };
       }
       // {
         otlp = {
@@ -733,25 +661,6 @@ in
     ];
 
     systemd = lib.mkMerge [
-      (lib.mkIf (cfg.shutdownNotice != null && agentNames != [ ]) {
-        timers.worker-shutdown-notice = {
-          wantedBy = [ "timers.target" ];
-          timerConfig.OnCalendar = cfg.shutdownNotice;
-        };
-        services.worker-shutdown-notice = {
-          description = "Tell the environments' agents the host is about to power off";
-          environment.XDG_RUNTIME_DIR = "/run/user/${toString dev.uid}";
-          serviceConfig = {
-            Type = "oneshot";
-            User = user;
-          };
-          path = [ pkgs.herdr ];
-          enableStrictShellChecks = true;
-          script = lib.concatMapStrings (
-            n: "herdr agent prompt ${n} ${lib.escapeShellArg shutdownNotice} >/dev/null || true\n"
-          ) agentNames;
-        };
-      })
       (lib.mkIf (refsHeld != [ ]) {
         tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
         services.exec-pool-push-filter = {
