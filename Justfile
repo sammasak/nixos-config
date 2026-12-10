@@ -265,9 +265,8 @@ check-commit SHA +NAMES:
     for n in "$@"; do
       [[ $n =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad check name: $n" >&2; exit 2; }
     done
-    d=/tmp/nix-check-cache
     for n in "$@"; do
-      out=$(ssh -o BatchMode=yes -o ConnectTimeout=5 deploy@{{check-builder}} "mkdir -m 700 -p $d && [ -O $d ] && [ ! -L $d ] && XDG_CACHE_HOME=$d nix build --no-link --print-out-paths github:sammasak/nixos-config/$sha#checks.x86_64-linux.$n" 2>"$err"); s=$?
+      out=$(ssh -o BatchMode=yes -o ConnectTimeout=5 deploy@{{check-builder}} "d=/var/cache/nix-check; { [ -d \$d ] && [ -O \$d ] && [ ! -L \$d ]; } || { d=/tmp/nix-check-cache; mkdir -m 700 -p \$d && [ -O \$d ] && [ ! -L \$d ]; } && XDG_CACHE_HOME=\$d nix build --no-link --print-out-paths github:sammasak/nixos-config/$sha#checks.x86_64-linux.$n" 2>"$err"); s=$?
       if [ $s -eq 0 ]; then
         state=success; desc=$(basename "$(tail -n1 <<<"$out")")
       else
