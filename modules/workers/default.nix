@@ -379,7 +379,6 @@ in
     services.devEnvironments = {
       inherit user;
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;
-      shell = "fish";
       stateDir = "/var/lib/workers";
       guestModules = [ fleetGuest ];
       sharedLocks = workLocks;
