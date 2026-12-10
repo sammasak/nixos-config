@@ -218,7 +218,7 @@ let
         # already asked the substituters. A heavy check of no node is built only on a host whose own system has CUDA,
         # and fails the step elsewhere rather than go unbuilt. Deferrals are listed at the end, in NIXOS_QA_TIMES and as
         # deferred gate-step records. CUDA shows in the to-build derivations' inputs (cuda_cudart, nvidia-x11), not in a
-        # name: asus's CUDA Ollama is plain ollama-0.x (#502).
+        # name: a CUDA build of Ollama is plain ollama-0.x (#502).
         # args: this host, the check's name, the derivations a build would compile, their inputs, 1 if this host's system
         # has CUDA
         heavy='${gateHeavy}'
@@ -924,16 +924,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-ollama-pull-pinned.py
       '';
 
-  ollamaGpuTest =
-    gate "ollama-gpu-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        GATE_HEAVY='${gateHeavy}' PLATFORM_RECORD=${lib.getExe record} ${pkgs.python3}/bin/python scripts/test-ollama-gpu.py
-      '';
-
   ollamaCreatedTest =
     gate "ollama-created-test"
       (with pkgs; [
@@ -1331,7 +1321,6 @@ let
     bulkReaderTest
     harnessTelemetryTest
     ollamaPullPinnedTest
-    ollamaGpuTest
     ollamaCreatedTest
     piSdImageTest
     llmBenchTest
@@ -1880,8 +1869,6 @@ in
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:ollama-pull-pinned-test" =
       task "ollama-pull-pinned: a tag at its pin is left alone, a moved tag is removed again and fails the loader" ollamaPullPinnedTest;
-    "nixos:ollama-gpu-test" =
-      task "A CUDA Ollama build without hardware.graphics is rejected (it would run on the CPU)" ollamaGpuTest;
     "nixos:ollama-created-test" =
       task "homelab.ollama.createdModels: msi's loader creates factum's tag from its Modelfile after the pulls; a tag on an unpulled model or beside modelDigests fails" ollamaCreatedTest;
     "nixos:pi-sd-image-test" =

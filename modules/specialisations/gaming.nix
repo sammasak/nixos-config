@@ -30,18 +30,16 @@ in
 
       # mkForce: games get the GPU, CPU and RAM Ollama holds. The units stay startable by hand, and the default
       # boot runs them as before.
-      systemd.services =
+      systemd.services = lib.mkIf config.services.ollama.enable (
         lib.genAttrs
-          (
-            [
-              "ollama"
-              "ollama-model-loader"
-            ]
-            ++ lib.optional (config.homelab.ollama.gpuPowerLimit != null) "nvidia-power-limit"
-          )
+          [
+            "ollama"
+            "ollama-model-loader"
+          ]
           (_: {
             wantedBy = lib.mkForce [ ];
-          });
+          })
+      );
 
       programs.steam.enable = true;
       programs.gamemode.enable = true;

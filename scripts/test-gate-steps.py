@@ -31,13 +31,13 @@ def function(name):
     return textwrap.dedent(m.group(0)).replace("''${", "${")
 
 
-# the heavy pattern is defined once, as gateHeavy, and interpolated into the flake check and the gpu test's GATE_HEAVY
+# the heavy pattern is defined once, as gateHeavy, and interpolated into the flake check
 gate_heavy = re.search(r'\n *gateHeavy = "([^"]*)";\n', src)
 heavy = re.search(r"\n *heavy='\$\{gateHeavy\}'\n", src)
 if not gate_heavy or not heavy:
     sys.exit("FAIL (scripts/test-gate-steps.py): gateHeavy, or the flake check's heavy='${gateHeavy}', not found in devenv.nix")
-check("GATE_HEAVY='${gateHeavy}'" in src and "-cuda" not in src.replace(gate_heavy.group(0), ""),
-      "the heavy pattern has one definition (gateHeavy): the flake check and ollama-gpu-test's GATE_HEAVY both read it")
+check("-cuda" not in src.replace(gate_heavy.group(0), ""),
+      "the heavy pattern has one definition (gateHeavy), which the flake check reads")
 KINDS = json.dumps(json.loads((ROOT / "scripts/flake-output-kinds.json").read_text()), separators=(",", ":"))
 sam_block = re.search(r"\n *samExpected = builtins.toJSON \{\n(.*?)\n *\};\n", src, re.S)
 if not sam_block:
@@ -559,7 +559,7 @@ for kind in ("packages", "packages.x86_64-linux", "checks", "checks.x86_64-linux
               and len(lines) == 1 and "check=output-list " in lines[0],
               f"seeded: a failed listing of {kind} alone fails the step, named, with an output-list fail record ({r.returncode}, {lines}, {r.stderr[-200:]!r})")
 
-# the deferral contract a gate step outside the flake check uses (scripts/gate_defer.py; scripts/test-ollama-gpu.py):
+# the deferral contract a gate step outside the flake check uses (scripts/gate_defer.py):
 # the same owner:check line and head=/drv= record the flake check writes, which scripts/deferred-checks.py reads
 with tempfile.TemporaryDirectory() as t:
     t = pathlib.Path(t)

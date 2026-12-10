@@ -94,7 +94,7 @@ in
     ./sqlite-backup.nix
     {
       options.homelab.llmGateway.asus.enable =
-        lib.mkEnableOption "asus's Ollama as a tier-3 provider beside msi, a floor that may be off (llm-gateway-asus.toml)";
+        lib.mkEnableOption "asus's Paddock as a tier-3 provider beside msi, a floor that may be off (llm-gateway-asus.toml)";
     }
     {
       options.homelab.llmGateway.piLane.enable =
@@ -201,7 +201,6 @@ in
     base = builtins.readFile ./llm-gateway.toml;
     fragment = asusText;
     address = asusAddress;
-    inherit (config.sam.fleet.listeners.ollama-asus) port;
     paddockPort = config.sam.fleet.listeners.paddock-asus.port;
     enabledByDefault = options.homelab.llmGateway.asus.enable.default;
     unit = config.systemd.services.llm-gateway;

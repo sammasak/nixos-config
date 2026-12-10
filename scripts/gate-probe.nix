@@ -485,16 +485,6 @@ let
             }
           ]
         );
-        pinned = failing (
-          extend "asus-b460m" [
-            {
-              homelab.ollama.createdModels.stray = {
-                from = "gemma4:e2b-it-qat";
-                numCtx = 4096;
-              };
-            }
-          ]
-        );
       };
     };
 
@@ -731,71 +721,6 @@ let
         );
       };
     };
-
-    # asus's CUDA Ollama as deployed, and the seeded cases: the same host without hardware.graphics, and with
-    # graphics but no NVIDIA library in the drivers env (its gpu check as a .drv, context discarded: the seed must
-    # fail in the test, not in the probe's build)
-    ollama-gpu =
-      let
-        gpuCheck =
-          c:
-          builtins.unsafeDiscardStringContext (
-            (lib.findFirst (d: d.name == "asus-ollama-gpu-check") null c.system.checks).drvPath or ""
-          );
-      in
-      {
-        failing = {
-          asus = failing hosts.asus-b460m.config;
-          powerHigh = failing (
-            extend "asus-b460m" [ ({ lib, ... }: { homelab.ollama.gpuPowerLimit = lib.mkForce 271; }) ]
-          );
-          powerLow = failing (
-            extend "asus-b460m" [ ({ lib, ... }: { homelab.ollama.gpuPowerLimit = lib.mkForce 99; }) ]
-          );
-          ctx2k = failing (
-            extend "asus-b460m" [
-              ({ lib, ... }: { services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = lib.mkForce "2048"; })
-            ]
-          );
-          ctx64k = failing (
-            extend "asus-b460m" [
-              ({ lib, ... }: {
-                services.ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH = lib.mkForce "65536";
-              })
-            ]
-          );
-          cacheAtCap = failing (
-            extend "asus-b460m" [ ({ lib, ... }: { homelab.ollama.promptCacheMiB = lib.mkForce 8192; }) ]
-          );
-          noGraphics = failing (
-            extend "asus-b460m" [ ({ lib, ... }: { hardware.graphics.enable = lib.mkForce false; }) ]
-          );
-        };
-        powerUnit = {
-          inherit (hosts.asus-b460m.config.systemd.services.nvidia-power-limit)
-            wantedBy
-            before
-            after
-            requiredBy
-            ;
-          inherit (hosts.asus-b460m.config.systemd.services.nvidia-power-limit.serviceConfig) Type;
-          # the path only: with its context the probe would realise asus's nvidia-x11 on every gate host (#502)
-          ExecStart = builtins.unsafeDiscardStringContext hosts.asus-b460m.config.systemd.services.nvidia-power-limit.serviceConfig.ExecStart;
-          timeout =
-            hosts.asus-b460m.config.systemd.services.nvidia-power-limit.serviceConfig.TimeoutStartSec or null;
-          persistenced = hosts.asus-b460m.config.hardware.nvidia.nvidiaPersistenced;
-          remain =
-            hosts.asus-b460m.config.systemd.services.nvidia-power-limit.serviceConfig.RemainAfterExit or false;
-          ollamaRequires = hosts.asus-b460m.config.systemd.services.ollama.requires;
-          ollamaBindsTo = hosts.asus-b460m.config.systemd.services.ollama.bindsTo;
-        };
-        check = {
-          asus = gpuCheck hosts.asus-b460m.config;
-          noNvidiaLibs = gpuCheck (
-            extend "asus-b460m" [ ({ lib, ... }: { hardware.graphics.extraPackages = lib.mkForce [ ]; }) ]
-          );
-        };
-      };
 
     # acer's ak wrapper and the server unit environment it copies
     authentik = {
@@ -1149,7 +1074,6 @@ let
           grafana = blackPi.services.grafana.settings.server.http_port;
           loki = blackPi.services.loki.configuration.server.http_listen_port;
           ollama-msi = msi.services.ollama.port;
-          ollama-asus = hosts.asus-b460m.config.services.ollama.port;
           alloy-http = acer.homelab.alloy.port;
         }
         // lib.mapAttrs' (

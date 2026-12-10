@@ -2,14 +2,14 @@
 rule_files: [../llm-gateway.yaml]
 evaluation_interval: 1m
 tests:
-  # Pi's requests answered by Paddock count, msi's and asus Ollama's do not; with none, the record is 0
+  # Pi's requests answered by Paddock count, another provider's do not; with none, the record is 0
   - interval: 1h
     input_series:
       - series: 'up{job="llm-gateway"}'
         values: '1x30'
       - series: 'llm_gateway_requests_total{project="pi",model="asus-paddock/Qwen3.6-35B-A3B-UD-Q4_K_XL",outcome="ok"}'
         values: '_x24 0 2 4 6'
-      - series: 'llm_gateway_requests_total{project="pi",model="asus/qwen3.5:4b",outcome="ok"}'
+      - series: 'llm_gateway_requests_total{project="pi",model="gemini/gemini-3.6-flash",outcome="ok"}'
         values: '0+5x30'
     promql_expr_test:
       - expr: llm_gateway:paddock_requests:increase1d
