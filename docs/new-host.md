@@ -165,8 +165,8 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
       chmod 0644 public-key && mv secret-key.new secret-key
     ```
 
-  - its `sam.herdr.machines` entry and `services.devEnvironments.jumpHosts` name on lenovo: lenovo's evaluation fails while they
-    differ from the runtime hosts of `flake-modules/hosts.nix` (and on a host's removal there until they drop it);
+  - its `sam.herdr.machines` entry on lenovo: lenovo's evaluation fails while it
+    differs from the runtime hosts of `flake-modules/hosts.nix` (and on a host's removal there until it drops it);
   - the `docs/nspawn-workers.md` row (`nixos:known-hosts-test`), its pool columns "not measured yet" until
     step 7 sizes `services.devEnvironments.pool`;
 - for a host that is not always up (scheduled power-off, dual boot), `sleeps = true`
@@ -213,4 +213,4 @@ Only after that, `just deploy <name>` from lenovo, and step 7.
 ## 7. Make it a worker (second PR)
 
 `services.devEnvironments` (prefix, pool.memory) and, with a gh login, `sam.workers.ghHostsFile` (`docs/nspawn-workers.md`), and its fleet `power` window if it sleeps, which arms Wake-on-LAN (the
-role, its store-cache key and lenovo's `sam.herdr.machines` and `services.devEnvironments.jumpHosts` came with step 5).
+role, its store-cache key and lenovo's `sam.herdr.machines` came with step 5).

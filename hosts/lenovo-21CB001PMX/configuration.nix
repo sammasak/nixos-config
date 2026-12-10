@@ -66,12 +66,6 @@
       target = "asus-b460m";
     }
   ];
-  # `ssh <name>.msi` / `ssh <name>.acer` into an environment declared on that host (services.devEnvironments.prefix there).
-  services.devEnvironments.jumpHosts = {
-    acer = "acer-swift";
-    msi = "msi-ms7758";
-    asus = "asus-b460m";
-  };
   # As the always-on control plane, lenovo sends every host with a fleet power window its wake.
   sam.powerSchedule.waker.enable = true;
 

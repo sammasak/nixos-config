@@ -6,8 +6,8 @@ host's rendered firewall admits each sam.fleet listener's port from exactly its 
 the listeners and public entries do not list (an open port, an upstream openFirewall, a stray rule and a trusted
 interface each fail evaluation), black-pi's inside-names probe covers exactly the tcp names on awake hosts whose
 rendered firewall admits it, each listener's service binds its port, no tracked file names a listener or ntfy by
-its evaluated address:port instead of its inside name <name>.<zone>:<port>, lenovo's sam.herdr.machines and jump
-hosts must be the runtime hosts of flake-modules/hosts.nix: one left out, one the table no longer has, and the table
+its evaluated address:port instead of its inside name <name>.<zone>:<port>, lenovo's sam.herdr.machines
+must be the runtime hosts of flake-modules/hosts.nix: one left out and the table
 with asus-b460m removed each fail evaluation; a collector on a host without a fleet address fails too, and every host with a power window is a deploy.nodes attribute of its own name."""
 import importlib.util
 import os
@@ -237,14 +237,12 @@ check(any("naked-pi has no address in sam.fleet.hosts" in m for m in F["collecto
 runtime = ["acer-swift", "asus-b460m", "msi-ms7758"]
 check(P["windowed"] and set(P["windowed"]) <= set(P["deployNodes"]),
       f"every sam.fleet host with a power window is a deploy.nodes attribute of the same name, as deploy-approved's window lookup needs ({P['windowed']}, {P['deployNodes']})")
-check(sorted(P["machines"]) == runtime and sorted(P["jumpHosts"].values()) == runtime,
-      f"lenovo's machines and jump hosts are the runtime hosts ({P['machines']}, {P['jumpHosts']})")
+check(sorted(P["machines"]) == runtime,
+      f"lenovo's machines are the runtime hosts ({P['machines']})")
 check(any("sam.herdr.machines targets acer-swift msi-ms7758, not the runtime hosts" in m for m in F["machineForgotten"]),
       f"seeded: a runtime host left out of sam.herdr.machines fails ({F['machineForgotten']})")
-check(any("services.devEnvironments.jumpHosts names" in m and "old-host" in m for m in F["jumpHostRemoved"]),
-      f"seeded: a jump host hosts.nix does not have fails ({F['jumpHostRemoved']})")
 
-# The table itself with asus-b460m removed: lenovo still lists it, so both of its assertions fail.
+# The table itself with asus-b460m removed: lenovo still lists it, so its machines assertion fails.
 with tempfile.TemporaryDirectory() as tmp:
     for p in tracked:
         src = ROOT / p
@@ -261,8 +259,7 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(["nix", "eval", "--impure", "--json", "--expr", expr], capture_output=True, text=True, check=False,
                        env=dict(os.environ))
     out = r.stdout + r.stderr
-    check(r.returncode == 0 and "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m, not the runtime hosts" in out
-          and "services.devEnvironments.jumpHosts names" in out,
-          f"seeded: asus-b460m removed from hosts.nix fails lenovo's machines and jump-host assertions ({out[-400:]!r})")
+    check(r.returncode == 0 and "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m, not the runtime hosts" in out,
+          f"seeded: asus-b460m removed from hosts.nix fails lenovo's machines assertion ({out[-400:]!r})")
 
 finish()

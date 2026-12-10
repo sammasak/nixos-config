@@ -332,17 +332,7 @@ let
       resumeArgs = mkOption {
         type = types.listOf types.nonEmptyStr;
         default = [ ];
-        description = "Appended when resumeWhen matches.";
-      };
-      resumeWhen = mkOption {
-        type = types.nullOr (types.strMatching "[A-Za-z0-9._*-][A-Za-z0-9._/*-]*");
-        default = null;
-        description = "A glob under the guest home; a match at start means there is a session to resume.";
-      };
-      readyText = mkOption {
-        type = types.nullOr types.nonEmptyStr;
-        default = null;
-        description = "Text the agent draws once it takes input, for a session surface to wait on.";
+        description = "Appended to command on a resumed start.";
       };
     };
   };
@@ -375,11 +365,6 @@ let
         type = types.nullOr (types.strMatching "[][A-Za-z0-9._:-]+");
         default = null;
         description = "The agent's model.";
-      };
-      prompt = mkOption {
-        type = types.nullOr types.nonEmptyStr;
-        default = null;
-        description = "Sent by the session surface once the agent is ready, on a start with no session to resume.";
       };
       credentials = mkOption {
         type = types.nullOr (types.listOf types.str);
@@ -438,7 +423,6 @@ in
 {
   imports = [
     ./core/firewall.nix
-    ./core/jump-hosts.nix
   ];
 
   options.services.devEnvironments = {
@@ -448,7 +432,6 @@ in
       example = {
         fix-ci = {
           model = "sonnet";
-          prompt = "Fix the failing test and push a branch.";
         };
       };
       description = "Each runs, with a home that persists, while declared; once not, it is stopped and its home kept.";
@@ -572,8 +555,6 @@ in
               "--dangerously-skip-permissions"
             ];
             resumeArgs = lib.mkDefault [ "--continue" ];
-            resumeWhen = lib.mkDefault ".claude/projects/${lib.replaceStrings [ "/" ] [ "-" ] home}/*.jsonl";
-            readyText = lib.mkDefault "bypass permissions on";
           };
           codex.command = lib.mkDefault [
             "codex"
@@ -688,10 +669,6 @@ in
             {
               assertion = w.agent != "none" || w.model == null;
               message = "${i}.model is set but agent is \"none\".";
-            }
-            {
-              assertion = w.agent != "none" || w.prompt == null;
-              message = "${i}.prompt is set but agent is \"none\".";
             }
             {
               assertion = w.credentials == null || lib.all (n: cfg.credentials ? ${n}) w.credentials;

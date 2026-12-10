@@ -41,7 +41,7 @@ BASE = r"""
     user = "alice";
     guestModules = [ { system.stateVersion = "25.11"; } ];
     pool.memory = "8G";
-    instances.ok = { model = "sonnet"; prompt = "Fix it's \"quoted\"\nand go."; };
+    instances.ok = { model = "sonnet"; };
   };
 }
 """
@@ -63,8 +63,7 @@ OWN = ('map (a: a.message) (builtins.filter (a: !a.assertion) (builtins.concatMa
 
 # (name, module, expected message substring); each must fail an assertion
 ASSERTED = [
-    ("model without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; prompt = lib.mkForce null; }; }', 'ok.model is set but agent is "none"'),
-    ("prompt without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; model = lib.mkForce null; }; }', 'ok.prompt is set but agent is "none"'),
+    ("model without an agent", '{ services.devEnvironments.instances.ok.agent = "none"; }', 'ok.model is set but agent is "none"'),
     ("reserves above pool", "{ services.devEnvironments.instances = { a = { }; b = { }; c = { }; d = { }; }; }", "adds up to 10240M, more than pool.memory 8192M"),
     ("hash collision", "{ services.devEnvironments.instances = { eal = { }; ea1 = { }; }; }", "two names hash to one address"),
     ("host's own name", "{ networking.hostName = lib.mkForce \"ok\"; programs.ssh.knownHosts.box.hostNames = [ \"ok\" ]; }", "the name is this host's own"),
@@ -74,8 +73,6 @@ ASSERTED = [
     ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
-    ("jump to an unknown host", '{ services.devEnvironments.jumpHosts.far = "nowhere"; }', "nowhere must be pinned"),
-    ("jump prefix", '{ services.devEnvironments.jumpHosts.Far = "box"; }', "jumpHosts.Far: the prefix is"),
     ("unknown credential", '{ services.devEnvironments.instances.ok.credentials = [ "nope" ]; }', "credentials names one that"),
     ("rootInGuest on the default allowed-users", "{ services.devEnvironments.instances.ok.rootInGuest = true; }", "rootInGuest adds its guest user to nix.settings.allowed-users"),
     ("rootInGuest without a gid", '{ services.devEnvironments.instances.ok.rootInGuest = true; nix.settings.allowed-users = [ "alice" ]; users.groups.users.gid = lib.mkForce null; }',
@@ -90,7 +87,6 @@ TYPED = [
     ("unknown agent", '{ services.devEnvironments.instances.ok.agent = "gpt"; }', "is not of type `one of \"none\", \"claude\", \"codex\""),
     ("size syntax", '{ services.devEnvironments.instances.ok.memory.reserved = "6GB"; }', "instances.ok.memory.reserved' is not of type"),
     ("model charset", '{ services.devEnvironments.instances.ok.model = "a b"; }', "instances.ok.model' is not of type"),
-    ("empty prompt", '{ services.devEnvironments.instances.ok.prompt = ""; }', "instances.ok.prompt' is not of type"),
     ("zero cores", "{ services.devEnvironments.instances.ok.cpu.reserved = 0; }", "cpu.reserved' is not of type"),
     ("cidr syntax", '{ services.devEnvironments.blockedNetworks = [ "10.0.0.0" ]; }', "blockedNetworks"),
     ("state dir outside /var/lib", '{ services.devEnvironments.stateDir = "/home"; }', "stateDir' is not of type"),
@@ -163,7 +159,7 @@ in {
 # files; the assertions ride along so one evaluation serves both checks
 FLEET_FACTS = r"""
 let
-  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { prompt = builtins.fromJSON ''%(prompt)s''; }; } ]; }).config;
+  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config;
   g = c.containers.t.config;
   d = builtins.unsafeDiscardStringContext;
 in {
@@ -207,7 +203,7 @@ in {
 }
 """
 
-# the unit whose change restarts an instance: no nixpkgs bump, resize or prompt edit may change it, a model change must
+# the unit whose change restarts an instance: no nixpkgs bump or resize may change it, a model change must
 DECLARATION = r"""
 let
   unit = c: c.systemd.units."dev-env-ok.service".text;
@@ -215,7 +211,7 @@ let
   base = unit sys.config;
 in {
   storeFree = builtins.length (builtins.split "/nix/store" base) == 1;
-  live = base == with_ ({ lib, ... }: { services.devEnvironments.instances.ok = { memory.reserved = "1G"; cpu.reserved = 1; prompt = lib.mkForce "other"; }; });
+  live = base == with_ { services.devEnvironments.instances.ok = { memory.reserved = "1G"; cpu.reserved = 1; }; };
   restarts = base != with_ ({ lib, ... }: { services.devEnvironments.instances.ok.model = lib.mkForce "opus"; });
 }
 """
@@ -319,11 +315,8 @@ LIMITS = ('{ text = sys.config.containers.ok.config.environment.etc."dev-environ
           'swap = sys.config.systemd.slices.environments.sliceConfig.MemorySwapMax; inherit (sys.config.nix.settings) max-jobs cores; }')
 
 
-PROMPT = 'Use $HOME and "$(date)" and `id`, \'single\', a\\b, $$ and a trailing $'
-
-
 def fleet(case, template=FLEET, host="msi-ms7758"):
-    return template % {"root": json.dumps(ROOT), "case": case, "prompt": json.dumps(PROMPT), "host": host}
+    return template % {"root": json.dumps(ROOT), "case": case, "host": host}
 
 
 # (method, path, allowed) against the repository o/r.s; allowed requests reach the dead upstream and fail with 502, the rest are 403
@@ -921,7 +914,7 @@ def main():
     out = nix_eval("{ }", DECLARATION)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got == {"storeFree": True, "live": True, "restarts": True},
-          f"the declaration unit holds no store path, a resize or prompt edit leaves it, a model change moves it ({got or out.stderr.strip()[-300:]})")
+          f"the declaration unit holds no store path, a resize leaves it, a model change moves it ({got or out.stderr.strip()[-300:]})")
     for name, case, want in ASSERTED:
         out = nix_eval(case, OWN)
         got = json.loads(out.stdout) if out.returncode == 0 else [out.stderr.strip()[-600:]]
