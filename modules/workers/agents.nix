@@ -78,12 +78,23 @@ let
           exit 1
         }
       '';
-      park-and-push = pkgs.writeShellScript "agent-park-and-push" ''
+      park = pkgs.writeShellScript "agent-park" ''
+        ${git} add -A
+        ${git} diff --cached --quiet || ${git} commit -q -m "agent ''${ID}: parked work" || exit 1
         for i in 1 2 3 4 5; do
-          ${git} add -A && ${git} commit -m "agent \${ID}: parked work" && ${git} push origin HEAD:refs/heads/pool/\${ID} && exit 0
-          sleep 10
+          ${git} push origin HEAD:refs/heads/pool/''${ID} && exit 0
+          ((i == 5)) || sleep 10
         done
-        echo "agent: park-and-push failed after 5 attempts" >&2
+        echo "agent: push of pool/''${ID} failed after 5 attempts" >&2
+        exit 1
+      '';
+      stop = pkgs.writeShellScript "agent-stop" ''
+        if ${pkgs.util-linux}/bin/setpriv --reuid=${dev.user} --regid=${
+          config.users.users.${dev.user}.group
+        } --init-groups ${pkgs.coreutils}/bin/env HOME=${home} ${park}; then
+          exec ${config.systemd.package}/bin/systemctl poweroff --no-block
+        fi
+        ${config.systemd.package}/bin/systemctl exit 1 --no-block
         exit 1
       '';
       start = pkgs.writeShellScript "agent-start" ''
@@ -148,8 +159,7 @@ let
           ];
           ExecStart = "${start}";
           ExecStopPost = [
-            "${park-and-push}"
-            "-+${config.systemd.package}/bin/systemctl poweroff --no-block"
+            "+${stop}"
           ];
         };
       };
