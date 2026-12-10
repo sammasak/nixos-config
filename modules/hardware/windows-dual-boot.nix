@@ -15,9 +15,6 @@ let
   notEsp = lib.filter (m: (config.fileSystems.${m}.fsType or null) != "vfat") esps;
 in
 {
-  options.sam.hardware.windowsDualBoot.enable =
-    lib.mkEnableOption "GRUB on Windows' ESP with a Windows Boot Manager entry, in place of systemd-boot";
-
   config = lib.mkIf config.sam.hardware.windowsDualBoot.enable {
     assertions = [
       {

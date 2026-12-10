@@ -314,7 +314,8 @@ def glue(path: str, text: str) -> Counter:
 
 
 def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
-    """An allow line whose path is gone, whose ceiling is above the file's count or at or below its count at base."""
+    """An allow line whose path is gone, whose ceiling is above the file's count or, unless base is HEAD and the count
+    unchanged (a gate on main), at or below its count at base."""
     problems = []
     for (path, cat), ceiling in sorted(allow.items()):
         present = (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
@@ -326,7 +327,7 @@ def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
         then = glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0
         if ceiling > now:
             problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} above its count {now}, lower it")
-        if ceiling <= then:
+        if ceiling <= then and not (then == now and not staged() and run(["git", "rev-parse", "HEAD"]).strip() == base):
             problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
     return problems
 

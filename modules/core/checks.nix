@@ -22,9 +22,12 @@
           tailscale = config.services.tailscale.enable;
           tailscaleModule = config.homelab.tailscale.enable or false;
           windowsEntry = lib.hasInfix "Windows Boot Manager" config.boot.loader.grub.extraEntries;
-          windowsDualBoot = config.sam.hardware.windowsDualBoot.enable or false;
+          windowsDualBoot = config.sam.hardware.windowsDualBoot.enable;
         };
   };
+
+  options.sam.hardware.windowsDualBoot.enable =
+    lib.mkEnableOption "GRUB on Windows' ESP with a Windows Boot Manager entry, in place of systemd-boot";
 
   options.sam.checks = lib.mkOption {
     type = lib.types.attrsOf lib.types.package;
