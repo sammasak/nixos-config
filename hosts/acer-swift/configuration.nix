@@ -64,6 +64,19 @@
   sam.agents = {
     enable = true;
     slots = 1;
+    repos = map (r: "sammasak/${r}") [
+      "nixos-config"
+      "skills"
+      "alert-bridge"
+      "factum"
+      "nix-audit"
+      "llm-gateway"
+      "rf-proto"
+      "herman"
+      "devenv-platform"
+      "paddock"
+      "pi-harness"
+    ];
   };
   sam.workers = {
     ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";

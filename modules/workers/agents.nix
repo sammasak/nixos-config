@@ -48,6 +48,7 @@ let
       config,
       lib,
       pkgs,
+      devEnvironment,
       ...
     }:
     let
@@ -56,7 +57,7 @@ let
       git = "${pkgs.git}/bin/git -C ${work}";
     in
     {
-      systemd.services.agent = {
+      systemd.services.agent = lib.mkIf (lib.elem devEnvironment.name names) {
         description = "One coding task from /task, parked on a pool/<id> branch";
         wantedBy = [ "multi-user.target" ];
         wants = [ "home-manager-${dev.user}.service" ];
@@ -108,6 +109,11 @@ in
       default = 1;
       description = "How many containers agent1..agentN are declared.";
     };
+    repos = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "The GitHub repositories, OWNER/REPO, an agent fetches from and pushes its pool/<id> branch to.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -115,24 +121,16 @@ in
       agent = "none";
       headlessAgents = [ "claude" ];
       egress.github = {
-        repos = config.homelab.execPool.repos;
+        inherit (cfg) repos;
         ownRefs = "${taskDir n}/manifest.json";
       };
       rootInGuest = true;
       ownNixCache = true;
-      sessionDock = true;
       memory.reserved = "1G";
+      autoStart = false;
+      bindMounts."/task".hostPath = taskDir n;
     });
-
-    containers = lib.genAttrs names (n: {
-      autoStart = lib.mkForce false;
-      bindMounts."/task" = {
-        hostPath = taskDir n;
-        isReadOnly = true;
-        mountPoint = "/task:idmap";
-      };
-      config = guest;
-    });
+    services.devEnvironments.guestModules = [ guest ];
 
     systemd = {
       slices.${slice}.sliceConfig.MemoryMax = memoryMax;
@@ -150,7 +148,12 @@ in
         })
         // lib.genAttrs (map (n: "${dev.unitPrefix}-${n}") names) (_: {
           wantedBy = lib.mkForce [ ];
-        });
+        })
+        // lib.optionalAttrs (dev.sessionSurface != null) (
+          lib.genAttrs (map (n: "${dev.unitPrefix}-${dev.sessionSurface.name}-${n}") names) (_: {
+            enable = false;
+          })
+        );
     };
 
     environment.systemPackages = [ agentRun ];
