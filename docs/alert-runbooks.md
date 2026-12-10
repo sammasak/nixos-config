@@ -350,5 +350,5 @@ failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`)
 ## LLMGatewayFreeFloorLow
 
 Fires: every tier-2 (free floor) quota group has under 10 % of its daily allowance left, for 10 minutes. Requests fall
-to msi or get a 429 until 00:00 UTC.
+to Paddock or get a 429 until 00:00 UTC.
 First: from lenovo, `curl -s http://acer-swift:9091/status | jq .quota_groups` for which group is spent.

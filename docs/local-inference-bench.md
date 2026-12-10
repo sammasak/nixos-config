@@ -225,7 +225,7 @@ swap and pi measurements have no command on main; each record quotes the request
 - **The prompt cache.** A repeated prompt is served from the runner's cache: stress run 1 reused 20 prompts, so its TTFT
   of 0.016 s is invalid, and the bench puts a nonce first in every request for this reason. The cache's host-RAM limit
   was 8192 MiB, the whole `MemoryMax=8G`: run 2's runner was OOM-killed after 97 distinct 4K prompts (stress). #551 caps
-  it at 1024 MiB (`homelab.ollama.promptCacheMiB`, `modules/homelab/ollama-host.nix`), and run 3 plateaued at about
+  it at 1024 MiB (`homelab.ollama.promptCacheMiB`, a module since removed with Ollama, #874), and run 3 plateaued at about
   968 MiB. The g1, ctx, swap and pi rows ran before that cap.
 - **Quantization.** qwen is Q4_K_M and gemma4 is a QAT Q4_0, so rows across models compare different quants as well as
   models.

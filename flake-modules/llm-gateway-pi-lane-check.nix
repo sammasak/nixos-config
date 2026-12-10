@@ -8,11 +8,7 @@ let
     lib.replaceStrings [ "@asus@" ] [ acer.sam.fleet.hosts.asus-b460m.address ] (
       builtins.readFile ../modules/homelab/llm-gateway-asus.toml
     )
-    +
-      lib.replaceStrings
-        [ "@msi@" "@acer@" ]
-        [ acer.sam.fleet.hosts.msi-ms7758.address acer.sam.fleet.hosts.acer-swift.address ]
-        (builtins.readFile ../modules/homelab/llm-gateway.toml);
+    + builtins.readFile ../modules/homelab/llm-gateway.toml;
   on = (host.extendModules { modules = [ { homelab.llmGateway.piLane.enable = true; } ]; }).config;
   fragment = builtins.readFile ../modules/homelab/llm-gateway-pi-lane.toml;
   inherit (builtins.fromTOML (builtins.readFile ../modules/homelab/llm-gateway-pi-lane.toml))

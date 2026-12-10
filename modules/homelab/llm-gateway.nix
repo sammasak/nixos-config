@@ -1,6 +1,5 @@
 # llm-gateway as a host service. From the LAN lenovo reaches 8081, and black-pi's Prometheus and lenovo's pi-ticket
-# (/status) 9091 (sam.fleet.listeners gateway-api and gateway-admin); Caddy reaches 8081 over loopback. Any process on acer still reaches 9091 and the
-# keyless 11435 over loopback. llm-gateway.toml is the
+# (/status) 9091 (sam.fleet.listeners gateway-api and gateway-admin); Caddy reaches 8081 over loopback. Any process on acer still reaches 9091 over loopback. llm-gateway.toml is the
 # one deployed config: a model or provider change lands there. Without state.sqlite3 the unit is skipped, not failed, and a
 # database restored after the switch needs `systemd-tmpfiles --create` (the Z rule below), then
 # `systemctl start llm-gateway`.
@@ -19,14 +18,10 @@ let
   asusText = lib.replaceStrings [ "@asus@" ] [ asusAddress ] (
     builtins.readFile ./llm-gateway-asus.toml
   );
-  # the Ollama backends' addresses from sam.fleet (modules/core/fleet.nix), into llm-gateway.toml's @msi@;
-  # without asus the text is the base file's alone; with it asus goes first, since within a tier the gateway keeps file
-  # order, so its GPU model precedes msi's CPU ones
+  # without asus the text is the base file's alone
   configText =
     lib.optionalString config.homelab.llmGateway.asus.enable asusText
-    + lib.replaceStrings [ "@msi@" ] [ config.sam.fleet.hosts.msi-ms7758.address ] (
-      builtins.readFile ./llm-gateway.toml
-    )
+    + builtins.readFile ./llm-gateway.toml
     + lib.optionalString config.homelab.llmGateway.piLane.enable (
       builtins.readFile ./llm-gateway-pi-lane.toml
     );
@@ -154,7 +149,7 @@ in
         "AF_INET6"
         "AF_UNIX"
       ];
-      # an idle start peaks at 3.3 MB; OOMScoreAdjust below Ollama's 1000, since every caller goes through it
+      # an idle start peaks at 3.3 MB; OOMScoreAdjust below zero, since every caller goes through it
       MemoryMax = "256M";
       MemorySwapMax = 0;
       OOMScoreAdjust = -100;

@@ -604,15 +604,6 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
-      # Pi on lenovo and acer, and acer's gateway, call it directly
-      ollama-msi = {
-        host = "msi-ms7758";
-        port = 11434;
-        from = [
-          "lenovo-21CB001PMX"
-          "acer-swift"
-        ];
-      };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway is its one caller
       paddock-asus = {
         host = "asus-b460m";

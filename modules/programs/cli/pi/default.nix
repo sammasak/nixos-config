@@ -57,32 +57,6 @@ let
     cmp -s "$tmp" "$f" || mv "$tmp" "$f"
   '';
 
-  # router/free tier 3 (local): msi's CPU-only Ollama. Its own provider key, so the
-  # hand-written providers in models.json (e.g. `ollama` for pi-harness) are kept;
-  # only `msi-ollama` is replaced on every activation. contextWindow is the
-  # server's OLLAMA_CONTEXT_LENGTH: Ollama truncates longer prompts silently.
-  msiOllamaProvider = builtins.toJSON {
-    # msi's host Ollama, which admits the lenovo and acer hosts (sam.fleet.listeners.ollama-msi)
-    baseUrl = "http://${osConfig.sam.fleet.hosts.msi-ms7758.address}:11434/v1";
-    api = "openai-completions";
-    apiKey = "ollama";
-    models =
-      map
-        (id: {
-          inherit id;
-          contextWindow = 16384;
-          maxTokens = 4096;
-          compat = {
-            supportsDeveloperRole = false;
-            supportsReasoningEffort = false;
-          };
-        })
-        [
-          "qwen2.5-coder:7b"
-          "llama3.1:8b"
-        ];
-  };
-
   # The default (`homelab/auto`, pinned above): the llm-gateway on acer picks a free model
   # by tier and fails over. `!cat` reads the sops key per request, so it never
   # enters the store or the environment.
@@ -105,8 +79,7 @@ let
     fi
     tmp="$(mktemp "$f.XXXXXX")"
     trap 'rm -f "$tmp"' EXIT
-    ${pkgs.jq}/bin/jq --argjson p ${lib.escapeShellArg msiOllamaProvider} --argjson h ${lib.escapeShellArg homelabProvider} \
-      '.providers["msi-ollama"] = $p | .providers.homelab = $h' "$f" > "$tmp"
+    ${pkgs.jq}/bin/jq --argjson h ${lib.escapeShellArg homelabProvider} '.providers.homelab = $h' "$f" > "$tmp"
     chmod --reference="$f" "$tmp"
     cmp -s "$tmp" "$f" || mv "$tmp" "$f"
   '';

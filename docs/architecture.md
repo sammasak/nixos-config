@@ -85,7 +85,7 @@ UI, which sets its password and pairs a client by PIN, is not opened: reach it w
 `ssh -L 47990:localhost:47990 asus-b460m` and `https://localhost:47990`.
 
 MSI has the same `gaming` entry without streaming (`sam.gaming.streaming = false`): the Niri session behind the
-SDDM greeter, played at the machine, with Ollama and its model loader not started and no idle lock. Enter it at the
+SDDM greeter, played at the machine, with no idle lock. Enter it at the
 keyboard by picking "NixOS - gaming" in the GRUB menu at boot. No Sunshine unit or wrapper
 exists there (Steam's hardware support does load uinput and add its udev rules), no port is opened for it, and `sam.fleet.public` lists none for msi: the entry's assertion
 fails evaluation if a host with streaming off has lan public entries, or one with streaming on lacks Sunshine's.

@@ -1315,73 +1315,13 @@
       "description": "From llm-bench capacity runs. route=direct is Ollama itself; route=gateway goes through llm-gateway with the Pi key."
     },
     {
-      "id": 34,
-      "type": "timeseries",
-      "title": "Local backends: requests and first byte p95",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 142
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "expr": "sum by (backend, outcome) (rate(llm_gateway_ollama_requests_total[5m]))",
-          "refId": "A",
-          "legendFormat": "{{backend}} {{outcome}}"
-        },
-        {
-          "expr": "histogram_quantile(0.95, sum by (backend, le) (rate(llm_gateway_ollama_first_byte_seconds_bucket[5m])))",
-          "refId": "B",
-          "legendFormat": "first byte p95 {{backend}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "reqps"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "id": 35,
       "type": "stat",
       "title": "Sleeping worker hosts (planned off is not down)",
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
+        "w": 24,
+        "x": 0,
         "y": 142
       },
       "datasource": {

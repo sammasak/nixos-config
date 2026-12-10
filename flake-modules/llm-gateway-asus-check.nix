@@ -1,5 +1,5 @@
 # asus as acer's gateway provider: off, the deployed config is the base file's alone (the same store path); on, as
-# acer has it, its tier-3 provider (Paddock) before msi; and each wrong fact (modules/homelab/llm-gateway-asus.nix) fails its own assertion.
+# acer has it, its one tier-3 provider (Paddock); and each wrong fact (modules/homelab/llm-gateway-asus.nix) fails its own assertion.
 { config, lib, ... }:
 let
   host = config.flake.nixosConfigurations.acer-swift;
@@ -34,7 +34,6 @@ let
       lib.filter (a: !a.assertion) (import ../modules/homelab/llm-gateway-asus.nix { inherit lib; } f)
     );
   # the rendering before asus existed, byte for byte, and the same with the fragment appended: equal store paths
-  rendered = lib.replaceStrings [ "@msi@" ] [ acer.sam.fleet.hosts.msi-ms7758.address ] base;
   execStart = text: "${lib.getExe pkgs.llmGateway} ${pkgs.writeText "llm-gateway.toml" text}";
   edit =
     from: to:
@@ -78,12 +77,12 @@ let
     two-slots = "max_concurrency = 1";
     paddock-wrong-port = "asus-paddock's base_url";
     paddock-no-health-probe = "asus-paddock's base_url";
-    above-tier-3 = "tier 3, beside msi";
+    above-tier-3 = "tier 3: the local floor";
     tool-capable-unverified = "tool use is unverified";
     start-requires-asus = "must not require";
     start-probes-asus = "must not require";
   };
-  onCatalog = builtins.fromTOML (facts.fragment + rendered);
+  onCatalog = builtins.fromTOML (facts.fragment + base);
   tier3 = map (m: m.provider) (lib.filter (m: m.tier == 3) onCatalog.models);
 in
 {
@@ -93,25 +92,21 @@ in
       failing facts == [ ]
     ) "acer's own asus facts fail: ${toString (failing facts)}";
     assert lib.assertMsg (
-      off.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart rendered
+      off.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart base
     ) "llm-gateway: with asus off the deployed config moved from llm-gateway.toml's rendering";
     assert lib.assertMsg
       (
         withoutLane.systemd.services.llm-gateway.serviceConfig.ExecStart
-        == execStart (facts.fragment + rendered)
+        == execStart (facts.fragment + base)
       )
       "llm-gateway: with asus on the deployed config is not llm-gateway-asus.toml then llm-gateway.toml";
     assert lib.assertMsg (lib.all (
       a: a.assertion
     ) off.assertions) "acer with asus off fails an assertion";
     assert lib.assertMsg (
-      tier3 == [
-        "asus-paddock"
-        "msi"
-        "msi"
-      ]
+      tier3 == [ "asus-paddock" ]
       && lib.any (p: p.name == "asus-paddock" && p.max_concurrency == 1) onCatalog.providers
-    ) "llm-gateway: with asus on, tier 3 is not Paddock's model, then msi's (${toString tier3})";
+    ) "llm-gateway: with asus on, tier 3 is not Paddock's model alone (${toString tier3})";
     assert lib.assertMsg (
       lib.attrNames seeds == lib.attrNames expect
     ) "llm-gateway-asus: a seed without its expected failure";

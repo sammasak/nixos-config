@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The unit half of `just deploy`'s post-deploy check, run on the target as the deploy user (ssh … bash -s < this; no
 # root needed). Exits 1 if the system is not running (a failed unit leaves it degraded) or a unit is in a restart loop:
-# waiting to restart (auto-restart) or activating again after a restart, as ollama does with no start limit while its
-# bind address is missing (ollama-host.nix). is-system-running reads both as running. Units whose condition skipped
+# waiting to restart (auto-restart) or activating again after a restart, as a unit with no start limit does while its
+# bind address is missing. is-system-running reads both as running. Units whose condition skipped
 # them are listed, not failed: a skip is often intended. A system unit whose file or drop-in is not the deployed
 # generation's (it resolves outside the store, and is not systemd's own generated or transient unit) is a warning:
 # /etc/systemd/system is the store's, so that is a runtime edit (/run/systemd/system, `systemctl edit --runtime`) or a

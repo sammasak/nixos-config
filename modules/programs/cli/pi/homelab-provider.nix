@@ -31,9 +31,8 @@
       samplingParams.chat_template_kwargs.enable_thinking = false;
     }
   ];
-  # One request shape every tier accepts: msi Ollama 400s on `reasoning_effort`
-  # (rejected by both models, so `auto`/`local` lose the local floor) and Gemini
-  # on `store`; `system`, not `developer`. x-session-id pins tool loops to a model.
+  # One request shape every tier accepts: Gemini 400s on `store`; no
+  # `reasoning_effort`; `system`, not `developer`. x-session-id pins tool loops to a model.
   compat = {
     supportsStore = false;
     supportsReasoningEffort = false;

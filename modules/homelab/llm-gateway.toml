@@ -37,9 +37,8 @@ rpm = 60
 [projects.open-webui]
 priority = "interactive"
 rpm = 30
-# Its Ollama connection (/api below) lists the local models by their Ollama
-# names. Over /v1 it may use, and /v1/models lists, only the virtual models,
-# so chat offers no model twice and no pinned physical cloud model (intended).
+# Over /v1 it may use, and /v1/models lists, only the virtual models, so chat
+# offers no pinned physical cloud model (intended).
 models = ["auto", "best", "local"]
 
 [projects.factum]
@@ -84,33 +83,6 @@ name = "cerebras"
 kind = "openai"
 base_url = "https://api.cerebras.ai/v1"
 api_key_file = "/run/secrets/llm-gateway/cerebras-api-key"
-
-[[providers]]
-name = "msi"
-kind = "ollama"
-# msi: services.ollama on the node itself (#260), bound to its address.
-base_url = "http://@msi@:11434/v1"
-max_concurrency = 1  # one CPU-bound client saturates msi (Phase 0)
-# Both msi models answer `400 "<model>" does not support thinking` to these
-# (live 2026-10-15); store, stream_options, parallel_tool_calls and
-# max_completion_tokens are accepted (llm-gateway#3).
-drop_fields = ["reasoning_effort", "reasoning"]
-# Probed every 30s (2s timeout) so /status shows msi unreachable while it is
-# off (llm-gateway#4).
-health_url = "http://@msi@:11434/api/tags"
-
-# --- Ollama-native passthrough (/api/*) -------------------------------------
-# Replaces nginx ollama-router: first reachable backend wins; one whose
-# connection fails or that answers 502/503/504 is skipped (a failed connect
-# puts it last for 10s, like nginx max_fails). Keyed /api routes on `listen`;
-# `local_listen` (loopback only) forwards any path without a key, for
-# lenovo's ollama-portforward (PICODE_EP, factum), an SSH forward to it.
-[ollama]
-local_listen = "127.0.0.1:11435"
-backends = [
-  # msi: services.ollama on the node itself (#260), bound to its address.
-  { name = "msi", url = "http://@msi@:11434" },
-]
 
 [[models]]
 provider = "gemini"
@@ -274,24 +246,3 @@ cost_class = "trial-credit"
 enabled = false
 context_window = 131072
 notes = "card on file, auto-recharge never observed off, live limits not the trial's (2026-10-17): kept out; flip to prepaid-capped with provider billing evidence and expires = 2026-11-12 (llm-gateway#13)"
-
-[[models]]
-provider = "msi"
-id = "llama3.1:8b"
-tier = 3
-cost_class = "free"
-enabled = true
-context_window = 131072
-# false: about 4.5 tok/s on msi's CPU, so a Pi tool loop times out; tools go to asus or are refused, never here
-tool_capable = false
-notes = "Phase 0 tool run timed out with msi saturated; text-only requests"
-
-[[models]]
-provider = "msi"
-id = "qwen2.5-coder:7b-instruct-q4_K_M"
-tier = 3
-cost_class = "free"
-enabled = true
-context_window = 32768
-tool_capable = false
-notes = "emits tool calls as plain-text JSON (Ollama template); text-only requests"
