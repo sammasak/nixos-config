@@ -21,7 +21,7 @@
     {
       id = "local";
       name = "homelab local";
-      # Paddock's Qwen3.6-35B-A3B on asus (32768), as measured with Pi (sammasak/paddock asus/ssd-expert-backing, "Pi on
+      # Paddock's Qwen4-35B-A3B on asus (32768), as measured with Pi (sammasak/paddock asus/ssd-expert-backing, "Pi on
       # the pinned serve"): thinking spent most of the output and broke a compaction summary, and a longer cap only
       # lets the model deliberate. The gateway sends a self-hosted model only what fits 3/4 of its window, counting
       # characters / 4 (llm-gateway router.rs can_take); the slots compact 6144 below this.

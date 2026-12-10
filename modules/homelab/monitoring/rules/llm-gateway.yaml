@@ -5,7 +5,7 @@ groups:
     rules:
       # Every tier-2 quota group is under 10% of its daily allowance (a group
       # without a configured daily limit reports 1 until the provider says
-      # it is exhausted, then 0). Tier 3 (msi) is the only floor left.
+      # it is exhausted, then 0). Tier 3 (Paddock on asus) is the only floor left.
       - alert: LLMGatewayFreeFloorLow
         expr: |
           max(llm_gateway_quota_remaining_ratio{tier="free-floor"}) < 0.1
