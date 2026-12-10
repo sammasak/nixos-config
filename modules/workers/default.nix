@@ -255,75 +255,6 @@ let
     '';
   };
 
-  restartNotice = "This environment restarted: whatever you had running here, background shells and gates included, was killed and nothing restarted it. Check what finished (git status and unpushed commits in each clone), re-run what did not, and carry on; if your task was already done, say so and stop.";
-
-  hook =
-    w:
-    pkgs.writeShellApplication {
-      name = "worker-herdr-${w.name}";
-      runtimeInputs = [
-        pkgs.coreutils
-        pkgs.herdr
-        pkgs.jq
-        config.systemd.package
-      ];
-      text = ''
-        label=${w.name}
-        close() {
-          herdr workspace list 2>/dev/null | jq -r --arg l "$label" '.result.workspaces[]? | select(.label == $l) | .workspace_id' \
-            | while read -r id; do herdr workspace close "$id" >/dev/null || true; done
-        }
-        # at shutdown Herdr can be gone already
-        if [[ $1 == stop ]]; then close || true; exit 0; fi
-
-        n=0
-        until herdr status --json 2>/dev/null | jq -e '.server.running' >/dev/null; do
-          (( ++n < 60 )) || exit 1
-          sleep 1
-        done
-        ${w.ctl} wait
-        mode="fresh"
-        if ${w.ctl} resumable; then mode="continue"; fi
-        close
-        pane=$(herdr workspace create --label "$label" --no-focus | jq -er '.result.root_pane.pane_id')
-        herdr pane run "$pane" "${w.ctl} attach $mode" >/dev/null
-        ${lib.optionalString (w.agentDef != null) ''
-          # past this point a failure must not fail the unit, or its stop (closing the workspace) never runs
-          for _ in $(seq 180); do
-            herdr agent list 2>/dev/null | jq -e --arg p "$pane" '.result.agents[]? | select(.pane_id == $p)' >/dev/null && break
-            sleep 1
-          done
-          herdr agent rename "$pane" "$label" >/dev/null || echo "Herdr detected no ${w.agent} in $label" >&2
-          # Herdr calls the pane idle on the host's fish prompt already; the agent takes input once it draws readyText
-          if ${
-            lib.optionalString (w.agentDef.readyText != null)
-              ''herdr pane wait-output "$pane" --match ${lib.escapeShellArg w.agentDef.readyText} --source visible --timeout 180000 >/dev/null &&''
-          } \
-            herdr agent wait "$pane" --until idle --timeout 30000 >/dev/null; then
-            # an agent that only just drew its prompt box can drop the submitting Enter, leaving the text typed
-            send() {
-              herdr agent prompt "$pane" "$1" --wait --until working --until "done" --timeout 15000 >/dev/null 2>&1 \
-                || herdr agent send-keys "$pane" Enter >/dev/null || true
-            }
-            # Told once per start of the container, not per start of this unit: a retry or a restart of the surface
-            # alone leaves the guest's processes alive. The marker is written after the send, so a failed run tells again.
-            if [[ $mode == continue ]]; then
-              inv=$(systemctl show --property=InvocationID --value container@${w.name}.service)
-              if [[ -n $inv && $(cat "$XDG_RUNTIME_DIR/restart-notice-$label" 2>/dev/null) != "$inv" ]]; then
-                send ${lib.escapeShellArg restartNotice}
-                echo "$inv" > "$XDG_RUNTIME_DIR/restart-notice-$label"
-              fi
-            ${lib.optionalString (
-              w.prompt != null
-            ) ''else send "$(< ${pkgs.writeText "${w.name}-prompt" w.prompt})"''}
-            fi
-          else
-            echo "${w.agent} in $label did not reach idle; see the workspace" >&2
-          fi
-        ''}
-      '';
-    };
-
   fleetGuest =
     { devEnvironment, ... }@os:
     let
@@ -495,10 +426,6 @@ in
       sharedLocks = workLocks;
       nameservers = [ config.sam.fleet.hosts.${dnsHost}.address ];
       credentials = lib.optionalAttrs (cfg.ghHostsFile != null) { "gh-hosts.yml" = cfg.ghHostsFile; };
-      sessionSurface = {
-        name = "herdr";
-        script = hook;
-      };
       alert = lib.mkIf (cfg.ntfyUrl != null) (
         pkgs.writeShellScript "dev-env-alert" ''
           ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
@@ -712,10 +639,6 @@ in
         {
           assertion = lib.all onGithub refsHeld;
           message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
-        }
-        {
-          assertion = config.home-manager.users.${user}.systemd.user.services ? herdr;
-          message = "sam.workers: each instance's workspace lives in ${user}'s Herdr user service, which this host's Home Manager does not declare.";
         }
       ]
       ++ lib.mapAttrsToList (

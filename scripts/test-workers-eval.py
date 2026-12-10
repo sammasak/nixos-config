@@ -41,7 +41,6 @@ BASE = r"""
     user = "alice";
     guestModules = [ { system.stateVersion = "25.11"; } ];
     pool.memory = "8G";
-    sessionSurface = { name = "surface"; script = w: pkgs.writeShellScriptBin "surface-${w.name}" "true"; };
     instances.ok = { model = "sonnet"; prompt = "Fix it's \"quoted\"\nand go."; };
   };
 }
@@ -66,7 +65,6 @@ OWN = ('map (a: a.message) (builtins.filter (a: !a.assertion) (builtins.concatMa
 ASSERTED = [
     ("model without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; prompt = lib.mkForce null; }; }', 'ok.model is set but agent is "none"'),
     ("prompt without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; model = lib.mkForce null; }; }', 'ok.prompt is set but agent is "none"'),
-    ("prompt without a surface", "{ services.devEnvironments.sessionSurface = lib.mkForce null; }", "prompt needs a sessionSurface"),
     ("reserves above pool", "{ services.devEnvironments.instances = { a = { }; b = { }; c = { }; d = { }; }; }", "adds up to 10240M, more than pool.memory 8192M"),
     ("hash collision", "{ services.devEnvironments.instances = { eal = { }; ea1 = { }; }; }", "two names hash to one address"),
     ("host's own name", "{ networking.hostName = lib.mkForce \"ok\"; programs.ssh.knownHosts.box.hostNames = [ \"ok\" ]; }", "the name is this host's own"),
@@ -76,10 +74,8 @@ ASSERTED = [
     ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
-    ("no linger", "{ users.users.alice.linger = lib.mkForce false; }", "needs users.users.alice.linger = true"),
     ("jump to an unknown host", '{ services.devEnvironments.jumpHosts.far = "nowhere"; }', "nowhere must be pinned"),
     ("jump prefix", '{ services.devEnvironments.jumpHosts.Far = "box"; }', "jumpHosts.Far: the prefix is"),
-    ("guest without sshd", "{ services.devEnvironments.guestModules = [ { services.openssh.enable = lib.mkForce false; } ]; }", "a guest module disabled sshd"),
     ("unknown credential", '{ services.devEnvironments.instances.ok.credentials = [ "nope" ]; }', "credentials names one that"),
     ("rootInGuest on the default allowed-users", "{ services.devEnvironments.instances.ok.rootInGuest = true; }", "rootInGuest adds its guest user to nix.settings.allowed-users"),
     ("rootInGuest without a gid", '{ services.devEnvironments.instances.ok.rootInGuest = true; nix.settings.allowed-users = [ "alice" ]; users.groups.users.gid = lib.mkForce null; }',
@@ -170,7 +166,6 @@ let
   c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { prompt = builtins.fromJSON ''%(prompt)s''; }; } ]; }).config;
   g = c.containers.t.config;
   d = builtins.unsafeDiscardStringContext;
-  ex = c.systemd.services."worker-herdr-t".serviceConfig.ExecStart;
 in {
   assertions = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   managed = d g.environment.etc."claude-code/managed-settings.json".text;
@@ -181,10 +176,9 @@ in {
   keys = { host = c.nix.settings.trusted-public-keys; guest = g.nix.settings.trusted-public-keys; };
   nixConf = { host = d c.environment.etc."nix/nix.conf".source.text; guest = d g.environment.etc."nix/nix.conf".source.text; };
   free = { min = c.nix.settings.min-free; max = c.nix.settings.max-free; };
-  hook = builtins.readFile (builtins.appendContext (builtins.head (builtins.match "(.*) start" (d ex))) (builtins.getContext ex));
   evalCache = builtins.filter (n: builtins.match ".*/eval-cache.*" n != null) (builtins.attrNames c.containers.t.bindMounts);
   nixDrv = g.nix.package.drvPath;
-  oomAdj = { daemon = g.systemd.services.nix-daemon.serviceConfig.OOMScoreAdjust or null; sshd = g.systemd.services.sshd.serviceConfig.OOMScoreAdjust or null; };
+  oomAdj = g.systemd.services.nix-daemon.serviceConfig.OOMScoreAdjust or null;
   alert = d (builtins.readFile c.services.devEnvironments.alert);
   onFailure = { container = c.systemd.services."container@t".onFailure; egress = c.systemd.services.dev-env-egress.onFailure or null; };
   rm = map (x: { deny = x.home-manager.users.lukas.programs.claude-code.settings.permissions.deny; claude = x.home-manager.users.lukas.programs.claude-code.package.version;
@@ -286,7 +280,7 @@ GUEST = "let g = sys.config.containers.ok.config; in { inherit (g.nix) nixPath; 
 ROOT_IN_GUEST_CASE = '{ services.devEnvironments.instances = { r.rootInGuest = true; s.rootInGuest = true; }; nix.settings.allowed-users = [ "alice" ]; }'
 ROOT_IN_GUEST = ('{ allowed = sys.config.nix.settings.allowed-users; trusted = sys.config.nix.settings.trusted-users or [ ]; '
                  'mounts = builtins.mapAttrs (_: f: f.options) (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); '
-                 'act = sys.config.systemd.services.dev-environments-prepare.script; tmp = sys.config.systemd.tmpfiles.rules; ssh = sys.config.programs.ssh.extraConfig; } // ('
+                 'tmp = sys.config.systemd.tmpfiles.rules; } // ('
                  'let f = n: let c = sys.config.containers.${n}; in { inherit (c) privateUsers extraFlags; '
                  'binds = map (b: { src = b.hostPath; dst = b.mountPoint; ro = b.isReadOnly; }) (builtins.attrValues c.bindMounts); '
                  'sudoPassword = c.config.security.sudo.wheelNeedsPassword; sub = c.config.users.users.alice.subUidRanges; }; in { r = f "r"; s = f "s"; ok = f "ok"; })')
@@ -681,19 +675,8 @@ def check_blocked():
           f"without blockedNetworks there is no guard unit, so its stop deletes the table ({got or out.stderr.strip()[-300:]})")
 
 
-def check_restart_notice(facts):
-    block = facts.get("hook", "").split("[[ $mode == continue ]]; then", 1)[-1].split("\n          else", 1)[0]
-    sent, marked = block.find("send "), block.rfind("restart-notice-$label")
-    check("systemctl show --property=InvocationID --value container@t.service" in block and '!= "$inv"' in block and 0 < sent < marked,
-          f"the restart notice is sent once per start of the container and recorded after the send ({block[:400]})")
-
-
-CTL = (r'let w = builtins.head (builtins.filter (p: builtins.match ".*-ok" (p.name or "") != null) sys.config.environment.systemPackages); in { drv = w.drvPath; name = w.name; }')
-STUB_SSH = ('{ nixpkgs.overlays = [ (_: prev: { openssh = prev.writeShellScriptBin "ssh" \'\'case "$*" in *"systemctl show"*) printf "%s\\n" "$HM_STATE";; esac\'\'; }) ]; }')
-
-
 def check_hygiene(facts):
-    """Each cache and key once, a floor under the free space, a prompt kept as data, a session that needs the home setup."""
+    """Each cache and key once, a floor under the free space, builds killed before the agent."""
     for what, lan in (("subs", "http://192.168."), ("keys", "-store-1:")):
         lists = facts.get(what, {})
         check(lists and all(len(v) == len(set(v)) and sum("cache.nixos.org" in x for x in v) == 1 for v in lists.values())
@@ -705,26 +688,8 @@ def check_hygiene(facts):
           f"a guest's nix.conf gives up on a dead store cache as its host's does ({dead})")
     free = facts.get("free", {})
     check(free.get("min", 0) >= 10 * 2**30 and free.get("max", 0) > free.get("min", 0), f"a runtime host collects garbage under a free-space floor ({free})")
-    hook = facts.get("hook", "")
-    prompt_file = re.search(r'send "\$\(< (/nix/store/\S+-t-prompt)\)"', hook)
-    check(prompt_file is not None and pathlib.Path(prompt_file.group(1)).read_text() == PROMPT and "wait || true" not in hook,
-          f"the prompt reaches the session script as a file, byte for byte, and a failed wait ends the start ({prompt_file and prompt_file.group(1)})")
-    out = nix_eval(STUB_SSH, CTL)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    real = subprocess.run(["nix-store", "--realise", got.get("drv", "")], capture_output=True, text=True)
-    exe = pathlib.Path(real.stdout.split()[0]) / "bin" / got.get("name", "") if real.returncode == 0 and got else None
-    if exe is None:
-        check(False, f"the instance's control script builds with a stub ssh ({out.stderr.strip()[-300:]})")
-        return
-    for state, code, still in (("LoadState=loaded\nActiveState=active", 0, False), ("LoadState=loaded\nActiveState=failed", 2, False),
-                               ("LoadState=not-found\nActiveState=inactive", 0, False), ("LoadState=loaded\nActiveState=activating", 1, True),
-                               ("LoadState=loaded\nActiveState=inactive", 1, False)):
-        run = subprocess.run([str(exe), "wait"], capture_output=True, text=True, env={**os.environ, "HM_STATE": state, "WORKER_WAIT_TICK": "0"})
-        check(run.returncode == code and (code != 2 or "home-manager-" in run.stderr) and (("still activating" in run.stderr) == still),
-              f"wait with the home setup {state.splitlines()[-1]} exits {code}{', saying it is still activating' if still else ''} ({run.returncode}, {run.stderr.strip()[-100:]})")
-    adj = facts.get("oomAdj", {})
-    check(adj.get("daemon") == 500 and adj.get("sshd") is None,
-          f"at the pool limit a guest's builds (the nix-daemon's children) are killed before its agent sessions ({adj})")
+    adj = facts.get("oomAdj")
+    check(adj == 500, f"at the pool limit a guest's builds (the nix-daemon's children) are killed first ({adj})")
 
 
 BOUNDED = ('let u = sys.config.systemd.services."container@ok"; in { burst = u.startLimitBurst; interval = u.startLimitIntervalSec;'
@@ -869,7 +834,7 @@ def main():
     prefetch([stub_expr(c, w) for c, w in [
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
         ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
-        ("{ }", BOUNDED), (STUB_SSH, CTL), ("{ }", DECLARATION),
+        ("{ }", BOUNDED), ("{ }", DECLARATION),
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
         (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
     prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), *[fleet(c[1]) for c in USER_SECRETS],
@@ -893,15 +858,9 @@ def main():
           f"two rootInGuest instances get distinct 65536-id blocks from 0x70000000, their root tree mapped, and passwordless sudo with subordinate ids inside the block ({blocks}, {r.get('extraFlags')}, {sub})")
     binds = {b["dst"].split(":")[0]: b for b in r.get("binds", [])}
     rw = [b for b in binds.values() if not b["ro"]]
-    key = binds.get("/var/lib/host-credentials/ssh_host_ed25519_key", {})
-    check(rw and not any(":" in b["dst"] for b in rw) and all(b["dst"].endswith(":idmap") for b in binds.values() if b["ro"] and b is not key)
-          and key.get("src", "").endswith("/r/ssh_host_ed25519_key") and ":" not in key.get("dst", ":")
+    check(rw and not any(":" in b["dst"] for b in rw) and all(b["dst"].endswith(":idmap") for b in binds.values() if b["ro"])
           and binds.get("/home/alice/.cache/nix", {}).get("src", "").endswith("/r/nix-cache"),
-          f"a rootInGuest instance's writable binds and its own host key are not id-mapped, its read-only ones are, and its nix cache is its own ({sorted((b['src'], b['dst']) for b in binds.values())})")
-    act, ssh = got.get("act", ""), got.get("ssh", "")
-    check(all(f'echo "{n}.environments.box ' in act and f"HostKeyAlias {n}.environments.box" in ssh for n in ("r", "s"))
-          and "HostKeyAlias environments.box" in ssh,
-          f"each rootInGuest instance has its own host key and HostKeyAlias in known_hosts and the ssh config; the others keep the shared one")
+          f"a rootInGuest instance's writable binds are not id-mapped, its read-only ones are, and its nix cache is its own ({sorted((b['src'], b['dst']) for b in binds.values())})")
     want_mounts = {"/var/lib/dev-environments": ["bind", "nosuid", "nodev", "x-mount.mkdir"],
                    "/nix/var/nix/profiles/per-container": ["bind", "nosuid", "nodev", "x-mount.mkdir", "noexec"],
                    "/nix/var/nix/gcroots/per-container": ["bind", "nosuid", "nodev", "x-mount.mkdir", "noexec"]}
@@ -979,7 +938,6 @@ def main():
     facts = json.loads(out.stdout) if out.returncode == 0 else {}
     check(facts.get("assertions") == [], f"msi-ms7758 with a claude instance fails no assertion ({facts.get('assertions', out.stderr.strip()[-600:])})")
     check_nested(facts)
-    check_restart_notice(facts)
     check_hygiene(facts)
     check_alerts(facts)
     check_eval_cache(facts)
