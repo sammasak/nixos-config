@@ -86,7 +86,7 @@ neighbour was reclaimed to 59M.
 | Create | add `instances.<name>` on the host, deploy | 37 s deploy, guest boots in 1.9 s (6.8 s before the unused guest services went) |
 | First use of a repo | clone, `devenv shell` | closure already in the host store: 20 s (herman), 26 s (factum), of which 12 to 15 s fetching input tarballs, 5 s evaluation, 2 s small builds, no substitution; closure not yet in the host store: 88 to 92 s (about 63 downloads, 3.9 GB, plus local assembly of the Rust toolchain); fresh clone of a lock the environment has seen: 6.5 s (factum), 17.6 s (herman, msi); 0.2 to 0.6 s after that |
 | Work | `agent-run` on the host | hours to days; the home persists |
-| Host reboot or redeploy | nothing | container autostarts 6 to 7 s into userspace, the agent is back in Herdr at 14 to 15 s and resumes its conversation; home and the shared `~/.cache/nix` are intact (`devenv shell` 7 to 10 s). Whatever ran in the environment is killed and not restarted: the resumed agent is told so, once per start of the container, and re-checks its work. No agent is told before a scheduled poweroff; msi has no named agent left, its pool runner claims only work whose hold ends before the poweroff |
+| Host reboot or redeploy | nothing | container autostarts 6 to 7 s into userspace; home and the shared `~/.cache/nix` are intact (`devenv shell` 7 to 10 s). Whatever ran in the environment is killed and not restarted. No agent is told before a scheduled poweroff; msi has no named agent left, its pool runner claims only work whose hold ends before the poweroff |
 | Resize (`memory`, `cpu`) | edit the declaration, deploy | live, no restart (checked on msi: 6G to 5G and back, same container start time) |
 | Change credentials | edit the declaration, deploy | restarts that one environment, home kept |
 | Stop | remove the declaration, deploy | units stop, home kept |
@@ -157,12 +157,8 @@ profiles and gcroots stay (the gcroots refresh and `dev-environments-prepare` st
 cover it). Its address and ssh alias stay too. Its
 `memory.reserved` no longer counts toward the pool-fit assertion or the slice's
 `MemoryLow`, so the pool's memory goes to the others. Flip it back and deploy:
-the container starts and the agent is relaunched with `--continue` because the
-transcript is still there. A stop kills what the agent was doing like a reboot
-does: a tool call in flight is cut off (the transcript then ends in a tool use
-without a result) and the resumed agent is told, once per start of the container, that whatever ran in the
-environment was killed. There is no shutdown notice on a pause; send the agent
-a "push your work" message first if it holds unpushed commits. A deploy that fails and is rolled back leaves the instance it stopped down until the next successful deploy.
+the container starts. A stop kills whatever ran in the environment like a reboot
+does. There is no shutdown notice on a pause; push any unpushed commits first. A deploy that fails and is rolled back leaves the instance it stopped down until the next successful deploy.
 
 ## Permissions
 
@@ -204,10 +200,6 @@ at runtime (`nixos:workers-eval-test` holds one case per line):
 - a claude instance on a host without the `claude_oauth_token` sops secret,
   or no Herdr user service in the host's Home Manager.
 
-The generated shell is `writeShellApplication` (shellcheck at build). The
-agent's command line is a file in the store sourced by the guest's login shell,
-so no user string is quoted through ssh.
-
 ## Reach it
 
 - **Herdr, from lenovo**: `herdr --machine msi-ms7758 agent list` shows agent
@@ -235,10 +227,10 @@ Manager activates on it at every boot (collisions are kept as `*.backup`).
 | Event | Effect |
 |-------|--------|
 | Deploy that changes nothing of it | nothing restarts |
-| Fleet-wide guest change (a module, Home Manager, nixpkgs) | `reloadIfChanged`: the stock `ExecReload` switches the running guest live; the agent keeps running |
+| Fleet-wide guest change (a module, Home Manager, nixpkgs) | `reloadIfChanged`: the stock `ExecReload` switches the running guest live |
 | Change of `memory` or `cpu` | the container unit's cgroup properties change at the daemon-reload, live |
 | The guest user's manager killed (an OOM kill in the pool) | the guest's `user@` restarts it after 5 s, at most 3 starts in 10 minutes, so the next reload's user activation finds its bus; past the limit it stays failed and the reload fails (exit 4) until `systemctl -M <name> reset-failed user@<uid>` and a start |
-| Restart or host reboot | home kept; the workspace comes back and runs `claude --continue` when a transcript of `$HOME` exists, followed by a notice that its running work was killed, else a fresh `claude` |
+| Restart or host reboot | home kept; whatever ran in the environment is killed and not restarted |
 | Removed from the config, deployed | units stop, the workspace closes, the home is kept |
 | Named in `retired`, deployed | `dev-environments-prepare` (at boot and whenever its script changes, so at the deploy that retires the name, after the switch has stopped its container; one still running after 5 minutes, for example waiting on a reset's `.prepare.lock`, fails and alerts through `onFailure`) moves `/var/lib/workers/<name>` to `/var/lib/workers/.trash/` (deleted a week later) and deletes its `/nix/var/nix/{profiles,gcroots}/per-container/<name>` |
 

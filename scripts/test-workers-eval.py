@@ -135,7 +135,7 @@ let
     services.devEnvironments.instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
       gh.egress.github.repos = [ "o/r.s" ];
       gh2.egress.github.repos = [ "x/y" ];
-      plain = { };
+      plain.headlessAgents = [ "claude" ];
     });
   }) ]; }).config;
   config = flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " c.systemd.services.dev-env-egress.serviceConfig.ExecStart);
