@@ -189,7 +189,6 @@ in
         ownRefs = "${taskDir n}/manifest.json";
       };
       rootInGuest = true;
-      ownNixCache = true;
       memory.reserved = "1G";
       autoStart = false;
       bindMounts."/task".hostPath = taskDir n;
