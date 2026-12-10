@@ -76,7 +76,7 @@
     asus = "asus-b460m";
   };
   sam.herdr.coordinatorWakeup = {
-    enable = true;
+    enable = false;
     # Delegated approval (the comment every delegated gh:label act cites) and the interactive
     # Coordinator's pane, never a worker nor a handoff target.
     mayApprove = true;

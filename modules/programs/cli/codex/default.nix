@@ -10,26 +10,7 @@ let
   # a host's Codex follows nativeOtel even with Claude's telemetry off (acer, msi); an environment has no
   # nativeOtel (no relay, no secret), so its Codex follows the sam.claude.telemetry its host sets
   nativeOtel = osConfig.sam.profile.nativeOtel || osConfig.sam.claude.telemetry.enable;
-  coordinatorHost = osConfig.sam.herdr.machines != [ ];
-  coordinatorRole = "${skillsSrc}/agents/coordinator/ROLE.md";
-  coordinatorSkills =
-    let
-      lines = lib.splitString "\n" (builtins.readFile coordinatorRole);
-      afterKey = lib.drop (
-        lib.lists.findFirstIndex (l: l == "skills:") (builtins.length lines) lines + 1
-      ) lines;
-      count = lib.lists.findFirstIndex (l: !lib.hasPrefix "  - " l) (builtins.length afterKey) afterKey;
-      items = map (lib.removePrefix "  - ") (lib.take count afterKey);
-      missing = lib.filter (n: !builtins.pathExists "${skillsSrc}/skills/${n}/SKILL.md") items;
-    in
-    if items == [ ] then
-      throw "coordinator ROLE.md: no `skills:` list in the exact `  - name` form"
-    else if missing != [ ] then
-      throw "coordinator ROLE.md names skills the input lacks: ${toString missing}"
-    else
-      items;
-
-  portableSkillNames = lib.optionals coordinatorHost coordinatorSkills ++ [
+  portableSkillNames = [
     "credentials"
     "knowledge-vault"
     "nix-audit-operator"
@@ -157,12 +138,6 @@ let
     [hooks.state."${config.home.homeDirectory}/.codex/hooks.json:user_prompt_submit:0:0"]
     trusted_hash = "sha256:bb9d12c3fc8dd4e96ee194cffde4ff43bfe64b3fe37887267677231e3ee5939e"
 
-    ${lib.optionalString coordinatorHost ''
-      # Codex opens a role's config_file with O_NOFOLLOW at spawn time, so it must not be a
-      # Home Manager symlink under ~/.codex/agents; a store path is a regular file.
-      [agents.coordinator]
-      config_file = "${skillsSrc}/agents/coordinator/codex.toml"
-    ''}
     ${lib.optionalString nativeOtel ''
       [shell_environment_policy.filters]
       "OTEL_EXPORTER_OTLP_HEADERS" = "exclude"
