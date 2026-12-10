@@ -17,15 +17,15 @@ the host (`just deploy acer-swift`).
 | Option | Default | Effect |
 |--------|---------|--------|
 | `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); no instance holds a gh credential. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
-| `egress.github.ownRefs` | `null` | a host file whose `.task.id` names the task: pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>`, through `exec-pool-push-filter` |
+| `egress.github.ownRefs` | none | required with `repos`: a host file whose `.task.id` names the task: pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>`, through `exec-pool-push-filter` |
 | `headlessAgents` | `[ ]` | `claude`, `codex`, `pi`: each gets its egress route |
 | `memory.reserved` | `"2G"` | `MemoryMin`: never reclaimed for a neighbour; above it, whatever the pool has idle |
-| `rootInGuest` | `false` | its own 65536 uids (`--private-users`): guest root is an unprivileged host uid, and the user gets passwordless sudo. Only on a fresh instance |
-| `autoStart` | `true` | its container starts at boot; `false`, only when something starts `container@<name>` |
 | `bindMounts` | `{ }` | further host paths bound into the guest |
 
 `agent1` sets `headlessAgents = [ "claude" ]`, `egress.github` (the `repos` and `ownRefs` on its manifest),
-`rootInGuest`, `memory.reserved = "1G"`, `autoStart = false` and binds `/run/agents/agent1` at `/task`.
+`memory.reserved = "1G"` and binds `/run/agents/agent1` at `/task`. Every instance has its own 65536 uids
+(`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
+when something starts `container@<name>`.
 
 Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 
@@ -110,7 +110,7 @@ at runtime (`nixos:workers-eval-test` holds one case per line):
 - a host interface address in `10.233.0.0/16`; a `stateDir` outside
   `/var/lib/<name>`; `blockedNetworks` with `networking.nftables.flushRuleset`;
 - the user missing or its declared uid differing;
-- `ownRefs` without `repos`;
+- `repos` without `ownRefs`;
 - a claude instance on a host without the `claude_oauth_token` sops secret.
 
 ## Reach it
@@ -141,8 +141,7 @@ Work leaves an environment only by `git push` from inside it.
 - A nested sandbox cannot mount a full procfs in a guest (nspawn masks parts of
   `/proc`), so `modules/workers/nested-sandbox.nix` packages two wrappers that
   mount `subset=pid`: one for Claude's `sandbox.bwrapPath` and one as podman's `crun`.
-- `~/.cache/nix` is the instance's own under `rootInGuest`, else one directory per host bound
-  writable into every environment.
+- `~/.cache/nix` is the instance's own
 - `/run/work-locks` (`modules/core/work-locks.nix`) is the host's directory,
   bound read-only into every environment: `flock -o /run/work-locks/<lane>.lock`
   in a guest and on the host take the same lock, so one heavy job runs per

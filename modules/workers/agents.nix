@@ -188,9 +188,7 @@ in
         inherit (cfg) repos;
         ownRefs = "${taskDir n}/manifest.json";
       };
-      rootInGuest = true;
       memory.reserved = "1G";
-      autoStart = false;
       bindMounts."/task".hostPath = taskDir n;
     });
     services.devEnvironments.guestModules = [ guest ];

@@ -14,8 +14,7 @@ let
   user = profile.username;
   inherit (dev.paths) home;
   onGithub = i: i.egress.github.repos != [ ];
-  ownRefs = i: i.egress.github.ownRefs or null != null;
-  refsHeld = lib.filter ownRefs (lib.attrValues dev.instances);
+  refsHeld = lib.filter onGithub (lib.attrValues dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
@@ -23,37 +22,35 @@ let
   repoRegex = repos: "(?i:${lib.concatMapStringsSep "|" lib.escapeRegex repos})";
   filterRoute =
     i:
-    lib.optionalString (ownRefs i) (
-      "\n"
-      + lib.removeSuffix "\n" ''
-        @receive path_regexp (?i)git-receive-pack
-        @pulls {
-          path_regexp (?i)^/repos/${repoRegex i.egress.github.repos}/pulls/?$
-          method POST
+    "\n"
+    + lib.removeSuffix "\n" ''
+      @receive path_regexp (?i)git-receive-pack
+      @pulls {
+        path_regexp (?i)^/repos/${repoRegex i.egress.github.repos}/pulls/?$
+        method POST
+      }
+      # msi's forward would otherwise pass another repository's to acer, which holds them to its own list alone
+      @otherPulls {
+        path_regexp (?i)^/repos/[^/]+/[^/]+/pulls/?$
+        method POST
+      }
+      handle @receive {
+        reverse_proxy unix/${filterSocket} {
+          header_up X-Pool-Slot ${i.name}
+          flush_interval -1
         }
-        # msi's forward would otherwise pass another repository's to acer, which holds them to its own list alone
-        @otherPulls {
-          path_regexp (?i)^/repos/[^/]+/[^/]+/pulls/?$
-          method POST
+      }
+      handle @pulls {
+        reverse_proxy unix/${filterSocket} {
+          header_up X-Pool-Slot ${i.name}
         }
-        handle @receive {
-          reverse_proxy unix/${filterSocket} {
-            header_up X-Pool-Slot ${i.name}
-            flush_interval -1
-          }
-        }
-        handle @pulls {
-          reverse_proxy unix/${filterSocket} {
-            header_up X-Pool-Slot ${i.name}
-          }
-        }
-        handle @otherPulls {
-          respond 403
-        }
-        ${graphqlRoute i.name}
-        ${issuesRoute (repoRegex i.egress.github.repos) i.name}
-      ''
-    );
+      }
+      handle @otherPulls {
+        respond 403
+      }
+      ${graphqlRoute i.name}
+      ${issuesRoute (repoRegex i.egress.github.repos) i.name}
+    '';
   issuesPath = repos: "^/repos/${repos}/issues(/[0-9]+(/labels)?)?/?$";
   issuesRoute = repos: slot: ''
     # an issue's labels: an authorizing one is the owner's alone (nixos-config#1224), so the filter reads them
@@ -69,16 +66,11 @@ let
       respond 403
     }
     handle @issues {
-      ${
-        if slot == null then
-          "respond 403"
-        else
-          ''
-            reverse_proxy unix/${filterSocket} {
-              header_up X-Pool-Slot ${slot}
-            }
-          ''
-      }
+      ${''
+        reverse_proxy unix/${filterSocket} {
+          header_up X-Pool-Slot ${slot}
+        }
+      ''}
     }
   '';
   graphqlRoute = slot: ''
@@ -133,7 +125,7 @@ let
       }
       handle @adminRepo {
         respond 403
-      }${filterRoute i}${lib.optionalString (!ownRefs i) ("\n" + issuesRoute repos null)}
+      }${filterRoute i}
       @git {
         path_regexp ^/${repos}(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$
         method GET POST
@@ -343,13 +335,12 @@ let
           type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
           default = [ ];
           example = [ "sammasak/nixos-config" ];
-          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; non-empty, the guest holds no GitHub credential.";
+          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; non-empty, `ownRefs` is required.";
         };
         ownRefs = mkOption {
-          type = types.nullOr types.str;
-          default = null;
+          type = types.str;
           example = "/run/agents/agent1/manifest.json";
-          description = "A host file whose JSON `.task.id` names the instance's task: its git pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>` (pkgs/exec-pool-push-filter), and with no such file none. Null, a push may update any ref of a listed repository.";
+          description = "A host file whose JSON `.task.id` names the instance's task: its git pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>` (pkgs/exec-pool-push-filter), and with no such file none. Required with `repos`: an instance that has repos and no ownRefs does not evaluate.";
         };
       };
     };
@@ -584,13 +575,7 @@ in
       }
     ]
     ++ lib.optionals (dev.instances != { }) (
-      [
-        {
-          assertion = lib.all onGithub refsHeld;
-          message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
-        }
-      ]
-      ++ lib.mapAttrsToList (
+      lib.mapAttrsToList (
         n: _:
         let
           b = config.containers.${n}.bindMounts.${workLocks} or { };
@@ -600,10 +585,7 @@ in
         {
           assertion =
             (b.isReadOnly or false)
-            && lib.elem (b.mountPoint or null) [
-              workLocks
-              "${workLocks}:idmap"
-            ]
+            && (b.mountPoint or null) == "${workLocks}:idmap"
             && (made.${dir} or { }) ? d
             && lib.all (lane: (made."${dir}/${lane}.lock" or { }) ? f) [
               "heavy-work"
