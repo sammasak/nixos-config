@@ -356,7 +356,7 @@ either side is only reported.
 - **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` set `sam.trustedNixUser.enable = false`, and `core/users.nix` then fails evaluation if any `trusted-users` entry (the user, `@` one of its groups, `*`) still trusts the login user. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
 - **stateVersion**: Set to `25.11` in `core/system.nix`.
 - **Check reporting**: every session reply states the minutes of each check it ran and what any failure caught; an
-  escape gets a row in goals.md's Check tuning section and a narrow check, not a longer gate.
+  escape gets a narrow check, not a longer gate; readings go to issue #1195.
   For test-owning changes, use `python3 scripts/pool_merge_check.py --runtime-plan PATH...` with changed paths
   from the session's starting commit to its exact candidate head (including renamed/deleted paths).
   It selects the existing execution-pool or post-deploy assertion where directly owned; it runs nothing.

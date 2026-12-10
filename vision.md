@@ -1,12 +1,13 @@
 # Vision
 
-Where this homelab is going. `goals.md` holds the current goals; this file holds the direction the queue
-serves. It changes rarely, and only when the owner changes direction.
+Where this homelab is going. `goals.md` holds the current goals; this file holds the direction the goals
+serve. It changes rarely, and only when the owner changes direction.
 
 ## In one sentence
 
 A small fleet of ordinary machines, described entirely in Nix, on which AI agents do most of the engineering work
-in the towers' window by day and on one light acer session at night, while the owner sets direction and looks in when they want.
+in the towers' window by day and on one light acer session at night, while the owner sets direction and looks in
+when they want.
 
 ## Four parts
 
