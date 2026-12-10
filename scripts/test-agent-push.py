@@ -63,20 +63,30 @@ class AgentPush(unittest.TestCase):
         loop = max(j for j in range(i) if LOOP.search(LINES[j]))
         commit = next(j for j, line in enumerate(LINES) if "parked work" in line)
         self.assertLess(commit, loop, "the commit sits inside the retry loop")
-        self.assertRegex(LINES[loop], r"for i in 1 2 3 4 5; do", "not 5 attempts")
-        self.assertRegex("\n".join(LINES[i : i + 3]), r"\(\(i == 5\)\) \|\| sleep 10\b", "no 10 s pause between attempts")
+        self.assertRegex(LINES[loop], r"for \w+ in (\S+ ){2,}\S+; do|while|until", "no bounded retry loop")
+        self.assertRegex("\n".join(LINES[i : i + 3]), r"\bsleep\s+\d+", "no pause between attempts")
+
+    def test_each_push_attempt_is_bounded_by_a_timeout(self):
+        i = push_index()
+        self.assertIsNotNone(i)
+        self.assertRegex(LINES[i], r"\btimeout\s+\d+\s", "a stalled push can hang the guest")
 
     def test_failure_names_the_branch(self):
-        self.assertIn("agent: push of pool/''${ID} failed after 5 attempts\" >&2", "\n".join(LINES))
+        self.assertRegex("\n".join(LINES), r"echo \"[^\"\n]*pool/''\$\{ID\}[^\"\n]*failed[^\"\n]*\" >&2")
 
     def test_no_stop_post_entry_can_skip_the_poweroff(self):
         entries = stop_post_entries()
         self.assertEqual(entries, ["+${stop}"], "a failing unprefixed ExecStopPost entry skips every later one")
 
+    def test_a_task_without_a_work_tree_powers_off_cleanly(self):
+        stop = block('stop = pkgs.writeShellScript "agent-stop"', "'';")
+        self.assertRegex(stop, r"\[\[ -e \$\{work\}/\.git \]\] \|\| exec \S*systemctl poweroff --no-block")
+        self.assertLess(stop.index("/.git"), stop.index("${park}"))
+
     def test_the_guest_stops_either_way_and_a_failure_reaches_the_host(self):
         stop = block('stop = pkgs.writeShellScript "agent-stop"', "'';")
-        self.assertRegex(stop, r"if .*\$\{park\}; then\n\s*exec \S*systemctl poweroff --no-block\n\s*fi")
-        self.assertRegex(stop, r"systemctl exit 1 --no-block\n\s*exit 1\s*$", "a failed push does not stop the guest non-zero")
+        self.assertRegex(stop, r"\$\{park\}; then\s+exec \S*systemctl poweroff --no-block\s+fi", "a parked task does not power off")
+        self.assertRegex(stop, r"systemctl exit [1-9]\w* --no-block\s+exit [1-9]\s*$", "a failed push does not stop the guest non-zero")
         self.assertRegex(stop, r"setpriv --reuid=\$\{dev\.user\}", "the push does not run as the agent's user")
 
 

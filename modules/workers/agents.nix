@@ -82,13 +82,14 @@ let
         ${git} add -A
         ${git} diff --cached --quiet || ${git} commit -q -m "agent ''${ID}: parked work" || exit 1
         for i in 1 2 3 4 5; do
-          ${git} push origin HEAD:refs/heads/pool/''${ID} && exit 0
+          ${pkgs.coreutils}/bin/timeout 120 ${git} push origin HEAD:refs/heads/pool/''${ID} && exit 0
           ((i == 5)) || sleep 10
         done
         echo "agent: push of pool/''${ID} failed after 5 attempts" >&2
         exit 1
       '';
       stop = pkgs.writeShellScript "agent-stop" ''
+        [[ -e ${work}/.git ]] || exec ${config.systemd.package}/bin/systemctl poweroff --no-block
         if ${pkgs.util-linux}/bin/setpriv --reuid=${dev.user} --regid=${
           config.users.users.${dev.user}.group
         } --init-groups ${pkgs.coreutils}/bin/env HOME=${home} ${park}; then
