@@ -15,6 +15,7 @@
     ../../modules/homelab/llm-gateway.nix
     ../../modules/homelab/authentik.nix
     ../../modules/homelab/exec-pool.nix
+    ../../modules/workers/agents.nix
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
@@ -59,6 +60,10 @@
         }
       )
     ];
+  };
+  sam.agents = {
+    enable = true;
+    slots = 1;
   };
   sam.workers = {
     ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
