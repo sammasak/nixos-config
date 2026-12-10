@@ -82,7 +82,7 @@ let
         ${git} add -A
         ${git} diff --cached --quiet || ${git} commit -q -m "agent ''${ID}: parked work" || exit 1
         for i in 1 2 3 4 5; do
-          ${pkgs.coreutils}/bin/timeout 120 ${git} push origin HEAD:refs/heads/pool/''${ID} && exit 0
+          ${pkgs.coreutils}/bin/timeout 100 ${git} push origin HEAD:refs/heads/pool/''${ID} && exit 0
           ((i == 5)) || sleep 10
         done
         echo "agent: push of pool/''${ID} failed after 5 attempts" >&2
