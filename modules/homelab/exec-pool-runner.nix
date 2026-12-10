@@ -262,7 +262,6 @@ in
       }) window;
       tmpfiles.rules = [
         "e ${execDir} - - - 30d"
-        "x ${execDir}/*/*/native-state/body - - - -"
       ];
     };
 
