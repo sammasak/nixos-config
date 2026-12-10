@@ -430,6 +430,7 @@ let
         isReadOnly = true;
       };
     }
+    // w.bindMounts
     // lib.optionalAttrs w.sessionDock {
       "/session" = {
         hostPath = "${cfg.stateDir}/.sessions/dock/${w.name}";
@@ -675,6 +676,26 @@ let
         default = null;
         example = [ "gh-hosts.yml" ];
         description = "Which of `credentials` this instance gets; null is all of them.";
+      };
+      autoStart = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Its container starts at boot; false, only when something starts container@<name>.";
+      };
+      bindMounts = mkOption {
+        type = types.attrsOf (
+          types.submodule {
+            options = {
+              hostPath = mkOption { type = types.str; };
+              isReadOnly = mkOption {
+                type = types.bool;
+                default = true;
+              };
+            };
+          }
+        );
+        default = { };
+        description = "Further host paths bound into the guest, keyed by the guest path; a read-only one is idmapped under rootInGuest.";
       };
       paused = mkOption {
         type = types.bool;
@@ -1368,11 +1389,8 @@ in
             }
             {
               assertion =
-                lib.length (
-                  lib.filter (
-                    d: d.value ? ${w.name} && !lib.hasSuffix "/modules/workers/agents.nix" d.file
-                  ) options.containers.definitionsWithLocations
-                ) == (if w.paused then 0 else 1);
+                lib.length (lib.filter (d: d ? ${w.name}) options.containers.definitions)
+                == (if w.paused then 0 else 1);
               message = "${i}: containers.${w.name} is also declared elsewhere.";
             }
             {
@@ -1409,7 +1427,7 @@ in
           w:
           lib.nameValuePair w.name {
             ephemeral = true;
-            autoStart = true;
+            inherit (w) autoStart;
             privateNetwork = true;
             inherit (w) hostAddress;
             localAddress = w.address;
