@@ -1,12 +1,12 @@
 # Vision
 
-Where this homelab is going. `goals.md` holds the current priority queue; this file holds the direction the queue
+Where this homelab is going. `goals.md` holds the current goals; this file holds the direction the queue
 serves. It changes rarely, and only when the owner changes direction.
 
 ## In one sentence
 
 A small fleet of ordinary machines, described entirely in Nix, on which AI agents do most of the engineering work
-around the clock while the owner sets direction and looks in when they want.
+in the towers' window by day and on one light acer session at night, while the owner sets direction and looks in when they want.
 
 ## Four parts
 
@@ -56,7 +56,6 @@ around the clock while the owner sets direction and looks in when they want.
 - The owner states a goal; the queue, the agents and the deploys carry it to the running system; the metrics show
   whether it helped.
 - A session that waits a day for input costs nothing while it waits and continues where it left off.
-- The pool module and the Paddock work are things others can use.
 
 ## Horizon (not scheduled)
 
