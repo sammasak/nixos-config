@@ -1,4 +1,4 @@
-# asus as a tier-3 provider beside msi, Paddock: put before llm-gateway.toml only when
+# asus's Paddock as the tier-3 provider: put before llm-gateway.toml only when
 # homelab.llmGateway.asus.enable is set (llm-gateway.nix), so the catalog the
 # gateway reads without it is the base file alone. asus powers off every night
 # and the owner powers it off by hand (sam.fleet.hosts.asus-b460m.power): a
@@ -18,8 +18,7 @@ base_url = "http://@asus@:11540/v1"
 max_concurrency = 1
 health_url = "http://@asus@:11540/healthz"
 
-# Rendered before llm-gateway.toml, so it is first in tier 3: `local` and
-# `auto`'s floor try it before msi's CPU.
+# The one tier-3 model: `local` and `auto`'s floor.
 # Its id is the GGUF's file stem, which Paddock's /v1/models reports.
 [[models]]
 provider = "asus-paddock"

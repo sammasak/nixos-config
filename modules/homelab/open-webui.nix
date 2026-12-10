@@ -38,7 +38,6 @@ in
   sops.templates."open-webui.env" = {
     content = ''
       OPENAI_API_KEY=${config.sops.placeholder.open_webui_gateway_key}
-      OLLAMA_API_CONFIGS={"0":{"enable":true,"key":"${config.sops.placeholder.open_webui_gateway_key}"}}
       WEBUI_SECRET_KEY=${config.sops.placeholder.open_webui_secret_key}
     '';
   };
@@ -52,7 +51,7 @@ in
       SCARF_NO_ANALYTICS = "True";
       DO_NOT_TRACK = "True";
       ANONYMIZED_TELEMETRY = "False";
-      OLLAMA_BASE_URL = gateway;
+      ENABLE_OLLAMA_API = "False";
       ENABLE_OPENAI_API = "True";
       OPENAI_API_BASE_URL = "${gateway}/v1";
       # Git stays authoritative for provider wiring and auth settings.

@@ -163,7 +163,6 @@ let
     lenovo = [
       "adguard-dns"
       "host-negatives"
-      "ollama-portforward"
       "store-cache"
       "switch-safety"
       "tailscale"
@@ -912,28 +911,6 @@ let
       '';
 
   # ~/.claude.json activation
-  ollamaPullPinnedTest =
-    gate "ollama-pull-pinned-test"
-      (with pkgs; [
-        python3
-        ollama
-        curl
-        jq
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-ollama-pull-pinned.py
-      '';
-
-  ollamaCreatedTest =
-    gate "ollama-created-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-ollama-created.py
-      '';
-
   piSdImageTest =
     gate "pi-sd-image-test"
       (with pkgs; [
@@ -1320,8 +1297,6 @@ let
     claudeSettingsTest
     bulkReaderTest
     harnessTelemetryTest
-    ollamaPullPinnedTest
-    ollamaCreatedTest
     piSdImageTest
     llmBenchTest
     powerRolesTest
@@ -1867,10 +1842,6 @@ in
       task "The flake check over all systems, a deploy pair per nix process, the other checks in one nix-eval-jobs run: builds every x86 host, evaluates the Pis" flakeCheck;
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
-    "nixos:ollama-pull-pinned-test" =
-      task "ollama-pull-pinned: a tag at its pin is left alone, a moved tag is removed again and fails the loader" ollamaPullPinnedTest;
-    "nixos:ollama-created-test" =
-      task "homelab.ollama.createdModels: msi's loader creates factum's tag from its Modelfile after the pulls; a tag on an unpulled model or beside modelDigests fails" ollamaCreatedTest;
     "nixos:pi-sd-image-test" =
       task "black-pi and naked-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits; naked-pi with it off fails" piSdImageTest;
     "nixos:llm-bench-test" =

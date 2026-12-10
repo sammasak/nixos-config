@@ -42,12 +42,9 @@ Verified on the pinned 1.1.0 build:
   `defaultProvider`/`defaultModel` = `homelab`/`auto`, and `enabledModels` =
   `homelab/{auto,best,local}` plus `router/free`. A `/model` choice lasts until
   the next switch. `auth.json` and `sessions/` are never touched.
-- Merges two providers into `~/.pi/agent/models.json` on every activation (jq;
-  replaces only those keys, so hand-written providers such as `ollama` for
-  pi-harness stay): `msi-ollama` and `homelab`. A models.json that is not a
-  JSON object is left alone.
-  - `msi-ollama` points at msi's Ollama, the router/free local tier (set in
-    `msiOllamaProvider`, `modules/programs/cli/pi/default.nix`).
+- Merges one provider into `~/.pi/agent/models.json` on every activation (jq;
+  replaces only that key, so hand-written providers stay): `homelab`. A
+  models.json that is not a JSON object is left alone.
   - `homelab` (the default: `homelab/auto`, also `best`, `local`) is the
     llm-gateway, a host service on acer at `<acer>:8081` (`modules/homelab/llm-gateway.nix`, set in
     `homelabProvider`). It holds the provider
@@ -95,9 +92,6 @@ Before the recipient narrowing, revisions of `llm-cloud.yaml` were also encrypte
 acer/black-pi (and later lenovo), so treat factum's remaining keys as exposed and
 rotate them at the provider.
 
-To take over the old hand-made port-forward on lenovo before the first switch:
-`systemctl --user disable --now ollama-portforward && rm ~/.config/systemd/user/ollama-portforward.service`.
-
 ## router/free
 
 Hosts with `sam.profile.pi = true` get the `router/free` virtual model from
@@ -118,12 +112,7 @@ every Pi process shares. Each routing decision is logged with its reason in
 |---|---|---|
 | 1 best-free | `google/gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, in that order | 5 RPM and 20 RPD per model; 3.8 and 3.7 often take minutes per turn ("high demand"). Slow models sit out 10-60 min |
 | 2 free-floor | `cloudflare-workers-ai/@cf/qwen/qwen3.8-27b`, `google/gemini-3.5-flash-lite` | 10k neurons/day; Flash-Lite RPM 15 |
-| 3 local | none enabled. Provider `msi-ollama` (msi's Ollama, below) is wired in, but no msi model passed verification | no quota; msi is off outside its power window |
-
-The local provider is `msi-ollama` in `~/.pi/agent/models.json`, merged in by
-this module (sam.fleet.listeners.ollama-msi, by name `http://ollama-msi.fleet.sammasak.dev:11434/v1`, msi's host Ollama, whose
-firewall admits the lenovo and acer hosts, the gateway's included). The router probes it before each dispatch, so a powered-off msi
-fails over within seconds and is used again once it answers.
+| 3 local | none. The local model is Paddock on asus, reached as `homelab/local` through the llm-gateway | no quota; asus is off outside its power window |
 
 ```bash
 pi --model router/free        # or pick it in /model
@@ -205,6 +194,5 @@ sources: [Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platf
 | `google/gemini-3.5-flash-lite` (new no-billing project) | free tier, no billing account | free-tier RPM/RPD per project | 429; cannot bill | **eligible**, tier 2 (owner approved free-tier use 2026-10-14; free-tier prompts may be used by Google) |
 | `google/gemini-3.8-flash`, `3.7-flash`, `3.6-flash`, `3.5-flash` (same project) | free tier, no billing account | 5 RPM, 20 RPD per model (429 `quotaValue`); the day ends at midnight UTC (429 `retryDelay`) | 429 with "billing" wording, which Pi does not retry; router/free rewords it and fails over | **eligible**, tier 1. Verified 2026-10-15 with read+edit+bash: 3.8 in 37s (its first run timed out at 15 min), 3.7 in 775s (minutes per turn; a second run timed out after a correct edit+bash), 3.6 in 67s, 3.5 in 15s |
 | `google/gemini-3.1-pro-preview`, `gemini-pro-latest` | free tier | none: 429 quota on the first request | 429 | **excluded**: no free-tier allocation |
-| `msi-ollama/*` (msi's Ollama, CPU-only i7-3770K) | local, no cost | none; 7 tok/s prefill, 4 tok/s output (7B), so the first Pi turn takes 5-7 min, over Pi's default 300s idle timeout | connection refused or timeout when msi is off | **excluded** for now (2026-10-15, idle timeout raised for the test): `qwen2.5-coder:7b` and `llama3.2:3b` return tool calls as plain text; `llama3.1:8b` calls tools but failed the task twice (wrong edits, wrong answer) |
 | `google/*` with the old `~/.env` key | prepaid billing project | | 402; would bill if topped up | **excluded**; delete that key |
 | `cerebras/qwen-3.8-27b`, `gpt-oss-120b` | prepaid trial credits ($5, 30 days); auto-recharge off by default | 5 RPM, 1M TPD on the trial per docs; the key showed 450 RPM, 150K TPM on 2026-10-17 | requests fail when credits run out; the card is only charged when credits are bought or auto-recharge is enabled | verified (logic 3/3 each); **not routed**: a card is on file and auto-recharge was never observed off, so the llm-gateway keeps it `trial-credit` (2026-10-17, llm-gateway#13) |

@@ -5,7 +5,6 @@
     ../../modules/hardware/video/intel.nix
     ../../modules/hardware/windows-dual-boot.nix
     ../../modules/homelab/journal-collector.nix
-    ../../modules/homelab/ollama-host.nix
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
@@ -15,7 +14,7 @@
 
   boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 
-  # Picked in the boot menu to play at the machine; the default boot stays the headless worker and inference host.
+  # Picked in the boot menu to play at the machine; the default boot stays the headless worker.
   specialisation.gaming.configuration = {
     imports = [ ../../modules/specialisations/gaming.nix ];
     sam.gaming.streaming = false;
@@ -42,27 +41,4 @@
       ".cache/wt"
     ];
   };
-
-  # The llm-gateway's bigger tier, off with msi at 21:00 (the gateway falls back to acer).
-  services.ollama = {
-    enable = true;
-    inherit (config.sam.fleet.listeners.ollama-msi) port;
-    # The tags (five pulled, factum's created): the gateway's /api fails over on a failed connect, not a 404.
-    # qwen2.5-coder:7b is the instruct tag's alias (same blob), Pi's name for it; qwen2.5-coder:3b is pi-harness's.
-    loadModels = [
-      "llama3.1:8b"
-      "llama3.2:3b"
-      "qwen2.5-coder:7b-instruct-q4_K_M"
-      "qwen2.5-coder:7b"
-      "qwen2.5-coder:3b"
-    ];
-    environmentVariables.OLLAMA_CONTEXT_LENGTH = "16384";
-  };
-  # factum's worker tag: its repair loop needs 8192 (sammasak/factum dev/ollama/Modelfile.factum-qwen2.5-coder-7b).
-  homelab.ollama.createdModels."factum-qwen2.5-coder-7b:q4_K_M-ctx8192" = {
-    from = "qwen2.5-coder:7b-instruct-q4_K_M";
-    numCtx = 8192;
-  };
-  # llama3.1:8b (4.9G) and a 16K q8_0 KV cache (about 0.9G), fit in 8G
-  systemd.services.ollama.serviceConfig.MemoryMax = "8G";
 }

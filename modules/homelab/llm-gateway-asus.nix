@@ -64,7 +64,7 @@ in
   {
     assertion =
       models != [ ] && lib.all (m: m.provider or null == "asus-paddock" && m.tier or null == 3) models;
-    message = "${where}: its models are asus's and tier 3, beside msi: the local floor, below every free cloud tier.";
+    message = "${where}: its models are asus's and tier 3: the local floor, below every free cloud tier.";
   }
   {
     assertion =

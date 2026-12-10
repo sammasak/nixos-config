@@ -470,24 +470,6 @@ let
       );
     };
 
-    ollama-created = {
-      script = msi.systemd.services.ollama-model-loader.script;
-      created = msi.homelab.ollama.createdModels;
-      failing = {
-        msi = failing msi;
-        notLoaded = failing (
-          extend "msi-ms7758" [
-            {
-              homelab.ollama.createdModels.stray = {
-                from = "llama3.1:70b";
-                numCtx = 4096;
-              };
-            }
-          ]
-        );
-      };
-    };
-
     power-roles = {
       hosts = lib.mapAttrs (
         _:
@@ -1073,7 +1055,6 @@ let
           prometheus = blackPi.services.prometheus.port;
           grafana = blackPi.services.grafana.settings.server.http_port;
           loki = blackPi.services.loki.configuration.server.http_listen_port;
-          ollama-msi = msi.services.ollama.port;
           alloy-http = acer.homelab.alloy.port;
         }
         // lib.mapAttrs' (

@@ -17,9 +17,9 @@ groups:
           summary: "LLM gateway free floor is below 10% for the day"
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#llmgatewayfreefloorlow"
           query: 'llm_gateway_quota_remaining_ratio{tier="free-floor"}'
-          description: "Every tier-2 (free floor) quota group has less than 10% of its daily free allowance left (best: {{ $value | humanizePercentage }}); it resets at 00:00 UTC. Requests fall to msi or get 429s. From lenovo, curl -s http://acer-swift:9091/status | jq .quota_groups names the spent group; https://grafana.sammasak.dev/d/llm-gateway shows the day."
+          description: "Every tier-2 (free floor) quota group has less than 10% of its daily free allowance left (best: {{ $value | humanizePercentage }}); it resets at 00:00 UTC. Requests fall to Paddock or get 429s. From lenovo, curl -s http://acer-swift:9091/status | jq .quota_groups names the spent group; https://grafana.sammasak.dev/d/llm-gateway shows the day."
 
-      # The gateway is the only path to every cloud model and to Ollama for
+      # The gateway is the only path to every cloud model and to Paddock for
       # keyed clients (Pi, Open WebUI, factum).
       - alert: LLMGatewayDown
         expr: |

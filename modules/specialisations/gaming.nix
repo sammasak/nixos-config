@@ -28,19 +28,6 @@ in
       # mkForce: the desktop's idle lock would interrupt a game, or end a stream at a password prompt nobody can type into
       home-manager.users.${config.sam.profile.username}.services.hypridle.enable = lib.mkForce false;
 
-      # mkForce: games get the GPU, CPU and RAM Ollama holds. The units stay startable by hand, and the default
-      # boot runs them as before.
-      systemd.services = lib.mkIf config.services.ollama.enable (
-        lib.genAttrs
-          [
-            "ollama"
-            "ollama-model-loader"
-          ]
-          (_: {
-            wantedBy = lib.mkForce [ ];
-          })
-      );
-
       programs.steam.enable = true;
       programs.gamemode.enable = true;
 

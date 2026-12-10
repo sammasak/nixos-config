@@ -22,7 +22,6 @@
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/daily-deploy.nix
-    ./ollama-portforward-check.nix
     ./switch-safety-check.nix
   ];
 
@@ -129,20 +128,6 @@
     floors = {
       "adguardhome.service" = "256M";
       "sshd.service" = "64M";
-    };
-  };
-
-  # pi-harness PICODE_EP and factum FACTS_OLLAMA_EP default to localhost:8080. The
-  # llm-gateway serves keyless Ollama only on acer's loopback, so only this reaches it.
-  # BatchMode: the unit has no agent, so lukas's key must be usable without one.
-  systemd.user.services.ollama-portforward = {
-    description = "Forward the llm-gateway keyless Ollama passthrough on acer to localhost:8080";
-    wantedBy = [ "default.target" ];
-    unitConfig.ConditionUser = config.sam.profile.username;
-    serviceConfig = {
-      ExecStart = "${pkgs.openssh}/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L 127.0.0.1:8080:127.0.0.1:11435 ${config.sam.fleet.hosts.acer-swift.address}";
-      Restart = "always";
-      RestartSec = 5;
     };
   };
 
