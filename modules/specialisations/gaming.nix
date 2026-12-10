@@ -51,8 +51,6 @@ in
       systemd.timers = lib.mkIf config.sam.powerSchedule.poweroff.enable {
         "${lib.head (lib.splitString "-" host)}-scheduled-shutdown".enable = lib.mkForce false;
       };
-      # it would announce that poweroff
-      sam.workers.shutdownNotice = lib.mkForce null;
 
       assertions = [
         {

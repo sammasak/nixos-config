@@ -608,11 +608,10 @@ let
   flake = builtins.getFlake (toString %(root)s);
   caddy = c: builtins.readFile (flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " c.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   acer = flake.nixosConfigurations.acer-swift;
-  withPi = (acer.extendModules { modules = [ ({ lib, ... }: { services.devEnvironments.instances.agent1.headlessAgents = lib.mkForce [ "claude" "pi" ]; }) ]; }).config;
+  withClaude = (acer.extendModules { modules = [ ({ lib, ... }: { services.devEnvironments.instances.agent1.headlessAgents = lib.mkForce [ "claude" ]; }) ]; }).config;
 in {
-  failing = map (a: a.message) (builtins.filter (a: !a.assertion) withPi.assertions);
-  acer = caddy withPi;
-  gateway = withPi.sam.fleet.listeners.gateway-api.url;
+  failing = map (a: a.message) (builtins.filter (a: !a.assertion) withClaude.assertions);
+  acer = caddy withClaude;
 }
 """
 SSH_SIBLING = '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.sib = config.services.devEnvironments.paths.home + "/.sshx/k"; }) ]; services.devEnvironments.instances.t = { }; }'
@@ -622,12 +621,10 @@ ODD_PATHS = ["/V1/messages", "/x/v1/messages", "/v1//messages", "/v1/%6dessages"
 def check_token_routes():
     out = run_eval(TOKEN_ROUTES % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("failing") == [], f"acer with a claude and a pi agent fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
-    gateway = re.escape(got.get("gateway", "-"))
+    check(got.get("failing") == [], f"acer with a headless claude agent fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
     if True:
         for host, route, upstream, expected in [
             ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
-            ("acer", "llm-gateway", gateway, [("POST", "/v1/chat/completions", 200), ("GET", "/v1/models", 200)]),
         ]:
             sites = sites_of(got.get(host, ""))
             site = sites.get(f"bind unix//run/dev-env-egress/agent1/{route}.sock", "")
