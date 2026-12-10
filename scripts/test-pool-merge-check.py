@@ -119,8 +119,6 @@ for path in ("docs/ollama.md", "hosts/acer-swift/configuration.nix", "modules/ho
 check(set(pmc.PROBE_SECTIONS) == {"scripts/test-ollama-gpu.py"} and all(
       f'gate_probe.section("{sec}")' in (HERE.parent / t).read_text() for t, sec in pmc.PROBE_SECTIONS.items()),
       f"each probe check names the section its test reads ({pmc.PROBE_SECTIONS})")
-check(not any(k == "probe" and "quota" in t for k, t in got("modules/homelab/exec-pool-quota.nix")),
-      "the quota-policy module selects no probe test: its check is a sam.checks of acer")
 heavy_re = pmc.gate_heavy(HERE.parent) or "^$"
 check(re.search(heavy_re, "/nix/store/x-cuda_cudart-12.8") is not None and re.search(heavy_re, "/nix/store/x-python3-3.13") is None,
       f"GATE_HEAVY is devenv.nix's gateHeavy ({heavy_re})")

@@ -148,7 +148,6 @@ let
   samExpected = builtins.toJSON {
     acer-swift = [
       "edge-inside-names"
-      "exec-pool-quota"
       "host-negatives"
       "store-cache"
     ];

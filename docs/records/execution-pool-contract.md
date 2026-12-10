@@ -558,51 +558,9 @@ wrapper above (`start`, `send`, `submit`, `wait`, `status`, `result`).
 
 ## Quota admission
 
-`homelab.execPool.quota` installs one typed policy on the queue host through
-`exec-pool-quota-policy.service`, after schema migration. It is disabled by default. An enabled policy requires
-an explicit shared-account assignment, a qualified agent/model route, a fresh confirmed budget, and room under
-the account, class, task, turn and round limits. Unknown risk uses the high-risk limits; a route qualified only
-through low risk cannot run it. The default reserve is 1500 basis points (15%). There is no automatic fallback.
-
-`exec-pool submit` and `start` accept `--quota-file FILE` alongside an explicit `--model`. The private JSON file
-contains `account`, `class`, `estimatedTokens`, optional `risk` (`low` or `high`), and optional one-based `round`
-(default 1). The account is an administrator-defined shared quota domain, not an identity inferred from a model
-alias. Omitting the file preserves the existing submission key; including it makes the assignment part of the
-default key. An explicit `--key` still refers to its original submission and assignment.
-The submitter database function validates the optional quota object, retains it in the immutable task specification,
-and rejects reusing an idempotency key with a different assignment. Ordinary submissions retain their existing shape.
-
-Admission and reservation happen in the same PostgreSQL transaction as the lease, under the account lock.
-An enabled policy parks missing or unknown assignments before a lease. Its durable decision is deduplicated by
-attempt, next epoch and policy revision. A database lease trigger also rejects older connected runners that
-do not create a reservation. Budget resets require an audited fresh policy import; passage of time does not
-refill the account. Work rejected by admission remains queued, with its decision in the quota ledger.
-
-The allowance source and units are explicit: `supportedAllowance`/`providerTokens` for a supported absolute
-allowance, `operatorBudget`/`tokenProxy` for an operator's estimated budget, or `observationOnly`/`unknown` with
-null allowance for percentage/reset observations. Percentages never become token allowances. An observation-only
-account stays parked. The token proxy is the unweighted sum of the four reported token dimensions; it is not
-subscription usage and can count overlapping cache dimensions. Settlement never refunds an estimate: it retains
-the reservation, or raises the charge to the reported proxy when that conversion is applicable. Missing usage
-remains an estimated charge. Unsupported conversion and ambiguous failures require account reconciliation.
-
-`exec-pool quota-status` reads the current policy and admission accounting without prompts. Installing a policy
-uses the owner-only `exec-pool-queue quota-policy --file FILE --reason TEXT`; the database records the authenticated
-identity, old and new policy, and reason. A stale or unrelated import does not resume a paused account. A fresh
-confirmed allowance or explicit budget authorization may resume it without erasing charges in the current window.
-`exec-pool-queue metrics` renders the same state without prompts or task ids: `exec_pool_quota_enabled`,
-`exec_pool_quota_policy_revision`, per account `exec_pool_quota_account_paused_seconds` and
-`exec_pool_quota_reserved_tokens`, `exec_pool_quota_parks_total` (every revision) and `exec_pool_quota_parks` by
-reason (the installed revision). An account or reason outside a short identifier pattern is labelled `other`.
-ExecPoolQuotaParking (docs/alert-runbooks.md) fires while an enforced policy parks claims or holds an account paused.
-
-Disabling admission is an audited operator action; it preserves reservations, charges and audit history. Schema
-34 is additive over 33 and retains runner floor 9. Keep admission disabled and omit quota assignments until
-every eligible claimer is upgraded or drained; existing clients can still serve ordinary tasks while disabled.
-A binary rollback leaves the database guard in place and may keep work parked: older
-clients cannot read task specifications carrying the new optional quota assignment or create guarded leases.
-Preserve the previous generation and work records; roll forward to a compatible binary for recovery. The down
-migration is fixture cleanup, not the production rollback procedure.
+Deleted (pool deletion B, #1195): the policy unit, the `--quota-file` flag, the claim-time reservation, `quota-status`
+and the quota metrics. Migration 0034's tables and functions stay in the database, unused; migration 0041 drops the
+lease trigger `quota_require_reservation`, so a policy row can never refuse a lease.
 
 ## Phase gates (detail in #646)
 

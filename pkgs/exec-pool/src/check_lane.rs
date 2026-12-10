@@ -109,7 +109,6 @@ impl GateCheck {
             credential_class: "slot".to_owned(),
             retry: RetryPolicy { max_attempts: 1 },
             pins: Pins::default(),
-            quota: None,
         }
     }
 

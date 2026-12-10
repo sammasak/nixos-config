@@ -8,9 +8,6 @@ pub mod check_lane;
 pub mod limit;
 pub mod pane;
 pub mod queue;
-pub mod quota;
-mod quota_metrics;
-mod quota_store;
 pub mod runner;
 pub mod slot_probe;
 pub mod snapshot;
@@ -316,8 +313,6 @@ pub struct TaskSpec {
     pub retry: RetryPolicy,
     #[serde(default)]
     pub pins: Pins,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quota: Option<quota::TaskQuota>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
