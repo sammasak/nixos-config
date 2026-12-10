@@ -13,7 +13,6 @@
     # Default boot mode.
     ../../modules/specialisations/desktop.nix
 
-    # Wake msi (the intermittent LLM worker) on the work-hours schedule.
     ../../modules/homelab/authentik-offhost.nix
 
     ../../modules/homelab/monitoring/node-exporter.nix

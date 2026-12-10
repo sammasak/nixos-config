@@ -217,7 +217,7 @@ let
         # already asked the substituters. A heavy check of no node is built only on a host whose own system has CUDA,
         # and fails the step elsewhere rather than go unbuilt. Deferrals are listed at the end, in NIXOS_QA_TIMES and as
         # deferred gate-step records. CUDA shows in the to-build derivations' inputs (cuda_cudart, nvidia-x11), not in a
-        # name: a CUDA build of Ollama is plain ollama-0.x (#502).
+        # name: a CUDA build keeps its plain package name (#502).
         # args: this host, the check's name, the derivations a build would compile, their inputs, 1 if this host's system
         # has CUDA
         heavy='${gateHeavy}'

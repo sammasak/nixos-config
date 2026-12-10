@@ -87,7 +87,7 @@ in
     ./sqlite-backup.nix
     {
       options.homelab.llmGateway.asus.enable =
-        lib.mkEnableOption "asus's Paddock as a tier-3 provider beside msi, a floor that may be off (llm-gateway-asus.toml)";
+        lib.mkEnableOption "asus's Paddock as the tier-3 provider, a floor that may be off (llm-gateway-asus.toml)";
     }
     {
       options.homelab.llmGateway.piLane.enable =
