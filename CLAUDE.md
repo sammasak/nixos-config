@@ -342,8 +342,8 @@ either side is only reported.
   `docs/nspawn-workers.md` (checked by the same test);
 - a host with `sam.storeCache.enable` (runtime-host and lenovo): its key as `storeCacheKey` on its `modules/core/fleet.nix`
   entry, which derives its listener (admitting its callers, docs/adr/0085-store-cache-callers.md) and makes it a caller of the awake caches (asserted both ways);
-- a runtime host: its `sam.herdr.machines` entry and `services.devEnvironments.jumpHosts` name on lenovo (asserted against
-  this table, so adding or removing a runtime host without them fails lenovo's evaluation);
+- a runtime host: its `sam.herdr.machines` entry on lenovo (asserted against
+  this table, so adding or removing a runtime host without it fails lenovo's evaluation);
 - its LAN address in `modules/core/fleet.nix` if another module reads it or it ships its journal (black-pi's Loki
   admits the fleet's addresses; asserted), and `sleeps = true` there if it
   may be powered off (the store caches skip it; `HostExpectedOff` covers it instead of `NodeChronicNotReady`);

@@ -1053,7 +1053,7 @@ let
 
     # the fleet's ports (scripts/test-fleet-contract.py scans the tree for them), every host's rendered firewall
     # against the sam.fleet listeners and public entries, the port each listener's service binds, and the seeded
-    # cases: a port off its fleet fact, an opening the facts do not list, lenovo's machines or jump hosts off the
+    # cases: a port off its fleet fact, an opening the facts do not list, lenovo's machines off the
     # runtime hosts of hosts.nix, a collector on a host without a fleet address
     fleet-contract =
       let
@@ -1179,7 +1179,6 @@ let
             .scrape_configs
         );
         machines = map (m: m.target) herdr.machines;
-        jumpHosts = lenovo.services.devEnvironments.jumpHosts;
         failing = {
           hosts = lib.mapAttrs (_: h: failing h.config) hosts;
           lenovo = failing lenovo;
@@ -1230,9 +1229,6 @@ let
                 }
               )
             ]
-          );
-          jumpHostRemoved = failing (
-            extend "lenovo" [ { services.devEnvironments.jumpHosts.old = "old-host"; } ]
           );
           exporterOffFleet = failing (extend "naked-pi" [ ../modules/homelab/monitoring/node-exporter.nix ]);
           collectorOffFleet = failing (

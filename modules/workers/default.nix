@@ -612,10 +612,6 @@ in
         }, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the machine.";
       }
       {
-        assertion = dev.jumpHosts != { } -> sameHosts (lib.attrValues dev.jumpHosts);
-        message = "services.devEnvironments.jumpHosts names ${toString (lib.attrValues dev.jumpHosts)}, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the jump host.";
-      }
-      {
         assertion = guestsResolveHere -> config.networking.firewall.backend == "iptables";
         message = "sam.workers: ${hostName} is its own guests' resolver and opens ${toString dnsVeth.port}/${dnsVeth.proto} on `${dnsVeth.interface}`, which only the iptables networking.firewall.backend reads as every veth, not ${config.networking.firewall.backend}: set the interface of the ${hostName} port ${toString dnsVeth.port} interface entry of sam.fleet.public (modules/core/fleet.nix) to the pattern this backend matches every guest veth by; modules/workers/default.nix takes it from there.";
       }

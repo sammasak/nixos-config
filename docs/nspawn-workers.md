@@ -212,8 +212,7 @@ at runtime (`nixos:workers-eval-test` holds one case per line):
   its user manager), a guest module turning sshd off, a relative key or
   credential path;
 - a claude instance on a host without the `claude_oauth_token` sops secret,
-  or no Herdr user service in the host's Home Manager;
-- a `jumpHosts` target not pinned in `programs.ssh.knownHosts`, or a bad prefix.
+  or no Herdr user service in the host's Home Manager.
 
 The generated shell is `writeShellApplication` (shellcheck at build). The
 agent's command line is a file in the store sourced by the guest's login shell,
@@ -226,9 +225,6 @@ layer to Herdr.
   `<name>` in workspace `<name>`; drive it with
   `herdr --machine msi-ms7758 agent prompt <name> "<task>"`, or attach to the
   host's Herdr and use the pane directly.
-- **ssh from lenovo**: `ssh <name>.msi` or `ssh <name>.acer` (a wildcard
-  `Host *.<prefix>` with `ProxyJump` to the host, from `services.devEnvironments.jumpHosts`;
-  lenovo needs no per-instance config).
 - **ssh on the host**: `ssh <name>` (or `<name>.<prefix>`), from
   `networking.hosts` and a per-instance `Host` block.
 
