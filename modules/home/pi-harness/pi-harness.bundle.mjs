@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 // dist/env.js
+import { readFileSync } from "node:fs";
 function envNumber(name, fallback) {
   const raw = process.env[name]?.trim();
   if (!raw)
@@ -22,9 +23,20 @@ function envString(name, fallback) {
   return v === void 0 || v === "" ? fallback : v;
 }
 var endpoint = () => envString("PICODE_EP", "http://localhost:8080").replace(/\/+$/, "");
-var SMALL_MODEL = "qwen2.5-coder:3b";
-var LARGE_MODEL = "qwen2.5-coder:7b";
-var gateModel = () => envString("PICODE_GATE", SMALL_MODEL);
+var LOCAL_MODEL = "local";
+var gateModel = () => envString("PICODE_GATE", LOCAL_MODEL);
+function chatCompletion(body, signal, fetchImpl = fetch) {
+  const keyFile = process.env.PICODE_KEY_FILE;
+  return fetchImpl(`${endpoint()}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...keyFile ? { authorization: `Bearer ${readFileSync(keyFile, "utf8").trim()}` } : {}
+    },
+    body: JSON.stringify({ ...body, temperature: 0, chat_template_kwargs: { enable_thinking: false } }),
+    signal
+  });
+}
 function errorText(e) {
   const cause = e?.cause;
   return cause ? `${String(e)}: ${cause.code ?? cause.message ?? String(cause)}` : String(e);
@@ -45,19 +57,8 @@ async function classifyLabels(prompt, labels, opts = {}) {
   if (bySurface.has("") || bySurface.size !== keys.length)
     return { ok: false, reason: "empty or colliding label surfaces" };
   try {
-    const r = await (opts.fetchImpl ?? fetch)(`${endpoint()}/v1/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: opts.model ?? gateModel(),
-        messages: [{ role: "user", content: prompt }],
-        max_tokens: 1,
-        temperature: 0,
-        logprobs: true,
-        top_logprobs: 20
-      }),
-      signal: deadline(envTimeoutMs("PICODE_GATE_TIMEOUT_MS", 8e3), opts.signal)
-    });
+    const timeoutMs = typeof opts.timeoutMs === "number" && Number.isInteger(opts.timeoutMs) && opts.timeoutMs > 0 && opts.timeoutMs <= 2 ** 31 - 1 ? opts.timeoutMs : envTimeoutMs("PICODE_GATE_TIMEOUT_MS", 8e3);
+    const r = await chatCompletion({ model: opts.model ?? gateModel(), messages: [{ role: "user", content: prompt }], max_tokens: 1, logprobs: true, top_logprobs: 20 }, deadline(timeoutMs, opts.signal), opts.fetchImpl);
     if (!r.ok) {
       const detail = (await r.text().catch(() => "")).slice(0, 200);
       return { ok: false, reason: `http ${r.status}${detail ? `: ${detail}` : ""}` };
@@ -112,7 +113,7 @@ function routeConfig() {
   const b = envNumber("PICODE_ESCALATE_BAND", 0);
   return {
     gate: gateModel(),
-    escalate: envString("PICODE_ESCALATE", LARGE_MODEL),
+    escalate: envString("PICODE_ESCALATE", LOCAL_MODEL),
     threshold: t >= 0 && t <= 1 ? t : DEFAULT_THRESHOLD,
     band: b >= 0 && b <= 1 ? b : 0
   };
@@ -137,34 +138,27 @@ async function routeTask(task, opts = {}) {
 
 // dist/codegen.js
 var MAX_CODEGEN_TOKENS = 1024;
-async function ollamaGenerate(prompt, opts) {
-  const r = await fetch(`${endpoint()}/api/generate`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: opts.model, prompt, stream: false, options: { temperature: 0, num_predict: MAX_CODEGEN_TOKENS } }),
-    signal: deadline(opts.timeoutMs, opts.signal)
-  });
+async function generateText(prompt, opts) {
+  const r = await chatCompletion({ model: opts.model, messages: [{ role: "user", content: prompt }], max_tokens: MAX_CODEGEN_TOKENS }, deadline(opts.timeoutMs, opts.signal));
   if (!r.ok) {
     const body = await r.text().catch(() => "");
-    throw new Error(`ollama /api/generate ${r.status}: ${body.slice(0, 200)}`);
+    throw new Error(`codegen http ${r.status}: ${body.slice(0, 200)}`);
   }
   const j = await r.json().catch((e) => {
-    throw e?.name === "TimeoutError" || e?.name === "AbortError" ? e : new Error("ollama /api/generate: invalid JSON", { cause: e });
+    throw e?.name === "TimeoutError" || e?.name === "AbortError" ? e : new Error("codegen: invalid JSON", { cause: e });
   });
-  if (typeof j?.response !== "string") {
-    throw new Error(`ollama /api/generate: unexpected payload${j?.error ? `: ${String(j.error).slice(0, 200)}` : ""}`);
-  }
-  return j.response;
+  const text = j?.choices?.[0]?.message?.content;
+  if (typeof text !== "string")
+    throw new Error("codegen: no message content in response");
+  return text;
 }
 var LANGS = [
-  [/\bpython\b|\.py\b/i, "python", "py"],
+  [/\bpython(?:[0-9]+| 3)?\b|\.py\b/i, "python", "py"],
   [/\b(rust|rustlang|\.rs\b)\b/i, "rust", "rs"],
   [/\b(?:bash|zsh|shell script|sh script|posix sh)\b|\bin (?:sh|shell)\b/i, "bash", "sh"],
   [/\b(typescript|ts|\.ts\b)\b/i, "typescript", "ts"],
   [/\b(javascript|js|node\.?js|\.js\b)\b/i, "javascript", "js"],
   [/\b(?:golang|go (?:language|program|function|code|routine))\b|\bin go\b/i, "go", "go"],
-  // A trailing \b can never follow the non-word chars in "c++"/"c#", so match
-  // those symbol forms without it (word boundary only on the leading side).
   [/\bc\+\+|\bcpp\b/i, "cpp", "cpp"],
   [/\bc#|\bcsharp\b|\.cs\b/i, "csharp", "cs"],
   [/\b(?:ansi c|c (?:program|function|code|routine))\b|\bin c\b(?![+#])/i, "c", "c"],
@@ -182,7 +176,47 @@ var LANGS = [
   [/\bperl\b/i, "perl", "pl"],
   [/\b(?:sql|postgres(?:ql)?|sqlite|mysql) (?:query|queries|statement|script|schema|view)\b|\bin (?:sql|postgres(?:ql)?)\b/i, "sql", "sql"]
 ];
-var NAMED_LANG_RE = /\b(?:an?|in|using) ([A-Z][a-z][\w+#]*)(?= (?:function|script|program)\b|\s*(?:[,;:!?]|\.?\s*$))/;
+var NAMED_LANG_RE = /\b(an?|in|using) ([A-Z][a-z][\w+#]*)(?:( program| script| function)\b|\s*(?:[,;:!?]|\.?\s*$))/;
+var UNSUPPORTED_LANGS = /* @__PURE__ */ new Set([
+  "fortran",
+  "crystal",
+  "cobol",
+  "pascal",
+  "ocaml",
+  "elm",
+  "clojure",
+  "erlang",
+  "julia",
+  "groovy",
+  "nim",
+  "racket",
+  "scheme",
+  "fsharp",
+  "matlab",
+  "prolog",
+  "ada",
+  "solidity",
+  "smalltalk",
+  "forth",
+  "lisp",
+  "tcl",
+  "verilog",
+  "vhdl",
+  "coffeescript",
+  "haxe",
+  "delphi",
+  "idris",
+  "agda",
+  "purescript",
+  "rescript",
+  "gleam",
+  "odin",
+  "mojo",
+  "abap",
+  "mathematica",
+  "octave",
+  "fortran90"
+]);
 function detectLang(task) {
   let best;
   let at = Infinity;
@@ -194,19 +228,32 @@ function detectLang(task) {
   if (best)
     return best;
   const named = NAMED_LANG_RE.exec(task);
-  return named ? { reason: `unsupported language '${named[1]}'` } : { tag: "python", ext: "py" };
+  if (named) {
+    const [, connector, name, qualifier] = named;
+    const q = (qualifier ?? "").trim();
+    const strong = connector === "in" || q === "program" || q === "script";
+    if (strong || UNSUPPORTED_LANGS.has(name.toLowerCase())) {
+      return { reason: `unsupported language '${name}'` };
+    }
+  }
+  return { tag: "python", ext: "py" };
 }
 var REFUSAL_RE = /^\s*(?:#|\/\/|--|;)?\s*(?:i (?:can'?t|cannot|am unable|won'?t|do not|don'?t)|i'?m (?:sorry|unable|afraid)|sorry|as an ai|unable to|cannot (?:help|assist)|there is no|no code|please provide|could you (?:clarify|provide))/i;
 var CODE_TOKEN_RE = /[{}()=;]|=>|\b(?:def|class|import|from|return|for|while|if|lambda|fn|let|struct|impl|use|pub|mut|func|package|var|const|function|async|echo|print|printf)\b/;
 var CODE_STRUCT_RE = /(?:^|\n)\s*(?:def |fn |func |function |class |struct |impl |interface |enum |public |private |protected |static |const |let |var |import |from |package |use |namespace |#include|#!|@\w)/;
 var CODE_LINE_RE = /[;{}:)\]]$|^[}\])]|^[\w.[\]]+\s*[-+*/]?=\s*\S/;
+var CODE_HASKELL_RE = /(?:^|\s)(?:::|->|<-|=>)(?:\s|$)/;
+var CODE_SHELL_RE = /^(?:then|do|done|fi|esac|elif)$|\$\{?\w|\$\(|^(?:for|while|until)\b.*\bdo\b|^if\b.*\bthen\b|^case\b.*\bin\b|^function\s+\w+/;
+var CODE_SQL_CLAUSE_RE = /^(?:select|from|where|group by|order by|having|limit|join|left join|right join|inner join|outer join|cross join|insert|values|update|set|delete|create|alter|drop|truncate|with|union|returning)\b/i;
 function looksLikeCode(code) {
   if (CODE_STRUCT_RE.test(code))
     return true;
   const lines = code.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length === 0)
     return false;
-  return lines.filter((l) => CODE_LINE_RE.test(l)).length / lines.length >= 0.5;
+  const sqlMode = lines.filter((l) => CODE_SQL_CLAUSE_RE.test(l)).length >= 2;
+  const isCode = (l) => CODE_LINE_RE.test(l) || CODE_HASKELL_RE.test(l) || CODE_SHELL_RE.test(l) || sqlMode && CODE_SQL_CLAUSE_RE.test(l);
+  return lines.filter(isCode).length / lines.length >= 0.5;
 }
 function extractFencedCode(resp) {
   const fenceCount = (resp.match(/```/g) || []).length;
@@ -248,7 +295,7 @@ function messageText(m) {
 // dist/stages/router.js
 var CODEGEN_TIMEOUT_MS = envTimeoutMs("PICODE_CODEGEN_TIMEOUT_MS", 3e4);
 var MAX_TASK_CHARS = envNumber("PICODE_MAX_TASK_CHARS", 4e3);
-var CODER = envString("PICODE_CODER", SMALL_MODEL);
+var CODER = envString("PICODE_CODER", LOCAL_MODEL);
 var MAX_INLINE_CODE_CHARS = 1500;
 function fastPathTask(event) {
   if (event.source === "extension")
@@ -277,39 +324,60 @@ function writeFirstNew(paths, data) {
   return { firstError };
 }
 var RETRYABLE = /* @__PURE__ */ new Set(["EAGAIN", "EWOULDBLOCK", "ENOBUFS"]);
-var SLEEP = new Int32Array(new SharedArrayBuffer(4));
+var MAX_RETRIES = 100;
+var RETRY_DELAY_MS = 10;
+var SLEEP_CELL = new Int32Array(new SharedArrayBuffer(4));
+var errno = (e) => e.code ?? String(e);
 function writeFd1(buf) {
-  let off = 0;
-  for (let retries = 0; off < buf.length; ) {
+  let written = 0;
+  let stalls = 0;
+  while (written < buf.length) {
     try {
-      off += writeSync(1, buf, off);
+      written += writeSync(1, buf, written);
+      stalls = 0;
     } catch (e) {
-      if (!RETRYABLE.has(e.code ?? "") || ++retries > 100)
-        break;
-      Atomics.wait(SLEEP, 0, 0, 10);
+      const code = errno(e);
+      if (!RETRYABLE.has(code))
+        return { written, error: code };
+      if (++stalls > MAX_RETRIES)
+        return { written, error: `${code} after ${MAX_RETRIES} retries` };
+      Atomics.wait(SLEEP_CELL, 0, 0, RETRY_DELAY_MS);
     }
   }
-  return off;
+  return { written };
+}
+function removeFile(ctx, path) {
+  try {
+    unlinkSync(path);
+  } catch (e) {
+    safeNotify(ctx, `[stage1] could not remove ${path} (${errno(e)})`, "warning");
+  }
 }
 function deliver(pi, ctx, code, tag, ext) {
+  const mode = ctx.mode;
+  if (mode === void 0 && !ctx.hasUI)
+    return false;
   const name = `picode_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { path, firstError } = writeFirstNew([resolve(ctx.cwd ?? "", envString("PICODE_OUT", name)), join(tmpdir(), name)], code + "\n");
+  const preferred = resolve(ctx.cwd ?? "", envString("PICODE_OUT", name));
+  const fallback = join(tmpdir(), name);
+  const { path, firstError } = writeFirstNew([preferred, fallback], code + "\n");
   const inline = !path && ctx.hasUI && code.length <= MAX_INLINE_CODE_CHARS;
   if (!path && !inline)
     return false;
   const block = "```" + tag + "\n" + code + "\n```";
   const where = path ? `wrote ${path}${firstError ? ` (first choice unusable: ${firstError})` : ""}` : "shown inline";
-  const mode = ctx.mode;
-  if (path && (mode === "print" || mode === void 0 && !ctx.hasUI)) {
-    if (mode === void 0 || writeFd1(Buffer.from(`${where}
-${block}
-`)) === 0) {
-      try {
-        unlinkSync(path);
-      } catch {
-      }
+  if (path && mode === "print") {
+    const header = `${where}
+`;
+    const { written, error } = writeFd1(Buffer.from(`${header}${block}
+`));
+    if (written < Buffer.byteLength(header)) {
+      safeNotify(ctx, `[stage1] stdout unwritable (${error}); full loop`, "warning");
+      removeFile(ctx, path);
       return false;
     }
+    if (error)
+      safeNotify(ctx, `[stage1] stdout cut short (${error}); the code is complete in ${path}`, "warning");
   }
   if (inline) {
     try {
@@ -319,7 +387,7 @@ ${block}
     }
   }
   try {
-    pi.sendMessage({ customType: "harness-fastpath", content: block, display: true }, { triggerTurn: false });
+    pi.sendMessage({ customType: "harness-fastpath", content: block, display: true, details: { path } }, { triggerTurn: false });
   } catch {
   }
   safeNotify(ctx, `[stage1] fast path done (${where})`, "info");
@@ -334,7 +402,7 @@ async function generate(ctx, task, tag) {
   };
   status("fast path: generating code");
   try {
-    const resp = await ollamaGenerate(codegenPrompt(task, tag), { model: CODER, timeoutMs: CODEGEN_TIMEOUT_MS, signal: ctx.signal });
+    const resp = await generateText(codegenPrompt(task, tag), { model: CODER, timeoutMs: CODEGEN_TIMEOUT_MS, signal: ctx.signal });
     return extractFencedCode(resp);
   } finally {
     status(void 0);
@@ -388,13 +456,11 @@ function classifyComplexity(task, opts = {}) {
   return classifyLabels(complexityPrompt(task), LABELS2, opts);
 }
 function modelForTier(tier) {
-  if (tier === "small")
-    return envString("PICODE_MODEL_SMALL", SMALL_MODEL);
-  return envString(tier === "medium" ? "PICODE_MODEL_MEDIUM" : "PICODE_MODEL_LARGE", LARGE_MODEL);
+  return envString(`PICODE_MODEL_${tier.toUpperCase()}`, LOCAL_MODEL);
 }
 
 // dist/stages/model-tier.js
-var PROVIDER = envString("PICODE_PROVIDER", "ollama");
+var PROVIDER = envString("PICODE_PROVIDER", "homelab");
 var SMALL = modelForTier("small");
 function resolve2(ctx, id, errors) {
   try {
