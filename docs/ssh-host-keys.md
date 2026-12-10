@@ -158,5 +158,5 @@ key (console, BMC, serial).
 
 The lenovo user-identity question (gpg-agent's SSH socket without
 identities) is not a host-key matter and is not covered here; see #125 and
-the "Git authentication from lenovo" section of `rollout-coordinator.md`.
+the "Git authentication from lenovo" section of `lenovo-git-auth.md`.
 A host CA would replace this table at a larger fleet size; not needed now.

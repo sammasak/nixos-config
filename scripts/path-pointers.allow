@@ -1,13 +1,6 @@
 # Paths in another repository or tree, named on purpose; scripts/path-pointers.awk skips each `<file> <path>` here.
 # the skills repo
 CLAUDE.md scripts/bulk-read.sh
-CLAUDE.md docs/operator-runbook.md
-CLAUDE.md agents/coordinator/codex.toml
-docs/herdr.md agents/coordinator.md
-docs/rollout-coordinator.md agents/coordinator/codex.toml
-docs/rollout-coordinator.md agents/coordinator/ROLE.md
-# the coordinator's state directory (~/.local/state/coordinator)
-docs/rollout-coordinator.md brief/latest.md
 # factum, nix-audit, pi, devenv-platform, homelab-gitops
 CLAUDE.md dev/cloud-env.sh
 docs/nix-audit-pilot.md docs/USER-GUIDE.md
