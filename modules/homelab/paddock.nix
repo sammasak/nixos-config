@@ -208,6 +208,15 @@ in
         assertion = lib.all (i: i == "lo") config.networking.firewall.trustedInterfaces;
         message = "modules/homelab/paddock.nix: a trusted interface bypasses the firewall and reaches Paddock, which serves with no key; trust only loopback.";
       }
-    ];
+    ]
+    ++ (import ./llm-gateway-asus.nix { inherit lib; }).serving {
+      inherit (cfg) maxBatch contextLength;
+      fragment = builtins.readFile ./llm-gateway-asus.toml;
+      piModels =
+        (import ../programs/cli/pi/homelab-provider.nix {
+          baseUrl = "";
+          apiKey = "";
+        }).models;
+    };
   };
 }
