@@ -140,6 +140,8 @@ in
     home.sessionVariables = {
       PI_SKIP_VERSION_CHECK = "1";
       PI_TELEMETRY = "0";
+      PICODE_EP = gatewayUrl;
+      PICODE_KEY_FILE = "/run/secrets/llm_gateway_pi_key";
     };
 
     home.activation.seedPiSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
