@@ -1,5 +1,12 @@
 # 0091: The DNS host admits its own guests' queries
 
+## Status
+
+Withdrawn on 10 December 2026 (#1403). lenovo, the DNS host, declares no guests any more, so the rule was never
+rendered: the `sam.fleet.public` entry for `ve-+`, the module code that opened it and the fleet-contract row that
+expected it were deleted. The text below is the decision as it was taken; a host that again resolves for its own
+guests needs it back.
+
 ## Context
 
 A fleet guest's resolver is the fleet's DNS host's LAN address (`services.devEnvironments.nameservers`,
