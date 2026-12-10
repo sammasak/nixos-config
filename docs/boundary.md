@@ -235,7 +235,7 @@ reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #
 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/`, `scripts/test-exec-pool-push-filter.py`, `flake-modules/exec-pool-push-filter-check.nix`, the `exec-pool-push-filter` unit now in `modules/workers/default.nix` | the socket and metrics paths; the per-instance `egress.github.ownRefs` stays a workers option | the Caddy egress matchers in `modules/workers/default.nix` | 1288 | 5 | 5 |
 | scheduled-gate | `pkgs/scheduled-gate/`, `scripts/test-scheduled-gate.py`, `modules/homelab/scheduled-gate.nix` | `enable` today; the repository URL it hard-codes becomes an option | acer's `homelab.scheduledGate.enable`, `flake-modules/shipping-check.nix`, the ScheduledGateRed and ScheduledGateOverdue rules | 494 | 9 | 7 |
 | platform-record | `pkgs/platform-record/`, the writer half of `scripts/test-platform-records.py`, `scripts/fixtures/platform-record-parity.json` | none: a package its callers run | `metrics/records.json` and the schema half of the test (dashboard kinds against callers); `pool_merge_check.py` and `deferred-checks.py`, which run or read `platform_record.py` by path and take it from the input | 543 | 13 | 11 |
-| guest-records | `scripts/guest-records.py`, the `dev-env-records` units | `services.devEnvironments.records` (`url`, `address`, `kinds`, `usage`, `fleet`, `program`, `recorder`) | Loki's address from `sam.fleet`, the kinds list | 798 | 8 | 8 |
+| guest-records | `scripts/guest-records.py` (no unit runs it now) | none | none | 798 | 8 | 8 |
 
 Family totals: 24456 lines. 107 PRs touched at least one of the five (the per-unit sum, 111, counts a PR once per
 unit), and 72 of them also touched a consumer of any of the five (70 without `devenv.nix`). Counted with
@@ -243,12 +243,12 @@ unit), and 72 of them also touched a consumer of any of the five (70 without `de
 `git diff --name-only <parent> <commit> -- <consumer paths>` per commit, over the paths in the shortlist rows.
 
 Hosts, from the toplevel closures: exec-pool on lenovo (its client), acer and msi; the push filter on acer and msi;
-scheduled-gate on acer; platform-record on lenovo, acer, msi and asus; guest-records on acer, msi and asus. black-pi
+scheduled-gate on acer; platform-record on lenovo, acer, msi and asus. black-pi
 carries only the pool's alert rules, which stay.
 
 Eval assertions that stay: `exec-pool-db-check` as it is; one assertion per option set on acer and msi
 (`slots`, `queueListener`, `remoteRunners`); `scheduledGate.enable` on acer alone. Post-deploy: the generic unit
-check already covers `exec-pool-runner-*`, `exec-pool-push-filter`, `scheduled-gate.timer` and `dev-env-records`.
+check already covers `exec-pool-runner-*`, `exec-pool-push-filter` and `scheduled-gate.timer`.
 
 **What blocks it.** The pool lane waits behind two higher topics: goals.md gives slots to #295 first, then Paddock,
 then the agent runtime. Its open work changes exactly the files that would move. PR 997 (open, `pkgs/exec-pool/src/bin/exec-pool.rs`,
