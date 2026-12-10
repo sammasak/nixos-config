@@ -36,6 +36,7 @@ BASE = r"""
   services.openssh.enable = true;
   programs.ssh.knownHosts.box = { hostNames = [ "box" ]; publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ17UFIIh7VzaEykstxZC3QaPDrya+YSS0wMtTAggp4q"; };
   users.users.alice = { isNormalUser = true; uid = 1000; linger = true; };
+  nix.settings.allowed-users = [ "alice" ];
   services.devEnvironments = {
     user = "alice";
     guestModules = [ { system.stateVersion = "25.11"; } ];
@@ -71,9 +72,8 @@ ASSERTED = [
     ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
     ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
     ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
-    ("rootInGuest on the default allowed-users", "{ services.devEnvironments.instances.ok.rootInGuest = true; }", "rootInGuest adds its guest user to nix.settings.allowed-users"),
-    ("rootInGuest without a gid", '{ services.devEnvironments.instances.ok.rootInGuest = true; nix.settings.allowed-users = [ "alice" ]; users.groups.users.gid = lib.mkForce null; }',
-     "rootInGuest maps alice's group users, which declares no gid"),
+    ("a host user left off allowed-users", '{ nix.settings.allowed-users = lib.mkForce [ "bob" ]; }', "adds its guest user to nix.settings.allowed-users"),
+    ("no gid for the user's group", "{ users.groups.users.gid = lib.mkForce null; }", "maps alice's group users, which declares no gid"),
 ]
 
 # (name, module, expected stderr substring); each must fail the evaluation on its type
@@ -93,7 +93,7 @@ in map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions)
 FLEET_INSTANCE = "{ services.devEnvironments.instances.t.headlessAgents = [ \"claude\" ]; }"
 FLEET_CASES = [
     ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; services.devEnvironments.instances.t.headlessAgents = [ \"claude\" ]; }", "claude instance's calls are signed with the host's sops secret"),
-    ("github without a gh login", '{ sam.workers.ghHostsFile = lib.mkForce null; services.devEnvironments.instances.t.egress.github.repos = [ "o/r" ]; }',
+    ("github without a gh login", '{ sam.workers.ghHostsFile = lib.mkForce null; services.devEnvironments.instances.t.egress.github = { repos = [ "o/r" ]; ownRefs = "/run/m.json"; }; }',
      "signed with the token in sam.workers.ghHostsFile", "acer-swift"),
     ("lock lanes bound writable", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
     ("lock lanes from another directory", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
@@ -116,8 +116,8 @@ let
   c = (flake.nixosConfigurations.acer-swift.extendModules { modules = [ ({ lib, ... }: {
     sam.agents.enable = lib.mkForce false;
     services.devEnvironments.instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
-      gh.egress.github.repos = [ "o/r.s" ];
-      gh2.egress.github.repos = [ "x/y" ];
+      gh.egress.github = { repos = [ "o/r.s" ]; ownRefs = "/run/m/gh.json"; };
+      gh2.egress.github = { repos = [ "x/y" ]; ownRefs = "/run/m/gh2.json"; };
       plain.headlessAgents = [ "claude" ];
     });
   }) ]; }).config;
@@ -229,8 +229,8 @@ def nix_string(s):
 
 
 GUEST = "let g = sys.config.containers.ok.config; in { inherit (g.nix) nixPath; channel = g.nix.channel.enable; registry = g.nix.settings.flake-registry; }"
-# two instances with rootInGuest next to one without: uid blocks, binds, host keys, mounts, the daemon's users
-ROOT_IN_GUEST_CASE = '{ services.devEnvironments.instances = { r.rootInGuest = true; s.rootInGuest = true; }; nix.settings.allowed-users = [ "alice" ]; }'
+# three instances: uid blocks, binds, host keys, mounts, the daemon's users
+ROOT_IN_GUEST_CASE = '{ services.devEnvironments.instances = { r = { }; s = { }; }; }'
 ROOT_IN_GUEST = ('{ allowed = sys.config.nix.settings.allowed-users; trusted = sys.config.nix.settings.trusted-users or [ ]; '
                  'mounts = builtins.mapAttrs (_: f: f.options) (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); '
                  'tmp = sys.config.systemd.tmpfiles.rules; } // ('
@@ -291,7 +291,7 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/actions/runs/5/rerun", False), ("POST", "/repos/o/r.s/dispatches", False),
     ("POST", "/repos/o/r.s/releases", False), ("POST", "/repos/o/r.s/branches/main/rename", False),
     ("POST", "/repos/o/r.s/pulls/12/reviews", False), ("PUT", "/repos/o/r.s/pulls/12/update-branch", False),
-    ("POST", "/repos/o/r.s/pages", False), ("DELETE", "/repos/o/r.s/issues/12", False), ("POST", "/graphql", False),
+    ("POST", "/repos/o/r.s/pages", False), ("DELETE", "/repos/o/r.s/issues/12", False), ("POST", "/graphql", 502),
     ("POST", "/repos/o/r.s/issues/12/reactions", False), ("POST", "/repos/o/r.s/issues/comments/99/reactions", False),
     ("POST", "/repos/o/r.s/pulls/comments/99/reactions", False),
     ("POST", "/repos/o/r.s/labels", False), ("PATCH", "/repos/o/r.s/labels/approved", False),
@@ -299,7 +299,7 @@ GITHUB_CASES = [
     ("DELETE", "/repos/o/r.s/labels/approved", False), ("PUT", "/repos/o/r.s/issues/12/labels", False),
     # a repository off the list: a public fetch passes (unsigned), a push, its advertisement or its REST does not
     ("GET", "/x/pub/info/refs?service=git-upload-pack", True), ("POST", "/x/pub.git/git-upload-pack", True),
-    ("GET", "/x/pub/info/refs?service=git-receive-pack", False), ("POST", "/x/pub.git/git-receive-pack", False),
+    ("GET", "/x/pub/info/refs?service=git-receive-pack", False), ("POST", "/x/pub.git/git-receive-pack", 502),
     ("GET", "/x/pub/info/refs", False), ("POST", "/x/pub/info/refs?service=git-upload-pack", False),
     ("GET", "/x/pub/info/refs?service=git-upload-pack&service=git-receive-pack", False),
     ("GET", "/repos/x/pub", False), ("POST", "/repos/x/pub/pulls", False), ("POST", "/repos/x/pub/issues/1/comments", False),
@@ -307,9 +307,9 @@ GITHUB_CASES = [
 ]
 ISSUE_WRITES = [("POST", "/repos/o/r.s/issues"), ("PATCH", "/repos/o/r.s/issues/12"), ("POST", "/repos/o/r.s/issues/12/labels"),
                 ("POST", "/REPOS/O/R.S/ISSUES/12/LABELS/"), ("POST", "/repos/o/r.s/issues/12")]
-GITHUB_CASES += [(m, p, False) for m, p in ISSUE_WRITES]
+GITHUB_CASES += [(m, p, 502) for m, p in ISSUE_WRITES]
 # (path, signed) of the git requests above that reach GitHub: a listed repository's carry the token, any other's none
-GITHUB_SIGNED = {"/o/r.s/info/refs": True, "/o/r.s.git/git-receive-pack": True, "/x/pub/info/refs": False, "/x/pub.git/git-upload-pack": False}
+GITHUB_SIGNED = {"/o/r.s/info/refs": True, "/x/pub/info/refs": False, "/x/pub.git/git-upload-pack": False}
 
 
 def sites_of(caddyfile):
@@ -462,11 +462,13 @@ def check_github_proxy(site):
     GitHubRecorder.seen = []
     upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    try:
-        wrong = site_wrong(site, r"https://(api\.)?github\.com", GITHUB_CASES, f"http://127.0.0.1:{upstream.server_port}")
-    finally:
-        upstream.shutdown()
-    check(wrong == [], f"the GitHub site lets agents comment, assign and do pull request work and git, fetch any other repository, and refuses issue writes with no filter to read their labels, the repository's labels, merges, refs, contents, workflows, releases, reviews, dot segments and anything but a fetch off the list ({'no caddy on PATH' if wrong is None else wrong})")
+    with tempfile.TemporaryDirectory() as t:
+        try:
+            wrong = site_wrong(re.sub(r"unix/\S+", f"unix/{t}/filter.sock", site), r"https://(api\.)?github\.com", GITHUB_CASES,
+                               f"http://127.0.0.1:{upstream.server_port}")
+        finally:
+            upstream.shutdown()
+    check(wrong == [], f"the GitHub site lets agents comment, assign and do pull request work and git, fetch any other repository, sends issue writes, GraphQL and every receive-pack to the filter, and refuses the repository's labels, merges, refs, contents, workflows, releases, reviews, dot segments and anything but a fetch off the list ({'no caddy on PATH' if wrong is None else wrong})")
     seen = {p.split("?")[0]: a for p, a in GitHubRecorder.seen if p.split("?")[0] in GITHUB_SIGNED}
     check(wrong is None or (seen.keys() == GITHUB_SIGNED.keys() and all(bool(seen[p]) == signed for p, signed in GITHUB_SIGNED.items())),
           f"a listed repository's git requests reach GitHub with the token, another's with no Authorization ({seen})")
@@ -761,7 +763,7 @@ def main():
     # every evaluation below that is not expected to throw, in chunks of PREFETCH_CHUNK per process instead of one process
     # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
     prefetch([stub_expr(c, w) for c, w in [
-        ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
+        ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
         ("{ }", ALERTS), (ALERT_ON, ALERTS),
         ("{ }", BOUNDED),
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
@@ -784,12 +786,12 @@ def main():
     check(all(isinstance(b, int) and 0x70000000 <= b < 1 << 31 and b % 65536 == 0 for b in blocks) and blocks[0] != blocks[1]
           and "--private-users-ownership=auto" in r.get("extraFlags", []) and r.get("sudoPassword") is False
           and sub.get("startUid", 0) > 1000 and sub.get("startUid", 0) + sub.get("count", 1 << 20) <= 65536,
-          f"two rootInGuest instances get distinct 65536-id blocks from 0x70000000, their root tree mapped, and passwordless sudo with subordinate ids inside the block ({blocks}, {r.get('extraFlags')}, {sub})")
+          f"two instances get distinct 65536-id blocks from 0x70000000, their root tree mapped, and passwordless sudo with subordinate ids inside the block ({blocks}, {r.get('extraFlags')}, {sub})")
     binds = {b["dst"].split(":")[0]: b for b in r.get("binds", [])}
     rw = [b for b in binds.values() if not b["ro"]]
     check(rw and not any(":" in b["dst"] for b in rw) and all(b["dst"].endswith(":idmap") for b in binds.values() if b["ro"])
           and binds.get("/home/alice/.cache/nix", {}).get("src", "").endswith("/r/nix-cache"),
-          f"a rootInGuest instance's writable binds are not id-mapped, its read-only ones are, and its nix cache is its own ({sorted((b['src'], b['dst']) for b in binds.values())})")
+          f"an instance's writable binds are not id-mapped, its read-only ones are, and its nix cache is its own ({sorted((b['src'], b['dst']) for b in binds.values())})")
     want_mounts = {"/var/lib/dev-environments": ["bind", "nosuid", "nodev", "x-mount.mkdir"],
                    "/nix/var/nix/profiles/per-container": ["bind", "nosuid", "nodev", "x-mount.mkdir", "noexec"],
                    "/nix/var/nix/gcroots/per-container": ["bind", "nosuid", "nodev", "x-mount.mkdir", "noexec"]}
@@ -799,20 +801,13 @@ def main():
     tmp = got.get("tmp", [])
     state = [t for t in tmp if "/var/lib/dev-environments" in t]
     check(isinstance(base, int) and f"d /var/lib/dev-environments/r/home 0700 {base + 1000} {base + 100} -" in tmp
-          and "d /var/lib/dev-environments/ok/home 0700 alice users -" in tmp
           and all(t.startswith("d ") and t.endswith(" -") for t in state),
-          f"tmpfiles makes a rootInGuest home with its mapped ids and a plain one with the host's, by d lines with no age ({state})")
+          f"tmpfiles makes an instance's home with its mapped ids, by d lines with no age ({state})")
     allowed, trusted = got.get("allowed", []), got.get("trusted", [])
-    mapped = [str(i.get("privateUsers", 0) + 1000) for i in (r, s_)]
-    check(sorted(allowed) == sorted(["alice", "vu-r-1000", "vu-s-1000"] + mapped) and not any(u.startswith("vu-") or u in mapped for u in trusted),
-          f"the host daemon allows exactly the rootInGuest guests' users, by name and by the bare mapped uid it compares while machined cannot resolve it, not their root, not the other instance, and trusts none ({allowed}, {trusted})")
-    check(ok.get("privateUsers") == "no" and not ok.get("extraFlags") and ok.get("binds") and not any(":" in b["dst"] for b in ok["binds"]) and ok.get("sudoPassword") is True,
-          f"an instance without rootInGuest is unchanged: host uids, plain binds, sudo with a password ({ok})")
+    mapped = [str(i.get("privateUsers", 0) + 1000) for i in (r, s_, ok)]
+    check(sorted(allowed) == sorted(["alice", "vu-ok-1000", "vu-r-1000", "vu-s-1000"] + mapped) and not any(u.startswith("vu-") or u in mapped for u in trusted),
+          f"the host daemon allows exactly the guests' users, by name and by the bare mapped uid it compares while machined cannot resolve it, not their root, and trusts none ({allowed}, {trusted})")
     check_host_network()
-    out = nix_eval("{ }", NO_ROOT)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("allowed") == ["*"] and got.get("mounts") == want_mounts,
-          f"with no rootInGuest instance allowed-users keeps its default, and the nosuid mounts stay as long as the host declares instances ({got or out.stderr.strip()[-300:]})")
     out = nix_eval(NONE_DECLARED, NO_ROOT)
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("nosuid") == [], f"a host that declares no instance gets no mount ({got or out.stderr.strip()[-300:]})")
@@ -897,8 +892,8 @@ def main():
     want = [r"path_regexp ^/repos/(?i:o/r\.s)(/.*)?$", r"path_regexp ^/(?i:o/r\.s)(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$",
             "@admin path_regexp (?i)^/repos/[^/]+/[^/]+/(rulesets|", "handle @admin {", "handle @odd {", "respond 403"]
     check(all(w in gh for w in want) and "x/y" not in gh, f"gh's GitHub site allows o/r.s alone, escaped and anchored, behind the admin and odd-URI denies ({[w for w in want if w not in gh]})")
-    check("bind unix//run/dev-env-egress/plain/github.sock" not in sites and not any("/graphql" in b for b in sites.values()) and "bind unix//run/dev-env-egress/gh2/github.sock" in sites,
-          f"no GitHub site for an instance without repos, and no GraphQL route in a site without ownRefs ({sorted(sites)})")
+    check("bind unix//run/dev-env-egress/plain/github.sock" not in sites and "bind unix//run/dev-env-egress/gh2/github.sock" in sites,
+          f"no GitHub site for an instance without repos ({sorted(sites)})")
     check_github_proxy(gh)
     check_push_filter()
     check_token_routes()

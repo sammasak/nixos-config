@@ -41,18 +41,10 @@ let
     "/nix/var/nix/gcroots/per-container"
   ];
   gid = config.users.groups.${group}.gid;
-  owner =
-    w:
-    if w.rootInGuest then
-      {
-        u = toString (baseOf w + cfg.uid);
-        g = toString (baseOf w + gid);
-      }
-    else
-      {
-        u = user;
-        g = group;
-      };
+  owner = w: {
+    u = toString (baseOf w + cfg.uid);
+    g = toString (baseOf w + gid);
+  };
   indexOf =
     name: lib.mod (lib.fromHexString (lib.substring 0 4 (builtins.hashString "sha256" name))) 254 + 1;
 
@@ -109,8 +101,7 @@ let
         isReadOnly = false;
       };
       "${home}/.cache/nix" = {
-        hostPath =
-          if w.rootInGuest then "${cfg.stateDir}/${w.name}/nix-cache" else "${cfg.stateDir}/.nix-cache";
+        hostPath = "${cfg.stateDir}/${w.name}/nix-cache";
         isReadOnly = false;
       };
       "${home}/.cache/nix/eval-cache-v6" = {
@@ -140,8 +131,6 @@ let
     users.users.${user} = {
       isNormalUser = true;
       inherit (cfg) uid;
-    }
-    // lib.optionalAttrs w.rootInGuest {
       extraGroups = [ "wheel" ];
       autoSubUidGidRange = false;
       subUidRanges = [
@@ -157,7 +146,7 @@ let
         }
       ];
     };
-    security.sudo.wheelNeedsPassword = lib.mkIf w.rootInGuest false;
+    security.sudo.wheelNeedsPassword = false;
     networking = {
       inherit (w) hostName;
       useHostResolvConf = lib.mkIf (cfg.nameservers != [ ]) false;
@@ -306,11 +295,6 @@ let
         default = [ ];
         description = "Agents started in the instance: each gets its egress route.";
       };
-      autoStart = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Its container starts at boot; false, only when something starts container@<name>.";
-      };
       bindMounts = mkOption {
         type = types.attrsOf (
           types.submodule {
@@ -324,17 +308,12 @@ let
           }
         );
         default = { };
-        description = "Further host paths bound into the guest, keyed by the guest path; a read-only one is idmapped under rootInGuest.";
+        description = "Further host paths bound into the guest, keyed by the guest path; a read-only one is idmapped.";
       };
       memory.reserved = mkOption {
         type = size;
         default = "2G";
         description = "MemoryMin: never reclaimed for a neighbour, and what the pool must fit. Above it an instance uses whatever the pool has idle.";
-      };
-      rootInGuest = mkOption {
-        type = types.bool;
-        default = false;
-        description = "Its own 65536 uids (guest root is an unprivileged host uid), its own cache, and passwordless sudo. Only on a fresh instance: an existing one toggled refuses to start.";
       };
     };
   };
@@ -471,8 +450,8 @@ in
               "d ${dir}/home 0700 ${o.u} ${o.g} -"
               "d ${dir}/home/.cache - ${o.u} ${o.g} -"
               "d ${dir}/eval-cache 0700 ${o.u} ${o.g} -"
+              "d ${dir}/nix-cache 0700 ${o.u} ${o.g} -"
             ]
-            ++ lib.optional w.rootInGuest "d ${dir}/nix-cache 0700 ${o.u} ${o.g} -"
           ) instances
         );
       };
@@ -557,41 +536,37 @@ in
               message = "${i}: hostname ${w.hostName} is longer than 63.";
             }
             {
-              assertion = !w.rootInGuest || gid != null;
-              message = "${i}.rootInGuest maps ${user}'s group ${group}, which declares no gid.";
+              assertion = gid != null;
+              message = "${i} maps ${user}'s group ${group}, which declares no gid.";
             }
             {
               assertion =
-                !w.rootInGuest
-                || lib.elem user config.nix.settings.allowed-users
-                || lib.elem "*" config.nix.settings.allowed-users;
-              message = "${i}.rootInGuest adds its guest user to nix.settings.allowed-users, which replaces the default \"*\": list every host user that runs nix there (${user} at least).";
+                lib.elem user config.nix.settings.allowed-users || lib.elem "*" config.nix.settings.allowed-users;
+              message = "${i} adds its guest user to nix.settings.allowed-users, which replaces the default \"*\": list every host user that runs nix there (${user} at least).";
             }
           ]
         ) instances;
 
-      nix.settings.allowed-users = lib.mkIf (lib.any (w: w.rootInGuest) instances) (
-        lib.concatMap (w: [
-          "vu-${w.name}-${toString cfg.uid}"
-          (toString (baseOf w + cfg.uid))
-        ]) (lib.filter (w: w.rootInGuest) instances)
-      );
+      nix.settings.allowed-users = lib.concatMap (w: [
+        "vu-${w.name}-${toString cfg.uid}"
+        (toString (baseOf w + cfg.uid))
+      ]) instances;
 
       containers = lib.listToAttrs (
         map (
           w:
           lib.nameValuePair w.name {
             ephemeral = true;
-            inherit (w) autoStart;
+            autoStart = false;
             privateNetwork = true;
             inherit (w) hostAddress;
             localAddress = w.address;
-            privateUsers = if w.rootInGuest then baseOf w else "no";
-            extraFlags = lib.optional w.rootInGuest "--private-users-ownership=auto";
+            privateUsers = baseOf w;
+            extraFlags = [ "--private-users-ownership=auto" ];
             bindMounts = lib.mapAttrs (
               n: b:
               b
-              // lib.optionalAttrs (w.rootInGuest && b.isReadOnly) {
+              // lib.optionalAttrs b.isReadOnly {
                 mountPoint = "${n}:idmap";
               }
             ) (binds w);
