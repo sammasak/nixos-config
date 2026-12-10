@@ -108,8 +108,6 @@ let
         hostPath = "${cfg.stateDir}/${w.name}/eval-cache";
         isReadOnly = false;
       };
-    }
-    // lib.optionalAttrs (cfg.sharedLocks != null) {
       ${cfg.sharedLocks} = {
         hostPath = cfg.sharedLocks;
         isReadOnly = true;
@@ -285,13 +283,7 @@ let
         description = "At most 11 of [a-z0-9-], starting with a letter: the veth is ve-<name>.";
       };
       headlessAgents = mkOption {
-        type = types.listOf (
-          types.enum [
-            "claude"
-            "codex"
-            "pi"
-          ]
-        );
+        type = types.listOf (types.enum [ "claude" ]);
         default = [ ];
         description = "Agents started in the instance: each gets its egress route.";
       };
@@ -355,10 +347,9 @@ in
       description = "Paths other modules read: `home`, the host user's home and the guest's; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees; `cgroup`, the environments slice's cgroup.";
     };
     sharedLocks = mkOption {
-      type = types.nullOr types.externalPath;
-      default = null;
+      type = types.externalPath;
       example = "/run/work-locks";
-      description = "A host directory bound read-only at the same path into every guest, so a lock file in it is one inode on the host and in its guests; null, none.";
+      description = "A host directory bound read-only at the same path into every guest, so a lock file in it is one inode on the host and in its guests.";
     };
     alert = mkOption {
       type = types.nullOr types.path;

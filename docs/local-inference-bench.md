@@ -117,7 +117,7 @@ Copy only the aggregates: `cp ~/capacity/*[0-9].json pkgs/llm-bench/scorecard/`.
 (per-run timings): `scripts/test-llm-bench.py` fails on one. The import already writes into `scorecard/`.
 
 Open a PR. The gate renders the rules, so an unlisted model or label fails it. List a new tag in
-`pkgs/llm-bench/models.nix`; the build fails when a host loads a tag that is not listed.
+`pkgs/llm-bench/models.nix`.
 
 ## 4. GPU telemetry live: flip asus's `gpu` fact
 

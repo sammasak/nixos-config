@@ -18,7 +18,7 @@ the host (`just deploy acer-swift`).
 |--------|---------|--------|
 | `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); no instance holds a gh credential. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
 | `egress.github.ownRefs` | none | required with `repos`: a host file whose `.task.id` names the task: pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>`, through `exec-pool-push-filter` |
-| `headlessAgents` | `[ ]` | `claude`, `codex`, `pi`: each gets its egress route |
+| `headlessAgents` | `[ ]` | `claude`: gets its egress route |
 | `memory.reserved` | `"2G"` | `MemoryMin`: never reclaimed for a neighbour; above it, whatever the pool has idle |
 | `bindMounts` | `{ }` | further host paths bound into the guest |
 
