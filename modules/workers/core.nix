@@ -13,8 +13,6 @@ let
   home = hostUser.home or "/home/${user}";
   group = hostUser.group or "users";
   hostName = config.networking.hostName;
-  creds = "/var/lib/host-credentials";
-  clientKey = "${home}/.ssh/id_ed25519";
   slice = "environments";
 
   multipliers = {
@@ -74,8 +72,6 @@ let
   egressDir = "/run/dev-env-egress";
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
   egressOf = w: lib.filter (s: s.for w) egressAll;
-  boundOf =
-    w: lib.filterAttrs (n: _: w.credentials == null || lib.elem n w.credentials) cfg.credentials;
   egressed = lib.filter (w: egressOf w != [ ]) instances;
   egressUsed = lib.filter (s: lib.any s.for instances) egressAll;
   egressSecrets = lib.concatMap (
@@ -128,13 +124,6 @@ let
         isReadOnly = true;
       };
     }
-    // lib.mapAttrs' (
-      n: src:
-      lib.nameValuePair "${creds}/${n}" {
-        hostPath = src;
-        isReadOnly = true;
-      }
-    ) (boundOf w)
     // lib.optionalAttrs (egressOf w != [ ]) {
       "/run/egress" = {
         hostPath = "${egressDir}/${w.name}";
@@ -147,7 +136,6 @@ let
     imports = cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
     _module.args.devEnvironment = {
       inherit (w) name hostName address;
-      credentials = lib.attrNames (boundOf w);
     };
     users.users.${user} = {
       isNormalUser = true;
@@ -318,12 +306,6 @@ let
         default = [ ];
         description = "Agents started in the instance: each gets its egress route.";
       };
-      credentials = mkOption {
-        type = types.nullOr (types.listOf types.str);
-        default = null;
-        example = [ "gh-hosts.yml" ];
-        description = "Which of `credentials` this instance gets; null is all of them.";
-      };
       autoStart = mkOption {
         type = types.bool;
         default = true;
@@ -392,14 +374,14 @@ in
       internal = true;
       readOnly = true;
       default = {
-        inherit home creds clientKey;
+        inherit home;
         cgroup = "/sys/fs/cgroup/${slice}.slice";
         egress = {
           credentials = "/run/credentials/dev-env-egress.service";
           private = "/tmp";
         };
       };
-      description = "Paths other modules read: `home`, the host user's home and the guest's; `creds`, where host credentials are bound in a guest; `clientKey`, the host user's ssh key; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees; `cgroup`, the environments slice's cgroup.";
+      description = "Paths other modules read: `home`, the host user's home and the guest's; `egress.credentials` and `egress.private`, the proxy's credentials and private directory, which no guest sees; `cgroup`, the environments slice's cgroup.";
     };
     sharedLocks = mkOption {
       type = types.nullOr types.externalPath;
@@ -411,14 +393,6 @@ in
       type = types.nullOr types.path;
       default = null;
       description = "Program run with a message when an instance's container fails; null, no alerts.";
-    };
-    credentials = mkOption {
-      type = types.attrsOf types.externalPath;
-      default = { };
-      example = {
-        gh-hosts.yml = "/home/alice/.config/gh/hosts.yml";
-      };
-      description = "Host paths bound read-only at ${creds}/<name> in every guest.";
     };
     egress = mkOption {
       type = types.attrsOf (types.submodule egressModule);
@@ -438,7 +412,7 @@ in
     guestModules = mkOption {
       type = types.listOf types.deferredModule;
       default = [ ];
-      description = "NixOS modules of every guest; `devEnvironment` (name, hostName, address, credentials: the names bound) is their argument.";
+      description = "NixOS modules of every guest; `devEnvironment` (name, hostName, address) is their argument.";
     };
     prefix = mkOption {
       type = types.strMatching "[a-z][a-z0-9-]*";
@@ -560,20 +534,12 @@ in
             message = "${p}: the instances' 10.233.0.0/16 holds an address of this host (${lib.concatStringsSep ", " clashing}).";
           }
         ]
-        ++ lib.mapAttrsToList (n: _: {
-          assertion = builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" n != null;
-          message = "${p}.credentials.${n}: a file name of [A-Za-z0-9_.-].";
-        }) cfg.credentials
         ++ lib.concatMap (
           w:
           let
             i = "${p}.instances.${w.name}";
           in
           [
-            {
-              assertion = w.credentials == null || lib.all (n: cfg.credentials ? ${n}) w.credentials;
-              message = "${i}.credentials names one that ${p}.credentials does not declare.";
-            }
             {
               assertion = w.name != hostName;
               message = "${i}: the name is this host's own.";

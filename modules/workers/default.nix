@@ -12,16 +12,8 @@ let
   dev = config.services.devEnvironments;
   profile = config.sam.profile;
   user = profile.username;
-  inherit (dev.paths) home creds;
+  inherit (dev.paths) home;
   onGithub = i: i.egress.github.repos != [ ];
-  segments = p: lib.filter (s: s != "" && s != ".") (lib.splitString "/" (toString p));
-  sshDir = segments (dirOf dev.paths.clientKey);
-  reachesSshDir =
-    p:
-    let
-      s = segments p;
-    in
-    lib.elem ".." s || lib.lists.hasPrefix s sshDir || lib.lists.hasPrefix sshDir s;
   ownRefs = i: i.egress.github.ownRefs or null != null;
   refsHeld = lib.filter ownRefs (lib.attrValues dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
@@ -182,15 +174,7 @@ let
       handle @write {
         ${upstream "https://api.github.com" "token {file.${githubToken}}"}
       }
-      ${lib.optionalString i.egress.github.graphql ''
-        @graphql {
-          path /graphql
-          method POST
-        }
-        handle @graphql {
-          ${upstream "https://api.github.com" "bearer {file.${githubToken}}"}
-        }
-      ''}
+
       handle {
         respond 403
       }
@@ -257,9 +241,6 @@ let
 
   fleetGuest =
     { devEnvironment, ... }@os:
-    let
-      bound = n: lib.elem n devEnvironment.credentials;
-    in
     {
       imports = [
         ../core/system.nix
@@ -352,14 +333,10 @@ let
         "d ${home}/.ssh 0700 ${user} users -"
         "d ${home}/.config 0700 ${user} users -"
         "f ${home}/ENV-FEEDBACK.md 0644 ${user} users -"
-      ]
-      ++ lib.optionals (bound "gh-hosts.yml") [
-        "d ${home}/.config/gh 0700 ${user} users -"
-        "L+ ${home}/.config/gh/hosts.yml - - - - ${creds}/gh-hosts.yml"
       ];
     };
 
-  instanceModule = { config, ... }: {
+  instanceModule = {
     options = {
       egress.github = {
         repos = mkOption {
@@ -367,11 +344,6 @@ let
           default = [ ];
           example = [ "sammasak/nixos-config" ];
           description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; non-empty, the guest holds no GitHub credential.";
-        };
-        graphql = mkOption {
-          type = types.bool;
-          default = false;
-          description = "Also pass GitHub's GraphQL API, which no repository list can bound; most gh pr and issue commands need it.";
         };
         ownRefs = mkOption {
           type = types.nullOr types.str;
@@ -381,9 +353,6 @@ let
         };
       };
     };
-    config.credentials = lib.mkIf (onGithub config) (
-      lib.remove "gh-hosts.yml" (lib.attrNames dev.credentials)
-    );
   };
 in
 {
@@ -400,7 +369,7 @@ in
     ghHostsFile = mkOption {
       type = types.nullOr types.externalPath;
       default = null;
-      description = "The host user's gh `hosts.yml`, bound read-only; null when the host user has no gh login.";
+      description = "The host user's gh `hosts.yml`, whose token the proxy signs egress.github calls with; null when the host user has no gh login.";
     };
     ntfyUrl = mkOption {
       type = types.nullOr types.str;
@@ -424,7 +393,6 @@ in
       guestModules = [ fleetGuest ];
       sharedLocks = workLocks;
       nameservers = [ config.sam.fleet.hosts.${dnsHost}.address ];
-      credentials = lib.optionalAttrs (cfg.ghHostsFile != null) { "gh-hosts.yml" = cfg.ghHostsFile; };
       alert = lib.mkIf (cfg.ntfyUrl != null) (
         pkgs.writeShellScript "dev-env-alert" ''
           ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
@@ -616,21 +584,7 @@ in
       }
     ]
     ++ lib.optionals (dev.instances != { }) (
-      lib.mapAttrsToList (n: path: {
-        assertion = !reachesSshDir path;
-        message = "sam.workers: services.devEnvironments.credentials.${n} (${path}) is in or above the host user's ~/.ssh, whose keys no instance gets, or has a `..` segment; GitHub goes through egress.github.";
-      }) dev.credentials
-      ++ [
-        {
-          assertion = lib.all (i: !onGithub i || !lib.elem "gh-hosts.yml" i.credentials) (
-            lib.attrValues dev.instances
-          );
-          message = "sam.workers: an instance with egress.github.repos gets no gh-hosts.yml.";
-        }
-        {
-          assertion = lib.all (i: !(ownRefs i && i.egress.github.graphql)) (lib.attrValues dev.instances);
-          message = "sam.workers: an instance with egress.github.ownRefs opens its pull requests over REST, which the push filter reads; GraphQL's createPullRequest it cannot hold to the task.";
-        }
+      [
         {
           assertion = lib.all onGithub refsHeld;
           message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
