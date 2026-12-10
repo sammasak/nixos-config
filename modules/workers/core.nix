@@ -119,7 +119,7 @@ let
         isReadOnly = true;
       };
     }
-    // w.bindMounts;
+    // lib.mapAttrs (_: b: b // { isReadOnly = true; }) w.bindMounts;
 
   guest = w: { ... }: {
     imports = cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
@@ -292,15 +292,11 @@ let
           types.submodule {
             options = {
               hostPath = mkOption { type = types.str; };
-              isReadOnly = mkOption {
-                type = types.bool;
-                default = true;
-              };
             };
           }
         );
         default = { };
-        description = "Further host paths bound into the guest, keyed by the guest path; a read-only one is idmapped.";
+        description = "Further host paths bound read-only and idmapped into the guest, keyed by the guest path.";
       };
       memory.reserved = mkOption {
         type = size;
