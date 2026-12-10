@@ -6,11 +6,6 @@
   ...
 }:
 let
-  ollama = config.services.ollama;
-  # Ollama's callers (sam.fleet.listeners.ollama-asus), as the firewall check below reads them
-  acers = lib.concatMap (
-    h: [ config.sam.fleet.hosts.${h}.address ] ++ config.sam.fleet.hosts.${h}.extraAddresses
-  ) config.sam.fleet.listeners.ollama-asus.from;
   # each device OpenRGB 1.0 detects on asus, by a part of its name (-d takes every device whose name contains it, so
   # one entry covers both DIMMs; indices move between boots) and a mode of its controller's that takes a fixed colour
   rgbDevices = [
@@ -84,43 +79,16 @@ let
     done
     exit "$status"
   '';
-  driver = config.hardware.nvidia.package.version;
-  # the CUDA runtime the ollama build links, not the default cudaPackages set
-  cuda =
-    (
-      if config.homelab.ollama.cudaRuntime == null then
-        throw "hosts/asus-b460m: homelab.ollama.cudaRuntime finds no cuda_cudart in ollama's buildInputs; fix its predicate in ollama-host.nix"
-      else
-        config.homelab.ollama.cudaRuntime
-    ).version;
-  # what activation links /run/opengl-driver to; absent without hardware.graphics, and the check then fails
-  driversEnv =
-    config.systemd.tmpfiles.settings.graphics-driver."/run/opengl-driver"."L+".argument
-      or "/nonexistent";
-  # NVIDIA's minimum Linux driver per CUDA major (CUDA Toolkit release notes, table 3)
-  minDriver = {
-    "12" = "525.60.13";
-    "13" = "580.65.06";
-  };
-  # the iptables backend's script; the workers module requires iptables on asus
-  firewallStart = lib.head (
-    lib.splitString " " (lib.removePrefix "@" config.systemd.services.firewall.serviceConfig.ExecStart)
-  );
 in
 {
   imports = [
     ./hardware-configuration.nix
     ../../modules/hardware/windows-dual-boot.nix
     ../../modules/homelab/journal-collector.nix
-    ../../modules/homelab/ollama-host.nix
     ../../modules/homelab/paddock.nix
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
-    {
-      options.homelab.ollama.toolModel.enable =
-        lib.mkEnableOption "qwen3.5:4b, the model acer's gateway routes tool loops to (modules/homelab/llm-gateway-asus.toml)";
-    }
   ];
 
   homelab.journalCollector.enable = true;
@@ -131,17 +99,18 @@ in
     sam.gaming.streaming = true;
     # mkForce: games get the GPU and the 18 GiB of RAM Paddock pins
     homelab.paddock.enable = lib.mkForce false;
+    systemd.services.nvidia-power-limit.wantedBy = lib.mkForce [ ];
   };
   # grub-reboot: the only way into that entry on a host with no keyboard
   environment.systemPackages = [ pkgs.grub2_efi ];
 
   # 32 GB RAM, the host's own use not yet measured (msi's 2.8G assumed); every instance is retired, and with Paddock on
-  # the pool gets what its pinned experts and Ollama leave (the RAM assertion below). No ghHostsFile until lukas has a
+  # the pool gets what its pinned experts leave (the RAM assertion below). No ghHostsFile until lukas has a
   # gh login here.
   services.devEnvironments = {
     prefix = "asus";
     pool.memory = if config.homelab.paddock.enable then "4G" else "20G";
-    # Agent work goes to acer and msi first: this host carries ollama and the heavier loads.
+    # Agent work goes to acer and msi first: this host carries Paddock and the heavier loads.
   };
 
   sam = {
@@ -160,7 +129,7 @@ in
   # Headless RTX 3070 (GA104, Ampere): videoDrivers only selects the driver, X stays off. The open modules are
   # NVIDIA's recommendation from Turing on; the console moves from nouveau to nvidia-drm's framebuffer.
   services.xserver.videoDrivers = [ "nvidia" ];
-  # libcuda.so.1 reaches ollama-cuda only via /run/opengl-driver/lib; without it Ollama silently runs on the CPU
+  # libcuda.so.1 reaches Paddock only via /run/opengl-driver/lib (modules/homelab/paddock.nix)
   hardware.graphics.enable = true;
   hardware.nvidia = {
     open = true;
@@ -221,51 +190,37 @@ in
     };
   };
 
-  services.ollama = {
-    enable = true;
-    inherit (config.sam.fleet.listeners.ollama-asus) port;
-    # GA104 is sm_86: the default ten architectures cost a far longer build for the same runner
-    package = pkgs.ollama-cuda.override { cudaArches = [ "sm_86" ]; };
-    loadModels = builtins.attrNames config.homelab.ollama.modelDigests;
-    # what /v1 clients (pi, llm-bench capacity) get: /v1 drops a request's num_ctx. The G1 bench sets options.num_ctx
-    # on every request, so this default never reaches it. At 32K each pinned tag stays fully on the GPU, also right
-    # after a swap: qwen 5499 MiB, gemma4:e4b 4609, of the 7833 the driver leaves usable (8192 less 359 reserved).
-    environmentVariables.OLLAMA_CONTEXT_LENGTH = "32768";
-  };
   # the sweep's knee (qwen2.5-coder 7b, steady load): 75.6 tok/s at 60 C and 70 % fan, against 81.5 at 270 W, 85 C, 100 %
-  homelab.ollama.gpuPowerLimit = 130;
-  # registry.ollama.ai manifest sha256 per tag, as /api/tags reports it
-  homelab.ollama.modelDigests = {
-    "qwen2.5-coder:7b-instruct-q4_K_M" =
-      "dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364";
-    "gemma4:e4b-it-qat" = "ee665637121887cf3befff38abbb1be4ee117c7db867d97a67e29049ecd7e15f";
-    "gemma4:e2b-it-qat" = "07ea59a474013479c8b6b802bef095c40e964a1d776ba02f264c0e30e1aede0c";
-  }
-  # off until a deploy of asus is allowed: turning it on moves the toplevel, and a deploy kills the workers' shells
-  // lib.optionalAttrs config.homelab.ollama.toolModel.enable {
-    "qwen3.5:4b" = "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04";
+  systemd.services.nvidia-power-limit = {
+    description = "Cap the GPU's board power before Paddock starts";
+    wantedBy = [
+      "paddock.service"
+      "multi-user.target"
+    ];
+    before = [ "paddock.service" ];
+    after = [
+      "systemd-modules-load.service"
+      "nvidia-persistenced.service"
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      TimeoutStartSec = "30s";
+      ExecStart = "${lib.getBin config.hardware.nvidia.package}/bin/nvidia-smi -pl 130";
+    };
   };
   # Qwen4-35B-A3B UD-Q4_K_M in two shards, sha256 d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433 and
-  # 419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4; it takes the GPU, and Ollama serves on the CPU
+  # 419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4; it takes the GPU
   homelab.paddock.enable = true;
   homelab.paddock.model = "/var/lib/paddock-models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf";
   homelab.paddock.modelSource = "/home/lukas/paddock-runs/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf";
-  # Host RAM only: the weights sit in VRAM, and cgroups neither cap nor reserve it. 8G holds gemma4:e4b's 6.1G
-  # if it falls back to the CPU; CPUQuota keeps such a fallback off the workers' cores. With Paddock on Ollama runs
-  # on the CPU: 6G holds qwen3.5:4b's 3.3G, its 32K KV cache and the runner.
-  systemd.services.ollama.serviceConfig = {
-    MemoryMax = if config.homelab.paddock.enable then "6G" else "8G";
-    CPUQuota = "800%";
-  };
   assertions = [
     {
       # Paddock's 19.8 GiB pinned cannot be reclaimed or swapped; 3G is the host's own and the on-host deploy builds.
-      # MemTotal is 31.26 GiB, and the workers' slice exists only with an instance: 20 + 6 + 3 leaves 2 GiB
+      # MemTotal is 31.26 GiB, and the workers' slice exists only with an instance: 20 + 3 leaves 8 GiB
       assertion =
         !config.homelab.paddock.enable
         ||
           20
-          + lib.toInt (lib.removeSuffix "G" config.systemd.services.ollama.serviceConfig.MemoryMax)
           + 3
           + (
             if config.services.devEnvironments.instances == { } then
@@ -273,60 +228,7 @@ in
             else
               config.services.devEnvironments.pool.memory / 1073741824
           ) <= 31;
-      message = "hosts/asus-b460m: with homelab.paddock on, its 20G pinned, Ollama's MemoryMax, the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
+      message = "hosts/asus-b460m: with homelab.paddock on, its 20G pinned, the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
     }
-    {
-      # the RTX 3070's power.min_limit and power.max_limit; nvidia-smi -pl refuses anything outside them
-      assertion =
-        config.homelab.ollama.gpuPowerLimit == null
-        || (config.homelab.ollama.gpuPowerLimit >= 100 && config.homelab.ollama.gpuPowerLimit <= 270);
-      message = "hosts/asus-b460m: homelab.ollama.gpuPowerLimit is ${toString config.homelab.ollama.gpuPowerLimit} W; the RTX 3070 takes 100 to 270 W.";
-    }
-    {
-      assertion =
-        minDriver ? ${lib.versions.major cuda}
-        && lib.versionAtLeast driver minDriver.${lib.versions.major cuda};
-      message = "hosts/asus-b460m: CUDA ${cuda} needs NVIDIA driver ${
-        minDriver.${lib.versions.major cuda} or "(unlisted major)"
-      } or later, the package is ${driver}.";
-    }
-    {
-      assertion =
-        ollama.environmentVariables.OLLAMA_MAX_LOADED_MODELS == "1"
-        &&
-          ollama.environmentVariables.OLLAMA_NUM_PARALLEL == toString config.homelab.ollama.parallelRequests;
-      message = "hosts/asus-b460m: keep one resident model and set request slots through homelab.ollama.parallelRequests (default 1; opt-in trial 2). VRAM is not reserved or limited by cgroups.";
-    }
-    {
-      # qwen2.5-coder's trained context: above it Ollama clamps to 32768 and silently drops the prompt's head; below
-      # 4096 pi's own system prompt and tools (about 2.5K tokens) leave no room for a session
-      assertion =
-        lib.toInt ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH <= 32768
-        && lib.toInt ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH >= 4096;
-      message = "hosts/asus-b460m: OLLAMA_CONTEXT_LENGTH is ${ollama.environmentVariables.OLLAMA_CONTEXT_LENGTH}; keep it from 4096 (pi's own prompt is about 2.5K tokens) to 32768 (qwen2.5-coder:7b's trained context, above which Ollama silently truncates).";
-    }
-  ];
-  # The rendered firewall admits the Ollama port from acer and nothing else; the package carries the CUDA runner (a
-  # CUDA build missing its toolkit silently ships the CPU runner only), whose RUNPATH holds /run/opengl-driver/lib,
-  # and the env activation links there holds libcuda.so.1. It does not prove the sandboxed unit loads it and sees the
-  # card: only "library=CUDA" in Ollama's journal after a switch and a restart does.
-  system.checks = [
-    (pkgs.runCommand "asus-ollama-gpu-check" { nativeBuildInputs = [ pkgs.binutils ]; } ''
-      echo "proves: firewall rule, CUDA runner, its RUNPATH, libcuda in the drivers env; not proven: GPU discovery at runtime (journal library=CUDA)"
-      rules=$(grep -- '--dport ${toString ollama.port} ' ${firewallStart})
-      echo "$rules"
-      [ "$(echo "$rules" | wc -l)" = ${toString (lib.length acers)} ]
-      ${lib.concatMapStrings (a: ''
-        echo "$rules" | grep -q -- '-s ${a} -p tcp --dport ${toString ollama.port} -j nixos-fw-accept'
-      '') acers}
-      ls ${ollama.package}/lib/ollama/*/libggml-cuda.so
-      for so in ${ollama.package}/lib/ollama/*/libggml-cuda.so; do
-        readelf -d "$so" | grep -E 'R(UN)?PATH' | grep -q '/run/opengl-driver/lib' \
-          || { echo "$so: /run/opengl-driver/lib not in its RUNPATH"; exit 1; }
-      done
-      [ -e ${driversEnv}/lib/libcuda.so.1 ] \
-        || { echo "${driversEnv}: no lib/libcuda.so.1, Ollama would run on the CPU"; exit 1; }
-      touch $out
-    '')
   ];
 }

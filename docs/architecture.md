@@ -75,13 +75,12 @@ host from streaming, turn Remote Play off in the Steam client (Settings, Remote 
 The scheduled power-off timer is masked and the workers' shutdown notice does not run in the entry, so a game
 outlasts the 21:00 power-off (Mon-Fri on msi, every day on asus): power the host off by hand afterwards. Wake-on-LAN
 stays armed and the morning wake still applies. A `just deploy` to the host during a gaming session switches it live
-back to the default configuration, which re-arms the 21:00 power-off and starts Ollama.
+back to the default configuration, which re-arms the 21:00 power-off and starts the inference services.
 
 On ASUS the entry adds Sunshine, for Moonlight clients on the LAN, with two apps, Desktop and Steam Big Picture: the
-session logs in by itself, Ollama, its model loader and the GPU power limit are not started, and Sunshine's stream ports are admitted from the LAN (`sam.fleet.public`). The host has no keyboard, so
+session logs in by itself, Paddock and the GPU power limit are not started, and Sunshine's stream ports are admitted from the LAN (`sam.fleet.public`). The host has no keyboard, so
 enter it from the running system with `sudo grub-reboot --boot-directory=/boot-nix "NixOS - gaming" && sudo reboot`
-(a one-time choice: the next plain boot is the headless inference host again). Only a reboot frees the card: a live
-switch into the entry leaves Ollama running. The worker pool keeps running in the entry and shares the CPU with a game. Sunshine's web
+(a one-time choice: the next plain boot is the headless inference host again). The worker pool keeps running in the entry and shares the CPU with a game. Sunshine's web
 UI, which sets its password and pairs a client by PIN, is not opened: reach it with
 `ssh -L 47990:localhost:47990 asus-b460m` and `https://localhost:47990`.
 

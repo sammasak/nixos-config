@@ -613,11 +613,6 @@ in
           "acer-swift"
         ];
       };
-      ollama-asus = {
-        host = "asus-b460m";
-        port = 11434;
-        from = [ "acer-swift" ];
-      };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway is its one caller
       paddock-asus = {
         host = "asus-b460m";

@@ -6,8 +6,7 @@
   base,
   fragment,
   address,
-  # sam.fleet.listeners.ollama-asus.port and paddock-asus.port
-  port,
+  # sam.fleet.listeners.paddock-asus.port
   paddockPort,
   enabledByDefault,
   # systemd.services.llm-gateway
@@ -19,10 +18,8 @@ let
   baseCatalog = builtins.fromTOML base;
   providers = catalog.providers or [ ];
   byName = lib.listToAttrs (map (q: lib.nameValuePair (q.name or "") q) providers);
-  p = byName.asus or { };
   paddock = byName.asus-paddock or { };
   models = catalog.models or [ ];
-  url = path: "http://${address}:${toString port}${path}";
   paddockUrl = path: "http://${address}:${toString paddockPort}${path}";
   # what could pull in, order or gate the gateway's start on asus
   links = lib.concatMap (f: unit.${f} or [ ]) [
@@ -48,22 +45,16 @@ in
   }
   {
     assertion =
-      !lib.any (q: q.name or null == "asus") (baseCatalog.providers or [ ])
-      && !lib.any (m: m.provider or null == "asus") (baseCatalog.models or [ ]);
+      !lib.any (q: lib.hasPrefix "asus" (q.name or "")) (baseCatalog.providers or [ ])
+      && !lib.any (m: lib.hasPrefix "asus" (m.provider or "")) (baseCatalog.models or [ ]);
     message = "modules/homelab/llm-gateway.toml: names an asus provider or model, so asus is routed without homelab.llmGateway.asus.enable; keep it in ${where}.";
   }
   {
     assertion =
-      lib.length providers == 2
-      && lib.all (q: q.kind or null == "ollama" && q.max_concurrency or null == 1) [
-        p
-        paddock
-      ];
-    message = "${where}: two providers, asus (Ollama) and asus-paddock, of kind ollama (no key, self-hosted) with max_concurrency = 1: each serves one request slot.";
-  }
-  {
-    assertion = p.base_url or null == url "/v1" && p.health_url or null == url "/api/tags";
-    message = "${where}: base_url and health_url must be ${url "/v1"} and ${url "/api/tags"} (sam.fleet.listeners.ollama-asus); without the probe every request tries asus while it is off.";
+      lib.length providers == 1
+      && paddock.kind or null == "ollama"
+      && paddock.max_concurrency or null == 1;
+    message = "${where}: one provider, asus-paddock, of kind ollama (no key, self-hosted) with max_concurrency = 1: it serves one request slot.";
   }
   {
     assertion =
@@ -72,15 +63,7 @@ in
   }
   {
     assertion =
-      models != [ ]
-      && lib.all (
-        m:
-        lib.elem (m.provider or null) [
-          "asus"
-          "asus-paddock"
-        ]
-        && m.tier or null == 3
-      ) models;
+      models != [ ] && lib.all (m: m.provider or null == "asus-paddock" && m.tier or null == 3) models;
     message = "${where}: its models are asus's and tier 3, beside msi: the local floor, below every free cloud tier.";
   }
   {
