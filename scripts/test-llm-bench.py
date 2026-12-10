@@ -1,4 +1,4 @@
-"""pkgs/llm-bench (nixos-config#493): #492's G1 rule on fixed inputs, the capacity run end to end, the statistics and
+"""pkgs/llm-bench (nixos-config#493): the capacity run end to end, the statistics and
 verdicts on fixed inputs, the MSI import, and what may leave a run: no prompt, completion or run ID in an aggregate, and
 every committed scorecard file is an aggregate."""
 import glob
@@ -34,32 +34,6 @@ check(lb.metric(None, "s", "client_measured", 4)["source"] == "insufficient_samp
 
 limits = lb.thresholds()
 check(limits["status"].startswith("proposed"), "the thresholds are marked proposed until the owner confirms them")
-
-
-def g1_result(ctx=4096, msi=None, warnings=(), **values):
-    m = {k: lb.metric(None, "", "unavailable") for k in
-         ("vram_headroom_bytes", "gpu_offload_ratio", "decode_tps_p50", "ttft_warm_p95", "cold_load_p50")}
-    for k, v in values.items():
-        m[k] = lb.metric(v, "", "provider_reported")
-    return lb.judge_g1({"model": "qwen2.5-coder:7b-instruct-q4_K_M", "ctx": ctx, "metrics": m, "warnings": list(warnings)}, msi, limits)
-
-
-good = {"vram_headroom_bytes": 1.0 * lb.GIB, "gpu_offload_ratio": 1.0, "decode_tps_p50": 30.0,
-        "ttft_warm_p95": 1.0, "cold_load_p50": 10.0}
-check(g1_result(**good)["g1"] == "pass" and g1_result(**good)["fit"] == "yes", "every check inside its threshold: G1 pass and a fit")
-bad = g1_result(**{**good, "decode_tps_p50": 20.0})
-check(bad["g1"] == "no-go" and bad["checks"]["decode"]["threshold"] == 24, "without an msi row the G1 decode bar is 24 tok/s, for every model")
-vs = g1_result(msi=4.8, **good)
-check(vs["checks"]["decode"]["threshold"] == 24.0 and g1_result(msi=7.0, **good)["g1"] == "no-go",
-      "with msi's row for the same model and context the bar is 5x msi's decode (#492's rule)")
-check("headroom" not in g1_result(ctx=8192, **{**good, "vram_headroom_bytes": 0.1 * lb.GIB})["checks"],
-      "the 768 MiB headroom bar applies at 4096 only, as #492's table says")
-partial = g1_result(**{k: v for k, v in good.items() if k != "vram_headroom_bytes"})
-check(partial["g1"] == "not_evaluated" and partial["fit"] == "not_evaluated", "without a VRAM reading neither G1 nor the fit passes")
-check(g1_result(**{**good, "gpu_offload_ratio": 0.8})["g1"] == "no-go", "a model partly on the CPU is a G1 no-go")
-check(g1_result(**{**good, "ttft_warm_p95": 9.0})["g1"] == "pass" and g1_result(**{**good, "ttft_warm_p95": 9.0})["fit"] == "no",
-      "the proposed TTFT check fails the fit, not G1")
-check(g1_result(warnings=["cache"], **good)["fit"] == "not_evaluated", "a measurement the harness distrusts is never a fit")
 
 
 def level(n, ttft, tps, wait, errors=0):

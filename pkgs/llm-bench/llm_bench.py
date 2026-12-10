@@ -6,7 +6,7 @@ import-msi  the archived MSI evidence (homelab-gitops colibri-msi results), read
 mock        the capacity run against a built-in deterministic fake Ollama, so the gate runs without hardware
 table       the model-fit table (CSV) of result files
 
-Every value carries its source: provider_reported (Ollama's own timings), client_measured, nvidia_smi, estimated or
+Every value carries its source: provider_reported (the server's usage counts), client_measured, nvidia_smi, estimated or
 unavailable. A quantile needs its sample floor or it is insufficient_samples; a missing value stays null, never 0.
 Prompts, completions and per-run IDs never leave the private runs file.
 """
@@ -124,31 +124,6 @@ def paddock_metadata(base, model, key=None):
 def median(xs):
     xs = sorted(x for x in xs if x is not None)
     return xs[len(xs) // 2] if xs else None
-
-
-MIB = 1024 ** 2
-
-
-def judge_g1(r, msi_decode, limits):
-    """#492's G1 rule plus the proposed TTFT and cold-load checks. G1: headroom at 4096 at least 768 MiB, every layer
-    on the GPU, decode p50 at least 5x msi's for the same model and context (24 tok/s when msi has no such row). fit
-    is yes only with every check passing and no warning."""
-    m, g, t = r["metrics"], limits["g1"], limits["proposed"]
-    need = g["decode_vs_msi"] * msi_decode if msi_decode else g["decode_tps_min"]
-    checks = {
-        "headroom": (m["vram_headroom_bytes"]["value"], g["headroom_mib_min_at_4096"] * MIB, ">=") if r["ctx"] == 4096 else None,
-        "offload": (m["gpu_offload_ratio"]["value"], g["gpu_share_min"], ">="),
-        "decode": (m["decode_tps_p50"]["value"], need, ">="),
-        "ttft": (m["ttft_warm_p95"]["value"], t["ttft_warm_p95_s_max"][str(r["ctx"])], "<="),
-        "cold_load": (m["cold_load_p50"]["value"], t["cold_load_s_max"], "<="),
-    }
-    r["checks"] = {k: {"pass": None if v is None else (v >= lim if op == ">=" else v <= lim), "value": v, "threshold": lim, "op": op}
-                   for k, c in checks.items() if c is not None for v, lim, op in [c]}
-    g1 = [r["checks"][k]["pass"] for k in ("headroom", "offload", "decode") if k in r["checks"]]
-    r["g1"] = "no-go" if False in g1 else ("pass" if None not in g1 else "not_evaluated")
-    passes = [c["pass"] for c in r["checks"].values()]
-    r["fit"] = "no" if False in passes else ("yes" if None not in passes and not r["warnings"] else "not_evaluated")
-    return r
 
 
 def chat_stream(base, model, messages, tools, key=None):
@@ -329,7 +304,7 @@ def write(r, out):
 
 TABLE = ["host", "model", "quant", "ctx", "evidence", "route", "vram_load_gib", "vram_steady_gib", "headroom_gib", "gpu_offload",
          "decode_tps_p50", "ttft_warm_p50_s", "ttft_warm_p95_s", "ttft_cold_p50_s", "cold_load_s", "agent_capacity",
-         "g1", "fit", "failed_checks", "warnings"]
+         "fit", "failed_checks", "warnings"]
 
 
 def table_row(r):
@@ -343,7 +318,7 @@ def table_row(r):
         "decode_tps_p50": rnd(m.get("decode_tps_p50"), 1), "ttft_warm_p50_s": rnd(m.get("ttft_warm_p50")),
         "ttft_warm_p95_s": rnd(m.get("ttft_warm_p95")), "ttft_cold_p50_s": rnd(m.get("ttft_cold_p50")),
         "cold_load_s": rnd(m.get("cold_load_p50")), "agent_capacity": (r.get("capacity") or {}).get("agents"),
-        "g1": r.get("g1"), "fit": r["fit"], "failed_checks": " ".join(k for k, c in r.get("checks", {}).items() if c["pass"] is False),
+        "fit": r["fit"], "failed_checks": " ".join(k for k, c in r.get("checks", {}).items() if c["pass"] is False),
         "warnings": " | ".join(r.get("warnings", [])),
     }
 
@@ -435,13 +410,7 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
             s.last_prompt = prompt
             prompt_tokens = 8 if cached else 2048
             time.sleep(0 if cached else self.PREFILL_S)
-            if self.path == "/api/generate":
-                time.sleep(self.TOKENS * self.TOKEN_S)
-                self.reply({"done": True, "load_duration": int(load * 1e9), "prompt_eval_count": prompt_tokens,
-                            "prompt_eval_duration": int((0.001 if cached else self.PREFILL_S) * 1e9),
-                            "eval_count": self.TOKENS, "eval_duration": int(self.TOKENS * self.TOKEN_S * 1e9),
-                            "total_duration": int((load + self.PREFILL_S + self.TOKENS * self.TOKEN_S) * 1e9)})
-            elif self.path == "/v1/chat/completions":
+            if self.path == "/v1/chat/completions":
                 def sse():
                     if body.get("model") == "mock:tools":
                         time.sleep(self.TOKENS * self.TOKEN_S)
