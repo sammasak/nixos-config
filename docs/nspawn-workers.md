@@ -100,7 +100,7 @@ mounted `nosuid,nodev,noexec` (the state dir `nosuid,nodev`) on every host that 
 ## What fails at build
 
 A wrong declaration fails evaluation with a message naming the option, never
-at runtime (`nixos:workers-eval-test` holds one case per line):
+at runtime:
 
 - a name that is not `[a-z][a-z0-9-]`, longer than 11, the host's own name,
   already in `networking.hosts` or another `containers.<name>`, or hashing to
@@ -141,7 +141,7 @@ Work leaves an environment only by `git push` from inside it.
 - A nested sandbox cannot mount a full procfs in a guest (nspawn masks parts of
   `/proc`), so `modules/workers/nested-sandbox.nix` packages two wrappers that
   mount `subset=pid`: one for Claude's `sandbox.bwrapPath` and one as podman's `crun`.
-- `~/.cache/nix` is the instance's own
+- `~/.cache/nix` is the instance's own directory, `<stateDir>/<name>/nix-cache` on the host.
 - `/run/work-locks` (`modules/core/work-locks.nix`) is the host's directory,
   bound read-only into every environment: `flock -o /run/work-locks/<lane>.lock`
   in a guest and on the host take the same lock, so one heavy job runs per

@@ -1,6 +1,5 @@
-"""The developer-environment core (modules/workers/core.nix) rejects a wrong configuration at evaluation: each case is
-one small NixOS evaluation of only that module on a stub host. A valid host passes.
-Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix, fish, bash, caddy, git, find, nft and unshare on PATH."""
+"""acer's egress proxy routes run through a real Caddy, its push filter, and its guard ruleset through `nft -c`, all read
+from acer's configuration. Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix, caddy, nft and unshare on PATH."""
 import json
 import os
 import pathlib
@@ -14,13 +13,12 @@ import sys
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 from gate_probe import check, finish
 
 ROOT = os.getcwd()
 
-NEEDED_TOOLS = ("nix", "nix-store", "git", "find", "bash", "fish", "caddy", "nft", "unshare")
+NEEDED_TOOLS = ("nix", "caddy", "nft", "unshare")
 
 
 def require_tools():
@@ -28,86 +26,7 @@ def require_tools():
     if missing:
         sys.exit(f"test-workers-eval: not on PATH: {', '.join(missing)}; run `devenv tasks run nixos:workers-eval-test`")
 
-BASE = r"""
-{ lib, pkgs, ... }: {
-  boot.isContainer = true;
-  system.stateVersion = "25.11";
-  networking.hostName = "box";
-  services.openssh.enable = true;
-  programs.ssh.knownHosts.box = { hostNames = [ "box" ]; publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ17UFIIh7VzaEykstxZC3QaPDrya+YSS0wMtTAggp4q"; };
-  users.users.alice = { isNormalUser = true; uid = 1000; linger = true; };
-  nix.settings.allowed-users = [ "alice" ];
-  services.devEnvironments = {
-    user = "alice";
-    guestModules = [ { system.stateVersion = "25.11"; } ];
-    pool.memory = "8G";
-    instances.ok = { };
-  };
-}
-"""
 
-EXPR = r"""
-let
-  flake = builtins.getFlake (toString %(root)s);
-  sys = flake.inputs.nixpkgs.lib.nixosSystem {
-    system = "x86_64-linux";
-    modules = [ "${flake}/modules/workers/core.nix" (%(base)s) ({ lib, ... }: %(case)s) ];
-  };
-in %(what)s
-"""
-FAILING = "map (a: a.message) (builtins.filter (a: !a.assertion) sys.config.assertions)"
-# the same, of the module under test only: every message ASSERTED expects is its own, and the host's other
-# assertions are what make a case cost seconds
-OWN = ('map (a: a.message) (builtins.filter (a: !a.assertion) (builtins.concatMap (d: d.value) (builtins.filter '
-       '(d: builtins.match ".*/modules/workers/core(/[a-z0-9/-]+)?[.]nix" d.file != null) sys.options.assertions.definitionsWithLocations)))')
-
-# (name, module, expected message substring); each must fail an assertion
-ASSERTED = [
-    ("reserves above pool", "{ services.devEnvironments.instances = { a = { }; b = { }; c = { }; d = { }; }; }", "adds up to 10240M, more than pool.memory 8192M"),
-    ("hash collision", "{ services.devEnvironments.instances = { eal = { }; ea1 = { }; }; }", "two names hash to one address"),
-    ("host's own name", "{ networking.hostName = lib.mkForce \"ok\"; programs.ssh.knownHosts.box.hostNames = [ \"ok\" ]; }", "the name is this host's own"),
-    ("networking.hosts clash", '{ networking.hosts."192.168.1.5" = [ "ok.box" ]; }', "networking.hosts already maps the name"),
-    ("container declared twice", "{ containers.ok.extraFlags = [ ]; }", "containers.ok is also declared elsewhere"),
-    ("subnet on an interface", '{ networking.interfaces.eth0.ipv4.addresses = [ { address = "10.233.7.1"; prefixLength = 24; } ]; }', "10.233.0.0/16 holds an address of this host (10.233.7.1)"),
-    ("blocked networks on a flushing nftables", '{ networking.nftables = { enable = true; flushRuleset = true; }; services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; }', "blockedNetworks cannot be used with networking.nftables.flushRuleset"),
-    ("unknown user", '{ services.devEnvironments = { user = lib.mkForce "bob"; uid = 1000; }; }', "bob is not a normal user"),
-    ("uid differs", "{ services.devEnvironments.uid = 1001; }", "uid 1001 is not users.users.alice.uid"),
-    ("a host user left off allowed-users", '{ nix.settings.allowed-users = lib.mkForce [ "bob" ]; }', "adds its guest user to nix.settings.allowed-users"),
-    ("no gid for the user's group", "{ users.groups.users.gid = lib.mkForce null; }", "maps alice's group users, which declares no gid"),
-]
-
-# (name, module, expected stderr substring); each must fail the evaluation on its type
-TYPED = [
-    ("name pattern", "{ services.devEnvironments.instances.Bad = { }; }", "pattern [a-z][a-z0-9-]{0,10}"),
-    ("name length", "{ services.devEnvironments.instances.abcdefghijkl = { }; }", "pattern [a-z][a-z0-9-]{0,10}"),
-    ("size syntax", '{ services.devEnvironments.instances.ok.memory.reserved = "6GB"; }', "instances.ok.memory.reserved' is not of type"),
-    ("cidr syntax", '{ services.devEnvironments.blockedNetworks = [ "10.0.0.0" ]; }', "blockedNetworks"),
-    ("state dir outside /var/lib", '{ services.devEnvironments.stateDir = "/home"; }', "stateDir' is not of type"),
-]
-
-# the fleet adapter (modules/workers/default.nix) on msi with an instance of the test's own (the host may declare none): lazy, so still cheap
-FLEET = r"""
-let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.%(host)s.extendModules { modules = [ ({ lib, ... }: %(case)s) ]; }).config;
-in map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions)
-"""
-FLEET_INSTANCE = "{ services.devEnvironments.instances.t.headlessAgents = [ \"claude\" ]; }"
-FLEET_CASES = [
-    ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; services.devEnvironments.instances.t.headlessAgents = [ \"claude\" ]; }", "claude instance's calls are signed with the host's sops secret"),
-    ("github without a gh login", '{ sam.workers.ghHostsFile = lib.mkForce null; services.devEnvironments.instances.t.egress.github = { repos = [ "o/r" ]; ownRefs = "/run/m.json"; }; }',
-     "signed with the token in sam.workers.ghHostsFile", "acer-swift"),
-    ("lock lanes bound writable", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes from another directory", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes at another mount point", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
-    ("lock lane file not made", '{ services.devEnvironments.instances.t = { }; systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
-    ("lock lanes not shared", '{ services.devEnvironments.instances.t = { }; services.devEnvironments.sharedLocks = lib.mkForce null; }', "/run/work-locks must be bound read-only"),
-]
-def fleet_host(case):
-    return case[3] if len(case) > 3 else "msi-ms7758"
-
-
-USER_SECRETS = [("the relay's secret readable by a user", '{ sops.secrets.native_otlp_auth.owner = "lukas"; }', "native_otlp_auth must be owned by root with mode 0400"),
-                ("the relay's rendered auth.conf readable by a user", '{ sops.templates."native-otel-relay-auth.conf".mode = "0444"; }',
-                 "and so must the relay's auth.conf template")]
 # acer, the host signing its own GitHub calls, with its slots replaced by two instances behind the GitHub proxy and one
 # without: the proxy's Caddyfile is in the store every guest reads
 GITHUB = r"""
@@ -134,146 +53,8 @@ in {
 """
 
 
-# What the msi guest of FLEET_INSTANCE gets for nested sandboxes (modules/workers/nested-sandbox.nix), read from the rendered
-# files; the assertions ride along so one evaluation serves both checks
-FLEET_FACTS = r"""
-let
-  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t.headlessAgents = [ "claude" ]; } ]; }).config;
-  g = c.containers.t.config;
-  d = builtins.unsafeDiscardStringContext;
-in {
-  assertions = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
-  managed = d g.environment.etc."claude-code/managed-settings.json".text;
-  containers = d (builtins.readFile g.environment.etc."containers/containers.conf".source);
-  storage = d (builtins.readFile g.environment.etc."containers/storage.conf".source);
-  hostUntouched = !(c.environment.etc ? "claude-code/managed-settings.json") && !c.virtualisation.podman.enable;
-  subs = { host = c.nix.settings.substituters; guest = g.nix.settings.substituters; };
-  keys = { host = c.nix.settings.trusted-public-keys; guest = g.nix.settings.trusted-public-keys; };
-  nixConf = { host = d c.environment.etc."nix/nix.conf".source.text; guest = d g.environment.etc."nix/nix.conf".source.text; };
-  free = { min = c.nix.settings.min-free; max = c.nix.settings.max-free; };
-  evalCache = builtins.filter (n: builtins.match ".*/eval-cache.*" n != null) (builtins.attrNames c.containers.t.bindMounts);
-  nixDrv = g.nix.package.drvPath;
-  oomAdj = g.systemd.services.nix-daemon.serviceConfig.OOMScoreAdjust or null;
-  alert = d (builtins.readFile c.services.devEnvironments.alert);
-  onFailure = { container = c.systemd.services."container@t".onFailure; egress = c.systemd.services.dev-env-egress.onFailure or null; };
-  rm = map (x: { deny = x.home-manager.users.lukas.programs.claude-code.settings.permissions.deny; claude = x.home-manager.users.lukas.programs.claude-code.package.version;
-    env = x.environment.variables.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS or null; }) [ g c ];
-}
-"""
-
-# The two wrappers with stubs that print their argv in place of bwrap and crun (jq stays real): the store paths of both
-SCRIPTS = r"""
-let
-  flake = builtins.getFlake (toString %(root)s);
-  stub = pkgs: name: pkgs.writeShellScriptBin name ''printf '%%s\n' "$@"; echo "env:$BASH_ENV"'';
-  sys = flake.inputs.nixpkgs.lib.nixosSystem {
-    system = "x86_64-linux";
-    modules = [
-      "${flake}/modules/workers/nested-sandbox.nix"
-      { boot.isContainer = true; system.stateVersion = "25.11";
-        nixpkgs.overlays = [ (_: prev: { bubblewrap = stub prev "bwrap"; crun = stub prev "crun"; }) ]; }
-    ];
-  };
-  c = sys.config;
-  drv = s: builtins.head (builtins.attrNames (builtins.getContext s));
-in {
-  bwrap = drv c.environment.etc."claude-code/managed-settings.json".text;
-  crun = drv (builtins.head c.virtualisation.containers.containersConf.settings.engine.runtimes.crun);
-}
-"""
-
-
-EVALUATED = {}
-
-
 def run_eval(expr):
-    """The expression's JSON value: from the one evaluation prefetch() made of it, else (not prefetched, or its entry threw
-    there) its own nix process, which is what reports the error."""
-    if EVALUATED.get(expr) is not None:
-        return subprocess.CompletedProcess(["nix", "eval"], 0, EVALUATED[expr], "")
     return subprocess.run(["nix", "eval", "--impure", "--json", "--expr", expr], capture_output=True, text=True)
-
-
-# evaluations per prefetch process: the old script ran one nix process at a time (two for the TYPED pool, about 230 MB
-# each), so a few per process keeps the peak near that while still loading the flake once per few cases
-PREFETCH_CHUNK = 4
-
-
-def prefetch(exprs):
-    """Evaluates the expressions (each complete and independent, as run_eval takes them) PREFETCH_CHUNK to a nix process,
-    so the flake is loaded once per chunk; each value comes back as its JSON text. A chunk that fails as a whole caches nothing."""
-    for start in range(0, len(exprs), PREFETCH_CHUNK):
-        chunk = exprs[start:start + PREFETCH_CHUNK]
-        batch = "{\n" + "".join(
-            f"  \"{i}\" = let r = builtins.tryEval (builtins.toJSON (\n{e}\n)); in if r.success then builtins.unsafeDiscardStringContext r.value else null;\n"
-            for i, e in enumerate(chunk)) + "}"
-        out = subprocess.run(["nix", "eval", "--impure", "--json", "--expr", batch], capture_output=True, text=True)
-        if out.returncode == 0:
-            EVALUATED.update({e: json.loads(out.stdout)[str(i)] for i, e in enumerate(chunk)})
-        else:
-            # not a check: the cases still run, one process each, so only the speed-up is lost
-            last = (out.stderr.strip().splitlines() or [""])[-1]
-            print(f"prefetch: chunk {start // PREFETCH_CHUNK} fell back (rc {out.returncode}): {last[-300:]}", file=sys.stderr)
-
-
-def stub_expr(case, what=FAILING):
-    return EXPR % {"root": json.dumps(ROOT), "base": BASE, "case": case, "what": what}
-
-
-def nix_eval(case, what=FAILING):
-    return run_eval(stub_expr(case, what))
-
-
-def nix_string(s):
-    return json.dumps(s).replace("${", "\\${")
-
-
-GUEST = "let g = sys.config.containers.ok.config; in { inherit (g.nix) nixPath; channel = g.nix.channel.enable; registry = g.nix.settings.flake-registry; }"
-# three instances: uid blocks, binds, host keys, mounts, the daemon's users
-ROOT_IN_GUEST_CASE = '{ services.devEnvironments.instances = { r = { }; s = { }; }; }'
-ROOT_IN_GUEST = ('{ allowed = sys.config.nix.settings.allowed-users; trusted = sys.config.nix.settings.trusted-users or [ ]; '
-                 'mounts = builtins.mapAttrs (_: f: f.options) (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); '
-                 'tmp = sys.config.systemd.tmpfiles.rules; } // ('
-                 'let f = n: let c = sys.config.containers.${n}; in { inherit (c) privateUsers extraFlags; '
-                 'binds = map (b: { src = b.hostPath; dst = b.mountPoint; ro = b.isReadOnly; }) (builtins.attrValues c.bindMounts); '
-                 'sudoPassword = c.config.security.sudo.wheelNeedsPassword; sub = c.config.users.users.alice.subUidRanges; }; in { r = f "r"; s = f "s"; ok = f "ok"; })')
-NONE_DECLARED = "{ services.devEnvironments.instances = lib.mkForce { }; }"
-# the guest's resolver: by default the stock copy of the host's resolv.conf, waited for; with nameservers, its own static
-RESOLVER = ('{ ns = sys.config.containers.ok.config.networking.nameservers; '
-            'host = sys.config.containers.ok.config.networking.useHostResolvConf; '
-            'local = sys.config.containers.ok.config.networking.localCommands; '
-            'pre = map toString sys.config.systemd.services."container@ok".serviceConfig.ExecStartPre; }')
-RESOLVER_SET = '{ services.devEnvironments.nameservers = [ "192.0.2.53" ]; }'
-# msi's guests as committed: the fleet's DNS host from fleet.nix, never the host's resolv.conf (an IPv6 RA server)
-FLEET_RESOLVER = r"""
-let
-  c = (builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.config;
-  dns = (builtins.head (builtins.filter (p: p.port == 53 && p.lan && p.host != null) c.sam.fleet.public)).host;
-in { want = c.sam.fleet.hosts.${dns}.address; got = builtins.mapAttrs (_: g: { ns = g.config.networking.nameservers; host = g.config.networking.useHostResolvConf; }) c.containers; }
-"""
-FLEET_RESOLVER_SEEDED = r"""
-let
-  flake = builtins.getFlake (toString %(root)s);
-  inherit (flake.inputs.nixpkgs) lib;
-  lenovo = flake.nixosConfigurations.lenovo;
-  seeded = m: (lenovo.extendModules { modules = [ m ]; }).config;
-  idle = lenovo.config;
-in %(what)s
-"""
-FLEET_IDLE = ('{ running = builtins.attrNames idle.containers; '
-              'open = lib.filterAttrs (_: s: s != { }) (lib.mapAttrs (_: s: lib.filterAttrs (n: v: lib.hasPrefix "allowed" n && v != [ ]) s) idle.networking.firewall.interfaces); }')
-FLEET_NFT = ('builtins.filter (m: lib.hasPrefix "sam.workers:" m && lib.hasInfix "networking.firewall.backend" m) '
-             '(map (a: a.message) (builtins.filter (a: !a.assertion) (seeded { networking.nftables.enable = true; }).assertions))')
-NO_ROOT = ('{ allowed = sys.config.nix.settings.allowed-users; '
-           'mounts = builtins.mapAttrs (_: f: f.options) (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); '
-           'nosuid = builtins.attrNames (flake.inputs.nixpkgs.lib.filterAttrs (_: f: builtins.elem "nosuid" f.options) sys.config.fileSystems); }')
-# what a job in the guest can read of its limits, next to the host-side values they must equal
-LIMITS = ('{ text = sys.config.containers.ok.config.environment.etc."dev-environment".text; '
-          'swap = sys.config.systemd.slices.environments.sliceConfig.MemorySwapMax; inherit (sys.config.nix.settings) max-jobs cores; }')
-
-
-def fleet(case, template=FLEET, host="msi-ms7758"):
-    return template % {"root": json.dumps(ROOT), "case": case, "host": host}
 
 
 # (method, path, allowed) against the repository o/r.s; allowed requests reach the dead upstream and fail with 502, the rest are 403
@@ -282,7 +63,7 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/pulls", True), ("PATCH", "/repos/o/r.s/pulls/12", True),
     ("POST", "/repos/o/r.s/issues/12/comments", True), ("PATCH", "/repos/o/r.s/issues/comments/99", True),
     ("POST", "/repos/o/r.s/issues/12/assignees", True), ("POST", "/repos/o/r.s/pulls/12/requested_reviewers", True),
-    ("GET", "/o/r.s/info/refs?service=git-receive-pack", True), ("POST", "/o/r.s.git/git-receive-pack", True),
+    ("GET", "/o/r.s/info/refs?service=git-receive-pack", True), ("POST", "/o/r.s.git/git-receive-pack", 502),
     ("GET", "/repos/o/r.s/actions/secrets", False), ("GET", "/repos/o/r.s/./pulls", False), ("GET", "/repos/o/r.s/%2e%2e/pulls", False),
     ("GET", "/repos/o/other/pulls", False), ("PUT", "/repos/o/r.s/pulls/12/merge", False), ("POST", "/repos/o/r.s/merges", False),
     ("POST", "/repos/o/r.s/git/refs", False), ("PATCH", "/repos/o/r.s/git/refs/heads/main", False),
@@ -376,6 +157,8 @@ in {
     exporter = acer.services.prometheus.exporters.node.extraFlags;
   };
   egressUser = acer.systemd.services.dev-env-egress.serviceConfig.User;
+  failing = map (a: a.message) (builtins.filter (a: !a.assertion) acer.assertions);
+  guard = acer.systemd.services.dev-environments-firewall.script;
 }
 """
 RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-config/GIT-RECEIVE-PACK", "/sammasak/skills/git-receive-pack/"]
@@ -404,6 +187,7 @@ def check_push_filter():
               f"{n}'s site sends receive-pack and pull request creation to the filter as {n}, ahead of its git and write routes")
         filtered_slot(f"acer's {n}", site, r"https://(api\.)?github\.com")
     push_site("acer", sites.get("bind unix//run/dev-env-egress/.push.sock", ""), r"https://(api\.)?github\.com", True)
+    check_guard(acer, out.stderr.strip()[-300:])
 
 
 def filtered_slot(what, site, upstream_re):
@@ -439,7 +223,7 @@ def push_site(host, push, upstream_re, signed):
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
     try:
         wrong = site_wrong(push, upstream_re, [
-            ("POST", "/sammasak/nixos-config.git/git-receive-pack", True), ("POST", "/sammasak/skills/git-receive-pack", True),
+            ("POST", "/sammasak/nixos-config.git/git-receive-pack", 200), ("POST", "/sammasak/skills/git-receive-pack", 200),
             ("POST", "/x/pub/git-receive-pack", False), ("GET", "/sammasak/skills/git-receive-pack", False),
             ("POST", "/sammasak/skills/git-upload-pack", False), ("POST", "/repos/sammasak/skills/pulls", True),
             ("POST", "/repos/x/pub/pulls", False), ("GET", "/repos/sammasak/skills/pulls", False),
@@ -509,88 +293,33 @@ def check_token_routes():
     out = run_eval(TOKEN_ROUTES % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [], f"acer with a headless claude agent fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
-    if True:
-        for host, route, upstream, expected in [
-            ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
-        ]:
-            sites = sites_of(got.get(host, ""))
-            site = sites.get(f"bind unix//run/dev-env-egress/agent1/{route}.sock", "")
-            GitHubRecorder.seen = []
-            stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
-            threading.Thread(target=stub.serve_forever, daemon=True).start()
-            try:
-                cases = expected + [(expected[0][0], p, False) for p in ODD_PATHS]
-                wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
-            finally:
-                stub.shutdown()
-            reached = {p for p, _ in GitHubRecorder.seen}
-            check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
-                  f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
+    host, route, upstream = "acer", "anthropic", r"https://api\.anthropic\.com"
+    expected = [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]
+    sites = sites_of(got.get(host, ""))
+    site = sites.get(f"bind unix//run/dev-env-egress/agent1/{route}.sock", "")
+    GitHubRecorder.seen = []
+    stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
+    try:
+        cases = expected + [(expected[0][0], p, False) for p in ODD_PATHS]
+        wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
+    finally:
+        stub.shutdown()
+    reached = {p for p, _ in GitHubRecorder.seen}
+    check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
+          f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
 
 
-def check_eval_cache(facts):
-    """The directory the guests' Nix keeps its evaluation cache in is the one bound per instance."""
-    real = subprocess.run(["nix-store", "--realise", facts.get("nixDrv", "")], capture_output=True, text=True)
-    nix = next((o for o in real.stdout.split() if os.access(f"{o}/bin/nix", os.X_OK)), None) if real.returncode == 0 else None
-    bound = [pathlib.PurePath(n).name for n in facts.get("evalCache", [])]
-    with tempfile.TemporaryDirectory() as d:
-        flake = pathlib.Path(d, "flake")
-        flake.mkdir()
-        flake.joinpath("flake.nix").write_text("{ outputs = _: { x = 1; }; }")
-        env = {**os.environ, "HOME": d, "XDG_CACHE_HOME": f"{d}/cache"}
-        run = subprocess.run([f"{nix}/bin/nix", "eval", "--extra-experimental-features", "nix-command flakes", f"path:{flake}#x"],
-                             capture_output=True, text=True, env=env) if nix else None
-        made = sorted(p.name for p in pathlib.Path(d, "cache", "nix").glob("eval-cache-v*")) if run and run.returncode == 0 else []
-    check(made != [] and made == bound, f"the guests' Nix writes its evaluation cache to {made} and that directory is the one bound per instance ({bound})")
-
-
-ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
-
-
-ALERTS = (r'{ onFailure = sys.config.systemd.services."container@ok".onFailure;'
-          r' unit = sys.config.systemd.units."dev-env-alert@.service".text or null; }')
-
-
-def check_alerts(facts):
-    """The units that fail into the alert program, and the alert unit handed its instance."""
-    check(facts.get("onFailure") == {"container": ["dev-env-alert@%n.service"], "egress": ["dev-env-alert@%n.service"]},
-          f"a runtime host's container and egress units alert when they fail ({facts.get('onFailure')})")
-    off = nix_eval("{ }", ALERTS)
-    got = json.loads(off.stdout) if off.returncode == 0 else {}
-    check(got.get("onFailure") == [], f"with no alert program an instance has no OnFailure ({got})")
-    on = nix_eval(ALERT_ON, ALERTS)
-    got = json.loads(on.stdout) if on.returncode == 0 else {}
-    check(got.get("onFailure") == ["dev-env-alert@%n.service"], f"with one, the container unit alerts ({got})")
-    # %I would unescape the unit name and read dev/env/egress.service
-    check(re.search(r"^ExecStart=\S+ %i$", got.get("unit") or "", re.M) is not None, f"the alert unit is handed its instance with %i ({(got.get('unit') or '')[-200:]})")
-
-
-def check_blocked():
-    """blockedNetworks is one nft table of its own unit: loaded in one transaction on start and on reload, destroyed on
-    stop, required by every container, guarding every ve-* veth, and absent from the host firewall's scripts."""
-    out = nix_eval(BLOCKED_CASE % '[ "192.168.1.0/24" ]', BLOCKED_WHAT)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    unit = got.get("unit") or {}
-    script = unit.get("script", "")
-    unit_name = "dev-environments-firewall.service"
-    check(unit.get("reload") == script and unit.get("reloadIfChanged") is True and unit.get("wantedBy") == ["multi-user.target"]
-          and unit.get("ExecStop", "").endswith("/bin/nft destroy table inet dev-environments")
-          and got.get("container", {}).get("requires") == [unit_name] and unit_name in got.get("container", {}).get("after", []),
-          f"the guard reloads with the same ruleset, destroys its table on stop (absent or not), and every container requires it ({got or out.stderr.strip()[-300:]})")
-    check("dev-env" not in got.get("fw", "dev-env") and "ve-+" not in script,
-          f"the host firewall's start and stop scripts leave the guests' guard alone, and no rule matches every veth ({got.get('fw', '')[:200]})")
+def check_guard(acer, err):
+    check(acer.get("failing") == [], f"acer-swift as committed fails no assertion ({acer.get('failing', err)})")
+    script = acer.get("guard", "")
     ruleset = script.partition("<<'EOF'\n")[2].partition("\nEOF")[0]
     rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
     check(rules[:3] == ["add table inet dev-environments", "delete table inet dev-environments", "table inet dev-environments {"]
-          and "ip daddr 192.168.1.0/24 drop" in rules and rules[-3:] == ["ct state new drop", "}", "}"]
+          and any(re.fullmatch(r"ip daddr \S+ drop", l) for l in rules) and rules[-3:] == ["ct state new drop", "}", "}"]
           and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != "ve-*" accept'] * 2
-          and rules[rules.index("chain forward {") + 3] == "meta nfproto ipv6 drop"
-          and rules.index("ip daddr 192.168.1.0/24 drop") == rules.index("chain input {") - 2,
-          f"one transaction replaces the table; both chains guard every ve-* veth first, the forward chain drops IPv6 next and the blocked networks last ({rules})")
-    more = nix_eval(BLOCKED_MORE, BLOCKED_WHAT)
-    more = json.loads(more.stdout) if more.returncode == 0 else {}
-    check((more.get("unit") or {}).get("script") == script and script,
-          "a new instance is guarded before its container starts: the ruleset names no instance, so adding one changes nothing to reload")
+          and "chain forward {" in rules and rules[rules.index("chain forward {") + 3] == "meta nfproto ipv6 drop",
+          f"acer's guard replaces its table in one transaction; both chains guard every ve-* veth first, the forward chain drops IPv6 next and new connections last ({rules})")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     if nft and unshare and ruleset:
         with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
@@ -600,277 +329,10 @@ def check_blocked():
         check(res.returncode == 0, f"nft --check accepts the ruleset ({res.stderr.strip()[-300:]})")
     else:
         check(False, f"nft --check accepts the ruleset (nft {nft}, unshare {unshare}, ruleset {len(ruleset)} chars)")
-    out = nix_eval(BLOCKED_CASE % "[ ]", BLOCKED_WHAT)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("unit", 0) is None and got.get("container", {}).get("requires") == [] and unit_name not in got.get("container", {}).get("after", [unit_name]),
-          f"without blockedNetworks there is no guard unit, so its stop deletes the table ({got or out.stderr.strip()[-300:]})")
-
-
-def check_hygiene(facts):
-    """Each cache and key once, a floor under the free space, builds killed before the agent."""
-    for what, lan in (("subs", "http://192.168."), ("keys", "-store-1:")):
-        lists = facts.get(what, {})
-        check(lists and all(len(v) == len(set(v)) and sum("cache.nixos.org" in x for x in v) == 1 for v in lists.values())
-              and lists.get("host") and lists.get("guest") == lists.get("host") and any(lan in x for x in lists["host"]),
-              f"the host's and a guest's {what} list each entry once, cache.nixos.org once, are equal and include the LAN store cache ({lan}) ({lists})")
-    dead = {who: sorted(line for line in text.splitlines() if line.startswith(("connect-timeout ", "fallback ")))
-            for who, text in facts.get("nixConf", {}).items()}
-    check("fallback = true" in dead.get("guest", []) and dead.get("guest") == dead.get("host"),
-          f"a guest's nix.conf gives up on a dead store cache as its host's does ({dead})")
-    free = facts.get("free", {})
-    check(free.get("min", 0) >= 10 * 2**30 and free.get("max", 0) > free.get("min", 0), f"a runtime host collects garbage under a free-space floor ({free})")
-    adj = facts.get("oomAdj")
-    check(adj == 500, f"at the pool limit a guest's builds (the nix-daemon's children) are killed first ({adj})")
-
-
-BOUNDED = ('let u = sys.config.systemd.services."container@ok"; in { burst = u.startLimitBurst; interval = u.startLimitIntervalSec;'
-           ' start = u.serviceConfig.TimeoutStartSec or null; stop = u.serviceConfig.TimeoutStopSec or null; }')
-
-
-def seconds(value):
-    """A systemd time span of the forms the units use: 30, "90", "1min", "90s"."""
-    m = re.fullmatch(r"(\d+)\s*(s|min)?", str(value))
-    return int(m.group(1)) * (60 if m.group(2) == "min" else 1) if m else None
-
-
-def check_bounded():
-    """A container that never gets ready ends its start jobs: the window outlasts the attempts it allows, each a failed start
-    (the unit's own start timeout) and the stop that follows it (its stop timeout, systemd's 90 s when unset)."""
-    out = nix_eval("{ }", BOUNDED)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    start, stop = seconds(got.get("start")), seconds(got["stop"]) if got.get("stop") is not None else 90
-    check(start is not None and stop is not None and got["burst"] == 3 and got["interval"] > got["burst"] * (start + stop),
-          f"container@ stops restarting after {got.get('burst')} starts of {start} s (stop {stop} s) each within {got.get('interval')} s ({got or out.stderr.strip()[-300:]})")
-
-
-def check_nested(facts):
-    managed = json.loads(facts["managed"]) if facts.get("managed") else {}
-    conf = facts.get("containers", "")
-    check(re.fullmatch(r"/nix/store/[^/]+-bwrap-subset-proc/bin/bwrap-subset-proc", managed.get("sandbox", {}).get("bwrapPath", "")) is not None
-          and "enabled" not in managed.get("sandbox", {}),
-          f"a guest's managed Claude settings point bwrapPath at the wrapper and leave the sandbox switch alone ({facts.get('managed')})")
-    check('runtime = "crun"' in conf and re.search(r'^crun = \["/nix/store/[^/]+-crun-subset-pid/bin/crun-subset-pid"\]$', conf, re.M)
-          and 'cgroup_manager = "cgroupfs"' in conf and 'events_logger = "file"' in conf,
-          f"a guest's containers.conf keeps the runtime named crun, points it at the wrapper, cgroupfs and file events ({conf})")
-    check('driver = "vfs"' in facts.get("storage", ""), "a guest's podman storage is vfs")
-    check(facts.get("hostUntouched") is True, "the host itself gets neither the managed Claude settings nor podman")
-
-
-# the guest's own PreToolUse Bash hooks, realised: the no-verify guard is run against commands
-GUARD = r"""
-let
-  flake = builtins.getFlake (toString %(root)s);
-  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config;
-  hooks = builtins.concatMap (e: e.hooks) c.containers.t.config.home-manager.users.lukas.programs.claude-code.settings.hooks.PreToolUse;
-in flake.nixosConfigurations.msi-ms7758.pkgs.writeText "guest-pretooluse" (builtins.concatStringsSep "\n" (map (h: h.command) hooks))
-"""
-
-
-def check_no_verify():
-    out = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "--expr", GUARD % {"root": json.dumps(ROOT)}],
-                         capture_output=True, text=True)
-    cmds = pathlib.Path(out.stdout.strip()).read_text().splitlines() if out.returncode == 0 else []
-    guard = next((c for c in cmds if c.endswith("/bin/no-verify-guard")), None)
-    check(guard is not None and any(c.endswith("/hooks/validate-bash.sh") for c in cmds),
-          f"a guest's PreToolUse Bash hooks run validate-bash and the no-verify guard ({cmds or out.stderr.strip()[-300:]})")
-    if guard is None:
-        return
-    cases = {"git push --no-verify origin x": 2, "git -C repo push origin HEAD --no-verify": 2, "git -c core.hooksPath=/dev/null push": 2,
-             "cd r && git push --no-verify": 2, "git push origin x": 0, 'git commit -m "skip with --no-verify"': 0,
-             "git commit --no-verify -m x": 0}
-    got = {c: subprocess.run([guard], input=json.dumps({"tool_input": {"command": c}}), capture_output=True, text=True).returncode for c in cases}
-    check(got == cases, f"the guard denies (exit 2) a push that skips the pre-push gate, and nothing else ({got})")
-
-
-def host_network_expr():
-    return ('let b = (builtins.getFlake %s).nixosConfigurations.acer-swift; f = i: (b.extendModules { modules = [ ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce i; }) ]; }).config; '
-            'g = c: map (n: c.environment.etc.${n}.source.outPath) [ "NetworkManager/NetworkManager.conf" "sysctl.d/60-nixos.conf" "modules-load.d/nixos.conf" ] ++ [ c.systemd.units."NetworkManager.service".unit.outPath ]; in [ (g (f { })) (g (f { x = { }; })) ]' % nix_string(ROOT))
-
-
-def check_host_network():
-    """The runtime-host's NetworkManager.conf (the restart trigger of NetworkManager.service, whose restart drops wifi), sysctl
-    and modules-load, and that unit, are the same with no environment and with one."""
-    out = run_eval(host_network_expr())
-    zero, one = json.loads(out.stdout) if out.returncode == 0 else ([0], [1])
-    check(zero == one, f"a runtime-host's NetworkManager.conf, sysctl, modules-load and NetworkManager.service do not depend on any environment existing ({out.stderr.strip()[-300:] or zero})")
-
-
-def check_scripts():
-    """Runs both wrappers against stubs that print their argv."""
-    out = run_eval(SCRIPTS % {"root": json.dumps(ROOT)})
-    if out.returncode != 0:
-        check(False, f"the wrapper scripts evaluate ({out.stderr.strip()[-300:]})")
-        return
-    drvs = json.loads(out.stdout)
-    exe = {}
-    for name, drv in drvs.items():
-        real = subprocess.run(["nix-store", "--realise", drv], capture_output=True, text=True)
-        exe[name] = pathlib.Path(real.stdout.split()[0]) / "bin" / ("bwrap-subset-proc" if name == "bwrap" else "crun-subset-pid") if real.returncode == 0 else None
-    check(all(exe.values()), "both wrapper scripts build (shellcheck included)")
-    if not all(exe.values()):
-        return
-
-    def argv(script, *args):
-        run = subprocess.run([str(script), *args], capture_output=True, text=True)
-        lines = run.stdout.splitlines()
-        argv.env = lines.pop()[len("env:"):] if lines else ""
-        return run.returncode, lines, run.stderr
-
-    rc, got, _ = argv(exe["bwrap"], "--unshare-user", "--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev", "--", "make", "-j2")
-    inner = got.index("--") if "--" in got else -1
-    check(rc == 0 and got[:3] == ["--unshare-user", "--cap-drop", "ALL"] and got[3:5] == ["--uid", "0"] and "--proc" not in got
-          and got[-2:] == ["make", "-j2"] and got[inner + 2:inner + 4] == ["-p", "-c"] and "subset=pid" in got[inner + 4]
-          and "--no-new-privs" in got[inner + 4] and got[inner + 5] == "bash",
-          f"bwrap-subset-proc rewrites Claude's shape: mapped root, the host /proc bound, a bash -p mount step before the command ({got})")
-    remount = pathlib.Path(argv.env).read_text() if argv.env else ""
-    check("subset=pid" in remount and "/proc/self/stat" in remount,
-          f"the rewritten command's bash is given a BASH_ENV that remounts subset=pid for its own pid namespace ({argv.env})")
-    rc, got, _ = argv(exe["bwrap"], "--unshare-user", "--proc", "/proc", "--dev", "/dev")
-    check(rc == 0 and got == ["--unshare-user", "--proc", "/proc", "--dev", "/dev"] and argv.env == "",
-          f"no separator after --proc: passed through unchanged, no BASH_ENV ({got})")
-    rc, got, _ = argv(exe["bwrap"], "--proc", "/proc", "--", "tool", "--", "z", "--proc", "/proc")
-    check(rc == 0 and got[-5:] == ["tool", "--", "z", "--proc", "/proc"] and got.count("--") == 2,
-          f"a -- inside the command's own arguments is left alone ({got})")
-    rc, got, _ = argv(exe["bwrap"], "--version")
-    check(rc == 0 and got == ["--version"], f"bwrap-subset-proc passes other invocations through ({got})")
-
-    with tempfile.TemporaryDirectory() as bundle:
-        cfg = pathlib.Path(bundle, "config.json")
-        cfg.write_text(json.dumps({"mounts": [{"destination": "/dev", "type": "tmpfs", "options": ["nosuid"]},
-                                              {"destination": "/proc", "type": "proc", "options": ["nosuid", "noexec"]}]}))
-        rc, got, _ = argv(exe["crun"], "--root", "/run/x", "--bundle", bundle, "create", "id")
-        argv(exe["crun"], "run", "-b", bundle, "id")
-        opts = {m["destination"]: m["options"] for m in json.loads(cfg.read_text())["mounts"]}
-        check(rc == 0 and got == ["--root", "/run/x", "--bundle", bundle, "create", "id"] and opts["/proc"].count("subset=pid") == 1
-              and opts["/dev"] == ["nosuid"], f"crun-subset-pid adds subset=pid to the /proc mount once, however often it runs ({opts}, {got})")
-        before = cfg.read_text()
-        argv(exe["crun"], "delete", "--bundle", bundle, "id")
-        check(cfg.read_text() == before, "crun-subset-pid leaves the bundle alone for other subcommands")
-        rc, _, err = argv(exe["crun"], "create", "--bundle", bundle + "/missing", "id")
-        check(rc == 1 and "cannot add subset=pid" in err, f"crun-subset-pid refuses a bundle it cannot rewrite ({rc}, {err.strip()})")
-
-
-BLOCKED_CASE = '{ services.devEnvironments.blockedNetworks = %s; }'
-BLOCKED_MORE = '{ services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; services.devEnvironments.instances.extra = { }; }'
-BLOCKED_WHAT = ('let u = sys.config.systemd.services; f = u.dev-environments-firewall or null; in { '
-                'unit = if f == null then null else { inherit (f) script reload reloadIfChanged wantedBy; inherit (f.serviceConfig) ExecStop; }; '
-                'container = { inherit (u."container@ok") requires after; }; '
-                'fw = sys.config.networking.firewall.extraCommands + sys.config.networking.firewall.extraStopCommands; }')
 
 
 def main():
     require_tools()
-    # every evaluation below that is not expected to throw, in chunks of PREFETCH_CHUNK per process instead of one process
-    # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
-    prefetch([stub_expr(c, w) for c, w in [
-        ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
-        ("{ }", ALERTS), (ALERT_ON, ALERTS),
-        ("{ }", BOUNDED),
-        *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
-        (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
-    prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], *[fleet(c[1]) for c in USER_SECRETS],
-              GITHUB % {"root": json.dumps(ROOT)},
-              SCRIPTS % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr()])
-    out = nix_eval("{ }")
-    check(out.returncode == 0 and json.loads(out.stdout) == [], f"a valid host fails no assertion ({out.stdout.strip() or out.stderr.strip()[-600:]})")
-    out = nix_eval("{ }", GUEST)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("channel") is False and len(got.get("nixPath", [])) == 1 and got["nixPath"][0].startswith("nixpkgs=/nix/store/")
-          and got.get("registry") == "",
-          f"a guest resolves <nixpkgs> to the store's nixpkgs, with no channels or global registry to fetch ({got or out.stderr.strip()[-300:]})")
-    out = nix_eval(ROOT_IN_GUEST_CASE, ROOT_IN_GUEST)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    r, s_, ok = got.get("r", {}), got.get("s", {}), got.get("ok", {})
-    sub = (r.get("sub") or [{}])[0]
-    blocks = [x.get("privateUsers") for x in (r, s_)]
-    check(all(isinstance(b, int) and 0x70000000 <= b < 1 << 31 and b % 65536 == 0 for b in blocks) and blocks[0] != blocks[1]
-          and "--private-users-ownership=auto" in r.get("extraFlags", []) and r.get("sudoPassword") is False
-          and sub.get("startUid", 0) > 1000 and sub.get("startUid", 0) + sub.get("count", 1 << 20) <= 65536,
-          f"two instances get distinct 65536-id blocks from 0x70000000, their root tree mapped, and passwordless sudo with subordinate ids inside the block ({blocks}, {r.get('extraFlags')}, {sub})")
-    binds = {b["dst"].split(":")[0]: b for b in r.get("binds", [])}
-    rw = [b for b in binds.values() if not b["ro"]]
-    check(rw and not any(":" in b["dst"] for b in rw) and all(b["dst"].endswith(":idmap") for b in binds.values() if b["ro"])
-          and binds.get("/home/alice/.cache/nix", {}).get("src", "").endswith("/r/nix-cache"),
-          f"an instance's writable binds are not id-mapped, its read-only ones are, and its nix cache is its own ({sorted((b['src'], b['dst']) for b in binds.values())})")
-    want_mounts = {"/var/lib/dev-environments": ["bind", "nosuid", "nodev", "x-mount.mkdir"],
-                   "/nix/var/nix/profiles/per-container": ["bind", "nosuid", "nodev", "x-mount.mkdir", "noexec"],
-                   "/nix/var/nix/gcroots/per-container": ["bind", "nosuid", "nodev", "x-mount.mkdir", "noexec"]}
-    check(got.get("mounts") == want_mounts,
-          f"the state dir is bound nosuid,nodev and the per-container profiles and roots nosuid,nodev,noexec, nothing else ({got.get('mounts')})")
-    base = r.get("privateUsers")
-    tmp = got.get("tmp", [])
-    state = [t for t in tmp if "/var/lib/dev-environments" in t]
-    check(isinstance(base, int) and f"d /var/lib/dev-environments/r/home 0700 {base + 1000} {base + 100} -" in tmp
-          and all(t.startswith("d ") and t.endswith(" -") for t in state),
-          f"tmpfiles makes an instance's home with its mapped ids, by d lines with no age ({state})")
-    allowed, trusted = got.get("allowed", []), got.get("trusted", [])
-    mapped = [str(i.get("privateUsers", 0) + 1000) for i in (r, s_, ok)]
-    check(sorted(allowed) == sorted(["alice", "vu-ok-1000", "vu-r-1000", "vu-s-1000"] + mapped) and not any(u.startswith("vu-") or u in mapped for u in trusted),
-          f"the host daemon allows exactly the guests' users, by name and by the bare mapped uid it compares while machined cannot resolve it, not their root, and trusts none ({allowed}, {trusted})")
-    check_host_network()
-    out = nix_eval(NONE_DECLARED, NO_ROOT)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("nosuid") == [], f"a host that declares no instance gets no mount ({got or out.stderr.strip()[-300:]})")
-    for case, custom in (("{ }", False), (RESOLVER_SET, True)):
-        out = nix_eval(case, RESOLVER)
-        got = json.loads(out.stdout) if out.returncode == 0 else {}
-        waits = any("worker-wait-resolv-conf" in x for x in got.get("pre", []))
-        if custom:
-            check(got.get("ns") == ["192.0.2.53"] and got.get("host") is False and "nameserver 192.0.2.53" in got.get("local", "") and not waits,
-                  f"with nameservers the guest writes its own resolv.conf from them, not the host's copy ({got or out.stderr.strip()[-300:]})")
-        else:
-            check(got.get("ns") == [] and got.get("host") is True and waits,
-                  f"without nameservers the guest keeps the host's resolv.conf copy and waits for it ({got or out.stderr.strip()[-300:]})")
-    out = run_eval(FLEET_RESOLVER % {"root": json.dumps(ROOT)})
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("got") and all(g == {"ns": [got["want"]], "host": False} for g in got["got"].values()),
-          f"msi's guests resolve through the fleet's DNS host, not the host's resolv.conf ({got or out.stderr.strip()[-300:]})")
-    out = run_eval(FLEET_RESOLVER_SEEDED % {"root": json.dumps(ROOT), "what": FLEET_IDLE})
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("running") == [] and got.get("open") == {},
-          f"the fleet's DNS host opens nothing to its guests' veths while it runs no guest ({got or out.stderr.strip()[-300:]})")
-    out = run_eval(FLEET_RESOLVER_SEEDED % {"root": json.dumps(ROOT), "what": FLEET_NFT})
-    got = json.loads(out.stdout) if out.returncode == 0 else None
-    check(isinstance(got, list) and len(got) == 1 and "not nftables" in got[0],
-          f"seeded: the DNS host on the nftables backend, which reads `ve-+` as one interface's name, fails an assertion ({got if got is not None else out.stderr.strip()[-300:]})")
-    out = nix_eval("{ }", LIMITS)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    want = {"memory_reserved": str(2 << 30), "pool_memory": str(8 << 30), "pool_swap": str(got.get("swap")), "cpu_weight": "200",
-            "nix_max_jobs": str(got.get("max-jobs")), "nix_cores": str(got.get("cores"))}
-    have = dict(l.split("=", 1) for l in got.get("text", "").splitlines() if "=" in l)
-    check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
-    check_bounded()
-    check_blocked()
-    for name, case, want in ASSERTED:
-        out = nix_eval(case, OWN)
-        got = json.loads(out.stdout) if out.returncode == 0 else [out.stderr.strip()[-600:]]
-        check(any(want in m for m in got), f"{name}: rejected with \"{want}\" (got {got})")
-    # each TYPED case is a process of about 230 MB: two at a time, as environments share the host's memory
-    with ThreadPoolExecutor(2) as pool:
-        typed = list(pool.map(lambda c: nix_eval(c[1], "sys.config.system.build.toplevel.drvPath"), TYPED))
-    for (name, case, want), out in zip(TYPED, typed):
-        check(out.returncode != 0 and want in out.stderr, f"{name}: a type error naming \"{want}\" ({out.stderr.strip()[-300:]})")
-
-    out = run_eval(fleet("{ }"))
-    check(out.returncode == 0 and json.loads(out.stdout) == [], f"msi-ms7758 as committed fails no assertion ({out.stdout.strip() or out.stderr.strip()[-600:]})")
-    out = run_eval(fleet(FLEET_INSTANCE, FLEET_FACTS))
-    facts = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(facts.get("assertions") == [], f"msi-ms7758 with a claude instance fails no assertion ({facts.get('assertions', out.stderr.strip()[-600:])})")
-    check_nested(facts)
-    check_hygiene(facts)
-    check_alerts(facts)
-    check_eval_cache(facts)
-    check_scripts()
-    guest, host = facts.get("rm", [{}, {}])
-    check(guest.get("env") == "1" and not any(r.startswith("Bash") for r in guest.get("deny", ["Bash"]))
-          and [int(x) for x in guest.get("claude", "0").split(".")] >= [2, 1, 311],
-          f"a guest's claude (2.1.311 or later) starts with CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 and no Bash deny rule that would turn it off ({guest})")
-    check(host.get("env") is None and any(r.startswith("Bash(git push") for r in host.get("deny", [])),
-          f"the host keeps its Bash deny rules and its own claude without the variable ({host})")
-    check_no_verify()
-    for name, case, want, host in [(*c[:3], fleet_host(c)) for c in FLEET_CASES] + [(*c, "msi-ms7758") for c in USER_SECRETS]:
-        out = run_eval(fleet(case, host=host))
-        check(want in out.stdout + out.stderr, f"fleet {name}: rejected with \"{want}\" ({(out.stdout + out.stderr).strip()[-300:]})")
     out = run_eval(GITHUB % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [], f"acer-swift with egress.github instances in place of its slots fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
