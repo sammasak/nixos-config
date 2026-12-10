@@ -16,7 +16,6 @@ let
   creds = "/var/lib/host-credentials";
   clientKey = "${home}/.ssh/id_ed25519";
   slice = "environments";
-  sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
 
   multipliers = {
     "" = 1;
@@ -71,10 +70,6 @@ let
   trashOne = ''
     # a rename on the state dir's filesystem, never a copy, and never through a link
     if [[ ! -L $d/$n && -d $d/$n ]]; then
-      ${lib.optionalString (cfg.records != null) ''
-        # its last records first, bounded: Loki down never holds a retire, a reset or an activation
-        ${pkgs.coreutils}/bin/timeout 30 ${config.systemd.package}/bin/systemctl start "dev-env-records@$n.service" || true
-      ''}
       t=$d/.trash/$n-$(date +%Y%m%d-%H%M%S)
       mv -T --no-copy "$d/$n" "$t"
       # kept: eval-cache rows are keyed by the flake's fingerprint and fetcher entries by content hash
@@ -502,7 +497,7 @@ let
 
     environment = {
       variables = lib.mkMerge (map (s: s.guest.env) (egressOf w));
-      sessionVariables = lib.mkIf (cfg.records != null) { PLATFORM_RECORD_SHIPPER = "host"; };
+      sessionVariables.PLATFORM_RECORD_SHIPPER = "host";
       etc."dev-environment".text =
         let
           unit = config.systemd.services."container@${w.name}".serviceConfig;
@@ -694,8 +689,6 @@ in
   imports = [
     ./core/firewall.nix
     ./core/jump-hosts.nix
-    ./core/records.nix
-    ./core/session-metrics.nix
   ];
 
   options.services.devEnvironments = {
@@ -773,7 +766,7 @@ in
     alert = mkOption {
       type = types.nullOr types.path;
       default = null;
-      description = "Program run with a message when an instance's container fails, the pool's OOM killer fires or a disk runs low; null, no alerts.";
+      description = "Program run with a message when an instance's container fails; null, no alerts.";
     };
     credentials = mkOption {
       type = types.attrsOf types.externalPath;
@@ -923,31 +916,14 @@ in
           unitConfig.ConditionPathExists = "${cfg.stateDir}/.trash";
           serviceConfig = {
             Type = "oneshot";
-            ExecStart = lib.escapeShellArgs (
-              [
-                (lib.getExe trashSweep)
-                cfg.stateDir
-              ]
-              ++ lib.optional (cfg.records != null) (lib.getExe cfg.records.recorder)
-            );
+            ExecStart = lib.escapeShellArgs [
+              (lib.getExe trashSweep)
+              cfg.stateDir
+            ];
             ProtectSystem = "strict";
             ReadWritePaths = [ cfg.stateDir ];
-          }
-          // (
-            if cfg.records == null then
-              { PrivateNetwork = true; }
-            else
-              {
-                IPAddressDeny = "any";
-                IPAddressAllow = cfg.records.address;
-                StateDirectory = "dev-environments-trash";
-                StateDirectoryMode = "0700";
-                Environment = [
-                  "PLATFORM_LOKI_URL=${cfg.records.url}"
-                  "PLATFORM_RECORD_SPOOL=/var/lib/dev-environments-trash/platform-records"
-                ];
-              }
-          );
+            PrivateNetwork = true;
+          };
         };
         timers.dev-environments-trash = lib.mkIf active {
           wantedBy = [ "timers.target" ];
@@ -1043,72 +1019,6 @@ in
               echo "$n: reset; the old home is in ${cfg.stateDir}/.trash for a week"
             '';
           };
-          dev-environments-gcroots = {
-            description = "Root the developer environments' devenv closures before garbage collection";
-            requiredBy = lib.optionals config.nix.gc.automatic [ "nix-gc.service" ];
-            before = lib.optionals config.nix.gc.automatic [ "nix-gc.service" ];
-            serviceConfig.Type = "oneshot";
-            enableStrictShellChecks = true;
-            script = ''
-              rc=0
-              # refresh <tree> <roots>: a root in <roots> for each devenv link under <tree>
-              refresh() {
-                local home=$1 roots=$2 ok=1 found l t name r
-                rm -f "$roots"/.home-*
-                found=$(find "$home" -ignore_readdir_race \( -name node_modules -o -name target -o -name .git \) -prune \
-                  -o -path '*/.devenv/gc/*' -type l -print) || { ok=0; rc=1; }
-                local -A keep=()
-                while IFS= read -r l; do
-                  t=$(readlink "$l") || continue
-                  [[ $t == /nix/store/* && $t != *..* && -e $t ]] || continue
-                  name=home-$(echo -n "$l" | sha1sum | cut -c1-16)
-                  ln -sfn "$t" "$roots/.$name" && mv -T "$roots/.$name" "$roots/$name" || rc=1
-                  keep[$name]=1
-                done <<< "$found"
-                # only a complete scan may drop a root; a failed one keeps what it had and fails the unit, and with it nix-gc
-                if (( ok )); then
-                  for r in "$roots"/home-*; do
-                    if [[ -L $r && -z ''${keep[''${r##*/}]-} ]]; then rm -f "$r"; fi
-                  done
-                fi
-              }
-              for home in ${lib.escapeShellArg cfg.stateDir}/*/home; do
-                n=''${home%/home}; n=''${n##*/}
-                roots=/nix/var/nix/gcroots/per-container/$n
-                [[ -d $roots ]] || continue
-                refresh "$home" "$roots"
-              done
-              # A session's work tree, parked (.sessions/<id>/tree) or docked in a slot (.sessions/dock/<slot>/cur), each
-              # under its own roots dir, parked/<id> or dock/<slot>. A dock or park moves the tree between two keys, possibly in the middle of this
-              # run, so a key no longer found keeps its roots for an hour (each refresh rewrites a live key's dir).
-              s=${lib.escapeShellArg cfg.stateDir}/.sessions
-              if [[ -d $s ]]; then
-                install -d -m 0755 ${sessionRoots}
-                declare -A live=()
-                for home in "$s"/dock/*/cur/work; do
-                  [[ -d $home && ! -L $home ]] || continue
-                  case $home in
-                    "$s"/dock/*) k=''${home#"$s"/dock/} k=dock/''${k%/cur/work} ;;
-                    
-                  esac
-                  install -d -m 0755 "${sessionRoots}/''${k%/*}" "${sessionRoots}/$k"
-                  refresh "$home" "${sessionRoots}/$k"
-                  live[$k]=1
-                done
-                for r in ${sessionRoots}/dock/*; do
-                  if [[ -d $r && ! -L $r && -z ''${live[''${r#${sessionRoots}/}]-} && -n $(find "$r" -maxdepth 0 -mmin +60) ]]; then rm -rf "$r"; fi
-                done
-              fi
-              exit $rc
-            '';
-          };
-        };
-        timers.dev-environments-gcroots = {
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnBootSec = "2min";
-            OnUnitActiveSec = "15min";
-          };
         };
       };
     })
@@ -1130,43 +1040,6 @@ in
             scriptArgs = "%i";
             enableStrictShellChecks = true;
             script = ''${cfg.alert} "$1 failed on ${hostName}"'';
-          };
-          services.dev-env-watch = {
-            serviceConfig = sandboxed // {
-              Type = "oneshot";
-              StateDirectory = "dev-env-watch";
-            };
-            path = [
-              pkgs.coreutils
-              pkgs.gawk
-            ];
-            enableStrictShellChecks = true;
-            script = ''
-              rc=0
-              # no cgroup file (the slice has no unit yet) leaves now empty: skip the OOM check, still check the disks
-              now=$(awk '$1 == "oom_kill" { print $2 }' ${cfg.paths.cgroup}/memory.events 2>/dev/null) || now=
-              if [[ -n $now ]]; then
-                was=$(cat "$STATE_DIRECTORY/oom_kill" 2>/dev/null || echo "$now")
-                (( now >= was )) || was=0
-                if (( now == was )) || ${cfg.alert} "$((now - was)) process(es) in ${hostName}'s pool killed by the OOM killer"; then echo "$now" > "$STATE_DIRECTORY/oom_kill"; else rc=1; fi
-              fi
-              for dir in ${lib.escapeShellArg cfg.stateDir} /nix; do
-                # a failed df leaves free empty: skip this directory, still check the next
-                free=$(df --output=avail -BG "$dir" | tail -1 | tr -dc 0-9) || free=
-                seen="$STATE_DIRECTORY/disk-$(echo "$dir" | tr / _)"
-                if [[ -z $free ]] || ! (( free < 10 )); then continue; fi
-                [[ -e $seen ]] && (( $(date +%s) - $(stat -c %Y "$seen") < 3600 )) && continue
-                if ${cfg.alert} "${hostName}: $dir has ''${free}G free"; then touch "$seen"; else rc=1; fi
-              done
-              exit $rc
-            '';
-          };
-          timers.dev-env-watch = {
-            wantedBy = [ "timers.target" ];
-            timerConfig = {
-              OnBootSec = "2min";
-              OnUnitActiveSec = "2min";
-            };
           };
         };
       }

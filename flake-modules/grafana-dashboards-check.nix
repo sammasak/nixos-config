@@ -581,7 +581,7 @@ in
         python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
         # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
         python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
-        # the dev environment hosts' record shipper textfile (modules/workers/core/records.nix's dev-env-records)
+        # the dev environment hosts' record shipper textfile (scripts/guest-records.py)
         python3 -I ${../scripts/guest-records.py} --list > guest-records.prom
         # acer's scheduled full gate textfile (modules/homelab/scheduled-gate.nix)
         python3 -I ${../pkgs/scheduled-gate/scheduled_gate.py} --list > scheduled-gate.prom

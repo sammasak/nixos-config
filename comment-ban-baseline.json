@@ -238,7 +238,6 @@
   "scripts/test-fleet-contract.py": 10,
   "scripts/test-gate-steps.py": 38,
   "scripts/test-grafana-dashboard-removal.sh": 5,
-  "scripts/test-guest-records.py": 10,
   "scripts/test-heavy-lock.py": 2,
   "scripts/test-journal-collector.py": 4,
   "scripts/test-journal-filter-runtime.py": 2,

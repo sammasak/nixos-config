@@ -19,7 +19,7 @@ reached over ssh from the host's Herdr.
 - homelab.execPool.monitoring gives guests black-pi's query endpoints read-only, by path and method; escapes, dot
   segments, doubled slashes and backslashes are refused, as Caddy matches the decoded path and the upstream reads the
   raw one.
-- A guest ships only the guest record kinds (metrics/records.json, held equal by scripts/test-guest-records.py): a
+- A guest ships only the guest record kinds (metrics/records.json): a
   guest never deploys, records deliveries or sweeps the host's trash.
 - The guest user is uid 1000 when the host's user declares none (mutableUsers leaves it undeclared and the first
   normal user is allocated 1000), and the resolver is the LAN's, as msi's own resolv.conf can hold only an IPv6 RA
