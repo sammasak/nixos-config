@@ -94,12 +94,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   compacts less per request than a default one with the same Shunt. Today no worker sets the window and acer's host sends no Claude
   events, so neither claim isolates until two workers differ in one setting.
   A guest's token and cost series carry `worker` (the relay's stamp), so tokens per session split by worker too.
-- Work (`work.json`, #1226): what the pool runs, what shipped and what is live, from exporters only (no model call).
+- Work (`work.json`, #1226): what is queued, what shipped and what is live, from exporters only (no model call).
   Rows planned in #1226 and not built yet: usage, lanes, goals. Series per row:
-  - Now: `exec_pool_sessions`, `exec_pool_slots`, `exec_pool_queued_claimable_oldest_seconds`,
-    `exec_pool_sessions_parked_oldest_seconds`, `exec_pool_sessions_stalled`, `exec_pool_session_stalled`,
-    and per open session `exec_pool_session_open_age_seconds`,
-    `exec_pool_session_open_turns` and `exec_pool_session_open_sends`.
   - Queue: `shipping_queue_issue_age_days{repo,issue,label}`.
   - PRs: `shipping_pr_open_age_hours{repo,pr,review,grade,mergeable,evidence}`, `shipping_prs_open_unread` and
     `shipping_pr_lead_time_hours`.
@@ -183,12 +179,12 @@ Backup freshness and validation semantics: [completion metrics](backup-completio
 ## Alert inventory (26 Nov)
 
 Every alert name with a firing `ALERTS` series in the 7 days to 26 Nov 17:05 UTC (#624), read through black-pi's
-Prometheus from an acer pool slot. Rule files are under `modules/homelab/monitoring/rules/`; times are UTC; "window
+Prometheus from an acer slot. Rule files are under `modules/homelab/monitoring/rules/`; times are UTC; "window
 start" means firing at 19 Nov 17:05, the start of the window. Routes are from `alertmanager.nix`: "ntfy" is the
 default route to lenovo's `homelab-alerts` topic, "ntfy, night mute" the `team="shipping"` route (19:00 to 07:30
 UTC), "null" a route that notifies no one. Alertmanager's API, Loki's ruler API and ntfy were not readable from the
 slot (403, 403, unreachable), so no ntfy message per alert could be read: "unknown" there means not found, not
-missing. The per-alert receipts besides the cited issue comment are alert-investigations and `cluster-watchdog`
+missing. The per-alert receipts besides the cited issue comment is `cluster-watchdog`
 (lenovo) reading the alert from Alertmanager's active alerts: that proves evaluation into Alertmanager, not a page.
 Alertmanager's webhook (ntfy) counters over the same 7 days: 202 notifications sent, 0 failed, the last at 26 Nov
 16:49; 4754 suppressed by the night mute and 1929 by inhibition.
@@ -198,7 +194,7 @@ Alertmanager's webhook (ntfy) counters over the same 7 days: 202 notifications s
 | HostBehindMain | warning | `shipping.nix` | `shipping_deploy_lag_hours` (`shipping-metrics.nix`), the host named by its `host` label, and that host's `up` joined on `exported_node` (the series' `node` is the collector, lenovo) | ntfy, night mute | 20 Nov 12:08 to 24 Nov 08:37 (lenovo as read, but the alert's `node` is always the collector, lenovo, so which host is unconfirmed); 2 episodes, 69 h | unknown | no receipt found |
 | OpenIssuesGrowing | warning | removed (63c239a3) | replaced by OpenIssuesUntouched | ntfy, night mute | 20 Nov 20:10 to 24 Nov 06:09; 4 episodes, 65 h | unknown | rule gone; none |
 | NodeOOMKill | warning | `homelab.yaml` | `node_vmstat_oom_kill` (`node-exporter.nix`) | ntfy; inhibited by UnitOOMKilled on its node | window start to now, firing (acer, msi; also lenovo, asus); 31 episodes, 9 h | ntfy 24 Nov 03:28:48 firing, 03:53:48 resolved (acer; #624 comment, 24 Nov), the newest that names it; alert-bridge `published "[WARNING] NodeOOMKill"` 23 Nov 18:27:48 (Loki). Resolved sends 26 Nov 17:53:33 and 17:57:33 (counter 83 to 85) after acer (17:48) and msi (17:52) resolved, no other routed change (inferred) | resolved 26 Nov 17:52, not firing at 18:35; per-alert log gap (below); 31 episodes; whether UnitOOMKilled inhibited any is unknown (Loki ruler API 403) |
-| NodeSystemdUnitFailed | warning | `homelab.yaml` | `node_systemd_unit_state{state="failed"}` (`node-exporter.nix`) | ntfy | 22 Nov 23:16 to 26 Nov 13:04 (last msi `store-upload.path`); 6 episodes, 9 h | Alertmanager: alert-investigations reported on #879, 26 Nov 12:50; ntfy unknown | #879 |
+| NodeSystemdUnitFailed | warning | `homelab.yaml` | `node_systemd_unit_state{state="failed"}` (`node-exporter.nix`) | ntfy | 22 Nov 23:16 to 26 Nov 13:04 (last msi `store-upload.path`); 6 episodes, 9 h | Alertmanager: reported on #879, 26 Nov 12:50; ntfy unknown | #879 |
 | NodeSystemSaturation | warning | `node-exporter.yaml` | `node_load1` over CPU count (`node-exporter.nix`) | ntfy | 23 Nov 12:07 to now, firing (acer); 3 episodes | ntfy unknown: no line names it. Webhook sends 26 Nov 17:29:33 (counter 81 to 82) 46 s after its start at 17:28:47, and 17:44:33 (82 to 83) after it resolved at 17:40, the second with no other routed change (inferred) | resolved 26 Nov 17:40, not firing at 18:35; per-alert log gap (below); no `team` label, so the default route, no night mute |
 | NodeFilesystemSpaceFillingUp | warning | `node-exporter.yaml` | `node_filesystem_avail_bytes` (`node-exporter.nix`) | ntfy | 26 Nov 12:05 to 14:32 (asus `/`, `/var/lib/workers`) | unknown | no receipt found |
 | NodeCpuThrottlingHigh | warning | `homelab.yaml` | `homelab:node:cpu_core_throttles:rate5m` from `node_cpu_core_throttles_total` (`node-exporter.nix`) | ntfy | 26 Nov 07:47 to 10:36 (acer); 2 episodes | unknown | no receipt found |
@@ -213,7 +209,7 @@ Alertmanager's webhook (ntfy) counters over the same 7 days: 202 notifications s
 Known signal, route and a last receipt of any kind: 7 of 27 (ScheduledGateRed, RetroDueStepFailsRepeat,
 ExecPoolSlotMemoryKills, NodeSystemdUnitFailed and Watchdog by a reader of Alertmanager, NodeOOMKill by an ntfy
 message, HostExpectedOff by design). A phone receipt per alert: 1 of 27 (NodeOOMKill, 24 Nov). Loki-ruler alerts
-(UnitOOMKilled, PoolCostPerMergedChangeHigh) do not enter `ALERTS`, so whether they fired is unknown.
+(UnitOOMKilled) does not enter `ALERTS`, so whether they fired is unknown.
 
 Queries, each over `$PROMETHEUS_URL` unless named:
 
@@ -227,7 +223,7 @@ Queries, each over `$PROMETHEUS_URL` unless named:
   `alertmanager_notifications_failed_total` and `alertmanager_notification_requests_failed_total`,
   `sum by (reason) (increase(alertmanager_notifications_suppressed_total[7d]))`, and the last send
   `max_over_time(timestamp(changes(alertmanager_notifications_total{integration="webhook"}[2m]) > 0)[7d:1m])`
-- Receipts in Loki (`$LOKI_ADDR`): `{unit="alert-investigations.service"}` and `{unit="cluster-watchdog.service"}`;
+- Receipts in Loki (`$LOKI_ADDR`): `{unit="cluster-watchdog.service"}`;
   `{unit="ntfy-sh.service"}` carries only server stats, no alert name
 - Receipts for the six still firing at 17:05, read again 26 Nov 18:35 to 18:45 UTC: `ALERTS{alertstate="firing"}`;
   Alertmanager's `/api/v2/alerts` (readable at 18:35, unlike at 17:05 as the paragraph above says;

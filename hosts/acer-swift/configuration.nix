@@ -14,7 +14,7 @@
     ../../modules/homelab/edge.nix
     ../../modules/homelab/llm-gateway.nix
     ../../modules/homelab/authentik.nix
-    ../../modules/homelab/exec-pool.nix
+    ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/nav-metrics.nix
@@ -40,8 +40,6 @@
   };
   nix.settings.max-jobs = 3;
 
-  # pool1 to pool3 reserve 2G each, light pool4 1G; 9G, not 7G: three slots alone filled 7G twice on 25 Nov
-  # (docs/nspawn-workers.md, Sizing).
   services.devEnvironments = {
     prefix = "acer";
     pool.memory = "9G";
@@ -51,15 +49,6 @@
     ];
     # cgroup counters every minute, so a short usage spike shows (scripts/guest-records.py --usage)
     records.usage = "1min";
-    # Shunt on for slot pool1 alone; the host and the other slots stay off, so the collector compares on and off.
-    guestModules = [
-      (
-        { devEnvironment, ... }:
-        {
-          sam.claude.bulkReader.enable = devEnvironment.name == "pool1";
-        }
-      )
-    ];
   };
   sam.agents = {
     enable = true;
@@ -80,30 +69,6 @@
   };
   sam.workers = {
     ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
-  };
-  homelab.execPool = {
-    enable = true;
-    roles = [
-      "queue"
-      "runner"
-    ];
-    slots = 4;
-    # acer already throttles with three busy: pool4's CPUQuota caps its heat at two of the 8 cores, and weight 100
-    # against the others' 200 yields to them
-    light = {
-      slots = 1;
-      cpu = 1;
-      cpuQuota = "200%";
-    };
-    agents = [
-      "claude"
-      "pi"
-    ];
-    # msi's runner claims from this queue over the fleet LAN (exec-pool-db listener)
-    remoteRunners = true;
-    monitoring = true;
-    ownRefsOnly = true;
-    slot.privateUsers = true;
   };
   sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
     "claude-code-skills"
@@ -170,7 +135,7 @@
     # num_ctx: longer prompts are cut to fit, and a request's options.num_ctx still overrides it.
     environmentVariables.OLLAMA_CONTEXT_LENGTH = "4096";
   };
-  # the pool full, ollama at its cap and 2.5G for the queue, Authentik and the rest (1.8G with three slots busy, 25 Nov)
+  # the workers' cap, ollama at its cap and 2.5G for Authentik and the rest
   # inside the 15.6 GiB the kernel reports
   assertions = [
     {

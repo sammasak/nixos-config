@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  options,
   pkgs,
   ...
 }:
@@ -108,7 +107,6 @@ let
     "ssh://git@github.com/"
   ];
   gateway = config.sam.fleet.listeners.gateway-api;
-  ghFleet = config.sam.fleet.listeners.github-egress;
   hostName = config.networking.hostName;
   dnsLan =
     lib.findFirst (p: p.port == 53 && p.lan && p.host != null)
@@ -121,24 +119,6 @@ let
       (throw "sam.workers: sam.fleet.public has no interface entry for ${dnsHost}'s guests on port ${toString dnsLan.port}/${dnsLan.proto}")
       config.sam.fleet.public;
   guestsResolveHere = dev.running != [ ] && dnsHost == hostName;
-  ghForward = ghFleet.host != hostName && lib.elem hostName ghFleet.from;
-  ghServes = ghFleet.host == hostName;
-  fleetSlots = lib.foldl' (
-    n: h: n + (import ../../hosts/${h}/exec-pool.nix).homelab.execPool.slots
-  ) 0 ghFleet.from;
-  fleetFrom =
-    l:
-    toString (
-      lib.concatMap (
-        h: [ config.sam.fleet.hosts.${h}.address ] ++ config.sam.fleet.hosts.${h}.extraAddresses
-      ) l.from
-    );
-  forwardSite = ''
-    reverse_proxy ${ghFleet.url} {
-      header_up Host {upstream_hostport}
-      flush_interval -1
-    }
-  '';
   oddMatcher = "@odd vars_regexp {http.request.orig_uri} (?i)%(2f|5c|2e|25)|(^|/)\\.\\.?(/|\\?|$)|//|\\\\";
   githubSite =
     i:
@@ -162,13 +142,7 @@ let
       }
       handle @adminRepo {
         respond 403
-      }${filterRoute i}${
-        lib.optionalString (i.fleet or false && refsHeld != [ ]) ("\n" + graphqlRoute ".fleet")
-      }${
-        lib.optionalString (!ownRefs i) (
-          "\n" + issuesRoute repos (if i.fleet or false && refsHeld != [ ] then ".fleet" else null)
-        )
-      }
+      }${filterRoute i}${lib.optionalString (!ownRefs i) ("\n" + issuesRoute repos null)}
       @git {
         path_regexp ^/${repos}(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$
         method GET POST
@@ -540,7 +514,7 @@ let
         ownRefs = mkOption {
           type = types.nullOr types.str;
           default = null;
-          example = "/run/exec-pool-runner/pool1/manifest.json";
+          example = "/run/agents/agent1/manifest.json";
           description = "A host file whose JSON `.task.id` names the instance's task: its git pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>` (pkgs/exec-pool-push-filter), and with no such file none. Null, a push may update any ref of a listed repository.";
         };
       };
@@ -565,7 +539,6 @@ in
   imports = [
     ../core/work-locks.nix
     ./core.nix
-    ./execution-pool.nix
   ];
 
   options.services.devEnvironments.instances = mkOption {
@@ -588,17 +561,12 @@ in
       type = types.strMatching "[A-Za-z0-9_]+";
       default = "llm_gateway_pi_key";
       example = "llm_gateway_pi_lane_key";
-      description = "The sops secret holding the llm-gateway project key the pi instances' calls are signed with; the host, or its pool runner from piGatewayKeyFile, declares it.";
-    };
-    piGatewayKeyFile = mkOption {
-      type = types.path;
-      default = ../../secrets/claude/llm-gateway.yaml;
-      description = "The sops file a pool runner reads piGatewayKey from. Another key than the Pi key needs a file of its own: a host that can decrypt a file can decrypt every key in it.";
+      description = "The sops secret holding the llm-gateway project key the pi instances' calls are signed with; the host declares it.";
     };
     ntfyUrl = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "ntfy topic URL that hears of a failed environment or egress proxy, a kernel kill in the pool and a low disk; null, no alerts.";
+      description = "ntfy topic URL that hears of a failed environment or egress proxy, a kernel kill in the instances' slice and a low disk; null, no alerts.";
     };
     guestModules = mkOption {
       type = types.listOf types.deferredModule;
@@ -647,72 +615,47 @@ in
         recorder = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
       };
       egressInaccessible = [ "/run/secrets.d" ];
-      egressSites =
-        lib.optionalString (refsHeld != [ ]) ''
-          http:// {
-            bind unix/${pushSocket}
-            log github-push
-            ${oddMatcher}
-            @push {
-              path_regexp ^/${heldRepos}(\.git)?/git-receive-pack$
-              method POST
-            }
-            @pulls {
-              path_regexp ^/repos/${heldRepos}/pulls/?$
-              method POST
-            }
-            @graphql {
-              path /graphql
-              method POST
-            }
-            @issues {
-              path_regexp (?i)${issuesPath heldRepos}
-              method POST PATCH
-            }
-            handle @odd {
-              respond 403
-            }
-            handle @push {
-              ${
-                if ghForward then forwardSite else upstream "https://github.com" "Basic {file.${githubToken}.basic}"
-              }
-            }
-            handle @pulls {
-              ${
-                if ghForward then forwardSite else upstream "https://api.github.com" "token {file.${githubToken}}"
-              }
-            }
-            handle @graphql {
-              ${
-                if ghForward then forwardSite else upstream "https://api.github.com" "bearer {file.${githubToken}}"
-              }
-            }
-            handle @issues {
-              ${
-                if ghForward then forwardSite else upstream "https://api.github.com" "token {file.${githubToken}}"
-              }
-            }
-            handle {
-              respond 403
-            }
+      egressSites = lib.optionalString (refsHeld != [ ]) ''
+        http:// {
+          bind unix/${pushSocket}
+          log github-push
+          ${oddMatcher}
+          @push {
+            path_regexp ^/${heldRepos}(\.git)?/git-receive-pack$
+            method POST
           }
-        ''
-        + lib.optionalString ghServes ''
-          http://:${toString ghFleet.port} {
-            log github-fleet
-            @outside not remote_ip ${fleetFrom ghFleet}
-            handle @outside {
-              respond 403
-            }
-            ${githubSite {
-              fleet = true;
-              egress.github = {
-                inherit (config.homelab.execPool) repos;
-                graphql = false;
-              };
-            }}
+          @pulls {
+            path_regexp ^/repos/${heldRepos}/pulls/?$
+            method POST
           }
-        '';
+          @graphql {
+            path /graphql
+            method POST
+          }
+          @issues {
+            path_regexp (?i)${issuesPath heldRepos}
+            method POST PATCH
+          }
+          handle @odd {
+            respond 403
+          }
+          handle @push {
+            ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
+          }
+          handle @pulls {
+            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+          }
+          handle @graphql {
+            ${upstream "https://api.github.com" "bearer {file.${githubToken}}"}
+          }
+          handle @issues {
+            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+          }
+          handle {
+            respond 403
+          }
+        }
+      '';
       egress = {
         anthropic = {
           for = i: i.agent == "claude" || headless "claude" i;
@@ -743,19 +686,11 @@ in
         };
         github = {
           for = onGithub;
-          site =
-            if ghForward then
-              i:
-              if ownRefs i then
-                lib.removePrefix "\n" (filterRoute i) + "\nhandle {\n" + forwardSite + "}\n"
-              else
-                "@graphql path /graphql\nhandle @graphql {\nrespond 403\n}\nhandle {\n" + forwardSite + "}\n"
-            else
-              githubSite;
+          site = githubSite;
           port = 4102;
-          secrets = lib.optionalAttrs (!ghForward) { "gh-hosts.yml" = cfg.ghHostsFile; };
+          secrets."gh-hosts.yml" = cfg.ghHostsFile;
           missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghHostsFile, which this host does not set.";
-          prepare = lib.optional (!ghForward) (lib.getExe githubTokenFromHosts);
+          prepare = [ (lib.getExe githubTokenFromHosts) ];
           guest.env = {
             GH_TOKEN = "held-by-the-host";
             GH_CONFIG_DIR = "${home}/.config/gh";
@@ -917,13 +852,6 @@ in
                       }
                     ) refsHeld
                   )
-                  // lib.optionalAttrs ghServes {
-                    ".fleet" = {
-                      manifest = null;
-                      inherit (config.homelab.execPool) repos;
-                      slots = fleetSlots;
-                    };
-                  }
                 )
               )
             } ${filterMetrics}/push-filter.prom";
@@ -950,7 +878,7 @@ in
           };
         };
       })
-      (lib.mkIf (!ghForward && lib.any onGithub (lib.attrValues dev.instances)) {
+      (lib.mkIf (lib.any onGithub (lib.attrValues dev.instances)) {
         services.dev-env-egress-gh = {
           serviceConfig.Type = "oneshot";
           enableStrictShellChecks = true;
@@ -968,12 +896,6 @@ in
     ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; };
 
     assertions = [
-      {
-        assertion =
-          cfg.piGatewayKey != options.sam.workers.piGatewayKey.default
-          -> baseNameOf (toString cfg.piGatewayKeyFile) != "llm-gateway.yaml";
-        message = "sam.workers.piGatewayKey is ${cfg.piGatewayKey}, so sam.workers.piGatewayKeyFile must be its own sops file, not ${toString cfg.piGatewayKeyFile}: a recipient of secrets/claude/llm-gateway.yaml could decrypt the unrestricted Pi key, and of secrets/homelab/llm-gateway.yaml the gateway's provider and project keys.";
-      }
       {
         assertion =
           config.sam.herdr.machines != [ ] -> sameHosts (map (m: m.target) config.sam.herdr.machines);
@@ -1009,10 +931,6 @@ in
         {
           assertion = lib.all onGithub refsHeld;
           message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
-        }
-        {
-          assertion = ghServes -> lib.any onGithub (lib.attrValues dev.instances);
-          message = "sam.workers: this host serves sam.fleet.listeners.github-egress, whose token its proxy loads only for an instance of its own with egress.github.repos (homelab.execPool.repos).";
         }
         {
           assertion = monitoringFrom || !lib.any (i: i.egress.monitoring) (lib.attrValues dev.instances);

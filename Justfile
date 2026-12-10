@@ -53,8 +53,8 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # so a SIGKILL of the recipe frees the locks while deploy-rs runs on (Ctrl-C stops the unit first).
 # Deploys of other hosts run one at a time: two deploy-rs clients and evaluations do not fit in lenovo's memory
 # (both were killed, exit 137). A second one waits on $XDG_RUNTIME_DIR/deploy.lock
-# from its system checks until the first's deploy-rs returns (the build where the host builds and a pool drain
-# included, so behind a Pi's cache miss it gives up), up to DEPLOY_LOCK_WAIT seconds (default 1800),
+# from its system checks until the first's deploy-rs returns (the build where the host builds,
+# so behind a Pi's cache miss it gives up), up to DEPLOY_LOCK_WAIT seconds (default 1800),
 # recorded result=waited with the wait as seconds, or result=lock-timeout when it gives up. The post-deploy
 # check, light ssh, runs outside it.
 # Break-glass: DEPLOY_UNGATED=1 just deploy HOST deploys it anyway, with a
@@ -72,11 +72,6 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # scripts/post-deploy-check.sh, tests/post-deploy-check-vm.nix, scripts/test-deploy-recipes.py). It also lists
 # condition-skipped units without failing. It rolls nothing back, and a host
 # degraded for an unrelated reason fails every deploy until fixed.
-# A pool host (one with exec-pool-drain, modules/homelab/exec-pool-runner.nix) is drained once its toplevel is built
-# where it builds (system-checks.sh), so a long build keeps no host from claiming: its runners stop
-# claiming and park their running session turns, which continue on another host at once or here after the deploy;
-# the recipe waits up to 15 minutes for its helpers to end, then deploys anyway, and clears the drain once deploy-rs
-# returns, whatever it returned (an exit or Ctrl-C too).
 [doc("Push HOST with deploy-rs (magic rollback), skipping the flake check, evaluating in the nix-daemon's slice, then check the host is running it")]
 deploy HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
@@ -89,10 +84,8 @@ deploy HOST:
     exec </dev/null; start=$SECONDS; sha=$(git rev-parse --short HEAD); log=$(mktemp); recorded=0; \
       rec() { recorded=1; pkgs/platform-record/platform_record.py deploy node={{HOST}} result="$1" seconds=$((SECONDS - start)) \
         rolled_back="${2:-0}" units_restarted="${3:-0}" failed_units="${4:-unknown}" sha="$sha"; }; \
-      target=""; drained=0; undrain() { [ "$drained" = 1 ] || return 0; drained=0; \
-        timeout 60 ssh -o StrictHostKeyChecking=yes "deploy@$target" sudo exec-pool-drain off \
-          || echo "deploy: the execution pool drain on {{HOST}} is not cleared: it lapses in 2 h, or run sudo exec-pool-drain off there" >&2; }; \
-      trap 'undrain; [ "$recorded" = 1 ] || rec interrupted; rm -f "$log"' EXIT; \
+      target=""; \
+      trap '[ "$recorded" = 1 ] || rec interrupted; rm -f "$log"' EXIT; \
       lock=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/deploy-{{HOST}}.lock; exec {held}<>"$lock"; \
       flock -n "$held" || { holder=$(cat "$lock"); echo "deploy: refused, {{HOST}} is being deployed already (${holder:-holder unknown}); not queued, rerun when it ends" >&2; rec locked; exit 1; }; \
       echo "pid $$, $sha, since $(date +%T)" >"$lock"; \
@@ -105,12 +98,8 @@ deploy HOST:
       echo "{{HOST}}, pid $$, $sha, since $(date +%T)" >"$shared"; \
       SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{nixwork}} || { c=$?; rec checks-failed; exit "$c"; }; \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname) || target=""; \
-      if [ -n "$target" ] && timeout 60 ssh -o StrictHostKeyChecking=yes "deploy@$target" command -v exec-pool-drain >/dev/null 2>&1; then \
-        drained=1; echo "deploy: draining the execution pool on {{HOST}}: no claims, running session turns park, a running one-shot run gets 60 s and then rides the deploy through" >&2; \
-        timeout --foreground 1200 ssh -o StrictHostKeyChecking=yes "deploy@$target" 'sudo exec-pool-drain on && exec-pool-drain wait 900 60' \
-          || echo "deploy: {{HOST}} still runs a pool attempt after the drain's wait; deploying anyway, its restarted runner adopts it" >&2; fi; \
       rc=0; {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}; \
-      exec {all}>&-; undrain; \
+      exec {all}>&-; \
       rolled=0; if grep -q 'rolled back to previous generation' "$log"; then rolled=1; echo "deploy: rolled_back=$rolled"; fi; \
       units=$(sed -n 's/.*restarting the following units: //p' "$log" | tr ',' '\n' | grep -c . || true); \
       check=255; \
@@ -307,19 +296,6 @@ full-gate REF="HEAD":
       trap 'git worktree remove --force "$tree"' EXIT; \
       git worktree add --quiet --detach "$tree" "$rev"; \
       cd "$tree" && devenv tasks run nixos:qa
-
-# A package build is its checks (exec-pool's tests, clippy and rustfmt; a Python package's ruff and mypy), which an
-# evaluation does not run, and a host's NixOS assertions (sam.memory's budget among them) run only when its toplevel
-# is evaluated, which the push hook's `nix flake show` never does. So, from BRANCH merged with current origin/main
-# (a conflict exits 1), this runs the checks BRANCH's changed paths map to (scripts/pool_merge_check.py: docs none,
-# rules and dashboards their checks, exec-pool its build and the pool's hosts, anything else every host's toplevel
-# drvPath), prints each with its seconds and each skipped, and records them as gate-step records. Nothing is pushed.
-# Heavy: each nix process under the heavy-work lock, one at a time, and refused on lenovo. Optional: a pull request
-# ships on its own head's narrow check and a clean textual merge, not on this.
-[doc("Run the checks BRANCH's changed paths map to, merged with current origin/main, under the heavy lock; not on lenovo")]
-pool-merge-check BRANCH:
-    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "pool-merge-check: run it on acer, not lenovo" >&2; exit 1; }; \
-      python3 scripts/pool_merge_check.py {{quote(BRANCH)}}
 
 [doc("Compare every host's toplevel drvPath at BASE (origin/main) and HEAD; non-zero, naming them, if any differs or fails; ARGS: [BASE [HEAD]] [--skip HOST]...; docs/flake-wiring.md")]
 [positional-arguments]

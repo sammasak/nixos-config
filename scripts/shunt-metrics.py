@@ -95,7 +95,6 @@ RECORDS_MAX = 200_000
 # a guest's in-window records remembered to count each once across its homes, some 100 turns of 500; past it a record
 # is over_cap
 KEYS_MAX = 50_000
-# a slot's turns in 24 h: 36 on acer's pool1 on 26 Nov, under 120 on any slot
 TRASH_MAX = 200
 # a trash name is local time: a clock change moves it by up to an hour
 TRASH_SLACK = 3600

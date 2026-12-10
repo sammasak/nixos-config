@@ -68,9 +68,9 @@ hm = {"lukas": {"repo-sweep.timer": "[Timer]\nOnCalendar=*-*-* 04:00:00\n",
 rc, out, made = run({"system/a.timer": good}, hm)
 check(rc == 0 and made and "3 OnCalendar= specs parse" in out,
       f"a Home Manager user's timer is counted once, not again through timers.target.wants ({rc}, {out.strip()!r})")
-hm = {**hm, "guest": {"coordinator-wakeup.timer": "[Timer]\nOnCalendar=Mon-Fry 09:00\n"}}
+hm = {**hm, "guest": {"other-sweep.timer": "[Timer]\nOnCalendar=Mon-Fry 09:00\n"}}
 rc, out, made = run({"system/a.timer": good}, hm)
-check(rc != 0 and not made and "home-manager guest: coordinator-wakeup.timer: OnCalendar=Mon-Fry 09:00 does not parse" in out,
+check(rc != 0 and not made and "home-manager guest: other-sweep.timer: OnCalendar=Mon-Fry 09:00 does not parse" in out,
       f"seeded: a bad spec in a Home Manager user timer fails, naming the user and timer ({rc}, {out.strip()!r})")
 rc, out, made = run({"system/a.service": "[Service]\nExecStart=/bin/true\n"})
 check(rc != 0 and not made and "no OnCalendar= in this host's timers" in out,

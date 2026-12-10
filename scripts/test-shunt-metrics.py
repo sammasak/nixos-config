@@ -14,7 +14,7 @@ is refused, one past TRASH_MAX is over_cap; a total worker byte budget prioritiz
 by file growth; a missing log directory or day file is counted, not a failed run.
 The wiring, from the probe: imported on the devTools hosts with node-exporter, enabled on lenovo and acer; on lenovo the
 unit reads the hook log read-only with --shunt on and node-exporter the dir; on acer the host says off and each guest's
-unit passes its own declared switch, on for pool1 alone (its Read hook registered), off for the other slots; enabled off devTools, it
+unit passes its own declared switch, off for the agent slot; enabled off devTools, it
 fails evaluation.
 
 Usage: test-shunt-metrics.py [SCRIPT] (a mutated copy for a seed)."""
@@ -591,13 +591,13 @@ check(f"d /var/lib/shunt-metrics 0755 {user} - -" in on["tmpfiles"] and on["fail
 check((on["timer"] or {}).get("OnCalendar") == "*:07/15", f"every 15 minutes {on['timer']}")
 check(any("homelab.shuntMetrics" in m for m in p["offDevTools"]), "enabled off devTools, it fails evaluation")
 
-# acer: the host off, and the A/B, Shunt on for pool1 alone, each guest's unit passing its own declared switch
+# acer: the host off, each guest's unit passing its own declared switch
 acer = p["acer"]
 guests = acer["guests"]
 check("--shunt off " in (acer["service"] or {}).get("ExecStart", "") and acer["failing"] == [],
       f"acer's own collector says off, and acer evaluates clean {acer['failing']}")
-check({n: (g["declared"], g["readHook"]) for n, g in guests.items()} == {"pool1": (True, True), "pool2": (False, False), "pool3": (False, False), "pool4": (False, False)},
-      f"Shunt is declared on, and its Read hook registered, for pool1 alone {guests}")
+check({n: (g["declared"], g["readHook"]) for n, g in guests.items()} == {"agent1": (False, False)},
+      f"Shunt is declared off, and its Read hook unregistered, for acer's agent slot {guests}")
 for n, g in guests.items():
     want = f"--out /var/lib/shunt-metrics-guests/shunt-guest-{n}.prom --shunt {'on' if g['declared'] else 'off'} " \
            f"--state-dir {acer['stateDir']} --worker {n}"

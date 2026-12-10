@@ -117,7 +117,6 @@ in
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
-    ./exec-pool.nix
     {
       options.homelab.ollama.toolModel.enable =
         lib.mkEnableOption "qwen3.5:4b, the model acer's gateway routes tool loops to (modules/homelab/llm-gateway-asus.toml)";
@@ -132,26 +131,6 @@ in
     sam.gaming.streaming = true;
     # mkForce: games get the GPU and the 18 GiB of RAM Paddock pins
     homelab.paddock.enable = lib.mkForce false;
-    homelab.execPool = {
-      enable = lib.mkForce false;
-      roles = lib.mkForce [ ];
-    };
-    networking.firewall.extraCommands =
-      let
-        inherit (config.sam.fleet) hosts listeners;
-        refuse =
-          name:
-          let
-            l = listeners.${name};
-            rule = "OUTPUT -d ${hosts.${l.host}.address} -p ${l.proto} --dport ${toString l.port} -m owner ! --uid-owner 0 -j REJECT";
-          in
-          "iptables -w -D ${rule} 2>/dev/null || true\niptables -w -A ${rule}\n";
-      in
-      lib.concatMapStrings refuse [
-        "gateway-api"
-        "exec-pool-db"
-        "github-egress"
-      ];
   };
   # grub-reboot: the only way into that entry on a host with no keyboard
   environment.systemPackages = [ pkgs.grub2_efi ];
@@ -177,10 +156,6 @@ in
       nativeOtel = true;
     };
     hardware.windowsDualBoot.enable = true;
-    workers = {
-      piGatewayKey = "llm_gateway_pi_lane_key";
-      piGatewayKeyFile = ../../secrets/claude/llm-gateway-pi-lane.yaml;
-    };
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "nixos-config"
       ".cache/wt"
@@ -287,54 +262,6 @@ in
     CPUQuota = "800%";
   };
   assertions = [
-    {
-      assertion = !config.homelab.execPool.enable || config.homelab.execPool.agents == [ "pi" ];
-      message = "hosts/asus-b460m: its full pool slots offer only pi, the lane Paddock serves (#1210); they offer ${builtins.toJSON config.homelab.execPool.agents}.";
-    }
-    {
-      assertion =
-        !config.homelab.execPool.enable
-        || (
-          config.homelab.execPool.light.slots == 1
-          && config.homelab.execPool.light.reservedFor == "paddock"
-          && config.homelab.execPool.light.agents != null
-          && !lib.elem "pi" config.homelab.execPool.light.agents
-        );
-      message = "hosts/asus-b460m: its pool keeps one light slot reserved for sammasak/paddock work (#1215), offering hosted agents only, so Paddock never queues behind Pi and Pi never takes that slot.";
-    }
-    {
-      assertion = !config.homelab.execPool.enable || !config.homelab.execPool.modelless;
-      message = "hosts/asus-b460m: its pool slots claim no model-less task (homelab.execPool.modelless): builds and checks go to msi (#1215), and the Pi lane's one slot stays the lane's.";
-    }
-    {
-      assertion =
-        !config.homelab.paddock.enable
-        ||
-          lib.all
-            (l: lib.elem "asus-b460m" config.sam.fleet.listeners.${l}.from == config.homelab.execPool.enable)
-            [
-              "github-egress"
-              "exec-pool-db"
-              "gateway-api"
-            ];
-      message = "hosts/asus-b460m: acer admits asus to github-egress, exec-pool-db and gateway-api (modules/core/fleet.nix, read from exec-pool.nix) exactly while its pool is on; set homelab.execPool.enable only in hosts/asus-b460m/exec-pool.nix.";
-    }
-    {
-      assertion = !config.homelab.execPool.enable || config.homelab.paddock.enable;
-      message = "hosts/asus-b460m: the pool runner is on while Paddock is off (the gaming boot); turn it off with Paddock.";
-    }
-    {
-      assertion =
-        !config.homelab.execPool.enable
-        ||
-          config.homelab.execPool.slots - config.homelab.execPool.light.slots
-          <= config.homelab.paddock.maxBatch or 1;
-      message = "hosts/asus-b460m: ${
-        toString (config.homelab.execPool.slots - config.homelab.execPool.light.slots)
-      } Pi slots exceed Paddock's batch of ${
-        toString (config.homelab.paddock.maxBatch or 1)
-      }; each slot's Pi needs a sequence of its own.";
-    }
     {
       # Paddock's 18.7 GiB pinned and anonymous cannot be reclaimed or swapped (its cap above that is GGUF page
       # cache); 3G is the host's own and the on-host deploy builds

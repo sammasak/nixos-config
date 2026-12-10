@@ -51,13 +51,11 @@ case "$*" in
   *hostname*) printf target ;;
   *diff-closures*) exit "${DIFF_RC:-0}" ;;
 esac""",
-    # the target has exec-pool-drain only as the pool fixture, whatever this host's PATH holds
     "bin/ssh": """echo "ssh $*" >> "$LOG"; while [ $# -gt 0 ] && [ "${1#deploy@}" = "$1" ]; do shift; done; [ $# -gt 0 ] || exit 2; shift
 # STDIN_PROBE: a line on this ssh's stdin, which a real ssh forwards eagerly, is logged; the post-deploy check's is its script
 case "$*" in "bash -s"*) ;; *) [ -z "${STDIN_PROBE:-}" ] || ! IFS= read -r -t 1 line || echo "ssh read stdin: $line" >> "$LOG" ;; esac
 case "$*" in "bash -s"*) flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "post-deploy shared=free" >> "$LOG" \
   || echo "post-deploy shared=held" >> "$LOG" ;; esac
-[ "$*" != "command -v exec-pool-drain" ] || [ -x "$FIX/bin/exec-pool-drain" ] || exit 1
 # the builder: off (255) or without the aarch64-linux registration when BINFMT_RC is set; its heavy lock is taken here
 case "$*" in *binfmt_misc/aarch64-linux*) exit "${BINFMT_RC:-0}" ;;
   *msi-scheduled-shutdown.timer*NextElapseUSecRealtime*) date -d "${OFF_IN:-+10 hours}" '+%a %Y-%m-%d %H:%M:%S %Z'; exit 0 ;;
@@ -94,11 +92,11 @@ esac""",
 }
 
 
-def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, justfile=ROOT / "Justfile", pool=False,
+def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, justfile=ROOT / "Justfile",
         during=None, stdin=None, **env):
     """shadow: the activation's report on the target (None: there is none); check_script: the post-deploy check's text;
-    runtime: XDG_RUNTIME_DIR, where the deploy locks are (default: a fresh one); pool: the target has exec-pool-drain,
-    whose `wait` exits DRAIN_WAIT_RC; during: called with the stub log's path and the recipe's process (its own
+    runtime: XDG_RUNTIME_DIR, where the deploy locks are (default: a fresh one);
+    during: called with the stub log's path and the recipe's process (its own
     process group) while the recipe runs; stdin: text on the recipe's stdin (default: the test's own)."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
@@ -111,10 +109,6 @@ def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, j
         (tmp / "scripts/nixwork_run.py").chmod(0o755)
         if shadow is not None:
             (tmp / "shadowed-user-units").write_text(shadow)
-        if pool:
-            drain = tmp / "bin/exec-pool-drain"
-            drain.write_text('#!/usr/bin/env bash\necho "drain $*" >> "$LOG"\n[ "$1" != wait ] || exit "${DRAIN_WAIT_RC:-0}"\n')
-            drain.chmod(0o755)
         (tmp / "log").touch()
         proc = subprocess.Popen([shutil.which("just"), "--justfile", str(justfile), "--working-directory", str(tmp),
                                  recipe, host], stdin=subprocess.PIPE if stdin is not None else None, stdout=subprocess.PIPE,
@@ -197,26 +191,10 @@ if old.returncode == 0 and "shadowed-user-units" not in old.stdout:
     check(rc == 0 and "result=ok" in log,
           f"seeded: main's post-deploy check passes a host whose activation found a shadowed unit, so the check above is new (rc {rc})")
 
-check("exec-pool-drain on" not in run("deploy")[2], "deploy: a host without exec-pool-drain is deployed without a drain")
-with tempfile.TemporaryDirectory() as own:
-    (pathlib.Path(own) / "exec-pool-drain").write_text("#!/usr/bin/env bash\nexit 1\n")
-    (pathlib.Path(own) / "exec-pool-drain").chmod(0o755)
-    check("exec-pool-drain on" not in run("deploy", PATH=f"{os.environ['PATH']}:{own}")[2],
-          "seeded: a drain on the test host's own PATH does not make the target a pool host")
-rc, out, log = run("deploy", pool=True)
-steps = [l.split()[0] + " " + l.split()[1] for l in log.splitlines() if l.startswith(("system-checks", "drain", "nix run"))]
-check(rc == 0 and "result=ok" in log
-      and steps == ["system-checks toplevel=1", "drain on", "drain wait", "nix run", "drain off"]
-      and "sudo exec-pool-drain off" in log,
-      f"deploy: a pool host's toplevel is built, then it is drained and waited for before deploy-rs, and its drain "
-      f"cleared after (rc {rc}: {steps})")
-rc, out, log = run("deploy", pool=True, DEPLOY_RC="1")
-check(rc == 1 and "result=deploy-failed" in log and log.splitlines().count("drain off") == 1,
-      f"deploy: a failed or rolled back deploy clears the drain too, once (rc {rc}: {out.strip()[-200:]})")
-rc, out, log = run("deploy", pool=True, DRAIN_WAIT_RC="1")
-check(rc == 0 and "still runs a pool attempt after the drain's wait; deploying anyway" in out and "nix run" in log
-      and "drain off" in log,
-      f"deploy: a pool attempt outlasting the drain's wait is said, and the deploy goes on (rc {rc}: {out.strip()[-200:]})")
+rc, out, log = run("deploy")
+steps = [l.split()[0] + " " + l.split()[1] for l in log.splitlines() if l.startswith(("system-checks", "nix run"))]
+check(rc == 0 and "result=ok" in log and steps == ["system-checks toplevel=1", "nix run"],
+      f"deploy: the toplevel is built, then deploy-rs runs (rc {rc}: {steps})")
 
 with tempfile.TemporaryDirectory() as runtime:
     lock = pathlib.Path(runtime) / "deploy-acer-swift.lock"
@@ -319,7 +297,7 @@ check("ssh -o StrictHostKeyChecking=yes deploy@target sudo " in log and "/top/bi
 check("would restart" not in out, "dry-activate: a passing rerun stays quiet: deploy-rs already printed its output")
 
 typed = "typed meanwhile\n" * 200
-for recipe, kw in (("deploy", {"pool": True}), ("dry-activate", {})):
+for recipe, kw in (("deploy", {}), ("dry-activate", {})):
     rc, out, log = run(recipe, stdin=typed, STDIN_PROBE="1", **kw)
     read = [l for l in log.splitlines() if l.startswith("ssh read stdin")]
     check(rc == 0 and log.count("\nssh ") >= 2 and not read,

@@ -21,7 +21,6 @@ let
         (import ../modules/programs/cli/claude-code/mcp.nix inputs.skills)
         (import ../modules/programs/cli/claude-code/skills.nix inputs.skills)
         (import ../modules/programs/cli/codex/default.nix inputs.skills)
-        ../modules/programs/cli/coordinator-wakeup.nix
       ]
       # same rule as nativeOtel in modules/programs/cli/codex/default.nix; keep the two in step
       ++ lib.optionals (os.config.sam.profile.nativeOtel || os.config.sam.claude.telemetry.enable) [

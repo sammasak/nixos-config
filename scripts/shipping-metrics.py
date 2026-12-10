@@ -51,9 +51,9 @@ METRICS = {
     "shipping_deploy_lag_commits": "Commits on main the host's last good deploy does not have.",
     "shipping_deploy_lag_hours": "Hours since the oldest commit on main the host does not have was made (0 when current).",
     "shipping_deployed_info": "1 per host, labelled with the sha (12 hex) of its last good deploy.",
-    "shipping_pr_phase_hours": "Hours per phase of deploy-repo PRs merged in the last 7 d, by quantile: idle (last commit to the start of its first passing gate: a full gate, the push hook's fast set or a pool merge check; gate queue wait included: the records carry none), gate, gate_to_merge, merge_to_deploy (to the end of the first good deploy of any host containing the merge).",
+    "shipping_pr_phase_hours": "Hours per phase of deploy-repo PRs merged in the last 7 d, by quantile: idle (last commit to the start of its first passing gate: a full gate, the push hook's fast set; gate queue wait included: the records carry none), gate, gate_to_merge, merge_to_deploy (to the end of the first good deploy of any host containing the merge).",
     "shipping_pr_phase_prs": "Deploy-repo PRs merged in the last 7 d behind each phase's quantiles.",
-    "shipping_pr_gate_retries": "Failed gates (full, fast push set, pool merge check) on a deploy-repo PR's commits before its passing one, PRs merged in the last 7 d, by quantile.",
+    "shipping_pr_gate_retries": "Failed gates (full, fast push set) on a deploy-repo PR's commits before its passing one, PRs merged in the last 7 d, by quantile.",
     "shipping_pr_phase_unmatched": "Deploy-repo PRs merged in the last 7 d with no passing gate on their commits (no_gate), no good deploy containing their merge yet (not_deployed), or merged before deploys were recorded (before_records).",
     "shipping_pr_merge_to_deploy_hours": "Hours from a deploy-repo PR's merge to the end of the host's first good deploy containing it, PRs merged in the last 7 d, by host and quantile.",
     "shipping_pr_merge_to_deploy_prs": "Deploy-repo PRs merged in the last 7 d behind a host's merge_to_deploy quantiles, by host.",
@@ -84,10 +84,9 @@ DEPLOY_RECORDS_SINCE = datetime(2026, 11, 16, 12, 53, tzinfo=timezone.utc).times
 # the full gate's runs: by the pre-push hook until it ran the fast set only, then on main by the schedule (scheduled-gate.py)
 GATE_QUERY = '{job="platform",kind="gate"} |~ "mode=(push|scheduled)"'
 # what a PR passed before its merge (#902): the full gate, the push hook's fast set since 24 Nov (mode=fast, written
-# only once that set passed, as result=owed) and the pool's merge check on its head (gate-step records, no gate record)
+# only once that set passed, as result=owed)
 PHASE_GATE_QUERY = '{job="platform",kind="gate"} |~ "mode=(push|scheduled|fast)"'
 STEP_FAIL_QUERY = '{job="platform",kind="gate-step"} |= "result=fail"'
-POOL_CHECK_QUERY = '{job="platform",kind="gate-step"} |= "gate=pool-merge-check"'
 DEPLOY_QUERY = '{job="platform",kind="deploy"}'
 # a run's Loki days by (query, days back): phases re-reads the days gates and deploys fetched; main() empties it
 LOKI_READ = {}
@@ -563,12 +562,10 @@ def contains(gh, owner, repo, merge, sha):
         return False
 
 
-def gate_runs(f, gate_recs, step_fails, pool_recs):
+def gate_runs(f, gate_recs, step_fails):
     """The gate runs on a PR's commits as (end, seconds or None, passed), oldest first: a full gate record (mode push or
     scheduled, pass or fail); the push hook's fast record (mode=fast, result=owed, which it writes only once its set
-    passed); a push hook whose fast set failed (its nixos-qa-push step record: it writes no gate record then); and a
-    pool merge check of the PR head (gate-step records sharing head= the PR head and sha= that run's merge commit: it
-    passed when none failed, and ran from its first record's start to its last record)."""
+    passed); and a push hook whose fast set failed (its nixos-qa-push step record: it writes no gate record then)."""
     def mine(r):
         return bool(r.get("sha")) and any(s.startswith(r["sha"]) for s in f["shas"])
 
@@ -583,14 +580,6 @@ def gate_runs(f, gate_recs, step_fails, pool_recs):
         elif r.get("mode") == "fast" and r.get("result") == "owed":
             runs.append((t, secs(r), True))
     runs += [(t, None, False) for t, r in step_fails if r.get("gate") == "nixos-qa-push" and r.get("result") == "fail" and mine(r)]
-    checks = {}
-    for t, r in pool_recs:
-        if f["shas"] and r.get("gate") == "pool-merge-check" and r.get("head") == f["shas"][-1]:
-            checks.setdefault(r.get("sha", ""), []).append((t, r))
-    for recs in checks.values():
-        end = max(t for t, _ in recs)
-        begin = min(t - (secs(r) or 0) for t, r in recs)
-        runs.append((end, round(end - begin), all(r.get("result") != "fail" for _, r in recs)))
     return sorted(runs, key=lambda x: x[0])
 
 
@@ -609,7 +598,6 @@ def phases(gh, loki, out, merged, owner, repo, now, cache_path, hostnames):
     back = days([f["last"] for _, f in known if f["last"]])
     gate_recs = loki_records(loki, PHASE_GATE_QUERY, back)
     step_fails = loki_records(loki, STEP_FAIL_QUERY, back)
-    pool_recs = loki_records(loki, POOL_CHECK_QUERY, back)
     # a deploy query costs the Pi seconds a day: back to the oldest merge since the deploy records began, as any PR may
     # still lack a host (gates() and deploys() have read most of these days already this run)
     merges = [ts(it["pull_request"]["merged_at"]).timestamp() for it, _ in known]
@@ -625,7 +613,7 @@ def phases(gh, loki, out, merged, owner, repo, now, cache_path, hostnames):
     retries, unmatched = [], {"no_gate": 0, "not_deployed": 0, "before_records": 0}
     for it, f in known:
         merged_at = ts(it["pull_request"]["merged_at"]).timestamp()
-        runs = gate_runs(f, gate_recs, step_fails, pool_recs)
+        runs = gate_runs(f, gate_recs, step_fails)
         passed = next(((t, s) for t, s, ok in runs if ok and s is not None and f["last"] <= t <= merged_at), None)
         if passed:
             t, secs = passed

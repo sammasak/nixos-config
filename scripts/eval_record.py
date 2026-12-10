@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What evaluated, per git tree (#900): one JSON file per HEAD^{tree} in $XDG_STATE_HOME/nixos-eval-records (default
-~/.local/state, beside platform-records), so the push hook, pool-merge-check and the flake check do not evaluate one
+~/.local/state, beside platform-records), so the push hook and the flake check do not evaluate one
 tree twice. A record holds the nix that evaluated it (`nix --version`: another nix is another key), flake_show=ok with
 the output kinds that `nix flake show --json --all-systems --no-write-lock-file` listed, and each host's toplevel
 drvPath. Per user: a pool slot's records are its own HOME's, the host's sessions and the scheduled gate share the
@@ -15,8 +15,8 @@ may have been garbage collected since: a reader that builds from it must evaluat
 
 A push may also stand on an ancestor (basis): the nearest of the pushed commits not on origin/main whose tree's flake
 show passed, when everything since it only modifies files in UNREAD. Then this tree is recorded as flake_show=basis
-with that commit: inferred, not evaluated, so only basis takes it as a link in the chain; flake-show, the flake check and
-pool-merge-check read only flake_show=ok, a real pass.
+with that commit: inferred, not evaluated, so only basis takes it as a link in the chain; flake-show and the flake check
+read only flake_show=ok, a real pass.
 A path qualifies for UNREAD when `nix flake show` (import-from-derivation off) never reads it as text: the flake only
 copies it as a path or lists it, so modifying it cannot change whether the show passes; adding, deleting or renaming
 one can (readDir, path references), and is never skipped.
@@ -152,7 +152,7 @@ def toplevels(repo: pathlib.Path) -> dict[str, str]:
 
 def baselines(repo: pathlib.Path, hosts: list[str]) -> dict[str, str]:
     """The recorded toplevels of repo's tree when they cover every one of hosts, else none: a partial record (a
-    pool-merge-check that evaluated some hosts) would leave a check that compares them all short of some."""
+    run that evaluated some hosts) would leave a check that compares them all short of some."""
     tops = toplevels(repo)
     return tops if tops and set(hosts) <= set(tops) else {}
 

@@ -7,9 +7,8 @@ toplevel is left alone, a host that does not answer ssh is skipped and never wok
 gets no deploy started after the cutoff. A host in `prebuild` (black-pi) first gets `just prebuild HOST`, its closure
 built on `prebuilder` (msi) into the upload receiver's store cache, bounded apart from its deploy; when the builder is
 down or that fails, its deploy builds on the host. The run stops at the first failed deploy, rollback or failed
-check after it. After each deploy it checks the host's failed units and, on the pool hosts, exec-pool-migrate and the
-slot probe's second run after the activation, and records that verdict as a platform `deploy` record (result=verified
-or verify-failed).
+check after it. After each deploy it checks the host's failed units and records that verdict as a platform `deploy`
+record (result=verified or verify-failed).
 
 Usage: DAILY_DEPLOY_CONFIG=JSON daily-deploy [--now EPOCH]"""
 
@@ -30,9 +29,6 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
-PROBE_UNIT = "exec-pool-slot-probe.service"
-MIGRATE_UNIT = "exec-pool-migrate.service"
-PROBE_TEXTFILE = "/run/node-exporter-textfile/exec-pool-slot-probe.prom"
 
 
 @dataclass
@@ -45,10 +41,7 @@ class Config:
     timezone: str
     cutoff: str
     windowed: dict[str, str]
-    checks: dict[str, dict[str, str]]
     deploy_timeout: int
-    probe_wait: int
-    probe_interval: int
     stop_wait: int
     never: list[str] = field(default_factory=list)
     prebuild: list[str] = field(default_factory=list)
@@ -75,10 +68,7 @@ def load_config(text: str) -> Config:
         timezone=str(raw["timezone"]),
         cutoff=str(raw["cutoff"]),
         windowed={str(k): str(v) for k, v in raw["windowed"].items()},
-        checks={str(k): {str(a): str(b) for a, b in v.items()} for k, v in raw["checks"].items()},
         deploy_timeout=int(raw["deployTimeout"]),
-        probe_wait=int(raw["probeWait"]),
-        probe_interval=int(raw["probeInterval"]),
         stop_wait=int(raw.get("stopWait", 120)),
         never=[str(h) for h in raw.get("never", [])],
         prebuild=[str(h) for h in raw.get("prebuild", [])],
@@ -154,53 +144,14 @@ def record(tree: pathlib.Path, host: str, result: str, seconds: int, failed_unit
          f"sha={sha[:7]}"], cwd=tree)
 
 
-def unit_props(target: str, unit: str, props: list[str]) -> dict[str, str]:
-    out = ssh(target, f"systemctl show --timestamp=unix {' '.join('-p ' + p for p in props)} {unit}")
-    if out.returncode != 0:
-        return {}
-    return dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
-
-
-def stamp(value: str) -> float:
-    return float(value[1:]) if value.startswith("@") else 0.0
-
-
 def window_left(cfg: Config, host: str, now: float) -> float | None:
     """Seconds until host powers off today, None for a host without a power window."""
     return clock(cfg, now, cfg.windowed[host]) - now if host in cfg.windowed else None
 
 
-def second_probe(target: str, since: float, wait: float, interval: int) -> str | None:
-    """None once the second slot probe run that started after `since` ended in success with every check up, else why
-    not, waiting up to `wait` seconds."""
-    props = ["InvocationID", "ExecMainStartTimestamp", "ExecMainExitTimestamp", "ActiveState", "Result"]
-    seen: list[str] = []
-    deadline = time.monotonic() + wait
-    while True:
-        p = unit_props(target, PROBE_UNIT, props)
-        start, end = stamp(p.get("ExecMainStartTimestamp", "")), stamp(p.get("ExecMainExitTimestamp", ""))
-        inv = p.get("InvocationID", "")
-        if inv and start >= since and inv not in seen:
-            seen.append(inv)
-        if len(seen) >= 2 and inv == seen[1] and end >= start and p.get("ActiveState") in ("inactive", "failed"):
-            if p.get("Result") != "success":
-                return f"the second slot probe run after the activation ended {p.get('Result')}"
-            text = ssh(target, f"cat {PROBE_TEXTFILE}")
-            down = [ln for ln in text.stdout.splitlines() if ln.startswith("exec_pool_slot_probe_ok{")
-                    and ln.rsplit(" ", 1)[-1] != "1"]
-            if text.returncode != 0:
-                return f"could not read {PROBE_TEXTFILE}"
-            return f"slot probe checks down: {'; '.join(down)}" if down else None
-        if time.monotonic() >= deadline:
-            return f"no second slot probe run ended within {round(wait)} s ({len(seen)} seen since the activation)"
-        time.sleep(interval)
-
-
-def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tuple[list[str], str, str | None]:
-    """What is wrong on host after its deploy, its failed unit count, and why the probe went unchecked (None when it
-    was checked or is not required)."""
+def verify(target: str) -> tuple[list[str], str]:
+    """What is wrong on a host after its deploy, and its failed unit count."""
     wrong: list[str] = []
-    skipped: str | None = None
     out = ssh(target, "systemctl --failed --no-legend --plain")
     failed = "unknown"
     if out.returncode != 0:
@@ -210,25 +161,7 @@ def verify(cfg: Config, host: str, target: str, since: float, now: float) -> tup
         failed = str(len(units))
         if units:
             wrong.append(f"failed units: {' '.join(units)}")
-    checks = cfg.checks.get(host, {})
-    migrate = checks.get("migrate")
-    if migrate:
-        p = unit_props(target, MIGRATE_UNIT, ["LoadState", "ActiveState", "Result"])
-        if p.get("LoadState") == "loaded":
-            if (p.get("ActiveState"), p.get("Result")) != ("active", "success"):
-                wrong.append(f"{MIGRATE_UNIT} is {p.get('ActiveState')}/{p.get('Result')}")
-        elif migrate == "required":
-            wrong.append(f"{MIGRATE_UNIT} is not loaded ({p.get('LoadState', 'unread')})")
-    if checks.get("probe") == "required":
-        left = window_left(cfg, host, now)
-        wait = float(cfg.probe_wait) if left is None else min(float(cfg.probe_wait), left - 60)
-        if wait > 0:
-            why = second_probe(target, since, wait, cfg.probe_interval)
-            if why:
-                wrong.append(why)
-        else:
-            skipped = f"{host} powers off at {cfg.windowed[host]} before a second slot probe run"
-    return wrong, failed, skipped
+    return wrong, failed
 
 
 def group_gone(proc: subprocess.Popen[bytes], wait: float) -> bool:
@@ -257,7 +190,7 @@ def just(cfg: Config, tree: pathlib.Path, recipe: str, host: str, bound: int) ->
         except subprocess.TimeoutExpired:
             rc = 124
             say(f"{host}: just {recipe} ran past {bound} s: SIGTERM to its process group, which stops its nixwork "
-                "unit and, for a deploy, clears the pool drain")
+                "unit")
             os.killpg(proc.pid, signal.SIGTERM)
             if not group_gone(proc, cfg.stop_wait):
                 with contextlib.suppress(ProcessLookupError):
@@ -332,15 +265,8 @@ def deploy_all(cfg: Config, started: float) -> int:
                 + ": stopping, no further host is deployed")
             return 1
         start = time.monotonic()
-        activated = ssh(target, "stat -c %Y /run/current-system")
-        since = float(activated.stdout.strip()) if activated.returncode == 0 and activated.stdout.strip().isdigit() \
-            else time.time()
-        wrong, failed, skipped = verify(cfg, host, target, since, time.time() + offset)
-        result = "verify-failed" if wrong else "verify-skipped" if skipped else "verified"
-        record(tree, host, result, round(time.monotonic() - start), failed, sha)
-        if skipped and not wrong:
-            say(f"{host}: deployed {sha[:12]}; {skipped}, so the probe is unchecked (verify-skipped), going on")
-            continue
+        wrong, failed = verify(target)
+        record(tree, host, "verify-failed" if wrong else "verified", round(time.monotonic() - start), failed, sha)
         if wrong:
             say(f"{host}: deployed, but {'; '.join(wrong)}: stopping, no further host is deployed")
             return 1

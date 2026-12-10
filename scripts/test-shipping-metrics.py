@@ -3,7 +3,7 @@
 actionable, parked (the policy's repos) and archived (the API's flag); the first verdict against the policy grade; a
 deploy record's flake attribute joined to its host;
 PR lead time from the earliest own author date, with its fallbacks; every section stamped; a deploy-repo PR's phases
-from its last commit, its gates (a full gate, the push hook's fast set, a pool merge check of its head) and the
+from its last commit, its gates (a full gate, the push hook's fast set) and the
 first deploy that has its merge, of any host and per host, cached once final. Then GitHub down: exit 0, no GitHub series
 (no 0 in their place), the Loki sections still written and GitHub's last success timestamps carried over. Seeded: a
 name outside METRICS is refused."""
@@ -156,9 +156,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if u.path.startswith("/loki/"):
             query = q["query"][0]
             # the pass lookup must name the scheduled run's head, or main's passes are never read
-            assert '|= "result=fail"' in query or 'kind="gate-step"' not in query or "5c4ed00" in query or "pool-merge-check" in query, query
+            assert '|= "result=fail"' in query or 'kind="gate-step"' not in query or "5c4ed00" in query, query
             lines = (GATES if 'kind="gate"' in query else DEPLOYS if 'kind="deploy"' in query
-                     else [] if "pool-merge-check" in query
                      else ["gate=nixos-qa step=lint result=fail"] if '|= "result=fail"' in query
                      else STEP_PASSES if 'kind="gate-step"' in query else [])
             span = range(int(q["start"][0]), int(q["end"][0]))
@@ -614,8 +613,8 @@ check(abs(hours - 4) < 1e-6 and reason == "no_token" and gh.calls == 0,
       "without a token no commits call is made and lead time is open-to-merge, counted as no_token")
 
 
-# #902, phases() on its own over seeded records: the push hook's fast record and a pool merge check of the PR head are
-# gates; failed fast sets and failed merge checks before them are retries; merge_to_deploy per host
+# #902, phases() on its own over seeded records: the push hook's fast record is a
+# gate; failed fast sets before it are retries; merge_to_deploy per host
 class CompareGitHub:
     def __init__(self, answers):
         self.answers, self.calls, self.token = answers, [], "fake"
@@ -632,7 +631,7 @@ def seed(records):
     """LOKI_READ as a run leaves it: every day of every query read, the records on day 0."""
     sm.LOKI_READ.clear()
     sm.LOKI_READ["end"] = NOW
-    for q in (sm.PHASE_GATE_QUERY, sm.STEP_FAIL_QUERY, sm.POOL_CHECK_QUERY, sm.DEPLOY_QUERY):
+    for q in (sm.PHASE_GATE_QUERY, sm.STEP_FAIL_QUERY, sm.DEPLOY_QUERY):
         for day in range(sm.LOKI_DAYS):
             sm.LOKI_READ[q, day] = sorted([(NOW - h * 3600, {**rec(line)[1], "@host": "lenovo"}) for h, line in records.get(q, [])],
                                           key=lambda x: x[0], reverse=True) if day == 0 else []
@@ -649,13 +648,6 @@ seeded = {
                           (7, "gate=nixos-qa seconds=600 result=pass sha=fffffff mode=manual deferred=0")],
     sm.STEP_FAIL_QUERY: [(9, f"gate=nixos-qa-push step=nixos-push-eval seconds=80 result=fail sha={sha(20, 0)[:8]}"),
                          (9, f"gate=nixos-qa step=lint seconds=5 result=fail sha={sha(20, 0)[:8]}")],
-    # PR 21 (no gate record): a merge check of its head failed (4.9 h ago), the next one passed (3 h to 2.9 h ago); one of
-    # another head is not its
-    sm.POOL_CHECK_QUERY: [(5, f"gate=pool-merge-check step=pool-merge-eval check=lenovo seconds=60 result=pass sha=m1 head={sha(21, 0)}"),
-                          (4.9, f"gate=pool-merge-check step=pool-merge-build check=exec-pool seconds=300 result=fail sha=m1 head={sha(21, 0)}"),
-                          (3, f"gate=pool-merge-check step=pool-merge-eval check=naked-pi seconds=0 result=skipped sha=m2 head={sha(21, 0)}"),
-                          (2.9, f"gate=pool-merge-check step=pool-merge-eval check=lenovo seconds=360 result=pass sha=m2 head={sha(21, 0)}"),
-                          (2.5, f"gate=pool-merge-check step=pool-merge-eval check=lenovo seconds=9 result=pass sha=m3 head={sha(21, 9)}")],
     # lenovo deploys e1 (has PR 20's merge) then e2 (has 21's and 22's); asus deploys e3 (has 20's only)
     sm.DEPLOY_QUERY: [(1.5, "node=lenovo result=ok seconds=20 rolled_back=0 sha=e1"), (0.2, "node=lenovo result=ok seconds=20 rolled_back=0 sha=e2"),
                       (0.1, "node=asus-b460m result=ok seconds=20 rolled_back=0 sha=e3")]}
@@ -675,17 +667,16 @@ with tempfile.TemporaryDirectory() as tmp:
         return x is not None and abs(x - want) < 1e-9
     gh = CompareGitHub(answers)
     pm = phases_run(gh)
-    check(pm.get('shipping_pr_phase_unmatched{reason="no_gate"}') == 1 and pm.get('shipping_pr_phase_prs{phase="gate"}') == 2,
-          f"a fast push record and a pool merge check of the head are gates; a manual gate and no record are none {pm}")
-    # idle: 20's 10 h - 8 h less its 120 s, 21's 6 h - 3 h; gate 120 s and 0.1 h; to merge 6 h and 1.9 h
-    check(near(pm.get('shipping_pr_phase_hours{phase="idle",quantile="0.5"}'), (2 - 120 / 3600 + 3) / 2)
-          and near(pm.get('shipping_pr_phase_hours{phase="gate",quantile="0.5"}'), (120 / 3600 + 0.1) / 2)
-          and near(pm.get('shipping_pr_phase_hours{phase="gate_to_merge",quantile="0.5"}'), (6 + 1.9) / 2),
-          "a merge check runs from its first record's start to its last record; a fast record from its seconds before it")
+    check(pm.get('shipping_pr_phase_unmatched{reason="no_gate"}') == 2 and pm.get('shipping_pr_phase_prs{phase="gate"}') == 1,
+          f"a fast push record is a gate; a manual gate and no record are none {pm}")
+    check(near(pm.get('shipping_pr_phase_hours{phase="idle",quantile="0.5"}'), 2 - 120 / 3600)
+          and near(pm.get('shipping_pr_phase_hours{phase="gate",quantile="0.5"}'), 120 / 3600)
+          and near(pm.get('shipping_pr_phase_hours{phase="gate_to_merge",quantile="0.5"}'), 6),
+          "a fast record runs from its seconds before it")
     check(pm.get('shipping_pr_gate_retries{quantile="0.5"}') == 1 and pm.get('shipping_pr_gate_retries{quantile="0.9"}') == 1,
-          "a failed fast set (its push-eval step) and a failed merge check before the pass are retries; the full gate's step is not")
+          "a failed fast set (its push-eval step) before the pass is a retry; the full gate's step is not")
     fast = f"gate=nixos-qa-push seconds=120 result=owed sha={sha(20, 1)[:8]} mode=fast head={sha(20, 1)} checkout=clean"
-    runs = [sm.gate_runs({"shas": [sha(20, 1)]}, [(5, rec(line)[1])], [], []) for line in (fast, fast.replace("mode=fast", "mode=fast basis=0123abcd"))]
+    runs = [sm.gate_runs({"shas": [sha(20, 1)]}, [(5, rec(line)[1])], []) for line in (fast, fast.replace("mode=fast", "mode=fast basis=0123abcd"))]
     check(runs == [[(5, 120, True)]] * 2, f"a fast record whose push eval was inferred (basis=) is a passing gate run like one evaluated {runs}")
     check(near(pm.get('shipping_pr_phase_hours{phase="merge_to_deploy",quantile="0.5"}'), 0.5)
           and pm.get('shipping_pr_phase_prs{phase="merge_to_deploy"}') == 3,

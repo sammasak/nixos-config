@@ -21,7 +21,7 @@ let
     name:
     lib.elem name (map (n: "container@${n}") (lib.attrNames cfg.instances))
     ||
-      builtins.match "(dev-env-|dev-environments-|exec-pool-|${cfg.unitPrefix}-|shunt-metrics-guest-|nav-metrics-guest@).*" name
+      builtins.match "(dev-env-|dev-environments-|${cfg.unitPrefix}-|shunt-metrics-guest-|nav-metrics-guest@).*" name
       != null;
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
 
@@ -952,7 +952,7 @@ in
       type = types.nullOr (types.ints.between 1 1000);
       default = null;
       example = 500;
-      description = "The OOMScoreAdjust of every unit the pool runs on a host that lends it spare memory (lenovo at night), or null for a pool host. Set, every such unit (container@<instance>, and each service named dev-env-*, dev-environments-*, exec-pool-*, <unitPrefix>-*, shunt-metrics-guest-* or nav-metrics-guest@) runs in the environments' slice at this score; the slice and its containers hold no MemoryLow or MemoryMin, take MemoryHigh at nine tenths of pool.memory and CPUWeight 50, and systemd-oomd kills in the slice at 40 % memory pressure, before user.slice's 80 %. The host's own work then wins every contest for memory.";
+      description = "The OOMScoreAdjust of every unit the pool runs on a host that lends it spare memory (lenovo at night), or null for a pool host. Set, every such unit (container@<instance>, and each service named dev-env-*, dev-environments-*, <unitPrefix>-*, shunt-metrics-guest-* or nav-metrics-guest@) runs in the environments' slice at this score; the slice and its containers hold no MemoryLow or MemoryMin, take MemoryHigh at nine tenths of pool.memory and CPUWeight 50, and systemd-oomd kills in the slice at 40 % memory pressure, before user.slice's 80 %. The host's own work then wins every contest for memory.";
     };
   };
 

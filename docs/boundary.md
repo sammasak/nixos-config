@@ -70,26 +70,26 @@ test.
 | # | Unit | Paths | Consumers counted for Both | Lines | PRs | Both | Target repository |
 |--:|---|---|---|--:|--:|--:|---|
 | 1 | pi-harness bundle (vendored build output) | `modules/home/pi-harness/pi-harness.bundle.mjs` | `modules/home/pi-harness/default.nix` | 468 | 0 | 0 | pi-harness (existing, already the source) |
-| 2 | local-lane and its lane checks | `scripts/local-lane.py`, `scripts/lane-checks/` | `devenv.nix` | 634 | 2 | 1 | agent-runtime (new) |
-| 3 | alert-investigations | `pkgs/alert-investigations/` | `modules/homelab/alert-investigations.nix`, `flake-modules/alert-investigations-check.nix` | 921 | 3 | 1 | agent-runtime (new), after exec-pool, whose `exec-pool start` it calls |
-| 4 | heavy-lock | `pkgs/heavy-lock/` | `modules/core/work-locks.nix`, `modules/workers/execution-pool.nix`, `devenv.nix` | 303 | 3 | 3 | agent-runtime (new) |
+| 2 | local-lane and its lane checks | `local-lane.py`, `scripts/lane-checks/` | `devenv.nix` | 634 | 2 | 1 | agent-runtime (new) |
+| 3 | alert-investigations | `pkgs/alert-investigations/` | `alert-investigations.nix`, `alert-investigations-check.nix` | 921 | 3 | 1 | agent-runtime (new), after exec-pool, whose `exec-pool start` it calls |
+| 4 | heavy-lock | `pkgs/heavy-lock/` | `modules/core/work-locks.nix`, `execution-pool.nix`, `devenv.nix` | 303 | 3 | 3 | agent-runtime (new) |
 | 5 | scorecard | `pkgs/scorecard/` | `devenv.nix`, `metrics/targets.json` | 710 | 4 | 3 | devenv-platform (existing) |
 | 6 | nav-metrics | `scripts/nav-metrics.py` | `modules/homelab/nav-metrics.nix` | 1309 | 4 | 3 | platform-metrics (new) |
 | 7 | shunt-metrics | `scripts/shunt-metrics.py` | `modules/homelab/shunt-metrics.nix` | 1147 | 12 | 3 | skills (existing; it reads that repo's hook log) |
 | 8 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/` | `modules/workers/default.nix`, `flake-modules/exec-pool-push-filter-check.nix` | 1288 | 5 | 5 | agent-runtime (new) |
 | 9 | llm-bench program | `pkgs/llm-bench/llm_bench.py`, `pkgs/llm-bench/fixtures/`, the two `scripts/ollama-g1-*` | `flake-modules/llm-bench.nix`, `modules/homelab/monitoring/gpu-exporter.nix`, `modules/homelab/monitoring/prometheus.nix` | 1322 | 8 | 5 | llm-bench (new) |
 | 10 | scheduled-gate | `pkgs/scheduled-gate/` | `modules/homelab/scheduled-gate.nix`, `flake-modules/shipping-check.nix` | 494 | 9 | 7 | agent-runtime (new) |
-| 11 | guest-records | `scripts/guest-records.py` | `modules/workers/core/records.nix`, `modules/workers/default.nix`, `modules/workers/execution-pool.nix`, `hosts/acer-swift/configuration.nix` | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
-| 12 | platform-record | `pkgs/platform-record/` | `modules/workers/core.nix`, `modules/workers/execution-pool.nix`, `modules/programs/cli/coordinator-wakeup.nix`, `modules/homelab/loki.nix`, `devenv.nix`, `metrics/records.json` | 543 | 13 | 11 | agent-runtime (new) |
+| 11 | guest-records | `scripts/guest-records.py` | `modules/workers/core/records.nix`, `modules/workers/default.nix`, `execution-pool.nix`, `hosts/acer-swift/configuration.nix` | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
+| 12 | platform-record | `pkgs/platform-record/` | `modules/workers/core.nix`, `execution-pool.nix`, `coordinator-wakeup.nix`, `modules/homelab/loki.nix`, `devenv.nix`, `metrics/records.json` | 543 | 13 | 11 | agent-runtime (new) |
 | 13 | shipping-metrics | `scripts/shipping-metrics.py` | `modules/homelab/shipping-metrics.nix`, `flake-modules/shipping-check.nix` | 1347 | 21 | 16 | platform-metrics (new) |
-| 14 | exec-pool | `pkgs/exec-pool/` | `modules/homelab/exec-pool.nix`, `modules/homelab/exec-pool-runner.nix`, `modules/homelab/exec-pool-legacy-sessions.nix`, `modules/workers/execution-pool.nix`, `flake-modules/exec-pool.nix`, `lib/exec-pool-ssh.nix` | 21333 | 76 | 32 | agent-runtime (new) |
+| 14 | exec-pool | `pkgs/exec-pool/` | `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `execution-pool.nix`, `exec-pool.nix`, `exec-pool-ssh.nix` | 21333 | 76 | 32 | agent-runtime (new) |
 
 `devenv.nix` is one of the consumers for heavy-lock, platform-record, scorecard and local-lane. 126 PRs touched that
 file in the window, so "Both" is an upper bound for those four.
 
-exec-pool's NixOS module would also take the shell glue now embedded in `modules/homelab/exec-pool.nix`,
-`modules/homelab/exec-pool-runner.nix`, `modules/homelab/exec-pool-legacy-sessions.nix`, `lib/exec-pool-ssh.nix` and
-the lane wrappers in `modules/workers/execution-pool.nix`.
+exec-pool's NixOS module would also take the shell glue now embedded in `exec-pool.nix`,
+`exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-ssh.nix` and
+the lane wrappers in `execution-pool.nix`.
 
 ## Borderline units, kept in class 3
 
@@ -191,7 +191,7 @@ toplevel's closure.
 | `scripts/drv_parity.py`, `scripts/test-drv-parity.py` | `drv_parity.py` imports `heavy_lock` from `pkgs/heavy-lock` by path (`lock_id`, `holders`, `ancestor`, `descends_from_holder`), and its test patches those. Settled: it calls the packaged `heavy-lock` binary on PATH, never an import by path. The binary takes all of argv as the command to run under the lock today, so the probe is a reserved leading flag, `heavy-lock --probe LOCKFILE`: it prints the lock's holder pids (what `announce()` names, for the heavy and the light lane) and exits 0 when this process or an ancestor holds it (what `heavy_held()` asks). The test stubs that binary instead. |
 | `scripts/test-qa-push.py` | uses `pkgs/heavy-lock` as the fixture for the pkgs ruff lint; it switches to another `pkgs/` unit with ruff lines |
 | `scripts/nix-audit-candidate.sh` | its comment and its user-facing message (`deploy a generation with modules/core/work-locks.nix first`) name the module's new home |
-| path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/boundary.md` (this page: the shortlist row, plan A and the Home table), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `modules/workers/execution-pool.nix`, `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `nixos:lint-pointers` fails a pointer to a deleted path, so each is reworded to name the input |
+| path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/boundary.md` (this page: the shortlist row, plan A and the Home table), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `execution-pool.nix`, `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `nixos:lint-pointers` fails a pointer to a deleted path, so each is reworded to name the input |
 
 The Justfile has no line that calls heavy-lock: `just heavy-busy` probes the lock with `flock`, so it stays as is.
 
@@ -231,7 +231,7 @@ reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #
 
 | Unit | Moves | Module options | Stays here | Lines | PRs | Both |
 |---|---|---|---|--:|--:|--:|
-| exec-pool | `pkgs/exec-pool/` (74 files: the crate, `tests/*.rs`, 49 migrations), `flake-modules/exec-pool.nix`, `tests/execution-pool-vm.nix`; as its module, `modules/homelab/exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-options.nix`, `lib/exec-pool-ssh.nix` and the lane wrappers in `modules/workers/execution-pool.nix` | the `homelab.execPool.*` options in `exec-pool-options.nix` (17 top-level, 24 with the 3 nested under `slot` and the 4 under `light`), names kept | `flake-modules/exec-pool-db-check.nix` (acer's Postgres, firewall and sops wiring), `modules/homelab/monitoring/rules/exec-pool.yaml` and its test, each host's option values | 21333 | 76 | 32 |
+| exec-pool | `pkgs/exec-pool/` (74 files: the crate, `tests/*.rs`, 49 migrations), `exec-pool.nix`, `execution-pool-vm.nix`; as its module, `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-options.nix`, `exec-pool-ssh.nix` and the lane wrappers in `execution-pool.nix` | the `homelab.execPool.*` options in `exec-pool-options.nix` (17 top-level, 24 with the 3 nested under `slot` and the 4 under `light`), names kept | `exec-pool-db-check.nix` (acer's Postgres, firewall and sops wiring), `exec-pool.yaml` and its test, each host's option values | 21333 | 76 | 32 |
 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/`, `scripts/test-exec-pool-push-filter.py`, `flake-modules/exec-pool-push-filter-check.nix`, the `exec-pool-push-filter` unit now in `modules/workers/default.nix` | the socket and metrics paths; the per-instance `egress.github.ownRefs` stays a workers option | the Caddy egress matchers in `modules/workers/default.nix` | 1288 | 5 | 5 |
 | scheduled-gate | `pkgs/scheduled-gate/`, `scripts/test-scheduled-gate.py`, `modules/homelab/scheduled-gate.nix` | `enable` today; the repository URL it hard-codes becomes an option | acer's `homelab.scheduledGate.enable`, `flake-modules/shipping-check.nix`, the ScheduledGateRed and ScheduledGateOverdue rules | 494 | 9 | 7 |
 | platform-record | `pkgs/platform-record/`, the writer half of `scripts/test-platform-records.py`, `scripts/fixtures/platform-record-parity.json` | none: a package its callers run | `metrics/records.json` and the schema half of the test (dashboard kinds against callers); `pool_merge_check.py` and `deferred-checks.py`, which run or read `platform_record.py` by path and take it from the input | 543 | 13 | 11 |

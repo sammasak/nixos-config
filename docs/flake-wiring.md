@@ -25,7 +25,7 @@ the order did not move.
 ## Proving a refactor moves no host
 
 A #295 pull request cites `just drv-parity origin/main HEAD` (`scripts/drv_parity.py compare`), run after
-`git fetch` and a merge of main, on acer or a pool slot (lenovo is refused; one evaluation peaks at about 4.3 GB).
+`git fetch` and a merge of main, on acer (lenovo is refused; one evaluation peaks at about 4.3 GB).
 It evaluates every `nixosConfigurations` host of either ref, the aarch64 Pis included, in a throwaway worktree at each
 commit, with the flake.lock as committed, and builds no toplevel. Import-from-derivation stays on, so an IFD is built
 or substituted during evaluation; the Stylix hosts need one, base16-schemes.
@@ -39,10 +39,10 @@ or substituted during evaluation; the Stylix hosts need one, base16-schemes.
 - Warnings: with HEAD among the refs, its uncommitted edits and untracked .nix files, which no ref holds; a HEAD that
   lacks commits of BASE, whose changes would show as its own.
 - `--skip HOST` leaves a host out on purpose and says so.
-- Cost: each host is one nix process under the heavy-work lock and then the light one, as `pool-merge-check`
+- Cost: each host is one nix process under the heavy-work lock and then the light one, as the flake check
   evaluates (an ancestor's heavy hold counts; listing the hosts takes the light one alone; a lock another process
   holds is named before the wait). A drvPath this user's eval record (`scripts/eval_record.py`) holds for that tree,
-  from an earlier run, `pool-merge-check` or the flake check, is not evaluated again (stderr says `cached`).
+  from an earlier run or the flake check, is not evaluated again (stderr says `cached`).
 
 `just parity` remains the wider check of the working tree, deploy nodes and deploy settings included.
 

@@ -1,6 +1,6 @@
 """Check minutes and run counts for goals.md's Check tuning table, read from the gate-step records
 ({job="platform",kind="gate-step"}: logfmt `gate=... step=... check=... seconds=... result=... sha=...`, written by
-pkgs/platform-record/platform_record.py from the full gate, the push hook and scripts/pool_merge_check.py). Read-only.
+pkgs/platform-record/platform_record.py from the full gate and the push hook). Read-only.
 Usage: check-tuning.py --records FILE | [--loki URL] [--since 7d]
 --records reads one record per line (a Loki line as `logcli -o raw` prints it, or a spool line `STAMP KIND fields`, of
 which only gate-step lines count: the others are counted as other kinds); --loki (default $LOKI_ADDR) queries Loki

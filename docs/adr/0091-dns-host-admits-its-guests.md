@@ -51,7 +51,7 @@ lookup whose answer does not fit in udp fails. The LAN entry is udp alone too, w
 ## Verification
 
 The dns half is covered: `exec-pool-slot-probe` runs a `dns` check (github.com resolves from inside the slot, every
-5 minutes; docs/records/execution-pool-contract.md). Only the isolation half, the `nc` line, is manual. Run both in a
+5 minutes; execution-pool-contract.md). Only the isolation half, the `nc` line, is manual. Run both in a
 lenovo slot:
 
 ```

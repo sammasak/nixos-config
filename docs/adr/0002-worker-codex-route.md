@@ -3,7 +3,7 @@
 ## Context
 
 Pool slots run Codex but must hold no OpenAI or ChatGPT credential. A reused ChatGPT refresh token is lost for good
-(docs/records/execution-pool-credentials.md).
+(execution-pool-credentials.md).
 
 ## Decision
 

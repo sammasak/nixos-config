@@ -8,7 +8,6 @@ docs/rollout-coordinator.md agents/coordinator/codex.toml
 docs/rollout-coordinator.md agents/coordinator/ROLE.md
 # the coordinator's state directory (~/.local/state/coordinator)
 docs/rollout-coordinator.md brief/latest.md
-modules/programs/cli/coordinator-wakeup.nix brief/latest.md
 # factum, nix-audit, pi, devenv-platform, homelab-gitops
 CLAUDE.md dev/cloud-env.sh
 docs/nix-audit-pilot.md docs/USER-GUIDE.md
@@ -27,8 +26,5 @@ docs/adr/0069-tailscale-autoconnect.md nixos/modules/services/networking/tailsca
 # devenv's per-checkout local overrides: untracked by design (.gitignore), hashed when present (devenv.nix builtFrom)
 devenv.nix ./devenv.local.nix
 devenv.nix ./devenv.local.yaml
-# the next local-lane tasks' files, in herman
-goals.md tools/perf-metrics/gate-tests.sh
-goals.md tools/web/web.sh
 # written beside the shard flake when devenv.nix flakeShow runs it
 scripts/flake-show-shard.nix ./shard.json

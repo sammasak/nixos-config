@@ -53,9 +53,7 @@ Verified on the pinned 1.1.0 build:
     `homelabProvider`). It holds the provider
     keys and fails over across free tiers itself. Pi authenticates with the
     project key `llm_gateway_pi_key` (`secrets/claude/llm-gateway.yaml`, every
-    pi host, declared in `modules/core/sops.nix`; a pool runner offering `pi` without
-    `sam.profile.pi` declares `sam.workers.piGatewayKey` instead, root 0400 for its egress proxy, in
-    `modules/homelab/exec-pool-runner.nix`, the Pi key unless the host names another), read per request via
+    pi host, declared in `modules/core/sops.nix`), read per request via
     `apiKey: "!cat /run/secrets/llm_gateway_pi_key"`.
 
 ## Credentials
@@ -68,15 +66,8 @@ WebUI and factum. Pi authenticates with its project key `llm_gateway_pi_key`
 (above). Adding or rotating a provider key is a gateway change: edit that
 SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
 
-The pool's Pi slots on asus (the Pi lane, #1209) sign with another project,
-`pi-lane`: `sam.workers.piGatewayKey = "llm_gateway_pi_lane_key"` and
-`sam.workers.piGatewayKeyFile`, its own sops file, in
-`hosts/asus-b460m/configuration.nix`. asus's runner
-(`modules/homelab/exec-pool-runner.nix`) declares that key from that file and
-never the Pi key; a host with another key than the Pi key read from a file named
-`llm-gateway.yaml` (the Pi key's in `secrets/claude/`, the gateway's in
-`secrets/homelab/`) fails evaluation, since a recipient of a file decrypts every key in it.
-`modules/homelab/llm-gateway-pi-lane.toml` is the project: `priority = "batch"`,
+The gateway's `pi-lane` project (the Pi lane, #1209; no host signs with it now) is
+`modules/homelab/llm-gateway-pi-lane.toml`: `priority = "batch"`,
 `tiers = [3]`, `models = ["local"]`, so the gateway, not the prompt, keeps the
 lane on tier-3 models of Ollama-kind providers (`local`). `batch` only holds a
 project out of a daily quota's interactive reserve, and tier-3 models have no
@@ -86,14 +77,7 @@ provider's slot. `llm-gateway.nix` asserts the three values
 check) and appends the project to the gateway's config only with
 `homelab.llmGateway.piLane.enable` (default off): a project without a key
 stops the gateway. The key (#1211) is a `pi-lane` entry in the project-keys secret
-(`secrets/homelab/llm-gateway.yaml`) and the same key as `llm_gateway_pi_lane_key`
-in `secrets/claude/llm-gateway-pi-lane.yaml`, encrypted to the personal key and
-asus alone; `homelab.llmGateway.piLane.enable = true` is set on acer. They land
-in one commit, because the switch without the key and the key without the
-switch both stop acer's gateway. acer is deployed before asus; then a
-`homelab/auto` request with the lane key must be refused and a `homelab/local`
-one answered by a tier-3 provider. Until asus's pool is on, `AWAITING` in
-`scripts/test-ssh-known-hosts.py` names asus as the file's undeclared recipient.
+(`secrets/homelab/llm-gateway.yaml`).
 
 `secrets/claude/llm-cloud.yaml` now holds only factum's keys: its direct
 benchmark arms and `llm_gateway_factum_key`. It is encrypted to the personal key
@@ -224,41 +208,3 @@ sources: [Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platf
 | `msi-ollama/*` (msi's Ollama, CPU-only i7-3770K) | local, no cost | none; 7 tok/s prefill, 4 tok/s output (7B), so the first Pi turn takes 5-7 min, over Pi's default 300s idle timeout | connection refused or timeout when msi is off | **excluded** for now (2026-10-15, idle timeout raised for the test): `qwen2.5-coder:7b` and `llama3.2:3b` return tool calls as plain text; `llama3.1:8b` calls tools but failed the task twice (wrong edits, wrong answer) |
 | `google/*` with the old `~/.env` key | prepaid billing project | | 402; would bill if topped up | **excluded**; delete that key |
 | `cerebras/qwen-3.8-27b`, `gpt-oss-120b` | prepaid trial credits ($5, 30 days); auto-recharge off by default | 5 RPM, 1M TPD on the trial per docs; the key showed 450 RPM, 150K TPM on 2026-10-17 | requests fail when credits run out; the card is only charged when credits are bought or auto-recharge is enabled | verified (logic 3/3 each); **not routed**: a card is on file and auto-recharge was never observed off, so the llm-gateway keeps it `trial-credit` (2026-10-17, llm-gateway#13) |
-
-## Pool lane on asus
-
-Planned in [#1209](https://github.com/sammasak/nixos-config/issues/1209): Pi agents on asus-b460m implement scoped
-issues, so that implementation a local model can do costs no hosted tokens. Planning, research, scoping and heavy or
-risky implementation stay with Claude Code and Codex.
-
-**Label.** An issue is `agent:pi-ready` (with `size:xs|s` and `risk:low`) once a hosted agent has written its
-pi-ticket contract and run `pi-ticket prepare`, so the red check is committed before Pi starts: one bounded change,
-its files named, no secrets, no guards, no host access.
-
-**Submit.** `pi-ticket run OWNER/REPO#N --on pool` (sammasak/devenv-platform#178) submits the prepared branch as
-
-```bash
-exec-pool submit --agent pi --requires host-asus-b460m --check <Verification> --rounds <Budget> ...
-```
-
-`--requires host-asus-b460m`, `--check` and `--rounds` (pi-offload's loop on `homelab/local`,
-[#1213](https://github.com/sammasak/nixos-config/issues/1213)) are merged. The slot pushes `pool/<task>` through acer's GitHub
-sidecar; acer, which has a `gh` login, opens the draft PR, and an independent hosted reviewer grades its head.
-
-**Routing and escalation.** An `agent:pi-ready` issue goes to Pi first. A 429, two failed check runs or `invalid`
-labels it `agent:pi-blocked` with gate `local` and an evidence comment; the coordinator then routes it to Claude or
-Codex. Nothing re-runs on another model by itself.
-
-**Hours.** asus runs Mon-Fri 08:30-21:00 CET and is never woken. Outside its window a task waits in acer's queue
-(submit refuses a capability no slot offered in the last 4 days).
-
-**Sharing the GPU with Paddock.** The lane's model calls reach Paddock through acer's gateway; the slots get no GPU.
-Lane slots follow Paddock's batch (`homelab.paddock.maxBatch`, [#1193](https://github.com/sammasak/nixos-config/issues/1193);
-one slot until then), and the `pi-lane` gateway project runs at `batch` priority, tier 3, model `local` only
-([#1211](https://github.com/sammasak/nixos-config/issues/1211)). `batch` does not queue the lane behind interactive
-callers on Paddock's one sequence (see Credentials); until the gateway does, the lane and interactive callers share
-Paddock first come, first served. The gaming boot stops the runner and Paddock.
-
-**State.** Enabled, not yet deployed. asus's runner ([#1221](https://github.com/sammasak/nixos-config/pull/1221)) and a pi task's
-`--check`/`--rounds` (#1246, #1213) are merged; the runner is on in `hosts/asus-b460m/exec-pool.nix` and asus is a recipient of `secrets/homelab/exec-pool-runner.yaml` (the `pi-lane` key file already lists it; never of `secrets/claude/llm-gateway.yaml`, which holds the Pi key).
-The `pi-lane` project and its key (#1211) are in the key commit, deployed acer then asus; #1193 and devenv-platform#178 are open.

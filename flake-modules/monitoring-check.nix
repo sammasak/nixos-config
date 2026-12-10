@@ -114,7 +114,7 @@ let
       name = storeName f;
     in
     lib.optionalString (lib.elem name upstreamRules) "upstream="
-    + lib.optionalString (name == "llm-bench.yaml" || name == "exec-pool.yaml") "records="
+    + lib.optionalString (name == "llm-bench.yaml") "records="
     + f;
   # each seed must fail scripts/check-alert-annotations.py with its reason
   annotationSeed = annotations: {
@@ -407,7 +407,7 @@ in
           route ntfy alertname=NodeTemperatureHigh severity=warning team=homelab node=black-pi
           route null alertname=SeedAlert severity=info node=acer-swift
           route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
-          route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=pool1 check=dns
+          route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=agent1 check=dns
           # seeded: without the label the same alert would notify
           if route null alertname=SeedAlert severity=warning team=homelab node=msi-ms7758; then
             echo "monitoring-alert-routes: the seed without notify=none reached no one" >&2

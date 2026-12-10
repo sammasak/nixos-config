@@ -109,7 +109,7 @@ let
 in
 {
   options.sam.agents = {
-    enable = lib.mkEnableOption "plain agent containers, started by agent-run beside the execution pool";
+    enable = lib.mkEnableOption "plain agent containers, started by agent-run";
     slots = lib.mkOption {
       type = lib.types.ints.positive;
       default = 1;

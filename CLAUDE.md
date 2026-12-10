@@ -21,9 +21,8 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the lints, nix fmt --ci and
 #               secrets-verify on the PUSHED commit in a temp worktree, at any hour, seconds, no nix evaluation of hosts, build or work lock.
 #               It prints `full QA not run for <sha>, owed to the scheduled gate on main` and records `gate … result=owed mode=fast`:
-#               never a pass, no green tree; `just qa-owed` lists them. The push eval (`nixos:push-eval`, nix flake show, IFD off,
-#               its gate-step record and eval record, scripts/eval_record.py) runs once per head through the check lane:
-#               `exec-pool check --gate nixos:push-eval ...`; pool-merge-check reads its gate record at merge.
+#               never a pass, no green tree; `just qa-owed` lists them. The push eval is `nixos:push-eval` (nix flake show, IFD off,
+#               its gate-step record and eval record, scripts/eval_record.py).
 #               nixos:qa runs scripts/test-qa-push.py (the step runner and the eval record), without Nix.
 #   The full gate: `scheduled-gate.timer` on acer (modules/homelab/scheduled-gate.nix, three times a day) runs
 #               nixos:qa on origin/main in a fresh worktree when main has moved, mode=scheduled, under the heavy
@@ -56,22 +55,6 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 #   /run/current-system, so a switch mid-run leaves its green unrecorded and the next push of that tree gates in full.
 #   `gh` is not signed in on asus-b460m and msi-ms7758 (no sam.workers.ghHostsFile there): git pushes over SSH work,
 #   `gh` (PRs, comments, reviews) fails; leave the PR text in a file for a host with a login to post.
-# ── Check lane (#1208): msi runs gates and narrow checks by day, with no model ──
-#   On acer (lukas, or another exec_pool_submit user; the coordinator through its wrapper):
-#   `exec-pool check --repo https://github.com/OWNER/REPO --rev <40-hex> --gate NAME --timeout SECS
-#   --requires host-msi-ms7758 [-- COMMAND...]` (COMMAND by default `devenv tasks run NAME`; one of your own only under
-#   `--gate check:NAME`, so no record claims a gate that did not run). msi clones the commit
-#   fresh in a slot and runs it; check waits, writes the gate record and prints its path, exit, host, seconds and
-#   log (`exec-pool logs ID`); exit 0 only for a command that exited 0. Then, on acer,
-#   `devenv tasks run gate:verify --input gate=NAME --input repo=github.com/OWNER/REPO --input head=<sha>`.
-#   A heavy gate takes the heavy lock itself (nixos:qa) or in COMMAND (`flock -o /run/work-locks/heavy-work.lock ...`),
-#   and must fit msi's slot limit below: a gate over 3600 s (a cold nixos:qa) cannot finish in the lane.
-#   msi off (21:00 to 08:30, weekends): the task waits queued, nothing wakes msi; `--wait SECS` returns 124 meanwhile
-#   and the same flags later find the task. Not worth the wait: run it in the acer lane as before.
-#   The same flags always find the same task, a failed one too: a rerun needs a new `--key`. msi's slot stops a run at
-#   homelab.execPool.timeoutSecs (3600 s) whatever `--timeout` says (then no passing exit); a `--requires` no slot seen
-#   in the last 4 days offers is refused.
-#   Pool sessions run their checks in their own slot: a guest has no queue access.
 
 nix fmt                             # nixfmt over every .nix file except the flake-modules/hosts.nix table; nixos:qa runs it
                                     # in CI mode (nixos:fmt-check), so an unformatted file fails the gate
@@ -99,11 +82,7 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   A failed check rolls nothing back, and a host degraded for an unrelated, pre-existing reason
 #   fails every deploy: read `systemctl --failed` on the target.
 #   A deploy of a HOST already being deployed is refused at once (result=locked, naming the holder); one of another host waits
-#   while one runs its checks, drain and deploy-rs (a Pi's build on a cache miss included), up to DEPLOY_LOCK_WAIT s (default 1800; result=waited, or result=lock-timeout).
-#   Unattended: `coordinator-act deploy:host` on lenovo runs it for a host on an approved needs-live issue's `deploy-hosts:`
-#   line that the owner gave a thumbs-up (main as of that reaction, one deploy per host per issue; docs/rollout-coordinator.md),
-#   or, with sam.herdr.coordinatorWakeup.mayDeploy on (default off), the coordinator's own chat-order issue (main's head), from the
-#   interactive session only (the wake-up session is refused).
+#   while one runs its checks and deploy-rs (a Pi's build on a cache miss included), up to DEPLOY_LOCK_WAIT s (default 1800; result=waited, or result=lock-timeout).
 #   Daily: lenovo's user timer daily-deploy (hourly 09:00 to 20:00, option homelab.dailyDeploy.calendar, modules/homelab/daily-deploy.nix, pkgs/daily-deploy; off with
 #   homelab.dailyDeploy.enable = false) deploys origin/main's current head by sha, no green full gate required (owner, 9 Dec: a merged head is deployed at once, the scheduled gate is only a backstop);
 #   nothing only when the scheduled gate's last run failed on exactly that head,
@@ -112,10 +91,8 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   msi's power-off apart from the deploy's bound, skipped at once when msi is down or powers off within the hour;
 #   when it fails the deploy builds on the Pi), stopping at
 #   the first failure, rollback or failed check; a down or current host is skipped, msi and asus never after 20:30,
-#   lenovo never. After each it checks failed units, on acer exec-pool-migrate and on acer and msi the slot probe's
-#   second run, recorded as a deploy record result=verified|verify-failed (verify-skipped when msi's power-off leaves no
-#   time for the probe; the run goes on); a deploy past its bound gets SIGTERM to its process group, which stops its
-#   nixwork unit and clears the drain (`journalctl --user -u daily-deploy`).
+#   lenovo never. After each it checks failed units; a deploy past its bound gets SIGTERM to its process group, which
+#   stops its nixwork unit (`journalctl --user -u daily-deploy`).
 #   lenovo      loopback self-push, proves the deploy-rs path
 #   acer-swift  builds on acer (remoteBuild)
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
@@ -151,10 +128,8 @@ runbook `~/knowledge/homelab/runbooks/naked-pi-rf-lab.md`).
 `host` variable at the top of the Justfile does that mapping, so `switch`, `build`, `diff` and `audit-candidate` need
 the argument only when targeting another machine; `deploy`, `dry-activate` and `checks` always need it.
 
-Host roles set by the owner (7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model
-(#1208; until it is live msi's slots still take claude); asus = Paddock and Pi agents (#1209, #1210). `exec-pool`
-makes a sammasak/paddock pool task require `paddock`, which only asus's slots offer once #1221 is live (refused until
-then), unless `--no-gpu` (`docs/records/execution-pool-contract.md`, Submitting).
+Host roles set by the owner (7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model;
+asus = Paddock and Pi agents (#1209, #1210).
 
 ## Architecture
 
@@ -183,7 +158,6 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/open-webui.yaml` | Personal + acer-swift | open-webui's gateway and session keys |
 | `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
 | `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key and the Grafana OIDC pair its blueprint reads |
-| `homelab/exec-pool-runner.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | The `exec_pool_runner` role's scram password: acer sets it, msi's, asus's and lenovo's runners log in with it |
 | `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
 | `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift, acer `lukas` | ACME DNS token (lenovo, and acer's Caddy) |
 | `homelab/tailscale.yaml` | Personal + lenovo, acer `lukas` | Tailscale authkey |
@@ -192,10 +166,9 @@ Secret scopes in `secrets/.sops.yaml`:
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, acer `lukas`, msi-ms7758, asus-b460m | Claude OAuth token |
 | `claude/native-otlp-auth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | OTLP auth |
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
-| `claude/llm-gateway-pi-lane.yaml` | Personal + asus-b460m | the asus Pi lane's llm-gateway key (`pi-lane` in `homelab/llm-gateway.yaml`'s project keys) |
 | `claude/*.yaml` | Personal + lenovo, acer-swift, acer `lukas` | Pi's gateway key |
 
-Every acer-swift recipient except `native-otlp-auth.yaml`, `open-webui.yaml`, `llm-gateway.yaml`, `authentik.yaml` and `exec-pool-runner.yaml` also includes acer's own `lukas` user
+Every acer-swift recipient except `native-otlp-auth.yaml`, `open-webui.yaml`, `llm-gateway.yaml` and `authentik.yaml` also includes acer's own `lukas` user
 key. A fleet host is a recipient only of files it declares a secret from (`nixos:known-hosts-test`); trimming a
 recipient revokes nothing already in git history, only rotating the secret does.
 
@@ -240,18 +213,15 @@ the session gets the path with a head and tail excerpt; failed commands are unto
 - Environments: a guest does not inherit its host's value; the host adds a guest module, e.g. for one instance
   `services.devEnvironments.guestModules = [ ({ devEnvironment, ... }: { sam.claude.bulkReader.enable = devEnvironment.name == "canary"; }) ];`
 - Rollback: set it false and switch, or `SHUNT_DISABLE=1` in the environment Claude starts from (no rebuild).
-- On now: lenovo and acer's pool slot pool1; acer's host and its other slots are the off side. `homelab.shuntMetrics` labels every
+- On now: lenovo; acer's host and its slots are the off side. `homelab.shuntMetrics` labels every
   series `shunt="on|off"` (and `worker` for a guest) from this option, so on and off compare; ShuntSilent guards the on side.
 - Running sessions keep the hooks they started with: settings are read at session start, so restart a session to
   pick up a change. `notifyHookGeneration` pings ntfy only when the skills store path changes (a pin bump), not
   when this option flips.
 
 **Auto-compaction** (`sam.claude.autoCompactWindow`, null by default): sets Claude Code's `autoCompactWindow`; a guest
-sets it through a guest module like the bulk reader. No slot sets it today: 300000 was tried on acer's pool slot pool2
-and rejected by #626's rule (PR 875). `homelab.shuntMetrics` writes `claude_auto_compact_window_info{worker,variant,shunt}`,
-each slot's runner records its arm with every turn (`EXEC_POOL_ARM`), so the pool's usage series carry `variant` and `shunt`, and
-`modules/homelab/monitoring/rules/exec-pool.yaml` records them per arm for the Agent harnesses table
-(#626).
+sets it through a guest module like the bulk reader. No host or slot sets it today. `homelab.shuntMetrics` writes
+`claude_auto_compact_window_info{worker,variant,shunt}`.
 
 ### Codex
 
@@ -271,10 +241,6 @@ Configuration lives in `modules/programs/cli/codex/`:
 - `sync-codex-skills.sh` then overlays Codex-local wrappers for canonical workspace workflows from `~/knowledge/workflows/*/CONTEXT.md`
 
 The overlay is regenerated automatically by Home Manager activation on every rebuild. No manual Codex skill sync step is required after `nixos-rebuild switch`.
-
-**Pi lane on asus** (#1209, not live yet): an `agent:pi-ready` issue is implemented first by a Pi agent in an
-asus-b460m pool slot (`pi-ticket run --on pool`, Mon-Fri 08:30-21:00, asus never woken, sharing Paddock at batch
-priority) and escalates to Claude or Codex on a 429, two failed checks or `invalid`; see `docs/pi.md#pool-lane-on-asus`.
 
 ### Tailscale Remote Access
 
@@ -358,10 +324,6 @@ either side is only reported.
 - **stateVersion**: Set to `25.11` in `core/system.nix`.
 - **Check reporting**: every session reply states the minutes of each check it ran and what any failure caught; an
   escape gets a narrow check, not a longer gate; readings go to issue #1195.
-  For test-owning changes, use `python3 scripts/pool_merge_check.py --runtime-plan PATH...` with changed paths
-  from the session's starting commit to its exact candidate head (including renamed/deleted paths).
-  It selects the existing execution-pool or post-deploy assertion where directly owned; it runs nothing.
-  Empty output is not proof that other checks are unnecessary, and `legacy-qemu` is not an admission to boot.
   Prefer native nspawn for new service tests; keep legacy runtime assertions until equivalent native proof.
   For a selected check, record its exact attribute, admitted builder, result and elapsed on the session head;
   without capacity mark it owed/UNTESTED and name the owner/constraint. A drvPath or debug session is not PASS.

@@ -180,8 +180,7 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
   `power.manualOff = true` when the owner also powers it off by hand (asus-b460m): the alerts then expect it
   off at any time, not only outside its window.
 
-Commit and gate on a worker (msi or acer), not lenovo: lenovo builds nothing outside its pool slots, which take
-the heavy lock only inside their night-time `environments.slice` (`hosts/lenovo-21CB001PMX/exec-pool.nix`).
+Commit and gate on a worker (msi or acer), not lenovo: lenovo builds nothing.
 
 ## 6. First switch
 
