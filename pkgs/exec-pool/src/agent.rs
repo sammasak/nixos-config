@@ -57,10 +57,10 @@ READMEs, trackers and the pull request body for every option, file and command n
 removes, and list what you updated, or that none named it; then read each comment and doc line about the code you \
 changed against what it now does. Run the task's acceptance check and put its command and output in the body; fix \
 what you find and name in the body what is still unmet. That is your own check, not the independent review: a \
-review by a subagent of this session is a self-check only, and posts nothing with a `Grade:` line. The pool starts \
-the independent review once your pull request body carries one pool-evidence block on its exact head, one check \
-line per check you ran on it, parity `n/a` only for a docs-only change or a repository without drv \
-parity:\n\n\
+review by a subagent of this session is a self-check only, and posts nothing with a `Grade:` line. When your pull \
+request is open, put one pool-evidence block on its exact head in the body, one check line per check you ran on \
+it, parity `n/a` only for a docs-only change or a repository without drv parity; this session then parks, and the \
+coordinator dispatches the independent review:\n\n\
 ```pool-evidence\n\
 head: <40 hex, the PR head>\n\
 check: <command> rc=<int> seconds=<int>\n\
@@ -456,56 +456,6 @@ pub fn session_argv(
     Ok(out)
 }
 
-/// A standalone interactive Codex turn in the slot's Herdr pane, with an optional exact native-session resume.
-///
-/// Queue admission uses the native-state protocol: the Codex CLI owns its UUID, while the queue stores
-/// bounded state paired with that UUID. No prompt is an argument because Herdr sends turn input.
-///
-/// # Errors
-/// [`Error::NoSession`] for any agent but Codex, [`Error::SessionId`] for a non-canonical lowercase UUID, or what
-/// [`call`] rejects about the task's prompt/model shape.
-pub fn codex_session_argv(
-    task: &TaskSpec,
-    native_session: Option<&str>,
-    (dtach, env): (&str, &str),
-) -> Result<Vec<String>, Error> {
-    if task.command.agent != Agent::Codex {
-        return Err(Error::NoSession(task.command.agent));
-    }
-    if let Some(session) = native_session
-        && (!is_uuid(session) || session.bytes().any(|b| b.is_ascii_uppercase()))
-    {
-        return Err(Error::SessionId(session.to_owned()));
-    }
-    let (call, _) = call(task)?;
-    let model = call.into_iter().skip_while(|arg| arg != "--model").nth(1);
-    let mut out: Vec<String> = [
-        dtach,
-        "-N",
-        AGENT_SOCKET,
-        env,
-        "TERM=xterm-256color",
-        "HERDR_AUTOATTACH_DISABLED=1",
-        "CODEX_HOME=/session/cur/home/.exec-pool-codex",
-        "fish",
-        "-c",
-        "codex $argv",
-        "--",
-        "--no-daemon",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--dangerously-bypass-hook-trust",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    if let Some(model) = model {
-        out.extend(["--model".to_owned(), model]);
-    }
-    if let Some(session) = native_session {
-        out.extend(["resume".to_owned(), session.to_owned()]);
-    }
-    Ok(out)
-}
-
 /// A headless session turn's agent call, on a host whose runner has no pane for it.
 ///
 /// Claude's print mode with `--session-id` or `--resume` of `session` and [`turn_input`] as its prompt, the task's
@@ -612,12 +562,6 @@ fn call(task: &TaskSpec) -> Result<(Vec<String>, Option<&String>), Error> {
             "--output-format",
             "json",
             "--dangerously-skip-permissions",
-        ],
-        Agent::Codex => &[
-            "codex",
-            "exec",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--dangerously-bypass-hook-trust",
         ],
         Agent::Pi => &["pi", "-p"],
     };

@@ -8,7 +8,6 @@
   rustfmt,
   postgresql,
   git,
-  python3,
 }:
 let
   manifest = (lib.importTOML ./Cargo.toml).package;
@@ -22,7 +21,6 @@ rustPlatform.buildRustPackage {
       ./Cargo.toml
       ./agent-socket
       ./Cargo.lock
-      ./codex_state.py
       ./clippy.toml
       ./migrations
       ./src
@@ -37,17 +35,10 @@ rustPlatform.buildRustPackage {
   nativeCheckInputs = [
     postgresql
     git
-    python3
   ];
   postCheck = ''
     cargo fmt --check
     cargo clippy --offline --all-targets -- -D warnings
-    python3 tests/test_codex_state.py
-  '';
-  postInstall = ''
-    install -Dm755 codex_state.py "$out/libexec/exec-pool-codex-state"
-    substituteInPlace "$out/libexec/exec-pool-codex-state" \
-      --replace-fail '#!/usr/bin/env python3' '#!${python3}/bin/python3'
   '';
   meta = {
     inherit (manifest) description;

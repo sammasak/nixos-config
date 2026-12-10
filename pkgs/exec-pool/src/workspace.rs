@@ -35,8 +35,6 @@ pub enum Error {
     Command(String),
     #[error("the slot's home is the one its last attempt ran in: it was not reset")]
     NotReset,
-    #[error("native-state tag must be a safe single path component: {0:?}")]
-    NativeTag(String),
     #[error("{0}")]
     Io(String),
 }
@@ -45,8 +43,6 @@ pub enum Error {
 pub const DOCK: &str = "/session";
 /// A session's HOME in the guest while attached: the same in every slot on every host.
 pub const SESSION_HOME: &str = "/session/cur/home";
-/// A dedicated Codex home, outside the Home Manager links copied into the session home.
-pub const CODEX_HOME: &str = "/session/cur/home/.exec-pool-codex";
 /// Its checkout, the agent's working directory under it.
 pub const SESSION_WORK: &str = "/session/cur/work";
 /// The transcript the turn resumes, beside them, for the guest to copy into its HOME.
@@ -54,74 +50,6 @@ pub const DOCK_TRANSCRIPT: &str = "/session/cur/transcript.jsonl";
 
 fn io_err(path: &Path) -> impl Fn(io::Error) -> Error + '_ {
     move |e| Error::Io(format!("{}: {e}", path.display()))
-}
-
-fn safe_component(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-fn real_dir(path: &Path) -> Result<fs::Metadata, Error> {
-    let metadata = path.symlink_metadata().map_err(io_err(path))?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(Error::Io(format!(
-            "{} is not a real directory",
-            path.display()
-        )));
-    }
-    Ok(metadata)
-}
-
-fn sync_parent(path: &Path) -> Result<(), Error> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| Error::Io(format!("{} has no parent directory", path.display())))?;
-    fs::File::open(parent)
-        .and_then(|file| file.sync_all())
-        .map_err(io_err(parent))
-}
-
-fn private_root_dir(path: &Path, owner: (u32, u32)) -> Result<(), Error> {
-    match fs::DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => {
-            std::os::unix::fs::lchown(path, Some(owner.0), Some(owner.1)).map_err(io_err(path))?;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(io_err(path))?;
-            sync_parent(path)?;
-        }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(io_err(path)(error)),
-    }
-    let metadata = real_dir(path)?;
-    if (metadata.uid(), metadata.gid()) != owner || metadata.permissions().mode() & 0o7777 != 0o700
-    {
-        return Err(Error::Io(format!(
-            "{} is not an owner-matched 0700 directory",
-            path.display()
-        )));
-    }
-    Ok(())
-}
-
-fn new_private_root_dir(path: &Path, owner: (u32, u32)) -> Result<(), Error> {
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(path)
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                Error::Io(format!(
-                    "native-state tag already exists: {}",
-                    path.display()
-                ))
-            } else {
-                io_err(path)(error)
-            }
-        })?;
-    std::os::unix::fs::lchown(path, Some(owner.0), Some(owner.1)).map_err(io_err(path))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(io_err(path))?;
-    sync_parent(path)
 }
 
 /// A slot's dock on the host, `<root>/dock/<slot>`: `cur` holds one session turn's HOME and checkout.
@@ -159,86 +87,6 @@ impl Dock {
             Ok(m) if m.is_dir() => fs::remove_dir_all(&cur).map_err(io_err(&cur)),
             Ok(_) => fs::remove_file(&cur).map_err(io_err(&cur)),
         }
-    }
-
-    /// Moves this turn's native Codex home outside the guest's `/session` bind.
-    ///
-    /// The destination is `<root>/native-state/<slot>/<tag>/home`; its ancestors match the dock root's owner and are
-    /// private (root-owned in production). The rename stays on the same filesystem and never replaces an existing
-    /// tag. It fences guest pathname lookups but cannot revoke open file descriptors. A failed durability sync after
-    /// the rename reports the retained destination; it is never moved back automatically.
-    ///
-    /// # Errors
-    /// The tag is unsafe, a source or hold directory is not a real directory, the destination already exists, or an
-    /// IO operation fails. A failure after the rename names the retained path.
-    pub fn detach_native(&self, tag: &str) -> Result<PathBuf, Error> {
-        use std::os::unix::fs::MetadataExt as _;
-
-        if !safe_component(tag) {
-            return Err(Error::NativeTag(tag.to_owned()));
-        }
-
-        let dock_root = self
-            .dir
-            .parent()
-            .ok_or_else(|| Error::Io(format!("{} has no root parent", self.dir.display())))?;
-        let root = dock_root
-            .parent()
-            .ok_or_else(|| Error::Io(format!("{} has no dock root", self.dir.display())))?;
-        real_dir(root)?;
-        let dock_owner = real_dir(dock_root)?;
-        let owner = (dock_owner.uid(), dock_owner.gid());
-        let slot_name = self
-            .dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| Error::Io(format!("{} has no slot name", self.dir.display())))?;
-        if !safe_component(slot_name) {
-            return Err(Error::Io(format!(
-                "{} has an unsafe slot name",
-                self.dir.display()
-            )));
-        }
-        real_dir(&self.dir)?;
-        let cur = self.cur();
-        real_dir(&cur)?;
-        let source_parent = cur.join("home");
-        real_dir(&source_parent)?;
-        let source = source_parent.join(".exec-pool-codex");
-        real_dir(&source)?;
-
-        let native_root = root.join("native-state");
-        private_root_dir(&native_root, owner)?;
-        let slot_dir = native_root.join(slot_name);
-        private_root_dir(&slot_dir, owner)?;
-        let hold = slot_dir.join(tag);
-        new_private_root_dir(&hold, owner)?;
-        let destination = hold.join("home");
-        if let Err(error) = fs::rename(&source, &destination) {
-            return match fs::remove_dir(&hold) {
-                Ok(()) => Err(io_err(&destination)(error)),
-                Err(cleanup) => Err(Error::Io(format!(
-                    "rename to {} failed: {error}; empty hold directory {} could not be removed: {cleanup}",
-                    destination.display(),
-                    hold.display()
-                ))),
-            };
-        }
-
-        let durable = [
-            fs::File::open(&hold),
-            fs::File::open(&slot_dir),
-            fs::File::open(&source_parent),
-        ]
-        .into_iter()
-        .try_for_each(|directory| directory.and_then(|file| file.sync_all()));
-        if let Err(error) = durable {
-            return Err(Error::Io(format!(
-                "native home retained at {} after rename, but directory sync failed: {error}",
-                destination.display()
-            )));
-        }
-        Ok(destination)
     }
 
     /// A turn's `cur`, after [`Dock::clear`]: root's 0711, its `home` and `work` empty and owned by `owner` (the slot
@@ -469,22 +317,6 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    fn dock_with_native(name: &str) -> Result<(PathBuf, Dock, PathBuf), Error> {
-        let root =
-            std::env::temp_dir().join(format!("exec-pool-detach-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let dock = Dock::new(&root, "pool1");
-        let home = dock.cur().join("home");
-        fs::create_dir_all(&home).map_err(io_err(&home))?;
-        let native = home.join(".exec-pool-codex");
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&native)
-            .map_err(io_err(&native))?;
-        fs::write(native.join("state"), b"snapshot").map_err(io_err(&native))?;
-        Ok((root, dock, native))
-    }
-
     fn ws() -> Result<Workspace, Error> {
         Workspace::new("/home/lukas", "a/../b", 3)
     }
@@ -512,96 +344,6 @@ mod tests {
         d.clear()?;
         d.clear()?;
         assert!(!d.cur().exists());
-        fs::remove_dir_all(&root).map_err(io_err(&root))
-    }
-
-    #[test]
-    fn detached_native_home_is_private_outside_the_dock_and_survives_clear() -> Result<(), Error> {
-        use std::os::unix::fs::MetadataExt as _;
-
-        let (root, dock, source) = dock_with_native("detach")?;
-        let before = fs::metadata(&source).map_err(io_err(&source))?;
-        let detached = dock.detach_native("attempt-1")?;
-        assert_eq!(detached, root.join("native-state/pool1/attempt-1/home"));
-        assert!(!source.exists());
-        assert_eq!(
-            fs::read(detached.join("state")).map_err(io_err(&detached))?,
-            b"snapshot"
-        );
-        let after = fs::metadata(&detached).map_err(io_err(&detached))?;
-        assert_eq!(after.uid(), before.uid());
-        assert_eq!(after.permissions().mode() & 0o7777, 0o700);
-        let hold =
-            fs::metadata(detached.parent().ok_or_else(|| {
-                Error::Io("detached native home has no hold directory".to_owned())
-            })?)
-            .map_err(io_err(&detached))?;
-        let dock_root = fs::metadata(root.join("dock")).map_err(io_err(&root))?;
-        assert_eq!((hold.uid(), hold.gid()), (dock_root.uid(), dock_root.gid()));
-        assert_eq!(hold.permissions().mode() & 0o7777, 0o700);
-
-        dock.clear()?;
-        fs::create_dir_all(&source).map_err(io_err(&source))?;
-        fs::write(source.join("state"), b"replacement").map_err(io_err(&source))?;
-        assert_eq!(
-            fs::read(detached.join("state")).map_err(io_err(&detached))?,
-            b"snapshot"
-        );
-        fs::remove_dir_all(&root).map_err(io_err(&root))
-    }
-
-    #[test]
-    fn detach_rejects_existing_tags_and_unsafe_tags() -> Result<(), Error> {
-        let (root, dock, _) = dock_with_native("tag")?;
-        assert_eq!(
-            dock.detach_native("../escape"),
-            Err(Error::NativeTag("../escape".to_owned()))
-        );
-        let detached = dock.detach_native("attempt-2")?;
-        let source = dock.cur().join("home/.exec-pool-codex");
-        fs::create_dir_all(&source).map_err(io_err(&source))?;
-        fs::write(source.join("state"), b"new turn").map_err(io_err(&source))?;
-        assert!(dock.detach_native("attempt-2").is_err());
-        assert_eq!(
-            fs::read(source.join("state")).map_err(io_err(&source))?,
-            b"new turn"
-        );
-        assert!(detached.join("state").exists());
-        fs::remove_dir_all(&root).map_err(io_err(&root))
-    }
-
-    #[test]
-    fn detach_rejects_symlink_sources_and_hold_directories() -> Result<(), Error> {
-        let (root, dock, source) = dock_with_native("symlink-source")?;
-        let target = root.join("target");
-        fs::create_dir(&target).map_err(io_err(&target))?;
-        fs::remove_dir_all(&source).map_err(io_err(&source))?;
-        std::os::unix::fs::symlink(&target, &source).map_err(io_err(&source))?;
-        assert!(dock.detach_native("source-link").is_err());
-        fs::remove_dir_all(&root).map_err(io_err(&root))?;
-
-        let (root, dock, _) = dock_with_native("symlink-hold")?;
-        let native_root = root.join("native-state");
-        let slot = native_root.join("pool1");
-        fs::create_dir_all(&slot).map_err(io_err(&slot))?;
-        fs::set_permissions(&native_root, fs::Permissions::from_mode(0o700))
-            .map_err(io_err(&native_root))?;
-        fs::set_permissions(&slot, fs::Permissions::from_mode(0o700)).map_err(io_err(&slot))?;
-        let target = root.join("other-hold");
-        fs::create_dir(&target).map_err(io_err(&target))?;
-        let hold = slot.join("linked");
-        std::os::unix::fs::symlink(&target, &hold).map_err(io_err(&hold))?;
-        assert!(dock.detach_native("linked").is_err());
-        fs::remove_dir_all(&root).map_err(io_err(&root))
-    }
-
-    #[test]
-    fn detach_rejects_a_non_private_native_state_parent() -> Result<(), Error> {
-        let (root, dock, _) = dock_with_native("private-parent")?;
-        let native = root.join("native-state");
-        fs::create_dir_all(&native).map_err(io_err(&native))?;
-        fs::set_permissions(&native, fs::Permissions::from_mode(0o755)).map_err(io_err(&native))?;
-        assert!(dock.detach_native("attempt-3").is_err());
         fs::remove_dir_all(&root).map_err(io_err(&root))
     }
 

@@ -6,7 +6,7 @@
 //! database unavailable; `wait` adds 124, not settled by its timeout.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
@@ -26,8 +26,8 @@ const DB: &str = "host=/run/postgresql dbname=exec_pool user=exec_pool_submit";
 /// `EXEC_POOL_REPOS` names another file; a host without it (a submitter off the queue host) checks none.
 const REPOS: &str = "/etc/exec-pool/repos";
 const USAGE: &str = "usage: exec-pool COMMAND
-  submit --agent claude|codex|pi --repo URL --rev REV --workdir PATH --prompt TEXT|--prompt-file FILE [--model M]
-        [--key K] [--priority N] [--requires NAME]... [--quota-file FILE]
+  submit --agent claude|pi --repo URL --rev REV --workdir PATH --prompt TEXT|--prompt-file FILE [--model M]
+        [--key K] [--priority N] [--requires NAME]...
         [--check CMD [--rounds N] [--check-timeout S]]
         prints the task id. The checkout of REV at URL is cloned into the slot and the agent runs in PATH, relative
         to it, and is refused unless it is in the pool's repository list (homelab.execPool.repos, /etc/exec-pool/repos). FILE - reads the prompt from stdin, which no shell re-splits (an ssh command line). K is the idempotency key, by default derived from the rest: the same submission again is the same
@@ -56,9 +56,8 @@ const USAGE: &str = "usage: exec-pool COMMAND
                     record: exit, host, seconds, outcome, task and log (exec-pool logs ID). Exit 0 when COMMAND exited 0,
                     1 when it did not or the task settled with no result. A NAME no slot seen in the last 4 days offers is refused;
                     nothing wakes a host for it
-  start             submit's flags, claude|codex: starts a session, whose first turn runs the prompt and parks it
-                    waiting; prints its id. A codex session requires codex-sessions, which only the slots of a host
-                    with homelab.execPool.codexSessions offer
+  start             submit's flags, claude: starts a session, whose first turn runs the prompt and parks it
+                    waiting; prints its id
   send ID [--at HH:MM|RFC3339] --prompt TEXT|--prompt-file FILE
                     the session's next turn runs TEXT: a waiting session (or one in needs_review, which this resumes)
                     is queued for it, a running one takes it once its turn ends. With --at, a timer: TEXT is delivered
@@ -97,7 +96,6 @@ const USAGE: &str = "usage: exec-pool COMMAND
   usage-report --since RFC3339 --until RFC3339
                     private JSON for the half-open UTC window (at most 31 days): turn usage and lifecycle events,
                     with task and repository identifiers for later evidence joins; it does not verify delivery
-  quota-status     declarative policy and admission accounting, without prompts
   cancel ID         cancels a task you submitted: a queued one, or one in needs_review, at once; a running one is
                     stopped by its runner within seconds and settles cancelled (follow it with wait). Prints the
                     attempt and its status after";
@@ -242,7 +240,6 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
             "priority",
             "requires",
             "no-gpu",
-            "quota-file",
             "check",
             "rounds",
             "check-timeout",
@@ -253,12 +250,12 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     let agent = match serde_json::from_value(Value::String(agent_name.to_owned())) {
         Ok(Agent::None) | Err(_) => {
             return Err(Fail::Usage(format!(
-                "--agent {agent_name:?} is not claude, codex or pi"
+                "--agent {agent_name:?} is not claude or pi"
             )));
         }
         Ok(Agent::Pi) if session => {
             return Err(Fail::Usage(format!(
-                "--agent {agent_name:?}: a session supports claude or codex"
+                "--agent {agent_name:?}: a session supports claude"
             )));
         }
         Ok(a) => a,
@@ -266,13 +263,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     let (repo, rev, workdir) = (args.get("repo")?, args.get("rev")?, args.get("workdir")?);
     let prompt = &prompt(args)?;
     let model = args.opt("model");
-    let quota = task_quota(args)?;
-    if quota.is_some() && model.is_none() {
-        return Err(Fail::Usage(
-            "--quota-file requires an explicit --model".to_owned(),
-        ));
-    }
-    let requires = requires(args, repo, session && agent == Agent::Codex)?;
+    let requires = requires(args, repo)?;
     let check = check(args)?;
     // a task with no requirement keeps the key it had before --requires, and one with no check before --check
     let mut identity = if requires.is_empty() {
@@ -283,7 +274,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     if let (Some(c), Value::Array(items)) = (&check, &mut identity) {
         items.push(json!(["check", c]));
     }
-    let key = task_key(args, identity, quota.as_ref(), session);
+    let key = task_key(args, identity, session);
     let task = TaskSpec {
         schema_version: SchemaVersion::CURRENT,
         id: "cli".to_owned(),
@@ -308,7 +299,6 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
         // an agent's effects are not known to be safe to replay
         retry: RetryPolicy { max_attempts: 1 },
         pins: Pins::default(),
-        quota,
     };
     task.validate(&task.capabilities)
         .map_err(|e| Fail::Usage(e.to_string()))?;
@@ -316,7 +306,7 @@ fn task_spec(cmd: &str, args: &Args) -> Result<TaskSpec, Fail> {
     Ok(task)
 }
 
-fn requires(args: &Args, repo: &str, codex_session: bool) -> Result<BTreeSet<String>, Fail> {
+fn requires(args: &Args, repo: &str) -> Result<BTreeSet<String>, Fail> {
     let mut requires: BTreeSet<String> = args.all("requires").iter().cloned().collect();
     let no_gpu = args.opt("no-gpu").is_some();
     if no_gpu && !is_paddock_repo(repo) {
@@ -326,9 +316,6 @@ fn requires(args: &Args, repo: &str, codex_session: bool) -> Result<BTreeSet<Str
     }
     let implicit =
         is_paddock_repo(repo) && !no_gpu && requires.insert(PADDOCK_CAPABILITY.to_owned());
-    if codex_session {
-        requires.insert(CODEX_SESSIONS.to_owned());
-    }
     if let Some(bad) = requires.iter().find(|r| !capability_name(r)) {
         return Err(Fail::Usage(format!(
             "--requires {bad:?} is not a capability name (a-z, 0-9 and -, from a letter, at most 32)"
@@ -368,18 +355,9 @@ fn check(args: &Args) -> Result<Option<Check>, Fail> {
     }))
 }
 
-fn task_key(
-    args: &Args,
-    identity: Value,
-    quota: Option<&exec_pool::quota::TaskQuota>,
-    session: bool,
-) -> String {
+fn task_key(args: &Args, identity: Value, session: bool) -> String {
     args.opt("key").map_or_else(
         || {
-            let identity = match quota {
-                Some(quota) => json!([identity, quota]),
-                None => identity,
-            };
             // a session and a one-shot task of the same flags are two tasks
             let identity = if session {
                 json!(["session", identity])
@@ -392,26 +370,9 @@ fn task_key(
     )
 }
 
-fn task_quota(args: &Args) -> Result<Option<exec_pool::quota::TaskQuota>, Fail> {
-    let Some(path) = args.opt("quota-file") else {
-        return Ok(None);
-    };
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(16_385).read_to_string(&mut text))
-        .map_err(|e| Fail::Usage(format!("--quota-file: {e}")))?;
-    if text.len() > 16_384 {
-        return Err(Fail::Usage("--quota-file exceeds 16 KiB".to_owned()));
-    }
-    serde_json::from_str(&text)
-        .map(Some)
-        .map_err(|e| Fail::Usage(format!("--quota-file: {e}")))
-}
-
 /// What `submit_task` takes (`0028_requires.up.sql`): at most 8 names of `[a-z][a-z0-9-]{0,31}`.
 const MAX_REQUIRES: usize = 8;
 const PADDOCK_CAPABILITY: &str = "paddock";
-const CODEX_SESSIONS: &str = "codex-sessions";
 const PADDOCK_OWNER: &str = "sammasak";
 const PADDOCK_NAME: &str = "paddock";
 
@@ -423,11 +384,6 @@ fn is_paddock_repo(url: &str) -> bool {
 
 fn queue_fail(task: &TaskSpec, e: QueueError) -> Fail {
     match e {
-        QueueError::Unoffered(m) if task.capabilities.contains(CODEX_SESSIONS) => {
-            Fail::Refused(format!(
-                "{m}; a codex session requires {CODEX_SESSIONS}, which only the slots of a host with homelab.execPool.codexSessions offer"
-            ))
-        }
         QueueError::Unoffered(m)
             if is_paddock_repo(&task.source.repo)
                 && task.capabilities.contains(PADDOCK_CAPABILITY) =>
@@ -683,10 +639,6 @@ fn run(cmd: &str, args: &Args, store: &mut Store) -> Result<(), Fail> {
         }
         "usage-report" => {
             usage_report(args, store)?;
-        }
-        "quota-status" => {
-            args.only("quota-status", &[], 0)?;
-            println!("{}", store.quota_status()?);
         }
         "cancel" => {
             args.only("cancel", &[], 1)?;
@@ -1281,39 +1233,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn quota_assignments_are_explicit_bounded_and_part_of_the_submission_key() {
-        let file =
-            std::env::temp_dir().join(format!("exec-pool-quota-cli-{}.json", std::process::id()));
-        let filename = file.to_str().unwrap();
-        let mut flags = BASE.to_vec();
-        flags.extend(["--quota-file", filename]);
-        std::fs::write(
-            &file,
-            r#"{"account":"shared","class":"implementation","estimatedTokens":100}"#,
-        )
-        .unwrap();
-        assert!(spec(&flags).unwrap_err().contains("explicit --model"));
-        flags.extend(["--model", "sonnet"]);
-        let first = spec(&flags).unwrap();
-        let assignment = first.quota.as_ref().unwrap();
-        assert_eq!(assignment.account, "shared");
-        assert_eq!(assignment.round, 1);
-        assert_eq!(assignment.risk, None);
-        assert_eq!(spec(&flags).unwrap().idempotency_key, first.idempotency_key);
-        std::fs::write(
-            &file,
-            r#"{"account":"shared","class":"implementation","estimatedTokens":101}"#,
-        )
-        .unwrap();
-        assert_ne!(spec(&flags).unwrap().idempotency_key, first.idempotency_key);
-        std::fs::write(&file, r#"{"account":"shared","class":"implementation","estimatedTokens":100,"apiKey":"forbidden"}"#).unwrap();
-        assert!(spec(&flags).unwrap_err().contains("unknown field"));
-        std::fs::write(&file, " ".repeat(16_385)).unwrap();
-        assert!(spec(&flags).unwrap_err().contains("16 KiB"));
-        std::fs::remove_file(file).unwrap();
-    }
-
     const BASE: [&str; 10] = [
         "--agent",
         "claude",
@@ -1571,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_supports_claude_and_codex_and_is_keyed_apart_from_its_one_shot() {
+    fn a_session_supports_claude_and_is_keyed_apart_from_its_one_shot() {
         let start = |a: &[&str]| task_spec("start", &args(a)).map_err(|_| ());
         let session = start(&BASE).unwrap();
         assert_eq!(session.command, spec(&BASE).unwrap().command);
@@ -1581,46 +1500,10 @@ mod tests {
         );
         let mut codex = BASE.to_vec();
         codex[1] = "codex";
-        let codex_session = start(&codex).unwrap();
-        assert_eq!(codex_session.command.agent, Agent::Codex);
-        assert_ne!(
-            codex_session.idempotency_key,
-            spec(&codex).unwrap().idempotency_key
-        );
-        assert!(spec(&codex).is_ok());
+        assert!(start(&codex).is_err() && spec(&codex).is_err());
         let mut pi = BASE.to_vec();
         pi[1] = "pi";
         assert!(start(&pi).is_err());
-    }
-
-    #[test]
-    fn a_codex_session_requires_codex_sessions_and_a_one_shot_codex_task_does_not() {
-        let mut codex = BASE.to_vec();
-        codex[1] = "codex";
-        let session = task_spec("start", &args(&codex)).ok().unwrap();
-        assert_eq!(
-            session.capabilities,
-            BTreeSet::from(["codex-sessions".to_owned()])
-        );
-        assert!(spec(&codex).unwrap().capabilities.is_empty());
-        assert!(
-            task_spec("start", &args(&BASE))
-                .ok()
-                .unwrap()
-                .capabilities
-                .is_empty()
-        );
-        codex.extend(["--requires", "github"]);
-        assert_eq!(
-            task_spec("start", &args(&codex)).ok().unwrap().capabilities,
-            BTreeSet::from(["codex-sessions".to_owned(), "github".to_owned()])
-        );
-        let unoffered =
-            QueueError::Unoffered("no slot offers capability codex-sessions".to_owned());
-        match queue_fail(&session, unoffered) {
-            Fail::Refused(m) => assert!(m.contains("homelab.execPool.codexSessions"), "{m}"),
-            _ => panic!("not refused"),
-        }
     }
 
     #[test]
@@ -2032,7 +1915,6 @@ mod tests {
                     "fix the test",
                     null
                 ]),
-                None,
                 false
             ),
             "a task without a check keeps its key"
@@ -2048,14 +1930,6 @@ mod tests {
             (
                 pi(&["--check", "x", "--model", "homelab/best"]),
                 "names no model",
-            ),
-            (
-                {
-                    let mut a = with(&["--check", "cargo test"]);
-                    a[1] = "codex";
-                    a
-                },
-                "a pi task's alone",
             ),
             (pi(&["--rounds", "2"]), "--rounds needs --check"),
             (
@@ -2099,10 +1973,8 @@ mod tests {
             assert!(got.contains(want), "{a:?}: {got}");
         }
         match task_spec("start", &args(&pi(&["--check", "x"]))) {
-            Err(Fail::Usage(m)) => assert!(m.contains("a session supports claude or codex"), "{m}"),
-            _ => panic!(
-                "no session runs a check: sessions are claude's or codex's, and a check pi's"
-            ),
+            Err(Fail::Usage(m)) => assert!(m.contains("a session supports claude"), "{m}"),
+            _ => panic!("no session runs a check: sessions are claude's, and a check pi's"),
         }
     }
 }

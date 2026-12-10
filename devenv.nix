@@ -148,7 +148,6 @@ let
   samExpected = builtins.toJSON {
     acer-swift = [
       "edge-inside-names"
-      "exec-pool-quota"
       "host-negatives"
       "store-cache"
     ];
@@ -941,21 +940,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-caddy-edge.py
       '';
 
-  # acer's slots' Codex on the ChatGPT login: its Caddy route against a stub, the token and refresh helpers, from the probe
-  codexEgressTest =
-    gate "codex-egress-test"
-      (with pkgs; [
-        nix
-        python3
-        caddy
-        bash
-        coreutils
-        jq
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-codex-egress.py
-      '';
-
   # acer's ak wrapper, from the gate probe
   authentikAkTest =
     gate "authentik-ak-test"
@@ -1441,7 +1425,6 @@ let
     execPoolTest
     seventhHostTest
     caddyEdgeTest
-    codexEgressTest
     typedInterfacesTest
     systemChecksTest
     deployRecipesTest
@@ -2071,8 +2054,6 @@ in
       task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success; prebuild builds the deploy profile on msi with the deploy lock free from the Pi's substituters, waits until the upload receiver's cache serves every output and copies nothing to the Pi, and refuses an x86 host, a Pi that does not substitute from that cache, an ungated tree, an unreachable msi, msi's poweroff within the hour, or a failed build before waiting" deployRecipesTest;
     "nixos:caddy-edge-test" =
       task "acer's Caddy edge, as caddy adapt reads it: admin off, every name routed, forward auth before chat and grafana, otlp allowlisted, llm-gateway /v1 only" caddyEdgeTest;
-    "nixos:codex-egress-test" =
-      task "acer's slots' Codex on the ChatGPT login: /v1/responses to the backend with the token and account id per request, client values replaced, nothing added, WebSocket 426, else 403; helpers print no secret and never retry a failed refresh; codex offered only with a login; no slot names the login" codexEgressTest;
     "nixos:authentik-ak-test" =
       task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
     "nixos:tailscale-gro-test" =

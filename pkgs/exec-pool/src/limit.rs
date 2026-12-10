@@ -1,4 +1,4 @@
-//! A provider limit an agent's run met: Claude's and Codex's usage limits, llm-gateway's 429 for Pi.
+//! A provider limit an agent's run met: Claude's usage limit, llm-gateway's 429 for Pi.
 //!
 //! [`hit`] reads it from what the run printed, [`Hit::until`] when it resets; what a limit does to a run is
 //! [`crate::agent::outcome`]'s and the runner's (docs/records/execution-pool-contract.md).
@@ -46,16 +46,14 @@ struct ClaudeResult {
 /// Claude's is its result line's text when Claude Code wrote it for an error: print mode's `is_error`, or a pane
 /// verdict's `api_error` (whose `is_error` only says the turn did not end), so the model's own text is never one;
 /// print mode's `Claude AI usage limit reached|<unix seconds>` is one whatever its `is_error`, its time kept only
-/// when `is_error` is set. Codex's and Pi's are lines their CLI formats as errors, among the last five non-empty
-/// lines of stderr: Codex's `ERROR: …usage limit…` or `■ …hit your usage limit…`, Pi's `Error: 429 …` or `429 …`,
-/// and for Pi an `Error: 429 …` among the last five of stdout too, which holds the model's answer, so its
+/// when `is_error` is set. Pi's is a line its CLI formats as an error, among the last five non-empty
+/// lines of stderr: `Error: 429 …` or `429 …`, and an `Error: 429 …` among the last five of stdout too, which holds the model's answer, so its
 /// `retry-after` is not read. A pi-offload run's stderr counts as any Pi run's: a limit fails it whatever its verdict.
 #[must_use]
 pub fn hit(agent: Agent, stdout: &str, stderr: &str) -> Option<Hit> {
     let line = match agent {
         Agent::None => None,
         Agent::Claude => claude(stdout),
-        Agent::Codex => tail(stderr).find(|l| codex(l)).map(str::to_owned),
         Agent::Pi => tail(stderr)
             .find(|l| gateway(l, true))
             .map(str::to_owned)
@@ -75,7 +73,6 @@ impl Hit {
         let at = now.timestamp().as_second();
         let named = match self.agent {
             Agent::Claude => claude_reset(&self.line, now),
-            Agent::Codex => codex_reset(&self.line, now),
             Agent::Pi => retry_after(&self.line).map(|s| at.saturating_add(s)),
             Agent::None => None,
         };
@@ -165,12 +162,6 @@ fn cli_line(line: &str) -> String {
     }
 }
 
-fn codex(line: &str) -> bool {
-    let l = cli_line(line);
-    (l.starts_with("error:") && l.contains("usage limit"))
-        || (l.starts_with('■') && l.contains("hit your usage limit"))
-}
-
 fn gateway(line: &str, bare: bool) -> bool {
     let l = cli_line(line);
     let status = match l.strip_prefix("error:").or_else(|| l.strip_prefix("error")) {
@@ -221,34 +212,6 @@ fn claude_reset(line: &str, now: &ZonedDateTime) -> Option<i64> {
         None => (rest, None),
     };
     when(spec, zone.as_ref().unwrap_or_else(|| now.time_zone()), now)
-}
-
-fn codex_reset(line: &str, now: &ZonedDateTime) -> Option<i64> {
-    let l = line.to_ascii_lowercase();
-    if let Some(at) = after(&l, "try again at ") {
-        return when(at, now.time_zone(), now);
-    }
-    let rest = after(&l, "try again in ")?;
-    let words: Vec<&str> = rest
-        .split(|c: char| c.is_whitespace() || c == ',' || c == '.')
-        .filter(|w| !w.is_empty())
-        .collect();
-    let mut secs: i64 = 0;
-    let mut any = false;
-    for pair in words.windows(2) {
-        let [n, unit] = pair else { continue };
-        let Ok(n) = n.parse::<i64>() else { continue };
-        let per = match unit.get(..3) {
-            Some("day") => 86_400,
-            Some("hou") => 3_600,
-            Some("min") => 60,
-            Some("sec") => 1,
-            _ => continue,
-        };
-        secs = secs.saturating_add(n.saturating_mul(per));
-        any = true;
-    }
-    any.then(|| now.timestamp().as_second().saturating_add(secs))
 }
 
 fn retry_after(line: &str) -> Option<i64> {

@@ -126,9 +126,6 @@ let
   fleetSlots = lib.foldl' (
     n: h: n + (import ../../hosts/${h}/exec-pool.nix).homelab.execPool.slots
   ) 0 ghFleet.from;
-  codexFleet = config.sam.fleet.listeners.codex-egress;
-  codexForward = codexFleet.host != hostName && lib.elem hostName codexFleet.from;
-  codexServes = codexFleet.host == hostName && cfg.codexEgress.serveFleet;
   fleetFrom =
     l:
     toString (
@@ -334,65 +331,6 @@ let
       printf 'x-access-token:%s' "$tok" | base64 -w0 > ${githubToken}.basic
     '';
   };
-
-  inherit (cfg.codexEgress) tokens;
-  codexSite = ''
-    ${refuseOddPath}
-    @other not path_regexp ^/v1/
-    handle @other {
-      respond 403
-    }
-    @chatgpt file {
-      root /
-      try_files ${tokens}/account-id
-    }
-    @apikey file {
-      root /
-      try_files ${tokens}/openai-key
-    }
-    handle @chatgpt {
-      ${chatgptRoute}
-    }
-    handle @apikey {
-      ${upstream "https://api.openai.com" "Bearer {file.${tokens}/openai-key}"}
-    }
-    handle {
-      respond "codex: no Codex login in sam.workers.codexAuthFile on this host" 503
-    }
-  '';
-  chatgptRoute = ''
-    @websocket {
-      path_regexp ^/v1/responses$
-      header Upgrade *
-    }
-    handle @websocket {
-      respond 426
-    }
-    @responses {
-      path_regexp ^/v1/responses$
-      method POST
-    }
-    handle @responses {
-      rewrite * /backend-api/codex/responses
-      reverse_proxy https://chatgpt.com {
-        header_up Host {upstream_hostport}
-        header_up Authorization "Bearer {file.${tokens}/access-token}"
-        header_up ChatGPT-Account-ID {file.${tokens}/account-id}
-        header_up -Cookie
-        header_up -X-Forwarded-For
-        header_up -X-Forwarded-Proto
-        header_up -X-Forwarded-Host
-        header_up -Via
-        transport http {
-          compression off
-        }
-        flush_interval -1
-      }
-    }
-    handle {
-      respond 403
-    }
-  '';
 
   noVerifyGuard = pkgs.writeShellApplication {
     name = "no-verify-guard";
@@ -628,7 +566,6 @@ in
     ../core/work-locks.nix
     ./core.nix
     ./execution-pool.nix
-    ./codex-auth.nix
   ];
 
   options.services.devEnvironments.instances = mkOption {
@@ -646,12 +583,6 @@ in
       type = types.nullOr types.externalPath;
       default = null;
       description = "The host user's gh `hosts.yml`, bound read-only; null when the host user has no gh login.";
-    };
-    codexAuthFile = mkOption {
-      type = types.nullOr types.externalPath;
-      default = null;
-      example = "/home/alice/.codex/auth.json";
-      description = "The host user's Codex `auth.json` (a ChatGPT login, or `codex login --with-api-key`), file store, which the slots' Codex calls are signed from; never bound into a guest or copied. null when the host user has no such login.";
     };
     piGatewayKey = mkOption {
       type = types.strMatching "[A-Za-z0-9_]+";
@@ -781,16 +712,6 @@ in
               };
             }}
           }
-        ''
-        + lib.optionalString codexServes ''
-          http://:${toString codexFleet.port} {
-            log codex-fleet
-            @outside not remote_ip ${fleetFrom codexFleet}
-            handle @outside {
-              respond 403
-            }
-            ${codexSite}
-          }
         '';
       egress = {
         anthropic = {
@@ -849,44 +770,6 @@ in
               xdg.configFile."gh/config.yml".text = "http_unix_socket: ${dev.egress.github.socket}\n";
             };
           };
-        };
-        openai = {
-          for = headless "codex";
-          site =
-            _:
-            if codexForward then
-              ''
-                ${refuseOddPath}
-                @other not path_regexp ^/v1/
-                respond @other 403
-                reverse_proxy ${codexFleet.url} {
-                  header_up Host {upstream_hostport}
-                  header_up -Authorization
-                  flush_interval -1
-                }
-              ''
-            else
-              codexSite;
-          port = 4103;
-          missing = "sam.workers: the codex route loads no proxy credential.";
-          guest.env.CODEX_API_KEY = "held-by-the-host";
-          guest.config.environment.etc."codex/config.toml".text = ''
-            model_provider = "host-proxy"
-            web_search = "disabled"
-
-            [model_providers.host-proxy]
-            name = "OpenAI through the host proxy"
-            base_url = "http://127.0.0.1:${toString dev.egress.openai.port}/v1"
-            wire_api = "responses"
-            env_key = "CODEX_API_KEY"
-            http_headers = { version = "${pkgs.codex.version}" }
-            supports_websockets = false
-            request_max_retries = 0
-            stream_max_retries = 0
-
-            [analytics]
-            enabled = false
-          '';
         };
         llm-gateway = {
           for = headless "pi";
@@ -1126,16 +1009,6 @@ in
         {
           assertion = lib.all onGithub refsHeld;
           message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
-        }
-        {
-          assertion = cfg.codexEgress.serveFleet -> cfg.codexAuthFile != null && codexFleet.host == hostName;
-          message = "sam.workers.codexEgress.serveFleet: this host serves sam.fleet.listeners.codex-egress, signed with its own sam.workers.codexAuthFile, so it needs that and to be the listener's host.";
-        }
-        {
-          assertion =
-            lib.any (headless "codex") (lib.attrValues dev.instances)
-            -> codexForward || cfg.codexAuthFile != null;
-          message = "sam.workers: a codex instance's calls are signed from the host user's Codex login in sam.workers.codexAuthFile, which this host does not set.";
         }
         {
           assertion = ghServes -> lib.any onGithub (lib.attrValues dev.instances);

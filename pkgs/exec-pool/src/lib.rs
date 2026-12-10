@@ -5,14 +5,9 @@
 
 pub mod agent;
 pub mod check_lane;
-pub mod codex;
-pub mod codex_state;
 pub mod limit;
 pub mod pane;
 pub mod queue;
-pub mod quota;
-mod quota_metrics;
-mod quota_store;
 pub mod runner;
 pub mod slot_probe;
 pub mod snapshot;
@@ -169,7 +164,6 @@ impl From<serde_json::Error> for Error {
 pub enum Agent {
     None,
     Claude,
-    Codex,
     Pi,
 }
 
@@ -319,8 +313,6 @@ pub struct TaskSpec {
     pub retry: RetryPolicy,
     #[serde(default)]
     pub pins: Pins,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quota: Option<quota::TaskQuota>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
