@@ -253,6 +253,26 @@ nvim-check:
 check:
     devenv tasks run nixos:qa
 
+check-builder := env("CHECK_BUILDER", "acer-swift")
+
+[doc("Build checks.x86_64-linux.NAME of the pushed commit SHA (40 hex) on CHECK_BUILDER and post one check/NAME commit status each")]
+check-commit SHA +NAMES:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    sha={{quote(SHA)}}; rc=0; err=$(mktemp); trap 'rm -f "$err"' EXIT
+    [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "SHA must be a full 40-hex commit" >&2; exit 2; }
+    for n in {{NAMES}}; do
+      [[ $n =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad check name: $n" >&2; exit 2; }
+      if out=$(ssh -o BatchMode=yes deploy@{{check-builder}} "XDG_CACHE_HOME=/tmp/nix-check-cache nix build --no-link --print-out-paths github:sammasak/nixos-config/$sha#checks.x86_64-linux.$n" 2>"$err"); then
+        state=success; desc=$(basename "$(tail -n1 <<<"$out")")
+      else
+        state=failure; rc=1; desc=$(grep -v '^[[:space:]]*$' "$err" | tail -n1)
+      fi
+      echo "check/$n: $state"
+      gh api "repos/sammasak/nixos-config/statuses/$sha" -f state=$state -f context="check/$n" -f description="${desc:0:140}" --silent || rc=1
+    done
+    exit $rc
+
 # ── Metrics ───────────────────────────────────────────────────────────
 
 # One evaluation run in a transient user unit under a 7G memory cap, no swap.
