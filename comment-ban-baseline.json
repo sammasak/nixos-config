@@ -139,7 +139,7 @@
   "modules/homelab/ollama-pull-pinned.sh": 2,
   "modules/homelab/open-webui.nix": 23,
   "modules/homelab/paddock.nix": 17,
-  "modules/homelab/postgresql.nix": 14,
+  "modules/homelab/postgresql.nix": 7,
   "modules/homelab/scheduled-gate.nix": 12,
   "modules/homelab/shipping-metrics.nix": 8,
   "modules/homelab/shunt-metrics.nix": 16,
