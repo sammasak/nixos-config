@@ -183,7 +183,6 @@ in
 
   config = lib.mkIf cfg.enable {
     services.devEnvironments.instances = lib.genAttrs names (n: {
-      agent = "none";
       headlessAgents = [ "claude" ];
       egress.github = {
         inherit (cfg) repos;
@@ -223,18 +222,14 @@ in
         "d /run/agents 0755 root root -"
       ]
       ++ map (n: "d ${taskDir n} 0755 root root -") names;
-      services =
-        lib.genAttrs (map (n: "container@${n}") names) (_: {
-          unitConfig.ConditionPathExists = "/run/agents/%i/spec.env";
-          serviceConfig = {
-            Slice = lib.mkOverride 40 "${slice}.slice";
-            Restart = lib.mkForce "no";
-            ExecStopPost = "${pkgs.coreutils}/bin/rm -f /run/agents/%i/spec.env";
-          };
-        })
-        // lib.genAttrs (map (n: "${dev.unitPrefix}-${n}") names) (_: {
-          wantedBy = lib.mkForce [ ];
-        });
+      services = lib.genAttrs (map (n: "container@${n}") names) (_: {
+        unitConfig.ConditionPathExists = "/run/agents/%i/spec.env";
+        serviceConfig = {
+          Slice = lib.mkOverride 40 "${slice}.slice";
+          Restart = lib.mkForce "no";
+          ExecStopPost = "${pkgs.coreutils}/bin/rm -f /run/agents/%i/spec.env";
+        };
+      });
     };
 
     environment.systemPackages = [ agentRun ];

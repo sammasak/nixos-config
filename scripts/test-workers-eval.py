@@ -1,6 +1,5 @@
 """The developer-environment core (modules/workers/core.nix) rejects a wrong configuration at evaluation: each case is
-one small NixOS evaluation of only that module on a stub host. A valid host passes, and the agent's command line
-survives quotes, backslashes and newlines through the guest's login shell (fish and bash).
+one small NixOS evaluation of only that module on a stub host. A valid host passes.
 Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix, fish, bash, caddy, git, find, nft and unshare on PATH."""
 import json
 import os
@@ -41,7 +40,7 @@ BASE = r"""
     user = "alice";
     guestModules = [ { system.stateVersion = "25.11"; } ];
     pool.memory = "8G";
-    instances.ok = { model = "sonnet"; };
+    instances.ok = { };
   };
 }
 """
@@ -63,7 +62,6 @@ OWN = ('map (a: a.message) (builtins.filter (a: !a.assertion) (builtins.concatMa
 
 # (name, module, expected message substring); each must fail an assertion
 ASSERTED = [
-    ("model without an agent", '{ services.devEnvironments.instances.ok.agent = "none"; }', 'ok.model is set but agent is "none"'),
     ("reserves above pool", "{ services.devEnvironments.instances = { a = { }; b = { }; c = { }; d = { }; }; }", "adds up to 10240M, more than pool.memory 8192M"),
     ("hash collision", "{ services.devEnvironments.instances = { eal = { }; ea1 = { }; }; }", "two names hash to one address"),
     ("host's own name", "{ networking.hostName = lib.mkForce \"ok\"; programs.ssh.knownHosts.box.hostNames = [ \"ok\" ]; }", "the name is this host's own"),
@@ -84,9 +82,7 @@ ASSERTED = [
 TYPED = [
     ("name pattern", "{ services.devEnvironments.instances.Bad = { }; }", "pattern [a-z][a-z0-9-]{0,10}"),
     ("name length", "{ services.devEnvironments.instances.abcdefghijkl = { }; }", "pattern [a-z][a-z0-9-]{0,10}"),
-    ("unknown agent", '{ services.devEnvironments.instances.ok.agent = "gpt"; }', "is not of type `one of \"none\", \"claude\", \"codex\""),
     ("size syntax", '{ services.devEnvironments.instances.ok.memory.reserved = "6GB"; }', "instances.ok.memory.reserved' is not of type"),
-    ("model charset", '{ services.devEnvironments.instances.ok.model = "a b"; }', "instances.ok.model' is not of type"),
     ("zero cores", "{ services.devEnvironments.instances.ok.cpu.reserved = 0; }", "cpu.reserved' is not of type"),
     ("cidr syntax", '{ services.devEnvironments.blockedNetworks = [ "10.0.0.0" ]; }', "blockedNetworks"),
     ("state dir outside /var/lib", '{ services.devEnvironments.stateDir = "/home"; }', "stateDir' is not of type"),
@@ -97,9 +93,9 @@ FLEET = r"""
 let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.%(host)s.extendModules { modules = [ ({ lib, ... }: %(case)s) ]; }).config;
 in map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions)
 """
-FLEET_INSTANCE = "{ services.devEnvironments.instances.t = { }; }"
+FLEET_INSTANCE = "{ services.devEnvironments.instances.t.headlessAgents = [ \"claude\" ]; }"
 FLEET_CASES = [
-    ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; services.devEnvironments.instances.t = { }; }", "claude instance's calls are signed with the host's sops secret"),
+    ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; services.devEnvironments.instances.t.headlessAgents = [ \"claude\" ]; }", "claude instance's calls are signed with the host's sops secret"),
     ("github without a gh login", '{ sam.workers.ghHostsFile = lib.mkForce null; services.devEnvironments.instances.t.egress.github.repos = [ "o/r" ]; }',
      "signed with the token in sam.workers.ghHostsFile", "acer-swift"),
     ("github keeping the gh login", '{ sam.workers.ghHostsFile = "/home/lukas/hosts.yml"; services.devEnvironments.instances.t = { egress.github.repos = [ "o/r" ]; credentials = [ "gh-hosts.yml" ]; }; }',
@@ -139,7 +135,7 @@ let
     services.devEnvironments.instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
       gh.egress.github.repos = [ "o/r.s" ];
       gh2.egress.github.repos = [ "x/y" ];
-      plain = { };
+      plain.headlessAgents = [ "claude" ];
     });
   }) ]; }).config;
   config = flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " c.systemd.services.dev-env-egress.serviceConfig.ExecStart);
@@ -159,7 +155,7 @@ in {
 # files; the assertions ride along so one evaluation serves both checks
 FLEET_FACTS = r"""
 let
-  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t = { }; } ]; }).config;
+  c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ { services.devEnvironments.instances.t.headlessAgents = [ "claude" ]; } ]; }).config;
   g = c.containers.t.config;
   d = builtins.unsafeDiscardStringContext;
 in {
@@ -202,28 +198,6 @@ in {
   crun = drv (builtins.head c.virtualisation.containers.containersConf.settings.engine.runtimes.crun);
 }
 """
-
-# the unit whose change restarts an instance: no nixpkgs bump or resize may change it, a model change must
-DECLARATION = r"""
-let
-  unit = c: c.systemd.units."dev-env-ok.service".text;
-  with_ = m: unit (sys.extendModules { modules = [ m ]; }).config;
-  base = unit sys.config;
-in {
-  storeFree = builtins.length (builtins.split "/nix/store" base) == 1;
-  live = base == with_ { services.devEnvironments.instances.ok = { memory.reserved = "1G"; cpu.reserved = 1; }; };
-  restarts = base != with_ ({ lib, ... }: { services.devEnvironments.instances.ok.model = lib.mkForce "opus"; });
-}
-"""
-
-NASTY = ["it's", "a\\b", "two\nlines", '$HOME;"x" (y)']
-VALID_ARGV = r"""{
-  services.devEnvironments = {
-    shell = "%(shell)s";
-    agents.nasty.command = %(argv)s;
-    instances.n = { agent = "nasty"; model = "m"; };
-  };
-}"""
 
 
 EVALUATED = {}
@@ -592,7 +566,6 @@ PAUSED_FACTS = r"""{
   low = sys.config.systemd.slices.environments.sliceConfig.MemoryLow;
   containers = builtins.attrNames sys.config.containers;
   units = builtins.filter (n: builtins.match ".*[-@][cd](\\.service)?" n != null) (builtins.attrNames sys.config.systemd.services);
-  declared = builtins.listToAttrs (map (n: { name = n; value = sys.config.systemd.services ? "${sys.config.services.devEnvironments.unitPrefix}-${n}"; }) [ "ok" "a" "b" "c" "d" ]);
 }"""
 
 
@@ -615,15 +588,13 @@ def check_alerts(facts):
 
 
 def check_paused():
-    """A paused instance has no container and no unit (a changed container unit that its declaration's removal stops
-    fails the switch), and reserves nothing."""
+    """A paused instance has no container and no unit, and reserves nothing."""
     own = nix_eval(PAUSED, OWN)
     got = json.loads(own.stdout) if own.returncode == 0 else ["eval failed: " + own.stderr.strip()[-200:]]
     check(got == [], f"two paused instances leave the pool-fit assertion satisfied (5 declared, 3 active, 2G each, in 8G) ({got})")
     out = nix_eval(PAUSED, PAUSED_FACTS)
     facts = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(facts.get("low") == 3 * 2**31 and facts.get("containers") == ["a", "b", "ok"] and facts.get("units") == []
-          and facts.get("declared") == {"ok": True, "a": True, "b": True, "c": False, "d": False},
+    check(facts.get("low") == 3 * 2**31 and facts.get("containers") == ["a", "b", "ok"] and facts.get("units") == [],
           f"paused instances have no container, no unit of any kind, and leave the slice's MemoryLow ({facts or out.stderr.strip()[-300:]})")
 
 
@@ -827,7 +798,7 @@ def main():
     prefetch([stub_expr(c, w) for c, w in [
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
         ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
-        ("{ }", BOUNDED), ("{ }", DECLARATION),
+        ("{ }", BOUNDED),
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
         (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
     prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), *[fleet(c[1]) for c in USER_SECRETS],
@@ -911,10 +882,6 @@ def main():
     check_bounded()
     check_paused()
     check_blocked()
-    out = nix_eval("{ }", DECLARATION)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got == {"storeFree": True, "live": True, "restarts": True},
-          f"the declaration unit holds no store path, a resize leaves it, a model change moves it ({got or out.stderr.strip()[-300:]})")
     for name, case, want in ASSERTED:
         out = nix_eval(case, OWN)
         got = json.loads(out.stdout) if out.returncode == 0 else [out.stderr.strip()[-600:]]
@@ -976,28 +943,6 @@ def main():
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,
           f"the proxy's Caddyfile ({got.get('config')}) names no path under /run/secrets")
 
-    real = {s: shutil.which(s) for s in ("fish", "bash")}
-    for shell in ("fish", "bash"):
-        argv = "[ " + " ".join(nix_string(a) for a in ["claude", *NASTY]) + " ]"
-        case = VALID_ARGV % {"shell": shell, "argv": argv}
-        out = subprocess.run(["nix", "build", "--impure", "--no-link", "--print-out-paths", "--expr",
-                              EXPR % {"root": json.dumps(ROOT), "base": BASE, "case": case,
-                                      "what": "sys.config.system.build.devEnvironments.n.start"}],
-                             capture_output=True, text=True)
-        if out.returncode != 0:
-            check(False, f"{shell}: the agent script builds ({out.stderr.strip()[-600:]})")
-            continue
-        script = out.stdout.strip()
-        with tempfile.TemporaryDirectory() as d:
-            stub = pathlib.Path(d, shell)
-            stub.write_text("#!/bin/sh\nexit 0\n")
-            stub.chmod(0o755)
-            define = "function claude; printf '%s\\0' $argv; end" if shell == "fish" else "claude() { printf '%s\\0' \"$@\"; }"
-            flags = ["--no-config"] if shell == "fish" else ["--norc", "--noprofile"]
-            run = subprocess.run([real[shell], *flags, "-c", f"{define}; source {script}"], capture_output=True, text=True,
-                                 env={"PATH": f"{d}:{os.environ['PATH']}", "HOME": d})
-        got = run.stdout.split("\0")[:-1]
-        check(got == [*NASTY, "--model", "m"], f"{shell}: the agent's argv survives the login shell verbatim (got {got!r}, {run.stderr.strip()[:200]})")
     finish()
 
 

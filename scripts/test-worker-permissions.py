@@ -95,9 +95,6 @@ def startup_screen(host, extra=(), flag=True):
 
 
 def main():
-    check(P["agentCommand"] == ["claude", FLAG],
-          f"the workers module starts every environment's Claude with {FLAG} (evaluated on acer: {P['agentCommand']})")
-
     for host, worker in ((WORKER, True), (COORDINATOR, False)):
         settings = P[host]["settings"]
         check(settings.get("crossSessionInbound") == "accept",

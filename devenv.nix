@@ -1895,7 +1895,7 @@ in
     "nixos:worker-permissions-test" =
       task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
-      task "The developer-environment module rejects each wrong configuration at eval; agent argv survives the guest shell" workersEvalTest;
+      task "The developer-environment module rejects each wrong configuration at eval" workersEvalTest;
     "nixos:bulk-reader-test" =
       task "sam.claude.bulkReader: shunt hooks only when on and the skills pin has them, after the existing Bash hooks; guests via a guest module" bulkReaderTest;
     "nixos:harness-telemetry-test" =

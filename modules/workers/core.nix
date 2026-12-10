@@ -56,12 +56,6 @@ let
         g = group;
       };
   ownCache = w: w.rootInGuest || w.ownNixCache;
-  escape =
-    if cfg.shell == "fish" then
-      s: "'" + lib.replaceStrings [ "\\" "'" ] [ "\\\\" "\\'" ] s + "'"
-    else
-      lib.escapeShellArg;
-
   indexOf =
     name: lib.mod (lib.fromHexString (lib.substring 0 4 (builtins.hashString "sha256" name))) 254 + 1;
 
@@ -73,7 +67,6 @@ let
       hostName = "${cfg.prefix}-${i.name}";
       hostAddress = "10.233.${toString index}.1";
       address = "10.233.${toString index}.2";
-      agentDef = cfg.agents.${i.agent} or null;
     }
   ) cfg.instances;
 
@@ -113,21 +106,6 @@ let
     ) egressed
     + cfg.egressSites
   );
-
-  argv =
-    w: resume:
-    w.agentDef.command
-    ++ lib.optionals resume w.agentDef.resumeArgs
-    ++ lib.optionals (w.model != null) [
-      "--model"
-      w.model
-    ];
-  agentScript =
-    w: resume:
-    pkgs.writeText "${w.hostName}-${if resume then "continue" else "start"}.${cfg.shell}" ''
-      ${lib.concatMapStringsSep " " escape (argv w resume)}
-      exec ${cfg.shell} -il
-    '';
 
   binds =
     w:
@@ -323,20 +301,6 @@ let
     };
   };
 
-  agentModule = {
-    options = {
-      command = mkOption {
-        type = types.nonEmptyListOf types.nonEmptyStr;
-        description = "argv started in the guest's login shell; it ends in that shell.";
-      };
-      resumeArgs = mkOption {
-        type = types.listOf types.nonEmptyStr;
-        default = [ ];
-        description = "Appended to command on a resumed start.";
-      };
-    };
-  };
-
   instanceModule = { name, ... }: {
     options = {
       name = mkOption {
@@ -344,11 +308,6 @@ let
         default = name;
         readOnly = true;
         description = "At most 11 of [a-z0-9-], starting with a letter: the veth is ve-<name>.";
-      };
-      agent = mkOption {
-        type = types.enum ([ "none" ] ++ lib.attrNames cfg.agents);
-        default = "claude";
-        description = "One of `agents`, or `none` for a shell.";
       };
       headlessAgents = mkOption {
         type = types.listOf (
@@ -359,12 +318,7 @@ let
           ]
         );
         default = [ ];
-        description = "Agents something other than the session surface starts in the instance, beside `agent`: each gets the egress route an instance with that `agent` does, and no session.";
-      };
-      model = mkOption {
-        type = types.nullOr (types.strMatching "[][A-Za-z0-9._:-]+");
-        default = null;
-        description = "The agent's model.";
+        description = "Agents started in the instance: each gets its egress route.";
       };
       credentials = mkOption {
         type = types.nullOr (types.listOf types.str);
@@ -430,16 +384,9 @@ in
       type = types.attrsOf (types.submodule instanceModule);
       default = { };
       example = {
-        fix-ci = {
-          model = "sonnet";
-        };
+        fix-ci = { };
       };
       description = "Each runs, with a home that persists, while declared; once not, it is stopped and its home kept.";
-    };
-    agents = mkOption {
-      type = types.attrsOf (types.submodule agentModule);
-      default = { };
-      description = "Agents an instance can run; claude and codex are predefined.";
     };
     user = mkOption {
       type = types.passwdEntry types.str;
@@ -455,7 +402,7 @@ in
         "fish"
       ];
       default = "bash";
-      description = "The guest login shell the agent starts in.";
+      description = "The guest login shell.";
     };
     running = mkOption {
       type = types.listOf nameType;
@@ -523,11 +470,6 @@ in
       defaultText = "networking.hostName";
       description = "Instance x is hostname `<prefix>-x` inside and `x.<prefix>` on the host.";
     };
-    unitPrefix = mkOption {
-      type = types.strMatching "[a-z][a-z0-9-]*";
-      default = "dev-env";
-      description = "Units are <unitPrefix>-<name>.";
-    };
     stateDir = mkOption {
       type = types.strMatching "/var/lib/[a-z0-9-]+";
       default = "/var/lib/dev-environments";
@@ -546,23 +488,9 @@ in
 
   config = lib.mkMerge [
     {
-      services.devEnvironments = {
-        uid = lib.mkIf ((hostUser.uid or null) != null) (lib.mkDefault hostUser.uid);
-        agents = {
-          claude = {
-            command = lib.mkDefault [
-              "claude"
-              "--dangerously-skip-permissions"
-            ];
-            resumeArgs = lib.mkDefault [ "--continue" ];
-          };
-          codex.command = lib.mkDefault [
-            "codex"
-            "--dangerously-bypass-approvals-and-sandbox"
-            "--dangerously-bypass-hook-trust"
-          ];
-        };
-      };
+      services.devEnvironments.uid = lib.mkIf ((hostUser.uid or null) != null) (
+        lib.mkDefault hostUser.uid
+      );
 
       fileSystems = lib.mkIf active (
         lib.genAttrs mounted (p: {
@@ -667,10 +595,6 @@ in
           in
           [
             {
-              assertion = w.agent != "none" || w.model == null;
-              message = "${i}.model is set but agent is \"none\".";
-            }
-            {
               assertion = w.credentials == null || lib.all (n: cfg.credentials ? ${n}) w.credentials;
               message = "${i}.credentials names one that ${p}.credentials does not declare.";
             }
@@ -743,11 +667,11 @@ in
       };
 
       systemd.services = lib.listToAttrs (
-        lib.concatMap (w: [
-          (lib.nameValuePair "container@${w.name}" {
+        map (
+          w:
+          lib.nameValuePair "container@${w.name}" {
             reloadIfChanged = true;
             onFailure = alertOn;
-            partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
             startLimitIntervalSec = 600;
             startLimitBurst = 3;
             serviceConfig = {
@@ -762,31 +686,8 @@ in
                   ''}"
               );
             };
-          })
-          (lib.nameValuePair "${cfg.unitPrefix}-${w.name}" {
-            description = "Declaration of developer environment ${w.name}";
-            wantedBy = [ "machines.target" ];
-            wants = [ "container@${w.name}.service" ];
-            path = lib.mkForce [ ];
-            environment = lib.mapAttrs (_: _: null) config.systemd.globalEnvironment;
-            unitConfig.X-Declaration = builtins.toJSON {
-              inherit (w) agent model address;
-              binds = binds w;
-            };
-            stopIfChanged = false;
-            serviceConfig = {
-              Type = "oneshot";
-              RemainAfterExit = true;
-              ExecStart = "/bin/sh -c true";
-            };
-          })
-        ]) running
-      );
-
-      system.build.devEnvironments = lib.listToAttrs (
-        map (w: lib.nameValuePair w.name { start = agentScript w false; }) (
-          lib.filter (w: w.agentDef != null) instances
-        )
+          }
+        ) running
       );
 
       networking = {
