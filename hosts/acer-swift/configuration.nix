@@ -38,6 +38,8 @@
     pi = true;
     nativeOtel = true;
   };
+  nix.settings.max-jobs = 3;
+
   # pool1 to pool3 reserve 2G each, light pool4 1G; 9G, not 7G: three slots alone filled 7G twice on 25 Nov
   # (docs/nspawn-workers.md, Sizing).
   services.devEnvironments = {

@@ -52,7 +52,7 @@ own and the pool no `MemoryHigh`: the only limit is the pool's `MemoryMax`,
 with the pool's swap (zram) capped at a quarter of it, so one gate alone uses what
 its neighbours leave idle, down to their reserves (`MemoryMin`). nix builds
 run in the host's daemon, outside the pool; acer, msi and asus bound that daemon
-(2 jobs of 2 cores, `MemoryHigh` 4G, `MemoryMax` 6G), so a build
+(acer and msi 3 jobs of 2 cores, asus 2 jobs of 2 cores, `MemoryHigh` 4G, `MemoryMax` 6G), so a build
 fails before the host's services do. msi powers off at 21:00
 (Mon-Fri window); its environments come back at its next boot.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
