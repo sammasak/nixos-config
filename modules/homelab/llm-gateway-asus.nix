@@ -53,8 +53,9 @@ in
     assertion =
       lib.length providers == 1
       && paddock.kind or null == "ollama"
-      && paddock.max_concurrency or null == 1;
-    message = "${where}: one provider, asus-paddock, of kind ollama (no key, self-hosted) with max_concurrency = 1: it serves one request slot.";
+      && builtins.isInt (paddock.max_concurrency or null)
+      && paddock.max_concurrency >= 1;
+    message = "${where}: one provider, asus-paddock, of kind ollama (no key, self-hosted), its max_concurrency a positive integer; checks.x86_64-linux.llm-gateway-asus relates it to homelab.paddock.maxBatch on asus.";
   }
   {
     assertion =
