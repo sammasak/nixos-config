@@ -357,11 +357,6 @@ in
       default = { };
       description = "Services the host's proxy signs for the instances.";
     };
-    egressInaccessible = mkOption {
-      type = types.listOf types.str;
-      default = [ ];
-      description = "Host paths the proxy may not read, besides stateDir.";
-    };
     egressSites = mkOption {
       type = types.lines;
       default = "";
@@ -380,7 +375,6 @@ in
     };
     stateDir = mkOption {
       type = types.strMatching "/var/lib/[a-z0-9-]+";
-      default = "/var/lib/dev-environments";
       description = "The instances' homes and caches.";
     };
     nameservers = mkOption {
@@ -628,7 +622,10 @@ in
             ]
             ++ map (w: "${baseNameOf egressDir}/${w.name}") egressed;
             RuntimeDirectoryPreserve = true;
-            InaccessiblePaths = cfg.egressInaccessible ++ [ cfg.stateDir ];
+            InaccessiblePaths = [
+              "/run/secrets.d"
+              cfg.stateDir
+            ];
             Restart = "on-failure";
             PrivateTmp = true;
             PrivateDevices = true;
