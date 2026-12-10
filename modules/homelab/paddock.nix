@@ -15,6 +15,19 @@ let
   # power-schedule.nix's unit: the scheduled poweroff starts it, and Paddock stops first
   shutdown = "${lib.head (lib.splitString "-" host)}-scheduled-shutdown.service";
   inherit (config.sam.profile) username;
+  shards =
+    path:
+    let
+      split = builtins.match "(.*)-00001-of-([0-9]{5})\\.gguf" path;
+    in
+    if split == null then
+      [ path ]
+    else
+      lib.genList (i: "${lib.head split}-${lib.fixedWidthNumber 5 (i + 1)}-of-${lib.last split}.gguf") (
+        lib.toIntBase10 (lib.last split)
+      );
+  models = shards cfg.model;
+  sources = if cfg.modelSource == null then map (_: "") models else shards cfg.modelSource;
   # Runs as root (the + prefix): a hardlink, never a copy, so a source on another filesystem fails here instead
   # of filling the disk; a hand-started user unit of the same name holds the GPU and 20 GiB, so it is stopped first.
   stage = pkgs.writeShellScript "paddock-stage" ''
@@ -25,19 +38,25 @@ let
         config.systemd.package
       ]
     }
-    model=${lib.escapeShellArg cfg.model}
-    source=${lib.escapeShellArg (toString cfg.modelSource)}
-    if [ ! -e "$model" ]; then
-      if [ -z "$source" ] || [ ! -f "$source" ]; then
-        echo "paddock: $model is missing and homelab.paddock.modelSource ('$source') is not a file; stage the GGUF" >&2
-        exit 1
+    stage() {
+      model=$1 source=$2
+      if [ ! -e "$model" ]; then
+        if [ -z "$source" ] || [ ! -f "$source" ]; then
+          echo "paddock: $model is missing and homelab.paddock.modelSource ('$source') is not a file; stage the GGUF" >&2
+          exit 1
+        fi
+        ln "$source" "$model" || {
+          echo "paddock: cannot hardlink $source to $model (another filesystem?); not copying it" >&2
+          exit 1
+        }
       fi
-      ln "$source" "$model" || {
-        echo "paddock: cannot hardlink $source to $model (another filesystem?); not copying it" >&2
-        exit 1
-      }
-    fi
-    chmod a+r "$model"
+      chmod a+r "$model"
+    }
+    ${lib.concatStrings (
+      lib.zipListsWith (model: source: ''
+        stage ${lib.escapeShellArg model} ${lib.escapeShellArg source}
+      '') models sources
+    )}
     if systemctl --user --machine=${username}@ is-active --quiet paddock-serve.service 2>/dev/null; then
       echo "paddock: stopping ${username}'s user unit paddock-serve, which holds the GPU"
       systemctl --user --machine=${username}@ stop paddock-serve.service
@@ -62,12 +81,12 @@ in
     model = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/paddock-models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf";
-      description = "The GGUF Paddock serves; its file stem is the model id /v1/models reports.";
+      description = "The GGUF Paddock serves, a split one by its first shard; its file stem is the model id /v1/models reports.";
     };
     modelSource = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "A GGUF on the same filesystem that the service's pre-start hardlinks to `model` while `model` is missing (nothing downloads it).";
+      description = "A GGUF on the same filesystem that the service's pre-start hardlinks to `model` while `model` is missing (nothing downloads it); split as `model` is, each shard to its own.";
     };
     contextLength = lib.mkOption {
       type = lib.types.ints.positive;
@@ -168,6 +187,10 @@ in
     };
 
     assertions = [
+      {
+        assertion = lib.length models == lib.length sources;
+        message = "modules/homelab/paddock.nix: homelab.paddock.model is ${toString (lib.length models)} GGUF file(s) and modelSource ${toString (lib.length sources)}; a shard with no source would never be staged.";
+      }
       {
         assertion = listener.host == host;
         message = "modules/homelab/paddock.nix: sam.fleet.listeners.paddock-asus serves ${listener.host}, not ${host}; Paddock binds where its listener is.";

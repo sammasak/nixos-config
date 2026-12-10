@@ -20,7 +20,7 @@ drop_fields = ["reasoning_effort", "reasoning"]
 health_url = "http://@asus@:11434/api/tags"
 
 # Paddock on asus (modules/homelab/paddock.nix, sam.fleet.listeners.paddock-asus):
-# Qwen3.6-35B-A3B with its experts pinned in RAM, 27-30 tok/s decode, one
+# Qwen4-35B-A3B with its experts pinned in RAM, 14.6 tok/s decode, one
 # sequence at a time. While it runs it holds the GPU, and asus's Ollama serves
 # on the CPU. Its health probe holds it unreachable while it is stopped or asus
 # is off, and `local` falls to Ollama's model below.
@@ -43,14 +43,14 @@ health_url = "http://@asus@:11540/healthz"
 # Its id is the GGUF's file stem, which Paddock's /v1/models reports.
 [[models]]
 provider = "asus-paddock"
-id = "Qwen3.6-35B-A3B-UD-Q4_K_XL"
+id = "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002"
 tier = 3
 cost_class = "free"
 enabled = true
 # homelab.paddock.contextLength on asus
 context_window = 32768
 tool_capable = true
-notes = "tool calls by Paddock's qwen35 template, finish_reason tool_calls on asus; Pi tool loop gated by the #620 canary through the gateway (#807)"
+notes = "tool calls by Paddock's qwen4 template, finish_reason tool_calls on asus; Pi tool loop gated by the #620 canary through the gateway (#807)"
 
 [[models]]
 provider = "asus"
