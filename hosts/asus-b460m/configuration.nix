@@ -142,11 +142,6 @@ in
     prefix = "asus";
     pool.memory = if config.homelab.paddock.enable then "4G" else "20G";
     # Agent work goes to acer and msi first: this host carries ollama and the heavier loads.
-    retired = [
-      "a624"
-      "s138"
-      "s130"
-    ];
   };
 
   sam = {

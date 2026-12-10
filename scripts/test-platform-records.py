@@ -22,12 +22,12 @@ WRITER = ROOT / "pkgs/platform-record/platform_record.py"
 SCHEMA = json.loads((ROOT / "metrics/records.json").read_text())["kinds"]
 DASHBOARDS = {d: ROOT / f"modules/homelab/monitoring/dashboards/{d}.json" for d in ("platform-health", "pi-agents")}
 PARITY = json.loads((ROOT / "scripts/fixtures/platform-record-parity.json").read_text())["cases"]
-CALLERS = ["devenv.nix", "Justfile", "scripts/system-checks.sh", "modules/workers/core.nix"]
+CALLERS = ["devenv.nix", "Justfile", "scripts/system-checks.sh"]
 STREAM = {"job", "kind", "host"}
 
 fields = {k: set(v["fields"]) | set(v.get("optional", [])) for k, v in SCHEMA.items()}
 required = {k: set(v["fields"]) for k, v in SCHEMA.items()}
-check({"review", "research", "offload", "local-lane", "usage", "release", "bench", "lock"} <= set(SCHEMA) and len(SCHEMA) == 16,
+check({"review", "research", "offload", "local-lane", "usage", "release", "bench", "lock"} <= set(SCHEMA) and len(SCHEMA) == 15,
       f"the schema lists every kind ({sorted(SCHEMA)})")
 check(fields["review"] == {"repo", "head", "round", "grade", "reviewer", "author", "seconds", "findings"}
       and fields["research"] == {"issue", "claims_checked", "claims_corrected", "hours", "adopted", "spiked", "rejected"},
@@ -158,7 +158,7 @@ for c in PARITY:
         ok = (rc == 0 and {k: v for k, v in s["stream"].items() if k != "host"} == c["labels"]
               and s["values"][0][1] == c["line"] and text(spool).split(" ", 1)[-1] == c["spool"])
         same.append((c["kind"], ok, err.strip()))
-check(len(same) == 8 and all(ok for _, ok, _ in same),
+check(len(same) == 7 and all(ok for _, ok, _ in same),
       f"for every kind the shell writer had, the line, labels and spool line equal its captured output ({same})")
 
 with tempfile.TemporaryDirectory() as tmp:

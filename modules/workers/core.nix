@@ -36,13 +36,12 @@ let
   keyAlias = "environments.${cfg.prefix}";
   uidBase = 1879048192;
   baseOf = w: uidBase + w.index * 65536;
-  idBase = w: toString (if w.rootInGuest then baseOf w else 0);
   keygen =
     dir:
     ''[[ -e ${dir}/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "${dir}/ssh_host_ed25519_key"'';
   attachOpts = "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30";
   alertOn = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
-  active = cfg.instances != { } || cfg.retired != [ ];
+  active = cfg.instances != { };
   mounted = [
     cfg.stateDir
     "/nix/var/nix/profiles/per-container"
@@ -61,129 +60,6 @@ let
         u = user;
         g = group;
       };
-  idCheck = pkgs.writeShellScript "dev-env-id-check" ''
-    have=$(cat "$1/.id-base" 2>/dev/null || true)
-    [[ ''${have:-0} == "$2" ]] && exit 0
-    echo "''${1##*/}: rootInGuest was toggled on an existing environment; retire it (or declare it under a new name) so it starts from a fresh home" >&2
-    exit 1
-  '';
-  trashOne = ''
-    # a rename on the state dir's filesystem, never a copy, and never through a link
-    if [[ ! -L $d/$n && -d $d/$n ]]; then
-      t=$d/.trash/$n-$(date +%Y%m%d-%H%M%S)
-      mv -T --no-copy "$d/$n" "$t"
-      # kept: eval-cache rows are keyed by the flake's fingerprint and fetcher entries by content hash
-      if [[ ''${keep:-} == caches ]]; then
-        for c in nix-cache eval-cache; do
-          [[ -L $t/$c || ! -d $t/$c ]] || { install -d -m 0700 "$d/$n"; mv -T --no-copy "$t/$c" "$d/$n/$c"; }
-        done
-      fi
-    fi
-    rm -rf --one-file-system "/nix/var/nix/profiles/per-container/$n" "/nix/var/nix/gcroots/per-container/$n"
-  '';
-  trashSweep = pkgs.writeShellApplication {
-    name = "dev-env-trash-sweep";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.findutils
-      pkgs.gawk
-    ];
-    text = ''
-      t=$1/.trash
-      recorder=''${2:-}
-      [[ -e $t || -L $t ]] || exit 0
-      if [[ -L $t || ! -d $t || $(stat -c %d "$1") != "$(stat -c %d "$t")" ]]; then
-        echo "dev-env-trash-sweep: $t is a link, not a directory or on another filesystem than $1; not swept" >&2
-        [[ -z $recorder ]] || "$recorder" trash-sweep seen=0 deleted=0 bytes=0 result=refused
-        exit 1
-      fi
-      # a find that fails (an unreadable entry) marks the run failed: under set -e it would end it before the record
-      deleted=0 bytes=0 result=ok
-      seen=$(find -P "$t" -xdev -mindepth 1 -maxdepth 1 -printf . | wc -c) || result=failed
-      # read whole, so find's own exit status is seen: a process substitution's is otherwise lost
-      mapfile -d "" -t old < <(find -P "$t" -xdev -mindepth 1 -maxdepth 1 -cmin +10080 -print0)
-      wait "$!" || result=failed
-      for e in "''${old[@]}"; do
-        size=$(find -P "$e" -xdev ! -type d -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }') || result=failed
-        if rm -rf --one-file-system -- "$e"; then
-          deleted=$((deleted + 1)) bytes=$((bytes + size))
-        else
-          result=failed
-        fi
-      done
-      [[ -z $recorder ]] || "$recorder" trash-sweep seen="$seen" deleted="$deleted" bytes="$bytes" result="$result"
-      [[ $result == ok ]]
-    '';
-  };
-  keptCache = o: c: ''
-    [[ -z $(${pkgs.findutils}/bin/find "$d/${c}" -maxdepth 0 ! -user ${o.u} 2>/dev/null) ]] || mv -T --no-copy "$d/${c}" "$d/.trash/${
-      lib.replaceStrings [ "/" ] [ "-" ] c
-    }-$(date +%Y%m%d-%H%M%S)"
-  '';
-  prepareLocked = body: ''
-    install -d -m 0711 "$d"
-    exec {prepareLock}>"$d/.prepare.lock"
-    if ${pkgs.util-linux}/bin/flock "$prepareLock"; then
-      rm -f "$d"/.known_hosts.*
-    else
-      echo "dev-env: cannot take $d/.prepare.lock" >&2
-      false
-    fi
-    ${body}
-    exec {prepareLock}>&-
-  '';
-  prepareDirs = ''
-    install -d -m 0700 -o ${user} -g ${group} "$d/.nix-cache"
-    ${keygen "$d"}
-    kh=$(mktemp "$d/.known_hosts.XXXXXX") || echo "dev-env: cannot write a new $d/known_hosts; the old one stays" >&2
-    echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$kh"
-    ${lib.concatMapStrings (
-      w:
-      let
-        o = owner w;
-      in
-      ''
-        install -d -m 0700 "$d/${w.name}"
-        if [[ ! -d $d/${w.name}/home ]]; then
-          echo ${idBase w} > "$d/${w.name}/.id-base.new" && chmod 0644 "$d/${w.name}/.id-base.new" && mv -f "$d/${w.name}/.id-base.new" "$d/${w.name}/.id-base"
-          install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/home"
-        fi
-        # mkdir and chown -h: the guest owns ~/.cache, and install -d follows a symlink there and chmods and chowns its target
-        mkdir -m 0755 "$d/${w.name}/home/.cache" 2>/dev/null && chown -h ${o.u}:${o.g} "$d/${w.name}/home/.cache" || true
-        ${keptCache o "${w.name}/eval-cache"}
-        [[ -d $d/${w.name}/eval-cache ]] || install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/eval-cache"
-      ''
-      + lib.optionalString (ownCache w) ''
-        ${keptCache o "${w.name}/nix-cache"}
-        [[ -d $d/${w.name}/nix-cache ]] || install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/nix-cache"
-      ''
-      + lib.optionalString w.rootInGuest ''
-        ${keygen "$d/${w.name}"}
-        chown ${toString (baseOf w)}:${toString (baseOf w)} "$d/${w.name}/ssh_host_ed25519_key"
-        echo "${aliasOf w} $(cut -d' ' -f1,2 "$d/${w.name}/ssh_host_ed25519_key.pub")" >> "$kh"
-      ''
-    ) instances}
-    chmod 0644 "$kh" && mv -f "$kh" "$d/known_hosts"
-  '';
-  resetExitAgentRunning = 75;
-  agentProcesses = lib.concatMapStringsSep " | " (
-    b:
-    let
-      q = lib.escapeShellArg b;
-    in
-    "${q} | */${q} | */.${q}-wrapped | *${q}-code*/cli.js"
-  ) (lib.unique (map (a: baseNameOf (lib.head a.command)) (lib.attrValues cfg.agents)));
-  resetSteps = pkgs.writeShellScript "dev-env-reset-steps" ''
-    rc=0
-    trap rc=1 ERR
-    d=${lib.escapeShellArg cfg.stateDir} n=$1 keep=''${2:-}
-    ${prepareLocked ''
-      ${trashOne}
-      [[ ! -L $d/$n && -z $(${pkgs.findutils}/bin/find "$d/$n" -mindepth 1 -maxdepth 1 ! -name nix-cache ! -name eval-cache 2>/dev/null) ]] || rc=1
-      ${prepareDirs}
-    ''}
-    exit "$rc"
-  '';
   ownCache = w: w.rootInGuest || w.ownNixCache;
   surfaced = cfg.sessionSurface != null;
   aliasOf = w: if w.rootInGuest then "${w.name}.${keyAlias}" else keyAlias;
@@ -564,7 +440,7 @@ let
     options = {
       command = mkOption {
         type = types.nonEmptyListOf types.nonEmptyStr;
-        description = "argv started in the guest's login shell; it ends in that shell. A reset refuses while one of a guest process's first three argv entries is that program's base name, as a path, or its .<name>-wrapped or <name>-code*/cli.js form.";
+        description = "argv started in the guest's login shell; it ends in that shell.";
       };
       resumeArgs = mkOption {
         type = types.listOf types.nonEmptyStr;
@@ -649,19 +525,6 @@ let
         default = false;
         description = "Stopped, its container undeclared: its home, profiles and roots stay, its reserve is not counted, and flipping it back resumes the agent's session.";
       };
-      scratch = mkOption {
-        type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+");
-        default = [ ];
-        description = "Directories directly under the home whose clones dev-env-reset@ trashes with the home without checking them for unpushed work.";
-      };
-      scratchChecked = mkOption {
-        type = types.listOf (
-          types.strMatching "([.]?[A-Za-z0-9_-][A-Za-z0-9_.-]*/)+[.]?[A-Za-z0-9_-][A-Za-z0-9_.-]*"
-        );
-        default = [ ];
-        example = [ ".cache/wt" ];
-        description = "Paths under a `scratch` directory, relative to the home, that dev-env-reset@ still checks for unpushed work.";
-      };
       memory.reserved = mkOption {
         type = size;
         default = "2G";
@@ -675,7 +538,7 @@ let
       ownNixCache = mkOption {
         type = types.bool;
         default = false;
-        description = "Its own Nix fetcher and tarball cache, kept across resets like the eval cache, instead of the host's shared one; always under rootInGuest.";
+        description = "Its own Nix fetcher and tarball cache instead of the host's shared one; always under rootInGuest.";
       };
       rootInGuest = mkOption {
         type = types.bool;
@@ -702,11 +565,6 @@ in
         };
       };
       description = "Each runs, with a home that persists, while declared; once not, it is stopped and its home kept.";
-    };
-    retired = mkOption {
-      type = types.listOf nameType;
-      default = [ ];
-      description = "Names whose home dev-environments-prepare moves to stateDir/.trash, deleted a week later, and whose profiles and GC roots it deletes. It runs at boot and when its script changes, so at the switch that retires a name, after that switch has stopped the name's container; a container still running then is skipped until its next run.";
     };
     agents = mkOption {
       type = types.attrsOf (types.submodule agentModule);
@@ -735,13 +593,6 @@ in
       readOnly = true;
       default = map (w: w.name) running;
       description = "The names of the instances that are not paused.";
-    };
-    active = mkOption {
-      type = types.bool;
-      internal = true;
-      readOnly = true;
-      default = active;
-      description = "Whether any instance is declared or retired, so the host-side units exist.";
     };
     paths = mkOption {
       type = types.attrsOf (types.either types.str (types.attrsOf types.str));
@@ -880,10 +731,29 @@ in
       systemd = {
         tmpfiles.rules = lib.mkIf active (
           map (p: if p == cfg.stateDir then "d ${p} 0711 root root -" else "d ${p} - - - -") mounted
+          ++ [ "d ${cfg.stateDir}/.nix-cache 0700 ${user} ${group} -" ]
+          ++ lib.concatMap (
+            w:
+            let
+              o = owner w;
+              dir = "${cfg.stateDir}/${w.name}";
+            in
+            [
+              "d ${dir} 0700 root root -"
+              "d ${dir}/home 0700 ${o.u} ${o.g} -"
+              "d ${dir}/home/.cache - ${o.u} ${o.g} -"
+              "d ${dir}/eval-cache 0700 ${o.u} ${o.g} -"
+            ]
+            ++ lib.optional (ownCache w) "d ${dir}/nix-cache 0700 ${o.u} ${o.g} -"
+          ) instances
         );
         services.dev-environments-prepare = lib.mkIf active {
-          description = "Retire the retired developer environments and prepare the declared ones' directories";
+          description = "Generate the developer environments' ssh host keys and known_hosts";
           wantedBy = [ "multi-user.target" ];
+          after = [
+            "systemd-tmpfiles-setup.service"
+            "systemd-tmpfiles-resetup.service"
+          ];
           onFailure = lib.optionals (cfg.instances != { }) alertOn;
           unitConfig.RequiresMountsFor = mounted;
           serviceConfig = {
@@ -891,137 +761,23 @@ in
             RemainAfterExit = true;
             TimeoutStartSec = "5min";
             ProtectSystem = "strict";
-            ReadWritePaths = mounted;
+            ReadWritePaths = [ cfg.stateDir ];
           };
           script = ''
-            set +e
-            rc=0
-            trap rc=1 ERR
             d=${lib.escapeShellArg cfg.stateDir}
-            ${prepareLocked ''
-              install -d -m 0700 "$d/.trash"
-              for n in ${lib.escapeShellArgs cfg.retired}; do
-                ${config.systemd.package}/bin/systemctl is-active --quiet "container@$n.service" && continue
-                ${trashOne}
-              done
-              ${prepareDirs}
-            ''}
-            exit "$rc"
+            ${keygen "$d"}
+            kh=$(mktemp "$d/.known_hosts.XXXXXX")
+            echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$kh"
+            ${lib.concatMapStrings (w: ''
+              ${keygen "$d/${w.name}"}
+              chown ${toString (baseOf w)}:${toString (baseOf w)} "$d/${w.name}/ssh_host_ed25519_key"
+              echo "${aliasOf w} $(cut -d' ' -f1,2 "$d/${w.name}/ssh_host_ed25519_key.pub")" >> "$kh"
+            '') (lib.filter (w: w.rootInGuest) instances)}
+            chmod 0644 "$kh" && mv -f "$kh" "$d/known_hosts"
           '';
-        };
-
-        services.dev-environments-trash = lib.mkIf active {
-          description = "Delete the developer environments' homes trashed over a week ago";
-          onFailure = lib.optionals (cfg.instances != { }) alertOn;
-          unitConfig.ConditionPathExists = "${cfg.stateDir}/.trash";
-          serviceConfig = {
-            Type = "oneshot";
-            ExecStart = lib.escapeShellArgs [
-              (lib.getExe trashSweep)
-              cfg.stateDir
-            ];
-            ProtectSystem = "strict";
-            ReadWritePaths = [ cfg.stateDir ];
-            PrivateNetwork = true;
-          };
-        };
-        timers.dev-environments-trash = lib.mkIf active {
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnCalendar = "daily";
-            Persistent = true;
-          };
         };
       };
     }
-
-    (lib.mkIf (cfg.instances != { }) {
-      systemd = {
-        services = {
-          "dev-env-reset@" = {
-            description = "Reset developer environment %i to a fresh home";
-            after = [ "dev-environments-prepare.service" ];
-            restartIfChanged = false;
-            serviceConfig = {
-              Type = "oneshot";
-              SuccessExitStatus = toString resetExitAgentRunning;
-              TimeoutStartSec = "10min";
-              RuntimeDirectory = "dev-env-reset";
-              RuntimeDirectoryPreserve = true;
-            };
-            scriptArgs = "%i";
-            path = [
-              pkgs.coreutils
-              pkgs.findutils
-              pkgs.gnugrep
-              pkgs.util-linux
-              config.systemd.package
-            ];
-            enableStrictShellChecks = true;
-            script = ''
-              n=$1
-              trap 'echo $? > /run/dev-env-reset/"$n".status' EXIT
-              names=${lib.escapeShellArg (lib.concatMapStringsSep " " (w: w.name) running)}
-              [[ " $names " == *" $n "* ]] || { echo "$n: not a declared, unpaused instance" >&2; exit 1; }
-              systemctl is-active --quiet "container@$n.service" || { echo "$n: container@$n is not running" >&2; exit 1; }
-              # A real agent arrives over the guest's sshd, so it runs in the container unit's cgroup.
-              cg=/sys/fs/cgroup$(systemctl show -p ControlGroup --value "container@$n.service")
-              busy=$(find "$cg" -name cgroup.procs -exec cat {} + | while read -r pid; do
-                mapfile -d ''' -t argv < "/proc/$pid/cmdline" 2>/dev/null || continue
-                for a in "''${argv[@]:0:3}"; do
-                  case $a in ${agentProcesses}) echo "$pid"; break ;; esac
-                done
-              done) || true
-              [[ -z $busy ]] || { echo "$n: an agent is running (pids ''${busy//$'\n'/ }); not reset" >&2; exit ${toString resetExitAgentRunning}; }
-              scratch=() checked=()
-              case $n in
-                ${lib.concatMapStrings (
-                  w:
-                  "${w.name}) scratch=(${lib.escapeShellArgs w.scratch})${
-                    lib.optionalString (w.scratchChecked != [ ]) " checked=(${lib.escapeShellArgs w.scratchChecked})"
-                  } ;;
-"
-                ) (lib.filter (w: w.scratch != [ ]) running)}
-              esac
-              # Run by the guest's own systemd as its user, inside the container's limits: git acts on the clones' config
-              # (hooks, fsmonitor, filters), which must not run on the host.
-              # shellcheck disable=SC2016 # the script expands inside the guest
-              # --expand-environment=no: systemd would otherwise substitute each ''${...} in the script before bash sees it
-              held=$(systemd-run -M "$n" --uid=${user} --expand-environment=no --wait --pipe --quiet -- ${pkgs.bash}/bin/bash -c '
-                cd "$HOME" || { echo "the home cannot be entered"; exit 0; }
-                skip=(); while (($#)) && [[ $1 != -- ]]; do skip+=(-path "./$1" -prune -o); shift; done; shift
-                roots=(.); for c in "$@"; do [[ -L ./$c || ! -d ./$c ]] || roots+=("./$c"); done
-                errs=$(${pkgs.findutils}/bin/find "''${roots[@]}" -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>&1 >/dev/null)
-                [[ -z $errs ]] || echo "paths under the home cannot be read"
-                ${pkgs.findutils}/bin/find "''${roots[@]}" -maxdepth 5 "''${skip[@]}" -name .git -prune -print 2>/dev/null | while read -r g; do
-                  r=''${g%/.git}
-                  st=$(${pkgs.git}/bin/git -C "$r" status --porcelain 2>&1) || st="unreadable: $st"
-                  [[ -z $st ]] || echo "$r: uncommitted changes or an unreadable repository"
-                  head=; ${pkgs.git}/bin/git -C "$r" rev-parse -q --verify HEAD >/dev/null && head=HEAD
-                  [[ -z $(${pkgs.git}/bin/git -C "$r" log --branches $head --not --remotes --oneline 2>&1) ]] || echo "$r: commits on no remote"
-                  [[ -z $(${pkgs.git}/bin/git -C "$r" stash list 2>&1) ]] || echo "$r: a stash"
-                done
-                exit 0
-              ' bash "''${scratch[@]}" -- "''${checked[@]}") || { echo "$n: could not check the guest for unpushed work; not reset" >&2; exit 1; }
-              [[ -z $held ]] || { printf '%s: not reset, the guest holds work that is not pushed:\n%s\n' "$n" "$held" >&2; exit 1; }
-              systemctl stop "container@$n.service"
-              trap 'systemctl start --no-block "container@$n.service"; exit 1' TERM
-              install -d -m 0700 ${lib.escapeShellArg cfg.stateDir}/.trash
-              # a pool slot is reset every task turn, seconds apart in a session: without this the container's start limit
-              # (startLimitBurst below) fails it on the fourth turn in ten minutes
-              systemctl reset-failed "container@$n.service"
-              if ! ${resetSteps} "$n" caches; then
-                systemctl start "container@$n.service" || true
-                echo "$n: the reset failed after the stop; the container was started again on what is left" >&2
-                exit 1
-              fi
-              systemctl start "container@$n.service"
-              echo "$n: reset; the old home is in ${cfg.stateDir}/.trash for a week"
-            '';
-          };
-        };
-      };
-    })
 
     (lib.mkIf (cfg.instances != { } && cfg.alert != null) (
       let
@@ -1055,7 +811,6 @@ in
           clashing = lib.filter (lib.hasPrefix "10.233.") (
             lib.concatMap (i: map (a: a.address) i.ipv4.addresses) (lib.attrValues config.networking.interfaces)
           );
-          bothRetired = lib.intersectLists cfg.retired (lib.attrNames cfg.instances);
           p = "services.devEnvironments";
         in
         [
@@ -1070,10 +825,6 @@ in
           {
             assertion = cfg.sessionSurface == null || hostUser.linger or false == true;
             message = "${p}.sessionSurface runs as ${user} in their user manager, which needs users.users.${user}.linger = true.";
-          }
-          {
-            assertion = bothRetired == [ ];
-            message = "${p}.retired: ${lib.concatStringsSep ", " bothRetired} is also declared in instances.";
           }
           {
             assertion = reservedMem <= cfg.pool.memory;
@@ -1092,20 +843,6 @@ in
           assertion = builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" n != null && n != "ssh_host_ed25519_key";
           message = "${p}.credentials.${n}: a file name of [A-Za-z0-9_.-], and not the reserved ssh_host_ed25519_key.";
         }) cfg.credentials
-        ++ lib.mapAttrsToList (n: a: {
-          assertion =
-            !lib.elem (baseNameOf (lib.head a.command)) [
-              "bash"
-              "sh"
-              "fish"
-              "env"
-              "node"
-              "python"
-              "python3"
-              "nix"
-            ];
-          message = "${p}.agents.${n}.command: its first element names the process a reset waits for, so it must be the agent's own program, not ${lib.head a.command}.";
-        }) cfg.agents
         ++ lib.concatMap (
           w:
           let
@@ -1225,9 +962,6 @@ in
                     "-${pkgs.writeShellScript "worker-wait-resolv-conf" ''
                       for _ in {1..30}; do ${pkgs.gnugrep}/bin/grep -q ^nameserver /etc/resolv.conf && exit; ${pkgs.coreutils}/bin/sleep 1; done
                     ''}"
-                  ++ [
-                    "${idCheck} ${cfg.stateDir}/${w.name} ${idBase w}"
-                  ]
                 );
               };
             })

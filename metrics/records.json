@@ -113,16 +113,6 @@
       ],
       "pending": "its writer, the coordinator report unit, was deleted with the execution pool"
     },
-    "trash-sweep": {
-      "writer": "here",
-      "guest": false,
-      "fields": [
-        "seen",
-        "deleted",
-        "bytes",
-        "result"
-      ]
-    },
     "review": {
       "writer": "outside",
       "guest": true,
