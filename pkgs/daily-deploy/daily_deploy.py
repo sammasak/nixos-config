@@ -7,8 +7,8 @@ toplevel is left alone, a host that does not answer ssh is skipped and never wok
 gets no deploy started after the cutoff. A host in `prebuild` (black-pi) first gets `just prebuild HOST`, its closure
 built on `prebuilder` (msi) into the upload receiver's store cache, bounded apart from its deploy; when the builder is
 down or that fails, its deploy builds on the host. The run stops at the first failed deploy, rollback or failed
-check after it. After each deploy it checks the host's failed units and records that verdict as a platform `deploy` record
-(result=verified or verify-failed).
+check after it. After each deploy it checks the host's failed units and records that verdict as a platform `deploy`
+record (result=verified or verify-failed).
 
 Usage: DAILY_DEPLOY_CONFIG=JSON daily-deploy [--now EPOCH]"""
 
