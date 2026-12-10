@@ -2,15 +2,14 @@
 
 The asus model-fit table and the agent capacity per model (#491, #493) live in the committed scorecard
 (`pkgs/llm-bench/scorecard/`), which becomes black-pi's `llm_bench:*` recording rules and the "Local inference" row of
-the LLM gateway dashboard. Section 5 holds the measured asus baseline, its limits and the records behind it.
+the LLM gateway dashboard. Section 4 holds the measured asus baseline, its limits and the records behind it.
 
-All commands run from acer: asus's and msi's Ollama admit acer only. Use a nixos-config checkout on acer, since the
-bench reads its fixture from git at a pinned commit.
+All commands run from acer: asus's Paddock admits acer alone (`paddock-asus` in `modules/core/fleet.nix`).
 
 For fan, power and useful Pi-task capacity constraints, follow the
 [ASUS quiet-capacity protocol](asus-quiet-agent-capacity.md) before changing concurrency.
 
-## 2. Agent capacity per model
+## 1. Agent capacity per model
 
 The agent count comes from `llm-bench capacity`: Pi-shaped streamed `/v1` turns ramped to 8 concurrent agents. It
 is judged against `pkgs/llm-bench/thresholds.json` `capacity` (proposed).
@@ -68,15 +67,15 @@ time, retain the 130 W cap, and keep cold/warm and direct/gateway results separa
 success remains #494; these synthetic streamed turns do not measure useful coding capacity. Gateway integration
 remains llm-gateway#102; `--backend paddock --route gateway` is refused rather than bypassing backend checks.
 
-## 3. Commit
+## 2. Commit
 
 Copy only the aggregates: `cp ~/capacity/*[0-9].json pkgs/llm-bench/scorecard/`. Never copy a `*.runs.jsonl`
-(per-run timings): `scripts/test-llm-bench.py` fails on one. The import already writes into `scorecard/`.
+(per-run timings): `scripts/test-llm-bench.py` fails on one.
 
 Open a PR. The gate renders the rules, so an unlisted model or label fails it. List a new tag in
 `pkgs/llm-bench/models.nix`.
 
-## 4. GPU telemetry live: flip asus's `gpu` fact
+## 3. GPU telemetry live: flip asus's `gpu` fact
 
 Only after #492's deploy and reboot. On asus, check that the driver accepts every field the exporter asks for:
 
@@ -94,7 +93,7 @@ nvidia-smi --query-gpu=name,uuid,driver_version,memory.total,memory.used,memory.
 - **If it refuses a field:** drop that field from `homelab.gpuTelemetry.fields` (`modules/homelab/monitoring/gpu-exporter.nix`)
   first. The exporter refuses to start on a field the driver rejects.
 
-## 5. The asus baseline (#493)
+## 4. The asus baseline (#493)
 
 The figures below come only from six measurement reports, kept verbatim in `docs/records/` as this section's artifacts.
 Each figure names its report. The raw files the reports cite (per-request JSONL, GPU logs, journals) stayed in the run
