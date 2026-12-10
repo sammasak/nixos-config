@@ -50,7 +50,7 @@ let
         "auto"
       ];
     };
-    physical-model = with' { models = [ "asus-paddock/Qwen3.6-35B-A3B-UD-Q4_K_XL" ]; };
+    physical-model = with' { models = [ "asus-paddock/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002" ]; };
     models-as-string = with' { models = "local"; };
   };
 in
