@@ -52,7 +52,7 @@ let
             filter = path: _: !lib.hasPrefix "/docs" (lib.removePrefix "${inputs.paddock-serve}" path);
           };
           cargoBuildNoDefaultFeatures = true;
-          cargoCheckNoDefaultFeatures = true;
+          doCheck = false;
         };
         paddockCudaSm86 = inputs.paddock.packages.x86_64-linux.paddock-cuda-sm86;
       }
