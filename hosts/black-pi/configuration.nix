@@ -17,23 +17,6 @@
     ../../modules/homelab/journal-collector.nix
   ];
 
-  boot.kernelPatches = [
-    {
-      name = "cpu-idle-overlap-96a494c9";
-      patch = ../../pkgs/patches/linux-cpu-accounting/idle-overlap.patch;
-    }
-    {
-      name = "cpu-idle-warning-b327e636";
-      patch = ../../pkgs/patches/linux-cpu-accounting/idle-warning.patch;
-    }
-  ];
-  assertions = [
-    {
-      assertion = config.boot.kernelPackages.kernel.version == "7.2.10";
-      message = "black-pi: recheck/remove the CPU accounting backports when changing kernel 7.2.10 (#601).";
-    }
-  ];
-
   homelab = {
     monitoring.server.enable = true;
     # Unauthenticated: the journal collectors and pi-offload push to it.
