@@ -110,7 +110,7 @@ in
       type = types.attrsOf types.str;
       default = { };
       example = {
-        "environments.slice" = "the pool's slots, claiming only while the owner is away";
+        "environments.slice" = "the workers' slots, running only while the owner is away";
       };
       description = "Slices left out of the sum, by name, each with the reason it may take the room the other caps count on: every service in one runs at an OOMScoreAdjust above 0, so when the host runs out the kernel kills there first, and the floors still hold.";
     };

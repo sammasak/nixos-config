@@ -21,16 +21,13 @@
     ../../modules/homelab/shipping-metrics.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
-    ../../modules/homelab/alert-investigations.nix
     ../../modules/homelab/daily-deploy.nix
-    ./exec-pool.nix
     ./ollama-portforward-check.nix
     ./switch-safety-check.nix
   ];
 
   homelab.journalCollector.enable = true;
   homelab.shuntMetrics.enable = true;
-  homelab.alertInvestigations.alerts = [ ];
 
   sam.profile = {
     username = "lukas";
@@ -75,19 +72,6 @@
     msi = "msi-ms7758";
     asus = "asus-b460m";
   };
-  sam.herdr.coordinatorWakeup = {
-    enable = false;
-    # Delegated approval (the comment every delegated gh:label act cites) and the interactive
-    # Coordinator's pane, never a worker nor a handoff target.
-    mayApprove = true;
-    approvalDecision = "https://github.com/sammasak/skills/issues/28#issuecomment-6629911996";
-    panes = [ "lenovo-21CB001PMX/wM:p1" ];
-    # No wake session while the interactive Coordinator worked in the last 10 minutes (skills#66).
-    interactiveQuietSeconds = 600;
-    # the queue and its CLI are on acer; this host's exec-pool runs it there over ssh
-    poolHost = "acer-swift";
-  };
-
   # As the always-on control plane, lenovo sends every host with a fleet power window its wake.
   sam.powerSchedule.waker.enable = true;
 
@@ -113,8 +97,8 @@
     cores = 2;
   };
   # The whole memory budget (modules/core/memory-budget.nix): 15.3 GiB of MemTotal; every MemoryMax on the host
-  # (these two, and alert-investigations 64M, alloy 256M, node-exporter 64M, backup-metrics 64M, journal-metrics 16M, shipping-metrics 96M,
-  # nav-metrics 48M and shunt-metrics 48M from their modules) plus the floors fits in it, 259M left. The kernel, page tables and the zram store (about 1 GiB
+  # (these two, and alloy 256M, node-exporter 64M, backup-metrics 64M, journal-metrics 16M, shipping-metrics 96M,
+  # nav-metrics 48M and shunt-metrics 48M from their modules) plus the floors fits in it. The kernel, page tables and the zram store (about 1 GiB
   # measured) are outside: the caps meet only with the daemon pushed past its MemoryHigh while the user slice is at
   # its ceiling. Swap is a quarter of each cap, as the worker pools: zram is charged to no cgroup.
   # deploy's and dry-activate's evaluations (scripts/nixwork_run.py) share the daemon's budget: both build the toplevel

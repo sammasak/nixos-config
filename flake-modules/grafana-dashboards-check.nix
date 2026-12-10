@@ -3,9 +3,8 @@
 # - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
 #   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
 #   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py, scripts/guest-records.py
-#   and pkgs/scheduled-gate and pkgs/alert-investigations print with --list (shipping.prom, nav.prom, shunt.prom,
-#   guest-records.prom, scheduled-gate.prom, alert-investigations.prom) and the series exec-pool's renderer types
-#   (exec-pool.prom) and store-upload's textfile series (store-upload.prom);
+#   and pkgs/scheduled-gate print with --list (shipping.prom, nav.prom, shunt.prom,
+#   guest-records.prom, scheduled-gate.prom) and store-upload's textfile series (store-upload.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
 #   llm-gateway, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
@@ -43,7 +42,7 @@ let
     _: h: h.config.services.prometheus.exporters.node.enable
   ) config.flake.nixosConfigurations;
   # a textfile directory adds only the metrics of its own files (shipping_*, agent_nav_*, shunt_*,
-  # homelab_guest_records_*, homelab_scheduled_gate_* and exec_pool_* come from their collectors' --list below), so
+  # homelab_guest_records_* and homelab_scheduled_gate_* come from their collectors' --list below), so
   # those flags are left out of the comparison
   flagsOf =
     c: with c.services.prometheus.exporters.node; [
@@ -584,22 +583,8 @@ in
         python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
         # the dev environment hosts' record shipper textfile (modules/workers/core/records.nix's dev-env-records)
         python3 -I ${../scripts/guest-records.py} --list > guest-records.prom
-        # lenovo's alert investigation textfile (modules/homelab/alert-investigations.nix)
-        ${
-          lib.getExe (pkgs.callPackage ../pkgs/alert-investigations/package.nix { })
-        } --list > alert-investigations.prom
         # acer's scheduled full gate textfile (modules/homelab/scheduled-gate.nix)
         python3 -I ${../pkgs/scheduled-gate/scheduled_gate.py} --list > scheduled-gate.prom
-        # acer's execution pool textfile (modules/homelab/exec-pool.nix): every series its renderer types, a
-        # histogram's with its _bucket, _sum and _count
-        rg --no-filename -o '# TYPE exec_pool_[a-z_]+ [a-z]+' ${../pkgs/exec-pool/src} \
-          | awk '{ print $3 } $4 == "histogram" { print $3 "_bucket"; print $3 "_sum"; print $3 "_count" }' \
-          > exec-pool.prom
-        # and the slot counters textfile::bump types from runner.rs's (name, help) pairs, with no TYPE literal
-        rg --no-filename -o '^ +"exec_pool_[a-z_]+_total",$' ${../pkgs/exec-pool/src/runner.rs} | tr -d ' ",' >> exec-pool.prom
-        sort -u -o exec-pool.prom exec-pool.prom
-        grep -qx exec_pool_memory_kills_total exec-pool.prom
-        grep -qx exec_pool_queue_up exec-pool.prom
         # the store-upload textfile both its sides write (modules/core/store-upload.nix): its sample lines, typed or not
         rg --no-filename -o '^\s*(echo ")?store_upload_[a-z_]+' ${../modules/core/store-upload.nix} | sed 's/^ *\(echo "\)\?//' | sort -u > store-upload.prom
         grep -qx store_upload_roots_cap_bytes store-upload.prom
@@ -613,8 +598,7 @@ in
           ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
         checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
         static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-          node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=guest-records.prom node-exporter=scheduled-gate.prom node-exporter=exec-pool.prom node-exporter=store-upload.prom node-exporter=push-filter.prom
-          node-exporter=alert-investigations.prom
+          node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=guest-records.prom node-exporter=scheduled-gate.prom node-exporter=store-upload.prom node-exporter=push-filter.prom
           node-exporter=${compactionInfo}
           llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
           nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \

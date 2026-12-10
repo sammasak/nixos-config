@@ -26,7 +26,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, node: acer-swift}
             exp_annotations:
               summary: "acer-swift has run above 92 °C for 10 minutes"
-              description: "acer-swift's hottest hwmon sensor has read 94 °C for 10 minutes. Run grep . /sys/class/hwmon/hwmon*/temp*_input there (millidegrees) and machinectl list for its running slots; on acer, drop the light slot pool4 if it keeps firing."
+              description: "acer-swift's hottest hwmon sensor has read 94 °C for 10 minutes. Run grep . /sys/class/hwmon/hwmon*/temp*_input there (millidegrees) and machinectl list for its running containers."
               query: 'max by (node) (node_hwmon_temp_celsius{job="node-exporter",node="acer-swift"})'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodehwmontemperaturehigh"
   # acer throttles 40/s for an hour, then 200/s; lenovo never throttles
@@ -49,7 +49,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, node: acer-swift}
             exp_annotations:
               summary: "acer-swift throttles its cores for heat well above its week"
-              description: "acer-swift's cores have throttled 200 times a second for 15 minutes, over twice its 7 day mean. Run grep . /sys/devices/system/cpu/cpu*/thermal_throttle/core_throttle_count and machinectl list there; https://grafana.sammasak.dev/d/hosts puts it beside the running slots."
+              description: "acer-swift's cores have throttled 200 times a second for 15 minutes, over twice its 7 day mean. Run grep . /sys/devices/system/cpu/cpu*/thermal_throttle/core_throttle_count and machinectl list there; https://grafana.sammasak.dev/d/hosts shows it."
               query: 'sum by (node) (rate(node_cpu_core_throttles_total{job="node-exporter",node="acer-swift"}[5m]))'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodecputhrottlinghigh"
   # lenovo's fan stopped while hot; msi with one header unplugged and one spinning; acer stands in for a sensor reading only the error value

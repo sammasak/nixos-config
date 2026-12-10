@@ -144,8 +144,8 @@ groups:
           query: 'nvidia_smi_temperature_gpu{job="nvidia-gpu",node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#gputhermalthrottling"
 
-      # The hosts' heat beside their slot count (the Hosts dashboard's heat row): acer has no fan sensor, so its
-      # temperature and throttling are what an extra slot costs.
+      # The hosts' heat (the Hosts dashboard's heat row): acer has no fan sensor, so its temperature and throttling
+      # are what load costs.
       # a sensor marked critical at 105 °C or more is left out: msi's reads about 102 °C through every gate
       - alert: NodeHwmonTemperatureHigh
         expr: |-
@@ -159,7 +159,7 @@ groups:
           team: homelab
         annotations:
           summary: "{{ $labels.node }} has run above 92 °C for 10 minutes"
-          description: "{{ $labels.node }}'s hottest hwmon sensor has read {{ $value }} °C for 10 minutes. Run grep . /sys/class/hwmon/hwmon*/temp*_input there (millidegrees) and machinectl list for its running slots; on acer, drop the light slot pool4 if it keeps firing."
+          description: "{{ $labels.node }}'s hottest hwmon sensor has read {{ $value }} °C for 10 minutes. Run grep . /sys/class/hwmon/hwmon*/temp*_input there (millidegrees) and machinectl list for its running containers."
           query: 'max by (node) (node_hwmon_temp_celsius{job="node-exporter",node="{{ $labels.node }}"})'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodehwmontemperaturehigh"
 
@@ -172,7 +172,7 @@ groups:
           team: homelab
         annotations:
           summary: "{{ $labels.node }} throttles its cores for heat well above its week"
-          description: "{{ $labels.node }}'s cores have throttled {{ $value | humanize }} times a second for 15 minutes, over twice its 7 day mean. Run grep . /sys/devices/system/cpu/cpu*/thermal_throttle/core_throttle_count and machinectl list there; https://grafana.sammasak.dev/d/hosts puts it beside the running slots."
+          description: "{{ $labels.node }}'s cores have throttled {{ $value | humanize }} times a second for 15 minutes, over twice its 7 day mean. Run grep . /sys/devices/system/cpu/cpu*/thermal_throttle/core_throttle_count and machinectl list there; https://grafana.sammasak.dev/d/hosts shows it."
           query: 'sum by (node) (rate(node_cpu_core_throttles_total{job="node-exporter",node="{{ $labels.node }}"}[5m]))'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodecputhrottlinghigh"
 
@@ -482,7 +482,7 @@ groups:
           team: homelab
         annotations:
           summary: "Claude Code on {{ $labels.host }}{{ with $labels.worker }} worker {{ . }}{{ end }} is auto-compacting in a loop"
-          description: "Claude Code on {{ $labels.host }}{{ with $labels.worker }} worker {{ . }}{{ end }} auto-compacted {{ $value }} times in the last hour, over 5: a session keeps refilling its context and compacting, losing its goal and spending cache tokens. In Grafana Explore on Loki, sum by (attributes_session_id) (count_over_time({observer=\"harness\", service_name=\"claude-code\", event_name=\"compaction\", host_name=\"{{ $labels.host }}\"} | json | attributes_trigger=\"auto\" | attributes_worker=\"{{ $labels.worker }}\" [1h])) names the session: one with most of them is the loop, stop it (a pool slot's: exec-pool list); many with a few each is load. Do so before changing its autoCompactWindow."
+          description: "Claude Code on {{ $labels.host }}{{ with $labels.worker }} worker {{ . }}{{ end }} auto-compacted {{ $value }} times in the last hour, over 5: a session keeps refilling its context and compacting, losing its goal and spending cache tokens. In Grafana Explore on Loki, sum by (attributes_session_id) (count_over_time({observer=\"harness\", service_name=\"claude-code\", event_name=\"compaction\", host_name=\"{{ $labels.host }}\"} | json | attributes_trigger=\"auto\" | attributes_worker=\"{{ $labels.worker }}\" [1h])) names the session: one with most of them is the loop, stop it; many with a few each is load. Do so before changing its autoCompactWindow."
           query: 'sum_over_time(host_worker:claude_code_auto_compactions:count1m{host="{{ $labels.host }}",worker="{{ $labels.worker }}"}[1h])'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#claudecompactionloop"
 

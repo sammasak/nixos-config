@@ -2,7 +2,7 @@
 
 ## Context
 
-The pool runner (modules/homelab/exec-pool-runner.nix, pkgs/exec-pool/src/runner_main.rs) claims tasks for its slot
+The pool runner (exec-pool-runner.nix, pkgs/exec-pool/src/runner_main.rs) claims tasks for its slot
 and must start the slot's attempt and reset units, which run as root.
 
 ## Decision

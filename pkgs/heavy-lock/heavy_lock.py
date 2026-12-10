@@ -8,8 +8,7 @@ work-locks.nix) it runs unlocked and says so. The command inherits the locked de
 it and anything it leaves running. HEAVY_LOCK_WAIT_SECONDS tells the command how long it waited for the lock: 0 when
 it was free or absent; left as inherited when an ancestor holds it (a nested call keeps the outer wait, a `flock -o`
 launcher leaves it unset: that wait was not measured here). Under NIXOS_QA_MODE=scheduled it also holds
-scheduled-gate.lock beside it, when there is one, for as long: the pool runner reads it to tell the scheduled gate from
-any other heavy-lock holder and claim on fewer slots while it runs (pkgs/exec-pool/src/runner_main.rs).
+scheduled-gate.lock beside it, when there is one, for as long.
 Usage: heavy-lock COMMAND [ARG...]   HEAVY_LOCK overrides the path (scripts/test-heavy-lock.py)."""
 
 from __future__ import annotations

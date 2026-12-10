@@ -17,7 +17,6 @@ let
     );
   inside = cidr: address: addressInt address / block cidr == network cidr / block cidr;
   hostName = fleet: types.enum (lib.attrNames fleet.hosts);
-  asusPool = lib.optional (import ../../hosts/asus-b460m/exec-pool.nix).homelab.execPool.enable "asus-b460m";
   endpointType =
     fleet:
     types.submodule (
@@ -568,22 +567,16 @@ in
       alertmanager = {
         host = "black-pi";
         port = 9093;
-        # the cluster-watchdog reads /-/ready and the Watchdog alert, acer's and msi's pool slots the alerts (homelab.execPool.monitoring);
-        # Prometheus there arrives on loopback
-        from = [
-          "acer-swift"
-          "lenovo-21CB001PMX"
-          "msi-ms7758"
-        ];
+        # the cluster-watchdog reads /-/ready and the Watchdog alert; Prometheus there arrives on loopback
+        from = [ "lenovo-21CB001PMX" ];
       };
       prometheus = {
         host = "black-pi";
         port = 9090;
-        # acer's alloy-otlp pushes OTLP, its and msi's pool slots query, lenovo's watchdog and harness usage report read; Grafana there is loopback
+        # acer's alloy-otlp pushes OTLP, lenovo's watchdog and harness usage report read; Grafana there is loopback
         from = [
           "acer-swift"
           "lenovo-21CB001PMX"
-          "msi-ms7758"
         ];
       };
       grafana = {
@@ -595,7 +588,7 @@ in
       gateway-api = {
         host = "acer-swift";
         port = 8081;
-        from = [ "lenovo-21CB001PMX" ] ++ asusPool;
+        from = [ "lenovo-21CB001PMX" ];
       };
       gateway-admin = {
         host = "acer-swift";
@@ -610,27 +603,6 @@ in
         host = "acer-swift";
         port = 12346;
         from = [ "black-pi" ];
-      };
-      # the execution pool queue's PostgreSQL, for msi's and lenovo's runners, asus's with its pool on (homelab.execPool.remoteRunners); nothing listens
-      # until that is enabled, and its role logs in only by scram
-      exec-pool-db = {
-        host = "acer-swift";
-        port = 5432;
-        from = [
-          "lenovo-21CB001PMX"
-          "msi-ms7758"
-        ]
-        ++ asusPool;
-      };
-      # acer's GitHub sidecar (modules/workers/default.nix) for msi's and lenovo's pool slots, asus's with its pool on, which hold no GitHub credential
-      github-egress = {
-        host = "acer-swift";
-        port = 4190;
-        from = [
-          "lenovo-21CB001PMX"
-          "msi-ms7758"
-        ]
-        ++ asusPool;
       };
       # Pi on lenovo and acer, and acer's gateway, call it directly
       ollama-msi = {
@@ -675,7 +647,7 @@ in
       {
         inherit (dns) host port proto;
         interface = "ve-+";
-        why = "AdGuard for the DNS host's own nspawn guests: the rule admits every veth `ve-+` on it while any instance runs, pool slot or not. Their resolver is this host's LAN address, which they reach on their veth from 10.233.0.0/16, outside lanCidr (modules/workers/default.nix).";
+        why = "AdGuard for the DNS host's own nspawn guests: the rule admits every veth `ve-+` on it while any instance runs. Their resolver is this host's LAN address, which they reach on their veth from 10.233.0.0/16, outside lanCidr (modules/workers/default.nix).";
       }
       {
         host = "lenovo-21CB001PMX";

@@ -90,8 +90,7 @@ First: the Hosts dashboard's temperature panel; check the Pi's fan and airflow.
 
 Fires: a host's hottest hwmon sensor above 92 °C for 10 minutes, leaving out a sensor whose own critical mark is
 105 °C or more (msi's, which reads about 102 °C through a gate; NodeCpuThrottlingHigh still covers it).
-First: the Hosts dashboard's heat row, temperature beside the running slots; `machinectl list` on the host.
-On acer with pool4 running: goals.md "Hosts and slots" says when to drop pool4.
+First: the Hosts dashboard's heat row, temperature; `machinectl list` on the host.
 
 ## NodeCpuThrottlingHigh
 
@@ -326,7 +325,7 @@ First: on acer, `journalctl -u caddy | grep -i acme` for the renewal's error.
 
 ## Reading an alert from a slot
 
-What an investigation session (the prompt `alert-investigations` writes) may read beyond its evidence, GET only, through
+What an agent session may read beyond its evidence, GET only, through
 the slot's egress proxy (`modules/workers/default.nix` `monitoring`; any other path is refused with 403):
 
 | what | route |
@@ -336,25 +335,10 @@ the slot's egress proxy (`modules/workers/default.nix` `monitoring`; any other p
 | the rules Prometheus loaded, their state and last evaluation | `$PROMETHEUS_URL/api/v1/rules`, and `/api/v1/alerts` |
 | a series | `$PROMETHEUS_URL/api/v1/query` or `query_range` |
 | what Alertmanager holds | `$ALERTMANAGER_URL/api/v2/alerts` |
-| a pool session | `exec-pool status ID` and `exec-pool result ID` are read verbs on the pool host only: no slot has the command, so the report names them under Not checked with the id |
 
 A cause already fixed on main: `git log origin/main` in the checkout (fetch first) and the merged pull requests touching
 the alert's module name it; the report says it is fixed on main, names the pull request and whether the host runs it
 (`homelab_nixos_info`).
-
-## PoolCostPerMergedChangeHigh
-
-Fires: over the last 3 days the pool changes whose pull request merged cost over 8 USD each on average (about twice
-the 25 Nov mean of 3.82 USD), with at least 10 of them, for an hour (Loki's ruler on black-pi). Read from the lines
-`exec-pool-session-report` logs on acer, one per merged change with the cost its turns reported (#806's ledger). Its
-`query` is LogQL, for Grafana's Explore.
-First: `exec-pool sessions --merged --limit 20` on acer: the costliest changes, their turns and where their time went;
-then the "Merged changes per day" table in the Agent harnesses dashboard, by agent and model.
-Do not: read the day's cost from `increase()` over `exec_pool_session_cost_usd_total` over a range before acer's
-deploy of #806's fix: that counter's float sum dropped by its last bit and every drop read as a reset.
-The deploy itself can drop each series once in its last bit (the exact sum replacing the float one), so leave out
-the day after it too.
-One-shot tasks report no cost: the alert and the table divide by the changes that reported one.
 
 ## LLMGatewayDown
 

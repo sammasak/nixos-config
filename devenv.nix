@@ -280,7 +280,7 @@ let
         # after the comparison: recorded kinds that differ leave the fail record alone
         [ -z "$cached" ] \
           || ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check=flake-output-kinds owner="$me" seconds=0 result=cached head="''${NIXOS_QA_HEAD:-}"
-        # flake show omits legacyPackages' contents: pkgsDir's entries are evaluated here, built only by pool-merge-check
+        # flake show omits legacyPackages' contents: pkgsDir's entries are evaluated here
         cur=legacyPackages
         t=$SECONDS
         nix eval --no-write-lock-file .#legacyPackages \
@@ -633,33 +633,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-native-otel-fish.py "$nixpkgs_source"
       '';
 
-  coordinatorWiringTest =
-    gate "coordinator-wiring-test"
-      (with pkgs; [
-        nix
-        python3
-        yq-go
-        fish
-        bash
-        git
-        libfaketime
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-coordinator-wiring.py
-      '';
-
-  # the report timers' job without Nix: the fortnight rule on a pinned date, devenv stubbed
-  coordinatorReportTest =
-    gate "coordinator-report-test"
-      (with pkgs; [
-        python3
-        bash
-        coreutils
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-coordinator-report.py
-      '';
-
   workerPermissionsTest =
     gate "worker-permissions-test"
       (with pkgs; [
@@ -792,11 +765,6 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-fleet-contract.py
       '';
-
-  # pkgs/exec-pool's derivation is its test: cargo test (PostgreSQL fixtures included), clippy and rustfmt run in the build
-  execPoolTest = gate "exec-pool-test" [ pkgs.nix ] ''
-    nix build --no-link -L .#exec-pool
-  '';
 
   # In nixos:qa's tests (about 110 s on asus, its on-demand gate-step record, 18 Nov) and on demand. Not named test-*:
   # a docs-only push that edits a host table it reads would run it, and docs-only pushes run on lenovo, which it refuses.
@@ -1019,18 +987,6 @@ let
         ${pkgs.python3}/bin/python -I scripts/test-llm-bench.py
       '';
 
-  # #807's task gate on fixtures: one good and the bad results; no Nix, no model, no pool
-  localLaneTest =
-    gate "local-lane-test"
-      (with pkgs; [
-        python3
-        git
-        coreutils
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-local-lane.py
-      '';
-
   powerRolesTest =
     gate "power-roles-test"
       (with pkgs; [
@@ -1124,18 +1080,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-lenovo-build-bounds.py
       '';
 
-  # the generated devenv.local.nix against the pinned skills input and its fake gh: approved accepted under the
-  # delegation, refused with it off; devenv itself comes from the system profile, as on the coordinator host
-  delegationTest =
-    gate "delegation-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        PATH="$PATH:/run/current-system/sw/bin" ${pkgs.python3}/bin/python scripts/test-coordinator-delegation.py
-      '';
-
   drvParityTest =
     gate "drv-parity-test"
       (with pkgs; [
@@ -1168,7 +1112,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-gate-steps.py
         ${pkgs.python3}/bin/python scripts/test-heavy-lock.py ${lib.getExe heavyLock}
         ${pkgs.python3}/bin/python scripts/test-deferred-checks.py
-        ${pkgs.python3}/bin/python scripts/test-pool-merge-check.py
         ${pkgs.python3}/bin/python scripts/test-check-tuning.py
       '';
 
@@ -1311,11 +1254,11 @@ let
         trap 'rm -f "$out"' EXIT
         GC_FREE_SPACE_DIVISOR=16 ${lib.getExe flakeShow} >"$out" || {
           rc=$?
-          [ "$rc" -ne 137 ] || echo "nixos-push-eval: a nix flake show was killed (SIGKILL) $SECONDS s into the push eval; in a pool slot that is the OOM killer at environments.slice, which all slots share, and its largest process took 3.65 GiB on 2 Dec: push again when the other slots are idle" >&2
+          [ "$rc" -ne 137 ] || echo "nixos-push-eval: a nix flake show was killed (SIGKILL) $SECONDS s into the push eval (the OOM killer; its largest process took 3.65 GiB on 2 Dec): push again when the host is idle" >&2
           exit "$rc"
         }
         kinds=$(jq -c 'keys' "$out")
-        # a pass on a clean tree is recorded for it: the next push, pool-merge-check or flake check of it skips this
+        # a pass on a clean tree is recorded for it: the next push or flake check of it skips this
         [ -z "$began" ] || ${lib.getExe evalRecord} put "$began" --flake-kinds "$kinds" || true
       '';
   # scripts/eval_record.py as built at devenv entry, under the nix the gates evaluate with (its version keys a record)
@@ -1403,7 +1346,6 @@ let
     nativeOtelRelayTest
     nativeOtelFishTest
     claudeSettingsTest
-    coordinatorReportTest
     bulkReaderTest
     harnessTelemetryTest
     ollamaPullPinnedTest
@@ -1411,18 +1353,15 @@ let
     ollamaCreatedTest
     piSdImageTest
     llmBenchTest
-    localLaneTest
     powerRolesTest
     rgbOffTest
     knownHostsTest
     powerScheduleTest
     readabilityTest
     buildBoundsTest
-    delegationTest
     journalCollectorTest
     fleetEndpointsTest
     fleetContractTest
-    execPoolTest
     seventhHostTest
     caddyEdgeTest
     typedInterfacesTest
@@ -1451,7 +1390,6 @@ let
   ];
   sideBySide = [
     flakeCheck
-    coordinatorWiringTest
     workerPermissionsTest
     workersEvalTest
     alloyOtlpTest
@@ -1657,7 +1595,7 @@ let
   # Checks the PUSHED commit in a throwaway worktree, so neither unstaged edits nor a different checked-out branch can
   # make it pass. prek runs it for the first ref that brings new commits only (the shim refuses a push that brings them
   # to two refs). It runs the lints, the format check and secrets-verify, with no evaluation, build or work lock, and
-  # owes the full gate: result=owed is never a pass. The push eval is nixos:push-eval, run once per head by the check lane.
+  # owes the full gate: result=owed is never a pass. The push eval is nixos:push-eval.
   qaPush =
     gate "nixos-qa-push"
       (with pkgs; [
@@ -1970,16 +1908,10 @@ in
       task "black-pi and naked-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits; naked-pi with it off fails" piSdImageTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): #492's G1 bench and the capacity run against the fake Ollama, the G1 import and rule, quantile floors, the MSI import, no prompt in an aggregate" llmBenchTest;
-    "nixos:local-lane-test" =
-      task "The local-model lane's task gate (#807): a good result passes; a weakened check, a file out of scope, a check still failing, a long diff and a reviewer's refusal fail" localLaneTest;
     "nixos:power-roles-test" =
       task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
     "nixos:rgb-off-test" =
       task "asus's rgb-off unit: every device OpenRGB 1.0 detects there set to black in a mode it has, a missing device or a refused mode logged per device" rgbOffTest;
-    "nixos:coordinator-test" =
-      task "Coordinator adapters on lenovo only; Codex agent via config_file, no model pin" coordinatorWiringTest;
-    "nixos:coordinator-report-test" =
-      task "The coordinator-report job: an even ISO week renders the two weeklies before it, an odd week exits 0 without devenv" coordinatorReportTest;
     "nixos:worker-permissions-test" =
       task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
@@ -1998,14 +1930,12 @@ in
       task "The fleet's night from the fleet facts: lenovo wakes each window host, each powers itself off, the quiet hosts throttle from the clock (decision tested over the edges and midnight), the seeded breaks fail" powerScheduleTest;
     "nixos:readability-test" =
       task "Docs state the hosts.nix fleet size and README lists every host; every sam.*/homelab.* option leaf has a description (fleet.nix's owed); seeded breaks fail" readabilityTest;
-    "nixos:delegation-test" =
-      task "lenovo's generated devenv.local.nix delegates approval to an interactive Coordinator (real devenv, fake gh)" delegationTest;
     "nixos:build-bounds-test" =
       task "nix-daemon builds are bounded (cores, jobs, MemoryHigh/Max) on lenovo and the environment hosts; lenovo's user slice has a ceiling" buildBoundsTest;
     "nixos:qa-push-test" =
-      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation runs per head through the check lane, not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner; pool-merge-check picks its checks from the changed paths" qaPushTest;
+      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
-      task "The push's one evaluation (nix flake show, IFD off), as the check lane runs it for a push from a pool slot: its gate record is what the merge step reads" pushEval;
+      task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
     "nixos:drv-parity-test" =
       task "drv-parity on a fixture flake (real nix): a one-host change names that host alone and exits 1; one tree evaluates once; heavy, then light, an ancestor's heavy hold counts; TERM, HUP and INT clean up; a host failing on both sides counts once; no toplevel built, the lock as committed" drvParityTest;
     "nixos:journal-collector-test" =
@@ -2014,8 +1944,6 @@ in
       task "Every paging unit pages sam.fleet.pageUrl, also without runtime-host's sam.workers.ntfyUrl; an empty URL, ntfy off its fleet host and a redefined fleet fact fail" fleetEndpointsTest;
     "nixos:fleet-contract-test" =
       task "No file but fleet.nix names the ntfy or Loki port; every host's firewall admits each sam.fleet listener from its callers alone and opens nothing else, no service the probe reads binds off its listener's port; lenovo's machines and jump hosts are hosts.nix's runtime hosts (seeded: an open port, an upstream openFirewall, a stray rule, a trusted interface, a host removed)" fleetContractTest;
-    "nixos:exec-pool-test" =
-      task "pkgs/exec-pool, the execution pool contract (#649) and queue (#651): versioned records reject an unknown schema, capability, path or field; the state machine rejects a stale epoch and an illegal transition, reconciles an expired lease and bounds retries; against throwaway PostgreSQL clusters, two claimers get one lease, the database refuses a stale write (seeded: the fence dropped), an expired running attempt waits for an operator, and an outage is reported; the exec-pool-queue CLI logs one JSON line per state change and its metrics carry no id and read absent, not zero, without the database; clippy and rustfmt clean" execPoolTest;
     "nixos:seventh-host-test" =
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =

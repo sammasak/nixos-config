@@ -16,21 +16,7 @@ let
   hm = c: c.home-manager.users.lukas;
   failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
-  localNix = (hm lenovo).home.file."claude-code-skills/devenv.local.nix".text or null;
   skills = flake.inputs.skills.outPath;
-  wakeup = lib.findFirst (p: (p.name or "") == "coordinator-wakeup") null (hm lenovo).home.packages;
-  report = lib.findFirst (p: (p.name or "") == "coordinator-report") null (hm lenovo).home.packages;
-  actOf = c: lib.findFirst (p: (p.name or "") == "coordinator-act") null (hm c).home.packages;
-  decision = "https://github.com/sammasak/nixos-config/issues/1227#issuecomment-1";
-  lenovoDeploy = extend "lenovo" [
-    {
-      sam.herdr.coordinatorWakeup = {
-        mayDeploy = true;
-        deployDecision = decision;
-      };
-    }
-  ];
-
   claudeOf = c: {
     inherit (hm c) home-files;
     settings = (hm c).programs.claude-code.settings;
@@ -149,57 +135,6 @@ let
 
     claude-settings = { inherit (claudeOf lenovo) home-files package; };
 
-    coordinator-wiring = {
-      inherit skills;
-      files = lib.mapAttrs (_: c: builtins.attrNames (hm c).home.file) {
-        lenovo = lenovo;
-        acer-swift = acer;
-      };
-      local =
-        if localNix == null then
-          null
-        else
-          import (builtins.toFile "devenv.local.nix" (builtins.unsafeDiscardStringContext localNix));
-      codex = lib.mapAttrs (_: c: (hm c).home.file.".codex/config.toml".text or null) {
-        lenovo = lenovo;
-        acer-swift = acer;
-      };
-      timers = lib.mapAttrs (_: c: (hm c).systemd.user.timers) {
-        lenovo = lenovo;
-        acer-swift = acer;
-      };
-      # each host's fleet Bash hooks before a tool call, in order
-      bashHooks =
-        lib.mapAttrs
-          (
-            _: c:
-            lib.concatMap (e: map (h: h.command) e.hooks) (
-              builtins.filter (e: (e.matcher or "") == "Bash")
-                (hm c).programs.claude-code.settings.hooks.PreToolUse
-            )
-          )
-          {
-            lenovo = lenovo;
-            acer-swift = acer;
-          };
-      inherit (lenovo.sam.fleet) deployer;
-      services = (hm lenovo).systemd.user.services;
-      wakeup = wakeup.outPath or null;
-      script = wakeup.text or null;
-      report = report.outPath or null;
-      reportScript = report.text or null;
-      failing = {
-        lenovo = failing lenovo;
-        acerWakeup = failing (extend "acer-swift" [ { sam.herdr.coordinatorWakeup.enable = true; } ]);
-        mayDeployAlone = failing (extend "lenovo" [ { sam.herdr.coordinatorWakeup.mayDeploy = true; } ]);
-        lenovoDeploy = failing lenovoDeploy;
-        badPane = failing (extend "lenovo" [ { sam.herdr.coordinatorWakeup.panes = [ "nohost" ]; } ]);
-      };
-      actOff = (actOf lenovo).outPath or null;
-      actOn = (actOf lenovoDeploy).outPath or null;
-      inherit decision;
-    };
-
     daily-deploy =
       let
         unit = c: {
@@ -240,11 +175,6 @@ let
           ]).containers.probe.config;
       lenovo = claudeOf lenovo // {
         inherit (lenovo.sam.herdr) trustedDirs;
-        wakeup = (hm lenovo).systemd.user.services.coordinator-wakeup.Service.ExecStart or null;
-        # the file the unit runs; toString, since ExecStart may be a list
-        wakeupScript = toString (
-          (hm lenovo).systemd.user.services.coordinator-wakeup.Service.ExecStart or ""
-        );
       };
       msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
       # what every environment's Claude starts as (modules/workers/core.nix's agents default), evaluated on acer
@@ -327,11 +257,6 @@ let
           extend "lenovo" [ ({ lib, ... }: { sam.memory.floors."adguardhome.service" = lib.mkForce "1G"; }) ]
         );
       };
-    };
-
-    delegation = {
-      inherit skills;
-      local = localNix;
     };
 
     bulk-reader = import ./bulk-reader-probe.nix hosts // {
@@ -1227,7 +1152,6 @@ let
           loki = blackPi.services.loki.configuration.server.http_listen_port;
           ollama-msi = msi.services.ollama.port;
           ollama-asus = hosts.asus-b460m.config.services.ollama.port;
-          exec-pool-db = acer.services.postgresql.settings.port;
           alloy-http = acer.homelab.alloy.port;
         }
         // lib.mapAttrs' (

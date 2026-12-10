@@ -16,7 +16,7 @@ What it does:
   - Hosts are each ref's nixosConfigurations names, the aarch64 Pis included (a drvPath evaluates on x86).
   - Each ref is evaluated in a throwaway worktree at its commit, with its flake.lock as committed. Uncommitted edits
     and untracked .nix files are never seen; with HEAD among the refs, they are warned about.
-  - One nix process per host, under the heavy-work lock and then the light one, as pool_merge_check.py evaluates;
+  - One nix process per host, under the heavy-work lock and then the light one, as the gate evaluates;
     listing a tree's hosts takes the light lock alone. A lock another process holds is named before the wait, and
     one this process or an ancestor holds (`flock -o`, heavy-lock, NIXOS_QA_LOCKED) is not taken again.
   - A drvPath this user's eval record (eval_record.py) holds for the tree is not evaluated again; each one evaluated
@@ -42,16 +42,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import eval_record
-import pool_merge_check as pmc
 
-sys.path.insert(0, str(pmc.ROOT / "pkgs/heavy-lock"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "pkgs/heavy-lock"))
 import heavy_lock
 
-LOCK = pmc.LOCK
-LIGHT = pmc.LIGHT
-# pool-merge-check's evaluation, with the committed lock only. Import-from-derivation stays on, so any IFD is built or
+LOCK, LIGHT = map(pathlib.Path, ("/run/work-locks/heavy-work.lock", "/run/work-locks/light-work.lock"))
+# the evaluation, with the committed lock only. Import-from-derivation stays on, so any IFD is built or
 # substituted during evaluation: the Stylix hosts import base16-schemes through one, and fail to evaluate without it
-EVAL = [*pmc.EVAL, "--no-update-lock-file"]
+EVAL = ["env", "WORK_LOCKS_HELD=1", "nix", "eval", "--raw", "--no-update-lock-file"]
 
 
 class Refused(Exception):
@@ -123,11 +121,13 @@ def announce(lock: pathlib.Path) -> None:
 
 @contextlib.contextmanager
 def locks(heavy: bool, waits: list[float]) -> Iterator[None]:
-    """Heavy (unless an ancestor holds it), then light, as pool_merge_check.run takes them; each holder named first."""
     with contextlib.ExitStack() as held:
         for lock in (LOCK, LIGHT) if heavy else (LIGHT,):
             announce(lock)
-            held.enter_context(pmc.held(lock, waits))
+            held.callback(os.close, fd := os.open(lock, os.O_RDONLY))
+            start = time.monotonic()
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            waits.append(time.monotonic() - start)
         yield
 
 

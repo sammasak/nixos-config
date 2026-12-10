@@ -1,5 +1,4 @@
-# Each pkgs/<dir> as the derivation the fleet builds from it, keyed by the dir's name, so `just pool-merge-check` can
-# build what a branch's changed files are part of. legacyPackages: neither `nix flake check` nor `nix flake show`
+# Each pkgs/<dir> as the derivation the fleet builds from it, keyed by the dir's name. legacyPackages: neither `nix flake check` nor `nix flake show`
 # walks it; the gate's nixos-flake-check step evaluates each entry's drvPath, builds none.
 { lib, ... }:
 {
@@ -10,9 +9,7 @@
       # a dir its own flake package or overlay entry builds, with the inputs it is called with there
       # llm-bench is a package on x86_64-linux alone: a plain inherit failed aarch64's evaluation
       built =
-        lib.getAttrs (lib.intersectLists [ "exec-pool" "llm-bench" ] (
-          lib.attrNames self'.packages
-        )) self'.packages
+        lib.getAttrs (lib.intersectLists [ "llm-bench" ] (lib.attrNames self'.packages)) self'.packages
         // {
           inherit (pkgs) factum;
           llm-gateway = pkgs.llmGateway;

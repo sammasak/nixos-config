@@ -23,14 +23,7 @@ let
     "{{ if gt (len .Alerts) 4 }}\n  … {{ len .Alerts }} in all{{ end }}"
     "{{ with .CommonAnnotations.query }}\nQuery: "
     ''{{ printf "%.600s" . }}{{ end }}''
-    investigation
   ];
-  investigated = lib.importJSON ../alert-investigations.json;
-  investigation = lib.optionalString (investigated != [ ]) (
-    ''{{ if match "^(${lib.concatStringsSep "|" investigated})$$" .CommonLabels.alertname }}''
-    + "\nInvestigation: https://github.com/${config.sam.userConfig.git.userName}/nixos-config/issues"
-    + "?q=is%3Aissue+label%3Aalert-investigation+%22Alert%3A+{{ .CommonLabels.alertname }}%22{{ end }}"
-  );
   quiet = (lib.importJSON ./shipping-policy.json).notify;
   clock =
     h:

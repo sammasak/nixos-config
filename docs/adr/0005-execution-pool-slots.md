@@ -2,7 +2,7 @@
 
 ## Context
 
-The execution pool (homelab.execPool, docs/records/execution-pool-contract.md) runs task text in slots that share
+The execution pool (homelab.execPool, execution-pool-contract.md) runs task text in slots that share
 one environments.slice and the host's heavy and light work locks.
 
 ## Decision
@@ -16,7 +16,7 @@ one environments.slice and the host's heavy and light work locks.
 - Evaluations take the light lane; compiles and programs that may need more take heavy (pool-merge-check: heavy, then
   light). A caller holding its locks sets WORK_LOCKS_HELD=1. A heavy program in a light slot is refused at once with
   exit 77. A slot waits at most 900 s for the light lock, else fails its turn with rc 75; it does not wait on the
-  scheduled gate's scheduled-gate.lock (scripts/test-pool-merge-check.py). nix build's lane evaluates under the
+  scheduled gate's scheduled-gate.lock (test-pool-merge-check.py). nix build's lane evaluates under the
   lock and builds outside it, in the forms it parses; any other form runs whole and unlocked. nix-build is the one
   exception to "compiles take heavy": it runs wholly under the light lock, its build included. Splitting it meant
   re-parsing its argument grammar, and a flag the parser missed went to the wrong half (#1076). `nix-build --dry-run`

@@ -3,8 +3,7 @@ world file, platform-record and nixwork_run.py are committed stubs. It deploys o
 no green gate required, in the configured order; nothing when the scheduled gate failed on exactly that head (an
 unreadable, empty, older or passing record does not block); skips a
 host already on that head's system, one that does not answer ssh and, past the cutoff, the hosts with a power window;
-stops at the first failed or rolled-back deploy and at the first failed check after one (failed units,
-exec-pool-migrate, the slot probe's second run after the activation, not its first); records verified or
+stops at the first failed or rolled-back deploy and at the first failed check after one (failed units); records verified or
 verify-failed through platform-record's deploy kind; never passes DEPLOY_UNGATED on; refuses lenovo in its order;
 runs `just prebuild` right before the deploy of a host in `prebuild`, capped apart from the deploy's bound and msi's
 power-off, skips it at once when msi is down or about to power off, and deploys the host whether it passed or not.
@@ -27,7 +26,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROG = ROOT / "pkgs/daily-deploy/daily_deploy.py"
 ORDER = ["acer-swift", "msi-ms7758", "asus-b460m", "black-pi"]
 ZONE = "Europe/Stockholm"
-TARGET_NOW = 1_800_000_000
 
 SSH_STUB = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -47,22 +45,8 @@ elif cmd == "true":
     pass
 elif cmd == "readlink -f /run/current-system":
     print(world["running"].get(target, "/nix/store/old-system"))
-elif cmd == "stat -c %Y /run/current-system":
-    print(world["targetNow"])
 elif cmd.startswith("systemctl --failed"):
     print(world["failed"].get(target, ""), end="")
-elif "exec-pool-migrate.service" in cmd:
-    print(world["migrate"].get(target, "LoadState=not-found\nActiveState=inactive\nResult=success"))
-elif "exec-pool-slot-probe.service" in cmd:
-    runs = world["probe"].get(target, [])
-    n_file = t / f"probe-{target}"
-    n = int(n_file.read_text()) if n_file.exists() else 0
-    n_file.write_text(str(n + 1))
-    r = runs[min(n, len(runs) - 1)] if runs else {"inv": "", "start": 0, "exit": 0, "state": "inactive", "result": "success"}
-    print(f"InvocationID={r['inv']}\nExecMainStartTimestamp=@{r['start']}\nExecMainExitTimestamp="
-          + (f"@{r['exit']}" if r["exit"] else "") + f"\nActiveState={r['state']}\nResult={r.get('result', 'success')}")
-elif cmd.startswith("cat /run/node-exporter-textfile/"):
-    print(world["textfile"].get(target, 'exec_pool_slot_probe_ok{slot="pool1",check="dns"} 1'))
 else:
     sys.exit(99)
 '''
@@ -106,15 +90,6 @@ def at(hhmm):
     return datetime(2026, 12, 9, h, m, tzinfo=ZoneInfo(ZONE)).timestamp()
 
 
-def probe_runs(e, n_after=2):
-    runs = [{"inv": "old", "start": e - 200, "exit": e - 190, "state": "inactive"}]
-    for i in range(n_after):
-        s = e + 5 + 300 * i
-        runs += [{"inv": f"r{i}", "start": s, "exit": 0, "state": "active"},
-                 {"inv": f"r{i}", "start": s, "exit": s + 3, "state": "inactive", "result": "success"}]
-    return runs
-
-
 with tempfile.TemporaryDirectory() as tmp:
     t = pathlib.Path(tmp)
     bin_dir, origin, work = t / "bin", t / "origin.git", t / "work"
@@ -150,21 +125,17 @@ with tempfile.TemporaryDirectory() as tmp:
     config = {"repo": str(origin), "state": str(state), "gateHost": "acer-swift",
               "gateState": "/var/lib/scheduled-gate/state.json", "order": ORDER, "never": ["lenovo"],
               "timezone": ZONE, "cutoff": "20:30", "windowed": {"msi-ms7758": "21:00", "asus-b460m": "21:00"},
-              "checks": {"acer-swift": {"migrate": "required", "probe": "required"},
-                         "msi-ms7758": {"migrate": "if-present", "probe": "required"}},
-              "prebuild": ["black-pi"], "prebuilder": "msi-ms7758", "prebuildTimeout": 300, "deployTimeout": 600, "probeWait": 3, "probeInterval": 0}
+              "prebuild": ["black-pi"], "prebuilder": "msi-ms7758", "prebuildTimeout": 300, "deployTimeout": 600}
     gate_pass = json.dumps({"head": green, "result": "pass", "green": green})
-    migrated = "LoadState=loaded\nActiveState=active\nResult=success"
 
     def world(**over):
-        w = {"gate": gate_pass, "down": [], "running": {}, "targetNow": TARGET_NOW, "failed": {}, "deferredRc": 0,
-             "migrate": {"acer-swift": migrated}, "deploy": {}, "prebuild": {}, "textfile": {},
-             "probe": {"acer-swift": probe_runs(TARGET_NOW), "msi-ms7758": probe_runs(TARGET_NOW)}}
+        w = {"gate": gate_pass, "down": [], "running": {}, "failed": {}, "deferredRc": 0,
+             "deploy": {}, "prebuild": {}}
         w.update(over)
         return w
 
     def go(w, now="14:00", cfg=None, extra_env=None):
-        for f in ("calls", "records", "deferred-called", *(p.name for p in t.glob("probe-*"))):
+        for f in ("calls", "records", "deferred-called"):
             (t / f).unlink(missing_ok=True)
         (t / "world.json").write_text(json.dumps(w))
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t),
@@ -201,14 +172,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check(len(records) == 4 and all("result=verified" in ln and f"sha={newer[:7]}" in ln for ln in records)
           and all(ln.startswith("deploy node=") for ln in records),
           f"each host's checks after its deploy are recorded as a platform deploy record, result=verified ({records})")
-    probe_calls = [c for c in calls if c[0] == "ssh" and "exec-pool-slot-probe.service" in c[2]]
-    check({c[1] for c in probe_calls} == {"acer-swift", "msi-ms7758"}
-          and any(c[1] == "acer-swift" and "exec-pool-migrate.service" in c[2] for c in calls),
-          "the slot probe is read on acer and msi only, exec-pool-migrate on acer")
-    check(any(c[1] == "msi-ms7758" and "exec-pool-migrate.service" in c[2] for c in calls)
-          and any("node=msi-ms7758 result=verified" in ln for ln in records),
-          "msi, a runner without exec-pool-migrate, is looked at and passes: the unit is checked only where present")
-
     justs = [(c[4], c[1]) for c in calls if c[0] == "just"]
     check(justs == [("deploy", h) for h in ORDER[:-1]] + [("prebuild", "black-pi"), ("deploy", "black-pi")]
           and not any(c[3] for c in calls if c[0] == "just") and "black-pi: its closure is prebuilt" in r.stderr,
@@ -255,30 +218,9 @@ with tempfile.TemporaryDirectory() as tmp:
           and any(c[0] == "just" and c[4] == "prebuild" for c in calls),
           f"msi not in the run's order is probed with ssh before the prebuild ({[c for c in calls if c[1] == 'msi-ms7758']})")
 
-    one_run = world(probe={"acer-swift": probe_runs(TARGET_NOW, 1), "msi-ms7758": probe_runs(TARGET_NOW)})
-    r, calls, records, deploys = go(one_run)
-    check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and "result=verify-failed" in records[0]
-          and "no second slot probe run" in r.stderr,
-          f"the first probe run after the activation is not enough: without a second, verify fails and the run stops "
-          f"({deploys}, {records}; {r.stderr.strip()[-200:]})")
-    bad = probe_runs(TARGET_NOW)
-    bad[-1]["result"] = "exit-code"
-    r, calls, records, deploys = go(world(probe={"acer-swift": bad}))
-    check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and "ended exit-code" in r.stderr,
-          f"a failed second probe run fails verify ({r.stderr.strip()[-200:]})")
-    r, calls, records, deploys = go(world(textfile={"acer-swift": 'exec_pool_slot_probe_ok{slot="pool2",check="dns"} 0'}))
-    check(r.returncode == 1 and "slot probe checks down" in r.stderr and "pool2" in r.stderr,
-          f"a probe check that is down fails verify ({r.stderr.strip()[-200:]})")
     r, calls, records, deploys = go(world(failed={"acer-swift": "foo.service loaded failed failed Foo\n"}))
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and "failed_units=1" in records[0]
           and "foo.service" in r.stderr, f"a failed unit after the deploy stops the run ({records})")
-    r, calls, records, deploys = go(world(migrate={"acer-swift": "LoadState=loaded\nActiveState=failed\nResult=exit-code"}))
-    check(r.returncode == 1 and "exec-pool-migrate.service is failed/exit-code" in r.stderr,
-          f"a failed exec-pool-migrate on acer stops the run ({r.stderr.strip()[-200:]})")
-    r, calls, records, deploys = go(world(migrate={}))
-    check(r.returncode == 1 and "exec-pool-migrate.service is not loaded" in r.stderr,
-          "exec-pool-migrate missing on acer, where it is required, fails verify")
-
     r, calls, records, deploys = go(world(deploy={"msi-ms7758": {"rc": 1, "text": "deploy failed"}}))
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift", "msi-ms7758"],
           f"a failed deploy stops the run: asus and black-pi are not deployed ({deploys})")
@@ -341,24 +283,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check(r.returncode == 1 and not alive and "was killed" in r.stderr and "nixwork-*" in r.stderr,
           f"a group member that ignores SIGTERM is killed after stopWait and the run names the unit to look for "
           f"(alive {alive}; {r.stderr.strip()[-200:]})")
-    skipped = [{"inv": "old", "start": TARGET_NOW - 200, "exit": TARGET_NOW - 190, "state": "inactive"},
-               {"inv": "r0", "start": TARGET_NOW + 5, "exit": TARGET_NOW + 8, "state": "inactive"},
-               {"inv": "r1", "start": TARGET_NOW + 305, "exit": TARGET_NOW + 308, "state": "inactive"}]
-    r, calls, records, deploys = go(world(probe={"acer-swift": skipped, "msi-ms7758": skipped}))
-    check(r.returncode == 0 and len(records) == 4,
-          f"runs that start and end between two polls still count: the second is the inactive unit's last ({records})")
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("daily_deploy", PROG)
-    dd = importlib.util.module_from_spec(spec)
-    sys.modules["daily_deploy"] = dd
-    spec.loader.exec_module(dd)
-    (t / "world.json").write_text(json.dumps(world(probe={})))
-    os.environ.update({"PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t)})
-    wrong, _, skipped = dd.verify(dd.load_config(json.dumps({**config, "probeWait": 600})), "msi-ms7758",
-                                  "msi-ms7758", TARGET_NOW, at("20:59"))
-    check(not wrong and "powers off at 21:00 before a second slot probe run" in (skipped or ""),
-          f"the probe wait never runs past msi's power-off: at 20:59 it is skipped, not failed ({wrong}, {skipped})")
-
     r, calls, records, deploys = go(world(), cfg={**config, "order": ["acer-swift", "lenovo"]})
     check(r.returncode == 1 and not calls and "never deployed" in r.stderr,
           f"lenovo in the order is refused before anything runs ({r.stderr.strip()[-200:]})")

@@ -57,56 +57,6 @@ fails before the host's services do. msi powers off at 21:00
 (Mon-Fri window); its environments come back at its next boot.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
-## Execution pool
-
-`homelab.execPool` (`modules/homelab/exec-pool-options.nix`, slots in `modules/workers/execution-pool.nix`; on acer-swift four (the last, `pool4`, light; `light.reservedFor` would keep it to tasks requiring that one capability), on msi-ms7758 four, no named worker beside them; on asus-b460m two: `pool1` offering only `pi` (#1210), their count at most Paddock's batch, and the light `pool2` offering only `claude`, reserved for `--requires paddock` (#1215), both off in the gaming boot with Paddock, asserted in its `configuration.nix`, which also refuses non-root outbound traffic from the gaming boot to acer's gateway-api, exec-pool-db and github-egress ports (#1313); asus is a recipient of `secrets/homelab/exec-pool-runner.yaml` and of its own `pi-lane` key file, never of `secrets/claude/llm-gateway.yaml`, which holds the Pi key (`docs/pi.md`); before a `grub-reboot` into gaming, `exec-pool-drain on` and `exec-pool-drain wait`, as only the scheduled poweroff drains) declares reusable slots for the
-pool's tasks (`docs/records/execution-pool-contract.md`): `pool1` .. `pool<slots>`, each an instance with
-`agent = "none"` and no prompt, so a slot has the named instances' pool ceiling, reserves, `rootInGuest`, reset and
-retire. Changing `slots` is a reviewed deploy; a task is released with `dev-env-reset@<slot>`, which switches nothing.
-
-| Option | Default | Effect |
-|--------|---------|--------|
-| `enable` | `false` | off, nothing moves (pinned by `scripts/test-workers-eval.py`) |
-| `slots` | `0` | how many slots (unsigned) |
-| `memory.reserved`, `cpu.reserved` | `"2G"`, `2` | each slot's, as an instance's |
-| `credentials` | `[ ]` | which host credentials a slot may hold; never `id_ed25519` (asserted) |
-| `github.repos` | sammasak's repositories tasks hand back to, and nixos-config's private inputs | each slot's `egress.github.repos`: git and gh to these repositories through the host's GitHub proxy, no credential in the slot; a host in `sam.fleet.listeners.github-egress`'s `from` (msi, lenovo, and asus once its pool is on) forwards to that listener's host (acer), which applies its own list ([execution-pool-credentials.md](records/execution-pool-credentials.md)) |
-| `agents` | `[ ]` | agents a task may run in a slot (`claude`): each slot's `headlessAgents`, the egress route a named worker of that agent has (the anthropic proxy, no credential in the guest), while its `agent` stays `none` and no session starts |
-| `slot.privateUsers` | `false` | each slot's `rootInGuest` without its sudo: its own 65536 uids, so guest root is an unprivileged host uid, with its own sshd key. A slot whose home was made in the other block resets it at its next start instead of refusing (`dev-env-fresh-on-toggle`), so flipping it is one deploy: the slots' binds move, so the switch restarts each slot (a deploy drains the pool first) rather than reloading it. The store and nix db are bound id-mapped, which needs a store on a filesystem that takes idmapped mounts (ext4, btrfs, erofs; not 9p or overlayfs). On on msi-ms7758 (`hosts/msi-ms7758/exec-pool.nix`) and acer-swift; `nix build .#checks.x86_64-linux.execution-pool-vm` boots it |
-
-Evaluation fails when a slot's name is also declared in `services.devEnvironments.instances` or `retired`, or when the slots and
-the named instances reserve more than `pool.memory`. `worker-pool-inventory` prints one JSON line per slot from its
-units: `slot`, `state`, `sub`, `closure`, `memory.min`/`.low`, `cpu.weight`, `slice`. `nix build .#checks.x86_64-linux.execution-pool-vm`
-(msi) boots two slots beside a named instance, reuses one across a reset and restarts it alone.
-
-Every slot has `ownNixCache` (an instance option, off for named workers, always on under `rootInGuest`): its own Nix
-fetcher and tarball cache under its state dir instead of the host's shared `.nix-cache`, so no task reads an entry an
-earlier one planted; every reset empties it, so a turn's first `devenv shell` fetches its inputs again (about 25 s).
-
-Every slot has `sessionDock` (an instance option, off for named workers): `/session` is bound read-write from
-`<stateDir>/.sessions/dock/<slot>`, root's 0755 under `.sessions/dock` (0755) and `.sessions` (0711). The exec helper
-makes a session turn's home and checkout afresh there and removes them at the park once its work is on the remote
-(`docs/records/execution-pool-contract.md`, Session state); reset, retire, the trash sweep and records never touch
-`.sessions`, and gcroots only reads it. A turn's TMPDIR under the slot home's `~/attempts` is scratch, never session
-state: the reset trashes it unchecked, so work an agent leaves there is not kept. Under `slot.privateUsers` the dock's
-`home` and `work` take the slot home's mapped owner, as the runner makes them with the slot home's uid and gid.
-
-A slot's user is in no group but its own and has no sudo (named instances keep the fleet's groups). What a slot binds
-from its host is pinned per slot by `scripts/test-workers-eval.py` (`check_slot_reach`): its home, caches and dock,
-its egress sockets, the lock lanes, an sshd host key (the environments' shared one, or with `slot.privateUsers` its
-own, readable by guest root alone) and the host user's public key, beside the stock store, nix db, daemon socket and per-container profiles and roots; no secret,
-token or private key of the host user, and its container unit loads no credential.
-
-What still runs as host root for a slot under `slot.privateUsers` (nothing inside it does: its root, its setuid
-wrappers and its user are uids of its own block): systemd-nspawn's supervisor and the container unit's start steps
-(the id check and `dev-env-fresh-on-toggle`); `dev-env-reset@`, which renames and deletes the slot's guest-owned home
-(`mv -T --no-copy`, `rm --one-file-system`); the runner's helper `exec-pool-exec@`, which makes and clears the dock,
-writes files into the slot home and dock (new file, then rename, no link followed) and starts the task in the guest
-through `systemd-run -M` as the guest user; the nix-daemon, which serves the slot's requests and runs its builds as
-`nixbld` users in its sandbox; and `nixos-container run`, the reload's way in, which enters the slot's user namespace
-and so acts as its guest root. Without `slot.privateUsers` the guest's root and its setuid wrappers (su, mount,
-newuidmap, passwd) are host root's as well.
-
 ## Sizing
 
 Reserved per environment, spiking allowed. Measured on both hosts (8 cores,
@@ -118,9 +68,9 @@ CPU-throttled 947 s of 1275 s used while cores sat idle; msi `skills91`
 
 | Host | Pool | Prefix | Host's own use | At most (by reserve) | Recommended |
 |------|------|--------|----------------|----------------------|-------------|
-| acer-swift | 9G, 8 cores | `acer` | host services and system 1.8G with three slots busy (25 Nov), Ollama capped at 4G; asserted with 2.5G for the host | 4, the last light `pool4` at 1G | 2 |
+| acer-swift | 9G, 8 cores | `acer` | host services and system 1.8G (25 Nov), Ollama capped at 4G; asserted with 2.5G for the host | 4 | 2 |
 | msi-ms7758 | 10G, 8 cores | `msi` | about 2.8G | 5 | 3 |
-| asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2: one Pi slot (Paddock's batch) and the Paddock slot |
+| asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
 
 The reserve sum is what eval enforces; the recommendation is lower because a
 build in an environment spikes to 4 to 5G.
@@ -197,25 +147,11 @@ turn, never reaches it.
 
 A runtime host (msi, acer, asus) posts to lenovo's ntfy topic `homelab-alerts` when
 `container@<name>` or the egress proxy (`dev-env-egress`) fails, at once; when
-the kernel kills a process in the pool (`oom_kill` of `environments.slice`
+the kernel kills a process in the instances' slice (`oom_kill` of `environments.slice`
 rose), within 2 minutes; and when the state directory or `/nix` has under 10G
 free, within 2 minutes and then at most hourly per directory. A send that fails
 is retried at the next 2 minute run. `sam.workers.ntfyUrl = null` turns all of
 it off (`services.devEnvironments.alert` is the program they call).
-
-### ExecPoolReplyUnread
-
-A session's last turn parked as `turn_end` (its final reply written, often a pull request open) over 15 minutes ago,
-for 5 minutes, with nothing unread in its inbox (no message, no `send --at` timer): `exec_pool_waiting_oldest_seconds{reason="turn_end"}`,
-which acer's queue renders per host and park reason, from the park's event. A shipped session is cancelled and a
-sent message re-queues it, so neither counts. The alert reads the
-per-session `exec_pool_session_reply_unread_seconds{host,task}` (same condition, one series per session).
-
-1. On acer, `exec-pool list --limit 200`: the sessions waiting on `turn_end` (the list is newest first).
-2. `exec-pool status ID` for each: its reply and pull request.
-3. Ship it (review, merge) and close it with `exec-pool cancel ID`, or send it on with
-   `exec-pool send ID --prompt TEXT`. The alert clears at the next scrape after the last one is closed or sent.
-
 
 ## Pause and resume
 
@@ -290,8 +226,7 @@ layer to Herdr.
 - **Herdr, from lenovo**: `herdr --machine msi-ms7758 agent list` shows agent
   `<name>` in workspace `<name>`; drive it with
   `herdr --machine msi-ms7758 agent prompt <name> "<task>"`, or attach to the
-  host's Herdr and use the pane directly. A pool session's turn is there the
-  same way while it runs: agent `<task id>` in workspace `<slot> <task key>`.
+  host's Herdr and use the pane directly.
 - **ssh from lenovo**: `ssh <name>.msi` or `ssh <name>.acer` (a wildcard
   `Host *.<prefix>` with `ProxyJump` to the host, from `services.devEnvironments.jumpHosts`;
   lenovo needs no per-instance config).
@@ -350,18 +285,8 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   not capability-free: `id -u` prints 0, `tar --same-owner` and chown-like
   tools act as root, some tools refuse to run as root, and ssh picks root as its
   default user.
-- lenovo hosts only its two pool slots (`hosts/lenovo-21CB001PMX/exec-pool.nix`), claiming
-  between 21:00 and 08:30 (`homelab.execPool.claimWindow`). Its user holds the fleet's deploy
-  key and is a trusted Nix user, so each slot runs in its own uids
-  (`slot.privateUsers`), binds only the public key, and reaches neither the LAN
-  nor the tailnet (`blockedNetworks`, 100.64.0.0/10 added). Its worker tree
-  (containers, runners, helpers and the egress proxy) sits in `environments.slice` through
-  `services.devEnvironments.pool.expendable`: 10G max, 9G high, 2.5G swap, CPU weight 50, no reserve,
-  every unit at OOMScoreAdjust 500, oomd killing there at 40 % pressure before user.slice's 80 %, and
-  left out of the host's memory budget (`sam.memory.expendable`); AdGuard and sshd keep their floors at
-  OOMScoreAdjust -900.
 - `~/.cache/nix` (Nix's fetcher and tarball caches) is one directory per host,
-  bound writable into every named environment (a pool slot has its own): the first `devenv shell` in a new
+  bound writable into every named environment: the first `devenv shell` in a new
   environment took 5.9 s on acer with it, 28 to 31 s without, for a repo the
   host had seen. A revision the host has not seen still builds once (238 s on
   acer). The price: environments of one host are not isolated from each other
@@ -414,9 +339,7 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
   resolves to the store's.
 - Herdr's pane runs `worker-<name> attach [fresh|continue]` (the instance's
   entry point, also on the host's PATH): ssh, argv[0] named after the agent,
-  into `fish -il -c 'source <store file>'`. A pool slot's pane exists only while
-  a session turn runs: `worker-<slot> turn`, ssh named `claude` into
-  `dtach -a` on the turn's agent terminal (`docs/records/execution-pool-contract.md`).
+  into `fish -il -c 'source <store file>'`.
 - The logins stay on the host. `dev-env-egress` (Caddy) listens per instance
   in `/run/dev-env-egress/<name>/`, bound read-only at `/run/egress`: the
   socket is the instance's identity. `anthropic.sock` adds the Claude login

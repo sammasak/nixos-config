@@ -15,7 +15,7 @@ The keys are the ones Claude Code 2.1.311 uses for the same rows (next section).
 
 ## What can be read without a model call
 
-Checked on acer-pool1 on 2026-12-07 against the installed `claude-code-2.1.311`; the first bullet was also run.
+Checked on an acer slot on 2026-12-07 against the installed `claude-code-2.1.311`; the first bullet was also run.
 
 - **`get_usage` control request.** In stream-json mode Claude Code answers
   `{"type":"control_request","request_id":"r1","request":{"subtype":"get_usage"}}` with the /usage data:
@@ -26,10 +26,10 @@ Checked on acer-pool1 on 2026-12-07 against the installed `claude-code-2.1.311`;
   The bundle defines `long_context` as a request over 150000 context tokens, and words the `cron`
   recommendation as "some ran 8 hours or more", which is the 8+ hours row. The behaviors come from a scan
   of this machine's transcripts from the last 7 days, the same scan the dialog renders.
-  Run on acer-pool1:
+  Run on an acer slot:
   `printf '%s\n' '{"type":"control_request","request_id":"r1","request":{"subtype":"get_usage"}}' | claude -p --input-format stream-json --output-format stream-json --verbose`
   returned rc=0 in 1 s with no assistant message or result. That means no model call, but also no data:
-  `"subscription_type": null, "rate_limits_available": false, "rate_limits": null, "behaviors": null`. A pool slot
+  `"subscription_type": null, "rate_limits_available": false, "rate_limits": null, "behaviors": null`. An agent slot
   reaches Anthropic through the host's egress proxy with `CLAUDE_CODE_OAUTH_TOKEN=held-by-the-host` and
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (`modules/workers/default.nix`), so it has no subscription profile.
   This request should work on lenovo's own login. That has not been run yet.
@@ -85,10 +85,9 @@ session, it reads the board, acts and exits. The interactive coordinator session
 at 150k context. State lives on GitHub and the board, never in a transcript. Monitors stay deterministic, the
 rule since 2 Dec. Owner: skills#222, skills#221.
 
-**3. Keep context small (the 72%, `long_context`).** A pool session that passes 150k context ends its turn with a
+**3. Keep context small (the 72%, `long_context`).** A session that passes 150k context ends its turn with a
 hand-over comment and continues fresh from its branch. Act tasks print one short line (skills#222 item 7). The
-brief drops stale handoffs (skills#221). Turn on `sam.claude.bulkReader` with its spill hook for every pool slot,
-not only pool1. Auto-compaction at 300000 was tried and rejected (#626, PR 875), so the route is restart, not
+brief drops stale handoffs (skills#221). Turn on `sam.claude.bulkReader` with its spill hook for every agent slot. Auto-compaction at 300000 was tried and rejected (#626, PR 875), so the route is restart, not
 compaction.
 
 **4. Make subagents cheap (the 89% and 74%, `subagent_heavy` and general-purpose).** Use named subagent types

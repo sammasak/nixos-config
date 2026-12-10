@@ -25,9 +25,9 @@ gate=nixos-qa-push step=nixos-push-eval seconds=120 wait_seconds=300 result=pass
 gate=nixos-qa-push step=nixos-push-eval seconds=240 wait_seconds=unknown result=fail sha=bbbb
 gate=nixos-qa-push step=nixos-push-eval seconds=abc result=pass sha=cccc
 gate=nixos-qa-push step=nixos-push-eval seconds=0 wait_seconds=0 result=cached sha=9999
-2026-11-26T10:00:00+01:00 gate-step gate=pool-merge-check step=pool-merge-eval check=lenovo seconds=30 result=pass sha=dddd
-gate=pool-merge-check step=pool-merge-eval check=lenovo result=pass sha=ffff
-gate=pool-merge-check step=pool-merge-eval check=lenovo seconds=0 result=skipped sha=1111
+2026-11-26T10:00:00+01:00 gate-step gate=tuning-gate step=tuning-eval check=lenovo seconds=30 result=pass sha=dddd
+gate=tuning-gate step=tuning-eval check=lenovo result=pass sha=ffff
+gate=tuning-gate step=tuning-eval check=lenovo seconds=0 result=skipped sha=1111
 gate=nixos-qa step=nixos-flake-check check=cuda owner=asus-b460m seconds=0 result=deferred head=2222
 gate=nixos-qa seconds=30 result=pass sha=3333
 gate=nixos-qa step=nixos-flake-check check=x seconds=600 result=pass head=6666
@@ -63,7 +63,7 @@ check(rows(out) == ["| nixos-qa | nixos-flake-check | x | 2 | 10.0 | 10.0 | - | 
                     "| nixos-qa | nixos-flake-check | y | 1 | - | - | - | 1 |",
                     "| nixos-qa-push | nixos-push-eval | - | 2 | 3.0 | 4.0 | 5.0 | 1 |",
                     "| on-demand | s | a\\|b | 1 | 1.0 | 1.0 | - | 0 |",
-                    "| pool-merge-check | pool-merge-eval | lenovo | 1 | 0.5 | 0.5 | - | 0 |"],
+                    "| tuning-gate | tuning-eval | lenovo | 1 | 0.5 | 0.5 | - | 0 |"],
       f"one row per gate, step and check, with runs, mean and worst minutes of the run alone, the mean lock wait over "
       f"the runs that recorded one (unknown is none) and fails; seconds=abc, a seconds=0 "
       f"skipped, deferred, dry or cached check and an unmeasured fail add no 0-second time, a stepless record no row, a | "

@@ -18,7 +18,7 @@ in
     };
     "/run/work-locks/heavy-work.lock".f = file;
     "/run/work-locks/light-work.lock".f = file;
-    # held by the scheduled gate beside heavy-work.lock (pkgs/heavy-lock): the pool runner tells it from other holders
+    # held by the scheduled gate beside heavy-work.lock (pkgs/heavy-lock)
     "/run/work-locks/scheduled-gate.lock".f = file;
   };
 }

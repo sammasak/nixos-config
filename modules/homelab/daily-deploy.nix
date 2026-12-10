@@ -30,22 +30,10 @@ let
     windowed = lib.genAttrs (builtins.filter (h: (fleet.hosts.${h}.power or null) != null) order) (
       _: fleet.night.start
     );
-    checks = {
-      acer-swift = {
-        migrate = "required";
-        probe = "required";
-      };
-      msi-ms7758 = {
-        migrate = "if-present";
-        probe = "required";
-      };
-    };
     prebuild = builtins.filter (h: (fleet.hosts.${h} or { }).prebuilt or false) order;
     prebuilder = fleet.aarch64Builder;
     prebuildTimeout = 10800;
     deployTimeout = 21600;
-    probeWait = 1200;
-    probeInterval = 20;
     stopWait = 120;
   };
 in

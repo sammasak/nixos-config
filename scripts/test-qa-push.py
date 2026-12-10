@@ -179,7 +179,7 @@ if sm:
     want = {n: [["check", "--isolated", *ln.split()[2:]] for ln in text.splitlines() if ln.strip().startswith("ruff check ")]
             for n, text in pkgs.items()}
     want = {n: w for n, w in want.items() if w}
-    six = {"nixos-textfile", "alert-investigations", "heavy-lock", "scorecard", "platform-record", "exec-pool-push-filter"}
+    six = {"nixos-textfile", "heavy-lock", "scorecard", "platform-record", "exec-pool-push-filter"}
     check(six | {"scheduled-gate"} <= set(want), f"every package whose build runs ruff is found from its package.nix ({sorted(want)})")
     NIX_ARGS = ["build", "--no-link", "--print-out-paths", "--inputs-from", ".", "nixpkgs#ruff^out"]
     with tempfile.TemporaryDirectory() as t:
