@@ -14,7 +14,9 @@
         "head",
         "checkout",
         "deferred_checks",
-        "wait_seconds",
+        "wait_seconds"
+      ],
+      "optional": [
         "basis"
       ]
     },
@@ -35,7 +37,9 @@
         "head",
         "drv",
         "sha",
-        "wait_seconds",
+        "wait_seconds"
+      ],
+      "optional": [
         "basis"
       ]
     },
