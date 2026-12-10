@@ -1,10 +1,8 @@
 # Local-inference benchmark: the runs behind the scorecard
 
-The asus model-fit table and the agent capacity per model (#491, #493) come from two runs and one import. G1 has one
-contract: the fixture and sampling of `scripts/ollama-g1-bench.sh` and the rule of `llm-bench import-g1` (#492).
-`llm-bench import-g1` carries that output into the committed scorecard (`pkgs/llm-bench/scorecard/`), which becomes
-black-pi's `llm_bench:*` recording rules and the "Local inference" row of the LLM gateway dashboard. Section 5 holds
-the measured asus baseline, its limits and the records behind it.
+The asus model-fit table and the agent capacity per model (#491, #493) live in the committed scorecard
+(`pkgs/llm-bench/scorecard/`), which becomes black-pi's `llm_bench:*` recording rules and the "Local inference" row of
+the LLM gateway dashboard. Section 5 holds the measured asus baseline, its limits and the records behind it.
 
 All commands run from acer: asus's and msi's Ollama admit acer only. Use a nixos-config checkout on acer, since the
 bench reads its fixture from git at a pinned commit.
@@ -12,51 +10,10 @@ bench reads its fixture from git at a pinned commit.
 For fan, power and useful Pi-task capacity constraints, follow the
 [ASUS quiet-capacity protocol](asus-quiet-agent-capacity.md) before changing concurrency.
 
-## 1. G1: one row per model and context
-
-On asus, log VRAM at 1 Hz for the whole run (stop it with Ctrl-C afterwards):
-
-```
-nvidia-smi --query-gpu=timestamp,memory.used,memory.total --format=csv -lms 1000 > vram-asus.csv
-```
-
-From acer, for each tag asus pins in `homelab.ollama.modelDigests` (`hosts/asus-b460m/configuration.nix`) and both
-contexts: 5 cold runs and 20 warm runs, so that p95 has its 20 samples.
-
-```
-mkdir -p ~/g1 && cd ~/nixos-config
-for m in qwen2.5-coder:7b-instruct-q4_K_M gemma4:e4b-it-qat gemma4:e2b-it-qat; do
-  for c in 4096 8192; do
-    scripts/ollama-g1-bench.sh 192.168.10.113 "$m" "$c" 5 20 ~/g1/g1-asus-"${m//:/_}"-"$c".jsonl
-  done
-done
-```
-
-msi's row for the same model and context sets the decode bar at 5× msi's. Run it in msi's Mon-Fri ~08:30-21:00
-window, and only for tags msi loads, here `qwen2.5-coder:7b-instruct-q4_K_M`:
-
-```
-for c in 4096 8192; do
-  scripts/ollama-g1-bench.sh 192.168.10.235 qwen2.5-coder:7b-instruct-q4_K_M "$c" 5 20 ~/g1/g1-msi-qwen-"$c".jsonl
-done
-```
-
-Copy `vram-asus.csv` into `~/g1`. Then turn the one-client rows into scorecard results and print them, G1 verdict
-included:
-
-```
-nix run .#llm-bench -- import-g1 --src ~/g1 --out pkgs/llm-bench/scorecard
-nix run .#llm-bench -- table pkgs/llm-bench/scorecard/*.json
-```
-
-A row with a "prompt cache" warning is never a fit. The bench puts a nonce line first in every request for this
-reason. Without it, Ollama serves the warm prefill from cache.
-
 ## 2. Agent capacity per model
 
 The agent count comes from `llm-bench capacity`: Pi-shaped streamed `/v1` turns ramped to 8 concurrent agents. It
-is judged against `pkgs/llm-bench/thresholds.json` `capacity` (proposed). The multi-client runs of the G1 bench
-(its `CLIENTS` argument) show raw queueing only, and `import-g1` skips them.
+is judged against `pkgs/llm-bench/thresholds.json` `capacity` (proposed).
 
 ```
 for m in qwen2.5-coder:7b-instruct-q4_K_M gemma4:e4b-it-qat gemma4:e2b-it-qat; do
@@ -190,15 +147,7 @@ Quants are as the closeout states them. TTFT here is Ollama's own (load plus pro
 
 ### Re-run
 
-Per model and context: `scripts/ollama-g1-bench.sh HOST MODEL CTX COLD WARM OUT.jsonl [CLIENTS]`, then
-`llm-bench import-g1` and `table`, as in section 1, holding `/run/work-locks/heavy-work.lock`. The stress
-row is one invocation of 1 cold and 400 warm requests (stress):
-
-```
-scripts/ollama-g1-bench.sh 192.168.10.113 qwen2.5-coder:7b-instruct-q4_K_M 4096 1 400 ~/g1-stress/g1-stress.jsonl
-```
-
-The bench script and `llm-bench` exist on main. The drivers the records name under `~/.cache/g1-run/bin/` (`g1-main.sh`, `g1-stress.sh`,
+`llm-bench` exists on main; the G1 bench script was deleted with Ollama (it is in git history at 3215baa6). The drivers the records name under `~/.cache/g1-run/bin/` (`g1-main.sh`, `g1-stress.sh`,
 `ctx_ceiling.py`, `long_session.py`, `swap32k_chat.py`, `pi_session.sh`, `pi_calls.py`) were never committed, so the ctx,
 swap and pi measurements have no command on main; each record quotes the requests it sent.
 

@@ -1,8 +1,5 @@
 """llm-bench: the local-inference scorecard of nixos-config#493.
 
-import-g1   the G1 bench of #492 (scripts/ollama-g1-bench.sh, its nvidia-smi vram-*.csv) as llm-bench/1 fit results:
-            the one fixture, sampling and G1 rule (judge_g1), carried into the scorecard with each value's source
-            and the proposed TTFT and cold-load checks on top
 capacity    N = 1, 2, ... concurrent Pi-shaped streamed turns against an OpenAI-compatible base (Ollama's /v1 direct, or
             the gateway with the Pi project key); the agent capacity is the largest N inside every capacity threshold
 import-msi  the archived MSI evidence (homelab-gitops colibri-msi results), read and normalised, never edited
@@ -15,14 +12,11 @@ Prompts, completions and per-run IDs never leave the private runs file.
 """
 import argparse
 import csv
-import datetime
-import glob
 import hashlib
 import http.server
 import json
 import math
 import os
-import statistics
 import sys
 import threading
 import time
@@ -132,19 +126,7 @@ def median(xs):
     return xs[len(xs) // 2] if xs else None
 
 
-FLEET = {"192.168.10.113": "asus-b460m", "192.168.10.235": "msi-ms7758", "192.168.10.110": "acer-swift"}
 MIB = 1024 ** 2
-
-
-def vram_samples(d):
-    """nvidia-smi --query-gpu=timestamp,memory.used,memory.total --format=csv -lms 1000, as the G1 procedure logs it."""
-    out = []
-    for path in sorted(glob.glob(os.path.join(d, "vram-*.csv"))):
-        with open(path, encoding="utf-8") as f:
-            for row in csv.DictReader(f, skipinitialspace=True):
-                ts = datetime.datetime.strptime(row["timestamp"], "%Y/%m/%d %H:%M:%S.%f").astimezone().timestamp()
-                out.append((ts, int(row["memory.used [MiB]"].split()[0]) * MIB, int(row["memory.total [MiB]"].split()[0]) * MIB))
-    return out
 
 
 def judge_g1(r, msi_decode, limits):
@@ -167,53 +149,6 @@ def judge_g1(r, msi_decode, limits):
     passes = [c["pass"] for c in r["checks"].values()]
     r["fit"] = "no" if False in passes else ("yes" if None not in passes and not r["warnings"] else "not_evaluated")
     return r
-
-
-def import_g1(d, out, limits=None):
-    """One fit result per GPU host, model and context from a G1 results directory: g1-*.jsonl (one-client runs; the
-    multi-client rows are queueing context, the agent capacity is `capacity`'s) and the vram-*.csv logged meanwhile."""
-    limits = limits or thresholds()
-    runs = [json.loads(l) for p in sorted(glob.glob(os.path.join(d, "g1-*.jsonl")))
-            for l in Path(p).read_text(encoding="utf-8").splitlines() if l.strip()]
-    smi = vram_samples(d)
-    groups = {}
-    for r in runs:
-        if r.get("clients", 1) == 1 and r["kind"] in ("cold", "warm"):
-            groups.setdefault((FLEET.get(r["host"], r["host"]), r["model"], r["ctx"]), []).append(r)
-    msi = {(m, c): quantile([r["decode_tok_s"] for r in rs if r["kind"] == "warm"], 0.5)
-           for (h, m, c), rs in groups.items() if h == "msi-ms7758"}
-    written = []
-    for (host, model, ctx), rs in sorted(groups.items()):
-        cold = [r for r in rs if r["kind"] == "cold"]
-        warm = [r for r in rs if r["kind"] == "warm"]
-        during = lambda xs: [s for s in smi if any(x["t_start"] <= s[0] <= x["t_end"] for x in xs)]
-        vc, vw = during(cold), during(warm)
-        shares = [r["gpu_share"] for r in rs if r.get("gpu_share") is not None]
-        warnings = []
-        pc, pw = median(r["prompt_tokens"] for r in cold), median(r["prompt_tokens"] for r in warm)
-        if pc and pw is not None and pw < 0.5 * pc:
-            warnings.append(f"warm runs evaluated {pw} prompt tokens against {pc} cold: a prompt cache served them")
-        gpu = host != "msi-ms7758"
-        metrics = {
-            "decode_tps_p50": metric(quantile([r["decode_tok_s"] for r in warm], 0.5), "tokens/s", "provider_reported", len(warm)),
-            "ttft_warm_p50": metric(quantile([r["ttft_s"] for r in warm], 0.5), "s", "provider_reported", len(warm)),
-            "ttft_warm_p95": metric(quantile([r["ttft_s"] for r in warm], 0.95), "s", "provider_reported", len(warm)),
-            "ttft_cold_p50": metric(quantile([r["ttft_s"] for r in cold], 0.5), "s", "provider_reported", len(cold)),
-            "cold_load_p50": metric(quantile([r["load_s"] for r in cold], 0.5), "s", "provider_reported", len(cold)),
-            "prompt_tokens": metric(pc, "tokens", "provider_reported", len(cold)),
-            "gpu_offload_ratio": metric(min(shares) if shares else None, "ratio", "provider_reported"),
-            "vram_load_bytes": metric(max((s[1] for s in vc), default=None) if gpu else None, "bytes", "nvidia_smi"),
-            "vram_steady_bytes": metric(statistics.median(s[1] for s in vw) if gpu and vw else None, "bytes", "nvidia_smi"),
-            "vram_headroom_bytes": metric(vw[0][2] - max(s[1] for s in vw) if gpu and vw else None, "bytes", "nvidia_smi"),
-        }
-        first = rs[0]
-        r = result("fit", host, model, ctx, {"digest": first.get("digest"), "quant": first.get("quant")}, first["t_start"],
-                   metrics=metrics, samples={"warm": len(warm), "cold": len(cold)},
-                   fixture={"name": "scripts/ollama-g1-bench.sh", "sha256": first.get("prompt_sha256"),
-                            "sampling": first.get("sampling")})
-        r["warnings"] = warnings
-        written.append(write(judge_g1(r, msi.get((model, ctx)), limits) if gpu else r, out))
-    return written
 
 
 def chat_stream(base, model, messages, tools, key=None):
@@ -442,7 +377,6 @@ class FakeOllama(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), FakeHandler)
         self.loaded = None
         self.last_prompt = None
-        self.cache_hits = 0
         self.gate = threading.Lock()
         self.base = f"http://127.0.0.1:{self.server_address[1]}"
 
@@ -499,7 +433,6 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
             prompt = json.dumps(body.get("prompt") or body.get("messages"))
             cached = prompt == s.last_prompt
             s.last_prompt = prompt
-            s.cache_hits += cached
             prompt_tokens = 8 if cached else 2048
             time.sleep(0 if cached else self.PREFILL_S)
             if self.path == "/api/generate":
@@ -545,9 +478,6 @@ def mock(out, limits_path=None):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="llm-bench", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    g = sub.add_parser("import-g1")
-    g.add_argument("--src", required=True, help="a G1 results directory: g1-*.jsonl and vram-*.csv")
-    g.add_argument("--out", required=True)
     c = sub.add_parser("capacity")
     c.add_argument("--base", required=True, help="OpenAI-compatible base ending in /v1")
     c.add_argument("--backend", choices=("ollama", "paddock"), default="ollama",
@@ -571,9 +501,7 @@ def main(argv=None):
     t = sub.add_parser("table")
     t.add_argument("results", nargs="+")
     a = p.parse_args(argv)
-    if a.cmd == "import-g1":
-        print("\n".join(import_g1(a.src, a.out)))
-    elif a.cmd == "capacity":
+    if a.cmd == "capacity":
         key = Path(a.key_file).read_text(encoding="utf-8").strip() if a.key_file else None
         print(write(capacity(a.base, a.host, a.model, a.ctx, a.route, key, a.max_agents, a.per_level,
                              backend=a.backend), a.out))
