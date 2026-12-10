@@ -79,7 +79,7 @@ test.
 | 8 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/` | `modules/workers/default.nix`, `flake-modules/exec-pool-push-filter-check.nix` | 1288 | 5 | 5 | agent-runtime (new) |
 | 9 | llm-bench program | `pkgs/llm-bench/llm_bench.py`, `pkgs/llm-bench/fixtures/`, the two `scripts/ollama-g1-*` | `flake-modules/llm-bench.nix`, `modules/homelab/monitoring/gpu-exporter.nix`, `modules/homelab/monitoring/prometheus.nix` | 1322 | 8 | 5 | llm-bench (new) |
 | 10 | scheduled-gate | `pkgs/scheduled-gate/` | `modules/homelab/scheduled-gate.nix`, `flake-modules/shipping-check.nix` | 494 | 9 | 7 | agent-runtime (new) |
-| 11 | guest-records | `scripts/guest-records.py` | `modules/workers/default.nix`, `execution-pool.nix`, `hosts/acer-swift/configuration.nix` | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
+| 11 | guest-records | `scripts/guest-records.py` | none | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
 | 12 | platform-record | `pkgs/platform-record/` | `modules/workers/core.nix`, `execution-pool.nix`, `coordinator-wakeup.nix`, `modules/homelab/loki.nix`, `devenv.nix`, `metrics/records.json` | 543 | 13 | 11 | agent-runtime (new) |
 | 13 | shipping-metrics | `scripts/shipping-metrics.py` | `modules/homelab/shipping-metrics.nix`, `flake-modules/shipping-check.nix` | 1347 | 21 | 16 | platform-metrics (new) |
 | 14 | exec-pool | `pkgs/exec-pool/` | `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `execution-pool.nix`, `exec-pool.nix`, `exec-pool-ssh.nix` | 21333 | 76 | 32 | agent-runtime (new) |
@@ -225,7 +225,7 @@ lock file (`devenv.lock` beside `flake.lock`) to bump in step.
 ## Worked plan B: the exec-pool family, one later move
 
 These five units go together because they call each other: exec-pool's lane wrappers write platform records,
-guest-records ships the spool platform-record writes, the push filter reads the pool's slot list, and the runner
+the push filter reads the pool's slot list, and the runner
 reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #295, comment
 7279500797, except the family totals, counted here the same way.
 
