@@ -4,8 +4,14 @@
 { lib }:
 let
   where = "modules/homelab/llm-gateway-asus.toml";
+  pi =
+    (import ../programs/cli/pi/homelab-provider.nix {
+      baseUrl = "";
+      apiKey = "";
+    }).models;
 in
 {
+  piModels = pi;
   gateway =
     {
       base,
@@ -86,7 +92,7 @@ in
       maxBatch,
       contextLength,
       fragment,
-      piModels,
+      piModels ? pi,
     }:
     let
       piFile = "modules/programs/cli/pi/homelab-provider.nix";
@@ -108,7 +114,7 @@ in
       }
       {
         assertion = windows != [ ] && lib.all (w: w == contextLength) windows;
-        message = "${where}: context_window ${builtins.toJSON windows} is not one or more models at ${onAsus "contextLength" contextLength}";
+        message = "${where}: context_window ${builtins.toJSON windows} must be ${toString contextLength} for every model, and there must be at least one model: ${onAsus "contextLength" contextLength}";
       }
       {
         assertion = lib.length locals == 1;

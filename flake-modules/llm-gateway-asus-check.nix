@@ -52,11 +52,7 @@ let
     ] (asus.extendModules { modules = [ module ]; }).config.homelab.paddock
     // {
       inherit (facts) fragment;
-      piModels =
-        (import ../modules/programs/cli/pi/homelab-provider.nix {
-          baseUrl = "";
-          apiKey = "";
-        }).models;
+      inherit (relations) piModels;
     };
   real = served { };
   piLocalWindow =
@@ -108,15 +104,15 @@ let
           "max_concurrency [2] is not"
         ];
     asus-context-16384 = serving (served { homelab.paddock.contextLength = 16384; }) [
-      "context_window [32768] is not"
+      "context_window [32768] must be 16384"
       "`local` contextWindow 32768 is not"
     ];
     gateway-context-16384 = serving (
       real // { fragment = edit "context_window = 32768" "context_window = 16384"; }
-    ) [ "context_window [16384] is not" ];
-    gateway-no-model = serving (
-      real // { fragment = changed (lib.head (lib.splitString "[[models]]" facts.fragment)); }
-    ) [ "context_window [] is not" ];
+    ) [ "context_window [16384] must be 32768" ];
+    gateway-no-model = serving (real // { fragment = edit "[[models]]" "[[unused]]"; }) [
+      "context_window [] must be 32768"
+    ];
     pi-context-16384 = serving (real // { piModels = piLocalWindow 16384; }) [
       "`local` contextWindow 16384 is not"
     ];
@@ -136,21 +132,11 @@ let
         piModels = piLocalWindow 16384;
       }
     ) [ ];
-    zero-batch-rejected =
-      let
-        zero = builtins.tryEval (
-          builtins.deepSeq (serving (served { homelab.paddock.maxBatch = 0; }) [ ]) null
-        );
-      in
-      {
-        list = "the option type";
-        got = lib.optional (!zero.success) "maxBatch = 0 rejected";
-        expect = [ "maxBatch = 0 rejected" ];
-      };
   };
   failsExactly =
     c: lib.length c.got == lib.length c.expect && lib.all (e: lib.any (lib.hasInfix e) c.got) c.expect;
   onCatalog = builtins.fromTOML (facts.fragment + base);
+  maxBatchType = asus.options.homelab.paddock.maxBatch.type;
   tier3 = map (m: m.provider) (lib.filter (m: m.tier == 3) onCatalog.models);
 in
 {
@@ -171,6 +157,9 @@ in
     assert lib.assertMsg (
       tier3 == [ "asus-paddock" ] && lib.any (p: p.name == "asus-paddock") onCatalog.providers
     ) "llm-gateway: with asus on, tier 3 is not Paddock's model alone (${toString tier3})";
+    assert lib.assertMsg (
+      !maxBatchType.check 0 && maxBatchType.check 1
+    ) "llm-gateway-asus: asus's homelab.paddock.maxBatch type does not reject 0 and admit 1";
     assert lib.all (
       n:
       lib.assertMsg (failsExactly cases.${n})

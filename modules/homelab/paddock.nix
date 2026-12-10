@@ -91,12 +91,12 @@ in
     contextLength = lib.mkOption {
       type = lib.types.ints.positive;
       default = 32768;
-      description = "max_ctx. 32768 is what fits the 8 GB card with the pinned experts (14 slots a layer); llm-gateway-asus.toml's context_window and Pi's `local` contextWindow (modules/programs/cli/pi/homelab-provider.nix) must equal it, enforced by checks.x86_64-linux.llm-gateway-asus.";
+      description = "max_ctx. 32768 is what fits the 8 GB card with the pinned experts (14 slots a layer); llm-gateway-asus.toml's context_window and Pi's `local` contextWindow (modules/programs/cli/pi/homelab-provider.nix) must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
     };
     maxBatch = lib.mkOption {
       type = lib.types.ints.positive;
       default = 1;
-      description = "max_batch: the sequences the runner decodes at once. llm-gateway-asus.toml's max_concurrency for asus-paddock must equal it, enforced by checks.x86_64-linux.llm-gateway-asus.";
+      description = "max_batch: the sequences the runner decodes at once. llm-gateway-asus.toml's max_concurrency for asus-paddock must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
     };
   };
 
@@ -212,11 +212,6 @@ in
     ++ (import ./llm-gateway-asus.nix { inherit lib; }).serving {
       inherit (cfg) maxBatch contextLength;
       fragment = builtins.readFile ./llm-gateway-asus.toml;
-      piModels =
-        (import ../programs/cli/pi/homelab-provider.nix {
-          baseUrl = "";
-          apiKey = "";
-        }).models;
     };
   };
 }
