@@ -76,7 +76,7 @@ let
       windows = map (m: m.context_window or null) (catalog.models or [ ]);
       locals = lib.filter (m: m.id or null == "local") piModels;
       piWindow = (lib.head locals).contextWindow or null;
-      asusFile = "hosts/asus-b460m/configuration.nix";
+      setIn = "set in hosts/asus-b460m/configuration.nix or defaulted in modules/homelab/paddock.nix";
       toml = "modules/homelab/llm-gateway-asus.toml";
       piFile = "modules/programs/cli/pi/homelab-provider.nix";
     in
@@ -84,11 +84,11 @@ let
       lib.filter (a: !a.assertion) [
         {
           assertion = slots == [ paddock.maxBatch ];
-          message = "${toml}: asus-paddock's max_concurrency ${builtins.toJSON slots} is not homelab.paddock.maxBatch ${toString paddock.maxBatch} on asus (${asusFile}); edit one to match the other.";
+          message = "${toml}: asus-paddock's max_concurrency ${builtins.toJSON slots} is not homelab.paddock.maxBatch ${toString paddock.maxBatch} on asus (${setIn}); edit one to match the other.";
         }
         {
           assertion = lib.all (w: w == paddock.contextLength) windows;
-          message = "${toml}: context_window ${builtins.toJSON windows} is not homelab.paddock.contextLength ${toString paddock.contextLength} on asus (${asusFile}); edit one to match the other.";
+          message = "${toml}: context_window ${builtins.toJSON windows} is not homelab.paddock.contextLength ${toString paddock.contextLength} on asus (${setIn}); edit one to match the other.";
         }
         {
           assertion = lib.length locals == 1;
@@ -96,7 +96,7 @@ let
         }
         {
           assertion = lib.length locals != 1 || piWindow == paddock.contextLength;
-          message = "${piFile}: Pi's `local` contextWindow ${builtins.toJSON piWindow} is not homelab.paddock.contextLength ${toString paddock.contextLength} on asus (${asusFile}); edit one to match the other.";
+          message = "${piFile}: Pi's `local` contextWindow ${builtins.toJSON piWindow} is not homelab.paddock.contextLength ${toString paddock.contextLength} on asus (${setIn}); edit one to match the other.";
         }
       ]
     );
