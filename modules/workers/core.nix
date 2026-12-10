@@ -1368,8 +1368,11 @@ in
             }
             {
               assertion =
-                lib.length (lib.filter (d: d ? ${w.name}) options.containers.definitions)
-                == (if w.paused then 0 else 1);
+                lib.length (
+                  lib.filter (
+                    d: d.value ? ${w.name} && !lib.hasSuffix "/modules/workers/agents.nix" d.file
+                  ) options.containers.definitionsWithLocations
+                ) == (if w.paused then 0 else 1);
               message = "${i}: containers.${w.name} is also declared elsewhere.";
             }
             {
