@@ -1,6 +1,5 @@
 {
   config,
-  lib,
   pkgs,
   ...
 }:
@@ -31,8 +30,7 @@
 
   homelab.journalCollector.enable = true;
   homelab.shuntMetrics.enable = true;
-  # black-pi's Alertmanager reads the same file for the page's investigation link
-  homelab.alertInvestigations.alerts = lib.importJSON ../../modules/homelab/alert-investigations.json;
+  homelab.alertInvestigations.alerts = [ ];
 
   sam.profile = {
     username = "lukas";
