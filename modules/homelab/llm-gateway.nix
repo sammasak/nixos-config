@@ -190,7 +190,7 @@ in
   ++ lib.optionals config.homelab.llmGateway.piLane.enable (
     import ./llm-gateway-pi-lane.nix catalog.projects
   )
-  ++ import ./llm-gateway-asus.nix { inherit lib; } {
+  ++ (import ./llm-gateway-asus.nix { inherit lib; }).gateway {
     base = builtins.readFile ./llm-gateway.toml;
     fragment = asusText;
     address = asusAddress;

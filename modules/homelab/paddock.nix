@@ -67,7 +67,7 @@ let
     inherit (listener) port;
     inherit (cfg) model;
     max_ctx = cfg.contextLength;
-    max_batch = 1;
+    max_batch = cfg.maxBatch;
     no_auth = true;
     vram_budget = 7500;
     # the default 8192-row chunk's scratch leaves the 8 GB card no VRAM for the expert slot cache
@@ -91,7 +91,12 @@ in
     contextLength = lib.mkOption {
       type = lib.types.ints.positive;
       default = 32768;
-      description = "max_ctx. 32768 is what fits the 8 GB card with the pinned experts (14 slots a layer); llm-gateway-asus.toml's context_window must match it.";
+      description = "max_ctx. 32768 is what fits the 8 GB card with the pinned experts (14 slots a layer); llm-gateway-asus.toml's context_window and Pi's `local` contextWindow (modules/programs/cli/pi/homelab-provider.nix) must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
+    };
+    maxBatch = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+      description = "max_batch: the sequences the runner decodes at once. llm-gateway-asus.toml's max_concurrency for asus-paddock must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
     };
   };
 
@@ -203,6 +208,10 @@ in
         assertion = lib.all (i: i == "lo") config.networking.firewall.trustedInterfaces;
         message = "modules/homelab/paddock.nix: a trusted interface bypasses the firewall and reaches Paddock, which serves with no key; trust only loopback.";
       }
-    ];
+    ]
+    ++ (import ./llm-gateway-asus.nix { inherit lib; }).serving {
+      inherit (cfg) maxBatch contextLength;
+      fragment = builtins.readFile ./llm-gateway-asus.toml;
+    };
   };
 }
