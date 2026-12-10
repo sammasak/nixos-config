@@ -23,6 +23,8 @@ let
     text = ''
       repo=''${1:?usage: agent-run REPO REV ID < prompt} rev=''${2:?} id=''${3:?}
       [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $repo != *..* && $rev =~ ^[0-9a-f]{40}$ && $id =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$ ]] || { echo "agent-run: bad argument" >&2; exit 2; }
+      allowed=${lib.escapeShellArg " ${lib.concatStringsSep " " cfg.repos} "}
+      [[ $allowed == *" $repo "* ]] || { echo "agent-run: $repo is not in sam.agents.repos:''${allowed% }" >&2; exit 2; }
       exec 9> /run/agents/.lock
       flock 9
       slots=(${lib.escapeShellArgs names})
