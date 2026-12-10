@@ -17,7 +17,7 @@
   "flake-modules/hosts-option.nix": 2,
   "flake-modules/hosts.nix": 11,
   "flake-modules/journal-collector-check.nix": 6,
-  "flake-modules/llm-bench.nix": 16,
+  "flake-modules/llm-bench.nix": 14,
   "flake-modules/llm-gateway-asus-check.nix": 4,
   "flake-modules/loki-check.nix": 8,
   "flake-modules/module-registry.nix": 3,
