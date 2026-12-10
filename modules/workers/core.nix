@@ -149,10 +149,10 @@ let
     security.sudo.wheelNeedsPassword = false;
     networking = {
       inherit (w) hostName;
-      useHostResolvConf = lib.mkIf (cfg.nameservers != [ ]) false;
+      useHostResolvConf = false;
       inherit (cfg) nameservers;
     };
-    programs.fish.enable = lib.mkIf (cfg.shell == "fish") true;
+    programs.fish.enable = true;
 
     nix = {
       channel.enable = false;
@@ -340,14 +340,6 @@ in
       type = types.ints.positive;
       description = "That user's uid; defaults to the declared one.";
     };
-    shell = mkOption {
-      type = types.enum [
-        "bash"
-        "fish"
-      ];
-      default = "bash";
-      description = "The guest login shell.";
-    };
     paths = mkOption {
       type = types.attrsOf (types.either types.str (types.attrsOf types.str));
       internal = true;
@@ -406,8 +398,7 @@ in
     };
     nameservers = mkOption {
       type = types.listOf (types.strMatching "[0-9]{1,3}(\\.[0-9]{1,3}){3}");
-      default = [ ];
-      description = "IPv4 resolvers every guest uses instead of the stock copy of the host's resolv.conf, which can list only an IPv6 router-advertised server an IPv4-only guest cannot reach; empty keeps the copy.";
+      description = "IPv4 resolvers every guest uses instead of the stock copy of the host's resolv.conf, which can list only an IPv6 router-advertised server an IPv4-only guest cannot reach.";
     };
     pool.memory = mkOption {
       type = size;
@@ -594,12 +585,6 @@ in
               MemoryLow = w.memory.reserved;
               MemoryMin = w.memory.reserved;
               CPUWeight = 200;
-              ExecStartPre = lib.mkBefore (
-                lib.optional (cfg.nameservers == [ ])
-                  "-${pkgs.writeShellScript "worker-wait-resolv-conf" ''
-                    for _ in {1..30}; do ${pkgs.gnugrep}/bin/grep -q ^nameserver /etc/resolv.conf && exit; ${pkgs.coreutils}/bin/sleep 1; done
-                  ''}"
-              );
             };
           }
         ) instances
