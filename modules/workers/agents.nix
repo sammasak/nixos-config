@@ -234,12 +234,7 @@ in
         })
         // lib.genAttrs (map (n: "${dev.unitPrefix}-${n}") names) (_: {
           wantedBy = lib.mkForce [ ];
-        })
-        // lib.optionalAttrs (dev.sessionSurface != null) (
-          lib.genAttrs (map (n: "${dev.unitPrefix}-${dev.sessionSurface.name}-${n}") names) (_: {
-            enable = false;
-          })
-        );
+        });
     };
 
     environment.systemPackages = [ agentRun ];

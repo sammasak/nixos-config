@@ -33,13 +33,8 @@ let
   size = types.coercedTo (types.strMatching "[1-9][0-9]*[KMGT]?") parseSize types.ints.positive;
   showSize = b: "${toString (b / 1048576)}M";
   nameType = types.strMatching "[a-z][a-z0-9-]{0,10}";
-  keyAlias = "environments.${cfg.prefix}";
   uidBase = 1879048192;
   baseOf = w: uidBase + w.index * 65536;
-  keygen =
-    dir:
-    ''[[ -e ${dir}/ssh_host_ed25519_key ]] || ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f "${dir}/ssh_host_ed25519_key"'';
-  attachOpts = "-tt -o ConnectTimeout=10 -o ServerAliveInterval=30";
   alertOn = lib.optional (cfg.alert != null) "dev-env-alert@%n.service";
   active = cfg.instances != { };
   mounted = [
@@ -61,14 +56,6 @@ let
         g = group;
       };
   ownCache = w: w.rootInGuest || w.ownNixCache;
-  surfaced = cfg.sessionSurface != null;
-  aliasOf = w: if w.rootInGuest then "${w.name}.${keyAlias}" else keyAlias;
-  hostKeyOf =
-    w:
-    if w.rootInGuest then
-      "${cfg.stateDir}/${w.name}/ssh_host_ed25519_key"
-    else
-      "${cfg.stateDir}/ssh_host_ed25519_key";
   escape =
     if cfg.shell == "fish" then
       s: "'" + lib.replaceStrings [ "\\" "'" ] [ "\\\\" "\\'" ] s + "'"
@@ -141,80 +128,6 @@ let
       ${lib.concatMapStringsSep " " escape (argv w resume)}
       exec ${cfg.shell} -il
     '';
-  remote =
-    w: resume:
-    lib.escapeShellArg "${cfg.shell} -il -c ${lib.escapeShellArg "source ${agentScript w resume}"}";
-  resumable =
-    w:
-    pkgs.writeShellApplication {
-      name = "${w.hostName}-resumable";
-      text = ''
-        shopt -s nullglob
-        found=("$HOME"/${w.agentDef.resumeWhen})
-        (( ''${#found[@]} > 0 ))
-      '';
-    };
-
-  hostOptions = w: {
-    HostKeyAlias = aliasOf w;
-    UserKnownHostsFile = "${cfg.stateDir}/known_hosts";
-    StrictHostKeyChecking = "yes";
-    LogLevel = "ERROR";
-  };
-  ssh =
-    w: opts:
-    "ssh ${opts} ${
-      lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "-o ${k}=${v}") (hostOptions w))
-    } ${user}@${w.address}";
-  ctl =
-    w:
-    pkgs.writeShellApplication {
-      name = "${cfg.unitPrefix}-${w.name}";
-      runtimeInputs = [
-        pkgs.coreutils
-        pkgs.openssh
-      ];
-      text = ''
-        case ''${1-} in
-          wait)
-            for _ in $(seq 300); do
-              if st=$(${ssh w "-o BatchMode=yes -o ConnectTimeout=2"} systemctl show --property=LoadState,ActiveState home-manager-${user}.service 2>/dev/null); then
-                case $st in
-                  *LoadState=not-found*|*ActiveState=active*) exit 0 ;;
-                  *ActiveState=failed*) echo "home-manager-${user}.service failed in ${w.name}" >&2; exit 2 ;;
-                esac
-              fi
-              sleep "''${WORKER_WAIT_TICK-1}" # overridable so the eval test does not wait 300 s
-            done
-            case ''${st-} in *ActiveState=activating*) echo "home-manager-${user}.service is still activating in ${w.name}" >&2 ;; esac
-            exit 1 ;;
-          resumable)
-            ${
-              if w.agentDef == null || w.agentDef.resumeWhen == null then
-                "exit 1"
-              else
-                "${ssh w "-o BatchMode=yes"} ${lib.getExe (resumable w)} 2>/dev/null"
-            } ;;
-          attach)
-            ${
-              if w.agentDef == null then
-                ''
-                  exec ${ssh w attachOpts}
-                ''
-              else
-                ''
-                  cmd=${remote w false}
-                  if [[ ''${2-} == continue ]]; then cmd=${remote w true}; fi
-                  # Herdr detects the agent from the pane's foreground argv[0], so ssh is named after it
-                  exec -a ${w.agent} ${ssh w attachOpts} "$cmd"
-                ''
-            } ;;
-          turn)
-            exit 2 ;;
-          *) echo "usage: ${cfg.unitPrefix}-${w.name} wait|resumable|attach [fresh|continue]|turn [claude|codex]" >&2; exit 2 ;;
-        esac
-      '';
-    };
 
   binds =
     w:
@@ -231,14 +144,6 @@ let
       "${home}/.cache/nix/eval-cache-v6" = {
         hostPath = "${cfg.stateDir}/${w.name}/eval-cache";
         isReadOnly = false;
-      };
-      "${creds}/ssh_host_ed25519_key" = {
-        hostPath = hostKeyOf w;
-        isReadOnly = true;
-      };
-      "${creds}/${baseNameOf clientKey}.pub" = {
-        hostPath = "${clientKey}.pub";
-        isReadOnly = true;
       };
     }
     // lib.optionalAttrs (cfg.sharedLocks != null) {
@@ -295,24 +200,6 @@ let
       inherit (cfg) nameservers;
     };
     programs.fish.enable = lib.mkIf (cfg.shell == "fish") true;
-
-    services.openssh = {
-      enable = true;
-      startWhenNeeded = false;
-      hostKeys = [
-        {
-          path = "${creds}/ssh_host_ed25519_key";
-          type = "ed25519";
-        }
-      ];
-      authorizedKeysFiles = [ "${creds}/${baseNameOf clientKey}.pub" ];
-      settings = {
-        PasswordAuthentication = false;
-        KbdInteractiveAuthentication = false;
-        PermitRootLogin = "no";
-        AllowUsers = [ user ];
-      };
-    };
 
     nix = {
       channel.enable = false;
@@ -543,7 +430,7 @@ let
       rootInGuest = mkOption {
         type = types.bool;
         default = false;
-        description = "Its own 65536 uids (guest root is an unprivileged host uid), its own host key, cache and sshd alias, and passwordless sudo. Only on a fresh instance: an existing one toggled refuses to start.";
+        description = "Its own 65536 uids (guest root is an unprivileged host uid), its own cache, and passwordless sudo. Only on a fresh instance: an existing one toggled refuses to start.";
       };
     };
   };
@@ -647,24 +534,6 @@ in
       default = [ ];
       description = "NixOS modules of every guest; `devEnvironment` (name, hostName, address, credentials: the names bound) is their argument.";
     };
-    sessionSurface = mkOption {
-      type = types.nullOr (
-        types.submodule {
-          options = {
-            name = mkOption {
-              type = types.strMatching "[a-z][a-z0-9-]*";
-              description = "Its unit is <unitPrefix>-<name>-<instance>.";
-            };
-            script = mkOption {
-              type = types.functionTo types.package;
-              description = "Given an instance (with `ctl`, `agentDef`), a program run as the user: `start` once the container is up, `stop` when it goes.";
-            };
-          };
-        }
-      );
-      default = null;
-      description = "Where the agent's terminal lives (a multiplexer workspace); without one, `<unitPrefix>-<name> attach` opens it.";
-    };
     prefix = mkOption {
       type = types.strMatching "[a-z][a-z0-9-]*";
       default = hostName;
@@ -674,12 +543,12 @@ in
     unitPrefix = mkOption {
       type = types.strMatching "[a-z][a-z0-9-]*";
       default = "dev-env";
-      description = "Units and the entry point are <unitPrefix>-<name>.";
+      description = "Units are <unitPrefix>-<name>.";
     };
     stateDir = mkOption {
       type = types.strMatching "/var/lib/[a-z0-9-]+";
       default = "/var/lib/dev-environments";
-      description = "Homes and the guests' host key.";
+      description = "The instances' homes and caches.";
     };
     nameservers = mkOption {
       type = types.listOf (types.strMatching "[0-9]{1,3}(\\.[0-9]{1,3}){3}");
@@ -747,35 +616,6 @@ in
             ++ lib.optional (ownCache w) "d ${dir}/nix-cache 0700 ${o.u} ${o.g} -"
           ) instances
         );
-        services.dev-environments-prepare = lib.mkIf active {
-          description = "Generate the developer environments' ssh host keys and known_hosts";
-          wantedBy = [ "multi-user.target" ];
-          after = [
-            "systemd-tmpfiles-setup.service"
-            "systemd-tmpfiles-resetup.service"
-          ];
-          onFailure = lib.optionals (cfg.instances != { }) alertOn;
-          unitConfig.RequiresMountsFor = mounted;
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
-            TimeoutStartSec = "5min";
-            ProtectSystem = "strict";
-            ReadWritePaths = [ cfg.stateDir ];
-          };
-          script = ''
-            d=${lib.escapeShellArg cfg.stateDir}
-            ${keygen "$d"}
-            kh=$(mktemp "$d/.known_hosts.XXXXXX")
-            echo "${keyAlias} $(cut -d' ' -f1,2 "$d/ssh_host_ed25519_key.pub")" > "$kh"
-            ${lib.concatMapStrings (w: ''
-              ${keygen "$d/${w.name}"}
-              chown ${toString (baseOf w)}:${toString (baseOf w)} "$d/${w.name}/ssh_host_ed25519_key"
-              echo "${aliasOf w} $(cut -d' ' -f1,2 "$d/${w.name}/ssh_host_ed25519_key.pub")" >> "$kh"
-            '') (lib.filter (w: w.rootInGuest) instances)}
-            chmod 0644 "$kh" && mv -f "$kh" "$d/known_hosts"
-          '';
-        };
       };
     }
 
@@ -823,10 +663,6 @@ in
             message = "${p}.uid ${toString cfg.uid} is not users.users.${user}.uid.";
           }
           {
-            assertion = cfg.sessionSurface == null || hostUser.linger or false == true;
-            message = "${p}.sessionSurface runs as ${user} in their user manager, which needs users.users.${user}.linger = true.";
-          }
-          {
             assertion = reservedMem <= cfg.pool.memory;
             message = "${p}.instances: their memory.reserved adds up to ${showSize reservedMem}, more than pool.memory ${showSize cfg.pool.memory}.";
           }
@@ -840,8 +676,8 @@ in
           }
         ]
         ++ lib.mapAttrsToList (n: _: {
-          assertion = builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" n != null && n != "ssh_host_ed25519_key";
-          message = "${p}.credentials.${n}: a file name of [A-Za-z0-9_.-], and not the reserved ssh_host_ed25519_key.";
+          assertion = builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" n != null;
+          message = "${p}.credentials.${n}: a file name of [A-Za-z0-9_.-].";
         }) cfg.credentials
         ++ lib.concatMap (
           w:
@@ -856,10 +692,6 @@ in
             {
               assertion = w.agent != "none" || w.prompt == null;
               message = "${i}.prompt is set but agent is \"none\".";
-            }
-            {
-              assertion = w.prompt == null || cfg.sessionSurface != null;
-              message = "${i}.prompt needs a sessionSurface to deliver it.";
             }
             {
               assertion = w.credentials == null || lib.all (n: cfg.credentials ? ${n}) w.credentials;
@@ -895,10 +727,6 @@ in
               message = "${i}.rootInGuest adds its guest user to nix.settings.allowed-users, which replaces the default \"*\": list every host user that runs nix there (${user} at least).";
             }
           ]
-          ++ lib.optional (!w.paused) {
-            assertion = config.containers.${w.name}.config.services.openssh.enable;
-            message = "${i}: a guest module disabled sshd, the only way into it.";
-          }
         ) instances;
 
       nix.settings.allowed-users = lib.mkIf (lib.any (w: w.rootInGuest) running) (
@@ -922,7 +750,7 @@ in
             bindMounts = lib.mapAttrs (
               n: b:
               b
-              // lib.optionalAttrs (w.rootInGuest && b.isReadOnly && n != "${creds}/ssh_host_ed25519_key") {
+              // lib.optionalAttrs (w.rootInGuest && b.isReadOnly) {
                 mountPoint = "${n}:idmap";
               }
             ) (binds w);
@@ -938,84 +766,46 @@ in
       };
 
       systemd.services = lib.listToAttrs (
-        lib.concatMap (
-          w:
-          [
-            (lib.nameValuePair "container@${w.name}" {
-              wants = [
-                "dev-environments-prepare.service"
-              ]
-              ++ lib.optional surfaced "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
-              after = [ "dev-environments-prepare.service" ];
-              reloadIfChanged = true;
-              onFailure = alertOn;
-              partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
-              startLimitIntervalSec = 600;
-              startLimitBurst = 3;
-              serviceConfig = {
-                Slice = lib.mkForce "${slice}.slice";
-                MemoryLow = w.memory.reserved;
-                MemoryMin = w.memory.reserved;
-                CPUWeight = lib.min 10000 (100 * w.cpu.reserved);
-                ExecStartPre = lib.mkBefore (
-                  lib.optional (cfg.nameservers == [ ])
-                    "-${pkgs.writeShellScript "worker-wait-resolv-conf" ''
-                      for _ in {1..30}; do ${pkgs.gnugrep}/bin/grep -q ^nameserver /etc/resolv.conf && exit; ${pkgs.coreutils}/bin/sleep 1; done
-                    ''}"
-                );
-              };
-            })
-            (lib.nameValuePair "${cfg.unitPrefix}-${w.name}" {
-              description = "Declaration of developer environment ${w.name}";
-              wantedBy = [ "machines.target" ];
-              wants = [ "container@${w.name}.service" ];
-              path = lib.mkForce [ ];
-              environment = lib.mapAttrs (_: _: null) config.systemd.globalEnvironment;
-              unitConfig.X-Declaration = builtins.toJSON {
-                inherit (w) agent model address;
-                binds = binds w;
-              };
-              stopIfChanged = false;
-              serviceConfig = {
-                Type = "oneshot";
-                RemainAfterExit = true;
-                ExecStart = "/bin/sh -c true";
-              };
-            })
-          ]
-          ++ lib.optional surfaced (
-            lib.nameValuePair "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}" (
-              let
-                surface = cfg.sessionSurface.script (w // { ctl = lib.getExe (ctl w); });
-              in
-              {
-                description = "Session surface of developer environment ${w.name}";
-                bindsTo = [ "container@${w.name}.service" ];
-                wants = [ "user@${toString cfg.uid}.service" ];
-                after = [
-                  "container@${w.name}.service"
-                  "user@${toString cfg.uid}.service"
-                ];
-                environment.XDG_RUNTIME_DIR = "/run/user/${toString cfg.uid}";
-                restartIfChanged = false;
-                onFailure = alertOn;
-                serviceConfig = {
-                  Type = "simple";
-                  RemainAfterExit = true;
-                  User = user;
-                  Restart = "on-failure";
-                  RestartPreventExitStatus = 2;
-                  RestartSec = 10;
-                  ExecStart = "${lib.getExe surface} start";
-                  ExecStop = "${lib.getExe surface} stop";
-                };
-              }
-            )
-          )
-        ) running
+        lib.concatMap (w: [
+          (lib.nameValuePair "container@${w.name}" {
+            reloadIfChanged = true;
+            onFailure = alertOn;
+            partOf = [ "${cfg.unitPrefix}-${w.name}.service" ];
+            startLimitIntervalSec = 600;
+            startLimitBurst = 3;
+            serviceConfig = {
+              Slice = lib.mkForce "${slice}.slice";
+              MemoryLow = w.memory.reserved;
+              MemoryMin = w.memory.reserved;
+              CPUWeight = lib.min 10000 (100 * w.cpu.reserved);
+              ExecStartPre = lib.mkBefore (
+                lib.optional (cfg.nameservers == [ ])
+                  "-${pkgs.writeShellScript "worker-wait-resolv-conf" ''
+                    for _ in {1..30}; do ${pkgs.gnugrep}/bin/grep -q ^nameserver /etc/resolv.conf && exit; ${pkgs.coreutils}/bin/sleep 1; done
+                  ''}"
+              );
+            };
+          })
+          (lib.nameValuePair "${cfg.unitPrefix}-${w.name}" {
+            description = "Declaration of developer environment ${w.name}";
+            wantedBy = [ "machines.target" ];
+            wants = [ "container@${w.name}.service" ];
+            path = lib.mkForce [ ];
+            environment = lib.mapAttrs (_: _: null) config.systemd.globalEnvironment;
+            unitConfig.X-Declaration = builtins.toJSON {
+              inherit (w) agent model address;
+              binds = binds w;
+            };
+            stopIfChanged = false;
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = "/bin/sh -c true";
+            };
+          })
+        ]) running
       );
 
-      environment.systemPackages = map ctl instances;
       system.build.devEnvironments = lib.listToAttrs (
         map (w: lib.nameValuePair w.name { start = agentScript w false; }) (
           lib.filter (w: w.agentDef != null) instances
@@ -1038,14 +828,6 @@ in
           ) instances
         );
       };
-      programs.ssh.extraConfig = lib.concatMapStrings (
-        w:
-        ''
-          Host ${w.name} ${w.name}.${cfg.prefix}
-            User ${user}
-        ''
-        + lib.concatStrings (lib.mapAttrsToList (k: v: "  ${k} ${v}\n") (hostOptions w))
-      ) instances;
     })
 
     {
