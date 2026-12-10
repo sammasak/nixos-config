@@ -168,20 +168,20 @@ check(sorted(P["insideNames"]) == inside and "ntfy" in inside,
       f"black-pi's inside-names job probes exactly the tcp names on awake hosts whose rendered firewall admits it "
       f"({sorted(P['insideNames'])} vs {inside})")
 
-# lenovo's firewall admits AdGuard and ntfy from lanCidr and tailscale0 (lan entries) and udp 53 from its own guests' veths (#1257)
+# lenovo's firewall admits AdGuard and ntfy from lanCidr and tailscale0 (lan entries)
 dns = {(p["port"], p["proto"], p["interface"]): p["lan"] for p in mine(LENOVO) if p["port"] in (53, 853, ports["ntfy"])}
 dnsRules = [f"iptables -w -A nixos-fw -s {P['lanCidr']} -p {proto} --dport {port} -j nixos-fw-accept" for (port, proto, _), lan in dns.items() if lan]
 lenovoOpen = {i: {k: v for k, v in sc.items() if v} for i, sc in FW[LENOVO]["interfaces"].items() if any(sc.values())}
-check(dns == {(53, "udp", None): True, (853, "tcp", None): True, (ports["ntfy"], "tcp", None): True, (53, "udp", "ve-+"): False}
+check(dns == {(53, "udp", None): True, (853, "tcp", None): True, (ports["ntfy"], "tcp", None): True}
       and all(r in FW[LENOVO]["extraCommands"] for r in dnsRules)
-      and lenovoOpen == {"ve-+": {"allowedUDPPorts": [53]}}
+      and lenovoOpen == {}
       and 53 not in FW[LENOVO]["allowedUDPPorts"] + FW[LENOVO]["allowedTCPPorts"]
       and ports["ntfy"] not in FW[LENOVO]["allowedTCPPorts"]
       and "tailscale0" in FW[LENOVO]["trustedInterfaces"],
-      f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0, and udp 53 from its guests' veths, "
+      f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0, "
       f"no source else; ntfy's edge site is not this rule ({dns}, {lenovoOpen})")
-others = sorted((h, i) for h, fw in FW.items() if h != LENOVO for i, sc in fw["interfaces"].items() if i.startswith("ve-") and any(sc.values()))
-check(others == [], f"no other host opens a port to its guests' veths: their queries leave it masqueraded ({others})")
+others = sorted((h, i) for h, fw in FW.items() for i, sc in fw["interfaces"].items() if i.startswith("ve-") and any(sc.values()))
+check(others == [], f"no host opens a port to its guests' veths: their queries leave it masqueraded ({others})")
 trustedVeths = sorted((h, i) for h, fw in FW.items() for i in fw["trustedInterfaces"] if i.startswith("ve-"))
 check(trustedVeths == [], f"no host trusts its guests' veths: a guest reaches only the ports opened to it ({trustedVeths})")
 

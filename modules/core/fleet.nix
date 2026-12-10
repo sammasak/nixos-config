@@ -631,11 +631,6 @@ in
         why = "AdGuard, the LAN's resolver; the tailnet reaches it on tailscale0 (adguardhome.nix).";
       }
       {
-        inherit (dns) host port proto;
-        interface = "ve-+";
-        why = "AdGuard for the DNS host's own nspawn guests: the rule admits every veth `ve-+` on it while any instance runs. Their resolver is this host's LAN address, which they reach on their veth from 10.233.0.0/16, outside lanCidr (modules/workers/default.nix).";
-      }
-      {
         host = "lenovo-21CB001PMX";
         port = 853;
         lan = true;

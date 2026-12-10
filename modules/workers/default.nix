@@ -90,18 +90,11 @@ let
     "git@github.com:"
     "ssh://git@github.com/"
   ];
-  hostName = config.networking.hostName;
   dnsLan =
     lib.findFirst (p: p.port == 53 && p.lan && p.host != null)
       (throw "sam.workers: no lan port-53 entry with a host in sam.fleet.public")
       config.sam.fleet.public;
   dnsHost = dnsLan.host;
-  dnsVeth =
-    lib.findFirst
-      (p: p.host == dnsHost && p.port == dnsLan.port && p.proto == dnsLan.proto && p.interface != null)
-      (throw "sam.workers: sam.fleet.public has no interface entry for ${dnsHost}'s guests on port ${toString dnsLan.port}/${dnsLan.proto}")
-      config.sam.fleet.public;
-  guestsResolveHere = dev.instances != { } && dnsHost == hostName;
   oddMatcher = "@odd vars_regexp {http.request.orig_uri} (?i)%(2f|5c|2e|25)|(^|/)\\.\\.?(/|\\?|$)|//|\\\\";
   githubSite =
     i:
@@ -483,12 +476,6 @@ in
       };
     };
 
-    networking.firewall.interfaces = lib.mkIf guestsResolveHere {
-      ${dnsVeth.interface}.${if dnsVeth.proto == "udp" then "allowedUDPPorts" else "allowedTCPPorts"} = [
-        dnsVeth.port
-      ];
-    };
-
     services.prometheus.exporters.node.extraFlags = lib.mkIf (refsHeld != [ ]) [
       "--collector.textfile.directory=${filterMetrics}"
     ];
@@ -567,10 +554,6 @@ in
         message = "sam.herdr.machines targets ${
           toString (map (m: m.target) config.sam.herdr.machines)
         }, not the runtime hosts of flake-modules/hosts.nix (${toString runtimeHosts}): add or drop the machine.";
-      }
-      {
-        assertion = guestsResolveHere -> config.networking.firewall.backend == "iptables";
-        message = "sam.workers: ${hostName} is its own guests' resolver and opens ${toString dnsVeth.port}/${dnsVeth.proto} on `${dnsVeth.interface}`, which only the iptables networking.firewall.backend reads as every veth, not ${config.networking.firewall.backend}: set the interface of the ${hostName} port ${toString dnsVeth.port} interface entry of sam.fleet.public (modules/core/fleet.nix) to the pattern this backend matches every guest veth by; modules/workers/default.nix takes it from there.";
       }
     ]
     ++ lib.optionals (dev.instances != { }) (
