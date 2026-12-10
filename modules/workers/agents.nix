@@ -10,7 +10,7 @@ let
   names = map (n: "agent${toString n}") (lib.range 1 cfg.slots);
   taskDir = n: "/run/agents/${n}";
   slice = "environments-agents";
-  memoryMax = "3G";
+  memoryMax = "6G";
   runtimeMax = "2h";
 
   agentRun = pkgs.writeShellApplication {
@@ -28,7 +28,7 @@ let
       slots=(${lib.escapeShellArgs names})
       slot=
       for s in "''${slots[@]}"; do
-        systemctl is-active --quiet "container@$s" || { slot=$s; break; }
+        [[ $(systemctl show -P ActiveState "container@$s") == @(inactive|failed) ]] && { slot=$s; break; }
       done
       [[ -n $slot ]] || { echo "agent-run: every slot is busy" >&2; exit 1; }
       dir=/run/agents/$slot
@@ -38,6 +38,7 @@ let
       printf '{"task":{"id":"%s"}}\n' "$id" > "$dir/manifest.json"
       home=${dev.stateDir}/$slot/home
       find "$home" -mindepth 1 ! -path "$home/.cache" -delete
+      find "${dev.stateDir}/$slot/eval-cache" -mindepth 1 -delete
       systemctl start "container@$slot"
       echo "$slot: journalctl -M $slot -u agent"
     '';
@@ -75,6 +76,9 @@ let
         path = [
           pkgs.git
           pkgs.gh
+          "/run/wrappers"
+          "/etc/profiles/per-user/${dev.user}"
+          "/run/current-system/sw"
         ];
         serviceConfig = {
           User = dev.user;
@@ -133,13 +137,17 @@ in
     services.devEnvironments.guestModules = [ guest ];
 
     systemd = {
-      slices.${slice}.sliceConfig.MemoryMax = memoryMax;
+      slices.${slice}.sliceConfig = {
+        MemoryMax = memoryMax;
+        MemorySwapMax = "1G";
+      };
       tmpfiles.rules = [
         "d /run/agents 0755 root root -"
       ]
       ++ map (n: "d ${taskDir n} 0755 root root -") names;
       services =
         lib.genAttrs (map (n: "container@${n}") names) (_: {
+          unitConfig.ConditionPathExists = "/run/agents/%i/spec.env";
           serviceConfig = {
             Slice = lib.mkOverride 40 "${slice}.slice";
             Restart = lib.mkForce "no";
