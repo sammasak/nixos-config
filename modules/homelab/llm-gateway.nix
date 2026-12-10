@@ -19,16 +19,14 @@ let
   asusText = lib.replaceStrings [ "@asus@" ] [ asusAddress ] (
     builtins.readFile ./llm-gateway-asus.toml
   );
-  # the Ollama backends' addresses from sam.fleet (modules/core/fleet.nix), into llm-gateway.toml's @msi@ and @acer@;
+  # the Ollama backends' addresses from sam.fleet (modules/core/fleet.nix), into llm-gateway.toml's @msi@;
   # without asus the text is the base file's alone; with it asus goes first, since within a tier the gateway keeps file
   # order, so its GPU model precedes msi's CPU ones
   configText =
     lib.optionalString config.homelab.llmGateway.asus.enable asusText
-    +
-      lib.replaceStrings
-        [ "@msi@" "@acer@" ]
-        [ config.sam.fleet.hosts.msi-ms7758.address config.sam.fleet.hosts.acer-swift.address ]
-        (builtins.readFile ./llm-gateway.toml)
+    + lib.replaceStrings [ "@msi@" ] [ config.sam.fleet.hosts.msi-ms7758.address ] (
+      builtins.readFile ./llm-gateway.toml
+    )
     + lib.optionalString config.homelab.llmGateway.piLane.enable (
       builtins.readFile ./llm-gateway-pi-lane.toml
     );

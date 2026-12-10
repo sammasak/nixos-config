@@ -34,11 +34,7 @@ let
       lib.filter (a: !a.assertion) (import ../modules/homelab/llm-gateway-asus.nix { inherit lib; } f)
     );
   # the rendering before asus existed, byte for byte, and the same with the fragment appended: equal store paths
-  rendered =
-    lib.replaceStrings
-      [ "@msi@" "@acer@" ]
-      [ acer.sam.fleet.hosts.msi-ms7758.address acer.sam.fleet.hosts.acer-swift.address ]
-      base;
+  rendered = lib.replaceStrings [ "@msi@" ] [ acer.sam.fleet.hosts.msi-ms7758.address ] base;
   execStart = text: "${lib.getExe pkgs.llmGateway} ${pkgs.writeText "llm-gateway.toml" text}";
   edit =
     from: to:

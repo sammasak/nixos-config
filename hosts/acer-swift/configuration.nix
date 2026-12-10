@@ -9,7 +9,6 @@
     (import ../../modules/hardware/disko-single-ext4.nix "/dev/disk/by-id/nvme-INTEL_SSDPEKNW010T8_BTNH014425J11P0B")
 
     ../../modules/hardware/video/intel.nix
-    ../../modules/homelab/ollama-host.nix
     ../../modules/homelab/open-webui.nix
     ../../modules/homelab/edge.nix
     ../../modules/homelab/llm-gateway.nix
@@ -118,29 +117,12 @@
     };
   };
 
-  services.ollama = {
-    enable = true;
-    loadModels = [
-      "llama3.2:3b"
-      "qwen2.5-coder:0.5b"
-      "nomic-embed-text:latest"
-    ];
-    # CPU fallback behind msi: prompts ran at 4.5-6.5 tokens/s (homelab-gitops#253). The default
-    # num_ctx: longer prompts are cut to fit, and a request's options.num_ctx still overrides it.
-    environmentVariables.OLLAMA_CONTEXT_LENGTH = "4096";
-  };
-  # the workers' cap, ollama at its cap and 2.5G for Authentik and the rest
+  # the workers' cap and 2.5G for Authentik and the rest
   # inside the 15.6 GiB the kernel reports
   assertions = [
     {
-      assertion =
-        (config.services.devEnvironments.pool.memory + 4 * 1073741824) / 1048576 + 2560 <= 15974;
-      message = "hosts/acer-swift: the workers' pool.memory, Ollama's 4G and 2.5G for the host exceed its 15.6 GiB of RAM.";
+      assertion = config.services.devEnvironments.pool.memory / 1048576 + 2560 <= 15974;
+      message = "hosts/acer-swift: the workers' pool.memory and 2.5G for the host exceed its 15.6 GiB of RAM.";
     }
   ];
-  # One loaded model: llama3.2:3b peaked at 3.1G at a 16K context; 4K needs less.
-  systemd.services.ollama.serviceConfig = {
-    MemoryMax = "4G";
-    CPUQuota = "400%";
-  };
 }
