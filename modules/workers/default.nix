@@ -449,12 +449,6 @@ let
           description = "A host file whose JSON `.task.id` names the instance's task: its git pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>` (pkgs/exec-pool-push-filter), and with no such file none. Null, a push may update any ref of a listed repository.";
         };
       };
-      telemetry = mkOption {
-        type = types.bool;
-        default = profile.nativeOtel;
-        defaultText = lib.literalExpression "config.sam.profile.nativeOtel";
-        description = "The guest's Claude Code (sam.claude.telemetry) and Codex export OTLP metrics, and Claude its events, through the proxy to this host's native-otel-relay, which needs sam.profile.nativeOtel here; the guest holds no token. The proxy's X-Otel-Worker stamp names the worker on logs and metric points.";
-      };
     };
     config.credentials = lib.mkIf (onGithub config) (
       lib.remove "gh-hosts.yml" (lib.attrNames dev.credentials)
@@ -510,24 +504,6 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
         ''
       );
-      records = {
-        inherit (config.sam.fleet.listeners.loki) url;
-        address = config.sam.fleet.hosts.${config.sam.fleet.listeners.loki.host}.address;
-        kinds = [
-          "gate"
-          "gate-step"
-          "lock"
-          "checks-run"
-          "coverage"
-          "instructions"
-          "local-lane"
-          "offload"
-          "review"
-        ];
-        fleet = lib.attrNames config.sam.fleet.hosts;
-        program = ../../scripts/guest-records.py;
-        recorder = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
-      };
       egressInaccessible = [ "/run/secrets.d" ];
       egressSites = lib.optionalString (refsHeld != [ ]) ''
         http:// {
@@ -617,33 +593,6 @@ in
             home-manager.users.${user} = {
               programs.git.settings.url = lib.mkForce githubRewrite;
               xdg.configFile."gh/config.yml".text = "http_unix_socket: ${dev.egress.github.socket}\n";
-            };
-          };
-        };
-      }
-      // {
-        otlp = {
-          for = i: i.telemetry;
-          site = i: ''
-            @other not {
-              method POST
-              expression `{path} in ["/v1/metrics", "/v1/logs"]`
-            }
-            respond @other 403
-            request_header X-Otel-Worker ${i.name}
-            request_body {
-              max_size 1MiB
-            }
-            reverse_proxy http://127.0.0.1:4319
-          '';
-          port = 4319;
-          guest.config = { devEnvironment, ... }: {
-            sam.claude.telemetry = {
-              enable = true;
-              resourceAttributes = {
-                "host.name" = lib.toLower profile.hostname;
-                "worker.name" = devEnvironment.name;
-              };
             };
           };
         };
@@ -763,16 +712,6 @@ in
         {
           assertion = lib.all onGithub refsHeld;
           message = "sam.workers: an instance with egress.github.ownRefs pushes through the GitHub proxy, which it reaches only with egress.github.repos.";
-        }
-        {
-          assertion = profile.nativeOtel || !lib.any (i: i.telemetry) (lib.attrValues dev.instances);
-          message = "sam.workers: an instance with telemetry sends through this host's native-otel-relay, which runs only with sam.profile.nativeOtel (and the sops secret native_otlp_auth).";
-        }
-        {
-          assertion = lib.all (
-            i: i.paused || i.telemetry || !config.containers.${i.name}.config.sam.claude.telemetry.enable
-          ) (lib.attrValues dev.instances);
-          message = "sam.workers: a guest module turned on sam.claude.telemetry, which has no relay to send to there; set services.devEnvironments.instances.<name>.telemetry instead.";
         }
         {
           assertion = config.home-manager.users.${user}.systemd.user.services ? herdr;

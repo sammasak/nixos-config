@@ -47,8 +47,6 @@
       "herman"
       "a1"
     ];
-    # cgroup counters every minute, so a short usage spike shows (scripts/guest-records.py --usage)
-    records.usage = "1min";
   };
   sam.agents = {
     enable = true;

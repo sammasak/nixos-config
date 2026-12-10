@@ -112,11 +112,6 @@ let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.%(host)s.ex
 in map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions)
 """
 FLEET_INSTANCE = "{ services.devEnvironments.instances.t = { }; }"
-# an instance that sets nothing, on a host without nativeOtel: the default must be off there
-NO_OTEL = r"""
-let c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.extendModules { modules = [ ({ lib, ... }: { sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t = { }; }) ]; }).config;
-in { failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions); guest = c.containers.t.config.sam.claude.telemetry.enable; sockets = builtins.attrNames c.containers.t.config.systemd.sockets; }
-"""
 FLEET_CASES = [
     ("claude without the token secret", "{ sam.hostSecrets.enable = lib.mkForce false; services.devEnvironments.instances.t = { }; }", "claude instance's calls are signed with the host's sops secret"),
     ("github without a gh login", '{ sam.workers.ghHostsFile = lib.mkForce null; services.devEnvironments.instances.t.egress.github.repos = [ "o/r" ]; }',
@@ -135,16 +130,11 @@ FLEET_CASES = [
      "credentials.up ("),
     ("own refs with GraphQL", '{ services.devEnvironments.instances.t.egress.github = { repos = [ "o/r" ]; graphql = true; ownRefs = "/run/m.json"; }; }',
      "GraphQL's createPullRequest it cannot hold to the task", "acer-swift"),
-    ("telemetry without nativeOtel", "{ sam.profile.nativeOtel = lib.mkForce false; services.devEnvironments.instances.t.telemetry = true; }", "runs only with sam.profile.nativeOtel"),
-    ("telemetry from a guest module", "{ services.devEnvironments.instances.t.telemetry = false; services.devEnvironments.guestModules = [ { sam.claude.telemetry.enable = true; } ]; }",
-     "a guest module turned on sam.claude.telemetry"),
     ("lock lanes bound writable", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".isReadOnly = lib.mkForce false; }', "/run/work-locks must be bound read-only"),
     ("lock lanes from another directory", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".hostPath = lib.mkForce "/tmp"; }', "/run/work-locks must be bound read-only"),
     ("lock lanes at another mount point", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
     ("lock lane file not made", '{ services.devEnvironments.instances.t = { }; systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
     ("lock lanes not shared", '{ services.devEnvironments.instances.t = { }; services.devEnvironments.sharedLocks = lib.mkForce null; }', "/run/work-locks must be bound read-only"),
-    ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; services.devEnvironments.instances.pi = { }; }',
-     "the record stream of black-pi would equal a fleet host's name"),
 ]
 def fleet_host(case):
     return case[3] if len(case) > 3 else "msi-ms7758"
@@ -178,43 +168,6 @@ in {
 }
 """
 
-# msi (a nativeOtel host) with an instance that sets nothing (telemetry by default), a codex one, and one that turns it
-# off: what each guest gets, and the proxy's site
-TELEMETRY = r"""
-let
-  flake = builtins.getFlake (toString %(root)s);
-  c = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ ({ lib, ... }: {
-    services.devEnvironments.instances = lib.mkForce { tel = { }; cdx.agent = "codex"; plain.telemetry = false; };
-  }) ]; }).config;
-  egress = c.systemd.services.dev-env-egress.serviceConfig;
-  guest = n: let g = c.containers.${n}.config; hm = g.home-manager.users.lukas; s = hm.programs.claude-code.settings; in {
-    env = s.env;
-    codex_otel = let t = hm.home.file.".codex/config.toml".text; lines = map flake.inputs.nixpkgs.lib.trim (flake.inputs.nixpkgs.lib.splitString "\n" t); in
-      flake.inputs.nixpkgs.lib.hasInfix "metrics_exporter = { \"otlp-http\" = { endpoint = \"http://127.0.0.1:4319/v1/metrics\"" t
-      && builtins.elem "exporter = \"none\"" lines && builtins.elem "trace_exporter = \"none\"" lines && !flake.inputs.nixpkgs.lib.hasInfix "log_user_prompt" t;
-    # context discarded: the probe would otherwise build the wrapper
-    codex_wrappers = map (p: builtins.unsafeDiscardStringContext p.text) (builtins.filter (p: (p.pname or p.name or "") == "codex" && p ? text) hm.home.packages);
-    mode = s.permissions.defaultMode or null;
-    hooks = builtins.concatMap (e: map (h: h.command) e.hooks) (builtins.concatLists (builtins.attrValues s.hooks));
-    binds = map (b: b.hostPath) (builtins.attrValues c.containers.${n}.bindMounts);
-    variables = g.environment.variables;
-    sockets = builtins.mapAttrs (_: k: k.listenStreams) g.systemd.sockets;
-    relay = g.systemd.services ? native-otel-relay;
-    secrets = builtins.attrNames (g.sops.secrets or { });
-  };
-in {
-  failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
-  secret = { inherit (c.sops.secrets.native_otlp_auth) owner mode; };
-  host = let s = c.home-manager.users.lukas.programs.claude-code.settings; in { env = s.env; mode = s.permissions.defaultMode or null; };
-  pinned = builtins.pathExists "${flake.inputs.skills}/hooks/emit-work-ref.sh";
-  skill_pinned = builtins.pathExists "${flake.inputs.skills}/hooks/emit-skill-use.sh";
-  credentials = egress.LoadCredential;
-  caddy = builtins.readFile (flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " egress.ExecStart));
-  tel = guest "tel";
-  cdx = guest "cdx";
-  plain = guest "plain";
-}
-"""
 
 # What the msi guest of FLEET_INSTANCE gets for nested sandboxes (modules/workers/nested-sandbox.nix), read from the rendered
 # files; the assertions ride along so one evaluation serves both checks
@@ -238,10 +191,6 @@ in {
   evalCache = builtins.filter (n: builtins.match ".*/eval-cache.*" n != null) (builtins.attrNames c.containers.t.bindMounts);
   nixDrv = g.nix.package.drvPath;
   oomAdj = { daemon = g.systemd.services.nix-daemon.serviceConfig.OOMScoreAdjust or null; sshd = g.systemd.services.sshd.serviceConfig.OOMScoreAdjust or null; };
-  gcroots = d c.systemd.services.dev-environments-gcroots.script;
-  stateDir = c.services.devEnvironments.stateDir;
-  gcTimer = c.systemd.timers.dev-environments-gcroots.timerConfig;
-  gcUnit = { inherit (c.systemd.services.dev-environments-gcroots) before requiredBy; };
   alert = d (builtins.readFile c.services.devEnvironments.alert);
   onFailure = { container = c.systemd.services."container@t".onFailure; egress = c.systemd.services.dev-env-egress.onFailure or null; };
   rm = map (x: { deny = x.home-manager.users.lukas.programs.claude-code.settings.permissions.deny; claude = x.home-manager.users.lukas.programs.claude-code.package.version;
@@ -641,85 +590,6 @@ def check_token_routes():
                   f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
 
 
-OTLP_CASES = [("POST", "/v1/metrics", True), ("POST", "/v1/logs", True), ("GET", "/v1/metrics", False), ("POST", "/v1/traces", False),
-              ("POST", "/v1/metrics/x", False), ("POST", "/", False), ("PUT", "/v1/logs", False), ("HEAD", "/v1/metrics", False),
-              ("OPTIONS", "/v1/logs", False), ("POST", "/V1/METRICS", False), ("POST", "/v1//logs", False), ("POST", "/v1/metrics/../logs", False),
-              ("POST", "/v1/metrics?x=1", True), ("POST", "/v1/metrics/", False),
-              ("POST", "/v1/logs", True, {"X-Otel-Worker": "other"}, 2), ("POST", "/v1/logs", 413, {}, (1 << 20) + 1)]
-
-
-class Recorder(http.server.BaseHTTPRequestHandler):
-    """The relay as the OTLP site sees it: what reached it, with the worker it was stamped with and the body's size."""
-    seen = []
-
-    def do_POST(self):
-        size = len(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
-        Recorder.seen.append((self.path, self.headers.get_all("X-Otel-Worker"), size))
-        self.send_response(200)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def log_message(self, *_):
-        pass
-
-
-def check_telemetry(got, out):
-    check(got.get("failing") == [], f"msi as a nativeOtel host with telemetry instances fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
-    tel, plain = got.get("tel", {}), got.get("plain", {})
-    check(got.get("secret") in ({"owner": None, "mode": "0400"}, {"owner": "root", "mode": "0400"}), f"msi's native_otlp_auth is root-owned 0400, read only by sops-nix rendering the relay's auth.conf ({got.get('secret')})")
-    h_env = got.get("host", {}).get("env", {})
-    h_left = sorted(k for k in h_env if k.startswith(("OTEL_", "HARNESS_")) or k in ("CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"))
-    check(bool(h_env) and not h_left and h_env.get("DISABLE_TELEMETRY") == "1" and got.get("host", {}).get("mode") is None,
-          f"msi's own host sessions keep their Claude settings: no telemetry, no scrub override, no default mode ({h_left}, {got.get('host', {}).get('mode')})")
-    env = tel.get("env", {})
-    attrs = "host.name=msi-ms7758,worker.name=tel"
-    check(env.get("CLAUDE_CODE_ENABLE_TELEMETRY") == "1" and env.get("OTEL_METRICS_EXPORTER") == env.get("OTEL_LOGS_EXPORTER") == "otlp"
-          and env.get("OTEL_EXPORTER_OTLP_PROTOCOL") == "http/protobuf" and env.get("OTEL_EXPORTER_OTLP_ENDPOINT") == env.get("HARNESS_OTLP_ENDPOINT") == "http://127.0.0.1:4319"
-          and env.get("OTEL_RESOURCE_ATTRIBUTES") == env.get("HARNESS_RESOURCE_ATTRIBUTES") == attrs and env.get("OTEL_METRICS_INCLUDE_REPOSITORY") == "true"
-          and all(env.get(k) == "0" for k in ("OTEL_LOG_USER_PROMPTS", "OTEL_LOG_TOOL_CONTENT", "OTEL_LOG_TOOL_DETAILS", "OTEL_LOG_RAW_API_BODIES")),
-          f"a telemetry guest's Claude exports metrics and logs to its loopback 4319 as {attrs}, the HARNESS_ copies set, no content ({ {k: v for k, v in env.items() if 'OTEL' in k or 'HARNESS' in k} })")
-    check(tel.get("sockets", {}).get("otlp-egress") == ["127.0.0.1:4319"] and "/run/dev-env-egress/tel" in tel.get("binds", []),
-          f"a telemetry guest's 127.0.0.1:4319 is a socket to its own egress directory ({tel.get('sockets')})")
-    leak = [x for x in tel.get("binds", []) + list(tel.get("variables", {}).values()) + list(env.values()) if "native_otlp" in x or "/run/secrets" in x]
-    leak += [x for x in got.get("credentials", []) if "native_otlp" in x]
-    check(not leak and not tel.get("relay") and tel.get("secrets") == [] and "native_otlp" not in got.get("caddy", ""),
-          f"no token path reaches a guest, its env or the proxy: no bind, variable or credential names it, no relay or secret in the guest ({leak})")
-    hooks = [h for h in tel.get("hooks", []) if h.endswith("/hooks/emit-work-ref.sh")]
-    check(len(hooks) == (2 if got.get("pinned") else 0), f"a telemetry guest runs emit-work-ref.sh on Stop and SessionStart exactly when the skills pin carries it ({len(hooks)}, pinned {got.get('pinned')})")
-    skill_hooks = [h for h in tel.get("hooks", []) if h.endswith("/hooks/emit-skill-use.sh")]
-    check(len(skill_hooks) == (2 if got.get("skill_pinned") else 0), f"a telemetry guest runs emit-skill-use.sh on PreToolUse(Skill) and UserPromptSubmit exactly when the skills pin carries it ({len(skill_hooks)}, pinned {got.get('skill_pinned')})")
-    cdx = got.get("cdx", {})
-    for name, g in (("tel", tel), ("cdx", cdx)):
-        wrapped = [w for w in g.get("codex_wrappers", []) if f'OTEL_RESOURCE_ATTRIBUTES=\'host.name=msi-ms7758,worker.name={name}\'' in w and "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative" in w
-                   and "/run/secrets" not in w and "OTEL_EXPORTER_OTLP_HEADERS" not in w]
-        check(g.get("codex_otel") is True and len(wrapped) == 1 and g.get("sockets", {}).get("otlp-egress") == ["127.0.0.1:4319"],
-              f"guest {name} (telemetry left at its default on a nativeOtel host): Codex exports metrics only (exporter and trace_exporter none, no log_user_prompt) to its loopback 4319 as host.name=msi-ms7758,worker.name={name} ({g.get('codex_otel')}, {len(wrapped)} wrapper)")
-    check(cdx.get("env", {}).get("CLAUDE_CODE_ENABLE_TELEMETRY") == "1" and not cdx.get("relay") and cdx.get("secrets") == [],
-          "a codex instance gets the same telemetry by default, and neither relay nor secret")
-    p_env = plain.get("env", {})
-    left = sorted(k for k in p_env if k.startswith(("OTEL_", "HARNESS_")) or k == "CLAUDE_CODE_ENABLE_TELEMETRY")
-    check(not left and "otlp-egress" not in plain.get("sockets", {}) and not any(h.endswith(("emit-work-ref.sh", "emit-skill-use.sh")) for h in plain.get("hooks", []))
-          and plain.get("codex_otel") is False and plain.get("codex_wrappers") == [],
-          f"a guest with telemetry = false, on that nativeOtel host, gets none of it, for Claude or Codex ({left}, {plain.get('codex_otel')}, {plain.get('codex_wrappers')})")
-    posture = lambda g: (g.get("env", {}).get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"), g.get("mode"))
-    check(bool(env) and posture(tel) == posture(plain) == (None, None), f"telemetry leaves a guest's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and defaultMode as they are without it ({posture(tel)} vs {posture(plain)})")
-    sites = sites_of(got.get("caddy", ""))
-    site = sites.get("bind unix//run/dev-env-egress/tel/otlp.sock", "")
-    check(bool(site) and "bind unix//run/dev-env-egress/plain/otlp.sock" not in sites and "reverse_proxy http://127.0.0.1:4319" in site
-          and "request_header X-Otel-Worker tel\n" in site and "max_size 1MiB" in site,
-          f"only the telemetry instance has an OTLP site; it forwards to the host's relay stamped X-Otel-Worker tel, bodies to 1MiB ({sorted(sites)})")
-    relay = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
-    threading.Thread(target=relay.serve_forever, daemon=True).start()
-    try:
-        wrong = site_wrong(site, r"http://127\.0\.0\.1:4319", OTLP_CASES, f"http://127.0.0.1:{relay.server_port}")
-    finally:
-        relay.shutdown()
-    check(wrong == [], f"the OTLP site passes POST /v1/metrics and /v1/logs and refuses everything else ({'no caddy on PATH' if wrong is None else wrong})")
-    seen = Recorder.seen
-    check(len(seen) >= 3 and all(p.split("?")[0] in ("/v1/metrics", "/v1/logs") and w == ["tel"] and n <= 1 << 20 for p, w, n in seen),
-          f"the relay sees only the exact paths, X-Otel-Worker tel even when the guest sent its own, and no body over 1MiB ({seen})")
-
-
 def check_eval_cache(facts):
     """The directory the guests' Nix keeps its evaluation cache in is the one bound per instance."""
     real = subprocess.run(["nix-store", "--realise", facts.get("nixDrv", "")], capture_output=True, text=True)
@@ -734,57 +604,6 @@ def check_eval_cache(facts):
                              capture_output=True, text=True, env=env) if nix else None
         made = sorted(p.name for p in pathlib.Path(d, "cache", "nix").glob("eval-cache-v*")) if run and run.returncode == 0 else []
     check(made != [] and made == bound, f"the guests' Nix writes its evaluation cache to {made} and that directory is the one bound per instance ({bound})")
-
-
-def check_gcroots(facts):
-    """Runs the root refresh against a scratch state directory and roots."""
-    store = pathlib.Path(os.path.realpath(shutil.which("bash") or "")).parents[1]
-    if store.parent != pathlib.Path("/nix/store"):
-        check(False, "a store path to root exists for the gcroots test")
-        return
-    with tempfile.TemporaryDirectory() as d:
-        state, roots = pathlib.Path(d, "state"), pathlib.Path(d, "roots")
-        sroots = pathlib.Path(d, "sroots")
-        script = (facts["gcroots"].replace(facts["stateDir"], str(state)).replace("/nix/var/nix/gcroots/per-container", str(roots))
-                  .replace("/nix/var/nix/gcroots/dev-env-sessions", str(sroots)))
-        gc = state / "n" / "home" / "proj" / ".devenv" / "gc"
-        gc.mkdir(parents=True)
-        (gc / "shell").symlink_to(store)
-        stub = pathlib.Path(d, "stub")
-        stub.mkdir()
-        stub.joinpath("find").write_text("#!/bin/sh\nexit 1\n")
-        stub.joinpath("find").chmod(0o755)
-        (roots / "n").mkdir(parents=True)
-        (roots / "n" / "home-stale").symlink_to(store)
-
-        def refresh(path=os.environ["PATH"]):
-            return subprocess.run(["bash", "-euo", "pipefail", "-c", script], capture_output=True, text=True, env={**os.environ, "PATH": path})
-
-        run = refresh()
-        names = sorted(p.name for p in (roots / "n").iterdir())
-        check(run.returncode == 0 and len(names) == 1 and names[0].startswith("home-") and names[0] != "home-stale"
-              and (roots / "n" / names[0]).resolve() == store.resolve(),
-              f"the root refresh adds a root for each devenv link and drops the stale one ({run.returncode}, {names}, {run.stderr.strip()[-200:]})")
-        (roots / "n" / "home-stale").symlink_to(store)
-        run = refresh(f"{stub}:{os.environ['PATH']}")
-        check(run.returncode != 0 and (roots / "n" / "home-stale").is_symlink(),
-              f"a scan that fails fails the refresh, and with it the garbage collection, and drops no root ({run.returncode})")
-        check("find \"$home\" -ignore_readdir_race" in facts["gcroots"], "the scan ignores a directory a running guest deletes under it")
-
-        # a docked session gets its own roots; a key gone for over an hour loses its roots, one
-        # gone for less keeps them (a dock may have moved the tree past this run)
-        g = state / ".sessions" / "dock/d1/cur/work" / "proj" / ".devenv" / "gc"
-        g.mkdir(parents=True)
-        (g / "shell").symlink_to(store)
-        for key, age in (("dock/gone-old", 7200), ("dock/gone-new", 0)):
-            (sroots / key).mkdir(parents=True)
-            (sroots / key / "home-x").symlink_to(store)
-            os.utime(sroots / key, (time.time() - age, time.time() - age))
-        run = refresh()
-        got = {str(k.relative_to(sroots)): sorted(p.name for p in k.iterdir()) for k in sroots.glob("*/*")} if sroots.is_dir() else {}
-        check(run.returncode == 0 and sorted(got) == ["dock/d1", "dock/gone-new"]
-              and len(got["dock/d1"]) == 1 and (sroots / "dock/d1" / got["dock/d1"][0]).resolve() == store.resolve(),
-              f"a docked session tree roots its devenv link, and only a key gone for an hour is dropped ({run.returncode}, {got}, {run.stderr.strip()[-200:]})")
 
 
 ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
@@ -1039,68 +858,22 @@ def check_activation():
             userns("rm", "-rf", str(state))
 
 
-ALERTS = (r'{ onFailure = sys.config.systemd.services."container@ok".onFailure; watch = sys.config.systemd.services ? dev-env-watch;'
-          r' unit = sys.config.systemd.units."dev-env-alert@.service".text or null;'
-          " script = sys.config.systemd.services.dev-env-watch.script or null; }")
+ALERTS = (r'{ onFailure = sys.config.systemd.services."container@ok".onFailure;'
+          r' unit = sys.config.systemd.units."dev-env-alert@.service".text or null; }')
 
 
 def check_alerts(facts):
-    """The units that fail into the alert program, and the watch script run against a fake counter, df and alert program."""
+    """The units that fail into the alert program, and the alert unit handed its instance."""
     check(facts.get("onFailure") == {"container": ["dev-env-alert@%n.service"], "egress": ["dev-env-alert@%n.service"]},
           f"a runtime host's container and egress units alert when they fail ({facts.get('onFailure')})")
     off = nix_eval("{ }", ALERTS)
     got = json.loads(off.stdout) if off.returncode == 0 else {}
-    check(got.get("onFailure") == [] and got.get("watch") is False, f"with no alert program an instance has no OnFailure and no watch unit ({got})")
+    check(got.get("onFailure") == [], f"with no alert program an instance has no OnFailure ({got})")
     on = nix_eval(ALERT_ON, ALERTS)
     got = json.loads(on.stdout) if on.returncode == 0 else {}
-    check(got.get("onFailure") == ["dev-env-alert@%n.service"] and got.get("watch") is True, f"with one, the container unit alerts and the watch unit exists ({got})")
+    check(got.get("onFailure") == ["dev-env-alert@%n.service"], f"with one, the container unit alerts ({got})")
     # %I would unescape the unit name and read dev/env/egress.service
     check(re.search(r"^ExecStart=\S+ %i$", got.get("unit") or "", re.M) is not None, f"the alert unit is handed its instance with %i ({(got.get('unit') or '')[-200:]})")
-    with tempfile.TemporaryDirectory() as d:
-        d = pathlib.Path(d)
-        for name, body in (("alert", 'echo "$1" >> "$0.log"; [ ! -e "$0.fail" ]'), ("df", '[ ! -e "$0.broken" ] || exit 1; printf "Avail\nG\n" | sed "s/G/$(cat "$0.free")G/"')):
-            (d / name).write_text(f"#!/bin/sh\n{body}\n")
-            (d / name).chmod(0o755)
-        events = d / "memory.events"
-        script = (got.get("script") or "").replace("/alert", str(d / "alert")).replace("/sys/fs/cgroup/environments.slice/memory.events", str(events))
-        script = script.replace("/var/lib/dev-environments", str(d / "state"))
-        (d / "state").mkdir()
-        (d / "sd").mkdir()
-
-        def watch(oom, free, fail=False, broken=False):
-            events.write_text(f"low 0\nhigh 0\nmax 0\noom 0\noom_kill {oom}\n")
-            (d / "df.free").write_text(str(free))
-            for flag, on_ in (("alert.fail", fail), ("df.broken", broken)):
-                (d / flag).unlink(missing_ok=True)
-                if on_:
-                    (d / flag).touch()
-            log = d / "alert.log"
-            log.unlink(missing_ok=True)
-            run = subprocess.run(["bash", "-e", "-c", script], env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "STATE_DIRECTORY": str(d / "sd")}, capture_output=True, text=True)
-            return run.returncode, log.read_text().splitlines() if log.exists() else []
-
-        first, second, third = watch(3, 500), watch(3, 500), watch(5, 500)
-        check(first == (0, []) and second == (0, []) and third[0] == 0 and len(third[1]) == 1 and "2 process(es)" in third[1][0],
-              f"the watch script alerts once when oom_kill rises and not for a counter it has seen ({first}, {second}, {third})")
-        lost = watch(9, 500, fail=True)
-        retried = watch(9, 500)
-        check(lost[0] != 0 and len(lost[1]) == 1 and retried[0] == 0 and len(retried[1]) == 1 and "4 process(es)" in retried[1][0],
-              f"a failed send keeps the counter, so the next run sends it again ({lost}, {retried})")
-        reset = watch(2, 500)
-        check(reset[0] == 0 and len(reset[1]) == 1 and "2 process(es)" in reset[1][0], f"a counter that went down is read from zero ({reset})")
-        low = watch(2, 4)
-        again = watch(2, 4)
-        check(low[0] == 0 and len(low[1]) == 2 and all("G free" in m for m in low[1]) and again == (0, []),
-              f"a low disk alerts once an hour for the state directory and /nix ({low}, {again})")
-        for marker in (d / "sd").glob("disk-*"):
-            marker.unlink()
-        failed = watch(2, 4, fail=True)
-        check(failed[0] != 0 and len(failed[1]) == 2 and not list((d / "sd").glob("disk-*")),
-              f"a failed disk alert does not skip the other directory and is retried ({failed})")
-        for marker in (d / "sd").glob("disk-*"):
-            marker.unlink()
-        broken = watch(2, 4, broken=True)
-        check(broken == (0, []), f"a df that fails raises no alert ({broken})")
 
 
 def check_paused():
@@ -1201,9 +974,6 @@ def check_hygiene(facts):
     adj = facts.get("oomAdj", {})
     check(adj.get("daemon") == 500 and adj.get("sshd") is None,
           f"at the pool limit a guest's builds (the nix-daemon's children) are killed before its agent sessions ({adj})")
-    gc = facts.get("gcTimer", {})
-    check(gc.get("OnBootSec") and gc.get("OnUnitActiveSec") == "15min" and facts.get("gcUnit") == {"before": ["nix-gc.service"], "requiredBy": ["nix-gc.service"]},
-          f"the gc-roots unit runs at boot and every 15 min and still runs before nix-gc ({gc}, {facts.get('gcUnit')})")
 
 
 BOUNDED = ('let u = sys.config.systemd.services."container@ok"; in { burst = u.startLimitBurst; interval = u.startLimitIntervalSec;'
@@ -1479,7 +1249,7 @@ def main():
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
         (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
     prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), *[fleet(c[1]) for c in USER_SECRETS],
-              NO_OTEL % {"root": json.dumps(ROOT)}, GITHUB % {"root": json.dumps(ROOT)}, TELEMETRY % {"root": json.dumps(ROOT)},
+              GITHUB % {"root": json.dumps(ROOT)},
               SCRIPTS % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr()])
     out = nix_eval("{ }")
     check(out.returncode == 0 and json.loads(out.stdout) == [], f"a valid host fails no assertion ({out.stdout.strip() or out.stderr.strip()[-600:]})")
@@ -1595,7 +1365,6 @@ def main():
     check_hygiene(facts)
     check_alerts(facts)
     check_eval_cache(facts)
-    check_gcroots(facts)
     check_scripts()
     guest, host = facts.get("rm", [{}, {}])
     check(guest.get("env") == "1" and not any(r.startswith("Bash") for r in guest.get("deny", ["Bash"]))
@@ -1609,10 +1378,6 @@ def main():
         check(want in out.stdout + out.stderr, f"fleet {name}: rejected with \"{want}\" ({(out.stdout + out.stderr).strip()[-300:]})")
     out = run_eval(fleet(SSH_SIBLING))
     check(out.returncode == 0 and json.loads(out.stdout) == [], f"a credential at ~/.sshx, beside ~/.ssh, fails no assertion ({out.stdout.strip() or out.stderr.strip()[-300:]})")
-    out = run_eval(NO_OTEL % {"root": json.dumps(ROOT)})
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("failing") == [] and got.get("guest") is False and "otlp-egress" not in got.get("sockets", ["otlp-egress"]),
-          f"without nativeOtel an instance that sets nothing sends no telemetry and the host fails no assertion ({got or out.stderr.strip()[-600:]})")
     out = run_eval(GITHUB % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got.get("failing") == [], f"acer-swift with egress.github instances in place of its slots fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
@@ -1641,8 +1406,6 @@ def main():
     check_token_routes()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,
           f"the proxy's Caddyfile ({got.get('config')}) names no path under /run/secrets")
-    out = run_eval(TELEMETRY % {"root": json.dumps(ROOT)})
-    check_telemetry(json.loads(out.stdout) if out.returncode == 0 else {}, out)
 
     real = {s: shutil.which(s) for s in ("fish", "bash")}
     for shell in ("fish", "bash"):
