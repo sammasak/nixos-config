@@ -159,6 +159,16 @@ in {
   egressUser = acer.systemd.services.dev-env-egress.serviceConfig.User;
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) acer.assertions);
   guard = acer.systemd.services.dev-environments-firewall.script;
+  substituters = acer.nix.settings.substituters;
+  agent1 = let c = acer.containers.agent1; u = acer.systemd.services."container@agent1"; in {
+    inherit (c) privateUsers extraFlags ephemeral;
+    inherit (u) requires after;
+    inherit (u.serviceConfig) Slice;
+    binds = map (b: [ b.mountPoint b.isReadOnly ]) (builtins.attrValues c.bindMounts);
+    allowed = acer.nix.settings.allowed-users;
+    memory = acer.systemd.slices.environments-agents.sliceConfig.MemoryMax;
+    runtime = c.config.systemd.services.agent.serviceConfig.RuntimeMaxSec;
+  };
 }
 """
 RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-config/GIT-RECEIVE-PACK", "/sammasak/skills/git-receive-pack/"]
@@ -188,6 +198,21 @@ def check_push_filter():
         filtered_slot(f"acer's {n}", site, r"https://(api\.)?github\.com")
     push_site("acer", sites.get("bind unix//run/dev-env-egress/.push.sock", ""), r"https://(api\.)?github\.com", True)
     check_guard(acer, out.stderr.strip()[-300:])
+    check_agent1(acer.get("agent1", {}))
+
+
+def check_agent1(a):
+    unit = "dev-environments-firewall.service"
+    check(a.get("requires") == [unit] and unit in a.get("after", []), f"acer's container@agent1 requires and starts after the guard's unit ({a.get('requires')}, {a.get('after')})")
+    base, binds = a.get("privateUsers"), a.get("binds", [])
+    check(isinstance(base, int) and 0x70000000 <= base < 1 << 31 and base % 65536 == 0 and "--private-users-ownership=auto" in a.get("extraFlags", [])
+          and binds and all(m.endswith(":idmap") == ro for m, ro in binds),
+          f"acer's agent1 runs in its own 65536-id block from 0x70000000 with its root tree mapped; its read-only binds are id-mapped, its writable ones not ({base}, {a.get('extraFlags')}, {binds})")
+    check(isinstance(base, int) and set(a.get("allowed", [])) >= {"vu-agent1-1000", str(base + 1000)},
+          f"acer's host daemon allows agent1's user by name and by its bare mapped uid ({a.get('allowed')})")
+    check(a.get("ephemeral") is True, f"acer's agent1 container has an ephemeral root ({a.get('ephemeral')})")
+    check(a.get("runtime") == "2h" and a.get("Slice") == "environments-agents.slice" and a.get("memory") == "6G",
+          f"acer's agent runs at most 2 h, in the agents slice capped at 6G ({a.get('runtime')}, {a.get('Slice')}, {a.get('memory')})")
 
 
 def filtered_slot(what, site, upstream_re):
@@ -239,7 +264,7 @@ def push_site(host, push, upstream_re, signed):
     finally:
         upstream.shutdown()
     check(wrong == [] and GitHubRecorder.seen and all(bool(a) == signed for _, a in GitHubRecorder.seen),
-          f"{host}'s push site {'signs' if signed else 'forwards, unsigned,'} a listed repository's receive-pack and pull request creation, issue write and GraphQL, alone ({'no caddy on PATH' if wrong is None else wrong})")
+          f"{host}'s push site {'signs' if signed else 'forwards, unsigned,'} a listed repository's receive-pack and pull request creation, issue write and GraphQL, alone; the two receive-packs answer 200 because the site forwards them to the recorder, which answers 200 ({'no caddy on PATH' if wrong is None else wrong})")
 
 
 def check_github_proxy(site):
@@ -320,6 +345,12 @@ def check_guard(acer, err):
           and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != "ve-*" accept'] * 2
           and "chain forward {" in rules and rules[rules.index("chain forward {") + 3] == "meta nfproto ipv6 drop",
           f"acer's guard replaces its table in one transaction; both chains guard every ve-* veth first, the forward chain drops IPv6 next and new connections last ({rules})")
+    caches = [f"ip daddr {h} tcp dport {p} accept" for h, p in (re.fullmatch(r"http://([0-9.]+):([0-9]+)/?", u).groups() for u in acer.get("substituters", []) if u.startswith("http://"))]
+    start = rules.index("chain forward {") + 3 if "chain forward {" in rules else 0
+    forward = rules[start:rules.index("}", start)] if start else []
+    check(len(caches) == 1 and forward == ["meta nfproto ipv6 drop", "meta l4proto { tcp, udp } th dport 53 accept", *caches]
+          + [f"ip daddr {n} drop" for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")],
+          f"acer's forward chain drops IPv6, accepts only DNS and its LAN store cache, then drops 10/8, 172.16/12, 192.168/16 and 169.254/16 ({forward})")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     if nft and unshare and ruleset:
         with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
