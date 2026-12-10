@@ -150,6 +150,7 @@ let
 in {
   caddy = builtins.readFile (flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " acer.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   repos = acer.sam.agents.repos;
+  listeners = builtins.mapAttrs (_: l: { inherit (l) host port; }) acer.sam.fleet.listeners;
   filter = {
     inherit (sc) User PrivateNetwork RestrictAddressFamilies ReadWritePaths;
     slots = builtins.fromJSON (builtins.readFile (builtins.elemAt split 3));
@@ -177,6 +178,23 @@ ISSUES = [("POST", "/repos/sammasak/nixos-config/issues"), ("PATCH", "/repos/sam
           ("POST", "/repos/sammasak/nixos-config/issues/3/labels"), ("POST", "/REPOS/SAMMASAK/nixos-config/ISSUES/3/LABELS/")]
 
 
+def caddy_wrong(caddyfile):
+    blocks, depth = [], 0
+    for s in (l.strip() for l in caddyfile.splitlines() if l.strip()):
+        if depth == 0:
+            blocks.append([])
+        blocks[-1].append(s)
+        depth += s.count("{") - s.count("}")
+    wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
+             and not (b[0] == "http:// {" and "".join(b[1:2]).startswith("bind unix/"))]
+    wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and not re.fullmatch(r"bind unix/\S+", s)]
+    return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
+
+
+def listeners_wrong(listeners):
+    return sorted(n for n, l in listeners.items() if l.get("host") == "acer-swift" and (l.get("port") == 4190 or "github" in n.lower())) if listeners else ["no listeners"]
+
+
 def check_push_filter():
     out = run_eval(PUSH % {"root": json.dumps(ROOT)})
     acer = json.loads(out.stdout) if out.returncode == 0 else {}
@@ -197,6 +215,12 @@ def check_push_filter():
               f"{n}'s site sends receive-pack and pull request creation to the filter as {n}, ahead of its git and write routes")
         filtered_slot(f"acer's {n}", site, r"https://(api\.)?github\.com")
     push_site("acer", sites.get("bind unix//run/dev-env-egress/.push.sock", ""), r"https://(api\.)?github\.com", True)
+    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n"]
+    check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in seeds),
+          f"acer's proxy Caddyfile is its global options and bare http:// sites each bound first to a unix socket, with no other bind; a site bound to 192.168.10.110:4190 or addressed http://:4190 is caught ({caddy_wrong(caddy)})")
+    ls = acer.get("listeners", {})
+    check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
+          f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
     check_guard(acer, out.stderr.strip()[-300:])
     check_agent1(acer.get("agent1", {}))
 
