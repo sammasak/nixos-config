@@ -11,7 +11,7 @@ holds the direction.
 |---|---|---|
 | 1. A boring, current fleet | Every host on main within a day, a fresh nixpkgs pin, services up, DNS never down, one proven restore. | Not yet read. |
 | 2. Paddock | Real use on asus, plus one change ready to file upstream. The filing itself stays held. | Not yet read. |
-| 3. A fast, small delivery path, as clean Nix | Merge to live on acer under 30 minutes, push under 1 minute, a credential-free sandbox for unattended sessions. | Push: read on the PR that landed this file. Merge to live: not yet read. |
+| 3. A fast, small delivery path, as clean Nix | Merge to live on acer under 30 minutes, push under 1 minute, a credential-free sandbox for unattended sessions. | Push: 37 s from lenovo on 10 Dec (commit-message check, full QA hook, no-force guard; no evaluation of hosts). Merge to live: not yet read. |
 
 Goal 3 is reached by deleting. It is the one place platform work gets time.
 
