@@ -5,8 +5,6 @@
 
 pub mod agent;
 pub mod check_lane;
-pub mod codex;
-pub mod codex_state;
 pub mod limit;
 pub mod pane;
 pub mod queue;
@@ -169,7 +167,6 @@ impl From<serde_json::Error> for Error {
 pub enum Agent {
     None,
     Claude,
-    Codex,
     Pi,
 }
 

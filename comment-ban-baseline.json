@@ -261,7 +261,6 @@
   "scripts/test-alloy-otlp-sanitizer.sh": 21,
   "scripts/test-backup-metrics.py": 1,
   "scripts/test-caddy-edge.py": 5,
-  "scripts/test-codex-egress.py": 2,
   "scripts/test-coordinator-delegation.py": 2,
   "scripts/test-coordinator-wiring.py": 11,
   "scripts/test-deferred-checks.py": 6,

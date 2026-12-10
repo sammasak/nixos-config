@@ -185,67 +185,6 @@ fn a_claude_answer_that_only_speaks_of_a_limit_is_none() {
 }
 
 #[test]
-fn codexs_limit_is_its_error_line_and_resets_at_or_in_what_it_names() {
-    assert_eq!(
-        until(
-            Agent::Codex,
-            "",
-            "ERROR: You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again at 3:04 PM."
-        ),
-        Some(at("2026-12-07T15:04:00+01:00"))
-    );
-    assert_eq!(
-        until(
-            Agent::Codex,
-            "",
-            "[2026-12-07T09:59:58] ERROR: You've hit your usage limit. Try again at Dec 8th, 2026 3:04 AM."
-        ),
-        Some(at("2026-12-08T03:04:00+01:00"))
-    );
-    assert_eq!(
-        until(
-            Agent::Codex,
-            "\n",
-            "ERROR: You've hit your usage limit. Try again in 1 day 2 hours 3 minutes.\n"
-        ),
-        Some(monday_10().timestamp().as_second() + 86_400 + 7_200 + 180)
-    );
-    assert_eq!(
-        until(
-            Agent::Codex,
-            "",
-            "■ You have hit your usage limit. Try again at 3:04 PM."
-        ),
-        Some(at("2026-12-07T15:04:00+01:00"))
-    );
-    assert_eq!(
-        until(Agent::Codex, "", "ERROR: You've hit your usage limit."),
-        Some(monday_10().timestamp().as_second() + UNKNOWN_RESET_SECS)
-    );
-}
-
-#[test]
-fn a_codex_line_that_is_no_error_or_is_far_from_the_end_is_none() {
-    let earlier = format!(
-        "ERROR: You've hit your usage limit.\n{}",
-        "line\n".repeat(5)
-    );
-    for (stdout, stderr) in [
-        ("The usage limit error: none seen.", ""),
-        ("", "warning: near your usage limit"),
-        ("Nothing here would hit your quota.", ""),
-        ("Done; codex would hit your usage limit at this pace.", ""),
-        ("ERROR: You've hit your usage limit.", ""),
-        ("Error: usage limit handling added", ""),
-        ("", "I saw ERROR: usage limit in the logs"),
-        ("", earlier.as_str()),
-        ("", ""),
-    ] {
-        assert_eq!(hit(Agent::Codex, stdout, stderr), None, "{stdout}{stderr}");
-    }
-}
-
-#[test]
 fn a_gateway_429_limits_pi_until_its_retry_after() {
     let now = monday_10().timestamp().as_second();
     assert_eq!(
@@ -312,8 +251,8 @@ fn a_reset_is_kept_within_its_bounds_and_its_line_to_one_bounded_line() {
         line: format!("Claude AI usage limit reached|{}", now + 30 * 86_400),
     };
     assert_eq!(far.until(&monday_10()), now + MAX_SECS);
-    let long = format!("ERROR: usage limit \0{}", "é".repeat(400));
-    let h = hit(Agent::Codex, "", &long).unwrap();
+    let long = format!("Error: 429 \0{}", "é".repeat(400));
+    let h = hit(Agent::Pi, "", &long).unwrap();
     assert!(h.line.len() <= LINE_BYTES && !h.line.contains('\0'));
 }
 

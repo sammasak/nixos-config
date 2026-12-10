@@ -346,12 +346,12 @@ fn duplicate_idempotency_key() {
 #[test]
 fn incompatible_agent_or_closure_digest() {
     let mut v = task_json();
-    v["command"]["agent"] = json!("codex");
+    v["command"]["agent"] = json!("pi");
     assert_eq!(
         parse(&v).unwrap().fits(&slot()),
         Err(Error::Agent {
             slot: "s0".to_owned(),
-            agent: Agent::Codex
+            agent: Agent::Pi
         })
     );
 

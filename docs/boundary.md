@@ -93,9 +93,6 @@ the lane wrappers in `modules/workers/execution-pool.nix`.
 
 ## Borderline units, kept in class 3
 
-- `codex-egress-refresh`, 166 lines of Python embedded in `modules/workers/codex-auth.nix`, with a test. It is wired to
-  this host's units: on success it starts `codex-egress-token`, whose script restarts the runner units. It has no
-  second consumer. It should be extracted to a package next to its module.
 - `modules/programs/cli/herdr/agent-launcher.sh`, 157 lines.
 - The rf-lab tools, 476 embedded lines across five modules under `modules/rf-lab/`, each program under 150 lines.
 

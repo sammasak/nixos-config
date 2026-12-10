@@ -49,7 +49,7 @@ fn policy() -> Policy {
         )]),
         routes: vec![Route {
             account: "shared-chatgpt".to_owned(),
-            agent: Agent::Codex,
+            agent: Agent::Pi,
             model: "gpt-6-luna".to_owned(),
             qualified: true,
             max_risk: Risk::Low,
@@ -77,7 +77,7 @@ const fn request() -> Request<'static> {
         account: "shared-chatgpt",
         class: "review",
         task: "task-1",
-        agent: Agent::Codex,
+        agent: Agent::Pi,
         model: "gpt-6-luna",
         risk: Some(Risk::Low),
         turn: 1,

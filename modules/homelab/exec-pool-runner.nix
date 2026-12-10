@@ -21,24 +21,6 @@ let
   pkg = pkgs.callPackage ../../pkgs/exec-pool/package.nix { };
   exe = "${pkg}/bin/exec-pool-runner";
   offered = lib.unique (lib.concatLists (lib.attrValues cfg.slotAgents));
-  marked = lib.filterAttrs (a: _: lib.elem a offered) cfg.agentMarkers;
-  run = pkgs.writeShellApplication {
-    name = "exec-pool-runner-run";
-    runtimeInputs = [ pkgs.jq ];
-    text =
-      lib.concatStrings (
-        lib.mapAttrsToList (a: f: ''
-          if [[ ! -e ${f} ]]; then
-            EXEC_POOL_SLOT=$(jq -c '.agents -= ["${a}"]' <<<"$EXEC_POOL_SLOT")
-            echo "${a} is not offered: ${f} is absent" >&2
-          fi
-        '') marked
-      )
-      + ''
-        export EXEC_POOL_SLOT
-        exec ${exe} run
-      '';
-  };
   slotNames = map (n: "pool${toString n}") (lib.range 1 cfg.slots);
   execDir = "/var/lib/exec-pool-exec";
   execTimeout = "infinity";
@@ -146,7 +128,6 @@ in
           EXEC_POOL_FIND = "${pkgs.findutils}/bin/find";
           EXEC_POOL_INSTALL = "${pkgs.coreutils}/bin/install";
           EXEC_POOL_CAT = "${pkgs.coreutils}/bin/cat";
-          EXEC_POOL_CODEX_STATE = "${pkg}/libexec/exec-pool-codex-state";
           EXEC_POOL_DTACH = "${pkgs.dtach}/bin/dtach";
           EXEC_POOL_HERDR = lib.mkIf (cfg.sessionSurface == "pane") (
             builtins.toJSON [
@@ -225,7 +206,7 @@ in
             EXEC_POOL_OPEN_TIMER = "exec-pool-claims-open.timer";
           };
           serviceConfig = {
-            ExecStart = if marked == { } then "${exe} run" else lib.getExe run;
+            ExecStart = "${exe} run";
             User = "exec_pool";
             Group = "exec_pool";
             Restart = "always";

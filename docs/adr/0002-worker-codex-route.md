@@ -7,7 +7,7 @@ Pool slots run Codex but must hold no OpenAI or ChatGPT credential. A reused Cha
 
 ## Decision
 
-- modules/workers/codex-auth.nix: root derives the egress proxy's credentials from sam.workers.codexAuthFile, read
+- codex-auth.nix (deleted in pool deletion B): root derives the egress proxy's credentials from sam.workers.codexAuthFile, read
   as its owner so a link in the owner's home reaches nothing only root may read; a file that does not parse is read
   again for 10 s, then the last credentials stay. A timer lets Codex refresh the login in place as that user (Codex
   stays the one writer; root keeps the marker and textfile), through app-server's account/read with refreshToken,

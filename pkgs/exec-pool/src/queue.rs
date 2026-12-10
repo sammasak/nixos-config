@@ -14,7 +14,6 @@ use postgres::{Client, Config, GenericClient, NoTls, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::codex_state::{self, CodexState};
 use crate::task_result::TaskResult;
 use crate::wake::Wake;
 use crate::{
@@ -155,7 +154,7 @@ macro_rules! up_help {
 pub const METRICS_UNAVAILABLE: &str = concat!(up_help!(), "exec_pool_queue_up 0\n");
 
 /// The agent kinds a task's `command.agent` may name, as serialized.
-const AGENTS: [&str; 4] = ["none", "claude", "codex", "pi"];
+const AGENTS: [&str; 3] = ["none", "claude", "pi"];
 
 const STATUSES: [Status; 9] = [
     Status::Queued,
@@ -320,7 +319,6 @@ pub struct Turn {
     pub checkpoint: Option<CheckpointRef>,
     /// The agent's transcript as the last park that had one left it; `None` on the first turn.
     pub transcript: Option<Transcript>,
-    pub codex_state: Option<CodexState>,
 }
 
 /// The largest transcript the queue keeps for a session, as `transcripts.body` bounds it.
@@ -368,7 +366,6 @@ pub struct Park {
     #[serde(skip)]
     pub transcript: Option<Transcript>,
     #[serde(skip)]
-    pub codex_state: Option<CodexState>,
     /// The slot's declared settings the turn ran under, recorded with its usage; `None`: not known.
     #[serde(default)]
     pub arm: Option<Arm>,
@@ -690,33 +687,6 @@ struct Locked {
     durations: Durations,
 }
 
-fn unreadable_codex_state(
-    mut tx: Transaction<'_>,
-    row: Locked,
-    reason: &'static str,
-) -> Result<(), QueueError> {
-    tx.execute(
-        "UPDATE attempts SET status = 'needs_review', fence = lease_epoch, changed_at = now() WHERE id = $1",
-        &[&row.attempt.id],
-    )?;
-    append(
-        &mut tx,
-        &Change {
-            task_id: row.attempt.task_id.clone(),
-            attempt: row.attempt.id.clone(),
-            lease_epoch: row.attempt.lease_epoch,
-            host: None,
-            slot: None,
-            from: Some(Status::Queued),
-            to: Status::NeedsReview,
-            reason,
-            durations: row.durations,
-        },
-    )?;
-    tx.commit()?;
-    Ok(())
-}
-
 fn locked(row: &Row) -> Result<Locked, QueueError> {
     let host: Option<String> = row.try_get("host")?;
     let slot: Option<String> = row.try_get("slot")?;
@@ -972,7 +942,6 @@ impl Store {
     ) -> Result<T, QueueError> {
         let result = (|| {
             let mut tx = self.client()?.transaction()?;
-            tx.batch_execute("SET LOCAL exec_pool.codex_session_protocol = '1'")?;
             let out = f(&mut tx)?;
             tx.commit().map_err(|e| match QueueError::from(e) {
                 QueueError::Unavailable(m) => QueueError::OutcomeUnknown(m),
@@ -1232,14 +1201,7 @@ impl Store {
                 )?;
                 let Some(row) = rows.first() else { continue };
                 let row = locked(row)?;
-                let turn = match turn(&mut candidate_tx, &task, &row.attempt.id, checkpoint) {
-                    Ok(turn) => turn,
-                    Err(QueueError::Range(reason @ ("missing codex state" | "codex state version" | "codex native session" | "codex state"))) => {
-                        unreadable_codex_state(candidate_tx, row, reason)?;
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
+                let turn = turn(&mut candidate_tx, &task, &row.attempt.id, checkpoint)?;
                 let next_epoch = row
                     .attempt
                     .lease_epoch
@@ -1379,7 +1341,6 @@ impl Store {
                 epoch,
                 kind: Kind::Park(reason),
             };
-            put_codex_state(tx, park.codex_state.as_ref())?;
             let (mut parked, change) = write(tx, row, &event, None, checkpoint.as_ref(), 0)?;
             let mut changes = vec![change];
             let epoch = i64_of("epoch", epoch)?;
@@ -2065,28 +2026,6 @@ fn turn(
     }
     let session_uuid = row.try_get(1)?;
     let first: bool = row.try_get(2)?;
-    let codex_state = if task.command.agent == crate::Agent::Codex {
-        let state = tx
-            .query_opt(
-                "SELECT native_session::text, body, format_version, harness_version FROM codex_states WHERE task_id = $1",
-                &[&task.id],
-            )?
-            .map(|r| {
-                if r.try_get::<_, i32>(2)? != codex_state::FORMAT_VERSION
-                    || r.try_get::<_, String>(3)? != codex_state::HARNESS_VERSION
-                {
-                    return Err(QueueError::Range("codex state version"));
-                }
-                CodexState::new(r.try_get(0)?, r.try_get(1)?).map_err(QueueError::Range)
-            })
-            .transpose()?;
-        if !first && state.is_none() {
-            return Err(QueueError::Range("missing codex state"));
-        }
-        state
-    } else {
-        None
-    };
     if first {
         return Ok(Some(Turn {
             session_uuid,
@@ -2095,7 +2034,6 @@ fn turn(
             first,
             checkpoint,
             transcript: None,
-            codex_state,
         }));
     }
     let parked: Option<String> = tx
@@ -2152,7 +2090,6 @@ fn turn(
         first,
         checkpoint,
         transcript,
-        codex_state,
     }))
 }
 
@@ -2197,17 +2134,6 @@ fn put_transcript(
          body = EXCLUDED.body, updated_at = now() WHERE transcripts.lease_epoch <= EXCLUDED.lease_epoch",
         &[&task, &epoch, &t.project, &t.body],
     )?;
-    Ok(())
-}
-
-fn put_codex_state(tx: &mut Transaction<'_>, state: Option<&CodexState>) -> Result<(), QueueError> {
-    if let Some(state) = state {
-        tx.execute(
-            "SELECT set_config('exec_pool.codex_native_session', $1, true), \
-             set_config('exec_pool.codex_state', encode($2::bytea, 'base64'), true)",
-            &[&state.native_session(), &state.body()],
-        )?;
-    }
     Ok(())
 }
 

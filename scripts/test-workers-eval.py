@@ -799,14 +799,12 @@ let
   flake = builtins.getFlake (toString %(root)s);
   caddy = c: builtins.readFile (flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " c.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   acer = flake.nixosConfigurations.acer-swift.config;
-  msi = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.agents = [ "claude" "codex" ]; } ]; }).config;
+  msi = (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.agents = [ "claude" "pi" ]; } ]; }).config;
 in {
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) msi.assertions);
   acer = caddy acer;
   msi = caddy msi;
   gateway = acer.sam.fleet.listeners.gateway-api.url;
-  forward = msi.sam.fleet.listeners.codex-egress.url;
-  tokens = acer.sam.workers.codexEgress.tokens;
 }
 """
 SSH_SIBLING = '{ imports = [ ({ config, ... }: { services.devEnvironments.credentials.sib = config.services.devEnvironments.paths.home + "/.sshx/k"; }) ]; services.devEnvironments.instances.t = { }; }'
@@ -844,22 +842,16 @@ def check_monitoring():
 def check_token_routes():
     out = run_eval(TOKEN_ROUTES % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(got.get("failing") == [], f"msi with a codex slot fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
-    gateway, forward = re.escape(got.get("gateway", "-")), re.escape(got.get("forward", "-"))
-    tokens = got.get("tokens", "-")
-    with tempfile.TemporaryDirectory() as none:
+    check(got.get("failing") == [], f"msi with a claude and a pi slot fails no assertion ({got.get('failing', out.stderr.strip()[-300:])})")
+    gateway = re.escape(got.get("gateway", "-"))
+    if True:
         for host, route, upstream, expected in [
             ("acer", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]),
             ("acer", "llm-gateway", gateway, [("POST", "/v1/chat/completions", 200), ("GET", "/v1/models", 200)]),
-            ("acer", "openai", r"https://(chatgpt\.com|api\.openai\.com)", [("POST", "/v1/responses", 503)]),
             ("msi", "anthropic", r"https://api\.anthropic\.com", [("POST", "/v1/messages", 200)]),
-            ("msi", "openai", forward, [("POST", "/v1/responses", 200)]),
         ]:
             sites = sites_of(got.get(host, ""))
             site = sites.get(f"bind unix//run/dev-env-egress/pool1/{route}.sock", "")
-            if (host, route) == ("acer", "openai"):
-                check(tokens in site, f"acer's openai site reads its login from {tokens}, swapped for an empty directory so the gate host's own login does not decide the answer")
-                site = site.replace(tokens, f"{none}/tokens")
             GitHubRecorder.seen = []
             stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
             threading.Thread(target=stub.serve_forever, daemon=True).start()
@@ -1536,16 +1528,13 @@ POOL_CASES = [(name, without_msi_pool(case), want) for name, case, want in [
 POOL_ALL = r"""
 let
   c = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ {
-    sam.workers.codexAuthFile = "/home/lukas/.codex/auth.json";
-    homelab.execPool.agents = [ "claude" "codex" "pi" ];
+    homelab.execPool.agents = [ "claude" "pi" ];
   } ]; }).config;
   g = c.containers.pool1.config;
 in {
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   sockets = builtins.filter (s: builtins.match ".*-egress" s != null) (builtins.attrNames g.systemd.sockets);
   binds = builtins.attrNames c.containers.pool1.bindMounts;
-  codexKey = g.environment.variables.CODEX_API_KEY;
-  codexUrl = builtins.head (builtins.match ".*(base_url = [^\n]*).*" g.environment.etc."codex/config.toml".text);
   pi = builtins.any (p: (p.pname or "") == "pi-coding-agent") g.home-manager.users.lukas.home.packages;
   creds = c.systemd.services.dev-env-egress.serviceConfig.LoadCredential;
 }
@@ -1628,10 +1617,10 @@ def check_pool_compat():
     # acer's pool1 pushes through the GitHub proxy (check_runner) and holds nothing of the host's
     leaked = [b for b in a.get("binds", []) if b.startswith(("/run/secrets", "/run/user", "/run/credentials", "/var/lib/host-credentials/"))
               and not b.endswith(("/ssh_host_ed25519_key", ".pub"))]
-    check(a.get("failing") == [] and a.get("sockets") == ["alertmanager-egress", "anthropic-egress", "github-egress", "llm-gateway-egress", "loki-egress", "openai-egress", "otlp-egress", "prometheus-egress"] and not leaked
-          and a.get("codexKey") == "held-by-the-host" and a.get("codexUrl") == 'base_url = "http://127.0.0.1:4103/v1"' and a.get("pi") is True
-          and "llm_gateway_pi_key:/run/secrets/llm_gateway_pi_key" in a.get("creds", []) and not any("codex" in c for c in a.get("creds", [])),
-          f"homelab.execPool.agents = [ \"claude\" \"codex\" \"pi\" ] on acer: pool1 gets the anthropic, github, openai, llm-gateway and OTLP proxies and the monitoring ones (homelab.execPool.monitoring), Codex and Pi pointed at them with placeholders, the keys only in the proxy's credentials and Codex's login in none ({a.get('error') or {**a, 'leaked': leaked} })")
+    check(a.get("failing") == [] and a.get("sockets") == ["alertmanager-egress", "anthropic-egress", "github-egress", "llm-gateway-egress", "loki-egress", "otlp-egress", "prometheus-egress"] and not leaked
+          and a.get("pi") is True
+          and "llm_gateway_pi_key:/run/secrets/llm_gateway_pi_key" in a.get("creds", []),
+          f"homelab.execPool.agents = [ \"claude\" \"pi\" ] on acer: pool1 gets the anthropic, github, llm-gateway and OTLP proxies and the monitoring ones (homelab.execPool.monitoring), Pi pointed at them with a placeholder, the keys only in the proxy's credentials ({a.get('error') or {**a, 'leaked': leaked} })")
     out = run_eval(POOL_LANE % {"root": json.dumps(ROOT)})
     a = json.loads(out.stdout) if out.returncode == 0 else {"error": out.stderr.strip()[-600:]}
     check(a.get("failing") == [] and a.get("asus") == "llm_gateway_pi_lane_key" and a.get("default") == "llm_gateway_pi_key"
@@ -1868,10 +1857,6 @@ in {
   slot2 = builtins.fromJSON acer.systemd.services.exec-pool-runner-pool2.environment.EXEC_POOL_SLOT;
   msiSlots = map (n: (builtins.fromJSON msi.systemd.services."exec-pool-runner-${n}".environment.EXEC_POOL_SLOT).agents) (slots 4);
   capabilities = { acer = caps acer; msi = caps msi; noMonitoring = caps (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.monitoring = flake.inputs.nixpkgs.lib.mkForce false; } ]; }).config; };
-  codexSessions = {
-    acer = caps (flake.nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.codexSessions = true; } ]; }).config;
-    msiRefused = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*codexSessions.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { homelab.execPool.codexSessions = true; } ]; }).config.assertions);
-  };
   # a runner hostname that cannot be a capability name fails its host's evaluation
   badHost = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match ".*host-<hostName>.*" a.message != null) (flake.nixosConfigurations.msi-ms7758.extendModules { modules = [ { networking.hostName = flake.inputs.nixpkgs.lib.mkForce "Msi_MS7758"; } ]; }).config.assertions);
   limits = { acer = limits acer 4; msi = limits msi 4; };
@@ -1902,11 +1887,6 @@ def check_runner():
           and [sorted(c) for c in caps.get("noMonitoring", [])] == [["github", "host-msi-ms7758"]] * 4
           and len(got.get("badHost", [])) == 1,
           f"each slot offers the capabilities its host's facts give it, which a task's --requires names: github with repos, monitoring with homelab.execPool.monitoring (msi with it off: github alone), always-on on acer and not on msi, which has a power window, and host-<hostName> always, a runner hostname that is no capability name failing evaluation ({caps or out.stderr.strip()[-300:]})")
-    codex = got.get("codexSessions", {})
-    check([sorted(c) for c in codex.get("acer", [])] == [["always-on", "codex-sessions", "github", "host-acer-swift", "monitoring"]] * 4
-          and "codex-sessions" not in {c for s in caps.get("acer", []) for c in s}
-          and codex.get("msiRefused") == ["homelab.execPool.codexSessions: needs codex in homelab.execPool.agents."],
-          f"homelab.execPool.codexSessions adds codex-sessions, which every Codex session requires, to each slot (off by default, so no slot of acer's takes one), and fails a host whose agents lack codex ({codex or out.stderr.strip()[-300:]})")
     polkit = got.get("polkit", "")
     resets = json.dumps([f"dev-env-reset@{n}.service" for n in acer_slots], separators=(",", ":"))
     check(f'var resets = {resets};' in polkit

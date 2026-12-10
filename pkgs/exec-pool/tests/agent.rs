@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use exec_pool::agent::{
     AGENT_SOCKET, Error, OFFLOAD_LIST_MAX, OFFLOAD_TEXT_BYTES, OffloadStatus, PI_CHECK_MODEL,
-    PI_CHECK_PREFIX, PREFIX, RunEnd, SESSION_WAIT, Turn, argv, branch, codex_session_argv, offload,
-    outcome, session_argv, settled_offload, transcript_probe, turn_input,
+    PI_CHECK_PREFIX, PREFIX, RunEnd, SESSION_WAIT, Turn, argv, branch, offload, outcome,
+    session_argv, settled_offload, transcript_probe, turn_input,
 };
 use exec_pool::{Agent, Outcome, TaskSpec};
 use serde_json::json;
@@ -101,13 +101,10 @@ fn a_named_model_goes_before_the_prompt() {
 }
 
 #[test]
-fn codex_and_pi_take_the_same_shape() {
-    let codex = argv(&task("codex", &["go", "gpt-5"])).unwrap();
-    assert_eq!(
-        codex.get(..2),
-        Some(&["codex".to_owned(), "exec".to_owned()][..])
-    );
-    assert!(codex.ends_with(&["--model".into(), "gpt-5".into(), "--".into(), told("go")]));
+fn pi_takes_the_same_shape() {
+    let pi = argv(&task("pi", &["go", "gpt-5"])).unwrap();
+    assert_eq!(pi.get(..2), Some(&["pi".to_owned(), "-p".to_owned()][..]));
+    assert!(pi.ends_with(&["--model".into(), "gpt-5".into(), "--".into(), told("go")]));
     assert_eq!(
         argv(&task("pi", &["go"])),
         Ok(vec!["pi".into(), "-p".into(), "--".into(), told("go")])
@@ -163,14 +160,14 @@ fn an_unknown_result_needs_review() {
         outcome(Agent::Claude, Some(1), "panic: oom", ""),
         Outcome::NeedsReview
     );
-    for agent in [Agent::None, Agent::Claude, Agent::Codex, Agent::Pi] {
+    for agent in [Agent::None, Agent::Claude, Agent::Pi] {
         assert_eq!(outcome(agent, None, "", ""), Outcome::NeedsReview);
     }
 }
 
 #[test]
 fn other_agents_follow_the_exit_code() {
-    assert_eq!(outcome(Agent::Codex, Some(0), "", ""), Outcome::Succeeded);
+    assert_eq!(outcome(Agent::Pi, Some(0), "", ""), Outcome::Succeeded);
     assert_eq!(outcome(Agent::Pi, Some(1), "", ""), Outcome::Failed);
     assert_eq!(outcome(Agent::None, Some(127), "", ""), Outcome::Failed);
 }
@@ -179,15 +176,6 @@ fn other_agents_follow_the_exit_code() {
 fn a_run_that_met_a_provider_limit_failed_whatever_its_exit() {
     let limit = r#"{"is_error":true,"result":"Claude AI usage limit reached|1796637600"}"#;
     assert_eq!(outcome(Agent::Claude, Some(0), limit, ""), Outcome::Failed);
-    assert_eq!(
-        outcome(
-            Agent::Codex,
-            Some(0),
-            "done",
-            "ERROR: You've hit your usage limit."
-        ),
-        Outcome::Failed
-    );
     assert_eq!(
         outcome(Agent::Pi, Some(0), "Error: 429 Too Many Requests", ""),
         Outcome::Failed
@@ -257,7 +245,7 @@ fn an_agent_on_github_is_told_the_rest_calls_for_its_own_pull_request() {
     assert!(!prompt.contains("{repo}") && !prompt.contains("{branch}"));
     for rule in [
         "a review by a subagent of this session is a self-check only, and posts nothing with a `Grade:` line",
-        "The pool starts the independent review once your pull request body carries one pool-evidence block on its exact head",
+        "this session then parks, and the coordinator dispatches the independent review",
         "```pool-evidence\nhead: <40 hex, the PR head>\ncheck: <command> rc=<int> seconds=<int>\nparity: same | moved <host> [<host>...] | n/a\ncloses: #<N> | none\n```\n\n",
         "End your turn when the pull request is open and the block is current.",
         "parity `n/a` only for a docs-only change or a repository without drv parity",
@@ -272,6 +260,7 @@ fn an_agent_on_github_is_told_the_rest_calls_for_its_own_pull_request() {
         assert!(prompt.contains(rule), "{rule}: {prompt}");
     }
     for gone in [
+        "The pool starts the independent review",
         "until a 9 or more",
         "post that text unchanged",
         "Grade: N/10",
@@ -340,7 +329,7 @@ fn a_session_turn_is_told_the_prefix_when_it_starts_and_its_input_alone_after() 
 #[test]
 fn a_session_is_claude_only_with_a_uuid_and_some_input() {
     let t = task("claude", &["go"]);
-    for agent in ["codex", "pi", "none"] {
+    for agent in ["pi", "none"] {
         let other = task(agent, if agent == "none" { &["true"] } else { &["go"] });
         assert!(matches!(
             session_argv(&other, UUID, Turn::Start, TOOLS),
@@ -359,93 +348,6 @@ fn a_session_is_claude_only_with_a_uuid_and_some_input() {
         );
     }
     assert_eq!(turn_input(&t, "", Turn::Resume), Err(Error::Input));
-}
-
-#[test]
-fn standalone_codex_interactive_start_and_resume_use_the_native_uuid_only() {
-    let t = task("codex", &["prompt sent by Herdr", "gpt-6-luna"]);
-    let start = codex_session_argv(&t, None, TOOLS).unwrap();
-    assert_eq!(
-        start,
-        [
-            "/dtach",
-            "-N",
-            AGENT_SOCKET,
-            "/env",
-            "TERM=xterm-256color",
-            "HERDR_AUTOATTACH_DISABLED=1",
-            "CODEX_HOME=/session/cur/home/.exec-pool-codex",
-            "fish",
-            "-c",
-            "codex $argv",
-            "--",
-            "--no-daemon",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--dangerously-bypass-hook-trust",
-            "--model",
-            "gpt-6-luna",
-        ]
-    );
-    assert!(!start.iter().any(|arg| arg == "prompt sent by Herdr"));
-
-    let resume = codex_session_argv(&t, Some(UUID), TOOLS).unwrap();
-    assert_eq!(
-        resume,
-        [
-            "/dtach",
-            "-N",
-            AGENT_SOCKET,
-            "/env",
-            "TERM=xterm-256color",
-            "HERDR_AUTOATTACH_DISABLED=1",
-            "CODEX_HOME=/session/cur/home/.exec-pool-codex",
-            "fish",
-            "-c",
-            "codex $argv",
-            "--",
-            "--no-daemon",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--dangerously-bypass-hook-trust",
-            "--model",
-            "gpt-6-luna",
-            "resume",
-            UUID,
-        ]
-    );
-    assert!(
-        !resume
-            .iter()
-            .any(|arg| arg == "--last" || arg == "prompt sent by Herdr")
-    );
-}
-
-#[test]
-fn standalone_codex_session_rejects_bad_agent_model_and_native_uuid() {
-    let codex = task("codex", &["go"]);
-    let other = task("claude", &["go"]);
-    assert_eq!(
-        codex_session_argv(&other, None, TOOLS),
-        Err(Error::NoSession(Agent::Claude))
-    );
-    for bad in [
-        "",
-        "not-a-uuid",
-        "A3A7C578-9125-8A32-A933-73A095D4A27B",
-        UUID.trim_end_matches('b'),
-    ] {
-        assert_eq!(
-            codex_session_argv(&codex, Some(bad), TOOLS),
-            Err(Error::SessionId(bad.to_owned()))
-        );
-    }
-    assert_eq!(
-        codex_session_argv(&task("codex", &["go", "--model"]), None, TOOLS),
-        Err(Error::Model("--model".to_owned()))
-    );
-    assert_eq!(
-        codex_session_argv(&task("codex", &[""]), None, TOOLS),
-        Err(Error::Argv(Agent::Codex))
-    );
 }
 
 #[test]
@@ -541,7 +443,7 @@ fn a_pi_task_with_a_check_runs_pi_offload_on_the_local_route() {
 
 #[test]
 fn a_check_on_any_agent_but_pi_is_refused() {
-    for agent in ["claude", "codex", "none"] {
+    for agent in ["claude", "none"] {
         assert!(
             matches!(
                 checked(agent, &["go"]),
