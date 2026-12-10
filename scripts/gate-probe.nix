@@ -177,8 +177,6 @@ let
         inherit (lenovo.sam.herdr) trustedDirs;
       };
       msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
-      # what every environment's Claude starts as (modules/workers/core.nix's agents default), evaluated on acer
-      agentCommand = acer.services.devEnvironments.agents.claude.command;
     };
 
     known-hosts = {

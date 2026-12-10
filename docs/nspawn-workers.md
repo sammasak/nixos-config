@@ -18,15 +18,12 @@ In `hosts/<host>/configuration.nix`, then deploy that host (`just deploy msi-ms7
 
 ```nix
 services.devEnvironments.instances = {
-  fix-ci = { model = "opus"; };
-  shell = { agent = "none"; };
+  fix-ci = { };
 };
 ```
 
 | Option | Default | Effect |
 |--------|---------|--------|
-| `agent` | `"claude"` | `claude` (`--dangerously-skip-permissions`), `codex` (not signed in on these hosts), or `none` (a fish shell) |
-| `model` | `null` | the agent's `--model` |
 | `credentials` | `null` | which of the host's credentials it gets (`gh-hosts.yml` when `sam.workers.ghHostsFile` is set; a path in or above `~/.ssh` fails evaluation); `null` is all. `[ ]` is an agent that cannot push |
 | `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); non-empty, it gets neither credential; a repo whose devenv imports a private input needs that input listed too (factum and herman need `sammasak/devenv-platform`), else no `devenv shell` works; git and nix fetch it through the proxy rewrite without an SSH key. Any other repository: a git fetch alone, sent without the token, so only a public one answers. An issue's creation, edit or label addition passes only through exec-pool-push-filter (an `egress.github.ownRefs` instance's own slot, msi's and lenovo's again as acer's `.fleet`), which refuses any naming the label `approved` or `needs-live` (#1224); without it they are refused, as are the repository's labels (create, rename) everywhere |
 | `egress.github.graphql` | `false` | also pass GraphQL, which no repository list bounds; nearly every `gh pr`/`gh issue` command needs it. Without it a pull request is opened and commented on with `gh api` over REST (`repos/<repo>/pulls`, `repos/<repo>/issues/<n>/comments`), as a pool task is told. With `egress.github.ownRefs` (which refuses `graphql`) one GraphQL call still passes, through exec-pool-push-filter: `markPullRequestReadyForReview` of the task's own `pool/<id>` pull request (`gh api graphql`, its id from the REST `node_id`), at most 20 pull request reads per slot in 10 min; msi's reach it through acer's sidecar as its filter's slot `.fleet` (160 reads), which needs an `ownRefs` slot on acer too |
@@ -88,10 +85,10 @@ neighbour was reclaimed to 59M.
 |------|-----|----------------|
 | Create | add `instances.<name>` on the host, deploy | 37 s deploy, guest boots in 1.9 s (6.8 s before the unused guest services went) |
 | First use of a repo | clone, `devenv shell` | closure already in the host store: 20 s (herman), 26 s (factum), of which 12 to 15 s fetching input tarballs, 5 s evaluation, 2 s small builds, no substitution; closure not yet in the host store: 88 to 92 s (about 63 downloads, 3.9 GB, plus local assembly of the Rust toolchain); fresh clone of a lock the environment has seen: 6.5 s (factum), 17.6 s (herman, msi); 0.2 to 0.6 s after that |
-| Work | brief the agent through Herdr, or `ssh <name>.<prefix>` | hours to days; the home persists |
+| Work | `agent-run` on the host | hours to days; the home persists |
 | Host reboot or redeploy | nothing | container autostarts 6 to 7 s into userspace, the agent is back in Herdr at 14 to 15 s and resumes its conversation; home and the shared `~/.cache/nix` are intact (`devenv shell` 7 to 10 s). Whatever ran in the environment is killed and not restarted: the resumed agent is told so, once per start of the container, and re-checks its work. No agent is told before a scheduled poweroff; msi has no named agent left, its pool runner claims only work whose hold ends before the poweroff |
 | Resize (`memory`, `cpu`) | edit the declaration, deploy | live, no restart (checked on msi: 6G to 5G and back, same container start time) |
-| Change `agent`, `model`, credentials | edit the declaration, deploy | restarts that one environment, home kept |
+| Change credentials | edit the declaration, deploy | restarts that one environment, home kept |
 | Stop | remove the declaration, deploy | units stop, home kept |
 | Retire | move the name from `instances` to `retired`, deploy; drop it from `retired` any time later, except on a host that declares no instance, where the last name stays until `.trash` is empty (the daily `dev-environments-trash` timer that ages it out, and `dev-environments-prepare`, exist only while `instances` or `retired` is set) | 23 s; profile and GC roots deleted, the home's unsent platform records shipped (at most 30 s), the home moved to `<stateDir>/.trash/<name>-<date>` and deleted by that timer a week later (recover it with `mv` meanwhile); each timer run records one `kind=trash-sweep` line to Loki (`seen= deleted= bytes= result=`, counts only); a `.trash` that is a link, a file or another mount is refused and fails the timer's unit |
 
@@ -195,8 +192,6 @@ at runtime (`nixos:workers-eval-test` holds one case per line):
 - a name that is not `[a-z][a-z0-9-]`, longer than 11, the host's own name,
   already in `networking.hosts` or another `containers.<name>`, or hashing to
   another instance's address;
-- an unknown `agent`; `model` with `agent = "none"`; a model outside
-  `[][A-Za-z0-9._:-]`;
 - sizes not in systemd syntax (`[1-9][0-9]*[KMGT]?`); reserves summing above
   the pool; instances on a host
   without `pool.memory`;
@@ -243,15 +238,11 @@ Manager activates on it at every boot (collisions are kept as `*.backup`).
 | Fleet-wide guest change (a module, Home Manager, nixpkgs) | `reloadIfChanged`: the stock `ExecReload` switches the running guest live; the agent keeps running |
 | Change of `memory` or `cpu` | the container unit's cgroup properties change at the daemon-reload, live |
 | The guest user's manager killed (an OOM kill in the pool) | the guest's `user@` restarts it after 5 s, at most 3 starts in 10 minutes, so the next reload's user activation finds its bus; past the limit it stays failed and the reload fails (exit 4) until `systemctl -M <name> reset-failed user@<uid>` and a start |
-| Change of `agent`, `model`, credentials or bind mounts | `worker-<name>` restarts and, through `PartOf`, the container: a restart |
 | Restart or host reboot | home kept; the workspace comes back and runs `claude --continue` when a transcript of `$HOME` exists, followed by a notice that its running work was killed, else a fresh `claude` |
 | Removed from the config, deployed | units stop, the workspace closes, the home is kept |
 | Named in `retired`, deployed | `dev-environments-prepare` (at boot and whenever its script changes, so at the deploy that retires the name, after the switch has stopped its container; one still running after 5 minutes, for example waiting on a reset's `.prepare.lock`, fails and alerts through `onFailure`) moves `/var/lib/workers/<name>` to `/var/lib/workers/.trash/` (deleted a week later) and deletes its `/nix/var/nix/{profiles,gcroots}/per-container/<name>` |
 
-`worker-<name>`'s unit file holds the instance's agent, model, address and bind
-mounts and no store path, so a nixpkgs bump or a fleet-wide change never
-restarts an environment. Work leaves an environment only by `git push` from
-inside it.
+Work leaves an environment only by `git push` from inside it.
 The hook's log: `journalctl -u worker-herdr-<name>`.
 
 ## Made of
@@ -324,9 +315,6 @@ The hook's log: `journalctl -u worker-herdr-<name>`.
 - Headless guest: no Herdr server, repo-sweep or flake-update timers,
   gpg-agent, dconf or guest firewall; `flake-registry` is empty and `nixpkgs`
   resolves to the store's.
-- Herdr's pane runs `worker-<name> attach [fresh|continue]` (the instance's
-  entry point, also on the host's PATH): ssh, argv[0] named after the agent,
-  into `fish -il -c 'source <store file>'`.
 - The logins stay on the host. `dev-env-egress` (Caddy) listens per instance
   in `/run/dev-env-egress/<name>/`, bound read-only at `/run/egress`: the
   socket is the instance's identity. `anthropic.sock` adds the Claude login
@@ -408,7 +396,7 @@ issue it serves, deploy, and remove it when the work has landed.
 4. A `blocked` agent is waiting on a question; answer it in its pane. `done`
    is not always finished: an agent that parked on a background gate reports
    `done` and resumes by itself, so read the pane (`shell still running`,
-   `Waiting for N background`) and `ssh <name>.<prefix> cat RESULT.md` before
+   `Waiting for N background`) before
    merging or retiring.
    Keep every host's pool busy: when an environment is retired and an approved
    issue is ready, declare the next one in the same deploy.

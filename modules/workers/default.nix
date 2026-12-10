@@ -420,7 +420,6 @@ in
       inherit user;
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;
       shell = "fish";
-      unitPrefix = "worker";
       stateDir = "/var/lib/workers";
       guestModules = [ fleetGuest ];
       sharedLocks = workLocks;
@@ -475,7 +474,7 @@ in
       '';
       egress = {
         anthropic = {
-          for = i: i.agent == "claude" || headless "claude" i;
+          for = headless "claude";
           site = _: ''
             ${refuseOddPath}
             @other not path_regexp ^/v1/
