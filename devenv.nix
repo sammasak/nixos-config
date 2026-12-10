@@ -1470,58 +1470,6 @@ let
     qaPushTest
     drvParityTest
   ];
-  # A push runs the tests whose scripts/test-* names a changed file, each gate naming the test run once; one no gate runs
-  # fails it. --unrun-owed (code) owes one sideBySide or a flake-modules check runs to the full gate. No whole probe: each
-  # test builds only the probe section it reads, under the light lane (scripts/gate_probe.py).
-  docTests =
-    gate "nixos-doc-tests"
-      (with pkgs; [
-        coreutils
-        git
-        gnugrep
-      ])
-      ''
-        unset GATE_PROBE
-        owed=
-        gates="${lib.concatMapStringsSep " " lib.getExe (sideBySide ++ tests)}"
-        [ "''${1:-}" != --unrun-owed ] || { owed=1; shift; gates="${
-          lib.concatMapStringsSep " " lib.getExe tests
-        }"; }
-        full_gate() {
-          local n=''${1##*/test-} py
-          n=''${n%.*}
-          grep -qF "$1" ${lib.concatMapStringsSep " " lib.getExe sideBySide} && return
-          grep -rqF "$1" flake-modules && return
-          mapfile -t py < <(grep -lF pythonCheck flake-modules/*.nix)
-          [ "''${#py[@]}" -gt 0 ] && grep -qE "(^|[ .{])$n = \[" "''${py[@]}"
-        }
-        run=()
-        for f in "$@"; do
-          found=
-          for g in $gates; do
-            if grep -qF "$f" "$g"; then
-              found=1
-              [[ " ''${run[*]} " == *" $g "* ]] || run+=("$g")
-            fi
-          done
-          if [ -z "$found" ] && grep -qF "$f" ${lib.concatMapStringsSep " " lib.getExe lints}; then
-            echo "nixos-doc-tests: $f ran in the lints"
-          elif [ -z "$found" ]; then
-            if [ -z "$owed" ] || ! full_gate "$f"; then
-              echo "nixos-doc-tests: no gate runs $f" >&2
-              exit 1
-            fi
-            echo "nixos-doc-tests: $f is run by no push gate, owed to the full gate"
-          fi
-        done
-        for g in "''${run[@]}"; do
-          t=$SECONDS rc=0
-          "$g" || rc=$?
-          echo "nixos-qa: $(basename "$g") took $((SECONDS - t)) s"
-          ${lib.getExe record} gate-step gate=nixos-qa-push step="$(basename "$g")" seconds=$((SECONDS - t)) result="$([ "$rc" = 0 ] && echo pass || echo fail)" sha="$(git rev-parse --short HEAD)" || true
-          [ "$rc" = 0 ] || exit "$rc"
-        done
-      '';
   sideBySide = [
     flakeCheck
     coordinatorWiringTest
@@ -1727,145 +1675,28 @@ let
         steps_end
       '';
 
-  # Checks the PUSHED commit in a throwaway worktree, so neither
-  # unstaged edits nor a different checked-out branch can make it pass.
-  # prek runs it for the first ref that brings new commits only (the shim refuses a push that brings them to
-  # two refs), and not at all for a push that brings none. A push that changes only
-  # documentation (docs/ or a top-level *.md) since origin/main gets the lints, plus the tests that read a changed doc
-  # (a scripts/test-* names it: CLAUDE.md, docs/ssh-host-keys.md). A tree a manual full gate passed (scripts/qa-green.sh
-  # records it in the clone's git dir with the gate executable and the system generation, as tests run its tools), or
-  # it plus documentation, gets the lints. A push changing a pkgs/<name>/ gets that package's ruff lint
-  # (pkgsRuffLint), one with no merge-base or changing flake.lock every package's. Nothing else is keyed: a flaky
-  # green, an age key or the caller's PATH are not re-sampled until the record is deleted (nixos-qa-green). Everything else, no merge-base and a nested *.md
-  # (deployable config) included, gets the fast set and owes the full gate, which never runs here.
+  # Checks the PUSHED commit in a throwaway worktree, so neither unstaged edits nor a different checked-out branch can
+  # make it pass. prek runs it for the first ref that brings new commits only (the shim refuses a push that brings them
+  # to two refs). It runs the lints, the format check and secrets-verify, with no evaluation, build or work lock, and
+  # owes the full gate: result=owed is never a pass. The push eval is nixos:push-eval, run once per head by the check lane.
   qaPush =
     gate "nixos-qa-push"
       (with pkgs; [
         git
         coreutils
-        gnugrep
       ])
       ''
         rev=''${PRE_COMMIT_TO_REF:-HEAD}
-        # where the devenv was entered: its local overrides are untracked, so the pushed worktree has none
-        entered=$PWD
         case $rev in 0000000000000000000000000000000000000000) exit 0 ;; esac
         tree=$(mktemp -d)
         trap 'git worktree remove --force "$tree"' EXIT
         git worktree add --quiet --detach "$tree" "$rev"
         cd "$tree"
-        # In a linked worktree git hands the hook its GIT_DIR: HEAD, the lints' git ls-files and git under qa
-        # would all follow that checkout, not this tree. The siblings are unset for a tool that exports them.
         unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-        # the hook runs the gate evaluated at devenv entry: the pushed tree's devenv files must be what it was built from,
-        # or even the lints-only and green paths below would judge it with an old list
-        ${lib.getExe devenvFresh} "$entered"
-        # --no-renames: a file moved into docs/ still counts on its old side. The list is taken whole first:
-        # grep -q quitting early would SIGPIPE git diff, and pipefail would turn that into "docs only".
-        docs_only() {
-          local changed
-          changed=$(git diff --no-renames --name-only "$1" HEAD --) \
-            && ! grep -qvE '^docs/|^[^/]+\.md$' <<<"$changed" && ! grep -rqF -f - --include='test-*' scripts <<<"$changed"
-        }
-        # Two pushes trimming at once can lose a line: a step time, or a record, which only costs a full gate.
-        trim() { if tail -n "$2" "$1" > "$1.$$" 2>/dev/null; then mv "$1.$$" "$1"; else rm -f "$1.$$"; fi; }
-        # the tests that read a changed doc, when every change since $1 is documentation
-        readers() {
-          local changed
-          changed=$(git diff --no-renames --name-only "$1" HEAD --) \
-            && ! grep -qvE '^docs/|^[^/]+\.md$' <<<"$changed" && grep -rlF -f - --include='test-*' scripts <<<"$changed"
-        }
-        if base=$(git merge-base HEAD origin/main) && docs_only "$base"; then
-          echo "nixos-qa: $(git rev-parse --short HEAD) changes only documentation since origin/main, lints only"
-          ${timedEach lints}
-          exit
-        fi
-        if [ -n "$base" ] && r=$(readers "$base"); then
-          mapfile -t read_by <<<"$r"
-          echo "nixos-qa: $(git rev-parse --short HEAD) changes only documentation since origin/main, read by ''${read_by[*]}: the lints and those tests"
-          ${timedEach lints}
-          ${lib.getExe docTests} "''${read_by[@]}"
-          exit
-        fi
-        gitdir=$(git rev-parse --path-format=absolute --git-common-dir)
-        green=$gitdir/nixos-qa-green
-        gate="${lib.getExe qa} $(readlink -f /run/current-system)"
-        this=$(git rev-parse 'HEAD^{tree}')
-        # The hex check keeps a damaged line from reaching git diff as an option; an unreadable record runs the full gate.
-        while read -r passed with; do
-          if [ "$with" = "$gate" ] && [[ $passed =~ ^[0-9a-f]{40,64}$ ]] \
-            && { [ "$passed" = "$this" ] || docs_only "$passed" 2>/dev/null; }; then
-            echo "nixos-qa: $(git rev-parse --short HEAD) is tree ''${passed:0:12} green under this gate and generation, or that plus documentation: lints only"
-            { ${timedEach lints}; } </dev/null
-            exit
-          fi
-        done < <(tail -n 50 "$green" 2>/dev/null || true)
-        # Every other push gets the fast set and the push gates of the tests naming a changed path, and owes the full gate:
-        # the scheduled gate runs it on main, `just full-gate` on a branch. result=owed is never a pass, nor a green tree.
-        trim "$gitdir/nixos-qa-times" 2000
         t=$SECONDS
         ${timedEach pushLints}
-        # every package with no merge-base (the changed paths are unknown) or a flake.lock change (it moves their ruff);
-        # -z: a quoted non-ASCII path would not match
-        if [ -z "$base" ] || ! git diff --quiet "$base" HEAD -- flake.lock; then
-          ${lib.getExe pkgsRuffLint}
-        else
-          mapfile -d "" -t pkg_dirs < <(git diff -z --no-renames --name-only "$base" HEAD -- pkgs/ | grep -zoE '^pkgs/[^/]+/' | sort -zu || true)
-          [ "''${#pkg_dirs[@]}" -eq 0 ] || ${lib.getExe pkgsRuffLint} "''${pkg_dirs[@]}"
-        fi
-        # a tree whose flake show passed before under this nix (scripts/eval_record.py) is not evaluated again, nor one
-        # whose pushed ancestor's did when since then only its UNREAD files were modified: inferred, so its owed line says so
-        basis=
-        if ${lib.getExe evalRecord} flake-show >/dev/null; then
-          r=cached light_run=0 light_wait=0
-          echo "nixos-qa: ${pushEval.name} skipped: tree $(git rev-parse --short=12 'HEAD^{tree}') passed it before under this nix (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
-        elif basis=$(${lib.getExe evalRecord} basis); then
-          r=cached light_run=0 light_wait=0
-          echo "nixos-qa: ${pushEval.name} skipped: ''${basis:0:8} passed it under this nix and since then only files the flake show never reads as text were modified (eval record; NIXOS_EVAL_RECORD=0 runs it)" | tee -a "$gitdir/nixos-qa-times"
-        elif [[ ''${HOME:-} == /session/cur/* ]]; then
-          basis=
-          r=deferred light_run=0 light_wait=0
-          head=$(git rev-parse HEAD)
-          submit=(exec-pool check --repo https://github.com/sammasak/nixos-config --rev "$head" --gate ${pushEvalTask} --timeout 3600 --wait 0)
-          lane=none
-          if command -v exec-pool >/dev/null; then
-            lane_rc=0
-            "''${submit[@]}" >/dev/null 2>"$gitdir/nixos-qa-lane.err" || lane_rc=$?
-            case $lane_rc in 0 | 124) lane=queued ;; *) lane="refused, exit $lane_rc: $(tail -n 1 "$gitdir/nixos-qa-lane.err")" ;; esac
-          fi
-          if [ "$lane" = queued ]; then
-            echo "nixos-qa: ${pushEval.name} submitted to the check lane for $head, not waited for; the merge step reads its gate record" | tee -a "$gitdir/nixos-qa-times"
-          else
-            echo "nixos-qa: ${pushEval.name} NOT run for $head: this slot cannot reach the queue (''${lane/#none/exec-pool not on PATH}); owed to the check lane, which the coordinator submits with: ''${submit[*]} --wait 1800" | tee -a "$gitdir/nixos-qa-times"
-          fi
-        else
-          basis=
-          waits=$(mktemp)
-          began_eval=$SECONDS
-          if NIXOS_LIGHT_WAITS=$waits ${lib.getExe pushEval}; then r=pass; else r=fail; fi
-          light_wait=$(cat "$waits")
-          rm -f "$waits"
-          light_wait=''${light_wait:-0} light_run=$((SECONDS - began_eval))
-          [ "$light_wait" = unknown ] || light_run=$((light_run - light_wait))
-          echo "nixos-qa: ${pushEval.name} took $light_run s, after $light_wait s waiting for light-work.lock" | tee -a "$gitdir/nixos-qa-times"
-        fi
-        ${lib.getExe record} gate-step gate=nixos-qa-push step=${pushEval.name} seconds="$light_run" wait_seconds="$light_wait" result=$r ''${basis:+"basis=''${basis:0:8}"} sha="$(git rev-parse --short HEAD)"
-        [ "$r" != fail ] || { echo "nixos-qa: ${pushEval.name} failed for $(git rev-parse HEAD)" >&2; exit 1; }
-        changed=
-        [ -z "$base" ] || changed=$(git diff --no-renames --name-only "$base" HEAD --)
-        if [ -n "$changed" ]; then
-          read_rc=0 tests_read=
-          [ ! -d scripts ] || tests_read=$(grep -rlF -f - --include='test-*' scripts <<<"$changed") || read_rc=$?
-          [ "$read_rc" -le 1 ] || { echo "nixos-qa: grep exited $read_rc reading scripts/test-* for the changed paths" >&2; exit 1; }
-          mapfile -t read_by < <(printf '%s\n' "$tests_read" "$changed" | grep -xE 'scripts/test-[^/]+' | sed -E 's/\.[^.]+$//' \
-            | sort -u | while read -r f; do for x in "$f.py" "$f.sh"; do [ ! -e "$x" ] || echo "$x"; done; done)
-          if [ "''${#read_by[@]}" -gt 0 ]; then
-            echo "nixos-qa: $(git rev-parse --short HEAD) changes or names a file of ''${read_by[*]}: their push gates"
-            ${lib.getExe docTests} --unrun-owed "''${read_by[@]}"
-          fi
-        fi
-        echo "nixos-qa: full QA not run for $(git rev-parse HEAD)''${basis:+ (push eval inferred from ''${basis:0:8}, not run)}''${lane:+ (push eval deferred to the check lane)}, owed to the scheduled gate on main" | tee -a "$gitdir/nixos-qa-times"
-        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast ''${basis:+"basis=''${basis:0:8}"} head="$(git rev-parse HEAD)" checkout=clean
+        echo "nixos-qa: full QA not run for $(git rev-parse HEAD), owed to the scheduled gate on main" >&2
+        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
       '';
 
   # Operator side of the naked-pi RF kit. Each SSHes the Pi (the `naked-pi` ssh

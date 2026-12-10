@@ -685,6 +685,7 @@ with tempfile.TemporaryDirectory() as tmp:
     merge = subprocess.run([*g, "commit-tree", "-p", base, "-p", head, "-m", "merge", moved],
                            check=True, capture_output=True, text=True).stdout.strip()
     subprocess.run([*g, "reset", "--quiet", "--hard", head], check=True)
+    subprocess.run([*g, "remote", "add", "origin", "https://github.com/sammasak/nixos-config"], check=True)
     saved = (os.getcwd(), os.environ["PATH"], pmc.RECORD, pmc.LOCK, pmc.LIGHT)
     os.chdir(repo)
     os.environ["PATH"] = f"{d / 'bin'}:{os.environ['PATH']}"
@@ -694,13 +695,20 @@ with tempfile.TemporaryDirectory() as tmp:
     pmc.LOCK.touch(), pmc.LIGHT.touch()
     try:
         results = {}
-        for rc in ("0", "1", "pushed", "moved"):
-            os.environ["SHOW_RC"] = "0" if rc == "0" else "1"
+        for rc in ("0", "1", "pushed", "moved", "lane-red", "lane-green"):
+            os.environ["SHOW_RC"] = "0" if rc in ("0", "lane-green") else "1"
             if rc == "pushed":
                 (repo / ".git/nixos-qa-times").write_text(f"nixos-qa: full QA not run for {head}, owed to the scheduled gate on main\n")
             for f in ("nix.log", "record.log"):
                 (d / f).write_text("")
             shutil.rmtree(d / "state", ignore_errors=True)
+            if rc.startswith("lane-"):
+                slug = pmc.repo_slug(pmc.git("remote", "get-url", "origin"))
+                lane_dir = d / "state/devenv-platform/gate-records" / slug / head
+                lane_dir.mkdir(parents=True)
+                (lane_dir / "nixos_push-eval.json").write_text(json.dumps(
+                    {"repo": slug, "head": head, "gate": "nixos:push-eval",
+                     "exit": 1 if rc == "lane-red" else 0, "log": "exec-pool logs t1"}))
             results[rc] = (pmc.check_tree(repo, "b", head, base, merge if rc == "moved" else head),
                            (d / "nix.log").read_text(), (d / "record.log").read_text())
         # a step that took 32 s, 30 of them waiting for its locks: its record's seconds are its run alone
@@ -736,6 +744,9 @@ with tempfile.TemporaryDirectory() as tmp:
     pushed = results["pushed"]
     check(pushed[0] == 0 and "flake show" not in pushed[1] and shown(pushed, "skipped"),
           f"the merge is the head's own tree and this checkout's push hook passed it: no second flake show ({pushed})")
+    red, green = results["lane-red"], results["lane-green"]
+    check(red[0] == 1 and "flake show" not in red[1] and green[0] == 0 and "flake show" not in green[1] and shown(green, "skipped"),
+          f"a red lane record for the head fails check_tree before any flake show; a green one skips it ({red[:2]} {green[:2]})")
     moved_ = results["moved"]
     check(tree_ != moved and moved_[0] == 1 and "flake show" in moved_[1] and shown(moved_, "fail"),
           f"seeded: the push hook passed the head but main moved on: the merge's flake show still runs ({moved_})")
@@ -754,13 +765,16 @@ with tempfile.TemporaryDirectory() as state_:
             (d / "nixos_push-eval.json").write_text(text)
         return pmc.lane_record(head, url, str(pathlib.Path(state_) / name))
 
-    rec = lambda exit_, head=h1: json.dumps({"head": head, "exit": exit_, "log": "exec-pool logs t1"})
+    rec = lambda exit_, head=h1, gate="nixos:push-eval", repo="github.com/sammasak/nixos-config": json.dumps(
+        {"repo": repo, "head": head, "gate": gate, "exit": exit_, "log": "exec-pool logs t1"})
     check(lane("green", rec(0)) == ("pass", ""), "a lane record with exit 0 on the head passes")
     check(lane("red", rec(1)) == ("fail", "exec-pool logs t1"), "a lane record with exit 1 fails and names its log")
     check(lane("null", rec(None)) == ("none", ""), "a lane record with a null exit is not a pass")
     check(lane("missing", None) == ("none", ""), "a missing lane record falls back")
     check(lane("bad", "{not json") == ("none", ""), "a malformed lane record falls back")
     check(lane("other", rec(0, h2)) == ("none", ""), "a record naming another head falls back")
+    check(lane("gate", rec(0, gate="nixos:qa")) == ("none", "") and lane("repo", rec(0, repo="github.com/o/r")) == ("none", ""),
+          "a record of another gate or another repository falls back")
     check(lane("dir", rec(0), h2) == ("none", ""), "a record under another head's directory is not read")
     check(pmc.lane_record(h1, url, "relative") == ("none", ""), "a relative state dir falls back")
 
