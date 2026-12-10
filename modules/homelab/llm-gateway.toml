@@ -110,8 +110,6 @@ local_listen = "127.0.0.1:11435"
 backends = [
   # msi: services.ollama on the node itself (#260), bound to its address.
   { name = "msi", url = "http://@msi@:11434" },
-  # acer: services.ollama on the node itself (#252), bound to its address.
-  { name = "acer", url = "http://@acer@:11434" },
 ]
 
 [[models]]
