@@ -42,7 +42,7 @@ fn read_spec(attempt: &str, spec: Value) -> Option<TaskSpec> {
 /// From 7 each records its floor, the oldest VERSION whose reads and writes stay correct on it: an additive one keeps
 /// the previous floor, so a binary rolled back across it still serves; one an older binary would misread or break by
 /// its writes records its own version.
-const STEPS: [(i32, &str); 39] = [
+const STEPS: [(i32, &str); 40] = [
     (1, UP),
     (2, include_str!("../migrations/0002_submitter.up.sql")),
     (3, include_str!("../migrations/0003_result.up.sql")),
@@ -106,6 +106,7 @@ const STEPS: [(i32, &str); 39] = [
     (37, include_str!("../migrations/0037_codex_state.up.sql")),
     (38, include_str!("../migrations/0038_codex_session.up.sql")),
     (39, include_str!("../migrations/0039_check_lane.up.sql")),
+    (40, include_str!("../migrations/0040_events_attempt.up.sql")),
 ];
 const DOWN_CODEX_SESSION: &str = include_str!("../migrations/0038_codex_session.down.sql");
 const DOWN_CODEX_STATE: &str = include_str!("../migrations/0037_codex_state.down.sql");
@@ -132,8 +133,9 @@ const DOWN_USAGE_REPORT: &str = include_str!("../migrations/0033_usage_report.do
 const DOWN_QUOTA: &str = include_str!("../migrations/0034_quota_admission.down.sql");
 const DOWN_WEEKEND_WINDOW: &str = include_str!("../migrations/0035_weekend_window.down.sql");
 const DOWN_PI_CHECK: &str = include_str!("../migrations/0036_pi_check.down.sql");
+const DOWN_EVENTS_ATTEMPT: &str = include_str!("../migrations/0040_events_attempt.down.sql");
 const DOWN_CHECK_LANE: &str = include_str!("../migrations/0039_check_lane.down.sql");
-const VERSION: i32 = 39;
+const VERSION: i32 = 40;
 /// The fence's SQLSTATE, raised by `attempts_fence`.
 const FENCED: &str = "XP409";
 /// `submit_task`'s SQLSTATE for capabilities no recent slot offers (`0035_weekend_window.up.sql`).
@@ -1044,9 +1046,10 @@ impl Store {
             Some(v) if v > VERSION => Err(QueueError::SchemaAhead(v)),
             Some(v) => {
                 let down_codex_session = if v >= 38 { DOWN_CODEX_SESSION } else { "" };
+                let down_events_attempt = if v >= 40 { DOWN_EVENTS_ATTEMPT } else { "" };
                 let down_check_lane = if v >= 39 { DOWN_CHECK_LANE } else { "" };
                 Ok(tx.batch_execute(&format!(
-                    "{down_check_lane}{down_codex_session}{DOWN_CODEX_STATE}{DOWN_PI_CHECK}{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
+                    "{down_events_attempt}{down_check_lane}{down_codex_session}{DOWN_CODEX_STATE}{DOWN_PI_CHECK}{DOWN_WEEKEND_WINDOW}{DOWN_QUOTA}{DOWN_USAGE_REPORT}{DOWN_SHIP}{DOWN_HOLD_INPUT}{DOWN_CONTINUE_BODY}{DOWN_TURN_ARM}{DOWN_SESSION_SUMMARIES}{DOWN_UNDELIVERED}{DOWN_TRANSCRIPT}{DOWN_PRIORITY}{DOWN_TURN_LOG}{DOWN_TIMER}{DOWN_DRAIN_REASON}{DOWN_CLAIM_HOST}{DOWN_SESSION_METRICS}{DOWN_SESSION}{DOWN_SLOTS}{DOWN_QUARANTINE}{DOWN_CANCEL}{DOWN_RESULT}{DOWN_SUBMITTER}{DOWN}"
                 ))?)
             }
         })
