@@ -2596,25 +2596,12 @@ fn safe_label<'a>(value: &'a str, extra: &[u8]) -> &'a str {
 }
 
 fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), QueueError> {
-    let has_ship_tasks: bool = tx
-        .query_one("SELECT to_regclass('ship_tasks') IS NOT NULL", &[])?
-        .try_get(0)?;
-    let ship_cols = if has_ship_tasks {
-        "coalesce(s.repo, ''), coalesce(s.issue::text, ''), coalesce(s.pr::text, ''), coalesce(s.state, '')"
-    } else {
-        "'', '', '', ''"
-    };
-    let ship_join = if has_ship_tasks {
-        "LEFT JOIN ship_tasks s ON s.task_id = t.id"
-    } else {
-        ""
-    };
     let rows = tx.query(
         &format!(
             "SELECT t.id, coalesce({LAST_HOST}, 'none'), coalesce(a.slot, 'none'), \
-             CASE WHEN a.status IN {LIVE} THEN 'running' ELSE a.status END, {ship_cols}, \
+             CASE WHEN a.status IN {LIVE} THEN 'running' ELSE a.status END, \
              extract(epoch FROM now() - a.changed_at)::float8, coalesce(pt.n, 0), coalesce(im.n, 0) \
-             FROM attempts a JOIN tasks t ON t.id = a.task_id {ship_join} \
+             FROM attempts a JOIN tasks t ON t.id = a.task_id \
              LEFT JOIN (SELECT e.task_id, count(*) AS n FROM events e WHERE {PARKED} GROUP BY 1) pt \
                ON pt.task_id = t.id \
              LEFT JOIN (SELECT task_id, count(*) AS n FROM inbox WHERE kind = 'message' GROUP BY 1) im \
@@ -2625,7 +2612,7 @@ fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), Queue
     )?;
     let mut age = String::from(
         "# HELP exec_pool_session_open_age_seconds Seconds since a session not closed last changed state, by task, \
-         host, slot, state and the shipper's repo, issue, PR and state for it.\n\
+         host, slot and state.\n\
          # TYPE exec_pool_session_open_age_seconds gauge\n",
     );
     let mut turns = String::from(
@@ -2644,25 +2631,11 @@ fn open_sessions(tx: &mut Transaction<'_>, out: &mut String) -> Result<(), Queue
         let host = safe_label(r.try_get(1)?, b"");
         let slot = safe_label(r.try_get(2)?, b"");
         let state = safe_label(r.try_get(3)?, b"");
-        let repo: &str = r.try_get(4)?;
-        let repo = if repo.is_empty() {
-            repo
-        } else {
-            safe_label(repo, b"/")
-        };
-        let (issue, pr): (&str, &str) = (r.try_get(5)?, r.try_get(6)?);
-        let ship_state: &str = r.try_get(7)?;
-        let ship_state = if ship_state.is_empty() {
-            ship_state
-        } else {
-            safe_label(ship_state, b"")
-        };
         let (secs, n_turns, n_sends): (f64, i64, i64) =
-            (r.try_get(8)?, r.try_get(9)?, r.try_get(10)?);
+            (r.try_get(4)?, r.try_get(5)?, r.try_get(6)?);
         let _ = writeln!(
             age,
-            "exec_pool_session_open_age_seconds{{task=\"{task}\",host=\"{host}\",slot=\"{slot}\",state=\"{state}\",\
-             repo=\"{repo}\",issue=\"{issue}\",pr=\"{pr}\",ship=\"{ship_state}\"}} {secs}"
+            "exec_pool_session_open_age_seconds{{task=\"{task}\",host=\"{host}\",slot=\"{slot}\",state=\"{state}\"}} {secs}"
         );
         let _ = writeln!(
             turns,

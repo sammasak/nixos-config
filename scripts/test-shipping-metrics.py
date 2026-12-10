@@ -91,7 +91,7 @@ SHAPES = [("", "none"), (None, "none"), ("```pool-evidence\nhead: " + H + "\nche
           (block(f"head: {H}", "check: x rc=0 seconds=1", "closes: #1226"), "green"),
           (block(f"head: {H}", "check: x y z rc=0 seconds=1", "parity: moved lenovo black-pi", C).replace("\n", "\r\n"), "green")]
 check([sm.evidence(b, H) for b, _ in SHAPES] == [want for _, want in SHAPES],
-      "seeded: evidence as the shipper reads it: none without a closed block; invalid for no check, a malformed check, an "
+      "seeded: a pool-evidence block: none without a closed block; invalid for no check, a malformed check, an "
       "unknown or repeated key, a bad parity, negative seconds, a non-ASCII digit, no or a bad closes, a second block; stale "
       "for another head; red on any rc but 0; green with or without parity and with CRLF lines "
       f"{[sm.evidence(b, H) for b, _ in SHAPES]}")

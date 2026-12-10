@@ -5700,13 +5700,12 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
         rows(&queued),
         [
             format!(
-                "exec_pool_session_open_age_seconds{{task=\"{id}\",host=\"none\",slot=\"none\",state=\"queued\",\
-                 repo=\"\",issue=\"\",pr=\"\",ship=\"\"}}"
+                "exec_pool_session_open_age_seconds{{task=\"{id}\",host=\"none\",slot=\"none\",state=\"queued\"}}"
             ),
             format!("exec_pool_session_open_turns{{task=\"{id}\"}}"),
             format!("exec_pool_session_open_sends{{task=\"{id}\"}}"),
         ],
-        "a session the shipper does not hold has empty ship labels"
+        "an open session is a row by task, host, slot and state"
     );
     assert!(
         value(&queued, "exec_pool_session_open_age_seconds{")
@@ -5714,16 +5713,13 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
             .unwrap()
             >= 0.0
     );
-    owner
-        .ship_enrol(&id, "sammasak/nixos-config", Some(1226))
-        .unwrap();
     let mut runner = runner(&pg);
     let (a, epoch, turn) = started(&mut runner);
     let running = owner.metrics().unwrap();
     assert!(
         running.contains(&format!(
             "exec_pool_session_open_age_seconds{{task=\"{id}\",host=\"msi-ms7758\",slot=\"pool1\",\
-             state=\"running\",repo=\"sammasak/nixos-config\",issue=\"1226\",pr=\"\",ship=\"running\"}} "
+             state=\"running\"}} "
         )),
         "{running}"
     );
@@ -5752,27 +5748,7 @@ fn each_open_session_is_a_row_with_its_issue_turns_and_sends_until_closed() {
         )),
         "parked off its slot, on the host it last ran on: {parked}"
     );
-    let mut other = agent_task();
-    other["idempotency_key"] = json!("cli:2");
-    let (second, _) = s
-        .start_session(&serde_json::from_value(other).unwrap(), 0)
-        .unwrap();
-    owner
-        .ship_enrol(&second, "evil\"} 1\nexec_pool_forged 1", None)
-        .unwrap();
-    let forged = owner.metrics().unwrap();
-    assert!(
-        forged.contains(&format!(
-            "task=\"{second}\",host=\"none\",slot=\"none\",state=\"queued\",repo=\"other\",issue=\"\""
-        )),
-        "a repo outside the label shape is other: {forged}"
-    );
-    assert!(
-        !forged.lines().any(|l| l.starts_with("exec_pool_forged")),
-        "no line injected: {forged}"
-    );
     s.cancel(&id).unwrap();
-    s.cancel(&second).unwrap();
     assert!(
         rows(&owner.metrics().unwrap()).is_empty(),
         "a closed session has no row"

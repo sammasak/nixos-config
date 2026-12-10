@@ -98,16 +98,14 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   Rows planned in #1226 and not built yet: usage, lanes, goals. Series per row:
   - Now: `exec_pool_sessions`, `exec_pool_slots`, `exec_pool_queued_claimable_oldest_seconds`,
     `exec_pool_sessions_parked_oldest_seconds`, `exec_pool_sessions_stalled`, `exec_pool_session_stalled`,
-    `exec_pool_ship_oldest_seconds`, and per open session `exec_pool_session_open_age_seconds`,
-    `exec_pool_session_open_turns` and `exec_pool_session_open_sends` (the issue and PR cells link GitHub).
-  - Queue: `shipping_queue_issue_age_days{repo,issue,label}`; approved issues with no session are those no
-    `exec_pool_session_open_age_seconds` row names (its `repo` is `owner/name`, the queue's the bare name).
+    and per open session `exec_pool_session_open_age_seconds`,
+    `exec_pool_session_open_turns` and `exec_pool_session_open_sends`.
+  - Queue: `shipping_queue_issue_age_days{repo,issue,label}`.
   - PRs: `shipping_pr_open_age_hours{repo,pr,review,grade,mergeable,evidence}`, `shipping_prs_open_unread` and
     `shipping_pr_lead_time_hours`.
-  - Shipped: `shipping_prs_merged_repo`, `shipping_prs_merged` and the shipper's live
-    merges, `exec_pool_ship_events_total{stage="merged"}`.
+  - Shipped: `shipping_prs_merged_repo`, `shipping_prs_merged`.
   - Deploy lag: `shipping_deployed_info{host,node,sha}`, `shipping_deploy_lag_commits`, `shipping_deploy_lag_hours`,
-    `shipping_pr_not_deployed`, `shipping_deploys` and `exec_pool_ship_owed_deploys`.
+    `shipping_pr_not_deployed`, `shipping_deploys`.
 
 ## Rules and paging
 
