@@ -17,28 +17,19 @@ devenv tasks run nixos:flake-check  # what nix flake check --all-systems checks,
 # Hooks: the shims in .githooks/ (core.hooksPath) run prek on the checkout's .pre-commit-config.yaml,
 # which entering the devenv generates (.envrc does it on cd); without one, the main checkout's:
 #   pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-glue-ratchet, lint-shell, deploy-rs-pins; commit-msg: subject <= 72 chars, a body needs a `Why:` line;
-#   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the fast set on the PUSHED commit in a temp
-#               worktree, at any hour: the lints, nix fmt --ci, secrets-verify and nixos-push-eval (the flake check's
-#               `nix flake show --all-systems` with its checks 8 to a nix process under a 3G heap cap, a batch over it one check
-#               per process, each under the light lane; 3.65 GiB at most and about 6 min of runs on msi on 2 Dec, lane waits
-#               apart (devenv.nix flakeShow, #1161), import-from-derivation off: no check's derivation, no build;
-#               its own gate-step record; skipped, result=cached, for a tree whose flake show passed before under the
-#               same nix for this user, or for a pushed ancestor's with only its UNREAD files modified since (basis=; its
-#               tree is recorded as inferred, which the flake check and pool-merge-check never take for a pass):
-#               scripts/eval_record.py, NIXOS_EVAL_RECORD=0 reads none), plus, for each pkgs/<name>/ changed (every one without a merge base or with a flake.lock change), the ruff lines its package.nix runs (`nixos:lint-pkgs-ruff`). It prints `full QA not run for <sha>, owed to the scheduled gate on main`
-#               and records `gate … result=owed mode=fast` (`basis=` too after a basis skip): never a pass, no green tree; `just qa-owed` lists them.
-#               Lints only when everything changed since origin/main is docs/ or a top-level *.md, plus the
-#               tests whose scripts/test-* names a changed file; also lints only for a tree a full gate passed here
-#               under the same gate and system generation, or it plus such docs. After the fast set, the gates running
-#               a changed scripts/test-*, or one naming a changed path, run once each; one only sideBySide or a flake check runs is owed.
-#               nixos:qa runs scripts/test-qa-push.py on the hook's own text, without Nix.
+#   pre-push:   no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed commit, + the lints, nix fmt --ci and
+#               secrets-verify on the PUSHED commit in a temp worktree, at any hour, seconds, no nix evaluation of hosts, build or work lock.
+#               It prints `full QA not run for <sha>, owed to the scheduled gate on main` and records `gate … result=owed mode=fast`:
+#               never a pass, no green tree; `just qa-owed` lists them. The push eval (`nixos:push-eval`, nix flake show, IFD off,
+#               its gate-step record and eval record, scripts/eval_record.py) runs once per head through the check lane:
+#               `exec-pool check --gate nixos:push-eval ...`; pool-merge-check reads its gate record at merge.
+#               nixos:qa runs scripts/test-qa-push.py (the step runner and the eval record), without Nix.
 #   The full gate: `scheduled-gate.timer` on acer (modules/homelab/scheduled-gate.nix, three times a day) runs
 #               nixos:qa on origin/main in a fresh worktree when main has moved, mode=scheduled, under the heavy
 #               lock; ScheduledGateRed and ScheduledGateOverdue report it (docs/shipping.md#the-scheduled-full-gate).
 #               For a risky change before merging: `just full-gate [REF]` (a clean worktree at REF, nixos:qa).
 #               A manual nixos:qa that passes on a clean checkout, unchanged through the run, records its tree
-#               (scripts/qa-green.sh, in the common git dir's nixos-qa-green), so pushing that commit afterwards runs
-#               the lints only; with any change no commit holds it records nothing.
+#               (scripts/qa-green.sh, in the common git dir's nixos-qa-green); with any change no commit holds it records nothing.
 #               Tracked files only: what .gitignore hides is not compared.
 #               nixos:qa takes /run/work-locks/heavy-work.lock itself (pkgs/heavy-lock); an ancestor that
 #               holds it (`flock -o`) counts, and a launcher holding it across systemd-run sets NIXOS_QA_LOCKED=1.
