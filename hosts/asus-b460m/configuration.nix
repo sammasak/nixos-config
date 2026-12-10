@@ -140,7 +140,7 @@ in
   # gh login here.
   services.devEnvironments = {
     prefix = "asus";
-    pool.memory = if config.homelab.paddock.enable then "3G" else "20G";
+    pool.memory = if config.homelab.paddock.enable then "4G" else "20G";
     # Agent work goes to acer and msi first: this host carries ollama and the heavier loads.
   };
 
@@ -259,16 +259,21 @@ in
   };
   assertions = [
     {
-      # Paddock's 19.8 GiB pinned and anonymous cannot be reclaimed or swapped (its cap above that is GGUF page
-      # cache); 3G is the host's own and the on-host deploy builds
+      # Paddock's 19.8 GiB pinned cannot be reclaimed or swapped; 3G is the host's own and the on-host deploy builds.
+      # MemTotal is 31.26 GiB, and the workers' slice exists only with an instance: 20 + 6 + 3 leaves 2 GiB
       assertion =
         !config.homelab.paddock.enable
         ||
           20
           + lib.toInt (lib.removeSuffix "G" config.systemd.services.ollama.serviceConfig.MemoryMax)
           + 3
-          + config.services.devEnvironments.pool.memory / 1073741824 <= 32;
-      message = "hosts/asus-b460m: with homelab.paddock on, its 20G pinned, Ollama's MemoryMax, the workers' pool.memory and 3G for the host exceed the 32 GiB of RAM; an OOM would take Paddock.";
+          + (
+            if config.services.devEnvironments.instances == { } then
+              0
+            else
+              config.services.devEnvironments.pool.memory / 1073741824
+          ) <= 31;
+      message = "hosts/asus-b460m: with homelab.paddock on, its 20G pinned, Ollama's MemoryMax, the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
     }
     {
       # the RTX 3070's power.min_limit and power.max_limit; nvidia-smi -pl refuses anything outside them
