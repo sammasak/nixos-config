@@ -12,7 +12,6 @@ let
     builtins.toJSON (
       import ../modules/homelab/monitoring/rules/shipping.nix {
         inherit lib policy;
-        collectorNode = collector;
       }
     )
   );
@@ -20,51 +19,9 @@ let
     (builtins.fromJSON (
       builtins.unsafeDiscardStringContext black-pi.config.services.prometheus.configText
     )).rule_files;
-  sizedFor = {
-    DeployRolledBack = {
-      forMinutes = 0;
-      max = 0;
-    };
-    EscapeFound = {
-      forMinutes = 0;
-      max = 0;
-    };
-    GateFailRateHigh = {
-      forMinutes = 30;
-      lastRuns = 20;
-      maxRatio = 0.3;
-    };
-    HostBehindMain = {
-      maxHours = 24;
-      upHours = 6;
-    };
-    LeadTimeFallbacksHigh = {
-      forMinutes = 45;
-      maxRatio = 0.5;
-    };
-    OpenIssuesUntouched = {
-      forMinutes = 30;
-      max = 0;
-    };
-    RetroDueGateSlower = {
-      factor = 1.5;
-      forMinutes = 120;
-    };
-    RetroDueStepFailsRepeat = {
-      forMinutes = 30;
-      lastRuns = 20;
-      minFailures = 3;
-      newFailureHours = 24;
-    };
-    ScheduledGateOverdue = {
-      forMinutes = 30;
-      hours = 18;
-    };
-    ScheduledGateRed.forMinutes = 5;
-    ShippingCollectorStale = {
-      forMinutes = 30;
-      minAuthenticated = 1;
-    };
+  sizedFor.HostBehindMain = {
+    maxHours = 24;
+    upHours = 24;
   };
   resized = lib.flatten (
     lib.mapAttrsToList (

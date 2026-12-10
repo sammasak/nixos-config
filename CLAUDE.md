@@ -258,8 +258,8 @@ the session gets the path with a head and tail excerpt; failed commands are unto
 sets it through a guest module like the bulk reader. No slot sets it today: 300000 was tried on acer's pool slot pool2
 and rejected by #626's rule (PR 875). `homelab.shuntMetrics` writes `claude_auto_compact_window_info{worker,variant,shunt}`,
 each slot's runner records its arm with every turn (`EXEC_POOL_ARM`), so the pool's usage series carry `variant` and `shunt`, and
-`modules/homelab/monitoring/rules/exec-pool.yaml` records them per arm for the Agent harnesses table and
-ExecPoolCompactionWindowCostlier (#626), which stays quiet until a slot sets a window again.
+`modules/homelab/monitoring/rules/exec-pool.yaml` records them per arm for the Agent harnesses table
+(#626).
 
 ### Codex
 

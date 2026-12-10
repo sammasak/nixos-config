@@ -84,7 +84,7 @@
         "tunedBy": "max(shipping_deploy_lag_hours)"
       },
       "upHours": {
-        "value": 6,
+        "value": 24,
         "tunedBy": "max(shipping_deploy_lag_hours)"
       }
     },

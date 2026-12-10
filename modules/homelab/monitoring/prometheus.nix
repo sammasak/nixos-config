@@ -32,7 +32,6 @@ let
       import ./rules/shipping.nix {
         inherit lib;
         policy = lib.importJSON ./shipping-policy.json;
-        collectorNode = config.sam.fleet.deployer;
       }
     )
   );
