@@ -61,8 +61,7 @@ def problems(P: dict[str, Any]) -> list[str]:
          "native percentage and reset observations retain observation-only provenance and units")
     need(observation["allowance"] is None and observation["usagePercent"] == 42,
          "observation-only percentages carry no inferred absolute allowance")
-    need("exec-pool-shipper.service" in cfg["serviceBefore"], "policy installer precedes the enabled shipper")
-    for consumer in (cfg["runner"], cfg["shipper"]):
+    for consumer in (cfg["runner"],):
         need("exec-pool-quota-policy.service" in consumer["after"] and "exec-pool-quota-policy.service" in consumer["requires"],
              "enabled quota policy is required by each local consumer")
     route = configured["routes"][0]

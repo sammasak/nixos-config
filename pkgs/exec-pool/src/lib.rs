@@ -14,7 +14,6 @@ pub mod quota;
 mod quota_metrics;
 mod quota_store;
 pub mod runner;
-pub mod ship;
 pub mod slot_probe;
 pub mod snapshot;
 mod state;

@@ -89,7 +89,6 @@ let
         }
       ];
     };
-    homelab.execPool.shipper.enable = true;
   };
   unit = c: name: { inherit (c.systemd.services.${name}) after requires; };
   quotaFacts = {
@@ -117,7 +116,6 @@ let
         policy = policyOf c;
         serviceBefore = c.systemd.services.exec-pool-quota-policy.before;
         runner = unit c "exec-pool-runner-pool1";
-        shipper = unit c "exec-pool-shipper";
       };
     expectedConsumers = runnerUnits;
   };
@@ -372,7 +370,7 @@ in
           "exec-pool-migrate.service"
         ];
         requires = [ "exec-pool-migrate.service" ];
-        before = runnerUnits ++ lib.optional pool.shipper.enable "exec-pool-shipper.service";
+        before = runnerUnits;
         wantedBy = [ "multi-user.target" ];
         restartTriggers = [ settings ];
         environment.EXEC_POOL_DB = "host=/run/postgresql dbname=exec_pool user=exec_pool";
@@ -392,9 +390,6 @@ in
         };
       };
     }
-    // lib.optionalAttrs cfg.enable (
-      lib.genAttrs runnerServices (_: quotaDependency)
-      // lib.optionalAttrs pool.shipper.enable { exec-pool-shipper = quotaDependency; }
-    );
+    // lib.optionalAttrs cfg.enable (lib.genAttrs runnerServices (_: quotaDependency));
   };
 }

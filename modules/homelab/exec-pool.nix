@@ -45,7 +45,6 @@ in
     ./backup-metrics.nix
     ./exec-pool-options.nix
     ./exec-pool-runner.nix
-    ./exec-pool-shipper.nix
   ];
 
   config = lib.mkMerge [
@@ -68,7 +67,7 @@ in
           }
           {
             name = "exec_pool_shipper";
-            ensureClauses.login = cfg.shipper.enable;
+            ensureClauses.login = false;
           }
         ];
       };

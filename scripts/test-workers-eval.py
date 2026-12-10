@@ -150,12 +150,6 @@ FLEET_CASES = [
     ("lock lanes at another mount point", '{ services.devEnvironments.instances.t = { }; containers.t.bindMounts."/run/work-locks".mountPoint = lib.mkForce "/mnt"; }', "/run/work-locks must be bound read-only"),
     ("lock lane file not made", '{ services.devEnvironments.instances.t = { }; systemd.tmpfiles.settings.work-locks."/run/work-locks/light-work.lock" = lib.mkForce { }; }', "/run/work-locks must be bound read-only"),
     ("lock lanes not shared", '{ services.devEnvironments.instances.t = { }; services.devEnvironments.sharedLocks = lib.mkForce null; }', "/run/work-locks must be bound read-only"),
-    ("shipper without the queue role", '{ homelab.execPool.roles = lib.mkForce [ "runner" ]; homelab.execPool.shipper.enable = true; }',
-     "enable it on the host with homelab.execPool.roles containing", "acer-swift"),
-    ("shipper without a gh login", "{ homelab.execPool.shipper.enable = true; sam.workers.ghHostsFile = lib.mkForce null; }",
-     "the token in sam.workers.ghHostsFile, which this host does not set", "acer-swift"),
-    ("shipper host as networking.hostName", '{ homelab.execPool.shipper = { enable = true; hosts = [ "lenovo-21CB001PMX" ]; }; }',
-     "each a flake attribute name of [a-z][a-z0-9-]{0,62}", "acer-swift"),
     ("a record stream named as a fleet host", '{ services.devEnvironments.prefix = lib.mkForce "black"; services.devEnvironments.instances.pi = { }; }',
      "the record stream of black-pi would equal a fleet host's name"),
     ("asus offering claude beside pi", '{ homelab.execPool.agents = lib.mkForce [ "claude" "pi" ]; }', "its full pool slots offer only pi", ASUS_ON),
@@ -181,7 +175,7 @@ GITHUB = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
   c = (flake.nixosConfigurations.acer-swift.extendModules { modules = [ ({ lib, ... }: {
-    homelab.execPool = { slots = lib.mkForce 0; light.slots = lib.mkForce 0; roles = lib.mkForce [ "queue" ]; shipper.enable = lib.mkForce false; ownRefsOnly = lib.mkForce false; };
+    homelab.execPool = { slots = lib.mkForce 0; light.slots = lib.mkForce 0; roles = lib.mkForce [ "queue" ]; ownRefsOnly = lib.mkForce false; };
     services.devEnvironments.instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
       gh.egress.github.repos = [ "o/r.s" ];
       gh2.egress.github.repos = [ "x/y" ];
@@ -2346,11 +2340,10 @@ def check_submitter():
     ident = [l for l in got.get("ident", []) if isinstance(l, str)]
     # its TCP rules are msi's and lenovo's runners', held by exec-pool-db-check
     check([l for l in hba if not l.startswith("host ")] == ["local all postgres peer", "local exec_pool exec_pool peer", "local authentik authentik peer",
-                  "local exec_pool exec_pool_shipper peer map=exec_pool_shipper",
                   "local exec_pool exec_pool_submit peer map=exec_pool_submit"]
           and [l.split()[2] for l in hba if l.startswith("host ")] == ["exec_pool_runner"] * (3 if asus_committed_on() else 2)
           and "postgresql-setup.service" in got.get("migrate", [])
-          and ident == ["exec_pool_shipper exec-pool-shipper exec_pool_shipper", "exec_pool_submit lukas exec_pool_submit"]
+          and ident == ["exec_pool_submit lukas exec_pool_submit"]
           and {"name": "exec_pool_submit", "own": False} in got.get("users", []) and got.get("failed") == [] and got.get("cli") is True,
           f"acer admits lukas to exec_pool as exec_pool_submit by peer map only, the role owns nothing, and exec-pool is installed ({ {k: got.get(k) for k in ('ident', 'users', 'failed', 'cli', 'migrate')} if got else out.stderr.strip()[-300:]}, {hba})")
 
@@ -2370,54 +2363,6 @@ let c = (builtins.getFlake (toString %(root)s)).nixosConfigurations.msi-ms7758.c
 in { inherit (s.serviceConfig) User LoadCredential PrivateNetwork ExecStart;
   gc = { inherit (g.serviceConfig) PrivateNetwork RestrictAddressFamilies; cred = g.serviceConfig ? LoadCredential; }; }
 """
-
-
-SHIPPER = r"""
-let
-  c = (builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.config;
-  u = c.systemd.services.exec-pool-shipper;
-  pg = c.services.postgresql;
-  lines = s: builtins.filter (l: builtins.isString l && builtins.match ".*exec.pool.shipper.*" l != null) (builtins.split "\n" s);
-in {
-  failed = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
-  inherit (u.serviceConfig) ExecStart LoadCredential User RestartPreventExitStatus;
-  db = u.environment.EXEC_POOL_DB;
-  login = map (r: r.ensureClauses.login or null) (builtins.filter (r: r.name == "exec_pool_shipper") pg.ensureUsers);
-  hba = lines pg.authentication;
-  ident = lines pg.identMap;
-  config = builtins.fromJSON (builtins.readFile u.environment.EXEC_POOL_SHIPPER_CONFIG);
-  off = ((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ ({ lib, ... }: { homelab.execPool.shipper.enable = lib.mkForce false; }) ]; }).config.services.postgresql.ensureUsers;
-}
-"""
-
-SHIPPER_TYPED = r"""
-((builtins.getFlake (toString %(root)s)).nixosConfigurations.acer-swift.extendModules { modules = [ { homelab.execPool.shipper = { enable = true; stages.merge = "maybe"; }; } ]; }).config.systemd.services.exec-pool-shipper.environment.EXEC_POOL_SHIPPER_CONFIG
-"""
-
-
-def check_shipper():
-    out = run_eval(SHIPPER % {"root": json.dumps(ROOT)})
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    cfg = got.get("config", {})
-    check(got.get("failed") == [] and got.get("ExecStart", "").endswith("/bin/exec-pool-shipper") and got.get("User") == "exec-pool-shipper"
-          and got.get("LoadCredential") == ["gh-hosts.yml:/home/lukas/.config/gh/hosts.yml"] and got.get("RestartPreventExitStatus") == [78]
-          and got.get("db") == "host=/run/postgresql dbname=exec_pool user=exec_pool_shipper"
-          and got.get("hba") == ["local exec_pool exec_pool_shipper peer map=exec_pool_shipper"]
-          and got.get("ident") == ["exec_pool_shipper exec-pool-shipper exec_pool_shipper"] and True in got.get("login", []) and False not in got.get("login", []),
-          f"acer's shipper, once enabled, runs exec-pool-shipper as its own user, logs in as exec_pool_shipper by peer map and reads the gh login as a credential "
-          f"({ {k: got.get(k) for k in ('failed', 'ExecStart', 'LoadCredential', 'login', 'hba', 'ident')} if got else out.stderr.strip()[-300:]})")
-    check(cfg.get("hosts") == ["acer-swift", "asus-b460m", "black-pi", "lenovo", "msi-ms7758", "naked-pi"]
-          and all(re.fullmatch(r"[a-z][a-z0-9-]{0,62}", h) for h in cfg.get("hosts", ["X"]))
-          and set(cfg.get("stages", {}).values()) == {"dry-run"} and len(cfg.get("stages", {})) == 7
-          and cfg.get("repos") and cfg.get("sweepSecs") == 60 and cfg.get("maxRounds") == 3
-          and cfg.get("refill") == {"label": "agent:pool-ready", "epics": [], "sessionsPerHost": {}, "basePriority": 10},
-          f"its config names the flake's hosts as parity prints them, every stage dry-run and refill with no epic by default ({cfg})")
-    off = [u for u in got.get("off", []) if u.get("name") == "exec_pool_shipper"]
-    check(off != [] and all(u.get("ensureClauses", {}).get("login") is False for u in off),
-          f"with the shipper off, exec_pool_shipper stays NOLOGIN ({off})")
-    out = run_eval(SHIPPER_TYPED % {"root": json.dumps(ROOT)})
-    check(out.returncode != 0 and 'shipper.stages.merge\' is not of type `one of "off", "dry-run", "on"\'' in out.stderr,
-          f"a stage of \"maybe\" is a type error ({out.stderr.strip()[-300:]})")
 
 
 def check_legacy_sessions():
@@ -2502,7 +2447,7 @@ def main():
     prefetch([fleet("{ }"), fleet(FLEET_INSTANCE, FLEET_FACTS), *[fleet(c[1], host=fleet_host(c)) for c in FLEET_CASES], fleet(SSH_SIBLING), *[fleet("{ %s }" % GAMING_ASSERTIONS, host=h) for h in ("asus-b460m", ASUS_ON)], *[fleet(c[1]) for c in USER_SECRETS],
               NO_OTEL % {"root": json.dumps(ROOT)}, GITHUB % {"root": json.dumps(ROOT)}, TELEMETRY % {"root": json.dumps(ROOT)},
               SCRIPTS % {"root": json.dumps(ROOT)}, MONITORING % {"root": json.dumps(ROOT)}, TOKEN_ROUTES % {"root": json.dumps(ROOT)}, host_network_expr(),
-              SHIPPER % {"root": json.dumps(ROOT)}, *[fleet(case) for _, case, _ in POOL_CASES]])
+              *[fleet(case) for _, case, _ in POOL_CASES]])
     out = nix_eval("{ }")
     check(out.returncode == 0 and json.loads(out.stdout) == [], f"a valid host fails no assertion ({out.stdout.strip() or out.stderr.strip()[-600:]})")
     for name, host in [("as committed", "asus-b460m"), ("with its runner on", ASUS_ON)]:
@@ -2556,7 +2501,6 @@ def main():
           f"an instance without rootInGuest is unchanged: host uids, plain binds, sudo with a password ({ok})")
     check_host_network()
     check_submitter()
-    check_shipper()
     check_legacy_sessions()
     out = nix_eval("{ }", NO_ROOT)
     got = json.loads(out.stdout) if out.returncode == 0 else {}

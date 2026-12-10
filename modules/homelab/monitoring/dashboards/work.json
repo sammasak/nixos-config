@@ -198,8 +198,8 @@
     {
       "id": 5,
       "type": "table",
-      "title": "Open sessions: issue, PR, age of the last change, turns, sends",
-      "description": "Every session not closed, one row each, the longest unchanged first: the host it holds or last ran on, its slot (none when parked), the shipper's repo, issue, PR and state for it (empty, and their links dead, when the shipper does not hold it), seconds since its state last changed, its parked turns and the messages sent to it.",
+      "title": "Open sessions: age of the last change, turns, sends",
+      "description": "Every session not closed, one row each, the longest unchanged first: the host it holds or last ran on, its slot (none when parked), seconds since its state last changed, its parked turns and the messages sent to it.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -256,40 +256,6 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "issue"
-            },
-            "properties": [
-              {
-                "id": "links",
-                "value": [
-                  {
-                    "title": "Issue ${__value.raw}",
-                    "url": "https://github.com/${__data.fields.repo}/issues/${__value.raw}"
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "pr"
-            },
-            "properties": [
-              {
-                "id": "links",
-                "value": [
-                  {
-                    "title": "PR ${__value.raw}",
-                    "url": "https://github.com/${__data.fields.repo}/pull/${__value.raw}"
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
               "options": "since last change"
             },
             "properties": [
@@ -341,8 +307,7 @@
             "renameByName": {
               "Value #A": "since last change",
               "Value #B": "turns",
-              "Value #C": "sends",
-              "ship": "shipper state"
+              "Value #C": "sends"
             }
           }
         },
@@ -418,45 +383,6 @@
       ]
     },
     {
-      "id": 7,
-      "type": "bargauge",
-      "title": "Shipper: seconds the oldest session sits in each state",
-      "description": "The shipper is the pool step that takes a session's PR through review, merge and deploy. Per shipper state, seconds the session that has held it longest has sat there (0 with none).",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 6,
-        "w": 12,
-        "x": 12,
-        "y": 16
-      },
-      "targets": [
-        {
-          "expr": "exec_pool_ship_oldest_seconds",
-          "legendFormat": "{{state}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "options": {
-        "displayMode": "basic",
-        "orientation": "horizontal"
-      }
-    },
-    {
       "id": 8,
       "type": "timeseries",
       "title": "Sessions by host and state over time",
@@ -530,145 +456,6 @@
         "y": 29
       },
       "panels": []
-    },
-    {
-      "id": 20,
-      "type": "table",
-      "title": "Approved issues with no open pool session",
-      "description": "Open actionable issues labelled approved (scripts/shipping-metrics.py, every 30 min) that no open pool session's shipper row names, oldest first; the issue cell links GitHub. With the queue's exporter on acer down (exec_pool_queue_up absent) every approved issue shows here: check the Now row first.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 14,
-        "x": 0,
-        "y": 30
-      },
-      "targets": [
-        {
-          "expr": "shipping_queue_issue_age_days{label=\"approved\"} unless on (repo, issue) label_replace(exec_pool_session_open_age_seconds, \"repo\", \"$1\", \"repo\", \".*/(.*)\")",
-          "legendFormat": "",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false,
-          "format": "table"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "noValue": "every approved issue has a session"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "issue"
-            },
-            "properties": [
-              {
-                "id": "links",
-                "value": [
-                  {
-                    "title": "Issue ${__value.raw}",
-                    "url": "https://github.com/sammasak/${__data.fields.repo}/issues/${__value.raw}"
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "age"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "d"
-              },
-              {
-                "id": "decimals",
-                "value": 1
-              }
-            ]
-          }
-        ]
-      },
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "instance": true,
-              "job": true,
-              "node": true,
-              "exported_node": true,
-              "label": true
-            },
-            "renameByName": {
-              "Value": "age"
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "field": "age",
-                "desc": true
-              }
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": 21,
-      "type": "bargauge",
-      "title": "Approved with no session, per repo",
-      "description": "How many approved issues of each repo no open pool session holds.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 10,
-        "x": 14,
-        "y": 30
-      },
-      "targets": [
-        {
-          "expr": "count by (repo) (shipping_queue_issue_age_days{label=\"approved\"} unless on (repo, issue) label_replace(exec_pool_session_open_age_seconds, \"repo\", \"$1\", \"repo\", \".*/(.*)\"))",
-          "legendFormat": "{{repo}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "noValue": "none"
-        },
-        "overrides": []
-      },
-      "options": {
-        "displayMode": "basic",
-        "orientation": "horizontal"
-      }
     },
     {
       "id": 22,
@@ -1090,7 +877,7 @@
       "id": 13,
       "type": "stat",
       "title": "Merged, 7 d",
-      "description": "Every PR the owner's repos merged in 7 d, and the live merges the pool's shipper made in 7 d.",
+      "description": "Every PR the owner's repos merged in 7 d.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1106,17 +893,6 @@
           "expr": "shipping_prs_merged{window=\"7d\"}",
           "legendFormat": "all repos",
           "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        },
-        {
-          "expr": "round(sum(increase(exec_pool_ship_events_total{stage=\"merged\",dry_run=\"false\"}[7d])))",
-          "legendFormat": "by the shipper",
-          "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1355,45 +1131,6 @@
           "unit": "h"
         },
         "overrides": []
-      }
-    },
-    {
-      "id": 17,
-      "type": "bargauge",
-      "title": "Deploys the shipper owes, per host",
-      "description": "Deploys the pool's shipper recorded as owed after a merge; a host's next good deploy containing the merge clears it (just deploy <host> from lenovo).",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 12,
-        "x": 0,
-        "y": 83
-      },
-      "targets": [
-        {
-          "expr": "exec_pool_ship_owed_deploys",
-          "legendFormat": "{{host}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "noValue": "nothing owed"
-        },
-        "overrides": []
-      },
-      "options": {
-        "displayMode": "basic",
-        "orientation": "horizontal"
       }
     },
     {

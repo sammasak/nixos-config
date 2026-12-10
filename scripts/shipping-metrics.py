@@ -311,7 +311,7 @@ def reviews(gh, out, merged, want, grade):
 
 
 def evidence(body, head):
-    """A PR body's pool-evidence block read as the shipper reads it (pkgs/exec-pool/src/ship/evidence.rs), less what needs
+    """A PR body's pool-evidence block, less what needs
     the diff (a missing parity line passes, as for a docs-only change; the closes issue and parity hosts are not
     matched): none (no closed block), invalid (more than one, an unknown or repeated key, no closes line, a malformed
     value, no check), stale (its head is not the PR head), red (a check rc not 0), green."""
