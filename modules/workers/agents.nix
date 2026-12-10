@@ -12,6 +12,18 @@ let
   slice = "environments-agents";
   memoryMax = "6G";
   runtimeMax = "2h";
+  paddock = "http://127.0.0.1:${toString dev.egress.paddock.port}";
+  homelab = import ../programs/cli/pi/homelab-provider.nix {
+    baseUrl = "${paddock}/v1";
+    apiKey = "none";
+  };
+  models = pkgs.writeText "paddock-models.json" (
+    builtins.toJSON {
+      providers.paddock = homelab // {
+        models = lib.filter (m: m.id == "local") homelab.models;
+      };
+    }
+  );
 
   agentRun = pkgs.writeShellApplication {
     name = "agent-run";
@@ -21,7 +33,8 @@ let
       pkgs.findutils
     ];
     text = ''
-      repo=''${1:?usage: agent-run REPO REV ID < prompt} rev=''${2:?} id=''${3:?}
+      repo=''${1:?usage: agent-run REPO REV ID [CHECK...] < prompt} rev=''${2:?} id=''${3:?}
+      shift 3
       [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $repo != *..* && $rev =~ ^[0-9a-f]{40}$ && $id =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$ ]] || { echo "agent-run: bad argument" >&2; exit 2; }
       allowed=${lib.escapeShellArg " ${lib.concatStringsSep " " cfg.repos} "}
       [[ $allowed == *" $repo "* ]] || { echo "agent-run: $repo is not in sam.agents.repos:''${allowed% }" >&2; exit 2; }
@@ -34,8 +47,9 @@ let
       done
       [[ -n $slot ]] || { echo "agent-run: every slot is busy" >&2; exit 1; }
       dir=/run/agents/$slot
-      rm -f "$dir/prompt.md"
+      rm -f "$dir/prompt.md" "$dir/check"
       (umask 077 && cat > "$dir/prompt.md")
+      (($# == 0)) || printf '%s\n' "$*" > "$dir/check"
       printf 'REPO=%s\nREV=%s\nID=%s\n' "$repo" "$rev" "$id" > "$dir/spec.env"
       printf '{"task":{"id":"%s"}}\n' "$id" > "$dir/manifest.json"
       home=${dev.stateDir}/$slot/home
@@ -58,6 +72,33 @@ let
       home = config.users.users.${dev.user}.home;
       work = "${home}/work";
       git = "${pkgs.git}/bin/git -C ${work}";
+      probe = pkgs.writeShellScript "agent-paddock-probe" ''
+        [[ ! -e /task/check ]] || ${pkgs.curl}/bin/curl -fsS -m 5 -o /dev/null ${paddock}/healthz || {
+          echo "agent: Paddock (${config.sam.fleet.listeners.paddock-asus.url}) did not answer /healthz within 5 s" >&2
+          exit 1
+        }
+      '';
+      start = pkgs.writeShellScript "agent-start" ''
+        [[ -e /task/check ]] || exec ${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions
+        set -o pipefail
+        export PATH=${
+          lib.makeBinPath [
+            pkgs.pi-coding-agent
+            pkgs.piOffload
+            pkgs.curl
+            pkgs.jq
+          ]
+        }:$PATH
+        id=$(curl -fsS -m 5 ${paddock}/v1/models | jq -er '.data[0].id') || { echo "agent: Paddock lists no model" >&2; exit 1; }
+        mkdir -p ~/.pi/agent
+        jq --arg id "$id" '.providers.paddock.models[0] |= (.id = $id | .name = $id)' ${models} > ~/.pi/agent/models.json || exit 1
+        rc=0
+        out=$(pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "paddock/$id" --rounds 3) || rc=$?
+        printf '%s\n' "$out"
+        patch=$(jq -r '.patch // empty' <<< "''${out##*$'\n'}")
+        [[ ! -s $patch ]] || git apply "$patch" || exit 1
+        exit "$rc"
+      '';
     in
     {
       systemd.services.agent = lib.mkIf (lib.elem devEnvironment.name names) {
@@ -92,11 +133,12 @@ let
           StandardError = "journal+console";
           TimeoutStopSec = "10min";
           ExecStartPre = [
+            "${probe}"
             "${pkgs.coreutils}/bin/rm -rf ${work}"
             "${pkgs.git}/bin/git clone https://github.com/\${REPO} ${work}"
             "${git} checkout -b pool/\${ID} \${REV}"
           ];
-          ExecStart = "${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions";
+          ExecStart = "${start}";
           ExecStopPost = [
             "-${git} add -A"
             "-${git} commit -m 'agent \${ID}: parked work'"
@@ -137,6 +179,23 @@ in
       bindMounts."/task".hostPath = taskDir n;
     });
     services.devEnvironments.guestModules = [ guest ];
+    services.devEnvironments.egress.paddock = {
+      for = i: lib.elem i.name names;
+      site = _: ''
+        @other not path_regexp ^/(v1/|healthz$)
+        respond @other 403
+        reverse_proxy ${config.sam.fleet.listeners.paddock-asus.url} {
+          header_up Host {upstream_hostport}
+          header_up -Authorization
+          flush_interval -1
+        }
+      '';
+      port = 4108;
+      guest.env = {
+        PI_SKIP_VERSION_CHECK = "1";
+        PI_TELEMETRY = "0";
+      };
+    };
 
     systemd = {
       slices.${slice}.sliceConfig = {
