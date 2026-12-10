@@ -55,7 +55,6 @@ let
         u = user;
         g = group;
       };
-  ownCache = w: w.rootInGuest || w.ownNixCache;
   indexOf =
     name: lib.mod (lib.fromHexString (lib.substring 0 4 (builtins.hashString "sha256" name))) 254 + 1;
 
@@ -70,16 +69,15 @@ let
     }
   ) cfg.instances;
 
-  running = lib.filter (w: !w.paused) instances;
-  reservedMem = lib.foldl' (s: w: s + w.memory.reserved) 0 running;
+  reservedMem = lib.foldl' (s: w: s + w.memory.reserved) 0 instances;
 
   egressDir = "/run/dev-env-egress";
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
   egressOf = w: lib.filter (s: s.for w) egressAll;
   boundOf =
     w: lib.filterAttrs (n: _: w.credentials == null || lib.elem n w.credentials) cfg.credentials;
-  egressed = lib.filter (w: egressOf w != [ ]) running;
-  egressUsed = lib.filter (s: lib.any s.for running) egressAll;
+  egressed = lib.filter (w: egressOf w != [ ]) instances;
+  egressUsed = lib.filter (s: lib.any s.for instances) egressAll;
   egressSecrets = lib.concatMap (
     s:
     lib.mapAttrsToList (n: path: {
@@ -116,7 +114,7 @@ let
       };
       "${home}/.cache/nix" = {
         hostPath =
-          if ownCache w then "${cfg.stateDir}/${w.name}/nix-cache" else "${cfg.stateDir}/.nix-cache";
+          if w.rootInGuest then "${cfg.stateDir}/${w.name}/nix-cache" else "${cfg.stateDir}/.nix-cache";
         isReadOnly = false;
       };
       "${home}/.cache/nix/eval-cache-v6" = {
@@ -346,25 +344,10 @@ let
         default = { };
         description = "Further host paths bound into the guest, keyed by the guest path; a read-only one is idmapped under rootInGuest.";
       };
-      paused = mkOption {
-        type = types.bool;
-        default = false;
-        description = "Stopped, its container undeclared: its home, profiles and roots stay, its reserve is not counted, and flipping it back resumes the agent's session.";
-      };
       memory.reserved = mkOption {
         type = size;
         default = "2G";
         description = "MemoryMin: never reclaimed for a neighbour, and what the pool must fit. Above it an instance uses whatever the pool has idle.";
-      };
-      cpu.reserved = mkOption {
-        type = types.ints.positive;
-        default = 2;
-        description = "Cores: CPUWeight 100 per core, a share under contention, all idle cores otherwise.";
-      };
-      ownNixCache = mkOption {
-        type = types.bool;
-        default = false;
-        description = "Its own Nix fetcher and tarball cache instead of the host's shared one; always under rootInGuest.";
       };
       rootInGuest = mkOption {
         type = types.bool;
@@ -403,13 +386,6 @@ in
       ];
       default = "bash";
       description = "The guest login shell.";
-    };
-    running = mkOption {
-      type = types.listOf nameType;
-      internal = true;
-      readOnly = true;
-      default = map (w: w.name) running;
-      description = "The names of the instances that are not paused.";
     };
     paths = mkOption {
       type = types.attrsOf (types.either types.str (types.attrsOf types.str));
@@ -522,7 +498,7 @@ in
               "d ${dir}/home/.cache - ${o.u} ${o.g} -"
               "d ${dir}/eval-cache 0700 ${o.u} ${o.g} -"
             ]
-            ++ lib.optional (ownCache w) "d ${dir}/nix-cache 0700 ${o.u} ${o.g} -"
+            ++ lib.optional w.rootInGuest "d ${dir}/nix-cache 0700 ${o.u} ${o.g} -"
           ) instances
         );
       };
@@ -607,9 +583,7 @@ in
               message = "${i}: networking.hosts already maps the name to another address.";
             }
             {
-              assertion =
-                lib.length (lib.filter (d: d ? ${w.name}) options.containers.definitions)
-                == (if w.paused then 0 else 1);
+              assertion = lib.length (lib.filter (d: d ? ${w.name}) options.containers.definitions) == 1;
               message = "${i}: containers.${w.name} is also declared elsewhere.";
             }
             {
@@ -630,11 +604,11 @@ in
           ]
         ) instances;
 
-      nix.settings.allowed-users = lib.mkIf (lib.any (w: w.rootInGuest) running) (
+      nix.settings.allowed-users = lib.mkIf (lib.any (w: w.rootInGuest) instances) (
         lib.concatMap (w: [
           "vu-${w.name}-${toString cfg.uid}"
           (toString (baseOf w + cfg.uid))
-        ]) (lib.filter (w: w.rootInGuest) running)
+        ]) (lib.filter (w: w.rootInGuest) instances)
       );
 
       containers = lib.listToAttrs (
@@ -657,7 +631,7 @@ in
             ) (binds w);
             config = guest w;
           }
-        ) running
+        ) instances
       );
 
       systemd.slices.${slice}.sliceConfig = {
@@ -678,7 +652,7 @@ in
               Slice = lib.mkForce "${slice}.slice";
               MemoryLow = w.memory.reserved;
               MemoryMin = w.memory.reserved;
-              CPUWeight = lib.min 10000 (100 * w.cpu.reserved);
+              CPUWeight = 200;
               ExecStartPre = lib.mkBefore (
                 lib.optional (cfg.nameservers == [ ])
                   "-${pkgs.writeShellScript "worker-wait-resolv-conf" ''
@@ -687,7 +661,7 @@ in
               );
             };
           }
-        ) running
+        ) instances
       );
 
       networking = {

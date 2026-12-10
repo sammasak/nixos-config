@@ -117,7 +117,7 @@ let
       (p: p.host == dnsHost && p.port == dnsLan.port && p.proto == dnsLan.proto && p.interface != null)
       (throw "sam.workers: sam.fleet.public has no interface entry for ${dnsHost}'s guests on port ${toString dnsLan.port}/${dnsLan.proto}")
       config.sam.fleet.public;
-  guestsResolveHere = dev.running != [ ] && dnsHost == hostName;
+  guestsResolveHere = dev.instances != { } && dnsHost == hostName;
   oddMatcher = "@odd vars_regexp {http.request.orig_uri} (?i)%(2f|5c|2e|25)|(^|/)\\.\\.?(/|\\?|$)|//|\\\\";
   githubSite =
     i:
@@ -657,7 +657,7 @@ in
             ];
           message = "services.devEnvironments.instances.${n}: ${workLocks} must be bound read-only at ${workLocks} from the directory modules/core/work-locks.nix creates with its heavy-work and light-work lock files, or the guest's heavy jobs and the host's take different locks.";
         }
-      ) (lib.filterAttrs (_: w: !w.paused) dev.instances)
+      ) dev.instances
     );
   };
 }

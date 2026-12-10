@@ -318,7 +318,7 @@ def write_usage_metrics(path, fields, cgroup):
 
 def ship_usage(names, args):
     """One push of every running instance's usage line, each in its own host=<prefix>-<name> stream. An instance with no
-    cgroup is stopped (paused, or between deploys): skipped and logged, not a failure. A cgroup that is there but
+    cgroup is stopped (no task, or between deploys): skipped and logged, not a failure. A cgroup that is there but
     cannot be read is one."""
     now, streams, ok, stopped, read = time.time(), [], True, [], {}
     # no slice at all is a wrong path or a host without the environments' slice: every instance would read as stopped

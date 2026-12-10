@@ -83,7 +83,6 @@ TYPED = [
     ("name pattern", "{ services.devEnvironments.instances.Bad = { }; }", "pattern [a-z][a-z0-9-]{0,10}"),
     ("name length", "{ services.devEnvironments.instances.abcdefghijkl = { }; }", "pattern [a-z][a-z0-9-]{0,10}"),
     ("size syntax", '{ services.devEnvironments.instances.ok.memory.reserved = "6GB"; }', "instances.ok.memory.reserved' is not of type"),
-    ("zero cores", "{ services.devEnvironments.instances.ok.cpu.reserved = 0; }", "cpu.reserved' is not of type"),
     ("cidr syntax", '{ services.devEnvironments.blockedNetworks = [ "10.0.0.0" ]; }', "blockedNetworks"),
     ("state dir outside /var/lib", '{ services.devEnvironments.stateDir = "/home"; }', "stateDir' is not of type"),
 ]
@@ -274,10 +273,10 @@ let
   inherit (flake.inputs.nixpkgs) lib;
   lenovo = flake.nixosConfigurations.lenovo;
   seeded = m: (lenovo.extendModules { modules = [ m ]; }).config;
-  idle = seeded { services.devEnvironments.instances = lib.mapAttrs (_: _: { paused = true; }) lenovo.config.services.devEnvironments.instances; };
+  idle = lenovo.config;
 in %(what)s
 """
-FLEET_IDLE = ('{ running = idle.services.devEnvironments.running; '
+FLEET_IDLE = ('{ running = builtins.attrNames idle.containers; '
               'open = lib.filterAttrs (_: s: s != { }) (lib.mapAttrs (_: s: lib.filterAttrs (n: v: lib.hasPrefix "allowed" n && v != [ ]) s) idle.networking.firewall.interfaces); }')
 FLEET_NFT = ('builtins.filter (m: lib.hasPrefix "sam.workers:" m && lib.hasInfix "networking.firewall.backend" m) '
              '(map (a: a.message) (builtins.filter (a: !a.assertion) (seeded { networking.nftables.enable = true; }).assertions))')
@@ -561,12 +560,6 @@ def check_eval_cache(facts):
 
 
 ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
-PAUSED = '{ services.devEnvironments.instances = { a = { }; b = { }; c.paused = true; d.paused = true; }; }'
-PAUSED_FACTS = r"""{
-  low = sys.config.systemd.slices.environments.sliceConfig.MemoryLow;
-  containers = builtins.attrNames sys.config.containers;
-  units = builtins.filter (n: builtins.match ".*[-@][cd](\\.service)?" n != null) (builtins.attrNames sys.config.systemd.services);
-}"""
 
 
 ALERTS = (r'{ onFailure = sys.config.systemd.services."container@ok".onFailure;'
@@ -585,17 +578,6 @@ def check_alerts(facts):
     check(got.get("onFailure") == ["dev-env-alert@%n.service"], f"with one, the container unit alerts ({got})")
     # %I would unescape the unit name and read dev/env/egress.service
     check(re.search(r"^ExecStart=\S+ %i$", got.get("unit") or "", re.M) is not None, f"the alert unit is handed its instance with %i ({(got.get('unit') or '')[-200:]})")
-
-
-def check_paused():
-    """A paused instance has no container and no unit, and reserves nothing."""
-    own = nix_eval(PAUSED, OWN)
-    got = json.loads(own.stdout) if own.returncode == 0 else ["eval failed: " + own.stderr.strip()[-200:]]
-    check(got == [], f"two paused instances leave the pool-fit assertion satisfied (5 declared, 3 active, 2G each, in 8G) ({got})")
-    out = nix_eval(PAUSED, PAUSED_FACTS)
-    facts = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(facts.get("low") == 3 * 2**31 and facts.get("containers") == ["a", "b", "ok"] and facts.get("units") == [],
-          f"paused instances have no container, no unit of any kind, and leave the slice's MemoryLow ({facts or out.stderr.strip()[-300:]})")
 
 
 def check_blocked():
@@ -783,8 +765,8 @@ def check_scripts():
         check(rc == 1 and "cannot add subset=pid" in err, f"crun-subset-pid refuses a bundle it cannot rewrite ({rc}, {err.strip()})")
 
 
-BLOCKED_CASE = '{ services.devEnvironments.blockedNetworks = %s; services.devEnvironments.instances.idle.paused = true; }'
-BLOCKED_MORE = '{ services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; services.devEnvironments.instances = { idle.paused = true; extra = { }; }; }'
+BLOCKED_CASE = '{ services.devEnvironments.blockedNetworks = %s; }'
+BLOCKED_MORE = '{ services.devEnvironments.blockedNetworks = [ "192.168.1.0/24" ]; services.devEnvironments.instances.extra = { }; }'
 BLOCKED_WHAT = ('let u = sys.config.systemd.services; f = u.dev-environments-firewall or null; in { '
                 'unit = if f == null then null else { inherit (f) script reload reloadIfChanged wantedBy; inherit (f.serviceConfig) ExecStop; }; '
                 'container = { inherit (u."container@ok") requires after; }; '
@@ -797,7 +779,7 @@ def main():
     # each: the order of the checks, and so of their lines, is unchanged. The TYPED cases must throw, so each stays its own.
     prefetch([stub_expr(c, w) for c, w in [
         ("{ }", FAILING), ("{ }", GUEST), (ROOT_IN_GUEST_CASE, ROOT_IN_GUEST), ("{ }", NO_ROOT), (NONE_DECLARED, NO_ROOT), ("{ }", LIMITS),
-        ("{ }", ALERTS), (ALERT_ON, ALERTS), (PAUSED, OWN), (PAUSED, PAUSED_FACTS),
+        ("{ }", ALERTS), (ALERT_ON, ALERTS),
         ("{ }", BOUNDED),
         *[(BLOCKED_CASE % nets, BLOCKED_WHAT) for nets in ('[ "192.168.1.0/24" ]', "[ ]")],
         (BLOCKED_MORE, BLOCKED_WHAT), *[(case, OWN) for _, case, _ in ASSERTED]]])
@@ -880,7 +862,6 @@ def main():
     have = dict(l.split("=", 1) for l in got.get("text", "").splitlines() if "=" in l)
     check(have == want, f"/etc/dev-environment gives the guest its reserve, the pool, its CPU weight and the build bounds ({have or out.stderr.strip()[-300:]})")
     check_bounded()
-    check_paused()
     check_blocked()
     for name, case, want in ASSERTED:
         out = nix_eval(case, OWN)

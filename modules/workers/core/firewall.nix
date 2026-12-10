@@ -12,7 +12,7 @@ let
   lanCaches = lib.filter (m: m != null) (
     map (builtins.match "http://([0-9.]+):([0-9]+)/?") config.nix.settings.substituters
   );
-  guarded = cfg.blockedNetworks != [ ] && cfg.running != [ ];
+  guarded = cfg.blockedNetworks != [ ] && cfg.instances != { };
   guardChain = hook: rules: ''
     chain ${hook} {
       type filter hook ${hook} priority filter; policy accept;
@@ -80,7 +80,7 @@ in
           };
         };
       }
-      // lib.genAttrs (map (n: "container@${n}") cfg.running) (_: {
+      // lib.genAttrs (map (n: "container@${n}") (lib.attrNames cfg.instances)) (_: {
         requires = [ "dev-environments-firewall.service" ];
         after = [ "dev-environments-firewall.service" ];
       });
