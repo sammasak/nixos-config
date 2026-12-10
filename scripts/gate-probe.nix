@@ -1130,6 +1130,9 @@ let
                 trustedInterfaces
                 ;
               interfaces = lib.mapAttrs (_: ports) fw.interfaces;
+              guardScript =
+                let s = lenovo.systemd.services.dev-environments-firewall;
+in if s != null then s.script or "" else "";
             }
           )
         ) hosts;

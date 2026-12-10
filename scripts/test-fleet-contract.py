@@ -174,12 +174,13 @@ dnsRules = [f"iptables -w -A nixos-fw -s {P['lanCidr']} -p {proto} --dport {port
 lenovoOpen = {i: {k: v for k, v in sc.items() if v} for i, sc in FW[LENOVO]["interfaces"].items() if any(sc.values())}
 check(dns == {(53, "udp", None): True, (853, "tcp", None): True, (ports["ntfy"], "tcp", None): True, (53, "udp", "ve-+"): False}
       and all(r in FW[LENOVO]["extraCommands"] for r in dnsRules)
-      and lenovoOpen == {"ve-+": {"allowedUDPPorts": [53]}}
+      and "inet dev-environments" in FW[LENOVO]["guardScript"]
+      and "th dport 53 accept" in FW[LENOVO]["guardScript"]
       and 53 not in FW[LENOVO]["allowedUDPPorts"] + FW[LENOVO]["allowedTCPPorts"]
       and ports["ntfy"] not in FW[LENOVO]["allowedTCPPorts"]
       and "tailscale0" in FW[LENOVO]["trustedInterfaces"],
-      f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0, and udp 53 from its guests' veths, "
-      f"no source else; ntfy's edge site is not this rule ({dns}, {lenovoOpen})")
+      f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0, and udp 53 from its guests' veths via nftables guard, "
+      f"no source else; ntfy's edge site is not this rule ({dns})")
 others = sorted((h, i) for h, fw in FW.items() if h != LENOVO for i, sc in fw["interfaces"].items() if i.startswith("ve-") and any(sc.values()))
 check(others == [], f"no other host opens a port to its guests' veths: their queries leave it masqueraded ({others})")
 trustedVeths = sorted((h, i) for h, fw in FW.items() for i in fw["trustedInterfaces"] if i.startswith("ve-"))
