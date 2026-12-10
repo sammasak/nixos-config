@@ -379,7 +379,7 @@ def repo_slug(url: str) -> str | None:
 def lane_record(head: str, url: str, state: str | None = None) -> tuple[str, str]:
     """The check lane's record of nixos:push-eval on `head` (pkgs/exec-pool/src/check_lane.rs): ("pass", ""), ("fail",
     its log) for a non-zero exit, else ("none", "") for one missing, unparsable, without an integer exit or naming
-    another head."""
+    another head, gate or repository."""
     slug = repo_slug(url)
     base = state or os.environ.get("XDG_STATE_HOME") or f"{os.environ.get('HOME', '')}/.local/state"
     if not slug or not os.path.isabs(base):
@@ -388,7 +388,8 @@ def lane_record(head: str, url: str, state: str | None = None) -> tuple[str, str
         rec = json.loads((pathlib.Path(base) / "devenv-platform/gate-records" / slug / head / "nixos_push-eval.json")
                          .read_text())
         exit_, log = rec["exit"], rec.get("log")
-        if rec["head"] != head or isinstance(exit_, bool) or not isinstance(exit_, int):
+        if (rec["head"], rec.get("gate"), rec.get("repo")) != (head, "nixos:push-eval", slug) or isinstance(exit_, bool) \
+                or not isinstance(exit_, int):
             return "none", ""
     except (OSError, ValueError, KeyError, TypeError):
         return "none", ""
