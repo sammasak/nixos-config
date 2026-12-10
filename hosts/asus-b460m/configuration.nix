@@ -245,10 +245,11 @@ in
   // lib.optionalAttrs config.homelab.ollama.toolModel.enable {
     "qwen3.5:4b" = "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04";
   };
-  # Qwen3.6-35B-A3B UD-Q4_K_XL, 20.8 GiB, sha256 707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450,
-  # hardlinked to homelab.paddock.model by its pre-start; it takes the GPU, and Ollama serves on the CPU while it is on
+  # Qwen4-35B-A3B UD-Q4_K_M in two shards, sha256 d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433 and
+  # 419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4; it takes the GPU, and Ollama serves on the CPU
   homelab.paddock.enable = true;
-  homelab.paddock.modelSource = "/home/lukas/paddock-runs/models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf";
+  homelab.paddock.model = "/var/lib/paddock-models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf";
+  homelab.paddock.modelSource = "/home/lukas/paddock-runs/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf";
   # Host RAM only: the weights sit in VRAM, and cgroups neither cap nor reserve it. 8G holds gemma4:e4b's 6.1G
   # if it falls back to the CPU; CPUQuota keeps such a fallback off the workers' cores. With Paddock on Ollama runs
   # on the CPU: 6G holds qwen3.5:4b's 3.3G, its 32K KV cache and the runner.
@@ -258,16 +259,21 @@ in
   };
   assertions = [
     {
-      # Paddock's 18.7 GiB pinned and anonymous cannot be reclaimed or swapped (its cap above that is GGUF page
-      # cache); 3G is the host's own and the on-host deploy builds
+      # Paddock's 19.8 GiB pinned cannot be reclaimed or swapped; 3G is the host's own and the on-host deploy builds.
+      # MemTotal is 31.26 GiB, and the workers' slice exists only with an instance: 20 + 6 + 3 leaves 2 GiB
       assertion =
         !config.homelab.paddock.enable
         ||
-          19
+          20
           + lib.toInt (lib.removeSuffix "G" config.systemd.services.ollama.serviceConfig.MemoryMax)
           + 3
-          + config.services.devEnvironments.pool.memory / 1073741824 <= 32;
-      message = "hosts/asus-b460m: with homelab.paddock on, its 19G pinned, Ollama's MemoryMax, the workers' pool.memory and 3G for the host exceed the 32 GiB of RAM; an OOM would take Paddock.";
+          + (
+            if config.services.devEnvironments.instances == { } then
+              0
+            else
+              config.services.devEnvironments.pool.memory / 1073741824
+          ) <= 31;
+      message = "hosts/asus-b460m: with homelab.paddock on, its 20G pinned, Ollama's MemoryMax, the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
     }
     {
       # the RTX 3070's power.min_limit and power.max_limit; nvidia-smi -pl refuses anything outside them
