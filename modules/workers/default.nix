@@ -381,7 +381,6 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
         ''
       );
-      egressInaccessible = [ "/run/secrets.d" ];
       egressSites = lib.optionalString (refsHeld != [ ]) ''
         http:// {
           bind unix/${pushSocket}
@@ -514,7 +513,10 @@ in
             RestartSec = 2;
             PrivateNetwork = true;
             RestrictAddressFamilies = [ "AF_UNIX" ];
-            InaccessiblePaths = dev.egressInaccessible ++ [ dev.stateDir ];
+            InaccessiblePaths = [
+              "/run/secrets.d"
+              dev.stateDir
+            ];
             PrivateTmp = true;
             PrivateDevices = true;
             ProtectHome = true;
