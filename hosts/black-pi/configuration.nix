@@ -38,4 +38,6 @@
     hardware.piSdImage.enable = true;
     hostSecrets.enable = true;
   };
+
+  boot.kernelParams = [ "nohz=off" ];
 }
