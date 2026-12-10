@@ -77,10 +77,7 @@ reported, not fatal; a passphrase-protected key has no agent inside the
 activation service, so add such a machine by hand once). Herdr owns the result
 in `~/.local/state/herdr/client/endpoints.json`: a saved label is never
 rewritten, so to change a target run `herdr machine remove <label>` and switch
-again. The coordinator subagent (skills repo, `agents/coordinator.md`, linked
-by `skills.nix`; no hook guards it, Claude Code's permission prompt does)
-reads the same list, so on a worker it reports
-that host only and on lenovo every machine.
+again.
 
 ## Verify reboot recovery
 
