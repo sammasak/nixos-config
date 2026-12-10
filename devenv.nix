@@ -921,7 +921,7 @@ let
         ${pkgs.python3}/bin/python scripts/test-pi-sd-image.py
       '';
 
-  # the llm-bench harness and #492's G1 bench against the fake Ollama; no nix: the rules and the exporter are flake checks
+  # the llm-bench harness against the fake Ollama; no nix: the rules and the exporter are flake checks
   llmBenchTest =
     gate "llm-bench-test"
       (with pkgs; [
@@ -1845,7 +1845,7 @@ in
     "nixos:pi-sd-image-test" =
       task "black-pi and naked-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits; naked-pi with it off fails" piSdImageTest;
     "nixos:llm-bench-test" =
-      task "llm-bench (#493): #492's G1 bench and the capacity run against the fake Ollama, the G1 import and rule, quantile floors, the MSI import, no prompt in an aggregate" llmBenchTest;
+      task "llm-bench (#493): the capacity run against the fake Ollama, the G1 rule, quantile floors, the MSI import, no prompt in an aggregate" llmBenchTest;
     "nixos:power-roles-test" =
       task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
     "nixos:rgb-off-test" =

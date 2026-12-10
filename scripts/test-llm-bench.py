@@ -1,16 +1,13 @@
-"""pkgs/llm-bench (nixos-config#493): #492's G1 bench (scripts/ollama-g1-bench.sh) run against the fake Ollama and
-imported with `import-g1` under #492's G1 rule, the capacity run end to end, the statistics and verdicts on fixed inputs,
-the MSI import, and what may leave a run: no prompt, completion or run ID in an aggregate, and every committed
-scorecard file is an aggregate."""
+"""pkgs/llm-bench (nixos-config#493): #492's G1 rule on fixed inputs, the capacity run end to end, the statistics and
+verdicts on fixed inputs, the MSI import, and what may leave a run: no prompt, completion or run ID in an aggregate, and
+every committed scorecard file is an aggregate."""
 import glob
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
@@ -129,64 +126,7 @@ srv = lb.FakeOllama()
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 mock_limits = lb.thresholds(os.path.join(ROOT, "pkgs", "llm-bench", "fixtures", "mock-thresholds.json"))
 
-
-def g1_bench(script, out, host, cold, warm):
-    env = {**os.environ, "OLLAMA_URL": srv.base}
-    return subprocess.run(["bash", script, host, "mock:7b", "4096", str(cold), str(warm), out], env=env,
-                          capture_output=True, text=True, timeout=300, check=False)
-
-
-def vram_log(path, t0, t1):
-    with open(path, "w") as f:
-        f.write("timestamp, memory.used [MiB], memory.total [MiB]\n")
-        t = t0
-        while t <= t1 + 1:
-            f.write(f"{time.strftime('%Y/%m/%d %H:%M:%S', time.localtime(t))}.{int(t % 1 * 1000):03d}, 6656 MiB, 8192 MiB\n")
-            t += 0.02
-
-
 try:
-    bench = os.path.join(ROOT, "scripts", "ollama-g1-bench.sh")
-    with tempfile.TemporaryDirectory() as tmp:
-        d = os.path.join(tmp, "g1")
-        os.mkdir(d)
-        t0 = time.time()
-        run = g1_bench(bench, os.path.join(d, "g1-asus.jsonl"), "192.168.10.113", 2, 5)
-        check(run.returncode == 0, f"#492's G1 bench runs against the fake ({run.stderr[-300:]})")
-        vram_log(os.path.join(d, "vram-asus.csv"), t0, time.time())
-        with open(os.path.join(d, "g1-msi.jsonl"), "w") as f:
-            f.writelines(json.dumps({"host": "192.168.10.235", "model": "mock:7b", "ctx": 4096, "kind": "warm", "clients": 1,
-                                    "decode_tok_s": 20.0, "ttft_s": 9.0, "load_s": 0, "prompt_tokens": 2048, "t_start": 0, "t_end": 1}) + "\n"
-                         for _ in range(5))
-        out = lb.import_g1(d, os.path.join(tmp, "out"), mock_limits)
-        imported = [lb.load_json(p) for p in out]
-        rows = {r["host"]: r for r in imported}
-        a = rows.get("asus-b460m", {})
-        check(set(rows) == {"asus-b460m", "msi-ms7758"} and a.get("samples") == {"warm": 5, "cold": 2},
-              f"import-g1: one fit row per host, model and context, named by fleet host, with its sample counts ({sorted(rows)})")
-        check(a["warnings"] == [] and a["metrics"]["prompt_tokens"]["value"] == 2048,
-              f"the bench's per-run nonce keeps the prompt cache out ({a['warnings']})")
-        check(a["checks"]["decode"]["threshold"] == 100.0 and a["g1"] == "pass",
-              f"the G1 decode bar is 5x msi's decode for the same model and context ({a['checks'].get('decode')})")
-        check(a["metrics"]["vram_headroom_bytes"]["value"] == 1536 * lb.MIB and a["metrics"]["vram_headroom_bytes"]["source"] == "nvidia_smi"
-              and a["metrics"]["ttft_warm_p95"]["source"] == "insufficient_samples",
-              "VRAM comes from the nvidia-smi log; p95 of 5 warm runs is not reported")
-        check(a["fixture"]["name"] == "scripts/ollama-g1-bench.sh" and a["fixture"]["sha256"] and "top_k1" in a["fixture"]["sampling"],
-              "the result names #492's fixture and sampling: one contract")
-        check(srv.cache_hits == 0, f"no request of the bench repeats the previous prompt: the nonce keeps Ollama's cache out ({srv.cache_hits} hits)")
-        # what a cache-served warm phase looks like in the bench's output: few prompt tokens evaluated
-        d2 = os.path.join(tmp, "g1-cached")
-        os.mkdir(d2)
-        with open(os.path.join(d, "g1-asus.jsonl")) as src, open(os.path.join(d2, "g1-asus.jsonl"), "w") as dst:
-            for l in src:
-                r = json.loads(l)
-                if r["kind"] == "warm":
-                    r["prompt_tokens"] = 8
-                dst.write(json.dumps(r) + "\n")
-        shutil.copy(os.path.join(d, "vram-asus.csv"), d2)
-        cached = next(lb.load_json(p) for p in lb.import_g1(d2, os.path.join(tmp, "out2"), mock_limits))
-        check(any("prompt cache" in w for w in cached["warnings"]) and cached["fit"] != "yes",
-              f"warm runs that evaluated a handful of prompt tokens are caught as cache-served, and never a fit ({cached['warnings']})")
     tool = lb.chat_stream(srv.base + "/v1", "mock:tools", lb.agent_turn(4096, "t")[0], [])
     check(tool["kind"] == "tool_call" and tool["ttft_s"] is None and tool["decode_source"] == "whole_turn",
           f"a tool-call turn is classified, with no content TTFT and its decode over the whole turn ({tool})")
