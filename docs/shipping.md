@@ -190,5 +190,5 @@ The guest controls everything in its home, so the reader:
 The guest reader also cannot see:
 - anything the guest chooses to hide or fake: it can delete, rewrite or invent its own transcripts, so its numbers are
   self-reported. It cannot change another worker's series or the host's;
-- a home that was reset or retired: its transcripts go to `.trash` with it, and the next run reads the new home alone;
+- a home `agent-run` emptied: its transcripts are gone, and the next run reads the new home alone;
 - what lies past the caps: those transcripts are counted but not read.
