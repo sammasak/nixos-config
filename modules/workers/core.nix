@@ -16,13 +16,6 @@ let
   creds = "/var/lib/host-credentials";
   clientKey = "${home}/.ssh/id_ed25519";
   slice = "environments";
-  expendable = cfg.pool.expendable != null;
-  poolUnit =
-    name:
-    lib.elem name (map (n: "container@${n}") (lib.attrNames cfg.instances))
-    ||
-      builtins.match "(dev-env-|dev-environments-|${cfg.unitPrefix}-|shunt-metrics-guest-|nav-metrics-guest@).*" name
-      != null;
   sessionRoots = "/nix/var/nix/gcroots/dev-env-sessions";
 
   multipliers = {
@@ -74,11 +67,6 @@ let
     [[ ''${have:-0} == "$2" ]] && exit 0
     echo "''${1##*/}: rootInGuest was toggled on an existing environment; retire it (or declare it under a new name) so it starts from a fresh home" >&2
     exit 1
-  '';
-  freshOnToggle = pkgs.writeShellScript "dev-env-fresh-on-toggle" ''
-    ${idCheck} "$1" "$2" 2>/dev/null && exit 0
-    echo "''${1##*/}: its home was made in the other id block; a slot starts from a fresh one" >&2
-    exec ${resetSteps} "''${1##*/}"
   '';
   trashOne = ''
     # a rename on the state dir's filesystem, never a copy, and never through a link
@@ -170,10 +158,6 @@ let
         ${keptCache o "${w.name}/eval-cache"}
         [[ -d $d/${w.name}/eval-cache ]] || install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/eval-cache"
       ''
-      + lib.optionalString w.sessionDock ''
-        install -d -m 0711 "$d/.sessions"
-        install -d -m 0755 "$d/.sessions/dock" "$d/.sessions/dock/${w.name}"
-      ''
       + lib.optionalString (ownCache w) ''
         ${keptCache o "${w.name}/nix-cache"}
         [[ -d $d/${w.name}/nix-cache ]] || install -d -m 0700 -o ${o.u} -g ${o.g} "$d/${w.name}/nix-cache"
@@ -206,7 +190,7 @@ let
     exit "$rc"
   '';
   ownCache = w: w.rootInGuest || w.ownNixCache;
-  surfaced = w: cfg.sessionSurface != null && !w.sessionDock;
+  surfaced = cfg.sessionSurface != null;
   aliasOf = w: if w.rootInGuest then "${w.name}.${keyAlias}" else keyAlias;
   hostKeyOf =
     w:
@@ -237,7 +221,6 @@ let
 
   running = lib.filter (w: !w.paused) instances;
   reservedMem = lib.foldl' (s: w: s + w.memory.reserved) 0 running;
-  extraJobs = lib.foldl' (s: w: s + w.nix.extraJobs) 0 running;
 
   egressDir = "/run/dev-env-egress";
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
@@ -356,31 +339,7 @@ let
                 ''
             } ;;
           turn)
-            ${
-              if w.sessionDock then
-                ''
-                  kind=''${2-${cfg.dock.agent}}
-                  case $kind in
-                    ${
-                      lib.concatMapStringsSep "|" lib.escapeShellArg (
-                        lib.unique [
-                          "claude"
-                          "codex"
-                          cfg.dock.agent
-                        ]
-                      )
-                    }) ;;
-                    *) echo "usage: ${cfg.unitPrefix}-${w.name} turn [claude|codex]" >&2; exit 2 ;;
-                  esac
-                  if [[ $kind == codex ]] && ! ${if lib.elem "codex" w.headlessAgents then "true" else "false"}; then
-                    echo "Codex is not configured in ${w.name}; refusing to open its session dock" >&2
-                    exit 2
-                  fi
-                  exec -a "$kind" ${ssh w attachOpts} ${lib.escapeShellArg "${pkgs.dtach}/bin/dtach -a ${cfg.dock.socket} -E -z -r winch"}
-                ''
-              else
-                "exit 2"
-            } ;;
+            exit 2 ;;
           *) echo "usage: ${cfg.unitPrefix}-${w.name} wait|resumable|attach [fresh|continue]|turn [claude|codex]" >&2; exit 2 ;;
         esac
       '';
@@ -430,13 +389,7 @@ let
         isReadOnly = true;
       };
     }
-    // w.bindMounts
-    // lib.optionalAttrs w.sessionDock {
-      "/session" = {
-        hostPath = "${cfg.stateDir}/.sessions/dock/${w.name}";
-        isReadOnly = false;
-      };
-    };
+    // w.bindMounts;
 
   guest = w: { ... }: {
     imports = cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
@@ -499,8 +452,7 @@ let
       };
       settings = {
         flake-registry = "";
-        inherit (config.nix.settings) cores;
-        max-jobs = config.nix.settings.max-jobs + w.nix.extraJobs;
+        inherit (config.nix.settings) cores max-jobs;
         substituters = lib.mkForce config.nix.settings.substituters;
         trusted-public-keys = lib.mkForce config.nix.settings.trusted-public-keys;
       }
@@ -725,16 +677,6 @@ let
         default = 2;
         description = "Cores: CPUWeight 100 per core, a share under contention, all idle cores otherwise.";
       };
-      nix.extraJobs = mkOption {
-        type = types.ints.unsigned;
-        default = 0;
-        description = "A static raise of the guest's Nix max-jobs above the host's, each job with the same cores. It reserves nothing and observes nothing: the extra builds run whether or not a sibling is idle, and under contention cpu.reserved's CPUWeight arbitrates the cores. The evaluation check on the declared value (the instances' extraJobs x nixJobPeak must fit pool.memory minus their memory.reserved) is a sanity guard, not an OOM bound: memory.reserved is only MemoryMin and MemoryLow, a floor the instance's first jobs and daemon already use, and nothing caps a job, an instance or the guests (no MemoryHigh, the pool's slice has no oomd on a pool host, guest oomd is off), so a failure is a kernel cgroup kill at pool.memory. A per-instance ceiling and borrowing only what siblings leave idle are later slices of #1316. 0: the host's max-jobs alone.";
-      };
-      sessionDock = mkOption {
-        type = types.bool;
-        default = false;
-        description = "A read-write /session from the host's .sessions/dock/<name>, root's, where a session's home and work tree are moved in for one turn, its pane opened by whoever moves it in (no session surface); adding it restarts the container once.";
-      };
       ownNixCache = mkOption {
         type = types.bool;
         default = false;
@@ -755,22 +697,6 @@ in
     ./core/records.nix
     ./core/session-metrics.nix
   ];
-
-  options.systemd.services = mkOption {
-    type = types.attrsOf (
-      types.submodule (
-        { name, ... }:
-        {
-          config = lib.mkIf (expendable && poolUnit name) {
-            serviceConfig = {
-              Slice = "${slice}.slice";
-              OOMScoreAdjust = cfg.pool.expendable;
-            };
-          };
-        }
-      )
-    );
-  };
 
   options.services.devEnvironments = {
     instances = mkOption {
@@ -844,29 +770,6 @@ in
       example = "/run/work-locks";
       description = "A host directory bound read-only at the same path into every guest, so a lock file in it is one inode on the host and in its guests; null, none.";
     };
-    parkedSessions = mkOption {
-      type = types.bool;
-      default = false;
-      description = "Also keep each parked session's work tree (.sessions/<id>/tree, the layout before session docks) rooted, as gcroots parked/<id>.";
-    };
-    dock = mkOption {
-      type = types.nullOr (
-        types.submodule {
-          options = {
-            socket = mkOption {
-              type = types.strMatching "/[^[:space:]]+";
-              description = "The guest's dtach socket a `turn` attaches to, an absolute path.";
-            };
-            agent = mkOption {
-              type = types.strMatching "[a-z][a-z0-9-]*";
-              description = "argv[0] of a `turn`'s ssh, which Herdr reads as the pane's agent.";
-            };
-          };
-        }
-      );
-      default = null;
-      description = "What a sessionDock instance's `turn` attaches to; null, no instance may set sessionDock.";
-    };
     alert = mkOption {
       type = types.nullOr types.path;
       default = null;
@@ -939,20 +842,9 @@ in
       default = [ ];
       description = "IPv4 resolvers every guest uses instead of the stock copy of the host's resolv.conf, which can list only an IPv6 router-advertised server an IPv4-only guest cannot reach; empty keeps the copy.";
     };
-    nixJobPeak = mkOption {
-      type = size;
-      default = "512M";
-      description = "The peak memory assumed for one extra build job, which sizes the sanity guard on nix.extraJobs (a guard on the declared value, not an OOM bound). One gcc -O2 compile of the 9.5 MB sqlite3.c amalgamation peaked at 321 MiB on msi-ms7758 (systemd-run, 48 s); 512M is that with a margin. Heavier jobs (rustc, a final link, an evaluation, several GiB) are not covered: nothing caps them below pool.memory.";
-    };
     pool.memory = mkOption {
       type = size;
       description = "MemoryMax of the environments' slice, the only ceiling: every instance's reserve fits in it, swap is capped at a quarter of it. The host must have both free: the swap is zram, held in RAM.";
-    };
-    pool.expendable = mkOption {
-      type = types.nullOr (types.ints.between 1 1000);
-      default = null;
-      example = 500;
-      description = "The OOMScoreAdjust of every unit the pool runs on a host that lends it spare memory (lenovo at night), or null for a pool host. Set, every such unit (container@<instance>, and each service named dev-env-*, dev-environments-*, <unitPrefix>-*, shunt-metrics-guest-* or nav-metrics-guest@) runs in the environments' slice at this score; the slice and its containers hold no MemoryLow or MemoryMin, take MemoryHigh at nine tenths of pool.memory and CPUWeight 50, and systemd-oomd kills in the slice at 40 % memory pressure, before user.slice's 80 %. The host's own work then wins every contest for memory.";
     };
   };
 
@@ -1193,17 +1085,17 @@ in
               if [[ -d $s ]]; then
                 install -d -m 0755 ${sessionRoots}
                 declare -A live=()
-                for home in ${lib.optionalString cfg.parkedSessions ''"$s"/*/tree/work ''}"$s"/dock/*/cur/work; do
+                for home in "$s"/dock/*/cur/work; do
                   [[ -d $home && ! -L $home ]] || continue
                   case $home in
                     "$s"/dock/*) k=''${home#"$s"/dock/} k=dock/''${k%/cur/work} ;;
-                    ${lib.optionalString cfg.parkedSessions ''*) k=''${home#"$s"/} k=parked/''${k%/tree/work} ;;''}
+                    
                   esac
                   install -d -m 0755 "${sessionRoots}/''${k%/*}" "${sessionRoots}/$k"
                   refresh "$home" "${sessionRoots}/$k"
                   live[$k]=1
                 done
-                for r in ${sessionRoots}/${if cfg.parkedSessions then "{parked,dock}" else "dock"}/*; do
+                for r in ${sessionRoots}/dock/*; do
                   if [[ -d $r && ! -L $r && -z ''${live[''${r#${sessionRoots}/}]-} && -n $(find "$r" -maxdepth 0 -mmin +60) ]]; then rm -rf "$r"; fi
                 done
               fi
@@ -1315,14 +1207,6 @@ in
             message = "${p}.instances: their memory.reserved adds up to ${showSize reservedMem}, more than pool.memory ${showSize cfg.pool.memory}.";
           }
           {
-            assertion = extraJobs * cfg.nixJobPeak <= cfg.pool.memory - reservedMem;
-            message = "${p}.instances: their nix.extraJobs add up to ${toString extraJobs}, which at nixJobPeak ${showSize cfg.nixJobPeak} need ${
-              showSize (extraJobs * cfg.nixJobPeak)
-            }, more than the ${
-              showSize (cfg.pool.memory - reservedMem)
-            } of pool.memory (${showSize cfg.pool.memory}) their memory.reserved leaves unreserved; lower the extra jobs, or give the pool memory (this is a sanity guard on the declared value: a heavy job above nixJobPeak is covered by nothing short of the pool's own limit).";
-          }
-          {
             assertion = lib.allUnique (map (w: w.index) instances);
             message = "${p}.instances: two names hash to one address (10.233.<index>); rename one.";
           }
@@ -1366,14 +1250,6 @@ in
             {
               assertion = w.prompt == null || cfg.sessionSurface != null;
               message = "${i}.prompt needs a sessionSurface to deliver it.";
-            }
-            {
-              assertion = !w.sessionDock || w.agent == "none";
-              message = "${i}.sessionDock is set but agent is not \"none\": a docked instance gets no session surface to start it.";
-            }
-            {
-              assertion = !w.sessionDock || cfg.dock != null;
-              message = "${i}.sessionDock is set but ${p}.dock is null: its `turn` has no socket to attach to.";
             }
             {
               assertion = w.credentials == null || lib.all (n: cfg.credentials ? ${n}) w.credentials;
@@ -1447,14 +1323,8 @@ in
 
       systemd.slices.${slice}.sliceConfig = {
         MemoryMax = cfg.pool.memory;
-        MemoryLow = if expendable then 0 else reservedMem;
+        MemoryLow = reservedMem;
         MemorySwapMax = cfg.pool.memory / 4;
-      }
-      // lib.optionalAttrs expendable {
-        MemoryHigh = cfg.pool.memory / 10 * 9;
-        CPUWeight = 50;
-        ManagedOOMMemoryPressure = "kill";
-        ManagedOOMMemoryPressureLimit = "40%";
       };
 
       systemd.services = lib.listToAttrs (
@@ -1465,7 +1335,7 @@ in
               wants = [
                 "dev-environments-prepare.service"
               ]
-              ++ lib.optional (surfaced w) "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
+              ++ lib.optional surfaced "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}.service";
               after = [ "dev-environments-prepare.service" ];
               reloadIfChanged = true;
               onFailure = alertOn;
@@ -1474,8 +1344,8 @@ in
               startLimitBurst = 3;
               serviceConfig = {
                 Slice = lib.mkForce "${slice}.slice";
-                MemoryLow = if expendable then 0 else w.memory.reserved;
-                MemoryMin = if expendable then 0 else w.memory.reserved;
+                MemoryLow = w.memory.reserved;
+                MemoryMin = w.memory.reserved;
                 CPUWeight = lib.min 10000 (100 * w.cpu.reserved);
                 ExecStartPre = lib.mkBefore (
                   lib.optional (cfg.nameservers == [ ])
@@ -1483,7 +1353,7 @@ in
                       for _ in {1..30}; do ${pkgs.gnugrep}/bin/grep -q ^nameserver /etc/resolv.conf && exit; ${pkgs.coreutils}/bin/sleep 1; done
                     ''}"
                   ++ [
-                    "${if w.sessionDock then freshOnToggle else idCheck} ${cfg.stateDir}/${w.name} ${idBase w}"
+                    "${idCheck} ${cfg.stateDir}/${w.name} ${idBase w}"
                   ]
                 );
               };
@@ -1506,7 +1376,7 @@ in
               };
             })
           ]
-          ++ lib.optional (surfaced w) (
+          ++ lib.optional surfaced (
             lib.nameValuePair "${cfg.unitPrefix}-${cfg.sessionSurface.name}-${w.name}" (
               let
                 surface = cfg.sessionSurface.script (w // { ctl = lib.getExe (ctl w); });

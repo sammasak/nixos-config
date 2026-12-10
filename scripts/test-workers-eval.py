@@ -70,8 +70,6 @@ ASSERTED = [
     ("model without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; prompt = lib.mkForce null; }; }', 'ok.model is set but agent is "none"'),
     ("prompt without an agent", '{ services.devEnvironments.instances.ok = { agent = "none"; model = lib.mkForce null; }; }', 'ok.prompt is set but agent is "none"'),
     ("prompt without a surface", "{ services.devEnvironments.sessionSurface = lib.mkForce null; }", "prompt needs a sessionSurface"),
-    ("docked with an agent", "{ services.devEnvironments.instances.ok.sessionDock = true; }", "ok.sessionDock is set but agent is not"),
-    ("docked with nothing to attach to", '{ services.devEnvironments.instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; }', "ok.sessionDock is set but services.devEnvironments.dock is null"),
     ("reserves above pool", "{ services.devEnvironments.instances = { a = { }; b = { }; c = { }; d = { }; }; }", "adds up to 10240M, more than pool.memory 8192M"),
     ("hash collision", "{ services.devEnvironments.instances = { eal = { }; ea1 = { }; }; }", "two names hash to one address"),
     ("host's own name", "{ networking.hostName = lib.mkForce \"ok\"; programs.ssh.knownHosts.box.hostNames = [ \"ok\" ]; }", "the name is this host's own"),
@@ -776,21 +774,20 @@ def check_gcroots(facts):
               f"a scan that fails fails the refresh, and with it the garbage collection, and drops no root ({run.returncode})")
         check("find \"$home\" -ignore_readdir_race" in facts["gcroots"], "the scan ignores a directory a running guest deletes under it")
 
-        # a parked session and a docked one each get their own roots; a key gone for over an hour loses its roots, one
-        # gone for less keeps them (a dock or park may have moved the tree past this run)
-        for tree in ("t1/tree/work", "dock/d1/cur/work"):
-            g = state / ".sessions" / tree / "proj" / ".devenv" / "gc"
-            g.mkdir(parents=True)
-            (g / "shell").symlink_to(store)
-        for key, age in (("parked/gone-old", 7200), ("dock/gone-new", 0)):
+        # a docked session gets its own roots; a key gone for over an hour loses its roots, one
+        # gone for less keeps them (a dock may have moved the tree past this run)
+        g = state / ".sessions" / "dock/d1/cur/work" / "proj" / ".devenv" / "gc"
+        g.mkdir(parents=True)
+        (g / "shell").symlink_to(store)
+        for key, age in (("dock/gone-old", 7200), ("dock/gone-new", 0)):
             (sroots / key).mkdir(parents=True)
             (sroots / key / "home-x").symlink_to(store)
             os.utime(sroots / key, (time.time() - age, time.time() - age))
         run = refresh()
         got = {str(k.relative_to(sroots)): sorted(p.name for p in k.iterdir()) for k in sroots.glob("*/*")} if sroots.is_dir() else {}
-        check(run.returncode == 0 and sorted(got) == ["dock/d1", "dock/gone-new", "parked/t1"]
-              and all(len(got[k]) == 1 and (sroots / k / got[k][0]).resolve() == store.resolve() for k in ("parked/t1", "dock/d1")),
-              f"a parked and a docked session tree each root their devenv link, and only a key gone for an hour is dropped ({run.returncode}, {got}, {run.stderr.strip()[-200:]})")
+        check(run.returncode == 0 and sorted(got) == ["dock/d1", "dock/gone-new"]
+              and len(got["dock/d1"]) == 1 and (sroots / "dock/d1" / got["dock/d1"][0]).resolve() == store.resolve(),
+              f"a docked session tree roots its devenv link, and only a key gone for an hour is dropped ({run.returncode}, {got}, {run.stderr.strip()[-200:]})")
 
 
 ALERT_ON = '{ services.devEnvironments.alert = "/alert"; }'
@@ -1232,55 +1229,6 @@ def check_bounded():
           f"container@ stops restarting after {got.get('burst')} starts of {start} s (stop {stop} s) each within {got.get('interval')} s ({got or out.stderr.strip()[-300:]})")
 
 
-DOCK_OPTIONS = ('{ services.devEnvironments = { instances.ok = { sessionDock = true; agent = "none"; prompt = lib.mkForce null; }; '
-                'dock = { socket = "/run/s.sock"; agent = "zed"; }; }; }')
-DOCK_WHAT = r"""
-let
-  c = sys.config;
-  script = c: (builtins.head (builtins.filter (p: (p.name or "") == "dev-env-ok") c.environment.systemPackages)).text;
-  codex = (sys.extendModules { modules = [ { services.devEnvironments.instances.ok.headlessAgents = [ "codex" ]; } ]; }).config;
-  parked = (sys.extendModules { modules = [ { services.devEnvironments.parkedSessions = true; } ]; }).config;
-in {
-  turn = script c;
-  native = script codex;
-  gcroots = c.systemd.services.dev-environments-gcroots.script;
-  parked = parked.systemd.services.dev-environments-gcroots.script;
-}
-"""
-
-
-def check_dock_options():
-    out = nix_eval(DOCK_OPTIONS, DOCK_WHAT)
-    got = json.loads(out.stdout) if out.returncode == 0 else {}
-    check(out.returncode == 0, f"the standalone core evaluates a dock, with default and explicit headless agents ({out.stderr.strip()[-300:]})")
-    if out.returncode == 0:
-        with tempfile.TemporaryDirectory() as d:
-            for field in ("turn", "native"):
-                script = pathlib.Path(d, field)
-                script.write_text(got[field])
-                for args, agent in (([], "zed"), (["zed"], "zed"), (["claude"], "claude"), (["codex"], "codex"),
-                                    (["other"], None), (["codex; exit 0"], None), (["$(printf codex)"], None), ([""], None)):
-                    run = subprocess.run([shutil.which("bash"), "--noprofile", "--norc", "-c",
-                                          'exec() { printf \'%s\\0\' "$@"; }; script=$1; shift; source "$script" "$@"',
-                                          "dock-test", str(script), "turn", *args], capture_output=True, text=True)
-                    argv = run.stdout.split("\0")[:-1]
-                    allowed = agent is not None and (agent != "codex" or field == "native")
-                    if allowed:
-                        ok = (run.returncode == 0 and argv[:4] == ["-a", agent, "ssh", "-tt"]
-                              and argv[4:8] == ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30"]
-                              and re.fullmatch(r"alice@10[.]233[.][0-9]+[.]2", argv[-2]) is not None
-                              and re.fullmatch(r"/nix/store/[^/]+/bin/dtach -a /run/s.sock -E -z -r winch", argv[-1]) is not None)
-                    else:
-                        reason = "Codex is not configured" if agent == "codex" else "usage:"
-                        ok = run.returncode == 2 and not argv and reason in run.stderr
-                    check(ok, f"dock {field} turn {args!r}: {'attaches as ' + agent if allowed else 'rejects without exec'} ({run.returncode}, {argv}, {run.stderr.strip()})")
-    off = got.get("gcroots", "")
-    check('for home in "$s"/dock/*/cur/work; do' in off and "dev-env-sessions/dock/*" in off and "/tree/work" not in off and "k=parked/" not in off
-          and 'for home in "$s"/*/tree/work "$s"/dock/*/cur/work; do' in got.get("parked", "")
-          and "dev-env-sessions/{parked,dock}/*" in got.get("parked", ""),
-          "gcroots roots parked session trees only with parkedSessions, docked ones always")
-
-
 RESET_SCAN_CASE = '{ services.devEnvironments.instances.ok = { scratch = [ "attempts" ".cache" ]; scratchChecked = [ ".cache/wt" ]; }; }'
 RESET_SCRIPT = 'sys.config.systemd.services."dev-env-reset@".script'
 
@@ -1629,7 +1577,6 @@ def main():
     got = json.loads(out.stdout) if out.returncode == 0 else {}
     check(got == {"storeFree": True, "live": True, "restarts": True},
           f"the declaration unit holds no store path, a resize or prompt edit leaves it, a model change moves it ({got or out.stderr.strip()[-300:]})")
-    check_dock_options()
     for name, case, want in ASSERTED:
         out = nix_eval(case, OWN)
         got = json.loads(out.stdout) if out.returncode == 0 else [out.stderr.strip()[-600:]]
