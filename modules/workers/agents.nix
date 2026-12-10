@@ -78,6 +78,26 @@ let
           exit 1
         }
       '';
+      park = pkgs.writeShellScript "agent-park" ''
+        ${git} add -A
+        ${git} diff --cached --quiet || ${git} commit -q -m "agent ''${ID}: parked work" || exit 1
+        for i in 1 2 3 4 5; do
+          ${pkgs.coreutils}/bin/timeout 100 ${git} push origin HEAD:refs/heads/pool/''${ID} && exit 0
+          ((i == 5)) || sleep 10
+        done
+        echo "agent: push of pool/''${ID} failed after 5 attempts" >&2
+        exit 1
+      '';
+      stop = pkgs.writeShellScript "agent-stop" ''
+        [[ -e ${work}/.git ]] || exec ${config.systemd.package}/bin/systemctl poweroff --no-block
+        if ${pkgs.util-linux}/bin/setpriv --reuid=${dev.user} --regid=${
+          config.users.users.${dev.user}.group
+        } --init-groups ${pkgs.coreutils}/bin/env HOME=${home} ${park}; then
+          exec ${config.systemd.package}/bin/systemctl poweroff --no-block
+        fi
+        ${config.systemd.package}/bin/systemctl exit 1 --no-block
+        exit 1
+      '';
       start = pkgs.writeShellScript "agent-start" ''
         [[ -e /task/check ]] || exec ${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions
         set -o pipefail
@@ -140,10 +160,7 @@ let
           ];
           ExecStart = "${start}";
           ExecStopPost = [
-            "-${git} add -A"
-            "-${git} commit -m 'agent \${ID}: parked work'"
-            "-${git} push origin HEAD:refs/heads/pool/\${ID}"
-            "-+${config.systemd.package}/bin/systemctl poweroff --no-block"
+            "+${stop}"
           ];
         };
       };
