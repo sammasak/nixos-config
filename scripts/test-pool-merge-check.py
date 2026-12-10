@@ -703,6 +703,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 (d / f).write_text("")
             shutil.rmtree(d / "state", ignore_errors=True)
             if rc.startswith("lane-"):
+                (repo / ".git/nixos-qa-times").unlink(missing_ok=True)
                 slug = pmc.repo_slug(pmc.git("remote", "get-url", "origin"))
                 lane_dir = d / "state/devenv-platform/gate-records" / slug / head
                 lane_dir.mkdir(parents=True)

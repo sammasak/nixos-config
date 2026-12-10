@@ -27,7 +27,7 @@ A path maps to checks only where the gate's history shows what it can break (goa
                                also the push hook's `nix flake show` (nixos-push-eval) on the merge: what defines or
                                feeds a flake output (the VM tests read modules/workers/), where two branches that each
                                evaluate can merge into one that does not (a duplicate definition); skipped when the
-                               merge is the branch's own tree and this checkout's push hook passed it for that head
+                               merge is the branch's own tree and the check lane passed it for that head
 and each pkgs/<dir> with a changed file builds as `pkgsDir.<dir>` (flake-modules/pkgs-dir.nix). One nix process per
 host: all six in one OOMs a pool slot's environments.slice, one alone peaks at about 4.2 GB (msi). The light lane is
 the push hook's `nix flake show` (devenv.nix flakeShow: its checks 8 to a process under a 3G heap cap, 3.65 GiB at most measured
@@ -404,10 +404,9 @@ def head_lane_record(head: str) -> tuple[str, str]:
 
 
 def push_eval_passed(head: str, commit: str) -> bool:
-    """The merge is the branch head's own tree and this checkout's push hook passed nixos-push-eval on that head: it
-    writes `full QA not run for <head>,` to nixos-qa-times only after that evaluation passed or its tree's evaluated
-    pass was recorded (devenv.nix); one inferred from an ancestor (scripts/eval_record.py basis) writes `<head> (push
-    eval inferred ...),`, which is not taken here."""
+    """The merge is the branch head's own tree and the check lane recorded nixos-push-eval as passed on that head. A
+    `full QA not run for <head>,` line in nixos-qa-times, written by an older push hook, is still honoured; one
+    inferred from an ancestor (`<head> (push eval inferred ...),`) is not taken here."""
     if git("rev-parse", f"{head}^{{tree}}") != git("rev-parse", f"{commit}^{{tree}}"):
         return False
     if head_lane_record(head)[0] == "pass":
@@ -439,7 +438,7 @@ def check_tree(tree: pathlib.Path, branch: str, head: str, main_: str, commit: s
     since = f"tree {(began or '')[:12]} passed it before under this nix (eval record; NIXOS_EVAL_RECORD=0 runs it)"
     why: dict[Check, tuple[str, str]] = {}
     if show in checks and push_eval_passed(head, commit):
-        why[show] = (f"the push hook passed it on {head}, whose tree this merge is", "skipped")
+        why[show] = (f"the check lane passed it on {head}, whose tree this merge is", "skipped")
     elif show in checks and began and eval_record.flake_show(tree):
         why[show] = (since, "cached")
     tops = eval_record.toplevels(tree) if began and any(c.kind == "eval" for c in checks) else {}

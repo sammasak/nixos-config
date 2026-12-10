@@ -2,7 +2,8 @@
 
 Three goals, set 10 Dec 2026 (decision record in
 [#1195](https://github.com/sammasak/nixos-config/issues/1195)). The homelab is for services the owner uses, plus
-Paddock. The platform is the means. Status is read live from gh and the hosts, not kept here. [vision.md](vision.md)
+Paddock. The platform is the means. Status is read live from gh and the hosts; the dated tables below are snapshots, and live readings are recorded on
+[#1195](https://github.com/sammasak/nixos-config/issues/1195). [vision.md](vision.md)
 holds the direction.
 
 ## The three goals
@@ -38,7 +39,7 @@ Status as of 10 Dec 04:00.
 | 4 | Push hook cut (#1350) | Done, merged 8649279d |
 | 5 | Pool deletion A: shipper and grade parser | Not started |
 | 6 | Pool deletion B: quota, Codex, role split | Not started |
-| 7 | Alert investigations and wake latch deleted (alert cut #1351) | In review |
+| 7 | Alert investigations and wake latch deleted | Partly in review (#1351: alert cut, investigations off); wake latch deletion not started |
 | 8 | Deploy lock around evaluation and switch only; daily-deploy deleted | Not started |
 | 9 | Rules and memory batch, with the lenovo deploy | Not started |
 | 10 | Gate reading on [#835](https://github.com/sammasak/nixos-config/issues/835), then the first test deletion | Not started |

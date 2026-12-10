@@ -1210,10 +1210,6 @@ let
     fmtCheck
     secretsVerify
   ];
-  # every pkgs/<name> given (none: every one) whose package.nix calls ruff, its lines run as its build runs them, so a
-  # line the build refuses fails the push; read at run time, as devenvFresh keys only the devenv files. The ruff is
-  # the pushed flake.lock's nixpkgs one, which package.nix takes from pkgs (the overlay does not override it).
-  # --isolated: the build sees no repo ruff config
   pkgsRuffLint =
     gate "nixos-lint-pkgs-ruff"
       (with pkgs; [
@@ -1971,7 +1967,7 @@ in
     "nixos:fmt-check" =
       task "nix fmt -- --ci: the flake's formatter fails on any file it would change (and rewrites it)" fmtCheck;
     "nixos:lint-pkgs-ruff" =
-      task "Every pkgs/<name> package.nix's ruff lines, run as its build runs them under the flake.lock's ruff; the push runs it for the pkgs/<name> it changes, for every one when it changes flake.lock" pkgsRuffLint;
+      task "Every pkgs/<name> package.nix's ruff lines, run as its build runs them under the flake.lock's ruff; run for the pkgs/<name> a change touches, for every one when it changes flake.lock; the push hook no longer runs it" pkgsRuffLint;
     "nixos:secrets-verify" =
       task "Decrypt-check wifi credentials (skips without an age key)" secretsVerify;
     "nixos:nvim-check" = task "Build lenovo's nvim and start the generated config headless" nvimCheck;
@@ -2024,7 +2020,7 @@ in
     "nixos:build-bounds-test" =
       task "nix-daemon builds are bounded (cores, jobs, MemoryHigh/Max) on lenovo and the environment hosts; lenovo's user slice has a ceiling" buildBoundsTest;
     "nixos:qa-push-test" =
-      task "The pre-push hook without Nix: every push runs the fast set and records the full gate owed, never a green; a clean manual nixos:qa records its tree per gate and generation, lints only for it plus docs; a linked worktree is judged on the pushed commit; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner; pool-merge-check picks its checks from the changed paths" qaPushTest;
+      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation runs per head through the check lane, not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner; pool-merge-check picks its checks from the changed paths" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), as the check lane runs it for a push from a pool slot: its gate record is what the merge step reads" pushEval;
     "nixos:drv-parity-test" =
@@ -2146,6 +2142,6 @@ in
     };
     nixos-lint-shell = hook "shellcheck" "pre-commit" lintShell;
     nixos-deploy-rs-pins = hook "deploy-rs pins agree" "pre-commit" deployRsPins;
-    nixos-qa-push = hook "Full QA on the pushed commit" "pre-push" qaPush;
+    nixos-qa-push = hook "Lints, format and secrets on the pushed commit" "pre-push" qaPush;
   };
 }
