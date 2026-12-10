@@ -5,7 +5,7 @@ configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). T
 acer-swift, which `agent-run` starts for one headless task; msi-ms7758, asus-b460m and lenovo declare no instance.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
-fleet adapter (`sam.workers.*`, the fleet's guest modules, credentials and egress), and `modules/workers/agents.nix`
+fleet adapter (`sam.workers.*`, the fleet's guest modules and egress), and `modules/workers/agents.nix`
 (`sam.agents.*`, the task containers and `agent-run`).
 
 ## Declare one
@@ -16,9 +16,7 @@ the host (`just deploy acer-swift`).
 
 | Option | Default | Effect |
 |--------|---------|--------|
-| `credentials` | `null` | which of the host's credentials it gets (`gh-hosts.yml` when `sam.workers.ghHostsFile` is set; a path in or above `~/.ssh` fails evaluation); `null` is all |
-| `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); non-empty, it gets no gh credential. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
-| `egress.github.graphql` | `false` | also pass GraphQL, which no repository list bounds; refused together with `ownRefs` |
+| `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); no instance holds a gh credential. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
 | `egress.github.ownRefs` | `null` | a host file whose `.task.id` names the task: pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>`, through `exec-pool-push-filter` |
 | `headlessAgents` | `[ ]` | `claude`, `codex`, `pi`: each gets its egress route |
 | `memory.reserved` | `"2G"` | `MemoryMin`: never reclaimed for a neighbour; above it, whatever the pool has idle |
@@ -111,8 +109,8 @@ at runtime (`nixos:workers-eval-test` holds one case per line):
   the pool;
 - a host interface address in `10.233.0.0/16`; a `stateDir` outside
   `/var/lib/<name>`; `blockedNetworks` with `networking.nftables.flushRuleset`;
-- the user missing or its declared uid differing; a credential in or above `~/.ssh`;
-- `gh-hosts.yml` with `egress.github.repos`, `ownRefs` with `graphql` or without `repos`;
+- the user missing or its declared uid differing;
+- `ownRefs` without `repos`;
 - a claude instance on a host without the `claude_oauth_token` sops secret.
 
 ## Reach it
