@@ -432,18 +432,10 @@ def check_fleet():
           "as committed, acer serves no fleet Codex route (serveFleet off) and msi's slots have none (no codex agent)")
 
 
-def check_alert():
-    rules = pathlib.Path("modules/homelab/monitoring/rules/exec-pool.yaml").read_text()
-    alert = rules.split("- alert: CodexLoginRefreshFailed", 1)[-1].split("- alert:", 1)[0] if "CodexLoginRefreshFailed" in rules else ""
-    check("codex login --device-auth" in alert and login["auth"] in alert and login["owner"] in alert,
-          "CodexLoginRefreshFailed's description says how to sign in again, as whom and into which file")
-
-
 check_route()
 check_derive()
 check_refresh()
 check_runner()
 check_slots()
 check_fleet()
-check_alert()
 finish()

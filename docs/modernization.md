@@ -702,7 +702,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | K7 | R1 authentik (7): Python from the package's passthru, not list position | modules/homelab/authentik.nix | none | |
 | K8 | R1 authentik (8): `homelab.authentik.enable`, set in acer's host file | modules/homelab/authentik.nix, hosts/acer-swift/configuration.nix | none | W6, B-E4 |
 | NS1 | R1 nav and shunt (1): a static user with `CAP_DAC_READ_SEARCH` and the exporter hardening set | modules/homelab/nav-metrics.nix, modules/homelab/shunt-metrics.nix, docs/shipping.md | lenovo, acer, msi, asus | B25, C2b, B11 |
-| NS2 | R1: retired guest files aged out by tmpfiles in both; the activation script gone | both modules, modules/homelab/monitoring/rules/shunt.yaml, modules/homelab/monitoring/rules/tests/shunt.yaml | lenovo, acer, black-pi | NS1, C2b |
+| NS2 | R1: retired guest files aged out by tmpfiles in both; the activation script gone | both modules | lenovo, acer, black-pi | NS1, C2b |
 | NS3 | R1: one collector function for both modules' units and timers, extending C2b | both modules | none if byte-identical | C2b, B25 |
 | N1 | R1 nav (2): nav-metrics reads the in-window trashed homes, as shunt-metrics does | scripts/nav-metrics.py, scripts/test-nav-metrics.py | lenovo, acer, msi, asus | NS1, B24 |
 | N2 | R1 nav (3): `homelab.navMetrics.enable` defaults to `sam.profile.devTools`; B11's precursor | modules/homelab/nav-metrics.nix | none | B11, B24 |
