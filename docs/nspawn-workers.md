@@ -51,7 +51,7 @@ eval cache, starts `container@<slot>` and prints `<slot>: journalctl -M <slot> -
 In the guest the `agent` unit clones `https://github.com/<REPO>`, checks out `pool/<ID>` at `REV` and runs
 `claude -p` on the prompt; with `CHECK`, it runs `pi-offload` on Paddock's local model with that check instead.
 It stops after at most 2 hours; on stop it commits any change and pushes `HEAD` to `pool/<ID>` (5 attempts), then
-powers the container off. The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
+powers the container off if the task succeeded; a failed task or push fails the container instead. The host's `container@<slot>` does not restart and deletes `spec.env` on stop.
 
 ## Sizing
 

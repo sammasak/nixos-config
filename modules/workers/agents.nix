@@ -24,6 +24,14 @@ let
       };
     }
   );
+  piSettings = pkgs.writeText "pi-settings.json" (
+    builtins.toJSON {
+      compaction = {
+        reserveTokens = 6144;
+        keepRecentTokens = 8000;
+      };
+    }
+  );
 
   agentRun = pkgs.writeShellApplication {
     name = "agent-run";
@@ -92,7 +100,7 @@ let
         [[ -e ${work}/.git ]] || exec ${config.systemd.package}/bin/systemctl poweroff --no-block
         if ${pkgs.util-linux}/bin/setpriv --reuid=${dev.user} --regid=${
           config.users.users.${dev.user}.group
-        } --init-groups ${pkgs.coreutils}/bin/env HOME=${home} ${park}; then
+        } --init-groups ${pkgs.coreutils}/bin/env HOME=${home} ${park} && [[ $SERVICE_RESULT == success ]]; then
           exec ${config.systemd.package}/bin/systemctl poweroff --no-block
         fi
         ${config.systemd.package}/bin/systemctl exit 1 --no-block
@@ -112,6 +120,7 @@ let
         id=$(curl -fsS -m 5 ${paddock}/v1/models | jq -er '.data[0].id') || { echo "agent: Paddock lists no model" >&2; exit 1; }
         mkdir -p ~/.pi/agent
         jq --arg id "$id" '.providers.paddock.models[0] |= (.id = $id | .name = $id)' ${models} > ~/.pi/agent/models.json || exit 1
+        install -m 0644 ${piSettings} ~/.pi/agent/settings.json || exit 1
         rc=0
         out=$(pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "paddock/$id" --rounds 3) || rc=$?
         printf '%s\n' "$out"
