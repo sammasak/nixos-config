@@ -40,6 +40,11 @@ in
         default = 2;
         description = "Each slot's cores, as an instance's cpu.reserved.";
       };
+      nixExtraJobs = mkOption {
+        type = types.ints.unsigned;
+        default = 0;
+        description = "Each full slot's nix.extraJobs: a static raise of its Nix max-jobs above the host's, with a sanity guard on the declared value (services.devEnvironments.nixJobPeak x the extra jobs must fit the pool's unreserved memory, or evaluation fails), which is not an OOM bound: nothing caps a job or a slot below the pool's own limit. Not a borrow of idle siblings' capacity. A light slot has none, its CPUQuota is its ceiling.";
+      };
       privateUsers = mkOption {
         type = types.bool;
         default = false;
