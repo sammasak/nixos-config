@@ -114,7 +114,8 @@ def read_retry(spool: pathlib.Path) -> list[Entry]:
         with contextlib.suppress(ValueError):
             e = json.loads(line)
             if isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("ts", "kind", "host", "line")):
-                entries.append({k: e[k] for k in ("ts", "kind", "host", "line")})
+                if e["ts"].isascii() and e["ts"].isdigit():
+                    entries.append({k: e[k] for k in ("ts", "kind", "host", "line")})
     return entries
 
 
