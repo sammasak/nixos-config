@@ -29,14 +29,17 @@ in
           "ntfy/owner_hash" = ../../secrets/homelab/ntfy-owner.yaml;
           "ntfy/owner_token" = ../../secrets/homelab/ntfy-owner.yaml;
         };
-    sops.templates."ntfy.env".content = ''
-      NTFY_AUTH_USERS='${publisher}:${
-        placeholder."ntfy/publisher_hash"
-      }:user,${owner}:${placeholder."ntfy/owner_hash"}:user'
-      NTFY_AUTH_TOKENS='${publisher}:${
-        placeholder."ntfy/publish_token"
-      }:fleet,${owner}:${placeholder."ntfy/owner_token"}:owner'
-    '';
+    sops.templates."ntfy.env" = {
+      restartUnits = [ "ntfy-sh.service" ];
+      content = ''
+        NTFY_AUTH_USERS='${publisher}:${
+          placeholder."ntfy/publisher_hash"
+        }:user,${owner}:${placeholder."ntfy/owner_hash"}:user'
+        NTFY_AUTH_TOKENS='${publisher}:${
+          placeholder."ntfy/publish_token"
+        }:fleet,${owner}:${placeholder."ntfy/owner_token"}:owner'
+      '';
+    };
 
     services.ntfy-sh = {
       enable = true;

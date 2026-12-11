@@ -83,6 +83,9 @@ let
       &&
         hook.http_config.authorization.credentials_file
         == "/run/credentials/alertmanager.service/ntfy-token";
+    "a new ntfy.env restarts ntfy-sh" =
+      lib.elem "ntfy-sh.service"
+        lenovo.sops.templates."ntfy.env".restartUnits;
     "the owner reads and writes every topic" = lib.elem "${owner}:*:read-write" settings.auth-access;
     "only lenovo declares the hashes and the owner's token" =
       lib.attrNames (
