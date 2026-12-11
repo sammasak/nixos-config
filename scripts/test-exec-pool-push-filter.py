@@ -15,8 +15,9 @@ number is an issue or a pull request: an issue passes, a pull request only when 
 An issue it opens, edits or labels (`POST /repos/o/r/issues`, `PATCH .../issues/<n>`, `POST .../issues/<n>/labels`, the
 slot site's route to the filter too) reaches the API only when no label it names is `approved` or `needs-live`, in any
 of GitHub's label shapes and any case; other labels pass alike.
-A comment or an assignment (`POST .../issues/<n>/comments`, `.../assignees`, routed to the filter too) reads the number as
-an edit does and passes for a plain issue or the task's own pull request, whatever its body says.
+A comment, an assignment or a label addition (`POST .../issues/<n>/comments`, `.../assignees`, `.../labels`, routed to
+the filter too) reads the number as an edit does and passes for a plain issue or the task's own pull request, whatever
+its body says.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -199,7 +200,8 @@ def main():
         (d / "slots.json").write_text(json.dumps({"pool1": {"manifest": str(manifest), "repos": ["O/R", "o/s"]}}))
         fsock, push, down = str(d / "filter.sock"), str(d / "push.sock"), str(d / "down.sock")
         csock, cprom = str(d / "comments.sock"), d / "comments.prom"
-        port, cport = free_port(), free_port()
+        lsock, lprom = str(d / "labels.sock"), d / "labels.prom"
+        port, cport, lport = free_port(), free_port(), free_port()
         (d / "Caddyfile").write_text(f"""{{
   admin off
   auto_https off
@@ -266,6 +268,20 @@ http://127.0.0.1:{cport} {{
     reverse_proxy 127.0.0.1:{backend.server_port}
   }}
 }}
+http://127.0.0.1:{lport} {{
+  @issues {{
+    path_regexp (?i)^/repos/(?i:o/r)/issues(/[0-9]+(/(labels|comments|assignees))?)?/?$
+    method POST PATCH
+  }}
+  handle @issues {{
+    reverse_proxy unix/{lsock} {{
+      header_up X-Pool-Slot pool1
+    }}
+  }}
+  handle {{
+    reverse_proxy 127.0.0.1:{backend.server_port}
+  }}
+}}
 http:// {{
   bind unix/{down}
   reverse_proxy unix/{d}/nothing.sock
@@ -291,6 +307,8 @@ http:// {{
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         notes = subprocess.Popen([FILTER, csock, push, str(d / "slots.json"), str(cprom)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        tags = subprocess.Popen([FILTER, lsock, push, str(d / "slots.json"), str(lprom)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
             wait_for(lambda: socket.create_connection(("127.0.0.1", port), 0.2).close(), "caddy", caddy)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(push), "caddy's push socket", caddy)
@@ -304,11 +322,13 @@ http:// {{
             closes(ssock, manifest, sprom)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(csock), "the comment filter", notes)
             comments(csock, cport, manifest, cprom)
+            wait_for(lambda: socket.socket(socket.AF_UNIX).connect(lsock), "the label filter", tags)
+            labels(lsock, lport, manifest, lprom)
             for what, sock, bprom, proc in broken:
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
                 retry(what, sock, bprom)
         finally:
-            for *_, proc in [*broken, (states,), (notes,)]:
+            for *_, proc in [*broken, (states,), (notes,), (tags,)]:
                 proc.terminate()
                 proc.wait(5)
             filt.terminate()
@@ -483,7 +503,8 @@ def pulls(port, fsock, manifest, prom):
 
 
 def issues(port, fsock, prom):
-    """Every route that adds a label to an issue, through the slot's site: an authorizing one never reaches the API."""
+    """Every route that adds a label to an issue, through the slot's site: an authorizing one never reaches the API. A
+    label addition that passes reads its number, so labels() sends those to a filter with reads to spare."""
     Backend.api.clear()
     pulls_before, pushes_before, issues_before = counts(prom, PULLS), counts(prom), counts(prom, ISSUES)
     routes = [("POST", "/repos/o/r/issues", lambda labels: {"title": "t", "body": "b", "labels": labels}),
@@ -491,7 +512,7 @@ def issues(port, fsock, prom):
               ("POST", "/repos/o/r/issues/7/labels", lambda labels: {"labels": labels}),
               ("POST", "/repos/o/r/issues/7/labels", lambda labels: labels)]
     passed = 0
-    for method, path, body in [r for r in routes if r[0] == "POST"]:
+    for method, path, body in routes[:1]:
         for labels in (["bug"], [{"name": "pool"}], []):
             status, got = api(port, path, body(labels), method=method)
             passed += 1
@@ -500,7 +521,6 @@ def issues(port, fsock, prom):
     for what, method, path, body in [
         ("an issue without labels", "POST", "/repos/O/R/issues/", {"title": "t", "body": "labels: approved"}),
         ("an issue closed", "PATCH", "/repos/o/r/issues/7", {"state": "closed"}),
-        ("one label named as a bare string", "POST", "/repos/o/r/issues/7/labels", "bug"),
     ]:
         status, got = api(port, path, body, method=method)
         passed += 1
@@ -911,6 +931,69 @@ def comments(sock, port, manifest, prom):
         check(status == 403 and len(Backend.reads) == reads and len(Backend.api) == sent and "try again later" in again,
               f"{sub} share the slot's read limit with pull request edits: past it, one on its own pull request is "
               f"refused before reading, told to retry ({msg} {again})")
+
+
+def labels(sock, port, manifest, prom):
+    """A label addition, on a filter of its own (its own read budget) behind a third site: the number is read, a plain
+    issue passes and a pull request only when it is the task's own; an authorizing label is refused before any read."""
+    Backend.api.clear()
+    passed = refused = 0
+    shapes = [lambda names: {"labels": names}, lambda names: names]
+    path = "/repos/o/r/issues/7/labels"
+    for body in [shape(names) for shape in shapes for names in (["bug"], [{"name": "pool"}], [])] + ["bug"]:
+        reads = len(Backend.reads)
+        status, got = api(port, path, body)
+        passed += 1
+        check(status == 201 and Backend.api[-1] == (path, json.dumps(body).encode()) and len(Backend.reads) == reads + 1,
+              f"POST {path} with {body!r} through the slot's site reaches the API as sent after one read ({status} {got})")
+    for body in ({"labels": ["bug"]}, ["bug"]):
+        own = "/repos/o/r/issues/1/labels"
+        reads = len(Backend.reads)
+        status, msg = send(sock, "POST", own, body)
+        passed += 1
+        check(status == 201 and Backend.api[-1] == (own, json.dumps(body).encode()) and len(Backend.reads) == reads + 1
+              and Backend.reads[-1] == {"query": STATE_READ, "variables": {"owner": "o", "name": "r", "number": 1}},
+              f"a label {body!r} on the task's own pull request reaches the API as sent, after one read with the "
+              f"filter's own query ({status} {msg})")
+        foreign = [("another task's pull request", 2), ("main's pull request", 3),
+                   ("a fork's pull request from a branch of the task's name", 4), ("an unknown number", 99),
+                   ("a plain issue in an answer that carries errors", 8)]
+        for what, n in foreign if isinstance(body, dict) else foreign[:1]:
+            reads, sent = len(Backend.reads), len(Backend.api)
+            status, msg = send(sock, "POST", f"/repos/o/r/issues/{n}/labels", body)
+            refused += 1
+            check(status == 403 and msg == HIDDEN and len(Backend.reads) == reads + 1 and len(Backend.api) == sent,
+                  f"a label {body!r} on {what} is refused with the fixed text after one read, and never reaches the "
+                  f"API ({status} {msg})")
+    reads, sent = len(Backend.reads), len(Backend.api)
+    for what, path, body in [("an authorizing label on another task's pull request", "/repos/o/r/issues/2/labels",
+                              ["approved"]),
+                             ("number 0", "/repos/o/r/issues/0/labels", ["bug"]),
+                             ("a number past a GraphQL Int", "/repos/o/r/issues/9999999999/labels", ["bug"]),
+                             ("a repository off the slot's list", "/repos/x/pub/issues/7/labels", ["bug"])]:
+        status, msg = send(sock, "POST", path, body)
+        refused += 1
+        check(status == 403 and (len(Backend.reads), len(Backend.api)) == (reads, sent)
+              and ("approved" not in body or "only the owner applies" in msg),
+              f"a label addition with {what} is refused, nothing read or sent upstream ({status} {msg})")
+    manifest.rename(manifest.with_suffix(".gone"))
+    status, msg = send(sock, "POST", "/repos/o/r/issues/1/labels", ["bug"])
+    refused += 1
+    check(status == 403 and (len(Backend.reads), len(Backend.api)) == (reads, sent),
+          f"with no manifest (no task in the slot) no label is added and nothing is read ({status} {msg})")
+    manifest.with_suffix(".gone").rename(manifest)
+    c = counts(prom, ISSUES)
+    check(c[("pool1", "passed")] == passed and c[("pool1", "refused")] == refused and not any(counts(prom, PULLS).values()),
+          f"label additions count as issue writes, none as a pull request ({c})")
+    for _ in range(21):
+        status, msg = send(sock, "PATCH", "/repos/o/r/pulls/2", {"title": "t"})
+        if "over 20 pull request reads" in msg:
+            break
+    reads = len(Backend.reads)
+    status, again = send(sock, "POST", "/repos/o/r/issues/1/labels", ["bug"])
+    check(status == 403 and len(Backend.reads) == reads and len(Backend.api) == sent and "try again later" in again,
+          f"label additions share the slot's read limit: past it, one on its own pull request is refused before "
+          f"reading, told to retry ({msg} {again})")
 
 
 def retry(what, sock, prom):
