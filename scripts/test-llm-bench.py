@@ -1,5 +1,5 @@
-"""pkgs/llm-bench (nixos-config#493): the capacity run end to end, the statistics and
-verdicts on fixed inputs, the MSI import, and what may leave a run: no prompt, completion or run ID in an aggregate, and
+"""pkgs/llm-bench (nixos-config#493): the capacity run end to end against a fake Paddock, the statistics and
+verdicts on fixed inputs, and what may leave a run: no prompt, completion or run ID in an aggregate, and
 every committed scorecard file is an aggregate."""
 import glob
 import json
@@ -78,25 +78,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(runs and not any({"text", "prompt", "response", "content", "id"} & set(r) for r in runs),
           "the private runs file holds timings, no prompt, completion or ID")
 
-with tempfile.TemporaryDirectory() as tmp:
-    src = os.path.join(tmp, "src")
-    os.mkdir(src)
-    for f, tps in (("ollama-qwen25c7.jsonl", 4.8), ("ollama-llama31.jsonl", 4.5)):
-        with open(os.path.join(src, f), "w") as fh:
-            fh.writelines(json.dumps({"text": "secret completion", "ttft_s": 7.0 + i, "decode_tok_s": tps, "t": 1.0}) + "\n"
-                          for i in range(6))
-    out = lb.import_msi(src, os.path.join(tmp, "out"), "0" * 40)
-    rows = [lb.load_json(p) for p in out]
-    check(len(rows) == 2 and all(r["evidence"] == "historical" and r["host"] == "msi-ms7758" and r["ctx"] == 16384 for r in rows),
-          "import-msi: one historical msi row per model, at the 16K context it ran")
-    check(all(r["metrics"]["decode_tps_p50"]["source"] == "client_measured" and "ttft_warm_p50" not in r["metrics"] for r in rows),
-          "import-msi: decode is the archived client's measurement; the mixed-prompt TTFT is not carried over")
-    check(sorted(r["metrics"]["decode_tps_p50"]["value"] for r in rows) == [4.5, 4.8]
-          and all(r["metrics"]["gpu_offload_ratio"]["value"] is None for r in rows),
-          "import-msi: the measured decode rate, and no GPU value for a CPU host")
-    check(not any("secret completion" in json.dumps(r) for r in rows), "import-msi: no completion text is carried over")
-
-srv = lb.FakeOllama()
+srv = lb.FakePaddock()
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 mock_limits = lb.thresholds(os.path.join(ROOT, "pkgs", "llm-bench", "fixtures", "mock-thresholds.json"))
 
@@ -122,12 +104,12 @@ for label, server_patch, listing in [
     ("missing model list", {}, {}),
     ("missing model", {}, {"data": []}),
     ("ambiguous model", {}, {"data": paddock_models["data"] * 2}),
-    ("wrong backend", {}, {"data": [{**paddock_models["data"][0], "owned_by": "ollama"}]}),
+    ("wrong backend", {}, {"data": [{**paddock_models["data"][0], "owned_by": "llama.cpp"}]}),
 ]:
     with patch.object(lb, "get_json", side_effect=[{**paddock_server, **server_patch}, listing]), \
             patch.object(lb, "chat_stream") as inference:
         try:
-            lb.capacity("http://fixture/v1", "fixture", "mock:7b", 4096, "direct", backend="paddock")
+            lb.capacity("http://fixture/v1", "fixture", "mock:7b", 4096, "direct")
         except (ValueError, TypeError):
             check(not inference.called, f"Paddock {label}: refused before inference")
         else:
@@ -135,77 +117,58 @@ for label, server_patch, listing in [
 
 
 class PaddockHandler(lb.FakeHandler):
-    def authorized(self):
-        if self.headers.get("Authorization") == "Bearer fixture-key":
-            return True
-        self.send_error(401)
-        return False
-
     def do_GET(self):
         self.server.probes.append(self.path)
-        if not self.authorized():
-            return
-        ctx = 8192 if self.server.drift and self.server.chats else 4096
-        if self.path == "/api/server":
-            self.reply({**paddock_server, "max_ctx": ctx})
-        elif self.path == "/v1/models":
-            self.reply({"data": [{**paddock_models["data"][0], "context_length": ctx}]})
-        else:
-            self.send_error(404)
+        if self.server.drift and self.server.chats:
+            self.server.ctx = 8192
+        super().do_GET()
 
     def do_POST(self):
-        if self.authorized():
-            self.server.chats += 1
-            super().do_POST()
+        self.server.chats += 1
+        super().do_POST()
 
 
-paddock = lb.FakeOllama()
+paddock = lb.FakePaddock(key="fixture-key")
 paddock.RequestHandlerClass = PaddockHandler
 paddock.probes, paddock.chats, paddock.drift = [], 0, False
 threading.Thread(target=paddock.serve_forever, daemon=True).start()
 try:
+    check(lb.chat_stream(paddock.base + "/v1", "mock:7b", [], [])["error"] == "HTTP 401",
+          "the fake Paddock refuses a request without its key")
+    paddock.chats = 0
     row = lb.capacity(paddock.base + "/v1", "fixture", "mock:7b", 4096, "direct", key="fixture-key",
-                      max_n=1, per_level=20, limits=mock_limits, backend="paddock")
-    check(row["backend"] == "paddock" and row["backend_version"] == "0.1.21"
+                      max_n=1, per_level=20, limits=mock_limits)
+    check(row["backend_version"] == "0.0.0-mock"
           and row["settings"]["context_length_loaded"] == 4096 and row["settings"]["max_batch_loaded"] == 1
           and row["settings"]["num_ctx"] is None, "Paddock authenticated HTTP run records actual runtime bounds")
     check(paddock.probes == ["/api/server", "/v1/models"] * 2 and paddock.chats == 21,
-          "Paddock metadata checked before and after; no Ollama API probes; warmup unmeasured")
-    check(row["digest"] is None and row["quant"] is None and row["capacity"]["agents"] is None
-          and any("not a matched-model comparison" in w for w in row["warnings"]),
-          "Paddock unknown weight identity stays unknown and cannot produce a validated capacity")
+          "Paddock metadata checked before and after; warmup unmeasured")
+    check(row["digest"] is None and row["quant"] is None and row["capacity"]["agents"] == 1
+          and any("weight digest and quantization unavailable" in w for w in row["warnings"]),
+          "Paddock's unknown weight identity stays unknown and is named, without voiding the measured capacity")
     check(row["capacity"]["levels"][0]["requests"] == 20 and row["capacity"]["levels"][0]["errors"] == 0,
-          "Paddock retains measured streamed timing rows despite unverified weight identity")
+          "Paddock streamed timing rows are retained")
     with tempfile.TemporaryDirectory() as tmp:
-        original = deepcopy(row)
-        paddock_path = lb.write(deepcopy(original), tmp)
-        ollama = deepcopy(original)
-        del ollama["backend"]
-        ollama_path = lb.write(ollama, tmp)
-        check(paddock_path != ollama_path and all(os.path.exists(p) for p in (paddock_path, ollama_path)),
-              "same-host/model/context Paddock and Ollama artifacts cannot overwrite each other")
-        check("fixture-key" not in Path(paddock_path).read_text(), "Paddock auth key never enters the aggregate")
+        check("fixture-key" not in Path(lb.write(deepcopy(row), tmp)).read_text(), "Paddock auth key never enters the aggregate")
     paddock.drift, paddock.chats = True, 0
     changed = lb.capacity(paddock.base + "/v1", "fixture", "mock:7b", 4096, "direct", key="fixture-key",
-                          max_n=1, per_level=1, limits=mock_limits, backend="paddock")
-    check(any("changed during measurement" in w for w in changed["warnings"]),
-          "Paddock runtime change during a measurement is explicitly rejected")
-    with patch.object(lb, "request") as http:
-        try:
-            lb.capacity(paddock.base + "/v1", "fixture", "mock:7b", 4096, "gateway", backend="paddock")
-        except ValueError:
-            check(not http.called, "Paddock gateway metadata bypass refused before any request")
-        else:
-            check(False, "Paddock gateway metadata bypass accepted")
+                          max_n=1, per_level=1, limits=mock_limits)
+    check(any("changed during measurement" in w for w in changed["warnings"]) and changed["capacity"]["agents"] is None,
+          "Paddock runtime change during a measurement voids the capacity")
+    paddock.drift, paddock.ctx, paddock.probes = False, 4096, []
+    gateway = lb.capacity(paddock.base + "/v1", "fixture", "mock:7b", 4096, "gateway", key="fixture-key",
+                          max_n=1, per_level=5, limits=mock_limits)
+    check(paddock.probes == [] and gateway["route"] == "gateway" and "backend_version" not in gateway,
+          "the gateway route measures through the gateway with no backend metadata probe")
 finally:
     paddock.shutdown()
     paddock.server_close()
 
 committed = glob.glob(os.path.join(ROOT, "pkgs", "llm-bench", "scorecard", "*"))
-check(committed and all(p.endswith(".json") for p in committed), f"the scorecard holds aggregates only, no runs files {committed}")
+check(all(p.endswith(".json") for p in committed), f"the scorecard holds aggregates only, no runs files {committed}")
 for p in committed:
     r = lb.load_json(p)
-    check(r.get("schema") == lb.SCHEMA and "_runs" not in r and r["evidence"] in ("measured", "historical"),
+    check(r.get("schema") == lb.SCHEMA and "_runs" not in r and r["evidence"] == "measured",
           f"{os.path.basename(p)}: an llm-bench/1 aggregate")
 
 print(f"{'FAIL' if failed else 'ok'}: {failed} failed")

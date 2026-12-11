@@ -1,13 +1,3 @@
 [
-  "qwen2.5-coder:7b-instruct-q4_K_M"
-  "qwen2.5-coder:7b"
-  "qwen2.5-coder:3b"
-  "llama3.1:8b"
-  "llama3.2:3b"
-  "gemma4:e4b-it-qat"
-  "gemma4:e2b-it-qat"
-  "gemma3:4b-it-qat"
-  "qwen3.5:4b"
-  "qwen2.5-coder:0.5b"
-  "nomic-embed-text:latest"
+  "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002"
 ]

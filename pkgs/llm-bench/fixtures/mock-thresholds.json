@@ -1,5 +1,5 @@
 {
- "status": "mock: scaled to the fake Ollama's fixed costs, for the gate only",
+ "status": "mock: scaled to the fake Paddock's fixed costs, for the gate only",
  "capacity": {
   "ttft_p95_s_max": 0.25,
   "decode_tps_per_agent_min": 100,

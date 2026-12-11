@@ -24,12 +24,8 @@ let
     ctx = [
       "4096"
       "8192"
-      "16384"
     ];
-    evidence = [
-      "measured"
-      "historical"
-    ];
+    evidence = [ "measured" ];
     route = [
       "direct"
       "gateway"
@@ -45,11 +41,7 @@ let
   check =
     file: labels:
     let
-      bad =
-        lib.filterAttrs (k: v: allowed ? ${k} && !lib.elem v allowed.${k}) labels
-        // lib.optionalAttrs ((labels.ctx or "") == "16384" && labels.evidence != "historical") {
-          inherit (labels) ctx evidence;
-        };
+      bad = lib.filterAttrs (k: v: allowed ? ${k} && !lib.elem v allowed.${k}) labels;
     in
     lib.throwIf (
       bad != { }
