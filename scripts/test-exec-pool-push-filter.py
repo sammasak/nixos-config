@@ -8,6 +8,8 @@ A pull request it opens (`POST /repos/o/r/pulls`, the slot site's route to the f
 Its GraphQL (`POST /graphql`, routed to the filter too) passes one markPullRequestReadyForReview of the task's own pull
 request, its head read with the filter's own query; another task's, branch's, fork's or unlisted repository's, and any
 body with more or other than that mutation, is refused.
+An edit of a pull request (`PATCH /repos/o/r/pulls/<n>`, routed to the filter too) passes only for the task's own, its
+head read with the filter's own query by repository and number; any other, or any it cannot read, is refused.
 An issue it opens, edits or labels (`POST /repos/o/r/issues`, `PATCH .../issues/<n>`, `POST .../issues/<n>/labels`, the
 slot site's route to the filter too) reaches the API only when no label it names is `approved` or `needs-live`, in any
 of GitHub's label shapes and any case; other labels and its comments pass alike.
@@ -48,6 +50,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
     nodes = {"PR_own": ("pool/t-1", "o/r", "o/r"), "PR_other_task": ("pool/t-2", "o/r", "o/r"),
              "PR_main": ("main", "o/r", "o/r"), "PR_fork": ("pool/t-1", "f/r", "o/r"),
              "PR_unlisted": ("pool/t-1", "x/pub", "x/pub"), "PR_gone_fork": ("pool/t-1", None, "o/r")}
+    numbers = {1: nodes["PR_own"], 2: nodes["PR_other_task"], 3: nodes["PR_main"], 4: nodes["PR_fork"],
+               5: nodes["PR_gone_fork"], 6: ("pool/t-1", "o/s", "o/s"), 7: nodes["PR_unlisted"]}
     reads = []
     patched = []
 
@@ -109,11 +113,12 @@ class Backend(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/graphql":
             req = json.loads(self.body())
-            if req["query"].startswith("query($id: ID!) { node(id: $id)"):
+            if req["query"].startswith(("query($id: ID!) { node(id: $id)", "query($owner: String!")):
                 Backend.reads.append(req)
-                n = Backend.nodes.get(req["variables"]["id"])
-                self.json({"data": {"node": n and {"headRefName": n[0], "headRepository": n[1] and {"nameWithOwner": n[1]},
-                                                   "repository": {"nameWithOwner": n[2]}}}})
+                n = Backend.nodes.get(req["variables"].get("id")) or Backend.numbers.get(req["variables"].get("number"))
+                pr = n and {"headRefName": n[0], "headRepository": n[1] and {"nameWithOwner": n[1]},
+                            "repository": {"nameWithOwner": n[2]}}
+                self.json({"data": {"node": pr} if "id" in req["variables"] else {"repository": {"pullRequest": pr}}})
             else:
                 Backend.api.append((self.path, json.dumps(req).encode()))
                 self.json({"data": {"markPullRequestReadyForReview": {"pullRequest": {"isDraft": False}}}})
@@ -150,7 +155,7 @@ def free_port():
         return s.getsockname()[1]
 
 
-def raw(sock, slot, body, headers=None, path="/o/r.git/git-receive-pack"):
+def raw(sock, slot, body, headers=None, path="/o/r.git/git-receive-pack", method="POST"):
     """A request straight to the filter's socket, the way Caddy would send it."""
     conn = http.client.HTTPConnection("localhost", timeout=10)
     conn.sock = socket.socket(socket.AF_UNIX)
@@ -158,7 +163,7 @@ def raw(sock, slot, body, headers=None, path="/o/r.git/git-receive-pack"):
     h = {"Content-Type": "application/x-git-receive-pack-request", **(headers or {})}
     if slot is not None:
         h["X-Pool-Slot"] = slot
-    conn.request("POST", path, body=body, headers=h)
+    conn.request(method, path, body=body, headers=h)
     status = conn.getresponse().status
     conn.close()
     return status
@@ -179,7 +184,7 @@ def main():
 
         manifest = d / "manifest.json"
         manifest.write_text(json.dumps({"task": {"id": "t-1"}}))
-        (d / "slots.json").write_text(json.dumps({"pool1": {"manifest": str(manifest), "repos": ["O/R"]}}))
+        (d / "slots.json").write_text(json.dumps({"pool1": {"manifest": str(manifest), "repos": ["O/R", "o/s"]}}))
         fsock, push, down = str(d / "filter.sock"), str(d / "push.sock"), str(d / "down.sock")
         port = free_port()
         (d / "Caddyfile").write_text(f"""{{
@@ -199,6 +204,15 @@ http://127.0.0.1:{port} {{
     }}
   }}
   handle @pulls {{
+    reverse_proxy unix/{fsock} {{
+      header_up X-Pool-Slot pool1
+    }}
+  }}
+  @pullEdit {{
+    path_regexp (?i)^/repos/(?i:o/r)/pulls/[0-9]+/?$
+    method PATCH
+  }}
+  handle @pullEdit {{
     reverse_proxy unix/{fsock} {{
       header_up X-Pool-Slot pool1
     }}
@@ -252,6 +266,7 @@ http:// {{
             run(d, f"http://127.0.0.1:{port}/o/r.git", bare, fsock, manifest, prom)
             pulls(port, fsock, manifest, prom)
             issues(port, fsock, prom)
+            edits(port, fsock, manifest, prom)
             graphql(port, fsock, prom)
             for what, sock, bprom, proc in broken:
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
@@ -512,6 +527,56 @@ def issues(port, fsock, prom):
           f"issue writes count apart from pull requests and pushes, the repository's labels as no issue ({c})")
 
 
+def edits(port, fsock, manifest, prom):
+    """An edit of a pull request: the filter reads its head by repository and number, and passes only the task's own."""
+    Backend.api.clear()
+    before, pushes, reads = counts(prom, PULLS), counts(prom), len(Backend.reads)
+    edit = {"title": "t2", "body": "b2", "state": "closed"}
+    status, got = api(port, "/repos/o/r/pulls/1", edit, method="PATCH")
+    check(status == 200 and Backend.api == [("/repos/o/r/pulls/1", json.dumps(edit).encode())]
+          and Backend.patched[-1] == "/repos/o/r/pulls/1" and Backend.reads[-1] == {
+              "query": EDIT_READ, "variables": {"owner": "o", "name": "r", "number": 1}},
+          f"an edit of the task's own pull request reaches the API as a PATCH, as sent, its head read by the filter's own "
+          f"query with the repository and number as variables ({status} {got} {Backend.reads[-1]})")
+    status, _ = api(port, "/REPOS/O/R/PULLS/1/", edit, method="PATCH")
+    check(status == 200 and len(Backend.api) == 2 and Backend.patched[-1] == "/REPOS/O/R/PULLS/1/",
+          f"and spelled in upper case with a trailing slash ({status})")
+    sent = len(Backend.api)
+    for what, n in [("another task's", 2), ("main's", 3), ("a fork's, from a branch of the task's name,", 4),
+                    ("a gone fork's", 5), ("another listed repository's, answered for this path,", 6),
+                    ("an unlisted repository's", 7), ("an unknown number's", 99)]:
+        status, got = api(port, f"/repos/o/r/pulls/{n}", edit, method="PATCH")
+        check(status == 403 and len(Backend.api) == sent
+              and got.get("message") == "pull request refused by the pool's filter: not a pull request of this slot's task",
+              f"an edit of {what} pull request is refused with the fixed text, and never reaches the API ({status} {got})")
+    looked = len(Backend.reads)
+    js, body = {"Content-Type": "application/json"}, json.dumps(edit).encode()
+    for what, args in [("a POST", ("pool1", body, js, "/repos/o/r/pulls/1", "POST")),
+                       ("a PUT", ("pool1", body, js, "/repos/o/r/pulls/1", "PUT")),
+                       ("a DELETE", ("pool1", body, js, "/repos/o/r/pulls/1", "DELETE")),
+                       ("a query", ("pool1", body, js, "/repos/o/r/pulls/1?x=1", "PATCH")),
+                       ("a form body", ("pool1", b"title=t", {"Content-Type": "application/x-www-form-urlencoded"},
+                                        "/repos/o/r/pulls/1", "PATCH")),
+                       ("an unknown slot", ("pool9", body, js, "/repos/o/r/pulls/1", "PATCH")),
+                       ("number 0", ("pool1", body, js, "/repos/o/r/pulls/0", "PATCH")),
+                       ("a number past a GraphQL Int", ("pool1", body, js, "/repos/o/r/pulls/9999999999", "PATCH"))]:
+        status = raw(fsock, *args)
+        check(status == 403 and len(Backend.api) == sent and len(Backend.reads) == looked,
+              f"an edit of a pull request by {what} is refused, nothing read or sent upstream ({status})")
+    manifest.rename(manifest.with_suffix(".gone"))
+    status, _ = api(port, "/repos/o/r/pulls/1", edit, method="PATCH")
+    check(status == 403 and len(Backend.api) == sent and len(Backend.reads) == looked,
+          f"with no manifest (no task in the slot) no edit passes and no pull request is read ({status})")
+    manifest.with_suffix(".gone").rename(manifest)
+    c = counts(prom, PULLS)
+    check(c[("pool1", "passed")] - before[("pool1", "passed")] == 2
+          and c[("pool1", "refused")] - before[("pool1", "refused")] == 13
+          and c[("unknown", "refused")] - before[("unknown", "refused")] == 1 and len(Backend.reads) - reads == 9
+          and counts(prom)[("pool1", "refused")] - pushes[("pool1", "refused")] == 2,
+          f"edits count with the slot's pull requests, a number no pull request has as a push, one read each that "
+          f"reached the lookup ({c})")
+
+
 READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
 
 
@@ -602,6 +667,9 @@ def graphql(port, fsock, prom):
     check(0 < reads - first <= 20 and status == 403 and len(Backend.reads) == reads and "try again later" in again["message"],
           f"a slot reads at most 20 pull requests upstream in 10 minutes, then is refused before reading, told to "
           f"retry ({got} {again})")
+    status, again = api(port, "/repos/o/r/pulls/1", {"title": "t"}, method="PATCH")
+    check(status == 403 and len(Backend.reads) == reads and "try again later" in again["message"],
+          f"the edit of its own pull request shares that limit, refused before reading ({status} {again})")
 
 
 def retry(what, sock, prom):
@@ -618,8 +686,22 @@ def retry(what, sock, prom):
     check(resp.status == 403 and "try again later" in got and (len(Backend.api), len(Backend.reads)) == (sent, reads)
           and c[("pool1", "refused")] == 1 and c[("pool1", "passed")] == 0,
           f"{what}: pool1's ready mark of its own pull request is refused as a retry, never passed ({resp.status} {got} {c})")
+    conn = http.client.HTTPConnection("localhost", timeout=10)
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.connect(sock)
+    conn.request("PATCH", "/repos/o/r/pulls/1", body=json.dumps({"title": "t"}).encode(),
+                 headers={"Content-Type": "application/json", "X-Pool-Slot": "pool1"})
+    resp = conn.getresponse()
+    got = resp.read().decode(errors="replace")
+    conn.close()
+    c = counts(prom, PULLS)
+    check(resp.status == 403 and "try again later" in got and (len(Backend.api), len(Backend.reads)) == (sent, reads)
+          and c[("pool1", "refused")] == 2 and c[("pool1", "passed")] == 0,
+          f"{what}: pool1's edit of its own pull request is refused as a retry, never passed ({resp.status} {got} {c})")
 
 
+EDIT_READ = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
+             "pullRequest(number: $number) { headRefName headRepository { nameWithOwner } repository { nameWithOwner } } } }")
 RESOLVE = ("query($id: ID!) { node(id: $id) { ... on PullRequest { headRefName "
                    "headRepository { nameWithOwner } repository { nameWithOwner } } } }")
 

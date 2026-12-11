@@ -45,12 +45,22 @@ let
           header_up X-Pool-Slot ${i.name}
         }
       }
+      @pullEdit {
+        path_regexp (?i)${pullPath (repoRegex i.egress.github.repos)}
+        method PATCH
+      }
       handle @otherPulls {
         respond 403
+      }
+      handle @pullEdit {
+        reverse_proxy unix/${filterSocket} {
+          header_up X-Pool-Slot ${i.name}
+        }
       }
       ${graphqlRoute i.name}
       ${issuesRoute (repoRegex i.egress.github.repos) i.name}
     '';
+  pullPath = repos: "^/repos/${repos}/pulls/[0-9]+/?$";
   issuesPath = repos: "^/repos/${repos}/issues(/[0-9]+(/labels)?)?/?$";
   issuesRoute = repos: slot: ''
     # an issue's labels: an authorizing one is the owner's alone (nixos-config#1224), so the filter reads them
@@ -131,7 +141,7 @@ let
       # above. Merges, refs, contents, workflows, releases, the repository's labels and the rest stay off, and reviews
       # too (an approval would be the owner's).
       @write {
-        path_regexp ^/repos/${repos}/(issues(/[0-9]+(/(comments|labels|assignees))?|/comments/[0-9]+)?|pulls(/[0-9]+(/(comments|requested_reviewers))?|/comments/[0-9]+)?)/?$
+        path_regexp ^/repos/${repos}/(issues(/[0-9]+(/(comments|labels|assignees))?|/comments/[0-9]+)?|pulls(/[0-9]+/(comments|requested_reviewers)|/comments/[0-9]+)?)/?$
         method POST PATCH
       }
       # any other repository: a fetch alone, sent without our token, so GitHub serves only what is public
@@ -398,6 +408,10 @@ in
             path /graphql
             method POST
           }
+          @pullEdit {
+            path_regexp (?i)${pullPath heldRepos}
+            method PATCH
+          }
           @issues {
             path_regexp (?i)${issuesPath heldRepos}
             method POST PATCH
@@ -413,6 +427,9 @@ in
           }
           handle @graphql {
             ${upstream "https://api.github.com" "bearer {file.${githubToken}}"}
+          }
+          handle @pullEdit {
+            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
           }
           handle @issues {
             ${upstream "https://api.github.com" "token {file.${githubToken}}"}
