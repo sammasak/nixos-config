@@ -328,6 +328,23 @@ check(counts.lines["shipping_gate_runs_counted"] == ['shipping_gate_runs_counted
       and counts.lines["shipping_gate_fail_ratio"] == ['shipping_gate_fail_ratio{host="acer"} 0.333333333333333',
                                                        'shipping_gate_fail_ratio{host="msi"} 0.5'],
       "seeded: outstanding fail share uses all sampled runs, preserving per-host weights and the later red")
+odd = [(t, {**gate_rec(t, "pass", "push")[1], "@host": "acer", "seconds": s}) for t, s in ((30, "60"), (20, "²"), (10, "٣"))]
+sm.loki_records = lambda loki, query, days, enough=None: odd if query == sm.GATE_QUERY else []
+try:
+    counts, err = sm.Out(), None
+    sm.gates("fixture", counts, len(odd))
+except ValueError as e:
+    err = e
+finally:
+    sm.loki_records = original_loki_records
+try:
+    runs = sm.gate_runs({"shas": ["x" * 40]}, [(t, r) for t, r in odd], [])
+except ValueError as e:
+    runs = e
+check(err is None and counts.lines["shipping_gate_seconds"] == ['shipping_gate_seconds{host="acer",quantile="0.5"} 60',
+                                                                 'shipping_gate_seconds{host="acer",quantile="0.9"} 60']
+      and runs == [(10, None, True), (20, None, True), (30, 60, True)],
+      f"seeded: a gate record's seconds= counts only in ASCII digits; `²` or `٣` is no duration, not a crash ({err!r}, {runs!r})")
 
 
 def pass_rec(t, line):
