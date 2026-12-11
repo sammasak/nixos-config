@@ -719,6 +719,27 @@ check(sorted(dep.lines["shipping_deployed_info"]) == want,
       "seeded: of two good deploys of one host the newer sha is written; a newer one without a sha, or with one that is not "
       "7 to 40 hex, leaves the older sha")
 sm.LOKI_READ.clear()
+GOOD = [({"result": "ok", "rolled_back": "0", "node": "acer"}, True), ({"result": "ok", "node": "acer"}, True),
+        ({"result": "ok", "rolled_back": "1", "node": "acer"}, False), ({"result": "deploy-failed", "node": "acer"}, False),
+        ({"result": "ok"}, False)]
+try:
+    got = [sm.good_deploy(d) for d, _ in GOOD]
+except AttributeError as e:
+    got = e
+inline = (ROOT / "scripts/shipping-metrics.py").read_text().count('.get("result") == "ok"')
+check(got == [want for _, want in GOOD] and inline == 1,
+      f"good_deploy(record) is the one test of a good deploy (result=ok, not rolled back, a node), and the only place that "
+      f"reads result == ok ({got!r}, {inline} inline)")
+seed({sm.DEPLOY_QUERY: [(3, deploy("lenovo", "e1e1e1e")), (0.2, deploy("lenovo", "e2e2e2e").replace("rolled_back=0", "rolled_back=1"))]})
+dep = sm.Out()
+gh = StubGitHub([{"ahead_by": 0, "commits": []}])
+sm.deploys("http://loki.invalid", gh, dep, "sammasak", "nixos-config", ["lenovo-21CB001PMX"],
+           datetime.fromtimestamp(NOW, timezone.utc))
+check(dep.lines["shipping_deployed_info"] == ['shipping_deployed_info{host="lenovo",node="lenovo-21CB001PMX",sha="e1e1e1e"} 1']
+      and dep.lines["shipping_deploy_rollbacks_open"] == ['shipping_deploy_rollbacks_open{host="lenovo",node="lenovo-21CB001PMX",window="24h"} 1'],
+      f"seeded: a deploy that exited ok but rolled back is not the host's deployed sha; the last good one is "
+      f"({dep.lines['shipping_deployed_info']}, {dep.lines['shipping_deploy_rollbacks_open']})")
+sm.LOKI_READ.clear()
 
 
 class SearchGitHub:
