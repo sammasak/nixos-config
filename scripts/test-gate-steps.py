@@ -65,8 +65,8 @@ def decide(here, check_name, todo, inputs="", cudahost="0"):
     return r.stdout.strip() if r.returncode == 0 else f"rc={r.returncode} {r.stderr.strip()}"
 
 
-# what a dry-run of asus's deploy checks lists on acer: the CUDA Ollama is plain ollama-0.x by name, its inputs say CUDA
-todo = "/nix/store/aaa-ollama-0.40.3.drv\n/nix/store/bbb-unit-ollama.service.drv"
+# what a dry-run of asus's deploy checks lists on acer: the CUDA Paddock runner is plain paddock-runner by name, its inputs say CUDA
+todo = "/nix/store/aaa-paddock-runner-0.1.0.drv\n/nix/store/bbb-unit-paddock.service.drv"
 cuda = "/nix/store/ccc-cuda13.4-cuda_cudart-13.4.92.drv\n/nix/store/ddd-nvidia-x11-595.104.02.drv\n/nix/store/eee-cmake.drv"
 cpu = "/nix/store/fff-cmake.drv\n/nix/store/ggg-go-1.25.drv"
 cases = [
@@ -78,7 +78,7 @@ cases = [
     ("lenovo's own check, the hostname longer than the node name, is its own", ("lenovo-21CB001PMX", "deploy-activate-lenovo", todo, cuda), "build"),
     ("seeded: a check of no node built against CUDA fails the step on a host without CUDA, not silently deferred", ("msi-ms7758", "gpu-telemetry-exporter", todo, cuda), "nodeless"),
     ("the same on a host whose own system has CUDA is built", ("asus-b460m", "gpu-telemetry-exporter", todo, cuda, "1"), "build"),
-    ("another host's Ollama built without CUDA (acer's CPU build) is built here", ("msi-ms7758", "deploy-activate-acer-swift", todo, cpu), "build"),
+    ("another host's package built without CUDA is built here", ("msi-ms7758", "deploy-activate-acer-swift", todo, cpu), "build"),
     ("a CUDA name in what is built, not in its inputs, does not count: inputs decide", ("acer-swift", "deploy-activate-msi-ms7758", "/nix/store/u-cuda-docs.drv", cpu), "build"),
     ("the pattern is anchored: barracuda is not CUDA", ("acer-swift", "deploy-activate-msi-ms7758", todo, "/nix/store/h-barracuda-1.0.drv"), "build"),
 ]
@@ -178,14 +178,14 @@ pair_names = {"nixosConfigurations": ["acer-swift", "pi", "lone"], "formatter": 
 # the dry-run text is Nix 2.34's own: "these N derivations" or "this derivation will be built:", and "don't know how to
 # build these paths:" for a missing drv, with exit status 0
 dryruns = {
-    "defer": "these 2 derivations will be built:\\n  /nix/store/a-ollama-0.40.3.drv\\n  /nix/store/b-etc.drv",
-    "single": "this derivation will be built:\\n  /nix/store/a-ollama-0.40.3.drv",
+    "defer": "these 2 derivations will be built:\\n  /nix/store/a-paddock-runner-0.1.0.drv\\n  /nix/store/b-etc.drv",
+    "single": "this derivation will be built:\\n  /nix/store/a-paddock-runner-0.1.0.drv",
     "unknown": "don't know how to build these paths:\\n  /nix/store/0-missing.drv",
     "fails": None,
     # the same check on its own node (uname asus-b460m): built there, and recorded as built for the head; under
     # NIXOS_FLAKE_CHECK_DRY nothing is built, so it is recorded as dry
-    "owner": "these 2 derivations will be built:\\n  /nix/store/a-ollama-0.40.3.drv\\n  /nix/store/b-etc.drv",
-    "ownerdry": "these 2 derivations will be built:\\n  /nix/store/a-ollama-0.40.3.drv\\n  /nix/store/b-etc.drv",
+    "owner": "these 2 derivations will be built:\\n  /nix/store/a-paddock-runner-0.1.0.drv\\n  /nix/store/b-etc.drv",
+    "ownerdry": "these 2 derivations will be built:\\n  /nix/store/a-paddock-runner-0.1.0.drv\\n  /nix/store/b-etc.drv",
     "pair": "",
     "pairfail": "",
     "pairsamgone": "",
@@ -568,15 +568,15 @@ with tempfile.TemporaryDirectory() as t:
     (t / "record").chmod(0o755)
     saved = {k: os.environ.get(k) for k in ("PLATFORM_RECORD", "NIXOS_QA_DEFERRED", "NIXOS_QA_HEAD")}
     os.environ.update(PLATFORM_RECORD=str(t / "record"), NIXOS_QA_DEFERRED=str(lst), NIXOS_QA_HEAD="0123abc")
-    gate_defer.record_deferral("ollama-gpu-test", "ollama-gpu-test/asus-ollama-gpu-check", "asus-b460m", "/nix/store/x-a.drv")
-    gate_defer.record_owned("ollama-gpu-test", "ollama-gpu-test/asus-ollama-gpu-check", "asus-b460m", "/nix/store/x-a.drv")
+    gate_defer.record_deferral("paddock-gpu-test", "paddock-gpu-test/asus-paddock-gpu-check", "asus-b460m", "/nix/store/x-a.drv")
+    gate_defer.record_owned("paddock-gpu-test", "paddock-gpu-test/asus-paddock-gpu-check", "asus-b460m", "/nix/store/x-a.drv")
     records = rec.read_text().splitlines()
-    check(lst.read_text() == "asus-b460m:ollama-gpu-test/asus-ollama-gpu-check\n"
-          and records == ["gate-step gate=nixos-qa step=ollama-gpu-test check=ollama-gpu-test/asus-ollama-gpu-check "
+    check(lst.read_text() == "asus-b460m:paddock-gpu-test/asus-paddock-gpu-check\n"
+          and records == ["gate-step gate=nixos-qa step=paddock-gpu-test check=paddock-gpu-test/asus-paddock-gpu-check "
                           f"owner=asus-b460m seconds=0 result={r} head=0123abc drv=/nix/store/x-a.drv" for r in ("deferred", "built")],
           f"a step's deferral is owner:check with a head= and drv= record, and its owner's is result=built ({records})")
     try:
-        gate_defer.record_deferral("ollama-gpu-test", "asus-ollama-gpu-check (no NVIDIA libs)", "asus-b460m", "/nix/store/x-b.drv")
+        gate_defer.record_deferral("paddock-gpu-test", "asus-paddock-gpu-check (no NVIDIA libs)", "asus-b460m", "/nix/store/x-b.drv")
         spaced = False
     except AssertionError:
         spaced = True

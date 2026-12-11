@@ -1,5 +1,8 @@
 # ASUS: quiet GPU capacity for Pi agents
 
+Record, not current: this protocol was written for asus's Ollama, which Paddock replaced (#1393). Paddock
+(modules/homelab/paddock.nix) is asus's only model server now.
+
 Owner goal (19 November 2026): support as many Pi agents as possible while respecting power,
 performance and an unobtrusive fan. Track measurements in #493, actual Pi task quality in #494,
 and the fleet in #491/#600. This source slice is #604. This is an experiment contract, not a capacity claim.
@@ -69,7 +72,7 @@ verify each option against the installed 0.40.3 runtime before changing it.
 Use the existing GPU exporter and black-pi Prometheus/Grafana/Loki. The LLM gateway dashboard
 adds fan demand, board draw versus limit, and separate hardware-thermal/software-power reason panels. These read
 already exported metrics; they add no daemon, port or scrape load. No-data stays unknown.
-The [observation record](records/asus-quiet-gpu-baseline-2026-11-19.md) captures the initial live window.
+The [observation record](asus-quiet-gpu-baseline-2026-11-19.md) captures the initial live window.
 
 | Measurement | Existing source / remaining work |
 |---|---|
@@ -104,7 +107,7 @@ session identifiers in Prometheus labels.
    measurements, and review this protocol. Do not modify model routing or runtime settings.
 2. **Controlled baseline:** after a named, scheduled ASUS experiment is approved and sessions
    are parked, use the existing heavy-work lock, daylight power window and harness in
-   [local-inference-bench.md](local-inference-bench.md). Pin source SHA, runtime, driver,
+   [local-inference-bench.md](../local-inference-bench.md). Pin source SHA, runtime, driver,
    model manifest/weights, tokenizer/quant, loaded context, sampling, prompt-cache policy,
    power limit and ambient conditions. Capture inference-only first; gate contention is a
    separate workload. Record cold separately, at least 5 cold / 20 warm requests and the #494

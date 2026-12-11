@@ -66,7 +66,7 @@ SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
 The gateway's `pi-lane` project (the Pi lane, #1209; no host signs with it now) is
 `modules/homelab/llm-gateway-pi-lane.toml`: `priority = "batch"`,
 `tiers = [3]`, `models = ["local"]`, so the gateway, not the prompt, keeps the
-lane on tier-3 models of Ollama-kind providers (`local`). `batch` only holds a
+lane on tier-3 models of keyless self-hosted providers (`local`, Paddock on asus). `batch` only holds a
 project out of a daily quota's interactive reserve, and tier-3 models have no
 daily quota: it does not queue the lane behind interactive callers on a
 provider's slot. `llm-gateway.nix` asserts the three values
