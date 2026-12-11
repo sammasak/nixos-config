@@ -64,7 +64,7 @@ METRICS = {
 }
 LABELS = ["needs-live", "needs-decision", "blocked", "approved", "ready-for-agent"]
 QUEUE_LABELS = {"approved", "needs-live", "blocked", "needs-decision"}
-GRADE = re.compile(r"Grade:\s*(\d+)\s*/\s*10")
+GRADE = re.compile(r"Grade:\s*(10|[0-9])\s*/\s*10")
 HEAD_GRADE = re.compile(r"^[ \t]*Grade:[ \t]*(10|[0-9])/10 \(head ([0-9a-fA-F]{40})\)[ \t]*$", re.M)
 EVIDENCE_LINE = re.compile(r"(check|head|parity|closes):\s*(.*)")
 CHECK = re.compile(r"\S.*?\s+rc=(-?[0-9]+)\s+seconds=[0-9]+")
