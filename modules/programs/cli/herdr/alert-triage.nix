@@ -23,6 +23,8 @@ let
           "${./triage.md}"
           "--topic"
           topic
+          "--metrics-dir"
+          "/var/lib/alert-triage-metrics"
         ];
         "if".priority = "high,urgent";
       }

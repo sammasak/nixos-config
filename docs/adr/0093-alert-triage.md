@@ -22,11 +22,26 @@ driver, `modules/programs/cli/herdr/alert_triage.py`, which:
   anything below high.
 - Under a flock, drops a topic and title seen in the last 4 h, and holds to 3 triages an hour, 10 a day and 2
   open panes.
-- Opens a Herdr tab (`tab create --no-focus`) and starts `claude --model sonnet --agent incident-investigator
-  --permission-mode dontAsk` in it. It prompts the agent with the untrusted-data prefix, the contract
-  (`triage.md`) and the alert JSON cut to 2 KB, with any "verdict" in it defused. It waits up to 15 min.
+- Opens a Herdr tab (`tab create --no-focus`) in a fixed, empty working directory
+  (`~/.local/state/alert-triage/workdir`; a non-empty one is refused) and starts, in it, `claude --model sonnet
+  --setting-sources project --strict-mcp-config --tools Read --allowedTools 'Read(./**)' --disallowedTools
+  'Read(~/.ssh/**),Read(~/.config/sops/**),Read(//run/secrets/**),Read(~/.claude/**),Bash,Write,Edit,WebFetch'
+  --permission-mode dontAsk`. It prompts the agent with the untrusted-data prefix, the contract (`triage.md`) and
+  the alert JSON cut to 2 KB, with any "verdict" in it defused. It waits up to 15 min.
 - Logs the last `VERDICT: ignore|coordinator|owner <summary>` line to the unit's journal and closes the tab. On
   a timeout or no verdict, it sends Escape and leaves the pane open. If herdr or claude is down, it logs one line.
+
+The triage model is tool-less on purpose. The page body comes from anyone who can reach ntfy on the LAN or
+the tailnet. A session that inherited `~/.claude/settings.json` would let that text steer Bash, Write and gh as
+lukas. So the session loads no user settings, hooks, plugins or MCP servers, has Read as its only built-in tool,
+and runs in dontAsk, so anything not allowed is denied without a prompt. The incident-investigator agent is not
+used: its method is Bash. The verdict is a judgement of the alert text alone. A later slice may let the driver,
+not the model, attach a fixed read, such as `systemctl --failed` for the named host. On the first run, the driver
+accepts Claude Code's workspace-trust dialog for that one directory, and only when the dialog names it.
+
+Panes left open by a timeout count against the cap of 2. A page dropped for that logs `panes stuck` and
+increments `alert_triage_stuck_drops_total`, exported with `alert_triage_open_panes` to node-exporter's
+textfile directory `/var/lib/alert-triage-metrics`.
 
 Nothing is forwarded in this slice. ntfy runs commands one at a time, so a second page waits behind a triage in
 progress. `checks.alert-triage` asserts the topic, the filter and lenovo-only. It also dry-runs the driver

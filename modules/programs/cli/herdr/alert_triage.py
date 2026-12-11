@@ -24,6 +24,18 @@ CRITICAL = re.compile(r"\[CRITICAL\] [A-Za-z0-9_:.-]+( ×[0-9]+)?")
 FAILURE_PAGE = re.compile(r"[a-z0-9@._-]+ failed on [A-Za-z0-9-]+(: .+)?")
 WORKER_TITLE = "Environment host"
 VERDICT = re.compile(r"VERDICT: (ignore|coordinator|owner) (.{1,600})")
+COUNT = re.compile(r" ×[0-9]+$")
+TRUST = "Yes, I trust this folder"
+CLAUDE_ARGS = [
+    "--model", "sonnet",
+    "--setting-sources", "project",
+    "--strict-mcp-config",
+    "--tools", "Read",
+    "--allowedTools", "Read(./**)",
+    "--disallowedTools",
+    "Read(~/.ssh/**),Read(~/.config/sops/**),Read(//run/secrets/**),Read(~/.claude/**),Bash,Write,Edit,WebFetch",
+    "--permission-mode", "dontAsk",
+]
 
 
 @dataclass
@@ -37,8 +49,14 @@ class Alert:
 
     @property
     def key(self) -> str:
-        subject = self.title or self.message
+        subject = COUNT.sub("", self.title) or self.message
         return hashlib.sha256(f"{self.topic}\0{subject}".encode()).hexdigest()
+
+
+def number(value: object) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if value == value else None
 
 
 @dataclass
@@ -46,6 +64,7 @@ class State:
     seen: dict[str, float] = field(default_factory=dict)
     spawns: list[float] = field(default_factory=list)
     open: list[str] = field(default_factory=list)
+    stuck_drops: int = 0
 
     @classmethod
     def load(cls, path: Path) -> "State":
@@ -53,16 +72,37 @@ class State:
             data = json.loads(path.read_text())
         except (FileNotFoundError, json.JSONDecodeError):
             return cls()
+        if not isinstance(data, dict):
+            return cls()
+        seen = data.get("seen")
+        spawns = data.get("spawns")
+        opened = data.get("open")
+        stuck = number(data.get("stuck_drops"))
         return cls(
-            seen={str(k): float(v) for k, v in data.get("seen", {}).items()},
-            spawns=[float(t) for t in data.get("spawns", [])],
-            open=[str(n) for n in data.get("open", [])],
+            seen={str(k): t for k, v in (seen.items() if isinstance(seen, dict) else []) if (t := number(v)) is not None},
+            spawns=[t for v in (spawns if isinstance(spawns, list) else []) if (t := number(v)) is not None],
+            open=[n for n in (opened if isinstance(opened, list) else []) if isinstance(n, str)],
+            stuck_drops=int(stuck) if stuck is not None and stuck >= 0 else 0,
         )
 
     def save(self, path: Path) -> None:
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"seen": self.seen, "spawns": self.spawns, "open": self.open}))
+        tmp.write_text(
+            json.dumps({"seen": self.seen, "spawns": self.spawns, "open": self.open, "stuck_drops": self.stuck_drops})
+        )
         tmp.replace(path)
+
+    def export(self, metrics_dir: Optional[Path]) -> None:
+        if metrics_dir is None or not metrics_dir.is_dir():
+            return
+        tmp = metrics_dir / "alert_triage.prom.tmp"
+        tmp.write_text(
+            "# TYPE alert_triage_stuck_drops_total counter\n"
+            f"alert_triage_stuck_drops_total {self.stuck_drops}\n"
+            "# TYPE alert_triage_open_panes gauge\n"
+            f"alert_triage_open_panes {len(self.open)}\n"
+        )
+        tmp.replace(metrics_dir / "alert_triage.prom")
 
     def prune(self, now: float) -> None:
         self.seen = {k: t for k, t in self.seen.items() if now - t < DEDUP_SECONDS}
@@ -117,6 +157,7 @@ class Herdr:
         self.binary = binary
         self.dry_run = dry_run
         self.error = ""
+        self.code = ""
         user = pwd.getpwuid(os.getuid())
         self.env = {
             "HOME": user.pw_dir,
@@ -143,6 +184,14 @@ class Herdr:
         if done.returncode != 0:
             self.error = f"exit {done.returncode}: {done.stderr.strip()[:300]}"
             return None
+        try:
+            answer = json.loads(done.stdout)
+        except json.JSONDecodeError:
+            return done.stdout
+        if isinstance(answer, dict) and isinstance(answer.get("error"), dict):
+            self.code = str(answer["error"].get("code", ""))
+            self.error = f"{self.code}: {str(answer['error'].get('message', ''))[:300]}"
+            return None
         return done.stdout
 
     def agent_names(self) -> Optional[set[str]]:
@@ -158,7 +207,7 @@ class Herdr:
         return {str(a.get("name", "")) for a in agents}
 
 
-def admit(alert: Alert, state_dir: Path, herdr: Herdr) -> Optional[str]:
+def admit(alert: Alert, state_dir: Path, herdr: Herdr, metrics_dir: Optional[Path]) -> Optional[str]:
     state_dir.mkdir(parents=True, exist_ok=True)
     with open(state_dir / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -183,30 +232,58 @@ def admit(alert: Alert, state_dir: Path, herdr: Herdr) -> Optional[str]:
                 return None
             state.open = [n for n in state.open if n in names]
         if len(state.open) >= OPEN_CAP:
-            log(f"{alert.id}: {OPEN_CAP} triage panes still open ({', '.join(state.open)}), dropped")
+            state.stuck_drops += 1
+            state.save(path)
+            state.export(metrics_dir)
+            log(
+                f"{alert.id}: panes stuck: {OPEN_CAP} triage panes still open ({', '.join(state.open)}), "
+                f"dropped; stuck drops so far {state.stuck_drops}"
+            )
             return None
         state.seen[alert.key] = now
         state.spawns.append(now)
         if not herdr.dry_run:
             state.open.append(name)
         state.save(path)
+        state.export(metrics_dir)
         return name
 
 
-def close(name: str, state_dir: Path) -> None:
+def close(name: str, state_dir: Path, metrics_dir: Optional[Path]) -> None:
     with open(state_dir / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = state_dir / "state.json"
         state = State.load(path)
         state.open = [n for n in state.open if n != name]
         state.save(path)
+        state.export(metrics_dir)
 
 
-def triage(alert: Alert, name: str, contract: str, herdr: Herdr, state_dir: Path) -> None:
-    created = herdr.run("tab", "create", "--no-focus", "--label", name, "--cwd", herdr.env["HOME"])
+def start(name: str, pane: str, workdir: Path, herdr: Herdr) -> bool:
+    if herdr.run("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000", "--", *CLAUDE_ARGS, timeout=150) is not None:
+        return True
+    if herdr.code != "agent_not_ready":
+        return False
+    screen = herdr.run("agent", "read", name, "--source", "visible") or ""
+    if TRUST not in screen or str(workdir) not in screen:
+        return False
+    log(f"{name}: accepting the workspace trust dialog for {workdir}")
+    if herdr.run("agent", "send-keys", name, "down") is None or herdr.run("agent", "send-keys", name, "enter") is None:
+        return False
+    return herdr.run("agent", "wait", name, "--until", "idle", "--timeout", "60000", timeout=90) is not None
+
+
+def triage(alert: Alert, name: str, contract: str, herdr: Herdr, state_dir: Path, metrics_dir: Optional[Path]) -> None:
+    workdir = state_dir / "workdir"
+    workdir.mkdir(exist_ok=True)
+    if any(workdir.iterdir()):
+        log(f"{alert.id}: {workdir} is not empty, not triaged")
+        close(name, state_dir, metrics_dir)
+        return
+    created = herdr.run("tab", "create", "--no-focus", "--label", name, "--cwd", str(workdir))
     if created is None:
         log(f"{alert.id}: herdr could not create a tab ({herdr.error}), not triaged")
-        close(name, state_dir)
+        close(name, state_dir, metrics_dir)
         return
     if herdr.dry_run:
         tab, pane = "<tab>", "<pane>"
@@ -216,17 +293,12 @@ def triage(alert: Alert, name: str, contract: str, herdr: Herdr, state_dir: Path
             tab, pane = result["tab"]["tab_id"], result["root_pane"]["pane_id"]
         except (json.JSONDecodeError, KeyError, TypeError):
             log(f"{alert.id}: herdr tab create answered without tab and pane ids, not triaged")
-            close(name, state_dir)
+            close(name, state_dir, metrics_dir)
             return
-    started = herdr.run(
-        "agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000",
-        "--", "--model", "sonnet", "--agent", "incident-investigator", "--permission-mode", "dontAsk",
-        timeout=150,
-    )
-    if started is None:
+    if not start(name, pane, workdir, herdr):
         log(f"{alert.id}: claude did not start in {name} ({herdr.error}), not triaged")
         herdr.run("tab", "close", tab)
-        close(name, state_dir)
+        close(name, state_dir, metrics_dir)
         return
     waited = herdr.run(
         "agent", "prompt", name, prompt(alert, contract), "--wait", "--timeout", str(WAIT_MS),
@@ -247,7 +319,7 @@ def triage(alert: Alert, name: str, contract: str, herdr: Herdr, state_dir: Path
     kind, summary = verdicts[-1].groups()
     log(f"{alert.id}: verdict {kind}: {summary}")
     herdr.run("tab", "close", tab)
-    close(name, state_dir)
+    close(name, state_dir, metrics_dir)
 
 
 def main() -> int:
@@ -255,6 +327,7 @@ def main() -> int:
     parser.add_argument("--herdr", required=True)
     parser.add_argument("--contract", required=True)
     parser.add_argument("--topic", required=True)
+    parser.add_argument("--metrics-dir", required=True)
     args = parser.parse_args()
     raw = os.environ.get("NTFY_RAW", "")
     try:
@@ -269,10 +342,11 @@ def main() -> int:
     herdr = Herdr(args.herdr, os.environ.get("ALERT_TRIAGE_DRY_RUN") == "1")
     state_home = os.environ.get("XDG_STATE_HOME") or os.path.join(herdr.env["HOME"], ".local/state")
     state_dir = Path(state_home) / "alert-triage"
-    name = admit(alert, state_dir, herdr)
+    metrics_dir = Path(os.environ.get("ALERT_TRIAGE_METRICS_DIR") or args.metrics_dir)
+    name = admit(alert, state_dir, herdr, metrics_dir)
     if name is None:
         return 0
-    triage(alert, name, Path(args.contract).read_text(), herdr, state_dir)
+    triage(alert, name, Path(args.contract).read_text(), herdr, state_dir, metrics_dir)
     return 0
 
 
