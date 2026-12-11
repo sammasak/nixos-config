@@ -48,6 +48,18 @@ let
       lib.elem "everyone:${t}:read-only" settings.auth-access
       && lib.elem "fleet-publisher:${t}:read-write" settings.auth-access
     ) fleetTopics;
+    "a token or hash rotation restarts ntfy-sh" =
+      lib.all (n: lib.elem "ntfy-sh.service" lenovo.sops.secrets.${n}.restartUnits)
+        [
+          "ntfy/publish_token"
+          "ntfy/publisher_hash"
+        ];
+    "a token rotation restarts Alertmanager" =
+      lib.elem "alertmanager.service"
+        black-pi.sops.secrets."ntfy/publish_token".restartUnits;
+    "only lenovo declares the publisher hash" =
+      lib.attrNames (lib.filterAttrs (_: c: c.sops.secrets or { } ? "ntfy/publisher_hash") hosts)
+      == [ "lenovo" ];
     "every failure page loads the header and sends it" =
       pages != [ ]
       && lib.all (
