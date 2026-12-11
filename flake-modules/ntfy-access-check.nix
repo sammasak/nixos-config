@@ -6,6 +6,11 @@ let
   fleetTopics = map (e: lib.elemAt (lib.splitString ":" e) 1) (
     lib.filter (lib.hasPrefix "fleet-publisher:") settings.auth-access
   );
+  owner = lib.head (
+    map (e: lib.head (lib.splitString ":" e)) (
+      lib.filter (lib.hasSuffix ":*:read-write") settings.auth-access
+    )
+  );
   topicOf = url: lib.removePrefix "${lenovo.sam.fleet.ntfy.url}/" url;
   header = c: c.sops.templates."ntfy-publish.header".path;
   credential = c: [ "ntfy-auth:${header c}" ];
@@ -48,13 +53,12 @@ let
         [
           "ntfy/publish_token"
           "ntfy/publisher_hash"
+          "ntfy/owner_hash"
+          "ntfy/owner_token"
         ];
     "a token rotation restarts Alertmanager" =
       lib.elem "alertmanager.service"
         black-pi.sops.secrets."ntfy/publish_token".restartUnits;
-    "only lenovo declares the publisher hash" =
-      lib.attrNames (lib.filterAttrs (_: c: c.sops.secrets or { } ? "ntfy/publisher_hash") hosts)
-      == [ "lenovo" ];
     "every failure page loads the header and sends it" =
       pages != [ ]
       && lib.all (
@@ -79,6 +83,18 @@ let
       &&
         hook.http_config.authorization.credentials_file
         == "/run/credentials/alertmanager.service/ntfy-token";
+    "the owner reads and writes every topic" = lib.elem "${owner}:*:read-write" settings.auth-access;
+    "only lenovo declares the hashes and the owner's token" =
+      lib.attrNames (
+        lib.filterAttrs (
+          _: c:
+          lib.any (n: c.sops.secrets or { } ? ${n}) [
+            "ntfy/publisher_hash"
+            "ntfy/owner_hash"
+            "ntfy/owner_token"
+          ]
+        ) hosts
+      ) == [ "lenovo" ];
   };
   failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) sendsToken);
   ph = lenovo.sops.placeholder;
@@ -102,7 +118,11 @@ in
       ''
         token=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
         hash=$(echo seeded-password | mkpasswd -s -m bcrypt -R 10)
+        password=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+        ohash=$(printf '%s\n' "$password" | mkpasswd -s -m bcrypt -R 10)
+        otoken=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
         e=$(<"$envTemplate"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
+        e=''${e//"${ph."ntfy/owner_hash"}"/"$ohash"}; e=''${e//"${ph."ntfy/owner_token"}"/"$otoken"}
         printf '%s\n' "$e" >ntfy.env
         h=$(<"$headerTemplate"); printf '%s\n' "''${h//"${ph."ntfy/publish_token"}"/"$token"}" >header
         set -a; . ./ntfy.env; set +a
@@ -125,6 +145,18 @@ in
           expect "$t: anonymous publish" 200 -d anon $u/$t
           expect "$t: anonymous read" 200 "$u/$t/json?poll=1"
         done
+        for t in ${lib.escapeShellArgs fleetTopics} personal-test; do
+          expect "$t: the owner token's publish" 200 -H "Authorization: Bearer $otoken" -d owner $u/$t
+          expect "$t: the owner token's read" 200 -H "Authorization: Bearer $otoken" "$u/$t/json?poll=1"
+        done
+        expect "homelab-urgent: the owner's app login publishes" 200 -u "${owner}:$password" -d app $u/homelab-urgent
+        account=$(curl -s -H @header $u/v1/account)
+        case "$account" in *fleet-publisher*) ;; *) echo "FAIL: the fleet token reads no account"; exit 1 ;; esac
+        case "$account" in *'$2'*) echo "FAIL: the fleet token's account view holds a hash"; exit 1 ;; esac
+        echo "ok the fleet token's account view holds no password hash"
+        got=$(code -H @header $u/v1/users)
+        [ "$got" != 200 ] || { echo "FAIL: the fleet token lists users"; exit 1; }
+        echo "ok the fleet token cannot list users or their hashes: $got"
         kill %1
         touch $out
       '';

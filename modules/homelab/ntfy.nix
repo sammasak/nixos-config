@@ -5,6 +5,7 @@ let
   inherit (config.sam.fleet) ntfy domain;
   inherit (config.sops) placeholder;
   publisher = "fleet-publisher";
+  owner = "lukas";
   fleetTopics = [
     "homelab-alerts"
     "homelab-watchdog"
@@ -16,19 +17,25 @@ in
   options.homelab.ntfy.enable = lib.mkEnableOption "ntfy.sh push notification server";
 
   config = lib.mkIf config.homelab.ntfy.enable {
-    sops.secrets = {
-      "ntfy/publisher_hash" = {
-        sopsFile = ../../secrets/homelab/ntfy-publisher.yaml;
-        restartUnits = [ "ntfy-sh.service" ];
-      };
-      "ntfy/publish_token" = {
-        sopsFile = ../../secrets/homelab/ntfy.yaml;
-        restartUnits = [ "ntfy-sh.service" ];
-      };
-    };
+    sops.secrets =
+      lib.mapAttrs
+        (_: file: {
+          sopsFile = file;
+          restartUnits = [ "ntfy-sh.service" ];
+        })
+        {
+          "ntfy/publisher_hash" = ../../secrets/homelab/ntfy-publisher.yaml;
+          "ntfy/publish_token" = ../../secrets/homelab/ntfy.yaml;
+          "ntfy/owner_hash" = ../../secrets/homelab/ntfy-owner.yaml;
+          "ntfy/owner_token" = ../../secrets/homelab/ntfy-owner.yaml;
+        };
     sops.templates."ntfy.env".content = ''
-      NTFY_AUTH_USERS='${publisher}:${placeholder."ntfy/publisher_hash"}:user'
-      NTFY_AUTH_TOKENS='${publisher}:${placeholder."ntfy/publish_token"}:fleet'
+      NTFY_AUTH_USERS='${publisher}:${
+        placeholder."ntfy/publisher_hash"
+      }:user,${owner}:${placeholder."ntfy/owner_hash"}:user'
+      NTFY_AUTH_TOKENS='${publisher}:${
+        placeholder."ntfy/publish_token"
+      }:fleet,${owner}:${placeholder."ntfy/owner_token"}:owner'
     '';
 
     services.ntfy-sh = {
@@ -40,7 +47,7 @@ in
         cache-file = "/var/lib/ntfy-sh/cache.db";
         # unauthenticated: reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix)
         auth-default-access = "read-write";
-        auth-access = map (t: "${publisher}:${t}:read-write") fleetTopics;
+        auth-access = [ "${owner}:*:read-write" ] ++ map (t: "${publisher}:${t}:read-write") fleetTopics;
         # the edge's Caddy proxies ntfy.<domain> (edge.nix); a LAN client can spoof only its rate-limit key.
         behind-proxy = true;
         # journal-collector.nix's per-alert receipts need the trace "Received message" event, on one line
