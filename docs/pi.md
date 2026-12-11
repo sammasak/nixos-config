@@ -197,33 +197,59 @@ sources: [Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platf
 | `google/*` with the old `~/.env` key | prepaid billing project | | 402; would bill if topped up | **excluded**; delete that key |
 | `cerebras/qwen-3.8-27b`, `gpt-oss-120b` | prepaid trial credits ($5, 30 days); auto-recharge off by default | 5 RPM, 1M TPD on the trial per docs; the key showed 450 RPM, 150K TPM on 2026-10-17 | requests fail when credits run out; the card is only charged when credits are bought or auto-recharge is enabled | verified (logic 3/3 each); **not routed**: a card is on file and auto-recharge was never observed off, so the llm-gateway keeps it `trial-credit` (2026-10-17, llm-gateway#13) |
 
-## pi-nix: one module enable, from request to PR
+## pi-nix: a request about one host, from words to PR
 
-On lenovo (the `sam.fleet.deployer`; `modules/programs/cli/pi/pi-nix.py`, packaged by this module, whose build runs
-`test_pi_nix.py`):
+On lenovo (the `sam.fleet.deployer`; `modules/programs/cli/pi/pi-nix.py` and `nix-find.py`, packaged by this module,
+whose build runs `test_pi_nix.py`):
 
 ```bash
-pi-nix "enable <service> on <host>"     # prints the PR URL; exit 1 gate failed, 2 refused, 3 Paddock or slot down, 4 tool error
+pi-nix "make tailscale an exit node on lenovo"   # prints the PR URL
+pi-nix --no-pr "install ripgrep on acer"         # run and gate, report, open no PR
 ```
 
-- Forced mode: Pi runs through `agent-run` on acer, whose guest has one provider, Paddock on asus. Before each
-  attempt pi-nix reads acer's gateway `/status` (the asus-paddock entry must be ready) and, through acer, the model
-  Paddock serves (it must be Qwen 4); otherwise it exits 3 and names the power window from `sam.fleet`. It never
-  contacts asus itself. A run whose `models` name anything else fails. The prompt is fixed: the "smallest clean
-  change" instruction, the facts pi-nix found, and `docs/nix-modules.md` inline. Pi starts from origin/main's head.
-- Before Pi (on acer, at origin/main): the host must be a nixosConfiguration; the target is the first of
-  `homelab.<s>.enable`, `sam.<s>.enable`, `services.<s>.enable` declared on that host, with the repo file that declares
-  it, or else a module under `modules/` that declares `options.homelab.<s>` or `options.sam.<s>` (Pi imports it).
-  Nothing found, or the target already true, is refused before any model runs.
-- Scope, in the guest every round and on lenovo after: only modified `.nix` files under `hosts/<dir>/`, plus the
-  target's declaring module; no added, deleted or renamed file. In the guest also nixfmt and the statix/deadnix ratchet.
-- After the run (on acer): the host evaluates with the target path true; the repo lints; `just parity` under the heavy
-  lock moves that host only; `just check-commit <sha> deploy-activate-<host>` where that check exists. One retry
-  with the failing step's output, then stop.
-- Pass: pi-nix commits exactly Pi's gated tree (`git read-tree`) on `pi-nix/<host>-<service>-<id>` with a `Why:`
-  line, refuses to push unless the commit's tree equals the gated tree, pushes through the normal hooks, reruns
-  check-commit on that head and opens the PR as the owner, as a draft when that check fails. It never merges or
-  deploys. Fail: no PR and no draft; Pi's own `pool/<id>` branches already hold every attempt.
-- Limits: "enabled" means the option is true in the evaluated host, not that the service works (verify-service does
-  that after a deploy); a service whose option has another name (`homelab.llmGateway.asus`) must be asked by that
-  path; Home Manager `programs.<x>` options are not resolved.
+Exit 0 passed, 1 gate failed, 2 refused (no single host named, or over 500 characters), 3 Paddock or the agent slot
+unavailable, 4 a tool or host failed.
+
+The model understands and solves; pi-nix only verifies.
+
+- Forced local: Pi runs through `agent-run` on acer, whose guest has one provider, Paddock on asus. Before each
+  attempt pi-nix reads acer's gateway `/status` and, through acer, the model Paddock serves (it must be Qwen 4);
+  otherwise it exits 3 and names the power window from `sam.fleet`. It never contacts asus. A run whose `models` name
+  anything else fails.
+- pi-nix finds only the one host the request names. On acer, at origin/main, it builds Pi's read-only lookups into the
+  store, which the guest shares: `nix-find options|option|packages`, over the host's `pkgs.nixosOptionsDoc` (without
+  defaults and examples; lenovo: 26,119 options, 10.5 MB) and the pinned nixpkgs `nix-env -qaP --meta` index
+  (105,131 attributes, 9.2 MB, cached per nixpkgs revision). A query prints at most 15 lines, about 35 to 500 tokens.
+- Pi gets the request, the lookups, `docs/nix-modules.md` inline, and one duty: end its reply with
+  `VERIFY: option <path> = <JSON>; option <path> absent; package <attr>` (any number of clauses).
+- The gate, on acer, trusting nothing Pi says:
+  - only the local model ran;
+  - scope: only added or modified regular `.nix` files under `hosts/<dir>/` and `modules/`, never
+    `modules/programs/cli/pi/` or `modules/core/checks.nix`, no deletion, rename, symlink, test or check file; no added
+    line looks like a key or token; no line of a changed hunk (8 lines of context, so a condition below a bare
+    `assertion =` is seen) mentions `assertion`, `assert `, `assertMsg`, `throwIf`, `throwIfNot`, `throw`, `abort`,
+    `sam.checks`, `checks =`, `factsCheck` or `failedAssertions`;
+  - the host evaluates and every VERIFY clause holds: an option clause reads the evaluated config by attribute path
+    (quoted names such as `systemd.services."foo".enable` work; `absent` means the path is missing), compared as typed
+    JSON (`true` is not `1`); a package clause checks that its derivation is in the build closure of the host's
+    toplevel derivation (build inputs included), not that it is installed at runtime;
+  - the repo lints; `just parity` under the heavy lock moves no other host;
+  - on every host, `length config.assertions` does not drop and every `config.sam.checks` entry keeps its drvPath
+    (parity cannot see a deleted assertion or a weakened check); a new check may appear on the target host only; for
+    `assertions` and `warnings`, `options.<x>.highestPrio` is unchanged (no `mkForce` over them), every file that
+    defines them at base still does, and no file's count of definitions drops;
+  - when the host moved, no clause but `absent` already held at base and one is new;
+  - `just check-commit <sha> deploy-activate-<host>` where that check exists.
+  One retry with the failing step's output. Pi changing nothing and stating no VERIFY is a decline: no retry.
+- No configuration change: when the host's build is identical to base, the PR is a draft titled `<host>: no
+  configuration change`, unless the request asks for a refactor (the word, not negated); a refactor request must leave
+  the build identical.
+- Evaluations keep import-from-derivation on: the desktop hosts' stylix base16 scheme needs it.
+- Pass: pi-nix commits exactly Pi's gated tree, refuses to push a different tree, pushes through the normal hooks,
+  reruns check-commit on that head and opens the PR as the owner (a draft when that check fails). It never merges or
+  deploys. Fail: no PR; Pi's `pool/<id>` branches hold every attempt.
+- Limit: the gate proves the VERIFY clauses hold and, when the host changed, that they did not hold before; it cannot
+  judge whether they are the right test of the request. Each PR body says so; read the request against the diff.
+  "Holds" is evaluation, not a running service (verify-service does that after a deploy). Residuals: a value an
+  assertion reads, changed elsewhere, can weaken it unseen; flake checks that test assertion failures run only in the
+  scheduled gate; the tripwire also refuses harmless changes near an assertion.
