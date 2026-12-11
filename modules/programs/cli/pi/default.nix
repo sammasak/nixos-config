@@ -162,6 +162,11 @@ in
     # A store symlink: Pi only reads it, and updates arrive via `just bump devenv-platform`.
     home.file.".pi/agent/extensions/router-free".source = "${devenvPlatform}/agents/pi/router-free";
     home.file.".pi/agent/extensions/spill".source = ./spill;
+    home.file.".pi/agent/extensions/subagent/index.ts".source = ./subagent/index.ts;
+    home.file.".pi/agent/extensions/subagent/gate.ts".source = ./subagent/gate.ts;
+    home.file.".pi/agent/extensions/subagent/bundled".source =
+      "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo/examples/extensions/subagent";
+    home.file.".pi/agent/agents".source = ./subagent/agents;
 
     home.sessionVariables = {
       PI_SKIP_VERSION_CHECK = "1";
