@@ -98,10 +98,10 @@ let
       "max_concurrency [2] is not"
     ];
     asus-context-16384 = serving (served { homelab.paddock.contextLength = 16384; }) [
-      "context_window [32768] is not"
-      "`local` contextWindow 32768 is not"
+      "context_window [65536] is not"
+      "`local` contextWindow 65536 is not"
     ];
-    gateway-context-16384 = serving (gatewayEdit "context_window = 32768" "context_window = 16384") [
+    gateway-context-16384 = serving (gatewayEdit "context_window = 65536" "context_window = 16384") [
       "context_window [16384] is not"
     ];
     gateway-no-model = serving (gatewayEdit "[[models]]" "[[unused]]") [ "context_window [] is not" ];
@@ -123,7 +123,7 @@ let
     agreeing-context-16384 = serving (
       served { homelab.paddock.contextLength = 16384; }
       // {
-        fragment = edit "context_window = 32768" "context_window = 16384";
+        fragment = edit "context_window = 65536" "context_window = 16384";
         piModels = piLocalWindow 16384;
       }
     ) [ ];
