@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -23,9 +24,14 @@ PAYLOAD_BYTES = 2048
 CRITICAL = re.compile(r"\[CRITICAL\] [A-Za-z0-9_:.-]+( ×[0-9]+)?")
 FAILURE_PAGE = re.compile(r"[a-z0-9@._-]+ failed on [A-Za-z0-9-]+(: .+)?")
 WORKER_TITLE = "Environment host"
-VERDICT = re.compile(r"VERDICT: (ignore|coordinator|owner) (.{1,600})")
+VERDICT = re.compile(r"VERDICT: (ignore|coordinator|owner) (.*\S.*)")
 COUNT = re.compile(r" ×[0-9]+$")
 TRUST = "Yes, I trust this folder"
+TRUST_SETTLE_SECONDS = 2
+SUMMARY_CHARS = 300
+TITLE_CHARS = 120
+COORDINATOR = "coordinator"
+PREFIX = "[alert-pipeline, not the owner]"
 CLAUDE_ARGS = [
     "--model", "sonnet",
     "--setting-sources", "project",
@@ -158,6 +164,13 @@ class Herdr:
         self.dry_run = dry_run
         self.error = ""
         self.code = ""
+        self.answers: dict = {}
+        if dry_run:
+            try:
+                loaded = json.loads(os.environ.get("ALERT_TRIAGE_DRY_ANSWERS") or "{}")
+            except json.JSONDecodeError:
+                loaded = {}
+            self.answers = loaded if isinstance(loaded, dict) else {}
         user = pwd.getpwuid(os.getuid())
         self.env = {
             "HOME": user.pw_dir,
@@ -169,7 +182,7 @@ class Herdr:
     def run(self, *args: str, timeout: float = 60) -> Optional[str]:
         if self.dry_run:
             print(shlex.join(["herdr", *args]), flush=True)
-            return ""
+            return self.answer(" ".join(args[:2]))
         try:
             done = subprocess.run(
                 [self.binary, *args],
@@ -194,9 +207,18 @@ class Herdr:
             return None
         return done.stdout
 
-    def agent_names(self) -> Optional[set[str]]:
-        if self.dry_run:
+    def answer(self, command: str) -> Optional[str]:
+        queue = self.answers.get(command)
+        if not isinstance(queue, list) or not queue:
+            return ""
+        reply = queue.pop(0)
+        if isinstance(reply, dict):
+            self.code = str(reply.get("error", ""))
+            self.error = f"{self.code}: dry run"
             return None
+        return str(reply)
+
+    def agent_names(self) -> Optional[set[str]]:
         out = self.run("agent", "list")
         if out is None:
             return None
@@ -264,16 +286,85 @@ def start(name: str, pane: str, workdir: Path, herdr: Herdr) -> bool:
         return True
     if herdr.code != "agent_not_ready":
         return False
-    screen = herdr.run("agent", "read", name, "--source", "visible") or ""
-    if TRUST not in screen or str(workdir) not in screen:
-        return False
-    log(f"{name}: accepting the workspace trust dialog for {workdir}")
-    if herdr.run("agent", "send-keys", name, "down") is None or herdr.run("agent", "send-keys", name, "enter") is None:
-        return False
-    return herdr.run("agent", "wait", name, "--until", "idle", "--timeout", "60000", timeout=90) is not None
+    for attempt in (1, 2):
+        screen = herdr.run("agent", "read", name, "--source", "visible") or ""
+        if TRUST not in screen or str(workdir) not in screen:
+            return False
+        log(f"{name}: accepting the workspace trust dialog for {workdir}, attempt {attempt}")
+        if not herdr.dry_run:
+            time.sleep(TRUST_SETTLE_SECONDS)
+        if herdr.run("agent", "send-keys", name, "down") is None or herdr.run("agent", "send-keys", name, "enter") is None:
+            return False
+        if herdr.run("agent", "wait", name, "--until", "idle", "--timeout", "60000", timeout=90) is not None:
+            return True
+    return False
 
 
-def triage(alert: Alert, name: str, contract: str, herdr: Herdr, state_dir: Path, metrics_dir: Optional[Path]) -> None:
+def neutralize(text: str, limit: int) -> str:
+    kept = "".join(" " if unicodedata.category(c).startswith(("C", "Z")) else c for c in text)
+    kept = " ".join(kept.split())
+    kept = re.sub(r"(?i)\b([a-z][a-z0-9+.-]*):/+", r"\1[:]//", kept)
+    kept = re.sub(r"(?i)\b(www|[a-z0-9-]+(?=\.[a-z]{2,}(?:/|:[0-9])))\.", r"\1[.]", kept)
+    kept = kept.replace("@", "(at)").replace("`", "'")
+    return kept if len(kept) <= limit else kept[: limit - 3] + "..."
+
+
+def subject(alert: Alert) -> str:
+    return neutralize(alert.title or alert.message, TITLE_CHARS)
+
+
+def page_owner(alert: Alert, summary: str, urgent_url: str, header: str, curl: str, dry_run: bool) -> bool:
+    body = (
+        f"{PREFIX} {subject(alert)}\n"
+        f"Triage verdict: owner (ntfy {alert.topic}, id {neutralize(alert.id, 40)}). "
+        "The model's summary, shaped by the alert text, untrusted:\n"
+        f"```\n{summary}\n```\n"
+    )
+    command = [
+        curl, "-fsS", "-m", "20", "-H", f"@{header}", "-H", "Priority: 4", "-H", "Title: Alert triage: needs the owner",
+        "-H", "Tags: rotating_light", "--data-binary", "@-", urgent_url,
+    ]
+    if dry_run:
+        print(shlex.join(["curl", *command[1:]]), flush=True)
+        print(f"curl body: {body}", end="", flush=True)
+        return True
+    try:
+        done = subprocess.run(command, input=body, capture_output=True, text=True, timeout=40)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        log(f"{alert.id}: posting to {urgent_url} failed: {err}")
+        return False
+    if done.returncode != 0:
+        log(f"{alert.id}: posting to {urgent_url} failed: exit {done.returncode}: {done.stderr.strip()[:300]}")
+        return False
+    return True
+
+
+@dataclass
+class Forward:
+    urgent_url: str
+    header: str
+    curl: str
+
+
+def act(alert: Alert, kind: str, summary: str, herdr: Herdr, forward: Forward) -> None:
+    if kind == "ignore":
+        return
+    if kind == "coordinator":
+        names = herdr.agent_names()
+        if names is not None and COORDINATOR in names:
+            if herdr.run("agent", "prompt", COORDINATOR, f"{PREFIX} {subject(alert)}: {summary}") is not None:
+                log(f"{alert.id}: forwarded to the {COORDINATOR} pane")
+                return
+            log(f"{alert.id}: the {COORDINATOR} pane refused the prompt ({herdr.error}), paging the owner instead")
+        else:
+            log(f"{alert.id}: no Herdr agent named {COORDINATOR}, paging the owner instead")
+    if page_owner(alert, summary, forward.urgent_url, forward.header, forward.curl, herdr.dry_run):
+        log(f"{alert.id}: paged the owner on {forward.urgent_url}")
+
+
+def triage(
+    alert: Alert, name: str, contract: str, herdr: Herdr, state_dir: Path, metrics_dir: Optional[Path], forward: Forward
+) -> None:
     workdir = state_dir / "workdir"
     workdir.mkdir(exist_ok=True)
     if any(workdir.iterdir()):
@@ -309,17 +400,16 @@ def triage(alert: Alert, name: str, contract: str, herdr: Herdr, state_dir: Path
         herdr.run("agent", "send-keys", name, "esc")
         return
     screen = herdr.run("agent", "read", name, "--source", "recent-unwrapped", "--lines", "400")
-    if herdr.dry_run:
-        herdr.run("tab", "close", tab)
-        return
     verdicts = [m for line in (screen or "").splitlines() if (m := VERDICT.fullmatch(line.strip(" ⏺●\t")))]
     if not verdicts:
         log(f"{alert.id}: {name} settled with no VERDICT line, pane left open")
         return
-    kind, summary = verdicts[-1].groups()
+    kind, raw_summary = verdicts[-1].groups()
+    summary = neutralize(raw_summary, SUMMARY_CHARS)
     log(f"{alert.id}: verdict {kind}: {summary}")
     herdr.run("tab", "close", tab)
     close(name, state_dir, metrics_dir)
+    act(alert, kind, summary, herdr, forward)
 
 
 def main() -> int:
@@ -328,6 +418,9 @@ def main() -> int:
     parser.add_argument("--contract", required=True)
     parser.add_argument("--topic", required=True)
     parser.add_argument("--metrics-dir", required=True)
+    parser.add_argument("--urgent-url", required=True)
+    parser.add_argument("--publish-header", required=True)
+    parser.add_argument("--curl", required=True)
     args = parser.parse_args()
     raw = os.environ.get("NTFY_RAW", "")
     try:
@@ -346,7 +439,8 @@ def main() -> int:
     name = admit(alert, state_dir, herdr, metrics_dir)
     if name is None:
         return 0
-    triage(alert, name, Path(args.contract).read_text(), herdr, state_dir, metrics_dir)
+    forward = Forward(args.urgent_url, args.publish_header, args.curl)
+    triage(alert, name, Path(args.contract).read_text(), herdr, state_dir, metrics_dir, forward)
     return 0
 
 
