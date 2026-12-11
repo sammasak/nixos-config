@@ -26,4 +26,5 @@ a pull request's head travel in the request body, which Caddy cannot read, and G
 
 ## Consequence
 
-A slot can push, open and edit pull requests only for its own task; anything the filter does not recognise is refused.
+A slot can push, open and edit pull requests only for its own task, and an issue edit that sets a pull request's state
+is held to the task's own; anything the filter does not recognise is refused.
