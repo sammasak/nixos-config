@@ -516,10 +516,15 @@ def node_of(host, hostnames):
     return match[0] if len(match) == 1 else host
 
 
+def good_deploy(d):
+    """A deploy record is a good deploy: result ok, not rolled back, with a node."""
+    return d.get("result") == "ok" and d.get("rolled_back") != "1" and bool(d.get("node"))
+
+
 def deploy_records(loki, hostnames):
     """The deploy records back to every host's last good deploy, at most LOKI_DAYS."""
     return loki_records(loki, DEPLOY_QUERY, LOKI_DAYS,
-                        lambda r: set(hostnames) <= {node_of(d.get("node", ""), hostnames) for _, d in r if d.get("result") == "ok"})
+                        lambda r: set(hostnames) <= {node_of(d.get("node", ""), hostnames) for _, d in r if good_deploy(d)})
 
 
 def deploys(loki, gh, out, owner, repo, hostnames, now):
@@ -532,7 +537,7 @@ def deploys(loki, gh, out, owner, repo, hostnames, now):
     # a good deploy of the host after its rollback is the rollback handled: DeployRolledBack reads this one
     good, rolled = {}, {}
     for t, d in recs:
-        if d.get("result") == "ok" and d.get("rolled_back") != "1" and d.get("node"):
+        if good_deploy(d):
             good.setdefault(d["node"], t)
     for t, d in recs:
         if d.get("rolled_back") == "1" and d.get("node") and t >= now.timestamp() - 86400 and t > good.get(d["node"], 0):
@@ -540,7 +545,7 @@ def deploys(loki, gh, out, owner, repo, hostnames, now):
     for host in sorted(set(good) | set(rolled)):
         out.add("shipping_deploy_rollbacks_open", rolled.get(host, 0), host=host, node=node_of(host, hostnames), window="24h")
     last = {d["node"]: d["sha"] for _, d in reversed(recs)
-            if d.get("result") == "ok" and re.fullmatch(r"[0-9a-f]{7,40}", d.get("sha", "")) and d.get("node")}
+            if good_deploy(d) and re.fullmatch(r"[0-9a-f]{7,40}", d.get("sha", ""))}
     for host, sha in sorted(last.items()):
         out.add("shipping_deployed_info", 1, host=host, node=node_of(host, hostnames), sha=sha[:12])
         cmp = gh.get(f"/repos/{owner}/{repo}/compare/{sha}...HEAD")
@@ -602,10 +607,10 @@ def phases(gh, loki, out, merged, owner, repo, now, cache_path, hostnames):
     # still lack a host (gates() and deploys() have read most of these days already this run)
     merges = [ts(it["pull_request"]["merged_at"]).timestamp() for it, _ in known]
     deploy_recs = sorted(((t, d) for t, d in loki_records(loki, DEPLOY_QUERY, days([m for m in merges if m >= DEPLOY_RECORDS_SINCE]))
-                          if d.get("result") == "ok" and d.get("sha")), key=lambda x: x[0])
+                          if good_deploy(d) and d.get("sha")), key=lambda x: x[0])
     # every host with a good deploy in deploys()'s days (read already), so a host that has deployed none of the PRs
     # still shows, as not_deployed
-    nodes = sorted({d["node"] for _, d in deploy_recs + deploy_records(loki, hostnames) if d.get("result") == "ok" and d.get("node")})
+    nodes = sorted({d["node"] for _, d in deploy_recs + deploy_records(loki, hostnames) if good_deploy(d)})
     stop = time.monotonic() + PHASE_BUDGET
     hours = {p: [] for p in PHASES}
     by_host = {n: [] for n in nodes}
