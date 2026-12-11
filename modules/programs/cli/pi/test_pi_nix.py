@@ -256,7 +256,19 @@ with tempfile.TemporaryDirectory() as repo:
         git("status", "--porcelain") == before and git("rev-parse", "HEAD") == base, "worktree, index, branch untouched"
     )
 
-for args, code in ((["find", "lenovo"], 2), (["find", "a", "b", "c", "d"], 2)):
+for args, code in (
+    (["find", "lenovo"], 2),
+    (["find", "a", "b", "c", "d"], 2),
+    (["find", "x; touch /tmp/PWNED #", "options", "q"], 2),
+    (["find", "lenovo", "options; touch /tmp/PWNED", "q"], 2),
+):
     sys.argv = ["pi-nix", *args]
     check(pi_nix.main() == code, f"pi-nix {' '.join(args)} exits {code}")
+check(not os.path.exists("/tmp/PWNED"), "the injected host never reached a shell")
+for argv in (["-p", "--no-pr", "install ripgrep on acer"], ["-p", "install ripgrep on acer", "--no-pr"]):
+    a = pi_nix.oneshot_args(argv, "/r")
+    check(a.request == "install ripgrep on acer" and a.no_pr, f"one-shot parses {argv}")
+a = pi_nix.oneshot_args(["-p", "make tailscale an exit node on lenovo"], "/r")
+check(a.request.startswith("make") and not a.no_pr, "one-shot without --no-pr")
+check(pi_nix.neutral("a | b `c` @x #12") == "a / b 'c' (at)x # 12", "table text made inert")
 print(f"ok: {counts['pass']} cases")

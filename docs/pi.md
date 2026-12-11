@@ -210,7 +210,7 @@ pi-nix            # an interactive Pi chat in a fresh nixos-config worktree from
 
 - The worktree is `~/.cache/pi-nix/chats/<stamp>` on branch `pi-nix/chat-<stamp>`. On exit it is removed with its
   branch when nothing changed; otherwise pi-nix prints its path and keeps it.
-- The model is forced: Pi runs with its own agent directory (`~/.cache/pi-nix/chats/<stamp>.agent`) whose only
+- Pi's own model traffic is forced local: Pi runs with its own agent directory (`~/.cache/pi-nix/chats/<stamp>.agent`) whose only
   provider is the gateway's `homelab/local`, no provider keys in its environment, and no other extension. On acer's
   gateway `local` has one tier-3 model, Paddock on asus (lenovo cannot reach asus:11540 itself). pi-nix refuses to
   start when the gateway does not report Paddock ready or Paddock serves another model.
@@ -218,6 +218,17 @@ pi-nix            # an interactive Pi chat in a fresh nixos-config worktree from
   repo's context file as usual, and the model reads `docs/nix-modules.md` on demand. Compaction is the same
   `localCompaction` as every `homelab/local` session (`modules/programs/cli/pi/settings.nix`), below the gateway's
   limit. Sessions are kept in `~/.cache/pi-nix/sessions`; the agent directory goes with an unchanged worktree.
+
+### What the chat can do, and what that means
+
+The chat is not a sandbox. The model runs with the owner's shell on lenovo: the logged-in `gh`, ssh to acer as
+`lukas`, read access to `/run/secrets/llm_gateway_pi_key` (so `curl` could reach the gateway's hosted tiers), and
+the rights to push and open PRs itself; it can also rewrite its private `models.json` mid-session. "Forced local" covers
+Pi's own model requests only. `/gate` and `/pr` verify a wrong model's change (scope, lints, parity, guards, VERIFY);
+they do not stop a hostile one, which could act outside them. The environment is an allowlist (`--no-mcp`, no provider
+keys), which narrows accidents, not intent. The one-shot `pi-nix -p` keeps the real boundary: Pi runs in the
+agent-run guest without credentials. Owner decision, not made: a dedicated gateway project key limited to tier 3 for
+the chat would make "local only" hold for any HTTP call it makes, at the cost of one new secret.
 
 ### In the chat
 

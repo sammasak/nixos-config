@@ -27,6 +27,24 @@ PI_MODELS = "@piModels@"
 PI_SETTINGS = "@piSettings@"
 PI_EXTENSION = "@piExtension@"
 STATE = Path.home() / ".cache" / "pi-nix"
+HOST_NAME = re.compile(r"[a-z][a-z0-9-]{0,62}")
+FIND_KINDS = ("options", "option", "packages")
+CHAT_ENV = (
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TERM",
+    "COLORTERM",
+    "SHELL",
+    "TMPDIR",
+    "XDG_RUNTIME_DIR",
+    "SSH_AUTH_SOCK",
+    "NIX_PATH",
+    "PI_NIX_REPO",
+)
 PROVIDER_KEYS = (
     "GEMINI_API_KEY",
     "CLOUDFLARE_API_KEY",
@@ -316,12 +334,16 @@ def wants_refactor(request: str) -> bool:
     return False
 
 
-def fence(text: str) -> str:
-    """Model text for a PR body: no closing keywords, references or mentions, inside a code fence."""
-    text = text.replace("`", "'")
+def neutral(text: str) -> str:
+    """Model text made inert in Markdown: no code spans, table cells, issue references or mentions."""
+    text = text.replace("`", "'").replace("|", "/")
     text = re.sub(r"#(\d)", r"# \1", text)
-    text = text.replace("@", "(at)")
-    return f"```text\n{text}\n```"
+    return text.replace("@", "(at)")
+
+
+def fence(text: str) -> str:
+    """Model text for a PR body, neutral and inside a code fence."""
+    return f"```text\n{neutral(text)}\n```"
 
 
 def shown(clauses: list[Clause], held: list[bool], actual: list) -> str:
@@ -381,7 +403,7 @@ def worktree(ref: str | None, sha: str) -> str:
     fetch = f"git fetch -q origin {shlex.quote(ref)}\n" if ref else ""
     return acer(
         f"cd ~/nixos-config && {fetch}"
-        f'wt=$(mktemp -d /tmp/pi-nix.XXXXXX) && git worktree add -q --detach "$wt" {sha} && echo "$wt"\n'
+        f'wt=$(mktemp -d /tmp/pi-nix.XXXXXX) && git -c core.hooksPath=/dev/null worktree add -q --detach "$wt" {sha} && echo "$wt"\n'
     ).stdout.strip()
 
 
@@ -456,7 +478,7 @@ def target(repo: str, base: str, request: str = "", host: str = "", find: bool =
     try:
         hosts = json.loads(acer(f"cd {wt} && nix eval --json .#nixosConfigurations --apply builtins.attrNames").stdout)
         host = host or host_in(request, hosts)
-        if host not in hosts:
+        if not HOST_NAME.fullmatch(host) or host not in hosts:
             raise Refused(f"{host} is no nixosConfiguration; hosts: {', '.join(hosts)}")
         log(f"base {base[:12]}; reading {host} on {ACER}")
         has = shlex.quote(f"c: c ? {json.dumps(f'deploy-activate-{host}')}")
@@ -587,6 +609,16 @@ def paddock_ready() -> None:
         raise Unavailable(f"Paddock serves {ids or 'nothing'}, not {MODEL}: another model holds the GPU; {off}")
 
 
+def paddock_requests() -> int:
+    """asus-paddock's request count today on acer's gateway, 0 when unreadable."""
+    try:
+        with urllib.request.urlopen(f"{GATEWAY_ADMIN}/status", timeout=10) as r:
+            models = json.load(r).get("models", [])
+    except (OSError, ValueError):
+        return 0
+    return sum(m.get("today", {}).get("requests", 0) for m in models if m["model"].startswith(PADDOCK_PROVIDER))
+
+
 def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
     paddock_ready()
     start = int(time.time())
@@ -654,12 +686,14 @@ def check_tree(repo: str, t: Target, g: Gate, clauses: list[Clause], request: st
         return g
 
     g.verify = "; ".join(map(str, clauses))
-    ok, why = scope(run(["git", "-C", repo, "diff", "--raw", "--no-abbrev", t.base, g.head]).stdout, t.host_dir)
+    ok, why = scope(
+        run(["git", "-C", repo, "diff", "--no-textconv", "--raw", "--no-abbrev", t.base, g.head]).stdout, t.host_dir
+    )
     if not ok:
         g.declined = why == "the diff is empty" and not clauses
         return fail("scope", why)
     g.rows.append(("scope", why))
-    diff = run(["git", "-C", repo, "diff", "--no-ext-diff", f"-U{CONTEXT}", t.base, g.head]).stdout
+    diff = run(["git", "-C", repo, "diff", "--no-ext-diff", "--no-textconv", f"-U{CONTEXT}", t.base, g.head]).stdout
     found = secrets(diff)
     if found:
         return fail("no secrets", f"{len(found)} added line(s) look like a key or token")
@@ -723,7 +757,7 @@ def check_tree(repo: str, t: Target, g: Gate, clauses: list[Clause], request: st
 
 
 def open_pr(repo: str, t: Target, request: str, g: Gate, tag: str, model: str, reply: str, origin: str) -> str:
-    branch = f"pi-nix/{t.host}-{tag}"
+    branch = f"pi-nix/{t.host}-{tag}-{time.strftime('%H%M%S')}"
     plain = re.sub(r"[#@`]", "", " ".join(request.split()))
     title = f"{t.host}: " + ("no configuration change" if g.outcome == "draft" else plain)
     title = title[:72]
@@ -750,7 +784,7 @@ def open_pr(repo: str, t: Target, request: str, g: Gate, tag: str, model: str, r
         if cc.returncode:
             draft = True
             note += f"\n**check-commit on this head failed, so this PR is a draft:**\n```\n{tail(cc.stdout + cc.stderr, 15)}\n```\n"
-    table = "\n".join(f"| {a} | {b} |" for a, b in g.rows)
+    table = "\n".join(f"| {neutral(a)} | {neutral(b)} |" for a, b in g.rows)
     body = f"""Request:
 {fence(request)}
 
@@ -811,6 +845,8 @@ whose result you already have."""
 def chat_state(wt: str) -> tuple[str, str]:
     """The base and stamp pi-nix recorded for a chat worktree."""
     base = os.environ.get("PI_NIX_BASE") or run(["git", "-C", wt, "merge-base", "HEAD", "origin/main"]).stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise Refused(f"not a commit: {base!r}")
     stamp = os.environ.get("PI_NIX_STAMP") or time.strftime("%Y%m%d-%H%M%S")
     return base, stamp
 
@@ -855,27 +891,48 @@ def chat_gate(host: str, verify: str, request: str, pr: bool) -> int:
     t = target(wt, base, host=host, find=False)
     g = Gate(False)
     g.head = snapshot(wt, base, stamp)
-    g.rows.append(("model", "this chat, forced to homelab/local (Paddock on asus, through acer's gateway)"))
+    served = paddock_requests() - int(os.environ.get("PI_NIX_PADDOCK_START", "0") or 0)
+    g.rows.append(
+        ("model", f"homelab/local; the gateway's asus-paddock served {served} requests since this chat started")
+    )
     if g.head == base:
         print("nothing to gate: the worktree has no change against its base")
         return 1
-    g = check_tree(wt, t, g, clauses, request or f"chat change on {host}", None, verify)
+    try:
+        g = check_tree(wt, t, g, clauses, request or f"chat change on {host}", None, verify)
+    finally:
+        run(["git", "-C", wt, "update-ref", "-d", f"refs/pi-nix/{stamp}"], check=False)
+        acer(f"git -C ~/nixos-config update-ref -d refs/pi-nix/{stamp}", check=False)
     print("\n".join(f"{step}: {res}" for step, res in g.rows))
     if not g.ok:
         print(f"GATE FAILED: {g.failure}")
         return 1
     print("GATE PASSED" + (" (no configuration change: a PR would be a draft)" if g.outcome == "draft" else ""))
     if pr:
-        origin = f"Pi chat `{stamp}` on lenovo (pi-nix), model homelab/local."
+        origin = (
+            f"Pi chat `{stamp}` on lenovo (pi-nix), model homelab/local ({served} asus-paddock requests through acer's "
+            "gateway since the chat started). The chat model ran with the owner's shell: this gate verifies a wrong "
+            "model's change, not a hostile one."
+        )
         print(open_pr(wt, t, request or f"chat change on {host}", g, f"chat-{stamp}", "homelab/local", verify, origin))
     return 0
 
 
+def valid_find(host: str, kind: str) -> None:
+    """Refuse before anything reaches a shell: a host name shape and a known kind."""
+    if not HOST_NAME.fullmatch(host):
+        raise Refused(f"not a host name: {host!r}")
+    if kind not in FIND_KINDS:
+        raise Refused(f"kind must be one of {', '.join(FIND_KINDS)}")
+
+
 def find(host: str, kind: str, query: str) -> int:
+    valid_find(host, kind)
     wt = run(["git", "rev-parse", "--show-toplevel"], check=False).stdout.strip() or os.getcwd()
     base, _ = chat_state(wt)
-    link = f"~/.cache/pi-nix/find-{host}-{base[:12]}"
-    have = acer(f"readlink -f {link}/bin/nix-find 2>/dev/null || true").stdout.strip()
+    have = acer(
+        f"readlink -f .cache/pi-nix/{shlex.quote(f'find-{host}-{base[:12]}')}/bin/nix-find 2>/dev/null || true"
+    ).stdout.strip()
     if not have:
         have = target(wt, base, host=host).find
     out = acer(f"{shlex.quote(have)} {shlex.quote(kind)} {shlex.quote(query)}", check=False)
@@ -897,8 +954,9 @@ def chat(repo: str) -> int:
         (agent / name).write_text(Path(src).read_text())
     system = agent / "pi-nix-system.md"
     system.write_text(CHAT)
-    env = {k: v for k, v in os.environ.items() if k not in PROVIDER_KEYS}
+    env = {k: v for k, v in os.environ.items() if k in CHAT_ENV}
     env.update(
+        PI_NIX_PADDOCK_START=str(paddock_requests()),
         PI_CODING_AGENT_DIR=str(agent),
         PI_NIX_BASE=base,
         PI_NIX_STAMP=stamp,
@@ -907,21 +965,31 @@ def chat(repo: str) -> int:
         PI_TELEMETRY="0",
     )
     log(f"chat worktree {wt} on branch {branch}, base origin/main {base[:12]}; model homelab/local")
-    argv = ["pi", "--no-extensions", "-e", PI_EXTENSION, "--no-skills", "--no-prompt-templates"]
+    argv = ["pi", "--no-extensions", "-e", PI_EXTENSION, "--no-skills", "--no-prompt-templates", "--no-mcp"]
     argv += ["--append-system-prompt", str(system), "--model", "homelab/local", "--models", "homelab/local"]
     argv += ["--session-dir", str(STATE / "sessions")]
     rc = subprocess.run(argv + sys.argv[2:], cwd=wt, env=env, check=False).returncode
+    run(["git", "-C", repo, "update-ref", "-d", f"refs/pi-nix/{stamp}"], check=False)
     changed = run(["git", "-C", str(wt), "status", "--porcelain"]).stdout.strip()
     ahead = run(["git", "-C", str(wt), "rev-list", "--count", f"{base}..HEAD"]).stdout.strip()
     if not changed and ahead == "0":
         run(["git", "-C", repo, "worktree", "remove", "--force", str(wt)])
         run(["git", "-C", repo, "branch", "-D", branch])
-        run(["git", "-C", repo, "update-ref", "-d", f"refs/pi-nix/{stamp}"], check=False)
         shutil.rmtree(agent, ignore_errors=True)
         log("no change: the chat worktree and branch are removed")
     else:
         log(f"kept: {wt} (branch {branch}); remove it with: git -C {repo} worktree remove {wt}")
     return rc
+
+
+def oneshot_args(argv: list[str], repo: str) -> argparse.Namespace:
+    """`-p` with the request anywhere, before or after `--no-pr`."""
+    ap = argparse.ArgumentParser(prog="pi-nix", description=__doc__)
+    ap.add_argument("-p", "--print", action="store_true", required=True, help="run one request and exit")
+    ap.add_argument("request", help="one request about one host, in plain words")
+    ap.add_argument("--repo", default=repo)
+    ap.add_argument("--no-pr", action="store_true", help="run and gate, report the result, open no PR")
+    return ap.parse_args(argv)
 
 
 def main() -> int:
@@ -950,11 +1018,7 @@ def main() -> int:
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         log(f"error: {tail(str(e), 10)}")
         return 4
-    ap = argparse.ArgumentParser(prog="pi-nix", description=__doc__)
-    ap.add_argument("-p", "--print", dest="request", required=True, help="one request about one host, in plain words")
-    ap.add_argument("--repo", default=repo)
-    ap.add_argument("--no-pr", action="store_true", help="run and gate, report the result, open no PR")
-    a = ap.parse_args(argv)
+    a = oneshot_args(argv, repo)
     try:
         t = prepare(a.repo, a.request)
         log(f"lookups for {t.host}: {t.find}")

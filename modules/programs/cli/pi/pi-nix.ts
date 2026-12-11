@@ -4,7 +4,7 @@ import { Type } from "typebox";
 const self = process.env.PI_NIX_SELF ?? "pi-nix";
 const GATE_MS = 60 * 60 * 1000;
 
-function lastText(ctx: ExtensionContext, role: "user" | "assistant", needle = ""): string {
+function messageText(ctx: ExtensionContext, role: "user" | "assistant", needle = ""): string {
 	const entries = ctx.sessionManager.getEntries();
 	const order = role === "user" ? entries : [...entries].reverse();
 	for (const entry of order) {
@@ -20,6 +20,10 @@ function lastText(ctx: ExtensionContext, role: "user" | "assistant", needle = ""
 		if (text.includes(needle)) return text;
 	}
 	return "";
+}
+
+function firstRequest(ctx: ExtensionContext): string {
+	return messageText(ctx, "user");
 }
 
 function verifyOf(text: string): string {
@@ -59,7 +63,7 @@ export default function piNix(pi: ExtensionAPI) {
 			verify: Type.String({ description: "VERIFY clauses separated by ;" }),
 		}),
 		async execute(_id, params, _signal, _update, ctx) {
-			const text = await call(["gate", params.host, "--verify", params.verify, "--request", lastText(ctx, "user")], ctx);
+			const text = await call(["gate", params.host, `--verify=${params.verify}`, `--request=${firstRequest(ctx)}`], ctx);
 			return { content: [{ type: "text", text }], details: undefined };
 		},
 	});
@@ -73,9 +77,9 @@ export default function piNix(pi: ExtensionAPI) {
 					ctx.ui.notify(`usage: /${name} <host> [VERIFY: ...]`, "warning");
 					return;
 				}
-				const verify = rest.length ? rest.join(" ") : verifyOf(lastText(ctx, "assistant", "VERIFY:"));
+				const verify = rest.length ? rest.join(" ") : verifyOf(messageText(ctx, "assistant", "VERIFY:"));
 				ctx.ui.notify(`pi-nix ${name} ${host}: running on acer, this takes several minutes`, "info");
-				const text = await call([name, host, "--verify", verify, "--request", lastText(ctx, "user")], ctx);
+				const text = await call([name, host, `--verify=${verify}`, `--request=${firstRequest(ctx)}`], ctx);
 				await pi.sendMessage({ customType: `pi-nix-${name}`, content: `/${name} ${host}\n${text}`, display: true });
 			},
 		});
