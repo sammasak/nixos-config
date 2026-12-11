@@ -199,29 +199,31 @@ sources: [Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platf
 
 ## pi-nix: one module enable, from request to PR
 
-On lenovo (the `sam.fleet.deployer`; `modules/programs/cli/pi/pi-nix.py`, packaged by this module):
+On lenovo (the `sam.fleet.deployer`; `modules/programs/cli/pi/pi-nix.py`, packaged by this module, whose build runs
+`test_pi_nix.py`):
 
 ```bash
-pi-nix "enable <service> on <host>"     # prints the PR URL; exit 1 gate failed, 2 refused, 3 Paddock or slot down
+pi-nix "enable <service> on <host>"     # prints the PR URL; exit 1 gate failed, 2 refused, 3 Paddock or slot down, 4 tool error
 ```
 
-- Forced mode: Pi runs through `agent-run` on acer, whose guest has one provider, Paddock on asus; pi-nix refuses
-  when `paddock.service` is not active and fails a run whose `models` name anything else. The prompt is fixed: the
-  "smallest clean change" instruction, the facts pi-nix found, and `docs/nix-modules.md` inline. Pi starts from
-  origin/main's head.
-- Before Pi (on acer, at origin/main): the host must be a nixosConfiguration; the service resolves to the first
-  declared of `homelab.<s>.enable`, `sam.<s>.enable`, `services.<s>.enable` on that host, or to a module under
-  `modules/` that declares `options.homelab.<s>` or `options.sam.<s>` (then Pi imports it). Nothing found, or already
-  true, is refused before any model runs.
-- In the guest, every round: the diff stays in `hosts/<dir>/` plus at most one `modules/` file, no new files,
-  nixfmt and the statix/deadnix ratchet.
-- After the run (on acer): the host evaluates and one of those options is true where it was not (or a systemd unit of
-  that name appeared); the repo lints; `just parity` under the heavy lock moves that host only;
-  `just check-commit <sha> deploy-activate-<host>` where that check exists. One retry with the failing step's
-  output, then stop.
-- Pass: pi-nix commits the same tree on `pi-nix/<host>-<service>-<id>` with a `Why:` line, pushes it through the
-  normal hooks, and opens the PR as the owner. It never merges or deploys. Fail: no PR and no draft; Pi's own
-  `pool/<id>` branches already hold every attempt.
-- Limits: "enabled" means an option is true or a unit exists, not that the service works (verify-service does that
-  after a deploy); a service whose option has another name (`homelab.llmGateway.asus`) must be asked by that path;
-  Home Manager `programs.<x>` options are not resolved.
+- Forced mode: Pi runs through `agent-run` on acer, whose guest has one provider, Paddock on asus. Before each
+  attempt pi-nix reads acer's gateway `/status` (the asus-paddock entry must be ready) and, through acer, the model
+  Paddock serves (it must be Qwen 4); otherwise it exits 3 and names the power window from `sam.fleet`. It never
+  contacts asus itself. A run whose `models` name anything else fails. The prompt is fixed: the "smallest clean
+  change" instruction, the facts pi-nix found, and `docs/nix-modules.md` inline. Pi starts from origin/main's head.
+- Before Pi (on acer, at origin/main): the host must be a nixosConfiguration; the target is the first of
+  `homelab.<s>.enable`, `sam.<s>.enable`, `services.<s>.enable` declared on that host, with the repo file that declares
+  it, or else a module under `modules/` that declares `options.homelab.<s>` or `options.sam.<s>` (Pi imports it).
+  Nothing found, or the target already true, is refused before any model runs.
+- Scope, in the guest every round and on lenovo after: only modified `.nix` files under `hosts/<dir>/`, plus the
+  target's declaring module; no added, deleted or renamed file. In the guest also nixfmt and the statix/deadnix ratchet.
+- After the run (on acer): the host evaluates with the target path true; the repo lints; `just parity` under the heavy
+  lock moves that host only; `just check-commit <sha> deploy-activate-<host>` where that check exists. One retry
+  with the failing step's output, then stop.
+- Pass: pi-nix commits exactly Pi's gated tree (`git read-tree`) on `pi-nix/<host>-<service>-<id>` with a `Why:`
+  line, refuses to push unless the commit's tree equals the gated tree, pushes through the normal hooks, reruns
+  check-commit on that head and opens the PR as the owner, as a draft when that check fails. It never merges or
+  deploys. Fail: no PR and no draft; Pi's own `pool/<id>` branches already hold every attempt.
+- Limits: "enabled" means the option is true in the evaluated host, not that the service works (verify-service does
+  that after a deploy); a service whose option has another name (`homelab.llmGateway.asus`) must be asked by that
+  path; Home Manager `programs.<x>` options are not resolved.

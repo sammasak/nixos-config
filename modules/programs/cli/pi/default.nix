@@ -90,7 +90,26 @@ let
   '';
 
   piOffload = pkgs.piOffload.override { lokiUrl = osConfig.sam.fleet.listeners.loki.url; };
-  piNix = pkgs.writers.writePython3Bin "pi-nix" { doCheck = false; } (builtins.readFile ./pi-nix.py);
+  paddock = osConfig.sam.fleet.listeners.paddock-asus;
+  piNixBin = pkgs.writers.writePython3Bin "pi-nix" { doCheck = false; } (
+    builtins.replaceStrings
+      [ "@gatewayAdmin@" "@paddock@" "@paddockWindow@" ]
+      [
+        gatewayAdminUrl
+        paddock.url
+        "wake ${osConfig.sam.fleet.hosts.${paddock.host}.power.wake}, off ${
+          osConfig.sam.fleet.hosts.${paddock.host}.power.off
+        }"
+      ]
+      (builtins.readFile ./pi-nix.py)
+  );
+  piNix = pkgs.runCommand "pi-nix" { } ''
+    cp ${./pi-nix.py} pi-nix.py
+    cp ${./test_pi_nix.py} test_pi_nix.py
+    ${lib.getExe pkgs.python3} test_pi_nix.py
+    mkdir -p $out/bin
+    ln -s ${lib.getExe piNixBin} $out/bin/pi-nix
+  '';
 in
 {
   config = {
