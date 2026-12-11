@@ -27,6 +27,6 @@ tier = 3
 cost_class = "free"
 enabled = true
 # homelab.paddock.contextLength on asus
-context_window = 32768
+context_window = 65536
 tool_capable = true
 notes = "tool calls by Paddock's qwen4 template, finish_reason tool_calls on asus; Pi tool loop gated by the #620 canary through the gateway (#807)"

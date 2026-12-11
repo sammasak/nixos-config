@@ -21,11 +21,11 @@
     {
       id = "local";
       name = "homelab local";
-      # Paddock's Qwen4-35B-A3B on asus (32768), as measured with Pi (sammasak/paddock asus/ssd-expert-backing, "Pi on
+      # Paddock's Qwen4-35B-A3B on asus (65536), as measured with Pi (sammasak/paddock asus/ssd-expert-backing, "Pi on
       # the pinned serve"): thinking spent most of the output and broke a compaction summary, and a longer cap only
       # lets the model deliberate. The gateway sends a self-hosted model only 3/4 of its window, as characters / 4
       # (router.rs can_take): Pi compacts below that, modules/programs/cli/pi/settings.nix; slots skip the gateway.
-      contextWindow = 32768;
+      contextWindow = 65536;
       maxTokens = 4096;
       reasoning = false;
       samplingParams.chat_template_kwargs.enable_thinking = false;
