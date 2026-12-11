@@ -8,6 +8,7 @@ import http.server
 import re
 import socket
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -150,6 +151,8 @@ def site_wrong(site, upstream, cases, to="http://127.0.0.1:1"):
 PUSH = r"""
 let
   flake = builtins.getFlake (toString %(root)s);
+  lib = flake.inputs.nixpkgs.lib;
+  pkgs = flake.nixosConfigurations.acer-swift.pkgs;
   acer = flake.nixosConfigurations.acer-swift.config;
   sc = acer.systemd.services.exec-pool-push-filter.serviceConfig;
   split = flake.inputs.nixpkgs.lib.splitString " " sc.ExecStart;
@@ -175,6 +178,17 @@ in {
     allowed = acer.nix.settings.allowed-users;
     memory = acer.systemd.slices.environments-agents.sliceConfig.MemoryMax;
     runtime = c.config.systemd.services.agent.serviceConfig.RuntimeMaxSec;
+    unit = let s = c.config.systemd.services.agent.serviceConfig; post = lib.toList s.ExecStopPost; in {
+      inherit (s) ExecStopPost TimeoutStopSec EnvironmentFile User WorkingDirectory;
+      group = c.config.users.users.${s.User}.group;
+      stop = if post == [ ] then "" else builtins.readFile (lib.removePrefix "+" (builtins.head post));
+      bins = {
+        git = "${pkgs.git}/bin/git";
+        timeout = "${pkgs.coreutils}/bin/timeout";
+        setpriv = "${pkgs.util-linux}/bin/setpriv";
+        systemctl = "${c.config.systemd.package}/bin/systemctl";
+      };
+    };
   };
 }
 """
@@ -244,6 +258,134 @@ def check_agent1(a):
     check(a.get("ephemeral") is True, f"acer's agent1 container has an ephemeral root ({a.get('ephemeral')})")
     check(a.get("runtime") == "2h" and a.get("Slice") == "environments-agents.slice" and a.get("memory") == "6G",
           f"acer's agent runs at most 2 h, in the agents slice capped at 6G ({a.get('runtime')}, {a.get('Slice')}, {a.get('memory')})")
+    check_agent_stop(a.get("unit", {}))
+
+
+FAKE = r"""import itertools, json, os, sys
+name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+log = os.environ["FAKE_LOG"]
+with open(log, "a") as f:
+    f.write(json.dumps([name, *args]) + "\n")
+if name == "git" and args[2] == "push":
+    with open(log) as f:
+        pushes = sum(e[0] == "git" and e[3] == "push" for e in map(json.loads, f))
+    sys.exit(pushes <= int(os.environ.get("FAKE_PUSH_FAILS", "0")))
+if name == "git":
+    sys.exit(int(os.environ.get({"diff": "FAKE_DIRTY", "commit": "FAKE_COMMIT_FAIL"}.get(args[2], "-"), "0")))
+if name == "timeout":
+    os.execv(args[1], args[1:])
+if name == "setpriv":
+    rest = list(itertools.dropwhile(lambda a: a.startswith("--"), args))
+    os.execv(rest[0], rest)
+"""
+STORE_TOOL = re.compile(r"/nix/store/[^\s/]+/bin/(?:systemctl|setpriv|git)(?![\w.-])|/nix/store/[^\s/]+-agent-park(?![\w.-])")
+PUSH_ARGS = ["push", "origin", "HEAD:refs/heads/pool/t-9"]
+ALWAYS = str(10 ** 9)
+
+
+def agent_script(u, which, git_dir=True, **env):
+    b, work, stop = u.get("bins", {}), u.get("WorkingDirectory", "").removeprefix("-"), u.get("stop", "")
+    park = re.search(r"/nix/store/[^\s/]+-agent-park(?![\w.-])", stop)
+    if not (work and park and all(b.get(k) for k in ("git", "timeout", "setpriv", "systemctl"))):
+        return None, f"not run: no work tree, park path or tool path ({work}, {park}, {b})", []
+    with tempfile.TemporaryDirectory() as t:
+        fakes = pathlib.Path(t, "bin")
+        fakes.mkdir()
+        for n in ("git", "timeout", "setpriv", "systemctl", "sleep"):
+            (fakes / n).write_text(f"#!{sys.executable}\n{FAKE}")
+            (fakes / n).chmod(0o755)
+        tree = pathlib.Path(t, "work")
+        (tree / ".git" if git_dir else tree).mkdir(parents=True)
+        texts = {"park": pathlib.Path(park.group(0)).read_text(), "stop": stop}
+        subs = {"park": {b["git"]: f"{fakes}/git", b["timeout"]: f"{fakes}/timeout", work: str(tree)},
+                "stop": {park.group(0): f"{t}/park", b["setpriv"]: f"{fakes}/setpriv", b["systemctl"]: f"{fakes}/systemctl", work: str(tree)}}
+        shells = {}
+        for k, text in texts.items():
+            for old, new in subs[k].items():
+                text = text.replace(old, new)
+            shell = shells[k] = text.split("\n", 1)[0].removeprefix("#!")
+            left = [m.group(0) for m in STORE_TOOL.finditer(text)]
+            if left or not re.fullmatch(r"/nix/store/[^\s/]+/bin/bash", shell):
+                return None, f"not run: the {k} copy still holds {left} or its shell is {shell}", []
+            pathlib.Path(t, k).write_text(text)
+            pathlib.Path(t, k).chmod(0o755)
+        log = pathlib.Path(t, "log")
+        proc = subprocess.Popen([shells[which], f"{t}/{which}"],
+                                env={"PATH": f"{fakes}:{os.environ['PATH']}", "FAKE_LOG": str(log), "ID": "t-9", **env},
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            err = proc.communicate(timeout=30)[1]
+            rc = proc.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            rc, err = None, "timed out after 30 s: " + proc.communicate()[1][-300:]
+        return rc, err, [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+
+
+def pushes(log):
+    return [e[3:] for e in log if e[0] == "git" and e[3] == "push"]
+
+
+def timed(log):
+    return [e[1] for e in log if e[0] == "timeout" and e[5:] == PUSH_ARGS]
+
+
+def systemctl(log):
+    return [e[1:] for e in log if e[0] == "systemctl"]
+
+
+def span_seconds(span):
+    units = {"": 1, "s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600}
+    parts = re.findall(r"(\d+)\s*([a-z]*)", str(span))
+    return sum(int(n) * units[u] for n, u in parts) if parts and all(u in units for _, u in parts) else None
+
+
+def check_agent_stop(u):
+    post = u.get("ExecStopPost")
+    check(isinstance(post, list) and len(post) == 1 and post[0].startswith("+"),
+          f"acer's agent unit has exactly one ExecStopPost entry and it runs privileged with +, so no failing entry before it skips the push ({post})")
+    check(u.get("EnvironmentFile") == "/task/spec.env", f"acer's agent unit reads ID from /task/spec.env ({u.get('EnvironmentFile')})")
+
+    rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS="2")
+    check(rc == 0 and pushes(log) == [PUSH_ARGS] * 3 and timed(log) == ["100"] * 3 and [e for e in log if e[0] == "sleep"] == [["sleep", "10"]] * 2
+          and "fail" not in err.lower(),
+          f"park, its push failing twice, pushes pool/t-9 three times, each under timeout 100, pausing 10 s twice, and exits 0 quietly (exit {rc}, {len(pushes(log))} pushes, timeouts {timed(log)}, sleeps {[e for e in log if e[0] == 'sleep']}, stderr {err.strip()[-200:]!r})")
+
+    rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS=ALWAYS)
+    sleeps = [e for e in log if e[0] == "sleep"]
+    check(rc not in (0, None) and pushes(log) == [PUSH_ARGS] * 5 and len(sleeps) == 4
+          and any("pool/t-9" in l and "fail" in l for l in err.splitlines()),
+          f"park, its push always failing, pushes five times with four pauses, exits non-zero and names pool/t-9 as failed on stderr (exit {rc}, {len(pushes(log))} pushes, {len(sleeps)} sleeps, stderr {err.strip()[-200:]!r})")
+    limits = [int(x) for x in timed(log) if x.isdigit()]
+    worst = len(pushes(log)) * max(limits) + sum(int(e[1]) for e in sleeps if len(e) > 1 and e[1].isdigit()) if limits and rc is not None else None
+    stop_sec = span_seconds(u.get("TimeoutStopSec"))
+    check(worst is not None and stop_sec is not None and worst < stop_sec,
+          f"TimeoutStopSec covers park's worst case as run, attempts times the per-attempt timeout plus the pauses ({worst} s < {stop_sec} s from {u.get('TimeoutStopSec')!r})")
+
+    rc, err, log = agent_script(u, "park", FAKE_DIRTY="0")
+    check(rc == 0 and not any(e[0] == "git" and e[3] == "commit" for e in log) and pushes(log) == [PUSH_ARGS],
+          f"park with a clean index commits nothing and still pushes (exit {rc}, {[e[3] for e in log if e[0] == 'git']})")
+    rc, err, log = agent_script(u, "park", FAKE_DIRTY="1", FAKE_PUSH_FAILS="2")
+    order = [e[3] for e in log if e[0] == "git" and e[3] in ("commit", "push")]
+    check(rc == 0 and order == ["commit", "push", "push", "push"],
+          f"park with a dirty index commits once, before the first push, not once per attempt (exit {rc}, {order})")
+    rc, err, log = agent_script(u, "park", FAKE_DIRTY="1", FAKE_COMMIT_FAIL="1")
+    check(rc not in (0, None) and not pushes(log), f"park whose commit fails exits non-zero and pushes nothing (exit {rc}, {len(pushes(log))} pushes)")
+
+    rc, err, log = agent_script(u, "stop", git_dir=False, SERVICE_RESULT="success")
+    check(rc == 0 and log == [["systemctl", "poweroff", "--no-block"]],
+          f"stop with no .git in the work tree powers off at once and runs no park ({rc}, {log[:4]})")
+    rc, err, log = agent_script(u, "stop", SERVICE_RESULT="success")
+    priv = [e for e in log if e[0] == "setpriv"]
+    check(rc == 0 and systemctl(log) == [["poweroff", "--no-block"]] and pushes(log) == [PUSH_ARGS] and len(priv) == 1 and log.index(priv[0]) == 0
+          and f"--reuid={u.get('User')}" in priv[0] and f"--regid={u.get('group')}" in priv[0],
+          f"stop after a successful run pushes through setpriv as {u.get('User')}:{u.get('group')} and powers off, with no systemctl exit (exit {rc}, systemctl {systemctl(log)}, setpriv {priv[:1]})")
+    rc, err, log = agent_script(u, "stop", SERVICE_RESULT="timeout")
+    check(rc not in (0, None) and systemctl(log) == [["exit", "1", "--no-block"]] and pushes(log) == [PUSH_ARGS],
+          f"stop after a run that timed out still pushes, then exits the container with 1 and fails, without powering off (exit {rc}, systemctl {systemctl(log)})")
+    rc, err, log = agent_script(u, "stop", SERVICE_RESULT="success", FAKE_PUSH_FAILS=ALWAYS)
+    check(rc not in (0, None) and systemctl(log) == [["exit", "1", "--no-block"]] and len(pushes(log)) == 5,
+          f"stop whose park cannot push exits the container with 1 and fails, without powering off (exit {rc}, systemctl {systemctl(log)}, {len(pushes(log))} pushes)")
 
 
 def filtered_slot(what, site, upstream_re):
