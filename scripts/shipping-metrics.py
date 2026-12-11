@@ -432,7 +432,7 @@ def gates(loki, out, want):
         mine = [r for _, r in runs if r["@host"] == host]
         out.add("shipping_gate_runs_counted", len(mine), host=host)
         out.add("shipping_gate_fail_ratio", sum(id(r) in failed for r in mine) / len(mine), host=host)
-        secs = [float(r["seconds"]) for r in mine if r.get("seconds", "").isdigit()]
+        secs = [float(r["seconds"]) for r in mine if r.get("seconds", "").isascii() and r.get("seconds", "").isdigit()]
         for q in (0.5, 0.9):
             if secs:
                 out.add("shipping_gate_seconds", quantile(secs, q), host=host, quantile=str(q))
@@ -570,7 +570,7 @@ def gate_runs(f, gate_recs, step_fails):
         return bool(r.get("sha")) and any(s.startswith(r["sha"]) for s in f["shas"])
 
     def secs(r):
-        return int(r["seconds"]) if r.get("seconds", "").isdigit() else None
+        return int(r["seconds"]) if r.get("seconds", "").isascii() and r.get("seconds", "").isdigit() else None
     runs = []
     for t, r in gate_recs:
         if not mine(r):
