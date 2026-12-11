@@ -26,9 +26,10 @@ PADDOCK_PROVIDER = "asus-paddock/"
 MODEL = "Qwen4"
 MAX_REQUEST = 500
 ALLOWED_ROOTS = ("modules/",)
-FORBIDDEN = ("modules/programs/cli/pi/",)
+FORBIDDEN = ("modules/programs/cli/pi/", "modules/core/checks.nix")
+TRIPWIRE = re.compile(r"assertion|assert |sam\.checks|factsCheck|failedAssertions")
+NEGATION = re.compile(r"\b(no|not|without|never|nor)\b|n't\b", re.IGNORECASE)
 TEST_NAME = re.compile(r"(^|/)(tests?/|test[-_]|check[-_])|[-_](test|check)s?\.nix$")
-REFACTOR = re.compile(r"\brefactor", re.IGNORECASE)
 LINTS = "nixos:lint-nix-ratchet nixos:lint-glue-ratchet nixos:fmt-check nixos:lint-comments nixos:lint-pointers"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 ATTRIBUTION = "🤖 Generated with Pi on the local Paddock model, through pi-nix"
@@ -42,7 +43,9 @@ LIMIT_NOTE = (
     "The gate proves the VERIFY clauses hold and, when the host changed, that they did not hold before; it cannot "
     "judge whether they are the right test of the request. Read the request against the diff. An option clause reads "
     "the evaluated config by attribute path; a package clause checks that the package's derivation is in the build "
-    "closure of the host's toplevel derivation (build inputs included), not that it is installed at runtime."
+    "closure of the host's toplevel derivation (build inputs included), not that it is installed at runtime. "
+    "Assertions and checks are guarded by count, drvPath and a text tripwire; a change to a value an assertion reads "
+    "can still weaken it unseen."
 )
 
 SYSTEM = """You are the nixos-config Nix expert. Understand the request, look up what you need, plan the smallest
@@ -207,8 +210,9 @@ def outcome(moved: bool, refactor: bool) -> str:
     return "ready" if moved else "draft"
 
 
-def guards(base: dict, head: dict) -> list[str]:
-    """Per host, assertions counted and sam.checks named at base; any drop at head is a finding."""
+def guards(base: dict, head: dict, target: str) -> list[str]:
+    """Per host: fewer assertions, a sam.checks entry gone or with another drvPath, or a new entry outside the target
+    host is a finding. pi-nix may not touch checks; enabling a module may add one to the target."""
     out = []
     for host, b in sorted(base.items()):
         h = head.get(host)
@@ -217,10 +221,36 @@ def guards(base: dict, head: dict) -> list[str]:
             continue
         if h["assertions"] < b["assertions"]:
             out.append(f"{host}: assertions {b['assertions']} -> {h['assertions']}")
-        lost = sorted(set(b["checks"]) - set(h["checks"]))
-        if lost:
-            out.append(f"{host}: sam.checks lost {', '.join(lost)}")
+        for name, drv in sorted(b["checks"].items()):
+            if name not in h["checks"]:
+                out.append(f"{host}: sam.checks.{name} gone")
+            elif h["checks"][name] != drv:
+                out.append(f"{host}: sam.checks.{name} changed")
+        added = sorted(set(h["checks"]) - set(b["checks"]))
+        if added and host != target:
+            out.append(f"{host}: sam.checks added {', '.join(added)}")
     return out
+
+
+def tripwire(diff: str) -> list[str]:
+    """Added or removed lines that touch assertions or checks, as `path: line`."""
+    hits, path = [], ""
+    for line in diff.splitlines():
+        if line.startswith(("+++ ", "--- ")):
+            path = line[6:] if line[4:6] in ("a/", "b/") else path
+            continue
+        if line[:1] in "+-" and TRIPWIRE.search(line):
+            hits.append(f"{path}: {line[:100]}")
+    return hits
+
+
+def wants_refactor(request: str) -> bool:
+    """The request asks for a refactor: the word, without a negation in the three words before it."""
+    for m in re.finditer(r"\brefactor", request, re.IGNORECASE):
+        before = " ".join(request[: m.start()].split()[-3:])
+        if not NEGATION.search(before):
+            return True
+    return False
 
 
 def fence(text: str) -> str:
@@ -244,7 +274,7 @@ def judge(clauses: list[Clause], base: list[bool], head: list[bool], moved: bool
     if failed:
         return False, f"does not hold with the change: {'; '.join(failed)}"
     if not moved:
-        return True, "all hold; the host's configuration is unchanged (a refactor)"
+        return True, "all hold; the host's build is unchanged"
     stale = [str(c) for c, b in zip(clauses, base) if b and c.kind != "absent"]
     if stale:
         return False, f"already held without the change, so it proves nothing: {'; '.join(stale)}"
@@ -318,7 +348,7 @@ in {{ drvPath = c.config.system.build.toplevel.drvPath; probes = map probe [ {it
 def guarded(wt: str) -> dict:
     expr = (
         "cs: builtins.mapAttrs (_: c: { assertions = builtins.length c.config.assertions; "
-        "checks = builtins.attrNames (c.config.sam.checks or { }); }) cs"
+        "checks = builtins.mapAttrs (_: d: d.drvPath) (c.config.sam.checks or { }); }) cs"
     )
     return json.loads(
         acer(f"cd {shlex.quote(wt)} && nix eval --json .#nixosConfigurations --apply {shlex.quote(expr)}").stdout
@@ -512,9 +542,14 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
         g.declined = why == "the diff is empty" and not clauses
         return fail("scope", why)
     g.rows.append(("scope", why))
-    found = secrets(run(["git", "-C", repo, "diff", "--no-ext-diff", t.base, g.head]).stdout)
+    diff = run(["git", "-C", repo, "diff", "--no-ext-diff", t.base, g.head]).stdout
+    found = secrets(diff)
     if found:
         return fail("no secrets", f"{len(found)} added line(s) look like a key or token")
+    touched = tripwire(diff)
+    if touched:
+        return fail("assertions and checks untouched", "; ".join(touched[:5]))
+    g.rows.append(("no secrets; assertions and checks untouched", "ok"))
     if not clauses:
         return fail("VERIFY", f"Pi stated no VERIFY clause; its reply: {summary[:300]}")
     wt = worktree(f"pool/{run_id}", g.head)
@@ -538,13 +573,13 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
     bwt = worktree("main", t.base)
     try:
         _, before = evaluate(bwt, t.host, clauses)
-        lost = guards(guarded(bwt), after)
+        lost = guards(guarded(bwt), after, t.host)
     finally:
         drop(bwt)
     if lost:
         return fail("assertions and sam.checks kept", "; ".join(lost))
     g.rows.append(("assertions and sam.checks kept, every host", "no drop"))
-    g.outcome = outcome(moved, bool(REFACTOR.search(request)))
+    g.outcome = outcome(moved, wants_refactor(request))
     if g.outcome == "fail":
         return fail("refactor", f"the request asks for a refactor, but {t.host}'s configuration changed")
     ok, why = judge(clauses, before, held, moved)

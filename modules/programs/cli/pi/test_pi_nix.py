@@ -119,14 +119,42 @@ check(pi_nix.outcome(True, False) == "ready", "host changed: ready")
 check(pi_nix.outcome(False, False) == "draft", "nothing changed, no refactor asked: draft")
 check(pi_nix.outcome(False, True) == "ready", "refactor, host unchanged: ready")
 check(pi_nix.outcome(True, True) == "fail", "refactor that moved the host: fail")
-check(bool(pi_nix.REFACTOR.search("Refactor: drop the unused import on asus")), "refactor asked")
+check(pi_nix.wants_refactor("Refactor: drop the unused import on asus"), "refactor asked")
+check(not pi_nix.wants_refactor("enable adguard on black-pi, no refactor"), "no refactor")
+check(not pi_nix.wants_refactor("do not refactor anything, install ripgrep on acer"), "do not refactor")
+check(not pi_nix.wants_refactor("install ripgrep on acer"), "no mention")
 
-G = {"assertions": 10, "checks": ["a", "b"]}
-check(pi_nix.guards({"lenovo": G}, {"lenovo": G}) == [], "guards kept")
-check(pi_nix.guards({"lenovo": G}, {"lenovo": {"assertions": 11, "checks": ["a", "b", "c"]}}) == [], "guards grew")
-check(pi_nix.guards({"lenovo": G}, {"lenovo": {"assertions": 9, "checks": ["a", "b"]}}) != [], "an assertion dropped")
-check(pi_nix.guards({"lenovo": G}, {"lenovo": {"assertions": 10, "checks": ["a"]}}) != [], "a sam.check dropped")
-check(pi_nix.guards({"lenovo": G}, {}) != [], "a host gone")
+G = {"assertions": 10, "checks": {"a": "/nix/store/a.drv", "b": "/nix/store/b.drv"}}
+
+
+def head(assertions: int = 10, **checks: str) -> dict:
+    return {"assertions": assertions, "checks": checks or G["checks"]}
+
+
+check(pi_nix.guards({"lenovo": G}, {"lenovo": G}, "lenovo") == [], "guards kept")
+check(pi_nix.guards({"lenovo": G}, {"lenovo": head(11)}, "lenovo") == [], "an assertion added")
+check(pi_nix.guards({"lenovo": G}, {"lenovo": head(9)}, "lenovo") != [], "an assertion dropped")
+check(pi_nix.guards({"lenovo": G}, {"lenovo": head(a="/nix/store/a.drv")}, "lenovo") != [], "a sam.check gone")
+weak = head(a="/nix/store/a.drv", b="/nix/store/weak.drv")
+check(pi_nix.guards({"acer-swift": G}, {"acer-swift": weak}, "lenovo") != [], "a check weakened on another host")
+check(pi_nix.guards({"lenovo": G}, {"lenovo": weak}, "lenovo") != [], "a check weakened on the target")
+more = head(a="/nix/store/a.drv", b="/nix/store/b.drv", c="/nix/store/c.drv")
+check(pi_nix.guards({"lenovo": G}, {"lenovo": more}, "lenovo") == [], "a check added on the target")
+check(pi_nix.guards({"acer-swift": G}, {"acer-swift": more}, "lenovo") != [], "a check added elsewhere")
+check(pi_nix.guards({"lenovo": G}, {}, "lenovo") != [], "a host gone")
+
+check(not scope([raw("M", "modules/core/checks.nix")]), "the checks plumbing")
+D = "diff --git a/modules/x.nix b/modules/x.nix\n--- a/modules/x.nix\n+++ b/modules/x.nix\n"
+for line in (
+    "-    assertions = [ ];",
+    "+  sam.checks.x = null;",
+    "-  sam.checks = lib.mkForce { };",
+    "+ assert false;",
+    "-    factsCheck pkgs",
+    "+  failedAssertions = [ ];",
+):
+    check(pi_nix.tripwire(D + line) != [], f"tripwire: {line}")
+check(pi_nix.tripwire(D + "+  services.fwupd.enable = true;\n   assertions = [ ];") == [], "tripwire: context lines")
 
 f = pi_nix.fence("Fixes #12, closes #3 for @owner ```x```")
 check("#12" not in f and "#3" not in f and "@" not in f and f.count("```") == 2, "fenced model text")

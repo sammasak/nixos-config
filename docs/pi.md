@@ -225,23 +225,27 @@ The model understands and solves; pi-nix only verifies.
 - The gate, on acer, trusting nothing Pi says:
   - only the local model ran;
   - scope: only added or modified regular `.nix` files under `hosts/<dir>/` and `modules/`, never
-    `modules/programs/cli/pi/`, no deletion, rename, symlink, test or check file; no added line looks like a key or token;
+    `modules/programs/cli/pi/` or `modules/core/checks.nix`, no deletion, rename, symlink, test or check file; no added
+    line looks like a key or token; no added or removed line mentions `assertion`, `assert `, `sam.checks`,
+    `factsCheck` or `failedAssertions`;
   - the host evaluates and every VERIFY clause holds: an option clause reads the evaluated config by attribute path
     (quoted names such as `systemd.services."foo".enable` work; `absent` means the path is missing), compared as typed
     JSON (`true` is not `1`); a package clause checks that its derivation is in the build closure of the host's
     toplevel derivation (build inputs included), not that it is installed at runtime;
   - the repo lints; `just parity` under the heavy lock moves no other host;
-  - on every host, `length config.assertions` and the names of `config.sam.checks` do not drop from base to head
-    (parity cannot see a deleted assertion);
+  - on every host, `length config.assertions` does not drop and every `config.sam.checks` entry keeps its drvPath
+    (parity cannot see a deleted assertion or a weakened check); a new check may appear on the target host only;
   - when the host moved, no clause but `absent` already held at base and one is new;
   - `just check-commit <sha> deploy-activate-<host>` where that check exists.
   One retry with the failing step's output. Pi changing nothing and stating no VERIFY is a decline: no retry.
 - No configuration change: when the host's build is identical to base, the PR is a draft titled `<host>: no
-  configuration change`, unless the request says "refactor"; a refactor request must leave the build identical.
+  configuration change`, unless the request asks for a refactor (the word, not negated); a refactor request must leave
+  the build identical.
 - Evaluations keep import-from-derivation on: the desktop hosts' stylix base16 scheme needs it.
 - Pass: pi-nix commits exactly Pi's gated tree, refuses to push a different tree, pushes through the normal hooks,
   reruns check-commit on that head and opens the PR as the owner (a draft when that check fails). It never merges or
   deploys. Fail: no PR; Pi's `pool/<id>` branches hold every attempt.
 - Limit: the gate proves the VERIFY clauses hold and, when the host changed, that they did not hold before; it cannot
   judge whether they are the right test of the request. Each PR body says so; read the request against the diff.
-  "Holds" is evaluation, not a running service (verify-service does that after a deploy).
+  "Holds" is evaluation, not a running service (verify-service does that after a deploy). A change to a value an
+  assertion reads can still weaken that assertion unseen.
