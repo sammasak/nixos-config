@@ -1,1 +1,1 @@
-modules/programs/cli/herdr/alert_triage.py	python	326	docs/adr/0094-alert-triage-forwarding.md	retire when the triage is dropped or its logic moves into a typed tool
+modules/programs/cli/herdr/alert_triage.py	python	343	docs/adr/0094-alert-triage-forwarding.md	retire when the triage is dropped or its logic moves into a typed tool
