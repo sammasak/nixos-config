@@ -23,10 +23,10 @@ A slot's `POST /repos/<owner>/<repo>/issues`, `PATCH .../issues/<n>` and `POST .
 `assignees` come here too: passed on only when no label the body names is one that authorizes the coordinator
 (AUTHORIZING: an owner-approved task or deploy, nixos-config#1224), its labels read only as GitHub's documented shapes
 and printable ASCII names, anything else refused. Every agent writes to GitHub as the owner's one account, so a label
-is all that tells the owner's decision apart. A comment, an assignment, and any issue edit, whatever it sets (GitHub's
-issues API edits, closes and reopens a pull request by its number too), read the number the same way, within the same
-limit, and are passed on when it is an issue, or a pull request the edit above would pass; an opening and a label
-addition are not read.
+is all that tells the owner's decision apart. A comment, an assignment, a label addition and any issue edit, whatever it
+sets (GitHub's issues API edits, labels, closes and reopens a pull request by its number too), read the number the same
+way, within the same limit, and are passed on when it is an issue, or a pull request the edit above would pass; only an
+opening is not read.
 
 GitHub's own answer is passed back as it comes, so the client sees whether the push landed. A broken upstream is a 502
 and nothing is tried again: the push may or may not have landed, and only the client (the park checks with ls-remote)
@@ -307,8 +307,8 @@ def label_names(labels: object) -> list[str]:
 
 def check_issue(body: bytes, method: str, path: re.Match[str]) -> bool:
     """Refused unless it is an issue's creation, edit or label addition naming no authorizing label, or a comment or
-    assignment; whether the issue is read first: a comment, an assignment, or any edit, whatever it sets, the issues
-    API editing a pull request by its number too."""
+    assignment; whether the issue is read first: every write to an existing number, a comment, an assignment, a label
+    addition or any edit, whatever it sets, the issues API writing to a pull request by its number too."""
     sub = None if path["number"] is None else (path["sub"] or "").lower()
     if (method, sub) not in (("POST", None), ("PATCH", ""), ("POST", "labels"), ("POST", "comments"),
                              ("POST", "assignees")):
@@ -325,7 +325,7 @@ def check_issue(body: bytes, method: str, path: re.Match[str]) -> bool:
     held = sorted({n for n in names if n.strip().casefold() in AUTHORIZING})
     if held:
         raise Refused(f"label {', '.join(held)}: only the owner applies {' and '.join(sorted(AUTHORIZING))}")
-    return sub in ("comments", "assignees") or method == "PATCH"
+    return sub is not None
 
 
 def tokens(query: str) -> list[tuple[str, str]]:
