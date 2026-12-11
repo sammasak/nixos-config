@@ -637,10 +637,13 @@ def previous_success(path):
     except OSError:
         return {}
     found = {}
-    for m in re.finditer(r"^agent_nav_collector_success_timestamp_seconds\{([^}]*)\} (\S+)$", text, re.M):
-        labels = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
-        if "section" in labels:
-            found[labels["section"], labels.get("worker", "")] = float(m.group(2))
+    try:
+        for m in re.finditer(r"^agent_nav_collector_success_timestamp_seconds\{([^}]*)\} (\S+)$", text, re.M):
+            labels = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
+            if "section" in labels:
+                found[labels["section"], labels.get("worker", "")] = float(m.group(2))
+    except ValueError:
+        return {}
     return found
 
 

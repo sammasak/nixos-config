@@ -681,7 +681,10 @@ def previous_success(path):
         text = open(path).read()
     except OSError:
         return {}
-    return {m.group(1): float(m.group(2)) for m in re.finditer(r'shipping_collector_success_timestamp_seconds\{section="([^"]+)"\} (\S+)', text)}
+    try:
+        return {m.group(1): float(m.group(2)) for m in re.finditer(r'shipping_collector_success_timestamp_seconds\{section="([^"]+)"\} (\S+)', text)}
+    except ValueError:
+        return {}
 
 
 def token():
