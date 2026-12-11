@@ -105,6 +105,7 @@ in
             token=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
             hash=$(echo seeded-password | mkpasswd -s -m bcrypt -R 10)
             e=$(<"$template"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
+            e=''${e//"${ph."ntfy/owner_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/owner_token"}"/tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)}
             printf '%s\n' "$e" >$out/ntfy.env
           '';
     in
