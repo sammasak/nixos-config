@@ -1,9 +1,9 @@
 """llm-bench: the local-inference scorecard of nixos-config#493.
 
-capacity    N = 1, 2, ... concurrent Pi-shaped streamed turns against an OpenAI-compatible base (Ollama's /v1 direct, or
-            the gateway with the Pi project key); the agent capacity is the largest N inside every capacity threshold
-import-msi  the archived MSI evidence (homelab-gitops colibri-msi results), read and normalised, never edited
-mock        the capacity run against a built-in deterministic fake Ollama, so the gate runs without hardware
+capacity    N = 1, 2, ... concurrent Pi-shaped streamed turns against an OpenAI-compatible base (Paddock's /v1 direct,
+            its runtime bounds read before and after, or the gateway with the Pi project key); the agent capacity is the
+            largest N inside every capacity threshold
+mock        the capacity run against a built-in deterministic fake Paddock, so the gate runs without hardware
 table       the model-fit table (CSV) of result files
 
 Every value carries its source: provider_reported (the server's usage counts), client_measured, nvidia_smi, estimated or
@@ -81,20 +81,6 @@ def request(url, body=None, headers=None, timeout=600):
 def get_json(url, timeout=30, headers=None):
     with request(url, headers=headers, timeout=timeout) as r:
         return json.load(r)
-
-
-def loaded(base, model):
-    return next((m for m in get_json(f"{base}/api/ps").get("models", []) if model in (m.get("name"), m.get("model"))), None)
-
-
-def model_identity(base, model):
-    tags = get_json(f"{base}/api/tags").get("models", [])
-    m = next((t for t in tags if t.get("name") == model or t.get("model") == model), None)
-    if m is None:
-        return None
-    return {"digest": m.get("digest"), "quant": (m.get("details") or {}).get("quantization_level"),
-            "parameter_size": (m.get("details") or {}).get("parameter_size"),
-            "ollama_version": get_json(f"{base}/api/version").get("version")}
 
 
 def paddock_metadata(base, model, key=None):
@@ -212,16 +198,16 @@ def agent_capacity(levels, limits):
     return best
 
 
-def capacity(base, host, model, ctx, route, key=None, max_n=8, per_level=20, limits=None, backend="ollama"):
-    if backend not in ("ollama", "paddock") or (backend == "paddock" and route != "direct"):
-        raise ValueError("Paddock metadata requires --route direct; gateway backend identity is unknown")
+def capacity(base, host, model, ctx, route, key=None, max_n=8, per_level=20, limits=None):
+    if route not in ("direct", "gateway"):
+        raise ValueError(f"unknown route {route!r}")
     limits = limits or thresholds()
     _, tools, sha = agent_turn(ctx)
     started = time.time()
     root = base.removesuffix("/v1")
-    paddock = paddock_metadata(root, model, key) if backend == "paddock" else None
+    paddock = paddock_metadata(root, model, key) if route == "direct" else None
     warmup = chat_stream(base, model, agent_turn(ctx, "warmup")[0], tools, key)
-    resident = paddock if paddock is not None else ((loaded(root, model) or {}) if route == "direct" else {})
+    resident = paddock or {}
     levels, runs, baseline = [], [], None
     for n in range(1, max_n + 1):
         rows = []
@@ -246,22 +232,22 @@ def capacity(base, host, model, ctx, route, key=None, max_n=8, per_level=20, lim
         if within(lv, limits) is not True:
             break
     agents = agent_capacity(levels, limits)
-    ident = model_identity(root, model) if route == "direct" and backend == "ollama" else None
-    r = result("capacity", host, model, ctx, ident, started,
-               fixture={"name": "agent-turn", "sha256": sha, "nonce": "Conversation <n>-<agent>-<i>. history prefix"},
-               route=route, runs=runs, samples={"per_level": per_level, "levels": len(levels)})
-    r["settings"]["num_ctx"] = None
-    r["settings"]["context_length_loaded"] = resident.get("context_length")
+    r = {
+        "schema": SCHEMA, "kind": "capacity", "evidence": "measured", "host": host, "model": model, "quant": None,
+        "digest": None, "ctx": ctx, "route": route,
+        "settings": {**SETTINGS, "num_ctx": None, "context_length_loaded": resident.get("context_length")},
+        "fixture": {"name": "agent-turn", "sha256": sha, "nonce": "Conversation <n>-<agent>-<i>. history prefix"},
+        "samples": {"per_level": per_level, "levels": len(levels)}, "metrics": {}, "checks": {}, "fit": None,
+        "rejected": None, "started_at": started, "finished_at": time.time(), "_runs": runs,
+    }
     prompt_tokens = median(x.get("prompt_tokens") for x in runs)
     loaded_ctx = resident.get("context_length")
     r["warnings"] = ([f"warm-up failed: {warmup['error']}"] if warmup["error"] else []) + (
         [f"the server loaded {loaded_ctx} tokens of context, under the {ctx} asked: history was dropped"]
         if loaded_ctx and loaded_ctx < ctx else [])
     if paddock is not None:
-        r["backend"] = "paddock"
         r["backend_version"] = paddock["version"]
         r["settings"]["max_batch_loaded"] = paddock["max_batch"]
-        r["warnings"].append("Paddock weight digest and quantization unavailable: not a matched-model comparison")
         try:
             after = paddock_metadata(root, model, key)
         except (OSError, ValueError, TypeError):
@@ -271,27 +257,13 @@ def capacity(base, host, model, ctx, route, key=None, max_n=8, per_level=20, lim
                 r["warnings"].append("Paddock runtime metadata changed during measurement")
     r["capacity"] = {"agents": agents if not r["warnings"] else None, "levels": levels, "queue_wait_source": "estimated",
                      "prompt_tokens": prompt_tokens}
+    r["warnings"].append("weight digest and quantization unavailable: Paddock publishes runtime bounds, not weight identity")
     return r
-
-
-def result(kind, host, model, ctx, ident, started, metrics=None, fixture=None, samples=None, runs=None, route="direct",
-           rejected=None, evidence="measured"):
-    ident = ident or {}
-    return {
-        "schema": SCHEMA, "kind": kind, "evidence": evidence, "host": host, "model": model,
-        "quant": ident.get("quant"), "digest": ident.get("digest"), "ollama_version": ident.get("ollama_version"),
-        "ctx": ctx, "route": route, "settings": {**SETTINGS, "num_ctx": ctx}, "fixture": fixture, "samples": samples,
-        "metrics": metrics or {}, "checks": {}, "fit": (("no" if rejected else "not_evaluated") if kind == "fit" else None),
-        "rejected": rejected,
-        "warnings": [], "started_at": started, "finished_at": time.time(), "_runs": runs or [],
-    }
 
 
 def write(r, out):
     os.makedirs(out, exist_ok=True)
     name = "-".join([r["kind"], r["evidence"], r["route"], r["host"], r["model"].replace(":", "_").replace("/", "_"), str(r["ctx"])])
-    if r.get("backend") == "paddock":
-        name += "-paddock"
     runs = r.pop("_runs", [])
     with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as f:
         json.dump(r, f, indent=1, sort_keys=True)
@@ -323,44 +295,30 @@ def table_row(r):
     }
 
 
-def import_msi(src, out, commit):
-    """homelab-gitops colibri-msi results at `commit`, Ollama on msi's CPU at a 16K context (its msi-host.json /api/ps):
-    one historical row per model. Only the decode rate is comparable: its TTFTs mix an 86-token and a 1.9K-token prompt,
-    so none is carried over. homelab-gitops is private, so this reads a checkout and only the aggregate is committed."""
-    written = []
-    for fname, model in (("ollama-qwen25c7.jsonl", "qwen2.5-coder:7b"), ("ollama-llama31.jsonl", "llama3.1:8b")):
-        data = Path(src, fname).read_bytes()
-        rows = [json.loads(l) for l in data.decode("utf-8").splitlines() if l.strip()]
-        r = result("fit", "msi-ms7758", model, 16384, {"quant": "Q4_K_M"}, rows[0]["t"] if rows else 0, evidence="historical",
-                   fixture={"name": f"homelab-gitops@{commit} docs/decisions/assets/colibri-msi/results/{fname}",
-                            "sha256": hashlib.sha256(data).hexdigest()},
-                   samples={"warm": len(rows), "cold": 0})
-        r["metrics"] = {
-            "decode_tps_p50": metric(quantile([x.get("decode_tok_s") for x in rows], 0.5), "tokens/s", "client_measured", len(rows)),
-            "gpu_offload_ratio": metric(None, "ratio", "unavailable"),
-        }
-        r["fit"] = "not_evaluated"
-        written.append(write(r, out))
-    return written
-
-
-class FakeOllama(http.server.ThreadingHTTPServer):
-    """Ollama's API with one request at a time (OLLAMA_NUM_PARALLEL=1) and fixed per-token costs."""
+class FakePaddock(http.server.ThreadingHTTPServer):
+    """Paddock's runner API serving one model, one sequence at a time (max_batch 1), with fixed per-token costs."""
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, key=None):
         super().__init__(("127.0.0.1", 0), FakeHandler)
-        self.loaded = None
+        self.key = key
+        self.ctx = 4096
         self.last_prompt = None
         self.gate = threading.Lock()
         self.base = f"http://127.0.0.1:{self.server_address[1]}"
 
 
 class FakeHandler(http.server.BaseHTTPRequestHandler):
-    MODEL, LOAD_S, PREFILL_S, TOKEN_S, TOKENS = "mock:7b", 0.05, 0.02, 0.002, 32
+    MODEL, PREFILL_S, TOKEN_S, TOKENS = "mock:7b", 0.02, 0.002, 32
 
     def log_message(self, *a):
         pass
+
+    def authorized(self):
+        if self.server.key is None or self.headers.get("Authorization") == f"Bearer {self.server.key}":
+            return True
+        self.send_error(401)
+        return False
 
     def reply(self, obj):
         b = json.dumps(obj).encode()
@@ -371,17 +329,13 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
-        s = self.server
-        if self.path == "/api/tags":
-            self.reply({"models": [{"name": m, "digest": "sha256:" + "0" * 64,
-                                    "details": {"quantization_level": "Q4_K_M", "parameter_size": "7B"}}
-                                   for m in (self.MODEL, "mock:tools")]})
-        elif self.path == "/api/ps":
-            self.reply({"models": [] if s.loaded is None else [{"name": s.loaded, "size": 6 * GIB, "size_vram": 6 * GIB,
-                                                                 "context_length": 8192, "digest": "sha256:" + "0" * 64,
-                                                                 "details": {"quantization_level": "Q4_K_M"}}]})
-        elif self.path == "/api/version":
-            self.reply({"version": "0.0.0-mock"})
+        if not self.authorized():
+            return
+        ctx = self.server.ctx
+        if self.path == "/api/server":
+            self.reply({"role": "runner", "version": "0.0.0-mock", "model": self.MODEL, "max_ctx": ctx, "max_batch": 1})
+        elif self.path == "/v1/models":
+            self.reply({"data": [{"id": self.MODEL, "owned_by": "paddock", "context_length": ctx}]})
         else:
             self.send_error(404)
 
@@ -394,14 +348,11 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
 
     def do_POST(self):
+        if not self.authorized():
+            return
         s = self.server
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         with s.gate:
-            load = 0.0
-            if s.loaded != body["model"]:
-                load = self.LOAD_S
-                time.sleep(load)
-                s.loaded = body["model"]
             prompt = json.dumps(body.get("messages"))
             cached = prompt == s.last_prompt
             s.last_prompt = prompt
@@ -430,7 +381,7 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
 
 
 def mock(out, limits_path=None):
-    srv = FakeOllama()
+    srv = FakePaddock()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     limits = thresholds(limits_path or os.path.join(FIXTURES, "mock-thresholds.json"))
     try:
@@ -445,23 +396,17 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="llm-bench", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("capacity")
-    c.add_argument("--base", required=True, help="OpenAI-compatible base ending in /v1")
-    c.add_argument("--backend", choices=("ollama", "paddock"), default="ollama",
-                   help="direct backend metadata API; Paddock requires --route direct")
+    c.add_argument("--base", required=True, help="OpenAI-compatible base ending in /v1: Paddock's for --route direct")
     c.add_argument("--host", required=True)
     c.add_argument("--model", required=True)
     c.add_argument("--ctx", type=int, choices=(4096, 8192), default=4096,
                    help="the context to judge against; /v1 takes no num_ctx, so the server's loaded context applies, "
                         "and a loaded context under this warns and gives no number")
     c.add_argument("--route", choices=("direct", "gateway"), required=True)
-    c.add_argument("--key-file", help="the Pi project key, for --route gateway")
+    c.add_argument("--key-file", help="a bearer key: the Pi project key for --route gateway")
     c.add_argument("--max-agents", type=int, default=8)
     c.add_argument("--per-level", type=int, default=20)
     c.add_argument("--out", required=True)
-    i = sub.add_parser("import-msi")
-    i.add_argument("--src", required=True, help="a homelab-gitops checkout's docs/decisions/assets/colibri-msi/results")
-    i.add_argument("--commit", required=True, help="the homelab-gitops commit of that checkout")
-    i.add_argument("--out", required=True)
     m = sub.add_parser("mock")
     m.add_argument("--out", required=True)
     t = sub.add_parser("table")
@@ -469,10 +414,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.cmd == "capacity":
         key = Path(a.key_file).read_text(encoding="utf-8").strip() if a.key_file else None
-        print(write(capacity(a.base, a.host, a.model, a.ctx, a.route, key, a.max_agents, a.per_level,
-                             backend=a.backend), a.out))
-    elif a.cmd == "import-msi":
-        print("\n".join(import_msi(a.src, a.out, a.commit)))
+        print(write(capacity(a.base, a.host, a.model, a.ctx, a.route, key, a.max_agents, a.per_level), a.out))
     elif a.cmd == "mock":
         print("\n".join(mock(a.out)))
     else:

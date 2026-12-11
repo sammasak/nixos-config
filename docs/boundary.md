@@ -77,7 +77,7 @@ test.
 | 6 | nav-metrics | `scripts/nav-metrics.py` | `modules/homelab/nav-metrics.nix` | 1309 | 4 | 3 | platform-metrics (new) |
 | 7 | shunt-metrics | `scripts/shunt-metrics.py` | `modules/homelab/shunt-metrics.nix` | 1147 | 12 | 3 | skills (existing; it reads that repo's hook log) |
 | 8 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/` | `modules/workers/default.nix`, `flake-modules/exec-pool-push-filter-check.nix` | 1288 | 5 | 5 | agent-runtime (new) |
-| 9 | llm-bench program | `pkgs/llm-bench/llm_bench.py`, `pkgs/llm-bench/fixtures/`, the two `scripts/ollama-g1-*` | `flake-modules/llm-bench.nix`, `modules/homelab/monitoring/gpu-exporter.nix`, `modules/homelab/monitoring/prometheus.nix` | 1322 | 8 | 5 | llm-bench (new) |
+| 9 | llm-bench program | `pkgs/llm-bench/llm_bench.py`, `pkgs/llm-bench/fixtures/` | `flake-modules/llm-bench.nix`, `modules/homelab/monitoring/gpu-exporter.nix`, `modules/homelab/monitoring/prometheus.nix` | 1322 | 8 | 5 | llm-bench (new) |
 | 10 | scheduled-gate | `pkgs/scheduled-gate/` | `modules/homelab/scheduled-gate.nix`, `flake-modules/shipping-check.nix` | 494 | 9 | 7 | agent-runtime (new) |
 | 11 | guest-records | `scripts/guest-records.py` | none | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
 | 12 | platform-record | `pkgs/platform-record/` | `modules/workers/core.nix`, `execution-pool.nix`, `coordinator-wakeup.nix`, `modules/homelab/loki.nix`, `devenv.nix`, `metrics/records.json` | 543 | 13 | 11 | agent-runtime (new) |

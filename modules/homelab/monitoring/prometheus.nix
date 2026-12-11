@@ -23,7 +23,9 @@ let
       import ../../../pkgs/llm-bench/rules.nix {
         inherit lib;
         hosts = lib.attrNames hosts;
-        results = (import ./lib.nix { inherit lib; }).jsonFiles scorecard;
+        results = lib.optionalAttrs (builtins.pathExists scorecard) (
+          (import ./lib.nix { inherit lib; }).jsonFiles scorecard
+        );
       }
     )
   );

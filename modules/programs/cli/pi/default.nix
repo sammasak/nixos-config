@@ -81,7 +81,7 @@ let
     fi
     tmp="$(mktemp "$f.XXXXXX")"
     trap 'rm -f "$tmp"' EXIT
-    ${pkgs.jq}/bin/jq --argjson h ${lib.escapeShellArg homelabProvider} '.providers.homelab = $h' "$f" > "$tmp"
+    ${pkgs.jq}/bin/jq --argjson h ${lib.escapeShellArg homelabProvider} '.providers.homelab = $h | del(.providers.ollama, .providers["msi-ollama"])' "$f" > "$tmp"
     chmod --reference="$f" "$tmp"
     cmp -s "$tmp" "$f" || mv "$tmp" "$f"
   '';

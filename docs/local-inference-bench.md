@@ -12,67 +12,44 @@ For fan, power and useful Pi-task capacity constraints, reuse the staged method 
 ## 1. Agent capacity per model
 
 The agent count comes from `llm-bench capacity`: Pi-shaped streamed `/v1` turns ramped to 8 concurrent agents. It
-is judged against `pkgs/llm-bench/thresholds.json` `capacity` (proposed).
+is judged against `pkgs/llm-bench/thresholds.json` `capacity` (proposed). Paddock on asus is the one model server
+(`modules/homelab/paddock.nix`, listener `sam.fleet.listeners.paddock-asus`, port 11540):
 
 ```
-for m in qwen2.5-coder:7b-instruct-q4_K_M gemma4:e4b-it-qat gemma4:e2b-it-qat; do
-  nix run .#llm-bench -- capacity --base http://ollama-asus.fleet.sammasak.dev:11434/v1 --host asus-b460m --model "$m" \
-    --ctx 4096 --route direct --out ~/capacity
-done
+nix run .#llm-bench -- capacity --route direct --base http://192.168.10.113:11540/v1 --host asus-b460m \
+  --model Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002 --ctx 4096 --out ~/capacity
 ```
 
-- **The server's context applies.** `/v1` takes no `num_ctx`, so the loaded context is the server's
-  `OLLAMA_CONTEXT_LENGTH`. asus sets 32768, so `--ctx 4096` and `--ctx 8192` both measure, with a 32K KV cache
-  (`context_length_loaded` in the result). Capacity results from before that change were taken at a loaded 4096.
+- **The model id** is the one Paddock's `/api/server` and `/v1/models` report (the GGUF's file stem, as
+  `modules/homelab/llm-gateway-asus.toml` lists it), not a guessed alias.
+- **The server's context applies.** `/v1` takes no `num_ctx`, so the loaded context is `homelab.paddock.contextLength`
+  (32768 on asus): `--ctx 4096` and `--ctx 8192` both measure, and `context_length_loaded` in the result says what was
+  loaded. A loaded context under `--ctx` warns and gives no agent count.
+- **Paddock metadata.** On `--route direct` the harness checks the runner identity, the `/v1/models` entry and their
+  agreement on the loaded context before any inference, records the context and batch limits and the Paddock version,
+  and reads them again afterward. Missing or contradictory metadata refuses the run; metadata that changed or could not
+  be read afterward voids the agent count. An optional `--key-file` bearer token goes to every request.
+- **Weight identity is unknown.** Paddock's runner API publishes no GGUF digest or quantization, so `digest` and
+  `quant` stay null and every result says so in its warnings. A comparison across engines needs identical weight
+  bytes, tokenizer, rendered prompt, quantization, context, sampling and cache policy checked by hand first.
 - **What a capacity result measures.** One unmeasured warm-up turn first, so a cold load or context reload lands in
   neither N=1 nor the baseline. `decode_tps` is over the tokens after the first only for a content turn with no
   reasoning (`after_first_token`); otherwise it is the whole turn's (`whole_turn`), as `completion_tokens` counts
   reasoning too. `queue_wait_p95` is estimated: the level's TTFT p95 above the single agent's, since the gateway
   reports no queue wait. A level with a tool-call or reasoning-only turn has no content TTFT for that turn, so it gets
-  no verdict and the ramp stops there. The model's identity is read only on `--route direct` to Ollama: through the
-  gateway the backend is the gateway's choice.
-- **The `16384` context label** is msi's archived runs (`import-msi`): their decode rate is the archived client's tokens
-  over its own clock, and their GPU fields are unavailable, not 0. It is not a fit context.
-- **No pi session beside a G1 or capacity run.** A `/v1` client loads the model at the server's 32K and the bench at
-  its own `num_ctx`, so every switch between them reloads the model and lands a load in the warm rows. Hold
-  `/run/work-locks/heavy-work.lock` for the run, as nixos:qa does (`pkgs/heavy-lock`).
-- **Through the gateway**, once asus is in its catalog (llm-gateway#101): `--base http://127.0.0.1:8081/v1 --route
-  gateway --key-file /run/secrets/llm_gateway_pi_key`, the Pi project key on acer.
-
-### Paddock metadata and comparison readiness
-
-After the separately approved native Paddock CUDA/API canary (#508), the existing capacity harness can collect
-streamed timings directly from its alternate endpoint:
-
-```
-nix run .#llm-bench -- capacity --backend paddock --route direct \
-  --base http://192.168.10.113:11660/v1 --host asus-b460m --model YOUR_SERVED_MODEL_ID \
-  --ctx 4096 --max-agents 1 --per-level 20 --out ~/capacity
-```
-
-Use the actual primary model ID from `/api/server`, not a guessed filename or alias. The harness checks the runner
-identity, `/v1/models` entry and their agreement on loaded context before sending inference traffic. It records actual
-context and batch limits, sends an optional `--key-file` bearer token to metadata and inference endpoints, and checks
-runtime metadata again afterward. Missing, contradictory or changed metadata cannot validate a capacity. Paddock
-artifacts have a `-paddock` suffix so they cannot overwrite an Ollama result for the same host/model/context.
-
-The current runner metadata API does not expose a verified GGUF digest or quantization. Those fields remain null,
-the aggregate explicitly warns that it is not a matched-model comparison, and its validated agent count remains
-null. Timing rows are retained for diagnosis. This support does not prove CUDA residency or tool correctness.
-
-Before claiming an engine improvement (#493), verify identical weight bytes/hash, tokenizer, rendered prompt,
-quantization, actual context, sampling and cache policy on both engines; record any KV dtype difference. A common
-model name or an Ollama manifest digest does not establish identical weight bytes. Use one resident engine at a
-time, retain the 130 W cap, and keep cold/warm and direct/gateway results separate. Actual Pi read/edit/bash task
-success remains #494; these synthetic streamed turns do not measure useful coding capacity. Gateway integration
-remains llm-gateway#102; `--backend paddock --route gateway` is refused rather than bypassing backend checks.
+  no verdict and the ramp stops there. Synthetic streamed turns do not measure Pi task success (#494).
+- **No pi session beside a capacity run.** Paddock serves one sequence at a time, so a Pi turn lands in the measured
+  rows. Hold `/run/work-locks/heavy-work.lock` for the run, as nixos:qa does (`pkgs/heavy-lock`).
+- **Through the gateway:** `--route gateway --base http://127.0.0.1:8081/v1 --model homelab/local --key-file
+  /run/secrets/llm_gateway_pi_key`, the Pi project key on acer. No backend metadata is read on this route: the
+  gateway chooses the backend. Keep direct and gateway results apart.
 
 ## 2. Commit
 
 Copy only the aggregates: `cp ~/capacity/*[0-9].json pkgs/llm-bench/scorecard/`. Never copy a `*.runs.jsonl`
 (per-run timings): `scripts/test-llm-bench.py` fails on one.
 
-Open a PR. The gate renders the rules, so an unlisted model or label fails it. List a new tag in
+Open a PR. The gate renders the rules, so an unlisted model or label fails it. List a new model id in
 `pkgs/llm-bench/models.nix`.
 
 ## 3. GPU telemetry live: flip asus's `gpu` fact
@@ -95,7 +72,8 @@ nvidia-smi --query-gpu=name,uuid,driver_version,memory.total,memory.used,memory.
 
 ## 4. The asus baseline (#493)
 
-The figures below come only from six measurement reports, kept verbatim in `docs/records/` as this section's artifacts.
+This section is history: every figure below was taken on Ollama, since removed from every host, not on Paddock. They
+come only from six measurement reports, kept verbatim in `docs/records/` as this section's artifacts.
 Each figure names its report. The raw files the reports cite (per-request JSONL, GPU logs, journals) stayed in the run
 host's `~/.local/state/fleet-lead/` and are not in the repo.
 
