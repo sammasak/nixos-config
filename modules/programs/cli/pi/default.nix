@@ -90,6 +90,7 @@ let
   '';
 
   piOffload = pkgs.piOffload.override { lokiUrl = osConfig.sam.fleet.listeners.loki.url; };
+  piNix = pkgs.writers.writePython3Bin "pi-nix" { doCheck = false; } (builtins.readFile ./pi-nix.py);
 in
 {
   config = {
@@ -132,7 +133,8 @@ in
           exec bash ${devenvPlatform}/agents/pi/ticket/pi-ticket "$@"
         '';
       })
-    ];
+    ]
+    ++ lib.optional (osConfig.networking.hostName == osConfig.sam.fleet.deployer) piNix;
 
     # A store symlink: Pi only reads it, and updates arrive via `just bump devenv-platform`.
     home.file.".pi/agent/extensions/router-free".source = "${devenvPlatform}/agents/pi/router-free";
