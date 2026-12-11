@@ -21,7 +21,9 @@ let
       }) c.homelab.failurePages
     ) paging
   );
-  runtime = lib.filterAttrs (_: c: c.sam.workers.ntfyUrl or null != null) hosts;
+  runtime = lib.filterAttrs (
+    _: c: c.sam.workers.ntfyUrl or null != null && c.services.devEnvironments.instances or { } != { }
+  ) hosts;
   watchdog = lenovo.systemd.services.cluster-watchdog;
   am = black-pi.services.prometheus.alertmanager;
   hook =
@@ -89,7 +91,7 @@ in
             lenovo.sops.templates."ntfy-publish.header".content;
       }
       ''
-        token=tk_$(tr -dc a-z0-9 </dev/urandom | head -c 29)
+        token=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
         hash=$(echo seeded-password | mkpasswd -s -m bcrypt -R 10)
         e=$(<"$envTemplate"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
         printf '%s\n' "$e" >ntfy.env
