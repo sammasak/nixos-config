@@ -98,6 +98,16 @@ check(rc == 2 and "no passing gate record on a clean checkout" in out,
       f"seeded: an owed record whose push eval was inferred (basis=) is no passing gate either, exit 2 ({rc}: {out.strip()})")
 rc, out = run(BASE, "abc123")
 check(rc == 2 and "full 40-character sha" in out, f"a short sha is refused, exit 2 ({rc})")
+L = "checks.x86_64-linux.deploy-activate-lenovo"
+LENOVO = [("gate", f"gate=nixos-qa seconds=1 result=pass sha={H2[:7]} mode=push deferred=1 head={H2} checkout=clean "
+                   f"deferred_checks=lenovo:{L}"), step("deferred", L, "lenovo", H2, "/nix/store/l.drv")]
+rc, out = run(LENOVO + [step("built", L, "lenovo-21CB001PMX", H2, "/nix/store/l.drv")])
+check(rc == 0 and f"ok       lenovo:{L} (built on this head)" in out,
+      f"a check deferred to the attribute lenovo is covered by lenovo's build, recorded under its hostname ({rc}: {out.strip()})")
+rc, out = run(LENOVO + [step("built", L, "msi-ms7758", H2, "/nix/store/l.drv"),
+                        step("built", L, "lenovo-21CB001PMX", H2, "/nix/store/other.drv")])
+check(rc == 1 and f"waiting  lenovo:{L}" in out,
+      f"seeded: for lenovo, another host's build or lenovo's build of another drv still does not count ({rc}: {out.strip()})")
 
 # (kind, line, host label): msi claims asus's check for B, which must not count; asus's own present record does
 LOKI_LINES = [(k, v, "acer-swift") for k, v in BASE] + [
@@ -122,7 +132,11 @@ class Loki(http.server.BaseHTTPRequestHandler):
         regex = re.search(r'\|~ "([^"]+)"', query)
         lines = {"honest": LOKI_LINES, "forged": LOKI_LINES[:-1],
                  "unlabeled": LOKI_LINES[:-2] + [(*LOKI_LINES[-1][:2], None)],
-                 "guest": GUEST_GATE + LOKI_LINES[1:]}[MODE]
+                 "guest": GUEST_GATE + LOKI_LINES[1:],
+                 "lenovo": [(k, v, "acer-swift") for k, v in LENOVO]
+                 + [(*step("built", L, "lenovo-21CB001PMX", H2, "/nix/store/l.drv"), "lenovo-21CB001PMX")],
+                 "lenovo-forged": [(k, v, "acer-swift") for k, v in LENOVO]
+                 + [(*step("built", L, "lenovo-21CB001PMX", H2, "/nix/store/l.drv"), "msi-ms7758")]}[MODE]
         hits = [(v, h) for k, v, h in lines if k == kind and all(n in v for n in needles) and (not regex or re.search(regex[1], v))]
         hits = hits[: int(q["limit"][0])]
         streams = {}
@@ -162,6 +176,15 @@ check(r.returncode == 2 and "gate ran in msi-ms7758-canary: not counted" in r.st
 MODE = "honest"
 r = subprocess.run([sys.executable, str(SCRIPT), H2, "--loki", url, "--limit", "2"], capture_output=True, text=True)
 check(r.returncode == 2 and "hit its limit" in r.stderr, f"seeded: a query that fills its limit cannot say, exit 2 ({r.returncode})")
+MODE = "lenovo"
+r = subprocess.run([sys.executable, str(SCRIPT), H2, "--loki", url], capture_output=True, text=True)
+check(r.returncode == 0 and f"ok       lenovo:{L} (built on this head)" in r.stdout,
+      f"from Loki, lenovo's build in its own stream (host lenovo-21CB001PMX) covers a check deferred to lenovo "
+      f"({r.returncode}: {(r.stdout + r.stderr).strip()})")
+MODE = "lenovo-forged"
+r = subprocess.run([sys.executable, str(SCRIPT), H2, "--loki", url], capture_output=True, text=True)
+check(r.returncode == 1 and f"waiting  lenovo:{L}" in r.stdout,
+      f"seeded: from Loki, msi's stream claiming owner lenovo-21CB001PMX does not count ({r.returncode}: {r.stdout.strip()})")
 server.shutdown()
 r = subprocess.run([sys.executable, str(SCRIPT), H2, "--loki", "http://127.0.0.1:1"], capture_output=True, text=True)
 check(r.returncode == 2 and "cannot say" in r.stderr, f"an unreachable Loki exits 2, not 0 ({r.returncode})")
