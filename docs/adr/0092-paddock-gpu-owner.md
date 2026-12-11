@@ -21,17 +21,20 @@ failed. Paddock was down from 08:45 to 08:49.
   with Paddock:
 
   ```sh
-  sudo systemd-run --uid=lukas --same-dir --wait --pty \
+  sudo systemd-run --uid=lukas --same-dir --wait --pty --collect \
     -p Conflicts=paddock.service -p After=paddock.service \
-    -p 'ExecStopPost=-/run/current-system/sw/bin/systemctl start --no-block paddock.service' \
+    -p 'ExecStopPost=-+/run/current-system/sw/bin/systemctl start --no-block paddock.service' \
     -- <command>
   ```
 
   `Conflicts=` with `After=` stops Paddock (SIGTERM drains the request in flight) before the command starts.
-  `ExecStopPost=` starts Paddock again when the command exits, however it ends. The `-` prefix ignores a refused
-  start, as happens during a poweroff. Starting Paddock while the experiment runs stops the experiment, so the
-  card has one owner either way. Paddock is down for exactly the experiment's runtime, and acer's gateway sees it
-  unhealthy for that time.
+  `ExecStopPost=` starts Paddock again when the command exits, however it ends. The `+` runs that one command as
+  root: under `--uid=lukas` polkit refuses a non-interactive `systemctl start`, and Paddock would stay down. The `-`
+  makes a non-zero exit of that command not fail the experiment unit. It hides any refusal, a refused start during
+  a poweroff included, so check that Paddock is active after an experiment. `--collect` unloads the unit even when
+  the command failed, so the next run can reuse its name. Starting Paddock while the experiment runs stops the
+  experiment, so the card has one owner either way. Paddock is down for exactly the experiment's runtime, and acer's
+  gateway sees it unhealthy for that time.
 
 ## Alternatives
 
