@@ -92,6 +92,23 @@ in
 {
   x86Checks.alert-fire-resolve =
     { pkgs, ... }:
+    let
+      ph = lenovo.sops.placeholder;
+      auth =
+        pkgs.runCommand "ntfy-test-auth"
+          {
+            nativeBuildInputs = [ pkgs.mkpasswd ];
+            template = pkgs.writeText "ntfy.env" lenovo.sops.templates."ntfy.env".content;
+          }
+          ''
+            mkdir $out
+            token=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
+            hash=$(echo seeded-password | mkpasswd -s -m bcrypt -R 10)
+            e=$(<"$template"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
+            e=''${e//"${ph."ntfy/owner_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/owner_token"}"/tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)}
+            printf '%s\n' "$e" >$out/ntfy.env
+          '';
+    in
     pkgs.testers.runNixOSTest {
       name = "alert-fire-resolve";
       nodes.alerting = {
@@ -132,6 +149,7 @@ in
         services.ntfy-sh = {
           enable = true;
           inherit (lenovo.services.ntfy-sh) settings;
+          environmentFile = "${auth}/ntfy.env";
         };
         networking.firewall.allowedTCPPorts = [ ntfy.port ];
         environment.systemPackages = [ pkgs.curl ];

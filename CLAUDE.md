@@ -161,6 +161,9 @@ Secret scopes in `secrets/.sops.yaml`:
 | `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
 | `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift, acer `lukas` | ACME DNS token (lenovo, and acer's Caddy) |
 | `homelab/tailscale.yaml` | Personal + lenovo, acer `lukas` | Tailscale authkey |
+| `homelab/ntfy.yaml` | Personal + lenovo | ntfy's publish token for the fleet topics |
+| `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
+| `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
 | `homelab/*.yaml` | Personal + lenovo, acer-swift, acer `lukas`, msi-ms7758, asus-b460m, black-pi | GitHub access token |
 | `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
 | `claude/oauth.yaml` | Personal + lenovo, acer-swift, acer `lukas`, msi-ms7758, asus-b460m | Claude OAuth token |
