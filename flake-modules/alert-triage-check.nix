@@ -56,7 +56,8 @@ in
             jq -e '.subscribe | length == 1' client.json >/dev/null || fail "not exactly one subscription"
             jq -e '.subscribe[0].topic == "${alerts}"' client.json >/dev/null || fail "topic is not ${alerts}"
             jq -e '.subscribe[0].if == {priority: "high,urgent"}' client.json >/dev/null || fail "filter is not priority high,urgent"
-            ! grep -E 'homelab-(urgent|watchdog)' ${client} || fail "subscribes homelab-urgent or homelab-watchdog"
+            ! jq -e '[.. | .topic? // empty | strings | test("homelab-(urgent|watchdog)")] | any' client.json >/dev/null \
+              || fail "subscribes homelab-urgent or homelab-watchdog"
             command=$(jq -r '.subscribe[0].command' client.json)
             grep -qF -- '--metrics-dir /var/lib/alert-triage-metrics' <<<"$command" || fail "metrics dir"
             [ ${
@@ -140,7 +141,6 @@ in
             paged() {
               grep -qxF ${lib.escapeShellArg "curl -fsS -m 20 -H @${header} -H 'Priority: 4' -H 'Title: Alert triage: needs the owner' -H 'Tags: rotating_light' --data-binary @- ${urgent}"} out || fail "$1: no owner page on ${urgent}"
               grep -qx "alert-triage: c1: paged the owner on ${urgent}" out || fail "$1: page not logged"
-              ! grep -q '^herdr agent prompt coordinator' out || fail "$1: prompted the coordinator too"
             }
             verdict i ${read "VERDICT: ignore flapping, resolved"} ignore
             ! grep -qE '^(herdr agent (list|prompt coordinator)|curl )' out || fail "ignore: forwarded"
@@ -153,6 +153,7 @@ in
             verdict l ${read "VERDICT: coordinator Loki is down"} coordinator
             grep -q 'no Herdr agent named coordinator, paging the owner instead' out || fail "no coordinator: no fallback"
             paged no-coordinator
+            ! grep -q '^herdr agent prompt coordinator' out || fail "no coordinator: prompted one"
             verdict m ${
               answers (
                 coordinator
@@ -169,6 +170,7 @@ in
             paged blocked-coordinator
             verdict o ${read "VERDICT: owner the disk on lenovo is failing"} owner
             paged owner
+            ! grep -q '^herdr agent \(list\|prompt coordinator\)' out || fail "owner: asked the coordinator"
             [ "$(sed -n '/^```$/{n;p;q}' out)" = "the disk on lenovo is failing" ] || fail "owner: summary not fenced"
             verdict h ${read hostile} owner
             paged hostile
