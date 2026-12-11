@@ -396,16 +396,13 @@ class FakeHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         s = self.server
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if body.get("keep_alive") == 0 and "prompt" not in body:
-            s.loaded = None
-            return self.reply({"done": True})
         with s.gate:
             load = 0.0
             if s.loaded != body["model"]:
                 load = self.LOAD_S
                 time.sleep(load)
                 s.loaded = body["model"]
-            prompt = json.dumps(body.get("prompt") or body.get("messages"))
+            prompt = json.dumps(body.get("messages"))
             cached = prompt == s.last_prompt
             s.last_prompt = prompt
             prompt_tokens = 8 if cached else 2048
