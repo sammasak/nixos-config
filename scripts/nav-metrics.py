@@ -276,6 +276,27 @@ def nav_paths(cmd, tok):
     return [p for p in pos if not REV_RE.match(p)]
 
 
+def git_global_dirs(tok):
+    """-> (dirs, rest): the DIRs of git's global -C options before the subcommand, in order, and tok without them."""
+    dirs, rest, i = [], [], 1
+    while i < len(tok):
+        w = tok[i]
+        if not w.startswith("-"):
+            rest.extend(tok[i:])
+            break
+        if w == "-C" and i + 1 < len(tok):
+            dirs.append(tok[i + 1])
+            i += 2
+            continue
+        if w == "-c" and i + 1 < len(tok):
+            rest.extend(tok[i : i + 2])
+            i += 2
+            continue
+        rest.append(w)
+        i += 1
+    return dirs, [tok[0]] + rest
+
+
 def classify_bash(command, cwd):
     """-> (is_nav, [(raw, rel)], read_rels, effective cwd). Precedence: build/test > navigation > anything else;
     a grep/head/tail that filters another command's pipe output is not navigation."""
@@ -290,12 +311,12 @@ def classify_bash(command, cwd):
             t = tok[1].replace("~", HOME, 1)
             ecwd = None if "$" in t else (t if t.startswith("/") else os.path.join(ecwd or "/", t))
             continue
-        if c == "git" and "-C" in tok:
-            k = tok.index("-C")
-            if k + 1 < len(tok):
-                t = tok[k + 1].replace("~", HOME, 1)
+        if c == "git":
+            gdirs, rest = git_global_dirs(tok)
+            for d in gdirs:
+                t = d.replace("~", HOME, 1)
                 ecwd = None if "$" in t else (t if t.startswith("/") else os.path.join(ecwd or "/", t))
-                tok = tok[:k] + tok[k + 2:]
+            tok = rest
         if BUILD_RE.match(" ".join(tok)):
             has_build = True
             continue
