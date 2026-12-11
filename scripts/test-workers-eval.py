@@ -61,10 +61,14 @@ def run_eval(expr):
 GITHUB_CASES = [
     ("GET", "/repos/o/r.s/pulls", True), ("HEAD", "/repos/o/r.s/issues", True), ("GET", "/repos/o/r.s/compare/main...feat/x", True),
     ("POST", "/repos/o/r.s/pulls", True), ("PATCH", "/repos/o/r.s/pulls/12", 502), ("PATCH", "/REPOS/O/R.S/PULLS/12/", 502),
-    ("POST", "/repos/o/r.s/pulls/12/comments", True), ("PATCH", "/repos/o/r.s/pulls/comments/99", True),
+    ("POST", "/repos/o/r.s/pulls/12/comments", False), ("PATCH", "/repos/o/r.s/pulls/comments/99", False),
     ("POST", "/repos/o/r.s/pulls/12", False),
-    ("POST", "/repos/o/r.s/issues/12/comments", True), ("PATCH", "/repos/o/r.s/issues/comments/99", True),
-    ("POST", "/repos/o/r.s/issues/12/assignees", True), ("POST", "/repos/o/r.s/pulls/12/requested_reviewers", True),
+    ("POST", "/repos/o/r.s/issues/12/comments", True), ("PATCH", "/repos/o/r.s/issues/comments/99", False),
+    ("POST", "/repos/o/r.s/issues/12/assignees", True), ("POST", "/repos/o/r.s/pulls/12/requested_reviewers", False),
+    ("PATCH", "/repos/o/r.s/pulls/12/requested_reviewers", False), ("POST", "/repos/o/r.s/issues/comments/99", False),
+    ("POST", "/repos/o/r.s/pulls/comments/99", False), ("PATCH", "/repos/o/r.s/issues/12/comments", False),
+    ("DELETE", "/repos/o/r.s/issues/comments/99", False), ("DELETE", "/repos/o/r.s/pulls/comments/99", False),
+    ("DELETE", "/repos/o/r.s/issues/12/comments", False), ("PATCH", "/REPOS/O/R.S/ISSUES/COMMENTS/99", False),
     ("GET", "/o/r.s/info/refs?service=git-receive-pack", True), ("POST", "/o/r.s.git/git-receive-pack", 502),
     ("GET", "/repos/o/r.s/actions/secrets", False), ("GET", "/repos/o/r.s/./pulls", False), ("GET", "/repos/o/r.s/%2e%2e/pulls", False),
     ("GET", "/repos/o/other/pulls", False), ("PUT", "/repos/o/r.s/pulls/12/merge", False), ("POST", "/repos/o/r.s/merges", False),
@@ -261,15 +265,18 @@ def filtered_slot(what, site, upstream_re):
                                   ("POST", "/repos/sammasak/nixos-config/issues/1/comments", True),
                                   ("PATCH", "/repos/sammasak/nixos-config/pulls/12", 502),
                                   ("PATCH", "/REPOS/SAMMASAK/nixos-config/PULLS/12/", 502),
-                                  ("POST", "/repos/sammasak/nixos-config/pulls/12/requested_reviewers", 200),
-                                  ("POST", "/repos/sammasak/nixos-config/pulls/12/comments", 200),
+                                  ("POST", "/repos/sammasak/nixos-config/pulls/12/requested_reviewers", False),
+                                  ("POST", "/repos/sammasak/nixos-config/pulls/12/comments", False),
+                                  ("PATCH", "/repos/sammasak/nixos-config/issues/comments/5", False),
+                                  ("PATCH", "/repos/sammasak/nixos-config/pulls/comments/5", False),
                                   ("POST", "/repos/x/pub/pulls", False), ("POST", "/REPOS/x/pub/PULLS/", False)],
                                f"http://127.0.0.1:{upstream.server_port}")
         finally:
             upstream.shutdown()
     check(wrong == [] and not any("receive-pack" in p.split("?")[0] or p.lower().rstrip("/").endswith(("/pulls", "/issues/3/labels", "/issues", "/issues/3"))
-                                  or p.startswith("/graphql") or re.search(r"/pulls/[0-9]+/?$", p, re.I) for p, _ in GitHubRecorder.seen),
-          f"{what} site lets no receive-pack, pull request creation or edit, issue write or GraphQL past the filter, refuses another repository's and the repository's labels, and still passes the ref listing, a pull request's comments and reviewers and other API calls ({'no caddy on PATH' if wrong is None else wrong})")
+                                  or p.startswith("/graphql") or re.search(r"/pulls/[0-9]+/?$", p, re.I) for p, _ in GitHubRecorder.seen)
+          and (wrong is None or "/repos/sammasak/nixos-config/issues/1/comments" in [p for p, _ in GitHubRecorder.seen]),
+          f"{what} site lets no receive-pack, pull request creation or edit, issue write or GraphQL past the filter, refuses another repository's and the repository's labels, a comment's edit, review comments and reviewer requests, and still passes the ref listing, an issue's comment and other API calls ({'no caddy on PATH' if wrong is None else wrong})")
 
 
 def push_site(host, push, upstream_re, signed):
@@ -309,7 +316,7 @@ def check_github_proxy(site):
                                f"http://127.0.0.1:{upstream.server_port}")
         finally:
             upstream.shutdown()
-    check(wrong == [], f"the GitHub site lets agents comment, assign and do pull request work and git, fetch any other repository, sends issue writes, pull request edits, GraphQL and every receive-pack to the filter, and refuses the repository's labels, merges, refs, contents, workflows, releases, reviews, dot segments and anything but a fetch off the list ({'no caddy on PATH' if wrong is None else wrong})")
+    check(wrong == [], f"the GitHub site lets agents comment on and assign an issue and do pull request work and git, fetch any other repository, sends issue writes, pull request edits, GraphQL and every receive-pack to the filter, and refuses the repository's labels, merges, refs, contents, workflows, releases, reviews, comment edits, review comments, reviewer requests, dot segments and anything but a fetch off the list ({'no caddy on PATH' if wrong is None else wrong})")
     seen = {p.split("?")[0]: a for p, a in GitHubRecorder.seen if p.split("?")[0] in GITHUB_SIGNED}
     check(wrong is None or (seen.keys() == GITHUB_SIGNED.keys() and all(bool(seen[p]) == signed for p, signed in GITHUB_SIGNED.items())),
           f"a listed repository's git requests reach GitHub with the token, another's with no Authorization ({seen})")
