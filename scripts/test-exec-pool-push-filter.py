@@ -10,6 +10,8 @@ request, its head read with the filter's own query; another task's, branch's, fo
 body with more or other than that mutation, is refused.
 An edit of a pull request (`PATCH /repos/o/r/pulls/<n>`, routed to the filter too) passes only for the task's own, its
 head read with the filter's own query by repository and number; any other, or any it cannot read, is refused.
+An issue edit that sets a state (`PATCH .../issues/<n>` with `state` or `state_reason`) reads with the filter's own
+query whether the number is an issue or a pull request: an issue passes, a pull request only when it is the task's own.
 An issue it opens, edits or labels (`POST /repos/o/r/issues`, `PATCH .../issues/<n>`, `POST .../issues/<n>/labels`, the
 slot site's route to the filter too) reaches the API only when no label it names is `approved` or `needs-live`, in any
 of GitHub's label shapes and any case; other labels and its comments pass alike.
@@ -52,6 +54,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
              "PR_unlisted": ("pool/t-1", "x/pub", "x/pub"), "PR_gone_fork": ("pool/t-1", None, "o/r")}
     numbers = {1: nodes["PR_own"], 2: nodes["PR_other_task"], 3: nodes["PR_main"], 4: nodes["PR_fork"],
                5: nodes["PR_gone_fork"], 6: ("pool/t-1", "o/s", "o/s"), 7: nodes["PR_unlisted"]}
+    plain = {7}
     reads = []
     patched = []
 
@@ -118,6 +121,11 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 n = Backend.nodes.get(req["variables"].get("id")) or Backend.numbers.get(req["variables"].get("number"))
                 pr = n and {"headRefName": n[0], "headRepository": n[1] and {"nameWithOwner": n[1]},
                             "repository": {"nameWithOwner": n[2]}}
+                if "issueOrPullRequest" in req["query"]:
+                    pr = ({"__typename": "Issue"} if req["variables"]["number"] in Backend.plain
+                          else pr and {"__typename": "PullRequest", **pr})
+                    self.json({"data": {"repository": {"issueOrPullRequest": pr}}})
+                    return
                 self.json({"data": {"node": pr} if "id" in req["variables"] else {"repository": {"pullRequest": pr}}})
             else:
                 Backend.api.append((self.path, json.dumps(req).encode()))
@@ -259,6 +267,9 @@ http:// {{
                       [FILTER, str(d / f"{n}.sock"), up, str(d / "slots.json"), str(d / f"{n}.prom")],
                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True))
                   for n, (what, up) in enumerate([("a 502 upstream", down), ("no upstream", str(d / "nothing.sock"))])]
+        ssock, sprom = str(d / "states.sock"), d / "states.prom"
+        states = subprocess.Popen([FILTER, ssock, push, str(d / "slots.json"), str(sprom)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
             wait_for(lambda: socket.create_connection(("127.0.0.1", port), 0.2).close(), "caddy", caddy)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(push), "caddy's push socket", caddy)
@@ -268,11 +279,13 @@ http:// {{
             issues(port, fsock, prom)
             edits(port, fsock, manifest, prom)
             graphql(port, fsock, prom)
+            wait_for(lambda: socket.socket(socket.AF_UNIX).connect(ssock), "the state filter", states)
+            closes(ssock, manifest, sprom)
             for what, sock, bprom, proc in broken:
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
                 retry(what, sock, bprom)
         finally:
-            for *_, proc in broken:
+            for *_, proc in [*broken, (states,)]:
                 proc.terminate()
                 proc.wait(5)
             filt.terminate()
@@ -570,10 +583,10 @@ def edits(port, fsock, manifest, prom):
     manifest.with_suffix(".gone").rename(manifest)
     c = counts(prom, PULLS)
     check(c[("pool1", "passed")] - before[("pool1", "passed")] == 2
-          and c[("pool1", "refused")] - before[("pool1", "refused")] == 13
+          and c[("pool1", "refused")] - before[("pool1", "refused")] == 15
           and c[("unknown", "refused")] - before[("unknown", "refused")] == 1 and len(Backend.reads) - reads == 9
-          and counts(prom)[("pool1", "refused")] - pushes[("pool1", "refused")] == 2,
-          f"edits count with the slot's pull requests, a number no pull request has as a push, one read each that "
+          and counts(prom) == pushes,
+          f"edits count with the slot's pull requests, a number no pull request has (pulls/0) too, one read each that "
           f"reached the lookup ({c})")
 
 
@@ -670,6 +683,93 @@ def graphql(port, fsock, prom):
     status, again = api(port, "/repos/o/r/pulls/1", {"title": "t"}, method="PATCH")
     check(status == 403 and len(Backend.reads) == reads and "try again later" in again["message"],
           f"the edit of its own pull request shares that limit, refused before reading ({status} {again})")
+    sent = len(Backend.api)
+    status, again = api(port, "/repos/o/r/issues/1", {"state": "closed"}, method="PATCH")
+    check(status == 403 and len(Backend.reads) == reads and len(Backend.api) == sent and "try again later" in again["message"],
+          f"and so does closing its own pull request through the issues API ({status} {again})")
+
+
+def send(sock, method, path, body, headers=None):
+    """A request straight to a filter's socket as pool1: its status and the message it got back."""
+    conn = http.client.HTTPConnection("localhost", timeout=10)
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.connect(sock)
+    conn.request(method, path, body=body if isinstance(body, bytes) else json.dumps(body).encode(),
+                 headers={"Content-Type": "application/json", "X-Pool-Slot": "pool1", **(headers or {})})
+    resp = conn.getresponse()
+    got = resp.read().decode(errors="replace")
+    conn.close()
+    try:
+        return resp.status, json.loads(got or "{}").get("message", "")
+    except (ValueError, AttributeError):
+        return resp.status, got
+
+
+def closes(sock, manifest, prom):
+    """A state set through the issues API, on a filter of its own (its own read budget): the filter reads whether the
+    number is an issue or a pull request, and a pull request's state is set only on the task's own."""
+    Backend.api.clear()
+    reads = len(Backend.reads)
+    close = {"state": "closed"}
+    status, _ = send(sock, "PATCH", "/repos/o/r/issues/1", close)
+    check(status == 200 and Backend.api == [("/repos/o/r/issues/1", json.dumps(close).encode())]
+          and Backend.patched[-1] == "/repos/o/r/issues/1" and len(Backend.reads) == reads + 1
+          and Backend.reads[-1] == {"query": STATE_READ, "variables": {"owner": "o", "name": "r", "number": 1}},
+          f"closing the task's own pull request through the issues API reaches the API as a PATCH, as sent, after one "
+          f"read with the filter's own query ({status} {Backend.reads[-1]})")
+    check(counts(prom, ISSUES)[("pool1", "passed")] == 1 and counts(prom, PULLS)[("pool1", "passed")] == 0,
+          f"and counts as an issue write passed ({counts(prom, ISSUES)})")
+    refused = 0
+    for what, n, body in [("another task's pull request", 2, close), ("main's pull request", 3, close),
+                          ("a fork's pull request from a branch of the task's name", 4, close),
+                          ("another task's pull request, its state_reason alone", 2, {"state_reason": "not_planned"}),
+                          ("another task's pull request, its state null", 2, {"state": None}),
+                          ("an unknown number", 99, close)]:
+        reads, sent = len(Backend.reads), len(Backend.api)
+        status, msg = send(sock, "PATCH", f"/repos/o/r/issues/{n}", body)
+        refused += 1
+        check(status == 403 and len(Backend.api) == sent and len(Backend.reads) == reads + 1
+              and msg == "issue refused by the pool's filter: not a pull request of this slot's task",
+              f"a state set on {what} through the issues API is refused with the fixed text after one read, and never "
+              f"reaches the API ({status} {msg})")
+    check(counts(prom, ISSUES)[("pool1", "refused")] == refused, f"and counts as an issue write refused ({counts(prom, ISSUES)})")
+    reads = len(Backend.reads)
+    status, _ = send(sock, "PATCH", "/repos/o/r/issues/7", close)
+    check(status == 200 and Backend.api[-1] == ("/repos/o/r/issues/7", json.dumps(close).encode())
+          and len(Backend.reads) == reads + 1, f"closing a plain issue passes after one read ({status})")
+    reads = len(Backend.reads)
+    for body in ({"title": "t2"}, {"labels": ["bug"]}):
+        status, _ = send(sock, "PATCH", "/repos/o/r/issues/7", body)
+        check(status == 200 and Backend.api[-1] == ("/repos/o/r/issues/7", json.dumps(body).encode())
+              and len(Backend.reads) == reads, f"an issue edit setting no state ({body}) passes with no read ({status})")
+    sent = len(Backend.api)
+    for what, path, body in [("number 0", "/repos/o/r/issues/0", close),
+                             ("a number past a GraphQL Int", "/repos/o/r/issues/9999999999", close),
+                             ("an authorizing label beside it", "/repos/o/r/issues/1", {**close, "labels": ["approved"]})]:
+        status, msg = send(sock, "PATCH", path, body)
+        refused += 1
+        check(status == 403 and len(Backend.api) == sent and len(Backend.reads) == reads
+              and ("labels" not in body or "only the owner applies" in msg),
+              f"a state set with {what} is refused, nothing read or sent upstream ({status} {msg})")
+    manifest.rename(manifest.with_suffix(".gone"))
+    status, msg = send(sock, "PATCH", "/repos/o/r/issues/1", close)
+    refused += 1
+    check(status == 403 and len(Backend.api) == sent and len(Backend.reads) == reads,
+          f"with no manifest (no task in the slot) no state is set and nothing is read ({status} {msg})")
+    manifest.with_suffix(".gone").rename(manifest)
+    c = counts(prom, ISSUES)
+    check(c[("pool1", "passed")] == 4 and c[("pool1", "refused")] == refused
+          and not any(counts(prom, PULLS).values()) and not any(counts(prom).values()),
+          f"every state set counts as an issue write, none as a pull request or push ({c})")
+    for _ in range(21):
+        status, msg = send(sock, "PATCH", "/repos/o/r/issues/2", close)
+        if "over 20 pull request reads" in msg:
+            break
+    reads = len(Backend.reads)
+    status, again = send(sock, "PATCH", "/repos/o/r/issues/1", close)
+    check(status == 403 and len(Backend.reads) == reads and len(Backend.api) == sent and "try again later" in again,
+          f"state sets share the slot's read limit: past it, closing its own pull request is refused before reading, "
+          f"told to retry ({msg} {again})")
 
 
 def retry(what, sock, prom):
@@ -698,10 +798,20 @@ def retry(what, sock, prom):
     check(resp.status == 403 and "try again later" in got and (len(Backend.api), len(Backend.reads)) == (sent, reads)
           and c[("pool1", "refused")] == 2 and c[("pool1", "passed")] == 0,
           f"{what}: pool1's edit of its own pull request is refused as a retry, never passed ({resp.status} {got} {c})")
+    for n, which in [(1, "its own pull request"), (7, "a plain issue")]:
+        status, got = send(sock, "PATCH", f"/repos/o/r/issues/{n}", {"state": "closed"})
+        check(status == 403 and "try again later" in got and (len(Backend.api), len(Backend.reads)) == (sent, reads),
+              f"{what}: pool1's close of {which} through the issues API is refused as a retry, never passed ({status} {got})")
+    c = counts(prom, ISSUES)
+    check(c[("pool1", "refused")] == 2 and c[("pool1", "passed")] == 0,
+          f"{what}: both count as issue writes refused ({c})")
 
 
 EDIT_READ = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
              "pullRequest(number: $number) { headRefName headRepository { nameWithOwner } repository { nameWithOwner } } } }")
+STATE_READ = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
+              "issueOrPullRequest(number: $number) { __typename ... on PullRequest { headRefName "
+              "headRepository { nameWithOwner } repository { nameWithOwner } } } } }")
 RESOLVE = ("query($id: ID!) { node(id: $id) { ... on PullRequest { headRefName "
                    "headRepository { nameWithOwner } repository { nameWithOwner } } } }")
 
