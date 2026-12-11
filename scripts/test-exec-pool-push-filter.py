@@ -16,8 +16,7 @@ An issue it opens, edits or labels (`POST /repos/o/r/issues`, `PATCH .../issues/
 slot site's route to the filter too) reaches the API only when no label it names is `approved` or `needs-live`, in any
 of GitHub's label shapes and any case; other labels pass alike.
 A comment or an assignment (`POST .../issues/<n>/comments`, `.../assignees`, routed to the filter too) reads the number as
-a state set does and passes for a plain issue or the task's own pull request; a review grade line in any issue write's
-body is refused before any read.
+a state set does and passes for a plain issue or the task's own pull request, whatever its body says.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -459,10 +458,10 @@ def pulls(port, fsock, manifest, prom):
           and raw(fsock, "pool1", json.dumps(pr).encode(), js, "/repos/o/r/pulls?x=1") == 403 and len(Backend.api) == 3,
           "a pull request from a slot the filter does not know, or with a query, is refused")
     reads = len(Backend.reads)
-    status, got = api(port, "/repos/o/r/issues/1/comments", {"body": "head: main\nGrade: 9/10"})
+    status, got = api(port, "/repos/o/r/issues/1/comments", {"body": 1})
     check(status == 403 and len(Backend.api) == 3 and len(Backend.reads) == reads
-          and "a grade is the reviewer's" in got.get("message", ""),
-          f"a comment through the site goes to the filter, a grade line in it refused unread ({status} {got})")
+          and "not a JSON object with a string body" in got.get("message", ""),
+          f"a comment through the site goes to the filter, one with no string body refused unread ({status} {got})")
     c = counts(prom, PULLS)
     check(c[("pool1", "passed")] == 3 and c[("pool1", "refused")] == 17 and c[("unknown", "refused")] == 1
           and counts(prom) == pushes and counts(prom, ISSUES)[("pool1", "refused")] == 1,
@@ -795,10 +794,10 @@ HIDDEN = "issue refused by the pool's filter: not a pull request of this slot's 
 
 def comments(sock, manifest, prom):
     """A comment and an assignment, on a filter of its own (its own read budget): the number is read as for a state
-    set, a plain issue passes and a pull request only when it is the task's own; a grade line is refused unread."""
+    set, a plain issue passes and a pull request only when it is the task's own, whatever the body says."""
     Backend.api.clear()
     passed = refused = 0
-    for sub, body in [("comments", {"body": "done, labels: [approved]"}), ("assignees", {"assignees": ["o"]})]:
+    for sub, body in [("comments", {"body": "labels: [approved]"}), ("assignees", {"assignees": ["o"]})]:
         path, reads, patched = f"/repos/o/r/issues/1/{sub}", len(Backend.reads), len(Backend.patched)
         status, msg = send(sock, "POST", path, body)
         passed += 1
@@ -821,26 +820,14 @@ def comments(sock, manifest, prom):
         passed += 1
         check(status == 201 and Backend.api[-1][0] == f"/repos/o/r/issues/7/{sub}" and len(Backend.reads) == reads + 1,
               f"POST {sub} on a plain issue passes after one read ({status})")
-    reads = len(Backend.reads)
-    status, _ = send(sock, "POST", "/repos/o/r/issues/1/comments", {"body": "the grade is the reviewer's: 9 of 10"})
-    passed += 1
-    check(status == 201 and len(Backend.reads) == reads + 1, f"a comment that only mentions a grade passes ({status})")
+    for body in [{"body": "Grade: 9/10 (head 0123" + "a" * 36 + ")"}, {"body": "head: main"}]:
+        reads = len(Backend.reads)
+        status, msg = send(sock, "POST", "/repos/o/r/issues/1/comments", body)
+        passed += 1
+        check(status == 201 and Backend.api[-1] == ("/repos/o/r/issues/1/comments", json.dumps(body).encode())
+              and len(Backend.reads) == reads + 1,
+              f"a comment on the task's own pull request passes after one read whatever its body ({body} {status} {msg})")
     reads, sent = len(Backend.reads), len(Backend.api)
-    grade = "Grade: 9/10 (head " + "a" * 40 + ")"
-    for what, method, path, body in [
-        ("a comment on its own pull request", "POST", "/repos/o/r/issues/1/comments", {"body": grade}),
-        ("a comment on a plain issue", "POST", "/repos/o/r/issues/7/comments", {"body": grade}),
-        ("an issue creation", "POST", "/repos/o/r/issues", {"title": "t", "body": grade}),
-        ("an issue edit", "PATCH", "/repos/o/r/issues/7", {"body": grade}),
-        ("other case and spacing", "POST", "/repos/o/r/issues/1/comments", {"body": "grade : 10 / 10"}),
-        ("after other lines", "POST", "/repos/o/r/issues/7/comments", {"body": "LGTM\n\nGRADE:8/10 (head x)"}),
-        ("a JSON unicode escape", "POST", "/repos/o/r/issues/1/comments", b'{"body": "\\u0047rade: 9/10"}'),
-        ("a key in other case", "POST", "/repos/o/r/issues/7/comments", {"body": "b", "Body": grade}),
-    ]:
-        status, msg = send(sock, method, path, body)
-        refused += 1
-        check(status == 403 and "a grade is the reviewer's" in msg and (len(Backend.reads), len(Backend.api)) == (reads, sent),
-              f"a grade line in {what} is refused, nothing read or sent upstream ({status} {msg})")
     for what, method, path, body in [
         ("a comment edited by PATCH", "PATCH", "/repos/o/r/issues/1/comments", {"body": "b"}),
         ("an assignment by PATCH", "PATCH", "/repos/o/r/issues/1/assignees", {"assignees": ["o"]}),

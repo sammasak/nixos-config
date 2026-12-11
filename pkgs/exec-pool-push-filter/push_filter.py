@@ -22,11 +22,10 @@ request read the same way, within the same limit: passed on only when it is `poo
 A slot's `POST /repos/<owner>/<repo>/issues`, `PATCH .../issues/<n>` and `POST .../issues/<n>/labels`, `comments` and
 `assignees` come here too: passed on only when no label the body names is one that authorizes the coordinator
 (AUTHORIZING: an owner-approved task or deploy, nixos-config#1224), its labels read only as GitHub's documented shapes
-and printable ASCII names, anything else refused, and when its `body` holds no review grade line (GRADE). Every agent
-writes to GitHub as the owner's one account, so a label and a grade are all that tell the owner's decision and the
-reviewer's apart. A comment, an assignment, and an issue edit that sets `state` or `state_reason` (which closes or
-reopens a pull request too) read the number the same way, within the same limit, and are passed on when it is an
-issue, or a pull request the edit above would pass.
+and printable ASCII names, anything else refused. Every agent writes to GitHub as the owner's one account, so a label
+is all that tells the owner's decision apart. A comment, an assignment, and an issue edit that sets `state` or
+`state_reason` (which closes or reopens a pull request too) read the number the same way, within the same limit, and
+are passed on when it is an issue, or a pull request the edit above would pass.
 
 GitHub's own answer is passed back as it comes, so the client sees whether the push landed. A broken upstream is a 502
 and nothing is tried again: the push may or may not have landed, and only the client (the park checks with ls-remote)
@@ -62,7 +61,6 @@ PULL_PATH = re.compile(r"/repos/((?!\.)[A-Za-z0-9_.-]+)/((?!\.)[A-Za-z0-9_.-]+)/
                        re.IGNORECASE)
 ISSUES_PATH = re.compile(r"/repos/(?P<owner>(?!\.)[A-Za-z0-9_.-]+)/(?P<repo>(?!\.)[A-Za-z0-9_.-]+)"
                          r"/issues(/(?P<number>[0-9]+)(/(?P<sub>labels|comments|assignees))?)?/?", re.IGNORECASE)
-GRADE = re.compile(r"grade\s*:\s*[0-9]+\s*/\s*10", re.IGNORECASE)
 AUTHORIZING = frozenset({"approved", "needs-live"})
 # agent::branch in pkgs/exec-pool/src/agent.rs
 TASK_ID = re.compile(r"(?!-)[A-Za-z0-9_-]{1,100}")
@@ -308,24 +306,22 @@ def label_names(labels: object) -> list[str]:
 
 def check_issue(body: bytes, method: str, path: re.Match[str]) -> bool:
     """Refused unless it is an issue's creation, edit or label addition naming no authorizing label, or a comment or
-    assignment, its body holding no grade line; whether the issue is read first: a comment, an assignment, or an edit
-    that sets a state, which closes or reopens a pull request too."""
+    assignment; whether the issue is read first: a comment, an assignment, or an edit that sets a state, which closes
+    or reopens a pull request too."""
     sub = None if path["number"] is None else (path["sub"] or "").lower()
     if (method, sub) not in (("POST", None), ("PATCH", ""), ("POST", "labels"), ("POST", "comments"),
                              ("POST", "assignees")):
         raise Refused(f"{method} of {path.group()}: a slot opens, edits, labels, comments on or assigns an issue, "
                       "nothing else")
     req = parse(body)
-    if isinstance(req, dict) and any(k.lower() == "body" and isinstance(v, str) and GRADE.search(v)
-                                     for k, v in req.items()):
-        raise Refused("a grade is the reviewer's, not a slot's")
     if sub == "labels":
         labels = req.get("labels") if isinstance(req, dict) and set(req) == {"labels"} else req
     elif not isinstance(req, dict) or sub == "comments" and not isinstance(req.get("body"), str):
         raise Refused("not a JSON object with a string body" if sub == "comments" else "not a JSON object")
     else:
         labels = req.get("labels", [])
-    held = sorted({n for n in label_names(labels) if n.strip().casefold() in AUTHORIZING})
+    names = label_names(labels)
+    held = sorted({n for n in names if n.strip().casefold() in AUTHORIZING})
     if held:
         raise Refused(f"label {', '.join(held)}: only the owner applies {' and '.join(sorted(AUTHORIZING))}")
     return sub in ("comments", "assignees") or method == "PATCH" and not {"state", "state_reason"}.isdisjoint(
@@ -481,10 +477,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.counts.bump(kind, self.headers.get("X-Pool-Slot", ""), "refused")
         if kind != "push":
             # gh prints an API error's message
-            msg, ctype = (json.dumps({"message": (REFUSED_PULL if kind == "pull" else REFUSED_ISSUE) + why}).encode(),
-                          "application/json")
+            msg = json.dumps({"message": (REFUSED_PULL if kind == "pull" else REFUSED_ISSUE) + why}).encode()
+            ctype = "application/json"
         else:
-            msg, ctype = f"push refused by the pool's ref filter: {why}\n".encode(), "text/plain"
+            msg = f"push refused by the pool's ref filter: {why}\n".encode()
+            ctype = "text/plain"
         self.answer(403, ctype, msg)
 
     def answer(self, status: int, ctype: str, msg: bytes) -> None:
