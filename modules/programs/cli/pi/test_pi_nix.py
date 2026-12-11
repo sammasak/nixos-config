@@ -69,6 +69,8 @@ check(
 )
 check(pi_nix.nix_list(v[1].path) == '[ "environment" "etc" "foo.conf" "source" ]', "a Nix list, not JSON")
 check(str(v[1]) == 'option environment.etc."foo.conf".source absent', "quoted when shown")
+sh = pi_nix.shown([pi_nix.Clause("option", ["a", "b"], 1), pi_nix.Clause("package", ["rg"])], [False, False], [2, None])
+check("a.b evaluates to 2" in sh and "rg" not in sh, "the evaluated value of a failing option clause is shown")
 check(pi_nix.same(pi_nix.parse_verify("VERIFY: option a.b = 1")[0].value, 1), "an integer value")
 raises(lambda: pi_nix.parse_verify("VERIFY: services.x.enable is on"), "unreadable clause")
 raises(lambda: pi_nix.parse_verify("VERIFY: option a.b = yes"), "value not JSON")

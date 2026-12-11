@@ -324,6 +324,16 @@ def fence(text: str) -> str:
     return f"```text\n{text}\n```"
 
 
+def shown(clauses: list[Clause], held: list[bool], actual: list) -> str:
+    """The evaluated value of each option clause that does not hold, so the model can correct its clause."""
+    lines = [
+        f"\n  {c.kind} {'.'.join(c.path)} evaluates to {json.dumps(v)[:400]}"
+        for c, h, v in zip(clauses, held, actual)
+        if not h and c.kind == "option"
+    ]
+    return "".join(lines)
+
+
 def secrets(diff: str) -> list[str]:
     return [ln[:80] for ln in diff.splitlines() if ln.startswith("+") and SECRET.search(ln)]
 
@@ -379,7 +389,7 @@ def drop(wt: str) -> None:
     acer(f"git -C ~/nixos-config worktree remove --force {shlex.quote(wt)}", check=False)
 
 
-def evaluate(wt: str, host: str, clauses: list[Clause]) -> tuple[str, list[bool]]:
+def evaluate(wt: str, host: str, clauses: list[Clause], seen: list | None = None) -> tuple[str, list[bool]]:
     """The host's toplevel drvPath and, per clause, whether it holds in that tree."""
     items = " ".join(f"{{ kind = {json.dumps(c.kind)}; path = {nix_list(c.path)}; }}" for c in clauses)
     expr = f"""c: let
@@ -400,6 +410,8 @@ in {{ drvPath = c.config.system.build.toplevel.drvPath; probes = map probe [ {it
     if need:
         closure = set(acer(f"nix-store -qR {shlex.quote(drv)}").stdout.split())
     held = []
+    if seen is not None:
+        seen[:] = [p.get("value") if p.get("present", True) else "<absent>" for p in res["probes"]]
     for c, p in zip(clauses, res["probes"]):
         if c.kind == "package":
             held.append(p["drv"] is not None and p["drv"] in closure)
@@ -660,7 +672,8 @@ def check_tree(repo: str, t: Target, g: Gate, clauses: list[Clause], request: st
     wt = worktree(ref, g.head)
     try:
         try:
-            g.head_drv, held = evaluate(wt, t.host, clauses)
+            actual: list = []
+            g.head_drv, held = evaluate(wt, t.host, clauses, actual)
         except RuntimeError as e:
             return fail(f"{t.host} evaluates", tail(str(e)))
         lints = acer(f"cd {wt} && git fetch -q origin main && devenv tasks run {LINTS} 2>&1", check=False)
@@ -696,7 +709,7 @@ def check_tree(repo: str, t: Target, g: Gate, clauses: list[Clause], request: st
         return fail("refactor", f"the request asks for a refactor, but {t.host}'s configuration changed")
     ok, why = judge(clauses, before, held, moved)
     if not ok:
-        return fail("VERIFY", why)
+        return fail("VERIFY", why + shown(clauses, held, actual))
     g.rows.append((f"VERIFY on {t.host}: {g.verify}", why))
     if t.has_check and ref is not None:
         cc = run(["just", "check-commit", g.head, f"deploy-activate-{t.host}"], cwd=repo, check=False)
@@ -784,7 +797,8 @@ Tools:
   check guards, check-commit, and your VERIFY clauses. It takes several minutes; call it when the change is done.
 - The repository: rg, grep, read. Read docs/nix-modules.md (the module house style) before your first change;
   CLAUDE.md at the root is the long repo guide, grep it for what you need.
-- There is no nix evaluation here; nix_gate is how a change is evaluated.
+- Do not run nix eval or nix build here (this is lenovo, which must not evaluate or build); nix_gate evaluates on
+  acer and shows the evaluated value of an option clause that does not hold.
 
 When a change is done, end your reply with `VERIFY:` and clauses separated by `;`, each one of
 `option <path> = <JSON value>`, `option <path> absent`, `package <nixpkgs attribute>`: an option clause reads the
