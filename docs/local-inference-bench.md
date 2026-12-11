@@ -6,8 +6,8 @@ the LLM gateway dashboard. Section 4 holds the measured asus baseline, its limit
 
 All commands run from acer: asus's Paddock admits acer alone (`paddock-asus` in `modules/core/fleet.nix`).
 
-For fan, power and useful Pi-task capacity constraints, follow the
-[ASUS quiet-capacity protocol](asus-quiet-agent-capacity.md) before changing concurrency.
+For fan, power and useful Pi-task capacity constraints, reuse the staged method of the Ollama-era
+[ASUS quiet-capacity protocol](records/asus-quiet-agent-capacity-2026-11-19.md) before changing concurrency.
 
 ## 1. Agent capacity per model
 

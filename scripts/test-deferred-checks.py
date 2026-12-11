@@ -19,7 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "deferred-checks.py"
 H1, H2 = "1" * 40, "2" * 40
 A = "checks.x86_64-linux.deploy-schema-asus-b460m"
-B = "ollama-gpu-test/asus-ollama-gpu-check-no-nvidia-libs"
+B = "paddock-gpu-test/asus-paddock-gpu-check-no-nvidia-libs"
 
 
 def step(result, check_name, owner, head, drv):

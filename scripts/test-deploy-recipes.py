@@ -177,7 +177,7 @@ check("not from the deployed generation" not in run("deploy")[1],
       "deploy: store units, generator drop-ins and transient units raise no warning")
 
 check("shadowed" not in run("deploy")[1], "deploy: an empty shadow report (the activation found nothing) says nothing")
-SHADOWED = "/home/lukas/.config/systemd/user/ollama-portforward.service shadows the NixOS user unit ollama-portforward.service"
+SHADOWED = "/home/lukas/.config/systemd/user/pi-forward.service shadows the NixOS user unit pi-forward.service"
 rc, out, log = run("deploy", shadow=SHADOWED + " (/etc/systemd/user): …\n")
 check(rc == 1 and "result=check-failed" in log and f"user unit shadowed at the last activation: {SHADOWED}" in out
       and "a home shadowing a NixOS user unit" in out,
@@ -369,11 +369,11 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = pathlib.Path(tmp)
     units = tmp / "etc-systemd-user"
     units.mkdir()
-    for n in ("ollama-portforward.service", "kept.service", "linked.service"):
+    for n in ("pi-forward.service", "kept.service", "linked.service"):
         (units / n).write_text(f"[Service]\nExecStart=/nix/store/x-{n}\n")
     user = tmp / "home" / "lukas" / ".config" / "systemd" / "user"
     user.mkdir(parents=True)
-    (user / "ollama-portforward.service").write_text("[Service]\nExecStart=/home/lukas/bin/forward\n")
+    (user / "pi-forward.service").write_text("[Service]\nExecStart=/home/lukas/bin/forward\n")
     (user / "linked.service").symlink_to(units / "linked.service")
     (user / "kept.service.d").mkdir()
     (user / "own.service").write_text("[Service]\nExecStart=/bin/true\n")
@@ -385,7 +385,7 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(["bash", str(ROOT / "scripts/shadowed-user-units.sh"), str(tmp / "home" / "lukas"), str(other),
                         str(tmp / "absent")], env=dict(os.environ, SYSTEM_USER_UNITS=str(units)), capture_output=True, text=True)
     lines = sorted(r.stderr.splitlines())
-    check(r.returncode == 0 and len(lines) == 2 and "ollama-portforward.service shadows the NixOS user unit" in lines[1]
+    check(r.returncode == 0 and len(lines) == 2 and "pi-forward.service shadows the NixOS user unit" in lines[1]
           and "kept.service.d overrides the NixOS user unit kept.service" in lines[0],
           f"activation: a home's own copy of a NixOS user unit, and a .d override, are warned; a link to the same file, "
           f"a unit NixOS lacks, .wants and .requires directories (merged, not shadowing) and a home without the "
