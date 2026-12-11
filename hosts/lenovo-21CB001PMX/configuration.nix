@@ -26,6 +26,7 @@
 
   homelab.journalCollector.enable = true;
   homelab.shuntMetrics.enable = true;
+  services.fwupd.enable = true;
 
   sam.profile = {
     username = "lukas";
