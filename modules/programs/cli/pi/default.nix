@@ -93,13 +93,14 @@ let
   paddock = osConfig.sam.fleet.listeners.paddock-asus;
   piNixBin = pkgs.writers.writePython3Bin "pi-nix" { doCheck = false; } (
     builtins.replaceStrings
-      [ "@gatewayAdmin@" "@paddock@" "@paddockWindow@" ]
+      [ "@gatewayAdmin@" "@paddock@" "@paddockWindow@" "@nixFind@" ]
       [
         gatewayAdminUrl
         paddock.url
         "wake ${osConfig.sam.fleet.hosts.${paddock.host}.power.wake}, off ${
           osConfig.sam.fleet.hosts.${paddock.host}.power.off
         }"
+        "${./nix-find.py}"
       ]
       (builtins.readFile ./pi-nix.py)
   );
