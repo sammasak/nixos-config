@@ -115,10 +115,10 @@ in
       # stopped (SIGTERM drains the request in flight) before the poweroff starts, not raced by it
       conflicts = [ shutdown ];
       before = [ shutdown ];
-      # a missing model or a failed bind fails three times and stays failed, not a restart loop
+      # retries a GPU busy up to ~6 min, then stays failed; experiments take the card per docs/adr/0092-paddock-gpu-owner.md
       unitConfig = {
         StartLimitIntervalSec = 600;
-        StartLimitBurst = 3;
+        StartLimitBurst = 5;
       };
       environment = {
         # cudarc dlopens libcuda.so by name; on NixOS only this directory has it
@@ -131,7 +131,7 @@ in
         ExecStartPre = "+${stage}";
         ExecStart = "${lib.getExe pkgs.paddockRunner} --config ${settings} --kernel-pack ${pkgs.paddockCudaSm86}/lib/paddock/pd-cuda-sm86.so";
         Restart = "on-failure";
-        RestartSec = 30;
+        RestartSec = 90;
         # load 20 s, warm-up 2.3 s on asus
         TimeoutStartSec = "5min";
         TimeoutStopSec = "60s";
