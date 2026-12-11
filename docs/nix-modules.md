@@ -41,10 +41,12 @@ in
 ```
 
 - Namespace: `homelab.*` for a homelab service, `sam.*` for host identity and personal-machine concerns.
-- A module imported on every host (base, a role) has an enable option and does nothing while it is off. A module a
-  host imports by hand may be switched on by that import.
+- Rule 7 of `docs/modernization.md`, verbatim: "A module a host imports is switched on by that import; a module
+  imported fleet-wide (base, a role, fleetModules) has an enable option. Nothing imported on every host acts without
+  one."
 - Options are declared in the file that implements them.
-- Take only the arguments you use: `{ lib, ... }:`, or `_:` when you use none (never `{ ... }:`).
+- Take only the arguments you use: `{ lib, ... }:`, or `_:` when you use none. About ten old files still start with
+  `{ ... }:`; the lint ratchet keeps them as legacy code, do not copy that form.
 - `inherit (lib) mkOption types;` in a `let`, never `with lib;`.
 - No `specialArgs`: host data comes from `sam.profile` and `sam.fleet` options.
 
@@ -64,10 +66,16 @@ in
   serves another (`sam.fleet.listeners.<name>`: `host`, `port`, `from`).
 - Read them: `config.sam.fleet.hosts.<host>.address`, `config.sam.fleet.listeners.<name>.port` (or `.url`). A port,
   address or host name another module owns, written as a literal, caps the review at 7.
-- Firewall: never `openFirewall` or `networking.firewall.allowedTCPPorts` by hand. A port another host calls is a
-  listener entry, rendered by `modules/core/network.nix`; a port for LAN clients is a `lan` public entry plus
-  `sam.firewall.lanPorts` in the serving module (`docs/adr/0045-lan-ports-listed-by-their-module.md`,
-  `modules/homelab/ntfy.nix` does it).
+- Firewall, three cases. `modules/core/network.nix` fails the build on any opening that no listener or public entry
+  covers; it renders only the first two:
+  1. A port another fleet host calls: a `sam.fleet.listeners` entry (`host`, `port`, `from`); network.nix renders
+     its source-scoped rule.
+  2. A port for LAN clients: a `lan = true` entry in `sam.fleet.public` plus `sam.firewall.lanPorts` in the serving
+     module; network.nix renders it (`docs/adr/0045-lan-ports-listed-by-their-module.md`, as
+     `modules/homelab/ntfy.nix` does).
+  3. A port open to any source: a `sam.fleet.public` entry without `lan`, with its `why`; the upstream
+     `openFirewall = true` is what opens it (`modules/homelab/edge.nix` for Caddy, `modules/homelab/tailscale.nix`).
+  Never a hand-written `networking.firewall.allowedTCPPorts`.
 - Unfree packages are allowed one by name in `modules/core/system.nix`
   (`docs/adr/0074-unfree-opt-in-by-name.md`).
 
@@ -103,16 +111,21 @@ check.
 Run on the files you changed:
 
 ```bash
-nixfmt --check FILE...     # or: nix fmt (the repo formatter, nixfmt)
-statix check FILE          # zero findings in every file you touch
+nix fmt -- --ci            # the repo formatter (nixfmt) in check mode; nixfmt --check FILE... for one file
+statix check FILE          # one file per call
 deadnix --fail FILE...
 ```
 
-Then the repo's own gates: the pre-commit hooks (`comment-ban`, `lint-pointers`, `lint-nix-ratchet`), the pre-push
-lints and `nix fmt --ci`.
+The rule (`nixos:lint-nix-ratchet`): each changed file is held to its own statix and deadnix findings at the merge
+base with origin/main, so a change may not add one; only a new file must be clean. A ticket may still ask for a file
+to be made clean.
 
-The proof of a Nix change is the drvPath, not a build log. `just parity` evaluates every host at the merge base and
-in the working tree and prints `same` or `MOVED` per host:
+Then the repo's own gates: the pre-commit hooks (`comment-ban`, `lint-pointers`, `lint-nix-ratchet`,
+`lint-glue-ratchet`), the pre-push lints and `nix fmt -- --ci`.
+
+The proof of a Nix change is the drvPath, not a build log. `just parity` evaluates every host twice, at the merge
+base and in the working tree, and prints `same` or `MOVED` per host. Run it on acer in the heavy lane:
+`flock -o /run/work-locks/heavy-work.lock just parity`.
 
 - a refactor (lint fix, `inherit`, merged keys, `mkEnableOption` swap) moves no host;
 - enabling a module on one host moves that host only;
@@ -124,8 +137,9 @@ hosts on lenovo.
 ## Enabling a small module on one host
 
 1. Find the module and its option: `rg 'options\.homelab\.<name>' modules`.
-2. If the host already imports it (directly or through a role), add `homelab.<name>.enable = true;` to
-   `hosts/<dir>/configuration.nix`, inside the existing `homelab = { ... };` block. Otherwise add the import too.
+2. If the host already imports it (directly or through a role), set `homelab.<name>.enable = true;` in
+   `hosts/<dir>/configuration.nix`, following the host file's existing form: most hosts write separate
+   `homelab.<x>.enable = true;` lines, black-pi has one `homelab = { ... };` block. Otherwise add the import too.
 3. If it serves another host, its listener in `sam.fleet.listeners` must exist and name the caller in `from`.
 4. Format, lint, `just parity`: exactly that host moves.
 
