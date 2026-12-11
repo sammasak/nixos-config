@@ -16,7 +16,16 @@ in
   options.homelab.ntfy.enable = lib.mkEnableOption "ntfy.sh push notification server";
 
   config = lib.mkIf config.homelab.ntfy.enable {
-    sops.secrets."ntfy/publisher_hash".sopsFile = ../../secrets/homelab/ntfy.yaml;
+    sops.secrets = {
+      "ntfy/publisher_hash" = {
+        sopsFile = ../../secrets/homelab/ntfy-publisher.yaml;
+        restartUnits = [ "ntfy-sh.service" ];
+      };
+      "ntfy/publish_token" = {
+        sopsFile = ../../secrets/homelab/ntfy.yaml;
+        restartUnits = [ "ntfy-sh.service" ];
+      };
+    };
     sops.templates."ntfy.env".content = ''
       NTFY_AUTH_USERS='${publisher}:${placeholder."ntfy/publisher_hash"}:user'
       NTFY_AUTH_TOKENS='${publisher}:${placeholder."ntfy/publish_token"}:fleet'

@@ -43,6 +43,18 @@ let
     "cluster-watchdog's topic is a fleet topic" =
       lib.elem lenovo.homelab.clusterWatchdog.topic fleetTopics;
     "every other topic stays read-write without a login" = settings.auth-default-access == "read-write";
+    "a token or hash rotation restarts ntfy-sh" =
+      lib.all (n: lib.elem "ntfy-sh.service" lenovo.sops.secrets.${n}.restartUnits)
+        [
+          "ntfy/publish_token"
+          "ntfy/publisher_hash"
+        ];
+    "a token rotation restarts Alertmanager" =
+      lib.elem "alertmanager.service"
+        black-pi.sops.secrets."ntfy/publish_token".restartUnits;
+    "only lenovo declares the publisher hash" =
+      lib.attrNames (lib.filterAttrs (_: c: c.sops.secrets or { } ? "ntfy/publisher_hash") hosts)
+      == [ "lenovo" ];
     "every failure page loads the header and sends it" =
       pages != [ ]
       && lib.all (

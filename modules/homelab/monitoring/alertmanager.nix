@@ -172,6 +172,8 @@ in
       };
     };
 
+    sops.secrets."ntfy/publish_token".restartUnits = [ "alertmanager.service" ];
+
     systemd.services.alertmanager.serviceConfig = {
       RestartSec = 10;
       MemoryMax = "64M";
