@@ -319,7 +319,7 @@ def check_issue(body: bytes, method: str, path: re.Match[str]) -> bool:
     held = sorted({n for n in names if n.strip().casefold() in AUTHORIZING})
     if held:
         raise Refused(f"label {', '.join(held)}: only the owner applies {' and '.join(sorted(AUTHORIZING))}")
-    return method == "PATCH" and not {"state", "state_reason"}.isdisjoint(req)
+    return method == "PATCH" and not {"state", "state_reason"}.isdisjoint(k.lower() for k in req)
 
 
 def tokens(query: str) -> list[tuple[str, str]]:
@@ -570,8 +570,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         task, now = task_id(self.slots[slot].manifest), time.monotonic()
         with self.lookups_lock:
             recent = [t for t in self.lookups.get(slot, []) if now - t < LOOKUP_WINDOW]
-            if len(recent) >= MAX_LOOKUPS:
-                raise Refused(f"over {MAX_LOOKUPS} pull request reads in {LOOKUP_WINDOW:.0f} s: try again later")
+            if not repos or len(recent) >= MAX_LOOKUPS:
+                raise Refused(f"over {MAX_LOOKUPS} pull request reads in {LOOKUP_WINDOW:.0f} s: try again later"
+                              if repos else "a repository not on this slot's list")
             self.lookups[slot] = [*recent, now]
         conn = UnixConnection(self.upstream)
         try:
@@ -588,7 +589,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # a status names nothing the token read: GitHub's failure, or the push site's (a 502)
             raise Refused(f"the pull request could not be read upstream ({resp.status}), try again later")
         try:
-            pr: dict[str, Any] = pick(json.loads(raw)["data"])
+            pr: dict[str, Any] = pick(answer["data"] if "errors" not in (answer := json.loads(raw)) else None)
             if isinstance(pr, dict) and pr.get("__typename") == "Issue":
                 return "an issue"
             if not (isinstance(pr["headRefName"], str) and isinstance(pr["repository"]["nameWithOwner"], str)

@@ -137,12 +137,12 @@ let
         path_regexp ^/repos/${repos}(/.*)?$
         method GET HEAD
       }
-      # what an agent does to a repository: issues, comments and pull requests, an issue's labels through the filter
-      # above. Merges, refs, contents, workflows, releases, the repository's labels and the rest stay off, and reviews
-      # too (an approval would be the owner's).
+      # what an agent does to a repository beyond the filter above: comment on and assign an issue. Editing a comment,
+      # review comments and reviewer requests stay off, as do merges, refs, contents, workflows, releases, the
+      # repository's labels, reviews (an approval would be the owner's) and the rest.
       @write {
-        path_regexp ^/repos/${repos}/(issues(/[0-9]+(/(comments|labels|assignees))?|/comments/[0-9]+)?|pulls(/[0-9]+/(comments|requested_reviewers)|/comments/[0-9]+)?)/?$
-        method POST PATCH
+        path_regexp ^/repos/${repos}/issues/[0-9]+/(comments|assignees)/?$
+        method POST
       }
       # any other repository: a fetch alone, sent without our token, so GitHub serves only what is public
       @publicRefs {

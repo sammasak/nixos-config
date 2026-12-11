@@ -54,7 +54,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
              "PR_unlisted": ("pool/t-1", "x/pub", "x/pub"), "PR_gone_fork": ("pool/t-1", None, "o/r")}
     numbers = {1: nodes["PR_own"], 2: nodes["PR_other_task"], 3: nodes["PR_main"], 4: nodes["PR_fork"],
                5: nodes["PR_gone_fork"], 6: ("pool/t-1", "o/s", "o/s"), 7: nodes["PR_unlisted"]}
-    plain = {7}
+    plain = {7, 8}
+    errored = {8}
     reads = []
     patched = []
 
@@ -124,7 +125,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
                 if "issueOrPullRequest" in req["query"]:
                     pr = ({"__typename": "Issue"} if req["variables"]["number"] in Backend.plain
                           else pr and {"__typename": "PullRequest", **pr})
-                    self.json({"data": {"repository": {"issueOrPullRequest": pr}}})
+                    self.json({"data": {"repository": {"issueOrPullRequest": pr}},
+                               **({"errors": [{"message": "x"}]} if req["variables"]["number"] in Backend.errored else {})})
                     return
                 self.json({"data": {"node": pr} if "id" in req["variables"] else {"repository": {"pullRequest": pr}}})
             else:
@@ -724,6 +726,8 @@ def closes(sock, manifest, prom):
                           ("a fork's pull request from a branch of the task's name", 4, close),
                           ("another task's pull request, its state_reason alone", 2, {"state_reason": "not_planned"}),
                           ("another task's pull request, its state null", 2, {"state": None}),
+                          ("another task's pull request, its state in other case", 2, {"State": "closed"}),
+                          ("a plain issue in an answer that carries errors", 8, close),
                           ("an unknown number", 99, close)]:
         reads, sent = len(Backend.reads), len(Backend.api)
         status, msg = send(sock, "PATCH", f"/repos/o/r/issues/{n}", body)
@@ -745,7 +749,8 @@ def closes(sock, manifest, prom):
     sent = len(Backend.api)
     for what, path, body in [("number 0", "/repos/o/r/issues/0", close),
                              ("a number past a GraphQL Int", "/repos/o/r/issues/9999999999", close),
-                             ("an authorizing label beside it", "/repos/o/r/issues/1", {**close, "labels": ["approved"]})]:
+                             ("an authorizing label beside it", "/repos/o/r/issues/1", {**close, "labels": ["approved"]}),
+                             ("a repository off the slot's list", "/repos/x/pub/issues/7", close)]:
         status, msg = send(sock, "PATCH", path, body)
         refused += 1
         check(status == 403 and len(Backend.api) == sent and len(Backend.reads) == reads
