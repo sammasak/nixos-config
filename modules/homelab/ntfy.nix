@@ -29,12 +29,9 @@ in
         base-url = "https://ntfy.${domain}";
         listen-http = ":${toString ntfy.port}";
         cache-file = "/var/lib/ntfy-sh/cache.db";
-        # reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix); no login, read-write but fleetTopics
+        # unauthenticated: reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix)
         auth-default-access = "read-write";
-        auth-access = lib.concatMap (t: [
-          "everyone:${t}:read-only"
-          "${publisher}:${t}:read-write"
-        ]) fleetTopics;
+        auth-access = map (t: "${publisher}:${t}:read-write") fleetTopics;
         # the edge's Caddy proxies ntfy.<domain> (edge.nix); a LAN client can spoof only its rate-limit key.
         behind-proxy = true;
         # journal-collector.nix's per-alert receipts need the trace "Received message" event, on one line
