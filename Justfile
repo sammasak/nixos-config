@@ -230,15 +230,6 @@ verify:
 lint-comments:
     devenv tasks run nixos:lint-comments
 
-lint-shell:
-    devenv tasks run nixos:lint-shell
-
-secrets-verify:
-    devenv tasks run nixos:secrets-verify
-
-nvim-check:
-    devenv tasks run nixos:nvim-check
-
 check:
     devenv tasks run nixos:qa
 
