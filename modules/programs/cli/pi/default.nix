@@ -161,6 +161,7 @@ in
 
     # A store symlink: Pi only reads it, and updates arrive via `just bump devenv-platform`.
     home.file.".pi/agent/extensions/router-free".source = "${devenvPlatform}/agents/pi/router-free";
+    home.file.".pi/agent/extensions/spill".source = ./spill;
 
     home.sessionVariables = {
       PI_SKIP_VERSION_CHECK = "1";
