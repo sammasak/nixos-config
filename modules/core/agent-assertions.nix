@@ -13,6 +13,7 @@ let
   pinned = {
     "herdr.machines" = pin (types.listOf (types.submodule { })) [ ];
     "herdr.worker.enable" = pin types.bool false;
+    "herdr.alertTriage.enable" = pin types.bool false;
     "herdr.trustedDirs" = pin (types.listOf (types.strMatching "/[A-Za-z0-9_./-]*")) [ ];
     "claude.bulkReader.enable" = pin types.bool false;
     "claude.bulkReader.spillOutput" = pin types.bool true;
