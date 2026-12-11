@@ -10,13 +10,13 @@ request, its head read with the filter's own query; another task's, branch's, fo
 body with more or other than that mutation, is refused.
 An edit of a pull request (`PATCH /repos/o/r/pulls/<n>`, routed to the filter too) passes only for the task's own, its
 head read with the filter's own query by repository and number; any other, or any it cannot read, is refused.
-An issue edit that sets a state (`PATCH .../issues/<n>` with `state` or `state_reason`) reads with the filter's own
-query whether the number is an issue or a pull request: an issue passes, a pull request only when it is the task's own.
+An issue edit (`PATCH .../issues/<n>`, whatever it sets, `{}` too) reads with the filter's own query whether the
+number is an issue or a pull request: an issue passes, a pull request only when it is the task's own.
 An issue it opens, edits or labels (`POST /repos/o/r/issues`, `PATCH .../issues/<n>`, `POST .../issues/<n>/labels`, the
 slot site's route to the filter too) reaches the API only when no label it names is `approved` or `needs-live`, in any
 of GitHub's label shapes and any case; other labels pass alike.
 A comment or an assignment (`POST .../issues/<n>/comments`, `.../assignees`, routed to the filter too) reads the number as
-a state set does and passes for a plain issue or the task's own pull request, whatever its body says.
+an edit does and passes for a plain issue or the task's own pull request, whatever its body says.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -198,7 +198,8 @@ def main():
         manifest.write_text(json.dumps({"task": {"id": "t-1"}}))
         (d / "slots.json").write_text(json.dumps({"pool1": {"manifest": str(manifest), "repos": ["O/R", "o/s"]}}))
         fsock, push, down = str(d / "filter.sock"), str(d / "push.sock"), str(d / "down.sock")
-        port = free_port()
+        csock, cprom = str(d / "comments.sock"), d / "comments.prom"
+        port, cport = free_port(), free_port()
         (d / "Caddyfile").write_text(f"""{{
   admin off
   auto_https off
@@ -251,6 +252,20 @@ http://127.0.0.1:{port} {{
     reverse_proxy 127.0.0.1:{backend.server_port}
   }}
 }}
+http://127.0.0.1:{cport} {{
+  @issues {{
+    path_regexp (?i)^/repos/(?i:o/r)/issues(/[0-9]+(/(labels|comments|assignees))?)?/?$
+    method POST PATCH
+  }}
+  handle @issues {{
+    reverse_proxy unix/{csock} {{
+      header_up X-Pool-Slot pool1
+    }}
+  }}
+  handle {{
+    reverse_proxy 127.0.0.1:{backend.server_port}
+  }}
+}}
 http:// {{
   bind unix/{down}
   reverse_proxy unix/{d}/nothing.sock
@@ -274,7 +289,6 @@ http:// {{
         ssock, sprom = str(d / "states.sock"), d / "states.prom"
         states = subprocess.Popen([FILTER, ssock, push, str(d / "slots.json"), str(sprom)],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        csock, cprom = str(d / "comments.sock"), d / "comments.prom"
         notes = subprocess.Popen([FILTER, csock, push, str(d / "slots.json"), str(cprom)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
@@ -289,7 +303,7 @@ http:// {{
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(ssock), "the state filter", states)
             closes(ssock, manifest, sprom)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(csock), "the comment filter", notes)
-            comments(csock, manifest, cprom)
+            comments(csock, cport, manifest, cprom)
             for what, sock, bprom, proc in broken:
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
                 retry(what, sock, bprom)
@@ -477,13 +491,12 @@ def issues(port, fsock, prom):
               ("POST", "/repos/o/r/issues/7/labels", lambda labels: {"labels": labels}),
               ("POST", "/repos/o/r/issues/7/labels", lambda labels: labels)]
     passed = 0
-    for method, path, body in routes:
+    for method, path, body in [r for r in routes if r[0] == "POST"]:
         for labels in (["bug"], [{"name": "pool"}], []):
             status, got = api(port, path, body(labels), method=method)
             passed += 1
             check(status in (200, 201) and Backend.api[-1] == (path, json.dumps(body(labels)).encode()),
                   f"{method} {path} with labels {labels} reaches the API as sent ({status} {got})")
-    check(Backend.patched == ["/repos/o/r/issues/7"] * 3, f"an edit reaches the API as a PATCH ({Backend.patched})")
     for what, method, path, body in [
         ("an issue without labels", "POST", "/repos/O/R/issues/", {"title": "t", "body": "labels: approved"}),
         ("an issue closed", "PATCH", "/repos/o/r/issues/7", {"state": "closed"}),
@@ -720,8 +733,8 @@ def send(sock, method, path, body, headers=None):
 
 
 def closes(sock, manifest, prom):
-    """A state set through the issues API, on a filter of its own (its own read budget): the filter reads whether the
-    number is an issue or a pull request, and a pull request's state is set only on the task's own."""
+    """An issue edit, a state set or any other, on a filter of its own (its own read budget): the filter reads whether
+    the number is an issue or a pull request, and a pull request is edited only when it is the task's own."""
     Backend.api.clear()
     reads = len(Backend.reads)
     close = {"state": "closed"}
@@ -753,12 +766,34 @@ def closes(sock, manifest, prom):
     status, _ = send(sock, "PATCH", "/repos/o/r/issues/7", close)
     check(status == 200 and Backend.api[-1] == ("/repos/o/r/issues/7", json.dumps(close).encode())
           and len(Backend.reads) == reads + 1, f"closing a plain issue passes after one read ({status})")
-    reads = len(Backend.reads)
     for body in ({"title": "t2"}, {"labels": ["bug"]}):
+        reads = len(Backend.reads)
         status, _ = send(sock, "PATCH", "/repos/o/r/issues/7", body)
         check(status == 200 and Backend.api[-1] == ("/repos/o/r/issues/7", json.dumps(body).encode())
-              and len(Backend.reads) == reads, f"an issue edit setting no state ({body}) passes with no read ({status})")
-    sent = len(Backend.api)
+              and len(Backend.reads) == reads + 1, f"an issue edit setting no state ({body}) passes after one read ({status})")
+    for what, n, body in [("another task's pull request retitled", 2, {"title": "t"}),
+                          ("another task's pull request rewritten", 2, {"body": "b"}),
+                          ("another task's pull request labelled", 2, {"labels": ["bug"]}),
+                          ("another task's pull request, nothing set", 2, {}),
+                          ("main's pull request retitled", 3, {"title": "t"}),
+                          ("a fork's pull request retitled", 4, {"title": "t"}),
+                          ("an unknown number retitled", 99, {"title": "t"})]:
+        reads, sent = len(Backend.reads), len(Backend.api)
+        status, msg = send(sock, "PATCH", f"/repos/o/r/issues/{n}", body)
+        refused += 1
+        check(status == 403 and len(Backend.api) == sent and len(Backend.reads) == reads + 1 and msg == HIDDEN,
+              f"an issue edit of {what} is refused with the fixed text after one read, and never reaches the API "
+              f"({status} {msg})")
+    reads = len(Backend.reads)
+    status, _ = send(sock, "PATCH", "/repos/o/r/issues/1", {"title": "t"})
+    check(status == 200 and Backend.api[-1] == ("/repos/o/r/issues/1", json.dumps({"title": "t"}).encode())
+          and len(Backend.reads) == reads + 1,
+          f"retitling the task's own pull request through the issues API passes after one read, as sent ({status})")
+    reads, sent = len(Backend.reads), len(Backend.api)
+    status, msg = send(sock, "PATCH", "/repos/o/r/issues/2", {"labels": ["approved"]})
+    refused += 1
+    check(status == 403 and len(Backend.api) == sent and len(Backend.reads) == reads and "only the owner applies" in msg,
+          f"an authorizing label on another task's pull request is refused by the label check, nothing read ({status} {msg})")
     for what, path, body in [("number 0", "/repos/o/r/issues/0", close),
                              ("a number past a GraphQL Int", "/repos/o/r/issues/9999999999", close),
                              ("an authorizing label beside it", "/repos/o/r/issues/1", {**close, "labels": ["approved"]}),
@@ -775,9 +810,9 @@ def closes(sock, manifest, prom):
           f"with no manifest (no task in the slot) no state is set and nothing is read ({status} {msg})")
     manifest.with_suffix(".gone").rename(manifest)
     c = counts(prom, ISSUES)
-    check(c[("pool1", "passed")] == 4 and c[("pool1", "refused")] == refused
+    check(c[("pool1", "passed")] == 5 and c[("pool1", "refused")] == refused
           and not any(counts(prom, PULLS).values()) and not any(counts(prom).values()),
-          f"every state set counts as an issue write, none as a pull request or push ({c})")
+          f"every state set and edit counts as an issue write, none as a pull request or push ({c})")
     for _ in range(21):
         status, msg = send(sock, "PATCH", "/repos/o/r/issues/2", close)
         if "over 20 pull request reads" in msg:
@@ -792,11 +827,25 @@ def closes(sock, manifest, prom):
 HIDDEN = "issue refused by the pool's filter: not a pull request of this slot's task"
 
 
-def comments(sock, manifest, prom):
-    """A comment and an assignment, on a filter of its own (its own read budget): the number is read as for a state
-    set, a plain issue passes and a pull request only when it is the task's own, whatever the body says."""
+def comments(sock, port, manifest, prom):
+    """A comment, an assignment and an issue edit, on a filter of its own (its own read budget) behind a second site:
+    the number is read, a plain issue passes and a pull request only when it is the task's own, whatever the body says."""
     Backend.api.clear()
     passed = refused = 0
+    for labels in (["bug"], [{"name": "pool"}], []):
+        reads, body = len(Backend.reads), {"labels": labels}
+        status, got = api(port, "/repos/o/r/issues/7", body, method="PATCH")
+        passed += 1
+        check(status == 200 and Backend.api[-1] == ("/repos/o/r/issues/7", json.dumps(body).encode())
+              and Backend.patched[-1] == "/repos/o/r/issues/7" and len(Backend.reads) == reads + 1,
+              f"PATCH /repos/o/r/issues/7 with labels {labels} through the slot's site reaches the API as a PATCH, as "
+              f"sent, after one read ({status} {got})")
+    reads, body = len(Backend.reads), {"body": "b"}
+    status, got = api(port, "/repos/o/r/issues/1/comments", body)
+    passed += 1
+    check(status == 201 and Backend.api[-1] == ("/repos/o/r/issues/1/comments", json.dumps(body).encode())
+          and len(Backend.reads) == reads + 1,
+          f"a comment on the task's own pull request through the slot's site passes after one read, as sent ({status} {got})")
     for sub, body in [("comments", {"body": "labels: [approved]"}), ("assignees", {"assignees": ["o"]})]:
         path, reads, patched = f"/repos/o/r/issues/1/{sub}", len(Backend.reads), len(Backend.patched)
         status, msg = send(sock, "POST", path, body)
@@ -807,7 +856,8 @@ def comments(sock, manifest, prom):
               f"POST {sub} on the task's own pull request reaches the API as a POST of that path, as sent, after one "
               f"read with the filter's own query ({status} {msg})")
         foreign = [("another task's pull request", 2), ("main's pull request", 3),
-                   ("a fork's pull request from a branch of the task's name", 4), ("an unknown number", 99)]
+                   ("a fork's pull request from a branch of the task's name", 4), ("an unknown number", 99),
+                   ("a plain issue in an answer that carries errors", 8)]
         for what, n in foreign if sub == "comments" else foreign[:1]:
             reads, sent = len(Backend.reads), len(Backend.api)
             status, msg = send(sock, "POST", f"/repos/o/r/issues/{n}/{sub}", body)
