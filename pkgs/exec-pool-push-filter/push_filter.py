@@ -16,7 +16,8 @@ body is one `markPullRequestReadyForReview` mutation of one `pullRequestId`, not
 fragment, directive or operation), and that pull request, read upstream with a query of the filter's own, is
 `pool/<id>` of a repository in the slot's `repos`, from that repository. A refusal after that read tells the slot a
 fixed text, never what the owner's token read, and each slot reads at most MAX_LOOKUPS pull requests in LOOKUP_WINDOW;
-a failed read is a "try again later".
+a failed read is a "try again later". A slot's `PATCH /repos/<owner>/<repo>/pulls/<n>` comes here too, that pull
+request read the same way, within the same limit: passed on only when it is `pool/<id>` of that same listed repository.
 
 A slot's `POST /repos/<owner>/<repo>/issues`, `PATCH .../issues/<n>` and `POST .../issues/<n>/labels` come here too:
 passed on only when no label the body names is one that authorizes the coordinator (AUTHORIZING: an owner-approved
@@ -49,12 +50,14 @@ import socketserver
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
 import io
 
 REPO_PATH = re.compile(r"/(?!\.)[A-Za-z0-9_.-]+/(?!\.)[A-Za-z0-9_.-]+/git-receive-pack")
 PULLS_PATH = re.compile(r"/repos/((?!\.)[A-Za-z0-9_.-]+)/((?!\.)[A-Za-z0-9_.-]+)/pulls/?", re.IGNORECASE)
+PULL_PATH = re.compile(r"/repos/((?!\.)[A-Za-z0-9_.-]+)/((?!\.)[A-Za-z0-9_.-]+)/pulls/([1-9][0-9]{0,8})/?",
+                       re.IGNORECASE)
 ISSUES_PATH = re.compile(r"/repos/(?!\.)[A-Za-z0-9_.-]+/(?!\.)[A-Za-z0-9_.-]+/issues(/[0-9]+(/labels)?)?/?",
                          re.IGNORECASE)
 AUTHORIZING = frozenset({"approved", "needs-live"})
@@ -75,6 +78,9 @@ NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,200}")
 # the read the filter composes itself: a request's own query is never sent to find a head
 RESOLVE = ("query($id: ID!) { node(id: $id) { ... on PullRequest { headRefName "
            "headRepository { nameWithOwner } repository { nameWithOwner } } } }")
+EDIT_READ = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
+             "pullRequest(number: $number) { headRefName headRepository { nameWithOwner } "
+             "repository { nameWithOwner } } } }")
 # the GraphQL tokens a ready mark needs: a name, a plain string, `$ ! : ( ) { }`; anything else (`...`, `@`, `=`,
 # `[`, a number, a block string, a comment, a BOM: where another parser could end it apart) is no ready mark
 TOKEN = re.compile(r'[ \t\n\r,]+|(?P<name>[_A-Za-z][_0-9A-Za-z]*)'
@@ -424,10 +430,6 @@ def ready_mark(body: bytes) -> str:
     return pr
 
 
-def resolve_body(node: str) -> bytes:
-    return json.dumps({"query": RESOLVE, "variables": {"id": node}}).encode()
-
-
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path: str) -> None:
         super().__init__("localhost", timeout=600)
@@ -461,7 +463,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if ISSUES_PATH.fullmatch(path):
             return "issue"
-        return "pull" if PULLS_PATH.fullmatch(path) or path.lower() == GRAPHQL_PATH else "push"
+        return "pull" if (PULLS_PATH.fullmatch(path) or PULL_PATH.fullmatch(path)
+                          or path.lower() == GRAPHQL_PATH) else "push"
 
     def refuse(self, why: str, public: str | None = None) -> None:
         self.note(f"refused ({why})")
@@ -492,7 +495,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Refused as e:
             self.refuse(str(e), e.public)
 
-    do_PATCH = do_POST
+    do_PATCH = do_PUT = do_DELETE = do_POST
 
     def do_GET(self) -> None:
         self.refuse("only a git-receive-pack, pull request, issue or GraphQL write is filtered")
@@ -504,9 +507,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (issues := ISSUES_PATH.fullmatch(self.path)) is not None:
             data = self.json_body(MAX_PULL_BODY)
             check_issue(data, self.command, issues)
-            self.note("passed an issue write")
-            self.counts.bump("issue", slot, "passed")
-            self.forward(data, None)
+            self.passed("issue", "an issue write", data)
+            return
+        if (edit := PULL_PATH.fullmatch(self.path)) is not None and self.command == "PATCH":
+            data = self.json_body(MAX_PULL_BODY)
+            task_id(self.slots[slot].manifest)
+            own = self.own_pull(EDIT_READ, {"owner": edit[1], "name": edit[2], "number": int(edit[3])},
+                                lambda d: d["repository"]["pullRequest"],
+                                self.slots[slot].repos & {f"{edit[1]}/{edit[2]}".lower()})
+            self.passed("pull", f"the edit of {own}", data)
             return
         if self.command != "POST":
             raise Refused(f"{self.command} of {self.path}: only an issue is edited")
@@ -520,9 +529,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = self.json_body(MAX_PULL_BODY)
             task = task_id(self.slots[slot].manifest)
             check_pull(data, pulls.group(1), pulls.group(2), task)
-            self.note(f"passed a pull request from pool/{task}")
-            self.counts.bump("pull", slot, "passed")
-            self.forward(data, None)
+            self.passed("pull", f"a pull request from pool/{task}", data)
             return
         allowed = own_refs(self.slots[slot].manifest)
         body = self.body()
@@ -530,8 +537,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         wrong = [r for r in refs if r not in allowed]
         if wrong:
             raise Refused(f"{', '.join(wrong)}: a slot pushes only {' and '.join(sorted(allowed))}")
-        self.note(f"passed {refs}")
-        self.counts.bump("push", slot, "passed")
+        self.passed("push", f"{refs}", head, body)
+
+    def passed(self, kind: str, what: str, head: bytes, body: Body | None = None) -> None:
+        self.note(f"passed {what}")
+        self.counts.bump(kind, self.headers.get("X-Pool-Slot", ""), "passed")
         self.forward(head, body)
 
     def json_body(self, limit: int) -> bytes:
@@ -544,32 +554,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return data
 
     def graphql(self, slot: Slot, data: bytes) -> None:
-        node = ready_mark(data)
-        _, pr = self.lookup(node)
-        repo, head = pr["repository"]["nameWithOwner"], pr["headRefName"]
-        from_repo = (pr.get("headRepository") or {}).get("nameWithOwner")
-        if repo.lower() not in slot.repos:
-            raise Hidden(f"{repo}'s pull request: not a listed repository's")
-        if not isinstance(from_repo, str) or from_repo.lower() != repo.lower():
-            raise Hidden(f"a pull request from {from_repo!r}, not from {repo}")
-        if head != f"pool/{task_id(slot.manifest)}":
-            raise Hidden(f"head {head!r}: a slot marks ready only its own task's pull request")
-        self.note(f"passed the ready mark of {repo}'s {head}")
-        self.counts.bump("pull", self.headers.get("X-Pool-Slot", ""), "passed")
-        self.forward(data, None)
+        own = self.own_pull(RESOLVE, {"id": ready_mark(data)}, lambda d: d["node"], slot.repos)
+        self.passed("pull", f"the ready mark of {own}", data)
 
-    def lookup(self, node: str) -> tuple[bytes, dict[str, Any]]:
-        """The pull request node is, read upstream with the filter's own query: the answer as sent, and its node."""
+    def own_pull(self, query: str, variables: dict[str, Any], pick: Callable[[Any], Any], repos: frozenset[str]) -> str:
+        """The pull request pick finds in the answer to the filter's own query, read upstream: refused, naming nothing
+        to the slot, unless it is the slot's task's branch of one of repos, from that repository."""
         slot, now = self.headers.get("X-Pool-Slot", ""), time.monotonic()
         with self.lookups_lock:
             recent = [t for t in self.lookups.get(slot, []) if now - t < LOOKUP_WINDOW]
-            limit = MAX_LOOKUPS
-            if len(recent) >= limit:
-                raise Refused(f"over {limit} pull request reads in {LOOKUP_WINDOW:.0f} s: try again later")
+            if len(recent) >= MAX_LOOKUPS:
+                raise Refused(f"over {MAX_LOOKUPS} pull request reads in {LOOKUP_WINDOW:.0f} s: try again later")
             self.lookups[slot] = [*recent, now]
         conn = UnixConnection(self.upstream)
         try:
-            conn.request("POST", GRAPHQL_PATH, body=resolve_body(node),
+            conn.request("POST", GRAPHQL_PATH, body=json.dumps({"query": query, "variables": variables}).encode(),
                          headers={"Content-Type": "application/json", "Accept": "application/json",
                                   "User-Agent": "exec-pool-push-filter"})
             resp = conn.getresponse()
@@ -582,13 +581,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # a status names nothing the token read: GitHub's failure, or the push site's (a 502)
             raise Refused(f"the pull request could not be read upstream ({resp.status}), try again later")
         try:
-            pr = json.loads(raw)["data"]["node"]
+            pr: dict[str, Any] = pick(json.loads(raw)["data"])
             if not (isinstance(pr["headRefName"], str) and isinstance(pr["repository"]["nameWithOwner"], str)
                     and isinstance(pr.get("headRepository") or {}, dict)):
                 raise TypeError("not a pull request's fields")
         except (ValueError, KeyError, TypeError) as e:
-            raise Hidden(f"{node} is no pull request upstream: {e!r}") from e
-        return raw, pr
+            raise Hidden(f"{variables} is no pull request upstream: {e!r}") from e
+        repo, head = pr["repository"]["nameWithOwner"], pr["headRefName"]
+        from_repo = (pr.get("headRepository") or {}).get("nameWithOwner")
+        if repo.lower() not in repos:
+            raise Hidden(f"{repo}'s pull request: not one of {sorted(repos)}")
+        if not isinstance(from_repo, str) or from_repo.lower() != repo.lower():
+            raise Hidden(f"a pull request from {from_repo!r}, not from {repo}")
+        if head != f"pool/{task_id(self.slots[slot].manifest)}":
+            raise Hidden(f"head {head!r}: a slot marks ready or edits only its own task's pull request")
+        return f"{repo}'s {head}"
 
     def body(self) -> Body:
         if self.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
