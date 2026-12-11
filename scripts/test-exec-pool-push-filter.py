@@ -180,7 +180,7 @@ def main():
         manifest = d / "manifest.json"
         manifest.write_text(json.dumps({"task": {"id": "t-1"}}))
         (d / "slots.json").write_text(json.dumps({"pool1": {"manifest": str(manifest), "repos": ["O/R"]}}))
-        fsock, push = str(d / "filter.sock"), str(d / "push.sock")
+        fsock, push, down = str(d / "filter.sock"), str(d / "push.sock"), str(d / "down.sock")
         port = free_port()
         (d / "Caddyfile").write_text(f"""{{
   admin off
@@ -226,6 +226,10 @@ http://127.0.0.1:{port} {{
   }}
 }}
 http:// {{
+  bind unix/{down}
+  reverse_proxy unix/{d}/nothing.sock
+}}
+http:// {{
   bind unix/{push}
   reverse_proxy 127.0.0.1:{backend.server_port} {{
     flush_interval -1
@@ -237,6 +241,10 @@ http:// {{
         prom = d / "push-filter.prom"
         filt = subprocess.Popen([FILTER, fsock, push, str(d / "slots.json"), str(prom)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        broken = [(what, str(d / f"{n}.sock"), d / f"{n}.prom", subprocess.Popen(
+                      [FILTER, str(d / f"{n}.sock"), up, str(d / "slots.json"), str(d / f"{n}.prom")],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True))
+                  for n, (what, up) in enumerate([("a 502 upstream", down), ("no upstream", str(d / "nothing.sock"))])]
         try:
             wait_for(lambda: socket.create_connection(("127.0.0.1", port), 0.2).close(), "caddy", caddy)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(push), "caddy's push socket", caddy)
@@ -245,7 +253,13 @@ http:// {{
             pulls(port, fsock, manifest, prom)
             issues(port, fsock, prom)
             graphql(port, fsock, prom)
+            for what, sock, bprom, proc in broken:
+                wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
+                retry(what, sock, bprom)
         finally:
+            for *_, proc in broken:
+                proc.terminate()
+                proc.wait(5)
             filt.terminate()
             caddy.terminate()
             filt.wait(5)
@@ -588,6 +602,22 @@ def graphql(port, fsock, prom):
     check(0 < reads - first <= 20 and status == 403 and len(Backend.reads) == reads and "try again later" in again["message"],
           f"a slot reads at most 20 pull requests upstream in 10 minutes, then is refused before reading, told to "
           f"retry ({got} {again})")
+
+
+def retry(what, sock, prom):
+    sent, reads = len(Backend.api), len(Backend.reads)
+    conn = http.client.HTTPConnection("localhost", timeout=10)
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.connect(sock)
+    conn.request("POST", "/graphql", body=json.dumps({"query": READY, "variables": {"id": "PR_own"}}).encode(),
+                 headers={"Content-Type": "application/json", "X-Pool-Slot": "pool1"})
+    resp = conn.getresponse()
+    got = resp.read().decode(errors="replace")
+    conn.close()
+    c = counts(prom, PULLS)
+    check(resp.status == 403 and "try again later" in got and (len(Backend.api), len(Backend.reads)) == (sent, reads)
+          and c[("pool1", "refused")] == 1 and c[("pool1", "passed")] == 0,
+          f"{what}: pool1's ready mark of its own pull request is refused as a retry, never passed ({resp.status} {got} {c})")
 
 
 RESOLVE = ("query($id: ID!) { node(id: $id) { ... on PullRequest { headRefName "
