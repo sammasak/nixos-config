@@ -5,6 +5,7 @@ let
   inherit (config.sam.fleet) ntfy domain;
   inherit (config.sops) placeholder;
   publisher = "fleet-publisher";
+  owner = "lukas";
   fleetTopics = [
     "homelab-alerts"
     "homelab-watchdog"
@@ -16,19 +17,25 @@ in
   options.homelab.ntfy.enable = lib.mkEnableOption "ntfy.sh push notification server";
 
   config = lib.mkIf config.homelab.ntfy.enable {
-    sops.secrets = {
-      "ntfy/publisher_hash" = {
-        sopsFile = ../../secrets/homelab/ntfy-publisher.yaml;
-        restartUnits = [ "ntfy-sh.service" ];
-      };
-      "ntfy/publish_token" = {
-        sopsFile = ../../secrets/homelab/ntfy.yaml;
-        restartUnits = [ "ntfy-sh.service" ];
-      };
-    };
+    sops.secrets =
+      lib.mapAttrs
+        (_: file: {
+          sopsFile = file;
+          restartUnits = [ "ntfy-sh.service" ];
+        })
+        {
+          "ntfy/publisher_hash" = ../../secrets/homelab/ntfy-publisher.yaml;
+          "ntfy/publish_token" = ../../secrets/homelab/ntfy.yaml;
+          "ntfy/owner_hash" = ../../secrets/homelab/ntfy-owner.yaml;
+          "ntfy/owner_token" = ../../secrets/homelab/ntfy-owner.yaml;
+        };
     sops.templates."ntfy.env".content = ''
-      NTFY_AUTH_USERS='${publisher}:${placeholder."ntfy/publisher_hash"}:user'
-      NTFY_AUTH_TOKENS='${publisher}:${placeholder."ntfy/publish_token"}:fleet'
+      NTFY_AUTH_USERS='${publisher}:${
+        placeholder."ntfy/publisher_hash"
+      }:user,${owner}:${placeholder."ntfy/owner_hash"}:user'
+      NTFY_AUTH_TOKENS='${publisher}:${
+        placeholder."ntfy/publish_token"
+      }:fleet,${owner}:${placeholder."ntfy/owner_token"}:owner'
     '';
 
     services.ntfy-sh = {
@@ -38,9 +45,12 @@ in
         base-url = "https://ntfy.${domain}";
         listen-http = ":${toString ntfy.port}";
         cache-file = "/var/lib/ntfy-sh/cache.db";
-        # reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix); no login, read-write but fleetTopics
+        # reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix); anyone writes all but fleetTopics
         auth-default-access = "read-write";
-        auth-access = lib.concatMap (t: [
+        auth-access = [
+          "${owner}:*:read-write"
+        ]
+        ++ lib.concatMap (t: [
           "everyone:${t}:read-only"
           "${publisher}:${t}:read-write"
         ]) fleetTopics;
