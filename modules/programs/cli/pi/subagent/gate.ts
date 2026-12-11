@@ -7,7 +7,17 @@ export const PARALLEL_BLOCKED =
   "re-prefill each other's context. Run them one at a time (agent and task), or as a chain.";
 
 export function interactiveOnly(pi: ExtensionAPI, register: (pi: ExtensionAPI) => void, tool = "subagent"): void {
-  register(pi);
+  const sequential = new Proxy(pi, {
+    get(target, key) {
+      if (key === "registerTool") {
+        return (def: { name: string }) =>
+          target.registerTool((def.name === tool ? { ...def, executionMode: "sequential" } : def) as never);
+      }
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  register(sequential);
   pi.on("session_start", async (_event, ctx) => {
     if (ctx.mode !== "tui") pi.setActiveTools(pi.getActiveTools().filter((t) => t !== tool));
   });
