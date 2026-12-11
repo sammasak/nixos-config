@@ -92,6 +92,23 @@ in
 {
   x86Checks.alert-fire-resolve =
     { pkgs, ... }:
+    let
+      ph = lenovo.sops.placeholder;
+      auth =
+        pkgs.runCommand "ntfy-test-auth"
+          {
+            nativeBuildInputs = [ pkgs.mkpasswd ];
+            template = pkgs.writeText "ntfy.env" lenovo.sops.templates."ntfy.env".content;
+          }
+          ''
+            mkdir $out
+            token=tk_$(tr -dc a-z0-9 </dev/urandom | head -c 29)
+            hash=$(echo seeded-password | mkpasswd -s -m bcrypt -R 10)
+            e=$(<"$template"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
+            printf '%s\n' "$e" >$out/ntfy.env
+            printf '%s' "$token" >$out/token
+          '';
+    in
     pkgs.testers.runNixOSTest {
       name = "alert-fire-resolve";
       nodes.alerting = {
@@ -124,6 +141,7 @@ in
             configuration = amConfig;
           };
         };
+        systemd.services.alertmanager.serviceConfig.LoadCredential = [ "ntfy-token:${auth}/token" ];
         systemd.tmpfiles.rules = [ "d /run/textfile 0755 root root -" ];
         environment.systemPackages = [ pkgs.curl ];
       };
@@ -132,6 +150,7 @@ in
         services.ntfy-sh = {
           enable = true;
           inherit (lenovo.services.ntfy-sh) settings;
+          environmentFile = "${auth}/ntfy.env";
         };
         networking.firewall.allowedTCPPorts = [ ntfy.port ];
         environment.systemPackages = [ pkgs.curl ];

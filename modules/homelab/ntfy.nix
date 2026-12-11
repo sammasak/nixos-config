@@ -3,19 +3,38 @@
 
 let
   inherit (config.sam.fleet) ntfy domain;
+  inherit (config.sops) placeholder;
+  publisher = "fleet-publisher";
+  fleetTopics = [
+    "homelab-alerts"
+    "homelab-watchdog"
+    "homelab-improvements"
+    "homelab-urgent"
+  ];
 in
 {
   options.homelab.ntfy.enable = lib.mkEnableOption "ntfy.sh push notification server";
 
   config = lib.mkIf config.homelab.ntfy.enable {
+    sops.secrets."ntfy/publisher_hash".sopsFile = ../../secrets/homelab/ntfy.yaml;
+    sops.templates."ntfy.env".content = ''
+      NTFY_AUTH_USERS='${publisher}:${placeholder."ntfy/publisher_hash"}:user'
+      NTFY_AUTH_TOKENS='${publisher}:${placeholder."ntfy/publish_token"}:fleet'
+    '';
+
     services.ntfy-sh = {
       enable = true;
+      environmentFile = config.sops.templates."ntfy.env".path;
       settings = {
         base-url = "https://ntfy.${domain}";
         listen-http = ":${toString ntfy.port}";
         cache-file = "/var/lib/ntfy-sh/cache.db";
-        # unauthenticated: reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix)
+        # reachable from lanCidr, the tailnet and the edge's ntfy site (edge.nix); no login, read-write but fleetTopics
         auth-default-access = "read-write";
+        auth-access = lib.concatMap (t: [
+          "everyone:${t}:read-only"
+          "${publisher}:${t}:read-write"
+        ]) fleetTopics;
         # the edge's Caddy proxies ntfy.<domain> (edge.nix); a LAN client can spoof only its rate-limit key.
         behind-proxy = true;
         # journal-collector.nix's per-alert receipts need the trace "Received message" event, on one line

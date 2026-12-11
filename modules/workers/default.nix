@@ -382,7 +382,7 @@ in
       nameservers = [ config.sam.fleet.hosts.${dnsHost}.address ];
       alert = lib.mkIf (cfg.ntfyUrl != null) (
         pkgs.writeShellScript "dev-env-alert" ''
-          ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
+          ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
         ''
       );
       egressSites = lib.optionalString (refsHeld != [ ]) ''
@@ -491,6 +491,11 @@ in
     ];
 
     systemd = lib.mkMerge [
+      (lib.mkIf (dev.instances != { } && cfg.ntfyUrl != null) {
+        services."dev-env-alert@".serviceConfig.LoadCredential = [
+          "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}"
+        ];
+      })
       (lib.mkIf (refsHeld != [ ]) {
         tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
         services.exec-pool-push-filter = {
