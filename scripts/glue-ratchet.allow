@@ -1,2 +1,2 @@
-modules/programs/cli/pi/pi-nix.py	python	372	#807	pi-nix moves into devenv-platform agents/pi beside pi-ticket, or is cut below 20 statements
-modules/programs/cli/pi/nix-find.py	python	43	#807	pi-nix moves into devenv-platform agents/pi beside pi-ticket, or is cut below 20 statements
+modules/programs/cli/pi/pi-nix.py	python	436	#807	pi-nix moves into devenv-platform agents/pi beside pi-ticket, or is cut below 20 statements
+modules/programs/cli/pi/nix-find.py	python	47	#807	pi-nix moves into devenv-platform agents/pi beside pi-ticket, or is cut below 20 statements

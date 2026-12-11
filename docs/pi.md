@@ -222,13 +222,23 @@ The model understands and solves; pi-nix only verifies.
   (105,131 attributes, 9.2 MB, cached per nixpkgs revision). A query prints at most 15 lines, about 35 to 500 tokens.
 - Pi gets the request, the lookups, `docs/nix-modules.md` inline, and one duty: end its reply with
   `VERIFY: option <path> = <JSON>; option <path> absent; package <attr>` (any number of clauses).
-- The gate, on acer, trusting nothing Pi says: only the local model ran; the diff touches only `hosts/<dir>/` and
-  `modules/` (added, modified, deleted or renamed inside them), and no added line looks like a key or token; the host
-  evaluates and every VERIFY clause holds (a package: its derivation is in the host's toplevel closure); the repo
-  lints; `just parity` under the heavy lock moves no other host; when the host moved, no clause but `absent` already
-  held at base and one is new, and when it did not move the change is a refactor that parity proved; `just
-  check-commit <sha> deploy-activate-<host>` where that check exists. One retry with the failing step's output. Pi
-  changing nothing and stating no VERIFY is a decline: no retry.
+- The gate, on acer, trusting nothing Pi says:
+  - only the local model ran;
+  - scope: only added or modified regular `.nix` files under `hosts/<dir>/` and `modules/`, never
+    `modules/programs/cli/pi/`, no deletion, rename, symlink, test or check file; no added line looks like a key or token;
+  - the host evaluates and every VERIFY clause holds: an option clause reads the evaluated config by attribute path
+    (quoted names such as `systemd.services."foo".enable` work; `absent` means the path is missing), compared as typed
+    JSON (`true` is not `1`); a package clause checks that its derivation is in the build closure of the host's
+    toplevel derivation (build inputs included), not that it is installed at runtime;
+  - the repo lints; `just parity` under the heavy lock moves no other host;
+  - on every host, `length config.assertions` and the names of `config.sam.checks` do not drop from base to head
+    (parity cannot see a deleted assertion);
+  - when the host moved, no clause but `absent` already held at base and one is new;
+  - `just check-commit <sha> deploy-activate-<host>` where that check exists.
+  One retry with the failing step's output. Pi changing nothing and stating no VERIFY is a decline: no retry.
+- No configuration change: when the host's build is identical to base, the PR is a draft titled `<host>: no
+  configuration change`, unless the request says "refactor"; a refactor request must leave the build identical.
+- Evaluations keep import-from-derivation on: the desktop hosts' stylix base16 scheme needs it.
 - Pass: pi-nix commits exactly Pi's gated tree, refuses to push a different tree, pushes through the normal hooks,
   reruns check-commit on that head and opens the PR as the owner (a draft when that check fails). It never merges or
   deploys. Fail: no PR; Pi's `pool/<id>` branches hold every attempt.

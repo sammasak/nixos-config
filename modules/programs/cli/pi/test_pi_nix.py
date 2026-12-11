@@ -27,6 +27,11 @@ def raises(fn, name: str) -> None:
     raise AssertionError(name)
 
 
+def raw(status: str, *paths: str, mode: str = "100644") -> str:
+    old = "000000" if status == "A" else "100644"
+    return f":{old} {mode} {'0' * 40} {'1' * 40} {status}\t" + "\t".join(paths)
+
+
 def scope(lines: list[str]) -> bool:
     return pi_nix.scope("\n".join(lines), DIR)[0]
 
@@ -53,6 +58,16 @@ check([str(c) for c in v] == ['option services.tailscale.useRoutingFeatures = "b
 v = pi_nix.parse_verify('VERIFY: option systemd.services."wol-eno1".enable = true; option homelab.x.enable absent.')
 check(v[0].path == ["systemd", "services", "wol-eno1", "enable"] and v[1].kind == "absent", "quoted segment, absent")
 check(pi_nix.parse_verify("I could not find such a service.") == [], "no VERIFY")
+v = pi_nix.parse_verify(
+    'VERIFY: option systemd.services."x".enable = true; option environment.etc."foo.conf".source absent'
+)
+check(
+    v[0].path == ["systemd", "services", "x", "enable"] and v[1].path == ["environment", "etc", "foo.conf", "source"],
+    "names",
+)
+check(pi_nix.nix_list(v[1].path) == '[ "environment" "etc" "foo.conf" "source" ]', "a Nix list, not JSON")
+check(str(v[1]) == 'option environment.etc."foo.conf".source absent', "quoted when shown")
+check(pi_nix.same(pi_nix.parse_verify("VERIFY: option a.b = 1")[0].value, 1), "an integer value")
 raises(lambda: pi_nix.parse_verify("VERIFY: services.x.enable is on"), "unreadable clause")
 raises(lambda: pi_nix.parse_verify("VERIFY: option a.b = yes"), "value not JSON")
 raises(lambda: pi_nix.parse_verify("VERIFY: option a.b = 1; package $(rm -rf /)"), "shell in a package")
@@ -72,20 +87,49 @@ check(
 check(not pi_nix.judge([gone], [True], [True], True)[0], "only an absent that already held")
 check(pi_nix.judge([gone], [False], [True], True)[0], "absent cleanup that is new")
 
-check(scope([f"M\thosts/{DIR}/configuration.nix"]), "host file")
-check(scope([f"M\thosts/{DIR}/configuration.nix", "A\tmodules/homelab/new.nix"]), "host plus a new module")
-check(scope(["D\tmodules/homelab/old.nix", "M\tmodules/homelab/a.nix", "M\tmodules/core/b.nix"]), "modules only")
-check(scope([f"R100\thosts/{DIR}/a.nix\thosts/{DIR}/b.nix"]), "rename inside")
+check(scope([raw("M", f"hosts/{DIR}/configuration.nix")]), "host file")
+check(
+    scope([raw("M", f"hosts/{DIR}/configuration.nix"), raw("A", "modules/homelab/new.nix")]), "host plus a new module"
+)
 check(not scope([]), "empty diff")
-check(not scope(["M\thosts/acer-swift/configuration.nix"]), "another host")
-check(not scope(["M\tsecrets/homelab/x.yaml"]), "secrets")
-check(not scope(["M\tdocs/nix-modules.md"]), "the guide")
-check(not scope(["M\tscripts/lint_ratchet.py"]), "the gate's scripts")
-check(not scope(["M\t.githooks/pre-push"]), "hooks")
-check(not scope(["M\tflake.nix"]), "flake")
-check(not scope(["M\tdevenv.nix"]), "devenv")
-check(not scope(["R100\tmodules/a.nix\tscripts/a.nix"]), "rename out of scope")
-check(not scope(["T\tmodules/a.nix"]), "type change")
+check(not scope([raw("M", "modules/programs/cli/pi/pi-nix.py")]), "pi-nix itself")
+check(not scope([raw("M", "modules/programs/cli/pi/default.nix")]), "pi-nix's module")
+check(not scope([raw("D", "modules/homelab/old.nix")]), "deleted file")
+check(not scope([raw("R100", f"hosts/{DIR}/a.nix", f"hosts/{DIR}/b.nix")]), "renamed file")
+check(not scope([raw("A", f"hosts/{DIR}/link.nix", mode="120000")]), "symlink")
+check(not scope([raw("M", "modules/x.nix", mode="100755")]), "executable")
+check(not scope([raw("M", "modules/core/test-host-negatives.py")]), "a test script")
+check(not scope([raw("M", "modules/homelab/monitoring/rules/tests/a.nix")]), "a tests/ directory")
+check(not scope([raw("A", "modules/core/test-x.nix")]), "a test- nix file")
+check(not scope([raw("M", "modules/homelab/authentik/check-blueprints.nix")]), "a check- file")
+check(not scope([raw("M", "modules/core/store-cache-check.nix")]), "a -check.nix file")
+check(not scope([raw("M", "hosts/acer-swift/configuration.nix")]), "another host")
+check(not scope([raw("M", f"hosts/{DIR}/ssh_known_hosts")]), "non-.nix host file")
+check(not scope([raw("M", "secrets/homelab/x.yaml")]), "secrets")
+check(not scope([raw("M", "docs/nix-modules.md")]), "the guide")
+check(not scope([raw("M", "flake.nix")]), "flake")
+check(not scope([raw("M", "devenv.nix")]), "devenv")
+check(not scope([raw("T", "modules/a.nix")]), "type change")
+
+check(pi_nix.same(True, True) and not pi_nix.same(True, 1) and not pi_nix.same(1, 1.0), "typed equality")
+check(pi_nix.same({"a": [1, "x"]}, {"a": [1, "x"]}) and not pi_nix.same({"a": [1]}, {"a": [True]}), "nested equality")
+check(not pi_nix.same(None, False) and not pi_nix.same("1", 1), "null and string")
+
+check(pi_nix.outcome(True, False) == "ready", "host changed: ready")
+check(pi_nix.outcome(False, False) == "draft", "nothing changed, no refactor asked: draft")
+check(pi_nix.outcome(False, True) == "ready", "refactor, host unchanged: ready")
+check(pi_nix.outcome(True, True) == "fail", "refactor that moved the host: fail")
+check(bool(pi_nix.REFACTOR.search("Refactor: drop the unused import on asus")), "refactor asked")
+
+G = {"assertions": 10, "checks": ["a", "b"]}
+check(pi_nix.guards({"lenovo": G}, {"lenovo": G}) == [], "guards kept")
+check(pi_nix.guards({"lenovo": G}, {"lenovo": {"assertions": 11, "checks": ["a", "b", "c"]}}) == [], "guards grew")
+check(pi_nix.guards({"lenovo": G}, {"lenovo": {"assertions": 9, "checks": ["a", "b"]}}) != [], "an assertion dropped")
+check(pi_nix.guards({"lenovo": G}, {"lenovo": {"assertions": 10, "checks": ["a"]}}) != [], "a sam.check dropped")
+check(pi_nix.guards({"lenovo": G}, {}) != [], "a host gone")
+
+f = pi_nix.fence("Fixes #12, closes #3 for @owner ```x```")
+check("#12" not in f and "#3" not in f and "@" not in f and f.count("```") == 2, "fenced model text")
 
 check(pi_nix.secrets('+  key = "-----BEGIN OPENSSH PRIVATE KEY-----";') != [], "private key")
 check(pi_nix.secrets('+ token = "ghp_' + "a" * 36 + '";') != [], "github token")

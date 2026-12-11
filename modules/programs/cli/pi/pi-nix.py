@@ -26,6 +26,9 @@ PADDOCK_PROVIDER = "asus-paddock/"
 MODEL = "Qwen4"
 MAX_REQUEST = 500
 ALLOWED_ROOTS = ("modules/",)
+FORBIDDEN = ("modules/programs/cli/pi/",)
+TEST_NAME = re.compile(r"(^|/)(tests?/|test[-_]|check[-_])|[-_](test|check)s?\.nix$")
+REFACTOR = re.compile(r"\brefactor", re.IGNORECASE)
 LINTS = "nixos:lint-nix-ratchet nixos:lint-glue-ratchet nixos:fmt-check nixos:lint-comments nixos:lint-pointers"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 ATTRIBUTION = "🤖 Generated with Pi on the local Paddock model, through pi-nix"
@@ -37,7 +40,9 @@ SECRET = re.compile(
 )
 LIMIT_NOTE = (
     "The gate proves the VERIFY clauses hold and, when the host changed, that they did not hold before; it cannot "
-    "judge whether they are the right test of the request. Read the request against the diff."
+    "judge whether they are the right test of the request. Read the request against the diff. An option clause reads "
+    "the evaluated config by attribute path; a package clause checks that the package's derivation is in the build "
+    "closure of the host's toplevel derivation (build inputs included), not that it is installed at runtime."
 )
 
 SYSTEM = """You are the nixos-config Nix expert. Understand the request, look up what you need, plan the smallest
@@ -60,7 +65,7 @@ class Clause:
     value: object = None
 
     def __str__(self) -> str:
-        name = ".".join(self.path)
+        name = ".".join(x if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_'-]*", x) else f'"{x}"' for x in self.path)
         if self.kind == "package":
             return f"package {name}"
         if self.kind == "absent":
@@ -89,6 +94,7 @@ class Gate:
     head_drv: str = ""
     verify: str = ""
     declined: bool = False
+    outcome: str = ""
 
 
 def log(msg: str) -> None:
@@ -148,23 +154,81 @@ def parse_verify(summary: str) -> list[Clause]:
     return clauses
 
 
+def nix_list(path: list[str]) -> str:
+    """A Nix list of strings; JSON string escapes are Nix string escapes, and a segment has no `${`."""
+    return "[ " + " ".join(json.dumps(x) for x in path) + " ]"
+
+
 def split(path: str) -> list[str]:
     return [s.strip('"') for s in re.findall(SEGMENT, path)]
 
 
-def scope(name_status: str, host_dir: str) -> tuple[bool, str]:
-    """`git diff --name-status` output: every path under hosts/<host_dir>/ or modules/."""
+def scope(raw: str, host_dir: str) -> tuple[bool, str]:
+    """`git diff --raw` output: only added or modified regular .nix files under hosts/<host_dir>/ or modules/, outside
+    pi-nix's own directory, and no test or check file."""
     roots = (f"hosts/{host_dir}/",) + ALLOWED_ROOTS
-    entries = [line.split("\t") for line in name_status.splitlines() if line.strip()]
+    entries = [line.split("\t") for line in raw.splitlines() if line.startswith(":")]
     if not entries:
         return False, "the diff is empty"
-    for status, *paths in entries:
-        if status[0] not in "AMDR":
-            return False, f"status {status} on {paths[-1]}"
-        for p in paths:
-            if not p.startswith(roots):
-                return False, f"only {' and '.join(roots)} may change, not {p}"
-    return True, ", ".join(f"{s[0]} {p[-1]}" for s, *p in entries)
+    done = []
+    for meta, *paths in entries:
+        fields = meta.split()
+        new_mode, status, path = fields[1], fields[4], paths[-1]
+        if status[0] not in "AM":
+            return False, f"only added or modified files, not {status} {path}"
+        if new_mode != "100644":
+            return False, f"only regular files, not mode {new_mode} on {path}"
+        if not path.endswith(".nix"):
+            return False, f"only .nix files, not {path}"
+        if not path.startswith(roots) or path.startswith(FORBIDDEN):
+            return False, f"only {' and '.join(roots)} (not {FORBIDDEN[0]}) may change, not {path}"
+        if TEST_NAME.search(path):
+            return False, f"no test or check file may change: {path}"
+        done.append(f"{status[0]} {path}")
+    return True, ", ".join(done)
+
+
+def same(a: object, b: object) -> bool:
+    """JSON equality with types: true is not 1, 1 is not 1.0."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def outcome(moved: bool, refactor: bool) -> str:
+    """What a passing gate opens: ready when the host changed, draft when it did not and no refactor was asked;
+    a refactor that moved the host fails."""
+    if refactor:
+        return "fail" if moved else "ready"
+    return "ready" if moved else "draft"
+
+
+def guards(base: dict, head: dict) -> list[str]:
+    """Per host, assertions counted and sam.checks named at base; any drop at head is a finding."""
+    out = []
+    for host, b in sorted(base.items()):
+        h = head.get(host)
+        if h is None:
+            out.append(f"{host} is gone")
+            continue
+        if h["assertions"] < b["assertions"]:
+            out.append(f"{host}: assertions {b['assertions']} -> {h['assertions']}")
+        lost = sorted(set(b["checks"]) - set(h["checks"]))
+        if lost:
+            out.append(f"{host}: sam.checks lost {', '.join(lost)}")
+    return out
+
+
+def fence(text: str) -> str:
+    """Model text for a PR body: no closing keywords, references or mentions, inside a code fence."""
+    text = text.replace("`", "'")
+    text = re.sub(r"#(\d)", r"# \1", text)
+    text = text.replace("@", "(at)")
+    return f"```text\n{text}\n```"
 
 
 def secrets(diff: str) -> list[str]:
@@ -222,12 +286,12 @@ def drop(wt: str) -> None:
 
 def evaluate(wt: str, host: str, clauses: list[Clause]) -> tuple[str, list[bool]]:
     """The host's toplevel drvPath and, per clause, whether it holds in that tree."""
-    items = " ".join(f"{{ kind = {json.dumps(c.kind)}; path = {json.dumps(c.path)}; }}" for c in clauses)
+    items = " ".join(f"{{ kind = {json.dumps(c.kind)}; path = {nix_list(c.path)}; }}" for c in clauses)
     expr = f"""c: let
   lib = c.pkgs.lib;
   probe = i: if i.kind == "package" then {{ drv = (lib.attrByPath i.path null c.pkgs).drvPath or null; }}
-    else {{ declared = lib.hasAttrByPath i.path c.options;
-      value = if lib.hasAttrByPath i.path c.options then lib.attrByPath i.path null c.config else null; }};
+    else {{ present = lib.hasAttrByPath i.path c.config;
+      value = if i.kind == "option" && lib.hasAttrByPath i.path c.config then lib.attrByPath i.path null c.config else null; }};
 in {{ drvPath = c.config.system.build.toplevel.drvPath; probes = map probe [ {items} ]; }}"""
     out = acer(
         f"cd {shlex.quote(wt)} && err=$(mktemp /tmp/pi-nix-eval.XXXXXX)\n"
@@ -245,10 +309,20 @@ in {{ drvPath = c.config.system.build.toplevel.drvPath; probes = map probe [ {it
         if c.kind == "package":
             held.append(p["drv"] is not None and p["drv"] in closure)
         elif c.kind == "absent":
-            held.append(not p["declared"])
+            held.append(not p["present"])
         else:
-            held.append(p["declared"] and p["value"] == c.value)
+            held.append(p["present"] and same(p["value"], c.value))
     return drv, held
+
+
+def guarded(wt: str) -> dict:
+    expr = (
+        "cs: builtins.mapAttrs (_: c: { assertions = builtins.length c.config.assertions; "
+        "checks = builtins.attrNames (c.config.sam.checks or { }); }) cs"
+    )
+    return json.loads(
+        acer(f"cd {shlex.quote(wt)} && nix eval --json .#nixosConfigurations --apply {shlex.quote(expr)}").stdout
+    )
 
 
 def prepare(repo: str, request: str) -> Target:
@@ -331,7 +405,9 @@ Rules:
 - Change only files under hosts/{t.host_dir}/ and modules/. Never touch secrets, docs, scripts, flake or devenv files.
 - Your final reply is one line ending with `VERIFY:` and clauses separated by `;`, each one of
   `option <path> = <JSON value>`, `option <path> absent`, `package <nixpkgs attribute>`
-  (a package must end up in {t.host}'s system closure). pi-nix evaluates them on {t.host} after your run: they must
+  (an option clause reads {t.host}'s evaluated config by attribute path, so quote names such as
+  `systemd.services."foo".enable`; `absent` means that path does not exist in the config; a package must end up in
+  {t.host}'s build closure). pi-nix evaluates them on {t.host} after your run: they must
   hold with your change and, when {t.host}'s configuration changes, must not already hold without it. Name what
   proves the request is done, not something easy.
 - You do not need to run git commit.
@@ -404,7 +480,7 @@ def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
     return result
 
 
-def gate(repo: str, t: Target, run_id: str, result: dict) -> Gate:
+def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
     g = Gate(False)
     models = result.get("models") or []
 
@@ -431,7 +507,7 @@ def gate(repo: str, t: Target, run_id: str, result: dict) -> Gate:
         g.declined = not clauses
         return fail("change", f"Pi changed nothing; its reply: {summary[:300]}")
     g.head = run(["git", "-C", repo, "rev-parse", "FETCH_HEAD"]).stdout.strip()
-    ok, why = scope(run(["git", "-C", repo, "diff", "--name-status", t.base, g.head]).stdout, t.host_dir)
+    ok, why = scope(run(["git", "-C", repo, "diff", "--raw", "--no-abbrev", t.base, g.head]).stdout, t.host_dir)
     if not ok:
         g.declined = why == "the diff is empty" and not clauses
         return fail("scope", why)
@@ -456,13 +532,21 @@ def gate(repo: str, t: Target, run_id: str, result: dict) -> Gate:
         if not ok:
             return fail("parity", why)
         g.rows.append(("drvPath parity, heavy lock", why))
+        after = guarded(wt)
     finally:
         drop(wt)
     bwt = worktree("main", t.base)
     try:
         _, before = evaluate(bwt, t.host, clauses)
+        lost = guards(guarded(bwt), after)
     finally:
         drop(bwt)
+    if lost:
+        return fail("assertions and sam.checks kept", "; ".join(lost))
+    g.rows.append(("assertions and sam.checks kept, every host", "no drop"))
+    g.outcome = outcome(moved, bool(REFACTOR.search(request)))
+    if g.outcome == "fail":
+        return fail("refactor", f"the request asks for a refactor, but {t.host}'s configuration changed")
     ok, why = judge(clauses, before, held, moved)
     if not ok:
         return fail("VERIFY", why)
@@ -480,10 +564,11 @@ def gate(repo: str, t: Target, run_id: str, result: dict) -> Gate:
 
 def open_pr(repo: str, t: Target, request: str, g: Gate, run_id: str, result: dict) -> str:
     branch = f"pi-nix/{t.host}-{run_id[-17:]}"
-    title = str(result.get("summary") or request).split("VERIFY:")[0].strip().rstrip(".;")
-    title = f"{t.host}: {title}"[:72] if title else f"{t.host}: {request}"[:72]
+    plain = re.sub(r"[#@`]", "", " ".join(request.split()))
+    title = f"{t.host}: " + ("no configuration change" if g.outcome == "draft" else plain)
+    title = title[:72]
     model = ", ".join(result.get("models") or [])
-    why = f'Why: the owner asked pi-nix "{request[:200]}"; Pi on {model} made it and the gate passed.'
+    why = f"Why: the owner asked pi-nix: {plain[:200]}; Pi on {model} made it and the gate passed."
     gated = run(["git", "-C", repo, "rev-parse", f"{g.head}^{{tree}}"]).stdout.strip()
     wt = tempfile.mkdtemp(prefix="pi-nix-pr-")
     os.rmdir(wt)
@@ -498,18 +583,22 @@ def open_pr(repo: str, t: Target, request: str, g: Gate, run_id: str, result: di
         sha = run(["git", "rev-parse", "HEAD"], cwd=wt).stdout.strip()
     finally:
         run(["git", "-C", repo, "worktree", "remove", "--force", wt], check=False)
-    draft, note = False, ""
+    draft, note = g.outcome == "draft", ""
+    if draft:
+        note = f"\n**No configuration change: {t.host}'s build is identical to base and the request did not ask for a refactor, so this PR is a draft.**\n"
     if t.has_check:
         cc = run(["just", "check-commit", sha, f"deploy-activate-{t.host}"], cwd=repo, check=False)
         if cc.returncode:
             draft = True
-            note = f"\n**check-commit on this head failed, so this PR is a draft:**\n```\n{tail(cc.stdout + cc.stderr, 15)}\n```\n"
+            note += f"\n**check-commit on this head failed, so this PR is a draft:**\n```\n{tail(cc.stdout + cc.stderr, 15)}\n```\n"
     table = "\n".join(f"| {a} | {b} |" for a, b in g.rows)
-    body = f"""Request: `{request}`
+    body = f"""Request:
+{fence(request)}
 
 {why}
 
-Pi's reply: {str(result.get("summary") or "")[:600]}
+Pi's reply (model text, not checked):
+{fence(str(result.get("summary") or "")[:600])}
 
 Pi run: agent-run `{run_id}` on {ACER}, {result.get("rounds")} round(s), {result.get("elapsed_s")} s, {result.get("pi_tokens")} tokens. Pi's branch: `pool/{run_id}` at {g.head}; this head {sha} has the same tree ({gated}).
 {note}
@@ -556,7 +645,7 @@ def main() -> int:
                 f"attempt {attempt}: Pi {result.get('status')}, {result.get('rounds')} round(s), "
                 f"{result.get('elapsed_s')} s, models {result.get('models')}; reply: {str(result.get('summary'))[:400]}"
             )
-            g = gate(a.repo, t, run_id, result)
+            g = gate(a.repo, t, run_id, result, a.request)
             for step, res in g.rows:
                 log(f"  {step}: {res}")
             if g.ok:

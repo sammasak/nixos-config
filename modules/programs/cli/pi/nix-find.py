@@ -34,10 +34,15 @@ def main() -> int:
         print(__doc__, file=sys.stderr)
         return 64
     mode, query = sys.argv[1], sys.argv[2]
+    try:
+        rx = re.compile(query if mode != "option" else re.escape(query), re.IGNORECASE)
+    except re.error as e:
+        print(f"nix-find: not a valid regex: {e}", file=sys.stderr)
+        return 2
     if mode == "packages":
         with open(PACKAGES) as f:
             rows = [(a, v or "", text(d)) for a, v, d in json.load(f)]
-        show(rows, re.compile(query, re.IGNORECASE), "packages")
+        show(rows, rx, "packages")
         return 0
     with open(OPTIONS) as f:
         options = json.load(f)
@@ -52,7 +57,7 @@ def main() -> int:
         return 0
     show(
         [(k, o.get("type", ""), text(o.get("description"))) for k, o in options.items()],
-        re.compile(query, re.IGNORECASE),
+        rx,
         "options",
     )
     return 0
