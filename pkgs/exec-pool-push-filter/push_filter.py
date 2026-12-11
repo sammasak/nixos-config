@@ -2,14 +2,16 @@
 """A pool slot's git pushes, held to its own task's refs (docs/records/execution-pool-credentials.md, slice 3).
 
 The slot's Caddy site sends every git-receive-pack request here with X-Pool-Slot set to the slot's name, overriding any
-the guest sent. The filter reads the ref updates at the head of the body (pkt-lines, up to the first flush) and passes
-the request on unchanged, to the host's push site (UPSTREAM, a Caddy socket that signs it), only when every update is to
-`refs/heads/pool/<id>` or `refs/pool-wip/<id>`, `<id>` being the task id in that slot's manifest (SLOTS maps each slot
-to its file, the runner's). Anything else, or anything it cannot read, is a 403 before a byte reaches GitHub.
+the guest sent. A push to `/<owner>/<repo>` (or `<repo>.git`) not on that slot's own `repos` is refused unread: the
+push site behind the filter holds every slot's list. The filter reads the ref updates at the head of the body
+(pkt-lines, up to the first flush) and passes the request on unchanged, to the host's push site (UPSTREAM, a Caddy
+socket that signs it), only when every update is to `refs/heads/pool/<id>` or `refs/pool-wip/<id>`, `<id>` being the
+task id in that slot's manifest (SLOTS maps each slot to its file, the runner's). Anything else, or anything it cannot
+read, is a 403 before a byte reaches GitHub.
 
 A slot's `POST /repos/<owner>/<repo>/pulls` comes here too: the pull request it opens is passed on only when its JSON
-body's `head` is `pool/<id>` (or `<owner>:pool/<id>`) in that same repository; which repositories a slot reaches is the
-sites' own list, not the filter's. Passed means passed the filter: GitHub may still refuse it.
+body's `head` is `pool/<id>` (or `<owner>:pool/<id>`) in that same repository; which repositories a slot opens one on is
+its site's own list, not the filter's. Passed means passed the filter: GitHub may still refuse it.
 
 A slot's `POST /graphql` comes here as well, GraphQL naming no repository in its path: it is passed on only when its
 body is one `markPullRequestReadyForReview` mutation of one `pullRequestId`, nothing else (no other field, alias,
@@ -56,7 +58,7 @@ from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
 import io
 
-REPO_PATH = re.compile(r"/(?!\.)[A-Za-z0-9_.-]+/(?!\.)[A-Za-z0-9_.-]+/git-receive-pack")
+REPO_PATH = re.compile(r"/((?!\.)[A-Za-z0-9_.-]+)/((?!\.)[A-Za-z0-9_.-]+?)(?:\.git)?/git-receive-pack")
 PULLS_PATH = re.compile(r"/repos/((?!\.)[A-Za-z0-9_.-]+)/((?!\.)[A-Za-z0-9_.-]+)/pulls/?", re.IGNORECASE)
 PULL_PATH = re.compile(r"/repos/((?!\.)[A-Za-z0-9_.-]+)/((?!\.)[A-Za-z0-9_.-]+)/pulls/([1-9][0-9]{0,8})/?",
                        re.IGNORECASE)
@@ -532,8 +534,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.graphql(self.slots[slot], self.json_body(MAX_GRAPHQL_BODY))
             return
         pulls = PULLS_PATH.fullmatch(self.path)
-        if pulls is None and not REPO_PATH.fullmatch(self.path):
-            raise Refused("not a repository's git-receive-pack")
+        if pulls is None and ((push := REPO_PATH.fullmatch(self.path)) is None
+                              or f"{push[1]}/{push[2]}".lower() not in self.slots[slot].repos):
+            raise Refused("not a repository's git-receive-pack" if push is None
+                          else f"{push[1]}/{push[2]}: a repository not on this slot's list")
         if pulls is not None:
             data = self.json_body(MAX_PULL_BODY)
             task = task_id(self.slots[slot].manifest)

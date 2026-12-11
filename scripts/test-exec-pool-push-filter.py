@@ -18,6 +18,8 @@ of GitHub's label shapes and any case; other labels pass alike.
 A comment, an assignment or a label addition (`POST .../issues/<n>/comments`, `.../assignees`, `.../labels`, routed to
 the filter too) reads the number as an edit does and passes for a plain issue or the task's own pull request, whatever
 its body says.
+A push into a repository not on the slot's own list (another slot's, none, or a look-alike) is refused before its
+body is read, whatever the other slots' lists hold.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -61,6 +63,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
     errored = {8}
     reads = []
     patched = []
+    received = []
 
     def log_message(self, *_):
         pass
@@ -84,6 +87,8 @@ class Backend(http.server.BaseHTTPRequestHandler):
         if gp := self.headers.get("Git-Protocol"):
             env["GIT_PROTOCOL"] = gp
         data = self.body() if method == "POST" else b""
+        if method == "POST":
+            Backend.received.append(path)
         env["CONTENT_LENGTH"] = str(len(data))
         out = subprocess.run(["git", "http-backend"], input=data, env=env, capture_output=True).stdout
         head, _, rest = out.partition(b"\r\n\r\n")
@@ -309,6 +314,13 @@ http:// {{
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         tags = subprocess.Popen([FILTER, lsock, push, str(d / "slots.json"), str(lprom)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        manifest2 = d / "manifest2.json"
+        manifest2.write_text(json.dumps({"task": {"id": "t-9"}}))
+        (d / "slots2.json").write_text(json.dumps({"pool1": {"manifest": str(manifest), "repos": ["O/R", "o/s"]},
+                                                   "pool2": {"manifest": str(manifest2), "repos": ["o/t"]}}))
+        rsock, rprom = str(d / "repos.sock"), d / "repos.prom"
+        two = subprocess.Popen([FILTER, rsock, push, str(d / "slots2.json"), str(rprom)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
             wait_for(lambda: socket.create_connection(("127.0.0.1", port), 0.2).close(), "caddy", caddy)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(push), "caddy's push socket", caddy)
@@ -327,8 +339,10 @@ http:// {{
             for what, sock, bprom, proc in broken:
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
                 retry(what, sock, bprom)
+            wait_for(lambda: socket.socket(socket.AF_UNIX).connect(rsock), "the two-slot filter", two)
+            repos(rsock, rprom)
         finally:
-            for *_, proc in [*broken, (states,), (notes,), (tags,)]:
+            for *_, proc in [*broken, (states,), (notes,), (tags,), (two,)]:
                 proc.terminate()
                 proc.wait(5)
             filt.terminate()
@@ -994,6 +1008,62 @@ def labels(sock, port, manifest, prom):
     check(status == 403 and len(Backend.reads) == reads and len(Backend.api) == sent and "try again later" in again,
           f"label additions share the slot's read limit: past it, one on its own pull request is refused before "
           f"reading, told to retry ({msg} {again})")
+
+
+def receive(sock, slot, path, body):
+    """A receive-pack request straight to a filter's socket: its status, content type and text."""
+    conn = http.client.HTTPConnection("localhost", timeout=10)
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.connect(sock)
+    conn.request("POST", path, body=body, headers={"Content-Type": "application/x-git-receive-pack-request",
+                                                   "X-Pool-Slot": slot})
+    resp = conn.getresponse()
+    out = resp.status, resp.getheader("Content-Type", ""), resp.read().decode(errors="replace")
+    conn.close()
+    return out
+
+
+def repos(sock, prom):
+    """A filter of its own whose slots file holds pool1 (o/r, o/s) and pool2 (o/t): a slot pushes only into a
+    repository on its own list, another slot's list no help, refused before its body is read."""
+    def pkt(task):
+        upd = b"%s %s refs/heads/pool/%s\x00 report-status\n" % (b"0" * 40, b"1" * 40, task.encode())
+        return b"%04x%s0000" % (len(upd) + 4, upd)
+
+    zero = {(s, r): 0 for s in ("pool1", "pool2", "unknown") for r in ("passed", "refused")}
+    for path in ["/o/r.git/git-receive-pack", "/o/r/git-receive-pack", "/O/R.git/git-receive-pack",
+                 "/o/S/git-receive-pack"]:
+        status, _, text = receive(sock, "pool1", path, pkt("t-1"))
+        check(status != 403 and "not on this slot's list" not in text and Backend.received[-1] == path,
+              f"pool1 pushing its own branch to its listed {path} passes to the push site ({status} {text!r})")
+    check(counts(prom) == {**zero, ("pool1", "passed"): 4}, f"and counts 4 passed ({counts(prom)})")
+    refused = {"pool1": 0, "pool2": 0}
+    for slot, path, repo in [("pool1", "/o/t.git/git-receive-pack", "o/t"),
+                             ("pool1", "/x/pub.git/git-receive-pack", "x/pub"),
+                             ("pool2", "/o/r.git/git-receive-pack", "o/r"),
+                             ("pool1", "/o/r.git.git/git-receive-pack", "o/r.git"),
+                             ("pool1", "/o/rr.git/git-receive-pack", "o/rr"),
+                             ("pool1", "/oo/r/git-receive-pack", "oo/r")]:
+        for body in (b"", pkt("t-1" if slot == "pool1" else "t-9")):
+            received = len(Backend.received)
+            status, ctype, text = receive(sock, slot, path, body)
+            refused[slot] += 1
+            check(status == 403 and ctype == "text/plain" and len(Backend.received) == received
+                  and text == f"push refused by the pool's ref filter: {repo}: a repository not on this slot's list\n",
+                  f"{slot} pushing to {path} (body {len(body)} bytes), not on its list, is refused unforwarded "
+                  f"({status} {ctype} {text!r})")
+            c = counts(prom)
+            check(c[(slot, "refused")] == refused[slot], f"and counts one more refused push for {slot} ({c})")
+    status, _, text = receive(sock, "pool2", "/o/t.git/git-receive-pack", pkt("t-9"))
+    check(status != 403 and Backend.received[-1] == "/o/t.git/git-receive-pack",
+          f"pool2 pushing its own branch to its listed o/t passes to the push site ({status} {text!r})")
+    status, _, text = receive(sock, "pool2", "/o/t.git/git-receive-pack", pkt("t-1"))
+    check(status == 403 and "not on this slot's list" not in text and "refs/heads/pool/t-1" in text,
+          f"and another task's branch there is refused for its ref, not its repository ({status} {text!r})")
+    check(counts(prom) == {**zero, ("pool1", "passed"): 4, ("pool1", "refused"): 10, ("pool2", "passed"): 1,
+                           ("pool2", "refused"): 3}
+          and counts(prom, PULLS) == zero and counts(prom, ISSUES) == zero,
+          f"every refusal counts as a refused push of its slot, none as a pull request or issue write ({counts(prom)})")
 
 
 def retry(what, sock, prom):
