@@ -573,5 +573,17 @@ with tempfile.TemporaryDirectory() as tmp:
               f"{what}: abandoned as too_much_state at a peak of {kb} kB, under 3/4 of the unit's MemoryMax "
               f"({memory_max} kB; skipped {skipped})")
 
+with tempfile.TemporaryDirectory() as tmp:
+    good, bad = pathlib.Path(tmp) / "good.prom", pathlib.Path(tmp) / "bad.prom"
+    good.write_text('agent_nav_collector_success_timestamp_seconds{section="calls",worker="w1"} 17\n')
+    bad.write_text('agent_nav_collector_success_timestamp_seconds{section="calls"} 17x\n')
+    try:
+        got = (nm.previous_success(str(good)), nm.previous_success(str(bad)))
+    except ValueError as e:
+        got = e
+    check(got == ({("calls", "w1"): 17.0}, {}),
+          f"a corrupt last file is no previous one: previous_success reads it as empty, never raising, so a later run "
+          f"rewrites it ({got!r})")
+
 print(f"{failed} failed")
 raise SystemExit(1 if failed else 0)

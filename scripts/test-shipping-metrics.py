@@ -748,5 +748,17 @@ try:
 except AssertionError:
     check(True, "seeded: a name outside METRICS is refused")
 
+with tempfile.TemporaryDirectory() as tmp:
+    good, bad = pathlib.Path(tmp) / "good.prom", pathlib.Path(tmp) / "bad.prom"
+    good.write_text('shipping_collector_success_timestamp_seconds{section="issues"} 17\n')
+    bad.write_text('shipping_collector_success_timestamp_seconds{section="issues"} 17x\n')
+    try:
+        got = (sm.previous_success(str(good)), sm.previous_success(str(bad)))
+    except ValueError as e:
+        got = e
+    check(got == ({"issues": 17.0}, {}),
+          f"a corrupt last file is no previous one: previous_success reads it as empty, never raising, so a later run "
+          f"rewrites it ({got!r})")
+
 print(f"{failed} failed")
 raise SystemExit(1 if failed else 0)
