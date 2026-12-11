@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -762,18 +763,16 @@ Tools:
 - nix_gate(host, verify): the deterministic gate on acer over this worktree's diff against its base: scope (only
   added or modified .nix files under hosts/<dir>/ and modules/), lints, parity (no other host moves), assertion and
   check guards, check-commit, and your VERIFY clauses. It takes several minutes; call it when the change is done.
-- The repository: rg, grep, read. CLAUDE.md at the root is the long repo guide; grep it for what you need.
+- The repository: rg, grep, read. Read docs/nix-modules.md (the module house style) before your first change;
+  CLAUDE.md at the root is the long repo guide, grep it for what you need.
 - There is no nix evaluation here; nix_gate is how a change is evaluated.
 
 When a change is done, end your reply with `VERIFY:` and clauses separated by `;`, each one of
 `option <path> = <JSON value>`, `option <path> absent`, `package <nixpkgs attribute>`: an option clause reads the
 host's evaluated config by attribute path (quote names such as `systemd.services."foo".enable`); a package must end up
 in the host's build closure. Name what proves the request, not something easy. The owner runs /gate <host> or
-/pr <host> to check it and open a pull request; never commit, push or open PRs yourself.
-
-The guide (docs/nix-modules.md):
-
-"""
+/pr <host> to check it and open a pull request; never commit, push or open PRs yourself. Never repeat a tool call
+whose result you already have."""
 
 
 def chat_state(wt: str) -> tuple[str, str]:
@@ -864,7 +863,7 @@ def chat(repo: str) -> int:
     for src, name in ((PI_MODELS, "models.json"), (PI_SETTINGS, "settings.json")):
         (agent / name).write_text(Path(src).read_text())
     system = agent / "pi-nix-system.md"
-    system.write_text(CHAT + run(["git", "-C", repo, "show", f"{base}:docs/nix-modules.md"]).stdout)
+    system.write_text(CHAT)
     env = {k: v for k, v in os.environ.items() if k not in PROVIDER_KEYS}
     env.update(
         PI_CODING_AGENT_DIR=str(agent),
@@ -875,7 +874,7 @@ def chat(repo: str) -> int:
         PI_TELEMETRY="0",
     )
     log(f"chat worktree {wt} on branch {branch}, base origin/main {base[:12]}; model homelab/local")
-    argv = ["pi", "--no-extensions", "-e", PI_EXTENSION, "--no-skills", "--no-prompt-templates", "--no-context-files"]
+    argv = ["pi", "--no-extensions", "-e", PI_EXTENSION, "--no-skills", "--no-prompt-templates"]
     argv += ["--append-system-prompt", str(system), "--model", "homelab/local", "--models", "homelab/local"]
     argv += ["--session-dir", str(STATE / "sessions")]
     rc = subprocess.run(argv + sys.argv[2:], cwd=wt, env=env, check=False).returncode
@@ -885,6 +884,7 @@ def chat(repo: str) -> int:
         run(["git", "-C", repo, "worktree", "remove", "--force", str(wt)])
         run(["git", "-C", repo, "branch", "-D", branch])
         run(["git", "-C", repo, "update-ref", "-d", f"refs/pi-nix/{stamp}"], check=False)
+        shutil.rmtree(agent, ignore_errors=True)
         log("no change: the chat worktree and branch are removed")
     else:
         log(f"kept: {wt} (branch {branch}); remove it with: git -C {repo} worktree remove {wt}")

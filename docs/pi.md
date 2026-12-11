@@ -214,8 +214,10 @@ pi-nix            # an interactive Pi chat in a fresh nixos-config worktree from
   provider is the gateway's `homelab/local`, no provider keys in its environment, and no other extension. On acer's
   gateway `local` has one tier-3 model, Paddock on asus (lenovo cannot reach asus:11540 itself). pi-nix refuses to
   start when the gateway does not report Paddock ready or Paddock serves another model.
-- The system prompt carries `docs/nix-modules.md`; CLAUDE.md is not loaded (it would take a third of the 32k window),
-  and the model greps it when needed. Sessions are kept in `~/.cache/pi-nix/sessions`.
+- The appended system prompt is about 450 tokens (the tools, the VERIFY protocol, /gate and /pr); Pi loads the
+  repo's context file as usual, and the model reads `docs/nix-modules.md` on demand. Compaction is the same
+  `localCompaction` as every `homelab/local` session (`modules/programs/cli/pi/settings.nix`), below the gateway's
+  limit. Sessions are kept in `~/.cache/pi-nix/sessions`; the agent directory goes with an unchanged worktree.
 
 ### In the chat
 
