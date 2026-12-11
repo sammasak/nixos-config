@@ -4,7 +4,7 @@ let
   inherit (hosts) lenovo black-pi;
   settings = lenovo.services.ntfy-sh.settings;
   fleetTopics = map (e: lib.elemAt (lib.splitString ":" e) 1) (
-    lib.filter (lib.hasPrefix "fleet-publisher:") settings.auth-access
+    lib.filter (lib.hasPrefix "everyone:") settings.auth-access
   );
   owner = lib.head (
     map (e: lib.head (lib.splitString ":" e)) (
@@ -48,6 +48,11 @@ let
     "cluster-watchdog's topic is a fleet topic" =
       lib.elem lenovo.homelab.clusterWatchdog.topic fleetTopics;
     "every other topic stays read-write without a login" = settings.auth-default-access == "read-write";
+    "anyone reads a fleet topic, the fleet publisher also writes it" = lib.all (
+      t:
+      lib.elem "everyone:${t}:read-only" settings.auth-access
+      && lib.elem "fleet-publisher:${t}:read-write" settings.auth-access
+    ) fleetTopics;
     "a token or hash rotation restarts ntfy-sh" =
       lib.all (n: lib.elem "ntfy-sh.service" lenovo.sops.secrets.${n}.restartUnits)
         [
@@ -138,7 +143,7 @@ in
         code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
         expect() { got=$(code "''${@:3}"); [ "$got" = "$2" ] || { echo "FAIL $1: $got, expected $2"; exit 1; }; echo "ok $1: $got"; }
         for t in ${lib.escapeShellArgs fleetTopics}; do
-          expect "$t: anonymous publish" 200 -d anon $u/$t
+          expect "$t: anonymous publish" 403 -d anon $u/$t
           expect "$t: a wrong token's publish" 401 -H "Authorization: Bearer tk_$(printf 'x%.0s' $(seq 29))" -d wrong $u/$t
           expect "$t: the header's publish" 200 -H @header -d "fleet $t" $u/$t
           expect "$t: anonymous read" 200 "$u/$t/json?poll=1"
