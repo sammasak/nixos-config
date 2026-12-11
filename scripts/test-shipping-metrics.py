@@ -100,6 +100,10 @@ check([[m.groups() for m in [sm.HEAD_GRADE.search(t)] if m] for t in
         f"Grade: 99/10 (head {H})", f"Grade: 9/10 (head {H}) but", f"quoted Grade: 9/10 (head {H})")]
       == [[("9", H)], [], [], [("4", H.upper())], [], [], []],
       "seeded: a grade counts only as a whole line `Grade: N/10 (head <40 hex>)` with N 0 to 10, the reviewer's shape")
+check([[m.group(1) for m in [sm.GRADE.search(t)] if m] for t in
+       ("Grade: 9/10", "x Grade: 10 / 10", "Grade: 0/10", "Grade: ٩/10", "Grade: ９/10", "Grade: 99/10", "Grade: 11/10")]
+      == [["9"], ["10"], ["0"], [], [], [], []],
+      "seeded: a review round counts `Grade: N/10` only with ASCII N from 0 to 10; a non-ASCII digit or 11 and up is no grade")
 HEAD40, HEAD41, HEAD42, HEAD43 = ("4a" * 20, "41" + "1" * 38, "42" + "2" * 38, "43" + "3" * 38)
 OLD = "0" * 40
 EVIDENCE_GREEN = f"```pool-evidence\nhead: {HEAD40}\ncheck: nix build .#x rc=0 seconds=9\nparity: n/a\ncloses: #1226\n```"
