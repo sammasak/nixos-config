@@ -30,7 +30,9 @@ are emitted. Source counters reset with Alloy; use `rate`/`increase` before
 aggregation. Missing filter reasons are not initialized to zero. Approximate
 five-minute rates reflect the one-minute collection cadence.
 
-The helper caps its response at 256 KiB and its HTTP request at five seconds.
+The helper caps its response at 1 MiB, about four times the largest
+measured response (acer, 264301 bytes with the OTLP intake, 2026-12-11), and its
+HTTP request at five seconds.
 Transport/schema failures atomically replace counters with collection success 0;
 the systemd service also fails. A newly started writer may not expose required
 tenant counters until its first batch: this is unavailable evidence, not observed

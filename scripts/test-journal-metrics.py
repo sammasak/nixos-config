@@ -94,7 +94,7 @@ class CollectorTests(unittest.TestCase):
                 self.assertNotIn('private user text', result.stderr)
 
     def test_transport_failure_and_oversized_response_are_not_zero_losses(self):
-        for body, code in [('private response body', 503), (FIXTURE + '#' * 262144, 200)]:
+        for body, code in [('private response body', 503), (FIXTURE + '#' * 1048576, 200)]:
             with self.subTest(code=code):
                 result, text = self.collect(body, code)
                 self.assertNotEqual(result.returncode, 0)

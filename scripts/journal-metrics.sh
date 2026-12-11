@@ -9,7 +9,7 @@ output=$(mktemp "$directory/.journal-output.XXXXXX")
 trap 'rm -f "$input" "$output"' EXIT
 success=0
 
-if curl -fsS --max-time 5 --max-filesize 262144 "$url" -o "$input" && LC_ALL=C awk '
+if curl -fsS --max-time 5 --max-filesize 1048576 "$url" -o "$input" && LC_ALL=C awk '
   function emit(name, value, reason, key) {
     key = name (reason == "" ? "" : "{reason=\"" reason "\"}")
     values[key] += value
