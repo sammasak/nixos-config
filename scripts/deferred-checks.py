@@ -131,8 +131,9 @@ def verdict(records, head):
         if not drv:
             waiting.append((owner, check, "?"))
             continue
-        done = [r for r in records.find("gate-step", [f"owner={owner}", f"check={check}", f"drv={drv}"], covering=True)
-                if r["_host"] in (None, owner)]
+        hosts = {owner} | {h for h in fleet if h == owner or h.startswith(owner + "-")}
+        done = [r for r in records.find("gate-step", [f"check={check}", f"drv={drv}"], covering=True)
+                if r.get("owner") in hosts and r["_host"] in (None, *hosts)]
         if done:
             r = done[0]
             how = "on this head" if r.get("head") == head else f"same drv on {r.get('head', '?')[:12]}"
