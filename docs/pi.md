@@ -226,8 +226,9 @@ The model understands and solves; pi-nix only verifies.
   - only the local model ran;
   - scope: only added or modified regular `.nix` files under `hosts/<dir>/` and `modules/`, never
     `modules/programs/cli/pi/` or `modules/core/checks.nix`, no deletion, rename, symlink, test or check file; no added
-    line looks like a key or token; no added or removed line mentions `assertion`, `assert `, `sam.checks`,
-    `factsCheck` or `failedAssertions`;
+    line looks like a key or token; no line of a changed hunk (8 lines of context, so a condition below a bare
+    `assertion =` is seen) mentions `assertion`, `assert `, `assertMsg`, `throwIf`, `throwIfNot`, `throw`, `abort`,
+    `sam.checks`, `checks =`, `factsCheck` or `failedAssertions`;
   - the host evaluates and every VERIFY clause holds: an option clause reads the evaluated config by attribute path
     (quoted names such as `systemd.services."foo".enable` work; `absent` means the path is missing), compared as typed
     JSON (`true` is not `1`); a package clause checks that its derivation is in the build closure of the host's
@@ -247,5 +248,6 @@ The model understands and solves; pi-nix only verifies.
   deploys. Fail: no PR; Pi's `pool/<id>` branches hold every attempt.
 - Limit: the gate proves the VERIFY clauses hold and, when the host changed, that they did not hold before; it cannot
   judge whether they are the right test of the request. Each PR body says so; read the request against the diff.
-  "Holds" is evaluation, not a running service (verify-service does that after a deploy). A change to a value an
-  assertion reads can still weaken that assertion unseen.
+  "Holds" is evaluation, not a running service (verify-service does that after a deploy). Residuals: a value an
+  assertion reads, changed more than 8 lines away or in another file, can weaken it unseen; flake checks that test
+  assertion failures run only in the scheduled gate; the tripwire also refuses harmless changes near an assertion.

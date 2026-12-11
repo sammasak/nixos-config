@@ -27,7 +27,11 @@ MODEL = "Qwen4"
 MAX_REQUEST = 500
 ALLOWED_ROOTS = ("modules/",)
 FORBIDDEN = ("modules/programs/cli/pi/", "modules/core/checks.nix")
-TRIPWIRE = re.compile(r"assertion|assert |sam\.checks|factsCheck|failedAssertions")
+TRIPWIRE = re.compile(
+    r"assertion|assert |assertMsg|throwIf|throwIfNot|builtins\.throw|\bthrow\b|\babort\b"
+    r"|sam\.checks|\bchecks\s*[.=]|factsCheck|failedAssertions"
+)
+CONTEXT = 8
 NEGATION = re.compile(r"\b(no|not|without|never|nor)\b|n't\b", re.IGNORECASE)
 TEST_NAME = re.compile(r"(^|/)(tests?/|test[-_]|check[-_])|[-_](test|check)s?\.nix$")
 LINTS = "nixos:lint-nix-ratchet nixos:lint-glue-ratchet nixos:fmt-check nixos:lint-comments nixos:lint-pointers"
@@ -44,8 +48,10 @@ LIMIT_NOTE = (
     "judge whether they are the right test of the request. Read the request against the diff. An option clause reads "
     "the evaluated config by attribute path; a package clause checks that the package's derivation is in the build "
     "closure of the host's toplevel derivation (build inputs included), not that it is installed at runtime. "
-    "Assertions and checks are guarded by count, drvPath and a text tripwire; a change to a value an assertion reads "
-    "can still weaken it unseen."
+    "Assertions and checks are guarded by count, drvPath and a text tripwire over every line of a changed hunk (8 lines "
+    "of context). Residuals: a value an assertion reads, changed more than 8 lines away or in another file, can weaken "
+    "it unseen; flake checks that test assertion failures run only in the scheduled gate; and the tripwire also "
+    "refuses harmless changes near an assertion."
 )
 
 SYSTEM = """You are the nixos-config Nix expert. Understand the request, look up what you need, plan the smallest
@@ -183,8 +189,10 @@ def scope(raw: str, host_dir: str) -> tuple[bool, str]:
             return False, f"only regular files, not mode {new_mode} on {path}"
         if not path.endswith(".nix"):
             return False, f"only .nix files, not {path}"
-        if not path.startswith(roots) or path.startswith(FORBIDDEN):
-            return False, f"only {' and '.join(roots)} (not {FORBIDDEN[0]}) may change, not {path}"
+        if path.startswith(FORBIDDEN):
+            return False, f"pi-nix may not change {path} (forbidden: {', '.join(FORBIDDEN)})"
+        if not path.startswith(roots):
+            return False, f"only {' and '.join(roots)} may change, not {path}"
         if TEST_NAME.search(path):
             return False, f"no test or check file may change: {path}"
         done.append(f"{status[0]} {path}")
@@ -233,14 +241,25 @@ def guards(base: dict, head: dict, target: str) -> list[str]:
 
 
 def tripwire(diff: str) -> list[str]:
-    """Added or removed lines that touch assertions or checks, as `path: line`."""
-    hits, path = [], ""
+    """Every line, context included, of each hunk that changes something, when it touches assertions or checks:
+    a changed condition below a bare `assertion =` is in the same hunk (read with -U8)."""
+    hits: list[str] = []
+    path, hunk = "", []
+
+    def flush() -> None:
+        if any(ln[:1] in "+-" for ln in hunk):
+            hits.extend(f"{path}: {ln[:100]}" for ln in hunk if TRIPWIRE.search(ln))
+
     for line in diff.splitlines():
+        if line.startswith(("diff --git", "@@")):
+            flush()
+            hunk = []
+            continue
         if line.startswith(("+++ ", "--- ")):
             path = line[6:] if line[4:6] in ("a/", "b/") else path
             continue
-        if line[:1] in "+-" and TRIPWIRE.search(line):
-            hits.append(f"{path}: {line[:100]}")
+        hunk.append(line)
+    flush()
     return hits
 
 
@@ -542,7 +561,7 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
         g.declined = why == "the diff is empty" and not clauses
         return fail("scope", why)
     g.rows.append(("scope", why))
-    diff = run(["git", "-C", repo, "diff", "--no-ext-diff", t.base, g.head]).stdout
+    diff = run(["git", "-C", repo, "diff", "--no-ext-diff", f"-U{CONTEXT}", t.base, g.head]).stdout
     found = secrets(diff)
     if found:
         return fail("no secrets", f"{len(found)} added line(s) look like a key or token")

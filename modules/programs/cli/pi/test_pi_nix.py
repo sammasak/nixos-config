@@ -145,6 +145,7 @@ check(pi_nix.guards({"lenovo": G}, {}, "lenovo") != [], "a host gone")
 
 check(not scope([raw("M", "modules/core/checks.nix")]), "the checks plumbing")
 D = "diff --git a/modules/x.nix b/modules/x.nix\n--- a/modules/x.nix\n+++ b/modules/x.nix\n"
+H = "@@ -1,8 +1,8 @@\n"
 for line in (
     "-    assertions = [ ];",
     "+  sam.checks.x = null;",
@@ -153,8 +154,24 @@ for line in (
     "-    factsCheck pkgs",
     "+  failedAssertions = [ ];",
 ):
-    check(pi_nix.tripwire(D + line) != [], f"tripwire: {line}")
-check(pi_nix.tripwire(D + "+  services.fwupd.enable = true;\n   assertions = [ ];") == [], "tripwire: context lines")
+    check(pi_nix.tripwire(D + H + line) != [], f"tripwire: {line}")
+multi = (
+    D
+    + H
+    + '   assertions = [\n     {\n       assertion =\n-        cfg.window != null;\n+        true;\n       message = "x";\n'
+)
+check(pi_nix.tripwire(multi) != [], "tripwire: only the condition line of a multi-line assertion changed")
+for line in (
+    '+  x = lib.throwIf c "m" v;',
+    '+  x = lib.assertMsg c "m";',
+    '-  abort "m"',
+    '+  y = builtins.throw "m";',
+    "+  sam = { checks.x = null; };",
+    "-    throwIfNot c",
+):
+    check(pi_nix.tripwire(D + H + line) != [], f"tripwire: {line}")
+far = D + H + "+  services.fwupd.enable = true;\n" + D + "@@ -40,3 +40,3 @@\n   assertions = [ ];\n"
+check(pi_nix.tripwire(far) == [], "tripwire: an assertion in an unchanged hunk")
 
 f = pi_nix.fence("Fixes #12, closes #3 for @owner ```x```")
 check("#12" not in f and "#3" not in f and "@" not in f and f.count("```") == 2, "fenced model text")
