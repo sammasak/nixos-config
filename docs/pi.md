@@ -197,14 +197,67 @@ sources: [Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platf
 | `google/*` with the old `~/.env` key | prepaid billing project | | 402; would bill if topped up | **excluded**; delete that key |
 | `cerebras/qwen-3.8-27b`, `gpt-oss-120b` | prepaid trial credits ($5, 30 days); auto-recharge off by default | 5 RPM, 1M TPD on the trial per docs; the key showed 450 RPM, 150K TPM on 2026-10-17 | requests fail when credits run out; the card is only charged when credits are bought or auto-recharge is enabled | verified (logic 3/3 each); **not routed**: a card is on file and auto-recharge was never observed off, so the llm-gateway keeps it `trial-credit` (2026-10-17, llm-gateway#13) |
 
-## pi-nix: a request about one host, from words to PR
+## pi-nix: chat with the local Nix expert
 
-On lenovo (the `sam.fleet.deployer`; `modules/programs/cli/pi/pi-nix.py` and `nix-find.py`, packaged by this module,
-whose build runs `test_pi_nix.py`):
+On lenovo (the `sam.fleet.deployer`; `modules/programs/cli/pi/pi-nix.py`, `pi-nix.ts` and `nix-find.py`, packaged by
+this module, whose build runs `test_pi_nix.py`).
+
+### Start
 
 ```bash
-pi-nix "make tailscale an exit node on lenovo"   # prints the PR URL
-pi-nix --no-pr "install ripgrep on acer"         # run and gate, report, open no PR
+pi-nix            # an interactive Pi chat in a fresh nixos-config worktree from origin/main
+```
+
+- The worktree is `~/.cache/pi-nix/chats/<stamp>` on branch `pi-nix/chat-<stamp>`. On exit it is removed with its
+  branch when nothing changed; otherwise pi-nix prints its path and keeps it.
+- Pi's own model traffic is forced local: Pi runs with its own agent directory (`~/.cache/pi-nix/chats/<stamp>.agent`) whose only
+  provider is the gateway's `homelab/local`, no provider keys in its environment, and no other extension. On acer's
+  gateway `local` has one tier-3 model, Paddock on asus (lenovo cannot reach asus:11540 itself). pi-nix refuses to
+  start when the gateway does not report Paddock ready or Paddock serves another model.
+- The appended system prompt is about 450 tokens (the tools, the VERIFY protocol, /gate and /pr); Pi loads the
+  repo's context file as usual, and the model reads `docs/nix-modules.md` on demand. Compaction is the same
+  `localCompaction` as every `homelab/local` session (`modules/programs/cli/pi/settings.nix`), below the gateway's
+  limit. Sessions are kept in `~/.cache/pi-nix/sessions`; the agent directory goes with an unchanged worktree.
+
+### What the chat can do, and what that means
+
+The chat is not a sandbox. The model runs with the owner's shell on lenovo: the logged-in `gh`, ssh to acer as
+`lukas`, read access to `/run/secrets/llm_gateway_pi_key` (so `curl` could reach the gateway's hosted tiers), and
+the rights to push and open PRs itself; it can also rewrite its private `models.json` mid-session. "Forced local" covers
+Pi's own model requests only. `/gate` and `/pr` verify a wrong model's change (scope, lints, parity, guards, VERIFY);
+they do not stop a hostile one, which could act outside them. The environment is an allowlist (`--no-mcp`, no provider
+keys), which narrows accidents, not intent. The one-shot `pi-nix -p` keeps the real boundary: Pi runs in the
+agent-run guest without credentials. Owner decision, not made: a dedicated gateway project key limited to tier 3 for
+the chat would make "local only" hold for any HTTP call it makes, at the cost of one new secret.
+
+### In the chat
+
+- Tools the model calls: `nix_find(host, kind, query)` for options (`options` regex, `option` exact name) or
+  `packages` (built on acer for that host at the base, about a minute the first time), and `nix_gate(host, verify)`.
+- `/gate <host> [VERIFY: ...]`: the gate below, on acer, over the worktree's change (a snapshot commit sent to acer as a
+  bundle, the worktree untouched); without clauses it takes the model's last `VERIFY:` line. The verdict is shown and
+  sent to the model, so it can fix what failed.
+- `/pr <host> [VERIFY: ...]`: the same gate, then the PR: the gated tree is committed on `pi-nix/<host>-chat-<stamp>`,
+  pushed through the normal hooks, checked with `just check-commit` and opened as the owner. Never merged.
+
+Example:
+
+```text
+$ pi-nix
+> make ripgrep available on acer
+  (the model calls nix_find acer packages ^ripgrep$, edits hosts/acer-swift/configuration.nix and ends with
+   VERIFY: package ripgrep)
+> /gate acer-swift
+  scope: M hosts/acer-swift/configuration.nix ... GATE PASSED
+> /pr acer-swift
+  https://github.com/sammasak/nixos-config/pull/...
+```
+
+### One-shot, for scripts and agent-run
+
+```bash
+pi-nix -p "make tailscale an exit node on lenovo"   # prints the PR URL
+pi-nix -p --no-pr "install ripgrep on acer"         # run and gate, report, open no PR
 ```
 
 Exit 0 passed, 1 gate failed, 2 refused (no single host named, or over 500 characters), 3 Paddock or the agent slot

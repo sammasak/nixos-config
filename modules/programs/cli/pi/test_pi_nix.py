@@ -58,6 +58,8 @@ check([str(c) for c in v] == ['option services.tailscale.useRoutingFeatures = "b
 v = pi_nix.parse_verify('VERIFY: option systemd.services."wol-eno1".enable = true; option homelab.x.enable absent.')
 check(v[0].path == ["systemd", "services", "wol-eno1", "enable"] and v[1].kind == "absent", "quoted segment, absent")
 check(pi_nix.parse_verify("I could not find such a service.") == [], "no VERIFY")
+v = pi_nix.parse_verify('VERIFY: option a.script = "x; y \\"q;\\" z"; package rg')
+check(len(v) == 2 and v[0].value == 'x; y "q;" z' and v[1].kind == "package", "a semicolon inside a JSON string")
 v = pi_nix.parse_verify(
     'VERIFY: option systemd.services."x".enable = true; option environment.etc."foo.conf".source absent'
 )
@@ -67,6 +69,8 @@ check(
 )
 check(pi_nix.nix_list(v[1].path) == '[ "environment" "etc" "foo.conf" "source" ]', "a Nix list, not JSON")
 check(str(v[1]) == 'option environment.etc."foo.conf".source absent', "quoted when shown")
+sh = pi_nix.shown([pi_nix.Clause("option", ["a", "b"], 1), pi_nix.Clause("package", ["rg"])], [False, False], [2, None])
+check("a.b evaluates to 2" in sh and "rg" not in sh, "the evaluated value of a failing option clause is shown")
 check(pi_nix.same(pi_nix.parse_verify("VERIFY: option a.b = 1")[0].value, 1), "an integer value")
 raises(lambda: pi_nix.parse_verify("VERIFY: services.x.enable is on"), "unreadable clause")
 raises(lambda: pi_nix.parse_verify("VERIFY: option a.b = yes"), "value not JSON")
@@ -218,4 +222,53 @@ check(pi_nix.parity(parity_lines("same"), "lenovo", hosts)[:3:2] == (True, False
 check(not pi_nix.parity(parity_lines("MOVED", acer="MOVED"), "lenovo", hosts)[0], "another host moved")
 check(not pi_nix.parity(parity_lines("same"), "lenovo", hosts + ["msi-ms7758"])[0], "a host missing")
 check(not pi_nix.parity("error: evaluation failed", "lenovo", hosts)[0], "parity failed")
+
+import os
+import subprocess
+import sys
+import tempfile
+
+with tempfile.TemporaryDirectory() as repo:
+    os.environ.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    env = dict(os.environ)
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", repo, *args], env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    pathlib.Path(repo, "a.nix").write_text("{ }\n")
+    git("add", "a.nix")
+    git("commit", "-q", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    check(pi_nix.snapshot_commit(repo, base) == base, "snapshot of an unchanged worktree is the base")
+    pathlib.Path(repo, "a.nix").write_text("{ x = 1; }\n")
+    pathlib.Path(repo, "new.nix").write_text("{ }\n")
+    before = git("status", "--porcelain")
+    snap = pi_nix.snapshot_commit(repo, base)
+    check(snap != base and git("rev-parse", f"{snap}^") == base, "snapshot on top of base")
+    check(
+        git("show", f"{snap}:new.nix") == "{ }" and git("show", f"{snap}:a.nix") == "{ x = 1; }",
+        "tracked and untracked",
+    )
+    check(
+        git("status", "--porcelain") == before and git("rev-parse", "HEAD") == base, "worktree, index, branch untouched"
+    )
+
+for args, code in (
+    (["find", "lenovo"], 2),
+    (["find", "a", "b", "c", "d"], 2),
+    (["find", "x; touch /tmp/PWNED #", "options", "q"], 2),
+    (["find", "lenovo", "options; touch /tmp/PWNED", "q"], 2),
+):
+    sys.argv = ["pi-nix", *args]
+    check(pi_nix.main() == code, f"pi-nix {' '.join(args)} exits {code}")
+check(not os.path.exists("/tmp/PWNED"), "the injected host never reached a shell")
+for argv in (["-p", "--no-pr", "install ripgrep on acer"], ["-p", "install ripgrep on acer", "--no-pr"]):
+    a = pi_nix.oneshot_args(argv, "/r")
+    check(a.request == "install ripgrep on acer" and a.no_pr, f"one-shot parses {argv}")
+a = pi_nix.oneshot_args(["-p", "make tailscale an exit node on lenovo"], "/r")
+check(a.request.startswith("make") and not a.no_pr, "one-shot without --no-pr")
+check(pi_nix.neutral("a | b `c` @x #12") == "a / b 'c' (at)x # 12", "table text made inert")
 print(f"ok: {counts['pass']} cases")

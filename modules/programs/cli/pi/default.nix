@@ -63,12 +63,11 @@ let
   # The default (`homelab/auto`, pinned above): the llm-gateway on acer picks a free model
   # by tier and fails over. `!cat` reads the sops key per request, so it never
   # enters the store or the environment.
-  homelabProvider = builtins.toJSON (
-    import ./homelab-provider.nix {
-      baseUrl = "${gatewayUrl}/v1";
-      apiKey = "!cat /run/secrets/llm_gateway_pi_key";
-    }
-  );
+  homelab = import ./homelab-provider.nix {
+    baseUrl = "${gatewayUrl}/v1";
+    apiKey = "!cat /run/secrets/llm_gateway_pi_key";
+  };
+  homelabProvider = builtins.toJSON homelab;
 
   # Same rules as seedPiSettings: a malformed user file is left alone.
   mergePiModels = pkgs.writeShellScript "merge-pi-models" ''
@@ -96,7 +95,15 @@ let
   paddock = osConfig.sam.fleet.listeners.paddock-asus;
   piNixBin = pkgs.writers.writePython3Bin "pi-nix" { doCheck = false; } (
     builtins.replaceStrings
-      [ "@gatewayAdmin@" "@paddock@" "@paddockWindow@" "@nixFind@" ]
+      [
+        "@gatewayAdmin@"
+        "@paddock@"
+        "@paddockWindow@"
+        "@nixFind@"
+        "@piModels@"
+        "@piSettings@"
+        "@piExtension@"
+      ]
       [
         gatewayAdminUrl
         paddock.url
@@ -104,10 +111,27 @@ let
           osConfig.sam.fleet.hosts.${paddock.host}.power.off
         }"
         "${./nix-find.py}"
+        "${pkgs.writeText "pi-nix-models.json" (
+          builtins.toJSON {
+            providers.homelab = homelab // {
+              models = lib.filter (m: m.id == "local") homelab.models;
+            };
+          }
+        )}"
+        "${pkgs.writeText "pi-nix-settings.json" (
+          builtins.toJSON {
+            defaultProvider = "homelab";
+            defaultModel = "local";
+            enabledModels = [ "homelab/local" ];
+            defaultProjectTrust = "never";
+            compaction.modelOverrides."homelab/local" = piSettings.localCompaction;
+          }
+        )}"
+        "${./pi-nix.ts}"
       ]
       (builtins.readFile ./pi-nix.py)
   );
-  piNix = pkgs.runCommand "pi-nix" { } ''
+  piNix = pkgs.runCommand "pi-nix" { nativeBuildInputs = [ pkgs.git ]; } ''
     cp ${./pi-nix.py} pi-nix.py
     cp ${./test_pi_nix.py} test_pi_nix.py
     ${lib.getExe pkgs.python3} test_pi_nix.py
