@@ -61,7 +61,7 @@ let
       ${issuesRoute (repoRegex i.egress.github.repos) i.name}
     '';
   pullPath = repos: "^/repos/${repos}/pulls/[0-9]+/?$";
-  issuesPath = repos: "^/repos/${repos}/issues(/[0-9]+(/labels)?)?/?$";
+  issuesPath = repos: "^/repos/${repos}/issues(/[0-9]+(/(labels|comments|assignees))?)?/?$";
   issuesRoute = repos: slot: ''
     # an issue's labels: an authorizing one is the owner's alone (nixos-config#1224), so the filter reads them
     @issues {
@@ -114,6 +114,7 @@ let
     ''
       # what Caddy matches is the decoded path, what GitHub gets is the raw one: refuse anything they could read apart
       ${oddMatcher}
+      request_header -X-HTTP-Method-Override
       # the owner's token administers the repository: none of that, on any listed repo
       @admin path_regexp (?i)^/repos/[^/]+/[^/]+/(rulesets|branches/.+/protection|collaborators|keys|hooks|transfer|actions/(secrets|variables|runners|permissions)|dependabot/secrets|codespaces/secrets|environments|invitations)(/.*)?$
       @adminRepo {
@@ -137,13 +138,9 @@ let
         path_regexp ^/repos/${repos}(/.*)?$
         method GET HEAD
       }
-      # what an agent does to a repository beyond the filter above: comment on and assign an issue. Editing a comment,
-      # review comments and reviewer requests stay off, as do merges, refs, contents, workflows, releases, the
-      # repository's labels, reviews (an approval would be the owner's) and the rest.
-      @write {
-        path_regexp ^/repos/${repos}/issues/[0-9]+/(comments|assignees)/?$
-        method POST
-      }
+      # every write an agent makes to a repository goes through the filter above, its issue comments and assignments
+      # too. Editing a comment, review comments and reviewer requests stay off, as do merges, refs, contents, workflows,
+      # releases, the repository's labels, reviews (an approval would be the owner's) and the rest.
       # any other repository: a fetch alone, sent without our token, so GitHub serves only what is public
       @publicRefs {
         path_regexp ^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/info/refs$
@@ -164,9 +161,6 @@ let
         ${unsigned}
       }
       handle @read {
-        ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-      }
-      handle @write {
         ${upstream "https://api.github.com" "token {file.${githubToken}}"}
       }
 

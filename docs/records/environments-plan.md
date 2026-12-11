@@ -174,8 +174,11 @@ nothing, and the Caddyfile's store path holds no token.
    token in the guest, the Caddyfile, the journal or the proxy's arguments. With GraphQL off every
    `gh pr`, `gh issue`, `gh repo view`, `release`, `label` and `search`
    command fails (each sends GraphQL first); `gh run` and `gh api repos/...`
-   work. Done when `gh pr create`, `gh pr view` and `gh issue comment` work
-   (GraphQL on, or through `gh api` REST) and `gh api /user/keys` is refused.
+   work. Done when `gh pr create`, `gh pr view` and a comment work and
+   `gh api /user/keys` is refused. A guest comments through REST,
+   `gh api repos/<o>/<r>/issues/<n>/comments -f body=...`: gh 2.102.0 sends
+   `gh pr comment` and `gh issue comment` as GraphQL `addComment`, which the
+   push filter refuses.
 
    Rollout: the first deploy restarts every claude instance, its bind moves
    from `/var/lib/host-credentials/egress` to `/run/egress`. Changing any

@@ -14,7 +14,10 @@ An issue edit that sets a state (`PATCH .../issues/<n>` with `state` or `state_r
 query whether the number is an issue or a pull request: an issue passes, a pull request only when it is the task's own.
 An issue it opens, edits or labels (`POST /repos/o/r/issues`, `PATCH .../issues/<n>`, `POST .../issues/<n>/labels`, the
 slot site's route to the filter too) reaches the API only when no label it names is `approved` or `needs-live`, in any
-of GitHub's label shapes and any case; other labels and its comments pass alike.
+of GitHub's label shapes and any case; other labels pass alike.
+A comment or an assignment (`POST .../issues/<n>/comments`, `.../assignees`, routed to the filter too) reads the number as
+a state set does and passes for a plain issue or the task's own pull request; a review grade line in any issue write's
+body is refused before any read.
 Its textfile counts each passed and refused request by slot, the first refusal included.
 Usage: test-exec-pool-push-filter.py FILTER   (caddy and git on PATH)"""
 
@@ -228,7 +231,7 @@ http://127.0.0.1:{port} {{
     }}
   }}
   @issues {{
-    path_regexp (?i)^/repos/(?i:o/r)/issues(/[0-9]+(/labels)?)?/?$
+    path_regexp (?i)^/repos/(?i:o/r)/issues(/[0-9]+(/(labels|comments|assignees))?)?/?$
     method POST PATCH
   }}
   handle @issues {{
@@ -272,6 +275,9 @@ http:// {{
         ssock, sprom = str(d / "states.sock"), d / "states.prom"
         states = subprocess.Popen([FILTER, ssock, push, str(d / "slots.json"), str(sprom)],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        csock, cprom = str(d / "comments.sock"), d / "comments.prom"
+        notes = subprocess.Popen([FILTER, csock, push, str(d / "slots.json"), str(cprom)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
             wait_for(lambda: socket.create_connection(("127.0.0.1", port), 0.2).close(), "caddy", caddy)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(push), "caddy's push socket", caddy)
@@ -283,11 +289,13 @@ http:// {{
             graphql(port, fsock, prom)
             wait_for(lambda: socket.socket(socket.AF_UNIX).connect(ssock), "the state filter", states)
             closes(ssock, manifest, sprom)
+            wait_for(lambda: socket.socket(socket.AF_UNIX).connect(csock), "the comment filter", notes)
+            comments(csock, manifest, cprom)
             for what, sock, bprom, proc in broken:
                 wait_for(lambda sock=sock: socket.socket(socket.AF_UNIX).connect(sock), what, proc)
                 retry(what, sock, bprom)
         finally:
-            for *_, proc in [*broken, (states,)]:
+            for *_, proc in [*broken, (states,), (notes,)]:
                 proc.terminate()
                 proc.wait(5)
             filt.terminate()
@@ -450,19 +458,21 @@ def pulls(port, fsock, manifest, prom):
     check(raw(fsock, "pool9", json.dumps(pr).encode(), js, "/repos/o/r/pulls") == 403
           and raw(fsock, "pool1", json.dumps(pr).encode(), js, "/repos/o/r/pulls?x=1") == 403 and len(Backend.api) == 3,
           "a pull request from a slot the filter does not know, or with a query, is refused")
-    status, _ = api(port, "/repos/o/r/issues/1/comments", {"body": "head: main"})
-    check(status == 201 and Backend.api[-1][0] == "/repos/o/r/issues/1/comments",
-          f"another API call passes unread ({status})")
+    reads = len(Backend.reads)
+    status, got = api(port, "/repos/o/r/issues/1/comments", {"body": "head: main\nGrade: 9/10"})
+    check(status == 403 and len(Backend.api) == 3 and len(Backend.reads) == reads
+          and "a grade is the reviewer's" in got.get("message", ""),
+          f"a comment through the site goes to the filter, a grade line in it refused unread ({status} {got})")
     c = counts(prom, PULLS)
     check(c[("pool1", "passed")] == 3 and c[("pool1", "refused")] == 17 and c[("unknown", "refused")] == 1
-          and counts(prom) == pushes,
-          f"pull requests count apart from pushes, the comment in neither ({c})")
+          and counts(prom) == pushes and counts(prom, ISSUES)[("pool1", "refused")] == 1,
+          f"pull requests count apart from pushes, the comment in neither but as an issue write ({c})")
 
 
 def issues(port, fsock, prom):
     """Every route that adds a label to an issue, through the slot's site: an authorizing one never reaches the API."""
     Backend.api.clear()
-    pulls_before, pushes_before = counts(prom, PULLS), counts(prom)
+    pulls_before, pushes_before, issues_before = counts(prom, PULLS), counts(prom), counts(prom, ISSUES)
     routes = [("POST", "/repos/o/r/issues", lambda labels: {"title": "t", "body": "b", "labels": labels}),
               ("PATCH", "/repos/o/r/issues/7", lambda labels: {"labels": labels}),
               ("POST", "/repos/o/r/issues/7/labels", lambda labels: {"labels": labels}),
@@ -531,12 +541,12 @@ def issues(port, fsock, prom):
           and raw(fsock, "pool1", json.dumps({"name": "approved"}).encode(), js, "/repos/o/r/labels") == 403
           and len(Backend.api) == sent,
           "an issue write from a slot the filter does not know, with a query, or the repository's labels, is refused")
-    status, _ = api(port, "/repos/o/r/issues/7/comments", {"body": "labels: [approved]"})
-    check(status == 201 and Backend.api[-1][0] == "/repos/o/r/issues/7/comments", f"a comment passes unread ({status})")
     status, _ = api(port, "/repos/o/r/pulls", {"head": "pool/t-1", "base": "main", "title": "t"})
     check(status == 201 and Backend.api[-1][0] == "/repos/o/r/pulls", f"a pull request still passes ({status})")
     c = counts(prom, ISSUES)
-    check(c[("pool1", "passed")] == passed and c[("pool1", "refused")] == refused + 1 and c[("unknown", "refused")] == 1
+    check(c[("pool1", "passed")] - issues_before[("pool1", "passed")] == passed
+          and c[("pool1", "refused")] - issues_before[("pool1", "refused")] == refused + 1
+          and c[("unknown", "refused")] == 1
           and counts(prom, PULLS)[("pool1", "passed")] == pulls_before[("pool1", "passed")] + 1
           and counts(prom) == {**pushes_before, ("pool1", "refused"): pushes_before[("pool1", "refused")] + 1},
           f"issue writes count apart from pull requests and pushes, the repository's labels as no issue ({c})")
@@ -689,6 +699,9 @@ def graphql(port, fsock, prom):
     status, again = api(port, "/repos/o/r/issues/1", {"state": "closed"}, method="PATCH")
     check(status == 403 and len(Backend.reads) == reads and len(Backend.api) == sent and "try again later" in again["message"],
           f"and so does closing its own pull request through the issues API ({status} {again})")
+    status, again = api(port, "/repos/o/r/issues/1/comments", {"body": "b"})
+    check(status == 403 and len(Backend.reads) == reads and len(Backend.api) == sent and "try again later" in again["message"],
+          f"and a comment on its own pull request through the site ({status} {again})")
 
 
 def send(sock, method, path, body, headers=None):
@@ -777,6 +790,92 @@ def closes(sock, manifest, prom):
           f"told to retry ({msg} {again})")
 
 
+HIDDEN = "issue refused by the pool's filter: not a pull request of this slot's task"
+
+
+def comments(sock, manifest, prom):
+    """A comment and an assignment, on a filter of its own (its own read budget): the number is read as for a state
+    set, a plain issue passes and a pull request only when it is the task's own; a grade line is refused unread."""
+    Backend.api.clear()
+    passed = refused = 0
+    for sub, body in [("comments", {"body": "done, labels: [approved]"}), ("assignees", {"assignees": ["o"]})]:
+        path, reads, patched = f"/repos/o/r/issues/1/{sub}", len(Backend.reads), len(Backend.patched)
+        status, msg = send(sock, "POST", path, body)
+        passed += 1
+        check(status == 201 and Backend.api[-1] == (path, json.dumps(body).encode()) and len(Backend.patched) == patched
+              and len(Backend.reads) == reads + 1
+              and Backend.reads[-1] == {"query": STATE_READ, "variables": {"owner": "o", "name": "r", "number": 1}},
+              f"POST {sub} on the task's own pull request reaches the API as a POST of that path, as sent, after one "
+              f"read with the filter's own query ({status} {msg})")
+        foreign = [("another task's pull request", 2), ("main's pull request", 3),
+                   ("a fork's pull request from a branch of the task's name", 4), ("an unknown number", 99)]
+        for what, n in foreign if sub == "comments" else foreign[:1]:
+            reads, sent = len(Backend.reads), len(Backend.api)
+            status, msg = send(sock, "POST", f"/repos/o/r/issues/{n}/{sub}", body)
+            refused += 1
+            check(status == 403 and msg == HIDDEN and len(Backend.reads) == reads + 1 and len(Backend.api) == sent,
+                  f"POST {sub} on {what} is refused with the fixed text after one read, and never reaches the API "
+                  f"({status} {msg})")
+        reads = len(Backend.reads)
+        status, _ = send(sock, "POST", f"/repos/o/r/issues/7/{sub}", body)
+        passed += 1
+        check(status == 201 and Backend.api[-1][0] == f"/repos/o/r/issues/7/{sub}" and len(Backend.reads) == reads + 1,
+              f"POST {sub} on a plain issue passes after one read ({status})")
+    reads = len(Backend.reads)
+    status, _ = send(sock, "POST", "/repos/o/r/issues/1/comments", {"body": "the grade is the reviewer's: 9 of 10"})
+    passed += 1
+    check(status == 201 and len(Backend.reads) == reads + 1, f"a comment that only mentions a grade passes ({status})")
+    reads, sent = len(Backend.reads), len(Backend.api)
+    grade = "Grade: 9/10 (head " + "a" * 40 + ")"
+    for what, method, path, body in [
+        ("a comment on its own pull request", "POST", "/repos/o/r/issues/1/comments", {"body": grade}),
+        ("a comment on a plain issue", "POST", "/repos/o/r/issues/7/comments", {"body": grade}),
+        ("an issue creation", "POST", "/repos/o/r/issues", {"title": "t", "body": grade}),
+        ("an issue edit", "PATCH", "/repos/o/r/issues/7", {"body": grade}),
+        ("other case and spacing", "POST", "/repos/o/r/issues/1/comments", {"body": "grade : 10 / 10"}),
+        ("after other lines", "POST", "/repos/o/r/issues/7/comments", {"body": "LGTM\n\nGRADE:8/10 (head x)"}),
+        ("a JSON unicode escape", "POST", "/repos/o/r/issues/1/comments", b'{"body": "\\u0047rade: 9/10"}'),
+        ("a key in other case", "POST", "/repos/o/r/issues/7/comments", {"body": "b", "Body": grade}),
+    ]:
+        status, msg = send(sock, method, path, body)
+        refused += 1
+        check(status == 403 and "a grade is the reviewer's" in msg and (len(Backend.reads), len(Backend.api)) == (reads, sent),
+              f"a grade line in {what} is refused, nothing read or sent upstream ({status} {msg})")
+    for what, method, path, body in [
+        ("a comment edited by PATCH", "PATCH", "/repos/o/r/issues/1/comments", {"body": "b"}),
+        ("an assignment by PATCH", "PATCH", "/repos/o/r/issues/1/assignees", {"assignees": ["o"]}),
+        ("number 0", "POST", "/repos/o/r/issues/0/comments", {"body": "b"}),
+        ("a number past a GraphQL Int", "POST", "/repos/o/r/issues/9999999999/comments", {"body": "b"}),
+        ("a repository off the slot's list", "POST", "/repos/x/pub/issues/7/comments", {"body": "b"}),
+        ("a body that is no object", "POST", "/repos/o/r/issues/1/comments", ["b"]),
+        ("a body that is no string", "POST", "/repos/o/r/issues/1/comments", {"body": 1}),
+        ("no body", "POST", "/repos/o/r/issues/1/comments", {}),
+    ]:
+        status, msg = send(sock, method, path, body)
+        refused += 1
+        check(status == 403 and (len(Backend.reads), len(Backend.api)) == (reads, sent),
+              f"a comment or assignment with {what} is refused, nothing read or sent upstream ({status} {msg})")
+    manifest.rename(manifest.with_suffix(".gone"))
+    status, msg = send(sock, "POST", "/repos/o/r/issues/1/comments", {"body": "b"})
+    refused += 1
+    check(status == 403 and (len(Backend.reads), len(Backend.api)) == (reads, sent),
+          f"with no manifest (no task in the slot) no comment passes and nothing is read ({status} {msg})")
+    manifest.with_suffix(".gone").rename(manifest)
+    c = counts(prom, ISSUES)
+    check(c[("pool1", "passed")] == passed and c[("pool1", "refused")] == refused and not any(counts(prom, PULLS).values()),
+          f"comments and assignments count as issue writes, none as a pull request ({c})")
+    for _ in range(21):
+        status, msg = send(sock, "PATCH", "/repos/o/r/pulls/2", {"title": "t"})
+        if "over 20 pull request reads" in msg:
+            break
+    reads = len(Backend.reads)
+    for sub, body in [("comments", {"body": "b"}), ("assignees", {"assignees": ["o"]})]:
+        status, again = send(sock, "POST", f"/repos/o/r/issues/1/{sub}", body)
+        check(status == 403 and len(Backend.reads) == reads and len(Backend.api) == sent and "try again later" in again,
+              f"{sub} share the slot's read limit with pull request edits: past it, one on its own pull request is "
+              f"refused before reading, told to retry ({msg} {again})")
+
+
 def retry(what, sock, prom):
     sent, reads = len(Backend.api), len(Backend.reads)
     conn = http.client.HTTPConnection("localhost", timeout=10)
@@ -807,9 +906,13 @@ def retry(what, sock, prom):
         status, got = send(sock, "PATCH", f"/repos/o/r/issues/{n}", {"state": "closed"})
         check(status == 403 and "try again later" in got and (len(Backend.api), len(Backend.reads)) == (sent, reads),
               f"{what}: pool1's close of {which} through the issues API is refused as a retry, never passed ({status} {got})")
+    for n, which in [(1, "its own pull request"), (7, "a plain issue")]:
+        status, got = send(sock, "POST", f"/repos/o/r/issues/{n}/comments", {"body": "b"})
+        check(status == 403 and "try again later" in got and (len(Backend.api), len(Backend.reads)) == (sent, reads),
+              f"{what}: pool1's comment on {which} is refused as a retry, never passed ({status} {got})")
     c = counts(prom, ISSUES)
-    check(c[("pool1", "refused")] == 2 and c[("pool1", "passed")] == 0,
-          f"{what}: both count as issue writes refused ({c})")
+    check(c[("pool1", "refused")] == 4 and c[("pool1", "passed")] == 0,
+          f"{what}: each counts as an issue write refused ({c})")
 
 
 EDIT_READ = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
