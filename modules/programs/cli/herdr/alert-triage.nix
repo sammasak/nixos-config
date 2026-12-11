@@ -25,6 +25,12 @@ let
           topic
           "--metrics-dir"
           "/var/lib/alert-triage-metrics"
+          "--urgent-url"
+          "${ntfy.url}/homelab-urgent"
+          "--publish-header"
+          osConfig.sops.templates."ntfy-publish.header".path
+          "--curl"
+          (lib.getExe pkgs.curl)
         ];
         "if".priority = "high,urgent";
       }
@@ -35,7 +41,7 @@ in
   config = lib.mkIf osConfig.sam.herdr.alertTriage.enable {
     systemd.user.services.alert-triage = {
       Unit = {
-        Description = "Triage high and urgent ${topic} alerts in a Herdr pane, verdict logged only";
+        Description = "Triage high and urgent ${topic} alerts in a Herdr pane and forward the verdict";
         After = [ "herdr.service" ];
       };
       Service = {
