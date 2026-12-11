@@ -271,6 +271,17 @@ with tempfile.TemporaryDirectory() as tmp:
           f"a guest's record (PLATFORM_RECORD_SHIPPER=host) goes to the spool alone, a fresh down marker or not: no "
           f"push, no retry, no warning; a queue from before is reported stale, never pending "
           f"({out.returncode}, {out.stderr.strip()}, {Loki.bodies}, {st})")
+    Loki.bodies.clear()
+    down.unlink()
+    spool.with_name("spool.retry").write_text("".join(json.dumps({"ts": ts, "kind": "gate", "host": "g", "line": line}) + "\n"
+                                                      for ts, line in (("1.5e9", "bad=1"), ("٣", "bad=2"), ("7", "kept=1"))))
+    runs = [record(spool, url, "gate", f"result=pass n={n}") for n in (1, 2)]
+    lines = [v[1] for b in Loki.bodies for s in b["streams"] for v in s["values"]]
+    check([rc for rc, _ in runs] == [0, 0] and lines == ["kept=1", "result=pass n=1", "result=pass n=2"]
+          and not spool.with_name("spool.retry").exists(),
+          f"a retry entry whose ts is not a whole number in ASCII digits is dropped as unreadable, never a crash: "
+          f"the record and the readable entry still ship, and the next record too "
+          f"({[(rc, err.strip().splitlines()[-1:]) for rc, err in runs]}, {lines})")
     server.shutdown()
     server.server_close()
 
