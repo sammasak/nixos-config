@@ -1283,7 +1283,7 @@
           }
         ]
       },
-      "description": "One row per host, model, quant and context from the committed llm-bench results (pkgs/llm-bench/scorecard). Fit is yes only when every check passes; a missing value is never shown as 0. Thresholds: pkgs/llm-bench/thresholds.json. Agents (direct) is Ollama itself; Agents (gateway) goes through llm-gateway with the Pi key, so the two are never merged."
+      "description": "One row per host, model, quant and context from the committed llm-bench results (pkgs/llm-bench/scorecard). Fit is yes only when every check passes; a missing value is never shown as 0. Thresholds: pkgs/llm-bench/thresholds.json. Agents (direct) is the model server (Paddock) itself; Agents (gateway) goes through llm-gateway with the Pi key, so the two are never merged."
     },
     {
       "id": 32,
@@ -1312,7 +1312,7 @@
           "noValue": "not measured"
         }
       },
-      "description": "From llm-bench capacity runs. route=direct is Ollama itself; route=gateway goes through llm-gateway with the Pi key."
+      "description": "From llm-bench capacity runs. route=direct is the model server (Paddock) itself; route=gateway goes through llm-gateway with the Pi key."
     },
     {
       "id": 35,

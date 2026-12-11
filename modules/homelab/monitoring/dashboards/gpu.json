@@ -382,7 +382,7 @@
         },
         "overrides": []
       },
-      "description": "Median tokens per second from the committed llm-bench results (pkgs/llm-bench/scorecard); Ollama exports no live rate.",
+      "description": "Median tokens per second from the committed llm-bench results (pkgs/llm-bench/scorecard); no live decode rate from Paddock is scraped.",
       "transformations": [
         {
           "id": "organize",
