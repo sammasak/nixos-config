@@ -573,5 +573,30 @@ with tempfile.TemporaryDirectory() as tmp:
               f"{what}: abandoned as too_much_state at a peak of {kb} kB, under 3/4 of the unit's MemoryMax "
               f"({memory_max} kB; skipped {skipped})")
 
+GIT_DIRS = [
+    (["git", "-C", "~/nixos-config", "log"], (["~/nixos-config"], ["git", "log"])),
+    (["git", "grep", "-C", "3", "foo", "modules"], ([], ["git", "grep", "-C", "3", "foo", "modules"])),
+    (["git", "-c", "core.pager=cat", "-C", "a", "grep", "-C", "2", "x"],
+     (["a"], ["git", "-c", "core.pager=cat", "grep", "-C", "2", "x"])),
+    (["git", "-C", "a", "-C", "b", "status"], (["a", "b"], ["git", "status"])),
+    (["git", "--no-pager", "-C", "a", "show"], (["a"], ["git", "--no-pager", "show"])),
+    (["git", "-C"], ([], ["git", "-C"])),
+    (["git"], ([], ["git"])),
+]
+try:
+    got = [nm.git_global_dirs(list(tok)) for tok, _ in GIT_DIRS]
+except AttributeError as e:
+    got = e
+check(got == [want for _, want in GIT_DIRS],
+      f"git_global_dirs(tokens) -> (the directories of git's global -C options, before the subcommand, in order; the "
+      f"tokens without them): a -C after the subcommand (git grep -C 3) is the subcommand's own ({got!r})")
+NAV_GIT = [
+    ("git grep -C 3 foo modules", str(repo), (True, [("modules", "modules")], [], str(repo))),
+    ("git -C ~/nixos-config -C modules grep -n foo core", "/", (True, [("core", "modules/core")], [], f"{repo}/modules")),
+]
+got = [nm.classify_bash(cmd, cwd) for cmd, cwd, _ in NAV_GIT]
+check(got == [want for _, _, want in NAV_GIT],
+      f"classify_bash takes git's working directory from its global -C options only, each in turn ({got!r})")
+
 print(f"{failed} failed")
 raise SystemExit(1 if failed else 0)
