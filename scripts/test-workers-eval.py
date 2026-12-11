@@ -63,10 +63,10 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/pulls", True), ("PATCH", "/repos/o/r.s/pulls/12", 502), ("PATCH", "/REPOS/O/R.S/PULLS/12/", 502),
     ("POST", "/repos/o/r.s/pulls/12/comments", False), ("PATCH", "/repos/o/r.s/pulls/comments/99", False),
     ("POST", "/repos/o/r.s/pulls/12", False),
-    ("POST", "/repos/o/r.s/issues/12/comments", True), ("PATCH", "/repos/o/r.s/issues/comments/99", False),
-    ("POST", "/repos/o/r.s/issues/12/assignees", True), ("POST", "/repos/o/r.s/pulls/12/requested_reviewers", False),
+    ("POST", "/repos/o/r.s/issues/12/comments", 502), ("PATCH", "/repos/o/r.s/issues/comments/99", False),
+    ("POST", "/repos/o/r.s/issues/12/assignees", 502), ("POST", "/repos/o/r.s/pulls/12/requested_reviewers", False),
     ("PATCH", "/repos/o/r.s/pulls/12/requested_reviewers", False), ("POST", "/repos/o/r.s/issues/comments/99", False),
-    ("POST", "/repos/o/r.s/pulls/comments/99", False), ("PATCH", "/repos/o/r.s/issues/12/comments", False),
+    ("POST", "/repos/o/r.s/pulls/comments/99", False), ("PATCH", "/repos/o/r.s/issues/12/comments", 502),
     ("DELETE", "/repos/o/r.s/issues/comments/99", False), ("DELETE", "/repos/o/r.s/pulls/comments/99", False),
     ("DELETE", "/repos/o/r.s/issues/12/comments", False), ("PATCH", "/REPOS/O/R.S/ISSUES/COMMENTS/99", False),
     ("GET", "/o/r.s/info/refs?service=git-receive-pack", True), ("POST", "/o/r.s.git/git-receive-pack", 502),
@@ -105,10 +105,10 @@ def sites_of(caddyfile):
 
 def site_wrong(site, upstream, cases, to="http://127.0.0.1:1"):
     """Runs the generated site of one instance in Caddy with its upstreams pointed at to (a closed port): no network is
-    needed. The requests of cases that are not 403 exactly when they should be allowed, or None without caddy."""
+    needed. The requests of cases that are not 403 exactly when they should be allowed; without caddy, a failure."""
     caddy = shutil.which("caddy")
     if caddy is None:
-        return None
+        return ["no caddy on PATH"]
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -217,9 +217,9 @@ def check_push_filter():
     for n in slots:
         site = sites.get(f"bind unix//run/dev-env-egress/{n}/github.sock", "")
         check(f"header_up X-Pool-Slot {n}\n" in site and site.find("handle @receive {") < site.find("handle @git {")
-              and -1 < site.find("handle @pulls {") < site.find("handle @write {")
-              and -1 < site.find("handle @pullEdit {") < site.find("handle @write {"),
-              f"{n}'s site sends receive-pack and pull request creation and edit to the filter as {n}, ahead of its git and write routes")
+              and -1 < site.find("handle @pulls {") < site.find("handle @read {")
+              and -1 < site.find("handle @pullEdit {") < site.find("handle @read {") and "@write" not in site,
+              f"{n}'s site sends receive-pack and pull request creation and edit to the filter as {n}, ahead of its git and read routes, and has no direct write route")
         filtered_slot(f"acer's {n}", site, r"https://(api\.)?github\.com")
     push_site("acer", sites.get("bind unix//run/dev-env-egress/.push.sock", ""), r"https://(api\.)?github\.com", True)
     caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n"]
@@ -247,7 +247,7 @@ def check_agent1(a):
 
 
 def filtered_slot(what, site, upstream_re):
-    GitHubRecorder.seen = []
+    GitHubRecorder.seen, GitHubRecorder.overrides = [], []
     upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
     # point the site at a socket in a temp dir that nothing serves, so a receive-pack is a 502, never GitHub's
@@ -262,21 +262,26 @@ def filtered_slot(what, site, upstream_re):
                                   ("PATCH", "/repos/sammasak/nixos-config/labels/bug", False),
                                   ("GET", "/repos/sammasak/nixos-config/labels", True),
                                   ("GET", "/sammasak/nixos-config/info/refs?service=git-receive-pack", True),
-                                  ("POST", "/repos/sammasak/nixos-config/issues/1/comments", True),
+                                  ("POST", "/repos/sammasak/nixos-config/issues/1/comments", 502),
+                                  ("POST", "/repos/sammasak/nixos-config/issues/1/assignees", 502),
                                   ("PATCH", "/repos/sammasak/nixos-config/pulls/12", 502),
                                   ("PATCH", "/REPOS/SAMMASAK/nixos-config/PULLS/12/", 502),
                                   ("POST", "/repos/sammasak/nixos-config/pulls/12/requested_reviewers", False),
                                   ("POST", "/repos/sammasak/nixos-config/pulls/12/comments", False),
                                   ("PATCH", "/repos/sammasak/nixos-config/issues/comments/5", False),
                                   ("PATCH", "/repos/sammasak/nixos-config/pulls/comments/5", False),
-                                  ("POST", "/repos/x/pub/pulls", False), ("POST", "/REPOS/x/pub/PULLS/", False)],
+                                  ("POST", "/repos/x/pub/pulls", False), ("POST", "/REPOS/x/pub/PULLS/", False),
+                                  ("GET", "/repos/sammasak/nixos-config/pulls?override", True,
+                                   {"X-HTTP-Method-Override": "PATCH"}, 2)],
                                f"http://127.0.0.1:{upstream.server_port}")
         finally:
             upstream.shutdown()
-    check(wrong == [] and not any("receive-pack" in p.split("?")[0] or p.lower().rstrip("/").endswith(("/pulls", "/issues/3/labels", "/issues", "/issues/3"))
+    check(GitHubRecorder.overrides == [] and "/repos/sammasak/nixos-config/pulls?override" in [p for p, _ in GitHubRecorder.seen],
+          f"{what} site strips a client's X-HTTP-Method-Override before GitHub ({GitHubRecorder.overrides})")
+    check(wrong == [] and not any("receive-pack" in p.split("?")[0] or p.lower().rstrip("/").endswith(("/pulls", "/issues/3/labels", "/issues", "/issues/3", "/comments", "/assignees"))
                                   or p.startswith("/graphql") or re.search(r"/pulls/[0-9]+/?$", p, re.I) for p, _ in GitHubRecorder.seen)
-          and (wrong is None or "/repos/sammasak/nixos-config/issues/1/comments" in [p for p, _ in GitHubRecorder.seen]),
-          f"{what} site lets no receive-pack, pull request creation or edit, issue write or GraphQL past the filter, refuses another repository's and the repository's labels, a comment's edit, review comments and reviewer requests, and still passes the ref listing, an issue's comment and other API calls ({'no caddy on PATH' if wrong is None else wrong})")
+          and not any("/issues/1/" in p for p, _ in GitHubRecorder.seen),
+          f"{what} site lets no receive-pack, pull request creation or edit, issue write, comment, assignment or GraphQL past the filter, refuses another repository's and the repository's labels, a comment's edit, review comments and reviewer requests, and still passes the ref listing and other API calls ({wrong})")
 
 
 def push_site(host, push, upstream_re, signed):
@@ -289,7 +294,8 @@ def push_site(host, push, upstream_re, signed):
             ("POST", "/x/pub/git-receive-pack", False), ("GET", "/sammasak/skills/git-receive-pack", False),
             ("POST", "/sammasak/skills/git-upload-pack", False), ("POST", "/repos/sammasak/skills/pulls", True),
             ("POST", "/repos/x/pub/pulls", False), ("GET", "/repos/sammasak/skills/pulls", False),
-            ("POST", "/repos/sammasak/skills/issues/1/comments", False), ("POST", "/repos/sammasak/skills/pulls/1/comments", False),
+            ("POST", "/repos/sammasak/skills/issues/1/comments", True), ("POST", "/repos/sammasak/skills/pulls/1/comments", False),
+            ("POST", "/repos/sammasak/skills/issues/1/assignees", True),
             ("POST", "/sammasak/skills/../x/git-receive-pack", False), ("POST", "/sammasak%2fskills/git-receive-pack", False),
             ("POST", "/graphql", True), ("GET", "/graphql", False), ("POST", "/graphql/x", False),
             ("POST", "/repos/sammasak/skills/issues", True), ("PATCH", "/repos/sammasak/skills/issues/3", True),
@@ -303,7 +309,7 @@ def push_site(host, push, upstream_re, signed):
     finally:
         upstream.shutdown()
     check(wrong == [] and GitHubRecorder.seen and all(bool(a) == signed for _, a in GitHubRecorder.seen),
-          f"{host}'s push site {'signs' if signed else 'forwards, unsigned,'} a listed repository's receive-pack and pull request creation and edit, issue write and GraphQL, alone; the two receive-packs answer 200 because the site forwards them to the recorder, which answers 200 ({'no caddy on PATH' if wrong is None else wrong})")
+          f"{host}'s push site {'signs' if signed else 'forwards, unsigned,'} a listed repository's receive-pack and pull request creation and edit, issue write, comment, assignment and GraphQL, alone; the two receive-packs answer 200 because the site forwards them to the recorder, which answers 200 ({wrong})")
 
 
 def check_github_proxy(site):
@@ -316,19 +322,22 @@ def check_github_proxy(site):
                                f"http://127.0.0.1:{upstream.server_port}")
         finally:
             upstream.shutdown()
-    check(wrong == [], f"the GitHub site lets agents comment on and assign an issue and do pull request work and git, fetch any other repository, sends issue writes, pull request edits, GraphQL and every receive-pack to the filter, and refuses the repository's labels, merges, refs, contents, workflows, releases, reviews, comment edits, review comments, reviewer requests, dot segments and anything but a fetch off the list ({'no caddy on PATH' if wrong is None else wrong})")
+    check(wrong == [], f"the GitHub site lets agents do pull request work and git, fetch any other repository, sends issue writes, comments and assignments, pull request edits, GraphQL and every receive-pack to the filter, and refuses the repository's labels, merges, refs, contents, workflows, releases, reviews, comment edits, review comments, reviewer requests, dot segments and anything but a fetch off the list ({wrong})")
     seen = {p.split("?")[0]: a for p, a in GitHubRecorder.seen if p.split("?")[0] in GITHUB_SIGNED}
-    check(wrong is None or (seen.keys() == GITHUB_SIGNED.keys() and all(bool(seen[p]) == signed for p, signed in GITHUB_SIGNED.items())),
+    check(seen.keys() == GITHUB_SIGNED.keys() and all(bool(seen[p]) == signed for p, signed in GITHUB_SIGNED.items()),
           f"a listed repository's git requests reach GitHub with the token, another's with no Authorization ({seen})")
 
 
 class GitHubRecorder(http.server.BaseHTTPRequestHandler):
-    """GitHub as the site's upstream: each path that reached it and the Authorization it carried."""
+    """GitHub as the site's upstream: each path that reached it and the Authorization it carried, and each method
+    override header that reached it."""
     seen = []
+    overrides = []
 
     def answer(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         GitHubRecorder.seen.append((self.path, self.headers.get("Authorization")))
+        GitHubRecorder.overrides += self.headers.get_all("X-HTTP-Method-Override") or []
         self.send_response(200)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -371,7 +380,7 @@ def check_token_routes():
         stub.shutdown()
     reached = {p for p, _ in GitHubRecorder.seen}
     check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
-          f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({'no caddy on PATH' if wrong is None else wrong}, reached {sorted(reached)})")
+          f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({wrong}, reached {sorted(reached)})")
 
 
 def check_guard(acer, err):
