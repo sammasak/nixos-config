@@ -53,6 +53,14 @@ in
             owner = "root";
             mode = "0400";
           };
+
+          "ntfy/publish_token".sopsFile = ../../secrets/homelab/ntfy.yaml;
+        };
+
+        templates."ntfy-publish.header" = {
+          content = "Authorization: Bearer ${config.sops.placeholder."ntfy/publish_token"}\n";
+          owner = username;
+          mode = "0400";
         };
       };
 

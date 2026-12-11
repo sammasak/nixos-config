@@ -94,6 +94,7 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 -X POST \
             -H "Title: Tailscale auth needs an operator" \
             -H "Tags: warning" -H "Priority: high" \
+            -H @${escapeShellArg config.sops.templates."ntfy-publish.header".path} \
             -d "$1" ${escapeShellArg config.sam.fleet.pageUrl} || true
         }
 

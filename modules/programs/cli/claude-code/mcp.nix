@@ -341,13 +341,16 @@ in
   # generation change also pings ntfy out-of-band (fail-open: no LAN, no ping).
   home.activation.notifyHookGeneration =
     let
+      header = osConfig.sops.templates."ntfy-publish.header".path or null;
       script = pkgs.writeShellScript "notify-hook-generation" ''
         state="$HOME/.local/state/claude-hooks/deployed-store"
         [ "$(cat "$state" 2>/dev/null)" = "${skillsSrc}" ] && exit 0
         mkdir -p "$(dirname "$state")"
         printf '%s' "${skillsSrc}" > "$state"
         ${pkgs.curl}/bin/curl -fsS -m 5 \
-          -H "Title: Claude hooks updated" -H "Priority: min" -H "Tags: wrench" \
+          -H "Title: Claude hooks updated" -H "Priority: min" -H "Tags: wrench" ${
+            lib.optionalString (header != null) "-H @${lib.escapeShellArg header}"
+          } \
           -d "New hook generation ${skillsSrc} deployed; running Claude sessions enforce their start-time generation until restarted." \
           ${osConfig.sam.fleet.ntfy.url}/homelab-improvements >/dev/null 2>&1 || true
       '';

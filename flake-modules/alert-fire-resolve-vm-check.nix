@@ -107,6 +107,7 @@ in
             e=$(<"$template"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
             e=''${e//"${ph."ntfy/owner_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/owner_token"}"/tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)}
             printf '%s\n' "$e" >$out/ntfy.env
+            printf '%s' "$token" >$out/token
           '';
     in
     pkgs.testers.runNixOSTest {
@@ -141,6 +142,7 @@ in
             configuration = amConfig;
           };
         };
+        systemd.services.alertmanager.serviceConfig.LoadCredential = [ "ntfy-token:${auth}/token" ];
         systemd.tmpfiles.rules = [ "d /run/textfile 0755 root root -" ];
         environment.systemPackages = [ pkgs.curl ];
       };

@@ -111,6 +111,7 @@ in
               {
                 url = "${ntfy.url}/";
                 send_resolved = true;
+                http_config.authorization.credentials_file = "/run/credentials/alertmanager.service/ntfy-token";
                 payload = {
                   topic = lib.removePrefix "${ntfy.url}/" pageUrl;
                   title = lib.concatStrings [
@@ -171,9 +172,12 @@ in
       };
     };
 
+    sops.secrets."ntfy/publish_token".restartUnits = [ "alertmanager.service" ];
+
     systemd.services.alertmanager.serviceConfig = {
       RestartSec = 10;
       MemoryMax = "64M";
+      LoadCredential = [ "ntfy-token:${config.sops.secrets."ntfy/publish_token".path}" ];
     };
 
     assertions = [

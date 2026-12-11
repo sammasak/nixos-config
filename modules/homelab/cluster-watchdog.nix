@@ -24,7 +24,10 @@ in
       description = "Homelab alerting pipeline watchdog";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
-      environment.NTFY_URL = "${config.sam.fleet.ntfy.url}/${config.homelab.clusterWatchdog.topic}";
+      environment = {
+        NTFY_URL = "${config.sam.fleet.ntfy.url}/${config.homelab.clusterWatchdog.topic}";
+        NTFY_AUTH = config.sops.templates."ntfy-publish.header".path;
+      };
       serviceConfig = {
         Type = "oneshot";
         User = "root";
@@ -79,7 +82,7 @@ in
               -H "Priority: high" \
               -H "Tags: warning,rotating_light" \
               -d "$(printf 'Health check failures:%b\n\nNode: %s\nTime: %s' "$failures" "$node" "$at")" \
-              "$NTFY_URL"; then
+              -H @"$NTFY_AUTH" "$NTFY_URL"; then
               printf '%s' "$failures" >"$last"
               echo "$now" >"$paged"
             fi
@@ -90,7 +93,7 @@ in
               -H "Title: Homelab alerting recovered" \
               -H "Tags: white_check_mark" \
               -d "$(printf 'All checks pass again.\n\nNode: %s\nTime: %s' "$node" "$at")" \
-              "$NTFY_URL" && rm -f "$last" "$paged"
+              -H @"$NTFY_AUTH" "$NTFY_URL" && rm -f "$last" "$paged"
           fi
           # Heartbeat: silence would look the same as a dead watchdog. Priority min is kept but raises no notification.
           curl -sf \
@@ -98,7 +101,7 @@ in
             -H "Priority: min" \
             -H "Tags: heavy_check_mark" \
             -d "$(printf 'All checks passed.\n\nNode: %s\nTime: %s' "$node" "$at")" \
-            "$NTFY_URL" || true
+            -H @"$NTFY_AUTH" "$NTFY_URL" || true
         fi
       '';
     };

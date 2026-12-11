@@ -38,9 +38,10 @@
           serviceConfig = {
             Type = "oneshot";
             DynamicUser = true;
+            LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
           };
           script = ''
-            ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -d "${page.message}" ${lib.escapeShellArg page.url}
+            ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "${page.message}" ${lib.escapeShellArg page.url}
           '';
         };
       }) config.homelab.failurePages
