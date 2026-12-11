@@ -218,4 +218,46 @@ check(pi_nix.parity(parity_lines("same"), "lenovo", hosts)[:3:2] == (True, False
 check(not pi_nix.parity(parity_lines("MOVED", acer="MOVED"), "lenovo", hosts)[0], "another host moved")
 check(not pi_nix.parity(parity_lines("same"), "lenovo", hosts + ["msi-ms7758"])[0], "a host missing")
 check(not pi_nix.parity("error: evaluation failed", "lenovo", hosts)[0], "parity failed")
+
+import os
+import subprocess
+import sys
+import tempfile
+
+with tempfile.TemporaryDirectory() as repo:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", repo, *args], env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    pathlib.Path(repo, "a.nix").write_text("{ }\n")
+    git("add", "a.nix")
+    git("commit", "-q", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    check(pi_nix.snapshot_commit(repo, base) == base, "snapshot of an unchanged worktree is the base")
+    pathlib.Path(repo, "a.nix").write_text("{ x = 1; }\n")
+    pathlib.Path(repo, "new.nix").write_text("{ }\n")
+    before = git("status", "--porcelain")
+    snap = pi_nix.snapshot_commit(repo, base)
+    check(snap != base and git("rev-parse", f"{snap}^") == base, "snapshot on top of base")
+    check(
+        git("show", f"{snap}:new.nix") == "{ }" and git("show", f"{snap}:a.nix") == "{ x = 1; }",
+        "tracked and untracked",
+    )
+    check(
+        git("status", "--porcelain") == before and git("rev-parse", "HEAD") == base, "worktree, index, branch untouched"
+    )
+
+for args, code in ((["find", "lenovo"], 2), (["find", "a", "b", "c", "d"], 2)):
+    sys.argv = ["pi-nix", *args]
+    check(pi_nix.main() == code, f"pi-nix {' '.join(args)} exits {code}")
 print(f"ok: {counts['pass']} cases")

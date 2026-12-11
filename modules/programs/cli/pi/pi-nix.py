@@ -22,6 +22,19 @@ GATEWAY_ADMIN = "@gatewayAdmin@"
 PADDOCK = "@paddock@"
 PADDOCK_WINDOW = "@paddockWindow@"
 NIX_FIND = "@nixFind@"
+PI_MODELS = "@piModels@"
+PI_SETTINGS = "@piSettings@"
+PI_EXTENSION = "@piExtension@"
+STATE = Path.home() / ".cache" / "pi-nix"
+PROVIDER_KEYS = (
+    "GEMINI_API_KEY",
+    "CLOUDFLARE_API_KEY",
+    "GROQ_API_KEY",
+    "CEREBRAS_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+)
 PADDOCK_PROVIDER = "asus-paddock/"
 MODEL = "Qwen4"
 MAX_REQUEST = 500
@@ -333,9 +346,11 @@ def parity(out: str, host: str, hosts: list[str]) -> tuple[bool, str, bool]:
     return True, (f"only {host} moved" if moved else "no host moved"), bool(moved)
 
 
-def worktree(ref: str, sha: str) -> str:
+def worktree(ref: str | None, sha: str) -> str:
+    """A fresh worktree on acer at sha, fetched from origin's ref first unless ref is None (already there)."""
+    fetch = f"git fetch -q origin {shlex.quote(ref)}\n" if ref else ""
     return acer(
-        f"cd ~/nixos-config && git fetch -q origin {shlex.quote(ref)}\n"
+        f"cd ~/nixos-config && {fetch}"
         f'wt=$(mktemp -d /tmp/pi-nix.XXXXXX) && git worktree add -q --detach "$wt" {sha} && echo "$wt"\n'
     ).stdout.strip()
 
@@ -403,17 +418,15 @@ in {
     return raw
 
 
-def prepare(repo: str, request: str) -> Target:
-    request = request.strip()
-    if not request or len(request) > MAX_REQUEST:
-        raise Refused(f"the request must be 1 to {MAX_REQUEST} characters")
-    base = run(["git", "-C", repo, "ls-remote", "origin", "refs/heads/main"]).stdout.split()[0]
-    run(["git", "-C", repo, "fetch", "-q", "origin", "main"])
+def target(repo: str, base: str, request: str = "", host: str = "", find: bool = True) -> Target:
+    """Facts about one host at base, read on acer: the host named in the request, or given."""
     wt = worktree("main", base)
     try:
         hosts = json.loads(acer(f"cd {wt} && nix eval --json .#nixosConfigurations --apply builtins.attrNames").stdout)
-        host = host_in(request, hosts)
-        log(f"origin/main is {base}; building {host}'s lookups on {ACER}")
+        host = host or host_in(request, hosts)
+        if host not in hosts:
+            raise Refused(f"{host} is no nixosConfiguration; hosts: {', '.join(hosts)}")
+        log(f"base {base[:12]}; reading {host} on {ACER}")
         has = shlex.quote(f"c: c ? {json.dumps(f'deploy-activate-{host}')}")
         has_check = json.loads(acer(f"cd {wt} && nix eval --json .#checks.x86_64-linux --apply {has}").stdout)
         host_dir = json.loads(
@@ -424,10 +437,23 @@ def prepare(repo: str, request: str) -> Target:
             f"cd {wt} && mkdir -p ~/.cache/pi-nix && nix build --inputs-from . --out-link ~/.cache/pi-nix/tools "
             "--print-out-paths nixpkgs#nixfmt nixpkgs#statix nixpkgs#deadnix"
         ).stdout.split()
-        find = build_find(wt, host, base)
+        nix_find = build_find(wt, host, base) if find else ""
     finally:
         drop(wt)
-    return Target(host, host_dir, base, base_drv, find, tools, has_check, hosts)
+    return Target(host, host_dir, base, base_drv, nix_find, tools, has_check, hosts)
+
+
+def origin_main(repo: str) -> str:
+    base = run(["git", "-C", repo, "ls-remote", "origin", "refs/heads/main"]).stdout.split()[0]
+    run(["git", "-C", repo, "fetch", "-q", "origin", "main"])
+    return base
+
+
+def prepare(repo: str, request: str) -> Target:
+    request = request.strip()
+    if not request or len(request) > MAX_REQUEST:
+        raise Refused(f"the request must be 1 to {MAX_REQUEST} characters")
+    return target(repo, origin_main(repo), request=request)
 
 
 def build_find(wt: str, host: str, base: str) -> str:
@@ -580,11 +606,22 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
         clauses = parse_verify(summary)
     except ValueError as e:
         return fail("VERIFY", str(e))
-    g.verify = "; ".join(map(str, clauses))
     if run(["git", "-C", repo, "fetch", "-q", "origin", f"pool/{run_id}"], check=False).returncode:
         g.declined = not clauses
         return fail("change", f"Pi changed nothing; its reply: {summary[:300]}")
     g.head = run(["git", "-C", repo, "rev-parse", "FETCH_HEAD"]).stdout.strip()
+    return check_tree(repo, t, g, clauses, request, f"pool/{run_id}", summary)
+
+
+def check_tree(repo: str, t: Target, g: Gate, clauses: list[Clause], request: str, ref: str | None, said: str) -> Gate:
+    """The gate from scope on, for the tree at g.head (in repo, and on acer after fetching ref)."""
+
+    def fail(step: str, why: str) -> Gate:
+        g.rows.append((step, "FAIL"))
+        g.failure = f"{step}: {why}"
+        return g
+
+    g.verify = "; ".join(map(str, clauses))
     ok, why = scope(run(["git", "-C", repo, "diff", "--raw", "--no-abbrev", t.base, g.head]).stdout, t.host_dir)
     if not ok:
         g.declined = why == "the diff is empty" and not clauses
@@ -599,8 +636,8 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
         return fail("assertions and checks untouched", "; ".join(touched[:5]))
     g.rows.append(("no secrets; assertions and checks untouched", "ok"))
     if not clauses:
-        return fail("VERIFY", f"Pi stated no VERIFY clause; its reply: {summary[:300]}")
-    wt = worktree(f"pool/{run_id}", g.head)
+        return fail("VERIFY", f"no VERIFY clause was stated; the reply: {said[:300]}")
+    wt = worktree(ref, g.head)
     try:
         try:
             g.head_drv, held = evaluate(wt, t.host, clauses)
@@ -616,6 +653,13 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
             return fail("parity", why)
         g.rows.append(("drvPath parity, heavy lock", why))
         after = guarded(wt)
+        if ref is None and t.has_check:
+            built = acer(
+                f"cd {wt} && nix build --no-link .#checks.x86_64-linux.deploy-activate-{t.host} 2>&1", check=False
+            )
+            if built.returncode:
+                return fail(f"build deploy-activate-{t.host} on {ACER}", tail(built.stdout))
+            g.rows.append((f"build deploy-activate-{t.host} on {ACER}", "success"))
     finally:
         drop(wt)
     bwt = worktree("main", t.base)
@@ -634,23 +678,22 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
     if not ok:
         return fail("VERIFY", why)
     g.rows.append((f"VERIFY on {t.host}: {g.verify}", why))
-    if t.has_check:
+    if t.has_check and ref is not None:
         cc = run(["just", "check-commit", g.head, f"deploy-activate-{t.host}"], cwd=repo, check=False)
         if cc.returncode:
             return fail(f"check-commit deploy-activate-{t.host}", tail(cc.stdout + cc.stderr))
         g.rows.append((f"check-commit deploy-activate-{t.host}", f"success on {g.head[:12]}"))
-    else:
+    elif not t.has_check:
         g.rows.append((f"check-commit deploy-activate-{t.host}", "no such check (not an x86 deploy node)"))
     g.ok = True
     return g
 
 
-def open_pr(repo: str, t: Target, request: str, g: Gate, run_id: str, result: dict) -> str:
-    branch = f"pi-nix/{t.host}-{run_id[-17:]}"
+def open_pr(repo: str, t: Target, request: str, g: Gate, tag: str, model: str, reply: str, origin: str) -> str:
+    branch = f"pi-nix/{t.host}-{tag}"
     plain = re.sub(r"[#@`]", "", " ".join(request.split()))
     title = f"{t.host}: " + ("no configuration change" if g.outcome == "draft" else plain)
     title = title[:72]
-    model = ", ".join(result.get("models") or [])
     why = f"Why: the owner asked pi-nix: {plain[:200]}; Pi on {model} made it and the gate passed."
     gated = run(["git", "-C", repo, "rev-parse", f"{g.head}^{{tree}}"]).stdout.strip()
     wt = tempfile.mkdtemp(prefix="pi-nix-pr-")
@@ -681,9 +724,9 @@ def open_pr(repo: str, t: Target, request: str, g: Gate, run_id: str, result: di
 {why}
 
 Pi's reply (model text, not checked):
-{fence(str(result.get("summary") or "")[:600])}
+{fence(reply[:600])}
 
-Pi run: agent-run `{run_id}` on {ACER}, {result.get("rounds")} round(s), {result.get("elapsed_s")} s, {result.get("pi_tokens")} tokens. Pi's branch: `pool/{run_id}` at {g.head}; this head {sha} has the same tree ({gated}).
+{origin} Gated commit {g.head}; this head {sha} has the same tree ({gated}).
 {note}
 ## Gate (pi-nix, on {ACER})
 
@@ -708,12 +751,177 @@ Not merged or deployed. Refs #807
     return run(argv + (["--draft"] if draft else []), cwd=repo).stdout.strip()
 
 
+CHAT = """You are the nixos-config Nix expert, chatting with the repository's owner in a fresh worktree of
+nixos-config at origin/main. Understand what they ask, look things up, propose the smallest clean change in the style of
+the guide below, and make it when they agree. No refactors they did not ask for, no comments.
+
+Tools:
+- nix_find(host, kind, query): kind `options` (regex over option names and descriptions declared on that host),
+  `option` (one option's type, description, declaring files) or `packages` (regex over the pinned nixpkgs). The first
+  call for a host takes about a minute.
+- nix_gate(host, verify): the deterministic gate on acer over this worktree's diff against its base: scope (only
+  added or modified .nix files under hosts/<dir>/ and modules/), lints, parity (no other host moves), assertion and
+  check guards, check-commit, and your VERIFY clauses. It takes several minutes; call it when the change is done.
+- The repository: rg, grep, read. CLAUDE.md at the root is the long repo guide; grep it for what you need.
+- There is no nix evaluation here; nix_gate is how a change is evaluated.
+
+When a change is done, end your reply with `VERIFY:` and clauses separated by `;`, each one of
+`option <path> = <JSON value>`, `option <path> absent`, `package <nixpkgs attribute>`: an option clause reads the
+host's evaluated config by attribute path (quote names such as `systemd.services."foo".enable`); a package must end up
+in the host's build closure. Name what proves the request, not something easy. The owner runs /gate <host> or
+/pr <host> to check it and open a pull request; never commit, push or open PRs yourself.
+
+The guide (docs/nix-modules.md):
+
+"""
+
+
+def chat_state(wt: str) -> tuple[str, str]:
+    """The base and stamp pi-nix recorded for a chat worktree."""
+    base = os.environ.get("PI_NIX_BASE") or run(["git", "-C", wt, "merge-base", "HEAD", "origin/main"]).stdout.strip()
+    stamp = os.environ.get("PI_NIX_STAMP") or time.strftime("%Y%m%d-%H%M%S")
+    return base, stamp
+
+
+def snapshot_commit(wt: str, base: str) -> str:
+    """A commit of the worktree's tracked and untracked files on top of base, built in a private index, so the
+    worktree's own index, branch and files are untouched."""
+    with tempfile.TemporaryDirectory(prefix="pi-nix-index-") as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": f"{tmp}/index"}
+        subprocess.run(["git", "-C", wt, "read-tree", base], env=env, check=True)
+        subprocess.run(["git", "-C", wt, "add", "-A"], env=env, check=True)
+        tree = subprocess.run(
+            ["git", "-C", wt, "write-tree"], env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
+    if tree == run(["git", "-C", wt, "rev-parse", f"{base}^{{tree}}"]).stdout.strip():
+        return base
+    return run(
+        ["git", "-C", wt, "commit-tree", tree, "-p", base, "-m", "pi-nix chat snapshot", "-m", "Why: gate input."]
+    ).stdout.strip()
+
+
+def snapshot(wt: str, base: str, stamp: str) -> str:
+    """snapshot_commit, sent to acer as refs/pi-nix/<stamp> through a bundle."""
+    sha = snapshot_commit(wt, base)
+    ref = f"refs/pi-nix/{stamp}"
+    run(["git", "-C", wt, "update-ref", ref, sha])
+    if sha != base:
+        with tempfile.TemporaryDirectory(prefix="pi-nix-bundle-") as tmp:
+            run(["git", "-C", wt, "bundle", "create", "-q", f"{tmp}/b", ref, f"^{base}"])
+            remote = f"/tmp/pi-nix-{stamp}.bundle"
+            run(["scp", "-q", "-o", "BatchMode=yes", f"{tmp}/b", f"{ACER}:{remote}"])
+            acer(
+                f"cd ~/nixos-config && git fetch -q origin main && git fetch -q -f {remote} {ref}:{ref}; rm -f {remote}"
+            )
+    return sha
+
+
+def chat_gate(host: str, verify: str, request: str, pr: bool) -> int:
+    wt = run(["git", "rev-parse", "--show-toplevel"]).stdout.strip()
+    base, stamp = chat_state(wt)
+    clauses = parse_verify(verify if "VERIFY:" in verify else f"VERIFY: {verify}") if verify.strip() else []
+    t = target(wt, base, host=host, find=False)
+    g = Gate(False)
+    g.head = snapshot(wt, base, stamp)
+    g.rows.append(("model", "this chat, forced to homelab/local (Paddock on asus, through acer's gateway)"))
+    if g.head == base:
+        print("nothing to gate: the worktree has no change against its base")
+        return 1
+    g = check_tree(wt, t, g, clauses, request or f"chat change on {host}", None, verify)
+    print("\n".join(f"{step}: {res}" for step, res in g.rows))
+    if not g.ok:
+        print(f"GATE FAILED: {g.failure}")
+        return 1
+    print("GATE PASSED" + (" (no configuration change: a PR would be a draft)" if g.outcome == "draft" else ""))
+    if pr:
+        origin = f"Pi chat `{stamp}` on lenovo (pi-nix), model homelab/local."
+        print(open_pr(wt, t, request or f"chat change on {host}", g, f"chat-{stamp}", "homelab/local", verify, origin))
+    return 0
+
+
+def find(host: str, kind: str, query: str) -> int:
+    wt = run(["git", "rev-parse", "--show-toplevel"], check=False).stdout.strip() or os.getcwd()
+    base, _ = chat_state(wt)
+    link = f"~/.cache/pi-nix/find-{host}-{base[:12]}"
+    have = acer(f"readlink -f {link}/bin/nix-find 2>/dev/null || true").stdout.strip()
+    if not have:
+        have = target(wt, base, host=host).find
+    out = acer(f"{shlex.quote(have)} {shlex.quote(kind)} {shlex.quote(query)}", check=False)
+    print(out.stdout + out.stderr, end="")
+    return out.returncode
+
+
+def chat(repo: str) -> int:
+    paddock_ready()
+    base = origin_main(repo)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    wt = STATE / "chats" / stamp
+    agent = STATE / "chats" / f"{stamp}.agent"
+    branch = f"pi-nix/chat-{stamp}"
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    run(["git", "-C", repo, "worktree", "add", "-q", "-b", branch, str(wt), base])
+    agent.mkdir(parents=True)
+    for src, name in ((PI_MODELS, "models.json"), (PI_SETTINGS, "settings.json")):
+        (agent / name).write_text(Path(src).read_text())
+    system = agent / "pi-nix-system.md"
+    system.write_text(CHAT + run(["git", "-C", repo, "show", f"{base}:docs/nix-modules.md"]).stdout)
+    env = {k: v for k, v in os.environ.items() if k not in PROVIDER_KEYS}
+    env.update(
+        PI_CODING_AGENT_DIR=str(agent),
+        PI_NIX_BASE=base,
+        PI_NIX_STAMP=stamp,
+        PI_NIX_SELF=os.path.realpath(sys.argv[0]),
+        PI_SKIP_VERSION_CHECK="1",
+        PI_TELEMETRY="0",
+    )
+    log(f"chat worktree {wt} on branch {branch}, base origin/main {base[:12]}; model homelab/local")
+    argv = ["pi", "--no-extensions", "-e", PI_EXTENSION, "--no-skills", "--no-prompt-templates", "--no-context-files"]
+    argv += ["--append-system-prompt", str(system), "--model", "homelab/local", "--models", "homelab/local"]
+    argv += ["--session-dir", str(STATE / "sessions")]
+    rc = subprocess.run(argv + sys.argv[2:], cwd=wt, env=env, check=False).returncode
+    changed = run(["git", "-C", str(wt), "status", "--porcelain"]).stdout.strip()
+    ahead = run(["git", "-C", str(wt), "rev-list", "--count", f"{base}..HEAD"]).stdout.strip()
+    if not changed and ahead == "0":
+        run(["git", "-C", repo, "worktree", "remove", "--force", str(wt)])
+        run(["git", "-C", repo, "branch", "-D", branch])
+        run(["git", "-C", repo, "update-ref", "-d", f"refs/pi-nix/{stamp}"], check=False)
+        log("no change: the chat worktree and branch are removed")
+    else:
+        log(f"kept: {wt} (branch {branch}); remove it with: git -C {repo} worktree remove {wt}")
+    return rc
+
+
 def main() -> int:
+    argv = sys.argv[1:]
+    repo = os.environ.get("PI_NIX_REPO", str(Path.home() / "nixos-config"))
+    try:
+        if not argv or argv[0] == "chat":
+            return chat(repo)
+        if argv[0] == "find":
+            if len(argv) != 4:
+                raise Refused("usage: pi-nix find HOST options|option|packages QUERY")
+            return find(argv[1], argv[2], argv[3])
+        if argv[0] in ("gate", "pr"):
+            ap = argparse.ArgumentParser(prog=f"pi-nix {argv[0]}")
+            ap.add_argument("host")
+            ap.add_argument("--verify", default="")
+            ap.add_argument("--request", default="")
+            g = ap.parse_args(argv[1:])
+            return chat_gate(g.host, g.verify, g.request, argv[0] == "pr")
+    except Refused as e:
+        log(f"refused: {e}")
+        return 2
+    except Unavailable as e:
+        log(str(e))
+        return 3
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+        log(f"error: {tail(str(e), 10)}")
+        return 4
     ap = argparse.ArgumentParser(prog="pi-nix", description=__doc__)
-    ap.add_argument("request", help="what to change on one host, in plain words")
-    ap.add_argument("--repo", default=os.environ.get("PI_NIX_REPO", str(Path.home() / "nixos-config")))
+    ap.add_argument("-p", "--print", dest="request", required=True, help="one request about one host, in plain words")
+    ap.add_argument("--repo", default=repo)
     ap.add_argument("--no-pr", action="store_true", help="run and gate, report the result, open no PR")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     try:
         t = prepare(a.repo, a.request)
         log(f"lookups for {t.host}: {t.find}")
@@ -735,7 +943,13 @@ def main() -> int:
                 if a.no_pr:
                     log(f"passed; --no-pr, so no PR. Pi's change: pool/{run_id} at {g.head}")
                     return 0
-                print(open_pr(a.repo, t, a.request, g, run_id, result))
+                origin = (
+                    f"Pi run: agent-run `{run_id}` on {ACER}, {result.get('rounds')} round(s), "
+                    f"{result.get('elapsed_s')} s, {result.get('pi_tokens')} tokens, branch `pool/{run_id}`."
+                )
+                model = ", ".join(result.get("models") or [])
+                reply = str(result.get("summary") or "")
+                print(open_pr(a.repo, t, a.request, g, run_id[-17:], model, reply, origin))
                 return 0
             log(f"gate failed: {g.failure}")
             if g.declined:
