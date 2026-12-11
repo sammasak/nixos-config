@@ -16,6 +16,8 @@ let
   # pi-ticket's quota check reads /status, which the gateway serves on its admin listener alone (the API answers 404)
   gatewayAdminUrl = osConfig.sam.fleet.listeners.gateway-admin.url;
 
+  piSettings = import ./settings.nix { inherit lib; };
+
   # Seeded only when missing.
   defaultSettings = builtins.toJSON {
     # Free-tier 429s carry ~10-60s resets; the 2s default base gives up first.
@@ -36,6 +38,7 @@ let
       "homelab/local"
       "router/free"
     ];
+    compaction.modelOverrides."homelab/local" = piSettings.localCompaction;
   };
 
   # Pi rewrites settings.json (/model, /settings), so seed missing top-level
@@ -53,7 +56,7 @@ let
     fi
     tmp="$(mktemp "$f.XXXXXX")"
     trap 'rm -f "$tmp"' EXIT
-    ${pkgs.jq}/bin/jq --argjson d ${lib.escapeShellArg defaultSettings} --argjson p ${lib.escapeShellArg pinnedSettings} '$d + . + $p' "$f" > "$tmp"
+    ${pkgs.jq}/bin/jq --argjson d ${lib.escapeShellArg defaultSettings} --argjson p ${lib.escapeShellArg pinnedSettings} ${lib.escapeShellArg piSettings.merge} "$f" > "$tmp"
     cmp -s "$tmp" "$f" || mv "$tmp" "$f"
   '';
 
