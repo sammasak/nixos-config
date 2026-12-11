@@ -38,6 +38,7 @@
   sam.cliTools.factum.enable = true;
   sam.cliTools.nixAudit.enable = true;
   sam.claude.bulkReader.enable = true;
+  sam.herdr.alertTriage.enable = true;
   sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
     "claude-code-skills"
     "devenv-platform"

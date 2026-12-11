@@ -31,6 +31,13 @@ in
       '';
     };
 
+    alertTriage.enable = lib.mkEnableOption ''
+      the alert-triage user unit: `ntfy subscribe` on the page topic, high and
+      urgent only, opens a Herdr pane per new alert of a known publisher shape
+      for the incident-investigator agent and logs its verdict to the journal
+      (modules/programs/cli/herdr/triage.md); the ntfy host only
+    '';
+
     worker = {
       enable = mkOption {
         type = types.bool;
@@ -50,6 +57,12 @@ in
   };
 
   config.assertions = [
+    {
+      assertion =
+        !config.sam.herdr.alertTriage.enable
+        || (config.sam.profile.devTools && config.networking.hostName == config.sam.fleet.ntfy.host);
+      message = "sam.herdr.alertTriage.enable is for the ntfy host (sam.fleet.ntfy.host, ${config.sam.fleet.ntfy.host}) with devTools, which runs Herdr: elsewhere it would subscribe across the LAN or have no Herdr to open a pane in.";
+    }
     {
       assertion =
         lib.length (lib.unique (map (m: m.label) config.sam.herdr.machines))

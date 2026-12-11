@@ -1,0 +1,1 @@
+modules/programs/cli/herdr/alert_triage.py	python	205	docs/adr/0093-alert-triage.md	retire when the triage is dropped or its logic moves into a typed tool
