@@ -303,6 +303,7 @@ either side is only reported.
 
 ## Conventions
 
+- **Nix modules**: before adding, enabling or simplifying a module, read `docs/nix-modules.md`, the short house style.
 - **Namespace boundary**: `homelab.*` is a homelab service capability, mostly
   turned on by a role (dns, acme, ntfy, tailscale, the rebuild trigger);
   `sam.*` is host identity and personal-machine concern (profile, desktop,
