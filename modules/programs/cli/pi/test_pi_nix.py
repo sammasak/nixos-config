@@ -143,6 +143,36 @@ check(pi_nix.guards({"lenovo": G}, {"lenovo": more}, "lenovo") == [], "a check a
 check(pi_nix.guards({"acer-swift": G}, {"acer-swift": more}, "lenovo") != [], "a check added elsewhere")
 check(pi_nix.guards({"lenovo": G}, {}, "lenovo") != [], "a host gone")
 
+A = {"prio": 100, "files": {"modules/core/a.nix": 3, "nixos/modules/x.nix": 2}}
+
+
+def full(a: dict = A, w: dict = A) -> dict:
+    return {"assertions": 10, "checks": G["checks"], "asserts": a, "warns": w}
+
+
+def table(prio: int = 100, **files: int) -> dict:
+    return {"prio": prio, "files": {NAMES[k]: v for k, v in files.items()}}
+
+
+NAMES = {"a": "modules/core/a.nix", "x": "nixos/modules/x.nix", "new": "modules/homelab/new.nix"}
+BASE = {"naked-pi": full()}
+
+
+def guard(**head: dict) -> list[str]:
+    return pi_nix.guards(BASE, {"naked-pi": full(**head)}, "naked-pi")
+
+
+check(guard() == [], "definitions kept")
+check(guard(a=table(a=3, x=2, new=5)) == [], "a new module adds assertions")
+check(guard(a=table(50, new=4000)) != [], "mkForce replaces every assertion")
+check(guard(a=table(50, a=3, x=2)) != [], "only the priority changed (assertions)")
+check(guard(w=table(50, a=3, x=2)) != [], "only the priority changed (warnings)")
+check(guard(a=table(100, x=2, new=9)) != [], "an assertion file gone")
+check(guard(a=table(100, a=2, x=2)) != [], "a file's assertions drop")
+check(guard(w=table(50, new=4000)) != [], "mkForce replaces every warning")
+check(guard(w=table(100, a=3)) != [], "a warnings file gone")
+check(guard(w=table(100, a=1, x=2)) != [], "a file's warnings drop")
+
 check(not scope([raw("M", "modules/core/checks.nix")]), "the checks plumbing")
 D = "diff --git a/modules/x.nix b/modules/x.nix\n--- a/modules/x.nix\n+++ b/modules/x.nix\n"
 H = "@@ -1,8 +1,8 @@\n"

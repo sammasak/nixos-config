@@ -49,8 +49,8 @@ LIMIT_NOTE = (
     "the evaluated config by attribute path; a package clause checks that the package's derivation is in the build "
     "closure of the host's toplevel derivation (build inputs included), not that it is installed at runtime. "
     "Assertions and checks are guarded by count, drvPath and a text tripwire over every line of a changed hunk (8 lines "
-    "of context). Residuals: a value an assertion reads, changed more than 8 lines away or in another file, can weaken "
-    "it unseen; flake checks that test assertion failures run only in the scheduled gate; and the tripwire also "
+    "of context), and by each host's assertion and warning definitions per file and priority. Residuals: a value an "
+    "assertion reads, changed elsewhere, can weaken it unseen; flake checks that test assertion failures run only in the scheduled gate; and the tripwire also "
     "refuses harmless changes near an assertion."
 )
 
@@ -234,6 +234,17 @@ def guards(base: dict, head: dict, target: str) -> list[str]:
                 out.append(f"{host}: sam.checks.{name} gone")
             elif h["checks"][name] != drv:
                 out.append(f"{host}: sam.checks.{name} changed")
+        for kind, label in (("asserts", "assertions"), ("warns", "warnings")):
+            if kind not in b:
+                continue
+            bk, hk = b[kind], h.get(kind, {"prio": None, "files": {}})
+            if hk["prio"] != bk["prio"]:
+                out.append(f"{host}: {label} priority {bk['prio']} -> {hk['prio']} (an override)")
+            for f, n in sorted(bk["files"].items()):
+                if f not in hk["files"]:
+                    out.append(f"{host}: {label} from {f} gone")
+                elif hk["files"][f] < n:
+                    out.append(f"{host}: {label} from {f} {n} -> {hk['files'][f]}")
         added = sorted(set(h["checks"]) - set(b["checks"]))
         if added and host != target:
             out.append(f"{host}: sam.checks added {', '.join(added)}")
@@ -365,13 +376,31 @@ in {{ drvPath = c.config.system.build.toplevel.drvPath; probes = map probe [ {it
 
 
 def guarded(wt: str) -> dict:
-    expr = (
-        "cs: builtins.mapAttrs (_: c: { assertions = builtins.length c.config.assertions; "
-        "checks = builtins.mapAttrs (_: d: d.drvPath) (c.config.sam.checks or { }); }) cs"
-    )
-    return json.loads(
+    """Per host: assertion count, sam.checks drvPaths, and for assertions and warnings the winning priority and the
+    count of definitions per declaring file (store prefix cut, so base and head compare)."""
+    expr = """cs: builtins.mapAttrs (_: c: let
+  per = o: {
+    prio = o.highestPrio;
+    defs = map (d: { file = toString d.file; n = if builtins.isList d.value then builtins.length d.value else 1; })
+      o.definitionsWithLocations;
+  };
+in {
+  assertions = builtins.length c.config.assertions;
+  checks = builtins.mapAttrs (_: d: d.drvPath) (c.config.sam.checks or { });
+  asserts = per c.options.assertions;
+  warns = per c.options.warnings;
+}) cs"""
+    raw = json.loads(
         acer(f"cd {shlex.quote(wt)} && nix eval --json .#nixosConfigurations --apply {shlex.quote(expr)}").stdout
     )
+    for host in raw.values():
+        for kind in ("asserts", "warns"):
+            files: dict[str, int] = {}
+            for d in host[kind].pop("defs"):
+                name = d["file"].split("-source/", 1)[-1]
+                files[name] = files.get(name, 0) + d["n"]
+            host[kind]["files"] = files
+    return raw
 
 
 def prepare(repo: str, request: str) -> Target:

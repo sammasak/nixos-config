@@ -235,7 +235,9 @@ The model understands and solves; pi-nix only verifies.
     toplevel derivation (build inputs included), not that it is installed at runtime;
   - the repo lints; `just parity` under the heavy lock moves no other host;
   - on every host, `length config.assertions` does not drop and every `config.sam.checks` entry keeps its drvPath
-    (parity cannot see a deleted assertion or a weakened check); a new check may appear on the target host only;
+    (parity cannot see a deleted assertion or a weakened check); a new check may appear on the target host only; for
+    `assertions` and `warnings`, `options.<x>.highestPrio` is unchanged (no `mkForce` over them), every file that
+    defines them at base still does, and no file's count of definitions drops;
   - when the host moved, no clause but `absent` already held at base and one is new;
   - `just check-commit <sha> deploy-activate-<host>` where that check exists.
   One retry with the failing step's output. Pi changing nothing and stating no VERIFY is a decline: no retry.
@@ -249,5 +251,5 @@ The model understands and solves; pi-nix only verifies.
 - Limit: the gate proves the VERIFY clauses hold and, when the host changed, that they did not hold before; it cannot
   judge whether they are the right test of the request. Each PR body says so; read the request against the diff.
   "Holds" is evaluation, not a running service (verify-service does that after a deploy). Residuals: a value an
-  assertion reads, changed more than 8 lines away or in another file, can weaken it unseen; flake checks that test
-  assertion failures run only in the scheduled gate; the tripwire also refuses harmless changes near an assertion.
+  assertion reads, changed elsewhere, can weaken it unseen; flake checks that test assertion failures run only in the
+  scheduled gate; the tripwire also refuses harmless changes near an assertion.
