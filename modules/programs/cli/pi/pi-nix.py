@@ -155,7 +155,7 @@ def parse_verify(summary: str) -> list[Clause]:
     if "VERIFY:" not in summary:
         return []
     clauses = []
-    for part in summary.rsplit("VERIFY:", 1)[1].split(";"):
+    for part in clauses_of(summary.rsplit("VERIFY:", 1)[1]):
         part = part.strip().rstrip(".").strip("`").strip()
         if not part:
             continue
@@ -175,6 +175,25 @@ def parse_verify(summary: str) -> list[Clause]:
         except json.JSONDecodeError as e:
             raise ValueError(f"the value in {part!r} is not JSON") from e
     return clauses
+
+
+def clauses_of(text: str) -> list[str]:
+    """Split on `;` outside double-quoted strings, so a JSON string value may hold one."""
+    parts, cur, quoted, escaped = [], [], False, False
+    for ch in text:
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quoted:
+            escaped = True
+        elif ch == '"':
+            quoted = not quoted
+        elif ch == ";" and not quoted:
+            parts.append("".join(cur))
+            cur = []
+            continue
+        cur.append(ch)
+    parts.append("".join(cur))
+    return parts
 
 
 def nix_list(path: list[str]) -> str:

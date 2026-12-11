@@ -58,6 +58,8 @@ check([str(c) for c in v] == ['option services.tailscale.useRoutingFeatures = "b
 v = pi_nix.parse_verify('VERIFY: option systemd.services."wol-eno1".enable = true; option homelab.x.enable absent.')
 check(v[0].path == ["systemd", "services", "wol-eno1", "enable"] and v[1].kind == "absent", "quoted segment, absent")
 check(pi_nix.parse_verify("I could not find such a service.") == [], "no VERIFY")
+v = pi_nix.parse_verify('VERIFY: option a.script = "x; y \\"q;\\" z"; package rg')
+check(len(v) == 2 and v[0].value == 'x; y "q;" z' and v[1].kind == "package", "a semicolon inside a JSON string")
 v = pi_nix.parse_verify(
     'VERIFY: option systemd.services."x".enable = true; option environment.etc."foo.conf".source absent'
 )
