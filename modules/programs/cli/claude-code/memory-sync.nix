@@ -5,25 +5,28 @@ let
     name = "claude-memory-sync";
     runtimeInputs = with pkgs; [
       coreutils
+      gawk
       git
       openssh
     ];
     text = ''
       cd ${dir}
-      if [ -z "$(git status --porcelain)" ]; then
+      if [ -n "$(git status --porcelain)" ]; then
+        git add -A
+        secrets='gh[opsu]_[A-Za-z0-9]{20,}|tk_[A-Za-z0-9]{20,}|AGE-SECRET-KEY-|-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-'
+        hits=$(git diff --cached --no-ext-diff --no-textconv -U0 --text --no-color --no-prefix |
+          awk -v re="$secrets" '/^\+\+\+ /{f=substr($0,5); sub(/\t$/, "", f); next} /^\+/ && $0 ~ re && !seen[f]++ {printf "%s ", f}')
+        if [ -n "$hits" ]; then
+          git reset -q
+          echo "memory-sync: refused, secret pattern added in: $hits"
+          exit 1
+        fi
+        git -c user.name=sammasak -c user.email=23168291+sammasak@users.noreply.github.com commit -q -m "memory: $(date -u +%F)"
+      fi
+      if [ "$(git rev-list --count '@{upstream}..HEAD')" -eq 0 ]; then
         echo "memory-sync: clean"
         exit 0
       fi
-      git add -A
-      secrets='gh[opsu]_[A-Za-z0-9]{20,}|tk_[A-Za-z0-9]{20,}|AGE-SECRET-KEY-|-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-'
-      rc=0
-      hits=$(git grep --cached -lE "$secrets") || rc=$?
-      if [ "$rc" -ne 1 ]; then
-        git reset -q
-        echo "memory-sync: refused (git grep $rc), secret pattern in: $(echo "$hits" | tr '\n' ' ')"
-        exit 1
-      fi
-      git -c user.name=sammasak -c user.email=23168291+sammasak@users.noreply.github.com commit -q -m "memory: $(date -u +%F)"
       git push -q
       echo "memory-sync: pushed $(git rev-parse --short HEAD)"
     '';

@@ -14,9 +14,10 @@ could carry a token pasted into a session.
 
 `sam.claude.memorySync.enable` (lenovo only) adds an hourly user timer running `claude-memory-sync`, a
 `writeShellApplication` of a dozen git commands: when `git status --porcelain` is non-empty it stages everything,
-refuses and unstages when a staged file matches a GitHub, ntfy, age, PEM private key or Anthropic key pattern
-(logging file names, never the match), else commits `memory: <date>` as sammasak and runs a plain `git push`. It
-never forces; a rejected push fails the unit and the next run retries. Restore is a `git clone` (`docs/new-host.md`).
+refuses and unstages when a line the staged diff adds matches a GitHub, ntfy, age, PEM private key or Anthropic key
+pattern (logging file names, never the match), else commits `memory: <date>` as sammasak. Whenever the branch is
+ahead of its upstream it runs a plain `git push`, so a commit whose push failed goes out on the next run. It never
+forces. Restore is a `git clone` (`docs/new-host.md`).
 
 ## Consequences
 
