@@ -228,6 +228,9 @@ pi-nix            # an interactive Pi chat in a fresh nixos-config worktree from
   start when the gateway does not report Paddock ready or Paddock serves another model.
 - Paddock is the only local engine (no Ollama, no llama.cpp). Its window is 131072 tokens (#1462), and the first long
   prompt cold-fills slowly: 108k tokens took 687 s on 14 Dec.
+- The 14 Dec reading on the 131072 window: with spill on (the default) a six-doc read answered correctly in 136 s at a
+  14k peak prompt; with extensions off the same task took 581 s at a 77k peak prompt, also correct, and asus kept
+  6.2 GiB free. So keep spill on, and the window holds real sessions past 60k (reading on nixos-config #1462).
 - The appended system prompt is about 450 tokens (the tools, the VERIFY protocol, /gate and /pr); Pi loads the
   repo's context file as usual, and the model reads `docs/nix-modules.md` on demand. Compaction is the same
   `localCompaction` as every `homelab/local` session (`modules/programs/cli/pi/settings.nix`), below the gateway's
