@@ -98,8 +98,8 @@ in
     };
     contextLength = lib.mkOption {
       type = lib.types.ints.positive;
-      default = 32768;
-      description = "max_ctx. 32768 is what fits the 8 GB card with the pinned experts (14 slots a layer); llm-gateway-asus.toml's context_window and Pi's `local` contextWindow (modules/programs/cli/pi/homelab-provider.nix) must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
+      default = 131072;
+      description = "max_ctx. 131072 with K/V in host RAM (kv_offload): recall 5/5, decode 9.7 to 12.75 tok/s, cold full prefill 806 s on asus; llm-gateway-asus.toml's context_window and Pi's `local` contextWindow (modules/programs/cli/pi/homelab-provider.nix) must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
     };
     maxBatch = lib.mkOption {
       type = lib.types.ints.positive;
