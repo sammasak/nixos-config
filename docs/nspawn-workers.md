@@ -58,7 +58,7 @@ powers the container off if the task succeeded; a failed task or push fails the 
 | Host | Pool | Prefix | Host's own use | At most (by reserve) | Recommended |
 |------|------|--------|----------------|----------------------|-------------|
 | acer-swift | 9G, 8 cores | `acer` | host services and system 1.8G (25 Nov); asserted with 2.5G for the host | 4 | 2 |
-| msi-ms7758 | 10G, 8 cores | `msi` | about 2.8G | 5 | 3 |
+| msi-ms7758 | 6G, 8 cores | `msi` | about 2.8G, and the fleet's builds in nix-daemon up to 11G | 3 | 2 |
 | asus-b460m | 4G with Paddock on (20G off), 10 cores | `asus` | not measured yet (32 GB RAM) | 2 with Paddock on | 2 |
 
 The reserve sum is what eval enforces; the recommendation is lower because a

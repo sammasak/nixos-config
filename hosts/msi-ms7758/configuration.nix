@@ -20,13 +20,20 @@
     sam.gaming.streaming = false;
   };
 
-  nix.settings.max-jobs = 3;
+  nix.settings = {
+    max-jobs = 2;
+    cores = 4;
+  };
+  systemd.services.nix-daemon.serviceConfig = {
+    MemoryHigh = "9G";
+    MemoryMax = "11G";
+  };
 
-  # 15.9 GiB RAM, ~2.8G of it the host's own: a 10G pool reserves 2G each for at most 5, 3 recommended
+  # ~2.8G of the RAM is the host's own: a 6G pool reserves 2G each for at most 3, 2 recommended
   # (docs/nspawn-workers.md, Sizing). No ghHostsFile: msi's lukas has no gh login (git push works over the SSH key).
   services.devEnvironments = {
     prefix = "msi";
-    pool.memory = "10G";
+    pool.memory = "6G";
   };
 
   sam = {
