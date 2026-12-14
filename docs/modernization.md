@@ -834,7 +834,7 @@ time; every row that moves asus is deployed only while the paddock agent is not 
 
 | # | PR | paths | drvPath | not beside |
 |---|---|---|---|---|
-| E1 | the comment blocks of 300 characters or more in CLAUDE.md's own command list (the `bash` block under Build & Deploy Commands): each shortened, or moved to the doc it describes with one pointer line left | CLAUDE.md, the docs/ files a moved block lands in | none (markdown only) | D10 and any other PR on CLAUDE.md; see Start order |
+| E1 | done (PR 1454; the host rows stay, read by the docs tests): the comment blocks of 300 characters or more in CLAUDE.md's own command list (the `bash` block under Build & Deploy Commands): each shortened, or moved to the doc it describes with one pointer line left | CLAUDE.md, the docs/ files a moved block lands in | none (markdown only) | D10 and any other PR on CLAUDE.md; see Start order |
 
 ### Start order
 
