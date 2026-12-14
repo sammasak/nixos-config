@@ -498,7 +498,7 @@ in
             "${../modules/homelab/monitoring/alloy-otlp.alloy}"
           ];
           # and the Loki ruler's records, which it remote-writes to Prometheus (their LogQL is loki-check's)
-          rule_files = prom.rule_files ++ [ "${../modules/homelab/monitoring/loki-rules/fake/homelab.yaml}" ];
+          rule_files = prom.rule_files ++ [ "${../modules/homelab/loki-rules/fake/homelab.yaml}" ];
           # black-pi's alert and recording rules, held to the same names and jobs as the panels
           alert_rules = prom.rule_files;
           record_sources = [ "${../pkgs/llm-bench/rules.nix}" ];

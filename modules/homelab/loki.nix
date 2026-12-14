@@ -51,7 +51,7 @@ in
       description = "Default retention, at least 24h (the index period); the two agent telemetry streams and the platform records keep 720h regardless.";
     };
     ruler.enable = lib.mkEnableOption ''
-      Loki's ruler on the rules in modules/homelab/monitoring/loki-rules: alerts to sam.fleet.listeners.alertmanager,
+      Loki's ruler on the rules in modules/homelab/loki-rules: alerts to sam.fleet.listeners.alertmanager,
       recordings by remote write to sam.fleet.listeners.prometheus, both served on this host
     '';
   };
@@ -177,7 +177,7 @@ in
           # a store path, <tenant>/<file>.yaml: a rule change takes a deploy
           storage = {
             type = "local";
-            local.directory = "${./monitoring/loki-rules}";
+            local.directory = "${./loki-rules}";
           };
           rule_path = "${dataDir}/ruler";
           alertmanager_url = listeners.alertmanager.url;

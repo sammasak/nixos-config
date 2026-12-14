@@ -2,7 +2,7 @@
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml` and Loki's ruler
-rules, `modules/homelab/monitoring/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
+rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
 TargetDown, the one of them that fires with every outage, has its own section here.
@@ -294,7 +294,7 @@ Do not: raise Loki's limits before the journal shows which stream hit them.
 
 Fires: Claude Code on one host or worker auto-compacted more than 5 times in the last hour, read from
 `host_worker:claude_code_auto_compactions:count1m`, which Loki's ruler records from the sanitized compaction events
-(`modules/homelab/monitoring/loki-rules/fake/homelab.yaml`). An empty `worker` is a session on the host itself. One session compacting again and
+(`modules/homelab/loki-rules/fake/homelab.yaml`). An empty `worker` is a session on the host itself. One session compacting again and
 again is a loop: its context refills right after each compaction and the goal it started with gets lost. It resolves
 once the hour holds 5 or fewer. The count is a lower bound, so a real loop may fire a few minutes late.
 First: in Grafana's Explore on Loki, the events of that worker by session (ids are line fields, never labels):
