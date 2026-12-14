@@ -1,8 +1,15 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
+let
+  devs = [
+    "dev1"
+    "dev2"
+  ];
+in
 {
   imports = [
     ./hardware-configuration.nix
@@ -42,15 +49,15 @@
   services.devEnvironments = {
     prefix = "acer";
     pool.memory = "9G";
-    instances.dev1 = {
+    instances = lib.genAttrs devs (n: {
       headlessAgents = [ "claude" ];
       egress.github = {
         inherit (config.sam.agents) repos;
-        ownRefs = "/run/agents/dev1/manifest.json";
+        ownRefs = "/run/agents/${n}/manifest.json";
       };
       memory.reserved = "2G";
       bindMounts."/run/herdr".hostPath = "/home/${config.sam.profile.username}/.config/herdr";
-    };
+    });
   };
   sam.agents = {
     enable = true;
@@ -100,7 +107,7 @@
   # Defence in depth for what the retry loop cannot reach: NetworkManager
   # wedged, driver stuck, associated but carrying no traffic.
   systemd = {
-    tmpfiles.rules = [ "d /run/agents/dev1 0755 root root -" ];
+    tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
     services.wifi-selfheal = {
       description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";
       after = [ "NetworkManager.service" ];
