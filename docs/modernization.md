@@ -276,7 +276,7 @@ and names its plan rows).
 | modules/rf-lab/hil.nix | 181 | two-radio kick test | naked-pi | 0 | 6 | Comments swept (PR 1048, A14). Left: hard-codes wlan0, 10.77.0.1/24, channel 6 instead of reading `sam.rfLab.ap.*`; repeats rf-sim's conf and poll loops |
 | modules/rf-lab/net-watchdog.nix | 174 | NetworkManager management-path self-heal | naked-pi | 2 | 6 | Gated on `sam.rfLab.enable` too (PR 1049, RH-1); comments swept (PR 1048, A14). Left: `managementInterfaces = [ ]` constant leaves dead branches; generic watchdog under sam.rfLab; no unit hardening |
 | modules/rf-lab/radio.nix | 7 | shared adapter lock, USB finder | naked-pi | 0 | 8 | `findUsb` is a spliced shell fragment, not a tested program |
-| modules/rf-lab/fixtures/ (+ its README.md), modules/rf-lab/README.md | 181 text, 5 pcaps; 116 | crafted 802.11 test captures | none (checks, devenv) | 0 | 7 | Test data inside modules/; README repeats modules/rf-lab/README.md; issue narrative |
+| tests/fixtures/rf-lab/ (+ its README.md), modules/rf-lab/README.md | 181 text, 5 pcaps; 113 | crafted 802.11 test captures | none (checks, devenv) | 0 | 7 | Gone (PR 1453, A13): test data inside modules/, the rf-lab README's repeat of the fixture README. Left: issue narrative |
 
 ### modules/programs, modules/home, modules/desktop
 
@@ -440,7 +440,7 @@ pkgs/ (15 dirs), scripts/, tests/ (7 VM tests), docs/, templates/, dotfiles/
 - programs/ against home/: modules/home/pi-harness next to modules/programs/cli/pi.
 - Fleet-wide modules imported host by host (node-exporter, journal-collector, nav-metrics, shunt-metrics) instead of
   through a role.
-- Data and test files inside modules/: modules/rf-lab/fixtures, alert-investigations.json (loaded by
+- Data and test files inside modules/: the rf-lab fixtures (moved, A13), alert-investigations.json (loaded by
   the lenovo host file), modules/homelab/monitoring/loki-rules (owned by modules/homelab/loki.nix).
 - Two `guestModules` options: `sam.workers.guestModules` (the fleet's, internal) beside `services.devEnvironments.guestModules` (W-D11).
 - Layering inversions: modules/core/ssh-known-hosts.nix imports flake-modules/hosts.nix; modules/workers/core.nix imports
@@ -462,7 +462,7 @@ The top level and most folders stay. Moves, each its own PR (section 6):
 4. modules/home/pi-harness into modules/programs/cli/pi (one home for pi).
 5. modules/homelab/exec-pool*.nix (four files) into modules/homelab/exec-pool/, as authentik/ already is.
 6. modules/homelab/monitoring/loki-rules to sit beside modules/homelab/loki.nix.
-7. modules/rf-lab/fixtures to tests/fixtures/rf-lab (no host imports it).
+7. The rf-lab fixtures to tests/fixtures/rf-lab (no host imports it; A13, done in PR 1453).
 8. The desktop halves of core fonts, services and packages into modules/desktop/common.
 9. Options in agent-options.nix (deleted by PR 1032) and exec-pool-options.nix into the files that implement them.
 
@@ -604,7 +604,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | A10 | Wi-Fi self-heal module from acer's host file | a new `wifi-selfheal` file in modules/core, modules/roles/laptop.nix, hosts/acer-swift/configuration.nix | none expected (lenovo gains nothing while the interface option is unset) | A4, any other acer host-file PR |
 | A11 | esp32 udev to an `esp32-probes` file in modules/hardware, delete modules/embedded | modules/embedded, modules/roles/embedded.nix, modules/hardware | none | AS5, AS6 (B13 is split into the AS rows) |
 | A12 | rf-capture filter passed as one quoted argument; one sudo-wrapper helper for the four rule blocks | modules/rf-lab | naked-pi. CAREFUL privilege: a filter starting with `-` or holding `-w` is refused on the board | other naked-pi movers |
-| A13 | rf-lab fixtures to tests/fixtures/rf-lab | modules/rf-lab/fixtures, devenv.nix | none (checks only); rf:beacons-test | A12, C8b |
+| A13 | done (PR 1453): rf-lab fixtures to tests/fixtures/rf-lab | tests/fixtures/rf-lab, the three rf scripts | none (checks only); rf:beacons-test | A12, C8b |
 | A15 | done (PR 1053, as R8-U16: one `generations = 4` in modules/core/boot.nix): boot.nix and windows-dual-boot.nix reviews (PR 1014): one `configurationLimit`, not boot.nix's 4 against windows-dual-boot.nix's 5 | modules/core/boot.nix, modules/hardware/windows-dual-boot.nix | msi and asus (to 4) or the systemd-boot hosts (to 5); asus deploys only while the paddock agent is not measuring | A7, A16, A19, AS7, every other mover of those hosts |
 | A16 | boot.nix review (PR 1014): kernel and filesystem settings apart from the loader, one file per concern | modules/core/boot.nix, a new file in modules/core | none expected; import order can reorder, parity decides | A7, A15 |
 | A17 | automation.nix review (PR 1014): the Home Manager backup cleanup, which reads `home-manager.users.${username}` (:12), moves into modules/home, leaving gc and the autoUpgrade ban | modules/core/automation.nix, modules/home | none expected, parity decides | A7, D3, D5 |
