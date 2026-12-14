@@ -49,12 +49,9 @@ in
   services.devEnvironments = {
     prefix = "acer";
     pool.memory = "9G";
-    instances = lib.genAttrs devs (n: {
+    instances = lib.genAttrs devs (_: {
       headlessAgents = [ "claude" ];
-      egress.github = {
-        inherit (config.sam.agents) repos;
-        ownRefs = "/run/agents/${n}/manifest.json";
-      };
+      egress.github = { inherit (config.sam.agents) repos; };
       memory.reserved = "2G";
     });
   };

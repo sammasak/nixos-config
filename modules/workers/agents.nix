@@ -193,10 +193,7 @@ in
   config = lib.mkIf cfg.enable {
     services.devEnvironments.instances = lib.genAttrs names (n: {
       headlessAgents = [ "claude" ];
-      egress.github = {
-        inherit (cfg) repos;
-        ownRefs = "${taskDir n}/manifest.json";
-      };
+      egress.github = { inherit (cfg) repos; };
       memory.reserved = "1G";
       bindMounts."/task".hostPath = taskDir n;
     });

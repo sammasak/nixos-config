@@ -346,12 +346,7 @@ let
           type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
           default = [ ];
           example = [ "sammasak/nixos-config" ];
-          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; non-empty, `ownRefs` is required.";
-        };
-        ownRefs = mkOption {
-          type = types.str;
-          example = "/run/agents/agent1/manifest.json";
-          description = "A host file whose JSON `.task.id` names the instance's task: its git pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>` (pkgs/exec-pool-push-filter), and with no such file none. Required with `repos`: an instance that has repos and no ownRefs does not evaluate.";
+          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter).";
         };
       };
     };
@@ -517,7 +512,7 @@ in
       (lib.mkIf (refsHeld != [ ]) {
         tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
         services.exec-pool-push-filter = {
-          description = "Holds the instances' git pushes to their own task's refs";
+          description = "Holds the instances' git pushes to refs/heads/pool/ branches";
           wantedBy = [ "multi-user.target" ];
           before = [ "dev-env-egress.service" ];
           after = [ "systemd-tmpfiles-resetup.service" ];
@@ -528,15 +523,7 @@ in
             } ${filterSocket} ${pushSocket} ${
               pkgs.writeText "exec-pool-push-filter-slots.json" (
                 builtins.toJSON (
-                  lib.listToAttrs (
-                    map (
-                      i:
-                      lib.nameValuePair i.name {
-                        manifest = i.egress.github.ownRefs;
-                        inherit (i.egress.github) repos;
-                      }
-                    ) refsHeld
-                  )
+                  lib.listToAttrs (map (i: lib.nameValuePair i.name { inherit (i.egress.github) repos; }) refsHeld)
                 )
               )
             } ${filterMetrics}/push-filter.prom";
