@@ -1,7 +1,6 @@
 { ... }:
 {
   imports = [
-    ./base.nix
     ../homelab/adguardhome.nix
     ../homelab/acme.nix
     ../homelab/tailscale.nix
