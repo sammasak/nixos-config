@@ -93,6 +93,10 @@ let
     inherit (seeded.sam.fleet) hosts;
   };
   plannedByDay = h: !(homelabRules.windowed ? ${h});
+  paddockRules = import ../modules/homelab/monitoring/rules/paddock.nix {
+    inherit lib;
+    inherit (seeded.sam) fleet;
+  };
   # every rule file black-pi's Prometheus loads, so a file added there is checked: the kube-prometheus-stack mixins
   # may name upstream's runbooks, the llm-bench scorecard holds records only
   loadedRules =
@@ -455,7 +459,9 @@ in
         chmod -R u+w rules
         cd rules
         cp ${homelabRules.file} homelab.yaml
+        cp ${paddockRules.file} paddock.yaml
         cd tests
+        substituteInPlace paddock.yaml --replace-fail @STABLE_ARM@ ${paddockRules.stable}
         for t in *.yaml; do promtool test rules "$t"; done
         touch $out
       '';

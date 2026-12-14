@@ -111,6 +111,11 @@ before work lands on it.
 Fires: the GPU reports hardware thermal slowdown for 10 minutes.
 First: the GPU dashboard's temperature, fan and power panels; `nvidia-smi -q -d TEMPERATURE,PERFORMANCE` on the host.
 
+## PaddockDecodeSlow
+
+Fires: inside asus's power window, a Paddock arm's 30-minute median time per output token is over 1.3 times the stable arm's 7-day median (the model `modules/homelab/llm-gateway-asus.toml` serves), for 30 minutes. Quiet at night and while asus is off as planned.
+First: the LLM dashboard's Model row for that arm (time per output token, waiting and running, KV pages) and its GPU power and temperature; an experiment arm this slow fails the A/B promotion rule (nixos-config#1483).
+
 ## DnsDown
 
 Fires: `homelab_dns_up` is 0 for 5 minutes: AdGuard on the DNS host does not answer its control API.

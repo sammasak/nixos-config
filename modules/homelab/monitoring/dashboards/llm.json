@@ -1,0 +1,740 @@
+{
+  "uid": "llm",
+  "title": "LLM: Paddock arms, gateway, harness and agent runs",
+  "tags": [
+    "llm",
+    "paddock"
+  ],
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "editable": false,
+  "templating": {
+    "list": [
+      {
+        "name": "arm",
+        "type": "query",
+        "label": "arm (served model)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": "label_values(gen_ai_server_time_to_first_token_seconds_count{job=\"paddock\"}, gen_ai_request_model)",
+        "includeAll": true,
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2
+      },
+      {
+        "name": "node",
+        "type": "custom",
+        "multi": true,
+        "includeAll": true
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Model (Paddock, per arm)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Time to first token p50 / p95 by arm",
+      "description": "Paddock's gen_ai_server_time_to_first_token_seconds per served model (the arm is its file stem).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (gen_ai_request_model, le) (rate(gen_ai_server_time_to_first_token_seconds_bucket{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{gen_ai_request_model}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (gen_ai_request_model, le) (rate(gen_ai_server_time_to_first_token_seconds_bucket{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{gen_ai_request_model}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Time per output token p50 by arm, and the PaddockDecodeSlow threshold",
+      "description": "The 30-minute record PaddockDecodeSlow reads (paddock:time_per_output_token_seconds:p50_30m), the live median, and 1.3 times the stable arm's 7-day median: an arm above that line inside the power window fires the alert.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "paddock:time_per_output_token_seconds:p50_30m{gen_ai_request_model=~\"$arm\"}",
+          "legendFormat": "p50 30m {{gen_ai_request_model}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.5, sum by (gen_ai_request_model, le) (rate(gen_ai_server_time_per_output_token_seconds_bucket{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval])))",
+          "legendFormat": "p50 live {{gen_ai_request_model}}"
+        },
+        {
+          "refId": "C",
+          "expr": "1.3 * paddock:time_per_output_token_seconds:stable_p50_7d",
+          "legendFormat": "1.3x stable 7d"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Prompt and generation tokens per second by arm",
+      "description": "Paddock's paddock_prompt_tokens_total and paddock_generation_tokens_total, per served model.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (gen_ai_request_model) (rate(paddock_prompt_tokens_total{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval]))",
+          "legendFormat": "prompt {{gen_ai_request_model}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (gen_ai_request_model) (rate(paddock_generation_tokens_total{job=\"paddock\",gen_ai_request_model=~\"$arm\"}[$__rate_interval]))",
+          "legendFormat": "generation {{gen_ai_request_model}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Prefix cache hit ratio",
+      "description": "Hits over queries of Paddock's prefix cache. Engine-wide: these series carry no model, so an arm is the time range it was served in.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(paddock_prefix_cache_hits_total{job=\"paddock\"}[$__rate_interval])) / sum(rate(paddock_prefix_cache_queries_total{job=\"paddock\"}[$__rate_interval]))",
+          "legendFormat": "hit ratio"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "KV pages used and free",
+      "description": "Paddock's KV page pool (engine-wide, no model label).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "paddock_kv_pages_used{job=\"paddock\"}",
+          "legendFormat": "used"
+        },
+        {
+          "refId": "B",
+          "expr": "paddock_kv_pages_free{job=\"paddock\"}",
+          "legendFormat": "free"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Requests waiting and running",
+      "description": "Paddock's scheduler queue (engine-wide, no model label).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "paddock_num_requests_waiting{job=\"paddock\"}",
+          "legendFormat": "waiting"
+        },
+        {
+          "refId": "B",
+          "expr": "paddock_num_requests_running{job=\"paddock\"}",
+          "legendFormat": "running"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Requests refused by reason",
+      "description": "paddock_request_refused_total by reason (context_length: the prompt does not fit the window).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 25
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (reason) (increase(paddock_request_refused_total{job=\"paddock\"}[$__rate_interval]))",
+          "legendFormat": "{{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "GPU memory used on Paddock's host",
+      "description": "nvidia-gpu's VRAM on the host Paddock is scraped from.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 25
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nvidia_smi_memory_used_bytes{job=\"nvidia-gpu\"} and on (node) up{job=\"paddock\"}",
+          "legendFormat": "used {{node}}"
+        },
+        {
+          "refId": "B",
+          "expr": "nvidia_smi_memory_total_bytes{job=\"nvidia-gpu\"} and on (node) up{job=\"paddock\"}",
+          "legendFormat": "total {{node}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "GPU board power on Paddock's host",
+      "description": "nvidia-gpu's board power and its enforced limit on the host Paddock is scraped from.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "nvidia_smi_power_draw_watts{job=\"nvidia-gpu\"} and on (node) up{job=\"paddock\"}",
+          "legendFormat": "draw {{node}}"
+        },
+        {
+          "refId": "B",
+          "expr": "nvidia_smi_enforced_power_limit_watts{job=\"nvidia-gpu\"} and on (node) up{job=\"paddock\"}",
+          "legendFormat": "limit {{node}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Gateway (requests to the Paddock arms)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 41
+      },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Requests by project and outcome",
+      "description": "llm-gateway requests answered by or refused for an asus-paddock arm.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 42
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (project, model, outcome) (rate(llm_gateway_requests_total{model=~\"asus-paddock/(${arm:regex})\"}[$__rate_interval]))",
+          "legendFormat": "{{project}} {{outcome}} {{model}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Time to first byte p50 / p95 by model",
+      "description": "llm-gateway's first_byte_seconds for the asus-paddock arms.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 42
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (model, le) (rate(llm_gateway_first_byte_seconds_bucket{model=~\"asus-paddock/(${arm:regex})\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{model}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (model, le) (rate(llm_gateway_first_byte_seconds_bucket{model=~\"asus-paddock/(${arm:regex})\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{model}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Upstream attempts by result (non-ok = failover)",
+      "description": "llm-gateway's upstream attempts at the asus-paddock arms; a result other than ok fails over to the next model.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 50
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model, result) (rate(llm_gateway_upstream_attempts_total{model=~\"asus-paddock/(${arm:regex})\"}[$__rate_interval]))",
+          "legendFormat": "{{result}} {{model}}"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Model-emitted tool calls",
+      "description": "Tool calls the asus-paddock arms emitted, by state (not confirmed tool executions).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 50
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model, state) (increase(llm_gateway_model_tool_calls_total{model=~\"asus-paddock/(${arm:regex})\"}[$__rate_interval]))",
+          "legendFormat": "{{state}} {{model}}"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "Harness (Pi agents)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 58
+      },
+      "panels": []
+    },
+    {
+      "id": 17,
+      "title": "Model responses by physical model",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 59
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (physical_model) (count_over_time({job=\"pi-agent\"} | json | event=\"assistant\" | label_format physical_model=`{{ or .served_model .model \"unknown\" }}` [$__interval]))",
+          "legendFormat": "{{physical_model}}"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "Tokens per model",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 59
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "expr": "sum by (physical_model) (sum_over_time({job=\"pi-agent\"} | json | event=\"assistant\" | label_format physical_model=`{{ or .served_model .model \"unknown\" }}` | unwrap tokens_in | __error__=\"\" [$__interval]))",
+          "legendFormat": "in {{physical_model}}"
+        },
+        {
+          "expr": "sum by (physical_model) (sum_over_time({job=\"pi-agent\"} | json | event=\"assistant\" | label_format physical_model=`{{ or .served_model .model \"unknown\" }}` | unwrap tokens_out | __error__=\"\" [$__interval]))",
+          "legendFormat": "out {{physical_model}}"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "Agent-run (agent1 runs and the local-model lane)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 67
+      },
+      "panels": []
+    },
+    {
+      "id": 21,
+      "title": "Local-model lane: tasks and local share by model (time range)",
+      "type": "table",
+      "description": "One platform record (kind=local-lane) per task scripts/local-lane.py ran through its gate (#807). Local share: tasks the gate passed, on the first attempt or the one retry, over all tasks; one that failed went to a hosted agent (rescued). Failed: the first gate item that failed; a run skipped with no local model up (failed=no-local-model) counts there and in neither the tasks nor the share. Keep a model on the lane while its share holds 50 percent after 20 tasks.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 68
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Local share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "model": "Model",
+              "failed": "Failed at",
+              "Value #A": "Tasks",
+              "Value #B": "Local share",
+              "Value #C": "Failed"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (count_over_time({job=\"platform\", kind=\"local-lane\"} | logfmt | result!=\"skipped\" [$__range]))",
+          "queryType": "instant",
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (model) (count_over_time({job=\"platform\", kind=\"local-lane\"} | logfmt | result=\"passed\" [$__range])) / sum by (model) (count_over_time({job=\"platform\", kind=\"local-lane\"} | logfmt | result!=\"skipped\" [$__range])) or 0 * sum by (model) (count_over_time({job=\"platform\", kind=\"local-lane\"} | logfmt | result!=\"skipped\" [$__range]))",
+          "queryType": "instant",
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (model, failed) (count_over_time({job=\"platform\", kind=\"local-lane\"} | logfmt | result!=\"passed\" [$__range]))",
+          "queryType": "instant",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "stat",
+      "title": "Agent runs: first-pass rate (time range)",
+      "description": "Runs whose check went green on the first round, over all runs. agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit after its journal prefix (the unit and pid before the JSON) is stripped: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 76
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" | first_pass=\"true\" [$__range])) / sum(count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" [$__range]))",
+          "queryType": "instant"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "table",
+      "title": "Agent runs by status (time range)",
+      "description": "agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit after its journal prefix (the unit and pid before the JSON) is stripped: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 76
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" [$__range]))",
+          "queryType": "instant",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Rounds and elapsed seconds per run, median by arm",
+      "description": "Median rounds and wall time of agent runs, grouped by arm. The result line carries no arm field until nixos-config#1490 lands, so until then this draws one series with an empty arm. agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit after its journal prefix (the unit and pid before the JSON) is stripped: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 76
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.5, {job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" | unwrap rounds [$__interval]) by (arm)",
+          "legendFormat": "rounds {{arm}}"
+        },
+        {
+          "refId": "B",
+          "expr": "quantile_over_time(0.5, {job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" | unwrap elapsed_s [$__interval]) by (arm)",
+          "legendFormat": "elapsed_s {{arm}}"
+        }
+      ]
+    }
+  ]
+}
