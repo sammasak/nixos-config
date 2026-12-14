@@ -184,6 +184,9 @@
         "run_id",
         "repo"
       ],
+      "optional": [
+        "arm"
+      ],
       "pending": "offload-record (not merged): the age comes with it"
     },
     "usage": {
