@@ -209,11 +209,7 @@ in
       ExecStart = "${lib.getBin config.hardware.nvidia.package}/bin/nvidia-smi -pl 130";
     };
   };
-  # Qwen4-35B-A3B UD-Q4_K_M in two shards, sha256 d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433 and
-  # 419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4; it takes the GPU
   homelab.paddock.enable = true;
-  homelab.paddock.model = "/var/lib/paddock-models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf";
-  homelab.paddock.modelSource = "/home/lukas/paddock-runs/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf";
   assertions = [
     {
       # Paddock's 19.8 GiB of experts and up to 2.5 GiB of K/V pinned cannot be reclaimed or swapped; 3G is the

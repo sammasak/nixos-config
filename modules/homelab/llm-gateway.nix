@@ -15,9 +15,11 @@ let
   state = "/var/lib/llm-gateway";
   db = "${state}/state.sqlite3";
   asusAddress = config.sam.fleet.hosts.asus-b460m.address;
-  asusText = lib.replaceStrings [ "@asus@" ] [ asusAddress ] (
-    builtins.readFile ./llm-gateway-asus.toml
-  );
+  asusText =
+    lib.replaceStrings
+      [ "@asus@" "@paddockModel@" ]
+      [ asusAddress (import ./paddock-arms.nix).served.stem ]
+      (builtins.readFile ./llm-gateway-asus.toml);
   # without asus the text is the base file's alone
   configText =
     lib.optionalString config.homelab.llmGateway.asus.enable asusText

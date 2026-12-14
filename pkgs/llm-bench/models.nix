@@ -1,3 +1,1 @@
-[
-  "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002"
-]
+(import ../../modules/homelab/paddock-arms.nix).stems

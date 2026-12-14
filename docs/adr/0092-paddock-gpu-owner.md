@@ -16,7 +16,9 @@ failed. Paddock was down from 08:45 to 08:49.
 - **Paddock rides out a short contention.** `RestartSec = 90` and `StartLimitBurst = 5` within
   `StartLimitIntervalSec = 600` give five starts spread over about six minutes. A four-minute hold no longer
   leaves the unit failed. A missing model or a failed bind still ends as failed after those five starts, not as
-  a restart loop.
+  a restart loop. Staging and the shard sha256 check run once in the oneshot `paddock-verify.service`
+  (`RemainAfterExit`, required by and ordered before `paddock.service`), so a restart does not re-hash and keeps
+  this spacing; a failed check leaves Paddock stopped on a failed dependency, which starts no retry.
 - **An experiment takes the card through systemd, not around it.** It runs as a transient unit that conflicts
   with Paddock:
 

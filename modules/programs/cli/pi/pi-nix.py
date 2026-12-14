@@ -71,7 +71,7 @@ PROVIDER_KEYS = (
     "OPENROUTER_API_KEY",
 )
 PADDOCK_PROVIDER = "asus-paddock/"
-MODEL = "Qwen4"
+MODEL = "@paddockModel@"
 MAX_REQUEST = 500
 ALLOWED_ROOTS = ("modules/",)
 FORBIDDEN = ("modules/programs/cli/pi/", "modules/core/checks.nix")
