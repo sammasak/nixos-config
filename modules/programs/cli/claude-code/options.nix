@@ -47,6 +47,12 @@ in
         };
       };
 
+      memorySync.enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Hourly user timer that commits and pushes `~/.claude/projects/-home-<user>/memory`, a clone of sammasak/claude-memory; it refuses a commit whose staged files match a secret pattern.";
+      };
+
       autoCompactWindow = mkOption {
         type = types.nullOr (types.ints.between 100000 1000000);
         default = null;

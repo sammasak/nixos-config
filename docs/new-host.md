@@ -210,6 +210,8 @@ bootstrap's passwordless sudo). Then, building on the new host:
 
 Only after that, `just deploy <name>` from lenovo, and step 7.
 
+Rebuilding lenovo itself: restore Claude's memory before its timer runs, `git clone git@github.com:sammasak/claude-memory.git ~/.claude/projects/-home-lukas/memory`.
+
 ## 7. Make it a worker (second PR)
 
 `services.devEnvironments` (prefix, pool.memory) and, with a gh login, `sam.workers.ghHostsFile` (`docs/nspawn-workers.md`), and its fleet `power` window if it sleeps, which arms Wake-on-LAN (the
