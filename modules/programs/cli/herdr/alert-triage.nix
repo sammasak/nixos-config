@@ -31,6 +31,8 @@ let
           osConfig.sops.templates."ntfy-publish.header".path
           "--curl"
           (lib.getExe pkgs.curl)
+          "--fleet-hosts"
+          (lib.concatStringsSep "," (lib.attrNames osConfig.sam.fleet.hosts))
         ];
         "if".priority = "high,urgent";
       }
