@@ -154,6 +154,7 @@ in
       (static "grafana" [ (at config.services.grafana.settings.server.http_port) ])
       (static "loki" [ (hostPort listeners.loki) ])
       (static "llm-gateway" [ (hostPort listeners.gateway-admin) ])
+      (static "paddock" [ (hostPort listeners.paddock-asus) ])
       (static "alloy-otlp" [ (hostPort listeners.alloy-http) ])
       (static "caddy" [ (hostPort listeners.edge-metrics) ])
     ]

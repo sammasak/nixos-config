@@ -599,11 +599,14 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
-      # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway is its one caller
+      # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {
         host = "asus-b460m";
         port = 11540;
-        from = [ "acer-swift" ];
+        from = [
+          "acer-swift"
+          "black-pi"
+        ];
       };
     }
     // scraped "node-exporter" 9100 (_: true)
