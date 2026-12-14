@@ -55,7 +55,7 @@ in
               "x86_64-linux"
               "aarch64-linux"
             ];
-            maxJobs = 4;
+            maxJobs = 2;
             speedFactor = 2;
             supportedFeatures = [
               "benchmark"
@@ -70,6 +70,8 @@ in
       programs.ssh.extraConfig = lib.mkOrder 1400 ''
         Host ${address}
           ConnectTimeout 5
+          ServerAliveInterval 15
+          ServerAliveCountMax 4
       '';
     })
   ];
