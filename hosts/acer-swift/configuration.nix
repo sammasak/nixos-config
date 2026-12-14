@@ -1,8 +1,15 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
+let
+  devs = [
+    "dev1"
+    "dev2"
+  ];
+in
 {
   imports = [
     ./hardware-configuration.nix
@@ -42,6 +49,14 @@
   services.devEnvironments = {
     prefix = "acer";
     pool.memory = "9G";
+    instances = lib.genAttrs devs (n: {
+      headlessAgents = [ "claude" ];
+      egress.github = {
+        inherit (config.sam.agents) repos;
+        ownRefs = "/run/agents/${n}/manifest.json";
+      };
+      memory.reserved = "2G";
+    });
   };
   sam.agents = {
     enable = true;
@@ -90,30 +105,33 @@
 
   # Defence in depth for what the retry loop cannot reach: NetworkManager
   # wedged, driver stuck, associated but carrying no traffic.
-  systemd.services.wifi-selfheal = {
-    description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";
-    after = [ "NetworkManager.service" ];
-    serviceConfig.Type = "oneshot";
-    path = [
-      pkgs.iputils
-      pkgs.networkmanager
-      pkgs.util-linux
-    ];
-    enableStrictShellChecks = true;
-    script = ''
-      if ! ping -c3 -W2 ${config.sam.fleet.gateway} >/dev/null 2>&1; then
-        logger -t wifi-selfheal "LAN gateway ${config.sam.fleet.gateway} unreachable — bouncing wlp0s20f3"
-        nmcli device disconnect wlp0s20f3 || true
-        sleep 2
-        nmcli device connect wlp0s20f3 || systemctl restart NetworkManager.service
-      fi
-    '';
-  };
-  systemd.timers.wifi-selfheal = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnBootSec = "5min";
-      OnUnitActiveSec = "3min";
+  systemd = {
+    tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
+    services.wifi-selfheal = {
+      description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";
+      after = [ "NetworkManager.service" ];
+      serviceConfig.Type = "oneshot";
+      path = [
+        pkgs.iputils
+        pkgs.networkmanager
+        pkgs.util-linux
+      ];
+      enableStrictShellChecks = true;
+      script = ''
+        if ! ping -c3 -W2 ${config.sam.fleet.gateway} >/dev/null 2>&1; then
+          logger -t wifi-selfheal "LAN gateway ${config.sam.fleet.gateway} unreachable — bouncing wlp0s20f3"
+          nmcli device disconnect wlp0s20f3 || true
+          sleep 2
+          nmcli device connect wlp0s20f3 || systemctl restart NetworkManager.service
+        fi
+      '';
+    };
+    timers.wifi-selfheal = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "5min";
+        OnUnitActiveSec = "3min";
+      };
     };
   };
 
