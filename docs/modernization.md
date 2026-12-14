@@ -461,7 +461,7 @@ The top level and most folders stay. Moves, each its own PR (section 6):
 3. modules/themes/Catppuccin/default.nix to a new `stylix` file in modules/desktop, its enable gated on `sam.desktop.enable`.
 4. modules/home/pi-harness into modules/programs/cli/pi (one home for pi).
 5. modules/homelab/exec-pool*.nix (four files) into modules/homelab/exec-pool/, as authentik/ already is.
-6. modules/homelab/monitoring/loki-rules to sit beside modules/homelab/loki.nix.
+6. modules/homelab/monitoring/loki-rules to sit beside modules/homelab/loki.nix (C5, done in PR 1451).
 7. modules/rf-lab/fixtures to tests/fixtures/rf-lab (no host imports it).
 8. The desktop halves of core fonts, services and packages into modules/desktop/common.
 9. Options in agent-options.nix (deleted by PR 1032) and exec-pool-options.nix into the files that implement them.
@@ -740,7 +740,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | C2 | node-exporter: gpu-exporter imported explicitly; textfile writer as a oneshot unit | modules/homelab/monitoring/node-exporter.nix, modules/homelab/monitoring/gpu-exporter.nix | lenovo, acer, msi, asus, black-pi; nixos-textfile-check | B6, every other mover, C2b |
 | C3 | done (PR 1001): shipping-check cases from Nix data to rules/tests YAML; its remainder is S4 | flake-modules/shipping-check.nix, modules/homelab/monitoring/rules/tests | none (checks only) | C4, C8 |
 | C4 | homelab.nix placeholder rendering replaced by generated rules as in shipping.nix | modules/homelab/monitoring/rules | black-pi; promtool tests in monitoring-check | C3, S1 to S4 |
-| C5 | loki-rules beside modules/homelab/loki.nix | modules/homelab/monitoring/loki-rules, modules/homelab/loki.nix | none if the store directory name is kept | B3, C11 |
+| C5 | done (PR 1451): loki-rules beside modules/homelab/loki.nix; black-pi moved by the pointer fix in modules/homelab/monitoring/rules/homelab.yaml | modules/homelab/monitoring/loki-rules, modules/homelab/loki.nix | none if the store directory name is kept | B3, C11 |
 | C6 | done (PR 1043, PR 1092): one `homelab.monitoring.server.enable`, declared in modules/homelab/monitoring/server.nix, over prometheus, alertmanager, grafana | modules/homelab/monitoring/prometheus.nix, modules/homelab/monitoring/alertmanager.nix, modules/homelab/monitoring/grafana.nix, hosts/black-pi/configuration.nix | none. CAREFUL state (TSDB, Grafana): parity same is required | C1, C11, C13, C14 |
 | C7 | done (PR 1067, superseding PR 1057: modules/homelab/alloy.nix): the alloy decision (coordinator, 30 Nov): one upstream `services.alloy` instance per host, each module adding a config fragment (journal-collector's journal shipping, alloy-otlp's OTLP intake on acer), instead of alloy-otlp's hand-written second unit; the AO rows close the alloy-otlp review on the way | modules/homelab/monitoring/alloy-otlp.nix, modules/homelab/monitoring/alloy-otlp.alloy, modules/homelab/journal-collector.nix | acer (one alloy unit instead of two); the other journal hosts if journal-collector's unit text changes. CAREFUL secrets, firewall: one OTLP span accepted end to end, rejected without the token | AO-1 to AO-4, B11, other acer movers |
 | AO-1 | done (PR 1067): alloy-otlp review (2 to 5): the Prometheus URL from its listener, a read-only OTLP port edge.nix reads (B-E1), `after` the real unit, a restart on a rotated token | modules/homelab/monitoring/alloy-otlp.nix, modules/homelab/monitoring/alloy-otlp.alloy, modules/homelab/edge.nix | acer | C7, B-E1, W-D7 |
