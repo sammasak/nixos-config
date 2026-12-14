@@ -1,6 +1,3 @@
-# LAN facts that more than one module reads (#291), stated once. Read-only: a host that sets any of it fails as a
-# second definition. A fact with a single reader stays in that reader or in its host's directory (its ssh
-# host key with the names sam.fleet does not give, as naked-pi's addresses).
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
@@ -65,20 +62,16 @@ let
         };
       }
     );
-  # every other host ships its journal there (journal-collector.nix)
   loki = {
     host = "black-pi";
     port = 3100;
     from = lib.remove loki.host (lib.attrNames hosts);
   };
-  # the fleet's one night: the windowed hosts are off through it on weekdays (and all weekend), the quiet hosts run
-  # throttled through it every night (power-schedule.nix)
   night = {
     start = "21:00";
     end = "08:30";
   };
   hosts = {
-    # fans that stay on: throttled at night; 60 % is the measured start (acer 90->71 C, lenovo 74->59 C under a gate)
     lenovo-21CB001PMX = {
       address = "192.168.10.154";
       storeCacheKey = "lenovo-21CB001PMX-store-1:Ifjt/zTBnDw6GFhAw6w6L0JGWHblrWr4V7L/BfphwPU=";
@@ -95,7 +88,6 @@ let
         maxPerfPct = 60;
       };
     };
-    # dual-boot towers, often off or in Windows; both power off nights and weekends (power-schedule.nix)
     msi-ms7758 = {
       address = "192.168.10.235";
       sleeps = true;
@@ -144,7 +136,6 @@ let
       21
     ];
   };
-  # black-pi's Prometheus scrapes every host's node-exporter, and nvidia-gpu where sam.fleet says gpu
   scraped =
     name: port: only:
     lib.mapAttrs' (
@@ -582,7 +573,6 @@ in
       grafana = {
         host = "black-pi";
         port = 3000;
-        # Caddy on the edge (edge.nix)
         from = [ edge ];
       };
       gateway-api = {
