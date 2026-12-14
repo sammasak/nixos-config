@@ -23,6 +23,7 @@
     ../core/store-cache.nix
     ../core/store-upload.nix
     ../core/deploy-target.nix
+    ../core/remote-builds.nix
     ../hardware/thermal.nix
     ../homelab/native-otel-relay.nix
     ../themes/Catppuccin
