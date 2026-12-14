@@ -36,11 +36,11 @@ then in that pane
 `bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "claude --dangerously-skip-permissions"'`
 (no ssh, no sudo: acer's polkit rule lets `lukas` open a shell as `lukas` in `dev1` and `dev2` only; the fish
 login shell sources the guest's egress environment). Fallback from a Herdr pane on lenovo:
-`ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`. Herdr identifies the agent from the argv[0] of
-the pane's local foreground process, hence `exec -a claude`; no socket enters the guest. acer's own Herdr route
-(polkit, #1464) is the primary one, the lenovo ssh route the fallback. A guest opens its PRs through the REST API
-(`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs from lenovo. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no
-quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
+`ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`.
+Herdr identifies the agent from the argv[0] of the pane's local foreground process, hence `exec -a claude`; no socket
+enters the guest. acer's own Herdr route (polkit, #1464) is the primary one, the lenovo ssh route the fallback. A guest
+opens its PRs through the REST API (`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs
+from lenovo. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
 Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 

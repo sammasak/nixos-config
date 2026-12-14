@@ -78,7 +78,8 @@ stays armed and the morning wake still applies. A `just deploy` to the host duri
 back to the default configuration, which re-arms the 21:00 power-off and starts the inference services.
 
 On ASUS the entry adds Sunshine, for Moonlight clients on the LAN, with two apps, Desktop and Steam Big Picture: the
-session logs in by itself, Paddock and the GPU power limit are not started, and Sunshine's stream ports are admitted from the LAN (`sam.fleet.public`). The host has no keyboard, so
+session logs in by itself with no idle lock (hypridle off, so a password prompt never ends a game or a stream),
+Paddock and the GPU power limit are not started, and Sunshine's stream ports are admitted from the LAN (`sam.fleet.public`). The host has no keyboard, so
 enter it from the running system with `sudo grub-reboot --boot-directory=/boot-nix "NixOS - gaming" && sudo reboot`
 (a one-time choice: the next plain boot is the headless inference host again). The worker pool keeps running in the entry and shares the CPU with a game. Sunshine's web
 UI, which sets its password and pairs a client by PIN, is not opened: reach it with

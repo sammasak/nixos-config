@@ -97,8 +97,9 @@ fails the deploy builds on the Pi), stopping at the first failure, rollback or f
 skipped, msi and asus never after 20:30, lenovo never. After each it checks failed units; a deploy past its bound gets
 SIGTERM to its process group, which stops its nixwork unit (`journalctl --user -u daily-deploy`).
 
-Any Home Manager switch on lenovo re-enables the daily-deploy timer: a coordinator holding a GPU window on msi or asus
-stops it again after each switch (`systemctl --user stop daily-deploy.timer`).
+Any system switch on lenovo re-enables the daily-deploy timer (a NixOS-declared user timer,
+`modules/homelab/daily-deploy.nix`): a coordinator holding a GPU window on msi or asus stops it again after each switch
+(`systemctl --user stop daily-deploy.timer`).
 
 ### The wake timers
 
