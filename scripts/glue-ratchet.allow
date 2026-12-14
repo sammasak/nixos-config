@@ -1,0 +1,1 @@
+modules/programs/cli/claude-code/memory-sync.nix	writeShellApplication	1	docs/adr/0096-claude-memory-sync.md	retire when the sync moves into a typed tool or the memory stops being a git repo

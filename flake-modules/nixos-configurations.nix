@@ -29,6 +29,9 @@ let
       ++ lib.optionals os.config.sam.profile.pi [
         (import ../modules/programs/cli/pi inputs.devenv-platform)
       ]
+      ++ lib.optionals os.config.sam.claude.memorySync.enable [
+        ../modules/programs/cli/claude-code/memory-sync.nix
+      ]
       ++ lib.optionals os.config.sam.cliTools.factum.enable [
         ../modules/programs/cli/factum.nix
       ]
