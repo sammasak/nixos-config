@@ -205,7 +205,8 @@ Work leaves an environment only by `git push` from inside it.
   It also refuses the repository's administration and any URI with an encoded slash, backslash, dot or
   percent, `..` or `//`. Git reaches it through `127.0.0.1:4102` (`insteadOf` for `https://github.com/`,
   `git@github.com:` and `ssh://git@github.com/`), gh through `http_unix_socket` with a placeholder
-  `GH_TOKEN`. `paddock.sock` (`127.0.0.1:4108`, the `agent<n>` slots only) passes `/v1/` and `/healthz` to
-  Paddock on asus. Requests are in `journalctl -u dev-env-egress`, logger
+  `GH_TOKEN`. `lane.sock` (`127.0.0.1:4108`, the `agent<n>` slots only) passes `/v1/` and `/livez` to acer's
+  llm-gateway as its batch `pi-lane` project (tier 3, `local`: Paddock on asus), signed with the `pi-lane` key that
+  the root oneshot `agents-lane-key` copies alone out of the gateway's project keys (the guest's key is a dummy). Requests are in `journalctl -u dev-env-egress`, logger
   `<socket>-<name>`. A rotated token restarts the proxy: sops restarts it for
   the Claude login, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.

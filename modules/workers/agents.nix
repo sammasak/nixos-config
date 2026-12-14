@@ -12,24 +12,22 @@ let
   slice = "environments-agents";
   memoryMax = "6G";
   runtimeMax = "2h";
-  paddock = "http://127.0.0.1:${toString dev.egress.paddock.port}";
+  lane = "http://127.0.0.1:${toString dev.egress.lane.port}";
+  laneKey = "/run/agents-lane/pi-lane-key";
   homelab = import ../programs/cli/pi/homelab-provider.nix {
-    baseUrl = "${paddock}/v1";
-    apiKey = "none";
+    baseUrl = "${lane}/v1";
+    apiKey = "held-by-the-host";
   };
-  models = pkgs.writeText "paddock-models.json" (
+  models = pkgs.writeText "lane-models.json" (
     builtins.toJSON {
-      providers.paddock = homelab // {
+      providers.homelab = homelab // {
         models = lib.filter (m: m.id == "local") homelab.models;
       };
     }
   );
   piSettings = pkgs.writeText "pi-settings.json" (
     builtins.toJSON {
-      compaction = {
-        reserveTokens = 6144;
-        keepRecentTokens = 8000;
-      };
+      compaction = (import ../programs/cli/pi/settings.nix { inherit lib; }).localCompaction;
     }
   );
 
@@ -79,9 +77,9 @@ let
       home = config.users.users.${dev.user}.home;
       work = "${home}/work";
       git = "${pkgs.git}/bin/git -C ${work}";
-      probe = pkgs.writeShellScript "agent-paddock-probe" ''
-        [[ ! -e /task/check ]] || ${pkgs.curl}/bin/curl -fsS -m 5 -o /dev/null ${paddock}/healthz || {
-          echo "agent: Paddock (${config.sam.fleet.listeners.paddock-asus.url}) did not answer /healthz within 5 s" >&2
+      probe = pkgs.writeShellScript "agent-lane-probe" ''
+        [[ ! -e /task/check ]] || ${pkgs.curl}/bin/curl -fsS -m 5 -o /dev/null ${lane}/livez || {
+          echo "agent: the llm-gateway (${config.sam.fleet.listeners.gateway-api.url}) did not answer /livez within 5 s" >&2
           exit 1
         }
       '';
@@ -116,12 +114,12 @@ let
             pkgs.jq
           ]
         }:$PATH
-        id=$(curl -fsS -m 5 ${paddock}/v1/models | jq -er '.data[0].id') || { echo "agent: Paddock lists no model" >&2; exit 1; }
+        id=$(curl -fsS -m 5 ${lane}/v1/models | jq -er '.data[0].id') || { echo "agent: the gateway lists no model for pi-lane" >&2; exit 1; }
         mkdir -p ~/.pi/agent
-        jq --arg id "$id" '.providers.paddock.models[0] |= (.id = $id | .name = $id)' ${models} > ~/.pi/agent/models.json || exit 1
+        jq --arg id "$id" '.providers.homelab.models[0] |= (.id = $id | .name = $id)' ${models} > ~/.pi/agent/models.json || exit 1
         install -m 0644 ${piSettings} ~/.pi/agent/settings.json || exit 1
         rc=0
-        out=$(pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "paddock/$id" --rounds 3) || rc=$?
+        out=$(pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "homelab/$id" --rounds 3) || rc=$?
         printf '%s\n' "$out"
         patch=$(jq -r '.patch // empty' <<< "''${out##*$'\n'}")
         [[ ! -s $patch ]] || git apply "$patch" || exit 1
@@ -197,18 +195,21 @@ in
       bindMounts."/task".hostPath = taskDir n;
     });
     services.devEnvironments.guestModules = [ guest ];
-    services.devEnvironments.egress.paddock = {
+    services.devEnvironments.egress.lane = {
       for = i: lib.elem i.name names;
       site = _: ''
-        @other not path_regexp ^/(v1/|healthz$)
+        @other not path_regexp ^/(v1/|livez$)
         respond @other 403
-        reverse_proxy ${config.sam.fleet.listeners.paddock-asus.url} {
+        reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
           header_up Host {upstream_hostport}
-          header_up -Authorization
+          header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/pi_lane_key}"
+          header_up -Cookie
           flush_interval -1
         }
       '';
       port = 4108;
+      secrets.pi_lane_key = laneKey;
+      missing = "sam.agents: the agent slots' gateway calls are signed with the pi-lane project key.";
       guest.env = {
         PI_SKIP_VERSION_CHECK = "1";
         PI_TELEMETRY = "0";
@@ -224,14 +225,33 @@ in
         "d /run/agents 0755 root root -"
       ]
       ++ map (n: "d ${taskDir n} 0755 root root -") names;
-      services = lib.genAttrs (map (n: "container@${n}") names) (_: {
-        unitConfig.ConditionPathExists = "/run/agents/%i/spec.env";
-        serviceConfig = {
-          Slice = lib.mkOverride 40 "${slice}.slice";
-          Restart = lib.mkForce "no";
-          ExecStopPost = "${pkgs.coreutils}/bin/rm -f /run/agents/%i/spec.env";
+      services =
+        lib.genAttrs (map (n: "container@${n}") names) (_: {
+          unitConfig.ConditionPathExists = "/run/agents/%i/spec.env";
+          serviceConfig = {
+            Slice = lib.mkOverride 40 "${slice}.slice";
+            Restart = lib.mkForce "no";
+            ExecStopPost = "${pkgs.coreutils}/bin/rm -f /run/agents/%i/spec.env";
+          };
+        })
+        // {
+          agents-lane-key = {
+            description = "The pi-lane project key alone, out of the gateway's project keys, for the agent slots' egress";
+            requiredBy = [ "dev-env-egress.service" ];
+            before = [ "dev-env-egress.service" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              RuntimeDirectory = baseNameOf (dirOf laneKey);
+              RuntimeDirectoryMode = "0700";
+              UMask = "0077";
+            };
+            script = ''
+              ${pkgs.gawk}/bin/awk -F' = ' '{ gsub(/"/, "") } $1 == "pi-lane" { printf "%s", $2; found = 1 } END { exit !found }' \
+                ${config.sops.secrets."llm-gateway/project-keys.toml".path} > ${laneKey}
+            '';
+          };
         };
-      });
     };
 
     environment.systemPackages = [ agentRun ];

@@ -63,7 +63,8 @@ WebUI and factum. Pi authenticates with its project key `llm_gateway_pi_key`
 (above). Adding or rotating a provider key is a gateway change: edit that
 SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
 
-The gateway's `pi-lane` project (the Pi lane, #1209; no host signs with it now) is
+The gateway's `pi-lane` project (the Pi lane, #1209; acer's `agent<n>` slots sign with it through their `lane`
+egress, `modules/workers/agents.nix`) is
 `modules/homelab/llm-gateway-pi-lane.toml`: `priority = "batch"`,
 `tiers = [3]`, `models = ["local"]`, so the gateway, not the prompt, keeps the
 lane on tier-3 models of keyless self-hosted providers (`local`, Paddock on asus). `batch` only holds a
