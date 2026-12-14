@@ -29,6 +29,9 @@ let
       ++ lib.optionals os.config.sam.profile.pi [
         (import ../modules/programs/cli/pi inputs.devenv-platform)
       ]
+      ++ lib.optionals os.config.sam.claude.nightlyRetro.enable [
+        ../modules/programs/cli/claude-code/nightly-retro.nix
+      ]
       ++ lib.optionals os.config.sam.claude.memorySync.enable [
         ../modules/programs/cli/claude-code/memory-sync.nix
       ]

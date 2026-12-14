@@ -20,6 +20,7 @@ let
     "claude.bulkReader.minTokens" = pin (types.nullOr types.ints.positive) null;
     "claude.bulkReader.model" = pin (types.nullOr (types.strMatching "[A-Za-z0-9._-]+")) null;
     "claude.memorySync.enable" = pin types.bool false;
+    "claude.nightlyRetro.enable" = pin types.bool false;
     "claude.autoCompactWindow" = pin (types.nullOr (types.ints.between 100000 1000000)) null;
     "claude.telemetry.enable" = pin types.bool profile.nativeOtel;
     "claude.telemetry.resourceAttributes" = pin (types.attrsOf (types.strMatching "[A-Za-z0-9._-]+")) {
