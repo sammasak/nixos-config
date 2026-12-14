@@ -85,7 +85,7 @@ waits while one runs its checks and deploy-rs (a Pi's build on a cache miss incl
 
 ### The daily deploy
 
-lenovo's user timer daily-deploy (hourly 09:00 to 20:00, option `homelab.dailyDeploy.calendar`,
+lenovo's user timer daily-deploy (once a day at 08:50, after the 08:30 weekday wake of msi and asus, option `homelab.dailyDeploy.calendar`,
 `modules/homelab/daily-deploy.nix`, `pkgs/daily-deploy`; off with `homelab.dailyDeploy.enable = false`) deploys
 origin/main's current head by sha, no green full gate required (owner, 9 Dec: a merged head is deployed at once, the
 scheduled gate is only a backstop); nothing only when the scheduled gate's last run failed on exactly that head.
@@ -98,8 +98,9 @@ skipped, msi and asus never after 20:30, lenovo never. After each it checks fail
 SIGTERM to its process group, which stops its nixwork unit (`journalctl --user -u daily-deploy`).
 
 Any system switch on lenovo re-enables the daily-deploy timer (a NixOS-declared user timer,
-`modules/homelab/daily-deploy.nix`): a coordinator holding a GPU window on msi or asus stops it again after each switch
-(`systemctl --user stop daily-deploy.timer`).
+`modules/homelab/daily-deploy.nix`). With its one 08:50 run, a GPU window on msi or asus that opens later that day no
+longer collides with it; only a window open across 08:50 still stops it (`systemctl --user stop daily-deploy.timer`).
+Every other PR is deployed by hand with its live check.
 
 ### The wake timers
 

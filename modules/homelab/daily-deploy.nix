@@ -46,8 +46,8 @@ in
 
   options.homelab.dailyDeploy.calendar = lib.mkOption {
     type = lib.types.str;
-    default = "*-*-* 09..20:00:00";
-    description = "The systemd OnCalendar expression of the deploy timer: hourly from 09:00 to 20:00 by default. A run with nothing new on origin/main deploys nothing, and pkgs/daily-deploy's own rules (the 20:30 cutoff for windowed hosts, never lenovo, stop on first failure) apply to each run.";
+    default = "*-*-* 08:50:00";
+    description = "The systemd OnCalendar expression of the deploy timer: once a day at 08:50 by default, after msi's and asus's 08:30 weekday wake and before a GPU window opens. A run with nothing new on origin/main deploys nothing, and pkgs/daily-deploy's own rules (the 20:30 cutoff for windowed hosts, never lenovo, stop on first failure) apply to each run.";
   };
 
   config = lib.mkIf cfg.enable {
@@ -80,7 +80,7 @@ in
       };
     };
     systemd.user.timers.daily-deploy = {
-      description = "The deploy of origin/main, hourly in the day";
+      description = "The deploy of origin/main, once a day";
       unitConfig.ConditionUser = user;
       wantedBy = [ "timers.target" ];
       timerConfig = {
