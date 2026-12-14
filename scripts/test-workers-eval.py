@@ -79,7 +79,7 @@ GITHUB_CASES = [
     ("POST", "/repos/o/r.s/actions/runs/5/rerun", False), ("POST", "/repos/o/r.s/dispatches", False),
     ("POST", "/repos/o/r.s/releases", False), ("POST", "/repos/o/r.s/branches/main/rename", False),
     ("POST", "/repos/o/r.s/pulls/12/reviews", False), ("PUT", "/repos/o/r.s/pulls/12/update-branch", False),
-    ("POST", "/repos/o/r.s/pages", False), ("DELETE", "/repos/o/r.s/issues/12", False), ("POST", "/graphql", 502),
+    ("POST", "/repos/o/r.s/pages", False), ("DELETE", "/repos/o/r.s/issues/12", False), ("POST", "/graphql", False),
     ("POST", "/repos/o/r.s/issues/12/reactions", False), ("POST", "/repos/o/r.s/issues/comments/99/reactions", False),
     ("POST", "/repos/o/r.s/pulls/comments/99/reactions", False),
     ("POST", "/repos/o/r.s/labels", False), ("PATCH", "/repos/o/r.s/labels/approved", False),
@@ -398,7 +398,7 @@ def filtered_slot(what, site, upstream_re):
         check(set(re.findall(r"unix/(\S+)", local.split("\n", 2)[2])) == {f"{t}/filter.sock"},
               f"{what} site under test proxies to no socket outside its temp dir")
         try:
-            wrong = site_wrong(local, upstream_re, [("POST", p, 502) for p in RECEIVE + PULLS + ["/graphql"]]
+            wrong = site_wrong(local, upstream_re, [("POST", p, 502) for p in RECEIVE + PULLS] + [("POST", "/graphql", False)]
                                + [(m, p, 502) for m, p in ISSUES]
                                + [("POST", "/repos/sammasak/nixos-config/labels", False),
                                   ("PATCH", "/repos/sammasak/nixos-config/labels/bug", False),
@@ -439,7 +439,7 @@ def push_site(host, push, upstream_re, signed):
             ("POST", "/repos/sammasak/skills/issues/1/comments", True), ("POST", "/repos/sammasak/skills/pulls/1/comments", False),
             ("POST", "/repos/sammasak/skills/issues/1/assignees", True),
             ("POST", "/sammasak/skills/../x/git-receive-pack", False), ("POST", "/sammasak%2fskills/git-receive-pack", False),
-            ("POST", "/graphql", True), ("GET", "/graphql", False), ("POST", "/graphql/x", False),
+            ("POST", "/graphql", False), ("GET", "/graphql", False), ("POST", "/graphql/x", False),
             ("POST", "/repos/sammasak/skills/issues", True), ("PATCH", "/repos/sammasak/skills/issues/3", True),
             ("POST", "/repos/sammasak/skills/issues/3/labels", True), ("POST", "/repos/x/pub/issues", False),
             ("POST", "/REPOS/SAMMASAK/skills/ISSUES/3/LABELS/", True),

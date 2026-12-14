@@ -57,7 +57,7 @@ let
           header_up X-Pool-Slot ${i.name}
         }
       }
-      ${graphqlRoute i.name}
+      ${graphqlRoute}
       ${issuesRoute (repoRegex i.egress.github.repos) i.name}
     '';
   pullPath = repos: "^/repos/${repos}/pulls/[0-9]+/?$";
@@ -83,15 +83,9 @@ let
       ''}
     }
   '';
-  graphqlRoute = slot: ''
-    @graphql {
-      path /graphql
-      method POST
-    }
-    handle @graphql {
-      reverse_proxy unix/${filterSocket} {
-        header_up X-Pool-Slot ${slot}
-      }
+  graphqlRoute = ''
+    handle /graphql {
+      respond 403
     }
   '';
   githubToken = "${dev.paths.egress.private}/github-token";
@@ -407,10 +401,6 @@ in
             path_regexp ^/repos/${heldRepos}/pulls/?$
             method POST
           }
-          @graphql {
-            path /graphql
-            method POST
-          }
           @pullEdit {
             path_regexp (?i)${pullPath heldRepos}
             method PATCH
@@ -427,9 +417,6 @@ in
           }
           handle @pulls {
             ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-          }
-          handle @graphql {
-            ${upstream "https://api.github.com" "bearer {file.${githubToken}}"}
           }
           handle @pullEdit {
             ${upstream "https://api.github.com" "token {file.${githubToken}}"}

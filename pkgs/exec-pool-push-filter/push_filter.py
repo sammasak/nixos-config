@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """A dev guest's GitHub writes, held to the pool namespace (docs/records/execution-pool-credentials.md).
 
-The guest's Caddy site sends its git-receive-pack, pull request, issue and GraphQL writes here with X-Pool-Slot set.
+The guest's Caddy site sends its git-receive-pack, pull request and issue writes here with X-Pool-Slot set.
 A push into a repository not on that slot's `repos` is refused unread; otherwise every ref update must create or move
-a branch under `refs/heads/pool/`, never delete one. A pull request is opened only from a `pool/` branch of the same
-repository. No issue or pull request write may name an AUTHORIZING label (nixos-config#1224): every agent writes as
-the owner's one account, so the label is all that tells the owner's decision apart. GraphQL is refused. Anything else,
-or anything unreadable, is a 403 before a byte reaches GitHub; a broken upstream is a 502, never retried.
+a branch under `refs/heads/pool/` that git's ref-name rules accept, never delete one. A pull request is opened only
+from a `pool/` branch of the same repository. No issue or pull request write may name an AUTHORIZING label
+(nixos-config#1224): every agent writes as the owner's one account, so the label is all that tells the owner's
+decision apart. GraphQL, which Caddy refuses first, and anything else or unreadable, is a 403 before a byte reaches
+GitHub; a broken upstream is a 502, never retried.
 
 With TEXTFILE, passed and refused requests are counted per slot for node-exporter.
 
@@ -113,7 +114,8 @@ def pkt_refs(body: Body) -> tuple[bytes, list[str]]:
         head += size + line
         # the capabilities ride on the first update, after a shallow clone's shallow lines
         m = UPDATE.fullmatch(line.split(b"\x00", 1)[0].rstrip(b"\n").decode("utf-8", "replace"))
-        if m is None or m["new"] and set(m["new"]) == {"0"}:
+        if m is None or m["new"] and set(m["new"]) == {"0"} or m["ref"] and any(
+                c[:1] in ("", ".") or c.endswith((".", ".lock")) or ".." in c for c in m["ref"].split("/")):
             raise Refused(f"{line[:100]!r}: a guest creates or moves only refs/heads/pool/ branches")
         refs += [m["ref"]] if m["ref"] else []
     return head + size, refs
