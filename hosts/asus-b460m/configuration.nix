@@ -215,12 +215,12 @@ in
   homelab.paddock.modelSource = "/home/lukas/paddock-runs/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf";
   assertions = [
     {
-      # Paddock's 19.8 GiB pinned cannot be reclaimed or swapped; 3G is the host's own and the on-host deploy builds.
-      # MemTotal is 31.26 GiB, and the workers' slice exists only with an instance: 20 + 3 leaves 8 GiB
+      # Paddock's 19.8 GiB of experts and up to 2.5 GiB of K/V pinned cannot be reclaimed or swapped; 3G is the
+      # host's own and the on-host deploy builds. MemTotal is 31.26 GiB, and the workers' slice exists only with an instance
       assertion =
         !config.homelab.paddock.enable
         ||
-          20
+          23
           + 3
           + (
             if config.services.devEnvironments.instances == { } then
@@ -228,7 +228,7 @@ in
             else
               config.services.devEnvironments.pool.memory / 1073741824
           ) <= 31;
-      message = "hosts/asus-b460m: with homelab.paddock on, its 20G pinned, the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
+      message = "hosts/asus-b460m: with homelab.paddock on, its 23G pinned, the workers' pool.memory while it has instances and 3G for the host exceed the 31 GiB of RAM; an OOM would take Paddock.";
     }
   ];
 }

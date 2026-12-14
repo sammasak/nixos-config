@@ -70,9 +70,17 @@ let
     max_batch = cfg.maxBatch;
     no_auth = true;
     vram_budget = 7500;
-    # the default 8192-row chunk's scratch leaves the 8 GB card no VRAM for the expert slot cache
     prefill_chunk_rows = 1024;
-    moe_offload.enabled = true;
+    # slot cache off: every load that seated it answered wrong on this card (paddock b898c8da)
+    moe_offload = {
+      enabled = true;
+      slot_cache = false;
+    };
+    # K/V pool in pinned host RAM, 2.18 GiB at max_ctx 131072; the runner refuses it past MemoryMax less 3 GiB
+    kv_offload = {
+      enabled = true;
+      ram_gb = 2.5;
+    };
   };
 in
 {
@@ -139,8 +147,7 @@ in
         StateDirectory = "paddock";
         RuntimeDirectory = "paddock";
         WorkingDirectory = "/var/lib/paddock";
-        # 18.3 GiB of page-locked experts, 0.4 GiB anonymous; up to the cap the GGUF's page cache, reclaimable.
-        # memory.peak was 26.0 GiB under this cap; the host budgets the rest (hosts/asus-b460m/configuration.nix, the RAM assertion).
+        # 19.8 GiB experts and up to 2.5 GiB K/V page-locked, then reclaimable GGUF page cache; asus's RAM assertion budgets the rest
         MemoryMax = "26G";
         MemorySwapMax = 0;
         OOMScoreAdjust = 500;
