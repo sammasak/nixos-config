@@ -113,7 +113,7 @@ First: the GPU dashboard's temperature, fan and power panels; `nvidia-smi -q -d 
 
 ## PaddockDecodeSlow
 
-Fires: inside asus's power window, a Paddock arm's 30-minute median time per output token is over 1.3 times the stable arm's 7-day median (the model `modules/homelab/llm-gateway-asus.toml` serves), for 30 minutes. Quiet at night and while asus is off as planned.
+Fires: inside asus's power window, a Paddock arm's 30-minute median time per output token is over 1.3 times the stable arm's 7-day median (the stable arm of `modules/homelab/paddock-arms.nix`), for 30 minutes; armed once 24 half-hour windows in 7 days had stable traffic. Quiet at night and while asus is off as planned.
 First: the LLM dashboard's Model row for that arm (time per output token, waiting and running, KV pages) and its GPU power and temperature; an experiment arm this slow fails the A/B promotion rule (nixos-config#1483).
 
 ## DnsDown

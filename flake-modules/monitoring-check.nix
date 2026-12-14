@@ -93,6 +93,7 @@ let
     inherit (seeded.sam.fleet) hosts;
   };
   plannedByDay = h: !(homelabRules.windowed ? ${h});
+  paddockArms = import ../modules/homelab/paddock-arms.nix;
   paddockRules = import ../modules/homelab/monitoring/rules/paddock.nix {
     inherit lib;
     inherit (seeded.sam) fleet;
@@ -461,7 +462,7 @@ in
         cp ${homelabRules.file} homelab.yaml
         cp ${paddockRules.file} paddock.yaml
         cd tests
-        substituteInPlace paddock.yaml --replace-fail @STABLE_ARM@ ${paddockRules.stable}
+        substituteInPlace paddock.yaml --replace-fail @STABLE_ARM@ ${paddockArms.stem paddockArms.stable}
         for t in *.yaml; do promtool test rules "$t"; done
         touch $out
       '';
