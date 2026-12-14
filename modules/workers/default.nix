@@ -461,6 +461,38 @@ in
             CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT = "1";
           };
         };
+        gateway = {
+          for = headless "pi";
+          site = _: ''
+            ${refuseOddPath}
+            @other not path_regexp ^/v1/
+            respond @other 403
+            reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
+              header_up Host {upstream_hostport}
+              header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/llm_gateway_pi_key}"
+              header_up -Cookie
+              flush_interval -1
+            }
+          '';
+          port = 4110;
+          secrets.llm_gateway_pi_key =
+            if config.sam.hostSecrets.enable && config.sops.secrets ? llm_gateway_pi_key then
+              config.sops.secrets.llm_gateway_pi_key.path
+            else
+              null;
+          missing = "sam.workers: a pi instance's gateway calls are signed with the host's sops secret llm_gateway_pi_key (sam.profile.pi), which this host does not declare.";
+          guest.env = {
+            PI_SKIP_VERSION_CHECK = "1";
+            PI_TELEMETRY = "0";
+          };
+          guest.config = {
+            sam.profile.pi = lib.mkForce true;
+            home-manager.users.${user}.sam.pi = {
+              gatewayUrl = "http://127.0.0.1:${toString dev.egress.gateway.port}";
+              apiKey = "held-by-the-host";
+            };
+          };
+        };
         github = {
           for = onGithub;
           site = githubSite;

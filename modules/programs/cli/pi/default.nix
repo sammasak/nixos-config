@@ -4,15 +4,14 @@
 # rollback: docs/pi.md.
 devenvPlatform:
 {
+  config,
   lib,
   osConfig,
   pkgs,
   ...
 }:
 let
-  # The llm-gateway on acer (sam.fleet.listeners.gateway-api): acer's firewall admits
-  # lenovo, and acer reaches its own address locally.
-  gatewayUrl = osConfig.sam.fleet.listeners.gateway-api.url;
+  inherit (config.sam.pi) gatewayUrl;
   # pi-ticket's quota check reads /status, which the gateway serves on its admin listener alone (the API answers 404)
   gatewayAdminUrl = osConfig.sam.fleet.listeners.gateway-admin.url;
 
@@ -65,7 +64,7 @@ let
   # enters the store or the environment.
   homelab = import ./homelab-provider.nix {
     baseUrl = "${gatewayUrl}/v1";
-    apiKey = "!cat /run/secrets/llm_gateway_pi_key";
+    inherit (config.sam.pi) apiKey;
   };
   homelabProvider = builtins.toJSON homelab;
 
@@ -140,6 +139,19 @@ let
   '';
 in
 {
+  options.sam.pi = {
+    gatewayUrl = lib.mkOption {
+      type = lib.types.str;
+      default = osConfig.sam.fleet.listeners.gateway-api.url;
+      description = "The llm-gateway Pi's homelab provider calls: acer's (sam.fleet.listeners.gateway-api), whose firewall admits lenovo and which acer reaches locally; a worker guest's is its egress proxy.";
+    };
+    apiKey = lib.mkOption {
+      type = lib.types.str;
+      default = "!cat /run/secrets/llm_gateway_pi_key";
+      description = "The homelab provider's apiKey: `!cat` reads the sops key per request; a worker guest's is a dummy its proxy replaces.";
+    };
+  };
+
   config = {
     home.packages = [
       pkgs.pi-coding-agent

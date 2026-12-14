@@ -144,6 +144,18 @@ with `</dev/null`.
 `/model` persists the choice as `defaultProvider`/`defaultModel` in
 `settings.json` until the next activation re-pins `homelab/auto`.
 
+### In an nspawn guest on acer (`pi1`, `pi2`)
+
+The same Pi, with no key in the guest: its provider calls the guest's `gateway` egress on `127.0.0.1:4110`, whose
+host-side proxy signs with `llm_gateway_pi_key` (docs/nspawn-workers.md). On acer:
+
+```bash
+systemctl start container@pi1
+pane=$(herdr --machine acer-swift workspace create --label pi1 --cwd /home/lukas --no-focus | jq -r .result.root_pane.pane_id)
+herdr --machine acer-swift pane run "$pane" "bash -c 'exec -a pi machinectl shell lukas@pi1 /run/current-system/sw/bin/fish -l -c \"pi --model homelab/local\"'"
+herdr --machine acer-swift agent rename "$pane" pi1
+```
+
 ## Upgrade and rollback
 
 - Upgrade: `just bump nixpkgs && just diff && just switch`. To jump ahead of

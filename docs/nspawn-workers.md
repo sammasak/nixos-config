@@ -40,6 +40,17 @@ enters the guest. acer's own Herdr route (polkit, #1464) is the primary one, the
 opens its PRs through the REST API (`gh api repos/<owner>/<repo>/pulls`), and `just check-commit` for its head runs
 from lenovo. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
+`pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
+branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,
+the local compaction override, the spill and subagent extensions); its homelab provider calls
+`http://127.0.0.1:4110`, the `gateway` egress, whose host-side Caddy forwards `/v1/` to acer's llm-gateway (:8081)
+with the host's `llm_gateway_pi_key`, so the guest holds only the dummy key `held-by-the-host`. Start it with
+`systemctl start container@pi<n>`, then from acer's Herdr:
+`herdr --machine acer-swift workspace create --label pi<n> --cwd /home/lukas --no-focus`, and in that pane
+`bash -c 'exec -a pi machinectl shell lukas@pi<n> /run/current-system/sw/bin/fish -l -c "pi --model homelab/local"'`
+(`pi` is Herdr's canonical executable for its `pi` agent kind; the polkit rule lists `pi1` and `pi2` too).
+`homelab/local` is Paddock on asus, so it answers only in asus's window; `homelab/auto` does not need it.
+
 Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 
 Every environment of a host runs in `environments.slice`, whose `MemoryMax` is
