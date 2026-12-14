@@ -10,30 +10,32 @@ in
   imports = [ ./backup-metrics.nix ];
   homelab.backupMetrics.jobs.authentik-offhost = "archive_list";
 
-  systemd.tmpfiles.rules = [ "d ${dir} 0700 root root -" ];
-  systemd.services.authentik-offhost = {
-    description = "Copy Authentik's latest dump from acer";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    serviceConfig = {
-      Type = "oneshot";
-      UMask = "0077";
+  systemd = {
+    tmpfiles.rules = [ "d ${dir} 0700 root root -" ];
+    services.authentik-offhost = {
+      description = "Copy Authentik's latest dump from acer";
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      serviceConfig = {
+        Type = "oneshot";
+        UMask = "0077";
+      };
+      script = ''
+        set -euo pipefail
+        out=${dir}/authentik-$(date +%Y%m%d-%H%M%S).dump
+        ${pkgs.openssh}/bin/ssh -i /etc/ssh/ssh_host_ed25519_key -o BatchMode=yes -o IdentitiesOnly=yes \
+          backup-pull@${acer} > "$out.partial"
+        ${pkgs.postgresql_16}/bin/pg_restore --list "$out.partial" >/dev/null
+        mv "$out.partial" "$out"
+        ls -1t ${dir}/authentik-*.dump | tail -n +8 | xargs -r rm -f
+      '';
     };
-    script = ''
-      set -euo pipefail
-      out=${dir}/authentik-$(date +%Y%m%d-%H%M%S).dump
-      ${pkgs.openssh}/bin/ssh -i /etc/ssh/ssh_host_ed25519_key -o BatchMode=yes -o IdentitiesOnly=yes \
-        backup-pull@${acer} > "$out.partial"
-      ${pkgs.postgresql_16}/bin/pg_restore --list "$out.partial" >/dev/null
-      mv "$out.partial" "$out"
-      ls -1t ${dir}/authentik-*.dump | tail -n +8 | xargs -r rm -f
-    '';
-  };
-  systemd.timers.authentik-offhost = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*-*-* 04:05:00";
-      Persistent = true;
+    timers.authentik-offhost = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "*-*-* 04:05:00";
+        Persistent = true;
+      };
     };
   };
   system.checks = [
