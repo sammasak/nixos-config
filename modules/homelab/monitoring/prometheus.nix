@@ -154,7 +154,19 @@ in
       (static "grafana" [ (at config.services.grafana.settings.server.http_port) ])
       (static "loki" [ (hostPort listeners.loki) ])
       (static "llm-gateway" [ (hostPort listeners.gateway-admin) ])
-      (static "paddock" [ (hostPort listeners.paddock-asus) ])
+      {
+        job_name = "paddock";
+        static_configs = [
+          {
+            targets = [ (hostPort listeners.paddock-asus) ];
+            labels = {
+              instance = listeners.paddock-asus.host;
+              node = listeners.paddock-asus.host;
+              sleeps = "true";
+            };
+          }
+        ];
+      }
       (static "alloy-otlp" [ (hostPort listeners.alloy-http) ])
       (static "caddy" [ (hostPort listeners.edge-metrics) ])
     ]
