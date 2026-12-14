@@ -1,0 +1,79 @@
+{ config, pkgs, ... }:
+let
+  state = "${config.xdg.stateHome}/nightly-retro/workspaces";
+  agent = pkgs.writeShellApplication {
+    name = "claude-nightly-retro-agent";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      CLAUDE_CODE_OAUTH_TOKEN=$(cat /run/secrets/claude_oauth_token)
+      export CLAUDE_CODE_OAUTH_TOKEN
+      exec -a claude claude --model claude-fable-5-1 --permission-mode plan \
+        --allowedTools=Bash,Read,Grep,Glob,WebFetch,WebSearch,Agent "$(cat ${./nightly-retro.md})"
+    '';
+  };
+  launcher = pkgs.writeShellApplication {
+    name = "claude-nightly-retro";
+    runtimeInputs = with pkgs; [
+      coreutils
+      herdr
+      jq
+    ];
+    text = ''
+      mkdir -p "$(dirname ${state})"
+      touch ${state}
+      kept=()
+      while read -r workspace label; do
+        if herdr agent get "$label" >/dev/null 2>&1 \
+          && ! herdr agent wait "$label" --until idle --until "done" --timeout 5000 >/dev/null 2>&1; then
+          echo "nightly-retro: $label ($workspace) is not idle, kept"
+          kept+=("$workspace $label")
+        elif herdr workspace close "$workspace" >/dev/null 2>&1; then
+          echo "nightly-retro: closed $label ($workspace)"
+        else
+          echo "nightly-retro: $label ($workspace) is already gone"
+        fi
+      done <${state}
+      : >${state}
+      for k in "''${kept[@]}"; do
+        echo "$k" >>${state}
+      done
+
+      label="retro-$(date +%m%d)"
+      created=$(herdr workspace create --label "$label" --cwd ${config.home.homeDirectory} --no-focus)
+      workspace=$(jq -r '.result.workspace.workspace_id' <<<"$created")
+      pane=$(jq -r '.result.root_pane.pane_id' <<<"$created")
+      if [ -z "$pane" ] || [ "$pane" = null ]; then
+        echo "nightly-retro: herdr workspace create gave no pane: $created"
+        exit 1
+      fi
+      echo "$workspace $label" >>${state}
+      herdr pane run "$pane" "${agent}/bin/claude-nightly-retro-agent"
+      herdr agent wait "$pane" --until working --until idle --until blocked --timeout 120000 >/dev/null
+      herdr agent rename "$pane" "$label"
+      echo "nightly-retro: $label started in $pane"
+    '';
+  };
+in
+{
+  home.packages = [ launcher ];
+
+  systemd.user.services.claude-nightly-retro = {
+    Unit = {
+      Description = "Nightly Fable retro in a Herdr workspace";
+      After = [ "herdr.service" ];
+    };
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${launcher}/bin/claude-nightly-retro";
+    };
+  };
+
+  systemd.user.timers.claude-nightly-retro = {
+    Unit.Description = "23:00 claude-nightly-retro";
+    Timer = {
+      OnCalendar = "*-*-* 23:00:00";
+      Persistent = false;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+}

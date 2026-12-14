@@ -47,6 +47,12 @@ in
         };
       };
 
+      nightlyRetro.enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = "23:00 user timer that closes the previous retro-* workspaces it created once their agent is idle, then opens a Herdr workspace `retro-<MMDD>` and runs Claude (Fable) in plan mode on nightly-retro.md beside this file, with the long-lived token read from /run/secrets/claude_oauth_token. Fable reviews the last 24 hours, posts to nixos-config#1195 and sends a summary to the coordinator pane as data. One run a day on the owner's Claude allowance.";
+      };
+
       memorySync.enable = mkOption {
         type = types.bool;
         default = false;
