@@ -18,7 +18,7 @@ let
       quiet = null;
     };
   own = entry.power;
-  quiet = entry.quiet;
+  inherit (entry) quiet;
   inherit (config.sam.fleet) night;
   both = lib.attrNames (lib.filterAttrs (_: h: h.power != null && h.quiet != null) hosts);
   nightQuiet = "${pkgs.bash}/bin/bash ${../../scripts/night-quiet.sh} ${night.start} ${night.end} ${
@@ -112,60 +112,68 @@ in
     })
 
     (mkIf (quiet != null && cfg.quiet.enable) {
-      systemd.services.night-quiet = {
-        description = "CPU for the time of day: throttled through the fleet's night";
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = nightQuiet;
+      systemd = {
+        services = {
+          night-quiet = {
+            description = "CPU for the time of day: throttled through the fleet's night";
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = nightQuiet;
+            };
+          };
+          night-quiet-edge = {
+            description = "CPU for the time of day, at the night's start and end";
+            serviceConfig = {
+              Type = "oneshot";
+              ExecStart = nightQuiet;
+            };
+          };
         };
-      };
-      systemd.services.night-quiet-edge = {
-        description = "CPU for the time of day, at the night's start and end";
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = nightQuiet;
-        };
-      };
-      systemd.timers.night-quiet-edge = {
-        description = "The fleet's night starting and ending";
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = [
-            "*-*-* ${night.start}:00"
-            "*-*-* ${night.end}:00"
-          ];
-          Persistent = false;
+        timers.night-quiet-edge = {
+          description = "The fleet's night starting and ending";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = [
+              "*-*-* ${night.start}:00"
+              "*-*-* ${night.end}:00"
+            ];
+            Persistent = false;
+          };
         };
       };
     })
 
     (mkIf (own != null && cfg.poweroff.enable) {
       networking.interfaces.${own.interface}.wakeOnLan.enable = true;
-      systemd.services."wol-${own.interface}" = {
-        description = "Enable Wake on LAN for ${own.interface}";
-        after = [ "network-addresses-${own.interface}.service" ];
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = "${pkgs.ethtool}/sbin/ethtool -s ${own.interface} wol g";
+      systemd = {
+        services = {
+          "wol-${own.interface}" = {
+            description = "Enable Wake on LAN for ${own.interface}";
+            after = [ "network-addresses-${own.interface}.service" ];
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = "${pkgs.ethtool}/sbin/ethtool -s ${own.interface} wol g";
+            };
+          };
+          "${prefix host}-scheduled-shutdown" = {
+            description = "Scheduled poweroff of ${prefix host}";
+            serviceConfig = {
+              Type = "oneshot";
+              ExecStart = "${pkgs.systemd}/bin/systemctl poweroff";
+            };
+          };
         };
-      };
-      systemd.services."${prefix host}-scheduled-shutdown" = {
-        description = "Scheduled poweroff of ${prefix host}";
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = "${pkgs.systemd}/bin/systemctl poweroff";
-        };
-      };
-      systemd.timers."${prefix host}-scheduled-shutdown" = {
-        description = "Scheduled work-hours shutdown of ${prefix host}";
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = own.off;
-          Persistent = false;
+        timers."${prefix host}-scheduled-shutdown" = {
+          description = "Scheduled work-hours shutdown of ${prefix host}";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = own.off;
+            Persistent = false;
+          };
         };
       };
     })
