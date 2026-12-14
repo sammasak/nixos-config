@@ -33,9 +33,11 @@ in
 
     alertTriage.enable = lib.mkEnableOption ''
       the alert-triage user unit: `ntfy subscribe` on the page topic, high and
-      urgent only, opens a Herdr pane per new alert of a known publisher shape
-      for the incident-investigator agent and logs its verdict to the journal
-      (modules/programs/cli/herdr/triage.md); the ntfy host only
+      urgent only, opens a tool-less Sonnet Herdr pane per new alert of a known
+      publisher shape and acts on its verdict (modules/programs/cli/herdr/triage.md):
+      `coordinator` prompts the Herdr agent named coordinator, `owner` (and a
+      coordinator verdict with no such agent) posts to homelab-urgent with the
+      fleet token; the ntfy host only
     '';
 
     worker = {

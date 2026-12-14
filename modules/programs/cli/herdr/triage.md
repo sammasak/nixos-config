@@ -12,5 +12,6 @@ the alert text alone. Then end your reply with one line, the last you print:
 - `coordinator`: an agent can act on it, a fix or a deploy through the normal merge path.
 - `owner`: it needs the owner, for a secret, a permission, hardware, money or data loss.
 
-`<summary>` is one line of at most 600 characters: what you observed and the next step. In this slice the verdict
-is only logged to the journal of `alert-triage.service` (the lenovo user unit); nothing is forwarded.
+`<summary>` is one line of at most 300 characters: what you observed and the next step. Write it as plain text,
+with no links, addresses or mentions. The driver acts on the verdict: `coordinator` prompts the coordinator's Herdr
+pane with your summary, `owner` pages the owner's phone on `homelab-urgent`, `ignore` only logs it.

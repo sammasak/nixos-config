@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted on 11 December 2026, the owner's design, first slice.
+Accepted on 11 December 2026, the owner's design, first slice. The verdict is acted on since
+0094-alert-triage-forwarding.md.
 
 ## Context
 

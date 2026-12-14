@@ -486,6 +486,18 @@ groups:
           query: 'sum_over_time(host_worker:claude_code_auto_compactions:count1m{host="{{ $labels.host }}",worker="{{ $labels.worker }}"}[1h])'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#claudecompactionloop"
 
+      - alert: AlertTriageStuck
+        expr: |
+          max by (node) (increase(alert_triage_stuck_drops_total{job="node-exporter"}[1h])) > 0
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "Alert triage on {{ $labels.node }} dropped a page: its triage panes are stuck"
+          description: "alert-triage on {{ $labels.node }} dropped {{ $value | printf \"%.0f\" }} high or urgent page(s) in the last hour because 2 triage panes were still open, so those pages were neither triaged nor forwarded. A triage that timed out or ended without a VERDICT line leaves its pane open. Run journalctl --user -u alert-triage -n 50 on {{ $labels.node }} as lukas for the panes stuck line, read each named pane with herdr agent read <name>, then close its tab."
+          query: '{__name__=~"alert_triage_stuck_drops_total|alert_triage_open_panes",job="node-exporter",node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#alerttriagestuck"
+
       # Caddy's unix upstreams on acer (open-webui.nix's edge check): the probe above sees only forward auth's 302
       - alert: EdgeSocketDown
         # absent: a check that never ran (timer dead, the directory missing after a reboot) writes no series at all

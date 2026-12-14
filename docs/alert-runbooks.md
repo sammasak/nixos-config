@@ -305,6 +305,19 @@ Rollback: for a worker with `sam.claude.autoCompactWindow` set, remove it from i
 approved deploy); a session keeps the window it started with until restarted.
 Do not: raise the threshold before the events show which session it was.
 
+## AlertTriageStuck
+
+Fires: lenovo's alert-triage user unit (`modules/programs/cli/herdr/alert-triage.nix`, docs/adr/0093-alert-triage.md)
+dropped at least one high or urgent page in the last hour because its two triage panes were still open
+(`alert_triage_stuck_drops_total` rose). A triage that timed out after 15 minutes or settled without a `VERDICT` line
+leaves its pane open, and two such panes hold the cap. A dropped page was neither triaged nor forwarded to the
+coordinator or the owner, and the page itself is deduplicated for 4 hours. It resolves an hour after the last drop.
+`alert_triage_open_panes` is written only when a page arrives, so it can show 2 after the panes are closed.
+First: on lenovo as lukas, `journalctl --user -u alert-triage -n 50` for the `panes stuck` line naming the panes, then
+`herdr agent read <name> --source visible` for each: a dialog Claude Code is waiting on, or a reply with no verdict.
+Close each pane's tab; the next page sees them gone. Read the dropped page on `homelab-alerts` yourself.
+Do not: raise the open-pane cap; each open pane is a Sonnet session.
+
 ## EdgeSocketDown
 
 Fires: nothing listens on Caddy's upstream socket on acer, or the edge check stopped writing, for 2 minutes. Signed-in
