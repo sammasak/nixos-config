@@ -45,5 +45,5 @@ devenv tasks run rf:beacons-test       # asserts rf:beacons' AP table, incl. hid
 To eyeball one by hand with the real analysis task:
 
 ```bash
-RF_PCAP=modules/rf-lab/fixtures/deauth.pcap devenv tasks run rf:analyze
+RF_PCAP=tests/fixtures/rf-lab/deauth.pcap devenv tasks run rf:analyze
 ```

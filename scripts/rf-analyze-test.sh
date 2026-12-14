@@ -2,12 +2,12 @@
 # Deterministic, offline check that rf:analyze's tshark decode logic recognises
 # each crafted fixture: beacon counted, deauth detected with its reason code,
 # disassoc detected with its reason code. No device, no capture, no network --
-# reads only the committed pcaps under modules/rf-lab/fixtures. Nonzero on any
+# reads only the committed pcaps under tests/fixtures/rf-lab. Nonzero on any
 # mismatch so the git hooks / CI catch a decode regression.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-dir=modules/rf-lab/fixtures
+dir=tests/fixtures/rf-lab
 fail=0
 
 check() {

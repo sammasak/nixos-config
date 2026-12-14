@@ -25,7 +25,7 @@ Captures land in `/var/lib/rf-lab/captures` on the Pi and age out after 14 days.
 | `devenv tasks run rf:btscan` | Passive Bluetooth/BLE device discovery. `RF_SECONDS` (default 15). |
 | `devenv tasks run rf:list` | List captures on the Pi and locally. |
 | `devenv tasks run rf:analyze` | Offline analysis of a pcap (`RF_PCAP`, default newest local): management-frame breakdown and any deauth/disassoc reason codes. |
-| `devenv tasks run rf:analyze-test` | Offline, deterministic: run the `rf:analyze` decode over the crafted fixtures in `fixtures/` and assert beacon count + deauth/disassoc reason codes. No device. |
+| `devenv tasks run rf:analyze-test` | Offline, deterministic: run the `rf:analyze` decode over the crafted fixtures in `tests/fixtures/rf-lab/` and assert beacon count + deauth/disassoc reason codes. No device. |
 | `devenv tasks run rf:sim` | Fully-virtual `mac80211_hwsim` lab (two netns): real hostapd+wpa_supplicant association, an iperf3 throughput measurement over the virtual link, optional `tc-netem` packet loss (`RF_LOSS` percent), and a disconnect/reconnect recovery (`RF_OUTAGE` seconds). Emits a JSON artifact; no physical radio. |
 
 ## Boundary (#42)
@@ -47,10 +47,7 @@ analysis workstation, never on the 1 GiB board. Protocol parsers live in
 
 ## Crafted pcap fixtures
 
-`fixtures/` holds tiny **synthetic** beacon / deauth / disassoc pcaps built offline
-with scapy (`fixtures/craft-fixtures.py`) — not hardware captures, never
-transmitted. `rf:analyze-test` asserts the decode logic recognises them. See
-`fixtures/README.md`.
+The synthetic pcaps `rf:analyze-test` and `rf:beacons-test` read are in `tests/fixtures/rf-lab/` (its README.md).
 
 ## hwsim data-plane VM test (#40 kernel-blocker check)
 

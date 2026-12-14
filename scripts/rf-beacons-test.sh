@@ -5,7 +5,7 @@
 # rf-proto's escape_ssid renders them). No device, no capture. Nonzero on any mismatch.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dir=modules/rf-lab/fixtures
+dir=tests/fixtures/rf-lab
 fail=0
 check() {
   if [ "$1" = "$2" ]; then echo "  ok   $3"; else
