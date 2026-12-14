@@ -1,7 +1,9 @@
 """Tests of pi-nix's pure parts: host detection, VERIFY parsing and judging, scope, secrets, parity.
 Run: python3 test_pi_nix.py"""
 
+import contextlib
 import importlib.util
+import io
 import pathlib
 
 spec = importlib.util.spec_from_file_location("pi_nix", pathlib.Path(__file__).with_name("pi-nix.py"))
@@ -270,5 +272,25 @@ for argv in (["-p", "--no-pr", "install ripgrep on acer"], ["-p", "install ripgr
     check(a.request == "install ripgrep on acer" and a.no_pr, f"one-shot parses {argv}")
 a = pi_nix.oneshot_args(["-p", "make tailscale an exit node on lenovo"], "/r")
 check(a.request.startswith("make") and not a.no_pr, "one-shot without --no-pr")
+for flag in ("-h", "--help"):
+    sys.argv = ["pi-nix", flag]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            pi_nix.main()
+        except SystemExit as e:
+            check(e.code == 0, f"pi-nix {flag} exits 0")
+    for mode in (
+        "pi-nix [chat",
+        "/gate HOST",
+        "/pr HOST",
+        "pi-nix find HOST options|option|packages QUERY",
+        "pi-nix gate HOST",
+        "pi-nix pr HOST",
+        "pi-nix -p [--no-pr]",
+        "--no-pr",
+        "Exit 0",
+    ):
+        check(mode in out.getvalue(), f"pi-nix {flag} names {mode}")
 check(pi_nix.neutral("a | b `c` @x #12") == "a / b 'c' (at)x # 12", "table text made inert")
 print(f"ok: {counts['pass']} cases")
