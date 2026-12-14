@@ -119,8 +119,9 @@ let
         jq --arg id "$id" '.providers.homelab.models[0] |= (.id = $id | .name = $id)' ${models} > ~/.pi/agent/models.json || exit 1
         install -m 0644 ${piSettings} ~/.pi/agent/settings.json || exit 1
         rc=0
-        out=$(PI_OFFLOAD_ARM=${lib.escapeShellArg (import ../homelab/paddock-arms.nix).served.stem} pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "homelab/$id" --rounds 3) || rc=$?
-        printf '%s\n' "$out"
+        arm=${lib.escapeShellArg (import ../homelab/paddock-arms.nix).served.stem}
+        out=$(PI_OFFLOAD_ARM=$arm pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "homelab/$id" --rounds 3) || rc=$?
+        jq -ec --arg arm "$arm" '. + {arm: $arm}' <<< "$out" 2>/dev/null || printf '%s\n' "$out"
         patch=$(jq -r '.patch // empty' <<< "''${out##*$'\n'}")
         [[ ! -s $patch ]] || git apply "$patch" || exit 1
         exit "$rc"
