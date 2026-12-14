@@ -134,11 +134,11 @@ in
         printf '%s\n' "$e" >ntfy.env
         h=$(<"$headerTemplate"); printf '%s\n' "''${h//"${ph."ntfy/publish_token"}"/"$token"}" >header
         set -a; . ./ntfy.env; set +a
-        NTFY_LISTEN_HTTP=127.0.0.1:2586 NTFY_CACHE_FILE=$PWD/cache.db NTFY_AUTH_FILE=$PWD/user.db \
+        NTFY_LISTEN_HTTP=127.0.0.1:${toString lenovo.sam.fleet.ntfy.port} NTFY_CACHE_FILE=$PWD/cache.db NTFY_AUTH_FILE=$PWD/user.db \
           NTFY_ATTACHMENT_CACHE_DIR=$PWD/attachments ntfy serve -c ${
             lenovo.environment.etc."ntfy/server.yml".source
           } &
-        u=http://127.0.0.1:2586
+        u=http://127.0.0.1:${toString lenovo.sam.fleet.ntfy.port}
         for _ in $(seq 50); do curl -sf $u/v1/health >/dev/null && break; sleep 0.2; done
         code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
         expect() { got=$(code "''${@:3}"); [ "$got" = "$2" ] || { echo "FAIL $1: $got, expected $2"; exit 1; }; echo "ok $1: $got"; }

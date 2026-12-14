@@ -16,7 +16,7 @@ is judged against `pkgs/llm-bench/thresholds.json` `capacity` (proposed). Paddoc
 (`modules/homelab/paddock.nix`, listener `sam.fleet.listeners.paddock-asus`, port 11540):
 
 ```
-nix run .#llm-bench -- capacity --route direct --base http://192.168.10.113:11540/v1 --host asus-b460m \
+nix run .#llm-bench -- capacity --route direct --base http://paddock-asus.fleet.sammasak.dev:11540/v1 --host asus-b460m \
   --model Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002 --ctx 4096 --out ~/capacity
 ```
 
