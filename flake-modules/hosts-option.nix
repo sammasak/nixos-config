@@ -33,6 +33,12 @@
                   type = lib.types.bool;
                   description = "Required. Build the closure on the target instead of the deployer (lenovo).";
                 };
+
+                activationTimeout = lib.mkOption {
+                  type = lib.types.ints.positive;
+                  default = 180;
+                  description = "deploy-rs's activationTimeout for this host's node, in seconds: a failed activation plus the re-activation of the previous generation must fit it, or a good switch is rolled back. asus sets 600: an arm switch or rollback re-hashes a ~20 GB model in paddock-verify inside its activation (110 s cold).";
+                };
               };
             };
           }

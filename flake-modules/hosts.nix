@@ -13,7 +13,7 @@
     msi-ms7758 = { roles = [ "base" "homelab-agent" "runtime-host" ]; deploy.remoteBuild = true; };
 
     # remoteBuild as msi; a Windows dual-boot worker.
-    asus-b460m = { roles = [ "base" "homelab-agent" "runtime-host" ]; deploy.remoteBuild = true; };
+    asus-b460m = { roles = [ "base" "homelab-agent" "runtime-host" ]; deploy = { remoteBuild = true; activationTimeout = 600; }; };
 
     # remoteBuild, unlike acer: lenovo has no aarch64 builder, so the Pi builds its
     # own closure (untrusted lukas is enough: .drv and sources are CA paths).
