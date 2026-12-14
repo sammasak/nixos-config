@@ -4,26 +4,26 @@ tests:
   - interval: 1m
     input_series:
       - series: 'up{job="node-exporter",node="asus-b460m",instance="asus-b460m",sleeps="true"}'
-        values: '1x1500'
+        values: '1x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@",le="0.05"}'
-        values: '0+10x1500'
+        values: '0+10x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@",le="0.1"}'
-        values: '0+10x1500'
+        values: '0+10x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@",le="+Inf"}'
-        values: '0+10x1500'
+        values: '0+10x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="0.05"}'
-        values: '0x1500'
+        values: '0x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="0.1"}'
-        values: '0+10x1500'
+        values: '0+10x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="+Inf"}'
-        values: '0+10x1500'
+        values: '0+10x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@"}'
-        values: '0+10x1500'
+        values: '0+10x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B"}'
-        values: '0+10x1500'
+        values: '0+10x2400'
     promql_expr_test:
       - expr: paddock:time_per_output_token_seconds:stable_p50_7d
-        eval_time: 11h
+        eval_time: 15h
         exp_samples:
           - labels: 'paddock:time_per_output_token_seconds:stable_p50_7d{node="asus-b460m"}'
             value: 0.025
@@ -31,13 +31,13 @@ tests:
       - eval_time: 8h20m
         alertname: PaddockDecodeSlow
         exp_alerts: []
-      - eval_time: 11h
+      - eval_time: 15h
         alertname: PaddockDecodeSlow
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, node: asus-b460m, gen_ai_request_model: Nail-Qwen4-35B-A3B}
             exp_annotations:
               summary: "Paddock decodes Nail-Qwen4-35B-A3B slowly on asus-b460m"
-              description: "The 30-minute median time per output token of Nail-Qwen4-35B-A3B on asus-b460m is 75ms, over 1.3 times the stable arm's 7-day median (paddock:time_per_output_token_seconds:stable_p50_7d, the model llm-gateway-asus.toml serves; windows without traffic left out, armed after 24 stable requests in 7 days). Checked only inside the power window. Compare the arms on the LLM dashboard and the GPU power and temperature there."
+              description: "The 30-minute median time per output token of Nail-Qwen4-35B-A3B on asus-b460m is 75ms, over 1.3 times the stable arm's 7-day median (paddock:time_per_output_token_seconds:stable_p50_7d, the model llm-gateway-asus.toml serves; windows without traffic left out, armed once 24 half-hour windows in 7 days had stable traffic). Checked only inside the power window. Compare the arms on the LLM dashboard and the GPU power and temperature there."
               query: 'paddock:time_per_output_token_seconds:p50_30m{node="asus-b460m"} / on (node) group_left () paddock:time_per_output_token_seconds:stable_p50_7d'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#paddockdecodeslow"
       - eval_time: 21h
@@ -70,35 +70,35 @@ tests:
   - interval: 1m
     input_series:
       - series: 'up{job="node-exporter",node="asus-b460m",instance="asus-b460m",sleeps="true"}'
-        values: '1x900'
+        values: '1x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@",le="0.05"}'
-        values: '0+10x300 3000x600'
+        values: '0+10x780 7800x1620'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@",le="+Inf"}'
-        values: '0+10x300 3000x600'
+        values: '0+10x780 7800x1620'
       - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@"}'
-        values: '0+10x300 3000x600'
+        values: '0+10x780 7800x1620'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="0.05"}'
-        values: '0x900'
+        values: '0x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="0.1"}'
-        values: '0+10x900'
+        values: '0+10x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="+Inf"}'
-        values: '0+10x900'
+        values: '0+10x2400'
       - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B"}'
-        values: '0+10x900'
+        values: '0+10x2400'
     promql_expr_test:
       - expr: paddock:time_per_output_token_seconds:stable_p50_7d
-        eval_time: 11h
+        eval_time: 35h
         exp_samples:
           - labels: 'paddock:time_per_output_token_seconds:stable_p50_7d{node="asus-b460m"}'
             value: 0.025
     alert_rule_test:
-      - eval_time: 11h
+      - eval_time: 35h
         alertname: PaddockDecodeSlow
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, node: asus-b460m, gen_ai_request_model: Nail-Qwen4-35B-A3B}
             exp_annotations:
               summary: "Paddock decodes Nail-Qwen4-35B-A3B slowly on asus-b460m"
-              description: "The 30-minute median time per output token of Nail-Qwen4-35B-A3B on asus-b460m is 75ms, over 1.3 times the stable arm's 7-day median (paddock:time_per_output_token_seconds:stable_p50_7d, the model llm-gateway-asus.toml serves; windows without traffic left out, armed after 24 stable requests in 7 days). Checked only inside the power window. Compare the arms on the LLM dashboard and the GPU power and temperature there."
+              description: "The 30-minute median time per output token of Nail-Qwen4-35B-A3B on asus-b460m is 75ms, over 1.3 times the stable arm's 7-day median (paddock:time_per_output_token_seconds:stable_p50_7d, the model llm-gateway-asus.toml serves; windows without traffic left out, armed once 24 half-hour windows in 7 days had stable traffic). Checked only inside the power window. Compare the arms on the LLM dashboard and the GPU power and temperature there."
               query: 'paddock:time_per_output_token_seconds:p50_30m{node="asus-b460m"} / on (node) group_left () paddock:time_per_output_token_seconds:stable_p50_7d'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#paddockdecodeslow"
 
@@ -120,12 +120,29 @@ tests:
         values: '0+10x900'
       - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B"}'
         values: '0+10x900'
-    promql_expr_test:
-      - expr: paddock:time_per_output_token_seconds:stable_requests_7d
-        eval_time: 11h
-        exp_samples:
-          - labels: 'paddock:time_per_output_token_seconds:stable_requests_7d{node="asus-b460m"}'
-            value: 2
+    alert_rule_test:
+      - eval_time: 11h
+        alertname: PaddockDecodeSlow
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node-exporter",node="asus-b460m",instance="asus-b460m",sleeps="true"}'
+        values: '1x900'
+      - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@",le="0.05"}'
+        values: '0x60 24x840'
+      - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@",le="+Inf"}'
+        values: '0x60 24x840'
+      - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="@STABLE_ARM@"}'
+        values: '0x60 24x840'
+      - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="0.05"}'
+        values: '0x900'
+      - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="0.1"}'
+        values: '0+10x900'
+      - series: 'gen_ai_server_time_per_output_token_seconds_bucket{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B",le="+Inf"}'
+        values: '0+10x900'
+      - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B"}'
+        values: '0+10x900'
     alert_rule_test:
       - eval_time: 11h
         alertname: PaddockDecodeSlow
