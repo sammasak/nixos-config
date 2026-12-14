@@ -42,8 +42,8 @@
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;
     # paddock-serve is the serving branch it builds the runner from (modules/homelab/paddock.nix).
-    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=fix/q4x-family-without-nvf4&rev=99474a66a2dc29218ef7bc6e4f1f6b468d75a48f";
-    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=fix/q4x-family-without-nvf4&rev=99474a66a2dc29218ef7bc6e4f1f6b468d75a48f";
+    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=fix/q4x-family-without-nvf4&rev=b898c8da7c42ee96db25443a91d33317bebbb810";
+    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=fix/q4x-family-without-nvf4&rev=b898c8da7c42ee96db25443a91d33317bebbb810";
     paddock-serve.flake = false;
 
     rust-overlay.url = "github:oxalica/rust-overlay";

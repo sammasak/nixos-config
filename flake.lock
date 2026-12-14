@@ -456,17 +456,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796799350,
-        "narHash": "sha256-ldG2Gny7nSZ+Pf2u7ZAVfwDttSZVGFv8c1OdXi48+UA=",
+        "lastModified": 1797240602,
+        "narHash": "sha256-kS4fuOJI59LcL7Vcy4URDEqXPhkx6C1uEaHF6ukafAk=",
         "ref": "fix/q4x-family-without-nvf4",
-        "rev": "99474a66a2dc29218ef7bc6e4f1f6b468d75a48f",
-        "revCount": 354,
+        "rev": "b898c8da7c42ee96db25443a91d33317bebbb810",
+        "revCount": 365,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "fix/q4x-family-without-nvf4",
-        "rev": "99474a66a2dc29218ef7bc6e4f1f6b468d75a48f",
+        "rev": "b898c8da7c42ee96db25443a91d33317bebbb810",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
@@ -474,17 +474,17 @@
     "paddock-serve": {
       "flake": false,
       "locked": {
-        "lastModified": 1796799350,
-        "narHash": "sha256-ldG2Gny7nSZ+Pf2u7ZAVfwDttSZVGFv8c1OdXi48+UA=",
+        "lastModified": 1797240602,
+        "narHash": "sha256-kS4fuOJI59LcL7Vcy4URDEqXPhkx6C1uEaHF6ukafAk=",
         "ref": "fix/q4x-family-without-nvf4",
-        "rev": "99474a66a2dc29218ef7bc6e4f1f6b468d75a48f",
-        "revCount": 354,
+        "rev": "b898c8da7c42ee96db25443a91d33317bebbb810",
+        "revCount": 365,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
         "ref": "fix/q4x-family-without-nvf4",
-        "rev": "99474a66a2dc29218ef7bc6e4f1f6b468d75a48f",
+        "rev": "b898c8da7c42ee96db25443a91d33317bebbb810",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
