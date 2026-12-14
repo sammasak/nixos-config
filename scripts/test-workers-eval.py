@@ -36,8 +36,8 @@ let
   c = (flake.nixosConfigurations.acer-swift.extendModules { modules = [ ({ lib, ... }: {
     sam.agents.enable = lib.mkForce false;
     services.devEnvironments.instances = lib.mkForce (lib.mapAttrs (_: i: i // { memory.reserved = "1G"; }) {
-      gh.egress.github = { repos = [ "o/r.s" ]; ownRefs = "/run/m/gh.json"; };
-      gh2.egress.github = { repos = [ "x/y" ]; ownRefs = "/run/m/gh2.json"; };
+      gh.egress.github.repos = [ "o/r.s" ];
+      gh2.egress.github.repos = [ "x/y" ];
       plain.headlessAgents = [ "claude" ];
     });
   }) ]; }).config;
@@ -220,9 +220,9 @@ def check_push_filter():
     acer = json.loads(out.stdout) if out.returncode == 0 else {}
     f = acer.get("filter", {})
     slots = f.get("slots", {})
-    check(slots and all(v == {"manifest": f"/run/agents/{n}/manifest.json", "repos": acer.get("repos")} for n, v in slots.items())
+    check(slots and all(v == {"repos": acer.get("repos")} for n, v in slots.items())
           and f.get("User") == acer.get("egressUser") and f.get("PrivateNetwork") is True and f.get("RestrictAddressFamilies") == ["AF_UNIX"],
-          f"acer's filter reads each agent's task manifest and repositories, as the proxy's user with no network ({f or out.stderr.strip()[-300:]})")
+          f"acer's filter reads each agent's repositories, as the proxy's user with no network ({f or out.stderr.strip()[-300:]})")
     d = "/run/exec-pool-push-filter-metrics"
     check(f.get("textfile") == f"{d}/push-filter.prom" and f.get("ReadWritePaths") == [f"-{d}"]
           and f"--collector.textfile.directory={d}" in f.get("exporter", []),

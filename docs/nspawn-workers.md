@@ -17,20 +17,18 @@ the host (`just deploy acer-swift`).
 
 | Option | Default | Effect |
 |--------|---------|--------|
-| `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); no instance holds a gh credential. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
-| `egress.github.ownRefs` | none | required with `repos`: a host file whose `.task.id` names the task: pushes then update only `refs/heads/pool/<id>` and `refs/pool-wip/<id>`, through `exec-pool-push-filter` |
+| `egress.github.repos` | `[ ]` | `owner/repo` the instance reaches through the host's proxy (git and REST); no instance holds a gh credential. Pushes create or move only `refs/heads/pool/*` branches, never delete, through `exec-pool-push-filter`. Any other repository: a git fetch alone, sent without the token, so only a public one answers |
 | `headlessAgents` | `[ ]` | `claude`: gets its egress route |
 | `memory.reserved` | `"2G"` | `MemoryMin`: never reclaimed for a neighbour; above it, whatever the pool has idle |
 | `bindMounts` | `{ }` | further host paths bound into the guest |
 
-`agent1` sets `headlessAgents = [ "claude" ]`, `egress.github` (the `repos` and `ownRefs` on its manifest),
+`agent1` sets `headlessAgents = [ "claude" ]`, `egress.github.repos`,
 `memory.reserved = "1G"` and binds `/run/agents/agent1` at `/task`. Every instance has its own 65536 uids
 (`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
 when something starts `container@<name>`.
 
 `dev1` and `dev2` (`dev<n>` below) are declared in acer's configuration directly: the same `headlessAgents` and
-`repos` as `agent1`, `ownRefs` `/run/agents/dev<n>/manifest.json` (the coordinator writes `{"task":{"id":"<id>"}}`
-there per task), a 2G reserve and no `agent` unit. Start it with `systemctl start container@dev<n>` on acer. The
+`repos` as `agent1`, a 2G reserve and no `agent` unit. Start it with `systemctl start container@dev<n>` on acer. The
 pane lives in acer's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
 then in that pane
 `bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "claude --dangerously-skip-permissions"'`
@@ -125,7 +123,6 @@ at runtime:
 - a host interface address in `10.233.0.0/16`; a `stateDir` outside
   `/var/lib/<name>`; `blockedNetworks` with `networking.nftables.flushRuleset`;
 - the user missing or its declared uid differing;
-- `repos` without `ownRefs`;
 - a claude instance on a host without the `claude_oauth_token` sops secret.
 
 ## Reach it
