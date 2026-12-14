@@ -8,7 +8,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = manifest.name;
-  version = manifest.version;
+  inherit (manifest) version;
   inherit src;
   cargoLock.lockFile = "${src}/Cargo.lock";
   cargoBuildFlags = [
