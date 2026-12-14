@@ -4,8 +4,9 @@ let
   acer = host.config;
   inherit (host) pkgs;
   execStart = text: "${lib.getExe pkgs.llmGateway} ${pkgs.writeText "llm-gateway.toml" text}";
+  stem = (import ../modules/homelab/paddock-arms.nix).served.stem;
   deployed =
-    lib.replaceStrings [ "@asus@" ] [ acer.sam.fleet.hosts.asus-b460m.address ] (
+    lib.replaceStrings [ "@asus@" "@paddockModel@" ] [ acer.sam.fleet.hosts.asus-b460m.address stem ] (
       builtins.readFile ../modules/homelab/llm-gateway-asus.toml
     )
     + builtins.readFile ../modules/homelab/llm-gateway.toml;
@@ -46,7 +47,7 @@ let
         "auto"
       ];
     };
-    physical-model = with' { models = [ "asus-paddock/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002" ]; };
+    physical-model = with' { models = [ "asus-paddock/${stem}" ]; };
     models-as-string = with' { models = "local"; };
   };
 in
