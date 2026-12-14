@@ -138,6 +138,7 @@ in
     # headless with no client between model loads: without it the driver may drop the GPU's state, power limit
     # included, until the next load
     nvidiaPersistenced = true;
+    moduleParams.nvidia.NVreg_RestrictProfilingToAdminUsers = 0;
   };
   # mkForce: nixpkgs' unit names /var/run, which systemd-verify (modules/core/systemd-verify.nix) rejects as legacy;
   # /var/run links to /run, so the daemon still writes the same file
