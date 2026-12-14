@@ -97,6 +97,15 @@ fails the deploy builds on the Pi), stopping at the first failure, rollback or f
 skipped, msi and asus never after 20:30, lenovo never. After each it checks failed units; a deploy past its bound gets
 SIGTERM to its process group, which stops its nixwork unit (`journalctl --user -u daily-deploy`).
 
+Any Home Manager switch on lenovo re-enables the daily-deploy timer: a coordinator holding a GPU window on msi or asus
+stops it again after each switch (`systemctl --user stop daily-deploy.timer`).
+
+### The wake timers
+
+lenovo's system timers `msi-wake` and `asus-wake` (`modules/core/power-schedule.nix`) are re-armed with
+`systemctl daemon-reload` only, never restarted: a restart fires an elapsed `OnCalendar` at once, and on 14 Dec one
+woke msi and asus at 07:09, outside their window.
+
 ### The Pis
 
 CLAUDE.md's deploy block has one line per host; the Pis need more.

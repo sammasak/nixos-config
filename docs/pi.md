@@ -214,6 +214,8 @@ pi-nix            # an interactive Pi chat in a fresh nixos-config worktree from
   provider is the gateway's `homelab/local`, no provider keys in its environment, and no other extension. On acer's
   gateway `local` has one tier-3 model, Paddock on asus (lenovo cannot reach asus:11540 itself). pi-nix refuses to
   start when the gateway does not report Paddock ready or Paddock serves another model.
+- Paddock is the only local engine (no Ollama, no llama.cpp). Its window is 131072 tokens (#1462), and the first long
+  prompt cold-fills slowly: 108k tokens took 687 s on 14 Dec.
 - The appended system prompt is about 450 tokens (the tools, the VERIFY protocol, /gate and /pr); Pi loads the
   repo's context file as usual, and the model reads `docs/nix-modules.md` on demand. Compaction is the same
   `localCompaction` as every `homelab/local` session (`modules/programs/cli/pi/settings.nix`), below the gateway's
