@@ -585,9 +585,14 @@ in
       })
     ];
 
-    sops.secrets = lib.mkIf (
-      lib.any dev.egress.anthropic.for (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
-    ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; };
+    sops.secrets = lib.mkMerge [
+      (lib.mkIf (
+        lib.any dev.egress.anthropic.for (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
+      ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; })
+      (lib.mkIf (
+        lib.any (headless "pi") (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
+      ) { llm_gateway_pi_key.restartUnits = [ "dev-env-egress.service" ]; })
+    ];
 
     assertions = [
       {
