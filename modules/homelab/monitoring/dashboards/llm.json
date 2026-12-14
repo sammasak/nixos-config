@@ -22,7 +22,7 @@
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "query": "label_values(gen_ai_request_model)",
+        "query": "label_values(gen_ai_server_time_to_first_token_seconds_count{job=\"paddock\"}, gen_ai_request_model)",
         "includeAll": true,
         "multi": true,
         "current": {
@@ -649,7 +649,7 @@
       "id": 22,
       "type": "stat",
       "title": "Agent runs: first-pass rate (time range)",
-      "description": "Runs whose check went green on the first round, over all runs. agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
+      "description": "Runs whose check went green on the first round, over all runs. agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit after its journal prefix (the unit and pid before the JSON) is stripped: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -669,7 +669,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | json | __error__=\"\" | first_pass=\"true\" [$__range])) / sum(count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | json | __error__=\"\" [$__range]))",
+          "expr": "sum(count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" | first_pass=\"true\" [$__range])) / sum(count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" [$__range]))",
           "queryType": "instant"
         }
       ]
@@ -678,7 +678,7 @@
       "id": 23,
       "type": "table",
       "title": "Agent runs by status (time range)",
-      "description": "agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
+      "description": "agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit after its journal prefix (the unit and pid before the JSON) is stripped: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -696,7 +696,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (status) (count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | json | __error__=\"\" [$__range]))",
+          "expr": "sum by (status) (count_over_time({job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" [$__range]))",
           "queryType": "instant",
           "format": "table"
         }
@@ -706,7 +706,7 @@
       "id": 24,
       "type": "timeseries",
       "title": "Rounds and elapsed seconds per run, median by arm",
-      "description": "Median rounds and wall time of agent runs; grouped by arm, one group until the result line carries it. agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
+      "description": "Median rounds and wall time of agent runs, grouped by arm. The result line carries no arm field until nixos-config#1490 lands, so until then this draws one series with an empty arm. agent-run's result line (pi-offload's run summary) in the guest's journal, shipped from acer's container@agent1 unit after its journal prefix (the unit and pid before the JSON) is stripped: status, first_pass, rounds, elapsed_s (and arm, the served model, once nixos-config#1490 lands).",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -726,12 +726,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "quantile_over_time(0.5, {job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | json | __error__=\"\" | unwrap rounds [$__interval]) by (arm)",
+          "expr": "quantile_over_time(0.5, {job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" | unwrap rounds [$__interval]) by (arm)",
           "legendFormat": "rounds {{arm}}"
         },
         {
           "refId": "B",
-          "expr": "quantile_over_time(0.5, {job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | json | __error__=\"\" | unwrap elapsed_s [$__interval]) by (arm)",
+          "expr": "quantile_over_time(0.5, {job=\"host-journal\", host=~\"$node\", unit=\"container@agent1.service\"} |= \"\\\"first_pass\\\"\" | regexp \"^[^{]*(?P<body>\\\\{.*)$\" | line_format \"{{.body}}\" | json | __error__=\"\" | unwrap elapsed_s [$__interval]) by (arm)",
           "legendFormat": "elapsed_s {{arm}}"
         }
       ]
