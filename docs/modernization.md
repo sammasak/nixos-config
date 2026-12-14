@@ -276,7 +276,7 @@ and names its plan rows).
 | modules/rf-lab/hil.nix | 181 | two-radio kick test | naked-pi | 0 | 6 | Comments swept (PR 1048, A14). Left: hard-codes wlan0, 10.77.0.1/24, channel 6 instead of reading `sam.rfLab.ap.*`; repeats rf-sim's conf and poll loops |
 | modules/rf-lab/net-watchdog.nix | 174 | NetworkManager management-path self-heal | naked-pi | 2 | 6 | Gated on `sam.rfLab.enable` too (PR 1049, RH-1); comments swept (PR 1048, A14). Left: `managementInterfaces = [ ]` constant leaves dead branches; generic watchdog under sam.rfLab; no unit hardening |
 | modules/rf-lab/radio.nix | 7 | shared adapter lock, USB finder | naked-pi | 0 | 8 | `findUsb` is a spliced shell fragment, not a tested program |
-| tests/fixtures/rf-lab/ (+ its README.md), modules/rf-lab/README.md | 181 text, 5 pcaps; 113 | crafted 802.11 test captures | none (checks, devenv) | 0 | 7 | Gone (PR 1453, A13): test data inside modules/, the rf-lab README's repeat of the fixture README. Left: issue narrative |
+| tests/fixtures/rf-lab/ (+ its README.md), modules/rf-lab/README.md | 181 text, 5 pcaps; 112 | crafted 802.11 test captures | none (checks, devenv) | 0 | 7 | Gone (PR 1453, A13): test data inside modules/, the rf-lab README's repeat of the fixture README. Left: issue narrative |
 
 ### modules/programs, modules/home, modules/desktop
 
