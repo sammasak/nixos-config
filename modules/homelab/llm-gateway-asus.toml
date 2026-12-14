@@ -22,7 +22,7 @@ health_url = "http://@asus@:11540/healthz"
 # Its id is the GGUF's file stem, which Paddock's /v1/models reports.
 [[models]]
 provider = "asus-paddock"
-id = "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002"
+id = "@paddockModel@"
 tier = 3
 cost_class = "free"
 enabled = true

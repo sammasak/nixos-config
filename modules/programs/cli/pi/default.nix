@@ -102,6 +102,7 @@ let
         "@piModels@"
         "@piSettings@"
         "@piExtension@"
+        "@paddockModel@"
       ]
       [
         gatewayAdminUrl
@@ -127,6 +128,7 @@ let
           }
         )}"
         "${./pi-nix.ts}"
+        (import ../../../homelab/paddock-arms.nix).served.stem
       ]
       (builtins.readFile ./pi-nix.py)
   );

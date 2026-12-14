@@ -10,6 +10,21 @@
 }:
 let
   cfg = config.homelab.paddock;
+  arms = import ./paddock-arms.nix;
+  served =
+    if cfg.experiment == null then
+      {
+        name = "stable";
+        inherit (cfg)
+          model
+          modelSource
+          sha256
+          contextLength
+          ;
+      }
+    else
+      cfg.experiment;
+  servedStem = arms.stem served;
   listener = config.sam.fleet.listeners.paddock-asus;
   host = config.networking.hostName;
   # power-schedule.nix's unit: the scheduled poweroff starts it, and Paddock stops first
@@ -26,8 +41,8 @@ let
       lib.genList (i: "${lib.head split}-${lib.fixedWidthNumber 5 (i + 1)}-of-${lib.last split}.gguf") (
         lib.toIntBase10 (lib.last split)
       );
-  models = shards cfg.model;
-  sources = if cfg.modelSource == null then map (_: "") models else shards cfg.modelSource;
+  models = shards served.model;
+  sources = if served.modelSource == null then map (_: "") models else shards served.modelSource;
   # Runs as root (the + prefix): a hardlink, never a copy, so a source on another filesystem fails here instead
   # of filling the disk; a hand-started user unit of the same name holds the GPU and 20 GiB, so it is stopped first.
   stage = pkgs.writeShellScript "paddock-stage" ''
@@ -38,13 +53,23 @@ let
         config.systemd.package
       ]
     }
+    verify() {
+      got=$(sha256sum "$1" | cut -d' ' -f1)
+      if [ "$got" != "$2" ]; then
+        echo "paddock: $1 has sha256 $got, not $2 (modules/homelab/paddock-arms.nix); not serving it" >&2
+        exit 1
+      fi
+    }
     stage() {
-      model=$1 source=$2
-      if [ ! -e "$model" ]; then
+      model=$1 source=$2 sum=$3
+      if [ -e "$model" ]; then
+        verify "$model" "$sum"
+      else
         if [ -z "$source" ] || [ ! -f "$source" ]; then
-          echo "paddock: $model is missing and homelab.paddock.modelSource ('$source') is not a file; stage the GGUF" >&2
+          echo "paddock: $model is missing and its modelSource ('$source') is not a file; stage the GGUF" >&2
           exit 1
         fi
+        verify "$source" "$sum"
         ln "$source" "$model" || {
           echo "paddock: cannot hardlink $source to $model (another filesystem?); not copying it" >&2
           exit 1
@@ -53,9 +78,9 @@ let
       chmod a+r "$model"
     }
     ${lib.concatStrings (
-      lib.zipListsWith (model: source: ''
-        stage ${lib.escapeShellArg model} ${lib.escapeShellArg source}
-      '') models sources
+      lib.imap0 (i: model: ''
+        stage ${lib.escapeShellArg model} ${lib.escapeShellArg (lib.elemAt sources i)} ${lib.escapeShellArg (lib.elemAt served.sha256 i)}
+      '') models
     )}
     if systemctl --user --machine=${username}@ is-active --quiet paddock-serve.service 2>/dev/null; then
       echo "paddock: stopping ${username}'s user unit paddock-serve, which holds the GPU"
@@ -65,8 +90,8 @@ let
   settings = (pkgs.formats.toml { }).generate "paddock.toml" {
     host = config.sam.fleet.hosts.${host}.address;
     inherit (listener) port;
-    inherit (cfg) model;
-    max_ctx = cfg.contextLength;
+    inherit (served) model;
+    max_ctx = served.contextLength;
     max_batch = cfg.maxBatch;
     no_auth = true;
     vram_budget = 7500;
@@ -88,13 +113,50 @@ in
     enable = lib.mkEnableOption "Paddock serving one model to acer's gateway (sam.fleet.listeners.paddock-asus)";
     model = lib.mkOption {
       type = lib.types.str;
-      default = "/var/lib/paddock-models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf";
-      description = "The GGUF Paddock serves, a split one by its first shard; its file stem is the model id /v1/models reports.";
+      default = arms.stable.model;
+      description = "The stable GGUF Paddock serves while `experiment` is null, a split one by its first shard; its file stem is the model id /v1/models reports.";
     };
     modelSource = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = null;
+      default = arms.stable.modelSource;
       description = "A GGUF on the same filesystem that the service's pre-start hardlinks to `model` while `model` is missing (nothing downloads it); split as `model` is, each shard to its own.";
+    };
+    sha256 = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{64}");
+      default = arms.stable.sha256;
+      description = "The sha256 of each shard of `model`, in shard order; the pre-start verifies each before it hardlinks or serves it and fails on a mismatch.";
+    };
+    experiment = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            name = lib.mkOption {
+              type = lib.types.str;
+              description = "The experiment arm's name.";
+            };
+            model = lib.mkOption {
+              type = lib.types.str;
+              description = "The experiment's GGUF, as `model`; its file stem becomes the gateway's model id, pi-nix's MODEL and an llm-bench model label.";
+            };
+            modelSource = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "As `modelSource`, for the experiment's GGUF.";
+            };
+            sha256 = lib.mkOption {
+              type = lib.types.listOf (lib.types.strMatching "[0-9a-f]{64}");
+              description = "As `sha256`, one per shard of the experiment's GGUF.";
+            };
+            contextLength = lib.mkOption {
+              type = lib.types.ints.positive;
+              default = cfg.contextLength;
+              description = "The experiment's max_ctx; the stable `contextLength` when unset.";
+            };
+          };
+        }
+      );
+      default = arms.experiment;
+      description = "The A/B arm Paddock serves instead of the stable model (nixos-config#1483), or null for the stable one. Set it in modules/homelab/paddock-arms.nix, which acer's gateway, lenovo's pi-nix and llm-bench read too; asus asserts that its served stem is that file's.";
     };
     contextLength = lib.mkOption {
       type = lib.types.ints.positive;
@@ -109,7 +171,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    systemd.tmpfiles.rules = [ "d ${dirOf cfg.model} 0755 root root -" ];
+    systemd.tmpfiles.rules = [ "d ${dirOf served.model} 0755 root root -" ];
 
     systemd.services.paddock = {
       description = "Paddock: a MoE model on the GPU, experts pinned in RAM, for acer's gateway";
@@ -196,6 +258,14 @@ in
 
     assertions = [
       {
+        assertion = lib.length served.sha256 == lib.length models;
+        message = "modules/homelab/paddock.nix: the ${served.name} arm has ${toString (lib.length models)} GGUF shard(s) and ${toString (lib.length served.sha256)} sha256; give one per shard, in order.";
+      }
+      {
+        assertion = servedStem == arms.served.stem;
+        message = "modules/homelab/paddock.nix: asus serves ${servedStem}, but modules/homelab/paddock-arms.nix serves ${arms.served.stem}, which acer's gateway, lenovo's pi-nix and llm-bench read; set the arm in that file, not on asus alone.";
+      }
+      {
         assertion = lib.length models == lib.length sources;
         message = "modules/homelab/paddock.nix: homelab.paddock.model is ${toString (lib.length models)} GGUF file(s) and modelSource ${toString (lib.length sources)}; a shard with no source would never be staged.";
       }
@@ -217,8 +287,12 @@ in
       }
     ]
     ++ (import ./llm-gateway-asus.nix { inherit lib; }).serving {
-      inherit (cfg) maxBatch contextLength;
-      fragment = builtins.readFile ./llm-gateway-asus.toml;
+      inherit (cfg) maxBatch;
+      inherit (served) contextLength;
+      stem = servedStem;
+      fragment = lib.replaceStrings [ "@paddockModel@" ] [ arms.served.stem ] (
+        builtins.readFile ./llm-gateway-asus.toml
+      );
     };
   };
 }

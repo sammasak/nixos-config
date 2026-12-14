@@ -91,6 +91,7 @@ in
     {
       maxBatch,
       contextLength,
+      stem,
       fragment,
       piModels ? pi,
     }:
@@ -101,6 +102,7 @@ in
         lib.filter (q: q.name or null == "asus-paddock") (catalog.providers or [ ])
       );
       windows = map (m: m.context_window or null) (catalog.models or [ ]);
+      ids = map (m: m.id or null) (catalog.models or [ ]);
       locals = lib.filter (m: m.id or null == "local") piModels;
       piWindow = (lib.head locals).contextWindow or null;
       onAsus =
@@ -115,6 +117,10 @@ in
       {
         assertion = windows != [ ] && lib.all (w: w == contextLength) windows;
         message = "${where}: context_window ${builtins.toJSON windows} is not, for every model and at least one, ${onAsus "contextLength" contextLength}";
+      }
+      {
+        assertion = ids == [ stem ];
+        message = "${where}: its model ids ${builtins.toJSON ids} are not asus's served stem ${stem} alone (homelab.paddock.experiment, modules/homelab/paddock-arms.nix); the gateway would route a model Paddock does not serve.";
       }
       {
         assertion = lib.length locals == 1;

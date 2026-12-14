@@ -23,7 +23,11 @@ let
   address = acer.sam.fleet.hosts.asus-b460m.address;
   facts = {
     inherit base address;
-    fragment = lib.replaceStrings [ "@asus@" ] [ address ] fragment;
+    fragment =
+      lib.replaceStrings
+        [ "@asus@" "@paddockModel@" ]
+        [ address (import ../modules/homelab/paddock-arms.nix).served.stem ]
+        fragment;
     paddockPort = acer.sam.fleet.listeners.paddock-asus.port;
     enabledByDefault = host.options.homelab.llmGateway.asus.enable.default;
     unit = acer.systemd.services.llm-gateway;
@@ -47,6 +51,7 @@ let
   paddockOn = module: (asus.extendModules { modules = [ module ]; }).config.homelab.paddock;
   served = module: {
     inherit (paddockOn module) maxBatch contextLength;
+    stem = (import ../modules/homelab/paddock-arms.nix).served.stem;
     inherit (facts) fragment;
   };
   real = served { };
@@ -104,7 +109,12 @@ let
     gateway-context-16384 = serving (gatewayEdit "context_window = 131072" "context_window = 16384") [
       "context_window [16384] is not"
     ];
-    gateway-no-model = serving (gatewayEdit "[[models]]" "[[unused]]") [ "context_window [] is not" ];
+    gateway-no-model = serving (gatewayEdit "[[models]]" "[[unused]]") [
+      "context_window [] is not"
+      "its model ids [] are not"
+    ];
+    gateway-other-model = serving (gatewayEdit "id = \"Qwen4" "id = \"Other") [ "its model ids" ];
+    asus-other-stem = serving (real // { stem = "Other-35B"; }) [ "its model ids" ];
     gateway-float-batch = serving (gatewayEdit "max_concurrency = 1" "max_concurrency = 1.0") [
       "max_concurrency [1.0] is not"
     ];
