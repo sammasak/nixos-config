@@ -14,6 +14,9 @@ host (sam.fleet.hosts.<name>.quiet) runs throttled every night: scripts/night-qu
 clock at boot, at a deploy that changes the night or the percentage, and at both edges. The Pis are fanless and have
 no intel_pstate, so neither applies to them.
 
+The quiet percentage is 60: the measured start, taking acer from 90 to 71 C and lenovo from 74 to 59 C under a
+gate.
+
 ## Consequence
 
 Window hosts are off nights and weekends; a quiet host is slower at night, weekends included.

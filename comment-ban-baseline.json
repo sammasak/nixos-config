@@ -49,7 +49,7 @@
   "modules/core/automation.nix": 3,
   "modules/core/boot.nix": 8,
   "modules/core/deploy-target.nix": 6,
-  "modules/core/fleet.nix": 17,
+  "modules/core/fleet.nix": 7,
   "modules/core/hang-watchdog.nix": 3,
   "modules/core/kernel-hardening.nix": 2,
   "modules/core/memory-budget.nix": 9,
