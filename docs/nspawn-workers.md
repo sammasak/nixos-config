@@ -1,8 +1,9 @@
 # Developer environments (nspawn)
 
 An environment is a stock NixOS container (`containers.<name>`, systemd-nspawn) declared in a worker host's
-configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). Today there is one: `agent1` on
-acer-swift, which `agent-run` starts for one headless task; msi-ms7758, asus-b460m and lenovo declare no instance.
+configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). Today there are two, both on
+acer-swift: `agent1`, which `agent-run` starts for one headless task, and `dev1`, a long-lived one entered from a
+Herdr pane (below); msi-ms7758, asus-b460m and lenovo declare no instance.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
 fleet adapter (`sam.workers.*`, the fleet's guest modules and egress), and `modules/workers/agents.nix`
@@ -26,6 +27,16 @@ the host (`just deploy acer-swift`).
 `memory.reserved = "1G"` and binds `/run/agents/agent1` at `/task`. Every instance has its own 65536 uids
 (`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
 when something starts `container@<name>`.
+
+`dev1` is declared in acer's configuration directly: the same `headlessAgents` and `repos` as `agent1`, `ownRefs`
+`/run/agents/dev1/manifest.json` (the coordinator writes `{"task":{"id":"<id>"}}` there per task), the default 2G
+reserve, no `agent` unit, and the host user's `~/.config/herdr` bound read-only at `/run/herdr`, so a Claude started
+with `HERDR_SOCKET_PATH=/run/herdr/herdr.sock` reports to the host's Herdr. Start it with
+`systemctl start container@dev1` and enter it from a Herdr pane with
+`sudo machinectl shell --setenv=HERDR_ENV=1 --setenv=HERDR_SOCKET_PATH=/run/herdr/herdr.sock --setenv=HERDR_PANE_ID=<pane> lukas@dev1`.
+Its home persists in `/var/lib/workers/dev1/home` on acer's root filesystem, with no quota of its own; `/tmp` is
+nspawn's tmpfs (10% of RAM), charged to `environments.slice`. The guest can read the host's Herdr pane history and
+drive every pane through the socket.
 
 Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 
