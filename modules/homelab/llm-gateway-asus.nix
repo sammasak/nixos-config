@@ -62,10 +62,10 @@ in
       {
         assertion =
           lib.length providers == 1
-          && paddock.kind or null == "ollama"
+          && paddock.kind or null == "self-hosted"
           && builtins.isInt (paddock.max_concurrency or null)
           && paddock.max_concurrency >= 1;
-        message = "${where}: one provider, asus-paddock, of kind ollama (no key, self-hosted), its max_concurrency a positive integer; `serving` relates it to homelab.paddock.maxBatch on asus.";
+        message = "${where}: one provider, asus-paddock, of kind self-hosted (no key), its max_concurrency a positive integer; `serving` relates it to homelab.paddock.maxBatch on asus.";
       }
       {
         assertion =

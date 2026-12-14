@@ -5,8 +5,6 @@ let
   desktop = config.sam.desktop.enable;
 in
 {
-  imports = [ ./base.nix ];
-
   sam = {
     # Delivers nix_access_token, and claude_oauth_token when the host has devTools or a claude worker.
     hostSecrets.enable = true;

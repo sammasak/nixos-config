@@ -49,10 +49,10 @@ let
       && lib.elem (p.kind or null) [
         "gemini"
         "cloudflare"
-        "ollama"
+        "self-hosted"
         "openai"
       ]
-      && (p.kind == "ollama" || p ? api_key_file)
+      && (p.kind == "self-hosted" || p ? api_key_file)
     )
   ) (catalog.providers or [ ]);
   badModels = builtins.filter (
@@ -175,7 +175,7 @@ in
       assertion = badProviders == [ ];
       message = "modules/homelab/llm-gateway.toml: providers ${
         toString (map (p: p.name or "<unnamed>") badProviders)
-      } need name, base_url, a kind of gemini, cloudflare, ollama or openai, and api_key_file unless the kind is ollama.";
+      } need name, base_url, a kind of gemini, cloudflare, self-hosted or openai, and api_key_file unless the kind is self-hosted.";
     }
     {
       assertion = badModels == [ ];

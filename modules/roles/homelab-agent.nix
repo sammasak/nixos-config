@@ -1,7 +1,5 @@
 { config, lib, ... }:
 {
-  imports = [ ./base.nix ];
-
   sam.noSuspend.enable = true;
 
   # No WWAN hardware on any worker, so ModemManager is only D-Bus attack surface
