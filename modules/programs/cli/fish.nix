@@ -1,36 +1,37 @@
-{ ... }:
-{
-  programs.fish = {
-    enable = true;
+_: {
+  programs = {
+    fish = {
+      enable = true;
 
-    shellAliases = {
-      gco = "git checkout";
+      shellAliases = {
+        gco = "git checkout";
+      };
+
+      interactiveShellInit = ''
+        # Disable fish greeting
+        set fish_greeting
+
+        # Run fastfetch on shell start
+        fastfetch
+      '';
     };
 
-    interactiveShellInit = ''
-      # Disable fish greeting
-      set fish_greeting
+    starship = {
+      enable = true;
+      enableFishIntegration = true;
+    };
 
-      # Run fastfetch on shell start
-      fastfetch
-    '';
-  };
+    fzf = {
+      enable = true;
+      enableFishIntegration = true;
 
-  programs.starship = {
-    enable = true;
-    enableFishIntegration = true;
-  };
-
-  programs.fzf = {
-    enable = true;
-    enableFishIntegration = true;
-
-    defaultCommand = "fd --type f --hidden --follow --exclude .git";
-    defaultOptions = [
-      "--height 40%"
-      "--layout=reverse"
-      "--border"
-      "--inline-info"
-    ];
+      defaultCommand = "fd --type f --hidden --follow --exclude .git";
+      defaultOptions = [
+        "--height 40%"
+        "--layout=reverse"
+        "--border"
+        "--inline-info"
+      ];
+    };
   };
 }
