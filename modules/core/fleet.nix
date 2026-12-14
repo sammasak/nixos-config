@@ -336,6 +336,10 @@ in
           type = hostName fleet.config;
           description = "networking.hostName of the host that builds the prebuilt hosts' aarch64 closures under binfmt emulation (`just prebuild`); it must emulate aarch64-linux and hand its builds to storeUploadReceiver (asserted in modules/core/store-upload.nix).";
         };
+        builder = mkOption {
+          type = hostName fleet.config;
+          description = "networking.hostName of the host the always-on store caches (no sleeps, a storeCacheKey) send their x86_64-linux and aarch64-linux builds to over ssh-ng as nix-builder (modules/core/remote-builds.nix); while it is off they build locally.";
+        };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
           description = "The inside name space: each listener and ntfy as <name>.<zone>, answered only by lenovo's AdGuard with a LAN address, with no edge site and no public record (modules/homelab/monitoring/blackbox.nix probes that). The outside names are sites.";
@@ -547,6 +551,7 @@ in
     deployer = "lenovo-21CB001PMX";
     storeUploadReceiver = "acer-swift";
     aarch64Builder = "msi-ms7758";
+    builder = "msi-ms7758";
     inherit ntfy;
     listeners = {
       inherit loki;
