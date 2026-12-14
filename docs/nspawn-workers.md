@@ -30,10 +30,13 @@ when something starts `container@<name>`.
 
 `dev1` and `dev2` (`dev<n>` below) are declared in acer's configuration directly: the same `headlessAgents` and
 `repos` as `agent1`, `ownRefs` `/run/agents/dev<n>/manifest.json` (the coordinator writes `{"task":{"id":"<id>"}}`
-there per task), a 2G reserve and no `agent` unit. Start it with `systemctl start container@dev<n>` on acer and enter
-it from a Herdr pane on lenovo with
-`ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`
-(the fish login shell sources the guest's egress environment). Herdr detects the guest Claude from the pane's screen;
+there per task), a 2G reserve and no `agent` unit. Start it with `systemctl start container@dev<n>` on acer. The
+pane lives in acer's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
+then in that pane
+`bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "claude --dangerously-skip-permissions"'`
+(no ssh, no sudo: acer's polkit rule lets `lukas` open a shell as `lukas` in `dev1` and `dev2` only; the fish
+login shell sources the guest's egress environment). Fallback from a Herdr pane on lenovo:
+`ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`. Herdr detects the guest Claude from the pane's screen;
 no socket enters the guest. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no
 quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 

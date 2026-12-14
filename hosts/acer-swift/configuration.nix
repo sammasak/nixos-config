@@ -75,6 +75,15 @@ in
       "pi-harness"
     ];
   };
+  security.polkit.extraConfig = ''
+    polkit.addRule(function(action, subject) {
+      if (action.id == "org.freedesktop.machine1.shell" && subject.user == "lukas"
+          && ${builtins.toJSON devs}.indexOf(action.lookup("machine")) >= 0
+          && action.lookup("user") == "lukas") {
+        return polkit.Result.YES;
+      }
+    });
+  '';
   sam.workers = {
     ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
   };
