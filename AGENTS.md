@@ -38,5 +38,5 @@ woken), `black-pi` (aarch64), `naked-pi`.
 
 ## More
 
-`docs/shipping.md` (gates and shipping metrics), `docs/pi.md` (Pi and the llm-gateway), `docs/new-host.md`,
+`docs/shipping.md` (gates and shipping metrics), `docs/gate-and-deploy.md` (hooks, gates, deploys and timers), `docs/pi.md` (Pi and the llm-gateway), `docs/new-host.md`,
 `docs/nspawn-workers.md`.
