@@ -16,7 +16,7 @@ let
   roots = "/nix/var/nix/gcroots/store-upload";
   textfile = "/run/node-exporter-textfile/store-upload.prom";
   keepDays = 14;
-  capBytes = 100 * 1024 * 1024 * 1024;
+  capBytes = 300 * 1024 * 1024 * 1024;
   cache = config.sam.storeCache.enable;
   sleeps = (hosts.${host} or { sleeps = false; }).sleeps;
   uploader = cache && sleeps;
