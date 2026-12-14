@@ -1,7 +1,23 @@
-"""pi-nix "<request about one host>": the local Pi model understands the request, looks things up, changes nixos-config
-and states how to verify it; a deterministic gate checks the change without trusting the model, and a pull request is
-opened when it passes. Exit 0 passed (PR opened, or reported with --no-pr), 1 gate failed, 2 request refused,
-3 Paddock or the agent slot unavailable, 4 a tool or host failed (git, ssh, nix, gh)."""
+"""pi-nix: the local Pi model as a Nix expert for nixos-config, on lenovo.
+
+  pi-nix [chat [PI_ARGS...]]
+      An interactive Pi chat (model homelab/local, Paddock on asus) in a fresh nixos-config worktree from origin/main,
+      under ~/.cache/pi-nix/chats; PI_ARGS go to pi. In the chat, /gate HOST [VERIFY: ...] gates the change and
+      /pr HOST [VERIFY: ...] gates it and opens the pull request. On exit an unchanged worktree is removed.
+  pi-nix find HOST options|option|packages QUERY
+      Read-only lookups for HOST at the base, built on acer: options REGEX (option names and descriptions),
+      option NAME (one option), packages REGEX (the pinned nixpkgs).
+  pi-nix gate HOST [--verify CLAUSES] [--request TEXT]
+      From inside a chat worktree: the deterministic gate on acer over the worktree's change for HOST.
+  pi-nix pr HOST [--verify CLAUSES] [--request TEXT]
+      The same gate, then the pull request when it passes (never merged).
+  pi-nix -p [--no-pr] [--repo REPO] "<request about one host>"
+      One-shot: the local Pi model understands the request, looks things up, changes nixos-config and states how to
+      verify it; a deterministic gate checks the change without trusting the model, and a pull request is opened
+      when it passes (--no-pr: report the result, open no PR).
+
+Exit 0 passed (PR opened, or reported with --no-pr), 1 gate failed, 2 request refused, 3 Paddock or the agent slot
+unavailable, 4 a tool or host failed (git, ssh, nix, gh)."""
 
 import argparse
 import json
@@ -984,7 +1000,12 @@ def chat(repo: str) -> int:
 
 def oneshot_args(argv: list[str], repo: str) -> argparse.Namespace:
     """`-p` with the request anywhere, before or after `--no-pr`."""
-    ap = argparse.ArgumentParser(prog="pi-nix", description=__doc__)
+    ap = argparse.ArgumentParser(
+        prog="pi-nix",
+        usage="pi-nix [-h] [chat | find | gate | pr | -p] ...",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("-p", "--print", action="store_true", required=True, help="run one request and exit")
     ap.add_argument("request", help="one request about one host, in plain words")
     ap.add_argument("--repo", default=repo)
