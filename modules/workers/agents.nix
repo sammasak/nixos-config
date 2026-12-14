@@ -255,5 +255,10 @@ in
     };
 
     environment.systemPackages = [ agentRun ];
+
+    sops.secrets."llm-gateway/project-keys.toml".restartUnits = [
+      "agents-lane-key.service"
+      "dev-env-egress.service"
+    ];
   };
 }
