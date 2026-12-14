@@ -469,7 +469,7 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#otlplogsdropped"
 
       # A compaction loop (#626): the Loki ruler's per-minute count of Claude Code's auto compactions
-      # (../loki-rules/fake/homelab.yaml), summed over the last hour per host and worker. worker is empty for a session on
+      # (../../loki-rules/fake/homelab.yaml), summed over the last hour per host and worker. worker is empty for a session on
       # the host itself. 5 per hour is the issue's bound for the autoCompactWindow comparison; the count is a lower
       # bound (late lines are not counted), so it can only fire late, never early. keep_firing_for: a steady loop near
       # 6 an hour would otherwise resolve and fire again with each compaction.
