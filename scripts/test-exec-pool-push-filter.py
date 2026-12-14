@@ -316,6 +316,11 @@ def run(d, url, bare, fsock, prom):
         check(bad.returncode != 0 and refs() == before, f"{what} is refused and the remote is untouched ({refs()})")
     check(raw(fsock, "pool1", pkt("refs/heads/pool/t-1", zero_new=True)) == 403,
           "(b) a deletion's ref update, sent straight to the filter, is refused")
+    for ref in ("refs/heads/pool/../../tags/v1", "refs/heads/pool/a..b", "refs/heads/pool/.x", "refs/heads/pool/x/.y",
+                "refs/heads/pool//x", "refs/heads/pool/x/", "refs/heads/pool/x.lock", "refs/heads/pool/x.",
+                "refs/heads/pool/x\x01y", "refs/heads/pool/x\ty"):
+        check(raw(fsock, "pool1", pkt(ref)) == 403, f"a ref name git refuses, {ref!r}, is refused by the filter too")
+    check(raw(fsock, "pool1", pkt("refs/heads/pool/x.y/z-1_2")) != 403, "a dotted, nested pool ref name still passes")
 
     # past http.postBuffer: git probes, then sends the pack chunked
     (work / "big").write_bytes(os.urandom(3 << 20))
@@ -336,7 +341,7 @@ def run(d, url, bare, fsock, prom):
           and raw(fsock, "pool1", good, {"Content-Encoding": "gzip"}) == 403,
           "a body that is no pkt-line, a cut one and a compressed one are refused")
     c = counts(prom)
-    check(c[("unknown", "refused")] == 2 and c[("pool1", "refused")] == 12 and "pool9" not in str(c),
+    check(c[("unknown", "refused")] == 2 and c[("pool1", "refused")] == 22 and "pool9" not in str(c),
           f"a request with no slot or an unknown one counts as unknown, not as its header's name ({c})")
 
 
