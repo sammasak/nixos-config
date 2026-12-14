@@ -36,8 +36,6 @@ let
     user = "root";
     autoRollback = true;
     magicRollback = true;
-    # covers a failed activation plus the re-activation of the previous generation
-    activationTimeout = 180;
     confirmTimeout = 30;
   };
 
@@ -59,6 +57,7 @@ let
       profiles.system =
         pushAs
         // {
+          inherit (deploy) activationTimeout;
           path = activateFor.${host.pkgs.stdenv.hostPlatform.system}.nixos host;
         }
         // lib.optionalAttrs deploy.remoteBuild { remoteBuild = true; };

@@ -76,7 +76,8 @@ Then, whatever deploy-rs returned, it checks the target (`scripts/post-deploy-ch
 loop, condition-skipped units listed; `/run/current-system` = the system profile's generation; no home shadowing a
 NixOS user unit, per the activation's `/run/shadowed-user-units`) and exits non-zero if any fails: a host left
 degraded, looping, off that generation or with a shadowed user unit. deploy-rs rolls back a failed activation itself
-(naked-pi not until #474). A failed check rolls nothing back, and a host degraded for an unrelated, pre-existing reason
+(naked-pi not until #474), and one that outlasts its node's `activationTimeout` (180 s, `deploy.activationTimeout` in
+`flake-modules/hosts.nix`; asus 600 s, since an arm switch or rollback re-hashes a ~20 GB model in `paddock-verify`). A failed check rolls nothing back, and a host degraded for an unrelated, pre-existing reason
 fails every deploy: read `systemctl --failed` on the target.
 
 A deploy of a HOST already being deployed is refused at once (`result=locked`, naming the holder); one of another host
