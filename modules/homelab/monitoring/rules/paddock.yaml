@@ -1,0 +1,26 @@
+groups:
+  - name: paddock
+    rules:
+      - record: paddock:time_per_output_token_seconds:p50_30m
+        expr: histogram_quantile(0.5, sum by (node, gen_ai_request_model, le) (rate(gen_ai_server_time_per_output_token_seconds_bucket{job="paddock"}[30m])))
+
+      - record: paddock:time_per_output_token_seconds:stable_p50_7d
+        expr: max by (node) (quantile_over_time(0.5, paddock:time_per_output_token_seconds:p50_30m{gen_ai_request_model="@STABLE_ARM@"}[7d]))
+
+      - alert: PaddockDecodeSlow
+        expr: |
+          (
+            paddock:time_per_output_token_seconds:p50_30m
+            > on (node) group_left () 1.3 * paddock:time_per_output_token_seconds:stable_p50_7d
+          )
+          unless on (node) homelab:node:off_as_planned
+          unless on () (@OUTSIDE_WINDOW@)
+        for: 30m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "Paddock decodes {{ $labels.gen_ai_request_model }} slowly on {{ $labels.node }}"
+          description: "The 30-minute median time per output token of {{ $labels.gen_ai_request_model }} on {{ $labels.node }} is {{ $value | humanizeDuration }}, over 1.3 times the stable arm's 7-day median (paddock:time_per_output_token_seconds:stable_p50_7d, the model llm-gateway-asus.toml serves). Checked only inside the power window. Compare the arms on the LLM dashboard and the GPU power and temperature there."
+          query: 'paddock:time_per_output_token_seconds:p50_30m{node="{{ $labels.node }}"} / on (node) group_left () paddock:time_per_output_token_seconds:stable_p50_7d'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#paddockdecodeslow"

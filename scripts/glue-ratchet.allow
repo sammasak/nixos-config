@@ -1,1 +1,0 @@
-modules/programs/cli/claude-code/nightly-retro.nix	writeShellApplication	2	docs/adr/0097-nightly-retro.md	retire when the retro moves into a typed tool or is dropped

@@ -75,6 +75,7 @@ assert lib.assertMsg (lib.all (
 assert lib.assertMsg (lib.hasInfix placeholder src)
   "rules/homelab.nix: homelab.yaml no longer holds ${placeholder}";
 {
-  inherit windowed;
+  inherit windowed window;
+  outside = "hour() >= ${toString from} or ${untilClause} or day_of_week() == 0 or day_of_week() == 6";
   file = builtins.toFile "homelab.yaml" (lib.replaceStrings [ placeholder ] [ expr ] src);
 }

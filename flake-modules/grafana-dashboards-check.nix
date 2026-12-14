@@ -7,7 +7,7 @@
 #   guest-records.prom, scheduled-gate.prom) and store-upload's textfile series (store-upload.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
-#   llm-gateway, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
+#   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
 # - the records of the rule files Prometheus loads, and alloy-otlp's OTLP allow-list.
 # A new series a dashboard reads needs its source here. Each seeded dashboard below must fail
 # scripts/check-grafana-dashboards.py with its own reason.
@@ -15,6 +15,7 @@
 let
   inherit (config.flake.nixosConfigurations)
     acer-swift
+    asus-b460m
     black-pi
     lenovo
     msi-ms7758
@@ -86,6 +87,22 @@ let
       strip = "";
       job = "blackbox";
       src = msi-ms7758.pkgs.prometheus-blackbox-exporter.src;
+    }
+    {
+      prefix = "paddock_";
+      strip = "";
+      job = "paddock";
+      src = asus-b460m.pkgs.paddockRunner.src;
+      globs = [ "*.rs" ];
+      counters = true;
+    }
+    {
+      prefix = "gen_ai_";
+      strip = "";
+      job = "paddock";
+      src = asus-b460m.pkgs.paddockRunner.src;
+      globs = [ "*.rs" ];
+      counters = true;
     }
   ];
   otlp = lib.elem "--web.enable-otlp-receiver" pi.services.prometheus.extraFlags;
@@ -238,6 +255,10 @@ let
     prometheus-typo = {
       dashboard = seed "prometheus_tsdb_head_seriez" "prometheus";
       reason = "unknown metric prometheus_tsdb_head_seriez:";
+    };
+    paddock-typo = {
+      dashboard = seed ''rate(paddock_prompt_tokenz_total{job="paddock"}[5m])'' "prometheus";
+      reason = "unknown metric paddock_prompt_tokenz_total";
     };
     gateway-typo = {
       dashboard = seed "rate(llm_gateway_no_such_total[5m])" "prometheus";
@@ -452,8 +473,11 @@ in
         && lib.hasInfix (discard "${acer-swift.pkgs.llmGateway}/bin/") (
           discard acer.systemd.services.llm-gateway.serviceConfig.ExecStart
         )
+        && lib.hasPrefix (discard "${asus-b460m.pkgs.paddockRunner}/bin/") (
+          discard asus-b460m.config.systemd.services.paddock.serviceConfig.ExecStart
+        )
       )
-      "grafana-dashboards: black-pi's Loki (or this check's logcli), Prometheus, Alertmanager or blackbox exporter, acer's alloy-otlp, Caddy or llm-gateway is not the source this check reads";
+      "grafana-dashboards: black-pi's Loki (or this check's logcli), Prometheus, Alertmanager or blackbox exporter, acer's alloy-otlp, Caddy, llm-gateway or asus's Paddock is not the source this check reads";
     assert lib.assertMsg (!badNodeEvaluated)
       "grafana-dashboards: a dashboard listing the node variable's hosts by hand, or declaring it without multi or includeAll, evaluated";
     assert lib.assertMsg
@@ -571,9 +595,22 @@ in
           exit 1
         }
         ${lib.concatImapStrings (i: s: ''
-          rg --no-filename -o -g '*.go' -g '!*_test.go' -g '!vendor/' '"[a-z][a-z0-9_]*"' ${s.src} \
-            | tr -d '"' | sort -u > literals-${toString (i - 1)}
-        '') sources}
+            rg --no-filename -o ${
+              lib.concatMapStringsSep " " (g: "-g '${g}'") (
+                s.globs or [
+                  "*.go"
+                  "!*_test.go"
+                  "!vendor/"
+                ]
+              )
+            } '"[a-z][a-z0-9_]*"' ${s.src} \
+              | tr -d '"' | sort -u > literals-${toString (i - 1)}
+          ${
+            lib.optionalString (s.counters or false) ''
+              sed 's/$/_total/' literals-${toString (i - 1)} > totals-${toString (i - 1)}
+              cat totals-${toString (i - 1)} >> literals-${toString (i - 1)}
+            ''
+          }        '') sources}
         python3 -I ${../scripts/llm-gateway-metric-names.py} ${acer-swift.pkgs.llmGateway.src} > llm-gateway.prom
         # lenovo's shipping textfile (modules/homelab/shipping-metrics.nix): the names its collector emits
         python3 -I ${../scripts/shipping-metrics.py} --list > shipping.prom

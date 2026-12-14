@@ -112,6 +112,10 @@ in
           ++ plainYaml ./rules
           ++ [
             (import ./rules/homelab.nix { inherit lib hosts; }).file
+            (import ./rules/paddock.nix {
+              inherit lib;
+              inherit (config.sam) fleet;
+            }).file
             llmBench
             shipping
           ]
