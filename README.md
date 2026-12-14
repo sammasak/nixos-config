@@ -29,8 +29,8 @@ modules/homelab/        host services: edge, AdGuard, ACME, sops, tailscale, ntf
 modules/home/, programs/  the one Home Manager tree every host gets
 modules/desktop/, specialisations/  the niri GUI and the boot entry that enables it
 modules/workers/        nspawn developer environments (docs/nspawn-workers.md)
-modules/rf-lab/, embedded/  naked-pi appliance stacks: Wi-Fi lab, ESP32 USB access
-modules/hardware/       Intel video, thermal policy, disk layout, the Pi SD image
+modules/rf-lab/         naked-pi appliance stack: the Wi-Fi lab
+modules/hardware/       Intel video, thermal policy, disk layout, the Pi SD image, ESP32 probe access
 modules/themes/         Catppuccin via Stylix
 lib/, pkgs/             pure helpers; packages not in nixpkgs, exposed as an overlay
 scripts/, tests/        QA gates, bench.sh, VM tests

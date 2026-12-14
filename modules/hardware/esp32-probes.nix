@@ -1,5 +1,3 @@
-# Host-side USB-serial + debug-probe access for ESP32 dev. Grants device access
-# on the HOST only; firmware and flashing live in the separate embedded-lab repo.
 {
   config,
   lib,
@@ -7,10 +5,8 @@
   ...
 }:
 let
-  username = config.sam.profile.username;
+  inherit (config.sam.profile) username;
 
-  # ID_MM_DEVICE_IGNORE stops ModemManager AT-probing the adapter (garbles flashing),
-  # set per-device so this module does not depend on rf-lab masking ModemManager.
   ttyRule =
     vendor: products:
     lib.concatMapStrings (
@@ -19,7 +15,6 @@ let
       + "\n"
     ) products;
 
-  # CP210x, CH340/341/343, FTDI serial bridges.
   serialRules =
     ttyRule "10c4" [ "ea60" ]
     + ttyRule "1a86" [
@@ -36,8 +31,6 @@ let
       "6015"
     ];
 
-  # Espressif native USB-Serial/JTAG: tty node for flashing + raw usb node so
-  # probe-rs/JTAG works for a headless SSH user (no logind seat for uaccess).
   espressifRules =
     ''SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", GROUP="dialout", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1"''
     + "\n"

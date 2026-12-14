@@ -144,8 +144,7 @@ Composable role modules assigned per host in `flake-modules/hosts.nix`:
 modules/
 ├── core/         # System baseline (boot, users, network, services, packages, automation)
 ├── desktop/      # Desktop stack: common/, niri/ and sddm/
-├── embedded/     # ESP32 tooling
-├── hardware/     # GPU drivers (intel), thermal, disk layouts
+├── hardware/     # GPU drivers (intel), thermal, disk layouts, ESP32 probe access
 ├── home/         # the shared Home Manager entry point
 ├── homelab/      # host services: edge, AdGuard, sops, tailscale, ntfy, monitoring, watchdog
 ├── programs/     # Home Manager programs: cli/, browser/, editor/, gui/, terminal/

@@ -1,5 +1,3 @@
-# ESP32 development host: USB-serial and debug-probe access, espflash on PATH.
-{ ... }:
-{
-  imports = [ ../embedded ];
+_: {
+  imports = [ ../hardware/esp32-probes.nix ];
 }
