@@ -9,11 +9,11 @@
 # Paddock on asus (modules/homelab/paddock.nix, sam.fleet.listeners.paddock-asus):
 # Qwen4-35B-A3B with its experts pinned in RAM, 14.6 tok/s decode, one
 # sequence at a time, at the 130 W cap. Its health probe holds it unreachable
-# while it is stopped or asus is off. Kind ollama is the gateway's name for a
-# self-hosted provider with no key.
+# while it is stopped or asus is off. Kind self-hosted is the gateway's name
+# for a keyless self-hosted OpenAI-compatible provider.
 [[providers]]
 name = "asus-paddock"
-kind = "ollama"
+kind = "self-hosted"
 base_url = "http://@asus@:11540/v1"
 max_concurrency = 1
 health_url = "http://@asus@:11540/healthz"
