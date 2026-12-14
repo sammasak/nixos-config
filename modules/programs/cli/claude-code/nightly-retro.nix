@@ -22,15 +22,21 @@ let
       mkdir -p "$(dirname ${state})"
       touch ${state}
       kept=()
-      while read -r workspace label; do
-        if herdr agent get "$label" >/dev/null 2>&1 \
-          && ! herdr agent wait "$label" --until idle --until "done" --timeout 5000 >/dev/null 2>&1; then
+      while read -r workspace pane label; do
+        [ -n "$label" ] || continue
+        current=$(herdr workspace get "$workspace" 2>/dev/null | jq -r '.result.workspace.label // empty' || true)
+        if [ "$current" != "$label" ] || [[ $label != retro-* ]]; then
+          echo "nightly-retro: $workspace is no longer $label, dropped without closing"
+        elif herdr agent get "$pane" >/dev/null 2>&1 \
+          && ! herdr agent wait "$pane" --until idle --until "done" --timeout 5000 >/dev/null 2>&1; then
           echo "nightly-retro: $label ($workspace) is not idle, kept"
-          kept+=("$workspace $label")
-        elif herdr workspace close "$workspace" >/dev/null 2>&1; then
-          echo "nightly-retro: closed $label ($workspace)"
+          kept+=("$workspace $pane $label")
         else
-          echo "nightly-retro: $label ($workspace) is already gone"
+          if herdr workspace close "$workspace" >/dev/null; then
+            echo "nightly-retro: closed $label ($workspace)"
+          else
+            echo "nightly-retro: could not close $label ($workspace), dropped"
+          fi
         fi
       done <${state}
       : >${state}
@@ -39,6 +45,9 @@ let
       done
 
       label="retro-$(date +%m%d)"
+      if herdr agent get "$label" >/dev/null 2>&1; then
+        label="$label-$(date +%H%M)"
+      fi
       created=$(herdr workspace create --label "$label" --cwd ${config.home.homeDirectory} --no-focus)
       workspace=$(jq -r '.result.workspace.workspace_id' <<<"$created")
       pane=$(jq -r '.result.root_pane.pane_id' <<<"$created")
@@ -46,7 +55,7 @@ let
         echo "nightly-retro: herdr workspace create gave no pane: $created"
         exit 1
       fi
-      echo "$workspace $label" >>${state}
+      echo "$workspace $pane $label" >>${state}
       herdr pane run "$pane" "${agent}/bin/claude-nightly-retro-agent"
       herdr agent wait "$pane" --until working --until idle --until blocked --timeout 120000 >/dev/null
       herdr agent rename "$pane" "$label"
