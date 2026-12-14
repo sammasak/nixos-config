@@ -59,7 +59,6 @@ let
       (umask 077 && cat > "$dir/prompt.md")
       (($# == 0)) || printf '%s\n' "$*" > "$dir/check"
       printf 'REPO=%s\nREV=%s\nID=%s\n' "$repo" "$rev" "$id" > "$dir/spec.env"
-      printf '{"task":{"id":"%s"}}\n' "$id" > "$dir/manifest.json"
       home=${dev.stateDir}/$slot/home
       find "$home" -mindepth 1 ! -path "$home/.cache" -delete
       find "${dev.stateDir}/$slot/eval-cache" -mindepth 1 -delete
