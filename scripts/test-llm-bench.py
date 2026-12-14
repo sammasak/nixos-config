@@ -121,16 +121,23 @@ class PaddockHandler(lb.FakeHandler):
         self.server.probes.append(self.path)
         if self.server.drift and self.server.chats:
             self.server.ctx = 8192
+        if self.server.unreadable_after and self.server.chats:
+            self.send_error(503)
+            return
         super().do_GET()
 
     def do_POST(self):
         self.server.chats += 1
+        if self.server.fail_warmup and self.server.chats == 1:
+            self.send_error(500)
+            return
         super().do_POST()
 
 
 paddock = lb.FakePaddock(key="fixture-key")
 paddock.RequestHandlerClass = PaddockHandler
 paddock.probes, paddock.chats, paddock.drift = [], 0, False
+paddock.fail_warmup, paddock.unreadable_after = False, False
 threading.Thread(target=paddock.serve_forever, daemon=True).start()
 try:
     check(lb.chat_stream(paddock.base + "/v1", "mock:7b", [], [])["error"] == "HTTP 401",
@@ -160,6 +167,48 @@ try:
                           max_n=1, per_level=5, limits=mock_limits)
     check(paddock.probes == [] and gateway["route"] == "gateway" and "backend_version" not in gateway,
           "the gateway route measures through the gateway with no backend metadata probe")
+
+    def void_run(ctx=4096):
+        paddock.chats = 0
+        r = lb.capacity(paddock.base + "/v1", "fixture", "mock:7b", ctx, "direct", key="fixture-key",
+                        max_n=1, per_level=20, limits=mock_limits)
+        with tempfile.TemporaryDirectory() as tmp:
+            written = lb.load_json(lb.write(deepcopy(r), tmp))
+        return r, written
+
+    def voided(r, written, warning):
+        levels = r["capacity"]["levels"]
+        return (any(warning in w for w in r["warnings"]) and r["capacity"]["agents"] is None
+                and written["capacity"]["agents"] is None and lb.table_row(written)["agent_capacity"] is None
+                and len(levels) == 1 and levels[0]["errors"] == 0 and lb.within(levels[0], mock_limits) is True)
+
+    paddock.fail_warmup = True
+    r, written = void_run()
+    paddock.fail_warmup = False
+    check(voided(r, written, "warm-up failed: HTTP 500") and paddock.chats == 21,
+          f"a failed warm-up voids a capacity its measured level passed ({r['warnings']})")
+
+    r, written = void_run(ctx=8192)
+    check(voided(r, written, "the server loaded 4096 tokens of context, under the 8192 asked")
+          and r["settings"]["context_length_loaded"] == 4096,
+          f"a loaded context under the one asked voids a capacity its measured level passed ({r['warnings']})")
+    with tempfile.TemporaryDirectory() as tmp:
+        key_file = Path(tmp, "key")
+        key_file.write_text("fixture-key\n")
+        cli = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "pkgs", "llm-bench", "llm_bench.py"), "capacity",
+                              "--base", paddock.base + "/v1", "--host", "fixture", "--model", "mock:7b", "--ctx", "8192",
+                              "--route", "direct", "--key-file", str(key_file), "--max-agents", "1", "--out", tmp],
+                             capture_output=True, text=True, timeout=300, check=False)
+        out = cli.stdout.strip()
+        check(cli.returncode == 0 and out.endswith(".json") and lb.load_json(out)["capacity"]["agents"] is None,
+              f"llm-bench capacity exits 0 on a void and writes a null agent count ({cli.returncode}, {cli.stderr[-400:]})")
+
+    paddock.probes, paddock.unreadable_after = [], True
+    r, written = void_run()
+    paddock.unreadable_after = False
+    check(voided(r, written, "Paddock runtime metadata could not be verified after measurement")
+          and paddock.probes == ["/api/server", "/v1/models", "/api/server"],
+          f"Paddock metadata unreadable after the run voids a capacity its measured level passed ({r['warnings']})")
 finally:
     paddock.shutdown()
     paddock.server_close()
