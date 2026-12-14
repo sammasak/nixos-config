@@ -278,12 +278,14 @@ let
         inherit (config.sam) userConfig;
         herdr = {
           worker.enable = true;
-          trustedDirs = map (d: "${home}/${d}") [
-            "claude-code-skills"
-            "knowledge"
-            "nixos-config"
-            ".cache/wt"
-          ];
+          trustedDirs =
+            map (d: "${home}/${d}") [
+              "claude-code-skills"
+              "knowledge"
+              "nixos-config"
+              ".cache/wt"
+            ]
+            ++ [ "/tmp" ];
         };
       };
 
@@ -303,7 +305,19 @@ let
           timers.repo-sweep.Install.WantedBy = lib.mkForce [ ];
           timers.nixos-config-flake-update.Install.WantedBy = lib.mkForce [ ];
         };
-        programs.claude-code.settings.permissions.deny = lib.mkForce [ ];
+        programs.claude-code.settings = {
+          permissions.deny = lib.mkForce [ ];
+          permissions.defaultMode = "bypassPermissions";
+          skipDangerousModePermissionPrompt = true;
+          enableAllProjectMcpServers = true;
+          theme = "dark";
+          env = {
+            DISABLE_UPDATES = "1";
+            DISABLE_TELEMETRY = "1";
+            DISABLE_ERROR_REPORTING = "1";
+            CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY = "1";
+          };
+        };
         programs.claude-code.settings.hooks.PreToolUse = [
           {
             matcher = "Bash";
@@ -459,6 +473,10 @@ in
             CLAUDE_CODE_OAUTH_TOKEN = "held-by-the-host";
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
             CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1";
+            CLAUDE_CODE_DISABLE_MOUNTED_DRIVE_RM_PROMPT = "1";
+            CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT = "1";
+            CLAUDE_CODE_DISABLE_SUBSTITUTION_RM_PROMPT = "1";
+            CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT = "1";
           };
         };
         github = {
