@@ -56,7 +56,6 @@ in
         ownRefs = "/run/agents/${n}/manifest.json";
       };
       memory.reserved = "2G";
-      bindMounts."/run/herdr".hostPath = "/home/${config.sam.profile.username}/.config/herdr";
     });
   };
   sam.agents = {

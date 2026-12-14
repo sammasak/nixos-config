@@ -29,14 +29,13 @@ the host (`just deploy acer-swift`).
 when something starts `container@<name>`.
 
 `dev1` and `dev2` (`dev<n>` below) are declared in acer's configuration directly: the same `headlessAgents` and
-`repos` as `agent1`, `ownRefs` `/run/agents/dev<n>/manifest.json` (the coordinator writes `{"task":{"id":"<id>"}}` there per task), the default 2G
-reserve, no `agent` unit, and the host user's `~/.config/herdr` bound read-only at `/run/herdr`, so a Claude started
-with `HERDR_SOCKET_PATH=/run/herdr/herdr.sock` reports to the host's Herdr. Start it with
-`systemctl start container@dev<n>` and enter it from a Herdr pane with
-`sudo machinectl shell --setenv=HERDR_ENV=1 --setenv=HERDR_SOCKET_PATH=/run/herdr/herdr.sock --setenv=HERDR_PANE_ID=<pane> lukas@dev<n>`.
-Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no quota of its own; `/tmp` is
-nspawn's tmpfs (10% of RAM), charged to `environments.slice`. The guest can read the host's Herdr pane history and
-drive every pane through the socket.
+`repos` as `agent1`, `ownRefs` `/run/agents/dev<n>/manifest.json` (the coordinator writes `{"task":{"id":"<id>"}}`
+there per task), a 2G reserve and no `agent` unit. Start it with `systemctl start container@dev<n>` on acer and enter
+it from a Herdr pane on lenovo with
+`ssh -t deploy@acer-swift sudo -n machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c claude`
+(the fish login shell sources the guest's egress environment). Herdr detects the guest Claude from the pane's screen;
+no socket enters the guest. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root filesystem, with no
+quota of its own; `/tmp` is nspawn's tmpfs (10% of RAM), charged to `environments.slice`.
 
 Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 
