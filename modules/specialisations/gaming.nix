@@ -1,4 +1,3 @@
-# Boot entry for gaming: the desktop session with no inference, and Sunshine for Moonlight clients where the host streams.
 {
   config,
   lib,
@@ -14,7 +13,6 @@ in
 {
   imports = [ ./desktop.nix ];
 
-  # No default: a host importing the entry without choosing fails evaluation.
   options.sam.gaming.streaming = lib.mkOption {
     type = lib.types.bool;
     description = "Run Sunshine for Moonlight clients on the LAN, on the base port sam.fleet.hosts.<hostName>.sunshine states, which must then be set; without it, it must be null.";
@@ -22,17 +20,13 @@ in
 
   config = lib.mkMerge [
     {
-      # the boot menu title `grub-reboot` takes: "NixOS - gaming", not one that carries a date and version
       boot.loader.grub.configurationName = "gaming";
 
-      # mkForce: the desktop's idle lock would interrupt a game, or end a stream at a password prompt nobody can type into
       home-manager.users.${config.sam.profile.username}.services.hypridle.enable = lib.mkForce false;
 
       programs.steam.enable = true;
       programs.gamemode.enable = true;
 
-      # An evening's game outlasts the power window's poweroff. Only the timer is masked: sam.powerSchedule.poweroff
-      # also arms Wake-on-LAN, which the next scheduled wake needs after a manual poweroff.
       systemd.timers = lib.mkIf config.sam.powerSchedule.poweroff.enable {
         "${lib.head (lib.splitString "-" host)}-scheduled-shutdown".enable = lib.mkForce false;
       };
@@ -51,11 +45,8 @@ in
       services.sunshine = {
         enable = true;
         settings.port = base;
-        # nixpkgs' cached build has no CUDA, which Sunshine's NVENC path needs with KMS capture
         package = pkgs.sunshine.override { cudaSupport = true; };
-        # KMS capture: niri has no wlr-export-dmabuf, which Sunshine's wlroots capture needs
         capSysAdmin = true;
-        # without a list Sunshine also offers Low Res Desktop, which needs xrandr and does not work here
         applications.apps = [
           { name = "Desktop"; }
           {
@@ -66,10 +57,8 @@ in
           }
         ];
       };
-      # mDNS would open 5353/udp to any source; Moonlight takes the host's address instead
       services.avahi.enable = false;
 
-      # No screen, keyboard or greeter to log in at: the session Sunshine captures has to start by itself.
       services.displayManager.autoLogin = {
         enable = true;
         user = config.sam.profile.username;

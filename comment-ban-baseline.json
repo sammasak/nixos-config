@@ -176,8 +176,6 @@
   "modules/roles/homelab-server.nix": 2,
   "modules/roles/rf-lab.nix": 8,
   "modules/roles/runtime-host.nix": 11,
-  "modules/specialisations/desktop.nix": 2,
-  "modules/specialisations/gaming.nix": 11,
   "pkgs/exec-pool-push-filter/push_filter.py": 25,
   "pkgs/heavy-lock/heavy_lock.py": 3,
   "pkgs/nixos-textfile/nixos_textfile.py": 2,

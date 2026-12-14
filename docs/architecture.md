@@ -83,6 +83,10 @@ enter it from the running system with `sudo grub-reboot --boot-directory=/boot-n
 (a one-time choice: the next plain boot is the headless inference host again). The worker pool keeps running in the entry and shares the CPU with a game. Sunshine's web
 UI, which sets its password and pairs a client by PIN, is not opened: reach it with
 `ssh -L 47990:localhost:47990 asus-b460m` and `https://localhost:47990`.
+Sunshine is built with CUDA (nixpkgs' cached build has none, and its NVENC path needs it with KMS capture) and has
+`capSysAdmin` for KMS capture, since niri has no wlr-export-dmabuf for its wlroots capture. Its app list is explicit:
+without one it also offers Low Res Desktop, which needs xrandr. Avahi is off, as mDNS would open 5353/udp to any
+source; Moonlight takes the host's address instead.
 
 MSI has the same `gaming` entry without streaming (`sam.gaming.streaming = false`): the Niri session behind the
 SDDM greeter, played at the machine, with no idle lock. Enter it at the
