@@ -201,7 +201,7 @@ and names its plan rows).
 | modules/hardware/thermal.nix | 120 | thermald/thinkfan, EPP | lenovo, acer (`sam.thermal.enable`, set by the laptop role) | 3 | 6 | Awaiting the whole-unit regrade. U3 (PR 1065): its sleep-target hooks gone, no-suspend.nix asserts none comes back, and thermal.nix asserts its EPP setting only on a host with `sam.noSuspend`; an enable option imported from base; scripts/test-power-roles.py checks thinkfan, thermald and cpu-power-tuning per host. Left: on acer's desktop boot power-profiles-daemon, once something activates it over D-Bus, also writes EPP (its balanced profile writes the same value); the thinkfan curve is the thinkpad platform's, generated inline (a 5 degree step) |
 | modules/hardware/video/intel.nix | 14 | Intel VA-API | lenovo, acer, msi | 0 | 8 | Ships both media drivers regardless of generation; comment names the wrong gaming host |
 | modules/hardware/windows-dual-boot.nix | 45 | `sam.hardware.windowsDualBoot`: GRUB on the Windows ESP | msi, asus | 1 | 7 | In closing: R8 (comment 7282995720, main 7d7ef2ef): 10/8/7/7/7, overall 7; PR 1053 changed it since (PR 1022's reviewer had given 9, provisional). Gone (PR 1022): the `"/boot"` literal (A19), `useOSProber`. Gone (PR 1053): (2) its own `configurationLimit` 5, so msi and asus keep modules/core/boot.nix's 4 (R8-U16, A15); (3) on by import: an enable option the hosts set (R8-U13). Left: (1) the `mirroredBoots` mkForce, kept: PR 1053 shows upstream adds the entry itself with `device = "nodev"`, and its comment now says so (R8-U15, answered) |
-| modules/hardware/esp32-probes.nix (was modules/embedded, A11, PR 1455) | 47 | ESP32 USB-serial and probe udev | naked-pi | 0 | 8 | Comments to docs/adr/0095-esp32-probe-access.md. Left: active on import through role embedded, no enable; hand-built udev strings may overlap probe-rs-tools' rules (unverified) |
+| modules/hardware/esp32-probes.nix (was modules/embedded, A11, PR 1455) | 47 | ESP32 USB-serial and probe udev | naked-pi | 0 | 8 | Comments to docs/adr/0095-esp32-probe-access.md. Left: active on import through role embedded, no enable; hand-built udev strings overlap probe-rs-tools 0.32.0's 69-probe-rs.rules on 0403:6010/6011/6014 and 303a:1001 (checked 14 Dec): those set plugdev and uaccess on any subsystem, the later extraRules set dialout 0660, so access works and the overlap is redundant, not conflicting |
 
 ### modules/homelab (services)
 
@@ -889,7 +889,7 @@ Every tracked path under modules/, hosts/, flake-modules/, lib/ and flake.nix is
 opened, or only in part, is listed below.
 
 - Read in full by a reviewer: every .nix file under modules/core, modules/roles, modules/specialisations,
-  modules/themes, modules/hardware, modules/embedded, modules/workers, modules/rf-lab (except craft-fixtures.py),
+  modules/themes, modules/hardware, modules/embedded, modules/workers, modules/rf-lab,
   every modules/homelab service module with its .py and blueprint companions, the monitoring .nix modules except
   modules/homelab/monitoring/rules/shipping.nix, every modules/programs and modules/desktop .nix file except the three below, all six host
   directories, flake.nix, 33 of the 35 flake-modules files, and lib/ (app-manifest's .nix files).
