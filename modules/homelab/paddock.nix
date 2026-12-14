@@ -11,19 +11,16 @@
 let
   cfg = config.homelab.paddock;
   arms = import ./paddock-arms.nix;
-  served =
-    if cfg.experiment == null then
-      {
-        name = "stable";
-        inherit (cfg)
-          model
-          modelSource
-          sha256
-          contextLength
-          ;
-      }
-    else
-      cfg.experiment;
+  stable = {
+    name = "stable";
+    inherit (cfg)
+      model
+      modelSource
+      sha256
+      contextLength
+      ;
+  };
+  served = if cfg.experiment == null then stable else cfg.experiment;
   servedStem = arms.stem served;
   listener = config.sam.fleet.listeners.paddock-asus;
   host = config.networking.hostName;
@@ -43,16 +40,11 @@ let
       );
   models = shards served.model;
   sources = if served.modelSource == null then map (_: "") models else shards served.modelSource;
-  # Runs as root (the + prefix): a hardlink, never a copy, so a source on another filesystem fails here instead
-  # of filling the disk; a hand-started user unit of the same name holds the GPU and 20 GiB, so it is stopped first.
+  # paddock-verify runs it as root: a hardlink, never a copy, so a source on another filesystem fails here instead
+  # of filling the disk; each shard's sha256 is read once per verify run, never on a Paddock restart.
   stage = pkgs.writeShellScript "paddock-stage" ''
     set -eu
-    PATH=${
-      lib.makeBinPath [
-        pkgs.coreutils
-        config.systemd.package
-      ]
-    }
+    PATH=${lib.makeBinPath [ pkgs.coreutils ]}
     verify() {
       got=$(sha256sum "$1" | cut -d' ' -f1)
       if [ "$got" != "$2" ]; then
@@ -82,10 +74,6 @@ let
         stage ${lib.escapeShellArg model} ${lib.escapeShellArg (lib.elemAt sources i)} ${lib.escapeShellArg (lib.elemAt served.sha256 i)}
       '') models
     )}
-    if systemctl --user --machine=${username}@ is-active --quiet paddock-serve.service 2>/dev/null; then
-      echo "paddock: stopping ${username}'s user unit paddock-serve, which holds the GPU"
-      systemctl --user --machine=${username}@ stop paddock-serve.service
-    fi
   '';
   settings = (pkgs.formats.toml { }).generate "paddock.toml" {
     host = config.sam.fleet.hosts.${host}.address;
@@ -171,88 +159,105 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    systemd.tmpfiles.rules = [ "d ${dirOf served.model} 0755 root root -" ];
+    systemd = {
+      tmpfiles.rules = [ "d ${dirOf served.model} 0755 root root -" ];
+      services = {
+        paddock-verify = {
+          description = "Stage Paddock's GGUF shards and verify their sha256 once, before Paddock starts";
+          before = [ "paddock.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = stage;
+            TimeoutStartSec = "15min";
+          };
+        };
 
-    systemd.services.paddock = {
-      description = "Paddock: a MoE model on the GPU, experts pinned in RAM, for acer's gateway";
-      wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [
-        "network-online.target"
-        "nvidia-persistenced.service"
-        "nvidia-power-limit.service"
-      ];
-      # stopped (SIGTERM drains the request in flight) before the poweroff starts, not raced by it
-      conflicts = [ shutdown ];
-      before = [ shutdown ];
-      # retries a GPU busy up to ~6 min, then stays failed; experiments take the card per docs/adr/0092-paddock-gpu-owner.md
-      unitConfig = {
-        StartLimitIntervalSec = 600;
-        StartLimitBurst = 5;
-      };
-      environment = {
-        # cudarc dlopens libcuda.so by name; on NixOS only this directory has it
-        LD_LIBRARY_PATH = "/run/opengl-driver/lib";
-        RUST_LOG = "info";
-        PADDOCK_DATA = "/var/lib/paddock";
-        XDG_RUNTIME_DIR = "/run/paddock";
-      };
-      serviceConfig = {
-        ExecStartPre = "+${stage}";
-        ExecStart = "${lib.getExe pkgs.paddockRunner} --config ${settings} --kernel-pack ${pkgs.paddockCudaSm86}/lib/paddock/pd-cuda-sm86.so";
-        Restart = "on-failure";
-        RestartSec = 90;
-        # load 20 s, warm-up 2.3 s on asus
-        TimeoutStartSec = "5min";
-        TimeoutStopSec = "60s";
-        DynamicUser = true;
-        StateDirectory = "paddock";
-        RuntimeDirectory = "paddock";
-        WorkingDirectory = "/var/lib/paddock";
-        # 19.8 GiB experts and up to 2.5 GiB K/V page-locked, then reclaimable GGUF page cache; asus's RAM assertion budgets the rest
-        MemoryMax = "26G";
-        MemorySwapMax = 0;
-        OOMScoreAdjust = 500;
-        CPUQuota = "800%";
-        # the sandbox nixpkgs gives a CUDA service, which runs CUDA on this host
-        CapabilityBoundingSet = [ "" ];
-        DeviceAllow = [
-          "char-nvidiactl"
-          "char-nvidia-caps"
-          "char-nvidia-frontend"
-          "char-nvidia-uvm"
-        ];
-        DevicePolicy = "closed";
-        LockPersonality = true;
-        NoNewPrivileges = true;
-        PrivateDevices = false;
-        PrivateTmp = true;
-        PrivateUsers = true;
-        ProcSubset = "all";
-        ProtectClock = true;
-        ProtectControlGroups = true;
-        ProtectHome = true;
-        ProtectHostname = true;
-        ProtectKernelLogs = true;
-        ProtectKernelModules = true;
-        ProtectKernelTunables = true;
-        ProtectProc = "invisible";
-        ProtectSystem = "strict";
-        RemoveIPC = true;
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        RestrictAddressFamilies = [
-          "AF_INET"
-          "AF_INET6"
-          "AF_UNIX"
-        ];
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [
-          "@system-service @resources"
-          "~@privileged"
-        ];
-        UMask = "0077";
+        paddock = {
+          description = "Paddock: a MoE model on the GPU, experts pinned in RAM, for acer's gateway";
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "network-online.target" ];
+          requires = [ "paddock-verify.service" ];
+          after = [
+            "paddock-verify.service"
+            "network-online.target"
+            "nvidia-persistenced.service"
+            "nvidia-power-limit.service"
+          ];
+          # stopped (SIGTERM drains the request in flight) before the poweroff starts, not raced by it
+          conflicts = [ shutdown ];
+          before = [ shutdown ];
+          # retries a GPU busy up to ~6 min, then stays failed; experiments take the card per docs/adr/0092-paddock-gpu-owner.md
+          unitConfig = {
+            StartLimitIntervalSec = 600;
+            StartLimitBurst = 5;
+          };
+          environment = {
+            # cudarc dlopens libcuda.so by name; on NixOS only this directory has it
+            LD_LIBRARY_PATH = "/run/opengl-driver/lib";
+            RUST_LOG = "info";
+            PADDOCK_DATA = "/var/lib/paddock";
+            XDG_RUNTIME_DIR = "/run/paddock";
+          };
+          serviceConfig = {
+            ExecStartPre = "+-${config.systemd.package}/bin/systemctl --user --machine=${username}@ stop paddock-serve.service";
+            ExecStart = "${lib.getExe pkgs.paddockRunner} --config ${settings} --kernel-pack ${pkgs.paddockCudaSm86}/lib/paddock/pd-cuda-sm86.so";
+            Restart = "on-failure";
+            RestartSec = 90;
+            # load 20 s, warm-up 2.3 s on asus
+            TimeoutStartSec = "5min";
+            TimeoutStopSec = "60s";
+            DynamicUser = true;
+            StateDirectory = "paddock";
+            RuntimeDirectory = "paddock";
+            WorkingDirectory = "/var/lib/paddock";
+            # 19.8 GiB experts and up to 2.5 GiB K/V page-locked, then reclaimable GGUF page cache; asus's RAM assertion budgets the rest
+            MemoryMax = "26G";
+            MemorySwapMax = 0;
+            OOMScoreAdjust = 500;
+            CPUQuota = "800%";
+            # the sandbox nixpkgs gives a CUDA service, which runs CUDA on this host
+            CapabilityBoundingSet = [ "" ];
+            DeviceAllow = [
+              "char-nvidiactl"
+              "char-nvidia-caps"
+              "char-nvidia-frontend"
+              "char-nvidia-uvm"
+            ];
+            DevicePolicy = "closed";
+            LockPersonality = true;
+            NoNewPrivileges = true;
+            PrivateDevices = false;
+            PrivateTmp = true;
+            PrivateUsers = true;
+            ProcSubset = "all";
+            ProtectClock = true;
+            ProtectControlGroups = true;
+            ProtectHome = true;
+            ProtectHostname = true;
+            ProtectKernelLogs = true;
+            ProtectKernelModules = true;
+            ProtectKernelTunables = true;
+            ProtectProc = "invisible";
+            ProtectSystem = "strict";
+            RemoveIPC = true;
+            RestrictNamespaces = true;
+            RestrictRealtime = true;
+            RestrictSUIDSGID = true;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_UNIX"
+            ];
+            SystemCallArchitectures = "native";
+            SystemCallFilter = [
+              "@system-service @resources"
+              "~@privileged"
+            ];
+            UMask = "0077";
+          };
+        };
+
       };
     };
 

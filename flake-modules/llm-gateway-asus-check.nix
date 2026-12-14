@@ -113,7 +113,10 @@ let
       "context_window [] is not"
       "its model ids [] are not"
     ];
-    gateway-other-model = serving (gatewayEdit "id = \"Qwen4" "id = \"Other") [ "its model ids" ];
+    gateway-other-model =
+      serving
+        (gatewayEdit "id = \"${(import ../modules/homelab/paddock-arms.nix).served.stem}" "id = \"Other")
+        [ "its model ids" ];
     asus-other-stem = serving (real // { stem = "Other-35B"; }) [ "its model ids" ];
     gateway-float-batch = serving (gatewayEdit "max_concurrency = 1" "max_concurrency = 1.0") [
       "max_concurrency [1.0] is not"
