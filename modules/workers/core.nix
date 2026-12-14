@@ -283,7 +283,12 @@ let
         description = "At most 11 of [a-z0-9-], starting with a letter: the veth is ve-<name>.";
       };
       headlessAgents = mkOption {
-        type = types.listOf (types.enum [ "claude" ]);
+        type = types.listOf (
+          types.enum [
+            "claude"
+            "pi"
+          ]
+        );
         default = [ ];
         description = "Agents started in the instance: each gets its egress route.";
       };

@@ -9,6 +9,10 @@ let
     "dev1"
     "dev2"
   ];
+  pis = [
+    "pi1"
+    "pi2"
+  ];
 in
 {
   imports = [
@@ -49,11 +53,17 @@ in
   services.devEnvironments = {
     prefix = "acer";
     pool.memory = "9G";
-    instances = lib.genAttrs devs (_: {
-      headlessAgents = [ "claude" ];
-      egress.github = { inherit (config.sam.agents) repos; };
-      memory.reserved = "2G";
-    });
+    instances =
+      lib.genAttrs devs (_: {
+        headlessAgents = [ "claude" ];
+        egress.github = { inherit (config.sam.agents) repos; };
+        memory.reserved = "2G";
+      })
+      // lib.genAttrs pis (_: {
+        headlessAgents = [ "pi" ];
+        egress.github = { inherit (config.sam.agents) repos; };
+        memory.reserved = "512M";
+      });
   };
   sam.agents = {
     enable = true;
@@ -75,7 +85,7 @@ in
   security.polkit.extraConfig = ''
     polkit.addRule(function(action, subject) {
       if (action.id == "org.freedesktop.machine1.shell" && subject.user == "lukas"
-          && ${builtins.toJSON devs}.indexOf(action.lookup("machine")) >= 0
+          && ${builtins.toJSON (devs ++ pis)}.indexOf(action.lookup("machine")) >= 0
           && action.lookup("user") == "lukas") {
         return polkit.Result.YES;
       }
