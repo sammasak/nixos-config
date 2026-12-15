@@ -262,7 +262,7 @@ check-commit SHA +NAMES:
 # ── Metrics ───────────────────────────────────────────────────────────
 
 # One evaluation run in a transient user unit under a 7G memory cap, no swap.
-capped := "systemd-run --user --wait --collect --pipe -q " + memcap + " --working-directory=" + quote(justfile_directory())
+capped := "systemd-run --user --wait --collect --pipe -q " + memcap + " --working-directory=" + quote(justfile_directory()) + " --setenv=HOME=" + quote(env_var("HOME")) + " --setenv=XDG_CACHE_HOME=" + quote(env_var_or_default("XDG_CACHE_HOME", env_var("HOME") + "/.cache"))
 
 # Each check a passing gate deferred to its owning host on HEAD (a full sha), and whether that owner has a built,
 # present or expected-fail record for the check's derivation; exits 1 while one waits, 2 when the records cannot say.
@@ -319,7 +319,7 @@ heavy-busy:
 # Run this after a refactor that is meant to change nothing. Deliberately NOT part
 # of `check` or `verify`: a change that legitimately moves the derivation should
 # not fail the build gates. Runs under `capped`: needs a user systemd manager and
-# does not inherit the caller's environment (no SSH agent, no NIX_CONFIG). The tree
+# does not inherit the caller's environment beyond HOME and XDG_CACHE_HOME (no SSH agent, no NIX_CONFIG). The tree
 # side sees tracked files incl. uncommitted edits, not untracked ones. Non-zero if
 # any host toplevel or deploy node moved, was added or was removed, or any deploy
 # setting outside nodes moved.
