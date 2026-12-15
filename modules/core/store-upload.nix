@@ -18,7 +18,7 @@ let
   keepDays = 14;
   capBytes = 300 * 1024 * 1024 * 1024;
   cache = config.sam.storeCache.enable;
-  sleeps = (hosts.${host} or { sleeps = false; }).sleeps;
+  inherit (hosts.${host} or { sleeps = false; }) sleeps;
   uploader = cache && sleeps;
   receiving = cache && host == receiver;
   # the sleeping hosts that serve a store cache; the receiver trusts their cache keys for the pulls alone
