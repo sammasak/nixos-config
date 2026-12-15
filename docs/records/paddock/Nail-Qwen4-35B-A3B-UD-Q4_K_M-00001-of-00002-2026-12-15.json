@@ -1,0 +1,257 @@
+[
+  {
+    "schema": "paddock-perf/1",
+    "at": "2026-12-15T08:12:45+00:00",
+    "host": "asus-b460m",
+    "git_sha": "76415de1d108e6c2c069801b3e7cb108694c25cb",
+    "runner": {
+      "version": "0.1.23",
+      "commit": "",
+      "pid": 11529
+    },
+    "model": "Nail-Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002",
+    "ctx": 131072,
+    "max_batch": 1,
+    "endpoint": "http://192.168.10.113:11540",
+    "settings": {
+      "runs": 3,
+      "prompt_tokens_target": 512,
+      "decode_tokens": 64
+    },
+    "prompt_tokens": 658,
+    "cached_tokens": 0,
+    "completion_tokens": 64,
+    "metrics": {
+      "ttft_s": {
+        "value": 3.9637,
+        "source": "client_measured",
+        "n": 3
+      },
+      "server_ttft_s": {
+        "value": 3.9676,
+        "source": "server_reported",
+        "n": 3
+      },
+      "prefill_tok_s": {
+        "value": 165.8444,
+        "source": "server_reported",
+        "n": 3
+      },
+      "decode_tok_s": {
+        "value": 13.1858,
+        "source": "client_measured",
+        "n": 3
+      },
+      "server_decode_tok_s": {
+        "value": 13.3947,
+        "source": "server_reported",
+        "n": 3
+      },
+      "peak_vram_mib": {
+        "value": 6768,
+        "source": "nvidia_smi_sampled_0.5s"
+      },
+      "host_rss_mib": {
+        "value": 26064,
+        "source": "proc_vmrss_sampled_0.5s"
+      },
+      "mem_available_mib": {
+        "value": 6001,
+        "source": "proc_meminfo_sampled_0.5s"
+      }
+    },
+    "turns": [
+      {
+        "prompt_tokens": 660,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.9829027539999515,
+        "decode_s": 4.7837534390000656
+      },
+      {
+        "prompt_tokens": 654,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.9576646089999485,
+        "decode_s": 4.777875114000381
+      },
+      {
+        "prompt_tokens": 658,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.9637487659992985,
+        "decode_s": 4.773726049000288
+      }
+    ]
+  },
+  {
+    "schema": "paddock-perf/1",
+    "at": "2026-12-15T08:13:11+00:00",
+    "host": "asus-b460m",
+    "git_sha": "76415de1d108e6c2c069801b3e7cb108694c25cb",
+    "runner": {
+      "version": "0.1.23",
+      "commit": "",
+      "pid": 11529
+    },
+    "model": "Nail-Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002",
+    "ctx": 131072,
+    "max_batch": 1,
+    "endpoint": "http://192.168.10.113:11540",
+    "settings": {
+      "runs": 3,
+      "prompt_tokens_target": 512,
+      "decode_tokens": 64
+    },
+    "prompt_tokens": 659,
+    "cached_tokens": 0,
+    "completion_tokens": 64,
+    "metrics": {
+      "ttft_s": {
+        "value": 3.9579,
+        "source": "client_measured",
+        "n": 3
+      },
+      "server_ttft_s": {
+        "value": 3.9651,
+        "source": "server_reported",
+        "n": 3
+      },
+      "prefill_tok_s": {
+        "value": 166.202,
+        "source": "server_reported",
+        "n": 3
+      },
+      "decode_tok_s": {
+        "value": 13.2061,
+        "source": "client_measured",
+        "n": 3
+      },
+      "server_decode_tok_s": {
+        "value": 13.4106,
+        "source": "server_reported",
+        "n": 3
+      },
+      "peak_vram_mib": {
+        "value": 6768,
+        "source": "nvidia_smi_sampled_0.5s"
+      },
+      "host_rss_mib": {
+        "value": 26063,
+        "source": "proc_vmrss_sampled_0.5s"
+      },
+      "mem_available_mib": {
+        "value": 6057,
+        "source": "proc_meminfo_sampled_0.5s"
+      }
+    },
+    "turns": [
+      {
+        "prompt_tokens": 656,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.9578711900003327,
+        "decode_s": 4.7692186730000685
+      },
+      {
+        "prompt_tokens": 659,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.955922782000016,
+        "decode_s": 4.770514132999779
+      },
+      {
+        "prompt_tokens": 660,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.9829719650006155,
+        "decode_s": 4.778198940999573
+      }
+    ]
+  },
+  {
+    "schema": "paddock-perf/1",
+    "at": "2026-12-15T08:13:37+00:00",
+    "host": "asus-b460m",
+    "git_sha": "76415de1d108e6c2c069801b3e7cb108694c25cb",
+    "runner": {
+      "version": "0.1.23",
+      "commit": "",
+      "pid": 11529
+    },
+    "model": "Nail-Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002",
+    "ctx": 131072,
+    "max_batch": 1,
+    "endpoint": "http://192.168.10.113:11540",
+    "settings": {
+      "runs": 3,
+      "prompt_tokens_target": 512,
+      "decode_tokens": 64
+    },
+    "prompt_tokens": 658,
+    "cached_tokens": 0,
+    "completion_tokens": 64,
+    "metrics": {
+      "ttft_s": {
+        "value": 3.9641,
+        "source": "client_measured",
+        "n": 3
+      },
+      "server_ttft_s": {
+        "value": 3.9607,
+        "source": "server_reported",
+        "n": 3
+      },
+      "prefill_tok_s": {
+        "value": 166.1308,
+        "source": "server_reported",
+        "n": 3
+      },
+      "decode_tok_s": {
+        "value": 13.1983,
+        "source": "client_measured",
+        "n": 3
+      },
+      "server_decode_tok_s": {
+        "value": 13.4088,
+        "source": "server_reported",
+        "n": 3
+      },
+      "peak_vram_mib": {
+        "value": 6768,
+        "source": "nvidia_smi_sampled_0.5s"
+      },
+      "host_rss_mib": {
+        "value": 26057,
+        "source": "proc_vmrss_sampled_0.5s"
+      },
+      "mem_available_mib": {
+        "value": 6095,
+        "source": "proc_meminfo_sampled_0.5s"
+      }
+    },
+    "turns": [
+      {
+        "prompt_tokens": 658,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.9641098930005683,
+        "decode_s": 4.775191718999849
+      },
+      {
+        "prompt_tokens": 659,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.9750728079998225,
+        "decode_s": 4.77335365900035
+      },
+      {
+        "prompt_tokens": 656,
+        "cached_tokens": 0,
+        "completion_tokens": 64,
+        "ttft_s": 3.944631768000363,
+        "decode_s": 4.770851264999692
+      }
+    ]
+  }
+]
