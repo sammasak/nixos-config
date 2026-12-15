@@ -57,9 +57,15 @@ let
       fi
       echo "$workspace $pane $label" >>${state}
       herdr pane run "$pane" "${agent}/bin/claude-nightly-retro-agent"
-      herdr agent wait "$pane" --until working --until idle --until blocked --timeout 120000 >/dev/null
-      herdr agent rename "$pane" "$label"
-      echo "nightly-retro: $label started in $pane"
+      for _ in $(seq 60); do
+        herdr agent get "$pane" >/dev/null 2>&1 && break
+        sleep 1
+      done
+      if herdr agent get "$pane" >/dev/null 2>&1 && herdr agent rename "$pane" "$label" >/dev/null; then
+        echo "nightly-retro: $label started in $pane"
+      else
+        echo "nightly-retro: no agent registered in $pane within 60 s, left unnamed; the retro still runs"
+      fi
     '';
   };
 in
