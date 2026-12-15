@@ -127,6 +127,7 @@ let
         exit 1
       '';
       start = pkgs.writeShellScript "agent-start" ''
+        ${spec}
         exec < "${creds}/prompt.md"
         [[ -s ${creds}/check ]] || exec ${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions
         set -o pipefail

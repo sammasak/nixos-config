@@ -183,6 +183,7 @@ in {
       condition = c.config.systemd.services.agent.unitConfig.ConditionCredential or null;
       group = c.config.users.users.${s.User}.group;
       stop = if post == [ ] then "" else builtins.readFile (lib.removePrefix "+" (builtins.head post));
+      start = builtins.readFile s.ExecStart;
       bins = {
         git = "${pkgs.git}/bin/git";
         timeout = "${pkgs.coreutils}/bin/timeout";
@@ -350,6 +351,10 @@ def check_agent_stop(u):
           f"acer's agent unit has exactly one ExecStopPost entry and it runs privileged with +, so no failing entry before it skips the push ({post})")
     check(u.get("ImportCredential") == ["spec.env", "prompt.md", "check"] and u.get("condition") == "spec.env",
           f"acer's agent unit imports spec.env, prompt.md and check as credentials and runs only with spec.env ({u.get('ImportCredential')}, {u.get('condition')})")
+    start = u.get("start", "")
+    load = start.find('. "${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}/spec.env"')
+    check(-1 < start.find("set -a") < load < start.find("$MODEL"),
+          f"acer's agent-start exports spec.env from its credentials before it reads MODEL (set -a at {start.find('set -a')}, load at {load}, first $MODEL at {start.find('$MODEL')})")
 
     rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS="2")
     check(rc == 0 and pushes(log) == [PUSH_ARGS] * 3 and timed(log) == ["100"] * 3 and [e for e in log if e[0] == "sleep"] == [["sleep", "10"]] * 2

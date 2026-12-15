@@ -23,7 +23,7 @@ the host (`just deploy acer-swift`).
 | `bindMounts` | `{ }` | further host paths bound into the guest |
 
 `agent1` sets `headlessAgents = [ "claude" ]`, `egress.github.repos`,
-`memory.reserved = "1G"` and binds `/run/agents/agent1` at `/task`. Every instance has its own 65536 uids
+`memory.reserved = "1G"` and takes `spec.env`, `prompt.md` and `check` from `/run/agents/agent1` as nspawn credentials. Every instance has its own 65536 uids
 (`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
 when something starts `container@<name>`.
 
