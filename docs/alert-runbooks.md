@@ -341,7 +341,7 @@ the alert's module name it; the report says it is fixed on main, names the pull 
 ## LLMGatewayDown
 
 Fires: black-pi's Prometheus cannot scrape llm-gateway's admin port on acer (9091) for 5 minutes, or has no such
-target. Pi, Open WebUI and factum have no LLM path.
+target. Pi and factum have no LLM path.
 First: on acer, `systemctl status llm-gateway` and `journalctl -u llm-gateway --since -15m`. A unit skipped, not
 failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`).
 
