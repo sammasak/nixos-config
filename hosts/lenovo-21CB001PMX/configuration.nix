@@ -21,11 +21,13 @@
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/daily-deploy.nix
+    ../../modules/homelab/alert-finding.nix
     ./switch-safety-check.nix
   ];
 
   homelab.journalCollector.enable = true;
   homelab.shuntMetrics.enable = true;
+  homelab.alertFindings.enable = true;
 
   sam.profile = {
     username = "lukas";
