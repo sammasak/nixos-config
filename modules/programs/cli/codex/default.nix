@@ -168,51 +168,54 @@ let
   '';
 in
 {
-  home.packages = [ pkgs.codex ];
+  home = {
+    packages = [ pkgs.codex ];
 
-  home.file =
-    (mkSkillLinks ".agents/skills")
-    // (mkSkillLinks ".codex/skills")
-    // {
-      ".agents/skills/workspace-routing" = workspaceRoutingSkill;
-      ".codex/skills/workspace-routing" = workspaceRoutingSkill;
-      ".codex/config.toml".text = codexConfig;
-      ".codex/hooks.json".text = hooksConfig;
-      ".codex/AGENTS.md".text = ''
-        # Personal Codex Defaults
+    file =
+      (mkSkillLinks ".agents/skills")
+      // (mkSkillLinks ".codex/skills")
+      // {
+        ".agents/skills/workspace-routing" = workspaceRoutingSkill;
+        ".codex/skills/workspace-routing" = workspaceRoutingSkill;
+        ".codex/config.toml".text = codexConfig;
+        ".codex/hooks.json".text = hooksConfig;
+        ".codex/AGENTS.md".text = ''
+          # Personal Codex Defaults
 
-        - Treat `~/knowledge` as the active knowledge graph and route through `~/knowledge/CLAUDE.md` when a task references your projects or rooms.
-        - Prefer the shared skills in `~/.agents/skills`, then the Codex-local overlay in `~/.codex/skills` for knowledge workflows.
-        - When working inside `~/knowledge`, load the nearest room `CONTEXT.md`; use `INDEX.md` only when `CONTEXT.md` is absent.
-        - When a task names a workflow, `skills`, or `claude-code-skills`, route through `~/knowledge/CLAUDE.md` and load the owning room `CONTEXT.md`.
-        - Keep Codex and Claude aligned on bash safety: avoid force pushes, avoid encrypting SOPS payloads from `/tmp`, and follow the knowledge guardrails.
-      '';
-    };
+          - Treat `~/knowledge` as the active knowledge graph and route through `~/knowledge/CLAUDE.md` when a task references your projects or rooms.
+          - Prefer the shared skills in `~/.agents/skills`, then the Codex-local overlay in `~/.codex/skills` for knowledge workflows.
+          - When working inside `~/knowledge`, load the nearest room `CONTEXT.md`; use `INDEX.md` only when `CONTEXT.md` is absent.
+          - When a task names a workflow, `skills`, or `claude-code-skills`, route through `~/knowledge/CLAUDE.md` and load the owning room `CONTEXT.md`.
+          - Keep Codex and Claude aligned on bash safety: avoid force pushes, avoid encrypting SOPS payloads from `/tmp`, and follow the knowledge guardrails.
+        '';
+      };
 
-  home.activation.syncCodexSkills = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run ${codexSkillSync}/bin/codex-sync-skills
-  '';
+    activation.syncCodexSkills = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      run ${codexSkillSync}/bin/codex-sync-skills
+    '';
 
-  programs.bash.enable = true;
-  home.activation.cleanCodexSkills = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
-    skill_dir="$HOME/.codex/skills"
-    manifest_file="$skill_dir/.codex-generated.manifest"
-    set -e
-    mkdir -p "$skill_dir"
-    for name in ${lib.concatStringsSep " " portableSkillNames}; do
-      target="$skill_dir/$name"
-      if [ -e "$target" ]; then
-        rm -rf "$target"
-      fi
-    done
-    if [ -f "$manifest_file" ]; then
-      while IFS= read -r name; do
+    activation.cleanCodexSkills = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
+      skill_dir="$HOME/.codex/skills"
+      manifest_file="$skill_dir/.codex-generated.manifest"
+      set -e
+      mkdir -p "$skill_dir"
+      for name in ${lib.concatStringsSep " " portableSkillNames}; do
         target="$skill_dir/$name"
-        if [ -d "$target" ] && [ ! -L "$target" ]; then
+        if [ -e "$target" ]; then
           rm -rf "$target"
         fi
-      done < "$manifest_file"
-      rm -f "$manifest_file"
-    fi
-  '';
+      done
+      if [ -f "$manifest_file" ]; then
+        while IFS= read -r name; do
+          target="$skill_dir/$name"
+          if [ -d "$target" ] && [ ! -L "$target" ]; then
+            rm -rf "$target"
+          fi
+        done < "$manifest_file"
+        rm -f "$manifest_file"
+      fi
+    '';
+  };
+
+  programs.bash.enable = true;
 }

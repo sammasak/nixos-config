@@ -42,26 +42,28 @@ in
     }
 
     (lib.mkIf streaming {
-      services.sunshine = {
-        enable = true;
-        settings.port = base;
-        package = pkgs.sunshine.override { cudaSupport = true; };
-        capSysAdmin = true;
-        applications.apps = [
-          { name = "Desktop"; }
-          {
-            name = "Steam Big Picture";
-            detached = [
-              "${lib.getExe' pkgs.util-linux "setsid"} ${lib.getExe config.programs.steam.package} steam://open/bigpicture"
-            ];
-          }
-        ];
-      };
-      services.avahi.enable = false;
+      services = {
+        sunshine = {
+          enable = true;
+          settings.port = base;
+          package = pkgs.sunshine.override { cudaSupport = true; };
+          capSysAdmin = true;
+          applications.apps = [
+            { name = "Desktop"; }
+            {
+              name = "Steam Big Picture";
+              detached = [
+                "${lib.getExe' pkgs.util-linux "setsid"} ${lib.getExe config.programs.steam.package} steam://open/bigpicture"
+              ];
+            }
+          ];
+        };
+        avahi.enable = false;
 
-      services.displayManager.autoLogin = {
-        enable = true;
-        user = config.sam.profile.username;
+        displayManager.autoLogin = {
+          enable = true;
+          user = config.sam.profile.username;
+        };
       };
 
       sam.firewall.lanPorts = map (p: { inherit (p) proto port; }) fleetHost.sunshinePorts;

@@ -33,13 +33,15 @@ in
     ../../modules/homelab/scheduled-gate.nix
   ];
 
-  homelab.journalCollector.enable = true;
-  homelab.alloyOtlp.enable = true;
-  homelab.shuntMetrics.enable = true;
-  # the always-on heavy host: msi and asus are off at night
-  homelab.scheduledGate.enable = true;
-  homelab.llmGateway.asus.enable = true;
-  homelab.llmGateway.piLane.enable = true;
+  homelab = {
+    journalCollector.enable = true;
+    alloyOtlp.enable = true;
+    shuntMetrics.enable = true;
+    # the always-on heavy host: msi and asus are off at night
+    scheduledGate.enable = true;
+    llmGateway.asus.enable = true;
+    llmGateway.piLane.enable = true;
+  };
   sam.profile = {
     username = "lukas";
     hostname = "acer-swift";
