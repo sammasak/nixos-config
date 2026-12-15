@@ -14,7 +14,7 @@ let
     "oidc_client_secret"
     "secret_key"
   ];
-  file = key: "$__file{${config.sops.secrets."grafana/${key}".path}}";
+  file = key: "$__file{/run/credentials/grafana.service/${key}}";
   auth = "https://auth.${domain}/application/o";
   # every dashboard parses at evaluation (importJSON throws), and each datasource reference anywhere in it (panels,
   # targets, templating, annotations) is a provisioned uid or a template variable; Grafana would only log the rest
@@ -63,7 +63,7 @@ in
   config = lib.mkIf config.homelab.monitoring.server.enable {
     sops.secrets = lib.genAttrs (map (k: "grafana/${k}") keys) (_: {
       sopsFile = ../../../secrets/homelab/grafana.yaml;
-      owner = "grafana";
+      owner = "root";
       mode = "0400";
       restartUnits = [ "grafana.service" ];
     });
@@ -150,6 +150,7 @@ in
     systemd.services.grafana = {
       environment.GOMEMLIMIT = "320MiB";
       serviceConfig = {
+        LoadCredential = map (k: "${k}:${config.sops.secrets."grafana/${k}".path}") keys;
         # Grafana alone peaked at 354 MB
         MemoryMax = "384M";
         # DHCP: .137 can appear after the unit, and upstream's Restart=on-failure would spend its start limit at once
