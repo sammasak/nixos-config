@@ -16,9 +16,11 @@
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
 
     # Firefox add-ons (rycee's firefox-addons set) for declarative extensions.
-    nur.url = "github:nix-community/NUR";
-    nur.inputs.nixpkgs.follows = "nixpkgs";
-    nur.inputs.flake-parts.follows = "flake-parts";
+    nur = {
+      url = "github:nix-community/NUR";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+    };
 
     # Weekly prebuilt nix-index DB: powers `, cmd` (comma) without ever
     # running nix-index locally.
