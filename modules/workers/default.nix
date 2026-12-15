@@ -234,7 +234,6 @@ let
         ../core/users.nix
         ../core/packages.nix
         ../core/ssh-known-hosts.nix
-        ./nested-sandbox.nix
       ]
       ++ cfg.guestModules;
 
