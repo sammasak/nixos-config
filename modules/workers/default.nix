@@ -300,7 +300,7 @@ let
           timers.nixos-config-flake-update.Install.WantedBy = lib.mkForce [ ];
         };
         programs.claude-code.settings = {
-          permissions.deny = lib.mkForce [ ];
+          permissions.deny = lib.mkForce [ "AskUserQuestion" ];
           permissions.defaultMode = "bypassPermissions";
           skipDangerousModePermissionPrompt = true;
           enableAllProjectMcpServers = true;
