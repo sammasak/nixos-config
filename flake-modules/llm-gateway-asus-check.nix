@@ -33,6 +33,7 @@ let
     unit = acer.systemd.services.llm-gateway;
   };
   relations = import ../modules/homelab/llm-gateway-asus.nix { inherit lib; };
+  port = toString facts.paddockPort;
   failing = assertions: map (a: a.message) (lib.filter (a: !a.assertion) assertions);
   # the rendering before asus existed, byte for byte, and the same with the fragment appended: equal store paths
   execStart = text: "${lib.getExe pkgs.llmGateway} ${pkgs.writeText "llm-gateway.toml" text}";
@@ -75,13 +76,15 @@ let
     no-slots = gateway (facts // { fragment = edit "max_concurrency = 1" "max_concurrency = 0"; }) [
       "its max_concurrency a positive integer"
     ];
-    paddock-wrong-port = gateway (facts // { fragment = edit ":11540/" ":11541/"; }) [
-      "asus-paddock's base_url"
-    ];
+    paddock-wrong-port =
+      gateway (facts // { fragment = edit ":${port}/" ":${toString (facts.paddockPort + 1)}/"; })
+        [
+          "asus-paddock's base_url"
+        ];
     paddock-no-health-probe = gateway (
       facts
       // {
-        fragment = edit "health_url = \"http://${address}:11540" "# health_url = \"http://${address}:11540";
+        fragment = edit "health_url = \"http://${address}:${port}" "# health_url = \"http://${address}:${port}";
       }
     ) [ "asus-paddock's base_url" ];
     above-tier-3 = gateway (facts // { fragment = edit "tier = 3" "tier = 2"; }) [
@@ -95,7 +98,7 @@ let
     }) [ "must not require" ];
     start-probes-asus = gateway (unitWith {
       systemd.services.llm-gateway.serviceConfig.ExecStartPre =
-        "${lib.getExe pkgs.curl} --fail http://${address}:11540/healthz";
+        "${lib.getExe pkgs.curl} --fail http://${address}:${port}/healthz";
     }) [ "must not require" ];
     real-serving = serving real [ ];
     asus-batch-4 = serving (served { homelab.paddock.maxBatch = 4; }) [ "max_concurrency [1] is not" ];
