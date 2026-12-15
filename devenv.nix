@@ -792,18 +792,6 @@ let
   typedInterfacesTest = gate "typed-interfaces-test" (with pkgs; [ python3 ]) ''
     ${pkgs.python3}/bin/python scripts/test-typed-interfaces.py
   '';
-  systemChecksTest =
-    gate "system-checks-test"
-      (with pkgs; [
-        python3
-        bash
-        jq
-        coreutils
-        gnugrep
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-system-checks.py
-      '';
   deployRecipesTest =
     gate "deploy-recipes-test"
       (with pkgs; [
@@ -1294,7 +1282,6 @@ let
     seventhHostTest
     caddyEdgeTest
     typedInterfacesTest
-    systemChecksTest
     deployRecipesTest
     systemdCalendarTest
     systemdVerifyTest
@@ -1730,8 +1717,6 @@ in
       task "Shunt collector on fixture hook logs: decisions by hook and result, tokens and chars seen versus returned, hook p50/p95, last-record and success timestamps; no session id, path or excerpt in the textfile; a missing log is idle, a failed run keeps its timestamps; ruff and mypy --strict; enabled on no host" shuntMetricsTest;
     "nixos:typed-interfaces-test" =
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
-    "nixos:system-checks-test" =
-      task "just checks against stub nix/ssh: lists built or substituted, and refuses an empty list, a non-input, an unreachable host, a failed build and a still-invalid check" systemChecksTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success; prebuild builds the deploy profile on msi with the deploy lock free from the Pi's substituters, waits until the upload receiver's cache serves every output and copies nothing to the Pi, and refuses an x86 host, a Pi that does not substitute from that cache, an ungated tree, an unreachable msi, msi's poweroff within the hour, or a failed build before waiting" deployRecipesTest;
     "nixos:caddy-edge-test" =

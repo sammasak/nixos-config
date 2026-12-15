@@ -38,7 +38,7 @@ addresses are `sam.fleet`'s (Prometheus answers lenovo and acer only); `SCORECAR
    stopped is visible.
 
 Starting maximum ages: 96 h for the kinds every `nixos:qa` or a daily timer writes (a weekend with the
-power-windowed hosts off stays fresh), 336 h for `deploy` and `checks-run`, which come in bursts.
+power-windowed hosts off stays fresh), 336 h for `deploy`, which comes in bursts.
 
 States: **live**, the source writes today, the query runs and a panel shows it; **in flight**, the source is
 being built on a named branch or issue; **new**, no source yet. Only a live metric has a query: an in-flight or
