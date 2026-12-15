@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded on 15 December 2026: alert triage was deleted (#1514, Fable decision 3: 3 triages in 14 days, none changed an outcome); pages reach the owner by Alertmanager's ntfy routing alone. The rest is the decision as it was taken, kept as history.
+
 Accepted on 11 December 2026. Builds on 0093-alert-triage.md, whose verdict was only logged.
 
 ## Context
