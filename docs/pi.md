@@ -66,11 +66,11 @@ SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
 The gateway's `pi-lane` project (the Pi lane, #1209; acer's `agent<n>` slots sign with it through their `lane`
 egress, `modules/workers/agents.nix`) is
 `modules/homelab/llm-gateway-pi-lane.toml`: `priority = "batch"`,
-`tiers = [3]`, `models = ["local"]`, so the gateway, not the prompt, keeps the
-lane on tier-3 models of keyless self-hosted providers (`local`, Paddock on asus). `batch` only holds a
-project out of a daily quota's interactive reserve, and tier-3 models have no
-daily quota: it does not queue the lane behind interactive callers on a
-provider's slot. `llm-gateway.nix` asserts the three values
+`tiers = [1, 2, 3]`, `models = ["local", "auto"]`: local first, the free cloud tiers when Paddock is off.
+`agent-run` asks acer's gateway `/status` whether an `asus-paddock/` model is ready and writes `MODEL=local`, else
+`MODEL=auto`, into the slot's `spec.env`; the guest asks for `homelab/$MODEL`. `local` admits only self-hosted
+models and `auto` only the catalog's free (non-billing) ones, and no physical cloud model may be named. `batch` holds
+the lane out of a daily quota's interactive reserve (30 %), so on the cloud tiers it yields to interactive callers. `llm-gateway.nix` asserts the three values
 (`modules/homelab/llm-gateway-pi-lane.nix`, seeded by the `llm-gateway-pi-lane`
 check) and appends the project to the gateway's config only with
 `homelab.llmGateway.piLane.enable` (default off): a project without a key

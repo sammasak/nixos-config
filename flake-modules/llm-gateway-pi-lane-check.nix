@@ -35,24 +35,53 @@ let
     interactive = with' { priority = "interactive"; };
     no-priority = removeAttrs projects.pi-lane [ "priority" ];
     every-tier = removeAttrs projects.pi-lane [ "tiers" ];
-    tier-2-too = with' {
+    local-tier-only = with' { tiers = [ 3 ]; };
+    no-local-tier = with' {
       tiers = [
+        1
         2
-        3
       ];
     };
-    tier-2-only = with' { tiers = [ 2 ]; };
+    unknown-tier = with' {
+      tiers = [
+        1
+        2
+        3
+        4
+      ];
+    };
     no-tier = with' { tiers = [ ]; };
-    tier-as-string = with' { tiers = [ "3" ]; };
+    tier-as-string = with' {
+      tiers = [
+        "1"
+        "2"
+        "3"
+      ];
+    };
     every-model = removeAttrs projects.pi-lane [ "models" ];
-    auto = with' { models = [ "auto" ]; };
-    local-and-auto = with' {
+    local-only = with' { models = [ "local" ]; };
+    auto-only = with' { models = [ "auto" ]; };
+    auto-before-local = with' {
+      models = [
+        "auto"
+        "local"
+      ];
+    };
+    best-too = with' {
       models = [
         "local"
         "auto"
+        "best"
       ];
     };
-    physical-model = with' { models = [ "asus-paddock/${stem}" ]; };
+    cloud-model-pinned = with' {
+      models = [
+        "local"
+        "auto"
+        "gemini/gemini-3.6-flash"
+      ];
+    };
+    physical-local = with' { models = [ "asus-paddock/${stem}" ]; };
     models-as-string = with' { models = "local"; };
   };
 in
