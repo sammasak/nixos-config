@@ -239,6 +239,10 @@ let
         msi-ms7758 = msi;
       };
       settings = lenovo.nix.settings or null;
+      hostSettings = lib.mapAttrs (_: c: { inherit (c.nix.settings) max-jobs cores; }) {
+        acer-swift = acer;
+        msi-ms7758 = msi;
+      };
       userSlice = lenovo.systemd.slices.user.sliceConfig or null;
       nixworkSlice = lenovo.systemd.slices.system-nixwork.sliceConfig or null;
       memory = {

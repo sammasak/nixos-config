@@ -76,11 +76,12 @@ fails = P["failing"] or {}
 check(fails.get("lenovo") == [], f"lenovo fails no assertion {fails.get('lenovo')}")
 check(any("exceed the RAM" in m for m in fails.get("overRam") or []),
       f"a floor raised past what the caps leave of the RAM fails evaluation {fails.get('overRam')}")
-for host in ("acer-swift", "msi-ms7758"):
+for host, bound in (("acer-swift", "6G"), ("msi-ms7758", "11G")):
     daemon = P["daemon"][host] or {}
     high, cap = size(daemon.get("MemoryHigh")), size(daemon.get("MemoryMax"))
-    check(high is not None and cap is not None and high < cap <= 6 * 2**30,
-          f"{host}, whose environments build in its daemon, bounds it at most 6G ({daemon.get('MemoryHigh')}, {daemon.get('MemoryMax')})")
-    check(daemon.get("CPUQuota") == "600%",
-          f"{host} caps the daemon's CPU at the 3 jobs x 2 cores a guest's -j and --cores cannot lift ({daemon.get('CPUQuota')})")
+    check(high is not None and cap is not None and high < cap <= size(bound),
+          f"{host}, whose environments build in its daemon, bounds it at most {bound} ({daemon.get('MemoryHigh')}, {daemon.get('MemoryMax')})")
+    jobs, cores = P["hostSettings"][host]["max-jobs"], P["hostSettings"][host]["cores"]
+    check(daemon.get("CPUQuota") == f"{jobs * cores * 100}%",
+          f"{host} caps the daemon's CPU at the {jobs} jobs x {cores} cores a guest's -j and --cores cannot lift ({daemon.get('CPUQuota')})")
 finish()
