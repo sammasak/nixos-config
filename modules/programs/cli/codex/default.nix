@@ -166,23 +166,6 @@ let
       trace_exporter = "none"
     ''}
   '';
-
-  # /run/secrets/openai_api_key is declared by modules/core/sops.nix. The path
-  # is a literal here and in the shell inits below on purpose: this is a Home
-  # Manager module, so `config` is the HM configuration and `config.sops.secrets`
-  # — a NixOS option — is not in scope.
-  seedCodexAuth = pkgs.writeShellScript "seed-codex-auth" ''
-    set -eu
-
-    auth_file="$HOME/.codex/auth.json"
-    secret_file="/run/secrets/openai_api_key"
-
-    if [ -f "$auth_file" ] || [ ! -f "$secret_file" ]; then
-      exit 0
-    fi
-
-    cat "$secret_file" | ${pkgs.codex}/bin/codex login --with-api-key >/dev/null 2>&1 || true
-  '';
 in
 {
   home.packages = [ pkgs.codex ];
@@ -206,32 +189,11 @@ in
       '';
     };
 
-  home.activation.seedCodexAuth = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run ${seedCodexAuth}
-  '';
-
   home.activation.syncCodexSkills = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     run ${codexSkillSync}/bin/codex-sync-skills
   '';
 
   programs.bash.enable = true;
-  programs.bash.initExtra = lib.mkAfter ''
-    if [ -f /run/secrets/openai_api_key ]; then
-      export OPENAI_API_KEY="$(cat /run/secrets/openai_api_key)"
-    elif [ -f "$HOME/.env" ] && grep -q '^OPENAI_API_KEY=' "$HOME/.env" 2>/dev/null; then
-      export OPENAI_API_KEY="$(grep '^OPENAI_API_KEY=' "$HOME/.env" | cut -d= -f2-)"
-    fi
-  '';
-
-  programs.fish.interactiveShellInit = lib.mkAfter ''
-    if test -f /run/secrets/openai_api_key
-      set -gx OPENAI_API_KEY (cat /run/secrets/openai_api_key)
-    else if test -f "$HOME/.env"
-      and grep -q '^OPENAI_API_KEY=' "$HOME/.env" 2>/dev/null
-      set -gx OPENAI_API_KEY (grep '^OPENAI_API_KEY=' "$HOME/.env" | cut -d= -f2-)
-    end
-  '';
-
   home.activation.cleanCodexSkills = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
     skill_dir="$HOME/.codex/skills"
     manifest_file="$skill_dir/.codex-generated.manifest"
