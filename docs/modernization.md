@@ -485,7 +485,7 @@ The top level and most folders stay. Moves, each its own PR (section 6):
 ## 4. Flake
 
 - Inputs (20 in flake.nix, 41 nodes in flake.lock). None is unused: every input has a reader (import-tree in
-  flake.nix itself). disko is effectively inert: in fleetModules on all six hosts, but the only two layouts set
+  flake.nix itself). disko is effectively inert: in fleetModules on all five hosts, but the only two layouts set
   `disko.enableConfig = false` (modules/hardware/disko-single-ext4.nix).
 - Duplicated by design: paddock (its flake, own nixpkgs for CUDA 13) and paddock-serve (source only, the runner's src)
   are one repo at two refs (flake.nix:48-49). The lock's second nixpkgs (`nixpkgs_2`) and `rust-overlay_2` are
@@ -624,7 +624,7 @@ CAREFUL PRs name their extra check; that check runs on the deployed host, not on
 | WD-3 | done (PR 1133): regrade: "2min" and "5min" read from one `let` in hang-watchdog.nix; the rendered description is unchanged | modules/core/hang-watchdog.nix | none | |
 | WD-4 | done (PR 1133): the regrade's hang-watchdog.nix score, 9, in its inventory row | docs/modernization.md | none | |
 | R8-U7 | R8 (U7, U8, U9): the cliTools options beside factum.nix and nix-audit.nix as `mkEnableOption`, the pin rows dropped, one probe check of which hosts get the tools; with D3 | modules/programs/cli/cli-tools, modules/programs/cli/factum.nix, modules/programs/cli/nix-audit.nix | none for the options; D3's reorder | D3 (owns it), D24 |
-| R8-U10 | done (PR 1053): R8 (U10, U11, U12, U14), the rest of A18: one set of Pi defaults in pi-sd-image.nix as mkDefault (`max-free`, journald, cores and `generic-extlinux-compatible.configurationLimit`, so black-pi stops keeping 20 extlinux generations on its card), `cut` by store path, `hardware.enableRedistributableFirmware` instead of the not-detected import, a probe check for both Pis | modules/hardware/pi-sd-image.nix, hosts/black-pi/configuration.nix, hosts/naked-pi/configuration.nix, a scripts/ test | black-pi (extlinux limit 20 to the default, activation script), naked-pi | A12, C6, R8-U17, other Pi movers |
+| R8-U10 | done (PR 1053): R8 (U10, U11, U12, U14), the rest of A18: one set of Pi defaults in pi-sd-image.nix as mkDefault (`max-free`, journald, cores and `generic-extlinux-compatible.configurationLimit`, so black-pi stops keeping 20 extlinux generations on its card), `cut` by store path, `hardware.enableRedistributableFirmware` instead of the not-detected import, a probe check for both Pis | modules/hardware/pi-sd-image.nix, hosts/black-pi/configuration.nix, naked-pi's configuration.nix (retired), a scripts/ test | black-pi (extlinux limit 20 to the default, activation script), naked-pi | A12, C6, R8-U17, other Pi movers |
 | R8-U13 | done (PR 1053: `sam.hardware.piSdImage.enable` and `sam.hardware.windowsDualBoot.enable`): R8 (U13): enable options for pi-sd-image and windows-dual-boot, set by the hosts; a change of the hardware convention | both modules, the black-pi, naked-pi, msi and asus host files, modules/roles/rf-lab.nix, modules/hardware/test-windows-dual-boot.py, docs/new-host.md | none expected, parity decides | A15, R8-U10, R8-U15, AS7 |
 | R8-U15 | answered, kept (PR 1053): upstream adds the `mirroredBoots` entry itself with `device = "nodev"`, so the mkForce stays and its comment says why. R8 (U15): drop `device = "nodev"` and the `mirroredBoots` mkForce; set `mirroredBoots` plainly | modules/hardware/windows-dual-boot.nix | msi, asus possibly; parity decides, modules/hardware/test-windows-dual-boot.py stays green | A15, AS7, R8-U13 |
 | R8-U17 | done (PR 1053): R8 (U17, U18, U19): black-pi's ticket and history comments and the :29 fragment cut; `nix.settings` merged | hosts/black-pi/configuration.nix | none | R8-U10, C6 |
@@ -890,8 +890,8 @@ opened, or only in part, is listed below.
 - Read in full by a reviewer: every .nix file under modules/core, modules/roles, modules/specialisations,
   modules/themes, modules/hardware, modules/embedded, modules/workers, modules/rf-lab,
   every modules/homelab service module with its .py and blueprint companions, the monitoring .nix modules except
-  modules/homelab/monitoring/rules/shipping.nix, every modules/programs and modules/desktop .nix file except the three below, all six host
-  directories, flake.nix, 33 of the 35 flake-modules files, and lib/ (app-manifest's .nix files).
+  modules/homelab/monitoring/rules/shipping.nix, every modules/programs and modules/desktop .nix file except the three below, every host
+  directory (six at `411f422c`), flake.nix, 33 of the 35 flake-modules files, and lib/ (app-manifest's .nix files).
 - Read in part or by grep only: modules/homelab/monitoring/rules/shipping.nix (first 60 lines),
   modules/homelab/monitoring/alloy-otlp.alloy (first 40), the rule YAML, the promtool tests and the 14 dashboards
   (line counts and greps; graded as data folders), modules/homelab/llm-gateway.toml (section headers),
@@ -906,4 +906,4 @@ opened, or only in part, is listed below.
 - Evaluated by this session: the six toplevel drvPaths at `411f422c`, one at a time (section 5). Nothing was built.
 - Read by the tracker update at `61348304` (nothing evaluated or built): the #295 comments R11, R12 and the fleet.nix
   review; the bodies and file lists of the PRs merged since `3c9d0220`; `wc -l` of every changed row's files and of every single-path row; the host
-  measure, counted by a parser over the six host files that follows the definition in "Host measures".
+  measure, counted by a parser over the host files (six at `411f422c`) that follows the definition in "Host measures".

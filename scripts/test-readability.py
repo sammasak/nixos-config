@@ -50,7 +50,7 @@ def poor_leaves(leaves):
 
 table = (ROOT / "flake-modules/hosts.nix").read_text()
 hosts = set(re.findall(r"^    ([a-z0-9-]+) = \{", table, re.M))
-check(len(hosts) >= 6 and "lenovo" in hosts, f"hosts.nix entries are read ({sorted(hosts)})")
+check(len(hosts) >= 5 and "lenovo" in hosts, f"hosts.nix entries are read ({sorted(hosts)})")
 n = len(hosts)
 
 check(wrong_counts("a six-host fleet; all six hosts", 6) == [], "seeded: a matching count passes")

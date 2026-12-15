@@ -26,7 +26,6 @@ EXPECTED = {
     "msi-ms7758": (["msi-ms7758", "msi", "192.168.10.235"], "SHA256:JebDBAzSWRc/WHY8wQG7jVcidYFp4eFKyjuTzXl5Jwc"),
     "asus-b460m": (["asus-b460m", "192.168.10.113"], "SHA256:SsemYL0zG8kEdMlejNVgNsVsI+DF/PVHs3olZqR8S84"),
     "black-pi": (["black-pi", "192.168.10.137", "192.168.10.136"], "SHA256:i78xzl+ImmEgGFp0QehlBaa3zuFgkpk2nU5ALIHZMjY"),
-    "naked-pi": (["naked-pi", "192.168.10.127", "192.168.10.138", "192.168.10.180"], "SHA256:auOEtU3d4yfB4U6iB7WIt0gSCLwK7hCDPorJAwVs0sY"),
 }
 # every fleet host decrypts its sops secrets with its ssh host key: the key's age form must be that host's recipient
 SOPS_RECIPIENTS = {
@@ -35,7 +34,6 @@ SOPS_RECIPIENTS = {
     "msi-ms7758": "age1g0k9vwsduy0sclensm38ksxgj5pkjds4r4su5dqufee6lxtl0gzsmvcx4r",
     "asus-b460m": "age1ye0ma9wl5nt33u73744jv7qsqtelw70tsxlm8wkgaelm7crpsf7sxh2ksl",
     "black-pi": "age16l5rqqh0xv9r6rcuyyz2s9ca5ex25azg9dp4z460zh2r3eqwd3ps9yx7tn",
-    "naked-pi": "age1kdjqlt6s6fklcdjm2y9dggyvc9nmpcglsu3gduzudcl85ur8jdwqz26wer",
 }
 # files encrypted ahead of the module that will declare them: the host that will, and what lands it
 AWAITING: dict[str, tuple[str, str]] = {}

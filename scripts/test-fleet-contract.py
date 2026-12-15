@@ -112,7 +112,7 @@ check([(p, l) for p, _, l, _ in seeded] == [("docs/x.md", lit)],
       f"seeded: a runbook naming {lit} is found, a dated record is not ({seeded})")
 
 F = P["failing"]
-check(len(F["hosts"]) >= 6 and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
+check(len(F["hosts"]) == len(P["deployNodes"]) and all(m == [] for m in F["hosts"].values()), f"every host passes its assertions ({F['hosts']})")
 check(any("modules/homelab/edge.nix serves" in m and "but sam.fleet.sites is" in m for m in F["siteUnlisted"]),
       f"seeded: sam.fleet.sites without herman on acer fails edge.nix ({F['siteUnlisted']})")
 check(any("probeExceptions names ntfy, which sam.fleet.sites does not list" in m for m in F["probeExceptionUnlisted"]),
@@ -132,7 +132,7 @@ INPUT_ACCEPT = re.compile(r"(-j|-g|--jump|--goto)(\s+|=)?(nixos-fw-accept|ACCEPT
 LOOPBACK = re.compile(r"(^|\s)(-i|--in-interface)\s+lo(\s|$)")
 FORWARD = re.compile(r"-[AI] +(FORWARD|nixos-filter-forward)( |$)|-t +(nat|mangle|raw)( |$)")
 mine = lambda host: [p for p in PUB if p["host"] in (None, host)]
-check(len(FW) >= 6 and all(fw["enable"] and fw["backend"] == "iptables" for fw in FW.values()),
+check(len(FW) == len(P["deployNodes"]) and all(fw["enable"] and fw["backend"] == "iptables" for fw in FW.values()),
       f"every host runs the iptables firewall, the backend these checks read ({ {h: fw['backend'] for h, fw in FW.items()} })")
 check(all(p["why"].strip() for p in PUB) and "loki" in L and L["loki"]["from"] == sorted(h for h in ADDR if h != "black-pi"),
       f"every public entry gives its reason, and Loki's callers are every other fleet host ({L.get('loki')})")
@@ -221,8 +221,8 @@ check(N["options"] == ["enable"] and N["baseUrl"] == f"https://ntfy.{N['domain']
       f"homelab.ntfy declares only enable, no removed-option shim, and lenovo's base-url is the edge site's ({N})")
 check(any("sam.fleet.listeners.loki is served here" in m and "loopback" in m for m in F["lokiLoopback"]),
       f"seeded: black-pi's Loki on loopback fails ({F['lokiLoopback']})")
-check(any("naked-pi has no sam.fleet listener node-exporter-naked-pi" in m for m in F["exporterOffFleet"]),
-      f"seeded: node-exporter on naked-pi, which is not a fleet host, fails with node-exporter.nix's message, not an "
+check(any("off-fleet has no sam.fleet listener node-exporter-off-fleet" in m for m in F["exporterOffFleet"]),
+      f"seeded: node-exporter on off-fleet, which is not a fleet host, fails with node-exporter.nix's message, not an "
       f"attribute error ({F['exporterOffFleet']})")
 # scripts/deferred-checks.py reads the fleet's host names from fleet.nix's text, not by evaluating it: the same names
 spec = importlib.util.spec_from_file_location("deferred_checks", ROOT / "scripts" / "deferred-checks.py")
@@ -231,8 +231,8 @@ spec.loader.exec_module(deferred_checks)
 check(deferred_checks.fleet_hosts(ROOT) == set(P["addresses"]),
       f"deferred-checks.py's text parse of fleet.nix names the hosts sam.fleet.hosts evaluates to "
       f"({sorted(deferred_checks.fleet_hosts(ROOT))} vs {sorted(P['addresses'])})")
-check(any("naked-pi has no address in sam.fleet.hosts" in m for m in F["collectorOffFleet"]),
-      f"seeded: a collector on naked-pi, which has no fleet address, fails ({F['collectorOffFleet']})")
+check(any("off-fleet has no address in sam.fleet.hosts" in m for m in F["collectorOffFleet"]),
+      f"seeded: a collector on off-fleet, which has no fleet address, fails ({F['collectorOffFleet']})")
 
 runtime = ["acer-swift", "asus-b460m", "msi-ms7758"]
 check(P["windowed"] and set(P["windowed"]) <= set(P["deployNodes"]),
