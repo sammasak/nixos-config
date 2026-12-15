@@ -129,7 +129,6 @@
   "modules/homelab/native-otel-relay.nix": 6,
   "modules/homelab/nav-metrics.nix": 17,
   "modules/homelab/ntfy.nix": 5,
-  "modules/homelab/open-webui.nix": 23,
   "modules/homelab/paddock.nix": 15,
   "modules/homelab/postgresql.nix": 7,
   "modules/homelab/scheduled-gate.nix": 12,
@@ -257,6 +256,5 @@
   "tests/fixtures/rf-lab/craft-fixtures.py": 3,
   "tests/post-deploy-check-vm.nix": 6,
   "tests/rf-hwsim-dataplane.nix": 6,
-  "tests/runtime-host-role-vm.nix": 15,
-  "tests/socket-rebind-vm.nix": 5
+  "tests/runtime-host-role-vm.nix": 15
 }

@@ -569,7 +569,7 @@ in
         grep -q '^node_systemd_service_restart_total ' systemd.prom
         # timex needs adjtimex, which the sandbox may refuse
         python3 -I ${../scripts/node-exporter-collector-names.py} $src timex >> systemd.prom
-        # what the repo's own textfile writers print (open-webui's edge check, the generation file)
+        # what the repo's own textfile writers print (any `printf 'homelab_...'` under modules/ or scripts/)
         cp ${pkgs.writeText "writers.prom" writers} writers.prom
         # the deployed command line, with only the listener, the textfile directory and the fixture roots swapped
         ${

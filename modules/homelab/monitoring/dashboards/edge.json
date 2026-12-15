@@ -65,7 +65,7 @@
         },
         "overrides": []
       },
-      "description": "Black-pi's blackbox probes of each public name through Caddy on the edge host, each against its expected answer (2xx; 302 to Authentik for chat; 401 for llm-gateway and otlp without a key). Down here for 5 minutes is what AppDown pages on.",
+      "description": "Black-pi's blackbox probes of each public name through Caddy on the edge host, each against its expected answer (2xx; 302 to Authentik for grafana; 401 for llm-gateway and otlp without a key). Down here for 5 minutes is what AppDown pages on.",
       "options": {
         "colorMode": "background",
         "textMode": "value_and_name",
@@ -793,7 +793,7 @@
           }
         ]
       },
-      "description": "Every request the Authentik server answers, the forward-auth checks Caddy makes for chat and grafana included."
+      "description": "Every request the Authentik server answers, the forward-auth checks Caddy makes for grafana included."
     },
     {
       "id": 19,
@@ -823,53 +823,6 @@
         "overrides": []
       },
       "description": "Each stage of a sign-in flow (identification, password, consent, ...)."
-    },
-    {
-      "id": 20,
-      "type": "stat",
-      "title": "Chat's upstream socket",
-      "gridPos": {
-        "h": 4,
-        "w": 8,
-        "x": 0,
-        "y": 71
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "expr": "min(homelab_edge_socket_listening)",
-          "legendFormat": "",
-          "instant": true,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "down",
-                  "color": "red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "up",
-                  "color": "green",
-                  "index": 1
-                }
-              }
-            }
-          ],
-          "noValue": "check not reporting"
-        },
-        "overrides": []
-      },
-      "description": "open-webui-edge-check's minutely look at Caddy's unix upstream for chat (EdgeSocketDown pages on it): the probe of chat sees only forward auth's 302, so a dead socket shows here alone."
     },
     {
       "id": 21,

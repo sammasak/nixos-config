@@ -386,8 +386,8 @@ groups:
           query: 'homelab_backup_metadata_available{job="node-exporter",node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#backupneverrecorded"
 
-      # the hosts that register backup-metrics jobs (authentik, llm-gateway and open-webui on acer, authentik-offhost
-      # on lenovo): a host with no backup.prom says nothing per backup, so its absence is matched by name
+      # the hosts that register backup-metrics jobs (authentik and llm-gateway on acer, authentik-offhost on
+      # lenovo): a host with no backup.prom says nothing per backup, so its absence is matched by name
       - alert: BackupCollectorStale
         expr: |
           max by (node) (time() - homelab_backup_collector_last_success_timestamp_seconds{job="node-exporter"} > 900)
@@ -497,21 +497,6 @@ groups:
           description: "alert-triage on {{ $labels.node }} dropped {{ $value | printf \"%.0f\" }} high or urgent page(s) in the last hour because 2 triage panes were still open, so those pages were neither triaged nor forwarded. A triage that timed out or ended without a VERDICT line leaves its pane open. Run journalctl --user -u alert-triage -n 50 on {{ $labels.node }} as lukas for the panes stuck line, read each named pane with herdr agent read <name>, then close its tab."
           query: '{__name__=~"alert_triage_stuck_drops_total|alert_triage_open_panes",job="node-exporter",node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#alerttriagestuck"
-
-      # Caddy's unix upstreams on acer (open-webui.nix's edge check): the probe above sees only forward auth's 302
-      - alert: EdgeSocketDown
-        # absent: a check that never ran (timer dead, the directory missing after a reboot) writes no series at all
-        # unless: acer's exporter down is NodeChronicNotReady's page, not this one
-        expr: (homelab_edge_socket_listening == 0 or time() - node_textfile_mtime_seconds{file=~".*/open-webui-edge\\.prom"} > 300 or absent(node_textfile_mtime_seconds{file=~".*/open-webui-edge\\.prom"})) unless on () up{job="node-exporter", instance="acer-swift"} == 0
-        for: 2m
-        labels:
-          severity: critical
-          team: homelab
-        annotations:
-          summary: "Caddy's upstream socket on acer-swift is not listening"
-          description: "Nothing listens on the edge socket, or the check stopped writing (stale for 5 min), so signed-in users get a 502. Run on acer: systemctl restart open-webui-proxy-rebind (it stops the proxy first, or the socket refuses to start); then check systemctl status open-webui-edge-check.timer."
-          query: 'homelab_edge_socket_listening or time() - node_textfile_mtime_seconds{file=~".*/open-webui-edge[.]prom"}'
-          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#edgesocketdown"
 
       # The two below come from black-pi's probes of the public names through Caddy (../blackbox.nix).
       - alert: AppDown

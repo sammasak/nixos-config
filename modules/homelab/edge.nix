@@ -1,5 +1,5 @@
 # The *.sammasak.dev edge on acer (#420): Caddy terminates TLS with one DNS-01 wildcard from security.acme and
-# proxies each name to its backend, with forward auth through the native Authentik (authentik.nix) for chat and
+# proxies each name to its backend, with forward auth through the native Authentik (authentik.nix) for
 # grafana. The admin API answers only on a socket only caddy may write to, so no other local process can load a
 # config without forward_auth; a config change or renewal reloads Caddy.
 # herman is a static site from its Nix build.
@@ -59,12 +59,6 @@ let
     auth = ''
       reverse_proxy ${authentik} {
         ${authentikHost}
-      }
-    '';
-    chat = ''
-      route {
-        import authentik
-        reverse_proxy unix//run/open-webui-edge.sock
       }
     '';
     grafana = ''

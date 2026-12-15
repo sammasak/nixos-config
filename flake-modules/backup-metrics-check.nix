@@ -9,7 +9,6 @@ let
       authentik-backup = service acer "authentik-backup";
       authentik-offhost = service lenovo "authentik-offhost";
       llm-gateway-backup = service acer "llm-gateway-backup";
-      open-webui-backup = service acer "open-webui-backup";
     };
     collectors = {
       acer = service acer "backup-metrics";

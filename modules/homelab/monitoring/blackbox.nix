@@ -16,7 +16,7 @@ let
       path = "/v1/models";
       module = "https_2xx_401";
     };
-    chat.module = "https_302_auth";
+    grafana.module = "https_302_auth";
     otlp = {
       path = "/v1/logs";
       module = "https_401_405";

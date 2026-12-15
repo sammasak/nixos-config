@@ -141,8 +141,7 @@ class BackupMetricsTests(unittest.TestCase):
     def test_evaluated_unit_wiring_keeps_identity_state_and_nonblocking_hook(self):
         expected = {"authentik-backup": ("postgres", None),
                     "authentik-offhost": ("root", None),
-                    "llm-gateway-backup": ("llm-gateway", "llm-gateway-backup"),
-                    "open-webui-backup": ("root", "open-webui-backup")}
+                    "llm-gateway-backup": ("llm-gateway", "llm-gateway-backup")}
         self.assertEqual(set(unit_spec["units"]), set(expected))
         for unit, (user, original_state) in expected.items():
             service = unit_spec["units"][unit]

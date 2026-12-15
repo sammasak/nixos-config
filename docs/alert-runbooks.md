@@ -323,13 +323,6 @@ First: on lenovo as lukas, `journalctl --user -u alert-triage -n 50` for the `pa
 Close each pane's tab; the next page sees them gone. Read the dropped page on `homelab-alerts` yourself.
 Do not: raise the open-pane cap; each open pane is a Sonnet session.
 
-## EdgeSocketDown
-
-Fires: nothing listens on Caddy's upstream socket on acer, or the edge check stopped writing, for 2 minutes. Signed-in
-users get a 502.
-First: on acer, `systemctl status open-webui-edge-check.timer`; then `systemctl restart open-webui-proxy-rebind`
-(it stops the proxy first, or the socket refuses to start).
-
 ## AppDown
 
 Fires: black-pi's HTTPS probe of a public name through Caddy fails for 5 minutes.
