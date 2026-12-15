@@ -1,43 +1,46 @@
 # Paddock model A/B
 
-How a model A/B on asus's Paddock runs today. The plan is nixos-config#1483; the first B arm is draft #1492.
+How a Paddock model A/B runs today. The arm label is the served model's file stem, already present as Paddock's
+`gen_ai_request_model`.
 
 ## Arms
 
-`modules/homelab/paddock-arms.nix` holds the stable arm (model, modelSource, one sha256 per shard) and at most one
-experiment. `homelab.paddock.experiment` (#1486, `modules/homelab/paddock.nix`) defaults to that file's experiment,
-or null for the stable arm. acer's gateway model id, lenovo's pi-nix `MODEL` and the llm-bench labels read the same
-file, and asus asserts that its served stem equals the file's, so an arm is set in that file and nowhere else.
+The arms file is `modules/homelab/paddock-arms.nix`. The experiment option is `homelab.paddock.experiment` (#1486),
+which takes `name`, `model`, `modelSource`, `sha256` (per shard), and optional `contextLength`. It drives pi-nix's
+`MODEL`, `pkgs/llm-bench/models.nix`, and the gateway toml id. A new assertion ties the gateway id to asus's served
+stem.
 
-`paddock-verify.service` stages each shard (a hardlink from modelSource, never a copy) and checks its sha256 before
-Paddock starts; a mismatch leaves Paddock stopped with no restart loop. It runs once per arm change and at boot, not
-on a Paddock restart: 110 s cold for the stable model.
+## Verification
+
+`paddock-verify` checks the sha256 of each shard before the hardlink. The pre-start checks run inside asus's
+activation. Both GGUFs stay staged on asus (153 G free); the stale Qwen3.6 GGUF is deleted after the run.
 
 ## Switch and rollback
 
-Stage the arm's GGUF under `/home/lukas/paddock-runs/models/` on asus inside its window, then merge the arm PR and
-deploy from lenovo in this order: `just deploy asus-b460m && just deploy acer-swift && just deploy lenovo`. asus
-serves the new model first, then acer routes `local` to it, then pi-nix expects it. asus's activation limit is
-600 s (#1489, `flake-modules/hosts.nix`), since the verify runs inside the activation. A rollback reverts the arm
-commit (`experiment = null`) and runs the same three deploys; both GGUFs stay staged. Write the rollback command
-down before the switch and time one rollback.
+A switch or rollback is three deploys in order: asus, acer, lenovo.
 
-## Evaluation per arm
+```bash
+just deploy asus-b460m && just deploy acer-swift && just deploy lenovo
+```
 
-- `perf:bench` three times (paddock#69), each committed as JSON.
-- One fixed five-rung ladder through agent-run, the same five tasks on both arms.
-- One long-context read past 60k tokens.
-- Half a day of real use, 08:30 to 13:00.
+That order puts Paddock on the new arm first, then the gateway id, then pi-nix's `MODEL`. The exact rollback command
+is written down before the switch, and one rollback is timed. Both GGUFs stay staged, so the rollback only re-verifies
+the stable shards.
 
-Readings land in `docs/records/paddock/` (one JSON file per arm and date), as comments on #1483,
-on the `modules/homelab/monitoring/dashboards/llm.json` dashboard per arm, and in PaddockDecodeSlow
-(`modules/homelab/monitoring/rules/paddock.nix`, #1491, armed after 24 half-hour traffic windows by #1494).
-agent-run's result lines in acer's journal carry `"arm"` (#1490).
+## Per-arm evaluation
 
-## Promotion
+Each arm runs: `perf:bench` x3 (paddock#69), each committed as JSON under `docs/records/paddock/<arm stem>-<YYYY-MM-DD>.json`;
+one fixed five-rung ladder (the same five tasks on both arms) via agent-run; one long-context read past 60k tokens;
+real Pi use. B runs half a day (08:30 to 13:00). A summary comment goes on #1483.
 
-B replaces A only if all hold: its ladder passes at least A's count and either passes more or takes at least 15%
-less elapsed time at equal passes; `perf:compare` exits 0; MemAvailable stays at or above 6 GiB on asus;
-PaddockDecodeSlow never fired; the shard hashes verified.
+## Where readings land
 
-Pi work against Paddock is day-only: asus, and Paddock with it, is off from 21:00 to 08:30.
+`docs/records/paddock/` for bench JSON; #1483 comments for the summary; the llm dashboard (rows: Model, Gateway,
+Harness, Agent-run) with `$arm` from `gen_ai_request_model`; `PaddockDecodeSlow` alert (#1491, #1494) at 1.3x the
+stable arm, gated by the power-window PromQL; `arm` in agent-run journal lines (#1490), plus `elapsed_s` and `rounds`.
+
+## Promotion rule
+
+Promote B only if all hold: B's ladder passes at least A's count, and either passes more or takes at least 15% less
+elapsed time at equal passes; `perf:compare` exits 0; MemAvailable stays at or above 6 GiB on asus;
+`PaddockDecodeSlow` never fired; the hash is verified (`paddock-verify` active, no mismatch).

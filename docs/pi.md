@@ -331,3 +331,5 @@ The model understands and solves; pi-nix only verifies.
   "Holds" is evaluation, not a running service (verify-service does that after a deploy). Residuals: a value an
   assertion reads, changed elsewhere, can weaken it unseen; flake checks that test assertion failures run only in the
   scheduled gate; the tripwire also refuses harmless changes near an assertion.
+
+See `docs/paddock-ab.md` for how a Paddock model A/B runs.
