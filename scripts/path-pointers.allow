@@ -21,3 +21,6 @@ devenv.nix ./devenv.local.nix
 devenv.nix ./devenv.local.yaml
 # written beside the shard flake when devenv.nix flakeShow runs it
 scripts/flake-show-shard.nix ./shard.json
+# deleted with alert triage (#1514), named in its superseded ADRs as history
+docs/adr/0093-alert-triage.md modules/programs/cli/herdr/alert_triage.py
+docs/adr/0094-alert-triage-forwarding.md modules/programs/cli/herdr/alert_triage.py
