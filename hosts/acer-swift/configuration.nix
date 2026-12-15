@@ -124,7 +124,7 @@ in
   # wedged, driver stuck, associated but carrying no traffic.
   systemd = {
     slices.user.sliceConfig = {
-      MemoryMax = "8G";
+      MemoryMax = "9G";
       MemorySwapMax = "2G";
     };
     tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
