@@ -17,8 +17,12 @@ let
   asusAddress = config.sam.fleet.hosts.asus-b460m.address;
   asusText =
     lib.replaceStrings
-      [ "@asus@" "@paddockModel@" ]
-      [ asusAddress (import ./paddock-arms.nix).served.stem ]
+      [ "@asus@" "@paddockPort@" "@paddockModel@" ]
+      [
+        asusAddress
+        (toString config.sam.fleet.listeners.paddock-asus.port)
+        (import ./paddock-arms.nix).served.stem
+      ]
       (builtins.readFile ./llm-gateway-asus.toml);
   # without asus the text is the base file's alone
   configText =

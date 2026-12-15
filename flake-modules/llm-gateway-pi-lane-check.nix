@@ -6,9 +6,14 @@ let
   execStart = text: "${lib.getExe pkgs.llmGateway} ${pkgs.writeText "llm-gateway.toml" text}";
   stem = (import ../modules/homelab/paddock-arms.nix).served.stem;
   deployed =
-    lib.replaceStrings [ "@asus@" "@paddockModel@" ] [ acer.sam.fleet.hosts.asus-b460m.address stem ] (
-      builtins.readFile ../modules/homelab/llm-gateway-asus.toml
-    )
+    lib.replaceStrings
+      [ "@asus@" "@paddockPort@" "@paddockModel@" ]
+      [
+        acer.sam.fleet.hosts.asus-b460m.address
+        (toString acer.sam.fleet.listeners.paddock-asus.port)
+        stem
+      ]
+      (builtins.readFile ../modules/homelab/llm-gateway-asus.toml)
     + builtins.readFile ../modules/homelab/llm-gateway.toml;
   on = (host.extendModules { modules = [ { homelab.llmGateway.piLane.enable = true; } ]; }).config;
   fragment = builtins.readFile ../modules/homelab/llm-gateway-pi-lane.toml;

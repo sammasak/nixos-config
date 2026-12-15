@@ -25,8 +25,12 @@ let
     inherit base address;
     fragment =
       lib.replaceStrings
-        [ "@asus@" "@paddockModel@" ]
-        [ address (import ../modules/homelab/paddock-arms.nix).served.stem ]
+        [ "@asus@" "@paddockPort@" "@paddockModel@" ]
+        [
+          address
+          (toString acer.sam.fleet.listeners.paddock-asus.port)
+          (import ../modules/homelab/paddock-arms.nix).served.stem
+        ]
         fragment;
     paddockPort = acer.sam.fleet.listeners.paddock-asus.port;
     enabledByDefault = host.options.homelab.llmGateway.asus.enable.default;
