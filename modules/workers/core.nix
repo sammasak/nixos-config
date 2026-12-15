@@ -378,7 +378,7 @@ in
     hostEgress = mkOption {
       type = types.listOf types.str;
       default = [ ];
-      description = "Names in egress the proxy also serves to the host itself on 127.0.0.1 at their port, so host sessions hold only the placeholder; with no instance egressed the proxy runs as a DynamicUser, so the host's user cannot read its credentials.";
+      description = "Names in egress the proxy also serves to the host itself on 127.0.0.1 at their port, so the token stays out of the host user's environment and files: sessions hold only the placeholder and the proxy, a DynamicUser, holds the credential (the host user can still reach root, so this is no boundary against it). The anthropic site passes only /v1/ paths; anything else, Claude Code's /api/oauth/usage included, gets 403. A host with hostEgress runs no egressed instance (asserted), since one would run the proxy as that user.";
     };
     guestModules = mkOption {
       type = types.listOf types.deferredModule;
@@ -614,6 +614,10 @@ in
           message = x.missing;
         }) egressSecrets
         ++ [
+          {
+            message = "services.devEnvironments.hostEgress: a host that serves egress to itself runs no egressed instance; with one, dev-env-egress would run as ${user} instead of a DynamicUser and its credential copy would be ${user}'s.";
+            assertion = cfg.hostEgress == [ ] || egressed == [ ];
+          }
           {
             message = "services.devEnvironments.hostEgress: names a service that is not in services.devEnvironments.egress.";
             assertion = lib.all (n: lib.hasAttr n cfg.egress) cfg.hostEgress;
