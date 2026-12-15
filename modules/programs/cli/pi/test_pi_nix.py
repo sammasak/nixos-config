@@ -23,7 +23,7 @@ def check(cond: bool, name: str) -> None:
 def raises(fn, name: str) -> None:
     try:
         fn()
-    except (pi_nix.Refused, ValueError):
+    except (pi_nix.Refused, pi_nix.Unavailable, ValueError):
         counts["pass"] += 1
         return
     raise AssertionError(name)
@@ -293,4 +293,24 @@ for flag in ("-h", "--help"):
     ):
         check(mode in out.getvalue(), f"pi-nix {flag} names {mode}")
 check(pi_nix.neutral("a | b `c` @x #12") == "a / b 'c' (at)x # 12", "table text made inert")
+
+check(pi_nix.lane_of("agent1 (lane model auto): journalctl -M agent1 -u agent\n") == ("agent1", "auto"),
+      "agent-run's line names the slot and the lane's model")
+check(pi_nix.lane_of("agent2 (lane model local): journalctl -M agent2 -u agent") == ("agent2", "local"), "a local lane")
+check(pi_nix.lane_of("agent1: journalctl -M agent1 -u agent") == ("agent1", None), "an agent-run without the lane note")
+raises(lambda: pi_nix.lane_of("no slot here (oops"), "an unreadable agent-run line is refused")
+READY = {"models": [{"model": "asus-paddock/qwen4", "health": {"state": "ready"}}, {"model": "gemini/x", "health": {"state": "ready"}}]}
+DOWN = {"models": [{"model": "asus-paddock/qwen4", "health": {"state": "down"}}]}
+check(pi_nix.paddock_reason(READY) is None, "Paddock ready on the gateway")
+check("down" in (pi_nix.paddock_reason(DOWN) or ""), "Paddock down names its state")
+check("not listed" in (pi_nix.paddock_reason({"models": []}) or ""), "Paddock not listed")
+local = [f"paddock/{pi_nix.MODEL}-q4"]
+check(pi_nix.lane_models_ok(local, "local") is None, "a local run on Paddock's model passes")
+check(pi_nix.lane_models_ok(["gemini/gemini-3.6-flash"], "local") is not None, "a local run on a cloud model fails")
+check(pi_nix.lane_models_ok(["gemini/gemini-3.6-flash"], "auto") is None, "an auto run on a free cloud model passes")
+check(pi_nix.lane_models_ok([], "auto") is not None, "a run that names no model fails")
+check(pi_nix.lane_models_ok(["gemini/x"], None) is not None, "an unknown lane is held to local")
+check(pi_nix.lane_model(READY, [pi_nix.MODEL]) == "local", "a chat with Paddock ready and serving Qwen runs local")
+check(pi_nix.lane_model(DOWN, []) == "auto", "a chat with Paddock off runs on auto")
+raises(lambda: pi_nix.lane_model(READY, ["other-model"]), "a chat with Paddock serving another model is refused")
 print(f"ok: {counts['pass']} cases")
