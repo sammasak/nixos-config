@@ -39,5 +39,9 @@ agent-run's result lines in acer's journal carry `"arm"` (#1490).
 B replaces A only if all hold: its ladder passes at least A's count and either passes more or takes at least 15%
 less elapsed time at equal passes; `perf:compare` exits 0; MemAvailable stays at or above 6 GiB on asus;
 PaddockDecodeSlow never fired; the shard hashes verified.
+MemAvailable is read in steady serving only: the minimum of `node_memory_MemAvailable_bytes` on asus over the arm's
+half day, excluding the 10 minutes after any paddock.service start and any window with a build running beside the
+service. On 15 Dec the stable arm itself read 6100 MiB in benches and 4363 MiB in a restart transient, so the 6 GiB
+floor is provisional until the stable arm has a steady-serving reading (#1483).
 
 Pi work against Paddock is day-only: asus, and Paddock with it, is off from 21:00 to 08:30.
