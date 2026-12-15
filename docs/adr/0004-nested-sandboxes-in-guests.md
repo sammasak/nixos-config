@@ -1,5 +1,9 @@
 # 0004: Nested sandboxes in guests
 
+## Status
+
+Superseded 2026-12-15 by nixos-config#1514 step 4: removed, the sandbox was never enabled in guests
+
 ## Context
 
 A guest cannot mount a full procfs (https://github.com/systemd/systemd/issues/34226). Claude's apply-seccomp helper

@@ -161,9 +161,6 @@ Work leaves an environment only by `git push` from inside it.
 - `/nix/store`, the nix db and the daemon socket are the host's (stock
   containers), so `nix build` and devenv use the host's store; `lukas` is not a
   trusted user on acer, msi and asus.
-- A nested sandbox cannot mount a full procfs in a guest (nspawn masks parts of
-  `/proc`), so `modules/workers/nested-sandbox.nix` packages two wrappers that
-  mount `subset=pid`: one for Claude's `sandbox.bwrapPath` and one as podman's `crun`.
 - `~/.cache/nix` is the instance's own directory, `<stateDir>/<name>/nix-cache` on the host.
 - `/run/work-locks` (`modules/core/work-locks.nix`) is the host's directory,
   bound read-only into every environment: `flock -o /run/work-locks/<lane>.lock`
