@@ -270,7 +270,7 @@ def table_checks(nodes, host_name):
     check(hosts_table("nodes", table="{ }\n")[0] == 2, "seeded: a table with no entry it can read exits 2, not an empty list")
     justfile = (ROOT / "Justfile").read_text()
     recipes = re.findall(r"^([a-z-]+) HOST:", justfile, re.M)
-    check(sorted(recipes) == ["checks", "deploy", "dry-activate", "prebuild"] and unchecked_recipes(justfile) == [],
+    check(sorted(recipes) == ["deploy", "dry-activate", "prebuild"] and unchecked_recipes(justfile) == [],
           f"every recipe requiring a HOST starts with the hosts-table check ({recipes}; not: {unchecked_recipes(justfile)})")
     check(unchecked_recipes(justfile.replace("dry-activate HOST:\n" + CHECK_LINE + "\n", "dry-activate HOST:\n")) == ["dry-activate"],
           "seeded: a HOST recipe without the check is found")
@@ -289,7 +289,7 @@ def pin_files(root, hosts):
 
 DOCS = {
     # the `just deploy` host notes: one `#   <node>  <how>` line per deploy-rs node
-    "CLAUDE.md deploy block": ("CLAUDE.md", r"\njust deploy HOST.*?\njust checks HOST", r"^#   ({}) {{2,}}\S", "node"),
+    "CLAUDE.md deploy block": ("CLAUDE.md", r"\njust deploy HOST.*?\njust dry-activate HOST", r"^#   ({}) {{2,}}\S", "node"),
     "CLAUDE.md Current hostnames": ("CLAUDE.md", r"\nCurrent hostnames:.*?\n\n", r"`({})`", "host"),
     "docs/architecture.md host table": ("docs/architecture.md", r"\n\| Host \| Mode \|.*?\n\n", r"^\| `({})` \|", "host"),
     "docs/nspawn-workers.md runtime-host rows": ("docs/nspawn-workers.md", r"\n\| Host \| Pool \|.*?\n\n", r"^\| ({}) \|", "runtime-host"),
@@ -325,7 +325,7 @@ def window_drift(texts, fleet, deploy_block):
                 if not hosts:
                     out.append(f"{path}:{n}: {said} names no host with a power window")
                 out += [f"{path}:{n}: {h}'s window is {windows[h]}, not {said}" for h in hosts if windows[h] != said]
-    rows = re.search(r"\njust deploy HOST.*?\njust checks HOST", deploy_block, re.DOTALL)
+    rows = re.search(r"\njust deploy HOST.*?\njust dry-activate HOST", deploy_block, re.DOTALL)
     for h, w in windows.items():
         row = rows and re.search(rf"^#   {re.escape(h)} {{2,}}.*$", rows[0], re.M)
         if not row or w not in row[0]:

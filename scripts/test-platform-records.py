@@ -22,7 +22,7 @@ WRITER = ROOT / "pkgs/platform-record/platform_record.py"
 SCHEMA = json.loads((ROOT / "metrics/records.json").read_text())["kinds"]
 DASHBOARDS = {d: ROOT / f"modules/homelab/monitoring/dashboards/{d}.json" for d in ("platform-health", "pi-agents", "llm")}
 PARITY = json.loads((ROOT / "scripts/fixtures/platform-record-parity.json").read_text())["cases"]
-CALLERS = ["devenv.nix", "Justfile", "scripts/system-checks.sh"]
+CALLERS = ["devenv.nix", "Justfile"]
 STREAM = {"job", "kind", "host"}
 
 fields = {k: set(v["fields"]) | set(v.get("optional", [])) for k, v in SCHEMA.items()}

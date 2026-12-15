@@ -80,7 +80,7 @@ degraded, looping, off that generation or with a shadowed user unit. deploy-rs r
 fails every deploy: read `systemctl --failed` on the target.
 
 A deploy of a HOST already being deployed is refused at once (`result=locked`, naming the holder); one of another host
-waits while one runs its checks and deploy-rs (a Pi's build on a cache miss included), up to `DEPLOY_LOCK_WAIT` s
+waits while one runs deploy-rs (a Pi's build on a cache miss included), up to `DEPLOY_LOCK_WAIT` s
 (default 1800; `result=waited`, or `result=lock-timeout`).
 
 ### The daily deploy

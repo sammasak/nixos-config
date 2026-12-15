@@ -55,7 +55,7 @@ HAND_KEPT = {
                                                 r'^    "([a-zA-Z0-9-]+)": '),
     "README.md host table": ("README.md", None, r"^\| `([A-Za-z0-9-]+)`(?: \(`([a-z0-9-]+)`\))? \|"),
     "docs/architecture.md host table": ("docs/architecture.md", r"\n\| Host \| Mode \|.*?\n\n", r"^\| `([A-Za-z0-9-]+)` \|"),
-    "CLAUDE.md deploy block": ("CLAUDE.md", r"\njust deploy HOST.*?\njust checks HOST", r"^#   ([A-Za-z0-9-]+) {2,}\S"),
+    "CLAUDE.md deploy block": ("CLAUDE.md", r"\njust deploy HOST.*?\njust dry-activate HOST", r"^#   ([A-Za-z0-9-]+) {2,}\S"),
     "CLAUDE.md Current hostnames": ("CLAUDE.md", r"\nCurrent hostnames:.*?\n\n", r"`([A-Za-z0-9-]+)`"),
 }
 # the fleet size the docs state (scripts/test-readability.py holds it to hosts.nix)
