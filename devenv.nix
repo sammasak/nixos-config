@@ -854,17 +854,6 @@ let
         ${lib.getExe pkgs.mypy} --strict --cache-dir=/dev/null scripts/shunt-metrics.py
         ${pkgs.python3}/bin/python scripts/test-shunt-metrics.py
       '';
-  triggerRollbackTest =
-    gate "trigger-rollback-test"
-      (with pkgs; [
-        python3
-        bash
-        coreutils
-        git
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-trigger-rollback.py
-      '';
   waitMetricsTest =
     gate "wait-metrics-test"
       (with pkgs; [
@@ -1319,7 +1308,6 @@ let
     shippingMetricsTest
     navMetricsTest
     shuntMetricsTest
-    triggerRollbackTest
     waitMetricsTest
     authentikAkTest
     tailscaleGroTest
@@ -1895,8 +1883,6 @@ in
       task "The packaged platform scorecard on a fake Prometheus and Loki: pass and fail against the threshold, no query, a failed, empty or non-number reading unknown, a quiet record kind stale, an unreachable or unready backend exits 2; the real targets with no answers: nothing passes" scorecardTest;
     "nixos:shipping-metrics-test" =
       task "Shipping collector on a fake GitHub and Loki: issues split actionable/parked/archived, a failed source leaves no series and keeps its stale timestamp, an undeclared name is refused" shippingMetricsTest;
-    "nixos:trigger-rollback-test" =
-      task "The rebuild trigger's rollback on stubs: back to the previous generation live, in the system profile and the boot default, without nixos-rebuild; a failed step is audited (seeded: the old nixos-rebuild boot --rollback line fails)" triggerRollbackTest;
     "nixos:wait-metrics-test" =
       task "The dashboards check's exporter wait: a late exporter is waited for; none listening, no expected series or an exited exporter fails as 'exporter did not start' within its bound" waitMetricsTest;
     "nixos:nav-metrics-test" =

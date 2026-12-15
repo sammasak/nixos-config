@@ -11,7 +11,7 @@
 - `hosts-option.nix` — typed host declaration options
 - `nixos-configurations.nix` — transforms declarations into `nixosConfigurations`
 - `rf-hwsim-test.nix` — the rf-lab hwsim test package
-- `runtime-host-vm-test.nix`: the QEMU tests (x86_64-linux only), `runtime-host-role-vm` (the base and runtime-host roles with msi-ms7758's role list), `socket-rebind-vm`, `rebuild-trigger-vm` and `post-deploy-check-vm` (`just deploy`'s unit check against real systemd states), as flake checks only (the gate boots them; `just role-vm-test` builds the check and its `.broken`; not packages too: nixos:flake-check evaluates each package in its own process)
+- `runtime-host-vm-test.nix`: the QEMU tests (x86_64-linux only), `runtime-host-role-vm` (the base and runtime-host roles with msi-ms7758's role list), `socket-rebind-vm` and `post-deploy-check-vm` (`just deploy`'s unit check against real systemd states), as flake checks only (the gate boots them; `just role-vm-test` builds the check and its `.broken`; not packages too: nixos:flake-check evaluates each package in its own process)
 - `templates.nix`: devShell flake templates (with `.envrc`) stamped by `dev-init`
 - `loki-check.nix`: the `loki-config-msi-ms7758` check (x86_64-linux), homelab.loki on a seeded msi: `loki -verify-config` on the rendered file and the module's assertions, held and failing; `loki-ruler-black-pi`, black-pi's ruler config verified and run on loopback (`scripts/test-loki-ruler.py`)
 - `authentik-backup-check.nix`: Authentik's off-host copy spans acer (dump, `latest`) and lenovo (pull); neither host's evaluation sees both halves
@@ -134,7 +134,7 @@ Composable role modules assigned per host in `flake-modules/hosts.nix`:
 - **base**: required on every host (enforced by assertion); imports the `modules/core/` baseline (not `wifi`; `no-suspend`, `hang-watchdog` and `hardware/thermal.nix` are off until a role sets `sam.noSuspend.enable`, `sam.hangWatchdog.enable` or `sam.thermal.enable`), the deploy-rs target and the native-otel relay
 - **laptop**: laptop power (power-profiles-daemon, upower) and tray; imports `wifi` and turns on the thermal module (`sam.thermal.enable`)
 - **homelab-agent**: never-suspending fleet host that is not the control host; disables sleep/suspend, ModemManager and Nix trust for the login user
-- **homelab-server**: the control host (lenovo); turns on dns (with TLS), acme, ntfy and the rebuild trigger, and
+- **homelab-server**: the control host (lenovo); turns on dns (with TLS), acme, ntfy and tailscale, and
   imports AdGuard Home, tailscale and the alerting watchdog
 - **runtime-host**: headless worker host, msi-ms7758, asus-b460m and acer-swift, running the declared nspawn developer environments
   (`sam.workers`, docs/nspawn-workers.md): the run credential, no Stylix outside a

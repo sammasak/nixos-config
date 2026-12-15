@@ -238,7 +238,7 @@ either side is only reported.
 
 - **Nix modules**: before adding, enabling or simplifying a module, read `docs/nix-modules.md`, the short house style.
 - **Namespace boundary**: `homelab.*` is a homelab service capability, mostly
-  turned on by a role (dns, acme, ntfy, tailscale, the rebuild trigger);
+  turned on by a role (dns, acme, ntfy, tailscale);
   `sam.*` is host identity and personal-machine concern (profile, desktop,
   thermal, hostSecrets). When both scopes need the same noun, the leaf
   states its scope — `homelab.secrets` (homelab services) vs `sam.hostSecrets` (machine)
@@ -296,5 +296,5 @@ dual boot: `docs/new-host.md`.
 
 The vault (`~/knowledge`) owns concepts, runbooks, and ADRs for everything
 this repo touches — route via `~/knowledge/CLAUDE.md`; start at `nix/` for
-NixOS concepts and `homelab/` for runbooks and decisions (ADR-024 rebuild
-trigger and ADR-025 kernel choice are referenced from code here).
+NixOS concepts and `homelab/` for runbooks and decisions (ADR-025 kernel choice is referenced
+from code here; ADR-024's rebuild trigger was deleted by #1514).

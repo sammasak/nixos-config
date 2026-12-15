@@ -114,8 +114,8 @@ hosts by hand.
   activated; a host that was off is deployed when it returns.
 - **Paging.** `cluster-watchdog.nix` (on lenovo, despite its name) is live: it
   checks black-pi's Prometheus and Alertmanager from another host, the paging
-  floor when black-pi is down. `nixos-rebuild-trigger` is also live (ADR-024).
-  Neither is a cluster leftover.
+  floor when black-pi is down. It is not a cluster leftover. (`nixos-rebuild-trigger`,
+  ADR-024, was live then; #1514 deleted it after 0 starts in 90 days.)
 - **Paging when hosts fail.** lenovo down means no pages (ntfy is on lenovo;
   owner accepted, #399), and dashboards need client-side hosts entries
   (AdGuard is on lenovo). black-pi down pages only through cluster-watchdog on
