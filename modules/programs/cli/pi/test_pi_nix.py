@@ -299,6 +299,9 @@ check(pi_nix.lane_of("agent1 (lane model auto): journalctl -M agent1 -u agent\n"
 check(pi_nix.lane_of("agent2 (lane model local): journalctl -M agent2 -u agent") == ("agent2", "local"), "a local lane")
 check(pi_nix.lane_of("agent1: journalctl -M agent1 -u agent") == ("agent1", None), "an agent-run without the lane note")
 raises(lambda: pi_nix.lane_of("no slot here (oops"), "an unreadable agent-run line is refused")
+raises(lambda: pi_nix.lane_of("agent1;touch /tmp/x (lane model auto): journalctl -M agent1 -u agent"),
+       "an annotated line whose slot holds a shell metacharacter is refused")
+raises(lambda: pi_nix.lane_of("agent1$(id) (lane model local): journalctl"), "a slot with a command substitution is refused")
 READY = {"models": [{"model": "asus-paddock/qwen4", "health": {"state": "ready"}}, {"model": "gemini/x", "health": {"state": "ready"}}]}
 DOWN = {"models": [{"model": "asus-paddock/qwen4", "health": {"state": "down"}}]}
 check(pi_nix.paddock_reason(READY) is None, "Paddock ready on the gateway")

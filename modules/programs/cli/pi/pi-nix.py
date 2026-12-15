@@ -609,7 +609,7 @@ def guest_check(t: Target) -> str:
     )
 
 
-LANE = re.compile(r"(\S+) \(lane model (local|auto)\):")
+LANE = re.compile(r"([A-Za-z0-9_-]+) \(lane model (local|auto)\):")
 
 
 def gateway_status() -> dict:
