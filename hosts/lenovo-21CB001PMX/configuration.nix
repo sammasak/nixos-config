@@ -40,6 +40,7 @@
   sam.claude.bulkReader.enable = true;
   sam.claude.memorySync.enable = true;
   sam.claude.nightlyRetro.enable = true;
+  services.devEnvironments.hostEgress = [ "anthropic" ];
   sam.herdr.alertTriage.enable = true;
   sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
     "claude-code-skills"

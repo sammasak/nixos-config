@@ -65,7 +65,8 @@ let
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
   egressOf = w: lib.filter (s: s.for w) egressAll;
   egressed = lib.filter (w: egressOf w != [ ]) instances;
-  egressUsed = lib.filter (s: lib.any s.for instances) egressAll;
+  hostSites = lib.filter (s: lib.elem s.name cfg.hostEgress) egressAll;
+  egressUsed = lib.filter (s: lib.any s.for instances || lib.elem s.name cfg.hostEgress) egressAll;
   egressSecrets = lib.concatMap (
     s:
     lib.mapAttrsToList (n: path: {
@@ -90,6 +91,13 @@ let
         }
       '') (egressOf w)
     ) egressed
+    + lib.concatMapStrings (s: ''
+      http://127.0.0.1:${toString s.port} {
+        bind 127.0.0.1
+        log ${s.name}-host
+        ${s.site { name = "host"; }}
+      }
+    '') hostSites
     + cfg.egressSites
   );
 
@@ -365,7 +373,12 @@ in
     egressSites = mkOption {
       type = types.lines;
       default = "";
-      description = "Caddy sites the proxy also serves beside the instances' sockets, with their credentials; it runs only while an instance has an egress service.";
+      description = "Caddy sites the proxy also serves beside the instances' sockets, with their credentials; it runs only while an instance or hostEgress has an egress service.";
+    };
+    hostEgress = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      description = "Names in egress the proxy also serves to the host itself on 127.0.0.1 at their port, so host sessions hold only the placeholder; with no instance egressed the proxy runs as a DynamicUser, so the host's user cannot read its credentials.";
     };
     guestModules = mkOption {
       type = types.listOf types.deferredModule;
@@ -602,6 +615,10 @@ in
         }) egressSecrets
         ++ [
           {
+            message = "services.devEnvironments.hostEgress: names a service that is not in services.devEnvironments.egress.";
+            assertion = lib.all (n: lib.hasAttr n cfg.egress) cfg.hostEgress;
+          }
+          {
             message = "services.devEnvironments.egress: two services share a port or a secret name.";
             assertion =
               lib.allUnique (map (s: s.port) egressAll)
@@ -610,7 +627,7 @@ in
         ];
     }
 
-    (lib.mkIf (egressed != [ ] && lib.all (x: x.path != null) egressSecrets) {
+    (lib.mkIf ((egressed != [ ] || hostSites != [ ]) && lib.all (x: x.path != null) egressSecrets) {
       systemd.services = {
         dev-env-egress = {
           description = "Signs the environments' calls to the services of services.devEnvironments.egress";
@@ -621,7 +638,6 @@ in
             ExecStart = "${pkgs.caddy}/bin/caddy run --adapter caddyfile --config ${caddyfile}";
             LoadCredential = map (x: "${x.n}:${x.path}") egressSecrets;
             ExecStartPre = lib.concatMap (s: s.prepare) egressUsed;
-            User = user;
             RuntimeDirectory = [
               (baseNameOf egressDir)
             ]
@@ -648,7 +664,8 @@ in
             ];
             RestrictNamespaces = true;
             SystemCallFilter = [ "@system-service" ];
-          };
+          }
+          // (if egressed == [ ] then { DynamicUser = true; } else { User = user; });
         };
       }
       // lib.genAttrs (map (w: "container@${w.name}") egressed) (_: {

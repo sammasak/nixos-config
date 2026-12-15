@@ -13,6 +13,15 @@ skillsSrc:
 let
   worker = osConfig.sam.herdr.worker;
   bulkReader = osConfig.sam.claude.bulkReader;
+  proxyEnv =
+    lib.optionalAttrs (lib.elem "anthropic" (osConfig.services.devEnvironments.hostEgress or [ ]))
+      (
+        lib.getAttrs [
+          "ANTHROPIC_BASE_URL"
+          "CLAUDE_CODE_OAUTH_TOKEN"
+          "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+        ] osConfig.services.devEnvironments.egress.anthropic.guest.env
+      );
   # both or neither: an older skills pin evaluates and registers nothing
   shunt =
     bulkReader.enable
@@ -383,15 +392,21 @@ in
   # sops-nix decrypts to /run/secrets/claude_oauth_token (modules/core/sops.nix).
   # Literal path on purpose: this is an HM module, so config.sops.secrets — a
   # NixOS option — is not in scope. ~/.env is a local dev override only.
-  programs.fish.interactiveShellInit = lib.mkAfter ''
-    if test -f "$HOME/.env"
-      and grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$HOME/.env" 2>/dev/null
-      set -gx CLAUDE_CODE_OAUTH_TOKEN (grep '^CLAUDE_CODE_OAUTH_TOKEN=' "$HOME/.env" | cut -d= -f2-)
-    end
-    if test -f /run/secrets/claude_oauth_token
-      set -gx CLAUDE_CODE_OAUTH_TOKEN (cat /run/secrets/claude_oauth_token)
-    end
-  '';
+  home.sessionVariables = proxyEnv;
+  programs.fish.interactiveShellInit = lib.mkAfter (
+    if proxyEnv != { } then
+      lib.concatStrings (lib.mapAttrsToList (n: v: "set -gx ${n} ${lib.escapeShellArg v}\n") proxyEnv)
+    else
+      ''
+        if test -f "$HOME/.env"
+          and grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$HOME/.env" 2>/dev/null
+          set -gx CLAUDE_CODE_OAUTH_TOKEN (grep '^CLAUDE_CODE_OAUTH_TOKEN=' "$HOME/.env" | cut -d= -f2-)
+        end
+        if test -f /run/secrets/claude_oauth_token
+          set -gx CLAUDE_CODE_OAUTH_TOKEN (cat /run/secrets/claude_oauth_token)
+        end
+      ''
+  );
 
   # Pre-accepts the bypass-permissions, auto-mode nudge and $HOME project-trust
   # dialogs, which would otherwise reappear every launch (read-only

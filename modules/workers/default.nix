@@ -589,6 +589,12 @@ in
       (lib.mkIf (
         lib.any dev.egress.anthropic.for (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
       ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; })
+      (lib.mkIf (lib.elem "anthropic" dev.hostEgress && config.sam.hostSecrets.enable) {
+        claude_oauth_token = {
+          owner = lib.mkForce "root";
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
       (lib.mkIf (
         lib.any (headless "pi") (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
       ) { llm_gateway_pi_key.restartUnits = [ "dev-env-egress.service" ]; })
