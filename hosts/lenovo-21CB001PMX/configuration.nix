@@ -25,48 +25,83 @@
     ./switch-safety-check.nix
   ];
 
-  sam.profile = {
-    username = "lukas";
-    hostname = "lenovo-21CB001PMX";
-    pi = true;
-    nativeOtel = true;
+  sam = {
+    profile = {
+      username = "lukas";
+      hostname = "lenovo-21CB001PMX";
+      pi = true;
+      nativeOtel = true;
+    };
+    hostSecrets.enable = true;
+    storeCache.enable = true;
+    cliTools.factum.enable = true;
+    cliTools.nixAudit.enable = true;
+    claude = {
+      bulkReader.enable = true;
+      memorySync.enable = true;
+      nightlyRetro.enable = true;
+    };
+    herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
+      "claude-code-skills"
+      "devenv-platform"
+      "factum"
+      "herman"
+      "knowledge"
+      "llm-gateway"
+      "nixos-config"
+      "rf-proto"
+      ".cache/wt"
+    ];
+    # The worker hosts; their declared nspawn workers are workspaces in the host's Herdr (docs/nspawn-workers.md).
+    herdr.machines = [
+      {
+        label = "acer-swift";
+        target = "acer-swift";
+      }
+      {
+        label = "msi-ms7758";
+        target = "msi-ms7758";
+      }
+      {
+        label = "asus-b460m";
+        target = "asus-b460m";
+      }
+    ];
+    # As the always-on control plane, lenovo sends every host with a fleet power window its wake.
+    powerSchedule.waker.enable = true;
+    memory = {
+      ram = "15667M";
+      caps = {
+        "system-nixwork.slice" = {
+          max = "6400M";
+          swapMax = "1600M";
+        };
+        # the measured cores-2 build peak is 6118 MiB with no swap: MemoryHigh throttles first, MemoryMax fails the
+        # build, not the host
+        "nix-daemon.service" = {
+          high = "6G";
+          max = "6400M";
+          swapMax = "1600M";
+        };
+        # All login users combined, a client-side evaluation included; NOT MemoryHigh, or a runaway
+        # stalls every session instead of being killed. The idle sessions' 4.6 GiB that cannot be dropped plus the
+        # largest measured unit (3.0 GiB), 7782M, fit under it with 250M to spare (scripts/test-lenovo-build-bounds.py).
+        "user.slice" = {
+          max = "8032M";
+          swapMax = "2008M";
+        };
+      };
+      # the LAN's DNS and the way in keep answering while the user slice and a build are both at their caps
+      floors = {
+        "adguardhome.service" = "256M";
+        "sshd.service" = "64M";
+      };
+    };
+
+    # ThinkPad-class laptop: thinkfan with the quiet curve instead of thermald.
+    thermal.platform = "thinkpad";
   };
-  sam.hostSecrets.enable = true;
-  sam.storeCache.enable = true;
-  sam.cliTools.factum.enable = true;
-  sam.cliTools.nixAudit.enable = true;
-  sam.claude.bulkReader.enable = true;
-  sam.claude.memorySync.enable = true;
-  sam.claude.nightlyRetro.enable = true;
   services.devEnvironments.hostEgress = [ "anthropic" ];
-  sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
-    "claude-code-skills"
-    "devenv-platform"
-    "factum"
-    "herman"
-    "knowledge"
-    "llm-gateway"
-    "nixos-config"
-    "rf-proto"
-    ".cache/wt"
-  ];
-  # The worker hosts; their declared nspawn workers are workspaces in the host's Herdr (docs/nspawn-workers.md).
-  sam.herdr.machines = [
-    {
-      label = "acer-swift";
-      target = "acer-swift";
-    }
-    {
-      label = "msi-ms7758";
-      target = "msi-ms7758";
-    }
-    {
-      label = "asus-b460m";
-      target = "asus-b460m";
-    }
-  ];
-  # As the always-on control plane, lenovo sends every host with a fleet power window its wake.
-  sam.powerSchedule.waker.enable = true;
 
   # Declared here, not in the shared sam.hostSecrets tree, so acer never
   # decrypts the private signing key — it only needs the public half already
@@ -102,37 +137,6 @@
     adguardhome.serviceConfig.OOMScoreAdjust = -900;
     sshd.serviceConfig.OOMScoreAdjust = -900;
   };
-  sam.memory = {
-    ram = "15667M";
-    caps = {
-      "system-nixwork.slice" = {
-        max = "6400M";
-        swapMax = "1600M";
-      };
-      # the measured cores-2 build peak is 6118 MiB with no swap: MemoryHigh throttles first, MemoryMax fails the
-      # build, not the host
-      "nix-daemon.service" = {
-        high = "6G";
-        max = "6400M";
-        swapMax = "1600M";
-      };
-      # All login users combined, a client-side evaluation included; NOT MemoryHigh, or a runaway
-      # stalls every session instead of being killed. The idle sessions' 4.6 GiB that cannot be dropped plus the
-      # largest measured unit (3.0 GiB), 7782M, fit under it with 250M to spare (scripts/test-lenovo-build-bounds.py).
-      "user.slice" = {
-        max = "8032M";
-        swapMax = "2008M";
-      };
-    };
-    # the LAN's DNS and the way in keep answering while the user slice and a build are both at their caps
-    floors = {
-      "adguardhome.service" = "256M";
-      "sshd.service" = "64M";
-    };
-  };
-
-  # ThinkPad-class laptop: thinkfan with the quiet curve instead of thermald.
-  sam.thermal.platform = "thinkpad";
 
   homelab = {
     journalCollector.enable = true;

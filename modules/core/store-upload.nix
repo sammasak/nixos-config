@@ -211,32 +211,34 @@ in
       nix.settings.post-build-hook = hook;
     })
     (lib.mkIf uploader {
-      systemd.tmpfiles.rules = [ "d ${state} 0700 root root -" ];
-      systemd.services.store-upload = {
-        description = "Hand this host's built paths to ${receiver}'s store";
-        after = [ "network-online.target" ];
-        wants = [ "network-online.target" ];
-        # the path unit starts it again after every send while a build burst refills the queue: systemd's default
-        # limit (5 starts in 10 s) would refuse it and fail store-upload.path with unit-start-limit-hit
-        startLimitIntervalSec = 0;
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = lib.getExe send;
-          # the rate floor instead: a send failing before it empties the queue (a full /var) would restart at once
-          ExecStopPost = "${pkgs.coreutils}/bin/sleep 2";
-          Nice = 10;
+      systemd = {
+        tmpfiles.rules = [ "d ${state} 0700 root root -" ];
+        services.store-upload = {
+          description = "Hand this host's built paths to ${receiver}'s store";
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          # the path unit starts it again after every send while a build burst refills the queue: systemd's default
+          # limit (5 starts in 10 s) would refuse it and fail store-upload.path with unit-start-limit-hit
+          startLimitIntervalSec = 0;
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = lib.getExe send;
+            # the rate floor instead: a send failing before it empties the queue (a full /var) would restart at once
+            ExecStopPost = "${pkgs.coreutils}/bin/sleep 2";
+            Nice = 10;
+          };
         };
-      };
-      systemd.paths.store-upload = {
-        wantedBy = [ "paths.target" ];
-        pathConfig.PathExists = queue;
-      };
-      # the retry while ${receiver} is down, and the first try after a boot
-      systemd.timers.store-upload = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "2min";
-          OnUnitInactiveSec = "10min";
+        paths.store-upload = {
+          wantedBy = [ "paths.target" ];
+          pathConfig.PathExists = queue;
+        };
+        # the retry while ${receiver} is down, and the first try after a boot
+        timers.store-upload = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "2min";
+            OnUnitInactiveSec = "10min";
+          };
         };
       };
     })
@@ -261,26 +263,28 @@ in
         ) senders;
       };
       services.openssh.settings.AllowUsers = [ "store-upload" ];
-      systemd.tmpfiles.rules = [
-        "d ${roots} 0755 store-upload store-upload -"
-        "d ${roots}/${host} 0755 root root -"
-        "f ${state}/retain.lock 0644 store-upload store-upload -"
-      ]
-      ++ map (n: "d ${roots}/${n} 0755 store-upload store-upload -") senders;
-      systemd.services.store-upload-retain = {
-        description = "Expire the kept built outputs by age and size, and count them";
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = lib.getExe retain;
-          Nice = 19;
-          IOSchedulingClass = "idle";
+      systemd = {
+        tmpfiles.rules = [
+          "d ${roots} 0755 store-upload store-upload -"
+          "d ${roots}/${host} 0755 root root -"
+          "f ${state}/retain.lock 0644 store-upload store-upload -"
+        ]
+        ++ map (n: "d ${roots}/${n} 0755 store-upload store-upload -") senders;
+        services.store-upload-retain = {
+          description = "Expire the kept built outputs by age and size, and count them";
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = lib.getExe retain;
+            Nice = 19;
+            IOSchedulingClass = "idle";
+          };
         };
-      };
-      systemd.timers.store-upload-retain = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "5min";
-          OnUnitActiveSec = "1h";
+        timers.store-upload-retain = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "5min";
+            OnUnitActiveSec = "1h";
+          };
         };
       };
     })

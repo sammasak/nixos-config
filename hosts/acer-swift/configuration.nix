@@ -42,12 +42,45 @@ in
     llmGateway.asus.enable = true;
     llmGateway.piLane.enable = true;
   };
-  sam.profile = {
-    username = "lukas";
-    hostname = "acer-swift";
-    # herdr host: Pi run viewer panes run pi-view here (devenv-platform#28).
-    pi = true;
-    nativeOtel = true;
+
+  sam = {
+    profile = {
+      username = "lukas";
+      hostname = "acer-swift";
+      # herdr host: Pi run viewer panes run pi-view here (devenv-platform#28).
+      pi = true;
+      nativeOtel = true;
+    };
+    agents = {
+      enable = true;
+      slots = 1;
+      repos = map (r: "sammasak/${r}") [
+        "nixos-config"
+        "skills"
+        "alert-bridge"
+        "factum"
+        "nix-audit"
+        "llm-gateway"
+        "rf-proto"
+        "herman"
+        "devenv-platform"
+        "paddock"
+        "pi-harness"
+      ];
+    };
+    workers = {
+      ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
+    };
+    herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
+      "claude-code-skills"
+      "knowledge"
+      "nixos-config"
+      ".cache/wt"
+    ];
+
+    # Power-profiles-daemon still provides the battery-aware system profile; EPP
+    # keeps sustained work balanced instead of forcing a power-saving bias.
+    thermal.energyPerformancePreference = "balance_performance";
   };
   nix.settings.max-jobs = 3;
 
@@ -66,23 +99,6 @@ in
         memory.reserved = "512M";
       });
   };
-  sam.agents = {
-    enable = true;
-    slots = 1;
-    repos = map (r: "sammasak/${r}") [
-      "nixos-config"
-      "skills"
-      "alert-bridge"
-      "factum"
-      "nix-audit"
-      "llm-gateway"
-      "rf-proto"
-      "herman"
-      "devenv-platform"
-      "paddock"
-      "pi-harness"
-    ];
-  };
   security.polkit.extraConfig = ''
     polkit.addRule(function(action, subject) {
       if (action.id == "org.freedesktop.machine1.shell" && subject.user == "lukas"
@@ -92,25 +108,12 @@ in
       }
     });
   '';
-  sam.workers = {
-    ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
-  };
-  sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
-    "claude-code-skills"
-    "knowledge"
-    "nixos-config"
-    ".cache/wt"
-  ];
 
   # Headless shell mode remains the default for the always-on worker. The GUI
   # variant is an explicit boot-menu specialisation for daily laptop use.
   specialisation.desktop.configuration = {
     imports = [ ../../modules/specialisations/desktop.nix ];
   };
-
-  # Power-profiles-daemon still provides the battery-aware system profile; EPP
-  # keeps sustained work balanced instead of forcing a power-saving bias.
-  sam.thermal.energyPerformancePreference = "balance_performance";
 
   # WiFi powersave lets the NIC enter deep states, causing ~300-500 ms link
   # drops that break long-lived LAN connections.
