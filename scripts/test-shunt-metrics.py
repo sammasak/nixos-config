@@ -596,8 +596,8 @@ acer = p["acer"]
 guests = acer["guests"]
 check("--shunt off " in (acer["service"] or {}).get("ExecStart", "") and acer["failing"] == [],
       f"acer's own collector says off, and acer evaluates clean {acer['failing']}")
-check({n: (g["declared"], g["readHook"]) for n, g in guests.items()} == {"agent1": (False, False)},
-      f"Shunt is declared off, and its Read hook unregistered, for acer's agent slot {guests}")
+check("agent1" in guests and all((g["declared"], g["readHook"]) == (False, False) for g in guests.values()),
+      f"Shunt is declared off, and its Read hook unregistered, for every acer guest, the agent slot included {guests}")
 for n, g in guests.items():
     want = f"--out /var/lib/shunt-metrics-guests/shunt-guest-{n}.prom --shunt {'on' if g['declared'] else 'off'} " \
            f"--state-dir {acer['stateDir']} --worker {n}"
