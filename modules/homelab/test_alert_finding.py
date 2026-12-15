@@ -16,6 +16,7 @@ spec.loader.exec_module(af)
 os.environ["ALERT_FINDING_DRY_RUN"] = "1"
 counts = {"pass": 0}
 NOW = 1_800_000_000.0
+ROOT = tempfile.TemporaryDirectory()
 
 
 def check(cond: bool, name: str) -> None:
@@ -29,11 +30,11 @@ def page(title: str, priority: int = 3, ident: str = "abc123", message: str = "\
 
 def parsing() -> None:
     m = af.parse(page("\t[CRITICAL] NodeDown ×2", 4))
-    check(m is not None and m.kind == "CRITICAL" and m.name == "NodeDown", "a critical page with a count parses")
+    check(m is not None and m.kind is af.Kind.CRITICAL and m.name == "NodeDown", "a critical page with a count parses")
     m = af.parse(page("\t[WARNING] DiskFull"))
-    check(m is not None and m.kind == "WARNING", "a warning page parses")
+    check(m is not None and m.kind is af.Kind.WARNING, "a warning page parses")
     m = af.parse(page("\t[RESOLVED] DiskFull", 1))
-    check(m is not None and m.kind == "RESOLVED", "a resolved page parses at priority 1")
+    check(m is not None and m.kind is af.Kind.RESOLVED, "a resolved page parses at priority 1")
     check(af.parse(page("[WARNING] DiskFull", 2)) is None, "a firing page below default priority is dropped")
     check(af.parse(page("Finding: DiskFull", 2)) is None, "the driver's own Finding is not a shape")
     check(af.parse(page("Resolved: DiskFull", 1)) is None, "the driver's own Resolved is not a shape")
@@ -76,12 +77,12 @@ def rates() -> None:
 
 
 def findings() -> None:
-    check(af.finding("thinking\nFINDING: outage sshd is down on acer") == ("outage", "sshd is down on acer"),
+    check(af.finding("thinking\nFINDING: outage sshd is down on acer") == (af.Class.outage, "sshd is down on acer"),
           "the last line's FINDING parses")
     check(af.finding("FINDING: noise flap\nmore text") is None, "a FINDING that is not the last line is ignored")
     check(af.finding("FINDING: maybe it is fine") is None, "an unknown class is ignored")
     check(af.finding("") is None, "empty output has no finding")
-    check(af.finding("FINDING: degraded x  \n\n") == ("degraded", "x"), "trailing blank lines are skipped")
+    check(af.finding("FINDING: degraded x  \n\n") == (af.Class.degraded, "x"), "trailing blank lines are skipped")
 
 
 def scrubbing() -> None:
@@ -108,6 +109,7 @@ class Fake:
         self.ready, self.active, self.pi = ready, active, pi
         self.posts: list[tuple[str, str, str, str]] = []
         self.pi_calls = 0
+        self.failing = 0
 
     def fetch(self, url: str) -> object:
         if url.endswith("/status"):
@@ -125,13 +127,17 @@ class Fake:
         return self.pi
 
     def post(self, title: str, priority: str, body: str, click: str) -> bool:
+        if self.failing:
+            self.failing -= 1
+            return False
         self.posts.append((title, priority, body, click))
         return True
 
 
-def drained(fake: Fake, pages: list[str], now: float = NOW, state: "af.State | None" = None) -> pathlib.Path:
-    tmp = pathlib.Path(tempfile.mkdtemp())
-    (tmp / "queue").mkdir()
+def drained(fake: Fake, pages: list[str], now: float = NOW, state: "af.State | None" = None,
+            into: "pathlib.Path | None" = None) -> pathlib.Path:
+    tmp = into or pathlib.Path(tempfile.mkdtemp(dir=ROOT.name))
+    (tmp / "queue").mkdir(exist_ok=True)
     if state:
         state.save(tmp / "state.json")
     io_ = af.Io(fetch=fake.fetch, run_pi=fake.run_pi, post=fake.post)
@@ -194,6 +200,45 @@ def draining() -> None:
     check(not list((d / "queue").glob("*.json")), "a rate-limited alert is dropped")
 
 
+def resolving() -> None:
+    fake = Fake(ready=True, active=True, pi="FINDING: outage sshd down")
+    d = drained(fake, [page("[WARNING] DiskFull", ident="fire1")])
+    drained(fake, [page("[RESOLVED] DiskFull", 1, ident="res1")], NOW + 600, into=d)
+    drained(fake, [page("[WARNING] DiskFull", ident="fire2")], NOW + 1200, into=d)
+    drained(fake, [page("[RESOLVED] DiskFull", 1, ident="res2")], NOW + 1800, into=d)
+    check(fake.pi_calls == 1 and [p[0] for p in fake.posts] == ["Finding: DiskFull", "Resolved: DiskFull"],
+          "fire, resolve, refire and resolve inside 4 h: one Finding, one Resolved")
+    check(af.State.load(d / "state.json").findings["DiskFull"].resolved, "a resolve marks the record, keeps it")
+
+
+def failing() -> None:
+    fake = Fake(ready=True, active=True, pi="FINDING: noise flap")
+    fake.failing = 1
+    d = drained(fake, [page("[WARNING] DiskFull")])
+    check(len(list((d / "queue").glob("*.json"))) == 1 and not fake.posts, "a failed post keeps the queue file")
+    drained(fake, [], NOW + 60, into=d)
+    check(fake.pi_calls == 1 and len(fake.posts) == 1, "the next drain posts the kept finding with no new Pi call")
+    check(not list((d / "queue").glob("*.json")), "a posted retry leaves the queue")
+    fake = Fake(ready=False, active=True, pi="FINDING: noise flap")
+    fake.failing = 99
+    s = af.State()
+    s.record("DiskFull", "sshd down", NOW - 60)
+    d = drained(fake, [page("[RESOLVED] DiskFull", 1)], state=s)
+    for n in range(1, af.POST_TRIES):
+        check(len(list((d / "queue").glob("*.json"))) == 1, f"kept after {n} failed posts")
+        drained(fake, [], NOW + 60 * n, into=d)
+    check(not list((d / "queue").glob("*.json")), f"dropped after {af.POST_TRIES} failed posts")
+
+
+def argv() -> None:
+    a = af.pi_argv()
+    for flag in ("-p", "--no-tools", "--no-mcp", "--no-extensions", "--no-skills", "--no-prompt-templates"):
+        check(flag in a, f"pi runs with {flag}")
+    check(a[a.index("--model") + 1] == "homelab/local" and a[a.index("--models") + 1] == "homelab/local",
+          "pi runs the local model only")
+    check(af.PI_SECONDS * 2 < 20 * 60, "two Pi calls fit RuntimeMaxSec")
+
+
 def dry_run() -> None:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -203,6 +248,7 @@ def dry_run() -> None:
     check(answer == "" and "pi -p" in out.getvalue(), "dry run prints the pi command instead of running it")
 
 
-for test in (parsing, queueing, rates, findings, scrubbing, prompting, draining, dry_run):
+for test in (parsing, queueing, rates, findings, scrubbing, prompting, draining, resolving, failing, argv, dry_run):
     test()
+ROOT.cleanup()
 print(f"alert_finding: {counts['pass']} checks passed")

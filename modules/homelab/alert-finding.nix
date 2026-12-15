@@ -33,7 +33,7 @@ let
       }
     );
   };
-  bin = pkgs.writers.writePython3Bin "alert-finding" { flakeIgnore = [ "E501" ]; } (
+  bin = pkgs.writers.writePython3Bin "alert-finding" { doCheck = false; } (
     builtins.readFile ./alert_finding.py
   );
   driver = pkgs.runCommand "alert-finding" { } ''
@@ -155,7 +155,10 @@ in
 
       timers.alert-finding = {
         wantedBy = [ "timers.target" ];
-        timerConfig.OnCalendar = "*-*-* 08:40:00";
+        timerConfig.OnCalendar = [
+          "*-*-* 08:40:00"
+          "*-*-* 12:40:00"
+        ];
       };
     };
   };

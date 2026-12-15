@@ -18,7 +18,8 @@ import unicodedata
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,8 @@ RESOLVE_SECONDS = 24 * 3600
 SUMMARY_CHARS = 300
 BUNDLE_BYTES = 6144
 LOKI_LINES = 60
-PI_SECONDS = 15 * 60
+PI_SECONDS = 8 * 60
+POST_TRIES = 3
 PADDOCK_PROVIDER = "asus-paddock/"
 TITLE = re.compile(r"\[(?P<kind>CRITICAL|WARNING|RESOLVED)\] (?P<name>[A-Za-z0-9_:.-]+)(?: ×[0-9]+)?")
 IDENT = re.compile(r"[A-Za-z0-9]{1,64}")
@@ -55,10 +57,23 @@ def dry() -> bool:
     return os.environ.get("ALERT_FINDING_DRY_RUN") == "1"
 
 
+class Kind(StrEnum):
+    CRITICAL = "CRITICAL"
+    WARNING = "WARNING"
+    RESOLVED = "RESOLVED"
+
+
+class Class(StrEnum):
+    outage = "outage"
+    degraded = "degraded"
+    noise = "noise"
+    unknown = "unknown"
+
+
 @dataclass
 class Message:
     id: str
-    kind: str
+    kind: Kind
     name: str
 
 
@@ -69,9 +84,10 @@ def parse(raw: str) -> Message | None:
     except (ValueError, TypeError, KeyError):
         return None
     m = TITLE.fullmatch(title)
-    if not m or not IDENT.fullmatch(ident) or (m["kind"] != "RESOLVED" and priority < 3):
+    if not m or not IDENT.fullmatch(ident):
         return None
-    return Message(ident, m["kind"], m["name"])
+    kind = Kind(m["kind"])
+    return Message(ident, kind, m["name"]) if kind is Kind.RESOLVED or priority >= 3 else None
 
 
 def enqueue(raw: str, queue: Path) -> None:
@@ -82,15 +98,42 @@ def enqueue(raw: str, queue: Path) -> None:
         log(f"{msg.id}: the queue holds {QUEUE_CAP} alerts, {msg.kind} {msg.name} dropped")
         return
     tmp = queue / f".{msg.id}.tmp"
-    tmp.write_text(json.dumps(msg.__dict__))
+    tmp.write_text(json.dumps(Queued(msg).dump()))
     tmp.replace(queue / f"{msg.id}.json")
     log(f"{msg.id}: {msg.kind} {msg.name} queued")
+
+
+@dataclass
+class Post:
+    title: str
+    priority: str
+    body: str
+    click: str
+    line: str
+
+
+@dataclass
+class Queued:
+    msg: Message
+    post: Post | None = None
+    tries: int = 0
+
+    def dump(self) -> dict[str, Any]:
+        return {"msg": asdict(self.msg), "post": self.post and asdict(self.post), "tries": self.tries}
+
+    @classmethod
+    def load(cls, text: str) -> "Queued":
+        data = json.loads(text)
+        m, post = data["msg"], data.get("post")
+        msg = Message(str(m["id"]), Kind(m["kind"]), str(m["name"]))
+        return cls(msg, Post(**{k: str(v) for k, v in post.items()}) if post else None, int(data.get("tries", 0)))
 
 
 @dataclass
 class Posted:
     time: float
     line: str
+    resolved: bool = False
 
 
 @dataclass
@@ -103,7 +146,7 @@ class State:
         try:
             data = json.loads(path.read_text())
             return cls(
-                {str(k): Posted(float(v["time"]), str(v["line"])) for k, v in data["findings"].items()},
+                {str(k): Posted(float(v["time"]), str(v["line"]), bool(v.get("resolved"))) for k, v in data["findings"].items()},
                 [float(t) for t in data["posts"]],
             )
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -129,10 +172,10 @@ def admit(state: State, name: str, now: float) -> str | None:
     return None
 
 
-def finding(output: str) -> tuple[str, str] | None:
+def finding(output: str) -> tuple[Class, str] | None:
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     m = FINDING.fullmatch(lines[-1]) if lines else None
-    return (m[1], m[2]) if m else None
+    return (Class(m[1]), m[2]) if m else None
 
 
 def neutralize(text: str, limit: int) -> str:
@@ -215,18 +258,18 @@ def bundle(cfg: Config, io: Io, alert: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def investigate(cfg: Config, io: Io, state: State, msg: Message, now: float) -> None:
+def investigate(cfg: Config, io: Io, state: State, msg: Message, now: float) -> Post | None:
     try:
         alerts = active(cfg, io, msg.name)
     except (OSError, ValueError) as e:
         log(f"{msg.id}: Alertmanager unreadable ({e}), {msg.name} dropped")
-        return
+        return None
     if not alerts:
         log(f"{msg.id}: {msg.name} is no longer active, dropped without a finding")
-        return
+        return None
     if reason := admit(state, msg.name, now):
         log(f"{msg.id}: {reason}, {msg.name} dropped")
-        return
+        return None
     alert = alerts[0]
     output = io.run_pi(prompt(cfg.contract, bundle(cfg, io, alert)))
     got = finding(output)
@@ -236,23 +279,37 @@ def investigate(cfg: Config, io: Io, state: State, msg: Message, now: float) -> 
         line = "no FINDING line from Pi" if output.strip() else "Pi printed nothing"
         title, priority = f"Finding: {msg.name} unknown ({line})", "min"
     else:
-        line = neutralize(got[1], SUMMARY_CHARS)
-        title, priority = f"Finding: {msg.name}", "default" if got[0] == "outage" else "low"
-        line = f"{got[0]}: {line}"
+        line = f"{got[0]}: {neutralize(got[1], SUMMARY_CHARS)}"
+        title, priority = f"Finding: {msg.name}", "default" if got[0] is Class.outage else "low"
     fp = neutralize(str(alert.get("fingerprint", "")), 32)
-    if io.post(title, priority, f"Re: [{msg.kind}] {msg.name} fp {fp}\n{line}", click):
-        state.record(msg.name, line, now)
-        log(f"{msg.id}: posted {title}: {line}")
+    return Post(title, priority, f"Re: [{msg.kind}] {msg.name} fp {fp}\n{line}", click, line)
 
 
-def resolve(io: Io, state: State, msg: Message, now: float) -> None:
+def resolve(state: State, msg: Message, now: float) -> Post | None:
     last = state.findings.get(msg.name)
-    if last is None or now - last.time >= RESOLVE_SECONDS:
-        log(f"{msg.id}: {msg.name} resolved, no finding in the last 24 h")
+    if last is None or last.resolved or now - last.time >= RESOLVE_SECONDS:
+        log(f"{msg.id}: {msg.name} resolved, no open finding in the last 24 h")
+        return None
+    return Post(f"Resolved: {msg.name}", "min", last.line, "", last.line)
+
+
+def deliver(io: Io, state: State, item: Queued, path: Path, now: float) -> None:
+    msg, post = item.msg, item.post
+    assert post is not None
+    if io.post(post.title, post.priority, post.body, post.click):
+        if msg.kind is Kind.RESOLVED and (last := state.findings.get(msg.name)):
+            last.resolved = True
+        elif msg.kind is not Kind.RESOLVED:
+            state.record(msg.name, post.line, now)
+        log(f"{msg.id}: posted {post.title}: {post.line}")
+    elif item.tries + 1 < POST_TRIES:
+        item.tries += 1
+        path.write_text(json.dumps(item.dump()))
+        log(f"{msg.id}: posting {post.title} failed {item.tries} time(s), kept for the next drain")
         return
-    if io.post(f"Resolved: {msg.name}", "min", last.line, ""):
-        del state.findings[msg.name]
-        log(f"{msg.id}: posted Resolved: {msg.name}")
+    else:
+        log(f"{msg.id}: posting {post.title} failed {POST_TRIES} times, dropped")
+    path.unlink(missing_ok=True)
 
 
 def drain(cfg: Config, io: Io, now: float) -> None:
@@ -264,22 +321,30 @@ def drain(cfg: Config, io: Io, now: float) -> None:
         waiting: list[str] = []
         for path in sorted(queue.glob("*.json"), key=lambda p: p.stat().st_mtime):
             try:
-                msg = Message(**json.loads(path.read_text()))
-            except (OSError, ValueError, TypeError):
+                item = Queued.load(path.read_text())
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 path.unlink(missing_ok=True)
                 continue
-            if msg.kind == "RESOLVED":
-                resolve(io, state, msg, now)
-            else:
+            if item.post is None and item.msg.kind is Kind.RESOLVED:
+                item.post = resolve(state, item.msg, now)
+            elif item.post is None:
                 ready = paddock_ready(cfg, io) if ready is None else ready
                 if not ready:
-                    waiting.append(msg.name)
+                    waiting.append(item.msg.name)
                     continue
-                investigate(cfg, io, state, msg, now)
+                item.post = investigate(cfg, io, state, item.msg, now)
+            if item.post is None:
+                path.unlink(missing_ok=True)
+            else:
+                deliver(io, state, item, path, now)
             state.save(cfg.state / "state.json")
-            path.unlink(missing_ok=True)
         if waiting:
             log(f"Paddock is not ready on the gateway (asus off): {len(waiting)} queued ({', '.join(waiting)})")
+
+
+def pi_argv() -> list[str]:
+    return ["pi", "-p", "--no-tools", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp",
+            "--no-session", "--model", "homelab/local", "--models", "homelab/local"]
 
 
 def pi_run(argv: list[str], env: dict[str, str], text: str) -> str:
@@ -329,11 +394,9 @@ def main() -> int:
         (agent / name).write_text((Path(args.pi_dir) / name).read_text())
     env = {"HOME": str(state), "PATH": os.environ.get("PATH", ""), "PI_CODING_AGENT_DIR": str(agent),
            "PI_SKIP_VERSION_CHECK": "1", "PI_TELEMETRY": "0"}
-    argv = ["pi", "-p", "--no-tools", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp",
-            "--no-session", "--model", "homelab/local", "--models", "homelab/local"]
     io = Io(
         fetch=fetch,
-        run_pi=lambda text: pi_run(argv, env, text),
+        run_pi=lambda text: pi_run(pi_argv(), env, text),
         post=lambda title, prio, body, click: curl_post(args.topic_url, f"{creds}/ntfy-auth", title, prio, body, click),
     )
     cfg = Config(state, Path(args.contract).read_text(), args.alertmanager, args.prometheus, args.loki,
