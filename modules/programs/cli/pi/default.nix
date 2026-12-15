@@ -114,7 +114,13 @@ let
         "${pkgs.writeText "pi-nix-models.json" (
           builtins.toJSON {
             providers.homelab = homelab // {
-              models = lib.filter (m: m.id == "local") homelab.models;
+              models = lib.filter (
+                m:
+                lib.elem m.id [
+                  "local"
+                  "auto"
+                ]
+              ) homelab.models;
             };
           }
         )}"
@@ -122,7 +128,10 @@ let
           builtins.toJSON {
             defaultProvider = "homelab";
             defaultModel = "local";
-            enabledModels = [ "homelab/local" ];
+            enabledModels = [
+              "homelab/local"
+              "homelab/auto"
+            ];
             defaultProjectTrust = "never";
             compaction.modelOverrides."homelab/local" = piSettings.localCompaction;
           }
