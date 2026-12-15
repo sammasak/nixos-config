@@ -13,7 +13,7 @@ listen = "0.0.0.0:8081"
 # black-pi's Prometheus here. Requires gateway PR #77.
 admin_listen = "0.0.0.0:9091"
 state_db = "/var/lib/llm-gateway/state.sqlite3"
-project_keys_file = "/run/secrets/llm-gateway/project-keys.toml"
+project_keys_file = "/run/credentials/llm-gateway.service/project-keys.toml"
 
 [router]
 max_attempts = 4     # upstream attempts per client request, failover included
@@ -56,14 +56,14 @@ models = ["cloudflare/@cf/qwen/qwen2.5-coder-32b-instruct"]
 name = "gemini"
 kind = "gemini"
 base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
-api_key_file = "/run/secrets/llm-gateway/gemini-api-key"
+api_key_file = "/run/credentials/llm-gateway.service/gemini-api-key"
 
 [[providers]]
 name = "cloudflare"
 kind = "cloudflare"
 base_url = "https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1"
-api_key_file = "/run/secrets/llm-gateway/cloudflare-api-token"
-account_id_file = "/run/secrets/llm-gateway/cloudflare-account-id"
+api_key_file = "/run/credentials/llm-gateway.service/cloudflare-api-token"
+account_id_file = "/run/credentials/llm-gateway.service/cloudflare-account-id"
 
 # Free plan, no card: `x-ratelimit-limit-tokens: 8000` and
 # `x-ratelimit-limit-requests: 1000` (probe 2026-10-17). Limits are per model,
@@ -72,7 +72,7 @@ account_id_file = "/run/secrets/llm-gateway/cloudflare-account-id"
 name = "groq"
 kind = "openai"
 base_url = "https://api.groq.com/openai/v1"
-api_key_file = "/run/secrets/llm-gateway/groq-api-key"
+api_key_file = "/run/credentials/llm-gateway.service/groq-api-key"
 
 # Trial credit with a card on file. No `billing` evidence: auto-recharge was
 # never observed off, and the live limits (450 RPM, 150K TPM) are not the
@@ -82,7 +82,7 @@ api_key_file = "/run/secrets/llm-gateway/groq-api-key"
 name = "cerebras"
 kind = "openai"
 base_url = "https://api.cerebras.ai/v1"
-api_key_file = "/run/secrets/llm-gateway/cerebras-api-key"
+api_key_file = "/run/credentials/llm-gateway.service/cerebras-api-key"
 
 [[models]]
 provider = "gemini"
