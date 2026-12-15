@@ -93,7 +93,9 @@ let
           bind ${w.hostAddress}
           log ${s.name}-${w.name}
           @not-the-guest not remote_ip ${w.address}
-          respond @not-the-guest 403
+          handle @not-the-guest {
+            respond 403
+          }
           ${s.site w}
         }
       '') (egressOf w)

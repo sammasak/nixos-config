@@ -248,6 +248,7 @@ def check_push_filter():
     check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
           f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
     check_guard(acer, out.stderr.strip()[-300:])
+    check_twin_order(acer.get("caddy", ""))
     check_agent1(acer.get("agent1", {}))
 
 
@@ -528,6 +529,53 @@ def check_token_routes():
     reached = {p for p, _ in GitHubRecorder.seen}
     check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
           f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({wrong}, reached {sorted(reached)})")
+
+
+def first_routes(routes):
+    """The routes Caddy runs first for a site: through the single-route subroutes an address-only site is wrapped in."""
+    while len(routes) == 1 and not routes[0].get("match") and [h.get("handler") for h in routes[0].get("handle", [])] == ["subroute"]:
+        routes = routes[0]["handle"][0].get("routes", [])
+    return routes
+
+
+def guest_check_wrong(listen, routes):
+    """Why the first route of the server on 10.233.<i>.1:<port> that can answer (a request-header edit cannot) is not
+    `not remote_ip 10.233.<i>.2 -> 403`, else None."""
+    guest = re.fullmatch(r"10\.233\.([0-9]+)\.1:[0-9]+", listen)
+    if not guest:
+        return f"{listen} is no veth host address"
+    answering = [r for r in first_routes(routes) if any(h.get("handler") != "headers" for h in r.get("handle", []))]
+    first = answering[:1]
+    want = [{"not": [{"remote_ip": {"ranges": [f"10.233.{guest[1]}.2"]}}]}]
+    codes = re.findall(r'"status_code": ?"?([0-9]+)', json.dumps(first[0].get("handle", []))) if first else []
+    if not first or first[0].get("match") != want or codes != ["403"]:
+        return f"{listen}: first route {json.dumps(first)[:300]}"
+    return None
+
+
+def check_twin_order(caddyfile):
+    """caddy adapt of the evaluated Caddyfile: in every server on a guest veth's host address the guest-source check is
+    the first route that can answer, ahead of any handle block of the site (a catch-all handle would otherwise answer
+    first); only request-header edits may run before it."""
+    caddy = shutil.which("caddy")
+    with tempfile.TemporaryDirectory() as d:
+        conf = pathlib.Path(d, "Caddyfile")
+        conf.write_text(caddyfile)
+        res = subprocess.run([caddy or "caddy", "adapt", "--config", str(conf), "--adapter", "caddyfile"],
+                             capture_output=True, text=True, env=dict(os.environ, HOME=d)) if caddy else None
+    if res is None or res.returncode != 0:
+        check(False, f"caddy adapt reads acer's Caddyfile ({res.stderr.strip()[-300:] if res else 'no caddy'})")
+        return
+    servers = json.loads(res.stdout)["apps"]["http"]["servers"]
+    twins = {addr: srv.get("routes", []) for srv in servers.values() for addr in srv.get("listen", []) if addr.startswith("10.233.")}
+    wrong = [w for w in (guest_check_wrong(addr, r) for addr, r in sorted(twins.items())) if w]
+    check(len(twins) >= 4 and wrong == [],
+          f"in each of the {len(twins)} servers on a guest veth's host address the first route that can answer is the 403 to any source but that guest ({wrong})")
+    seeded = {"routes": [{"handle": [{"handler": "subroute", "routes": [
+        {"handle": [{"handler": "static_response", "status_code": 403}]},
+        {"match": [{"not": [{"remote_ip": {"ranges": ["10.233.1.2"]}}]}], "handle": [{"handler": "static_response", "status_code": 403}]}]}]}]}
+    check(guest_check_wrong("10.233.1.1:4102", seeded["routes"]) is not None,
+          "seeded: a twin whose catch-all handle comes before the guest check is caught")
 
 
 def check_guard(acer, err):
