@@ -21,8 +21,7 @@ explained itself in comments. The pinned nixpkgs (`fe13242281a67641c0102cdb1087f
   also accepts (not `--auto-update`, `--webclient` or `--update-check`, which only `set` takes); one `up` rejects
   would fail every key login and page "authkey rejected".
 - **Operator states exit 0.** A pending re-auth and a rejected key page `sam.fleet.pageUrl` and exit 0: a failed
-  wanted unit is started by every switch, and a failure there fails the activation, which the rebuild trigger rolls
-  back. The page and the journal carry the signal.
+  wanted unit is started by every switch, and a failure there fails the activation. The page and the journal carry the signal.
 - **`restartIfChanged = false`.** For the same reason a switch does not restart the unit; a change applies at the
   next boot or `systemctl restart tailscale-autoconnect` (restart, not start: RemainAfterExit keeps it active).
 - **An enable.** `homelab.tailscale.enable`, set by the homelab-server role; importing the module turns nothing on.
