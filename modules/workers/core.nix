@@ -311,6 +311,11 @@ let
         default = { };
         description = "Further host paths bound read-only and idmapped into the guest, keyed by the guest path.";
       };
+      credentials = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        description = "Host files passed into the guest as system credentials (systemd-nspawn --load-credential ID:PATH), keyed by the credential ID; the file must exist when the container starts.";
+      };
       memory.reserved = mkOption {
         type = size;
         default = "2G";
@@ -552,7 +557,10 @@ in
             inherit (w) hostAddress;
             localAddress = w.address;
             privateUsers = baseOf w;
-            extraFlags = [ "--private-users-ownership=auto" ];
+            extraFlags = [
+              "--private-users-ownership=auto"
+            ]
+            ++ lib.mapAttrsToList (id: path: "--load-credential=${id}:${path}") w.credentials;
             bindMounts = lib.mapAttrs (
               n: b:
               b

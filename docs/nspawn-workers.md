@@ -23,7 +23,7 @@ the host (`just deploy acer-swift`).
 | `bindMounts` | `{ }` | further host paths bound into the guest |
 
 `agent1` sets `headlessAgents = [ "claude" ]`, `egress.github.repos`,
-`memory.reserved = "1G"` and binds `/run/agents/agent1` at `/task`. Every instance has its own 65536 uids
+`memory.reserved = "1G"` and takes `spec.env`, `prompt.md` and `check` from `/run/agents/agent1` as nspawn credentials. Every instance has its own 65536 uids
 (`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
 when something starts `container@<name>`.
 
@@ -69,7 +69,7 @@ agent-run REPO REV ID [CHECK...] < prompt
 
 `REPO` (`owner/repo`) must be in `sam.agents.repos`, `REV` a 40-hex commit, `ID` `[A-Za-z0-9_][A-Za-z0-9_-]{0,99}`. It takes
 the first slot whose `container@` is inactive or failed (else exits 1: every slot is busy), writes the prompt,
-`spec.env` under `/run/agents/<slot>`, empties the slot's home except `~/.cache`, and empties its
+`spec.env` and `check` (empty without `CHECK`) under `/run/agents/<slot>`, which `container@<slot>` hands the guest as nspawn credentials (`--load-credential`; no bind mount), empties the slot's home except `~/.cache`, and empties its
 eval cache, starts `container@<slot>` and prints `<slot>: journalctl -M <slot> -u agent`.
 
 In the guest the `agent` unit clones `https://github.com/<REPO>`, checks out `pool/<ID>` at `REV` and runs
