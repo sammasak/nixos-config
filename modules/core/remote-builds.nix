@@ -1,8 +1,15 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   inherit (config.sam.fleet) hosts builder;
   host = config.networking.hostName;
   address = hosts.${builder}.address;
+  window = hosts.${builder}.power;
+  machines = "/run/nix-builders/machines";
   clients = lib.attrNames (
     lib.filterAttrs (n: h: n != builder && !h.sleeps && h.storeCacheKey != null) hosts
   );
@@ -73,6 +80,36 @@ in
           ServerAliveInterval 15
           ServerAliveCountMax 4
       '';
+    })
+    (lib.mkIf (lib.elem host clients && window != null) {
+      nix.settings.builders = lib.mkForce "@${machines}";
+      systemd = {
+        services.nix-builder-window = {
+          description = "Offer ${builder} as a remote builder inside its power window";
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            RuntimeDirectory = baseNameOf (dirOf machines);
+            ExecStart = "${pkgs.coreutils}/bin/ln -s /etc/nix/machines ${machines}";
+          };
+        };
+        services.nix-builder-window-close = {
+          description = "Withdraw ${builder} as a remote builder at its power-off";
+          conflicts = [ "nix-builder-window.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${pkgs.coreutils}/bin/true";
+          };
+        };
+        timers.nix-builder-window = {
+          wantedBy = [ "timers.target" ];
+          timerConfig.OnCalendar = window.wake;
+        };
+        timers.nix-builder-window-close = {
+          wantedBy = [ "timers.target" ];
+          timerConfig.OnCalendar = window.off;
+        };
+      };
     })
   ];
 }
