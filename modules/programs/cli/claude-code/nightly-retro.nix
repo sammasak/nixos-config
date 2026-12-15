@@ -1,12 +1,22 @@
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   state = "${config.xdg.stateHome}/nightly-retro/workspaces";
+  proxyEnv = lib.getAttrs [
+    "ANTHROPIC_BASE_URL"
+    "CLAUDE_CODE_OAUTH_TOKEN"
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+  ] config.home.sessionVariables;
   agent = pkgs.writeShellApplication {
     name = "claude-nightly-retro-agent";
     runtimeInputs = [ pkgs.coreutils ];
     text = ''
-      CLAUDE_CODE_OAUTH_TOKEN=$(cat /run/secrets/claude_oauth_token)
-      export CLAUDE_CODE_OAUTH_TOKEN
+      ${lib.toShellVars proxyEnv}
+      export ${lib.concatStringsSep " " (lib.attrNames proxyEnv)}
       exec -a claude claude --model claude-fable-5-1 --permission-mode plan \
         --allowedTools=Bash,Read,Grep,Glob,WebFetch,WebSearch,Agent "$(cat ${./nightly-retro.md})"
     '';
