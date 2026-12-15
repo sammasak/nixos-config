@@ -82,7 +82,8 @@
         "node",
         "check",
         "status"
-      ]
+      ],
+      "pending": "its writer, scripts/system-checks.sh, was deleted with just checks (#1514 step 5); the kind goes with its platform-health panel"
     },
     "coverage": {
       "writer": "here",
