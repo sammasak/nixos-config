@@ -104,8 +104,13 @@ let
   failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) facts);
 in
 {
-  x86Checks.guest-secrets =
-    { pkgs, ... }:
-    assert lib.assertMsg (failed == [ ]) "guest-secrets: ${lib.concatStringsSep "; " failed}";
-    pkgs.writeText "guest-secrets" (builtins.toJSON facts);
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        guest-secrets =
+          assert lib.assertMsg (failed == [ ]) "guest-secrets: ${lib.concatStringsSep "; " failed}";
+          pkgs.writeText "guest-secrets" (builtins.toJSON facts);
+      };
+    };
 }
