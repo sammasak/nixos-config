@@ -14,6 +14,11 @@ let
   runtimeMax = "2h";
   lane = "http://127.0.0.1:${toString dev.egress.lane.port}";
   laneKey = "/run/agents-lane/pi-lane-key";
+  laneModels = [
+    "local"
+    "auto"
+  ];
+  gatewayAdmin = config.sam.fleet.listeners.gateway-admin.url;
   homelab = import ../programs/cli/pi/homelab-provider.nix {
     baseUrl = "${lane}/v1";
     apiKey = "held-by-the-host";
@@ -21,7 +26,7 @@ let
   models = pkgs.writeText "lane-models.json" (
     builtins.toJSON {
       providers.homelab = homelab // {
-        models = lib.filter (m: m.id == "local") homelab.models;
+        models = lib.filter (m: lib.elem m.id laneModels) homelab.models;
       };
     }
   );
@@ -37,6 +42,8 @@ let
       pkgs.systemd
       pkgs.util-linux
       pkgs.findutils
+      pkgs.curl
+      pkgs.jq
     ];
     text = ''
       repo=''${1:?usage: agent-run REPO REV ID [CHECK...] < prompt} rev=''${2:?} id=''${3:?}
@@ -56,12 +63,16 @@ let
       rm -f "$dir/prompt.md" "$dir/check"
       (umask 077 && cat > "$dir/prompt.md")
       (($# == 0)) || printf '%s\n' "$*" > "$dir/check"
-      printf 'REPO=%s\nREV=%s\nID=%s\n' "$repo" "$rev" "$id" > "$dir/spec.env"
+      model=auto
+      if curl -fsS -m 10 ${gatewayAdmin}/status | jq -e 'any(.models[]?; (.model | startswith("asus-paddock/")) and .health.state == "ready")' > /dev/null; then
+        model=local
+      fi
+      printf 'REPO=%s\nREV=%s\nID=%s\nMODEL=%s\n' "$repo" "$rev" "$id" "$model" > "$dir/spec.env"
       home=${dev.stateDir}/$slot/home
       find "$home" -mindepth 1 ! -path "$home/.cache" -delete
       find "${dev.stateDir}/$slot/eval-cache" -mindepth 1 -delete
       systemctl start "container@$slot"
-      echo "$slot: journalctl -M $slot -u agent"
+      echo "$slot (lane model $model): journalctl -M $slot -u agent"
     '';
   };
 
@@ -114,13 +125,15 @@ let
             pkgs.jq
           ]
         }:$PATH
-        id=$(curl -fsS -m 5 ${lane}/v1/models | jq -er '.data[0].id') || { echo "agent: the gateway lists no model for pi-lane" >&2; exit 1; }
+        [[ $MODEL == local || $MODEL == auto ]] || { echo "agent: spec.env names no lane model (MODEL=$MODEL)" >&2; exit 1; }
+        curl -fsS -m 5 ${lane}/v1/models | jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)' > /dev/null || { echo "agent: the gateway does not list $MODEL for pi-lane" >&2; exit 1; }
         mkdir -p ~/.pi/agent
-        jq --arg id "$id" '.providers.homelab.models[0] |= (.id = $id | .name = $id)' ${models} > ~/.pi/agent/models.json || exit 1
+        install -m 0644 ${models} ~/.pi/agent/models.json || exit 1
         install -m 0644 ${piSettings} ~/.pi/agent/settings.json || exit 1
         rc=0
         arm=${lib.escapeShellArg (import ../homelab/paddock-arms.nix).served.stem}
-        out=$(PI_OFFLOAD_ARM=$arm pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "homelab/$id" --rounds 3) || rc=$?
+        [[ $MODEL == local ]] || arm=auto
+        out=$(PI_OFFLOAD_ARM=$arm pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "homelab/$MODEL" --rounds 3) || rc=$?
         jq -ec --arg arm "$arm" '. + {arm: $arm}' <<< "$out" 2>/dev/null || printf '%s\n' "$out"
         patch=$(jq -r '.patch // empty' <<< "''${out##*$'\n'}")
         [[ ! -s $patch ]] || git apply "$patch" || exit 1
