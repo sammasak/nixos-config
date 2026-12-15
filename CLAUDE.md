@@ -204,9 +204,9 @@ push's fast set) runs `platform:comment-ban` against the merge base. Deleting co
 What a comment would have said goes elsewhere: a decision to an ADR in `docs/adr/` (`NNNN-title`, Markdown), a hack or
 workaround to an issue labelled `comment-excuse`, the history to the commit message. `nixos:lint-pointers` fails a
 repo path in a `.nix` file, a doc or a `.sh`/`.py` comment that names no tracked file (paths in other repositories go
-in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix-ratchet` (`scripts/lint_ratchet.py nix`) holds
-each changed `.nix` file's statix and deadnix findings to its text at the merge base; a new file holds none.
-`nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: `python` statements (ast) and `shell`
+in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix` and the `statix` and `deadnix`
+pre-commit hooks hold the tree at zero statix findings (outside `statix.toml`'s `ignore`) and zero deadnix findings.
+`nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) holds each changed file's glue to its text at the merge base: `python` statements (ast) and `shell`
 commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file, and any other with a `sh`, `bash`
 or `python` shebang, wherever it moves, and in `.nix` files
 (`nix-instantiate --parse`, strings stripped) the `writeShellScript` and `writeShellApplication` names and `Exec*`

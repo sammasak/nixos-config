@@ -579,7 +579,7 @@ once, one PR per lane at a time. A PR that reaches into another lane's path name
   re-reviewed whole after its first PR.
 - Every PR passes the comment ban (CLAUDE.md, Comment Ban): no file over its `comment-ban-baseline.json` entry, a
   new file with no comment line, and the baseline lowered with `platform:comment-ban:baseline` where it deletes
-  comments. It leaves zero statix and deadnix findings in the .nix files it touches (`nixos:lint-nix-ratchet`).
+  comments. It leaves zero statix and deadnix findings (`nixos:lint-nix`).
 
 A PR that misses its stated purpose by as much as C8 did (about 150 lines planned, 13 saved) is held, not merged on its
 grade.

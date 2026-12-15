@@ -82,7 +82,7 @@ TRIPWIRE = re.compile(
 CONTEXT = 8
 NEGATION = re.compile(r"\b(no|not|without|never|nor)\b|n't\b", re.IGNORECASE)
 TEST_NAME = re.compile(r"(^|/)(tests?/|test[-_]|check[-_])|[-_](test|check)s?\.nix$")
-LINTS = "nixos:lint-nix-ratchet nixos:lint-glue-ratchet nixos:fmt-check nixos:lint-comments nixos:lint-pointers"
+LINTS = "nixos:lint-nix nixos:lint-glue-ratchet nixos:fmt-check nixos:lint-comments nixos:lint-pointers"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 ATTRIBUTION = "🤖 Generated with Pi on the local Paddock model, through pi-nix"
 SEGMENT = r'(?:[A-Za-z_][A-Za-z0-9_\'-]*|"[A-Za-z0-9_.@:-]+")'
@@ -603,8 +603,7 @@ def guest_check(t: Target) -> str:
         f"o=$(printf '%s\\n' $s | grep -Ev {shlex.quote(allowed)} || true); "
         '[ -z "$o" ] || { echo "out of scope: $o"; exit 1; }; '
         'n=$(for f in $s; do [ -f "$f" ] && [[ $f == *.nix ]] && echo "$f"; done); '
-        '[ -z "$n" ] || { nixfmt --check $n; LINT_RATCHET_UPSTREAM=$B python3 scripts/lint_ratchet.py nix $n; }; '
-        'for f in $(git ls-files -o --exclude-standard -- "*.nix"); do statix check "$f"; deadnix --fail "$f"; done; '
+        '[ -z "$n" ] || { nixfmt --check $n; statix check; deadnix --fail $n; }; '
         "echo ok"
     )
 
@@ -679,7 +678,7 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
     if result.get("status") != "passed":
         return fail("in-guest check", f"Pi's run ended {result.get('status')}: {result.get('summary', '')}")
     g.rows.append(
-        ("in-guest check (scope, nixfmt, statix/deadnix ratchet)", f"passed, {result.get('rounds')} round(s)")
+        ("in-guest check (scope, nixfmt, statix, deadnix)", f"passed, {result.get('rounds')} round(s)")
     )
     summary = str(result.get("summary") or "")
     try:
