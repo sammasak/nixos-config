@@ -300,7 +300,6 @@ let
           timers.nixos-config-flake-update.Install.WantedBy = lib.mkForce [ ];
         };
         programs.claude-code.settings = {
-          # bypass mode still stops at an AskUserQuestion menu that no one in a worker pane answers
           permissions.deny = lib.mkForce [ "AskUserQuestion" ];
           permissions.defaultMode = "bypassPermissions";
           skipDangerousModePermissionPrompt = true;
