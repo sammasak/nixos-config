@@ -132,7 +132,7 @@ at runtime:
 - sizes not in systemd syntax (`[1-9][0-9]*[KMGT]?`); reserves summing above
   the pool;
 - a host interface address in `10.233.0.0/16`; a `stateDir` outside
-  `/var/lib/<name>`; `blockedNetworks` with `networking.nftables.flushRuleset`;
+  `/var/lib/<name>`;
 - the user missing or its declared uid differing;
 - a claude instance on a host without the `claude_oauth_token` sops secret.
 
@@ -180,14 +180,11 @@ Work leaves an environment only by `git push` from inside it.
   `i` hashed from the name (a collision fails eval); NAT for egress. A fleet guest resolves through the fleet's DNS
   host (`services.devEnvironments.nameservers`).
   `services.devEnvironments.blockedNetworks` (the private
-  and link-local ranges, set by the runtime-host role) drops forwarding from every
-  `ve-*` interface to those networks and new connections from a guest to the
-  host itself, DNS and the fleet's store caches excepted: an
+  and link-local ranges, set by the runtime-host role) is each instance's
+  `container@<name>` `IPAddressDeny=`, with `::/0`; `IPAddressAllow=` is
+  localhost, the nameservers and the hosts of the `http://` store caches: an
   environment reaches the internet, not the LAN, another environment or its
-  host. The rules are the nft table `inet dev-environments`, which
-  `dev-environments-firewall.service` replaces in one transaction on start and
-  reload and destroys on stop; every instance's `container@` requires it.
-  Decision and consequences: `docs/adr/0067-guest-firewall-nft-table.md`.
+  host. Decision and consequences: `docs/adr/0098-guest-egress-ip-access-control.md`.
 - Headless guest: no Herdr server, repo-sweep or flake-update timers,
   gpg-agent, dconf or guest firewall; `flake-registry` is empty and `nixpkgs`
   resolves to the store's.

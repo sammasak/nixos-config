@@ -1,5 +1,5 @@
-"""acer's egress proxy routes run through a real Caddy, its push filter, and its guard ruleset through `nft -c`, all read
-from acer's configuration. Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix, caddy, nft and unshare on PATH."""
+"""acer's egress proxy routes run through a real Caddy, its push filter, and its guests' IP access control, all read
+from acer's configuration. Run it as `devenv tasks run nixos:workers-eval-test`: that puts nix and caddy on PATH."""
 import json
 import os
 import pathlib
@@ -19,7 +19,7 @@ from gate_probe import check, finish
 
 ROOT = os.getcwd()
 
-NEEDED_TOOLS = ("nix", "caddy", "nft", "unshare")
+NEEDED_TOOLS = ("nix", "caddy")
 
 
 def require_tools():
@@ -168,12 +168,11 @@ in {
   };
   egressUser = acer.systemd.services.dev-env-egress.serviceConfig.User;
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) acer.assertions);
-  guard = acer.systemd.services.dev-environments-firewall.script;
+  nameservers = acer.services.devEnvironments.nameservers;
   substituters = acer.nix.settings.substituters;
   agent1 = let c = acer.containers.agent1; u = acer.systemd.services."container@agent1"; in {
     inherit (c) privateUsers extraFlags ephemeral;
-    inherit (u) requires after;
-    inherit (u.serviceConfig) Slice;
+    inherit (u.serviceConfig) Slice IPAddressDeny IPAddressAllow;
     binds = map (b: [ b.mountPoint b.isReadOnly ]) (builtins.attrValues c.bindMounts);
     allowed = acer.nix.settings.allowed-users;
     memory = acer.systemd.slices.environments-agents.sliceConfig.MemoryMax;
@@ -242,13 +241,17 @@ def check_push_filter():
     ls = acer.get("listeners", {})
     check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
           f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
-    check_guard(acer, out.stderr.strip()[-300:])
-    check_agent1(acer.get("agent1", {}))
+    check(acer.get("failing") == [], f"acer-swift as committed fails no assertion ({acer.get('failing', out.stderr.strip()[-300:])})")
+    check_agent1(acer)
 
 
-def check_agent1(a):
-    unit = "dev-environments-firewall.service"
-    check(a.get("requires") == [unit] and unit in a.get("after", []), f"acer's container@agent1 requires and starts after the guard's unit ({a.get('requires')}, {a.get('after')})")
+def check_agent1(acer):
+    a = acer.get("agent1", {})
+    caches = [re.fullmatch(r"http://([0-9.]+):[0-9]+/?", u).group(1) for u in acer.get("substituters", []) if u.startswith("http://")]
+    deny, allow = a.get("IPAddressDeny"), a.get("IPAddressAllow")
+    check(len(caches) == 1 and deny == ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::/0"]
+          and allow == ["localhost", *dict.fromkeys(acer.get("nameservers", []) + caches)],
+          f"acer's container@agent1 denies 10/8, 172.16/12, 192.168/16, 169.254/16 and IPv6, allowing localhost, its nameservers and its LAN store cache ({deny}, {allow})")
     base, binds = a.get("privateUsers"), a.get("binds", [])
     check(isinstance(base, int) and 0x70000000 <= base < 1 << 31 and base % 65536 == 0 and "--private-users-ownership=auto" in a.get("extraFlags", [])
           and binds and all(m.endswith(":idmap") == ro for m, ro in binds),
@@ -523,33 +526,6 @@ def check_token_routes():
     reached = {p for p, _ in GitHubRecorder.seen}
     check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
           f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({wrong}, reached {sorted(reached)})")
-
-
-def check_guard(acer, err):
-    check(acer.get("failing") == [], f"acer-swift as committed fails no assertion ({acer.get('failing', err)})")
-    script = acer.get("guard", "")
-    ruleset = script.partition("<<'EOF'\n")[2].partition("\nEOF")[0]
-    rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
-    check(rules[:3] == ["add table inet dev-environments", "delete table inet dev-environments", "table inet dev-environments {"]
-          and any(re.fullmatch(r"ip daddr \S+ drop", l) for l in rules) and rules[-3:] == ["ct state new drop", "}", "}"]
-          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != "ve-*" accept'] * 2
-          and "chain forward {" in rules and rules[rules.index("chain forward {") + 3] == "meta nfproto ipv6 drop",
-          f"acer's guard replaces its table in one transaction; both chains guard every ve-* veth first, the forward chain drops IPv6 next and new connections last ({rules})")
-    caches = [f"ip daddr {h} tcp dport {p} accept" for h, p in (re.fullmatch(r"http://([0-9.]+):([0-9]+)/?", u).groups() for u in acer.get("substituters", []) if u.startswith("http://"))]
-    start = rules.index("chain forward {") + 3 if "chain forward {" in rules else 0
-    forward = rules[start:rules.index("}", start)] if start else []
-    check(len(caches) == 1 and forward == ["meta nfproto ipv6 drop", "meta l4proto { tcp, udp } th dport 53 accept", *caches]
-          + [f"ip daddr {n} drop" for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")],
-          f"acer's forward chain drops IPv6, accepts only DNS and its LAN store cache, then drops 10/8, 172.16/12, 192.168/16 and 169.254/16 ({forward})")
-    nft, unshare = shutil.which("nft"), shutil.which("unshare")
-    if nft and unshare and ruleset:
-        with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
-            f.write(ruleset)
-            f.flush()
-            res = subprocess.run([unshare, "-rn", nft, "-c", "-f", f.name], capture_output=True, text=True)
-        check(res.returncode == 0, f"nft --check accepts the ruleset ({res.stderr.strip()[-300:]})")
-    else:
-        check(False, f"nft --check accepts the ruleset (nft {nft}, unshare {unshare}, ruleset {len(ruleset)} chars)")
 
 
 def main():

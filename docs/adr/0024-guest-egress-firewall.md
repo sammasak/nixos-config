@@ -1,5 +1,9 @@
 # 0024: Guest egress through NAT, host addresses blocked
 
+## Status
+
+Amended 2026-12-15 by 0098: blockedNetworks and IPv6 are denied by IPAddressDeny on each `container@`, not in FORWARD and INPUT.
+
 ## Context
 
 Guests get addresses in 10.233.0.0/16 behind veths.

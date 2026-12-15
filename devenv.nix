@@ -653,8 +653,6 @@ let
         caddy
         git
         findutils
-        nftables
-        util-linux
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py

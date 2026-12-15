@@ -1,5 +1,9 @@
 # 0067: The guests' firewall is an nft table in its own unit
 
+## Status
+
+Superseded 2026-12-15 by 0098 (nixos-config#1514 step 7): the table and its unit are gone, the policy is IPAddressDeny/Allow on each `container@`.
+
 ## Context
 
 `services.devEnvironments.blockedNetworks` keeps a guest off the LAN and off its host. Its rules were iptables chains
