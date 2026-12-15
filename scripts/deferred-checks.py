@@ -11,7 +11,7 @@ claim; a record without the label does not count); a spool is one host's local c
 The gate record must come from a fleet host's own stream: a gate run in a worker guest (stream host <host>-<guest>) is
 reported and not counted. The fleet's host names are the keys of the hosts table in modules/core/fleet.nix (sam.fleet.hosts,
 networking.hostName, which platform_record.py labels its stream with), read from the file's text: no evaluation here;
-scripts/test-fleet-contract.py holds the parse to the evaluated sam.fleet.hosts.
+scripts/test-fleet-source.py (checks.x86_64-linux.fleet-contract-source) holds the parse to the evaluated sam.fleet.hosts.
 Exit 0: a passing gate on a clean checkout of HEAD is recorded and every check its deferred_checks list names is
 covered (or it names none). 1: a check waits for its owner. 2: the records cannot say: no such gate record, a listed
 check without its deferral record, a query that hit its limit, an unreachable Loki, or a malformed HEAD."""
@@ -31,7 +31,7 @@ WRITER = "pkgs/platform-record/platform_record.py"
 
 def default_loki():
     """PLATFORM_LOKI_URL, else pkgs/platform-record/platform_record.py's own default: the one place outside fleet.nix that may
-    name Loki's address (scripts/test-fleet-contract.py holds it to the evaluated sam.fleet.listeners.loki.url)."""
+    name Loki's address (scripts/test-fleet-source.py holds it to the evaluated sam.fleet.listeners.loki.url)."""
     if os.environ.get("PLATFORM_LOKI_URL"):
         return os.environ["PLATFORM_LOKI_URL"]
     m = re.search(r'^LOKI_DEFAULT = "(https?://[^"]+)"$', (ROOT / WRITER).read_text(), re.M)
