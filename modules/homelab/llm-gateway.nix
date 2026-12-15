@@ -44,6 +44,31 @@ let
   # the gateway's own parse rules (llm-gateway crates/core/src/catalog.rs), checked at evaluation: a syntax error
   # throws in fromTOML, and the gateway would otherwise refuse these only at service start
   catalog = builtins.fromTOML configText;
+  credentials = "/run/credentials/llm-gateway.service/";
+  fileReads =
+    v:
+    if builtins.isAttrs v then
+      lib.concatLists (
+        lib.mapAttrsToList (
+          k: x: if lib.hasSuffix "_file" k && builtins.isString x then [ x ] else fileReads x
+        ) v
+      )
+    else if builtins.isList v then
+      lib.concatMap fileReads v
+    else
+      [ ];
+  badReads = builtins.filter (f: !lib.hasPrefix credentials f) (fileReads catalog);
+  badCredentials = builtins.filter (
+    c:
+    let
+      parts = lib.splitString ":" c;
+    in
+    !(
+      builtins.length parts == 2
+      && lib.hasPrefix "/run/secrets/llm-gateway/" (lib.last parts)
+      && lib.elem (lib.head parts) keyFiles
+    )
+  ) config.systemd.services.llm-gateway.serviceConfig.LoadCredential;
   providers = lib.listToAttrs (
     map (p: lib.nameValuePair (p.name or "") p) (catalog.providers or [ ])
   );
@@ -168,6 +193,10 @@ in
   };
 
   assertions = [
+    {
+      assertion = badReads == [ ] && badCredentials == [ ];
+      message = "modules/homelab/llm-gateway.nix: the gateway reads ${toString badReads} outside ${credentials}, or LoadCredential ${toString badCredentials} does not load a config key from /run/secrets/llm-gateway/.";
+    }
     {
       # the toml's own listen ports, parsed: the firewall opens the listeners' (modules/core/fleet.nix)
       assertion =
