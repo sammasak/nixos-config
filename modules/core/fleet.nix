@@ -539,7 +539,6 @@ in
     otlpPort = 4318;
     sites = [
       "auth"
-      "chat"
       "grafana"
       "herman"
       "llm-gateway"
@@ -658,7 +657,7 @@ in
       {
         host = edge;
         port = 443;
-        why = "Caddy, the edge: every *.${domain} site; chat and grafana behind Authentik, llm-gateway and otlp keyed, herman and ntfy unauthenticated (edge.nix).";
+        why = "Caddy, the edge: every *.${domain} site; grafana behind Authentik, llm-gateway and otlp keyed, herman and ntfy unauthenticated (edge.nix).";
       }
       {
         host = edge;

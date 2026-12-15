@@ -9,7 +9,6 @@
     { pkgs, system, ... }:
     let
       vmTests = {
-        socket-rebind-vm = import ../tests/socket-rebind-vm.nix { inherit pkgs; };
         post-deploy-check-vm = import ../tests/post-deploy-check-vm.nix { inherit pkgs; };
         runtime-host-role-vm = import ../tests/runtime-host-role-vm.nix {
           inherit pkgs fleetModules;

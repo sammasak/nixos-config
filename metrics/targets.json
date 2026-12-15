@@ -68,7 +68,7 @@
      "target_changed": {"date": "2026-11-19", "reason": "starting value from the owner-approved measurement plan (19 Nov); no baseline reading yet"}},
     {"id": "behind-authentik", "area": "B", "state": "new",
      "question": "Is every public name behind Authentik?",
-     "source": "new: a check per public name (only chat's redirect is probed today)",
+     "source": "new: a check per public name (only grafana's redirect is probed today)",
      "query": null,
      "backend": null, "threshold": null, "fresh": null,
      "panels": [],

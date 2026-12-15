@@ -8,7 +8,7 @@ tests:
       - series: 'homelab_backup_last_success_timestamp_seconds{job="node-exporter",node="acer-swift",backup="authentik-backup",validation="archive_list"}'
         values: '0x500'
       # daily, as its timer runs it
-      - series: 'homelab_backup_last_success_timestamp_seconds{job="node-exporter",node="acer-swift",backup="open-webui-backup",validation="scratch_restore"}'
+      - series: 'homelab_backup_last_success_timestamp_seconds{job="node-exporter",node="acer-swift",backup="llm-gateway-backup",validation="scratch_restore"}'
         values: '0x287 86400x287 172800x100'
       # a host that powers off: its series end with its scrape, and an old success does not page
       - series: 'homelab_backup_last_success_timestamp_seconds{job="node-exporter",node="msi-ms7758",sleeps="true",backup="seed-backup",validation="archive_list"}'
