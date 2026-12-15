@@ -82,13 +82,7 @@ again.
 ## The coordinator pane
 
 The coordinator session on lenovo names its own pane once, from inside it:
-`herdr agent rename "$HERDR_PANE_ID" coordinator`. The alert-triage unit
-(docs/adr/0094-alert-triage-forwarding.md) prompts the agent of that name with
-`[alert-pipeline, not the owner] <kind>: `, then the alert's own text and the
-triage summary inside random-token markers, labelled untrusted, for each page
-its triage hands to the coordinator; with no agent of that name it pages the owner on
-`homelab-urgent` instead. So a coordinator session needs no ntfy stream of its
-own on `homelab-alerts`. One agent holds the name at a time: a new coordinator
+`herdr agent rename "$HERDR_PANE_ID" coordinator`. One agent holds the name at a time: a new coordinator
 session renames its pane after the old one is closed or renamed away
 (`herdr agent rename coordinator --clear`).
 

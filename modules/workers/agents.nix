@@ -229,6 +229,7 @@ in
       services =
         lib.genAttrs (map (n: "container@${n}") names) (_: {
           unitConfig.ConditionPathExists = "/run/agents/%i/spec.env";
+          onFailure = lib.mkForce [ ];
           serviceConfig = {
             Slice = lib.mkOverride 40 "${slice}.slice";
             Restart = lib.mkForce "no";
