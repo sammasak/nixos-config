@@ -179,7 +179,8 @@ in {
     memory = acer.systemd.slices.environments-agents.sliceConfig.MemoryMax;
     runtime = c.config.systemd.services.agent.serviceConfig.RuntimeMaxSec;
     unit = let s = c.config.systemd.services.agent.serviceConfig; post = lib.toList s.ExecStopPost; in {
-      inherit (s) ExecStopPost TimeoutStopSec EnvironmentFile User WorkingDirectory;
+      inherit (s) ExecStopPost TimeoutStopSec ImportCredential User WorkingDirectory;
+      condition = c.config.systemd.services.agent.unitConfig.ConditionCredential or null;
       group = c.config.users.users.${s.User}.group;
       stop = if post == [ ] then "" else builtins.readFile (lib.removePrefix "+" (builtins.head post));
       bins = {
@@ -255,6 +256,9 @@ def check_agent1(a):
           f"acer's agent1 runs in its own 65536-id block from 0x70000000 with its root tree mapped; its read-only binds are id-mapped, its writable ones not ({base}, {a.get('extraFlags')}, {binds})")
     check(isinstance(base, int) and set(a.get("allowed", [])) >= {"vu-agent1-1000", str(base + 1000)},
           f"acer's host daemon allows agent1's user by name and by its bare mapped uid ({a.get('allowed')})")
+    check(all(f"--load-credential={f}:/run/agents/agent1/{f}" in a.get("extraFlags", []) for f in ("spec.env", "prompt.md", "check"))
+          and not any(m.startswith("/task") for m, _ in binds),
+          f"acer's agent1 takes the task files as nspawn credentials and binds no /task ({a.get('extraFlags')}, {binds})")
     check(a.get("ephemeral") is True, f"acer's agent1 container has an ephemeral root ({a.get('ephemeral')})")
     check(a.get("runtime") == "2h" and a.get("Slice") == "environments-agents.slice" and a.get("memory") == "6G",
           f"acer's agent runs at most 2 h, in the agents slice capped at 6G ({a.get('runtime')}, {a.get('Slice')}, {a.get('memory')})")
@@ -344,7 +348,8 @@ def check_agent_stop(u):
     post = u.get("ExecStopPost")
     check(isinstance(post, list) and len(post) == 1 and post[0].startswith("+"),
           f"acer's agent unit has exactly one ExecStopPost entry and it runs privileged with +, so no failing entry before it skips the push ({post})")
-    check(u.get("EnvironmentFile") == "/task/spec.env", f"acer's agent unit reads ID from /task/spec.env ({u.get('EnvironmentFile')})")
+    check(u.get("ImportCredential") == ["spec.env", "prompt.md", "check"] and u.get("condition") == "spec.env",
+          f"acer's agent unit imports spec.env, prompt.md and check as credentials and runs only with spec.env ({u.get('ImportCredential')}, {u.get('condition')})")
 
     rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS="2")
     check(rc == 0 and pushes(log) == [PUSH_ARGS] * 3 and timed(log) == ["100"] * 3 and [e for e in log if e[0] == "sleep"] == [["sleep", "10"]] * 2
