@@ -61,7 +61,6 @@ do not replace driver/scrape acceptance after the exporter is activated.
 What a host writes into node-exporter's textfile directory (`/run/node-exporter-textfile`):
 - every fleet host: `nixos.prom`, the activated generation, NixOS version and toplevel (`pkgs/nixos-textfile`, at
   activation)
-- acer: `open-webui-edge.prom`, the chat upstream socket (`open-webui.nix`)
 - lenovo: `adguard.prom`, AdGuard's status and query counts, read from its loopback API every minute
   (`scripts/adguard-textfile.py`, `adguardhome.nix`)
 

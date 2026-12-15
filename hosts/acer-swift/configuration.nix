@@ -20,7 +20,6 @@ in
     (import ../../modules/hardware/disko-single-ext4.nix "/dev/disk/by-id/nvme-INTEL_SSDPEKNW010T8_BTNH014425J11P0B")
 
     ../../modules/hardware/video/intel.nix
-    ../../modules/homelab/open-webui.nix
     ../../modules/homelab/edge.nix
     ../../modules/homelab/llm-gateway.nix
     ../../modules/homelab/authentik.nix

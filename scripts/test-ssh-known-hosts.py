@@ -160,13 +160,13 @@ def sops_checks(S, nodes):
     acer = S["hosts"]["acer-swift"]
     check(not host_key_identity(dict(acer, age=dict(acer["age"], generateKey=False))),
           "seeded: a provisioned age.keyFile (generateKey off) is not the host key identity")
-    seed = "secrets/homelab/open-webui.yaml"
+    seed = "secrets/homelab/llm-gateway.yaml"
     dropped = lambda f: recipients_of(f) - {SOPS_RECIPIENTS["acer-swift"]} if f == seed else recipients_of(f)
     bad = undecryptable(acer["files"], "acer-swift", dropped)
     want = sorted(f"{n} ({f})" for n, f in acer["files"].items() if f == seed)
-    check(want and bad == want, f"seeded: open-webui.yaml with acer's recipient dropped fails acer's open-webui keys ({bad})")
-    typo = dict(acer["keys"], open_webui_secret_key={"key": "open_webui_secret_kye", "format": "yaml"})
-    check(missing_keys(typo, acer["files"], paths_of) == ["open_webui_secret_key (secrets/homelab/open-webui.yaml: yaml open_webui_secret_kye)"],
+    check(want and bad == want, f"seeded: llm-gateway.yaml with acer's recipient dropped fails acer's llm-gateway keys ({bad})")
+    typo = dict(acer["keys"], claude_oauth_token={"key": "claude_oauth_tokne", "format": "yaml"})
+    check(missing_keys(typo, acer["files"], paths_of) == ["claude_oauth_token (secrets/claude/oauth.yaml: yaml claude_oauth_tokne)"],
           "seeded: a misspelt top-level key is reported")
     black = S["hosts"]["black-pi"]
     nested = dict(black["keys"], **{n: dict(k, key=k["key"].replace("/", "/x_")) for n, k in black["keys"].items() if "/" in k["key"]})
@@ -177,15 +177,15 @@ def sops_checks(S, nodes):
     check(missing_keys(parent, black["files"], paths_of) == sorted(f"{n} ({black['files'][n]}: yaml {k['key']})"
           for n, k in parent.items() if "/" in black["keys"][n]["key"]),
           "seeded: a key naming a mapping (black-pi's nested keys cut to their parent) is reported, not taken as a leaf")
-    check(missing_keys(dict(acer["keys"], open_webui_secret_key={"key": "sops/mac", "format": "yaml"}), acer["files"], paths_of)
-          == ["open_webui_secret_key (secrets/homelab/open-webui.yaml: yaml sops/mac)"],
+    check(missing_keys(dict(acer["keys"], claude_oauth_token={"key": "sops/mac", "format": "yaml"}), acer["files"], paths_of)
+          == ["claude_oauth_token (secrets/claude/oauth.yaml: yaml sops/mac)"],
           "seeded: a key inside the sops: metadata is reported, not taken as a secret")
-    check(missing_keys(acer["keys"], dict(acer["files"], open_webui_secret_key="secrets/homelab/absent.yaml"), paths_of)
-          == ["open_webui_secret_key (secrets/homelab/absent.yaml: yaml open_webui_secret_key)"],
+    check(missing_keys(acer["keys"], dict(acer["files"], claude_oauth_token="secrets/homelab/absent.yaml"), paths_of)
+          == ["claude_oauth_token (secrets/homelab/absent.yaml: yaml claude_oauth_token)"],
           "seeded: a file that does not exist has no keys")
     check(key_paths(ROOT / "secrets/.sops.yaml") == set(), "seeded: a file with lines it cannot read (a list) has no keys")
-    check(missing_keys(dict(acer["keys"], open_webui_secret_key={"key": "open_webui_secret_key", "format": "binary"}), acer["files"], paths_of)
-          == ["open_webui_secret_key (secrets/homelab/open-webui.yaml: binary open_webui_secret_key)"],
+    check(missing_keys(dict(acer["keys"], claude_oauth_token={"key": "claude_oauth_token", "format": "binary"}), acer["files"], paths_of)
+          == ["claude_oauth_token (secrets/claude/oauth.yaml: binary claude_oauth_token)"],
           "seeded: a non-yaml format is reported, not read as yaml")
     check(undecryptable(acer["files"], "acer", recipients_of) == sorted(f"{n} ({f})" for n, f in acer["files"].items()),
           "seeded: a host with no recorded recipient fails every secret it declares")
@@ -557,10 +557,10 @@ def main():
     cut = docs["CLAUDE.md"].replace("acer `lukas`, black-pi, naked-pi (msi is wired)", "acer `lukas`, naked-pi (msi is wired)")
     check(any("homelab/wifi.yaml" in d and "black-pi" in d for d in secrets_table_drift(sops, cut, SOPS_RECIPIENTS)),
           "seeded: a table row leaving out a recipient .sops.yaml lists fails")
-    extra = sops.replace("  - path_regex: homelab/open-webui\\.yaml$\n    key_groups:\n      - age:\n",
-                         "  - path_regex: homelab/open-webui\\.yaml$\n    key_groups:\n      - age:\n"
+    extra = sops.replace("  - path_regex: homelab/llm-gateway\\.yaml$\n    key_groups:\n      - age:\n",
+                         "  - path_regex: homelab/llm-gateway\\.yaml$\n    key_groups:\n      - age:\n"
                          f"          - {SOPS_RECIPIENTS['msi-ms7758']}  # msi-ms7758\n")
-    check(extra != sops and any("homelab/open-webui.yaml" in d and "msi-ms7758" in d for d in secrets_table_drift(extra, docs["CLAUDE.md"], SOPS_RECIPIENTS)),
+    check(extra != sops and any("homelab/llm-gateway.yaml" in d and "msi-ms7758" in d for d in secrets_table_drift(extra, docs["CLAUDE.md"], SOPS_RECIPIENTS)),
           "seeded: a .sops.yaml rule with a recipient the table does not name fails")
     row = re.search(r"^\| `homelab/grafana.yaml` .*$", docs["CLAUDE.md"], re.M)[0]
     stale = docs["CLAUDE.md"].replace(row, row.replace("black-pi", "msi-ms7758") + "\n" + row)

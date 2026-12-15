@@ -310,13 +310,6 @@ Rollback: for a worker with `sam.claude.autoCompactWindow` set, remove it from i
 approved deploy); a session keeps the window it started with until restarted.
 Do not: raise the threshold before the events show which session it was.
 
-## EdgeSocketDown
-
-Fires: nothing listens on Caddy's upstream socket on acer, or the edge check stopped writing, for 2 minutes. Signed-in
-users get a 502.
-First: on acer, `systemctl status open-webui-edge-check.timer`; then `systemctl restart open-webui-proxy-rebind`
-(it stops the proxy first, or the socket refuses to start).
-
 ## AppDown
 
 Fires: black-pi's HTTPS probe of a public name through Caddy fails for 5 minutes.
@@ -348,7 +341,7 @@ the alert's module name it; the report says it is fixed on main, names the pull 
 ## LLMGatewayDown
 
 Fires: black-pi's Prometheus cannot scrape llm-gateway's admin port on acer (9091) for 5 minutes, or has no such
-target. Pi, Open WebUI and factum have no LLM path.
+target. Pi and factum have no LLM path.
 First: on acer, `systemctl status llm-gateway` and `journalctl -u llm-gateway --since -15m`. A unit skipped, not
 failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`).
 

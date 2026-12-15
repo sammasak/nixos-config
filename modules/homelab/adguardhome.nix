@@ -311,7 +311,7 @@ in
 
     systemd = {
       # AdGuard's counters for black-pi through node-exporter's textfile directory, so the control API stays on
-      # loopback and no port opens. Root, as open-webui-edge-check: the directory is root's 0755 (node-exporter.nix).
+      # loopback and no port opens. Root: the directory is root's 0755 (node-exporter.nix).
       services.adguard-textfile = {
         after = [ "adguardhome.service" ];
         serviceConfig = {

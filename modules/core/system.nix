@@ -180,7 +180,6 @@ in
       builtins.elem (lib.getName pkg) [
         "antigravity-cli"
         "claude-code"
-        "open-webui"
         "unrar"
         "nvidia-x11"
         "cccl"

@@ -693,7 +693,6 @@ let
       sites = {
         herman = "${hosts.acer-swift.pkgs.hermanWeb}";
       };
-      chatStreams = acer.systemd.sockets.open-webui-proxy.listenStreams;
       fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
       ntfyPort = acer.sam.fleet.ntfy.port;
       edgeMetrics = {
@@ -704,12 +703,7 @@ let
       rewrites = lenovo.homelab.dns.rewrites;
       prometheusConfig = hosts.black-pi.config.services.prometheus.configText;
       cert = { inherit (acer.security.acme.certs."sammasak.dev") directory extraDomainNames; };
-      failing = {
-        acer = failing acer;
-        noCaddy = failing (
-          extend "acer-swift" [ ({ lib, ... }: { services.caddy.enable = lib.mkForce false; }) ]
-        );
-      };
+      failing.acer = failing acer;
     };
 
     # acer's ak wrapper and the server unit environment it copies

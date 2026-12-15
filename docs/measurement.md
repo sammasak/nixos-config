@@ -70,7 +70,7 @@ morning-wake: count_over_time((max by (node) (up{job="node-exporter"}) == 0 unle
 |---|---|---|---|---|
 | `app-availability` | Are the apps up for their users? | blackbox `probe_success` | 99 % per public name over 14 days | live |
 | `restore-proven` | Can each stateful app be restored? | new: `restore-test` record per stateful app (#564) | newest pass under 30 days old, every stateful app | new |
-| `behind-authentik` | Is every public name behind Authentik? | new: a check per public name (only chat's redirect is probed today) | 100 % | new |
+| `behind-authentik` | Is every public name behind Authentik? | new: a check per public name (only grafana's redirect is probed today) | 100 % | new |
 
 ```
 app-availability: avg by (instance) (avg_over_time(probe_success{job="blackbox"}[14d]))

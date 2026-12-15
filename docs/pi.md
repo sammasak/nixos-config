@@ -58,8 +58,8 @@ Verified on the pinned 1.1.0 build:
 Pi on the hosts holds **no provider key**. Since 2026-10-16
 (sammasak/llm-gateway#8) llm-gateway on acer (`modules/homelab/llm-gateway.nix`)
 is the only path to cloud models. It holds the Gemini, Workers AI, Groq and Cerebras keys
-(`secrets/homelab/llm-gateway.yaml`) and the free-quota ledger that Pi shares with Open
-WebUI and factum. Pi authenticates with its project key `llm_gateway_pi_key`
+(`secrets/homelab/llm-gateway.yaml`) and the free-quota ledger that Pi shares with
+factum. Pi authenticates with its project key `llm_gateway_pi_key`
 (above). Adding or rotating a provider key is a gateway change: edit that
 SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
 
