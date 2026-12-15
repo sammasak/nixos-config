@@ -37,7 +37,7 @@ let
   keyFiles = lib.unique (
     lib.concatLists (
       builtins.filter builtins.isList (
-        builtins.split "/run/secrets/(llm-gateway/[^\"[:space:]]+)" configText
+        builtins.split "/run/credentials/llm-gateway.service/([^\"[:space:]]+)" configText
       )
     )
   );
@@ -111,19 +111,23 @@ in
     startAt = "*-*-* 03:20:00";
   };
 
-  # a static user: the sops secrets need an owner at activation, before the unit runs
+  # a static user: the state directory and its backups belong to it across restarts
   users.users.llm-gateway = {
     isSystemUser = true;
     group = "llm-gateway";
   };
   users.groups.llm-gateway = { };
-  sops.secrets = lib.genAttrs keyFiles (_: {
-    sopsFile = ../../secrets/homelab/llm-gateway.yaml;
-    owner = "llm-gateway";
-    group = "llm-gateway";
-    mode = "0400";
-    restartUnits = [ "llm-gateway.service" ];
-  });
+  sops.secrets = lib.listToAttrs (
+    map (
+      n:
+      lib.nameValuePair "llm-gateway/${n}" {
+        sopsFile = ../../secrets/homelab/llm-gateway.yaml;
+        owner = "root";
+        mode = "0400";
+        restartUnits = [ "llm-gateway.service" ];
+      }
+    ) keyFiles
+  );
 
   # Z: a migrated database keeps the pod's uid (65532) or root's, and the gateway then cannot write it
   systemd.tmpfiles.rules = [
@@ -139,6 +143,7 @@ in
     unitConfig.ConditionPathExists = db;
     serviceConfig = {
       ExecStart = "${lib.getExe pkgs.llmGateway} ${configFile}";
+      LoadCredential = map (n: "${n}:${config.sops.secrets."llm-gateway/${n}".path}") keyFiles;
       User = "llm-gateway";
       Group = "llm-gateway";
       Restart = "on-failure";
