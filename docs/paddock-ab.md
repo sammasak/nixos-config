@@ -1,6 +1,6 @@
 # Paddock model A/B
 
-How a model A/B on asus's Paddock runs today. The plan is nixos-config#1483; the first B arm is draft #1492.
+How a model A/B on asus's Paddock runs today. The plan is nixos-config#1483; the first B arm, #1492, was reverted by #1503.
 
 ## Arms
 
@@ -8,6 +8,8 @@ How a model A/B on asus's Paddock runs today. The plan is nixos-config#1483; the
 experiment. `homelab.paddock.experiment` (#1486, `modules/homelab/paddock.nix`) defaults to that file's experiment,
 or null for the stable arm. acer's gateway model id, lenovo's pi-nix `MODEL` and the llm-bench labels read the same
 file, and asus asserts that its served stem equals the file's, so an arm is set in that file and nowhere else.
+An experiment takes `name`, `model`, `modelSource`, `sha256` (one per shard) and `contextLength` (the stable arm's
+when unset). An arm's label is its served model's file stem, which Paddock reports as `gen_ai_request_model`.
 
 `paddock-verify.service` stages each shard (a hardlink from modelSource, never a copy) and checks its sha256 before
 Paddock starts; a mismatch leaves Paddock stopped with no restart loop. It runs once per arm change and at boot, not
@@ -29,9 +31,12 @@ down before the switch and time one rollback.
 - One long-context read past 60k tokens.
 - Half a day of real use, 08:30 to 13:00.
 
-Readings land in `docs/records/paddock/` (one JSON file per arm and date), as comments on #1483,
-on the `modules/homelab/monitoring/dashboards/llm.json` dashboard per arm, and in PaddockDecodeSlow
-(`modules/homelab/monitoring/rules/paddock.nix`, #1491, armed after 24 half-hour traffic windows by #1494).
+Readings land in `docs/records/paddock/` (one JSON file per arm and date, `<arm stem>-<YYYY-MM-DD>.json`), as
+comments on #1483, on the `modules/homelab/monitoring/dashboards/llm.json` dashboard per arm (its `$arm` variable
+reads `gen_ai_request_model`; rows Model, Gateway, Harness and Agent-run), and in PaddockDecodeSlow
+(`modules/homelab/monitoring/rules/paddock.nix`, #1491, armed after 24 half-hour traffic windows by #1494). It
+fires when an arm's 30-minute p50 time per output token stays above 1.3 times the stable arm's 7-day p50 for 30
+minutes, only inside asus's power window.
 agent-run's result lines in acer's journal carry `"arm"` (#1490).
 
 ## Promotion
