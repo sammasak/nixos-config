@@ -21,6 +21,7 @@
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/daily-deploy.nix
+    ../../modules/homelab/alert-finding.nix
     ./switch-safety-check.nix
   ];
 
@@ -136,6 +137,7 @@
   homelab = {
     journalCollector.enable = true;
     shuntMetrics.enable = true;
+    alertFindings.enable = true;
     dns.rewrites = [
       # Wildcard and apex to Caddy on the edge host (modules/homelab/edge.nix). External-DNS
       # writes AdGuard *filtering rules*, not rewrites, which persist under

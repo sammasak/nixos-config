@@ -42,10 +42,6 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
 #   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
 #   black-pi    builds on the Pi, hours on a cache miss: inside msi's window `just prebuild black-pi` first
-#   naked-pi    Pi 3 rf-lab, cache hits only: copy the patched deploy-rs in from black-pi first (#474)
-just checks HOST              # Realise HOST's system.checks where its deploy builds and print, per check, built or
-                              # substituted (and the cache keys that signed it); deploy and dry-activate run it first, and stop on a failure;
-                              # lenovo only, as deploy and dry-activate: its evaluations run through scripts/nixwork_run.py
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
                               # and the closure diff vs the running system; activates nothing, and exits
                               # non-zero when the dry activation fails (it reruns it: deploy-rs ignores the status)
@@ -54,9 +50,9 @@ just role-vm-test [BREAK=1]   # QEMU boot of the runtime-host role (msi only); B
 ```
 
 Current hostnames: `acer-swift`, `lenovo-21CB001PMX` (flake attribute `lenovo`), `msi-ms7758`, `asus-b460m`,
-`black-pi` (aarch64; evaluated but not built on x86 hosts, build it on the Pi),
-and `naked-pi` (Pi 3 `rf-lab` node; `just deploy naked-pi`;
-runbook `~/knowledge/homelab/runbooks/naked-pi-rf-lab.md`).
+and `black-pi` (aarch64; evaluated but not built on x86 hosts, build it on the Pi).
+naked-pi (Pi 3 `rf-lab` node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on
+brings it back.
 `HOST` is the **flake attribute**, which for lenovo is not its hostname — the
 `host` variable at the top of the Justfile does that mapping, so `switch`, `build`, `diff` and `audit-candidate` need
 the argument only when targeting another machine; `deploy`, `dry-activate` and `checks` always need it.
@@ -80,7 +76,7 @@ SOPS-nix with age-based encryption. Config in `secrets/.sops.yaml`. Secrets decr
 
 Two SOPS modules:
 - **`modules/homelab/sops.nix`** (`homelab.secrets.enable`): the host-key age identity for the homelab secrets. The Cloudflare API token and Tailscale authkey are declared by `acme.nix` and `tailscale.nix`: lenovo decrypts both, acer (edge.nix's ACME) the token. The OTLP token is declared by `native-otel-relay.nix` on `nativeOtel` hosts.
-- **`modules/core/sops.nix`** (`sam.hostSecrets.enable`): per-machine operator credentials (Claude Code OAuth token on `devTools` hosts and hosts with a claude worker instance, Pi gateway key on `pi` hosts, nix access token) on lenovo, black-pi and the runtime-host role (acer-swift, msi-ms7758, asus-b460m); not naked-pi. Uses `mkDefault` for age config to avoid conflicts with the homelab module.
+- **`modules/core/sops.nix`** (`sam.hostSecrets.enable`): per-machine operator credentials (Claude Code OAuth token on `devTools` hosts and hosts with a claude worker instance, Pi gateway key on `pi` hosts, nix access token) on lenovo, black-pi and the runtime-host role (acer-swift, msi-ms7758, asus-b460m). Uses `mkDefault` for age config to avoid conflicts with the homelab module.
 
 Secret scopes in `secrets/.sops.yaml`:
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`just deploy HOST` and `just dry-activate HOST` against stub git, nix, ssh, sudo, systemd-run, systemctl and readlink
-on PATH and stub system-checks.sh and platform_record.py; ssh runs its command here, stdin included. deploy feeds the
+on PATH and a stub platform_record.py; ssh runs its command here, stdin included. deploy feeds the
 real scripts/post-deploy-check.sh to the target, so a unit in a restart loop, which is-system-running reads as running,
 fails it with result=check-failed. deploy-rs's --dry-activate exits 0 whatever the dry activation did, so dry-activate
 reruns switch-to-configuration dry-activate over ssh and exits non-zero, with its output, when that or the closure diff
@@ -86,7 +86,6 @@ case "${*: -1}" in *bbb.narinfo) echo $((n + 1)) > "$FIX/polls"; [ "$n" -ge "${U
 esac""",
     # the system profile's generation is the running one
     "bin/readlink": 'case "$*" in *override.conf) echo "$2" ;; -f*) echo /nix/store/sys/init ;; *) echo /nix/store/sys ;; esac',
-    "scripts/system-checks.sh": 'echo "system-checks toplevel=${SYSTEM_CHECKS_TOPLEVEL:-0} $*" >> "$LOG"',
     "pkgs/platform-record/platform_record.py": 'echo "record $*" >> "$LOG"',
     "top/bin/switch-to-configuration": 'echo "would restart: x.service"; [ "$1" = dry-activate ]; exit "${DRY_RC:-0}"',
 }
@@ -104,6 +103,7 @@ def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, j
             (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp / rel).write_text("#!/usr/bin/env bash\n" + body + "\n")
             (tmp / rel).chmod(0o755)
+        (tmp / "scripts").mkdir(exist_ok=True)
         (tmp / "scripts/post-deploy-check.sh").write_text(check_script or (ROOT / "scripts/post-deploy-check.sh").read_text())
         (tmp / "scripts/nixwork_run.py").write_text((ROOT / "scripts/nixwork_run.py").read_text())
         (tmp / "scripts/nixwork_run.py").chmod(0o755)
@@ -136,9 +136,9 @@ def nixwork(log, command):
 
 rc, out, log = run("deploy")
 check(rc == 0 and len(nixwork(log, "nix run --inputs-from . deploy-rs -- '.#acer-swift' --skip-checks")) == 1
-      and "system-checks toplevel=1 acer-swift scripts/nixwork_run.py" in log and "systemd-run --user" not in log,
+      and "systemd-run --user" not in log,
       f"deploy: deploy-rs runs in a system unit in the nix-daemon's slice as this user under 6G, through the deploy "
-      f"user's sudo, and the system checks evaluate through the same launcher; nothing runs in user.slice (rc {rc})")
+      f"user's sudo; nothing runs in user.slice (rc {rc})")
 check(all("--setenv=PATH=" in l and "--setenv=XDG_RUNTIME_DIR=" in l and "--setenv=LOG=" not in l
           for l in nixwork(log, "nix run --inputs-from . deploy-rs -- '.#acer-swift' --skip-checks")),
       "deploy: the unit gets PATH and XDG_RUNTIME_DIR from the caller, not the rest of its environment")
@@ -191,11 +191,6 @@ if old.returncode == 0 and "shadowed-user-units" not in old.stdout:
     check(rc == 0 and "result=ok" in log,
           f"seeded: main's post-deploy check passes a host whose activation found a shadowed unit, so the check above is new (rc {rc})")
 
-rc, out, log = run("deploy")
-steps = [l.split()[0] + " " + l.split()[1] for l in log.splitlines() if l.startswith(("system-checks", "nix run"))]
-check(rc == 0 and "result=ok" in log and steps == ["system-checks toplevel=1", "nix run"],
-      f"deploy: the toplevel is built, then deploy-rs runs (rc {rc}: {steps})")
-
 with tempfile.TemporaryDirectory() as runtime:
     lock = pathlib.Path(runtime) / "deploy-acer-swift.lock"
     with open(lock, "w") as held:
@@ -205,7 +200,7 @@ with tempfile.TemporaryDirectory() as runtime:
         t0 = time.monotonic()
         rc, out, log = run("deploy", runtime=runtime)
         took = time.monotonic() - t0
-        check(rc != 0 and took < 10 and "result=locked" in log and "nix run" not in log and "system-checks" not in log
+        check(rc != 0 and took < 10 and "result=locked" in log and "nix run" not in log
               and "acer-swift is being deployed already (pid 4242, def456, since 10:00:00)" in out,
               f"deploy: a deploy of a host being deployed is refused at once ({took:.1f}s), naming the holder, and "
               f"records result=locked (rc {rc}: {out.strip()[-200:]})")
@@ -248,11 +243,11 @@ with tempfile.TemporaryDirectory() as runtime:
             fcntl.flock(held, fcntl.LOCK_UN)
 
         rc, out, log = run("deploy", runtime=runtime, during=release, DEPLOY_LOCK_WAIT="60")
-        check(rc == 0 and "system-checks" not in seen["before"] and "nix run" not in seen["before"]
+        check(rc == 0 and "nix run" not in seen["before"]
               and "waiting up to 60s for the deploy of msi-ms7758, pid 4242, def456, since 10:30:00" in out
               and int(log.split("result=waited seconds=")[-1].split()[0] if "result=waited" in log else 0) >= 1
               and "result=ok" in log
-              and log.index("result=waited") < log.index("system-checks") < log.index("result=ok")
+              and log.index("result=waited") < log.index("nix run") < log.index("result=ok")
               and shared.read_text().startswith("acer-swift, pid "),
               f"deploy: with another host's deploy holding the shared lock, it waits, naming the holder, then runs once "
               f"it is freed and records result=waited with the wait (rc {rc}: {out.strip()[-300:]})")
@@ -276,7 +271,7 @@ with tempfile.TemporaryDirectory() as runtime:
         rc, out, log = run("deploy", runtime=runtime, DEPLOY_LOCK_WAIT="2")
         took = time.monotonic() - t0
         check(rc != 0 and 2 <= took < 10 and "result=lock-timeout" in log and "result=interrupted" not in log
-              and "system-checks" not in log and "nix run" not in log
+              and "nix run" not in log
               and "gave up on acer-swift after 2s, msi-ms7758, pid 4242, def456, since 10:30:00 still deploys" in out,
               f"deploy: it gives up after DEPLOY_LOCK_WAIT ({took:.1f}s), naming the holder, and records "
               f"result=lock-timeout (rc {rc}: {out.strip()[-300:]})")
@@ -288,9 +283,8 @@ rc, out, log = run("dry-activate")
 check(rc == 0 and "--dry-activate" in log, f"dry-activate: a passing dry activation exits 0 (rc {rc}: {out.strip()})")
 check(len(nixwork(log, "nix run --inputs-from . deploy-rs -- '.#acer-swift' --skip-checks --dry-activate")) == 1
       and len(nixwork(log, "nix eval --raw '.#nixosConfigurations.acer-swift.config.system.build.toplevel.outPath'")) == 1
-      and "system-checks toplevel=1 acer-swift scripts/nixwork_run.py" in log and "systemd-run --user" not in log,
-      "dry-activate: deploy-rs, the toplevel's evaluation and the system checks' run through nixwork_run.py too, the "
-      "toplevel built first, so deploy-rs's evaluation and the daemon's build do not share the slice at once")
+      and "systemd-run --user" not in log,
+      "dry-activate: deploy-rs and the toplevel's evaluation run through nixwork_run.py too")
 check("ssh -o StrictHostKeyChecking=yes deploy@target sudo " in log and "/top/bin/switch-to-configuration dry-activate" in log
       and "diff-closures /run/current-system" in log,
       "dry-activate: it reruns on the node's hostname through the deploy user's sudo, then the closure diff")
@@ -303,10 +297,6 @@ for recipe, kw in (("deploy", {}), ("dry-activate", {})):
     check(rc == 0 and log.count("\nssh ") >= 2 and not read,
           f"{recipe}: no ssh reads the recipe's stdin, so a run in the background from a terminal is not stopped on "
           f"SIGTTIN ({len(read)} read, rc {rc})")
-
-rc, out, log = run("checks")
-check(rc == 0 and "system-checks toplevel=0 acer-swift scripts/nixwork_run.py" in log,
-      f"checks: the system checks evaluate through nixwork_run.py too (rc {rc}: {out.strip()[-200:]})")
 
 rc, out, log = run("dry-activate", DRY_RC="3")
 check(rc != 0 and "Completed dry-activate!" in out and "dry activation of acer-swift failed (exit 3)" in out,

@@ -61,7 +61,7 @@ def run(script, unreadable_elsewhere=False):
 
 
 check(os.geteuid() != 0, "runs as a user, so a mode-0 dir is unreadable as on the host")
-check(sorted(P["text"]) == sorted(["lenovo", "acer-swift", "msi-ms7758", "asus-b460m", "black-pi", "naked-pi"]),
+check(sorted(P["text"]) == sorted(["lenovo", "acer-swift", "msi-ms7758", "asus-b460m", "black-pi"]),
       f"every host carries the unit ({sorted(P['text'])})")
 check(sorted(SCRIPTS) == ["acer-swift", "asus-b460m", "lenovo", "msi-ms7758"], f"the x86 hosts run ({sorted(SCRIPTS)})")
 shape = {h: re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/", t) for h, t in P["text"].items()}

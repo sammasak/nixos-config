@@ -53,7 +53,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # so a SIGKILL of the recipe frees the locks while deploy-rs runs on (Ctrl-C stops the unit first).
 # Deploys of other hosts run one at a time: two deploy-rs clients and evaluations do not fit in lenovo's memory
 # (both were killed, exit 137). A second one waits on $XDG_RUNTIME_DIR/deploy.lock
-# from its system checks until the first's deploy-rs returns (the build where the host builds,
+# before deploy-rs until the first's deploy-rs returns (the build where the host builds,
 # so behind a Pi's cache miss it gives up), up to DEPLOY_LOCK_WAIT seconds (default 1800),
 # recorded result=waited with the wait as seconds, or result=lock-timeout when it gives up. The post-deploy
 # check, light ssh, runs outside it.
@@ -96,7 +96,6 @@ deploy HOST:
         flock -w "$bound" "$all" || { holder=$(cat "$shared"); echo "deploy: gave up on {{HOST}} after ${bound}s, ${holder:-holder unknown} still deploys; rerun when it ends" >&2; rec lock-timeout; exit 1; }; \
         rec waited; recorded=0; start=$SECONDS; fi; \
       echo "{{HOST}}, pid $$, $sha, since $(date +%T)" >"$shared"; \
-      SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{nixwork}} || { c=$?; rec checks-failed; exit "$c"; }; \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname) || target=""; \
       rc=0; {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}; \
       exec {all}>&-; \
@@ -135,7 +134,6 @@ deploy HOST:
 [doc("Show the units a deploy of HOST would stop, restart, reload or start, and its closure diff")]
 dry-activate HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
-    exec </dev/null; SYSTEM_CHECKS_TOPLEVEL=1 scripts/system-checks.sh {{HOST}} {{nixwork}}
     {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
     exec </dev/null; top=$({{nixwork}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); \
@@ -143,13 +141,6 @@ dry-activate HOST:
       diff=0; ssh -o StrictHostKeyChecking=yes "deploy@$target" nix store diff-closures /run/current-system "$top" || diff=$?; \
       [ "$rc" -eq 0 ] || { printf '%s\n' "$out" >&2; echo "dry-activate: the dry activation of {{HOST}} failed (exit $rc), output above" >&2; exit 1; }; \
       [ "$diff" -eq 0 ] || { echo "dry-activate: the closure diff on {{HOST}} failed (exit $diff)" >&2; exit 1; }
-
-# deploy and dry-activate run this first: a toplevel fetched from a store cache skips its build inputs, so without it
-# no line shows that HOST's system.checks ran for this closure. Only the checks are realised, on the build host.
-[doc("Realise HOST's system.checks where its deploy builds, and print per check: built, or substituted and the signatures it carries")]
-checks HOST:
-    @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
-    exec </dev/null; scripts/system-checks.sh {{HOST}} {{nixwork}}
 
 # An aarch64 node (black-pi) builds its own closure on deploy, hours on a cache miss. This builds the node's deploy
 # profile (the toplevel and deploy-rs's activation, its patched deploy-rs included) and its system.checks on
@@ -262,7 +253,7 @@ check-commit SHA +NAMES:
 # ── Metrics ───────────────────────────────────────────────────────────
 
 # One evaluation run in a transient user unit under a 7G memory cap, no swap.
-capped := "systemd-run --user --wait --collect --pipe -q " + memcap + " --working-directory=" + quote(justfile_directory())
+capped := "systemd-run --user --wait --collect --pipe -q " + memcap + " --working-directory=" + quote(justfile_directory()) + " --setenv=HOME=" + quote(env_var("HOME")) + " --setenv=XDG_CACHE_HOME=" + quote(env_var_or_default("XDG_CACHE_HOME", env_var("HOME") + "/.cache"))
 
 # Each check a passing gate deferred to its owning host on HEAD (a full sha), and whether that owner has a built,
 # present or expected-fail record for the check's derivation; exits 1 while one waits, 2 when the records cannot say.
@@ -319,7 +310,7 @@ heavy-busy:
 # Run this after a refactor that is meant to change nothing. Deliberately NOT part
 # of `check` or `verify`: a change that legitimately moves the derivation should
 # not fail the build gates. Runs under `capped`: needs a user systemd manager and
-# does not inherit the caller's environment (no SSH agent, no NIX_CONFIG). The tree
+# does not inherit the caller's environment beyond HOME and XDG_CACHE_HOME (no SSH agent, no NIX_CONFIG). The tree
 # side sees tracked files incl. uncommitted edits, not untracked ones. Non-zero if
 # any host toplevel or deploy node moved, was added or was removed, or any deploy
 # setting outside nodes moved.

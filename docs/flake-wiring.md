@@ -2,7 +2,7 @@
 
 `flake-modules/hosts.nix` is one typed table (option in `hosts-option.nix`): each entry holds `roles`, and `deploy`
 fields (`hostname`, and a required `remoteBuild`). From it `nixos-configurations.nix` derives `nixosConfigurations`
-and `deploy.nix` derives the deploy-rs nodes. There are six entries today. Architecture is stated once, by
+and `deploy.nix` derives the deploy-rs nodes. There are five entries today. Architecture is stated once, by
 `nixpkgs.hostPlatform` in each host's hardware scan (the Pis: `modules/hardware/pi-sd-image.nix`), and
 `sam.profile.username` is an enum of `lib/users.nix`, so a typo fails at its definition. A new host's checklist is
 "Adding a New Host" in `CLAUDE.md`.

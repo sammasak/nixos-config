@@ -1,5 +1,10 @@
 # rf-lab: naked-pi 2.4 GHz RF lab
 
+naked-pi is retired (#1514), so no host imports this module. The devenv tasks below that reached the Pi
+(`rf:beacons`, `rf:capture`, `rf:btscan`, `rf:list`, `rf:sim`, `rf:ap-*`, `rf:bt-*`, `rf:preflight`,
+`embedded:*`) went with it. Only the offline `rf:analyze`, `rf:analyze-test` and `rf:beacons-test` remain.
+Reverting #1514 brings them back.
+
 Opt-in 2.4 GHz tooling for the `naked-pi` host (Raspberry Pi 3, role `rf-lab`):
 passive capture and discovery, plus the owned-AP lab (`ap.nix`) and the
 Ethernet-gated HIL kick test (`hil.nix`) as the only deauth/AP-mode paths, all

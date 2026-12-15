@@ -465,17 +465,6 @@ let
           journal = c.services.journald.settings.Journal.SystemMaxUse or null;
         }
       ) hosts;
-      offOnNakedPi = failing (
-        extend "naked-pi" [
-          (
-            { lib, ... }:
-            {
-              sam.hardware.piSdImage.enable = lib.mkForce false;
-              nixpkgs.hostPlatform = "aarch64-linux";
-            }
-          )
-        ]
-      );
     };
 
     power-roles = {
@@ -807,20 +796,9 @@ let
         deployNodes = builtins.attrNames flake.deploy.nodes;
         refused = {
           noFragment = failing (
-            extend "naked-pi" [
-              ../modules/homelab/alloy.nix
-              { services.alloy.enable = true; }
-            ]
+            extend "black-pi" [ ({ lib, ... }: { homelab.alloy.fragments = lib.mkForce { }; }) ]
           );
-          badName = failing (
-            extend "naked-pi" [
-              ../modules/homelab/alloy.nix
-              {
-                services.alloy.enable = true;
-                homelab.alloy.fragments."a/b" = "";
-              }
-            ]
-          );
+          badName = failing (extend "black-pi" [ { homelab.alloy.fragments."a/b" = ""; } ]);
           otlpOffEdge = failing (
             extend "lenovo" [
               "${flake}/modules/homelab/monitoring/alloy-otlp.nix"
@@ -862,23 +840,23 @@ let
             in
             lib.genAttrs [ "MemoryMax" "MemorySwapMax" ] (n: s.${n} or null);
         };
-        # the negative case: the hosts check must see the module enabled on naked-pi, the one host without it
+        # the negative case: the hosts check must see the module and Alloy off on msi
         seeded = facts (
-          extend "naked-pi" [
-            ../modules/homelab/journal-collector.nix
-            {
-              homelab.journalCollector = {
-                enable = true;
-                lokiUrl = "http://loki.example/loki/api/v1/push";
-              };
-            }
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                homelab.journalCollector.enable = lib.mkForce false;
+                services.alloy.enable = lib.mkForce false;
+              }
+            )
           ]
         );
       };
 
     # each paging unit's script and sam.workers.ntfyUrl on every host, pi-ticket's wrapper on the Pi hosts with the
-    # gateway listener, and the seeded cases: acer without the runtime-host role's sam.workers.ntfyUrl, Loki and the
-    # collector on naked-pi with no URL set, an empty URL, ntfy off its fleet host and a host redefining a fleet fact;
+    # gateway listener, and the seeded cases: acer without the runtime-host role's sam.workers.ntfyUrl, an empty URL,
+    # ntfy off its fleet host and a host redefining a fleet fact;
     # context discarded: nothing here needs a build
     fleet-endpoints =
       let
@@ -899,10 +877,6 @@ let
             )
           );
         evaluates = x: (builtins.tryEval (builtins.deepSeq x x)).success;
-        collector = [
-          ../modules/homelab/journal-collector.nix
-          { homelab.journalCollector.enable = true; }
-        ];
       in
       {
         inherit (acer.sam.fleet) pageUrl;
@@ -933,17 +907,8 @@ let
           acerWithoutWorkersUrl = pages (
             extend "acer-swift" [ ({ lib, ... }: { sam.workers.ntfyUrl = lib.mkForce null; }) ]
           );
-          nakedPi = pages (
-            extend "naked-pi" (
-              collector
-              ++ [
-                ../modules/homelab/loki.nix
-                { homelab.loki.enable = true; }
-              ]
-            )
-          );
           emptyUrl = evaluates (
-            (extend "naked-pi" (collector ++ [ { homelab.failurePages.alloy.url = ""; } ]))
+            (extend "black-pi" [ { homelab.failurePages.alloy.url = ""; } ])
             .systemd.services.alloy-failed.script
           );
           ntfyOffHost = failing (
@@ -954,17 +919,36 @@ let
           );
           fleetRedefined =
             evaluates
-              (extend "naked-pi" [ { sam.fleet.ntfy.port = 2587; } ]).sam.fleet.pageUrl;
+              (extend "black-pi" [ { sam.fleet.ntfy.port = 2587; } ]).sam.fleet.pageUrl;
         };
       };
 
     # the fleet's ports (scripts/test-fleet-contract.py scans the tree for them), every host's rendered firewall
     # against the sam.fleet listeners and public entries, the port each listener's service binds, and the seeded
-    # cases: a port off its fleet fact, an opening the facts do not list, lenovo's machines off the
-    # runtime hosts of hosts.nix, a collector on a host without a fleet address
+    # cases: a port off its fleet fact, an opening the facts do not list, lenovo's machines off the runtime hosts of
+    # hosts.nix, a node exporter and a collector on offFleet, a host of fleet.nix and the memory budget, no fleet entry
     fleet-contract =
       let
         blackPi = hosts.black-pi.config;
+        offFleet =
+          modules:
+          (lib.nixosSystem {
+            modules = [
+              ../modules/core/fleet.nix
+              ../modules/core/memory-budget.nix
+              {
+                networking.hostName = "off-fleet";
+                nixpkgs.hostPlatform = "x86_64-linux";
+                system.stateVersion = "25.11";
+                boot.loader.grub.enable = false;
+                fileSystems."/" = {
+                  device = "none";
+                  fsType = "tmpfs";
+                };
+              }
+            ]
+            ++ modules;
+          }).config;
         withSites =
           host: sites:
           let
@@ -1062,7 +1046,7 @@ let
         // lib.mapAttrs' (
           _: h:
           lib.nameValuePair "node-exporter-${h.config.networking.hostName}" h.config.services.prometheus.exporters.node.port
-        ) (removeAttrs hosts [ "naked-pi" ])
+        ) hosts
         # the GPU hosts' exporters (gpu-exporter.nix, on where sam.fleet says gpu)
         // lib.mapAttrs' (
           _: h:
@@ -1135,13 +1119,11 @@ let
               )
             ]
           );
-          exporterOffFleet = failing (extend "naked-pi" [ ../modules/homelab/monitoring/node-exporter.nix ]);
-          collectorOffFleet = failing (
-            extend "naked-pi" [
-              ../modules/homelab/journal-collector.nix
-              { homelab.journalCollector.enable = true; }
-            ]
-          );
+          exporterOffFleet = failing (offFleet [ ../modules/homelab/monitoring/node-exporter.nix ]);
+          collectorOffFleet = failing (offFleet [
+            ../modules/homelab/journal-collector.nix
+            { homelab.journalCollector.enable = true; }
+          ]);
         };
       };
   };

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The alert endpoint as a sam.fleet fact (modules/core/fleet.nix): every paging unit on every host (caddy-failed,
 alloy-failed, loki-failed) pages lenovo's ntfy by sam.fleet.pageUrl, and so does each one where the
-runtime-host role's sam.workers.ntfyUrl is absent (acer with it forced null, Loki and the collector on naked-pi with
-no URL set). An empty URL does not evaluate, ntfy on a host other than sam.fleet.ntfy.host fails an assertion, and a
+runtime-host role's sam.workers.ntfyUrl is absent (acer with it forced null, and black-pi, which has no runtime-host
+role). An empty URL does not evaluate, ntfy on a host other than sam.fleet.ntfy.host fails an assertion, and a
 host redefining a fleet fact does not evaluate. pi-ticket's wrapper (modules/programs/cli/pi/default.nix) on every
 sam.profile.pi host exports PI_TICKET_GATEWAY_URL as the gateway-admin listener's URL, whose /status pi-ticket's
 quota check reads (the API listener answers 404 there), and lenovo is among that listener's callers: devenv-platform's
@@ -33,7 +33,6 @@ expected = {
     "black-pi": ["alloy-failed", "loki-failed"],
     "lenovo": ["alloy-failed"],
     "msi-ms7758": ["alloy-failed"],
-    "naked-pi": [],
 }
 check(sorted(P["hosts"]) == sorted(expected), f"every host is probed ({sorted(P['hosts'])})")
 for host, want in expected.items():
@@ -71,7 +70,6 @@ check(not names_gateway(some.replace(A["url"], G["url"])), "seeded: a wrapper na
 
 S = P["seeded"]
 pages_fleet("seeded: acer without sam.workers.ntfyUrl", S["acerWithoutWorkersUrl"], expected["acer-swift"])
-pages_fleet("seeded: naked-pi with Loki and the collector, no URL set", S["nakedPi"], ["alloy-failed", "loki-failed"])
 check(S["emptyUrl"] is False, "seeded: an empty homelab.failurePages URL does not evaluate")
 check(any("sam.fleet.ntfy.host is lenovo-21CB001PMX" in m for m in S["ntfyOffHost"]),
       f"seeded: ntfy enabled on acer fails the fleet-host assertion ({S['ntfyOffHost']})")

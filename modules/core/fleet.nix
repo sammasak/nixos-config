@@ -377,7 +377,7 @@ in
                 host = mkOption {
                   type = types.nullOr (hostName fleet.config);
                   default = null;
-                  description = "networking.hostName it may be open on; null: every host, naked-pi too.";
+                  description = "networking.hostName it may be open on; null: every host.";
                 };
                 port = mkOption {
                   type = types.nullOr types.port;

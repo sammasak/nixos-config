@@ -14,8 +14,7 @@ module reads that file for every deploy node of `flake-modules/hosts.nix`,
 appends the host's `sam.fleet` address and extra addresses
 (`modules/core/fleet.nix`), and fails every host's build, naming the file,
 while a deploy node has none or it does not hold exactly one such line. List
-in the file only what `sam.fleet` does not give (msi's `msi` alias, naked-pi's
-addresses). github.com's pin stays in the module. The file is plain
+in the file only what `sam.fleet` does not give (msi's `msi` alias). github.com's pin stays in the module. The file is plain
 `known_hosts`, so `ssh-keygen -lf hosts/<dir>/ssh_known_hosts` prints the
 fingerprint to compare with its comment.
 `scripts/test-ssh-known-hosts.py` (gate `nixos:known-hosts-test`, part of
@@ -28,9 +27,7 @@ The evidence for every fleet host is independent of any ssh connection: a
 NixOS host here decrypts its sops secrets with `/etc/ssh/ssh_host_ed25519_key`,
 and the recipient the owner wrote into `secrets/.sops.yaml` for that host at
 onboarding is `ssh-to-age` of exactly that key. A pinned key whose age form is
-the host's recipient is therefore the key that host has been decrypting with
-(for naked-pi this is inferred: it has been seen at its Wi-Fi addresses, and
-it can only join that network with the PSK it decrypts with this key). The live read of
+the host's recipient is therefore the key that host has been decrypting with. The live read of
 `/etc/ssh/ssh_host_ed25519_key.pub` over ssh is a consistency check on top.
 
 The same test then requires every `config.sops.secrets.<name>.sopsFile` a host
@@ -48,10 +45,9 @@ declaring the secret on that host.
 | msi-ms7758 | msi-ms7758, msi, 192.168.10.235 | `JebDBAzSWRc/WHY8wQG7jVcidYFp4eFKyjuTzXl5Jwc` | sops recipient `age1g0k9v…mvcx4r`; live read equal |
 | asus-b460m | asus-b460m, 192.168.10.113 | `SsemYL0zG8kEdMlejNVgNsVsI+DF/PVHs3olZqR8S84` | read on the console on 2026-11-16; sops recipient `age1ye0ma…h2ksl` |
 | black-pi | black-pi, 192.168.10.137, 192.168.10.136 | `i78xzl+ImmEgGFp0QehlBaa3zuFgkpk2nU5ALIHZMjY` | sops recipient `age16l5rq…yx7tn`; live read equal on .137 |
-| naked-pi | naked-pi, 192.168.10.127, 192.168.10.138, 192.168.10.180 | `auOEtU3d4yfB4U6iB7WIt0gSCLwK7hCDPorJAwVs0sY` | sops recipient `age1kdjql…26wer`; unreachable for a live read on 2026-11-04 |
 
 The addresses are routing, not identity: a host's key is pinned for every
-address it is reached by (black-pi's .136 and naked-pi's .138/.180 come from
+address it is reached by (black-pi's .136 comes from
 the owner's `~/.ssh/config` aliases). Tailscale addresses and MagicDNS names
 are not pinned: only lenovo (Tailscale SSH on, `tailscale set --ssh`) and the phone
 are on the tailnet, so a NixOS client reaching lenovo off-LAN by its MagicDNS
