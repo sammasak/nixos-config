@@ -189,31 +189,33 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    services.devEnvironments.instances = lib.genAttrs names (n: {
-      headlessAgents = [ "claude" ];
-      egress.github = { inherit (cfg) repos; };
-      memory.reserved = "1G";
-      bindMounts."/task".hostPath = taskDir n;
-    });
-    services.devEnvironments.guestModules = [ guest ];
-    services.devEnvironments.egress.lane = {
-      for = i: lib.elem i.name names;
-      site = _: ''
-        @other not path_regexp ^/(v1/|livez$)
-        respond @other 403
-        reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
-          header_up Host {upstream_hostport}
-          header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/pi_lane_key}"
-          header_up -Cookie
-          flush_interval -1
-        }
-      '';
-      port = 4108;
-      secrets.pi_lane_key = laneKey;
-      missing = "sam.agents: the agent slots' gateway calls are signed with the pi-lane project key.";
-      guest.env = {
-        PI_SKIP_VERSION_CHECK = "1";
-        PI_TELEMETRY = "0";
+    services.devEnvironments = {
+      instances = lib.genAttrs names (n: {
+        headlessAgents = [ "claude" ];
+        egress.github = { inherit (cfg) repos; };
+        memory.reserved = "1G";
+        bindMounts."/task".hostPath = taskDir n;
+      });
+      guestModules = [ guest ];
+      egress.lane = {
+        for = i: lib.elem i.name names;
+        site = _: ''
+          @other not path_regexp ^/(v1/|livez$)
+          respond @other 403
+          reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
+            header_up Host {upstream_hostport}
+            header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/pi_lane_key}"
+            header_up -Cookie
+            flush_interval -1
+          }
+        '';
+        port = 4108;
+        secrets.pi_lane_key = laneKey;
+        missing = "sam.agents: the agent slots' gateway calls are signed with the pi-lane project key.";
+        guest.env = {
+          PI_SKIP_VERSION_CHECK = "1";
+          PI_TELEMETRY = "0";
+        };
       };
     };
 
