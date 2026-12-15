@@ -5,6 +5,7 @@
   rustPlatform,
   trunk,
   binaryen,
+  openssl,
   zopfli,
   llvmPackages,
   wasmBindgenCli,
@@ -29,6 +30,7 @@ stdenv.mkDerivation {
     trunk
     wasmBindgenCli
     binaryen
+    openssl
     zopfli
   ];
   env = {
@@ -47,6 +49,11 @@ stdenv.mkDerivation {
       --enable-sign-ext --converge --strip-producers --zero-filled-memory \
       "$wasm" -o "$wasm.opt"
     mv "$wasm.opt" "$wasm"
+    sri() { openssl dgst -sha384 -binary "$1" | base64 -w0; }
+    name=$(basename "$wasm")
+    hash=$(sri "$wasm")
+    sed -i -E -e "s|(<[a-z]+[^>]*href=\"/$name\"[^>]*integrity=\")sha384-[^\"]*|\1sha384-$hash|g" \
+      -e "s|(<[a-z]+[^>]*integrity=\")sha384-[^\"]*(\"[^>]*href=\"/$name\")|\1sha384-$hash\2|g" $dist/index.html
 
     # herman's generate-sw: sort trunk's modulepreload hints, whose order varies, then version the cache by content
     hintline=$(grep -m1 -n '<link rel="modulepreload"' $dist/index.html | cut -d: -f1 || true)
@@ -67,6 +74,11 @@ stdenv.mkDerivation {
     sed -e "s|__CACHE_VERSION__|$version|" -e "s|__INDEX_PATH__|/index.html|" -e "s|__PRECACHE_LIST__|$list|" \
       apps/herman-web/sw.template.js > $dist/sw.js
 
+    grep -o '<[^>]*integrity="[^"]*"[^>]*>' $dist/index.html | while IFS= read -r tag; do
+      f=$(printf '%s' "$tag" | grep -oE '(href|src)="/[^"]*"' | head -n1 | cut -d'"' -f2)
+      want=$(printf '%s' "$tag" | grep -oE 'integrity="[^"]*"' | cut -d'"' -f2)
+      [ -n "$f" ] && [ "$want" = "sha384-$(sri "$dist$f")" ] || { echo "integrity mismatch: $dist$f" >&2; exit 1; }
+    done
     find $dist -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.html' \) -exec zopfli --i15 {} +
     runHook postBuild
   '';
