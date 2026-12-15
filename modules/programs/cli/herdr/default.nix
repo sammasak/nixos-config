@@ -62,8 +62,6 @@ let
       '';
 in
 {
-  imports = [ ./alert-triage.nix ];
-
   home.packages = [
     pkgs.herdr
     pkgs.python3Minimal
