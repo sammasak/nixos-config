@@ -78,36 +78,40 @@ let
           (hosts.lenovo.extendModules {
             modules = [
               {
-                options.sam.seededUndescribed = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                };
-                options.sam.seededEmpty = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  description = " ";
-                };
-                options.sam.seededTodo = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  description = "TODO";
-                };
-                options.sam.seededOwnName = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  description = "seededOwnName";
-                };
-                options.sam.seededHidden = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  visible = false;
-                };
-                options.homelab.seededDescribed = lib.mkOption {
-                  type = lib.types.attrsOf (
-                    lib.types.submodule { options.port = lib.mkOption { type = lib.types.port; }; }
-                  );
-                  default = { };
-                  description = "Seeded: described itself, its submodule's port is not.";
+                options = {
+                  sam = {
+                    seededUndescribed = lib.mkOption {
+                      type = lib.types.bool;
+                      default = false;
+                    };
+                    seededEmpty = lib.mkOption {
+                      type = lib.types.bool;
+                      default = false;
+                      description = " ";
+                    };
+                    seededTodo = lib.mkOption {
+                      type = lib.types.bool;
+                      default = false;
+                      description = "TODO";
+                    };
+                    seededOwnName = lib.mkOption {
+                      type = lib.types.bool;
+                      default = false;
+                      description = "seededOwnName";
+                    };
+                    seededHidden = lib.mkOption {
+                      type = lib.types.bool;
+                      default = false;
+                      visible = false;
+                    };
+                  };
+                  homelab.seededDescribed = lib.mkOption {
+                    type = lib.types.attrsOf (
+                      lib.types.submodule { options.port = lib.mkOption { type = lib.types.port; }; }
+                    );
+                    default = { };
+                    description = "Seeded: described itself, its submodule's port is not.";
+                  };
                 };
               }
             ];
@@ -186,7 +190,7 @@ let
       };
       knownHostsFile = lenovo.environment.etc."ssh/ssh_known_hosts".text;
       sshConfig = lib.mapAttrs (_: c: c.environment.etc."ssh/ssh_config".text) {
-        lenovo = lenovo;
+        inherit lenovo;
         acer-swift = acer;
       };
       sshOpts = lib.mapAttrs (_: n: n.sshOpts) (
@@ -234,7 +238,7 @@ let
 
     build-bounds = {
       daemon = lib.mapAttrs (_: c: c.systemd.services.nix-daemon.serviceConfig or null) {
-        lenovo = lenovo;
+        inherit lenovo;
         acer-swift = acer;
         msi-ms7758 = msi;
       };
