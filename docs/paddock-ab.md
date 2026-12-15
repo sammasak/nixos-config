@@ -44,3 +44,7 @@ stable arm, gated by the power-window PromQL; `arm` in agent-run journal lines (
 Promote B only if all hold: B's ladder passes at least A's count, and either passes more or takes at least 15% less
 elapsed time at equal passes; `perf:compare` exits 0; MemAvailable stays at or above 6 GiB on asus;
 `PaddockDecodeSlow` never fired; the hash is verified (`paddock-verify` active, no mismatch).
+MemAvailable is read in steady serving only: the minimum of `node_memory_MemAvailable_bytes` on asus over the arm's
+half day, excluding the 10 minutes after any paddock.service start and any window with a build running beside the
+service. On 15 Dec the stable arm itself read 6100 MiB in benches and 4363 MiB in a restart transient, so the 6 GiB
+floor is provisional until the stable arm has a steady-serving reading (#1483).
