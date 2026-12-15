@@ -9,9 +9,11 @@ let
   guestRoots = [
     "/run/secrets"
     "/run/secrets.d"
+    "/run/secrets-for-users"
     "/run/credentials"
   ];
   sourceOf = lc: lib.concatStringsSep ":" (lib.tail (lib.splitString ":" lc));
+  pathOf = m: lib.head (lib.splitString ":" m);
 
   hostFacts =
     h: c:
@@ -35,16 +37,18 @@ let
           ct = c.containers.${n};
           g = ct.config;
           gets = s: lib.any (x: x.name == s && x.for w) egress;
-          vars =
+          sources = [
             g.environment.variables
-            // g.environment.sessionVariables
-            // (g.home-manager.users.${dev.user}.home.sessionVariables or { });
+            g.environment.sessionVariables
+            (g.home-manager.users.${dev.user}.home.sessionVariables or { })
+          ];
           binds = lib.mapAttrsToList (p: b: {
-            guest = lib.removeSuffix ":idmap" (b.mountPoint or p);
+            guest = pathOf (b.mountPoint or p);
             inherit (b) hostPath;
           }) ct.bindMounts;
           unit = c.systemd.services."container@${n}".serviceConfig or { };
-          held = v: !(vars ? ${v}) || vars.${v} == placeholder;
+          held = v: lib.all (src: !(src ? ${v}) || src.${v} == placeholder) sources;
+          set = v: lib.any (src: src ? ${v}) sources && held v;
         in
         {
           "${h}: ${n} binds no host secret or credential path" = lib.all (
@@ -52,12 +56,17 @@ let
           ) binds;
           "${h}: ${n} mounts nothing at /run/secrets or /run/credentials" = lib.all (
             p: !lib.any (overlaps p) guestRoots
-          ) (map (b: b.guest) binds ++ ct.tmpfs ++ lib.attrNames g.fileSystems);
-          "${h}: ${n}'s nspawn flags pass no secret path or credential" = lib.all (
+          ) (map (b: b.guest) binds ++ map pathOf ct.tmpfs ++ lib.attrNames g.fileSystems);
+          "${h}: ${n}'s nspawn flags bind, mount or pass no path or credential" = lib.all (
             f:
             !lib.any (r: lib.hasInfix r f) hostRoots
-            && !lib.hasPrefix "--load-credential" f
-            && !lib.hasPrefix "--set-credential" f
+            && !lib.any (x: lib.hasPrefix x f) [
+              "--bind"
+              "--tmpfs"
+              "--overlay"
+              "--load-credential"
+              "--set-credential"
+            ]
           ) ct.extraFlags;
           "${h}: container@${n} loads no credential" =
             !lib.any (k: unit ? ${k}) [
@@ -76,9 +85,8 @@ let
           "${h}: ${n}'s CLAUDE_CODE_OAUTH_TOKEN and GH_TOKEN are the placeholder" =
             held "CLAUDE_CODE_OAUTH_TOKEN" && held "GH_TOKEN";
           "${h}: ${n} gets the anthropic placeholder with its egress" =
-            !gets "anthropic" || vars.CLAUDE_CODE_OAUTH_TOKEN or null == placeholder;
-          "${h}: ${n} gets the GitHub placeholder with its egress" =
-            !gets "github" || vars.GH_TOKEN or null == placeholder;
+            !gets "anthropic" || set "CLAUDE_CODE_OAUTH_TOKEN";
+          "${h}: ${n} gets the GitHub placeholder with its egress" = !gets "github" || set "GH_TOKEN";
           "${h}: ${n}'s pi key is the placeholder" =
             !gets "gateway" || g.home-manager.users.${dev.user}.sam.pi.apiKey or null == placeholder;
         };
