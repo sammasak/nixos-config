@@ -89,6 +89,13 @@ let
           log ${s.name}-${w.name}
           ${s.site w}
         }
+        http://:${toString s.port} {
+          bind ${w.hostAddress}
+          log ${s.name}-${w.name}
+          @not-the-guest not remote_ip ${w.address}
+          respond @not-the-guest 403
+          ${s.site w}
+        }
       '') (egressOf w)
     ) egressed
     + lib.concatMapStrings (s: ''
@@ -676,6 +683,18 @@ in
         wants = [ "dev-env-egress.service" ];
         after = [ "dev-env-egress.service" ];
       });
+    })
+
+    (lib.mkIf (egressed != [ ]) {
+      boot.kernel.sysctl."net.ipv4.ip_nonlocal_bind" = 1;
+      networking.firewall.interfaces."ve-+".allowedTCPPorts = lib.unique (
+        lib.concatMap (w: map (s: s.port) (egressOf w)) egressed
+      );
+      services.devEnvironments.egressListeners = map (w: {
+        veth = "ve-${w.name}";
+        inherit (w) hostAddress;
+        ports = map (s: s.port) (egressOf w);
+      }) egressed;
     })
 
   ];

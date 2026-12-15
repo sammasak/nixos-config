@@ -180,8 +180,11 @@ check(dns == {(53, "udp", None): True, (853, "tcp", None): True, (ports["ntfy"],
       and "tailscale0" in FW[LENOVO]["trustedInterfaces"],
       f"lenovo's firewall admits its AdGuard and ntfy ports from {P['lanCidr']} and tailscale0, "
       f"no source else; ntfy's edge site is not this rule ({dns}, {lenovoOpen})")
-others = sorted((h, i) for h, fw in FW.items() for i, sc in fw["interfaces"].items() if i.startswith("ve-") and any(sc.values()))
-check(others == [], f"no host opens a port to its guests' veths: their queries leave it masqueraded ({others})")
+EGRESS = {4100, 4102, 4108, 4110}
+others = sorted((h, i) for h, fw in FW.items() for i, sc in fw["interfaces"].items() if i.startswith("ve-") and any(sc.values())
+                and not (i == "ve-+" and set(sc["allowedTCPPorts"]) <= EGRESS and not any(v for k, v in sc.items() if k != "allowedTCPPorts")))
+check(others == [], f"a host opens to its guests' veths only the egress listeners' tcp ports on ve-+ (the dev-environments nft table "
+                    f"admits each guest to its own; other queries leave it masqueraded) ({others})")
 trustedVeths = sorted((h, i) for h, fw in FW.items() for i in fw["trustedInterfaces"] if i.startswith("ve-"))
 check(trustedVeths == [], f"no host trusts its guests' veths: a guest reaches only the ports opened to it ({trustedVeths})")
 

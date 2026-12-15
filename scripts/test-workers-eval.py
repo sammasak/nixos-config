@@ -101,7 +101,8 @@ GITHUB_SIGNED = {"/o/r.s/info/refs": True, "/x/pub/info/refs": False, "/x/pub.gi
 
 
 def sites_of(caddyfile):
-    return {b.split("\n", 2)[1].strip(): b for b in caddyfile.split("http:// {")[1:]}
+    """Each unix-socket site by its bind line, cut before the next site (the guest's veth twin, http://:<port>)."""
+    return {b.split("\n", 2)[1].strip(): b.split("\nhttp://:")[0] for b in caddyfile.split("http:// {")[1:]}
 
 
 def site_wrong(site, upstream, cases, to="http://127.0.0.1:1"):
@@ -169,6 +170,7 @@ in {
   egressUser = acer.systemd.services.dev-env-egress.serviceConfig.User;
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) acer.assertions);
   guard = acer.systemd.services.dev-environments-firewall.script;
+  egressListeners = acer.services.devEnvironments.egressListeners;
   substituters = acer.nix.settings.substituters;
   agent1 = let c = acer.containers.agent1; u = acer.systemd.services."container@agent1"; in {
     inherit (c) privateUsers extraFlags ephemeral;
@@ -205,9 +207,11 @@ def caddy_wrong(caddyfile):
             blocks.append([])
         blocks[-1].append(s)
         depth += s.count("{") - s.count("}")
+    veth = re.compile(r"bind 10\.233\.[0-9]{1,3}\.1")
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
-             and not (b[0] == "http:// {" and "".join(b[1:2]).startswith("bind unix/"))]
-    wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and not re.fullmatch(r"bind unix/\S+", s)]
+             and not (b[0] == "http:// {" and "".join(b[1:2]).startswith("bind unix/"))
+             and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))]
+    wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and not re.fullmatch(r"bind unix/\S+", s) and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
 
 
@@ -236,9 +240,10 @@ def check_push_filter():
               f"{n}'s site sends receive-pack and pull request creation and edit to the filter as {n}, ahead of its git and read routes, and has no direct write route")
         filtered_slot(f"acer's {n}", site, r"https://(api\.)?github\.com")
     push_site("acer", sites.get("bind unix//run/dev-env-egress/.push.sock", ""), r"https://(api\.)?github\.com", True)
-    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n"]
+    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n",
+                                           "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n"]
     check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in seeds),
-          f"acer's proxy Caddyfile is its global options and bare http:// sites each bound first to a unix socket, with no other bind; a site bound to 192.168.10.110:4190 or addressed http://:4190 is caught ({caddy_wrong(caddy)})")
+          f"acer's proxy Caddyfile is its global options, bare http:// sites each bound first to a unix socket, and their twins on an egress port bound to a guest veth's host address (10.233.<i>.1), no other bind; a site bound to 192.168.10.110:4190, addressed http://:4190, or an egress port on the LAN address is caught ({caddy_wrong(caddy)})")
     ls = acer.get("listeners", {})
     check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
           f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
@@ -532,7 +537,7 @@ def check_guard(acer, err):
     rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
     check(rules[:3] == ["add table inet dev-environments", "delete table inet dev-environments", "table inet dev-environments {"]
           and any(re.fullmatch(r"ip daddr \S+ drop", l) for l in rules) and rules[-3:] == ["ct state new drop", "}", "}"]
-          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != "ve-*" accept'] * 2
+          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")][:1] == ['iifname != "ve-*" accept']
           and "chain forward {" in rules and rules[rules.index("chain forward {") + 3] == "meta nfproto ipv6 drop",
           f"acer's guard replaces its table in one transaction; both chains guard every ve-* veth first, the forward chain drops IPv6 next and new connections last ({rules})")
     caches = [f"ip daddr {h} tcp dport {p} accept" for h, p in (re.fullmatch(r"http://([0-9.]+):([0-9]+)/?", u).groups() for u in acer.get("substituters", []) if u.startswith("http://"))]
@@ -541,6 +546,22 @@ def check_guard(acer, err):
     check(len(caches) == 1 and forward == ["meta nfproto ipv6 drop", "meta l4proto { tcp, udp } th dport 53 accept", *caches]
           + [f"ip daddr {n} drop" for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")],
           f"acer's forward chain drops IPv6, accepts only DNS and its LAN store cache, then drops 10/8, 172.16/12, 192.168/16 and 169.254/16 ({forward})")
+    start = rules.index("chain input {") + 2 if "chain input {" in rules else 0
+    inp = rules[start:rules.index("}", start)] if start else []
+    listeners = acer.get("egressListeners", [])
+    ports = sorted({p for e in listeners for p in e["ports"]})
+    drop = re.fullmatch(r'ip daddr 10\.233\.0\.0/16 tcp dport \{ ([0-9, ]+) \} iifname != "ve-\*" drop', inp[0] if inp else "")
+    accepts = [re.fullmatch(r'iifname "(ve-[a-z0-9-]+)" ip daddr (10\.233\.[0-9]+\.1) tcp dport \{ ([0-9, ]+) \} accept', rule) for rule in inp]
+    got = {m[1]: (m[2], sorted(int(p) for p in m[3].split(", "))) for m in accepts if m}
+    check(drop is not None and sorted(int(p) for p in drop[1].split(", ")) == ports == [4100, 4102, 4108, 4110]
+          and inp[1:2] == ['iifname != "ve-*" accept'],
+          f"acer's input chain first drops the egress ports to 10.233.0.0/16 from anything but a veth, then passes non-veth traffic ({inp[:2]})")
+    want = {e["veth"]: (e["hostAddress"], sorted(e["ports"])) for e in listeners}
+    last = max((i for i, m in enumerate(accepts) if m), default=-1)
+    check(want and got == want and -1 < last < inp.index("ct state new drop") == len(inp) - 1,
+          f"acer's input chain admits each egressed guest to its own veth host address and services only, before the new-connection drop ({got} vs {want})")
+    check(got.get("ve-pi1", ("", []))[1] == [4102, 4110] and got.get("ve-dev1", ("", []))[1] == [4100, 4102],
+          f"a pi guest's accept lists only github and the gateway (4102, 4110); a claude guest's anthropic and github ({got})")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     if nft and unshare and ruleset:
         with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
