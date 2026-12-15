@@ -1,8 +1,8 @@
 """pi-nix: the local Pi model as a Nix expert for nixos-config, on lenovo.
 
   pi-nix [chat [PI_ARGS...]]
-      An interactive Pi chat (model homelab/local, Paddock on asus) in a fresh nixos-config worktree from origin/main,
-      under ~/.cache/pi-nix/chats; PI_ARGS go to pi. In the chat, /gate HOST [VERIFY: ...] gates the change and
+      An interactive Pi chat (homelab/local while Paddock on asus is ready, else homelab/auto) in a fresh nixos-config
+      worktree from origin/main under ~/.cache/pi-nix/chats; PI_ARGS go to pi. In the chat, /gate HOST [VERIFY: ...] gates the change and
       /pr HOST [VERIFY: ...] gates it and opens the pull request. On exit an unchanged worktree is removed.
   pi-nix find HOST options|option|packages QUERY
       Read-only lookups for HOST at the base, built on acer: options REGEX (option names and descriptions),
@@ -609,20 +609,62 @@ def guest_check(t: Target) -> str:
     )
 
 
-def paddock_ready() -> None:
-    off = f"asus serves Paddock only in its power window ({PADDOCK_WINDOW})"
+LANE = re.compile(r"(\S+) \(lane model (local|auto)\):")
+
+
+def gateway_status() -> dict:
     try:
         with urllib.request.urlopen(f"{GATEWAY_ADMIN}/status", timeout=10) as r:
             status = json.load(r)
-    except OSError as e:
+    except (OSError, ValueError) as e:
         raise Unavailable(f"acer's gateway status is unreachable ({e}); nothing was run") from e
+    return status if isinstance(status, dict) else {}
+
+
+def paddock_reason(status: dict) -> str | None:
+    """None when the gateway reports an asus-paddock model ready, else why not."""
     states = [m["health"]["state"] for m in status.get("models", []) if m["model"].startswith(PADDOCK_PROVIDER)]
-    if states != ["ready"]:
-        raise Unavailable(f"Paddock is not ready on acer's gateway ({states or 'not listed'}); {off}; nothing was run")
+    if states == ["ready"]:
+        return None
+    return f"Paddock is not ready on acer's gateway ({states or 'not listed'}); asus serves it only in its power window ({PADDOCK_WINDOW})"
+
+
+def paddock_served() -> list[str]:
     served = acer(f"curl -fsS -m 5 {PADDOCK}/v1/models", check=False)
-    ids = [] if served.returncode else [d["id"] for d in json.loads(served.stdout).get("data", [])]
-    if not any(MODEL in i for i in ids):
-        raise Unavailable(f"Paddock serves {ids or 'nothing'}, not {MODEL}: another model holds the GPU; {off}")
+    return [] if served.returncode else [d["id"] for d in json.loads(served.stdout).get("data", [])]
+
+
+def lane_model(status: dict, served: list[str]) -> str:
+    """local while Paddock is ready and serves MODEL, auto (the free cloud tiers) while it is off; another model on the
+    GPU is refused, as an A/B arm pi-nix was not meant for."""
+    if paddock_reason(status) is not None:
+        return "auto"
+    if not any(MODEL in i for i in served):
+        raise Unavailable(f"Paddock serves {served or 'nothing'}, not {MODEL}: another model holds the GPU")
+    return "local"
+
+
+def lane_of(stdout: str) -> tuple[str, str | None]:
+    """agent-run's first line: its slot and the lane's model (local or auto), None from an agent-run without it."""
+    first = stdout.strip().splitlines()[0] if stdout.strip() else ""
+    if m := LANE.match(first):
+        return m[1], m[2]
+    slot, sep, _ = first.partition(":")
+    if not sep or not re.fullmatch(r"[A-Za-z0-9_-]+", slot.strip()):
+        raise Refused(f"agent-run printed no slot: {first[:200]!r}")
+    return slot.strip(), None
+
+
+def lane_models_ok(models: list[str], lane: str | None) -> str | None:
+    """None when the run's models fit its lane: Paddock's MODEL for local (and for an unknown lane), any model the
+    gateway's free tiers chose for auto."""
+    if not models:
+        return f"models {models}"
+    if lane == "auto":
+        return None
+    if any(not (m.startswith("paddock/") and MODEL in m) for m in models):
+        return f"models {models} on the {lane or 'local'} lane"
+    return None
 
 
 def paddock_requests() -> int:
@@ -636,7 +678,10 @@ def paddock_requests() -> int:
 
 
 def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
-    paddock_ready()
+    status = gateway_status()
+    reason = paddock_reason(status)
+    expected = lane_model(status, paddock_served() if reason is None else [])
+    log(f"{reason or 'Paddock is ready'}: agent-run's lane should run {expected}")
     start = int(time.time())
     proc = run(
         SSH + [f"deploy@{ACER}", f"sudo -n agent-run {REPO} {rev} {run_id} {shlex.quote(check)}"],
@@ -645,8 +690,8 @@ def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
     )
     if proc.returncode:
         raise Unavailable(f"agent-run refused: {tail(proc.stderr, 5)}")
-    slot = proc.stdout.split(":", 1)[0].strip()
-    log(f"Pi is running in {slot} on {ACER} as pool/{run_id}")
+    slot, lane = lane_of(proc.stdout)
+    log(f"Pi is running in {slot} on {ACER} as pool/{run_id}, lane model {lane or 'not stated'}")
     time.sleep(15)
     while run(
         SSH + [f"deploy@{ACER}", "systemctl", "is-active", f"container@{slot}"], check=False
@@ -661,6 +706,7 @@ def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
     lines = [ln[ln.index('{"status"') :] for ln in journal.splitlines() if '{"status"' in ln]
     result = json.loads(lines[-1]) if lines else {"status": "no result"}
     result["elapsed_wall_s"] = int(time.time()) - start
+    result["lane"] = lane
     return result
 
 
@@ -673,9 +719,10 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
         g.failure = f"{step}: {why}"
         return g
 
-    if not models or any(not (m.startswith("paddock/") and MODEL in m) for m in models):
-        return fail("local model only", f"models {models}")
-    g.rows.append(("local model only", ", ".join(models)))
+    lane = result.get("lane")
+    if why := lane_models_ok(models, lane):
+        return fail("lane model", why)
+    g.rows.append((f"lane model ({lane or 'local'})", ", ".join(models)))
     if result.get("status") != "passed":
         return fail("in-guest check", f"Pi's run ended {result.get('status')}: {result.get('summary', '')}")
     g.rows.append(
@@ -908,9 +955,11 @@ def chat_gate(host: str, verify: str, request: str, pr: bool) -> int:
     g = Gate(False)
     g.head = snapshot(wt, base, stamp)
     served = paddock_requests() - int(os.environ.get("PI_NIX_PADDOCK_START", "0") or 0)
-    g.rows.append(
-        ("model", f"homelab/local; the gateway's asus-paddock served {served} requests since this chat started")
-    )
+    model = f"homelab/{os.environ.get('PI_NIX_MODEL') or 'local'}"
+    g.rows.append((
+        "model",
+        f"{model}; the gateway's asus-paddock served {served} requests since this chat started",
+    ))
     if g.head == base:
         print("nothing to gate: the worktree has no change against its base")
         return 1
@@ -926,11 +975,11 @@ def chat_gate(host: str, verify: str, request: str, pr: bool) -> int:
     print("GATE PASSED" + (" (no configuration change: a PR would be a draft)" if g.outcome == "draft" else ""))
     if pr:
         origin = (
-            f"Pi chat `{stamp}` on lenovo (pi-nix), model homelab/local ({served} asus-paddock requests through acer's "
+            f"Pi chat `{stamp}` on lenovo (pi-nix), model {model} ({served} asus-paddock requests through acer's "
             "gateway since the chat started). The chat model ran with the owner's shell: this gate verifies a wrong "
             "model's change, not a hostile one."
         )
-        print(open_pr(wt, t, request or f"chat change on {host}", g, f"chat-{stamp}", "homelab/local", verify, origin))
+        print(open_pr(wt, t, request or f"chat change on {host}", g, f"chat-{stamp}", model, verify, origin))
     return 0
 
 
@@ -957,7 +1006,10 @@ def find(host: str, kind: str, query: str) -> int:
 
 
 def chat(repo: str) -> int:
-    paddock_ready()
+    status = gateway_status()
+    model = lane_model(status, paddock_served() if paddock_reason(status) is None else [])
+    if model == "auto":
+        log(f"{paddock_reason(status)}: the chat runs on the gateway's free cloud tiers (homelab/auto)")
     base = origin_main(repo)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     wt = STATE / "chats" / stamp
@@ -976,13 +1028,14 @@ def chat(repo: str) -> int:
         PI_CODING_AGENT_DIR=str(agent),
         PI_NIX_BASE=base,
         PI_NIX_STAMP=stamp,
+        PI_NIX_MODEL=model,
         PI_NIX_SELF=os.path.realpath(sys.argv[0]),
         PI_SKIP_VERSION_CHECK="1",
         PI_TELEMETRY="0",
     )
-    log(f"chat worktree {wt} on branch {branch}, base origin/main {base[:12]}; model homelab/local")
+    log(f"chat worktree {wt} on branch {branch}, base origin/main {base[:12]}; model homelab/{model}")
     argv = ["pi", "--no-extensions", "-e", PI_EXTENSION, "--no-skills", "--no-prompt-templates", "--no-mcp"]
-    argv += ["--append-system-prompt", str(system), "--model", "homelab/local", "--models", "homelab/local"]
+    argv += ["--append-system-prompt", str(system), "--model", f"homelab/{model}", "--models", f"homelab/{model}"]
     argv += ["--session-dir", str(STATE / "sessions")]
     rc = subprocess.run(argv + sys.argv[2:], cwd=wt, env=env, check=False).returncode
     run(["git", "-C", repo, "update-ref", "-d", f"refs/pi-nix/{stamp}"], check=False)

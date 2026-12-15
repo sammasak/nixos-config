@@ -225,10 +225,12 @@ pi-nix            # an interactive Pi chat in a fresh nixos-config worktree from
 
 - The worktree is `~/.cache/pi-nix/chats/<stamp>` on branch `pi-nix/chat-<stamp>`. On exit it is removed with its
   branch when nothing changed; otherwise pi-nix prints its path and keeps it.
-- Pi's own model traffic is forced local: Pi runs with its own agent directory (`~/.cache/pi-nix/chats/<stamp>.agent`) whose only
-  provider is the gateway's `homelab/local`, no provider keys in its environment, and no other extension. On acer's
-  gateway `local` has one tier-3 model, Paddock on asus (lenovo cannot reach asus:11540 itself). pi-nix refuses to
-  start when the gateway does not report Paddock ready or Paddock serves another model.
+- Pi's own model traffic goes through the gateway only: Pi runs with its own agent directory
+  (`~/.cache/pi-nix/chats/<stamp>.agent`) whose only provider is the gateway's `homelab`, no provider keys in its
+  environment, and no other extension. The chat runs on `homelab/local` (one tier-3 model, Paddock on asus; lenovo
+  cannot reach asus:11540 itself) while the gateway reports Paddock ready, and on `homelab/auto`, the gateway's free
+  cloud tiers, while it does not (#1546). pi-nix still refuses to start when the gateway's `/status` does not answer,
+  or when Paddock is ready but serves another model than Qwen 4.
 - Paddock is the only local engine (no Ollama, no llama.cpp). Its window is 131072 tokens (#1462), and the first long
   prompt cold-fills slowly: 108k tokens took 687 s on 14 Dec.
 - The 14 Dec reading on the 131072 window: with spill on (the default) a six-doc read answered correctly in 136 s at a
@@ -290,10 +292,11 @@ unavailable, 4 a tool or host failed.
 
 The model understands and solves; pi-nix only verifies.
 
-- Forced local: Pi runs through `agent-run` on acer, whose guest has one provider, Paddock on asus. Before each
-  attempt pi-nix reads acer's gateway `/status` and, through acer, the model Paddock serves (it must be Qwen 4);
-  otherwise it exits 3 and names the power window from `sam.fleet`. It never contacts asus. A run whose `models` name
-  anything else fails.
+- Local first: Pi runs through `agent-run` on acer, whose lane (`pi-lane`, #1543) runs `local` while the gateway
+  reports Paddock ready and `auto`, its free cloud tiers, otherwise. Before each attempt pi-nix reads acer's gateway
+  `/status`: unreachable, it exits 3; Paddock ready but serving another model than Qwen 4, it exits 3; Paddock off, it
+  logs that the lane runs `auto` and starts the run (#1546). It never contacts asus. A `local` run whose `models` name
+  anything but Paddock's Qwen 4 fails; an `auto` run's models are the gateway's free choice.
 - pi-nix finds only the one host the request names. On acer, at origin/main, it builds Pi's read-only lookups into the
   store, which the guest shares: `nix-find options|option|packages`, over the host's `pkgs.nixosOptionsDoc` (without
   defaults and examples; lenovo: 26,119 options, 10.5 MB) and the pinned nixpkgs `nix-env -qaP --meta` index
@@ -301,7 +304,7 @@ The model understands and solves; pi-nix only verifies.
 - Pi gets the request, the lookups, `docs/nix-modules.md` inline, and one duty: end its reply with
   `VERIFY: option <path> = <JSON>; option <path> absent; package <attr>` (any number of clauses).
 - The gate, on acer, trusting nothing Pi says:
-  - only the local model ran;
+  - the run's models fit its lane (`local`: only Paddock's Qwen 4);
   - scope: only added or modified regular `.nix` files under `hosts/<dir>/` and `modules/`, never
     `modules/programs/cli/pi/` or `modules/core/checks.nix`, no deletion, rename, symlink, test or check file; no added
     line looks like a key or token; no line of a changed hunk (8 lines of context, so a condition below a bare

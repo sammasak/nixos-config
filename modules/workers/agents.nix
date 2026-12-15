@@ -64,7 +64,8 @@ let
       (umask 077 && cat > "$dir/prompt.md")
       if (($#)); then printf '%s\n' "$*"; fi > "$dir/check"
       model=auto
-      if curl -fsS -m 10 ${gatewayAdmin}/status | jq -e 'any(.models[]?; (.model | startswith("asus-paddock/")) and .health.state == "ready")' > /dev/null; then
+      status=$(curl -fsS -m 10 ${gatewayAdmin}/status) || status='{}'
+      if jq -e 'any(.models[]?; (.model | startswith("asus-paddock/")) and .health.state == "ready")' <<< "$status" > /dev/null; then
         model=local
       fi
       printf 'REPO=%s\nREV=%s\nID=%s\nMODEL=%s\n' "$repo" "$rev" "$id" "$model" > "$dir/spec.env"
@@ -138,10 +139,11 @@ let
           ]
         }:$PATH
         [[ $MODEL == local || $MODEL == auto ]] || { echo "agent: spec.env names no lane model (MODEL=$MODEL)" >&2; exit 1; }
-        curl -fsS -m 5 ${lane}/v1/models | jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)' > /dev/null || { echo "agent: the gateway does not list $MODEL for pi-lane" >&2; exit 1; }
+        listed=$(curl -fsS -m 5 ${lane}/v1/models) || { echo "agent: the lane's /v1/models did not answer" >&2; exit 1; }
+        jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)' <<< "$listed" > /dev/null || { echo "agent: the gateway does not list $MODEL for pi-lane" >&2; exit 1; }
         mkdir -p ~/.pi/agent
         install -m 0644 ${models} ~/.pi/agent/models.json || exit 1
-        install -m 0644 ${piSettings} ~/.pi/agent/settings.json || exit 1
+        [[ $MODEL != local ]] || install -m 0644 ${piSettings} ~/.pi/agent/settings.json || exit 1
         rc=0
         arm=${lib.escapeShellArg (import ../homelab/paddock-arms.nix).served.stem}
         [[ $MODEL == local ]] || arm=auto
