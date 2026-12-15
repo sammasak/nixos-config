@@ -123,6 +123,10 @@ in
   # Defence in depth for what the retry loop cannot reach: NetworkManager
   # wedged, driver stuck, associated but carrying no traffic.
   systemd = {
+    slices.user.sliceConfig = {
+      MemoryMax = "9G";
+      MemorySwapMax = "2G";
+    };
     tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
     services.wifi-selfheal = {
       description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";
