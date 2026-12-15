@@ -12,7 +12,7 @@ never `specialArgs`. Layout and the profile fields: `docs/architecture.md`.
 
 Hosts (flake attributes): `lenovo` (hostname lenovo-21CB001PMX, the control plane and deployer), `acer-swift` (the
 general worker, runs the checks), `msi-ms7758` and `asus-b460m` (only in their Mon-Fri ~08:30-21:00 power window, never
-woken), `black-pi` (aarch64), `naked-pi`.
+woken), `black-pi` (aarch64).
 
 ## Writing Nix
 

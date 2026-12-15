@@ -75,8 +75,7 @@ on main; a dirty tree or a HEAD not on origin/main is refused (`DEPLOY_UNGATED=1
 Then, whatever deploy-rs returned, it checks the target (`scripts/post-deploy-check.sh`: running, no unit in a restart
 loop, condition-skipped units listed; `/run/current-system` = the system profile's generation; no home shadowing a
 NixOS user unit, per the activation's `/run/shadowed-user-units`) and exits non-zero if any fails: a host left
-degraded, looping, off that generation or with a shadowed user unit. deploy-rs rolls back a failed activation itself
-(naked-pi not until #474), and one that outlasts its node's `activationTimeout` (180 s, `deploy.activationTimeout` in
+degraded, looping, off that generation or with a shadowed user unit. deploy-rs rolls back a failed activation itself, and one that outlasts its node's `activationTimeout` (180 s, `deploy.activationTimeout` in
 `flake-modules/hosts.nix`; asus 600 s, since an arm switch or rollback re-hashes a ~20 GB model in `paddock-verify`). A failed check rolls nothing back, and a host degraded for an unrelated, pre-existing reason
 fails every deploy: read `systemctl --failed` on the target.
 
@@ -118,14 +117,3 @@ CLAUDE.md's deploy block has one line per host; the Pis need more.
   an hour of its poweroff or on a tree deploy would refuse) from the Pi's own substituters, store-upload hands it to
   acer, and the recipe waits until acer's cache serves every output. The Pi substitutes from acer's and lenovo's caches
   (sam.fleet `storeCacheCaller`), so its deploy downloads the closure signed by acer and copies nothing unsigned.
-- naked-pi: Pi 3 rf-lab; builds on the Pi, cache hits only, except the patched deploy-rs (not cached, a 2.3 GiB Rust
-  build). First, from lenovo, with black-pi deployed first (the path is unsigned and naked-pi trusts only root, hence
-  sudo):
-
-  ```bash
-  nix copy --no-check-sigs --from ssh-ng://deploy@black-pi \
-    --to 'ssh://deploy@naked-pi?remote-program=sudo%20nix-store' \
-    $(ssh deploy@black-pi nix-store -qR /nix/var/nix/profiles/system | grep -- '-deploy-rs-')
-  ```
-
-  Owed (#474): naked-pi was offline when this landed, so its next deploy needs this step first.

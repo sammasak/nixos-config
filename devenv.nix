@@ -172,7 +172,6 @@ let
       "host-negatives"
       "store-cache"
     ];
-    naked-pi = [ "host-negatives" ];
   };
   flakeKinds = builtins.toJSON (lib.importJSON ./scripts/flake-output-kinds.json);
   flakeCheck =
@@ -1543,130 +1542,6 @@ let
         PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
       '';
 
-  # Operator side of the naked-pi RF kit. Each SSHes the Pi (the `naked-pi` ssh
-  # alias), runs one bounded wrapper there, and keeps analysis on this host.
-  # Mostly passive; deauth is limited to our own AP's enrolled stations
-  # (rf:ap-kick, rf:ap-kick-hil) — never injection or a third-party network.
-  rfBeacons =
-    gate "rf-beacons"
-      (with pkgs; [
-        openssh
-        coreutils
-        gawk
-        gnugrep
-        wireshark-cli
-      ])
-      ''
-        exec >&2  # devenv captures task stdout; stream the table instead
-        dwell=''${RF_DWELL:-1.2}
-        dest="$HOME/rf-lab-captures"; mkdir -p "$dest"
-        echo "Passive 2.4 GHz beacon sweep on naked-pi (~$(awk "BEGIN{printf \"%.0f\", 13*$dwell}")s)..."
-        out=$(ssh -o BatchMode=yes -o ConnectTimeout=10 naked-pi "sudo rf-sweep $dwell")
-        scp -q "naked-pi:$out" "$dest/"
-        f="$dest/$(basename "$out")"
-        hdr=$(printf '%-18s %3s %5s %5s  %s' BSSID CH dBm beac SSID)
-        # the table, SSIDs escaped (untrusted radio bytes): scripts/rf-beacons-table.sh, tested by rf:beacons-test
-        body=$(bash scripts/rf-beacons-table.sh "$f")
-        printf '%s\n%s\n' "$hdr" "$body"
-        echo "($(printf '%s\n' "$body" | grep -c . || true) APs; pcap: $f)"
-      '';
-
-  rfCapture =
-    gate "rf-capture"
-      (with pkgs; [
-        openssh
-        coreutils
-      ])
-      ''
-        exec >&2  # devenv captures task stdout; stream progress instead
-        ch=''${RF_CHANNEL:?set RF_CHANNEL=1..13 (e.g. RF_CHANNEL=6 devenv tasks run rf:capture)}
-        secs=''${RF_SECONDS:-30}
-        bssid=''${RF_BSSID:-}
-        filt=""; [ -n "$bssid" ] && filt="wlan addr3 $bssid"
-        dest="$HOME/rf-lab-captures"; mkdir -p "$dest"
-        echo "Capturing ch $ch for ''${secs}s''${bssid:+ (AP $bssid)}..."
-        out=$(ssh -o BatchMode=yes -o ConnectTimeout=10 naked-pi "sudo rf-capture $ch $secs '$filt'")
-        scp -q "naked-pi:$out" "$dest/"
-        f="$dest/$(basename "$out")"
-        echo "pcap: $f"
-        echo "open: nix shell nixpkgs#wireshark -c wireshark $f"
-      '';
-
-  # Streams to stderr because devenv captures task stdout.
-  naked =
-    name: preamble: cmd:
-    gate name [ pkgs.openssh ] ''
-      exec >&2
-      ${preamble}
-      ssh -o BatchMode=yes -o ConnectTimeout=10 naked-pi "sudo ${cmd}"
-    '';
-
-  rfBtScan = naked "rf-btscan" ''
-    secs=''${RF_SECONDS:-15}
-    echo "Passive BT/BLE discovery for ''${secs}s (visible devices only)..."
-  '' "rf-btscan $secs";
-
-  rfSim = naked "rf-sim" ''
-    loss=''${RF_LOSS:-0}; outage=''${RF_OUTAGE:-1}; kick=''${RF_KICK:-0}
-    echo "Virtual-radio two-netns Wi-Fi lab on naked-pi (mac80211_hwsim; no physical RF; loss=''${loss}% outage=''${outage}s kick=''${kick})..."
-  '' "rf-sim $loss $outage $kick";
-
-  rfApOutage = naked "rf-ap-outage" ''
-    secs=''${RF_SECONDS:-10}
-    echo "Bounded outage of naked-pi's own lab AP (''${secs}s)..."
-  '' "rf-ap-outage $secs";
-
-  rfApKickHil = gate "rf-ap-kick-hil" [ pkgs.openssh ] ''
-    exec >&2
-    mode=dry-run; arg=""
-    [ "''${RF_HIL_COMMIT:-0}" = "1" ] && { mode=commit; arg="--commit"; }
-    echo "Two-radio hardware-in-the-loop rf-ap-kick on naked-pi (mode=''${mode}; refuses unless mgmt is Ethernet)..."
-    ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
-      naked-pi "sudo rf-ap-kick-hil $arg"
-  '';
-
-  rfApStatus = naked "rf-ap-status" "" "rf-ap-status";
-
-  rfBtStatus2 = naked "rf-bt-status" "" "rf-bt-status";
-
-  rfBtDisconnect = naked "rf-bt-disconnect" ''
-    mac=''${RF_MAC:?set RF_MAC=<enrolled-paired-MAC> (RF_COMMIT=1 to actually disconnect)}
-    flag=""; [ "''${RF_COMMIT:-}" = 1 ] && flag="--commit"
-    echo "rf-bt-disconnect $mac ''${flag:-(dry-run)} via our own controller..."
-  '' "rf-bt-disconnect $mac $flag";
-
-  rfBtOutage = naked "rf-bt-outage" ''
-    secs=''${RF_SECONDS:-10}
-    echo "rf-bt-adapter-outage ''${secs}s on naked-pi's own controller..."
-  '' "rf-bt-adapter-outage $secs";
-
-  rfApKick = naked "rf-ap-kick" ''
-    mac=''${RF_MAC:?set RF_MAC=<enrolled-MAC> (RF_COMMIT=1 to actually evict)}
-    flag=""; [ "''${RF_COMMIT:-}" = 1 ] && flag="--commit"
-    echo "rf-ap-kick $mac ''${flag:-(dry-run)} on naked-pi's own AP..."
-  '' "rf-ap-kick $mac $flag";
-
-  rfList =
-    gate "rf-list"
-      (with pkgs; [
-        openssh
-        coreutils
-      ])
-      ''
-        exec >&2  # devenv captures task stdout; stream the listing instead
-        echo "== naked-pi /var/lib/rf-lab/captures:"
-        ssh -o BatchMode=yes -o ConnectTimeout=10 naked-pi 'ls -la /var/lib/rf-lab/captures 2>/dev/null || echo "(none)"'
-        echo "== local $HOME/rf-lab-captures:"
-        ls -la "$HOME/rf-lab-captures" 2>/dev/null || echo "(none)"
-      '';
-
-  # Offline pre-deploy gate: the management-safety invariants are modules/roles/rf-lab.nix assertions, so evaluating naked-pi checks them.
-  rfPreflight = gate "rf-preflight" (with pkgs; [ nix ]) ''
-    exec >&2
-    nix eval --raw ".#nixosConfigurations.naked-pi.config.system.build.toplevel.drvPath" >/dev/null
-    echo "PREFLIGHT PASS: safe to deploy over Ethernet"
-  '';
-
   # Offline analysis of a capture (no device involved): management-frame
   # breakdown and, crucially, any deauth/disassoc frames with their reason codes
   # — how you recognise a disconnect in a trace without transmitting anything.
@@ -1724,42 +1599,6 @@ let
       ])
       ''
         bash scripts/rf-analyze-test.sh
-      '';
-
-  embeddedDiscover = gate "embedded-discover" [ pkgs.openssh ] ''
-    exec >&2  # devenv captures task stdout; stream results instead
-    port=''${EMBEDDED_PORT:+--port ''${EMBEDDED_PORT}}
-    # shellcheck disable=SC2086
-    ssh -o BatchMode=yes -o ConnectTimeout=10 naked-pi "espflash board-info $port"
-  '';
-
-  # Flashes the ELF from `cargo build` (espflash flash reads an ELF, not a raw
-  # .bin). Dry-run by default like rf:ap-kick, since flashing overwrites device
-  # state; EMBEDDED_COMMIT=1 performs it. EMBEDDED_PORT overrides espflash's
-  # auto-detect when more than one serial port is present (non-interactive SSH
-  # cannot answer espflash's port prompt).
-  embeddedFlash =
-    gate "embedded-flash"
-      (with pkgs; [
-        openssh
-        coreutils
-      ])
-      ''
-        exec >&2  # devenv captures task stdout; stream results instead
-        fw=''${FW_ELF:?set FW_ELF=/path/to/firmware (the ELF from cargo build, not a raw .bin)}
-        [ -f "$fw" ] || { echo "no such file: $fw" >&2; exit 1; }
-        port=''${EMBEDDED_PORT:+--port ''${EMBEDDED_PORT}}
-        if [ "''${EMBEDDED_COMMIT:-}" != 1 ]; then
-          echo "dry-run: would copy $fw to naked-pi and run: espflash flash $port <remote-elf>" >&2
-          echo "set EMBEDDED_COMMIT=1 to flash for real" >&2
-          exit 0
-        fi
-        remote=$(ssh -o BatchMode=yes -o ConnectTimeout=10 naked-pi "mktemp /tmp/embedded-fw.XXXXXX")
-        # shellcheck disable=SC2064
-        trap "ssh -o BatchMode=yes -o ConnectTimeout=10 naked-pi 'rm -f $remote'" EXIT
-        scp -o BatchMode=yes -o ConnectTimeout=10 "$fw" "naked-pi:$remote"
-        # shellcheck disable=SC2086
-        ssh -o BatchMode=yes -o ConnectTimeout=10 naked-pi "espflash flash $port $remote"
       '';
 
   task = description: app: {
@@ -1826,7 +1665,7 @@ in
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:pi-sd-image-test" =
-      task "black-pi and naked-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits; naked-pi with it off fails" piSdImageTest;
+      task "black-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits" piSdImageTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): the capacity run against the fake Paddock, quantile floors, no prompt in an aggregate" llmBenchTest;
     "nixos:power-roles-test" =
@@ -1909,34 +1748,12 @@ in
       exec = "${lib.getExe scorecard} \"$DEVENV_ROOT/metrics/targets.json\"";
     };
 
-    "rf:beacons" = task "naked-pi: passive 2.4 GHz beacon sweep -> AP table" rfBeacons;
-    "rf:capture" =
-      task "naked-pi: bounded monitor capture (RF_CHANNEL, RF_SECONDS, RF_BSSID)" rfCapture;
-    "rf:btscan" = task "naked-pi: passive Bluetooth/BLE discovery (RF_SECONDS)" rfBtScan;
-    "rf:list" = task "naked-pi: list captures on the Pi and locally" rfList;
     "rf:analyze" =
       task "offline pcap analysis: mgmt frames + deauth/disassoc reason codes (RF_PCAP)" rfAnalyze;
     "rf:beacons-test" =
       task "offline: rf:beacons' AP table on the crafted fixtures: hidden SSIDs, escaped control bytes (#42)" rfBeaconsTest;
     "rf:analyze-test" =
       task "offline: assert rf:analyze classifies the crafted pcap fixtures" rfAnalyzeTest;
-    "rf:sim" =
-      task "naked-pi: fully-virtual hwsim Wi-Fi lab (assoc + iperf3 + disconnect/recover)" rfSim;
-    "rf:ap-outage" = task "naked-pi: bounded outage of the lab's own AP (RF_SECONDS)" rfApOutage;
-    "embedded:discover" =
-      task "naked-pi: espflash board-info (chip, revision, flash, MAC)" embeddedDiscover;
-    "embedded:flash" =
-      task "naked-pi: flash FW_ELF to the board (dry-run; EMBEDDED_COMMIT=1, EMBEDDED_PORT)" embeddedFlash;
-    "rf:preflight" = task "naked-pi: offline pre-deploy safety-invariant gate" rfPreflight;
-    "rf:ap-status" = task "naked-pi: list stations associated to the lab AP" rfApStatus;
-    "rf:ap-kick" =
-      task "naked-pi: evict an enrolled station from our own AP (RF_MAC, RF_COMMIT)" rfApKick;
-    "rf:ap-kick-hil" =
-      task "naked-pi: two-radio hardware-in-the-loop rf-ap-kick (Ethernet-gated; RF_HIL_COMMIT)" rfApKickHil;
-    "rf:bt-status" = task "naked-pi: Bluetooth controller + paired-device status" rfBtStatus2;
-    "rf:bt-disconnect" =
-      task "naked-pi: disconnect an enrolled paired BT device (RF_MAC, RF_COMMIT)" rfBtDisconnect;
-    "rf:bt-outage" = task "naked-pi: bounded local BT adapter power-off/on (RF_SECONDS)" rfBtOutage;
   };
 
   git-hooks.hooks = {

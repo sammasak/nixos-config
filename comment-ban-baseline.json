@@ -42,8 +42,6 @@
   "hosts/lenovo-21CB001PMX/hardware-configuration.nix": 3,
   "hosts/msi-ms7758/configuration.nix": 3,
   "hosts/msi-ms7758/hardware-configuration.nix": 2,
-  "hosts/naked-pi/configuration.nix": 8,
-  "hosts/naked-pi/hardware-configuration.nix": 3,
   "lib/firewall.nix": 9,
   "modules/core/agent-assertions.nix": 3,
   "modules/core/automation.nix": 3,

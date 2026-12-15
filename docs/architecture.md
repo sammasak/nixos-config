@@ -57,7 +57,6 @@ imports `modules/specialisations/desktop.nix` in its default boot:
 | `msi-ms7758` | **headless** (intermittent worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam; no inference, no Sunshine or inbound ports, no evening power-off) |
 | `asus-b460m` | **headless** (worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam, Sunshine; no inference, no evening power-off) |
 | `black-pi` | **headless** (aarch64 observability host, Raspberry Pi 4 on SD card, builds its own closure) | none |
-| `naked-pi` | **headless** (aarch64 Wi-Fi learning node, Raspberry Pi 3, role `rf-lab`) | none |
 
 `modules/specialisations/desktop.nix` imports `modules/desktop/common`
 (compositor-agnostic bar, launcher, lock/idle, notifications, GTK) and
@@ -140,7 +139,7 @@ Composable role modules assigned per host in `flake-modules/hosts.nix`:
   (`sam.workers`, docs/nspawn-workers.md): the run credential, no Stylix outside a
   desktop specialisation, and nix-gc / nix-optimise that wait for a synchronised clock
   (`systemd-time-wait-sync`), never catch up at boot and run one at a time
-- **rf-lab** — headless Wi-Fi learning appliance (naked-pi)
+- **rf-lab** — headless Wi-Fi learning appliance (no host since naked-pi was retired, #1514)
 - **embedded** — ESP32 development host (USB-serial, debug probes)
 
 ### Module Layout

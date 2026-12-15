@@ -5,8 +5,8 @@ scripts/fixtures/seventh-host (base role, no secrets, so no .sops.yaml recipient
 Each host is its own nix eval (scripts/seventh-host-probe.nix) of the seeded copy, and for the real hosts of an
 unseeded copy of the same files. Inside nixos:qa that unseeded toplevel is the one its flake check evaluated from the
 same files (NIXOS_QA_TOPLEVELS), not evaluated again; run on its own, on a clean checkout, those its tree's eval record
-holds when it holds every real host (scripts/eval_record.py; NIXOS_EVAL_RECORD=0 reads none). naked-pi's, the
-cheapest, still is evaluated, and must be the same drv.
+holds when it holds every real host (scripts/eval_record.py; NIXOS_EVAL_RECORD=0 reads none). black-pi's still is
+evaluated, and must be the same drv.
 
 Proved: the seed's toplevel drvPath evaluates; it is in every list derived from the fleet (deploy nodes, every host's
 ssh known_hosts, black-pi's node-exporter targets and dashboards, lenovo's AdGuard rewrites, Loki's firewall callers,
@@ -201,15 +201,15 @@ def toplevels(text):
 
 
 def same_baseline(reused, evaluated):
-    """Reused baselines stand only while the one still evaluated here (naked-pi) is the flake check's too."""
-    return not reused or reused.get("naked-pi") == evaluated
+    """Reused baselines stand only while the one still evaluated here (black-pi) is the flake check's too."""
+    return not reused or reused.get("black-pi") == evaluated
 
 
-check(not same_baseline({"naked-pi": "/nix/store/a.drv"}, "/nix/store/b.drv")
+check(not same_baseline({"black-pi": "/nix/store/a.drv"}, "/nix/store/b.drv")
       and not same_baseline({"lenovo": "/nix/store/a.drv"}, "/nix/store/b.drv")
-      and same_baseline({}, "/nix/store/b.drv") and same_baseline({"naked-pi": "/nix/store/b.drv"}, "/nix/store/b.drv")
+      and same_baseline({}, "/nix/store/b.drv") and same_baseline({"black-pi": "/nix/store/b.drv"}, "/nix/store/b.drv")
       and toplevels("") == {} and toplevels("a /x.drv\nb /y.drv\n") == {"a": "/x.drv", "b": "/y.drv"},
-      "seeded: reused baselines fail unless naked-pi's is the evaluated one, or there are none")
+      "seeded: reused baselines fail unless black-pi's is the evaluated one, or there are none")
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -230,20 +230,20 @@ with tempfile.TemporaryDirectory() as tmp:
     (unpinned / "hosts" / SEED / "ssh_known_hosts").unlink()
 
     real = sorted(set(re.findall(r"^    ([a-z0-9-]+) = \{", (base / "flake-modules/hosts.nix").read_text(), re.M)))
-    check(len(real) >= 6 and SEED not in real, f"the real hosts are read from hosts.nix ({real})")
+    check(len(real) >= 5 and SEED not in real, f"the real hosts are read from hosts.nix ({real})")
     # "host drv" lines of this gate's flake check, which evaluated the tree these copies are of (an edit between the
     # two steps fails the moved check below, never passes it); on its own, the record of this clean checkout's tree,
     # whose tracked files are the copies', only when it has every real host (or none is used)
     qa = os.environ.get("NIXOS_QA_TOPLEVELS")
     reused = toplevels(pathlib.Path(qa).read_text()) if qa is not None else eval_record.baselines(ROOT, real)
-    again = {"naked-pi"} | {h for h in real if h not in reused}
+    again = {"black-pi"} | {h for h in real if h not in reused}
     print(f"seventh-host: unseeded toplevels from {'the flake check' if qa is not None else 'the eval record'}: "
           f"{sorted(set(real) - again) or 'none'}; evaluated here: {sorted(again)}", flush=True)
     P = {h: probe(seeded, h, baseline=base if h in again else None, full=True) for h in real}
     for h in set(real) - again:
         P[h]["baselineDrv"] = reused[h]
-    check(same_baseline(reused, P["naked-pi"]["baselineDrv"]),
-          f"the flake check's naked-pi toplevel is the unseeded copy's ({reused.get('naked-pi')}, {P['naked-pi']['baselineDrv']})")
+    check(same_baseline(reused, P["black-pi"]["baselineDrv"]),
+          f"the flake check's black-pi toplevel is the unseeded copy's ({reused.get('black-pi')}, {P['black-pi']['baselineDrv']})")
     P[SEED] = probe(seeded, SEED, full=True)
     B = {h: probe(broken, h) for h in ["black-pi", "lenovo", "acer-swift", SEED]}
     U = probe(unpinned, SEED, asserts=True)
@@ -286,8 +286,6 @@ check(unexplained(P) == [] and unmoved(P) == [],
       f"the hosts that moved ({sorted(moved)}) are those whose derived lists name the seed "
       f"({ {h: names_seed(P[h]) for h in real if names_seed(P[h])} }; moved unexplained {unexplained(P)}, named "
       f"but unmoved {unmoved(P)})")
-check(names_seed(P["naked-pi"]) == ["known_hosts pin"],
-      f"naked-pi, with no fleet entry, names the seed in its known_hosts only ({names_seed(P['naked-pi'])})")
 blank = dict(P, **{"black-pi": dict(P["black-pi"], firewall={"extraCommands": "", "backend": "iptables"}, scrape=[],
                                     dashboardsName=None, knownHost=None)})
 check("black-pi" not in moved or unexplained(blank) == ["black-pi"],

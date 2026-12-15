@@ -30,7 +30,6 @@ I/O pressure can include idle `io_uring` event waits, as observed with Ghostty (
 | Area | Existing evidence | Next measurement/acceptance | Owner |
 |---|---|---|---|
 | Host capacity | Node CPU, RAM, root disk, pressure, OOM, sensors | CPU accounting validity before tuning; known-on availability and boot/login/suspend evidence per applicable host | #600, #601, #295 |
-| RF lab | Separate naked-pi host profile, outside `sam.fleet.hosts` | Explicit RF-lab monitoring/availability decision; do not silently call all six profiles covered by five node targets | #600, #474 |
 | Unit reliability | Failed units, timer triggers; restart counts enabled in source by this change | Observe restart counter receipt on all five fleet hosts; automatic restarts exclude manual starts | #600 |
 | Telemetry pipeline | Prometheus/Loki/Alloy health, series, resident RAM, textfile errors | Delivery lag/drop/retry coverage for each host's journal writer; protect existing privacy filters | #600, #602 |
 | Essential services | Seven public probes, Caddy/Authentik/DNS and gateway metrics | A successful auth redirect/401 proves the edge path, not authenticated end-to-end functionality | #563, #14 |

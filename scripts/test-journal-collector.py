@@ -1,8 +1,8 @@
-"""homelab.journalCollector (modules/homelab/journal-collector.nix): Alloy ships the journal on every host but naked-pi,
+"""homelab.journalCollector (modules/homelab/journal-collector.nix): Alloy ships the journal on every host,
 reads journald and nothing else, references no secret, keeps its readiness probe on the host, restarts on a config
 change, never ships Authentik's or user units' lines, drops the egress proxy's info-level 2xx/3xx access lines and Loki's info-level
 per-query lines, and pages ntfy (with retries) when it fails. The
-negative case enables the module on naked-pi in the probe only. The detailed checks read msi-ms7758's unit.
+negative case turns the module and Alloy off on msi-ms7758 in the probe only. The detailed checks read msi-ms7758's unit.
 
 Evaluation only: options, the generated config.alloy and the unit, never a build. The drop stage's semantics (the
 ";" separator, a missing field or a non-JSON line keeps the line) are modelled in Python; that model was checked
@@ -33,10 +33,10 @@ def components(conf):
 r = gate_probe.section("journal-collector")
 hosts = r["hosts"]
 check(set(r["deployNodes"]) <= set(hosts), f"every deploy node is evaluated {sorted(hosts)}")
-shipping = sorted(set(r["deployNodes"]) - {"naked-pi"})
-check(enabled(hosts) == shipping, f"the collector and Alloy run on every host but naked-pi {enabled(hosts)}")
-seeded = enabled({**hosts, "naked-pi": r["seeded"]})
-check(seeded == sorted(shipping + ["naked-pi"]), f"negative case: enabling it on naked-pi shows in the hosts check {seeded}")
+shipping = sorted(r["deployNodes"])
+check(enabled(hosts) == shipping, f"the collector and Alloy run on every host {enabled(hosts)}")
+seeded = enabled({**hosts, "msi-ms7758": r["seeded"]})
+check(seeded == sorted(set(shipping) - {"msi-ms7758"}), f"negative case: turning it off on msi-ms7758 shows in the hosts check {seeded}")
 refused = r["refused"]
 for case, needle in [("noFragment", "with no homelab.alloy.fragments"), ("badName", "(not: a/b)"),
                      ("otlpOffEdge", "but sam.fleet.edge is acer-swift"), ("otlpOffEdge", "whose host is acer-swift")]:

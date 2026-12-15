@@ -169,7 +169,7 @@ cuts a tag only when a consumer outside this fleet asks for one.
 pkgs.callPackage ./pkgs/heavy-lock/package.nix { }`) and wraps two gate tasks in it (`nixos:qa` and
 `seventh-host-test`), and `nixos:qa-push-test` runs its test. It takes `heavy-work.lock`, and under the scheduled
 gate also `scheduled-gate.lock`. Those files, with `light-work.lock`, are made on the host by
-`modules/core/work-locks.nix`, which `modules/workers/default.nix` imports and sets as `services.devEnvironments.sharedLocks`, which `modules/workers/core.nix` binds read-only into every guest. All six hosts carry the lane files: `work-locks.conf` is in each
+`modules/core/work-locks.nix`, which `modules/workers/default.nix` imports and sets as `services.devEnvironments.sharedLocks`, which `modules/workers/core.nix` binds read-only into every guest. All five hosts carry the lane files: `work-locks.conf` is in each
 toplevel's closure.
 
 **Files that move to the new repository:**
@@ -197,7 +197,7 @@ The Justfile has no line that calls heavy-lock: `just heavy-busy` probes the loc
 
 **Options the module exposes:** `enable`; `directory` (default `/run/work-locks`); `lanes` (default `heavy-work`,
 `light-work`, `scheduled-gate`). It emits the same `systemd.tmpfiles.settings.work-locks` attribute as today, so the
-bump moves no host's drvPath. `just drv-parity origin/main HEAD` showing all six hosts unchanged is the bump's proof.
+bump moves no host's drvPath. `just drv-parity origin/main HEAD` showing all five hosts unchanged is the bump's proof.
 
 **What stays here:**
 
