@@ -14,9 +14,9 @@
 [[providers]]
 name = "asus-paddock"
 kind = "self-hosted"
-base_url = "http://@asus@:11540/v1"
+base_url = "http://@asus@:@paddockPort@/v1"
 max_concurrency = 1
-health_url = "http://@asus@:11540/healthz"
+health_url = "http://@asus@:@paddockPort@/healthz"
 
 # The one tier-3 model: `local` and `auto`'s floor.
 # Its id is the GGUF's file stem, which Paddock's /v1/models reports.
