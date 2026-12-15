@@ -25,10 +25,6 @@
     ./switch-safety-check.nix
   ];
 
-  homelab.journalCollector.enable = true;
-  homelab.shuntMetrics.enable = true;
-  homelab.alertFindings.enable = true;
-
   sam.profile = {
     username = "lukas";
     hostname = "lenovo-21CB001PMX";
@@ -138,8 +134,11 @@
   # ThinkPad-class laptop: thinkfan with the quiet curve instead of thermald.
   sam.thermal.platform = "thinkpad";
 
-  homelab.dns = {
-    rewrites = [
+  homelab = {
+    journalCollector.enable = true;
+    shuntMetrics.enable = true;
+    alertFindings.enable = true;
+    dns.rewrites = [
       # Wildcard and apex to Caddy on the edge host (modules/homelab/edge.nix). External-DNS
       # writes AdGuard *filtering rules*, not rewrites, which persist under
       # mutableSettings; a stale one could pin a name to the old address.
