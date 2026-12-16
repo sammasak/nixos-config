@@ -171,6 +171,24 @@ in {
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) acer.assertions);
   guard = acer.systemd.services.dev-environments-firewall.script;
   egressListeners = acer.services.devEnvironments.egressListeners;
+  guests = lib.genAttrs [ "dev1" "pi1" "agent1" ] (n:
+    let
+      g = acer.containers.${n}.config;
+      hm = g.home-manager.users.lukas;
+      egressNames = names: lib.filter (lib.hasSuffix "-egress") (builtins.attrNames names);
+    in {
+      anthropic = g.environment.variables.ANTHROPIC_BASE_URL or null;
+      gateway = hm.sam.pi.gatewayUrl or null;
+      gitUrl = builtins.attrNames (hm.programs.git.settings.url or { });
+      gh = hm.xdg.configFile."gh/config.yml".text or null;
+      services = egressNames g.systemd.services;
+      sockets = egressNames g.systemd.sockets;
+      shim = {
+        listen = g.systemd.sockets.github-egress.listenStreams or [ ];
+        exec = g.systemd.services.github-egress.serviceConfig.ExecStart or "";
+      };
+      probe = if n == "agent1" then builtins.readFile (builtins.head (lib.toList g.systemd.services.agent.serviceConfig.ExecStartPre)) else "";
+    });
   substituters = acer.nix.settings.substituters;
   agent1 = let c = acer.containers.agent1; u = acer.systemd.services."container@agent1"; in {
     inherit (c) privateUsers extraFlags ephemeral;
@@ -250,6 +268,7 @@ def check_push_filter():
     check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
           f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
     check_guard(acer, out.stderr.strip()[-300:])
+    check_guest_ip(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])})
     check_twin_order(acer.get("caddy", ""))
     check_agent1(acer.get("agent1", {}))
 
@@ -539,6 +558,23 @@ def check_token_routes():
     reached = {p for p, _ in GitHubRecorder.seen}
     check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
           f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({wrong}, reached {sorted(reached)})")
+
+
+def check_guest_ip(guests, hosts):
+    """The guests call their egress on their veth's host address; the only proxyd left is gh's unix-socket shim."""
+    dev, pi, agent = (guests.get(n, {}) for n in ("dev1", "pi1", "agent1"))
+    d, p, a = (hosts.get(n, "") for n in ("dev1", "pi1", "agent1"))
+    check(d and dev.get("anthropic") == f"http://{d}:4100" and agent.get("anthropic") == f"http://{a}:4100" and pi.get("anthropic") is None,
+          f"a claude guest's ANTHROPIC_BASE_URL is its veth host address, port 4100; a pi guest has none ({dev.get('anthropic')}, {agent.get('anthropic')}, {pi.get('anthropic')})")
+    check(p and pi.get("gateway") == f"http://{p}:4110", f"pi1's gateway is http://{p}:4110 ({pi.get('gateway')})")
+    check(all(g.get("gitUrl") == [f"http://{h}:4102/"] for g, h in ((dev, d), (pi, p), (agent, a))),
+          f"git's insteadOf points at each guest's own 10.233.<i>.1:4102 ({[g.get('gitUrl') for g in (dev, pi, agent)]})")
+    check(a and f"http://{a}:4108/livez" in agent.get("probe", ""), f"agent1's lane probe calls http://{a}:4108")
+    check(all(g.get("services") == ["github-egress"] and g.get("sockets") == ["github-egress"] for g in (dev, pi, agent)),
+          f"no anthropic, gateway or lane proxyd is left in a guest, only gh's shim ({[(g.get('services'), g.get('sockets')) for g in (dev, pi, agent)]})")
+    check(all(g.get("shim", {}).get("listen") == ["/run/github-egress.sock"] and g.get("shim", {}).get("exec", "").endswith(f"systemd-socket-proxyd {h}:4102")
+              and g.get("gh") == "http_unix_socket: /run/github-egress.sock\n" for g, h in ((dev, d), (pi, p), (agent, a))),
+          f"gh's shim listens on the guest's /run/github-egress.sock and forwards to its own 10.233.<i>.1:4102 ({[g.get('shim') for g in (dev, pi, agent)]})")
 
 
 def first_routes(routes):
