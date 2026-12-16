@@ -403,6 +403,14 @@ def check_agent_stop(u):
     load = start.find('. "${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}/spec.env"')
     check(-1 < start.find("set -a") < load < start.find("$MODEL"),
           f"acer's agent-start exports spec.env from its credentials before it reads MODEL (set -a at {start.find('set -a')}, load at {load}, first $MODEL at {start.find('$MODEL')})")
+    lines = start.splitlines()
+    decide = [ln for ln in lines if "$result == failed" in ln] + [ln for ln in lines if ln.strip() == 'exit "$rc"']
+    shell = start.split("\n", 1)[0].removeprefix("#!")
+    cases = [("failed", 1, 0), ("invalid", 2, 0), ("garbage", 1, 1), ("passed", 0, 0), ("error", 70, 70)]
+    got = [subprocess.run([shell, "-c", f"result={r}; rc={c}\n" + "\n".join(decide)]).returncode if len(decide) == 2 else None
+           for r, c, _ in cases]
+    check(got == [w for _, _, w in cases],
+          f"acer's agent-start exit decision, run alone: (failed,1) (invalid,2) (garbage,1) (passed,0) (error,70) exit 0,0,1,0,70, so a non-ok task leaves container@agent1 inactive and anything else keeps its code ({got}, {decide})")
 
     rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS="2")
     check(rc == 0 and pushes(log) == [PUSH_ARGS] * 3 and timed(log) == ["100"] * 3 and [e for e in log if e[0] == "sleep"] == [["sleep", "10"]] * 2

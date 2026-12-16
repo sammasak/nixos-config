@@ -164,7 +164,10 @@ let
         out=$(PI_OFFLOAD_ARM=$arm pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat "${creds}/check")" --model "homelab/$MODEL" --rounds 3) || rc=$?
         jq -ec --arg arm "$arm" '. + {arm: $arm}' <<< "$out" 2>/dev/null || printf '%s\n' "$out"
         patch=$(jq -r '.patch // empty' <<< "''${out##*$'\n'}")
+        result=$(jq -r '.status // "unknown"' <<< "''${out##*$'\n'}" 2>/dev/null) || result=unknown
+        echo "agent: result=$result rc=$rc"
         [[ ! -s $patch ]] || git apply "$patch" || exit 1
+        if [[ $result == failed || $result == invalid ]] && ((rc == 1 || rc == 2)); then exit 0; fi
         exit "$rc"
       '';
     in
