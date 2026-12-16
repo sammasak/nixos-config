@@ -2,9 +2,9 @@
 """The Platform health records (pkgs/platform-record, nixos-config#467) against metrics/records.json: the dashboard
 queries only kinds and fields the schema lists and shows every kind it should, each caller writes a known kind with
 known fields, the writer's line equals the shell writer's it replaced (scripts/fixtures/platform-record-parity.json),
-labels a push with job, kind and host alone, keeps a spool line, never fails its caller outside strict mode, refuses a
-bad record under PLATFORM_RECORD_STRICT=1, and ships a failed push on the next run."""
-import http.server
+goes to the journal once as SYSLOG_IDENTIFIER platform-<kind> (the journal collector's job and kind), keeps a spool
+line, never fails its caller outside strict mode, even with no journal, and refuses a bad record under
+PLATFORM_RECORD_STRICT=1. A stub systemd-cat on PATH stands in for the journal."""
 import json
 import os
 import pathlib
@@ -12,8 +12,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 
 from gate_probe import check, finish
 
@@ -96,55 +94,60 @@ check(len(qa_gate) == 1 and 'wait_seconds="\'\'${HEAVY_LOCK_WAIT_SECONDS:-unknow
       f"the nixos:qa gate record has wait_seconds from HEAVY_LOCK_WAIT_SECONDS, unknown by default ({qa_gate})")
 
 
-class Loki(http.server.BaseHTTPRequestHandler):
-    bodies: list = []
-    status = 204
-
-    def do_POST(self):
-        Loki.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-        self.send_response(Loki.status)
-        self.end_headers()
-
-    def log_message(self, *args):
-        pass
+STUB = """#!/bin/sh
+[ -n "$JOURNAL_FAIL" ] && exit 1
+printf '%s\\t' "$@" >> "$JOURNAL_LOG"
+printf '\\t' >> "$JOURNAL_LOG"
+cat >> "$JOURNAL_LOG"
+"""
 
 
-def env_for(spool, url, strict=False):
+def env_for(spool, bin_dir, strict=False, **extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PLATFORM_RECORD")}
-    env.update(PLATFORM_LOKI_URL=url, PLATFORM_RECORD_SPOOL=str(spool))
+    env.update(PATH=str(bin_dir), PLATFORM_RECORD_SPOOL=str(spool), JOURNAL_LOG=str(spool.with_name("journal")), **extra)
     if strict:
         env["PLATFORM_RECORD_STRICT"] = "1"
     return env
 
 
-def record(spool, url, *argv, strict=False):
-    out = subprocess.run([sys.executable, str(WRITER), *argv], env=env_for(spool, url, strict), capture_output=True, text=True)
+def record(spool, bin_dir, *argv, strict=False, **extra):
+    out = subprocess.run([sys.executable, str(WRITER), *argv], env=env_for(spool, bin_dir, strict, **extra),
+                         capture_output=True, text=True)
     return out.returncode, out.stderr
 
 
-def status(spool, url):
-    out = subprocess.run([sys.executable, str(WRITER), "--status"], env=env_for(spool, url), capture_output=True, text=True)
+def status(spool, bin_dir):
+    out = subprocess.run([sys.executable, str(WRITER), "--status"], env=env_for(spool, bin_dir), capture_output=True,
+                         text=True)
     return json.loads(out.stdout)
+
+
+def journal(spool):
+    """(argv, line) of each systemd-cat call the stub saw."""
+    p = spool.with_name("journal")
+    calls = p.read_text().splitlines() if p.exists() else []
+    return [(tuple(c.split("\t\t", 1)[0].split("\t")), c.split("\t\t", 1)[1]) for c in calls]
 
 
 def text(p):
     return p.read_text() if p.exists() else ""
 
 
-server = http.server.HTTPServer(("127.0.0.1", 0), Loki)
-threading.Thread(target=server.serve_forever, daemon=True).start()
-url = f"http://127.0.0.1:{server.server_port}"
+stubs = tempfile.TemporaryDirectory()
+bins = pathlib.Path(stubs.name)
+(bins / "systemd-cat").write_text(STUB)
+(bins / "systemd-cat").chmod(0o755)
+(bins / "cat").symlink_to(next(pathlib.Path(d) / "cat" for d in os.environ["PATH"].split(":")
+                              if (pathlib.Path(d) / "cat").exists()))
+SELF = ("--identifier=platform-deploy", "--level-prefix=false")
 
 with tempfile.TemporaryDirectory() as tmp:
     spool = pathlib.Path(tmp) / "spool"
-    rc, err = record(spool, url, "deploy", "node=acer-swift", "result=ok", "seconds=12")
-    stream = Loki.bodies[0]["streams"][0] if Loki.bodies else {}
-    check(rc == 0 and len(Loki.bodies) == 1, f"a record is pushed once and exits 0 (rc {rc}, {len(Loki.bodies)} pushes, {err})")
-    check(set(stream.get("stream", {})) == STREAM and stream["stream"]["job"] == "platform"
-          and stream["stream"]["kind"] == "deploy" and stream["stream"]["host"] == os.uname().nodename,
-          f"its labels are job=platform, kind and host alone ({stream.get('stream')})")
-    check(stream.get("values", [[None, None]])[0][1] == "node=acer-swift result=ok seconds=12",
-          f"the line is the fields as given ({stream.get('values')})")
+    rc, err = record(spool, bins, "deploy", "node=acer-swift", "result=ok", "seconds=12")
+    calls = journal(spool)
+    check(rc == 0 and err == "" and calls == [(SELF, "node=acer-swift result=ok seconds=12")],
+          f"a record goes to the journal once, as platform-<kind> with no level prefix, the line the fields as given, "
+          f"and exits 0 ({rc}, {err.strip()}, {calls})")
     check(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d deploy node=acer-swift result=ok seconds=12\n", text(spool))
           is not None, f"the spool keeps the line after a date -Is stamp ({text(spool)!r})")
 
@@ -152,48 +155,45 @@ same = []
 for c in PARITY:
     with tempfile.TemporaryDirectory() as tmp:
         spool = pathlib.Path(tmp) / "spool"
-        Loki.bodies.clear()
-        rc, err = record(spool, url, c["kind"], *c["args"], strict=True)
-        s = Loki.bodies[0]["streams"][0] if Loki.bodies else {"stream": {}, "values": [[None, None]]}
-        ok = (rc == 0 and {k: v for k, v in s["stream"].items() if k != "host"} == c["labels"]
-              and s["values"][0][1] == c["line"] and text(spool).split(" ", 1)[-1] == c["spool"])
+        rc, err = record(spool, bins, c["kind"], *c["args"], strict=True)
+        ok = (rc == 0 and c["labels"] == {"job": "platform", "kind": c["kind"]}
+              and journal(spool) == [((f"--identifier=platform-{c['kind']}", "--level-prefix=false"), c["line"])]
+              and text(spool).split(" ", 1)[-1] == c["spool"])
         same.append((c["kind"], ok, err.strip()))
 check(len(same) == 7 and all(ok for _, ok, _ in same),
       f"for every kind the shell writer had, the line, labels and spool line equal its captured output ({same})")
 
 with tempfile.TemporaryDirectory() as tmp:
     spool = pathlib.Path(tmp) / "spool"
-    Loki.bodies.clear()
-    rc, err = record(spool, url, "deploys", "result=ok")
-    check(rc == 0 and "unknown kind" in err and text(spool) == "" and not Loki.bodies
-          and status(spool, url)["counts"].get("unknown_kind") == 1,
+    rc, err = record(spool, bins, "deploys", "result=ok")
+    check(rc == 0 and "unknown kind" in err and text(spool) == "" and not journal(spool)
+          and status(spool, bins)["counts"].get("unknown_kind") == 1,
           f"outside strict mode an unknown kind records nothing, exits 0 and is counted (rc {rc}, {err.strip()})")
-    rc, err = record(spool, url, "deploy", "node=lenovo", "colour=blue", "loose")
+    rc, err = record(spool, bins, "deploy", "node=lenovo", "colour=blue", "loose")
     check(rc == 0 and "unknown field 'colour'" in err and "'loose' is not key=value" in err
-          and "deploy node=lenovo colour=blue loose" in text(spool) and len(Loki.bodies) == 1
-          and status(spool, url)["counts"].get("invalid_fields") == 2,
+          and "deploy node=lenovo colour=blue loose" in text(spool) and len(journal(spool)) == 1
+          and status(spool, bins)["counts"].get("invalid_fields") == 2,
           f"outside strict mode bad fields are reported and counted, and the record is kept (rc {rc}, {err.strip()})")
     before = text(spool)
     for argv, why in ((["deploys", "result=ok"], "an unknown kind"), (["deploy", "colour=blue"], "an unknown field"),
                       (["deploy", "loose"], "a token that is not key=value"), ([], "no kind")):
-        Loki.bodies.clear()
-        rc, err = record(spool, url, *argv, strict=True)
-        check(rc == 2 and text(spool) == before and not Loki.bodies,
+        rc, err = record(spool, bins, *argv, strict=True)
+        check(rc == 2 and text(spool) == before and len(journal(spool)) == 1,
               f"PLATFORM_RECORD_STRICT=1: {why} exits 2 and records nothing (rc {rc}, {err.strip()})")
     owed = ["gate=nixos-qa-push", "seconds=3", "result=owed", "sha=abc1234", "mode=fast", "head=" + "a" * 40, "checkout=clean"]
-    gates = [record(spool, url, "gate", *owed[:5], *extra, *owed[5:], strict=True)[0]
+    gates = [record(spool, bins, "gate", *owed[:5], *extra, *owed[5:], strict=True)[0]
              for extra in ([], ["basis=0123abcd"], ["inferred=1"])]
     check(gates == [0, 0, 2] and "mode=fast basis=0123abcd head=" in text(spool) and "inferred=1" not in text(spool),
           f"the push hook's owed gate record passes strict mode with and without basis=, an unknown field does not ({gates})")
-    rc, err = record(spool, url, "review", "repo=nixos-config", "head=abc1234", "round=1", "grade=9", "reviewer=wZ",
+    rc, err = record(spool, bins, "review", "repo=nixos-config", "head=abc1234", "round=1", "grade=9", "reviewer=wZ",
                      "author=w18", "seconds=600", "findings=0", strict=True)
     check(rc == 0 and "review repo=nixos-config head=abc1234 round=1 grade=9" in text(spool),
           f"a review record passes strict mode ({rc}, {err.strip()})")
-    rc, err = record(spool, url, "release", "app=alert-bridge", "repo=sammasak/alert-bridge", "rev=0123abc", "narHash=sha256-x",
+    rc, err = record(spool, bins, "release", "app=alert-bridge", "repo=sammasak/alert-bridge", "rev=0123abc", "narHash=sha256-x",
                      "outPath=/nix/store/x-alert-bridge", "system=x86_64-linux", "checks=pass", "target=acer-swift", "run=1",
                      "ci=pass", "ci_urls=https://x", strict=True)
     check(rc == 0 and "release app=alert-bridge" in text(spool), f"a release record, narHash and outPath too, passes strict mode ({rc}, {err.strip()})")
-    rc, err = record(spool, url, "deploy", "node=msi-ms7758", "result=ok", "free_gib=41", "closure_gib=12", "floor_gib=20",
+    rc, err = record(spool, bins, "deploy", "node=msi-ms7758", "result=ok", "free_gib=41", "closure_gib=12", "floor_gib=20",
                      "headroom=ok", strict=True)
     check(rc == 0 and "free_gib=41" in text(spool), f"deploy's optional headroom fields pass strict mode ({rc}, {err.strip()})")
     # pi-offload's record_run (devenv-platform feat/offload-record 2c7f210c, agents/pi/offload/pi-offload:318-322): its
@@ -202,7 +202,7 @@ with tempfile.TemporaryDirectory() as tmp:
     keys = [a.split("=", 1)[0] for a in offload[1:]]
     check(offload[0] == "offload" and keys == SCHEMA["offload"]["fields"],
           f"offload's schema fields are pi-offload's, in its order ({keys} vs {SCHEMA['offload']['fields']})")
-    rc, err = record(spool, url, *offload, strict=True)
+    rc, err = record(spool, bins, *offload, strict=True)
     ok_offload = rc == 0 and " ".join(offload) in text(spool)
     check(ok_offload, f"pi-offload's record passes the writer in strict mode ({rc}, {err.strip()})")
     sha = "0123456789abcdef0123456789abcdef01234567"
@@ -213,15 +213,15 @@ with tempfile.TemporaryDirectory() as tmp:
               "comments=9", "comment_ratio=0.1"],
              ["node=all", "status=unknown", "reason=list-failed", f"sha={sha}", "dirty=0", "metrics_tool=0123456789ab",
               "closure_reason=closure-not-local"]]
-    rcs = [record(spool, url, "bench", *b, strict=True)[0] for b in bench]
-    bad_rc, _ = record(spool, url, "bench", "node=lenovo", "eval_secs=14", strict=True)
+    rcs = [record(spool, bins, "bench", *b, strict=True)[0] for b in bench]
+    bad_rc, _ = record(spool, bins, "bench", "node=lenovo", "eval_secs=14", strict=True)
     check(rcs == [0, 0, 0] and bad_rc == 2, f"bench records (node, static, unknown) pass strict mode, a misnamed field does not ({rcs}, {bad_rc})")
 
 
 with tempfile.TemporaryDirectory() as tmp:
     spool = pathlib.Path(tmp) / "spool"
     schema = pathlib.Path(tmp) / "none.json"
-    env = env_for(spool, url) | {"PLATFORM_RECORD_SCHEMA": str(schema)}
+    env = env_for(spool, bins) | {"PLATFORM_RECORD_SCHEMA": str(schema)}
     out = subprocess.run([sys.executable, str(WRITER), "gate", "result=pass"], env=env, capture_output=True, text=True)
     check(out.returncode == 0 and "no readable metrics/records.json" in out.stderr and "gate result=pass" in text(spool),
           f"outside strict mode an unreadable schema is reported and the record still kept ({out.returncode}, {out.stderr.strip()})")
@@ -229,51 +229,16 @@ with tempfile.TemporaryDirectory() as tmp:
     out = subprocess.run([sys.executable, str(WRITER), "gate", "result=pass"], env=env, capture_output=True, text=True)
     check(out.returncode == 2, f"strict mode refuses a record with an unreadable schema ({out.returncode}, {out.stderr.strip()})")
 
-server.shutdown()
-server.server_close()
 with tempfile.TemporaryDirectory() as tmp:
     spool = pathlib.Path(tmp) / "spool"
-    rc, err = record(spool, url, "gate", "result=fail")
-    st = status(spool, url)
-    check(rc == 0 and "did not take" in err and "gate result=fail" in text(spool) and st["retry_pending"] == 1
-          and st["counts"].get("push_failed") == 1,
-          f"with Loki away the caller still exits 0, the spool holds the record and the retry spool counts it ({rc}, {err.strip()}, {st})")
-    rc, err = record(spool, url, "gate", "result=fail")
-    check(rc == 0 and "unreachable within 5 min" in err and text(spool).count("gate result=fail") == 2
-          and status(spool, url)["retry_pending"] == 2,
-          f"after a failed push the next record is kept for retry without trying Loki again ({rc}, {err.strip()})")
-    server = http.server.HTTPServer(("127.0.0.1", 0), Loki)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_port}"
-    rc, err = record(spool, url, "gate", "result=pass")
-    check(rc == 0 and "unreachable within 5 min" in err and status(spool, url)["retry_pending"] == 3,
-          f"within 5 min of a failure Loki is not tried, even back ({rc}, {err.strip()})")
-    down = spool.with_name("spool.loki-down")
-    old = time.time() - 600
-    os.utime(down, (old, old))
-    Loki.bodies.clear()
-    rc, err = record(spool, url, "gate", "result=pass")
-    lines = [v[1] for b in Loki.bodies for s in b["streams"] for v in s["values"]]
-    st = status(spool, url)
-    check(rc == 0 and len(Loki.bodies) == 1 and lines == ["result=fail", "result=fail", "result=pass", "result=pass"]
-          and st["retry_pending"] == 0 and st["counts"].get("retried") == 3 and not down.exists(),
-          f"once Loki answers, the retry spool ships with the new record, oldest first, and is emptied ({lines}, {st})")
-    Loki.bodies.clear()
-    spool.with_name("spool.retry").write_text(json.dumps({"ts": "1", "kind": "gate", "host": "g", "line": "x"}) + "\n")
-    down.touch()
-    env = env_for(spool, url) | {"PLATFORM_RECORD_SHIPPER": "host"}
-    out = subprocess.run([sys.executable, str(WRITER), "gate-step", "result=pass"], env=env, capture_output=True, text=True)
-    st = json.loads(subprocess.run([sys.executable, str(WRITER), "--status"], env=env, capture_output=True,
-                                   text=True).stdout)
-    check(out.returncode == 0 and out.stderr == "" and not Loki.bodies and text(spool).endswith("gate-step result=pass\n")
-          and st["retry_pending"] == 0 and st["retry_stale"] == 1 and st["shipper"] == "host" and down.exists()
-          and text(spool.with_name("spool.retry")).count("\n") == 1,
-          f"a guest's record (PLATFORM_RECORD_SHIPPER=host) goes to the spool alone, a fresh down marker or not: no "
-          f"push, no retry, no warning; a queue from before is reported stale, never pending "
-          f"({out.returncode}, {out.stderr.strip()}, {Loki.bodies}, {st})")
-    server.shutdown()
-    server.server_close()
+    for why, extra, bin_dir in (("a journal that refuses it", {"JOURNAL_FAIL": "1"}, bins),
+                                ("no systemd-cat at all", {}, pathlib.Path(tmp))):
+        rc, err = record(spool, bin_dir, "gate", "result=fail", **extra)
+        check(rc == 0 and "the journal did not take the gate record" in err and text(spool).endswith("gate result=fail\n"),
+              f"{why}: the caller still exits 0 and the spool keeps the record ({rc}, {err.strip()})")
+    check(status(spool, bins)["counts"].get("journal_failed") == 2, f"each failed journal write is counted ({status(spool, bins)})")
 
+stubs.cleanup()
 report = {"metrics": {
     "verified_deliveries": {"value": {"total": 18}}, "review": {"value": None},
     "blocked_time": {"value": {"parked_events": 0}},

@@ -1,7 +1,7 @@
 """pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record in strict mode:
 a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
 does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --record
-writes the sha and one deploy record that passes metrics/records.json.
+writes the sha and one deploy record that passes metrics/records.json, to the journal as platform-deploy.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY RECORDS_JSON"""
 
 import json
@@ -31,6 +31,9 @@ elif name == "systemctl":
         sys.exit(0 if args[2] in os.environ.get("FAKE_FAILED", "").split() else 1)
     if args[:2] == ["show", "-P"]:
         print(os.environ.get("FAKE_START_USEC", "0"))
+elif name == "systemd-cat":
+    with open(os.environ["FAKE_JOURNAL"], "a") as f:
+        f.write(" ".join(args) + "|" + sys.stdin.read())
 '''
 
 
@@ -40,14 +43,14 @@ def main():
         t = pathlib.Path(t)
         bins = t / "bin"
         bins.mkdir()
-        for n in ("git", "ssh", "systemctl"):
+        for n in ("git", "ssh", "systemctl", "systemd-cat"):
             (bins / n).write_text(f"#!{sys.executable}\n{FAKE}")
             (bins / n).chmod(0o755)
         (bins / "platform-record").write_text(f'#!/bin/sh\nexec {sys.executable} {record_py} "$@"\n')
         (bins / "platform-record").chmod(0o755)
-        state, spool = t / "deploy", t / "spool"
+        state, spool, journal = t / "deploy", t / "spool", t / "journal"
         base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "PLATFORM_RECORD_STRICT": "1",
-                "PLATFORM_RECORD_SHIPPER": "host", "PLATFORM_RECORD_SPOOL": str(spool),
+                "FAKE_JOURNAL": str(journal), "PLATFORM_RECORD_SPOOL": str(spool),
                 "PLATFORM_RECORD_SCHEMA": schema}
         common = ["--repo", "https://example.invalid/r.git", "--state", str(state)]
 
@@ -74,8 +77,13 @@ def main():
         rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1")
         recs = spool.read_text().splitlines() if spool.exists() else []
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1
-              and " deploy node=acer-swift result=ok seconds=" in recs[0] and recs[0].endswith(f"sha={HEAD[:7]}"),
-              f"--record writes main's head and one deploy record that passes the strict schema ({rc}, {recs}, {err!r})")
+              and " deploy node=acer-swift result=ok seconds=" in recs[0] and recs[0].endswith(f"sha={HEAD[:7]}")
+              and err == "" and [recs[0].split(" deploy ", 1)[1]] == [
+                  line.removeprefix("--identifier=platform-deploy --level-prefix=false|")
+                  for line in (journal.read_text().splitlines() if journal.exists() else [])
+                  if line.startswith("--identifier=platform-deploy --level-prefix=false|")],
+              f"--record writes main's head and one deploy record that passes the strict schema, to the journal once "
+              f"as platform-deploy ({rc}, {recs}, {journal.read_text() if journal.exists() else ''!r}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
         check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
         rc, err = run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))

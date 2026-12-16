@@ -8,7 +8,7 @@ https://github.com/sammasak/skills/blob/main/docs/measurement.md.
 
 ## The one path
 
-`event -> platform record line -> Loki -> shipping-metrics exporter -> Prometheus -> dashboard + scorecard`
+`event -> platform record line -> journal -> Alloy -> Loki -> shipping-metrics exporter -> Prometheus -> dashboard + scorecard`
 
 Records are written by `platform-record` (`pkgs/platform-record`, kinds in `metrics/records.json`;
 `{job="platform"}` on black-pi, kept 30 days); guests ship through `scripts/guest-records.py`;
