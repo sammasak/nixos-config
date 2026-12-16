@@ -38,6 +38,29 @@ def components(conf: str) -> dict[tuple[str, str], str]:
             for i, m in enumerate(heads)}
 
 
+RAW = {"authentik.service": True, "authentik-worker.service": True, "user@1000.service": True, "user@0.service": True,
+       "session-12.scope": True, "authentik-migrate.service": False, "sshd.service": False,
+       "user-runtime-dir@1000.service": False, "run-u7.scope": False, "systemd-coredump@0-1-0.service": False}
+FIELD = r'{} = "((?:[^"\\]|\\.)*)"'
+
+
+def relabelled(relabel: str, unit: str) -> str:
+    """The unit label one journal unit ends with, the relabel rules applied in order as Alloy applies them (action
+    replace: the regex fullmatches the joined source labels, then the target gets the expanded replacement)."""
+    labels = {"__journal__systemd_unit": unit}
+    for rule in relabel.split("rule {")[1:]:
+        field = {k: json.loads(f'"{m[1]}"') for k in ("target_label", "regex", "replacement", "action")
+                 if (m := re.search(FIELD.format(k), rule))}
+        sources = re.search(r"source_labels = \[([^]]*)\]", rule)
+        if field.get("action", "replace") != "replace" or "target_label" not in field:
+            return ""
+        value = ";".join(labels.get(s, "") for s in re.findall(r'"([^"]*)"', sources[1] if sources else ""))
+        if m := re.fullmatch(field.get("regex", "(.*)"), value):
+            labels[field["target_label"]] = re.sub(r"\$\{?(\d+)\}?", lambda g: m.group(int(g[1])) or "",
+                                                   field.get("replacement", "$1"))
+    return labels.get("unit", "")
+
+
 def problems(path: str) -> set[str]:
     with open(path) as f:
         raw = f.read()
@@ -62,6 +85,8 @@ def problems(path: str) -> set[str]:
     rx = private[1] if private else "(?!)"
     if {u: re.fullmatch(rx, u) is not None for u in PRIVATE} != PRIVATE:
         found.add("private")
+    if {u: re.fullmatch(rx, relabelled(relabel, u)) is not None for u in RAW} != RAW:
+        found.add("private")
     ak = re.search(r'stage\.match \{ selector = "\{job = \\"host-journal\\"\} \|~ \\"([^"\\]+)\\"" action = "drop"',
                    process)
     if {line: bool(ak and re.search(ak[1], line)) for line in AK} != AK:
@@ -73,6 +98,10 @@ SEEDS = [
     ("source-straight-to-writer", "forward_to    = [loki.process.drop.receiver]", "forward_to    = [loki.write.loki.receiver]",
      "pipeline"),
     ("unit-label-retargeted", 'target_label  = "unit"', 'target_label  = "systemd_unit"', "pipeline"),
+    ("unit-label-constant", 'target_label  = "unit"\n  }', 'target_label  = "unit"\n    replacement   = "safe"\n  }',
+     "private"),
+    ("unit-label-overwritten", "  }\n}\n\nloki.process",
+     '  }\n\n  rule {\n    target_label = "unit"\n    replacement  = "safe"\n  }\n}\n\nloki.process', "private"),
 ]
 
 

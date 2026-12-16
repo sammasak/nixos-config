@@ -57,7 +57,9 @@ def problems(c: dict[str, Any], pins: dict[str, Any], own: str | None) -> set[st
         found.add("loopback")
     if re.search(r"(?im)^\s*include\b", c["sshConfig"]):
         found.add("files")
-    for host in sorted({n for p in pins.values() for n in p["names"]} | {"outside.invalid"}):
+    aliases = {h for line in c["sshConfig"].splitlines() if re.match(r"(?i)\s*host\s", line)
+               for h in line.split()[1:] if not re.search(r"[*?!]", h)}
+    for host in sorted({n for p in pins.values() for n in p["names"]} | {"outside.invalid", "github.com"} | aliases):
         g = resolved(c["sshConfig"], host)
         if g.get("stricthostkeychecking") != "true" or g.get("updatehostkeys") != "false":
             found.add("open")
@@ -70,6 +72,9 @@ def problems(c: dict[str, Any], pins: dict[str, Any], own: str | None) -> set[st
 SEEDS = [
     ("strict-no-in-a-host-block", "sshConfig", lambda t: "Host 192.168.10.235\n  StrictHostKeyChecking=no\n" + t,
      "open"),
+    ("strict-no-for-github", "sshConfig", lambda t: "Host github.com\n  StrictHostKeyChecking no\n" + t, "open"),
+    ("strict-no-behind-an-alias", "sshConfig",
+     lambda t: "Host acer\n  HostName 192.168.10.235\n  StrictHostKeyChecking no\n" + t, "open"),
     ("second-global-known-hosts-file", "sshConfig",
      lambda t: "GlobalKnownHostsFile /etc/ssh/ssh_known_hosts /etc/ssh/extra_known_hosts\n" + t, "files"),
     ("user-known-hosts-file", "sshConfig", lambda t: "UserKnownHostsFile /tmp/known_hosts\n" + t, "files"),

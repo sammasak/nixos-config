@@ -74,7 +74,6 @@ in
       message = "modules/core/ssh-known-hosts.nix pins ${toString pinned}, not the deploy nodes of flake-modules/hosts.nix (${toString nodes}): another module replaced programs.ssh.knownHosts.";
     }
   ];
-  programs.ssh.knownHosts = hosts;
   system.checks = lib.optional (unpinned == [ ]) (
     pkgs.runCommand "ssh-pins-check"
       {
@@ -86,16 +85,20 @@ in
         touch $out
       ''
   );
-  programs.ssh.extraConfig = lib.mkMerge [
-    (lib.mkOrder 1400 ''
-      Host github.com
-        ServerAliveInterval 20
-        ServerAliveCountMax 60
-    '')
-    (lib.mkAfter ''
-      Host *
-        StrictHostKeyChecking yes
-        UpdateHostKeys no
-    '')
-  ];
+  programs.ssh = {
+    knownHosts = hosts;
+    systemd-ssh-proxy.enable = false;
+    extraConfig = lib.mkMerge [
+      (lib.mkOrder 1400 ''
+        Host github.com
+          ServerAliveInterval 20
+          ServerAliveCountMax 60
+      '')
+      (lib.mkAfter ''
+        Host *
+          StrictHostKeyChecking yes
+          UpdateHostKeys no
+      '')
+    ];
+  };
 }
