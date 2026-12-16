@@ -9,16 +9,18 @@ a host both windowed and quiet, a quiet Pi, and a quiet host that disables intel
 week) and optimise (daily) slots fall a third and two thirds into each window on its wake days; a window they cannot be placed in fails at evaluation."""
 
 import datetime
+import json
 import os
+import pathlib
 import re
 import subprocess
+import sys
 
-import gate_probe
 from gate_probe import check, finish
 
 
 
-P = gate_probe.section("power-schedule")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
 units, fleet, F = P["units"], P["fleet"], P["failing"]
 windowed = {n: h["power"] for n, h in fleet.items() if h["power"]}
 check(set(windowed) == {"msi-ms7758", "asus-b460m"}, f"msi-ms7758 and asus-b460m have a power window ({sorted(windowed)})")

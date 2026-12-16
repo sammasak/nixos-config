@@ -71,143 +71,7 @@ let
       msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
     };
 
-    # the work-hours power windows (modules/core/power-schedule.nix): the rendered units per host and the seeded failures
-    power-schedule =
-      let
-        fleetModule = "${flake}/modules/core/fleet.nix";
-        unitsOf =
-          c:
-          lib.mapAttrs (_: u: u.text) (
-            lib.filterAttrs (
-              n: _:
-              lib.hasInfix "-wake." n
-              || lib.hasInfix "-scheduled-shutdown." n
-              || lib.hasPrefix "wol-" n
-              || lib.hasPrefix "night-quiet" n
-              || lib.hasPrefix "store-upload." n
-            ) c.systemd.units
-          );
-        storeSlotsWith =
-          power:
-          let
-            c = extend "msi-ms7758" [
-              {
-                disabledModules = [ fleetModule ];
-                imports = [
-                  (
-                    args:
-                    let
-                      m = import fleetModule args;
-                    in
-                    m // { config = lib.recursiveUpdate m.config { sam.fleet.hosts.msi-ms7758 = { inherit power; }; }; }
-                  )
-                ];
-              }
-            ];
-          in
-          (builtins.tryEval (builtins.deepSeq [ c.nix.gc.dates c.nix.optimise.dates ] true)).success;
-        msiPower = lenovo.sam.fleet.hosts.msi-ms7758.power;
-      in
-      {
-        units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
-        storeSlots = lib.mapAttrs (_: h: {
-          gc = h.config.nix.gc.dates;
-          optimise = h.config.nix.optimise.dates;
-        }) hosts;
-        storeSlotSeeds = {
-          asIs = storeSlotsWith msiPower;
-          acrossMidnight = storeSlotsWith (msiPower // { off = "Mon-Fri 07:00"; });
-          noDays = storeSlotsWith (msiPower // { wake = "08:30"; });
-          everyDay = storeSlotsWith (msiPower // { wake = "*-*-* 08:30"; });
-          seconds = storeSlotsWith (msiPower // { off = "Mon-Fri 21:00:00"; });
-        };
-        # each host's systemd-shutdown hooks: name -> the script's store path, which the probe realises
-        shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;
-        fleet = lib.mapAttrs (_: h: { inherit (h) sleeps power quiet; }) lenovo.sam.fleet.hosts;
-        inherit (lenovo.sam.fleet) night;
-        failing = {
-          lenovo = failing lenovo;
-          msi = failing msi;
-          asus = failing hosts.asus-b460m.config;
-          sleepingWaker = failing (extend "msi-ms7758" [ { sam.powerSchedule.waker.enable = true; } ]);
-          noWol = failing (
-            extend "asus-b460m" [
-              ({ lib, ... }: { networking.interfaces.eno1.wakeOnLan.enable = lib.mkForce false; })
-            ]
-          );
-          # a quiet host whose kernel would not run intel_pstate
-          quietNoPstate = failing (
-            extend "acer-swift" [ { boot.kernelParams = [ "intel_pstate=disable" ]; } ]
-          );
-          # fleet.nix is read-only: these seeds swap it for a copy, msi both windowed and quiet, black-pi quiet
-          quietWithWindow = failing (
-            extend "lenovo" [
-              {
-                disabledModules = [ fleetModule ];
-                imports = [
-                  (
-                    args:
-                    let
-                      m = import fleetModule args;
-                    in
-                    m
-                    // {
-                      config = lib.recursiveUpdate m.config {
-                        sam.fleet.hosts.msi-ms7758.quiet = {
-                          driver = "intel_pstate";
-                          maxPerfPct = 60;
-                        };
-                      };
-                    }
-                  )
-                ];
-              }
-            ]
-          );
-          quietPi = failing (
-            extend "black-pi" [
-              {
-                disabledModules = [ fleetModule ];
-                imports = [
-                  (
-                    args:
-                    let
-                      m = import fleetModule args;
-                    in
-                    m
-                    // {
-                      config = lib.recursiveUpdate m.config {
-                        sam.fleet.hosts.black-pi.quiet = {
-                          driver = "intel_pstate";
-                          maxPerfPct = 60;
-                        };
-                      };
-                    }
-                  )
-                ];
-              }
-            ]
-          );
-          # fleet.nix is read-only, so the seed swaps the module for a copy whose asus entry is awake
-          awake = failing (
-            extend "lenovo" [
-              {
-                disabledModules = [ fleetModule ];
-                imports = [
-                  (
-                    args:
-                    let
-                      m = import fleetModule args;
-                    in
-                    m // { config = lib.recursiveUpdate m.config { sam.fleet.hosts.asus-b460m.sleeps = false; }; }
-                  )
-                ];
-              }
-            ]
-          );
-        };
-      };
-
+    # every host, so a collector enabled anywhere else is seen; context discarded: nothing here needs a build
     power-roles = {
       hosts = lib.mapAttrs (
         _:
@@ -417,13 +281,7 @@ let
     };
 
     # acer's Caddyfile as deployed (realised, so caddy fmt has run) and the Caddy that runs it
-    tailscale-gro = {
-      dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
-      links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
-      oneshot = lenovo.systemd.services ? tailscale-gro-tune;
-      systemdVersion = lenovo.systemd.package.version;
-    };
-    # every host, so a collector enabled anywhere else is seen; context discarded: nothing here needs a build
+
     # the cross-host half of the fleet contract (scripts/test-fleet-contract.py): every host's accept rules against
     # black-pi's inside-names probe; the per-host half is flake-modules/fleet-contract-check.nix
     fleet-contract =

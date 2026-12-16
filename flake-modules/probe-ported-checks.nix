@@ -8,6 +8,7 @@ let
   hosts = config.flake.nixosConfigurations;
   lenovo = hosts.lenovo.config;
   acer = hosts.acer-swift.config;
+  msi = hosts.msi-ms7758.config;
   failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
   sections = {
@@ -172,6 +173,144 @@ let
       };
       roles = lib.mapAttrs (_: h: h.config.sam.profile.roles) hosts;
     };
+    power-schedule =
+      let
+        fleetModule = "${self}/modules/core/fleet.nix";
+        unitsOf =
+          c:
+          lib.mapAttrs (_: u: u.text) (
+            lib.filterAttrs (
+              n: _:
+              lib.hasInfix "-wake." n
+              || lib.hasInfix "-scheduled-shutdown." n
+              || lib.hasPrefix "wol-" n
+              || lib.hasPrefix "night-quiet" n
+              || lib.hasPrefix "store-upload." n
+            ) c.systemd.units
+          );
+        storeSlotsWith =
+          power:
+          let
+            c = extend "msi-ms7758" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m // { config = lib.recursiveUpdate m.config { sam.fleet.hosts.msi-ms7758 = { inherit power; }; }; }
+                  )
+                ];
+              }
+            ];
+          in
+          (builtins.tryEval (builtins.deepSeq [ c.nix.gc.dates c.nix.optimise.dates ] true)).success;
+        msiPower = lenovo.sam.fleet.hosts.msi-ms7758.power;
+      in
+      {
+        units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
+        storeSlots = lib.mapAttrs (_: h: {
+          gc = h.config.nix.gc.dates;
+          optimise = h.config.nix.optimise.dates;
+        }) hosts;
+        storeSlotSeeds = {
+          asIs = storeSlotsWith msiPower;
+          acrossMidnight = storeSlotsWith (msiPower // { off = "Mon-Fri 07:00"; });
+          noDays = storeSlotsWith (msiPower // { wake = "08:30"; });
+          everyDay = storeSlotsWith (msiPower // { wake = "*-*-* 08:30"; });
+          seconds = storeSlotsWith (msiPower // { off = "Mon-Fri 21:00:00"; });
+        };
+        shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;
+        fleet = lib.mapAttrs (_: h: { inherit (h) sleeps power quiet; }) lenovo.sam.fleet.hosts;
+        inherit (lenovo.sam.fleet) night;
+        failing = {
+          lenovo = failing lenovo;
+          msi = failing msi;
+          asus = failing hosts.asus-b460m.config;
+          sleepingWaker = failing (extend "msi-ms7758" [ { sam.powerSchedule.waker.enable = true; } ]);
+          noWol = failing (
+            extend "asus-b460m" [
+              ({ lib, ... }: { networking.interfaces.eno1.wakeOnLan.enable = lib.mkForce false; })
+            ]
+          );
+          quietNoPstate = failing (
+            extend "acer-swift" [ { boot.kernelParams = [ "intel_pstate=disable" ]; } ]
+          );
+          quietWithWindow = failing (
+            extend "lenovo" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m
+                    // {
+                      config = lib.recursiveUpdate m.config {
+                        sam.fleet.hosts.msi-ms7758.quiet = {
+                          driver = "intel_pstate";
+                          maxPerfPct = 60;
+                        };
+                      };
+                    }
+                  )
+                ];
+              }
+            ]
+          );
+          quietPi = failing (
+            extend "black-pi" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m
+                    // {
+                      config = lib.recursiveUpdate m.config {
+                        sam.fleet.hosts.black-pi.quiet = {
+                          driver = "intel_pstate";
+                          maxPerfPct = 60;
+                        };
+                      };
+                    }
+                  )
+                ];
+              }
+            ]
+          );
+          awake = failing (
+            extend "lenovo" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m // { config = lib.recursiveUpdate m.config { sam.fleet.hosts.asus-b460m.sleeps = false; }; }
+                  )
+                ];
+              }
+            ]
+          );
+        };
+      };
+
+    tailscale-gro = {
+      dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
+      links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
+      oneshot = lenovo.systemd.services ? tailscale-gro-tune;
+      systemdVersion = lenovo.systemd.package.version;
+    };
   };
 in
 {
@@ -195,6 +334,8 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         caddy-edge = run "caddy-edge" [ pkgs.openssl ] sections.caddy-edge;
         journal-collector = run "journal-collector" [ ] sections.journal-collector;
+        power-schedule = run "power-schedule" [ pkgs.systemd ] sections.power-schedule;
+        tailscale-gro = run "tailscale-gro" [ ] sections.tailscale-gro;
         ssh-known-hosts =
           pkgs.runCommand "ssh-known-hosts"
             {

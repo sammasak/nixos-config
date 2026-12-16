@@ -818,16 +818,6 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-wait-metrics.py
       '';
-  tailscaleGroTest =
-    gate "tailscale-gro-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-tailscale-gro.py
-      '';
-
   # the llm-bench harness against the fake Paddock; no nix: the rules and the exporter are flake checks
   llmBenchTest =
     gate "llm-bench-test"
@@ -868,8 +858,8 @@ let
         ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
       '';
 
-  powerScheduleTest =
-    gate "power-schedule-test"
+  nightQuietTest =
+    gate "night-quiet-test"
       (with pkgs; [
         nix
         python3
@@ -878,7 +868,6 @@ let
         systemd
       ])
       ''
-        ${pkgs.python3}/bin/python scripts/test-power-schedule.py
         ${pkgs.python3}/bin/python scripts/test-night-quiet.py
       '';
 
@@ -1146,7 +1135,7 @@ let
     claudeSettingsTest
     llmBenchTest
     powerRolesTest
-    powerScheduleTest
+    nightQuietTest
     readabilityTest
     fleetContractTest
     seventhHostTest
@@ -1162,7 +1151,6 @@ let
     shippingMetricsTest
     navMetricsTest
     waitMetricsTest
-    tailscaleGroTest
     rfBeaconsTest
     qaPushTest
   ];
@@ -1520,8 +1508,6 @@ in
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): the capacity run against the fake Paddock, quantile floors, no prompt in an aggregate" llmBenchTest;
-    "nixos:power-roles-test" =
-      task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
     "nixos:worker-permissions-test" =
       task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
@@ -1530,8 +1516,10 @@ in
       task "The systemd-calendar check passes parsing NixOS and Home Manager timer specs and fails, naming the timer (and user), on a bad one (fixture trees)" systemdCalendarTest;
     "nixos:systemd-verify-test" =
       task "The systemd-verify check passes a clean tree and fails, printing the line, on an unknown key, unknown section, unparseable value, non-absolute path, removed option or refused unit, in system or Home Manager units (fixture trees)" systemdVerifyTest;
-    "nixos:power-schedule-test" =
-      task "The fleet's night from the fleet facts: lenovo wakes each window host, each powers itself off, the quiet hosts throttle from the clock (decision tested over the edges and midnight), the seeded breaks fail" powerScheduleTest;
+    "nixos:power-roles-test" =
+      task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
+    "nixos:night-quiet-test" =
+      task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule)" nightQuietTest;
     "nixos:readability-test" =
       task "Docs state the hosts.nix fleet size and README lists every host; seeded breaks fail (option descriptions: checks.x86_64-linux.option-docs)" readabilityTest;
     "nixos:qa-push-test" =
@@ -1564,8 +1552,6 @@ in
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success; prebuild builds the deploy profile on msi with the deploy lock free from the Pi's substituters, waits until the upload receiver's cache serves every output and copies nothing to the Pi, and refuses an x86 host, a Pi that does not substitute from that cache, an ungated tree, an unreachable msi, msi's poweroff within the hour, or a failed build before waiting" deployRecipesTest;
-    "nixos:tailscale-gro-test" =
-      task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:qa" = task "Every gate above, in order" qa;
     "nixos:step" =
       task "One nixos:qa step by its recorded name, NIXOS_STEP=<step>: the rerun a red gate's alert names" stepRun;
