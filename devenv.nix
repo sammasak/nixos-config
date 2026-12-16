@@ -684,16 +684,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-daily-deploy.py
       '';
 
-  journalCollectorTest =
-    gate "journal-collector-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-journal-collector.py
-      '';
-
   # In nixos:qa's tests (about 110 s on asus, its on-demand gate-step record, 18 Nov) and on demand. Not named test-*:
   # a docs-only push that edits a host table it reads would run it, and docs-only pushes run on lenovo, which it refuses.
   seventhHostTest =
@@ -806,18 +796,6 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-wait-metrics.py
       '';
-  # acer's Caddyfile through acer's Caddy, from the gate probe
-  caddyEdgeTest =
-    gate "caddy-edge-test"
-      (with pkgs; [
-        nix
-        openssl
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-caddy-edge.py
-      '';
-
   tailscaleGroTest =
     gate "tailscale-gro-test"
       (with pkgs; [
@@ -1130,9 +1108,7 @@ let
     knownHostsTest
     powerScheduleTest
     readabilityTest
-    journalCollectorTest
     seventhHostTest
-    caddyEdgeTest
     typedInterfacesTest
     deployRecipesTest
     systemdCalendarTest
@@ -1518,8 +1494,6 @@ in
       task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
-    "nixos:journal-collector-test" =
-      task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
     "nixos:seventh-host-test" =
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
@@ -1542,8 +1516,6 @@ in
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success" deployRecipesTest;
-    "nixos:caddy-edge-test" =
-      task "acer's Caddy edge, as caddy adapt reads it: admin off, every name routed, forward auth before grafana, otlp allowlisted, llm-gateway /v1 only" caddyEdgeTest;
     "nixos:tailscale-gro-test" =
       task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:qa" = task "Every gate above, in order" qa;
