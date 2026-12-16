@@ -774,7 +774,6 @@ let
     gate "platform-records-test"
       (with pkgs; [
         python3
-        jq
         coreutils
       ])
       ''
@@ -1226,8 +1225,7 @@ let
         ${heavyLane "nixos-qa"}
         sha=$(git rev-parse --short HEAD 2>/dev/null || echo none)
         NIXOS_QA_HEAD=$(git rev-parse HEAD 2>/dev/null || echo none)
-        # a record with a kind or field metrics/records.json does not list fails the gate, not just the dashboard
-        export NIXOS_QA_HEAD PLATFORM_RECORD_STRICT=1
+        export NIXOS_QA_HEAD
         # manual: the scheduled gate is flake-check.timer (modules/homelab/flake-check.nix), which runs no nixos:qa
         mode=manual
         # devenv tasks prints a failed task's stdout as its last 1000 lines only, its stderr whole as it comes
@@ -1371,7 +1369,7 @@ let
         t=$SECONDS
         ${timedEach pushLints}
         echo "nixos-qa: full QA not run for $(git rev-parse HEAD), owed to the scheduled gate on main" >&2
-        PLATFORM_RECORD_STRICT=1 ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
+        ${lib.getExe record} gate gate=nixos-qa-push seconds=$((SECONDS - t)) result=owed sha="$(git rev-parse --short HEAD)" mode=fast head="$(git rev-parse HEAD)" checkout=clean
       '';
 
   # Offline analysis of a capture (no device involved): management-frame
@@ -1527,7 +1525,7 @@ in
     "nixos:daily-deploy-test" =
       task "lenovo's daily gated deploy against a throwaway origin, ssh, nix and just stubbed: the head the scheduled gate last passed on, in order, stopping at the first failure, rollback or failed check; down, current and late hosts skipped; then its unit, timer and off switch from the gate probe" dailyDeployTest;
     "nixos:platform-records-test" =
-      task "Platform health records: dashboard kinds match the helper and its callers, labels job/kind/host only, a down Loki or unknown kind never fails the caller" platformRecordsTest;
+      task "Platform records: every writer's kind is one the journal collector ships, the line goes to the journal as platform-<kind>, a refused line never fails the caller unless PLATFORM_RECORD_REQUIRE_JOURNAL=1" platformRecordsTest;
     "nixos:measurement-test" =
       task "Measurement doc and targets: every metric in both with the same fields, a live one with a query, target and a panel reading the same kinds and series, at most six per area or a named exception, a max age per record kind" measurementTest;
     "nixos:scorecard-test" =

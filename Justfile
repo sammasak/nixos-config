@@ -201,11 +201,10 @@ capped := "systemd-run --user --wait --collect --pipe -q " + memcap + " --workin
 deferred-checks HEAD:
     python3 scripts/deferred-checks.py {{quote(HEAD)}}
 
-# This host's record spool only; a later full gate on the same commit (scheduled, or `just full-gate`) does not clear
-# a line.
+# This host's journal only; a later full gate on the same commit (scheduled, or `just full-gate`) does not clear a line.
 [doc("List commits pushed from this host without the full gate (result=owed records)")]
 qa-owed:
-    grep ' gate .*result=owed' "${XDG_STATE_HOME:-$HOME/.local/state}/platform-records" || echo "no owed gate in this host's spool"
+    journalctl --no-pager -o short-iso -t platform-gate -g 'result=owed' || echo "no owed gate in this host's journal"
 
 # What a push owes, now, for a risky change before it merges: a worktree at REF's commit, so neither edits nor another
 # branch count; nixos:qa waits for this host's heavy-work lock, and a green records REF's tree (scripts/qa-green.sh),

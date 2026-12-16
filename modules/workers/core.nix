@@ -200,7 +200,6 @@ let
 
     environment = {
       variables = lib.mkMerge (map (s: s.guest.env) (egressOf w));
-      sessionVariables.PLATFORM_RECORD_SHIPPER = "host";
       etc."dev-environment".text =
         let
           unit = config.systemd.services."container@${w.name}".serviceConfig;
