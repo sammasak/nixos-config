@@ -1,0 +1,10 @@
+{"tokens": 7192, "kind": "first", "prompt_tokens": 6923, "cached_tokens": 0, "completion_tokens": 128, "ttft_s": 39.31, "decode_tps": 12.37, "wall_s": 49.58}
+{"tokens": 7192, "kind": "repeat", "prompt_tokens": 6923, "cached_tokens": 4096, "completion_tokens": 128, "ttft_s": 16.48, "decode_tps": 11.85, "wall_s": 27.2}
+{"tokens": 31768, "kind": "first", "prompt_tokens": 31560, "cached_tokens": 0, "completion_tokens": 128, "ttft_s": 185.2, "decode_tps": 10.88, "wall_s": 196.88}
+{"tokens": 31768, "kind": "repeat", "prompt_tokens": 31560, "cached_tokens": 28672, "completion_tokens": 128, "ttft_s": 16.89, "decode_tps": 12.24, "wall_s": 27.26}
+{"tokens": 64536, "kind": "first", "prompt_tokens": 64301, "cached_tokens": 0, "completion_tokens": 128, "ttft_s": 384.39, "decode_tps": 9.76, "wall_s": 397.41}
+{"tokens": 64536, "kind": "repeat", "prompt_tokens": 64301, "cached_tokens": 61440, "completion_tokens": 128, "ttft_s": 16.82, "decode_tps": 12.66, "wall_s": 26.85}
+{"tokens": 80920, "kind": "first", "prompt_tokens": 80776, "cached_tokens": 0, "completion_tokens": 128, "ttft_s": 486.91, "decode_tps": 9.23, "wall_s": 500.67}
+{"tokens": 80920, "kind": "repeat", "prompt_tokens": 80776, "cached_tokens": 0, "completion_tokens": 128, "ttft_s": 486.62, "decode_tps": 9.23, "wall_s": 500.38}
+{"tokens": 130072, "kind": "first", "prompt_tokens": 129786, "cached_tokens": 0, "completion_tokens": 128, "ttft_s": 800.12, "decode_tps": 7.77, "wall_s": 816.47}
+{"tokens": 130072, "kind": "repeat", "prompt_tokens": 129786, "cached_tokens": 126976, "completion_tokens": 128, "ttft_s": 16.61, "decode_tps": 12.38, "wall_s": 26.87}
