@@ -52,13 +52,18 @@ let
   report = lib.mapAttrs (_: h: failures h.config) hosts;
 in
 {
-  x86Checks.resource-hygiene =
-    { pkgs, ... }:
-    assert lib.assertMsg (lib.all (f: f == [ ]) (
-      lib.attrValues report
-    )) "resource-hygiene: a host lost its floor: ${builtins.toJSON report}";
-    assert lib.assertMsg (lib.all (
-      s: failures s == lib.attrNames (broken s)
-    ) seeds) "resource-hygiene: a seeded break was not caught: ${builtins.toJSON (map failures seeds)}";
-    pkgs.writeText "resource-hygiene" (builtins.toJSON report);
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        resource-hygiene =
+          assert lib.assertMsg (lib.all (f: f == [ ]) (
+            lib.attrValues report
+          )) "resource-hygiene: a host lost its floor: ${builtins.toJSON report}";
+          assert lib.assertMsg (lib.all (
+            s: failures s == lib.attrNames (broken s)
+          ) seeds) "resource-hygiene: a seeded break was not caught: ${builtins.toJSON (map failures seeds)}";
+          pkgs.writeText "resource-hygiene" (builtins.toJSON report);
+      };
+    };
 }
