@@ -34,7 +34,7 @@ def replace_once(text, old, new):
     return text.replace(old, new)
 
 
-base = Path(alloy_otlp_argv.config_path()).read_text()
+base = Path(probe['config']).read_text()
 assert base.count('otelcol.storage.file "native"') == 1, 'no durable queue block to cut at'
 config = base.split('otelcol.storage.file "native"')[0]
 config = replace_once(config, f"127.0.0.1:{probe['otlpPort']}", f'127.0.0.1:{receiver_port}')

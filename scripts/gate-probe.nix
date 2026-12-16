@@ -16,7 +16,6 @@ let
   hm = c: c.home-manager.users.lukas;
   failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
-  skills = flake.inputs.skills.outPath;
   claudeOf = c: {
     inherit (hm c) home-files;
     settings = (hm c).programs.claude-code.settings;
@@ -27,104 +26,7 @@ let
     services = builtins.attrNames (hm c).systemd.user.services;
   };
 
-  # every visible sam.* and homelab.* option leaf a host declares, submodule sub-options included (named by the
-  # parent's path, no attrsOf key: sam.fleet.hosts.address), with its description (null if none) and declaring files
-  optionLeaves =
-    options:
-    let
-      walk =
-        path: opts:
-        lib.concatLists (
-          lib.mapAttrsToList (
-            n: o:
-            if lib.isOption o && (o.visible or true) == false then
-              [ ]
-            else if lib.isOption o then
-              [
-                {
-                  name = lib.concatStringsSep "." (path ++ [ n ]);
-                  # a string, or a literalMD-style { text } from an older module
-                  description =
-                    let
-                      d = o.description or null;
-                    in
-                    if d == null || builtins.isString d then d else d.text or "";
-                  files = map toString o.declarations;
-                }
-              ]
-              ++ walk (path ++ [ n ]) (
-                lib.filterAttrs (k: _: !lib.hasPrefix "_" k) (o.type.getSubOptions (path ++ [ n ]))
-              )
-            else if builtins.isAttrs o then
-              walk (path ++ [ n ]) o
-            else
-              [ ]
-          ) opts
-        );
-    in
-    walk [ "sam" ] (options.sam or { }) ++ walk [ "homelab" ] (options.homelab or { });
-
   sections = {
-    # counts for the Platform health dashboard, recorded by nixos:qa (pkgs/platform-record/platform_record.py), not asserted on
-    coverage = lib.mapAttrs (_: h: {
-      assertions = builtins.length h.config.assertions;
-      checks = builtins.length h.config.system.checks;
-    }) hosts;
-    # scripts/test-readability.py. Seeded: leaves without a description or with filler (blank, TODO, own name)
-    option-docs = {
-      hosts = lib.mapAttrs (_: h: optionLeaves h.options) hosts;
-      seeded =
-        optionLeaves
-          (hosts.lenovo.extendModules {
-            modules = [
-              {
-                options = {
-                  sam = {
-                    seededUndescribed = lib.mkOption {
-                      type = lib.types.bool;
-                      default = false;
-                    };
-                    seededEmpty = lib.mkOption {
-                      type = lib.types.bool;
-                      default = false;
-                      description = " ";
-                    };
-                    seededTodo = lib.mkOption {
-                      type = lib.types.bool;
-                      default = false;
-                      description = "TODO";
-                    };
-                    seededOwnName = lib.mkOption {
-                      type = lib.types.bool;
-                      default = false;
-                      description = "seededOwnName";
-                    };
-                    seededHidden = lib.mkOption {
-                      type = lib.types.bool;
-                      default = false;
-                      visible = false;
-                    };
-                  };
-                  homelab.seededDescribed = lib.mkOption {
-                    type = lib.types.attrsOf (
-                      lib.types.submodule { options.port = lib.mkOption { type = lib.types.port; }; }
-                    );
-                    default = { };
-                    description = "Seeded: described itself, its submodule's port is not.";
-                  };
-                };
-              }
-            ];
-          }).options;
-    };
-    # ~/.claude.json activation
-    nvim-check = {
-      nvim = (hm lenovo).programs.neovim.finalPackage;
-      init = (hm lenovo).xdg.configFile."nvim/init.lua".text;
-      nix = (hm lenovo).xdg.configFile."nvim/nix.lua".text;
-    };
-    claude-settings = { inherit (claudeOf lenovo) home-files package; };
-
     daily-deploy =
       let
         unit = c: {
@@ -251,24 +153,6 @@ let
       };
     };
 
-    bulk-reader = import ./bulk-reader-probe.nix hosts // {
-      inherit skills;
-    };
-
-    harness-telemetry = import ./harness-telemetry-probe.nix hosts // {
-      inherit skills;
-    };
-
-    # acer's OTLP fragment as deployed, with its Alloy and run flags; Loki is black-pi's version from an x86 package
-    # set (lenovo's, the same nixpkgs)
-    alloy-otlp = {
-      alloy = lib.getExe acer.services.alloy.package;
-      inherit (acer.homelab.alloy) runFlags;
-      config = acer.homelab.alloy.files.otlp;
-      loki = "${hosts.lenovo.pkgs.grafana-loki}/bin/loki";
-      lokiUrl = acer.sam.fleet.listeners.loki.url;
-      inherit (acer.sam.fleet) otlpPort;
-    };
     # the work-hours power windows (modules/core/power-schedule.nix): the rendered units per host and the seeded failures
     power-schedule =
       let
