@@ -248,7 +248,20 @@ def dry_run() -> None:
     check(answer == "" and "pi -p" in out.getvalue(), "dry run prints the pi command instead of running it")
 
 
-for test in (parsing, queueing, rates, findings, scrubbing, prompting, draining, resolving, failing, argv, dry_run):
+def later_drain() -> None:
+    fake = Fake(ready=True, active=True, pi="FINDING: noise flap")
+    fake.failing = 1
+    d = drained(fake, [page("[WARNING] DiskFull", ident="later1")])
+    fake.failing = 1
+    drained(fake, [page("[WARNING] DiskFull", ident="later2")], NOW + 60, into=d)
+    check(fake.pi_calls == 1 and [p.name for p in (d / "queue").glob("*.json")] == ["later1.json"],
+          "a repeat page in a later drain, its kept post failing again: refused, no new Pi call")
+    drained(fake, [], NOW + 120, into=d)
+    check([p[0] for p in fake.posts] == ["Finding: DiskFull"] and not list((d / "queue").glob("*.json")),
+          "the kept post then lands once and the queue empties")
+
+
+for test in (parsing, queueing, rates, findings, scrubbing, prompting, draining, resolving, failing, argv, dry_run, later_drain):
     test()
 ROOT.cleanup()
 print(f"alert_finding: {counts['pass']} checks passed")
