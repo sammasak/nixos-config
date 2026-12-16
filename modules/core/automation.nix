@@ -46,7 +46,7 @@ in
   assertions = [
     {
       assertion = !config.system.autoUpgrade.enable;
-      message = "system.autoUpgrade must stay off: an unattended switch from main bypasses deploy-rs rollback and the health check; deploy with `just deploy HOST` (docs/records/k3s-to-nixos-native.md).";
+      message = "system.autoUpgrade must stay off: an unattended switch from main bypasses deploy-rs rollback and the health check; lenovo pushes each host with its deploy-<host>.service (modules/homelab/deploy-units.nix, `just deploy HOST`; docs/records/k3s-to-nixos-native.md).";
     }
   ];
 

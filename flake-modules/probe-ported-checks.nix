@@ -342,36 +342,6 @@ let
       };
       msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
     };
-    daily-deploy =
-      let
-        unit = c: {
-          enable = c.homelab.dailyDeploy.enable or null;
-          service =
-            if c.systemd.user.services ? daily-deploy then
-              let
-                u = c.systemd.user.services.daily-deploy;
-              in
-              {
-                inherit (u.serviceConfig) ExecStart Type TimeoutStartSec;
-                inherit (u) unitConfig;
-                config = u.environment.DAILY_DEPLOY_CONFIG;
-              }
-            else
-              null;
-          timer =
-            if c.systemd.user.timers ? daily-deploy then
-              { inherit (c.systemd.user.timers.daily-deploy) timerConfig wantedBy unitConfig; }
-            else
-              null;
-        };
-      in
-      {
-        lenovo = unit lenovo;
-        on = unit (extend "lenovo" [ ({ lib, ... }: { homelab.dailyDeploy.enable = lib.mkForce true; }) ]);
-        acer-swift = unit acer;
-        msi-ms7758 = unit msi;
-        failingLenovo = failing lenovo;
-      };
 
     power-roles = {
       hosts = lib.mapAttrs (
@@ -621,11 +591,6 @@ in
             }
           );
           tailscale-gro = run "tailscale-gro" [ ] sections.tailscale-gro;
-          daily-deploy = run "daily-deploy" [
-            pkgs.git
-            pkgs.bash
-            pkgs.coreutils
-          ] sections.daily-deploy;
           worker-permissions =
             pkgs.runCommand "worker-permissions"
               {
