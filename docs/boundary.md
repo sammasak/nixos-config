@@ -78,7 +78,7 @@ test.
 | 7 | shunt-metrics | `scripts/shunt-metrics.py` | `modules/homelab/shunt-metrics.nix` | 1147 | 12 | 3 | skills (existing; it reads that repo's hook log) |
 | 8 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/` | `modules/workers/default.nix`, `flake-modules/exec-pool-push-filter-check.nix` | 1288 | 5 | 5 | agent-runtime (new) |
 | 9 | llm-bench program | `pkgs/llm-bench/llm_bench.py`, `pkgs/llm-bench/fixtures/` | `flake-modules/llm-bench.nix`, `modules/homelab/monitoring/gpu-exporter.nix`, `modules/homelab/monitoring/prometheus.nix` | 1322 | 8 | 5 | llm-bench (new) |
-| 10 | scheduled-gate | `pkgs/scheduled-gate/` | `modules/homelab/scheduled-gate.nix`, `flake-modules/shipping-check.nix` | 494 | 9 | 7 | agent-runtime (new) |
+| 10 | scheduled-gate | deleted by #1514 step 19, slice 5: acer's flake-check.timer replaced it | none | 0 | 9 | 7 | none |
 | 11 | guest-records | `scripts/guest-records.py` | none | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
 | 12 | platform-record | `pkgs/platform-record/` | `modules/workers/core.nix`, `execution-pool.nix`, `coordinator-wakeup.nix`, `modules/homelab/loki.nix`, `devenv.nix`, `metrics/records.json` | 543 | 13 | 11 | agent-runtime (new) |
 | 13 | shipping-metrics | `scripts/shipping-metrics.py` | `modules/homelab/shipping-metrics.nix`, `flake-modules/shipping-check.nix` | 1347 | 21 | 16 | platform-metrics (new) |
@@ -182,7 +182,7 @@ reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #
 |---|---|---|---|--:|--:|--:|
 | exec-pool | `pkgs/exec-pool/` (74 files: the crate, `tests/*.rs`, 49 migrations), `exec-pool.nix`, `execution-pool-vm.nix`; as its module, `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-options.nix`, `exec-pool-ssh.nix` and the lane wrappers in `execution-pool.nix` | the `homelab.execPool.*` options in `exec-pool-options.nix` (17 top-level, 24 with the 3 nested under `slot` and the 4 under `light`), names kept | `exec-pool-db-check.nix` (acer's Postgres, firewall and sops wiring), `exec-pool.yaml` and its test, each host's option values | 21333 | 76 | 32 |
 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/`, `scripts/test-exec-pool-push-filter.py`, `flake-modules/exec-pool-push-filter-check.nix`, the `exec-pool-push-filter` unit now in `modules/workers/default.nix` | the socket and metrics paths | the Caddy egress matchers in `modules/workers/default.nix` | 1288 | 5 | 5 |
-| scheduled-gate | `pkgs/scheduled-gate/`, `scripts/test-scheduled-gate.py`, `modules/homelab/scheduled-gate.nix` | `enable` today; the repository URL it hard-codes becomes an option | acer's `homelab.scheduledGate.enable`, `flake-modules/shipping-check.nix`, the ScheduledGateRed and ScheduledGateOverdue rules | 494 | 9 | 7 |
+| scheduled-gate | deleted by #1514 step 19, slice 5 (`modules/homelab/flake-check.nix` gates main on acer) | none | none | 0 | 9 | 7 |
 | platform-record | `pkgs/platform-record/`, the writer half of `scripts/test-platform-records.py`, `scripts/fixtures/platform-record-parity.json` | none: a package its callers run | `metrics/records.json` and the schema half of the test (dashboard kinds against callers); `pool_merge_check.py` and `deferred-checks.py`, which run or read `platform_record.py` by path and take it from the input | 543 | 13 | 11 |
 | guest-records | `scripts/guest-records.py` (no unit runs it now) | none | none | 798 | 8 | 8 |
 
@@ -192,12 +192,12 @@ unit), and 72 of them also touched a consumer of any of the five (70 without `de
 `git diff --name-only <parent> <commit> -- <consumer paths>` per commit, over the paths in the shortlist rows.
 
 Hosts, from the toplevel closures: exec-pool on lenovo (its client), acer and msi; the push filter on acer and msi;
-scheduled-gate on acer; platform-record on lenovo, acer, msi and asus. black-pi
+platform-record on lenovo, acer, msi and asus. black-pi
 carries only the pool's alert rules, which stay.
 
 Eval assertions that stay: `exec-pool-db-check` as it is; one assertion per option set on acer and msi
-(`slots`, `queueListener`, `remoteRunners`); `scheduledGate.enable` on acer alone. Post-deploy: the generic unit
-check already covers `exec-pool-runner-*`, `exec-pool-push-filter` and `scheduled-gate.timer`.
+(`slots`, `queueListener`, `remoteRunners`). Post-deploy: the generic unit
+check already covers `exec-pool-runner-*` and `exec-pool-push-filter`.
 
 **What blocks it.** The pool lane waits behind two higher topics: goals.md gives slots to #295 first, then Paddock,
 then the agent runtime. Its open work changes exactly the files that would move. PR 997 (open, `pkgs/exec-pool/src/bin/exec-pool.rs`,
@@ -223,7 +223,7 @@ What the first movers are consumed by:
 |---|---|---|
 | heavy-lock (the program) | deleted (#1514 step 19, slice 4); `devenv.nix` takes the lane with `flock -w` | 0 of 6 |
 | the lock lanes (`work-locks.nix`) | nixos-config (`devenv.nix`'s `heavyLane`, the lane wrappers, exec-pool's runner, which reads `scheduled-gate.lock` to claim on fewer slots, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
-| scheduled-gate | 1, nixos-config, the repository it gates | 1: acer |
+| scheduled-gate | deleted (#1514 step 19, slice 5) | 0 of 6 |
 | platform-record | 1, nixos-config (`devenv.nix`, the workers, the lane wrappers, `coordinator-wakeup.nix`, two gate scripts). devenv-platform's pi-offload README uses it when it is on PATH. | 4: lenovo (the coordinator's delivery record), acer, msi and asus (the workers' records) |
 
 **Decision (coordinator, 30 Nov 2026): the home is a new agent-runtime repository.** The coordinator creates

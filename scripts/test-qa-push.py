@@ -1,5 +1,5 @@
-"""nixos:qa's step runner, seeded with two red steps: a manual run ends at the first, a scheduled one runs every step and
-ends red naming each; a step that reads a red probe is skipped, not red. The eval record (scripts/eval_record.py): the
+"""nixos:qa's step runner, seeded with two red steps: a run ends at the first; a red probe ends it too, and a 77 while
+the probe passed is red. The eval record (scripts/eval_record.py): the
 push eval and the flake check record a pass on a clean tree, the flake check reads it for its flake show (seeded:
 NIXOS_EVAL_RECORD=0, another nix, another tree, corrupt, dirty, failed)."""
 import json
@@ -40,15 +40,15 @@ tm = re.search(r'\n  timed = lib\.concatMapStringsSep "\\n" \(g: \'\'\n(.*?)\n  
 so = re.search(r"\n  stepOutcomes = \'\'\n(.*?)\n  \'\';\n", src, re.DOTALL)
 qm = re.search(r'\n  qa =\s+gate\s+"nixos-qa".*?\'\'\n(.*?)\n *\'\';\n', src, re.DOTALL)
 pb = re.search(r"\n( *\$\{lightHeld\}\n *probe_out\(\).*?\n *fi\n)", qm.group(1), re.DOTALL) if qm else None
-check(tm is not None and so is not None and pb is not None and "${stepOutcomes}" in qm.group(1) and qm.group(1).rstrip().endswith("steps_end"),
-      "timed, stepOutcomes and the probe step found in devenv.nix; nixos:qa defines the outcomes and ends with steps_end")
+check(tm is not None and so is not None and pb is not None and "${stepOutcomes}" in qm.group(1) and qm.group(1).rstrip().endswith("${timed tests}"),
+      "timed, stepOutcomes and the probe step found in devenv.nix; nixos:qa defines the outcomes and ends with its tests")
 qbody = qm.group(1) if qm else ""
 check("\nexec 1>&2\n" in textwrap.dedent(qbody) and qbody.find("exec 1>&2") < qbody.find("${stepOutcomes}"),
       "nixos:qa sends its steps' stdout to stderr before the first step: devenv tasks keeps a failed task's last 1000 "
-      "stdout lines only, so a red step's FAIL line further up never reached the scheduled gate's journal")
+      "stdout lines only, so a red step's FAIL line further up never reached the journal")
 sr = re.search(r'\n  stepRun = gate "nixos-step" \[ \] \'\'\n(.*?)\n  \'\';\n', src, re.DOTALL)
 check(sr is not None and "\nexec 1>&2\n" in textwrap.dedent(sr.group(1)) and sr.group(1).find("exec 1>&2") < sr.group(1).find("case "),
-      "nixos:step (the rerun ScheduledGateRed prints) sends the step's stdout to stderr too, before it runs the step")
+      "nixos:step (the rerun RetroDueStepFailsRepeat prints) sends the step's stdout to stderr too, before it runs the step")
 if tm and so and pb:
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
@@ -66,7 +66,7 @@ if tm and so and pb:
                       .replace("${lib.getExe probe}", str(t / "probe")).replace("${probe.name}", "nixos-gate-probe")
                       .replace("nix eval --json .#nixosConfigurations --apply builtins.attrNames", "echo []"))
         script = t / "runner.sh"
-        body = "#!/usr/bin/env bash\nset -euo pipefail\nmode=$1 sha=abc\n" + unnix(so.group(1)) + "\n" + probe_step + timed_steps + "steps_end\n"
+        body = "#!/usr/bin/env bash\nset -euo pipefail\nmode=$1 sha=abc\n" + unnix(so.group(1)) + "\n" + probe_step + timed_steps
         left = re.findall(r"\$\{(?!GATE_PROBE|NIXOS_QA|NIXOS_QA_MODE|WORK_LOCKS_HELD|cap|#red|red|PROBE_RC)[^}]*\}", body)
         check(left == [], f"the step runner has no Nix interpolation the test does not stub ({left})")
         script.write_text(body)
@@ -79,26 +79,19 @@ if tm and so and pb:
                        for line in recs.read_text().splitlines() if "gate-step" in line]
             return r.returncode, results, [x for x in (t / "ran").read_text().split() if x != "record"], r.stderr
 
-        rc, res, ran, err = runner("scheduled")
-        check(rc == 1 and res == [("nixos-gate-probe", "pass"), ("A", "pass"), ("B", "fail"), ("C", "pass"), ("D", "fail")]
-              and "2 red step(s): B D" in err,
-              f"seeded: a scheduled run with two red steps runs every step, records each, and ends red naming both ({rc}, {res}, {err.strip()})")
         rc, res, ran, err = runner("manual")
         check(rc == 1 and res == [("nixos-gate-probe", "pass"), ("A", "pass"), ("B", "fail")] and ran == ["probe", "A", "B"],
-              f"seeded: a manual run stops at its first red step ({rc}, {res}, {ran})")
-        rc, res, ran, err = runner("scheduled", PROBE_RC="1")
-        check(rc == 1 and res == [("nixos-gate-probe", "fail"), ("A", "pass"), ("B", "fail"), ("C", "skipped"), ("D", "fail")]
-              and "3 red step(s): nixos-gate-probe B D" in err and "C skipped: it reads the gate probe" in err,
-              f"seeded: a red probe in a scheduled run: the step reading it is skipped and said so, the rest run ({rc}, {res}, {err.strip()})")
+              f"seeded: a run stops at its first red step ({rc}, {res}, {ran})")
         rc, res, ran, err = runner("manual", PROBE_RC="1")
         check(rc == 1 and res == [("nixos-gate-probe", "fail")] and ran == ["probe"],
-              f"seeded: a red probe ends a manual run, recorded as such ({rc}, {res}, {ran})")
-        (t / "C").write_text(f"#!/usr/bin/env bash\necho C >> {t}/ran\nexit 77\n")
-        rc, res, ran, err = runner("scheduled")
-        check(rc == 1 and ("C", "fail") in res, f"a 77 while the probe passed is red, not skipped ({res})")
-        for n in ("B", "C", "D"):
+              f"seeded: a red probe ends the run, recorded as such ({rc}, {res}, {ran})")
+        for n in ("B", "D"):
             (t / n).write_text(f"#!/usr/bin/env bash\necho {n} >> {t}/ran\nexit 0\n")
-        rc, res, ran, err = runner("scheduled")
+        (t / "C").write_text(f"#!/usr/bin/env bash\necho C >> {t}/ran\nexit 77\n")
+        rc, res, ran, err = runner("manual")
+        check(rc == 1 and res[-1] == ("C", "fail") and ran[-1] == "C", f"a 77 while the probe passed is red, not skipped ({res})")
+        (t / "C").write_text(f"#!/usr/bin/env bash\necho C >> {t}/ran\nexit 0\n")
+        rc, res, ran, err = runner("manual")
         check(rc == 0 and all(r == "pass" for _, r in res) and len(res) == 5, f"every step green: the run passes ({rc}, {res})")
 
 # devenvFresh on its own, with the hashes Nix would bake in (builtFrom) and sha256sum on a throwaway tree
@@ -180,7 +173,7 @@ if sm:
             for n, text in pkgs.items()}
     want = {n: w for n, w in want.items() if w}
     six = {"nixos-textfile", "flake-check", "scorecard", "platform-record", "exec-pool-push-filter"}
-    check(six | {"scheduled-gate"} <= set(want), f"every package whose build runs ruff is found from its package.nix ({sorted(want)})")
+    check(six <= set(want), f"every package whose build runs ruff is found from its package.nix ({sorted(want)})")
     NIX_ARGS = ["build", "--no-link", "--print-out-paths", "--inputs-from", ".", "nixpkgs#ruff^out"]
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)

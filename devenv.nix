@@ -250,7 +250,7 @@ let
         }
         me=$(uname -n)
         # an output that fails to evaluate or dry-run fails the step without a build record: this one names it, or
-        # ScheduledGateRed and RetroDueStepFailsRepeat can name the step alone and rerun the whole gate
+        # RetroDueStepFailsRepeat can name the step alone and rerun the whole gate
         # an empty $cur records nothing: every guard and evaluation before the per-output loop names itself first
         cur=""
         failed_output() {
@@ -565,12 +565,11 @@ let
       '';
 
   # light_held CMD...: CMD under the light-work lane where there is one and no caller holds it (WORK_LOCKS_HELD),
-  # closed in CMD as flock -o would, within 900 s (the scheduled gate: no cap, never red on a slot's hold). light_wait
+  # closed in CMD as flock -o would, within 900 s. light_wait
   # and light_run: its wait (0 with no lock file, unknown under a caller's hold) and CMD's seconds, for a step's record.
   lightHeld = ''
     light_held() {
       local fd="" rc=0 t=$SECONDS cap=(-w 900)
-      [ "''${NIXOS_QA_MODE:-}" != scheduled ] || cap=()
       light_wait=0
       if [ -n "''${WORK_LOCKS_HELD:-}" ]; then
         light_wait=unknown
@@ -672,16 +671,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
       '';
 
-  scheduledGateTest =
-    gate "scheduled-gate-test"
-      (with pkgs; [
-        python3
-        git
-        coreutils
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-scheduled-gate.py
-      '';
   dailyDeployTest =
     gate "daily-deploy-test"
       (with pkgs; [
@@ -948,7 +937,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-prepush-one-ref.py
         ${pkgs.python3}/bin/python scripts/test-gate-steps.py
         ${pkgs.python3}/bin/python scripts/test-deferred-checks.py
-        ${pkgs.python3}/bin/python scripts/test-check-tuning.py
       '';
 
   timedRun = gate "nixos-timed" [ pkgs.git ] ''
@@ -1132,58 +1120,17 @@ let
     ${lib.getExe record} gate-step gate=nixos-qa step=${g.name} seconds=$((SECONDS - t)) result="$r" sha="$sha"
     step_done ${g.name} "$r"
   '');
-  # nixos:qa's step outcomes (scripts/test-qa-push.py runs them seeded). A manual run ends at its first red step; a
-  # scheduled one (mode) runs every step and is red at the end, naming each red one. Exit 77 from a step that read the
-  # probe while it was red (scripts/gate_probe.py) is skipped, not a red of its own for the probe's reason.
+  # nixos:qa's step outcomes (scripts/test-qa-push.py runs them seeded): a run ends at its first red step. Exit 77 from
+  # a step that read the probe while it was red (scripts/gate_probe.py) is skipped, not a red for the probe's reason.
   stepOutcomes = ''
-    red=()
     step_result() { if [ "$1" = 77 ] && [ "''${GATE_PROBE:-}" = red ]; then echo skipped; else echo fail; fi; }
     step_done() {
       case $2 in
         pass) ;;
         skipped) echo "nixos-qa: $1 skipped: it reads the gate probe, which is red in this run" >&2 ;;
-        *) [ "$mode" = scheduled ] || return 1; red+=("$1") ;;
+        *) return 1 ;;
       esac
     }
-    steps_end() {
-      [ ''${#red[@]} -gt 0 ] || return 0
-      echo "nixos-qa: ''${#red[@]} red step(s): ''${red[*]}" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
-      return 1
-    }
-  '';
-  # scheduled only, after every step: Check tuning's table (scripts/check-tuning.py, from Loki when LOKI_ADDR is set,
-  # else this host's record spool) to check-tuning.md beside NIXOS_QA_TIMES. A failed reading is one line and
-  # result=unread, not fail: the scheduled gate lists a step's fail as red, and the gate's result stays its steps'
-  checkTuningStep = ''
-    if [ "$mode" = scheduled ]; then
-      t=$SECONDS r=pass tuning_why=
-      tuning_src=()
-      [ -n "''${LOKI_ADDR:-}" ] || tuning_src=(--records "''${PLATFORM_RECORD_SPOOL:-}")
-      if [ -z "''${NIXOS_QA_TIMES:-}" ]; then
-        r=unread tuning_why="no NIXOS_QA_TIMES to write the table beside"
-      else
-        tuning=$(dirname "$NIXOS_QA_TIMES")/check-tuning.md
-        # one deadline over Loki's day-queries (up to 7 of 60 s each): the gate holds the heavy lock through them
-        tuning_rc=0 tuning_deadline=90
-        tuning_why=$(timeout -k 5 "$tuning_deadline" python3 scripts/check-tuning.py "''${tuning_src[@]}" 2>&1 >"$tuning.tmp") || tuning_rc=$?
-        if [ "$tuning_rc" = 124 ] || [ "$tuning_rc" = 137 ]; then
-          r=unread tuning_why="no table within $tuning_deadline s"
-        elif [ "$tuning_rc" != 0 ]; then
-          r=unread
-        elif ! tuning_why=$(mv -f "$tuning.tmp" "$tuning" 2>&1); then
-          r=unread
-        fi
-        rm -f "$tuning.tmp" || :
-      fi
-      if [ "$r" = pass ]; then
-        echo "nixos-qa: check-tuning table in $tuning"
-      else
-        echo "nixos-qa: check-tuning unread, the gate's result is its steps': $(tr '\n' ' ' <<<"''${tuning_why:-no reason given}")" \
-          | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
-      fi
-      echo "nixos-qa: check-tuning took $((SECONDS - t)) s" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}"
-      ${lib.getExe record} gate-step gate=nixos-qa step=check-tuning seconds=$((SECONDS - t)) result="$r" sha="$sha"
-    fi
   '';
   tests = [
     nvimCheck
@@ -1205,7 +1152,6 @@ let
     platformRecordsTest
     measurementTest
     scorecardTest
-    scheduledGateTest
     dailyDeployTest
     shippingMetricsTest
     navMetricsTest
@@ -1220,8 +1166,8 @@ let
     workersEvalTest
     alloyOtlpTest
   ];
-  # one nixos:qa step by the name its gate-step record gives (NIXOS_STEP), the rerun ScheduledGateRed and
-  # RetroDueStepFailsRepeat name: about twenty steps have no task of their own, and the rest not always step's name
+  # one nixos:qa step by the name its gate-step record gives (NIXOS_STEP), the rerun
+  # RetroDueStepFailsRepeat names: about twenty steps have no task of their own, and the rest not always step's name
   qaSteps =
     lints
     ++ [
@@ -1294,15 +1240,14 @@ let
         NIXOS_QA_HEAD=$(git rev-parse HEAD 2>/dev/null || echo none)
         # a record with a kind or field metrics/records.json does not list fails the gate, not just the dashboard
         export NIXOS_QA_HEAD PLATFORM_RECORD_STRICT=1
-        # scheduled: modules/homelab/scheduled-gate.nix, on a worktree it just added at origin/main
+        # manual: the scheduled gate is flake-check.timer (modules/homelab/flake-check.nix), which runs no nixos:qa
         mode=manual
-        [ "''${NIXOS_QA_MODE:-}" != scheduled ] || mode=scheduled
         # devenv tasks prints a failed task's stdout as its last 1000 lines only, its stderr whole as it comes
         exec 1>&2
         # a manual run's green counts for the pre-push hook when the checkout was clean throughout (scripts/qa-green.sh)
         began=
         [ "$mode" != manual ] || began=$(${lib.getExe qaGreen} begin 2>/dev/null) || began=
-        # whether head= names what was checked: the scheduled gate's worktree is clean; a manual run may be dirty
+        # whether head= names what was checked: a manual run may be dirty
         checkout=clean
         [ "$mode" != manual ] || checkout=''${began##* }
         checkout=''${checkout:-unknown}
@@ -1351,7 +1296,7 @@ let
         echo "nixos-qa: ${probe.name} took $light_run s, after $light_wait s waiting for light-work.lock" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}"
         ${lib.getExe record} gate-step gate=nixos-qa step=${probe.name} seconds="$light_run" wait_seconds="$light_wait" result=$r sha="$sha"
         step_done ${probe.name} "$r"
-        # a scheduled run goes on without it: each test that reads it is skipped (step_result)
+        # a red probe ended the run at step_done above; a step that reads it exits 77 when red (step_result)
         [ "$r" = pass ] || GATE_PROBE=red
         export GATE_PROBE
         if [ "$r" = pass ]; then
@@ -1415,8 +1360,6 @@ let
           ${timed sideBySide}
         fi
         ${timed tests}
-        ${checkTuningStep}
-        steps_end
       '';
 
   # Checks the PUSHED commit in a throwaway worktree, so neither unstaged edits nor a different checked-out branch can
@@ -1595,8 +1538,6 @@ in
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
       task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
-    "nixos:scheduled-gate-test" =
-      task "The scheduled full gate on a throwaway origin, devenv stubbed: nixos:qa once per new main head, mode=scheduled, in a clean worktree at it; a red run names its first failed step and the last green head (unrecorded with no record) and lists every failed step; a run killed mid-gate records nothing; the textfile is what --list names" scheduledGateTest;
     "nixos:daily-deploy-test" =
       task "lenovo's daily gated deploy against a throwaway origin, ssh, nix and just stubbed: the head the scheduled gate last passed on, in order, stopping at the first failure, rollback or failed check; down, current and late hosts skipped; then its unit, timer and off switch from the gate probe" dailyDeployTest;
     "nixos:platform-records-test" =

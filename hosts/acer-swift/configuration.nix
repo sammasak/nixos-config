@@ -30,7 +30,6 @@ in
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/monitoring/alloy-otlp.nix
     ../../modules/homelab/journal-collector.nix
-    ../../modules/homelab/scheduled-gate.nix
     ../../modules/homelab/flake-check.nix
   ];
 
@@ -39,7 +38,6 @@ in
     alloyOtlp.enable = true;
     shuntMetrics.enable = true;
     # the always-on heavy host: msi and asus are off at night
-    scheduledGate.enable = false;
     flakeCheck.enable = true;
     llmGateway.asus.enable = true;
     llmGateway.piLane.enable = true;
