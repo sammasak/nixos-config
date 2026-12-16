@@ -8,6 +8,8 @@ let
     "nixosConfigurations"
     "overlays"
     "packages"
+    "seventhFlake"
+    "seventhUnpinned"
     "templates"
   ];
   empty = v: builtins.isAttrs v && (v == { } || lib.all (x: x == { }) (lib.attrValues v));
