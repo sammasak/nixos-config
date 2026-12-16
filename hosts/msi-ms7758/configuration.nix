@@ -34,6 +34,7 @@
   services.devEnvironments = {
     prefix = "msi";
     pool.memory = "6G";
+    hostEgress = [ "anthropic" ];
   };
 
   sam = {

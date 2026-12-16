@@ -110,6 +110,7 @@ in
   services.devEnvironments = {
     prefix = "asus";
     pool.memory = if config.homelab.paddock.enable then "4G" else "20G";
+    hostEgress = [ "anthropic" ];
     # Agent work goes to acer and msi first: this host carries Paddock and the heavier loads.
   };
 
