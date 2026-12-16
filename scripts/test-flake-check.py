@@ -114,7 +114,7 @@ def main():
 
         sf.unlink()
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--devenv-task", "nixos:foo-test",
-                              "--unit-cap", "check-alpha=10G")
+                              "--unit-cap", "check-alpha=10G", "--unit-cap", "check-x=9G")
         want = ["check-prepare", "check-list-checks", "check-list-hosts", "check-alpha", "check-beta",
                 "check-toplevel-pc", "check-toplevel-pi", "check-devenv-foo-test"]
         check(rc == 0 and units(log) == want, f"green run: one unit per check, host and devenv task, in order ({rc}, {units(log)}, {err[-300:]!r})")
@@ -125,6 +125,8 @@ def main():
         caps = {u: [a for a in e if a.startswith("MemoryMax=")] for u, e in zip(units(log), runs)}
         check(caps.pop("check-alpha") == ["MemoryMax=10G"] and all(c == ["MemoryMax=7G"] for c in caps.values()),
               f"a --unit-cap unit runs under its own MemoryMax, every other under 7G ({caps})")
+        check("flake-check: --unit-cap for unknown unit check-x ignored" in err and "check-x" not in units(log),
+              f"a --unit-cap for a unit the run never creates is named on stderr and ignored ({err[-300:]!r})")
         removes = [e for e in log if e[:3] == ["git", "worktree", "remove"]]
         check(not removes and ["git", "worktree", "prune"] in log,
               f"no worktree yet: prepare prunes and removes nothing, so git prints no fatal line ({removes})")
@@ -143,6 +145,10 @@ def main():
               f"green run: one gate-step record per check, host and devenv task ({steps})")
         check(len(gates) == 1 and gates[0]["mode"] == "scheduled" and gates[0]["result"] == "pass" and gates[0]["head"] == HEAD,
               f"green run: one gate record, mode=scheduled ({gates})")
+
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--unit-cap", "check-alpha")
+        check(rc == 2 and "want UNIT=SIZE" in err and "Traceback" not in err and not units(log),
+              f"a --unit-cap without =SIZE is argparse's error, before any unit ({rc}, {err[-300:]!r})")
 
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_HEAD=OTHER, FAKE_FAIL="alpha")
         st = json.loads(sf.read_text())

@@ -97,6 +97,13 @@ def due(st: State, head: str) -> bool:
     return head != st.head or (st.result == "fail" and not st.retried)
 
 
+def unit_cap(value: str) -> tuple[str, str]:
+    name, eq, size = value.partition("=")
+    if not (name and eq and re.fullmatch(r"[0-9]+[KMG]", size)):
+        raise argparse.ArgumentTypeError(f"want UNIT=SIZE such as check-x=10G, not {value!r}")
+    return name, size
+
+
 def unit_name(kind: str, name: str) -> str:
     return f"check-{kind}{UNIT_CHARS.sub('_', name)}"
 
@@ -152,6 +159,8 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
                        [str(me), "host", "--tree", str(tree), "--host", h, "--system", system]) for h in hosts or []]
         units += [Unit(unit_name("devenv-", t.removeprefix("nixos:")), t, "",
                        ["devenv", "tasks", "run", t]) for t in tasks]
+        for name in sorted(set(caps) - {u.name for u in units}):
+            say(f"--unit-cap for unknown unit {name} ignored")
     for unit in units:
         unit.cap = caps.get(unit.name, unit.cap)
         t = time.monotonic()
@@ -216,7 +225,7 @@ def main(argv: list[str]) -> int:
             s.add_argument("--user", required=True)
             s.add_argument("--system", default="x86_64-linux")
             s.add_argument("--devenv-task", action="append", default=[])
-            s.add_argument("--unit-cap", action="append", default=[])
+            s.add_argument("--unit-cap", action="append", default=[], type=unit_cap)
         if cmd == "prepare":
             s.add_argument("--head", required=True)
     h = sub.add_parser("host")
@@ -227,7 +236,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "due":
         return 0 if due(load(a.state / "state.json"), main_head(a.repo)) else 1
     if a.cmd == "run":
-        return run(a.repo, a.state, a.user, a.system, a.devenv_task, dict(c.split("=", 1) for c in a.unit_cap))
+        return run(a.repo, a.state, a.user, a.system, a.devenv_task, dict(a.unit_cap))
     if a.cmd == "prepare":
         return prepare(a.repo, a.state, a.head)
     return host(a.tree, a.host, a.system)
