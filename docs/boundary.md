@@ -93,7 +93,9 @@ the lane wrappers in `execution-pool.nix`.
 
 ## Borderline units, kept in class 3
 
-- `modules/programs/cli/herdr/agent-launcher.sh`, 157 lines.
+- `modules/programs/cli/herdr/agent-launcher.sh`, 144 lines. #1514 step 22 is complete with a held remainder: the
+  bypass restore and the `--settings` flag file for bypass starts on lenovo, msi and asus stay (decision 4: lenovo's
+  settings are the owner's choice), and the auto-attach stays as launcher code (decision 5).
 - The rf-lab tools, 476 embedded lines across five modules under `modules/rf-lab/`, each program under 150 lines.
 
 ## Totals at the read time
