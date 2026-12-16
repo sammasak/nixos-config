@@ -1,6 +1,6 @@
 """pkgs/flake-check on fake systemd-run, nix, git, devenv and platform-record, without Nix or systemd: ExecCondition's
 skip and retry decisions; one capped unit per check, host and devenv task, serial, each in heavy.slice under MemoryMax=7G
-and no swap, as the owner; exit 0 on a failed unit with every unit still run, the red in state.json in pkgs/daily-deploy's
+or its --unit-cap and no swap, as the owner; the worktree removed only when it exists; exit 0 on a failed unit with every unit still run, the red in state.json in pkgs/daily-deploy's
 schema and the gate-step and gate records (mode=scheduled); a failed git ls-remote skips with a line on stderr; the
 module stops the check units with the service.
 Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE"""
@@ -113,14 +113,23 @@ def main():
               f"due: a failed git ls-remote skips and says so on stderr, the journal ({rc}, {err[-300:]!r})")
 
         sf.unlink()
-        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--devenv-task", "nixos:foo-test")
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--devenv-task", "nixos:foo-test",
+                              "--unit-cap", "check-alpha=10G", "--unit-cap", "check-x=9G")
         want = ["check-prepare", "check-list-checks", "check-list-hosts", "check-alpha", "check-beta",
                 "check-toplevel-pc", "check-toplevel-pi", "check-devenv-foo-test"]
         check(rc == 0 and units(log) == want, f"green run: one unit per check, host and devenv task, in order ({rc}, {units(log)}, {err[-300:]!r})")
         runs = [e for e in log if e[0] == "systemd-run"]
-        shape = ["--wait", "--collect", "--pipe", "-q", "--slice=heavy.slice", "MemoryMax=7G", "MemorySwapMax=0", "User=owner"]
+        shape = ["--wait", "--collect", "--pipe", "-q", "--slice=heavy.slice", "MemorySwapMax=0", "User=owner"]
         check(runs and all(all(s in e for s in shape) for e in runs),
-              f"every unit is --wait --collect --pipe -q in heavy.slice, MemoryMax=7G, MemorySwapMax=0, as the owner ({[e for e in runs if not all(s in e for s in shape)][:1]})")
+              f"every unit is --wait --collect --pipe -q in heavy.slice, MemorySwapMax=0, as the owner ({[e for e in runs if not all(s in e for s in shape)][:1]})")
+        caps = {u: [a for a in e if a.startswith("MemoryMax=")] for u, e in zip(units(log), runs)}
+        check(caps.pop("check-alpha") == ["MemoryMax=10G"] and all(c == ["MemoryMax=7G"] for c in caps.values()),
+              f"a --unit-cap unit runs under its own MemoryMax, every other under 7G ({caps})")
+        check("flake-check: --unit-cap for unknown unit check-x ignored" in err and "check-x" not in units(log),
+              f"a --unit-cap for a unit the run never creates is named on stderr and ignored ({err[-300:]!r})")
+        removes = [e for e in log if e[:3] == ["git", "worktree", "remove"]]
+        check(not removes and ["git", "worktree", "prune"] in log,
+              f"no worktree yet: prepare prunes and removes nothing, so git prints no fatal line ({removes})")
         check(not any(e[0] == "overlap" for e in log), "units run one at a time, never two at once")
         nix = [e[1:] for e in log if e[0] == "nix"]
         check(any(a[0] == "build" and a[-1].endswith("nixosConfigurations.pc.config.system.build.toplevel") for a in nix)
@@ -137,6 +146,10 @@ def main():
         check(len(gates) == 1 and gates[0]["mode"] == "scheduled" and gates[0]["result"] == "pass" and gates[0]["head"] == HEAD,
               f"green run: one gate record, mode=scheduled ({gates})")
 
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--unit-cap", "check-alpha")
+        check(rc == 2 and "want UNIT=SIZE" in err and "Traceback" not in err and not units(log),
+              f"a --unit-cap without =SIZE is argparse's error, before any unit ({rc}, {err[-300:]!r})")
+
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_HEAD=OTHER, FAKE_FAIL="alpha")
         st = json.loads(sf.read_text())
         check(rc == 0 and units(log)[-1] == "check-toplevel-pi" and "check-beta" in units(log),
@@ -145,6 +158,8 @@ def main():
               and st["failed"] == ["nixos-flake-check\talpha"] and st["green"] == HEAD and not st["retried"],
               f"a failed unit: state names its step and check, keeps the last green ({st})")
         check([g["result"] for g in records(log, "gate")] == ["fail"], "a failed unit: the gate record says fail")
+        check(["git", "worktree", "remove", "--force", str(state / "tree")] in log,
+              "a worktree from the last run: prepare removes it before adding main's")
 
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_HEAD=OTHER, FAKE_FAIL="alpha")
         check(rc == 0 and units(log) and json.loads(sf.read_text())["retried"], "a red head runs once more, marked retried")
@@ -152,6 +167,8 @@ def main():
         check(rc == 0 and not units(log), f"a red head already retried runs nothing ({rc}, {units(log)})")
     check("ExecStopPost = \"-${config.systemd.package}/bin/systemctl stop 'check-*.service'\";" in module,
           "a stopped or timed-out flake-check.service stops its check units (ExecStopPost; PartOf misses a start timeout)")
+    check('"--unit-cap"' in module and 'unitCaps.check-rf-lab-boundary = lib.mkDefault "10G";' in module and "gib cap < gib cfg.sliceMax" in module,
+          "the module passes unitCaps as --unit-cap, rf-lab-boundary at 10G, each held below sliceMax")
     finish()
 
 
