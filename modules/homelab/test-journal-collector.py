@@ -1,11 +1,15 @@
 """The host's rendered journal fragment of Alloy (modules/homelab/journal-collector.nix): it reads journald and no
-other source, references no secret, and its drop stages never ship Authentik's, user units' or login sessions' lines
-or a line naming ak's command. A seeded host's facts (flake-modules/seeded-checks.nix) must show exactly the breaks planted. The facts come from the
-module as a JSON file."""
+other source, references no secret, its drop stages never ship Authentik's, user units' or login sessions' lines or a
+line naming ak's command, and they are wired in: the source forwards through them, they forward to the writer, and
+the unit label is set from __journal__systemd_unit first. On the real fragment each of the review's planted breaks
+must be caught under its own label; a seeded host's facts (flake-modules/seeded-checks.nix) must show exactly the
+breaks planted. The facts come from the module as a JSON file."""
 
 import json
+import os
 import re
 import sys
+import tempfile
 from typing import Any
 
 OWNER = "modules/homelab/test-journal-collector.py"
@@ -27,24 +31,49 @@ def check(ok: bool, what: str) -> None:
     failed += not ok
 
 
+def components(conf: str) -> dict[tuple[str, str], str]:
+    """{(kind, label): body} for each top-level component of a normalised config."""
+    heads = list(re.finditer(r'(?:^| )([a-z_]+(?:\.[a-z_]+)+) "([^"]*)" \{', conf))
+    return {(m[1], m[2]): conf[m.end():(heads[i + 1].start() if i + 1 < len(heads) else len(conf))]
+            for i, m in enumerate(heads)}
+
+
 def problems(path: str) -> set[str]:
     with open(path) as f:
         raw = f.read()
     conf = re.sub(r"\s*=\s*", " = ", re.sub(r"\s+", " ", raw))
     found = set()
-    kinds = re.findall(r'(?:^| )([a-z_]+(?:\.[a-z_]+)+) "[^"]*" \{', conf)
+    comps = components(conf)
+    kinds = [k for k, _ in comps]
     if not set(kinds) <= KINDS or kinds.count("loki.source.journal") != 1:
         found.add("source")
     if SECRET.search(raw):
         found.add("secret")
-    private = re.search(r'stage\.match \{ selector = "\{unit = ~\\"([^"\\]+)\\"\}" action = "drop"', conf)
+    source = next((b for (k, _), b in comps.items() if k == "loki.source.journal"), "")
+    to = re.search(r"forward_to = \[loki\.process\.([a-z_]+)\.receiver\]", source)
+    rules = re.search(r"relabel_rules = loki\.relabel\.([a-z_]+)\.rules", source)
+    process = comps.get(("loki.process", to[1]), "") if to else ""
+    relabel = comps.get(("loki.relabel", rules[1]), "") if rules else ""
+    first = re.search(r'rule \{ source_labels = \[([^]]*)\] target_label = "([^"]*)"', relabel)
+    if (not process or re.search(r"forward_to = \[loki\.write\.[a-z_]+\.receiver\]", process) is None
+            or not first or first.groups() != ('"__journal__systemd_unit"', "unit")):
+        found.add("pipeline")
+    private = re.search(r'stage\.match \{ selector = "\{unit = ~\\"([^"\\]+)\\"\}" action = "drop"', process)
     rx = private[1] if private else "(?!)"
     if {u: re.fullmatch(rx, u) is not None for u in PRIVATE} != PRIVATE:
         found.add("private")
-    ak = re.search(r'stage\.match \{ selector = "\{job = \\"host-journal\\"\} \|~ \\"([^"\\]+)\\"" action = "drop"', conf)
+    ak = re.search(r'stage\.match \{ selector = "\{job = \\"host-journal\\"\} \|~ \\"([^"\\]+)\\"" action = "drop"',
+                   process)
     if {line: bool(ak and re.search(ak[1], line)) for line in AK} != AK:
         found.add("private")
     return found
+
+
+SEEDS = [
+    ("source-straight-to-writer", "forward_to    = [loki.process.drop.receiver]", "forward_to    = [loki.write.loki.receiver]",
+     "pipeline"),
+    ("unit-label-retargeted", 'target_label  = "unit"', 'target_label  = "systemd_unit"', "pipeline"),
+]
 
 
 def main(path: str) -> int:
@@ -54,6 +83,18 @@ def main(path: str) -> int:
     planted = set(P["planted"])
     check(got == planted, ("seeded, each planted break caught: " if planted else "") + f"{P['hostName']}'s journal fragment reads journald alone, references no secret, drops Authentik's, user units' and ak's lines"
           + f" (found {sorted(got)}, planted {sorted(planted)})")
+    if not planted:
+        with open(P["fragment"]) as f:
+            text = f.read()
+        for name, old, new, label in SEEDS:
+            check(text.count(old) >= 1, f"seed {name}: {old!r} is in the fragment")
+            with tempfile.NamedTemporaryFile("w", suffix=".alloy", delete=False) as f:
+                f.write(text.replace(old, new, 1))
+            try:
+                got = problems(f.name)
+            finally:
+                os.unlink(f.name)
+            check(label in got, f"seed {name} on the real fragment: caught as {label} (found {sorted(got)})")
     return 1 if failed else 0
 
 if __name__ == "__main__":

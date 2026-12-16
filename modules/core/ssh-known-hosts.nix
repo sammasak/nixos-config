@@ -50,6 +50,7 @@ let
   pinned = lib.attrNames (removeAttrs config.programs.ssh.knownHosts [ "github" ]);
   facts = {
     inherit (config.networking) hostName;
+    ssh = lib.getExe' pkgs.openssh "ssh";
     own = lib.findFirst (d: d == config.networking.hostName) null nodes;
     pins = lib.genAttrs nodes (dir: {
       names = lib.splitString "," (lib.elemAt (pin dir) 0) ++ addresses dir;
