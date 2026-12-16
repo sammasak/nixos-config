@@ -98,7 +98,7 @@ in
     systemd.services = lib.mapAttrs' (
       h: _:
       lib.nameValuePair "deploy-${h}" {
-        description = "Deploy origin/main to ${h}";
+        description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
         path = [
           config.nix.package
           pkgs.git
