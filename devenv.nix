@@ -516,7 +516,7 @@ let
         done
         jq -s 'reduce .[] as $o ({}; . * $o)' "$dir"/out/*.json
       '';
-  # the push's one evaluation: the flake check's flake show, import-from-derivation off, so an output that needs IFD fails
+  # the push's one evaluation: the flake show, import-from-derivation off, so an output that needs IFD fails
   # the push (the light lane, per process, as eval-only). flakeShow runs its checks 8 to a nix process under a 3G heap cap,
   # a batch over it one check per process, 3.65 GiB at most measured on 2 Dec. No check's derivation is evaluated,
   # and nothing is built: a check failing only when built waits for the scheduled full gate (or `just check-commit`).
@@ -708,7 +708,7 @@ let
               | { read -r assertions checks; ${lib.getExe record} coverage node="$node" assertions="$assertions" system_checks="$checks"; }
           done
         fi
-        # The flake check and the four slowest tests side by side where measured safe, each into its own log,
+        # The slowest tests side by side where measured safe, each into its own log,
         # printed whole and recorded per step after all ended (#502); in this order, one after the other, elsewhere
         side_by_side() {
           local dir n e r secs bad=() order=()
@@ -918,7 +918,7 @@ in
     "nixos:night-quiet-test" =
       task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule-hosts and power-schedule-seeds-N)" nightQuietTest;
     "nixos:qa-push-test" =
-      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); the flake check's deferral is recorded owner:check per head" qaPushTest;
+      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); the push eval shows the checks 8 to a nix process under the light lane and a 3G heap cap, retrying a batch out of memory one check per process" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
     "nixos:alloy-otlp-test" =
