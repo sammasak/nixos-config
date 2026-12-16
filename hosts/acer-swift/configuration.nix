@@ -81,6 +81,7 @@ in
           max = "6G";
           swapMax = "1536M";
         };
+        "heavy.slice".high = "10G";
       };
       expendable = {
         "environments.slice" = "the guests: a guest's work is redone, a host service's outage is not";
@@ -147,6 +148,7 @@ in
   # Defence in depth for what the retry loop cannot reach: NetworkManager
   # wedged, driver stuck, associated but carrying no traffic.
   systemd = lib.mkMerge [
+    { slices.environments.sliceConfig.MemoryHigh = "6G"; }
     {
       tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
       services = {

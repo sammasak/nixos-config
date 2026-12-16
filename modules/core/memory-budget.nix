@@ -112,7 +112,7 @@ in
       example = {
         "environments.slice" = "the workers' slots, running only while the owner is away";
       };
-      description = "Slices left out of the sum, by name, each with the reason it may take the room the other caps count on: every service in one runs at an OOMScoreAdjust above 0, so when the host runs out the kernel kills there first, and the floors still hold.";
+      description = "Slices left out of the sum, by name, each with the reason it may take the room the other caps count on: every service in one runs at an OOMScoreAdjust above 0, so when the host runs out the kernel kills there first, and the floors still hold. Together they may exceed what the caps leave, so each is ManagedOOMMemoryPressure=kill: systemd-oomd kills inside it once its memory pressure holds above oomd's limit, before the host thrashes into the kernel's global OOM.";
     };
     floors = mkOption {
       type = types.attrsOf size;
@@ -125,6 +125,7 @@ in
     systemd = lib.mkMerge (
       lib.mapAttrsToList unit capped
       ++ lib.mapAttrsToList (n: f: unit n { MemoryMin = f; }) cfg.floors
+      ++ lib.mapAttrsToList (n: _: unit n { ManagedOOMMemoryPressure = "kill"; }) cfg.expendable
       ++ lib.optional (cfg.floors != { }) { slices.system.sliceConfig.MemoryMin = mib floors; }
     );
 
@@ -138,6 +139,10 @@ in
       {
         assertion = unexpendable == [ ];
         message = "sam.memory on ${config.networking.hostName}: ${toString unexpendable} runs in an expendable slice at an OOMScoreAdjust of 0 or less; set one above 0, so the kernel kills there first.";
+      }
+      {
+        assertion = cfg.expendable == { } || config.systemd.oomd.enable;
+        message = "sam.memory on ${config.networking.hostName}: ${toString (lib.attrNames cfg.expendable)} rely on systemd-oomd to be killed under pressure before the host thrashes; enable systemd.oomd.";
       }
       {
         assertion = unsized == [ ];
