@@ -6,9 +6,6 @@ let
 in
 {
   sam = {
-    # Delivers nix_access_token, and claude_oauth_token when the host has devTools or a claude worker.
-    hostSecrets.enable = true;
-
     # What an environment builds here, the other hosts download (modules/core/store-cache.nix).
     storeCache.enable = true;
 

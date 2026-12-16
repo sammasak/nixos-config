@@ -117,7 +117,6 @@ let
     black-pi = {
       address = "192.168.10.137";
       storeCacheCaller = true;
-      prebuilt = true;
       extraAddresses = [ "192.168.10.136" ];
     };
   };
@@ -193,7 +192,7 @@ in
                         };
                         interface = mkOption {
                           type = types.str;
-                          description = "The NIC whose Wake-on-LAN unit the host needs (wol-<interface>).";
+                          description = "The NIC the host arms for Wake-on-LAN (upstream's wakeOnLan, as 40-<interface>.link).";
                         };
                         wake = mkOption {
                           type = types.str;
@@ -238,17 +237,12 @@ in
                 storeCacheKey = mkOption {
                   type = types.nullOr (types.strMatching "[A-Za-z0-9.-]+-store-1:[A-Za-z0-9+/]{43}=");
                   default = null;
-                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0085-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
+                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to no host when it sleeps (docs/adr/0085-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
                 };
                 storeCacheCaller = mkOption {
                   type = types.bool;
                   default = false;
                   description = "The host substitutes from the awake store caches and trusts their keys without serving one (modules/core/store-cache.nix); the awake caches admit it on their store-cache listeners (docs/adr/0085-store-cache-callers.md). A host with a storeCacheKey is a caller already.";
-                };
-                prebuilt = mkOption {
-                  type = types.bool;
-                  default = false;
-                  description = "The daily deploy runs `just prebuild` for the host first: aarch64Builder builds its deploy closure and store-upload hands it to storeUploadReceiver, whose cache it substitutes from (modules/homelab/daily-deploy.nix). The host must be aarch64-linux and a storeCacheCaller (asserted in modules/core/store-upload.nix).";
                 };
                 sunshine = mkOption {
                   type = types.nullOr types.port;
@@ -327,14 +321,6 @@ in
         deployer = mkOption {
           type = hostName fleet.config;
           description = "networking.hostName of the host whose user key deploys every host.";
-        };
-        storeUploadReceiver = mkOption {
-          type = hostName fleet.config;
-          description = "networking.hostName of the host that takes the sleeping store caches' builds (modules/core/store-upload.nix): it pulls them from their caches, so it is a sleeping cache's one caller. It serves a store cache itself and does not sleep.";
-        };
-        aarch64Builder = mkOption {
-          type = hostName fleet.config;
-          description = "networking.hostName of the host that builds the prebuilt hosts' aarch64 closures under binfmt emulation (`just prebuild`); it must emulate aarch64-linux and hand its builds to storeUploadReceiver (asserted in modules/core/store-upload.nix).";
         };
         builder = mkOption {
           type = hostName fleet.config;
@@ -429,7 +415,7 @@ in
               port = 5000;
               from =
                 if v.sleeps then
-                  [ fleet.config.storeUploadReceiver ]
+                  [ ]
                 else
                   lib.remove h (
                     lib.unique (
@@ -481,7 +467,6 @@ in
       doubled = map (e: "${e.name} on ${e.socket}") (
         lib.filter (e: lib.count (o: o.socket == e.socket) endpoints > 1) endpoints
       );
-      receiver = config.sam.fleet.hosts.${config.sam.fleet.storeUploadReceiver};
       both = lib.attrNames (
         lib.filterAttrs (_: h: h.storeCacheCaller && h.storeCacheKey != null) config.sam.fleet.hosts
       );
@@ -522,10 +507,6 @@ in
         assertion = both == [ ];
         message = "sam.fleet: ${lib.concatStringsSep ", " both} set storeCacheCaller and storeCacheKey; a host with a storeCacheKey is a caller already, so drop storeCacheCaller.";
       }
-      {
-        assertion = receiver.storeCacheKey != null && !receiver.sleeps;
-        message = "sam.fleet.storeUploadReceiver ${config.sam.fleet.storeUploadReceiver} takes the sleeping caches' builds into its own store cache, so it needs a storeCacheKey and must not sleep.";
-      }
     ];
 
   config.sam.fleet = {
@@ -548,8 +529,6 @@ in
     gateway = "192.168.10.1";
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
-    storeUploadReceiver = "acer-swift";
-    aarch64Builder = "msi-ms7758";
     builder = "msi-ms7758";
     inherit ntfy;
     listeners = {
