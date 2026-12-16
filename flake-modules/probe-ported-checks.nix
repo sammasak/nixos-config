@@ -8,6 +8,17 @@ let
   hosts = config.flake.nixosConfigurations;
   lenovo = hosts.lenovo.config;
   acer = hosts.acer-swift.config;
+  msi = hosts.msi-ms7758.config;
+  hm = c: c.home-manager.users.lukas;
+  claudeOf = c: {
+    inherit (hm c) home-files;
+    settings = (hm c).programs.claude-code.settings;
+    fish = (hm c).programs.fish.functions;
+    package = (hm c).programs.claude-code.package;
+    finalPackage = (hm c).programs.claude-code.finalPackage;
+    activation = (hm c).home.activation.acceptClaudeStartupDialogs.data or null;
+    services = builtins.attrNames (hm c).systemd.user.services;
+  };
   failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
   sections = {
@@ -123,14 +134,461 @@ let
           ]
         );
       };
+    known-hosts = {
+      pinned = {
+        lenovo = lenovo.programs.ssh.knownHosts;
+        acer-swift = acer.programs.ssh.knownHosts;
+      };
+      knownHostsFile = lenovo.environment.etc."ssh/ssh_known_hosts".text;
+      sshConfig = lib.mapAttrs (_: c: c.environment.etc."ssh/ssh_config".text) {
+        inherit lenovo;
+        acer-swift = acer;
+      };
+      sshOpts = lib.mapAttrs (_: n: n.sshOpts) (
+        lib.getAttrs [ "lenovo" "acer-swift" "black-pi" ] config.flake.deploy.nodes
+      );
+      sops =
+        let
+          files = c: lib.mapAttrs (_: s: lib.removePrefix "${self}/" (toString s.sopsFile)) c.sops.secrets;
+        in
+        {
+          hosts = builtins.mapAttrs (_: h: {
+            inherit (h.config.networking) hostName;
+            files = files h.config;
+            keys = lib.mapAttrs (_: s: { inherit (s) key format; }) h.config.sops.secrets;
+            age = { inherit (h.config.sops.age) sshKeyPaths keyFile generateKey; };
+            gnupg = { inherit (h.config.sops.gnupg) home sshKeyPaths; };
+          }) hosts;
+          seeded = files (
+            extend "black-pi" [ ({ lib, ... }: { sam.profile.nativeOtel = lib.mkForce true; }) ]
+          );
+        };
+      deployNodes = builtins.attrNames config.flake.deploy.nodes;
+      fleet = lenovo.sam.fleet.hosts;
+      failing = {
+        lenovo = failing lenovo;
+        unpinned = failing (
+          extend "lenovo" [
+            (
+              { lib, ... }:
+              {
+                programs.ssh.knownHosts = lib.mkForce (removeAttrs lenovo.programs.ssh.knownHosts [ "asus-b460m" ]);
+              }
+            )
+          ]
+        );
+        uncached = failing (
+          extend "black-pi" [ ({ lib, ... }: { sam.storeCache.enable = lib.mkForce true; }) ]
+        );
+      };
+      roles = lib.mapAttrs (_: h: h.config.sam.profile.roles) hosts;
+    };
+    power-schedule =
+      let
+        fleetModule = "${self}/modules/core/fleet.nix";
+        unitsOf =
+          c:
+          lib.mapAttrs (_: u: u.text) (
+            lib.filterAttrs (
+              n: _:
+              lib.hasInfix "-wake." n
+              || lib.hasInfix "-scheduled-shutdown." n
+              || lib.hasPrefix "wol-" n
+              || lib.hasPrefix "night-quiet" n
+            ) c.systemd.units
+          );
+        storeSlotsWith =
+          power:
+          let
+            c = extend "msi-ms7758" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m // { config = lib.recursiveUpdate m.config { sam.fleet.hosts.msi-ms7758 = { inherit power; }; }; }
+                  )
+                ];
+              }
+            ];
+          in
+          (builtins.tryEval (builtins.deepSeq [ c.nix.gc.dates c.nix.optimise.dates ] true)).success;
+        msiPower = lenovo.sam.fleet.hosts.msi-ms7758.power;
+      in
+      {
+        units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
+        links = lib.mapAttrs (
+          _: h:
+          lib.mapAttrs' (n: e: lib.nameValuePair (lib.removePrefix "systemd/network/" n) (toString e.source))
+            (
+              lib.filterAttrs (
+                n: _: lib.hasPrefix "systemd/network/" n && lib.hasSuffix ".link" n
+              ) h.config.environment.etc
+            )
+        ) hosts;
+        storeSlots = lib.mapAttrs (_: h: {
+          gc = h.config.nix.gc.dates;
+          optimise = h.config.nix.optimise.dates;
+        }) hosts;
+        storeSlotSeeds = {
+          asIs = storeSlotsWith msiPower;
+          acrossMidnight = storeSlotsWith (msiPower // { off = "Mon-Fri 07:00"; });
+          noDays = storeSlotsWith (msiPower // { wake = "08:30"; });
+          everyDay = storeSlotsWith (msiPower // { wake = "*-*-* 08:30"; });
+          seconds = storeSlotsWith (msiPower // { off = "Mon-Fri 21:00:00"; });
+        };
+        shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;
+        fleet = lib.mapAttrs (_: h: { inherit (h) sleeps power quiet; }) lenovo.sam.fleet.hosts;
+        inherit (lenovo.sam.fleet) night;
+        failing = {
+          lenovo = failing lenovo;
+          msi = failing msi;
+          asus = failing hosts.asus-b460m.config;
+          sleepingWaker = failing (extend "msi-ms7758" [ { sam.powerSchedule.waker.enable = true; } ]);
+          noWol = failing (
+            extend "asus-b460m" [
+              ({ lib, ... }: { networking.interfaces.eno1.wakeOnLan.enable = lib.mkForce false; })
+            ]
+          );
+          quietNoPstate = failing (
+            extend "acer-swift" [ { boot.kernelParams = [ "intel_pstate=disable" ]; } ]
+          );
+          quietWithWindow = failing (
+            extend "lenovo" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m
+                    // {
+                      config = lib.recursiveUpdate m.config {
+                        sam.fleet.hosts.msi-ms7758.quiet = {
+                          driver = "intel_pstate";
+                          maxPerfPct = 60;
+                        };
+                      };
+                    }
+                  )
+                ];
+              }
+            ]
+          );
+          quietPi = failing (
+            extend "black-pi" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m
+                    // {
+                      config = lib.recursiveUpdate m.config {
+                        sam.fleet.hosts.black-pi.quiet = {
+                          driver = "intel_pstate";
+                          maxPerfPct = 60;
+                        };
+                      };
+                    }
+                  )
+                ];
+              }
+            ]
+          );
+          awake = failing (
+            extend "lenovo" [
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m // { config = lib.recursiveUpdate m.config { sam.fleet.hosts.asus-b460m.sleeps = false; }; }
+                  )
+                ];
+              }
+            ]
+          );
+        };
+      };
+
+    tailscale-gro = {
+      dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
+      links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
+      oneshot = lenovo.systemd.services ? tailscale-gro-tune;
+      systemdVersion = lenovo.systemd.package.version;
+    };
+    worker-permissions = {
+      "acer-swift/probe" =
+        claudeOf
+          (extend "acer-swift" [
+            ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce { probe = { }; }; })
+          ]).containers.probe.config;
+      lenovo = claudeOf lenovo // {
+        inherit (lenovo.sam.herdr) trustedDirs;
+      };
+      msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
+    };
+    daily-deploy =
+      let
+        unit = c: {
+          enable = c.homelab.dailyDeploy.enable or null;
+          service =
+            if c.systemd.user.services ? daily-deploy then
+              let
+                u = c.systemd.user.services.daily-deploy;
+              in
+              {
+                inherit (u.serviceConfig) ExecStart Type TimeoutStartSec;
+                inherit (u) unitConfig;
+                config = u.environment.DAILY_DEPLOY_CONFIG;
+              }
+            else
+              null;
+          timer =
+            if c.systemd.user.timers ? daily-deploy then
+              { inherit (c.systemd.user.timers.daily-deploy) timerConfig wantedBy unitConfig; }
+            else
+              null;
+        };
+      in
+      {
+        lenovo = unit lenovo;
+        off = unit (extend "lenovo" [ { homelab.dailyDeploy.enable = false; } ]);
+        acer-swift = unit acer;
+        msi-ms7758 = unit msi;
+        failingLenovo = failing lenovo;
+      };
+
+    power-roles = {
+      hosts = lib.mapAttrs (
+        _:
+        { config, ... }:
+        let
+          tuning = config.systemd.services.cpu-power-tuning or null;
+        in
+        {
+          inherit (config.sam.profile) roles;
+          noSuspend = config.sam.noSuspend.enable;
+          sleep = config.environment.etc."systemd/sleep.conf".text;
+          lid = lib.genAttrs [
+            "HandleLidSwitch"
+            "HandleLidSwitchExternalPower"
+            "HandleLidSwitchDocked"
+          ] (key: config.services.logind.settings.Login.${key} or null);
+          watchdog = {
+            runtime = config.systemd.settings.Manager.RuntimeWatchdogSec or null;
+            reboot = config.systemd.settings.Manager.RebootWatchdogSec or null;
+          };
+          desktop = config.sam.desktop.enable;
+          nmApplet = config.programs.nm-applet.enable;
+          powerProfiles = config.services.power-profiles-daemon.enable;
+          upower = config.services.upower.enable;
+          homeWifi = config.networking.networkmanager.ensureProfiles.profiles ? home-wifi;
+          thermal = {
+            inherit (config.sam.thermal) enable platform energyPerformancePreference;
+            thermald = config.services.thermald.enable;
+            thinkfan = config.services.thinkfan.enable;
+            tuning = if tuning == null then null else { inherit (tuning) wantedBy script; };
+          };
+          failing = failing config;
+        }
+      ) hosts;
+      seeded = {
+        service = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-hook = {
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        wrappedTimer = failing (
+          extend "acer-swift" [
+            (
+              { lib, ... }:
+              {
+                systemd.timers.resume-timer = lib.mkIf true {
+                  wantedBy = lib.mkAfter [ "hibernate.target" ];
+                  timerConfig.OnActiveSec = "1";
+                };
+              }
+            )
+          ]
+        );
+        targetWants = failing (
+          extend "msi-ms7758" [ { systemd.targets.suspend.wants = [ "resume-want.service" ]; } ]
+        );
+        resumeCommands = failing (extend "black-pi" [ { powerManagement.resumeCommands = "true"; } ]);
+        upstreamHookTouched = failing (
+          extend "lenovo" [ { systemd.services.thinkfan-sleep.serviceConfig.Nice = 1; } ]
+        );
+        upstreamResume = failing (
+          extend "black-pi" [
+            (
+              { modulesPath, ... }:
+              {
+                _file = "${modulesPath}/services/hardware/seeded-upstream.nix";
+                powerManagement.resumeCommands = "true";
+              }
+            )
+          ]
+        );
+        unitsEdge = failing (
+          extend "acer-swift" [
+            {
+              systemd.units."resume-unit.service" = {
+                text = "";
+                wantedBy = [ "suspend-then-hibernate.target" ];
+              };
+            }
+          ]
+        );
+        targetHook = failing (
+          extend "asus-b460m" [ { systemd.targets.resume-sync.wantedBy = [ "sleep.target" ]; } ]
+        );
+        mountHook = failing (
+          extend "black-pi" [
+            {
+              systemd.mounts = [
+                {
+                  what = "tmpfs";
+                  where = "/run/resume-seed";
+                  type = "tmpfs";
+                  wantedBy = [ "hibernate.target" ];
+                }
+              ];
+            }
+          ]
+        );
+        mountWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.automounts = [
+                  {
+                    where = "/run/resume-wrapped";
+                    wantedBy = lib.mkAfter [ "suspend.target" ];
+                  }
+                ];
+              }
+            )
+          ]
+        );
+        mountElementWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.mounts = [
+                  (lib.mkIf true {
+                    what = "tmpfs";
+                    where = lib.mkDefault "/run/resume-element";
+                    type = "tmpfs";
+                    requiredBy = [ "hybrid-sleep.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
+        sleepScriptTarget = failing (
+          extend "msi-ms7758" [
+            {
+              environment.etc.resume-renamed = {
+                target = "systemd/system-sleep/resume-renamed";
+                text = "true";
+              };
+            }
+          ]
+        );
+        disabledUnit = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-disabled = {
+                enable = false;
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        splitEnable = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                systemd.services.resume-split = {
+                  enable = lib.mkDefault false;
+                  wantedBy = [ "suspend.target" ];
+                  script = "true";
+                };
+                environment.etc.resume-split-script = {
+                  enable = lib.mkDefault false;
+                  target = "systemd/system-sleep/resume-split-script";
+                  text = "true";
+                };
+              }
+            )
+            {
+              systemd.services.resume-split.enable = true;
+              environment.etc.resume-split-script.enable = true;
+            }
+          ]
+        );
+        sleepScriptOff = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                environment.etc."systemd/system-sleep/resume-off" = lib.mkIf false { text = "true"; };
+                systemd.mounts = [
+                  (lib.mkIf false {
+                    what = "tmpfs";
+                    where = "/run/resume-off";
+                    type = "tmpfs";
+                    wantedBy = [ "suspend.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
+        sleepDir = failing (extend "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]);
+        sleepScript = failing (
+          extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
+        );
+        shutdownHook = failing (extend "black-pi" [ { powerManagement.powerDownCommands = "true"; } ]);
+        thermalSleeps = failing (
+          extend "acer-swift" [ ({ lib, ... }: { sam.noSuspend.enable = lib.mkForce false; }) ]
+        );
+      };
+    };
   };
+  roleSeeds = builtins.attrNames sections.power-roles.seeded;
+  roleChunks = lib.genList (i: lib.sublist (i * 4) 4 roleSeeds) ((builtins.length roleSeeds + 3) / 4);
 in
 {
   perSystem =
     { pkgs, system, ... }:
     let
-      run =
-        name: inputs': facts:
+      run = name: runAs name name;
+      runAs =
+        name: script: inputs': facts:
         pkgs.runCommand name
           {
             nativeBuildInputs = [ pkgs.python3 ] ++ inputs';
@@ -138,14 +596,82 @@ in
             passAsFile = [ "facts" ];
           }
           ''
-            python3 ${self}/scripts/test-${name}.py "$factsPath"
+            python3 ${self}/scripts/test-${script}.py "$factsPath"
             touch $out
           '';
     in
     {
-      checks = lib.optionalAttrs (system == "x86_64-linux") {
-        caddy-edge = run "caddy-edge" [ pkgs.openssl ] sections.caddy-edge;
-        journal-collector = run "journal-collector" [ ] sections.journal-collector;
-      };
+      checks = lib.optionalAttrs (system == "x86_64-linux") (
+        {
+          caddy-edge = run "caddy-edge" [ pkgs.openssl ] sections.caddy-edge;
+          journal-collector = run "journal-collector" [ ] sections.journal-collector;
+          power-schedule = run "power-schedule" [ pkgs.systemd ] sections.power-schedule;
+          tailscale-gro = run "tailscale-gro" [ ] sections.tailscale-gro;
+          daily-deploy = run "daily-deploy" [
+            pkgs.git
+            pkgs.bash
+            pkgs.coreutils
+          ] sections.daily-deploy;
+          worker-permissions =
+            pkgs.runCommand "worker-permissions"
+              {
+                nativeBuildInputs = [
+                  pkgs.python3
+                  pkgs.coreutils
+                  pkgs.util-linux
+                  pkgs.bash
+                ];
+                facts = builtins.toJSON sections.worker-permissions;
+                passAsFile = [ "facts" ];
+              }
+              ''
+                cp -r ${self} repo
+                chmod -R u+w repo
+                patchShebangs --build repo/scripts repo/modules >/dev/null
+                (cd repo && SHELL=${pkgs.bash}/bin/bash python3 scripts/test-worker-permissions.py "$factsPath")
+                touch $out
+              '';
+          ssh-known-hosts =
+            pkgs.runCommand "ssh-known-hosts"
+              {
+                nativeBuildInputs = with pkgs; [
+                  python3
+                  openssh
+                  ssh-to-age
+                  just
+                  gawk
+                  bash
+                  jq
+                ];
+                facts = builtins.toJSON sections.known-hosts;
+                passAsFile = [ "facts" ];
+              }
+              ''
+                cp -r ${self} repo
+                chmod -R u+w repo
+                patchShebangs --build repo/scripts >/dev/null
+                (cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath")
+                touch $out
+              '';
+          power-roles-hosts = runAs "power-roles-hosts" "power-roles" [ ] {
+            inherit (sections.power-roles) hosts;
+            allSeeds = roleSeeds;
+            chunks = roleChunks;
+            seeded = { };
+            seedNames = [ ];
+          };
+        }
+        // lib.listToAttrs (
+          lib.imap0 (
+            i: names:
+            lib.nameValuePair "power-roles-seeds-${toString i}" (
+              runAs "power-roles-seeds-${toString i}" "power-roles" [ ] {
+                seeded = lib.getAttrs names sections.power-roles.seeded;
+                seedNames = names;
+              }
+            )
+          ) roleChunks
+        )
+      );
     };
 }

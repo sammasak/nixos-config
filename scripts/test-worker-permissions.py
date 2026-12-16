@@ -19,11 +19,10 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-import gate_probe
 
 FLAG = "--dangerously-skip-permissions"
 WORKER, COORDINATOR = "acer-swift/probe", "lenovo"
-P = gate_probe.section("worker-permissions")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
 
 
 def launched(host, args, herdr=True, home=None):
@@ -82,7 +81,7 @@ def startup_screen(host, extra=(), flag=True):
             "hasCompletedOnboarding": True, "projects": {str(work): {"hasTrustDialogAccepted": True}},
             "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []}}))
         argv = " ".join([f"{claude}/bin/claude", *extra, *([FLAG] if flag else []), "--model", "claude-opus-5-5"])
-        env = {"HOME": home, "PATH": os.environ["PATH"], "TERM": "xterm-256color", "ANTHROPIC_API_KEY": key,
+        env = {"HOME": home, "PATH": os.environ["PATH"], "SHELL": os.environ.get("SHELL", "/bin/sh"), "TERM": "xterm-256color", "ANTHROPIC_API_KEY": key,
                "ANTHROPIC_BASE_URL": API_LOOPBACK}
         run = subprocess.run(["unshare", "--map-current-user", "-n", "timeout", str(STARTUP_SECONDS), "script", "-qfec", argv, "/dev/null"],
                              cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")

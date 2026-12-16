@@ -47,7 +47,7 @@ UNPINNED = (f"modules/core/ssh-known-hosts.nix: no host key pinned at hosts/{SEE
 
 # a failing assertion's text -> where it is, and what would remove the coupling
 COUPLINGS: dict[str, str] = {}
-# host lists kept by hand and held to the fleet by the gate (nixos:known-hosts-test, nixos:readability-test):
+# host lists kept by hand and held to the fleet by the gate (checks.x86_64-linux.ssh-known-hosts, nixos:readability-test):
 # place -> (file, the block holding the list or None for the whole file, the pattern of one entry)
 HAND_KEPT = {
     "test-ssh-known-hosts.py EXPECTED": ("scripts/test-ssh-known-hosts.py", r"\nEXPECTED = \{\n.*?\n\}", r'^    "([a-zA-Z0-9-]+)": '),
