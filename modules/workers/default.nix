@@ -437,9 +437,17 @@ in
       egress = {
         anthropic = {
           for = headless "claude";
-          site = _: ''
+          site = w: ''
             ${refuseOddPath}
-            @other not path_regexp ^/v1/
+            @other {
+              not path_regexp ^/v1/
+              ${lib.optionalString (w.name == "host") ''
+                not {
+                  method GET
+                  path_regexp ^/api/oauth/usage$
+                }
+              ''}
+            }
             respond @other 403
             reverse_proxy https://api.anthropic.com {
               header_up Host {upstream_hostport}
