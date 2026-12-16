@@ -538,7 +538,7 @@ in
     ];
 
     systemd = lib.mkMerge [
-      (lib.mkIf (dev.instances != { } && cfg.ntfyUrl != null) {
+      (lib.mkIf ((dev.instances != { } || dev.hostEgress != [ ]) && cfg.ntfyUrl != null) {
         services."dev-env-alert@".serviceConfig.LoadCredential = [
           "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}"
         ];
