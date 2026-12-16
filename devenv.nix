@@ -731,7 +731,7 @@ let
           echo "seventh-host-test: refused on lenovo: eleven host evaluations (memory); run it on msi, asus or acer" >&2
           exit 1
         fi
-        if [ -z "''${NIXOS_QA_LOCKED:-}" ]; then NIXOS_QA_LOCKED=1 exec ${lib.getExe heavyLock} "$0" "$@"; fi
+        ${heavyLane "seventh-host-test"}
         t=$SECONDS
         if ${pkgs.python3}/bin/python scripts/seventh-host-check.py; then r=pass; else r=fail; fi
         echo "seventh-host-test took $((SECONDS - t)) s"
@@ -947,7 +947,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-flake-show.py ${lib.getExe flakeShow}
         ${pkgs.python3}/bin/python scripts/test-prepush-one-ref.py
         ${pkgs.python3}/bin/python scripts/test-gate-steps.py
-        ${pkgs.python3}/bin/python scripts/test-heavy-lock.py ${lib.getExe heavyLock}
         ${pkgs.python3}/bin/python scripts/test-deferred-checks.py
         ${pkgs.python3}/bin/python scripts/test-check-tuning.py
       '';
@@ -1109,7 +1108,15 @@ let
       ''
         exec python3 ${./scripts/eval_record.py} "$@"
       '';
-  heavyLock = pkgs.callPackage ./pkgs/heavy-lock/package.nix { };
+  heavyLane = name: ''
+    if [ -z "''${NIXOS_QA_LOCKED:-}" ]; then
+      if [ -e /run/work-locks/heavy-work.lock ]; then
+        NIXOS_QA_LOCKED=1 NIXOS_QA_LANE_FROM=$EPOCHSECONDS exec ${pkgs.util-linux}/bin/flock -w 21600 -o /run/work-locks/heavy-work.lock "$0" "$@"
+      fi
+      echo "${name}: no /run/work-locks/heavy-work.lock here, so no heavy-work lane: running unlocked" >&2
+    fi
+    [ -z "''${NIXOS_QA_LANE_FROM:-}" ] || export HEAVY_LOCK_WAIT_SECONDS=$((EPOCHSECONDS - NIXOS_QA_LANE_FROM)) NIXOS_QA_LANE_FROM=
+  '';
   qaGreen = gate "qa-green" (with pkgs; [
     git
     coreutils
@@ -1282,8 +1289,7 @@ let
       ''
         # a gate built from other devenv files than this tree's would run a stale test list: refused, before the lock
         ${lib.getExe devenvFresh}
-        # one heavy job per host (pkgs/heavy-lock): the gate takes the heavy-work lane itself, once
-        if [ -z "''${NIXOS_QA_LOCKED:-}" ]; then NIXOS_QA_LOCKED=1 exec ${lib.getExe heavyLock} "$0" "$@"; fi
+        ${heavyLane "nixos-qa"}
         sha=$(git rev-parse --short HEAD 2>/dev/null || echo none)
         NIXOS_QA_HEAD=$(git rev-parse HEAD 2>/dev/null || echo none)
         # a record with a kind or field metrics/records.json does not list fails the gate, not just the dashboard

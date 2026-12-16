@@ -179,7 +179,7 @@ if sm:
     want = {n: [["check", "--isolated", *ln.split()[2:]] for ln in text.splitlines() if ln.strip().startswith("ruff check ")]
             for n, text in pkgs.items()}
     want = {n: w for n, w in want.items() if w}
-    six = {"nixos-textfile", "heavy-lock", "scorecard", "platform-record", "exec-pool-push-filter"}
+    six = {"nixos-textfile", "flake-check", "scorecard", "platform-record", "exec-pool-push-filter"}
     check(six | {"scheduled-gate"} <= set(want), f"every package whose build runs ruff is found from its package.nix ({sorted(want)})")
     NIX_ARGS = ["build", "--no-link", "--print-out-paths", "--inputs-from", ".", "nixpkgs#ruff^out"]
     with tempfile.TemporaryDirectory() as t:
@@ -218,15 +218,15 @@ if sm:
             check(rc == 0 and ran == [(n, a) for a in w] and nix == [NIX_ARGS],
                   f"SL {n}: its {len(w)} ruff line(s) run in its dir with its flags plus --isolated, under nixpkgs#ruff ({rc}, {ran}, {nix}, {err.strip()})")
         check((t / "nix-lock").read_text() == "held 1\n", f"SL its nix build runs under the light lock ({(t / 'nix-lock').read_text()!r})")
-        lint_run("pkgs/heavy-lock", WORK_LOCKS_HELD="1")
+        lint_run("pkgs/flake-check", WORK_LOCKS_HELD="1")
         check((t / "nix-lock").read_text() == "free 1\n",
               f"SL with WORK_LOCKS_HELD (a caller holds it) the lock is not taken again ({(t / 'nix-lock').read_text()!r})")
         (t / "light.lock").unlink()
-        rc, ran, _, _ = lint_run("pkgs/heavy-lock")
+        rc, ran, _, _ = lint_run("pkgs/flake-check")
         check(rc == 0 and len(ran) == 2 and (t / "nix-lock").read_text() == "free 1\n",
               f"SL a host without the light lock builds ruff unlocked ({rc}, {(t / 'nix-lock').read_text()!r})")
         (t / "light.lock").touch()
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", NIX_RC="1")
+        rc, ran, _, err = lint_run("pkgs/flake-check", NIX_RC="1")
         check(rc == 1 and ran == [] and "no ruff from the flake.lock's nixpkgs" in err,
               f"SL seeded: a failed ruff build fails the lint, naming it ({rc}, {err.strip()})")
         rc, ran, nix, err = lint_run()
@@ -236,38 +236,38 @@ if sm:
         rc, ran, nix, _ = lint_run(*(f"pkgs/{n}/" for n in bare))
         check(bare and rc == 0 and ran == [] and nix == [],
               f"SL a package with no ruff in its build ({', '.join(bare)}) selects none, and builds no ruff ({rc}, {ran}, {nix})")
-        hl = pkgs["heavy-lock"]
+        hl = pkgs["flake-check"]
         first = [ln for ln in hl.splitlines() if ln.strip().startswith("ruff check ")][0]
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", RUFF_RC="1")
+        rc, ran, _, err = lint_run("pkgs/flake-check", RUFF_RC="1")
         check(rc == 1 and len(ran) == 1, f"SL seeded: ruff refusing the first line fails the lint ({rc}, {ran})")
         opts = first + "\n" + first.replace("ruff check --no-cache", "ruff --no-cache check")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, opts)})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, opts)})
         check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
               f"SL seeded: a ruff call with options before check is counted, so the lint refuses it ({rc}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("ruff check", "${lib.getExe ruff} check")})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace("ruff check", "${lib.getExe ruff} check")})
         check(rc == 1 and ran == [] and "2 ruff check call(s), 0 of them" in err,
               f"SL seeded: a check phase whose ruff lines it cannot read fails, not passes ({rc}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first.replace("ruff check", "cd . && ruff check"))})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, first.replace("ruff check", "cd . && ruff check"))})
         check(rc == 1 and ran == [] and "2 ruff check call(s), 1 of them" in err,
               f"SL seeded: one ruff line in another shape fails the lint, not just that line unlinted ({rc}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    ruff \\\n      check --select B heavy_lock.py")})
-        check(rc == 0 and ran[0] == ("heavy-lock", ["check", "--isolated", "--select", "B", "heavy_lock.py"]),
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, "    ruff \\\n      check --select B flake_check.py")})
+        check(rc == 0 and ran[0] == ("flake-check", ["check", "--isolated", "--select", "B", "flake_check.py"]),
               f"SL a ruff call continued on the next line is one call, linted as the shell joins it ({rc}, {ran}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    ruff format --check heavy_lock.py")})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, first + "\n    ruff format --check flake_check.py")})
         check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
               f"SL seeded: a ruff format --check is counted, so the lint refuses it ({rc}, {err.strip()})")
         for shape in ('checkPhase = "ruff check";', "preCheck = ''ruff check'';", "ruff check; pytest"):
-            rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    " + shape)})
+            rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, first + "\n    " + shape)})
             check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
                   f"SL seeded: a call ending at a quote or ; is counted ({shape}: {rc}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # a note \\\n" + first)})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, "    # a note \\\n" + first)})
         check(rc == 0 and len(ran) == 2, f"SL a comment ending in a backslash does not swallow the next line's call ({rc}, {ran})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # ruff check runs here\n" + first)})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, "    # ruff check runs here\n" + first)})
         check(rc == 0 and len(ran) == 2, f"SL a comment line naming ruff check is no call ({rc}, {ran}, {err.strip()})")
-        rc, ran, _, _ = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py')})
-        check(rc == 0 and ran[1][1][-3:] == ['"E,F"', "*.py", "heavy_lock.py"],
+        rc, ran, _, _ = lint_run("pkgs/flake-check", change={"flake-check": hl.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py')})
+        check(rc == 0 and ran[1][1][-3:] == ['"E,F"', "*.py", "flake_check.py"],
               f"SL quotes and globs reach ruff literally, never through a shell ({ran})")
-        rc, ran, nix, _ = lint_run("pkgs/heavy-lock/", change={"heavy-lock": None})
+        rc, ran, nix, _ = lint_run("pkgs/flake-check/", change={"flake-check": None})
         check(rc == 0 and ran == [] and nix == [], f"SL a package the push deletes has nothing to lint ({rc}, {ran})")
 
 

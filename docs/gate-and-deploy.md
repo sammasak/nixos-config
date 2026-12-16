@@ -36,8 +36,9 @@ nixos:qa).
 - A manual nixos:qa that passes on a clean checkout, unchanged through the run, records its tree
   (`scripts/qa-green.sh`, in the common git dir's nixos-qa-green); with any change no commit holds, it records nothing.
   Tracked files only: what .gitignore hides is not compared.
-- nixos:qa takes `/run/work-locks/heavy-work.lock` itself (`pkgs/heavy-lock`); an ancestor that holds it (`flock -o`)
-  counts, and a launcher holding it across systemd-run sets `NIXOS_QA_LOCKED=1`. "Is a heavy job running on this
+- nixos:qa takes `/run/work-locks/heavy-work.lock` itself (`flock -w 21600`, `heavyLane` in devenv.nix), once: a
+  caller that already holds it (a launcher across systemd-run, or `flock` around the task) sets `NIXOS_QA_LOCKED=1`,
+  else the task waits on its own lane. Without the lock file it runs unlocked and says so. "Is a heavy job running on this
   host?" is `just heavy-busy` (the lock and its holder; exit 0 busy, 1 free), not pgrep: the gate's process is
   nixos-qa, and a `flock -o` job has any name.
 - A check deferred to its own host is printed as `nixos-qa: deferred-checks head=<sha> checkout=clean|dirty
