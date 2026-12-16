@@ -33,8 +33,9 @@ KNOWN = {"service", "wrappedTimer", "unitsEdge", "targetHook", "mountHook", "mou
          "upstreamHookTouched", "upstreamResume", "sleepScriptOff", "disabledUnit", "shutdownHook", "thermalSleeps"}
 
 if "hosts" in P:
-    check(set(P["allSeeds"]) == KNOWN, f"the seeds the checks evaluate are exactly the ones this test reads "
-          f"({sorted(set(P['allSeeds']) ^ KNOWN)})")
+    check(set(P["allSeeds"]) == KNOWN and sorted(sum(P["chunks"], [])) == sorted(P["allSeeds"]),
+          f"the seeds the checks evaluate are exactly the ones this test reads, each in exactly one seed check "
+          f"({sorted(set(P['allSeeds']) ^ KNOWN)}, chunks {P['chunks']})")
     H = P["hosts"]
     never_sleeping = {"homelab-server", "homelab-agent", "runtime-host"}
     watched = {"homelab-server", "runtime-host"}

@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from typing import Callable
+from typing import Callable, Iterable
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 STAGED = "LINT_RATCHET_STAGED"
@@ -223,9 +223,10 @@ def glue(path: str, text: str) -> Counter:
     return Counter({f"shell{test}": shell_commands(text)}) if lang == "shell" else Counter()
 
 
-def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
-    """An allow line whose path is gone, whose ceiling is above the file's count or, unless base is HEAD and the count
-    unchanged (a gate on main), at or below its count at base."""
+def stale_allowances(allow: dict[tuple[str, str], int], base: str, changed: Iterable[str] = ()) -> list[str]:
+    """An allow line whose path is gone, whose ceiling is above the file's count, below its count at base or, for a
+    file this diff changes, equal to it; unless base is HEAD and the count unchanged (a gate on main). A ceiling equal
+    to the base count on an unchanged file grants nothing but is not wrong: the commit after a raise lands passes."""
     problems = []
     for (path, cat), ceiling in sorted(allow.items()):
         present = (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
@@ -237,7 +238,8 @@ def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
         then = glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0
         if ceiling > now:
             problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} above its count {now}, lower it")
-        if ceiling <= then and not (then == now and not staged() and run(["git", "rev-parse", "HEAD"]).strip() == base):
+        if (ceiling < then or ceiling == then and path in changed) and not (
+                then == now and not staged() and run(["git", "rev-parse", "HEAD"]).strip() == base):
             problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
     return problems
 
@@ -272,7 +274,7 @@ def glue_check(files: list[str]) -> int:
             elif shrunk[held]:
                 problems.append(f"{path}: {cat} {n}, {was[cat]} at {base[:12]} while held {held} glue shrank by "
                                 f"{shrunk[held]} in this diff: a move into a test")
-    problems += stale_allowances(allow, base)
+    problems += stale_allowances(allow, base, changed)
     if not files and not staged():
         totals: Counter = Counter()
         for path in git_lines(["ls-files", "-z"]):

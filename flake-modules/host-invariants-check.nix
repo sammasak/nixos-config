@@ -206,7 +206,7 @@ in
                 (
                   { lib, ... }:
                   {
-                    homelab.failurePages.alloy.url = lib.mkForce "http://192.168.10.154:2586/elsewhere";
+                    homelab.failurePages.alloy.url = lib.mkForce "${pi.sam.fleet.ntfy.url}/elsewhere";
                   }
                 )
               ]

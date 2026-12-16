@@ -235,10 +235,13 @@ let
         }
       ];
   };
-  # A host's GPU exporter goes down with its node-exporter. TargetDown counts a job's down targets only on a host
-  # NodeChronicNotReady also fires for (down outside its planned power-off; its for is the longer).
+  # A host's GPU exporter goes down with its node-exporter. TargetDown counts a job's down targets only on a host down
+  # outside its planned power-off: NodeExporterDown's (always on) or NodeChronicNotReady's (sleeps); for is longer.
   ruleTest =
     name: at: down: firing:
+    let
+      unplanned = firing.NodeChronicNotReady ++ (firing.NodeExporterDown or [ ]);
+    in
     ruleCase name at
       {
         node-exporter = down;
@@ -246,8 +249,8 @@ let
       }
       firing
       (
-        lib.optional (firing.NodeChronicNotReady != [ ]) "node-exporter"
-        ++ lib.optional (lib.any (t: lib.elem (node t) firing.NodeChronicNotReady) gpuTargets) "nvidia-gpu"
+        lib.optional (unplanned != [ ]) "node-exporter"
+        ++ lib.optional (lib.any (t: lib.elem (node t) unplanned) gpuTargets) "nvidia-gpu"
       );
   ruleTests = {
     rule_files = [
@@ -300,11 +303,13 @@ let
       ++ lib.concatMap (h: [
         (ruleTest "${h} does not sleep, off" night [ h ] {
           HostExpectedOff = [ ];
-          NodeChronicNotReady = [ h ];
+          NodeChronicNotReady = [ ];
+          NodeExporterDown = [ h ];
         })
         (ruleTest "${h} off with the sleeping hosts: fails open" night ([ h ] ++ sleeping) {
           HostExpectedOff = [ ];
-          NodeChronicNotReady = [ h ];
+          NodeChronicNotReady = [ ];
+          NodeExporterDown = [ h ];
         })
       ]) awake;
   };

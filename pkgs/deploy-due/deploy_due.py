@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""The condition and record of a per-host deploy unit on the deployer (#1514 step 20; S1 wires it).
+
+deploy-due --repo URL HOST
+    exit 0 when HOST is due: origin/main's head is not the sha recorded at HOST's last good deploy, and the scheduled
+    gate on GATE_HOST did not fail on exactly that head (an unreadable gate state does not block). Exit 1, the reason
+    on stderr, when it is not due or git ls-remote fails.
+deploy-due --canary UNIT
+    exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
+deploy-due --repo URL --record HOST
+    write main's head to STATE/HOST.sha and one platform `deploy` record (result=ok), seconds since deploy-HOST.service
+    started."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
+
+
+def say(text: str) -> None:
+    print(f"deploy-due: {text}", file=sys.stderr, flush=True)
+
+
+def main_head(repo: str) -> str | None:
+    out = subprocess.run(["git", "ls-remote", repo, "refs/heads/main"], capture_output=True, text=True, check=False)
+    head = out.stdout.split()[0] if out.returncode == 0 and out.stdout.split() else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        say(f"git ls-remote {repo} gave no main head (exit {out.returncode}): {out.stderr.strip()[-200:]}")
+        return None
+    return head
+
+
+def gate_red_on(gate_host: str, gate_state: str, head: str) -> bool:
+    out = subprocess.run([*SSH, f"deploy@{gate_host}", f"cat {gate_state}"], capture_output=True, text=True,
+                         check=False)
+    try:
+        st = json.loads(out.stdout) if out.returncode == 0 else None
+        red = st is not None and str(st["head"]) == head and str(st["result"]) == "fail"
+    except (ValueError, KeyError, TypeError):
+        st, red = None, False
+    if st is None:
+        say(f"could not read the gate's state {gate_host}:{gate_state} (exit {out.returncode}): not blocking")
+    return red
+
+
+def due(a: argparse.Namespace) -> int:
+    head = main_head(a.repo)
+    if head is None:
+        return 1
+    sha = a.state / f"{a.host}.sha"
+    if sha.exists() and sha.read_text().strip() == head:
+        say(f"{a.host} already runs main's head {head[:12]}: not due")
+        return 1
+    if gate_red_on(a.gate_host, a.gate_state, head):
+        say(f"the scheduled gate failed on main's head {head[:12]}: not due")
+        return 1
+    return 0
+
+
+def seconds(unit: str) -> str:
+    out = subprocess.run(["systemctl", "show", "-P", "InactiveExitTimestampMonotonic", unit], capture_output=True,
+                         text=True, check=False)
+    start = out.stdout.strip()
+    return str(round(time.monotonic() - int(start) / 1e6)) if start.isdigit() and int(start) > 0 else "unknown"
+
+
+def record(a: argparse.Namespace) -> int:
+    head = main_head(a.repo)
+    if head is None:
+        return 1
+    a.state.mkdir(parents=True, exist_ok=True)
+    tmp = a.state / f".{a.host}.sha"
+    tmp.write_text(head + "\n")
+    tmp.replace(a.state / f"{a.host}.sha")
+    subprocess.run(["platform-record", "deploy", f"node={a.host}", "result=ok",
+                    f"seconds={seconds(f'deploy-{a.host}.service')}", "rolled_back=0", "units_restarted=0",
+                    "failed_units=0", f"sha={head[:7]}"], check=False)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="deploy-due")
+    p.add_argument("--repo")
+    p.add_argument("--gate-host", default="acer-swift")
+    p.add_argument("--gate-state", default="/var/lib/scheduled-gate/state.json")
+    p.add_argument("--state", type=pathlib.Path, default=pathlib.Path("/var/lib/deploy"))
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--canary", metavar="UNIT")
+    mode.add_argument("--record", metavar="HOST")
+    mode.add_argument("host", nargs="?")
+    a = p.parse_args(argv)
+    if a.canary:
+        failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
+        if failed:
+            say(f"{a.canary} is failed: not due until its next good deploy")
+        return 1 if failed else 0
+    if not a.repo:
+        p.error("--repo is required with HOST or --record")
+    if a.record:
+        a.host = a.record
+        return record(a)
+    return due(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

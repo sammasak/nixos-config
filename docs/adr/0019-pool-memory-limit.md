@@ -16,3 +16,11 @@ pool the kernel kills the largest process in the slice; the guest runs no oomd.
 ## Consequence
 
 One runaway is killed, not the host.
+
+## Amendment (2026-12-16, #1195)
+
+Still no MemoryHigh on the pool. On acer the guests, the gate's heavy.slice and the builds together exceeded what the host
+services leave, and acer thrashed on zram for about 4 min before a global OOM. The pool and heavy.slice are now
+ManagedOOMMemoryPressure=kill: systemd-oomd kills inside them once their pressure holds above 60% for 30 s, which
+bounds a stall where a MemoryHigh would have prolonged it. acer's pool has no MemoryLow, so host services win host-wide
+reclaim.

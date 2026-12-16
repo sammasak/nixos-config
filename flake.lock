@@ -93,11 +93,11 @@
     "devenv-platform": {
       "flake": false,
       "locked": {
-        "lastModified": 1795708807,
-        "narHash": "sha256-r6nw/hyp0kE0MI3Tly+0xYN4SlmAtM7fVtOLclEK0uc=",
+        "lastModified": 1797410312,
+        "narHash": "sha256-XkRqY0lWWYcBvl/47OBkJF6OgKGU9rfIAk03nFicH8U=",
         "ref": "refs/heads/main",
-        "rev": "e0e13205e92c91c19fd32bef811015dd1991ed66",
-        "revCount": 336,
+        "rev": "f2fbd44d4facec6e02f3d4aca0b5af549e0c6c6c",
+        "revCount": 350,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/devenv-platform"
       },
@@ -252,16 +252,16 @@
     "herman": {
       "flake": false,
       "locked": {
-        "lastModified": 1791192856,
-        "narHash": "sha256-f1Z7a7ZyLSUc9plk5Po4JYwGYGYkBwBv3ZIdwTMf0Ig=",
+        "lastModified": 1797412741,
+        "narHash": "sha256-B3+qISTW5jxqfEJeTz7JQXmXk58/VkjOmn82jNw4oXU=",
         "ref": "refs/heads/main",
-        "rev": "7f41955749fc473d11173ffbc18e76973a7bb224",
-        "revCount": 1097,
+        "rev": "02c6afce621f9d1b6615b45fc03c69ee4a176a3e",
+        "revCount": 1431,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       },
       "original": {
-        "rev": "7f41955749fc473d11173ffbc18e76973a7bb224",
+        "rev": "02c6afce621f9d1b6615b45fc03c69ee4a176a3e",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/herman"
       }
@@ -557,11 +557,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1797369154,
-        "narHash": "sha256-37dIKA4PLWzm0em+oCIcghKG6r4iH2uxOk0bfy+HlDk=",
+        "lastModified": 1797416450,
+        "narHash": "sha256-TURvcslQMapwz5jOPbXsFhtxu5XE4C0sNgxZyLYdmBw=",
         "ref": "refs/heads/main",
-        "rev": "293efe9170ad2b1c29f6d321ee81079d49cdfd99",
-        "revCount": 563,
+        "rev": "edbba2722a33ed2dac2718528453794c4d333b83",
+        "revCount": 564,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },
