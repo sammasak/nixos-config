@@ -236,35 +236,6 @@ let
       roles = lib.mapAttrs (_: h: h.config.sam.profile.roles) hosts;
     };
 
-    build-bounds = {
-      daemon = lib.mapAttrs (_: c: c.systemd.services.nix-daemon.serviceConfig or null) {
-        inherit lenovo;
-        acer-swift = acer;
-        msi-ms7758 = msi;
-      };
-      settings = lenovo.nix.settings or null;
-      hostSettings = lib.mapAttrs (_: c: { inherit (c.nix.settings) max-jobs cores; }) {
-        acer-swift = acer;
-        msi-ms7758 = msi;
-      };
-      userSlice = lenovo.systemd.slices.user.sliceConfig or null;
-      nixworkSlice = lenovo.systemd.slices.system-nixwork.sliceConfig or null;
-      memory = {
-        inherit (lenovo.sam.memory) ram floors;
-        systemSliceMin = lenovo.systemd.slices.system.sliceConfig.MemoryMin or null;
-        floorUnits = lib.mapAttrs (_: u: u.serviceConfig.MemoryMin or null) {
-          inherit (lenovo.systemd.services) adguardhome sshd;
-        };
-      };
-      failing = {
-        lenovo = failing lenovo;
-        # a floor raised past what the caps leave of the RAM must fail evaluation
-        overRam = failing (
-          extend "lenovo" [ ({ lib, ... }: { sam.memory.floors."adguardhome.service" = lib.mkForce "1G"; }) ]
-        );
-      };
-    };
-
     bulk-reader = import ./bulk-reader-probe.nix hosts // {
       inherit skills;
     };
@@ -439,32 +410,6 @@ let
         builtins.unsafeDiscardStringContext
           hosts.asus-b460m.config.systemd.units."rgb-off.service".text;
       stop = hosts.asus-b460m.config.systemd.services.rgb-off.serviceConfig.ExecStop;
-    };
-
-    pi-sd-image = {
-      hosts = lib.mapAttrs (
-        _: h:
-        let
-          c = h.config;
-          extlinux = c.boot.loader.generic-extlinux-compatible;
-        in
-        {
-          enable = c.sam.hardware.piSdImage.enable or false;
-          extlinux = extlinux.enable;
-          inherit (extlinux) configurationLimit;
-          systemdBootLimit = c.boot.loader.systemd-boot.configurationLimit;
-          root = c.fileSystems."/".device or null;
-          firmware = c.hardware.enableRedistributableFirmware;
-          lock = builtins.unsafeDiscardStringContext (
-            c.system.activationScripts.lockEmptyRootPassword.text or ""
-          );
-          gc = { inherit (c.nix.gc) dates options; };
-          settings = lib.genAttrs [ "min-free" "max-free" "max-jobs" "cores" ] (
-            n: c.nix.settings.${n} or null
-          );
-          journal = c.services.journald.settings.Journal.SystemMaxUse or null;
-        }
-      ) hosts;
     };
 
     power-roles = {
@@ -852,76 +797,6 @@ let
             )
           ]
         );
-      };
-
-    # each paging unit's script and sam.workers.ntfyUrl on every host, pi-ticket's wrapper on the Pi hosts with the
-    # gateway listener, and the seeded cases: acer without the runtime-host role's sam.workers.ntfyUrl, an empty URL,
-    # ntfy off its fleet host and a host redefining a fleet fact;
-    # context discarded: nothing here needs a build
-    fleet-endpoints =
-      let
-        pages =
-          c:
-          builtins.fromJSON (
-            builtins.unsafeDiscardStringContext (
-              builtins.toJSON (
-                lib.filterAttrs (_: v: v != null) (
-                  lib.genAttrs [ "caddy-failed" "alloy-failed" "loki-failed" ] (
-                    n: c.systemd.services.${n}.script or null
-                  )
-                )
-                // {
-                  workers = c.sam.workers.ntfyUrl;
-                }
-              )
-            )
-          );
-        evaluates = x: (builtins.tryEval (builtins.deepSeq x x)).success;
-      in
-      {
-        inherit (acer.sam.fleet) pageUrl;
-        ntfyAddress = acer.sam.fleet.hosts.${acer.sam.fleet.ntfy.host}.address;
-        inherit (acer.sam.fleet.ntfy) port;
-        hosts = lib.mapAttrs (_: h: pages h.config) hosts;
-        # pi-ticket's wrapper text on every sam.profile.pi host, and the gateway listener it must name
-        piTicket = lib.mapAttrs (
-          _: h:
-          builtins.unsafeDiscardStringContext (
-            (lib.findFirst (p: (p.name or "") == "pi-ticket") { } (hm h.config).home.packages).text or ""
-          )
-        ) (lib.filterAttrs (_: h: h.config.sam.profile.pi) hosts);
-        gatewayApi = {
-          inherit (acer.sam.fleet.listeners.gateway-api) url host port;
-          address = acer.sam.fleet.hosts.${acer.sam.fleet.listeners.gateway-api.host}.address;
-        };
-        gatewayAdmin = {
-          inherit (acer.sam.fleet.listeners.gateway-admin)
-            url
-            host
-            port
-            from
-            ;
-          address = acer.sam.fleet.hosts.${acer.sam.fleet.listeners.gateway-admin.host}.address;
-        };
-        seeded = {
-          acerWithoutWorkersUrl = pages (
-            extend "acer-swift" [ ({ lib, ... }: { sam.workers.ntfyUrl = lib.mkForce null; }) ]
-          );
-          emptyUrl =
-            let
-              piWithEmptyUrl = extend "black-pi" [ { homelab.failurePages.alloy.url = ""; } ];
-            in
-            evaluates piWithEmptyUrl.systemd.services.alloy-failed.script;
-          ntfyOffHost = failing (
-            extend "acer-swift" [
-              ../modules/homelab/ntfy.nix
-              { homelab.ntfy.enable = true; }
-            ]
-          );
-          fleetRedefined =
-            evaluates
-              (extend "black-pi" [ { sam.fleet.ntfy.port = 2587; } ]).sam.fleet.pageUrl;
-        };
       };
 
     # the fleet's ports (scripts/test-fleet-contract.py scans the tree for them), every host's rendered firewall

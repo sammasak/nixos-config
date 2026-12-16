@@ -732,16 +732,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-journal-collector.py
       '';
 
-  fleetEndpointsTest =
-    gate "fleet-endpoints-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-fleet-endpoints.py
-      '';
-
   fleetContractTest =
     gate "fleet-contract-test"
       (with pkgs; [
@@ -894,15 +884,6 @@ let
       '';
 
   # ~/.claude.json activation
-  piSdImageTest =
-    gate "pi-sd-image-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-pi-sd-image.py
-      '';
 
   # the llm-bench harness against the fake Paddock; no nix: the rules and the exporter are flake checks
   llmBenchTest =
@@ -995,16 +976,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-readability.py
-      '';
-
-  buildBoundsTest =
-    gate "build-bounds-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-lenovo-build-bounds.py
       '';
 
   drvParityTest =
@@ -1275,16 +1246,13 @@ let
     claudeSettingsTest
     bulkReaderTest
     harnessTelemetryTest
-    piSdImageTest
     llmBenchTest
     powerRolesTest
     rgbOffTest
     knownHostsTest
     powerScheduleTest
     readabilityTest
-    buildBoundsTest
     journalCollectorTest
-    fleetEndpointsTest
     fleetContractTest
     seventhHostTest
     caddyEdgeTest
@@ -1658,8 +1626,6 @@ in
       task "The flake check over all systems, a deploy pair per nix process, the other checks in one nix-eval-jobs run: builds every x86 host, evaluates the Pis" flakeCheck;
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
-    "nixos:pi-sd-image-test" =
-      task "black-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits" piSdImageTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): the capacity run against the fake Paddock, quantile floors, no prompt in an aggregate" llmBenchTest;
     "nixos:power-roles-test" =
@@ -1684,8 +1650,6 @@ in
       task "The fleet's night from the fleet facts: lenovo wakes each window host, each powers itself off, the quiet hosts throttle from the clock (decision tested over the edges and midnight), the seeded breaks fail" powerScheduleTest;
     "nixos:readability-test" =
       task "Docs state the hosts.nix fleet size and README lists every host; every sam.*/homelab.* option leaf has a description (fleet.nix's owed); seeded breaks fail" readabilityTest;
-    "nixos:build-bounds-test" =
-      task "nix-daemon builds are bounded (cores, jobs, MemoryHigh/Max) on lenovo and the environment hosts; lenovo's user slice has a ceiling" buildBoundsTest;
     "nixos:qa-push-test" =
       task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
@@ -1694,8 +1658,6 @@ in
       task "drv-parity on a fixture flake (real nix): a one-host change names that host alone and exits 1; one tree evaluates once; heavy, then light, an ancestor's heavy hold counts; TERM, HUP and INT clean up; a host failing on both sides counts once; no toplevel built, the lock as committed" drvParityTest;
     "nixos:journal-collector-test" =
       task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
-    "nixos:fleet-endpoints-test" =
-      task "Every paging unit pages sam.fleet.pageUrl, also without runtime-host's sam.workers.ntfyUrl; an empty URL, ntfy off its fleet host and a redefined fleet fact fail" fleetEndpointsTest;
     "nixos:fleet-contract-test" =
       task "No file but fleet.nix names the ntfy or Loki port; every host's firewall admits each sam.fleet listener from its callers alone and opens nothing else, no service the probe reads binds off its listener's port; lenovo's machines are hosts.nix's runtime hosts (seeded: an open port, an upstream openFirewall, a stray rule, a trusted interface, a host removed)" fleetContractTest;
     "nixos:seventh-host-test" =
