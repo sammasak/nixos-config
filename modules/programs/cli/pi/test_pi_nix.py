@@ -357,7 +357,8 @@ class Canned:
 
 REV = "0" * 40
 PASSED = {"status": "passed", "models": ["gemini/gemini-3.6-flash"]}
-SHUTTING = {"status": "error", "summary": "500 Internal Server Error: server is shutting down", "models": []}
+SHUTTING = {"status": "failed", "rounds": 1, "models": ["homelab/local"], "pi_tokens": 0,
+            "summary": "the server is shutting down - retry the request"}
 with Canned(READY, {"object": "list", "data": []}, [PASSED]) as c:
     result = pi_nix.agent_run(REV, "pi-nix-x-1", "task", "true")
 check(c.calls[0].endswith(f"agent-run --auto {pi_nix.REPO} {REV} pi-nix-x-1 true") and result["lane"] == "auto",
@@ -369,9 +370,9 @@ check(run_id == "pi-nix-x-1a" and result["lane"] == "auto" and result["status"] 
       "a local run that hit 'server is shutting down' runs again on auto as its own pool branch")
 for own, why in (
     ({"status": "failed", "models": local}, "a local run that failed on its own"),
-    ({"status": "failed", "summary": "test failed: expected 'server is shutting down'", "models": local},
+    ({"status": "failed", "summary": "test failed: expected 'server is shutting down'", "models": local, "pi_tokens": 812},
      "a failed local run whose summary quotes the phrase"),
-    ({"status": "passed", "summary": "fixed handling of 'server is shutting down'", "models": local},
+    ({"status": "passed", "summary": "fixed handling of 'server is shutting down'", "models": local, "pi_tokens": 1460},
      "a passed local run that mentions the phrase"),
 ):
     with Canned(READY, {"data": [{"id": pi_nix.MODEL}]}, [own]) as c:

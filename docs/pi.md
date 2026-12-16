@@ -297,9 +297,9 @@ The model understands and solves; pi-nix only verifies.
   `/status`: unreachable, it exits 3; Paddock ready but serving another model than Qwen 4, it exits 3; Paddock off, it
   logs that the lane runs `auto` and starts the run (#1546). For about a minute after Paddock stops, the gateway still
   reports it ready while its `/v1/models` lists nothing: pi-nix then runs `agent-run --auto`. A `local` run that ends
-  in `error` with "server is shutting down" in its summary is run once more on `auto`, as `pool/<id>a`. It never
-  contacts asus. A `local` run whose `models` name anything but Paddock's Qwen 4 fails; an `auto` run's models are the
-  gateway's free choice.
+  `failed` or `error` with 0 Pi tokens and "server is shutting down" in its summary (pi-offload's report of a Paddock
+  that stopped under it) is run once more on `auto`, as `pool/<id>a`. It never contacts asus. A `local` run whose
+  `models` name anything but Paddock's Qwen 4 fails; an `auto` run's models are the gateway's free choice.
 - pi-nix finds only the one host the request names. On acer, at origin/main, it builds Pi's read-only lookups into the
   store, which the guest shares: `nix-find options|option|packages`, over the host's `pkgs.nixosOptionsDoc` (without
   defaults and examples; lenovo: 26,119 options, 10.5 MB) and the pinned nixpkgs `nix-env -qaP --meta` index
