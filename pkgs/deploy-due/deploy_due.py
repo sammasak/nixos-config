@@ -8,8 +8,10 @@ deploy-due --repo URL HOST
 deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
 deploy-due --repo URL --record HOST
-    write main's head to STATE/HOST.sha and one platform `deploy` record (result=ok), seconds since deploy-HOST.service
-    started."""
+    one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
+    wait counts and its conditions do not), then main's head to STATE/HOST.sha; exit 1, writing no sha, when the record
+    fails, so the unit fails and the next run tries again. The gate's ssh has a connect timeout only: the unit's
+    TimeoutStartSec bounds it."""
 
 from __future__ import annotations
 
@@ -65,7 +67,7 @@ def due(a: argparse.Namespace) -> int:
 
 
 def seconds(unit: str) -> str:
-    out = subprocess.run(["systemctl", "show", "-P", "InactiveExitTimestampMonotonic", unit], capture_output=True,
+    out = subprocess.run(["systemctl", "show", "-P", "ExecMainStartTimestampMonotonic", unit], capture_output=True,
                          text=True, check=False)
     start = out.stdout.strip()
     return str(round(time.monotonic() - int(start) / 1e6)) if start.isdigit() and int(start) > 0 else "unknown"
@@ -75,13 +77,16 @@ def record(a: argparse.Namespace) -> int:
     head = main_head(a.repo)
     if head is None:
         return 1
+    rec = subprocess.run(["platform-record", "deploy", f"node={a.host}", "result=ok",
+                          f"seconds={seconds(f'deploy-{a.host}.service')}", "rolled_back=0", "units_restarted=0",
+                          "failed_units=0", f"sha={head[:7]}"], check=False)
+    if rec.returncode != 0:
+        say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
+        return 1
     a.state.mkdir(parents=True, exist_ok=True)
     tmp = a.state / f".{a.host}.sha"
     tmp.write_text(head + "\n")
     tmp.replace(a.state / f"{a.host}.sha")
-    subprocess.run(["platform-record", "deploy", f"node={a.host}", "result=ok",
-                    f"seconds={seconds(f'deploy-{a.host}.service')}", "rolled_back=0", "units_restarted=0",
-                    "failed_units=0", f"sha={head[:7]}"], check=False)
     return 0
 
 
