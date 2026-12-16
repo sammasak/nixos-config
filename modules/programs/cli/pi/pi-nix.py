@@ -634,9 +634,10 @@ def paddock_served() -> list[str]:
 
 
 def lane_model(status: dict, served: list[str]) -> str:
-    """local while Paddock is ready and serves MODEL, auto (the free cloud tiers) while it is off; another model on the
-    GPU is refused, as an A/B arm pi-nix was not meant for."""
-    if paddock_reason(status) is not None:
+    """local while Paddock is ready and serves MODEL, auto (the free cloud tiers) while it is off or serves nothing (for
+    about a minute after it stops, the gateway still reports it ready); another model on the GPU is refused, as an A/B
+    arm pi-nix was not meant for."""
+    if paddock_reason(status) is not None or not served:
         return "auto"
     if not any(MODEL in i for i in served):
         raise Unavailable(f"Paddock serves {served or 'nothing'}, not {MODEL}: another model holds the GPU")
@@ -676,14 +677,15 @@ def paddock_requests() -> int:
     return sum(m.get("today", {}).get("requests", 0) for m in models if m["model"].startswith(PADDOCK_PROVIDER))
 
 
-def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
+def agent_run(rev: str, run_id: str, text: str, check: str, auto: bool = False) -> dict:
     status = gateway_status()
     reason = paddock_reason(status)
-    expected = lane_model(status, paddock_served() if reason is None else [])
+    expected = "auto" if auto else lane_model(status, paddock_served() if reason is None else [])
     log(f"{reason or 'Paddock is ready'}: agent-run's lane should run {expected}")
     start = int(time.time())
+    force = expected == "auto" and reason is None
     proc = run(
-        SSH + [f"deploy@{ACER}", f"sudo -n agent-run {REPO} {rev} {run_id} {shlex.quote(check)}"],
+        SSH + [f"deploy@{ACER}", f"sudo -n agent-run{' --auto' * force} {REPO} {rev} {run_id} {shlex.quote(check)}"],
         stdin=text,
         check=False,
     )
@@ -707,6 +709,15 @@ def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
     result["elapsed_wall_s"] = int(time.time()) - start
     result["lane"] = lane
     return result
+
+
+def lane_run(rev: str, run_id: str, text: str, check: str) -> tuple[str, dict]:
+    """agent_run, once more on auto as run_id + "a" when the local lane's Paddock was shutting down under it."""
+    result = agent_run(rev, run_id, text, check)
+    if result.get("lane") != "local" or "server is shutting down" not in json.dumps(result):
+        return run_id, result
+    log(f"{run_id}: Paddock shut down under the local lane; the same attempt runs again on auto")
+    return run_id + "a", agent_run(rev, run_id + "a", text, check, auto=True)
 
 
 def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
@@ -1008,7 +1019,7 @@ def chat(repo: str) -> int:
     status = gateway_status()
     model = lane_model(status, paddock_served() if paddock_reason(status) is None else [])
     if model == "auto":
-        log(f"{paddock_reason(status)}: the chat runs on the gateway's free cloud tiers (homelab/auto)")
+        log(f"{paddock_reason(status) or 'Paddock serves nothing'}: the chat runs on the gateway's free cloud tiers (homelab/auto)")
     base = origin_main(repo)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     wt = STATE / "chats" / stamp
@@ -1082,17 +1093,7 @@ def main() -> int:
             ap.add_argument("--request", default="")
             g = ap.parse_args(argv[1:])
             return chat_gate(g.host, g.verify, g.request, argv[0] == "pr")
-    except Refused as e:
-        log(f"refused: {e}")
-        return 2
-    except Unavailable as e:
-        log(str(e))
-        return 3
-    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
-        log(f"error: {tail(str(e), 10)}")
-        return 4
-    a = oneshot_args(argv, repo)
-    try:
+        a = oneshot_args(argv, repo)
         t = prepare(a.repo, a.request)
         log(f"lookups for {t.host}: {t.find}")
         text = prompt(a.repo, t, a.request)
@@ -1100,8 +1101,7 @@ def main() -> int:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         rev, extra = t.base, ""
         for attempt in (1, 2):
-            run_id = f"pi-nix-{stamp}-{attempt}"
-            result = agent_run(rev, run_id, text + extra, check)
+            run_id, result = lane_run(rev, f"pi-nix-{stamp}-{attempt}", text + extra, check)
             log(
                 f"attempt {attempt}: Pi {result.get('status')}, {result.get('rounds')} round(s), "
                 f"{result.get('elapsed_s')} s, models {result.get('models')}; reply: {str(result.get('summary'))[:400]}"
@@ -1128,7 +1128,7 @@ def main() -> int:
             if g.head:
                 rev = g.head
             extra = f"\n\nYour previous attempt failed the gate after the run. Fix exactly this:\n{g.failure}\n"
-        log(f"stopped after one retry; no PR. Pi's attempts stay on pool/pi-nix-{stamp}-1 and -2")
+        log(f"stopped after one retry; no PR. Pi's attempts stay on pool/pi-nix-{stamp}-*")
         return 1
     except Refused as e:
         log(f"refused: {e}")
@@ -1136,7 +1136,7 @@ def main() -> int:
     except Unavailable as e:
         log(str(e))
         return 3
-    except (RuntimeError, OSError, ValueError, KeyError) as e:
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         log(f"error: {tail(str(e), 10)}")
         return 4
 
