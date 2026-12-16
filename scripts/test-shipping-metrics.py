@@ -274,7 +274,7 @@ check(sm.step_failures([check_rec(DASH, H1), step_rec("nixos-flake-check", H1)])
       "seeded: the flake check's own record and its failing check's on one head count once, under the check")
 check(sm.step_failures([step_rec("nixos-flake-check", H2)]) == {("nixos-flake-check", "step"): 1},
       "a flake check that failed with no inner check record (an evaluation error) counts at the step")
-check(sm.step_failures([step_rec("seventh-host-test", H1, gate="on-demand"), step_rec("seventh-host-test", H2, gate="on-demand")]) == {},
+check(sm.step_failures([step_rec("alloy-otlp-test", H1, gate="on-demand"), step_rec("alloy-otlp-test", H2, gate="on-demand")]) == {},
       "seeded: an on-demand check's failures are not the push gate's")
 three = [r for h in (H1, H2, H3) for r in (check_rec(DASH, h), step_rec("nixos-flake-check", h))]
 check(sm.step_failures(three) == {("nixos-flake-check", DASH): 3},

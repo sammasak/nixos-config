@@ -165,7 +165,7 @@ cuts a tag only when a consumer outside this fleet asks for one.
 ## Worked plan A: heavy-lock, the first move
 
 Done by deletion, not by a move (#1514 step 19, slice 4). The program (`heavy_lock.py`, its package and its test, 300
-lines) is gone: `nixos:qa` and `seventh-host-test` take the heavy-work lane with `flock -w 21600 -o
+lines) is gone: `nixos:qa` takes the heavy-work lane with `flock -w 21600 -o
 /run/work-locks/heavy-work.lock` (`heavyLane` in `devenv.nix`), once, with `NIXOS_QA_LOCKED=1` marking a caller
 that already holds it. The lanes stay a host's: `modules/core/work-locks.nix` makes the lock files, and
 `modules/workers/core.nix` binds them read-only into every guest. `just heavy-busy` probes the lane with `flock` as
