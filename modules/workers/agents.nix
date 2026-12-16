@@ -167,7 +167,7 @@ let
         result=$(jq -r '.status // "unknown"' <<< "''${out##*$'\n'}" 2>/dev/null) || result=unknown
         echo "agent: result=$result rc=$rc"
         [[ ! -s $patch ]] || git apply "$patch" || exit 1
-        if ((rc == 1)) && [[ $result != unknown ]]; then exit 0; fi
+        if [[ $result == failed || $result == invalid ]] && ((rc == 1 || rc == 2)); then exit 0; fi
         exit "$rc"
       '';
     in
