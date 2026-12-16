@@ -84,10 +84,11 @@ let
     no_auth = true;
     vram_budget = 7500;
     prefill_chunk_rows = 1024;
-    # slot cache off: every load that seated it answered wrong on this card (paddock b898c8da)
+    spec = "off";
     moe_offload = {
       enabled = true;
-      slot_cache = false;
+      slot_cache = true;
+      vram_gb = 0.65;
     };
     # K/V pool in pinned host RAM, 2.18 GiB at max_ctx 131072; the runner refuses it past MemoryMax less 3 GiB
     kv_offload = {

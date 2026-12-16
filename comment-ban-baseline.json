@@ -123,7 +123,7 @@
   "modules/homelab/native-otel-relay.nix": 6,
   "modules/homelab/nav-metrics.nix": 17,
   "modules/homelab/ntfy.nix": 5,
-  "modules/homelab/paddock.nix": 15,
+  "modules/homelab/paddock.nix": 14,
   "modules/homelab/postgresql.nix": 7,
   "modules/homelab/shipping-metrics.nix": 8,
   "modules/homelab/shunt-metrics.nix": 16,
