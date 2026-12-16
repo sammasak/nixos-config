@@ -396,14 +396,224 @@ let
             .scrape_configs
         );
       };
+    power-roles = {
+      hosts = lib.mapAttrs (
+        _:
+        { config, ... }:
+        let
+          tuning = config.systemd.services.cpu-power-tuning or null;
+        in
+        {
+          inherit (config.sam.profile) roles;
+          noSuspend = config.sam.noSuspend.enable;
+          sleep = config.environment.etc."systemd/sleep.conf".text;
+          lid = lib.genAttrs [
+            "HandleLidSwitch"
+            "HandleLidSwitchExternalPower"
+            "HandleLidSwitchDocked"
+          ] (key: config.services.logind.settings.Login.${key} or null);
+          watchdog = {
+            runtime = config.systemd.settings.Manager.RuntimeWatchdogSec or null;
+            reboot = config.systemd.settings.Manager.RebootWatchdogSec or null;
+          };
+          desktop = config.sam.desktop.enable;
+          nmApplet = config.programs.nm-applet.enable;
+          powerProfiles = config.services.power-profiles-daemon.enable;
+          upower = config.services.upower.enable;
+          homeWifi = config.networking.networkmanager.ensureProfiles.profiles ? home-wifi;
+          thermal = {
+            inherit (config.sam.thermal) enable platform energyPerformancePreference;
+            thermald = config.services.thermald.enable;
+            thinkfan = config.services.thinkfan.enable;
+            tuning = if tuning == null then null else { inherit (tuning) wantedBy script; };
+          };
+          failing = failing config;
+        }
+      ) hosts;
+      seeded = {
+        service = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-hook = {
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        wrappedTimer = failing (
+          extend "acer-swift" [
+            (
+              { lib, ... }:
+              {
+                systemd.timers.resume-timer = lib.mkIf true {
+                  wantedBy = lib.mkAfter [ "hibernate.target" ];
+                  timerConfig.OnActiveSec = "1";
+                };
+              }
+            )
+          ]
+        );
+        targetWants = failing (
+          extend "msi-ms7758" [ { systemd.targets.suspend.wants = [ "resume-want.service" ]; } ]
+        );
+        resumeCommands = failing (extend "black-pi" [ { powerManagement.resumeCommands = "true"; } ]);
+        upstreamHookTouched = failing (
+          extend "lenovo" [ { systemd.services.thinkfan-sleep.serviceConfig.Nice = 1; } ]
+        );
+        upstreamResume = failing (
+          extend "black-pi" [
+            (
+              { modulesPath, ... }:
+              {
+                _file = "${modulesPath}/services/hardware/seeded-upstream.nix";
+                powerManagement.resumeCommands = "true";
+              }
+            )
+          ]
+        );
+        unitsEdge = failing (
+          extend "acer-swift" [
+            {
+              systemd.units."resume-unit.service" = {
+                text = "";
+                wantedBy = [ "suspend-then-hibernate.target" ];
+              };
+            }
+          ]
+        );
+        targetHook = failing (
+          extend "asus-b460m" [ { systemd.targets.resume-sync.wantedBy = [ "sleep.target" ]; } ]
+        );
+        mountHook = failing (
+          extend "black-pi" [
+            {
+              systemd.mounts = [
+                {
+                  what = "tmpfs";
+                  where = "/run/resume-seed";
+                  type = "tmpfs";
+                  wantedBy = [ "hibernate.target" ];
+                }
+              ];
+            }
+          ]
+        );
+        mountWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.automounts = [
+                  {
+                    where = "/run/resume-wrapped";
+                    wantedBy = lib.mkAfter [ "suspend.target" ];
+                  }
+                ];
+              }
+            )
+          ]
+        );
+        mountElementWrapped = failing (
+          extend "black-pi" [
+            (
+              { lib, ... }:
+              {
+                systemd.mounts = [
+                  (lib.mkIf true {
+                    what = "tmpfs";
+                    where = lib.mkDefault "/run/resume-element";
+                    type = "tmpfs";
+                    requiredBy = [ "hybrid-sleep.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
+        sleepScriptTarget = failing (
+          extend "msi-ms7758" [
+            {
+              environment.etc.resume-renamed = {
+                target = "systemd/system-sleep/resume-renamed";
+                text = "true";
+              };
+            }
+          ]
+        );
+        disabledUnit = failing (
+          extend "acer-swift" [
+            {
+              systemd.services.resume-disabled = {
+                enable = false;
+                wantedBy = [ "suspend.target" ];
+                script = "true";
+              };
+            }
+          ]
+        );
+        splitEnable = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                systemd.services.resume-split = {
+                  enable = lib.mkDefault false;
+                  wantedBy = [ "suspend.target" ];
+                  script = "true";
+                };
+                environment.etc.resume-split-script = {
+                  enable = lib.mkDefault false;
+                  target = "systemd/system-sleep/resume-split-script";
+                  text = "true";
+                };
+              }
+            )
+            {
+              systemd.services.resume-split.enable = true;
+              environment.etc.resume-split-script.enable = true;
+            }
+          ]
+        );
+        sleepScriptOff = failing (
+          extend "msi-ms7758" [
+            (
+              { lib, ... }:
+              {
+                environment.etc."systemd/system-sleep/resume-off" = lib.mkIf false { text = "true"; };
+                systemd.mounts = [
+                  (lib.mkIf false {
+                    what = "tmpfs";
+                    where = "/run/resume-off";
+                    type = "tmpfs";
+                    wantedBy = [ "suspend.target" ];
+                  })
+                ];
+              }
+            )
+          ]
+        );
+        sleepDir = failing (extend "msi-ms7758" [ { environment.etc."systemd/system-sleep".text = ""; } ]);
+        sleepScript = failing (
+          extend "msi-ms7758" [ { environment.etc."systemd/system-sleep/resume-script".text = "true"; } ]
+        );
+        shutdownHook = failing (extend "black-pi" [ { powerManagement.powerDownCommands = "true"; } ]);
+        thermalSleeps = failing (
+          extend "acer-swift" [ ({ lib, ... }: { sam.noSuspend.enable = lib.mkForce false; }) ]
+        );
+      };
+    };
   };
+  roleSeeds = builtins.attrNames sections.power-roles.seeded;
+  roleChunks = lib.genList (i: lib.sublist (i * 4) 4 roleSeeds) ((builtins.length roleSeeds + 3) / 4);
 in
 {
   perSystem =
     { pkgs, system, ... }:
     let
-      run =
-        name: inputs': facts:
+      run = name: runAs name name;
+      runAs =
+        name: script: inputs': facts:
         pkgs.runCommand name
           {
             nativeBuildInputs = [ pkgs.python3 ] ++ inputs';
@@ -411,63 +621,82 @@ in
             passAsFile = [ "facts" ];
           }
           ''
-            python3 ${self}/scripts/test-${name}.py "$factsPath"
+            python3 ${self}/scripts/test-${script}.py "$factsPath"
             touch $out
           '';
     in
     {
-      checks = lib.optionalAttrs (system == "x86_64-linux") {
-        caddy-edge = run "caddy-edge" [ pkgs.openssl ] sections.caddy-edge;
-        journal-collector = run "journal-collector" [ ] sections.journal-collector;
-        power-schedule = run "power-schedule" [ pkgs.systemd ] sections.power-schedule;
-        tailscale-gro = run "tailscale-gro" [ ] sections.tailscale-gro;
-        daily-deploy = run "daily-deploy" [
-          pkgs.git
-          pkgs.bash
-          pkgs.coreutils
-        ] sections.daily-deploy;
-        inside-names = run "inside-names" [ ] sections.inside-names;
-        worker-permissions =
-          pkgs.runCommand "worker-permissions"
-            {
-              nativeBuildInputs = [
-                pkgs.python3
-                pkgs.coreutils
-                pkgs.util-linux
-                pkgs.bash
-              ];
-              facts = builtins.toJSON sections.worker-permissions;
-              passAsFile = [ "facts" ];
-            }
-            ''
-              cp -r ${self} repo
-              chmod -R u+w repo
-              patchShebangs --build repo/scripts repo/modules >/dev/null
-              (cd repo && SHELL=${pkgs.bash}/bin/bash python3 scripts/test-worker-permissions.py "$factsPath")
-              touch $out
-            '';
-        ssh-known-hosts =
-          pkgs.runCommand "ssh-known-hosts"
-            {
-              nativeBuildInputs = with pkgs; [
-                python3
-                openssh
-                ssh-to-age
-                just
-                gawk
-                bash
-                jq
-              ];
-              facts = builtins.toJSON sections.known-hosts;
-              passAsFile = [ "facts" ];
-            }
-            ''
-              cp -r ${self} repo
-              chmod -R u+w repo
-              patchShebangs --build repo/scripts >/dev/null
-              (cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath")
-              touch $out
-            '';
-      };
+      checks = lib.optionalAttrs (system == "x86_64-linux") (
+        {
+          caddy-edge = run "caddy-edge" [ pkgs.openssl ] sections.caddy-edge;
+          journal-collector = run "journal-collector" [ ] sections.journal-collector;
+          power-schedule = run "power-schedule" [ pkgs.systemd ] sections.power-schedule;
+          tailscale-gro = run "tailscale-gro" [ ] sections.tailscale-gro;
+          daily-deploy = run "daily-deploy" [
+            pkgs.git
+            pkgs.bash
+            pkgs.coreutils
+          ] sections.daily-deploy;
+          inside-names = run "inside-names" [ ] sections.inside-names;
+          worker-permissions =
+            pkgs.runCommand "worker-permissions"
+              {
+                nativeBuildInputs = [
+                  pkgs.python3
+                  pkgs.coreutils
+                  pkgs.util-linux
+                  pkgs.bash
+                ];
+                facts = builtins.toJSON sections.worker-permissions;
+                passAsFile = [ "facts" ];
+              }
+              ''
+                cp -r ${self} repo
+                chmod -R u+w repo
+                patchShebangs --build repo/scripts repo/modules >/dev/null
+                (cd repo && SHELL=${pkgs.bash}/bin/bash python3 scripts/test-worker-permissions.py "$factsPath")
+                touch $out
+              '';
+          ssh-known-hosts =
+            pkgs.runCommand "ssh-known-hosts"
+              {
+                nativeBuildInputs = with pkgs; [
+                  python3
+                  openssh
+                  ssh-to-age
+                  just
+                  gawk
+                  bash
+                  jq
+                ];
+                facts = builtins.toJSON sections.known-hosts;
+                passAsFile = [ "facts" ];
+              }
+              ''
+                cp -r ${self} repo
+                chmod -R u+w repo
+                patchShebangs --build repo/scripts >/dev/null
+                (cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath")
+                touch $out
+              '';
+          power-roles-hosts = runAs "power-roles-hosts" "power-roles" [ ] {
+            inherit (sections.power-roles) hosts;
+            allSeeds = roleSeeds;
+            seeded = { };
+            seedNames = [ ];
+          };
+        }
+        // lib.listToAttrs (
+          lib.imap0 (
+            i: names:
+            lib.nameValuePair "power-roles-seeds-${toString i}" (
+              runAs "power-roles-seeds-${toString i}" "power-roles" [ ] {
+                seeded = lib.getAttrs names sections.power-roles.seeded;
+                seedNames = names;
+              }
+            )
+          ) roleChunks
+        )
+      );
     };
 }

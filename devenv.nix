@@ -803,16 +803,6 @@ let
         ${pkgs.python3}/bin/python -I scripts/test-llm-bench.py
       '';
 
-  powerRolesTest =
-    gate "power-roles-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-power-roles.py
-      '';
-
   systemdCalendarTest =
     gate "systemd-calendar-test"
       (with pkgs; [
@@ -1109,7 +1099,6 @@ let
     nativeOtelFishTest
     claudeSettingsTest
     llmBenchTest
-    powerRolesTest
     nightQuietTest
     readabilityTest
     fleetContractTest
@@ -1487,8 +1476,6 @@ in
       task "The systemd-calendar check passes parsing NixOS and Home Manager timer specs and fails, naming the timer (and user), on a bad one (fixture trees)" systemdCalendarTest;
     "nixos:systemd-verify-test" =
       task "The systemd-verify check passes a clean tree and fails, printing the line, on an unknown key, unknown section, unparseable value, non-absolute path, removed option or refused unit, in system or Home Manager units (fixture trees)" systemdVerifyTest;
-    "nixos:power-roles-test" =
-      task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
     "nixos:night-quiet-test" =
       task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule)" nightQuietTest;
     "nixos:readability-test" =
