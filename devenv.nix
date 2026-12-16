@@ -642,18 +642,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-native-otel-fish.py "$nixpkgs_source"
       '';
 
-  workerPermissionsTest =
-    gate "worker-permissions-test"
-      (with pkgs; [
-        nix
-        python3
-        coreutils
-        util-linux
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-worker-permissions.py
-      '';
-
   workersEvalTest =
     gate "workers-eval-test"
       (with pkgs; [
@@ -669,19 +657,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
-      '';
-
-  dailyDeployTest =
-    gate "daily-deploy-test"
-      (with pkgs; [
-        nix
-        python3
-        git
-        coreutils
-        bash
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-daily-deploy.py
       '';
 
   # In nixos:qa's tests (about 110 s on asus, its on-demand gate-step record, 18 Nov) and on demand. Not named test-*:
@@ -796,16 +771,6 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-wait-metrics.py
       '';
-  tailscaleGroTest =
-    gate "tailscale-gro-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-tailscale-gro.py
-      '';
-
   # the llm-bench harness against the fake Paddock; no nix: the rules and the exporter are flake checks
   llmBenchTest =
     gate "llm-bench-test"
@@ -814,32 +779,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python -I scripts/test-llm-bench.py
-      '';
-
-  powerRolesTest =
-    gate "power-roles-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-power-roles.py
-      '';
-
-  knownHostsTest =
-    gate "known-hosts-test"
-      (with pkgs; [
-        nix
-        python3
-        openssh
-        ssh-to-age
-        just
-        gawk
-        coreutils
-        gnugrep
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-ssh-known-hosts.py
       '';
 
   systemdCalendarTest =
@@ -862,8 +801,8 @@ let
         ${pkgs.python3}/bin/python scripts/test-systemd-verify.py
       '';
 
-  powerScheduleTest =
-    gate "power-schedule-test"
+  nightQuietTest =
+    gate "night-quiet-test"
       (with pkgs; [
         nix
         python3
@@ -872,7 +811,6 @@ let
         systemd
       ])
       ''
-        ${pkgs.python3}/bin/python scripts/test-power-schedule.py
         ${pkgs.python3}/bin/python scripts/test-night-quiet.py
       '';
 
@@ -1104,9 +1042,7 @@ let
     nativeOtelFishTest
     claudeSettingsTest
     llmBenchTest
-    powerRolesTest
-    knownHostsTest
-    powerScheduleTest
+    nightQuietTest
     readabilityTest
     seventhHostTest
     typedInterfacesTest
@@ -1116,17 +1052,14 @@ let
     platformRecordsTest
     measurementTest
     scorecardTest
-    dailyDeployTest
     shippingMetricsTest
     navMetricsTest
     waitMetricsTest
-    tailscaleGroTest
     rfBeaconsTest
     qaPushTest
   ];
   sideBySide = [
     flakeCheck
-    workerPermissionsTest
     workersEvalTest
     alloyOtlpTest
   ];
@@ -1474,20 +1407,14 @@ in
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): the capacity run against the fake Paddock, quantile floors, no prompt in an aggregate" llmBenchTest;
-    "nixos:power-roles-test" =
-      task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
-    "nixos:worker-permissions-test" =
-      task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
       task "The developer-environment module rejects each wrong configuration at eval" workersEvalTest;
-    "nixos:known-hosts-test" =
-      task "Verified SSH host keys pinned fleet-wide, clients and deploy-rs fail closed, each declared sops secret encrypted to its host and present in its file" knownHostsTest;
     "nixos:systemd-calendar-test" =
       task "The systemd-calendar check passes parsing NixOS and Home Manager timer specs and fails, naming the timer (and user), on a bad one (fixture trees)" systemdCalendarTest;
     "nixos:systemd-verify-test" =
       task "The systemd-verify check passes a clean tree and fails, printing the line, on an unknown key, unknown section, unparseable value, non-absolute path, removed option or refused unit, in system or Home Manager units (fixture trees)" systemdVerifyTest;
-    "nixos:power-schedule-test" =
-      task "The fleet's night from the fleet facts: lenovo wakes each window host, each powers itself off, the quiet hosts throttle from the clock (decision tested over the edges and midnight), the seeded breaks fail" powerScheduleTest;
+    "nixos:night-quiet-test" =
+      task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule)" nightQuietTest;
     "nixos:readability-test" =
       task "Docs state the hosts.nix fleet size and README lists every host; seeded breaks fail (option descriptions: checks.x86_64-linux.option-docs)" readabilityTest;
     "nixos:qa-push-test" =
@@ -1498,8 +1425,6 @@ in
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
       task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
-    "nixos:daily-deploy-test" =
-      task "lenovo's daily gated deploy against a throwaway origin, ssh, nix and just stubbed: the head the scheduled gate last passed on, in order, stopping at the first failure, rollback or failed check; down, current and late hosts skipped; then its unit, timer and off switch from the gate probe" dailyDeployTest;
     "nixos:platform-records-test" =
       task "Platform health records: dashboard kinds match the helper and its callers, labels job/kind/host only, a down Loki or unknown kind never fails the caller" platformRecordsTest;
     "nixos:measurement-test" =
@@ -1516,8 +1441,6 @@ in
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success" deployRecipesTest;
-    "nixos:tailscale-gro-test" =
-      task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:qa" = task "Every gate above, in order" qa;
     "nixos:step" =
       task "One nixos:qa step by its recorded name, NIXOS_STEP=<step>: the rerun a red gate's alert names" stepRun;

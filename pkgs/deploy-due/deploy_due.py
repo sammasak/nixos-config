@@ -13,13 +13,14 @@ deploy-due --reachable TARGET
 deploy-due --repo URL --record HOST
     one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
     wait counts and its conditions do not), then main's head to STATE/HOST.sha; exit 1, writing no sha, when the record
-    fails, so the unit fails and the next run tries again. The gate's ssh has a connect timeout only: the unit's
-    TimeoutStartSec bounds it."""
+    fails or the journal refuses it (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again.
+    The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -80,16 +81,17 @@ def record(a: argparse.Namespace) -> int:
     head = main_head(a.repo)
     if head is None:
         return 1
-    rec = subprocess.run(["platform-record", "deploy", f"node={a.host}", "result=ok",
-                          f"seconds={seconds(f'deploy-{a.host}.service')}", "rolled_back=0", "units_restarted=0",
-                          "failed_units=0", f"sha={head[:7]}"], check=False)
+    rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
+                          f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
+                          "failed_units=0", f"sha={head[:7]}"], env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"},
+                         check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
         return 1
     a.state.mkdir(parents=True, exist_ok=True)
-    tmp = a.state / f".{a.host}.sha"
+    tmp = a.state / f".{a.record}.sha"
     tmp.write_text(head + "\n")
-    tmp.replace(a.state / f"{a.host}.sha")
+    tmp.replace(a.state / f"{a.record}.sha")
     return 0
 
 
@@ -118,7 +120,6 @@ def main(argv: list[str]) -> int:
     if not a.repo:
         p.error("--repo is required with HOST or --record")
     if a.record:
-        a.host = a.record
         return record(a)
     return due(a)
 
