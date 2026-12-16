@@ -9,12 +9,24 @@
     _module.args = {
       factsCheck =
         pkgs: name: script: facts:
-        pkgs.runCommand "${name}-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-          python3 -I ${script} ${pkgs.writeText "${name}-facts.json" (builtins.toJSON facts)}
-          touch $out
-        '';
+        pkgs.runCommand "${name}-check"
+          {
+            nativeBuildInputs = [ pkgs.python3 ];
+            passthru = { inherit facts; };
+          }
+          ''
+            python3 -I ${script} ${pkgs.writeText "${name}-facts.json" (builtins.toJSON facts)}
+            touch $out
+          '';
       failedAssertions = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+      seededChecks = [
+        "adguard-dns"
+        "dual-boot"
+        "edge-inside-names"
+      ];
     };
+
+    system.checks = lib.attrValues (removeAttrs config.sam.checks config._module.args.seededChecks);
 
     sam.checks.host-negatives =
       config._module.args.factsCheck pkgs "host-negatives" ./test-host-negatives.py

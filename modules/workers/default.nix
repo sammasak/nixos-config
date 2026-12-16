@@ -644,6 +644,13 @@ in
           restartUnits = [ "dev-env-egress.service" ];
         };
       })
+      (lib.mkIf (lib.elem "gateway" dev.hostEgress) {
+        llm_gateway_pi_key = {
+          sopsFile = ../../secrets/claude/llm-gateway.yaml;
+          owner = lib.mkForce "root";
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
       (lib.mkIf (lib.any (headless "pi") (lib.attrValues dev.instances)) {
         llm_gateway_pi_key = {
           sopsFile = ../../secrets/claude/llm-gateway.yaml;

@@ -100,7 +100,10 @@
     # ThinkPad-class laptop: thinkfan with the quiet curve instead of thermald.
     thermal.platform = "thinkpad";
   };
-  services.devEnvironments.hostEgress = [ "anthropic" ];
+  services.devEnvironments.hostEgress = [
+    "anthropic"
+    "gateway"
+  ];
 
   # Declared here, not in a module every host imports, so acer never
   # decrypts the private signing key — it only needs the public half already
@@ -136,6 +139,10 @@
     adguardhome.serviceConfig.OOMScoreAdjust = -900;
     sshd.serviceConfig.OOMScoreAdjust = -900;
   };
+  systemd.tmpfiles.rules = [
+    "d /run/deploy 0755 root root -"
+    "f /run/deploy/lane.lock 0644 root root -"
+  ];
 
   homelab = {
     journalCollector.enable = true;
