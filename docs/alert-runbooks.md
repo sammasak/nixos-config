@@ -362,7 +362,7 @@ the slot's egress proxy (`modules/workers/default.nix` `monitoring`; any other p
 
 | what | route |
 |---|---|
-| a unit's journal | Loki `$LOKI_ADDR/loki/api/v1/query_range`, `{job="host-journal",host="<host>",unit="<unit>"}` (e.g. `unit="scheduled-gate.service"`, host `acer-swift`, for ScheduledGateRed) |
+| a unit's journal | Loki `$LOKI_ADDR/loki/api/v1/query_range`, `{job="host-journal",host="<host>",unit="<unit>"}` (e.g. `unit="flake-check.service"`, host `acer-swift`, for FlakeCheckStuck) |
 | gate records, one per step | Loki `{job="platform",kind="gate-step"} \| logfmt`, by `check`, `result` and `head` (`kind="gate"` for the run) |
 | the rules Prometheus loaded, their state and last evaluation | `$PROMETHEUS_URL/api/v1/rules`, and `/api/v1/alerts` |
 | a series | `$PROMETHEUS_URL/api/v1/query` or `query_range` |

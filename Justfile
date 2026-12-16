@@ -44,7 +44,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 # flake-modules/hosts.nix, read by scripts/hosts-table.sh, whose check refuses any other name. --skip-checks:
 # otherwise deploy-rs runs the full flake check first, building every x86 host
 # on lenovo, which runs it out of memory. The scheduled gate runs that check on
-# main (modules/homelab/scheduled-gate.nix), but `.#HOST` is the working tree, so the recipe
+# main (modules/homelab/flake-check.nix), but `.#HOST` is the working tree, so the recipe
 # refuses a dirty tree or a HEAD not on origin/main (a detached checkout of it
 # passes).
 # A second deploy of a HOST being deployed is refused at once, recorded
