@@ -32,7 +32,7 @@ in
       description = "The devenv tasks no flake check holds yet, each run as its own check-devenv-<task> unit.";
     };
     sliceMax = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[0-9]+G";
       default = "11G";
       description = "heavy.slice's MemoryMax: the ceiling over the gate and its check units together, each unit capped at 7G.";
     };

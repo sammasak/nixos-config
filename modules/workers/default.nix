@@ -19,6 +19,7 @@ let
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
   pushSocket = "/run/dev-env-egress-push/push.sock";
+  egressUser = "dev-env-egress";
   repoRegex = repos: "(?i:${lib.concatMapStringsSep "|" lib.escapeRegex repos})";
   filterRoute =
     i:
@@ -181,8 +182,9 @@ let
   headless = a: i: lib.elem a i.headlessAgents;
   runtimeHosts = lib.sort lib.lessThan (
     lib.mapAttrsToList (name: h: h.hostDir or name) (
-      lib.filterAttrs (_: h: lib.elem "runtime-host" h.roles)
-        (import ../../flake-modules/hosts.nix).configurations.nixos
+      lib.filterAttrs (
+        _: h: lib.elem "runtime-host" h.roles
+      ) config._module.args.hostsTable.configurations.nixos
     )
   );
   sameHosts = names: lib.sort lib.lessThan names == runtimeHosts;
@@ -378,8 +380,10 @@ in
   };
 
   config = {
+    _module.args.hostsTable = lib.mkDefault (import ../../flake-modules/hosts.nix);
     services.devEnvironments = {
       inherit user;
+      hostEgress = lib.mkIf config.sam.profile.devTools [ "ntfy" ];
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;
       stateDir = "/var/lib/workers";
       guestModules = [ fleetGuest ];
@@ -446,12 +450,8 @@ in
             }
           '';
           port = 4100;
-          secrets.claude_oauth_token =
-            if config.sam.hostSecrets.enable && config.sops.secrets ? claude_oauth_token then
-              config.sops.secrets.claude_oauth_token.path
-            else
-              null;
-          missing = "sam.workers: a claude instance's calls are signed with the host's sops secret claude_oauth_token (sam.hostSecrets.enable), which this host does not declare.";
+          secrets.claude_oauth_token = config.sops.secrets.claude_oauth_token.path or null;
+          missing = "sam.workers: a claude instance's calls are signed with the host's sops secret claude_oauth_token, which this host does not declare.";
           guest.config =
             { devEnvironment, ... }:
             {
@@ -481,11 +481,7 @@ in
             }
           '';
           port = 4110;
-          secrets.llm_gateway_pi_key =
-            if config.sam.hostSecrets.enable && config.sops.secrets ? llm_gateway_pi_key then
-              config.sops.secrets.llm_gateway_pi_key.path
-            else
-              null;
+          secrets.llm_gateway_pi_key = config.sops.secrets.llm_gateway_pi_key.path or null;
           missing = "sam.workers: a pi instance's gateway calls are signed with the host's sops secret llm_gateway_pi_key (sam.profile.pi), which this host does not declare.";
           guest.env = {
             PI_SKIP_VERSION_CHECK = "1";
@@ -500,6 +496,27 @@ in
                 apiKey = "held-by-the-host";
               };
             };
+        };
+        ntfy = {
+          for = _: false;
+          site = _: ''
+            ${refuseOddPath}
+            @publish {
+              method POST PUT
+              path_regexp ^/(${lib.concatStringsSep "|" (import ../homelab/ntfy-topics.nix)})$
+            }
+            handle @publish {
+              reverse_proxy ${config.sam.fleet.ntfy.url} {
+                header_up Host {upstream_hostport}
+                header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/ntfy_publish_token}"
+                header_up -Cookie
+              }
+            }
+            respond 403
+          '';
+          port = 4112;
+          secrets.ntfy_publish_token = config.sops.secrets."ntfy/publish_token".path or null;
+          missing = "sam.workers: the host's ntfy site signs with the sops secret ntfy/publish_token (modules/homelab/failure-pages.nix), which this host does not declare.";
         };
         github = {
           for = onGithub;
@@ -545,19 +562,20 @@ in
     ];
 
     systemd = lib.mkMerge [
-      (lib.mkIf (dev.instances != { } && cfg.ntfyUrl != null) {
+      (lib.mkIf ((dev.instances != { } || dev.hostEgress != [ ]) && cfg.ntfyUrl != null) {
         services."dev-env-alert@".serviceConfig.LoadCredential = [
           "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}"
         ];
       })
       (lib.mkIf (refsHeld != [ ]) {
-        services.dev-env-egress.serviceConfig.RuntimeDirectory = baseNameOf (dirOf pushSocket);
-        tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
+        services.dev-env-egress.serviceConfig = {
+          RuntimeDirectory = baseNameOf (dirOf pushSocket);
+          User = egressUser;
+        };
         services.exec-pool-push-filter = {
           description = "Holds the instances' git pushes to refs/heads/pool/ branches";
           wantedBy = [ "multi-user.target" ];
           before = [ "dev-env-egress.service" ];
-          after = [ "systemd-tmpfiles-resetup.service" ];
           onFailure = lib.optional (dev.alert != null) "dev-env-alert@%n.service";
           serviceConfig = {
             ExecStart = "${
@@ -569,9 +587,12 @@ in
                 )
               )
             } ${filterMetrics}/push-filter.prom";
-            User = user;
-            RuntimeDirectory = baseNameOf (dirOf filterSocket);
-            ReadWritePaths = [ "-${filterMetrics}" ];
+            DynamicUser = true;
+            User = egressUser;
+            RuntimeDirectory = [
+              (baseNameOf (dirOf filterSocket))
+              (baseNameOf filterMetrics)
+            ];
             Restart = "always";
             RestartSec = 2;
             PrivateNetwork = true;
@@ -609,18 +630,35 @@ in
     ];
 
     sops.secrets = lib.mkMerge [
-      (lib.mkIf (
-        lib.any dev.egress.anthropic.for (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
-      ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; })
-      (lib.mkIf (lib.elem "anthropic" dev.hostEgress && config.sam.hostSecrets.enable) {
+      (lib.mkIf (lib.elem "ntfy" dev.hostEgress) {
+        "ntfy/publish_token".restartUnits = [ "dev-env-egress.service" ];
+      })
+      (lib.mkIf (lib.any dev.egress.anthropic.for (lib.attrValues dev.instances)) {
         claude_oauth_token = {
+          sopsFile = ../../secrets/claude/oauth.yaml;
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
+      (lib.mkIf (lib.elem "anthropic" dev.hostEgress) {
+        claude_oauth_token = {
+          sopsFile = ../../secrets/claude/oauth.yaml;
           owner = lib.mkForce "root";
           restartUnits = [ "dev-env-egress.service" ];
         };
       })
-      (lib.mkIf (
-        lib.any (headless "pi") (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
-      ) { llm_gateway_pi_key.restartUnits = [ "dev-env-egress.service" ]; })
+      (lib.mkIf (lib.elem "gateway" dev.hostEgress) {
+        llm_gateway_pi_key = {
+          sopsFile = ../../secrets/claude/llm-gateway.yaml;
+          owner = lib.mkForce "root";
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
+      (lib.mkIf (lib.any (headless "pi") (lib.attrValues dev.instances)) {
+        llm_gateway_pi_key = {
+          sopsFile = ../../secrets/claude/llm-gateway.yaml;
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
     ];
 
     assertions = [

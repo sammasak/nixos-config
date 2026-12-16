@@ -185,7 +185,6 @@ let
               || lib.hasInfix "-scheduled-shutdown." n
               || lib.hasPrefix "wol-" n
               || lib.hasPrefix "night-quiet" n
-              || lib.hasPrefix "store-upload." n
             ) c.systemd.units
           );
         storeSlotsWith =
@@ -211,6 +210,15 @@ let
       in
       {
         units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
+        links = lib.mapAttrs (
+          _: h:
+          lib.mapAttrs' (n: e: lib.nameValuePair (lib.removePrefix "systemd/network/" n) (toString e.source))
+            (
+              lib.filterAttrs (
+                n: _: lib.hasPrefix "systemd/network/" n && lib.hasSuffix ".link" n
+              ) h.config.environment.etc
+            )
+        ) hosts;
         storeSlots = lib.mapAttrs (_: h: {
           gc = h.config.nix.gc.dates;
           optimise = h.config.nix.optimise.dates;

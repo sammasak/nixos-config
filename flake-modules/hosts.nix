@@ -15,8 +15,8 @@
     # remoteBuild as msi; a Windows dual-boot worker.
     asus-b460m = { roles = [ "base" "homelab-agent" "runtime-host" ]; deploy = { remoteBuild = true; activationTimeout = 600; }; };
 
-    # remoteBuild, unlike acer: lenovo has no aarch64 builder, so the Pi builds its
-    # own closure (untrusted lukas is enough: .drv and sources are CA paths).
-    black-pi = { roles = [ "base" "homelab-agent" ]; deploy.remoteBuild = true; };
+    # No remoteBuild: lenovo's nix-daemon sends the aarch64 build to sam.fleet.builder (msi, binfmt),
+    # inside msi's window only (modules/core/remote-builds.nix); the daily deploy skips it while msi is off.
+    black-pi = { roles = [ "base" "homelab-agent" ]; deploy.remoteBuild = false; };
   };
 }

@@ -127,7 +127,7 @@ let
     // lib.mapAttrs (_: b: b // { isReadOnly = true; }) w.bindMounts;
 
   guest = w: { ... }: {
-    imports = cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
+    imports = [ ./heavy-lock-nix.nix ] ++ cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
     _module.args.devEnvironment = {
       inherit (w)
         name
@@ -358,7 +358,7 @@ in
     hostEgress = mkOption {
       type = types.listOf types.str;
       default = [ ];
-      description = "Names in egress the proxy also serves to the host itself on 127.0.0.1 at their port, so the token stays out of the host user's environment and files: sessions hold only the placeholder and the proxy, a DynamicUser, holds the credential (the host user can still reach root, so this is no boundary against it). The anthropic site passes only /v1/ paths; anything else, Claude Code's /api/oauth/usage included, gets 403. A host with hostEgress runs no egressed instance (asserted), since one would run the proxy as that user.";
+      description = "Names in egress the proxy also serves to the host itself on 127.0.0.1 at their port, so the token stays out of the host user's environment and files: sessions hold only the placeholder and the proxy, a DynamicUser, holds the credential (the host user can still reach root, so this is no boundary against it). The anthropic site passes only /v1/ paths; anything else, Claude Code's /api/oauth/usage included, gets 403.";
     };
     guestModules = mkOption {
       type = types.listOf types.deferredModule;
@@ -427,7 +427,7 @@ in
       };
     }
 
-    (lib.mkIf (cfg.instances != { } && cfg.alert != null) (
+    (lib.mkIf ((cfg.instances != { } || hostSites != [ ]) && cfg.alert != null) (
       let
         sandboxed = {
           DynamicUser = true;
@@ -598,10 +598,6 @@ in
         }) egressSecrets
         ++ [
           {
-            message = "services.devEnvironments.hostEgress: a host that serves egress to itself runs no egressed instance; with one, dev-env-egress would run as ${user} instead of a DynamicUser and its credential copy would be ${user}'s.";
-            assertion = cfg.hostEgress == [ ] || egressed == [ ];
-          }
-          {
             message = "services.devEnvironments.hostEgress: names a service that is not in services.devEnvironments.egress.";
             assertion = lib.all (n: lib.hasAttr n cfg.egress) cfg.hostEgress;
           }
@@ -646,8 +642,8 @@ in
             ];
             RestrictNamespaces = true;
             SystemCallFilter = [ "@system-service" ];
-          }
-          // (if egressed == [ ] then { DynamicUser = true; } else { User = user; });
+            DynamicUser = true;
+          };
         };
       }
       // lib.genAttrs (map (w: "container@${w.name}") egressed) (_: {

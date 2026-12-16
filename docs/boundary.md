@@ -72,20 +72,20 @@ test.
 | 1 | pi-harness bundle (vendored build output) | `modules/home/pi-harness/pi-harness.bundle.mjs` | `modules/home/pi-harness/default.nix` | 468 | 0 | 0 | pi-harness (existing, already the source) |
 | 2 | local-lane and its lane checks | `local-lane.py`, `scripts/lane-checks/` | `devenv.nix` | 634 | 2 | 1 | agent-runtime (new) |
 | 3 | alert-investigations | `pkgs/alert-investigations/` | `alert-investigations.nix`, `alert-investigations-check.nix` | 921 | 3 | 1 | agent-runtime (new), after exec-pool, whose `exec-pool start` it calls |
-| 4 | heavy-lock | `pkgs/heavy-lock/` | `modules/core/work-locks.nix`, `execution-pool.nix`, `devenv.nix` | 303 | 3 | 3 | agent-runtime (new) |
+| 4 | heavy-lock | deleted by #1514 step 19, slice 4 (plan A below) | none | 0 | 3 | 3 | none: `flock -w` in `devenv.nix` |
 | 5 | scorecard | `pkgs/scorecard/` | `devenv.nix`, `metrics/targets.json` | 710 | 4 | 3 | devenv-platform (existing) |
 | 6 | nav-metrics | `scripts/nav-metrics.py` | `modules/homelab/nav-metrics.nix` | 1309 | 4 | 3 | platform-metrics (new) |
 | 7 | shunt-metrics | `scripts/shunt-metrics.py` | `modules/homelab/shunt-metrics.nix` | 1147 | 12 | 3 | skills (existing; it reads that repo's hook log) |
 | 8 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/` | `modules/workers/default.nix`, `flake-modules/exec-pool-push-filter-check.nix` | 1288 | 5 | 5 | agent-runtime (new) |
 | 9 | llm-bench program | `pkgs/llm-bench/llm_bench.py`, `pkgs/llm-bench/fixtures/` | `flake-modules/llm-bench.nix`, `modules/homelab/monitoring/gpu-exporter.nix`, `modules/homelab/monitoring/prometheus.nix` | 1322 | 8 | 5 | llm-bench (new) |
-| 10 | scheduled-gate | `pkgs/scheduled-gate/` | `modules/homelab/scheduled-gate.nix`, `flake-modules/shipping-check.nix` | 494 | 9 | 7 | agent-runtime (new) |
+| 10 | scheduled-gate | deleted by #1514 step 19, slice 5: acer's flake-check.timer replaced it | none | 0 | 9 | 7 | none |
 | 11 | guest-records | `scripts/guest-records.py` | none | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
 | 12 | platform-record | `pkgs/platform-record/` | `modules/workers/core.nix`, `execution-pool.nix`, `coordinator-wakeup.nix`, `modules/homelab/loki.nix`, `devenv.nix`, `metrics/records.json` | 543 | 13 | 11 | agent-runtime (new) |
 | 13 | shipping-metrics | `scripts/shipping-metrics.py` | `modules/homelab/shipping-metrics.nix`, `flake-modules/shipping-check.nix` | 1347 | 21 | 16 | platform-metrics (new) |
 | 14 | exec-pool | `pkgs/exec-pool/` | `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `execution-pool.nix`, `exec-pool.nix`, `exec-pool-ssh.nix` | 21333 | 76 | 32 | agent-runtime (new) |
 
-`devenv.nix` is one of the consumers for heavy-lock, platform-record, scorecard and local-lane. 126 PRs touched that
-file in the window, so "Both" is an upper bound for those four.
+`devenv.nix` is one of the consumers for platform-record, scorecard and local-lane. 126 PRs touched that
+file in the window, so "Both" is an upper bound for those three.
 
 exec-pool's NixOS module would also take the shell glue now embedded in `exec-pool.nix`,
 `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-ssh.nix` and
@@ -123,7 +123,7 @@ moved to `1643293b`, and of these units only exec-pool changed (#1019).
 - This repo imports the module where a role or host wants it and sets option values and fleet facts (`sam.fleet.*`)
   only. No unit, script or package recipe for the tool remains here.
 - A program that only a dev shell runs still comes as `packages.<system>.<tool>`, pinned in `devenv.yaml` (section 2).
-  heavy-lock's program is that case today; its module, the lock lanes, is a host's (plan A).
+  heavy-lock's program was that case until it was deleted; the lock lanes are a host's (plan A).
 
 ### 2. How the input is pinned and bumped
 
@@ -164,61 +164,12 @@ cuts a tag only when a consumer outside this fleet asks for one.
 
 ## Worked plan A: heavy-lock, the first move
 
-**What it is today.** `pkgs/heavy-lock/heavy_lock.py` (130 lines) and `package.nix` (43), tested by
-`scripts/test-heavy-lock.py` (130): 303 lines. No host installs it. `devenv.nix` builds it (`heavyLock =
-pkgs.callPackage ./pkgs/heavy-lock/package.nix { }`) and wraps two gate tasks in it (`nixos:qa` and
-`seventh-host-test`), and `nixos:qa-push-test` runs its test. It takes `heavy-work.lock`, and under the scheduled
-gate also `scheduled-gate.lock`. Those files, with `light-work.lock`, are made on the host by
-`modules/core/work-locks.nix`, which `modules/workers/default.nix` imports and sets as `services.devEnvironments.sharedLocks`, which `modules/workers/core.nix` binds read-only into every guest. All five hosts carry the lane files: `work-locks.conf` is in each
-toplevel's closure.
-
-**Files that move to the new repository:**
-
-| Path | What it becomes there |
-|---|---|
-| `pkgs/heavy-lock/heavy_lock.py`, `pkgs/heavy-lock/package.nix` | `packages.<system>.heavy-lock` |
-| `scripts/test-heavy-lock.py` | a devenv task and the package's check |
-| `modules/core/work-locks.nix` | `nixosModules.heavy-lock`: the lock directory and its lane files |
-
-**Files that stay and change in the bump PR:**
-
-| Path | Change |
-|---|---|
-| `devenv.yaml`, `devenv.lock` | the new input, pinned by rev |
-| `flake.nix`, `flake.lock` | the same input, for the module |
-| `devenv.nix` | `heavyLock` comes from the input; the `test-heavy-lock.py` line in `nixos:qa-push-test` goes. The two `exec ${lib.getExe heavyLock}` lines are unchanged. |
-| `modules/workers/default.nix` | imports the input's module instead of `modules/core/work-locks.nix`; its bind assertion reads the module's options |
-| `scripts/test-qa-push.py` | uses `pkgs/heavy-lock` as the fixture for the pkgs ruff lint; it switches to another `pkgs/` unit with ruff lines |
-| `scripts/nix-audit-candidate.sh` | its comment and its user-facing message (`deploy a generation with modules/core/work-locks.nix first`) name the module's new home |
-| path pointers: `CLAUDE.md` (line 38), `devenv.nix` (the comment at line 1381), `docs/boundary.md` (this page: the shortlist row, plan A and the Home table), `docs/local-inference-bench.md`, `docs/modernization.md`, `docs/nspawn-workers.md`, `execution-pool.nix`, `pkgs/exec-pool/src/runner_main.rs` (line 94), `scripts/test-platform-records.py` (line 95) | each names `pkgs/heavy-lock` or `modules/core/work-locks.nix`; `nixos:lint-pointers` fails a pointer to a deleted path, so each is reworded to name the input |
-
-The Justfile has no line that calls heavy-lock: `just heavy-busy` probes the lock with `flock`, so it stays as is.
-
-**Options the module exposes:** `enable`; `directory` (default `/run/work-locks`); `lanes` (default `heavy-work`,
-`light-work`, `scheduled-gate`). It emits the same `systemd.tmpfiles.settings.work-locks` attribute as today, so the
-bump moves no host's drvPath. `just drv-parity origin/main HEAD` showing all five hosts unchanged is the bump's proof.
-
-**What stays here:**
-
-- Eval assertion: the one `modules/workers/core.nix` already makes, that each guest binds the lock directory
-  read-only from the directory the module creates, with its heavy-work and light-work lanes. It reads the module's
-  `directory` and `lanes` instead of the tmpfiles attribute.
-- Post-deploy check: none names the lock files today. The bump PR adds one line to `scripts/post-deploy-check.sh`:
-  on a host that declares the lanes, each `<directory>/<lane>.lock` exists and is owned by root.
-
-**Order of PRs:**
-
-1. The coordinator creates sammasak/agent-runtime (private) when plan A starts. Its first commit is the three moved
-   paths, with `package.nix` and the test running as they do here, plus `flake.nix` and `devenv.nix`.
-2. One bump PR here: the inputs, the changed files above, and the deletion of `pkgs/heavy-lock/`,
-   `scripts/test-heavy-lock.py` and `modules/core/work-locks.nix`. Its body carries `just drv-parity origin/main HEAD`
-   with no host moved, and it rewords every path pointer above, this page included. Plan A moves no host.
-
-**Cost.** Over 31 Oct to 30 Nov, 3 PRs touched heavy-lock (#549, #627, #871), and all 3 also touched a consumer
-(issue #295, comment 7279500797). After the move, each of those is a tool PR plus a bump PR. The one-time cost is the
-`test-qa-push.py` fixture and the ten files' pointers (the probe flag the Python drv-parity needed went with it, #1514
-step 6 slice 4b). The standing cost is a second
-lock file (`devenv.lock` beside `flake.lock`) to bump in step.
+Done by deletion, not by a move (#1514 step 19, slice 4). The program (`heavy_lock.py`, its package and its test, 300
+lines) is gone: `nixos:qa` and `seventh-host-test` take the heavy-work lane with `flock -w 21600 -o
+/run/work-locks/heavy-work.lock` (`heavyLane` in `devenv.nix`), once, with `NIXOS_QA_LOCKED=1` marking a caller
+that already holds it. The lanes stay a host's: `modules/core/work-locks.nix` makes the lock files, and
+`modules/workers/core.nix` binds them read-only into every guest. `just heavy-busy` probes the lane with `flock` as
+before.
 
 ## Worked plan B: the exec-pool family, one later move
 
@@ -231,7 +182,7 @@ reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #
 |---|---|---|---|--:|--:|--:|
 | exec-pool | `pkgs/exec-pool/` (74 files: the crate, `tests/*.rs`, 49 migrations), `exec-pool.nix`, `execution-pool-vm.nix`; as its module, `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-options.nix`, `exec-pool-ssh.nix` and the lane wrappers in `execution-pool.nix` | the `homelab.execPool.*` options in `exec-pool-options.nix` (17 top-level, 24 with the 3 nested under `slot` and the 4 under `light`), names kept | `exec-pool-db-check.nix` (acer's Postgres, firewall and sops wiring), `exec-pool.yaml` and its test, each host's option values | 21333 | 76 | 32 |
 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/`, `scripts/test-exec-pool-push-filter.py`, `flake-modules/exec-pool-push-filter-check.nix`, the `exec-pool-push-filter` unit now in `modules/workers/default.nix` | the socket and metrics paths | the Caddy egress matchers in `modules/workers/default.nix` | 1288 | 5 | 5 |
-| scheduled-gate | `pkgs/scheduled-gate/`, `scripts/test-scheduled-gate.py`, `modules/homelab/scheduled-gate.nix` | `enable` today; the repository URL it hard-codes becomes an option | acer's `homelab.scheduledGate.enable`, `flake-modules/shipping-check.nix`, the ScheduledGateRed and ScheduledGateOverdue rules | 494 | 9 | 7 |
+| scheduled-gate | deleted by #1514 step 19, slice 5 (`modules/homelab/flake-check.nix` gates main on acer) | none | none | 0 | 9 | 7 |
 | platform-record | `pkgs/platform-record/`, the writer half of `scripts/test-platform-records.py`, `scripts/fixtures/platform-record-parity.json` | none: a package its callers run | `metrics/records.json` and the schema half of the test (dashboard kinds against callers); `pool_merge_check.py` and `deferred-checks.py`, which run or read `platform_record.py` by path and take it from the input | 543 | 13 | 11 |
 | guest-records | `scripts/guest-records.py` (no unit runs it now) | none | none | 798 | 8 | 8 |
 
@@ -241,12 +192,12 @@ unit), and 72 of them also touched a consumer of any of the five (70 without `de
 `git diff --name-only <parent> <commit> -- <consumer paths>` per commit, over the paths in the shortlist rows.
 
 Hosts, from the toplevel closures: exec-pool on lenovo (its client), acer and msi; the push filter on acer and msi;
-scheduled-gate on acer; platform-record on lenovo, acer, msi and asus. black-pi
+platform-record on lenovo, acer, msi and asus. black-pi
 carries only the pool's alert rules, which stay.
 
 Eval assertions that stay: `exec-pool-db-check` as it is; one assertion per option set on acer and msi
-(`slots`, `queueListener`, `remoteRunners`); `scheduledGate.enable` on acer alone. Post-deploy: the generic unit
-check already covers `exec-pool-runner-*`, `exec-pool-push-filter` and `scheduled-gate.timer`.
+(`slots`, `queueListener`, `remoteRunners`). Post-deploy: the generic unit
+check already covers `exec-pool-runner-*` and `exec-pool-push-filter`.
 
 **What blocks it.** The pool lane waits behind two higher topics: goals.md gives slots to #295 first, then Paddock,
 then the agent runtime. Its open work changes exactly the files that would move. PR 997 (open, `pkgs/exec-pool/src/bin/exec-pool.rs`,
@@ -270,16 +221,16 @@ What the first movers are consumed by:
 
 | Unit | Repos | Hosts |
 |---|---|---|
-| heavy-lock (the program) | 1, nixos-config: `devenv.nix` (two gate tasks and a test). factum's dogfood and evidence-matrix scripts only tell the reader to run them under the heavy-work lock. | 0 of 6: it is in no toplevel's closure |
-| the lock lanes (`work-locks.nix`) | nixos-config (heavy-lock, the lane wrappers, exec-pool's runner, which reads `scheduled-gate.lock` to claim on fewer slots, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
-| scheduled-gate | 1, nixos-config, the repository it gates | 1: acer |
+| heavy-lock (the program) | deleted (#1514 step 19, slice 4); `devenv.nix` takes the lane with `flock -w` | 0 of 6 |
+| the lock lanes (`work-locks.nix`) | nixos-config (`devenv.nix`'s `heavyLane`, the lane wrappers, exec-pool's runner, which reads `scheduled-gate.lock` to claim on fewer slots, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
+| scheduled-gate | deleted (#1514 step 19, slice 5) | 0 of 6 |
 | platform-record | 1, nixos-config (`devenv.nix`, the workers, the lane wrappers, `coordinator-wakeup.nix`, two gate scripts). devenv-platform's pi-offload README uses it when it is on PATH. | 4: lenovo (the coordinator's delivery record), acer, msi and asus (the workers' records) |
 
 **Decision (coordinator, 30 Nov 2026): the home is a new agent-runtime repository.** The coordinator creates
-sammasak/agent-runtime (private) when plan A starts. Plan A (heavy-lock) goes first; plan B (the exec-pool family)
+sammasak/agent-runtime (private) when plan B starts; plan A (heavy-lock) ended in a deletion instead of a move. Plan B (the exec-pool family)
 stays unscheduled behind PR 997 and #1006. The reasons:
 
-- Every unit in plans A and B except the heavy-lock program is a NixOS module or a package a host runs.
+- Every unit in plan B is a NixOS module or a package a host runs.
   devenv-platform has no flake and exports no package or module. It reaches hosts today only as Pi agent files read
   from its source. Giving it both outputs would make it the home of host services (the pool's runner units and its
   Postgres migrations among them) for 6 consumers, 5 of which pin it only for their dev shells.
@@ -287,8 +238,5 @@ stays unscheduled behind PR 997 and #1006. The reasons:
   five other consumers would see that churn in every devenv-platform bump, for code none of them runs.
 - No repository other than nixos-config runs any of these units today. A home shared with 5 unrelated consumers buys
   nothing now.
-- heavy-lock alone would fit devenv-platform, since its only program consumer is a dev shell. But its lock lanes are
-  a host module, and the scheduled gate and the lane wrappers share those lanes. Splitting the lock between two
-  repositories would put one protocol behind two pins.
 
 The cost of the new repository is its own devenv, gate and pin.

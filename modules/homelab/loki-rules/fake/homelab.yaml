@@ -22,6 +22,23 @@ groups:
             )
           )
 
+  - name: flake-check.records
+    interval: 1m
+    rules:
+      # 1 when the newest mode=scheduled gate record of a host in 7 days says result=fail, 0 when it passed; no record
+      # in 7 days, no sample. FlakeCheckRed (monitoring/rules/flake-check.yaml) reads it.
+      - record: node:flake_check_gate_red:last7d
+        expr: |
+          last_over_time(
+            {job="platform", kind="gate"}
+              | logfmt
+              | mode="scheduled"
+              | label_format node="{{ .host }}", red=`{{ if eq .result "fail" }}1{{ else }}0{{ end }}`
+              | unwrap red
+              | __error__=""
+            [7d]
+          ) by (node)
+
   - name: journal.alerts
     rules:
       # systemd's line when a unit's cgroup sees OOM kills, at its own MemoryMax or for the whole host (several kills

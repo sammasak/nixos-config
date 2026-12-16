@@ -15,8 +15,8 @@
       assertions = [
         {
           assertion =
-            config.sam.hardware.piSdImage.enable == (config.nixpkgs.hostPlatform.system == "aarch64-linux");
-          message = "sam.hardware.piSdImage: the SD-image boot is the aarch64 hosts' and only theirs (${config.networking.hostName} is ${config.nixpkgs.hostPlatform.system}, enable ${lib.boolToString config.sam.hardware.piSdImage.enable}).";
+            config.sam.hardware.piSdImage.enable == (pkgs.stdenv.hostPlatform.system == "aarch64-linux");
+          message = "sam.hardware.piSdImage: the SD-image boot is the aarch64 hosts' and only theirs (${config.networking.hostName} is ${pkgs.stdenv.hostPlatform.system}, enable ${lib.boolToString config.sam.hardware.piSdImage.enable}).";
         }
       ];
     }
