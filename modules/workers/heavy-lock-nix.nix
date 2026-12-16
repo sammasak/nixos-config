@@ -10,7 +10,6 @@
       inherit (pkgs) writeShellScriptBin;
       nix = config.nix.package;
       flock = "${pkgs.util-linux}/bin/flock";
-      stat = "${pkgs.coreutils}/bin/stat";
     }
   );
 }
