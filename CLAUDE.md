@@ -280,7 +280,7 @@ either side is only reported.
   admits the fleet's addresses; asserted), and `sleeps = true` there if it
   may be powered off (the store caches skip it; `HostExpectedOff` covers it instead of `NodeChronicNotReady`);
   for a work-hours window also `power` there (MAC, NIC, wake and off times): lenovo wakes it and it powers
-  itself off, arming Wake-on-LAN on that NIC (`modules/core/power-schedule.nix`, its `wol-<nic>` unit);
+  itself off, arming Wake-on-LAN on that NIC (`modules/core/power-schedule.nix`, upstream's `wakeOnLan` as `40-<nic>.link`);
 - optionally `sam.cliTools.*` (factum, nix-audit) in its `configuration.nix`;
 - the hand-kept host lists in `docs/new-host.md` step 5 (`nixos:known-hosts-test` checks most; step 5 names the ones it does not).
 
