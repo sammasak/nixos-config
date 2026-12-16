@@ -16,7 +16,7 @@
     asus-b460m = { roles = [ "base" "homelab-agent" "runtime-host" ]; deploy = { remoteBuild = true; activationTimeout = 600; }; };
 
     # No remoteBuild: lenovo's nix-daemon sends the aarch64 build to sam.fleet.builder (msi, binfmt),
-    # inside msi's window only (modules/core/remote-builds.nix); the daily deploy skips it while msi is off.
+    # inside msi's window only (modules/core/remote-builds.nix); its deploy unit skips it while msi is down (needs).
     black-pi = { roles = [ "base" "homelab-agent" ]; deploy.remoteBuild = false; };
   };
 }
