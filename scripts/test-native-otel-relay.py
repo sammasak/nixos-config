@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-import gate_probe
+import json
 
 
 token = "synthetic-test-token-123456789"
@@ -50,7 +50,7 @@ def request_status(url, data=None, headers=None):
 
 def main():
     nginx = sys.argv[1]
-    relay = gate_probe.section("native-otel-relay")
+    relay = json.loads(pathlib.Path(sys.argv[2]).read_text())
     argv = shlex.split(relay["execStart"])
     deployed, prefix = argv[argv.index("-c") + 1], argv[argv.index("-p") + 1].rstrip("/")
     if not deployed.startswith("/nix/store/") or relay["execStartPre"] is not None:

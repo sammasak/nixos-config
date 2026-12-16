@@ -2,14 +2,14 @@
 server unit's sandbox and state directory, a memory cap, and its env file by path; the -E names are the unit's
 environment keys less the prometheus multiproc dir. Each Authentik unit's multiproc dir is one of its own
 RuntimeDirectory entries: nothing else creates it before the server starts."""
+import json
+import pathlib
 import shlex
+import sys
 
-import gate_probe
 from gate_probe import check, finish
 
-
-
-P = gate_probe.section("authentik")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
 check(P["ak"] is not None, "acer's systemPackages carry ak")
 text = open(f"{P['ak']}/bin/ak").read() if P["ak"] else ""
 argv = shlex.split(text.replace("\\\n", " ").partition("exec ")[2])

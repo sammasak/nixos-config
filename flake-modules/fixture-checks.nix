@@ -1,0 +1,160 @@
+{
+  config,
+  lib,
+  self,
+  ...
+}:
+let
+  hosts = config.flake.nixosConfigurations;
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  hm = c: c.home-manager.users.${c.sam.profile.username};
+  discard = v: builtins.fromJSON (builtins.unsafeDiscardStringContext (builtins.toJSON v));
+
+  shuntFacts =
+    c:
+    discard {
+      flags = c.services.prometheus.exporters.node.extraFlags;
+      tmpfiles = c.systemd.tmpfiles.rules;
+      service = c.systemd.services.shunt-metrics.serviceConfig or null;
+      environment = c.systemd.services.shunt-metrics.environment or null;
+      timer = c.systemd.timers.shunt-metrics.timerConfig or null;
+      failing = failing c;
+      stateDir = c.services.devEnvironments.stateDir;
+      guests = lib.mapAttrs (n: _: {
+        exec = c.systemd.services."shunt-metrics-guest-${n}".serviceConfig.ExecStart or null;
+        timer = c.systemd.timers."shunt-metrics-guest-${n}".timerConfig or null;
+        declared = c.containers.${n}.config.sam.claude.bulkReader.enable;
+        readHook = lib.any (e: e.matcher or "" == "Read") (
+          (hm c.containers.${n}.config).programs.claude-code.settings.hooks.PreToolUse or [ ]
+        );
+      }) c.services.devEnvironments.instances;
+    };
+  shuntWiring =
+    h:
+    let
+      c = hosts.${h}.config;
+    in
+    {
+      host = h;
+      imported = hosts.${h}.options ? homelab.shuntMetrics;
+      enabled = c.homelab.shuntMetrics.enable or false;
+      username = c.sam.profile.username;
+      facts =
+        if
+          lib.elem h [
+            "lenovo"
+            "acer-swift"
+            "msi-ms7758"
+          ]
+        then
+          shuntFacts c
+        else
+          { };
+      offDevTools = lib.optionals (h == "black-pi") (
+        failing
+          (hosts.black-pi.extendModules {
+            modules = [
+              ../modules/homelab/shunt-metrics.nix
+              { homelab.shuntMetrics.enable = true; }
+            ];
+          }).config
+      );
+    };
+
+  hmBackups =
+    h:
+    let
+      c = hosts.${h}.config;
+      x86 = hosts.${h}.pkgs.stdenv.hostPlatform.isx86_64;
+      script = c.systemd.services.cleanup-hm-backups.script or null;
+    in
+    {
+      host = h;
+      inherit x86;
+      text = if script == null then null else builtins.unsafeDiscardStringContext script;
+      run = if x86 then script else null;
+    };
+
+  rgbOff =
+    let
+      c = hosts.asus-b460m.config;
+    in
+    {
+      unit = builtins.unsafeDiscardStringContext c.systemd.units."rgb-off.service".text;
+      stop = c.systemd.services.rgb-off.serviceConfig.ExecStop;
+    };
+
+  authentikAk =
+    let
+      c = hosts.acer-swift.config;
+    in
+    {
+      ak = lib.findFirst (p: (p.name or "") == "ak") null c.environment.systemPackages;
+      envKeys = builtins.attrNames c.systemd.services.authentik.environment;
+      units = lib.genAttrs [ "authentik" "authentik-worker" ] (n: {
+        runtimeDirectory = c.systemd.services.${n}.serviceConfig.RuntimeDirectory or null;
+        multiprocDir = c.systemd.services.${n}.environment.PROMETHEUS_MULTIPROC_DIR or null;
+      });
+    };
+
+  otelRelay =
+    let
+      c = hosts.lenovo.config;
+      s = c.systemd.services.native-otel-relay.serviceConfig;
+    in
+    {
+      execStart = s.ExecStart;
+      execStartPre = s.ExecStartPre or null;
+      loadCredential = s.LoadCredential;
+      runtimeDirectory = s.RuntimeDirectory;
+      authTemplate = c.sops.templates."native-otel-relay-auth.conf".content or null;
+      authRestartUnits = c.sops.templates."native-otel-relay-auth.conf".restartUnits or null;
+    };
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    let
+      run =
+        name: inputs': facts: command:
+        pkgs.runCommand name {
+          nativeBuildInputs = [ pkgs.python3 ] ++ inputs';
+          facts = builtins.toJSON facts;
+          passAsFile = [ "facts" ];
+        } "${command}\ntouch $out\n";
+      test = name: "python3 ${self}/scripts/test-${name}.py";
+    in
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") (
+        lib.mapAttrs' (
+          h: _:
+          lib.nameValuePair "hm-backups-${h}" (
+            run "hm-backups-${h}" [ pkgs.bash ] (hmBackups h) "${test "hm-backups"} \"$factsPath\""
+          )
+        ) hosts
+        // lib.mapAttrs' (
+          h: _:
+          lib.nameValuePair "shunt-metrics-${h}" (
+            run "shunt-metrics-${h}" [ ] (shuntWiring h) "${test "shunt-metrics"} --wiring \"$factsPath\""
+          )
+        ) hosts
+        // {
+          shunt-metrics = run "shunt-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
+            ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/shunt-metrics.py ${self}/scripts/test-shunt-metrics.py
+            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/shunt-metrics.py
+            ${test "shunt-metrics"}
+          '';
+          rgb-off-asus-b460m = run "rgb-off-asus-b460m" [
+            pkgs.bash
+            pkgs.coreutils
+          ] rgbOff "${test "rgb-off"} \"$factsPath\"";
+          authentik-ak-acer-swift =
+            run "authentik-ak-acer-swift" [ ] authentikAk
+              "${test "authentik-ak"} \"$factsPath\"";
+          native-otel-relay-lenovo =
+            run "native-otel-relay-lenovo" [ ] otelRelay
+              "${test "native-otel-relay"} ${pkgs.nginx}/bin/nginx \"$factsPath\"";
+        }
+      );
+    };
+}
