@@ -54,7 +54,7 @@ class SqliteBackup(unittest.TestCase):
 
     def run_backup(self, tables="chat,user", floor_tables=None, dirs=True, wrap=()):
         return subprocess.run(
-            [sys.executable, "-I", *wrap, SCRIPT, "--name", "open-webui", "--tables", tables,
+            [sys.executable, "-I", *wrap, SCRIPT, "--name", "fx", "--tables", tables,
              *(["--floor-tables", floor_tables] if floor_tables is not None else []),
              *(["--dir", self.uploads] if dirs else []), self.db, self.dest],
             capture_output=True, text=True,
@@ -88,7 +88,7 @@ class SqliteBackup(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         made = f"{self.dest}/{self.archives()[0]}"
         for i in range(count):
-            shutil.copy(made, f"{self.dest}/open-webui-20200101-00000{i}.tar.gz")
+            shutil.copy(made, f"{self.dest}/fx-20200101-00000{i}.tar.gz")
         os.remove(made)
         return self.snapshot()
 
@@ -129,8 +129,8 @@ class SqliteBackup(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         names = self.archives()
         self.assertEqual(len(names), 7)
-        self.assertNotIn("open-webui-20200101-000000.tar.gz", names)
-        self.assertNotIn("open-webui-20200101-000001.tar.gz", names)
+        self.assertNotIn("fx-20200101-000000.tar.gz", names)
+        self.assertNotIn("fx-20200101-000001.tar.gz", names)
         with tarfile.open(f"{self.dest}/{names[-1]}") as tar:
             self.assertEqual(
                 sorted(tar.getnames()), ["uploads", "uploads/a.txt", "uploads/sub", "uploads/sub/b.txt", "webui.db"]
@@ -195,28 +195,28 @@ class SqliteBackup(unittest.TestCase):
             self.fill(chats=chats)
             r = self.run_backup()
             self.assertEqual(r.returncode, 0, r.stderr)
-            made = [n for n in self.archives() if not n.startswith("open-webui-2020")]
-            os.rename(f"{self.dest}/{made[0]}", f"{self.dest}/open-webui-20200101-0000{i:02}.tar.gz")
+            made = [n for n in self.archives() if not n.startswith("fx-2020")]
+            os.rename(f"{self.dest}/{made[0]}", f"{self.dest}/fx-20200101-0000{i:02}.tar.gz")
         names = self.archives()
-        self.assertEqual(names[0], "open-webui-20200101-000000.tar.gz")
+        self.assertEqual(names[0], "fx-20200101-000000.tar.gz")
         self.assertEqual(len(names), 8)
-        self.assertNotIn("open-webui-20200101-000001.tar.gz", names)
+        self.assertNotIn("fx-20200101-000001.tar.gz", names)
         self.assertEqual(self.chats_in(names[0]), 10)
         before = self.snapshot()
         self.fill(chats=4)
         r = self.run_backup()
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn(f"under half the 10 of {self.dest}/open-webui-20200101-000000.tar.gz", r.stderr)
+        self.assertIn(f"under half the 10 of {self.dest}/fx-20200101-000000.tar.gz", r.stderr)
         self.assertEqual(self.snapshot(), before)
 
     def test_unreadable_kept_archive_is_named(self):
         self.seed(2)
-        with open(f"{self.dest}/open-webui-20200101-000009.tar.gz", "wb") as f:
+        with open(f"{self.dest}/fx-20200101-000009.tar.gz", "wb") as f:
             f.write(b"not a tar")
         before = self.snapshot()
         r = self.run_backup()
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn(f"refusing: kept archive {self.dest}/open-webui-20200101-000009.tar.gz is unreadable", r.stderr)
+        self.assertIn(f"refusing: kept archive {self.dest}/fx-20200101-000009.tar.gz is unreadable", r.stderr)
         self.assertEqual(self.snapshot(), before)
 
     def test_restore_mismatch_keeps_every_archive(self):

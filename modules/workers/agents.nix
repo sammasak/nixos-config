@@ -12,24 +12,28 @@ let
   slice = "environments-agents";
   memoryMax = "6G";
   runtimeMax = "2h";
-  lane = "http://127.0.0.1:${toString dev.egress.lane.port}";
+  laneOf = hostAddress: "http://${hostAddress}:${toString dev.egress.lane.port}";
   laneKey = "/run/agents-lane/pi-lane-key";
   laneModels = [
     "local"
     "auto"
   ];
   gatewayAdmin = config.sam.fleet.listeners.gateway-admin.url;
-  homelab = import ../programs/cli/pi/homelab-provider.nix {
-    baseUrl = "${lane}/v1";
-    apiKey = "held-by-the-host";
-  };
-  models = pkgs.writeText "lane-models.json" (
-    builtins.toJSON {
-      providers.homelab = homelab // {
-        models = lib.filter (m: lib.elem m.id laneModels) homelab.models;
+  modelsFor =
+    hostAddress:
+    let
+      homelab = import ../programs/cli/pi/homelab-provider.nix {
+        baseUrl = "${laneOf hostAddress}/v1";
+        apiKey = "held-by-the-host";
       };
-    }
-  );
+    in
+    pkgs.writeText "lane-models.json" (
+      builtins.toJSON {
+        providers.homelab = homelab // {
+          models = lib.filter (m: lib.elem m.id laneModels) homelab.models;
+        };
+      }
+    );
   piSettings = pkgs.writeText "pi-settings.json" (
     builtins.toJSON {
       compaction = (import ../programs/cli/pi/settings.nix { inherit lib; }).localCompaction;
@@ -87,6 +91,8 @@ let
     }:
     let
       home = config.users.users.${dev.user}.home;
+      lane = laneOf devEnvironment.hostAddress;
+      models = modelsFor devEnvironment.hostAddress;
       work = "${home}/work";
       git = "${pkgs.git}/bin/git -C ${work}";
       creds = "\${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}";
@@ -128,6 +134,13 @@ let
       '';
       start = pkgs.writeShellScript "agent-start" ''
         ${spec}
+        ${pkgs.curl}/bin/curl -sS -m 5 -o /dev/null --retry 30 --retry-delay 3 --retry-all-errors --retry-max-time 90 \
+          http://${devEnvironment.hostAddress}:${toString dev.egress.github.port}/ || {
+          echo "agent: ${devEnvironment.hostAddress} did not answer within 90 s: its veth address comes up after the guest's boot" >&2
+          exit 1
+        }
+        ${prepare} || exit 1
+        cd ${work} || exit 1
         exec < "${creds}/prompt.md"
         [[ -s ${creds}/check ]] || exec ${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions
         set -o pipefail
@@ -190,7 +203,6 @@ let
           StandardOutput = "journal+console";
           StandardError = "journal+console";
           TimeoutStopSec = "10min";
-          ExecStartPre = "${prepare}";
           ExecStart = "${start}";
           ExecStopPost = [
             "+${stop}"

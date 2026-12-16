@@ -43,7 +43,7 @@ from lenovo. Its home persists in `/var/lib/workers/dev<n>/home` on acer's root 
 `pi1` and `pi2` (`pi<n>`) sit beside them: `headlessAgents = [ "pi" ]`, the same `repos` (pushes to any `pool/*`
 branch, as `dev<n>`), a 512M reserve. Pi is lenovo's (`modules/programs/cli/pi`: `homelab/auto` and `homelab/local`,
 the local compaction override, the spill and subagent extensions); its homelab provider calls
-`http://127.0.0.1:4110`, the `gateway` egress, whose host-side Caddy forwards `/v1/` to acer's llm-gateway (:8081)
+`http://10.233.<i>.1:4110` (its veth's host address), the `gateway` egress, whose host-side Caddy forwards `/v1/` to acer's llm-gateway (:8081)
 with the host's `llm_gateway_pi_key`, so the guest holds only the dummy key `held-by-the-host`. Start it with
 `systemctl start container@pi<n>`, then from acer's Herdr:
 `herdr --machine acer-swift workspace create --label pi<n> --cwd /home/lukas --no-focus`, and in that pane
@@ -192,17 +192,19 @@ Work leaves an environment only by `git push` from inside it.
   gpg-agent, dconf or guest firewall; `flake-registry` is empty and `nixpkgs`
   resolves to the store's.
 - The logins stay on the host. `dev-env-egress` (Caddy) listens per instance
-  in `/run/dev-env-egress/<name>/`, bound read-only at `/run/egress`: the
-  socket is the instance's identity. `anthropic.sock` adds the Claude login
+  in `/run/dev-env-egress/<name>/`, bound read-only at `/run/egress` until #1514 step 10 slice 3, and the same
+  sites on the instance's veth host address `10.233.<i>.1:<port>`, where the guests call them now: the listener
+  is the instance's identity (ADR 0067). `anthropic` adds the Claude login
   to `/v1/*`; the guest holds a placeholder and
-  `ANTHROPIC_BASE_URL=http://127.0.0.1:4100` (`systemd-socket-proxyd`).
+  `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`.
   With `egress.github.repos`, `github.sock` adds the host user's gh token
   (read from `hosts.yml` at each proxy start) to git smart-HTTP and
   `/repos/<owner>/<repo>` REST calls for those repos, everything else 403.
   It also refuses the repository's administration and any URI with an encoded slash, backslash, dot or
-  percent, `..` or `//`. Git reaches it through `127.0.0.1:4102` (`insteadOf` for `https://github.com/`,
-  `git@github.com:` and `ssh://git@github.com/`), gh through `http_unix_socket` with a placeholder
-  `GH_TOKEN`. `lane.sock` (`127.0.0.1:4108`, the `agent<n>` slots only) passes `/v1/` and `/livez` to acer's
+  percent, `..` or `//`. Git reaches it through `10.233.<i>.1:4102` (`insteadOf` for `https://github.com/`,
+  `git@github.com:` and `ssh://git@github.com/`), gh through `http_unix_socket` at the guest's
+  `/run/github-egress.sock`, whose `github-egress` socket-proxyd forwards to that address, with a placeholder
+  `GH_TOKEN`. `lane` (`10.233.<i>.1:4108`, the `agent<n>` slots only) passes `/v1/` and `/livez` to acer's
   llm-gateway as its batch `pi-lane` project (tier 3, `local`: Paddock on asus), signed with the `pi-lane` key that
   the root oneshot `agents-lane-key` copies alone out of the gateway's project keys (the guest's key is a dummy). Requests are in `journalctl -u dev-env-egress`, logger
   `<socket>-<name>`. A rotated token restarts the proxy: sops restarts it for

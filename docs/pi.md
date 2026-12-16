@@ -149,7 +149,7 @@ A/B runs of Paddock's local model (arms, switch, evaluation, promotion): `docs/p
 
 ### In an nspawn guest on acer (`pi1`, `pi2`)
 
-The same Pi, with no key in the guest: its provider calls the guest's `gateway` egress on `127.0.0.1:4110`, whose
+The same Pi, with no key in the guest: its provider calls the `gateway` egress on its veth's host address, `10.233.<i>.1:4110`, whose
 host-side proxy signs with `llm_gateway_pi_key` (docs/nspawn-workers.md). On acer:
 
 ```bash

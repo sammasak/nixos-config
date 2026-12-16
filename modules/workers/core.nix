@@ -141,7 +141,12 @@ let
   guest = w: { ... }: {
     imports = cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
     _module.args.devEnvironment = {
-      inherit (w) name hostName address;
+      inherit (w)
+        name
+        hostName
+        address
+        hostAddress
+        ;
     };
     users.users.${user} = {
       isNormalUser = true;
@@ -190,38 +195,17 @@ let
     documentation.enable = false;
     systemd = {
       oomd.enable = false;
-      sockets = lib.listToAttrs (
-        map (
-          s:
-          lib.nameValuePair "${s.name}-egress" {
-            wantedBy = [ "sockets.target" ];
-            listenStreams = [ "127.0.0.1:${toString s.port}" ];
-          }
-        ) (egressOf w)
-      );
-      services =
-        lib.listToAttrs (
-          map (
-            s:
-            lib.nameValuePair "${s.name}-egress" {
-              serviceConfig = {
-                User = user;
-                ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${s.socket}";
-              };
-            }
-          ) (egressOf w)
-        )
-        // {
-          nix-daemon.serviceConfig.OOMScoreAdjust = 500;
-          "user@" = {
-            serviceConfig = {
-              Restart = "on-failure";
-              RestartSec = 5;
-            };
-            startLimitIntervalSec = 600;
-            startLimitBurst = 3;
+      services = {
+        nix-daemon.serviceConfig.OOMScoreAdjust = 500;
+        "user@" = {
+          serviceConfig = {
+            Restart = "on-failure";
+            RestartSec = 5;
           };
+          startLimitIntervalSec = 600;
+          startLimitBurst = 3;
         };
+      };
     };
     services.udisks2.enable = false;
     xdg.sounds.enable = false;
@@ -256,7 +240,7 @@ let
       };
       port = mkOption {
         type = types.port;
-        description = "The guest's loopback port forwarded to the socket.";
+        description = "The port of the instance's site on its veth host address, 10.233.<i>.1:<port>, where the guest calls it.";
       };
       socket = mkOption {
         type = types.str;
