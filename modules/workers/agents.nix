@@ -12,24 +12,28 @@ let
   slice = "environments-agents";
   memoryMax = "6G";
   runtimeMax = "2h";
-  lane = "http://127.0.0.1:${toString dev.egress.lane.port}";
+  laneOf = hostAddress: "http://${hostAddress}:${toString dev.egress.lane.port}";
   laneKey = "/run/agents-lane/pi-lane-key";
   laneModels = [
     "local"
     "auto"
   ];
   gatewayAdmin = config.sam.fleet.listeners.gateway-admin.url;
-  homelab = import ../programs/cli/pi/homelab-provider.nix {
-    baseUrl = "${lane}/v1";
-    apiKey = "held-by-the-host";
-  };
-  models = pkgs.writeText "lane-models.json" (
-    builtins.toJSON {
-      providers.homelab = homelab // {
-        models = lib.filter (m: lib.elem m.id laneModels) homelab.models;
+  modelsFor =
+    hostAddress:
+    let
+      homelab = import ../programs/cli/pi/homelab-provider.nix {
+        baseUrl = "${laneOf hostAddress}/v1";
+        apiKey = "held-by-the-host";
       };
-    }
-  );
+    in
+    pkgs.writeText "lane-models.json" (
+      builtins.toJSON {
+        providers.homelab = homelab // {
+          models = lib.filter (m: lib.elem m.id laneModels) homelab.models;
+        };
+      }
+    );
   piSettings = pkgs.writeText "pi-settings.json" (
     builtins.toJSON {
       compaction = (import ../programs/cli/pi/settings.nix { inherit lib; }).localCompaction;
@@ -87,6 +91,8 @@ let
     }:
     let
       home = config.users.users.${dev.user}.home;
+      lane = laneOf devEnvironment.hostAddress;
+      models = modelsFor devEnvironment.hostAddress;
       work = "${home}/work";
       git = "${pkgs.git}/bin/git -C ${work}";
       creds = "\${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}";

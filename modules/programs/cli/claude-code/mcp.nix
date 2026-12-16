@@ -16,8 +16,10 @@ let
   proxyEnv =
     lib.optionalAttrs (lib.elem "anthropic" (osConfig.services.devEnvironments.hostEgress or [ ]))
       (
-        lib.getAttrs [
-          "ANTHROPIC_BASE_URL"
+        {
+          ANTHROPIC_BASE_URL = "http://127.0.0.1:${toString osConfig.services.devEnvironments.egress.anthropic.port}";
+        }
+        // lib.getAttrs [
           "CLAUDE_CODE_OAUTH_TOKEN"
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
         ] osConfig.services.devEnvironments.egress.anthropic.guest.env
