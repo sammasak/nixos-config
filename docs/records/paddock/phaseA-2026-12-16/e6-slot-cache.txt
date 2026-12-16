@@ -1,0 +1,17 @@
+2026-12-16T13:25:09+01:00 R0 off.toml PADDOCK_NO_SPEC=1 | slot cache on 0 layers from 1.25 GiB headroom | ready=1
+2026-12-16T13:25:11+01:00 R0 P1: ' 2016 U.S. Presidential Election and the Role of the Electoral' [-2.875, -0.813, -0.174, -0.623]
+2026-12-16T13:25:13+01:00 R0 P2: ' Rome, and the capital of Spain is Madrid. The capital of Portugal is Lisbon' [-0.126, -0.493, -0.327, -0.039]
+2026-12-16T13:25:17+01:00 R0 P3: ': Record 12: the depot in Kalmar shipped 22 crates' [-1.903, -0.072, -0.003, -0.007]
+2026-12-16T13:25:50+01:00 A on.toml PADDOCK_MOE_CACHE_SLOTS=8 PADDOCK_NO_SPEC=1 | slot cache on 40 layers from 1.25 GiB headroom | ready=1
+2026-12-16T13:25:51+01:00 A P1: ' 2016 U.S. Presidential Election and the Role of the Electoral' [-2.875, -0.813, -0.174, -0.623]
+2026-12-16T13:25:52+01:00 A P2: ' a mountain village.\nA. 错 B. 对\n\nA' [-1.832, -0.986, -1.568, -0.398]
+2026-12-16T13:25:56+01:00 A P3: 'anhorn where the depot in Kalmar ships 11 crates of cod to' [-6.403, -0.772, -2.104, -1.171]
+2026-12-16T13:26:31+01:00 B on.toml PADDOCK_MOE_CACHE_SLOTS=8 | slot cache on 40 layers from 1.25 GiB headroom | ready=1
+2026-12-16T13:26:32+01:00 B P1: ' 2016 U.S. Presidential Election and the Role of the Electoral' [-2.875, -0.813, -0.174, -0.623]
+2026-12-16T13:26:33+01:00 B P2: ' a mountain village.\nA. 错 B. 对\n\nA' [-1.832, -0.986, -1.568, -0.398]
+2026-12-16T13:26:37+01:00 B P3: 'anhorn where the depot in Kalmar ships 11 crates of cod to' [-6.403, -0.772, -2.104, -1.171]
+2026-12-16T13:27:10+01:00 C on.toml PADDOCK_MOE_CACHE_SLOTS=8 PADDOCK_NO_SPEC=1 PADDOCK_Q38FN_NO_GRAPH=1 | slot cache on 40 layers from 1.25 GiB headroom | ready=1
+2026-12-16T13:27:11+01:00 C P1: ' 2016 U.S. Presidential Election and the Role of the Electoral' [-2.875, -0.813, -0.174, -0.623]
+2026-12-16T13:27:13+01:00 C P2: ' a mountain village.\nA. 错 B. 对\n\nA' [-1.832, -0.986, -1.568, -0.398]
+2026-12-16T13:27:16+01:00 C P3: 'anhorn where the depot in Kalmar ships 11 crates of cod to' [-6.403, -0.772, -2.104, -1.171]
+2026-12-16T13:27:24+01:00 e6 done; card 9 MiB
