@@ -1,0 +1,75 @@
+# promtool test rules for flake-check.yaml (flake-modules/monitoring-check.nix runs it).
+rule_files: [../flake-check.yaml]
+evaluation_interval: 1m
+tests:
+  # acer's last scheduled gate is green to 10m, red from 11m to 30m, green again from 31m; lenovo's is green throughout
+  - interval: 1m
+    input_series:
+      - series: 'node:flake_check_gate_red:last7d{node="acer-swift"}'
+        values: '0x10 1x20 0x10'
+      - series: 'node:flake_check_gate_red:last7d{node="lenovo-21CB001PMX"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FlakeCheckRed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FlakeCheckRed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+            exp_annotations:
+              summary: "The scheduled full gate on main is red on acer-swift"
+              description: "The last scheduled gate record from acer-swift in 7 days says result=fail, for 5 minutes: main does not pass its flake checks. Run journalctl -u 'check-*' -o short-iso --since -12h there for the failed check, and jq . /var/lib/scheduled-gate/state.json for its head and step."
+              query: 'node:flake_check_gate_red:last7d{node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckred"
+      - eval_time: 35m
+        alertname: FlakeCheckRed
+        exp_alerts: []
+
+  # flake-check.service activating from 0 to 6h30m, then inactive; a check unit activating as long is the service's, not
+  # paged on its own
+  - interval: 5m
+    input_series:
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="flake-check.service",state="activating"}'
+        values: '1x78 0x10'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="check-alpha.service",state="activating"}'
+        values: '1x88'
+    alert_rule_test:
+      - eval_time: 355m
+        alertname: FlakeCheckStuck
+        exp_alerts: []
+      - eval_time: 365m
+        alertname: FlakeCheckStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: acer-swift, name: flake-check.service, state: activating}
+            exp_annotations:
+              summary: "flake-check.service has run for 6 hours on acer-swift"
+              description: "flake-check.service has been activating on acer-swift for 6 hours: waiting for the heavy-work lock or a check unit that does not finish. Run systemctl list-units 'check-*' and just heavy-busy there."
+              query: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name=~"flake-check.service|check-.+[.]service",state="activating"} == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckstuck"
+      - eval_time: 400m
+        alertname: FlakeCheckStuck
+        exp_alerts: []
+
+  # acer's timer last fired at 1 s and never again; lenovo's fires every 8 h; black-pi's has never fired (0)
+  - interval: 1m
+    input_series:
+      - series: 'node_systemd_timer_last_trigger_seconds{job="node-exporter",node="acer-swift",name="flake-check.timer"}'
+        values: '1+0x1200'
+      - series: 'node_systemd_timer_last_trigger_seconds{job="node-exporter",node="lenovo-21CB001PMX",name="flake-check.timer"}'
+        values: '1+0x479 28800+0x479 57600+0x240'
+      - series: 'node_systemd_timer_last_trigger_seconds{job="node-exporter",node="black-pi",name="flake-check.timer"}'
+        values: '0+0x1200'
+    alert_rule_test:
+      - eval_time: 18h20m
+        alertname: FlakeCheckTimerSilent
+        exp_alerts: []
+      - eval_time: 19h
+        alertname: FlakeCheckTimerSilent
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: acer-swift, name: flake-check.timer}
+            exp_annotations:
+              summary: "flake-check.timer has not fired for 18 hours on acer-swift"
+              description: "flake-check.timer on acer-swift last fired 18h 59m 59s ago, over 18 hours: the scheduled gate has stopped. Run systemctl list-timers flake-check.timer and systemctl status flake-check.timer there."
+              query: 'time() - node_systemd_timer_last_trigger_seconds{job="node-exporter",node="acer-swift",name="flake-check.timer"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakechecktimersilent"

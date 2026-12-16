@@ -92,8 +92,9 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodeoomkill"
 
       # The systemd collector reports services, sockets, timers, targets and paths; mounts and devices it leaves out.
+      # A scheduled gate's check unit failing is a red gate, FlakeCheckRed's (flake-check.yaml).
       - alert: NodeSystemdUnitFailed
-        expr: node_systemd_unit_state{job="node-exporter",state="failed"} == 1
+        expr: node_systemd_unit_state{job="node-exporter",state="failed",name!~"check-.+[.]service"} == 1
         for: 15m
         labels:
           severity: warning

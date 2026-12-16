@@ -1,7 +1,7 @@
 # Alert runbooks
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
-`modules/homelab/monitoring/rules/llm-gateway.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -65,9 +65,38 @@ Do not: raise the unit's `MemoryMax` before its journal shows what grew.
 
 ## NodeSystemdUnitFailed
 
-Fires: a service, socket, timer, target or path unit is in the failed state for 15 minutes.
+Fires: a service, socket, timer, target or path unit is in the failed state for 15 minutes; a scheduled gate's
+`check-*` unit is FlakeCheckRed's. `flake-check.service` failed is the host failing to run the gate (a red gate exits
+0), paged here.
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
+
+## FlakeCheckRed
+
+Fires: the newest `mode=scheduled` gate record of a host in 7 days says `result=fail`, for 5 minutes
+(`node:flake_check_gate_red:last7d`, recorded by Loki's ruler from the platform records). It clears when a later
+scheduled run passes, the retry of the same head included. The check units themselves never show as failed:
+they are started with `--collect` and unloaded at once, and a red gate exits 0, so NodeSystemdUnitFailed stays quiet.
+First: on acer, `journalctl -u 'check-*' -o short-iso --since -12h` for the failed unit, and
+`jq . /var/lib/scheduled-gate/state.json` for its head, step and check, and the last green head. Rerun the check alone
+in a checkout of that head: `nix build -L .#checks.x86_64-linux.<check>`, or `nix eval --raw
+.#nixosConfigurations.<host>.config.system.build.toplevel.drvPath` for a `check-toplevel-<host>` unit.
+Do not: edit `state.json` to clear it; a fix merged to main is what clears it.
+
+## FlakeCheckStuck
+
+Fires: `flake-check.service` has been activating for 6 hours. It waits up to 6 hours for the heavy-work lock, then
+runs its check units one at a time; `TimeoutStartSec` kills it at 12 hours, and its `ExecStopPost` stops the check
+units with it.
+First: on acer, `just heavy-busy` for the lock's holder, `systemctl list-units 'check-*'` for the unit running now,
+and `journalctl -u flake-check -n 50`.
+
+## FlakeCheckTimerSilent
+
+Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly triggers (it fires whether or not main
+moved). A timer that has never fired reads 0 and is not paged.
+First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
+`homelab.flakeCheck.enable` off in the deployed generation.
 
 ## NodeSystemdCollectorFailed
 
