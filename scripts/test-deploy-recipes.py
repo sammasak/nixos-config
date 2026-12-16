@@ -61,13 +61,13 @@ def run(recipe, host="acer-swift", stdin=None, lane=None, **env):
 
 
 USER = pwd.getpwuid(os.getuid()).pw_name
-NIXWORK = (f"sudo systemd-run --quiet --uid={USER} --slice=system-nixwork.slice --pipe --wait --collect "
+IN_SLICE = (f"sudo systemd-run --quiet --uid={USER} --slice=system-nixwork.slice --pipe --wait --collect "
            "--expand-environment=no -p MemoryMax=6G -p MemorySwapMax=0 -p OOMScoreAdjust=-500 --working-directory=")
 
 
-def nixwork(log, command):
+def in_slice(log, command):
     """the log's sudo lines that run COMMAND in a system unit in system-nixwork.slice, with the caller's PATH and agent"""
-    return [l for l in log.splitlines() if l.startswith(NIXWORK) and "--setenv=PATH=" in l
+    return [l for l in log.splitlines() if l.startswith(IN_SLICE) and "--setenv=PATH=" in l
             and "--setenv=SSH_AUTH_SOCK=" in l and l.endswith(" -- " + command)]
 
 
@@ -82,8 +82,8 @@ check(rc != 0 and "systemctl" not in log, f"deploy: a name that is not a deploy 
 
 rc, out, log = run("dry-activate")
 check(rc == 0 and "--dry-activate" in log, f"dry-activate: a passing dry activation exits 0 (rc {rc}: {out.strip()})")
-check(len(nixwork(log, "nix run --inputs-from . deploy-rs -- .#acer-swift --skip-checks --dry-activate")) == 1
-      and len(nixwork(log, "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.outPath")) == 1
+check(len(in_slice(log, "nix run --inputs-from . deploy-rs -- .#acer-swift --skip-checks --dry-activate")) == 1
+      and len(in_slice(log, "nix eval --raw .#nixosConfigurations.acer-swift.config.system.build.toplevel.outPath")) == 1
       and "systemd-run --user" not in log,
       f"dry-activate: deploy-rs and the toplevel's evaluation run in system-nixwork.slice under the caps ({log!r})")
 check("ssh -o StrictHostKeyChecking=yes deploy@target sudo " in log and "/top/bin/switch-to-configuration dry-activate" in log

@@ -10,7 +10,7 @@ deploy-rs := "nix run --inputs-from . deploy-rs --"
 memcap := "-p MemoryMax=7G -p MemorySwapMax=0"
 # dry-activate's evaluations: a system unit as this user in the nix-daemon's slice, outside user.slice, whose cap the
 # sessions share, with the deploy units' caps and lane (modules/homelab/deploy-units.nix)
-nixwork := 'flock -w 3600 "${DEPLOY_LANE:-/run/deploy/lane.lock}" sudo systemd-run --quiet --uid="$(id -un)" --slice=system-nixwork.slice --pipe --wait --collect --expand-environment=no -p MemoryMax=6G -p MemorySwapMax=0 -p OOMScoreAdjust=-500 --working-directory="$PWD" --setenv=PATH="$PATH" --setenv=SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" --setenv=XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" --'
+in-slice := 'flock -w 3600 "${DEPLOY_LANE:-/run/deploy/lane.lock}" sudo systemd-run --quiet --uid="$(id -un)" --slice=system-nixwork.slice --pipe --wait --collect --expand-environment=no -p MemoryMax=6G -p MemorySwapMax=0 -p OOMScoreAdjust=-500 --working-directory="$PWD" --setenv=PATH="$PATH" --setenv=SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" --setenv=XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" --'
 
 # ── Build & Deploy ────────────────────────────────────────────────────
 
@@ -65,8 +65,8 @@ deploy HOST:
 [doc("Show the units a deploy of HOST would stop, restart, reload or start, and its closure diff")]
 dry-activate HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
-    {{nixwork}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
-    exec </dev/null; top=$({{nixwork}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
+    {{in-slice}} {{deploy-rs}} .#{{HOST}} --skip-checks --dry-activate
+    exec </dev/null; top=$({{in-slice}} nix eval --raw .#nixosConfigurations.{{HOST}}.config.system.build.toplevel.outPath); \
       target=$(nix eval --raw .#deploy.nodes.{{HOST}}.hostname); \
       rc=0; out=$(ssh -o StrictHostKeyChecking=yes "deploy@$target" sudo "$top/bin/switch-to-configuration" dry-activate 2>&1) || rc=$?; \
       diff=0; ssh -o StrictHostKeyChecking=yes "deploy@$target" nix store diff-closures /run/current-system "$top" || diff=$?; \
