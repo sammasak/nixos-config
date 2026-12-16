@@ -8,13 +8,14 @@ deploy-due --repo URL HOST
 deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
 deploy-due --repo URL --record HOST
-    write main's head to STATE/HOST.sha and one platform `deploy` record (result=ok), seconds since deploy-HOST.service
-    started."""
+    one platform `deploy` record (result=ok), seconds since deploy-HOST.service started, then main's head to
+    STATE/HOST.sha; a record the journal refuses writes no sha and exits 1 (PLATFORM_RECORD_REQUIRE_JOURNAL=1)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -75,13 +76,14 @@ def record(a: argparse.Namespace) -> int:
     head = main_head(a.repo)
     if head is None:
         return 1
+    if subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
+                       f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
+                       "failed_units=0", f"sha={head[:7]}"], env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"},
+                      check=False).returncode != 0:
+        return 1
     a.state.mkdir(parents=True, exist_ok=True)
-    tmp = a.state / f".{a.host}.sha"
-    tmp.write_text(head + "\n")
-    tmp.replace(a.state / f"{a.host}.sha")
-    subprocess.run(["platform-record", "deploy", f"node={a.host}", "result=ok",
-                    f"seconds={seconds(f'deploy-{a.host}.service')}", "rolled_back=0", "units_restarted=0",
-                    "failed_units=0", f"sha={head[:7]}"], check=False)
+    (a.state / f".{a.record}.sha").write_text(head + "\n")
+    (a.state / f".{a.record}.sha").replace(a.state / f"{a.record}.sha")
     return 0
 
 
@@ -104,7 +106,6 @@ def main(argv: list[str]) -> int:
     if not a.repo:
         p.error("--repo is required with HOST or --record")
     if a.record:
-        a.host = a.record
         return record(a)
     return due(a)
 
