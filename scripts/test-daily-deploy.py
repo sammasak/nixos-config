@@ -7,8 +7,8 @@ stops at the first failed or rolled-back deploy and at the first failed check af
 verify-failed through platform-record's deploy kind; never passes DEPLOY_UNGATED on; refuses lenovo in its order;
 skips a host in `viaBuilder` (it builds on msi through lenovo's nix-daemon) when lenovo's builders file is absent,
 whether msi answers ssh or not, or msi is about to power off, and bounds its deploy to msi's power-off.
-Then the wiring, from the gate probe: on lenovo by default, a user unit and an afternoon timer, off with the switch,
-absent elsewhere."""
+Then the wiring: off on lenovo since the deploy units deploy every host; switched on there (seeded), a user unit and
+its timer; absent elsewhere."""
 import json
 import os
 import pathlib
@@ -291,12 +291,14 @@ with tempfile.TemporaryDirectory() as tmp:
     check(r.returncode == 1 and not deploys and "dirty" in r.stderr, "a dirty deploy checkout deploys nothing")
 
 P = json.loads(pathlib.Path(sys.argv[1]).read_text())
-lenovo = P["lenovo"]
+lenovo = P["on"]
 cfg = json.loads((lenovo.get("service") or {}).get("config") or "{}")
+check(P["lenovo"]["enable"] is False and P["lenovo"]["service"] is None and P["lenovo"]["timer"] is None,
+      "lenovo has daily-deploy off, no unit and no timer: the deploy units deploy every host (#1514 step 20, S3)")
 check(lenovo["enable"] is True and lenovo["service"] and lenovo["service"]["Type"] == "oneshot"
       and lenovo["service"]["unitConfig"].get("ConditionUser") == "lukas"
       and lenovo["service"]["ExecStart"].endswith("/bin/daily-deploy"),
-      f"lenovo runs daily-deploy by default as a oneshot user unit of lukas ({lenovo['service']})")
+      f"seeded: lenovo with it on runs daily-deploy as a oneshot user unit of lukas ({lenovo['service']})")
 check(lenovo["timer"] and lenovo["timer"]["timerConfig"].get("OnCalendar") == "*-*-* 08:50:00"
       and lenovo["timer"]["wantedBy"] == ["timers.target"],
       f"its timer fires once a day at 08:50 ({lenovo['timer']})")
@@ -307,8 +309,6 @@ check(cfg.get("order") == ORDER[1:] and "lenovo" in cfg.get("never", []) and cfg
       f"its settings: the order without acer-swift (deploy-acer-swift.service deploys it), lenovo never, the 20:30 "
       f"cutoff for the windowed hosts, the gate's state, black-pi "
       f"built through msi while lenovo's builders file exists ({cfg})")
-check(P["off"]["enable"] is False and P["off"]["service"] is None and P["off"]["timer"] is None,
-      "homelab.dailyDeploy.enable = false removes the unit and the timer")
 check(all(P[h]["service"] is None and P[h]["timer"] is None for h in ("acer-swift", "msi-ms7758")),
       "no other host has the unit")
 check(P["failingLenovo"] == [], f"lenovo fails no assertion with it ({P['failingLenovo']})")

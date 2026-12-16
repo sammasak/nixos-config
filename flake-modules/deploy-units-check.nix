@@ -35,7 +35,7 @@ let
                   acer-swift.calendar = "*-*-* 08:50";
                   msi-ms7758.calendar = "Mon-Fri 09:10";
                   asus-b460m.calendar = "Mon-Fri 09:50";
-                  black-pi.calendar = "*-*-* 10:30";
+                  black-pi.calendar = "Mon-Fri 10:30";
                 };
               };
             };
@@ -46,7 +46,6 @@ let
     }).config;
   c = bare [ ];
   acer = c.systemd.services.deploy-acer-swift;
-  msi = c.systemd.services.deploy-msi-ms7758;
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
 in
@@ -68,10 +67,19 @@ in
                 lib.elemAt acer.serviceConfig.ExecCondition 1
               )
             );
-          assert expect "msi waits for the canary" (
-            lib.hasSuffix "/bin/deploy-due --canary deploy-acer-swift.service" (
-              lib.last msi.serviceConfig.ExecCondition
-            )
+          assert expect "msi, asus and black-pi wait for the canary" (
+            lib.all
+              (
+                h:
+                lib.hasSuffix "/bin/deploy-due --canary deploy-acer-swift.service" (
+                  lib.last c.systemd.services."deploy-${h}".serviceConfig.ExecCondition
+                )
+              )
+              [
+                "msi-ms7758"
+                "asus-b460m"
+                "black-pi"
+              ]
           );
           assert expect "acer's deploy takes the lane and runs deploy-rs on main, skipping checks" (
             lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " acer.serviceConfig.ExecStart
@@ -93,11 +101,12 @@ in
               && acer.serviceConfig.User == "lukas"
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
-          assert expect "acer's timer" (
+          assert expect "acer's timer daily, black-pi's on msi's weekdays (its builder)" (
             c.systemd.timers.deploy-acer-swift.timerConfig == {
               OnCalendar = "*-*-* 08:50";
               Persistent = false;
             }
+            && c.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 10:30"
           );
           pkgs.writeText "deploy-units" "ok";
         deploy-units-seed-msi-late =

@@ -74,7 +74,7 @@ check(rc != 0 and not made and "home-manager guest: other-sweep.timer: OnCalenda
       f"seeded: a bad spec in a Home Manager user timer fails, naming the user and timer ({rc}, {out.strip()!r})")
 deploys = {f"system/deploy-{h}.timer": f"[Timer]\nOnCalendar={c}\n" for h, c in
            (("acer-swift", "*-*-* 08:50"), ("msi-ms7758", "Mon-Fri 09:10"), ("asus-b460m", "Mon-Fri 09:50"),
-            ("black-pi", "*-*-* 10:30"))}
+            ("black-pi", "Mon-Fri 10:30"))}
 rc, out, made = run(deploys)
 check(rc == 0 and made and "4 OnCalendar= specs parse" in out,
       f"the deploy timers' calendars on lenovo (modules/homelab/deploy-units.nix) parse ({rc}, {out.strip()!r})")
