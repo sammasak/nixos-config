@@ -9,12 +9,14 @@ it and anything it leaves running. HEAVY_LOCK_WAIT_SECONDS tells the command how
 it was free or absent; left as inherited when an ancestor holds it (a nested call keeps the outer wait, a `flock -o`
 launcher leaves it unset: that wait was not measured here). Under NIXOS_QA_MODE=scheduled it also holds
 scheduled-gate.lock beside it, when there is one, for as long.
+HEAVY_LOCK_WAIT_MAX, in seconds, bounds the wait: past it the command does not run, and the exit status is 75.
 Usage: heavy-lock COMMAND [ARG...]   HEAVY_LOCK overrides the path (scripts/test-heavy-lock.py)."""
 
 from __future__ import annotations
 
 import fcntl
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -80,6 +82,10 @@ def ancestor(held_by: list[str]) -> int | None:
     return None
 
 
+def expired(signum: int, frame: object) -> None:
+    raise TimeoutError
+
+
 def main(argv: list[str]) -> None:
     if not argv:
         print("usage: heavy-lock COMMAND [ARG...]", file=sys.stderr)
@@ -111,7 +117,15 @@ def main(argv: list[str]) -> None:
             subprocess.run([PS, "-o", "pid=,etime=,args=", "-p", p], stdout=sys.stderr, stderr=subprocess.DEVNULL,
                            check=False)
         start = time.monotonic()
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        limit = int(os.environ.get("HEAVY_LOCK_WAIT_MAX", "0"))
+        signal.signal(signal.SIGALRM, expired)
+        signal.alarm(limit)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except TimeoutError:
+            say(f"gave up after {limit} s (HEAVY_LOCK_WAIT_MAX); not running {argv[0]}")
+            sys.exit(75)
+        signal.alarm(0)
         os.environ[WAIT] = f"{time.monotonic() - start:.1f}"
         say(f"took {lock}")
     os.set_inheritable(fd, True)

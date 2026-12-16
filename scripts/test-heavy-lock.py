@@ -127,4 +127,23 @@ with tempfile.TemporaryDirectory() as t:
           f"seeded: a wrapper that does not time its wait reports a contended lock as {r.stdout.strip()}, which the "
           "check above refuses")
 
+    def bounded(program):
+        holder = subprocess.Popen(["flock", str(lock), "sleep", "3"])
+        time.sleep(0.3)
+        start = time.monotonic()
+        r = subprocess.run([*program, "echo", "ran"], env=env | {"HEAVY_LOCK_WAIT_MAX": "1"}, capture_output=True,
+                           text=True, timeout=20, check=False)
+        waited = time.monotonic() - start
+        holder.wait()
+        return r, waited
+
+    r, waited = bounded(PROGRAM)
+    check(r.returncode == 75 and "ran" not in r.stdout and "gave up after 1 s" in r.stderr and waited < 2.5,
+          f"HEAVY_LOCK_WAIT_MAX=1 on a lock held 3 s: exit 75 after {waited:.1f} s, the command not run "
+          f"({r.returncode} {r.stderr.strip()[-80:]!r})")
+    unbounded = copy("unbounded", "        signal.alarm(limit)\n", "")
+    r, waited = bounded(unbounded)
+    check(r.returncode == 0 and "ran" in r.stdout,
+          f"seeded: a wrapper that never sets the alarm waits the holder out and runs ({r.returncode}, {waited:.1f} s)")
+
 finish()

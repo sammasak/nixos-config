@@ -127,7 +127,7 @@ let
     // lib.mapAttrs (_: b: b // { isReadOnly = true; }) w.bindMounts;
 
   guest = w: { ... }: {
-    imports = cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
+    imports = [ ./heavy-lock-nix.nix ] ++ cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
     _module.args.devEnvironment = {
       inherit (w)
         name

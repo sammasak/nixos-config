@@ -1,0 +1,1 @@
+pkgs/heavy-lock/heavy_lock.py	python	96	#1195	the wait limit (HEAVY_LOCK_WAIT_MAX) for guests' nix; retire the line when #1514 step 19 replaces heavy_lock.py with flock -w on the bind
