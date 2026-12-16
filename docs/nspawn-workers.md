@@ -55,7 +55,9 @@ Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyU
 
 Every environment of a host runs in `environments.slice`, whose `MemoryMax` is
 the host's `services.devEnvironments.pool.memory` and whose
-`MemoryLow` is the sum of the reserves, with swap capped at a quarter of it. The `agent<n>` containers run in
+`MemoryLow` is the sum of the reserves, with swap capped at a quarter of it. On acer the slice's `MemoryLow` is 0, so
+the reserves only protect the containers against each other (reclaim inside the pool), not against the host services,
+and systemd-oomd kills inside the slice under sustained memory pressure (ADR 0019, #1195). The `agent<n>` containers run in
 `environments-agents.slice` instead (`MemoryMax` 6G, swap 1G). nix builds run in the host's daemon, outside the pool.
 Inside, the cgroup files read `max`: `/etc/dev-environment` holds these limits as shell `key=value` (bytes: `memory_reserved`, `pool_memory`, `pool_swap`; `cpu_weight`, `nix_max_jobs`, `nix_cores`).
 
