@@ -106,6 +106,10 @@ in
 
   services.devEnvironments = {
     prefix = "acer";
+    hostEgress = [
+      "anthropic"
+      "gateway"
+    ];
     pool.memory = "9G";
     instances =
       lib.genAttrs devs (_: {
