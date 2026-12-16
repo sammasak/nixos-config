@@ -58,7 +58,6 @@ in
           "/etc/profiles/per-user/${user}"
           "/run/current-system/sw"
         ];
-        environment.PLATFORM_RECORD_SPOOL = "${dir}/platform-records";
         serviceConfig = {
           Type = "oneshot";
           Slice = "heavy.slice";

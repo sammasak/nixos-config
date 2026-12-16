@@ -10,11 +10,13 @@ https://github.com/sammasak/skills/blob/main/docs/measurement.md.
 
 `event -> platform record line -> journal -> Alloy -> Loki -> shipping-metrics exporter -> Prometheus -> dashboard + scorecard`
 
-Records are written by `platform-record` (`pkgs/platform-record`, kinds in `metrics/records.json`;
-`{job="platform"}` on black-pi, kept 30 days); a guest's records stay in its own journal, which nothing ships;
+Records are written by `platform-record` (`pkgs/platform-record`) to the journal as `platform-<kind>`; the journal
+collector ships the kinds in its `platformKinds` (`modules/homelab/journal-collector.nix`) as `{job="platform"}` on
+black-pi, kept 30 days; a guest's records stay in its own journal, which nothing ships;
 `scripts/shipping-metrics.py` adds GitHub data and exports `shipping_*`.
-A kind whose writer is not live is `pending` in `metrics/records.json` (naming where the writer comes from) and has no
-max age; the commit that makes its writer live drops `pending` and adds the age.
+The journal is the only buffer while Loki is away, and Alloy reads it back at most 72 hours (`max_age`): a black-pi
+outage longer than that loses the records written during it (accepted on #1514). A new kind is a `platformKinds`
+entry; a kind gets a max age once its writer is live.
 Dashboards are in `modules/homelab/monitoring/dashboards/`. No second stack.
 
 `devenv tasks run platform:scorecard` (`pkgs/scorecard/scorecard.py`) reads every metric from Prometheus and Loki
