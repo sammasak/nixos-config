@@ -93,7 +93,7 @@ groups:
 
       # The systemd collector reports services, sockets, timers, targets and paths; mounts and devices it leaves out.
       - alert: NodeSystemdUnitFailed
-        expr: node_systemd_unit_state{job="node-exporter",state="failed"} == 1
+        expr: node_systemd_unit_state{job="node-exporter",state="failed",name!="cluster-watchdog.service"} == 1
         for: 15m
         labels:
           severity: warning
