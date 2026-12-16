@@ -68,6 +68,25 @@ in
         "pi-harness"
       ];
     };
+    memory = {
+      ram = "15672M";
+      caps = {
+        "user.slice" = {
+          max = "9G";
+          swapMax = "2G";
+        };
+        "system-nixwork.slice" = {
+          max = "6G";
+          swapMax = "1536M";
+        };
+      };
+      expendable = {
+        "environments.slice" = "the guests: a guest's work is redone, a host service's outage is not";
+        "environments-agents.slice" = "the agent slots, the same as their parent environments.slice";
+        "system-nixwork.slice" =
+          "nix-daemon's builds, which fail and are retried, never the host's services";
+      };
+    };
     workers = {
       ghHostsFile = "/home/${config.sam.profile.username}/.config/gh/hosts.yml";
     };
@@ -125,39 +144,48 @@ in
 
   # Defence in depth for what the retry loop cannot reach: NetworkManager
   # wedged, driver stuck, associated but carrying no traffic.
-  systemd = {
-    slices.user.sliceConfig = {
-      MemoryMax = "9G";
-      MemorySwapMax = "2G";
-    };
-    tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
-    services.wifi-selfheal = {
-      description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";
-      after = [ "NetworkManager.service" ];
-      serviceConfig.Type = "oneshot";
-      path = [
-        pkgs.iputils
-        pkgs.networkmanager
-        pkgs.util-linux
-      ];
-      enableStrictShellChecks = true;
-      script = ''
-        if ! ping -c3 -W2 ${config.sam.fleet.gateway} >/dev/null 2>&1; then
-          logger -t wifi-selfheal "LAN gateway ${config.sam.fleet.gateway} unreachable — bouncing wlp0s20f3"
-          nmcli device disconnect wlp0s20f3 || true
-          sleep 2
-          nmcli device connect wlp0s20f3 || systemctl restart NetworkManager.service
-        fi
-      '';
-    };
-    timers.wifi-selfheal = {
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnBootSec = "5min";
-        OnUnitActiveSec = "3min";
+  systemd = lib.mkMerge [
+    {
+      services.nix-daemon.serviceConfig = {
+        Slice = "system-nixwork.slice";
+        OOMScoreAdjust = 250;
       };
-    };
-  };
+      tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
+      services.wifi-selfheal = {
+        description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";
+        after = [ "NetworkManager.service" ];
+        serviceConfig.Type = "oneshot";
+        path = [
+          pkgs.iputils
+          pkgs.networkmanager
+          pkgs.util-linux
+        ];
+        enableStrictShellChecks = true;
+        script = ''
+          if ! ping -c3 -W2 ${config.sam.fleet.gateway} >/dev/null 2>&1; then
+            logger -t wifi-selfheal "LAN gateway ${config.sam.fleet.gateway} unreachable — bouncing wlp0s20f3"
+            nmcli device disconnect wlp0s20f3 || true
+            sleep 2
+            nmcli device connect wlp0s20f3 || systemctl restart NetworkManager.service
+          fi
+        '';
+      };
+      timers.wifi-selfheal = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "5min";
+          OnUnitActiveSec = "3min";
+        };
+      };
+    }
+    {
+      services =
+        lib.genAttrs (map (n: "container@${n}") (lib.attrNames config.services.devEnvironments.instances))
+          (_: {
+            serviceConfig.OOMScoreAdjust = 500;
+          });
+    }
+  ];
 
   # the workers' cap and 2.5G for Authentik and the rest
   # inside the 15.6 GiB the kernel reports
