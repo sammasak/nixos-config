@@ -1,0 +1,1 @@
+pkgs/flake-check/flake_check.py	python	161	#1514	per-unit caps and the worktree guard; step 19 slice 5 deletes pkgs/scheduled-gate (250 lines); retire the line when step 21 moves the gate to nix flake check
