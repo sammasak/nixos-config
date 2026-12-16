@@ -367,7 +367,15 @@ with Canned(READY, {"data": [{"id": pi_nix.MODEL}]}, [SHUTTING, PASSED]) as c:
 check(len(c.calls) == 2 and "--auto" not in c.calls[0] and "agent-run --auto" in c.calls[1], "local first, then --auto")
 check(run_id == "pi-nix-x-1a" and result["lane"] == "auto" and result["status"] == "passed",
       "a local run that hit 'server is shutting down' runs again on auto as its own pool branch")
-with Canned(READY, {"data": [{"id": pi_nix.MODEL}]}, [{"status": "failed", "models": local}]) as c:
-    run_id, result = pi_nix.lane_run(REV, "pi-nix-x-1", "task", "true")
-check(len(c.calls) == 1 and run_id == "pi-nix-x-1" and result["lane"] == "local", "a local run that failed on its own is not rerun")
+for own, why in (
+    ({"status": "failed", "models": local}, "a local run that failed on its own"),
+    ({"status": "failed", "summary": "test failed: expected 'server is shutting down'", "models": local},
+     "a failed local run whose summary quotes the phrase"),
+    ({"status": "passed", "summary": "fixed handling of 'server is shutting down'", "models": local},
+     "a passed local run that mentions the phrase"),
+):
+    with Canned(READY, {"data": [{"id": pi_nix.MODEL}]}, [own]) as c:
+        run_id, result = pi_nix.lane_run(REV, "pi-nix-x-1", "task", "true")
+    check(len(c.calls) == 1 and run_id == "pi-nix-x-1" and result["lane"] == "local" and result["status"] == own["status"],
+          f"{why} is kept, not rerun")
 print(f"ok: {counts['pass']} cases")

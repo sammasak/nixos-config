@@ -714,7 +714,9 @@ def agent_run(rev: str, run_id: str, text: str, check: str, auto: bool = False) 
 def lane_run(rev: str, run_id: str, text: str, check: str) -> tuple[str, dict]:
     """agent_run, once more on auto as run_id + "a" when the local lane's Paddock was shutting down under it."""
     result = agent_run(rev, run_id, text, check)
-    if result.get("lane") != "local" or "server is shutting down" not in json.dumps(result):
+    if (result.get("lane"), result.get("status")) != ("local", "error") or "server is shutting down" not in str(
+        result.get("summary") or ""
+    ):
         return run_id, result
     log(f"{run_id}: Paddock shut down under the local lane; the same attempt runs again on auto")
     return run_id + "a", agent_run(rev, run_id + "a", text, check, auto=True)
