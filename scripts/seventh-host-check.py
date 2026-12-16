@@ -19,8 +19,8 @@ seed without its hosts/seventh/ssh_known_hosts fails the build, naming that file
 #295's criterion is not met while COUPLINGS or HAND_KEPT is non-empty: each is a place besides the seed's own three
 that a seventh host still needs edited. A new one, or one that went away, fails the test, so both stay exact.
 
-Removing a host is #295's other half and is not seeded here: scripts/test-fleet-contract.py copies hosts.nix with
-asus-b460m removed and shows lenovo's machines and jump-host assertions fail (its "removed from hosts.nix" seed)."""
+Removing a host is #295's other half and is not seeded here: flake-modules/fleet-contract-check.nix gives lenovo a
+hosts.nix table without asus-b460m and shows its machines assertion fail (its "table-without-asus" seed)."""
 import importlib.util
 import json
 import os
