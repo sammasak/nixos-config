@@ -1,5 +1,7 @@
 """nixos:qa's step runner, seeded with two red steps: a run ends at the first; a red probe ends it too, and a 77 while
-the probe passed is red."""
+the probe passed is red. The push eval (pushEval and flakeShow) on a fake flake: the light lane and its wait, 8 checks
+per nix process under a 3G heap cap, the one-check-per-process retry after out of memory, and a killed process's 137."""
+import json
 import os
 import pathlib
 import re
@@ -7,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 failed = 0
@@ -255,6 +258,81 @@ if sm:
         rc, ran, nix, _ = lint_run("pkgs/flake-check/", change={"flake-check": None})
         check(rc == 0 and ran == [] and nix == [], f"SL a package the push deletes has nothing to lint ({rc}, {ran})")
 
+
+# the push eval (pushEval, through flakeShow) on a fake flake with nix stubbed: the checks are shown 8 to a nix process
+# under the light lane and a 3G heap cap, the other outputs in one more; a batch out of memory is shown again one check
+# per process; a killed process fails the push eval with its status and the SIGKILL message
+pe = re.search(r"\n  pushEval =\s+gate\s+\"nixos-push-eval\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
+fs = re.search(r"\n  flakeShow =\s+gate\s+\"nixos-flake-show\".*?''\n(.*?)\n *'';\n", src, re.DOTALL)
+check(pe is not None and fs is not None, "pushEval and flakeShow found in devenv.nix")
+if pe and fs:
+    with tempfile.TemporaryDirectory() as t:
+        t = pathlib.Path(t)
+        kinds = ["checks", "deploy", "formatter", "nixosConfigurations", "packages"]
+        calls = t / "calls"
+        (t / "bin").mkdir()
+        (t / "bin/nix").write_text(
+            "#!/usr/bin/env python3\nimport json, os, subprocess, sys\na = sys.argv[1:]\n"
+            f"open({str(calls)!r}, 'a').write(' '.join(a) + '\\n')\n"
+            f"held = subprocess.run(['flock', '-n', {str(t / 'light')!r}, 'true']).returncode != 0\n"
+            "if a[:1] == ['eval'] and a[-1].endswith('#checks') and json.load(open(a[-1][:-7] + '/shard.json')) == 'list':\n"
+            f"    open({str(t / 'lanes')!r}, 'a').write('list ' + str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + chr(10))\n"
+            "    print(json.dumps({'x86_64-linux': ['plain', 'big'] + ['c%d' % i for i in range(7)], 'aarch64-linux': []})); sys.exit()\n"
+            "if a[:2] == ['flake', 'show'] and a[-3:-1] == ['target', '.']:\n"
+            f"    open({str(t / 'lanes')!r}, 'a').write(str(held) + ' ' + os.environ.get('WORK_LOCKS_HELD', '') + ' ' + os.environ.get('GC_MAXIMUM_HEAP_SIZE', '-') + chr(10))\n"
+            "    s = json.load(open(os.path.join(a[-1], 'shard.json')))\n"
+            "    if s and len(s['names']) > 1 and os.environ.get('BATCH_OOM'): print('error: out of memory', file=sys.stderr); sys.exit(1)\n"
+            f"    print(json.dumps({{k: 0 for k in {kinds!r} if k != 'checks'}} if s is None else {{'checks': {{s['system']: {{n: {{'name': n}} for n in s['names']}}}}}}))\n"
+            "    sys.exit(int(os.environ.get('SHOW_RC', 0)) if os.environ.get('SHOW_FAIL') is None or (s and os.environ['SHOW_FAIL'] in s['names']) else 0)\n")
+        (t / "bin/nix").chmod(0o755)
+        show = t / "flake-show"
+        (t / "light").touch()
+        show.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + textwrap.dedent(fs.group(1))
+                        .replace("${lightHeld}", LIGHT_HELD.replace("\0d", "${").replace("/run/work-locks/light-work.lock", str(t / "light")))
+                        .replace("${./scripts/flake-show-shard.nix}", str(ROOT / "scripts/flake-show-shard.nix")).replace("''$", "$"))
+        show.chmod(0o755)
+        body = textwrap.dedent(pe.group(1)).replace("${lib.getExe flakeShow}", str(show)).replace("''$", "$")
+        left = re.findall(r"\$\{(?:lib|pkgs|\./)[^}]*\}", body + show.read_text())
+        check(not left, f"pushEval and flakeShow have no Nix interpolation this test does not stub ({left})")
+        pr = t / "repo"
+        pr.mkdir()
+        genv = {k: v for k, v in os.environ.items() if k != "WORK_LOCKS_HELD"}
+        genv.update(PATH=f"{t / 'bin'}:{os.environ['PATH']}")
+
+        def run_(**extra):
+            calls.write_text("")
+            (t / "lanes").unlink(missing_ok=True)
+            r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], cwd=pr, env={**genv, **extra}, capture_output=True, text=True, check=False)
+            shows = [c for c in calls.read_text().splitlines() if c.startswith("flake show")]
+            lanes = (t / "lanes").read_text().splitlines() if (t / "lanes").exists() else []
+            return r.returncode, shows, lanes, r.stderr
+
+        rc, shows, lanes, err = run_()
+        check(rc == 0 and len(shows) == 3 and all(c.startswith("flake show --json --all-systems --no-write-lock-file --option allow-import-from-derivation false --override-input target . ") for c in shows),
+              f"PE the checks are shown 8 to a nix process, the other outputs in one more, IFD off ({rc}, {shows}, {err[-300:]!r})")
+        check(lanes == ["list True 1", "True 1 -", "True 1 3G", "True 1 3G"],
+              f"PE the listing and each of those processes runs under the light lane, taken for it and marked as held, a batch under the 3G heap cap ({lanes})")
+        waits = t / "waits"
+        holder = subprocess.Popen(["flock", str(t / "light"), "sleep", "2"])
+        while subprocess.run(["flock", "-n", str(t / "light"), "true"], check=False).returncode == 0:
+            time.sleep(0.05)
+        rc, shows, lanes, err = run_(NIXOS_LIGHT_WAITS=str(waits))
+        holder.wait()
+        check(rc == 0 and waits.read_text().strip() in ("1", "2", "3"), f"PE seeded: a held lane's wait is summed into NIXOS_LIGHT_WAITS ({rc}, {waits.read_text()!r})")
+        rc, shows, lanes, err = run_(NIXOS_LIGHT_WAITS=str(waits), WORK_LOCKS_HELD="1")
+        check(rc == 0 and waits.read_text().strip() == "unknown" and lanes == ["list False 1", "False 1 -", "False 1 3G", "False 1 3G"],
+              f"PE under a caller's hold the lane is not taken again, its wait unknown ({rc}, {waits.read_text()!r}, {lanes})")
+        rc, shows, lanes, err = run_(BATCH_OOM="1", GC_MAXIMUM_HEAP_SIZE="9G")
+        check(rc == 0 and len(shows) == 11
+              and lanes[1:] == ["True 1 9G", "True 1 3G"] + ["True 1 -"] * 8 + ["True 1 3G"]
+              and "failed under GC_MAXIMUM_HEAP_SIZE=3G: each of its checks in a process of its own" in err,
+              f"PE seeded: a batch out of memory under its cap is shown again one check per process, uncapped, and the push eval passes ({rc}, {len(shows)}, {lanes}, {err[-300:]!r})")
+        rc, shows, lanes, err = run_(SHOW_FAIL="big", SHOW_RC="137")
+        check(rc == 137 and 'nixos-flake-show: the flake show of {"system":"x86_64-linux","names":["big"]} exited 137' in err
+              and "nixos-push-eval: a nix flake show was killed (SIGKILL)" in err,
+              f"PE seeded: one check's process killed fails the push eval with its status, naming that check ({rc}, {err[-400:]!r})")
+        rc, shows, lanes, err = run_(SHOW_RC="1")
+        check(rc != 0 and shows, f"PE seeded: a failed flake show fails the push eval ({rc})")
 
 tm = re.search(r"\n  timedRun = gate \"nixos-timed\" \[ pkgs.git \] ''\n(.*?)\n  '';\n", src, re.DOTALL)
 check(tm is not None, "timedRun found in devenv.nix")
