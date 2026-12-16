@@ -1,1 +1,2 @@
 pkgs/deploy-due/deploy_due.py	python	117	#1633	step 20 S0: the deploy units condition, run and record; --run pins main as ?rev= (#1633); replaced daily_deploy.py (307), deleted in S4
+modules/core/remote-builds.nix	writeShellScript	1	#1545	the ExecCondition time check of the builder window; retire when systemd has a native wall-clock unit condition or the builder has no power window
