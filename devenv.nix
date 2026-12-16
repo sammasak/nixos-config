@@ -1412,7 +1412,7 @@ in
     "nixos:systemd-verify-test" =
       task "The systemd-verify check passes a clean tree and fails, printing the line, on an unknown key, unknown section, unparseable value, non-absolute path, removed option or refused unit, in system or Home Manager units (fixture trees)" systemdVerifyTest;
     "nixos:night-quiet-test" =
-      task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule)" nightQuietTest;
+      task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule-hosts and power-schedule-seeds-N)" nightQuietTest;
     "nixos:readability-test" =
       task "Docs state the hosts.nix fleet size and README lists every host; seeded breaks fail (option descriptions: checks.x86_64-linux.option-docs)" readabilityTest;
     "nixos:qa-push-test" =
