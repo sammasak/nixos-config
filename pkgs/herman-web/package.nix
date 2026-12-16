@@ -23,7 +23,16 @@ stdenv.mkDerivation {
   version = builtins.substring 0 7 rev;
   inherit src;
 
-  cargoDeps = rustPlatform.importCargoLock { lockFile = "${src}/Cargo.lock"; };
+  cargoDeps = rustPlatform.importCargoLock {
+    lockFile = "${src}/Cargo.lock";
+    outputHashes = {
+      "sqlx-0.9.0" = "sha256-Q+EgBC5g/YcZ89bUBbB7acMjQIpHWawfm4oqKOOM+pg=";
+      "sqlx-core-0.9.0" = "sha256-Q+EgBC5g/YcZ89bUBbB7acMjQIpHWawfm4oqKOOM+pg=";
+      "sqlx-macros-0.9.0" = "sha256-Q+EgBC5g/YcZ89bUBbB7acMjQIpHWawfm4oqKOOM+pg=";
+      "sqlx-macros-core-0.9.0" = "sha256-Q+EgBC5g/YcZ89bUBbB7acMjQIpHWawfm4oqKOOM+pg=";
+      "sqlx-sqlite-0.9.0" = "sha256-Q+EgBC5g/YcZ89bUBbB7acMjQIpHWawfm4oqKOOM+pg=";
+    };
+  };
   nativeBuildInputs = [
     rustPlatform.cargoSetupHook
     rust
