@@ -667,6 +667,39 @@ in
                 (cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath")
                 touch $out
               '';
+          deploy-units-lenovo =
+            let
+              reach =
+                h:
+                map (lib.removePrefix "--reachable ") (
+                  lib.filter (lib.hasPrefix "--reachable ") (
+                    map (
+                      c:
+                      lib.concatStringsSep " " (lib.drop 1 (lib.splitString " " (builtins.unsafeDiscardStringContext c)))
+                    ) lenovo.systemd.services."deploy-${h}".serviceConfig.ExecCondition
+                  )
+                );
+              due =
+                h:
+                lib.findFirst (
+                  i:
+                  lib.hasInfix " --repo " (
+                    lib.elemAt lenovo.systemd.services."deploy-${h}".serviceConfig.ExecCondition i
+                  )
+                ) null (lib.range 0 9);
+            in
+            assert lib.assertMsg
+              (
+                reach "black-pi" == [
+                  "black-pi"
+                  "msi-ms7758"
+                ]
+                && due "black-pi" == 2
+              )
+              "deploy-units-lenovo: lenovo's deploy-black-pi.service must check black-pi, then its builder msi-ms7758, reachable before the due check (homelab.deployUnits.hosts.black-pi.needs); it checks ${builtins.toJSON (reach "black-pi")}";
+            assert lib.assertMsg (reach "msi-ms7758" == [ "msi-ms7758" ])
+              "deploy-units-lenovo: lenovo's deploy-msi-ms7758.service must check only msi-ms7758 reachable; it checks ${builtins.toJSON (reach "msi-ms7758")}";
+            pkgs.writeText "deploy-units-lenovo" "ok";
           power-roles-hosts = runAs "power-roles-hosts" "power-roles" [ ] {
             inherit (sections.power-roles) hosts;
             allSeeds = roleSeeds;
