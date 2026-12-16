@@ -16,7 +16,7 @@ just check-commit <40-hex sha> <check>...   # build checks.x86_64-linux.<check> 
 devenv tasks run nixos:workers-eval-test  # scripts/test-workers-eval.py; run it only so (needs caddy, nft on PATH), never as bare python
 devenv tasks run nixos:flake-check  # every output evaluated, every x86 check built, the Pis evaluated (= just verify); refuses on lenovo; docs/gate-and-deploy.md
 # Hooks, the full gate, parity and the gate runner: docs/gate-and-deploy.md. The push runs lints only and owes
-# the full gate to `scheduled-gate.timer` on acer; `just full-gate [REF]` gates a risky change before merging.
+# the full gate to `flake-check.timer` on acer; `just full-gate [REF]` gates a risky change before merging.
 
 nix fmt                             # nixfmt over every .nix file except the flake-modules/hosts.nix table; nixos:qa runs it
                                     # in CI mode (nixos:fmt-check), so an unformatted file fails the gate

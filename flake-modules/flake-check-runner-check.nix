@@ -10,7 +10,7 @@
               cp ${../scripts/gate_probe.py} gate_probe.py
               PYTHONPATH=$PWD python3 ${../scripts/test-flake-check.py} ${
                 lib.getExe (pkgs.callPackage ../pkgs/flake-check/package.nix { })
-              } > $out
+              } ${../modules/homelab/flake-check.nix} > $out
               cat $out
             '';
       };
