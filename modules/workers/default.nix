@@ -381,6 +381,7 @@ in
   config = {
     services.devEnvironments = {
       inherit user;
+      hostEgress = lib.mkIf config.sam.profile.devTools [ "ntfy" ];
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;
       stateDir = "/var/lib/workers";
       guestModules = [ fleetGuest ];
@@ -494,6 +495,27 @@ in
               };
             };
         };
+        ntfy = {
+          for = _: false;
+          site = _: ''
+            ${refuseOddPath}
+            @publish {
+              method POST PUT
+              path_regexp ^/(${lib.concatStringsSep "|" (import ../homelab/ntfy-topics.nix)})$
+            }
+            handle @publish {
+              reverse_proxy ${config.sam.fleet.ntfy.url} {
+                header_up Host {upstream_hostport}
+                header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/ntfy_publish_token}"
+                header_up -Cookie
+              }
+            }
+            respond 403
+          '';
+          port = 4112;
+          secrets.ntfy_publish_token = config.sops.secrets."ntfy/publish_token".path or null;
+          missing = "sam.workers: the host's ntfy site signs with the sops secret ntfy/publish_token (modules/homelab/failure-pages.nix), which this host does not declare.";
+        };
         github = {
           for = onGithub;
           site = githubSite;
@@ -606,6 +628,9 @@ in
     ];
 
     sops.secrets = lib.mkMerge [
+      (lib.mkIf (lib.elem "ntfy" dev.hostEgress) {
+        "ntfy/publish_token".restartUnits = [ "dev-env-egress.service" ];
+      })
       (lib.mkIf (lib.any dev.egress.anthropic.for (lib.attrValues dev.instances)) {
         claude_oauth_token = {
           sopsFile = ../../secrets/claude/oauth.yaml;
