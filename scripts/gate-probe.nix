@@ -477,127 +477,12 @@ let
       };
     };
 
-    # acer's Caddyfile as deployed (realised, so caddy fmt has run) and the Caddy that runs it
-    caddy-edge = {
-      caddy = lib.getExe acer.services.caddy.package;
-      inherit (acer.services.caddy) configFile enableReload;
-      sites = {
-        herman = "${hosts.acer-swift.pkgs.hermanWeb}";
-      };
-      fleet = lib.mapAttrs (_: h: h.address) acer.sam.fleet.hosts;
-      ntfyPort = acer.sam.fleet.ntfy.port;
-      edgeMetrics = {
-        address = acer.sam.fleet.hosts.${acer.sam.fleet.listeners.edge-metrics.host}.address;
-        inherit (acer.sam.fleet.listeners.edge-metrics) port;
-      };
-      # what lenovo's AdGuard answers for the names, and what black-pi's blackbox probes
-      rewrites = lenovo.homelab.dns.rewrites;
-      prometheusConfig = hosts.black-pi.config.services.prometheus.configText;
-      cert = { inherit (acer.security.acme.certs."sammasak.dev") directory extraDomainNames; };
-      failing.acer = failing acer;
-    };
     tailscale-gro = {
       dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
       links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
       oneshot = lenovo.systemd.services ? tailscale-gro-tune;
       systemdVersion = lenovo.systemd.package.version;
     };
-    # every host, so a collector enabled anywhere else is seen; context discarded: nothing here needs a build
-    journal-collector =
-      let
-        facts =
-          c:
-          builtins.fromJSON (
-            builtins.unsafeDiscardStringContext (
-              builtins.toJSON {
-                enable = c.homelab.journalCollector.enable or false;
-                hostName = c.networking.hostName;
-                alloy = c.services.alloy.enable;
-                config = c.homelab.alloy.fragments.journal or null;
-                execStart = c.systemd.services.alloy.serviceConfig.ExecStart or null;
-                checks = map (d: d.name) c.system.checks;
-                flags = c.services.alloy.extraFlags;
-                environmentFile = c.services.alloy.environmentFile;
-                unit = lib.genAttrs [ "onFailure" "startLimitIntervalSec" "startLimitBurst" ] (
-                  n: c.systemd.services.alloy.${n} or null
-                );
-                configPath = c.services.alloy.configPath;
-                service = lib.genAttrs [
-                  "ExecStartPost"
-                  "TimeoutStartSec"
-                  "MemoryMax"
-                  "MemorySwapMax"
-                  "RestartSec"
-                  "LoadCredential"
-                  "EnvironmentFile"
-                ] (n: c.systemd.services.alloy.serviceConfig.${n} or null);
-                failed = c.systemd.services.alloy-failed.script or null;
-              }
-            )
-          );
-      in
-      {
-        hosts = lib.mapAttrs (_: h: facts h.config) hosts;
-        deployNodes = builtins.attrNames flake.deploy.nodes;
-        refused = {
-          noFragment = failing (
-            extend "black-pi" [ ({ lib, ... }: { homelab.alloy.fragments = lib.mkForce { }; }) ]
-          );
-          badName = failing (extend "black-pi" [ { homelab.alloy.fragments."a/b" = ""; } ]);
-          otlpOffEdge = failing (
-            extend "lenovo" [
-              "${flake}/modules/homelab/monitoring/alloy-otlp.nix"
-              { homelab.alloyOtlp.enable = true; }
-            ]
-          );
-        };
-        merged = {
-          acerLevel =
-            (extend "acer-swift" [ { homelab.alloy.stabilityLevel = "public-preview"; } ])
-            .homelab.alloy.stabilityLevel;
-          msi =
-            lib.getAttrs [ "stabilityLevel" "memoryMiB" "address" ]
-              (extend "msi-ms7758" [
-                {
-                  homelab.alloy = {
-                    stabilityLevel = "public-preview";
-                    memoryMiB = 300;
-                    address = "127.0.0.1";
-                  };
-                }
-                {
-                  homelab.alloy = {
-                    stabilityLevel = "generally-available";
-                    memoryMiB = 200;
-                    address = "0.0.0.0";
-                  };
-                }
-              ]).homelab.alloy;
-          budgeted =
-            let
-              s =
-                (extend "msi-ms7758" [
-                  {
-                    sam.memory.ram = "64G";
-                    homelab.alloy.memoryMiB = 300;
-                  }
-                ]).systemd.services.alloy.serviceConfig;
-            in
-            lib.genAttrs [ "MemoryMax" "MemorySwapMax" ] (n: s.${n} or null);
-        };
-        # the negative case: the hosts check must see the module and Alloy off on msi
-        seeded = facts (
-          extend "msi-ms7758" [
-            (
-              { lib, ... }:
-              {
-                homelab.journalCollector.enable = lib.mkForce false;
-                services.alloy.enable = lib.mkForce false;
-              }
-            )
-          ]
-        );
-      };
   };
 in
 {

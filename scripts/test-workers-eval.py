@@ -585,6 +585,7 @@ in {
 }
 """
 ODD_PATHS = ["/V1/messages", "/x/v1/messages", "/v1//messages", "/v1/%6dessages", "/v1/messages/../models", "/v1/messages%2f..%2fmodels", "/v1/messages\\..\\models", "/v1/./messages"]
+API_PATHS = ["/api/oauth/usage/x", "/api/oauth/usage/", "/API/oauth/usage", "/api/oauth/profile", "/api/hello", "/x/api/oauth/usage"]
 
 
 def check_ntfy_site(site):
@@ -619,18 +620,20 @@ def check_token_routes():
     host, route, upstream = "acer", "anthropic", r"https://api\.anthropic\.com"
     expected = [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]
     sites = sites_of(got.get(host, ""))
-    site = sites.get(f"{route}-agent1", "")
-    GitHubRecorder.seen = []
-    stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
-    threading.Thread(target=stub.serve_forever, daemon=True).start()
-    try:
-        cases = expected + [(expected[0][0], p, False) for p in ODD_PATHS]
-        wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
-    finally:
-        stub.shutdown()
-    reached = {p for p, _ in GitHubRecorder.seen}
-    check(wrong == [] and reached <= {p for _, p, a in expected if a == 200},
-          f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({wrong}, reached {sorted(reached)})")
+    for user, usage in (("agent1", False), ("host", 200)):
+        allowed = expected + [("GET", "/api/oauth/usage", usage)]
+        site = sites.get(f"{route}-{user}", "")
+        GitHubRecorder.seen = []
+        stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        try:
+            cases = allowed + [(expected[0][0], p, False) for p in ODD_PATHS + API_PATHS + ["/api/oauth/usage"]] + [("GET", p, False) for p in API_PATHS]
+            wrong = site_wrong(site, upstream, cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
+        finally:
+            stub.shutdown()
+        reached = {p for p, _ in GitHubRecorder.seen}
+        check(wrong == [] and reached <= {p for _, p, a in allowed if a == 200},
+              f"{host}'s {route} route for {user} answers {allowed} and refuses a path outside a lower-case /v1/, an escape, dot segment, doubled slash or backslash in it, and any other /api/ path or method ({wrong}, reached {sorted(reached)})")
 
 
 def check_guest_ip(guests, hosts):
