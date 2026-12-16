@@ -1,1 +1,1 @@
-pkgs/deploy-due/deploy_due.py	python	87	#1514	step 20 S0: the deploy units condition and record; replaced daily_deploy.py (307), deleted in S4
+pkgs/deploy-due/deploy_due.py	python	114	#1633	step 20 S0: the deploy units condition, run and record; --run pins main as ?rev= (#1633); replaced daily_deploy.py (307), deleted in S4

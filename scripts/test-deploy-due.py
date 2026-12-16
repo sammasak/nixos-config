@@ -1,8 +1,9 @@
 """pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record:
 a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
-does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --record
-writes the sha and one deploy record to the journal as platform-deploy, and a record the journal refuses writes no
-sha and exits 1.
+does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --head
+prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev; --record writes that rev,
+not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
+a record the journal refuses writes no sha and exits 1 (#1633).
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
 import json
@@ -34,6 +35,9 @@ elif name == "systemctl":
         sys.exit(0 if args[2] in os.environ.get("FAKE_FAILED", "").split() else 1)
     if args[:2] == ["show", "-P"]:
         print(os.environ.get("FAKE_START_USEC", "0"))
+elif name == "nix":
+    with open(os.environ["FAKE_NIX"], "w") as f:
+        f.write("\n".join(args))
 elif name == "systemd-cat":
     if os.environ.get("FAKE_JOURNAL_FAIL"):
         sys.exit(1)
@@ -48,13 +52,14 @@ def main():
         t = pathlib.Path(t)
         bins = t / "bin"
         bins.mkdir()
-        for n in ("git", "ssh", "systemctl", "systemd-cat"):
+        for n in ("git", "ssh", "systemctl", "systemd-cat", "nix"):
             (bins / n).write_text(f"#!{sys.executable}\n{FAKE}")
             (bins / n).chmod(0o755)
         (bins / "platform-record").write_text(f'#!/bin/sh\n[ -z "$FAKE_RECORD_FAIL" ] || exit 3\nexec {sys.executable} {record_py} "$@"\n')
         (bins / "platform-record").chmod(0o755)
         state, journal = t / "deploy", t / "journal"
-        base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "FAKE_JOURNAL": str(journal)}
+        base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "FAKE_JOURNAL": str(journal),
+                "FAKE_NIX": str(t / "nix-argv")}
         common = ["--repo", "https://example.invalid/r.git", "--state", str(state)]
 
         def run(*argv, **env):
@@ -77,17 +82,37 @@ def main():
         check(rc == 1 and "git ls-remote" in err and "unable to access" in err and "Traceback" not in err,
               f"a failed git ls-remote: not due, and the reason on stderr, the journal ({rc}, {err!r})")
 
+        out = subprocess.run([due_exe, *common, "--head", "acer-swift"], env=base, capture_output=True, text=True)
+        check(out.returncode == 0 and out.stdout.strip() == HEAD, f"--head prints main's head from git ls-remote ({out!r})")
+        flake = "git+ssh://git@example.invalid/o/r"
+        rc, err = run(*common, "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix"))
+        argv = (t / "nix-argv").read_text().splitlines() if (t / "nix-argv").exists() else []
+        check(rc == 0 and argv == ["run", "--inputs-from", f"{flake}?rev={HEAD}", "deploy-rs", "--",
+                                   f"{flake}?rev={HEAD}#acer-swift", "--skip-checks"]
+              and (state / "acer-swift.rev").read_text().strip() == HEAD and "ref=main" not in " ".join(argv),
+              f"--run deploys main's head as an immutable ?rev=, never ?ref=main, and writes it to STATE/HOST.rev "
+              f"({rc}, {argv}, {err!r})")
+        rc, err = run(*common, "--run", "acer-swift", "--flake", flake)
+        check(rc == 2 and "--run needs --flake BASE and the command after --" in err, f"--run without its command is a usage error ({rc})")
+        rc, err = run(*common, "--record", "asus-b460m", FAKE_START_USEC="1")
+        check(rc == 1 and "no deployed rev" in err and not (state / "asus-b460m.sha").exists(),
+              f"--record without a rev --run wrote refuses and writes no sha ({rc}, {err!r})")
         rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1", FAKE_RECORD_FAIL="1")
-        check(rc == 1 and "platform-record exited 3" in err and not (state / "acer-swift.sha").exists(),
-              f"--record: a failed record fails the call and writes no sha, so the next run retries ({rc}, {err!r})")
-        rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1")
+        check(rc == 1 and "platform-record exited 3" in err and not (state / "acer-swift.sha").exists()
+              and (state / "acer-swift.rev").exists(),
+              f"--record: a failed record fails the call and writes no sha, keeping the rev, so the next run retries ({rc}, {err!r})")
+        rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1", FAKE_HEAD=OTHER)
         recs = journal.read_text().splitlines() if journal.exists() else []
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1 and err == ""
               and recs[0].startswith("--identifier=platform-deploy --level-prefix=false|node=acer-swift result=ok seconds=")
-              and recs[0].endswith(f"sha={HEAD[:7]}"),
-              f"--record writes main's head and one deploy record, to the journal once as platform-deploy ({rc}, {recs}, {err!r})")
+              and recs[0].endswith(f"sha={HEAD[:7]}") and not (state / "acer-swift.rev").exists(),
+              f"--record writes the deployed rev, not main's head after main moved, and one deploy record to the journal "
+              f"as platform-deploy (#1633) ({rc}, {recs}, {err!r})")
+        rc, err = run(*common, "acer-swift", FAKE_HEAD=OTHER, FAKE_STATE=json.dumps({"head": HEAD, "result": "fail"}))
+        check(rc == 0, f"main moved past the deployed rev: due again, not hidden by the record ({rc}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
         check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
+        run(*common, "--run", "msi-ms7758", "--flake", flake, "--", str(bins / "nix"))
         refused, (rc, err) = (run(*common, "--record", "msi-ms7758", FAKE_JOURNAL_FAIL="1")[0],
                               run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"})))
         check(rc == 0 and refused == 1 and not (state / "msi-ms7758.sha").exists(),

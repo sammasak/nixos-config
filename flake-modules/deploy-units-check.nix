@@ -93,10 +93,14 @@ in
                 "black-pi"
               ]
           );
-          assert expect "acer's deploy takes the lane and runs deploy-rs on main, skipping checks" (
-            lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " acer.serviceConfig.ExecStart
-            && lib.hasSuffix "run --inputs-from git+ssh://git@github.com/sammasak/nixos-config?ref=main deploy-rs -- git+ssh://git@github.com/sammasak/nixos-config?ref=main#acer-swift --skip-checks" acer.serviceConfig.ExecStart
-          );
+          assert expect
+            "acer's deploy resolves main's head itself and deploys that rev (deploy-due --run), never ?ref=main, in the lane (#1633)"
+            (
+              lib.hasInfix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git --run acer-swift --flake git+ssh://git@github.com/sammasak/nixos-config -- " acer.serviceConfig.ExecStart
+              && lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " acer.serviceConfig.ExecStart
+              && lib.hasSuffix "/bin/nix" acer.serviceConfig.ExecStart
+              && !lib.hasInfix "?ref=" acer.serviceConfig.ExecStart
+            );
           assert expect "acer's deploy checks the host, then records" (
             lib.hasSuffix "deploy@acer-swift systemctl is-system-running --wait" (
               lib.head acer.serviceConfig.ExecStartPost

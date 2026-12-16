@@ -10,10 +10,17 @@ deploy-due --canary UNIT
 deploy-due --reachable TARGET
     exit 0 when `ssh deploy@TARGET true` succeeds, else 1 with "down or asleep: skipped": an ExecCondition skips on 1 to
     254, and ssh's 255 would fail the unit instead (and page).
+deploy-due --repo URL --head HOST
+    print main's head as `git ls-remote` gives it now: the rev a run of HOST deploys.
+deploy-due --repo URL --run HOST --flake BASE -- PREFIX...
+    resolve main's head with `git ls-remote` (fresh, never nix's fetcher cache, which serves `?ref=main` up to
+    tarball-ttl old), write it to STATE/HOST.rev, then exec PREFIX (the lane's flock and nix) with `run --inputs-from
+    BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST --skip-checks`: the unit deploys exactly that immutable rev.
 deploy-due --repo URL --record HOST
     one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
-    wait counts and its conditions do not), then main's head to STATE/HOST.sha; exit 1, writing no sha, when the record
-    fails or the journal refuses it (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again.
+    wait counts and its conditions do not) for the rev --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
+    exit 1, writing no sha, when no rev was written, or the record fails or the journal refuses it
+    (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
 
 from __future__ import annotations
@@ -77,9 +84,25 @@ def seconds(unit: str) -> str:
     return str(round(time.monotonic() - int(start) / 1e6)) if start.isdigit() and int(start) > 0 else "unknown"
 
 
-def record(a: argparse.Namespace) -> int:
+def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = main_head(a.repo)
     if head is None:
+        return 1
+    a.state.mkdir(parents=True, exist_ok=True)
+    tmp = a.state / f".{a.run}.rev"
+    tmp.write_text(head + "\n")
+    tmp.replace(a.state / f"{a.run}.rev")
+    flake = f"{a.flake}?rev={head}"
+    say(f"deploying main's head {head[:12]} to {a.run}")
+    os.execvp(prefix[0], [*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
+                          "--skip-checks"])
+
+
+def record(a: argparse.Namespace) -> int:
+    revf = a.state / f"{a.record}.rev"
+    head = revf.read_text().strip() if revf.exists() else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        say(f"no deployed rev in {revf}: refusing to record {a.record} as current")
         return 1
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
@@ -92,6 +115,7 @@ def record(a: argparse.Namespace) -> int:
     tmp = a.state / f".{a.record}.sha"
     tmp.write_text(head + "\n")
     tmp.replace(a.state / f"{a.record}.sha")
+    revf.unlink()
     return 0
 
 
@@ -105,8 +129,12 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--canary", metavar="UNIT")
     mode.add_argument("--reachable", metavar="TARGET")
     mode.add_argument("--record", metavar="HOST")
+    mode.add_argument("--head", metavar="HOST")
+    mode.add_argument("--run", metavar="HOST")
     mode.add_argument("host", nargs="?")
-    a = p.parse_args(argv)
+    p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
+    prefix = argv[argv.index("--") + 1:] if "--" in argv else []
+    a = p.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     if a.reachable:
         up = subprocess.run([*SSH, f"deploy@{a.reachable}", "true"], check=False).returncode == 0
         if not up:
@@ -118,7 +146,16 @@ def main(argv: list[str]) -> int:
             say(f"{a.canary} is failed: not due until its next good deploy")
         return 1 if failed else 0
     if not a.repo:
-        p.error("--repo is required with HOST or --record")
+        p.error("--repo is required with HOST, --head, --run or --record")
+    if a.head:
+        head = main_head(a.repo)
+        if head is not None:
+            print(head)
+        return 0 if head else 1
+    if a.run:
+        if not a.flake or not prefix:
+            p.error("--run needs --flake BASE and the command after --")
+        return run(a, prefix)
     if a.record:
         return record(a)
     return due(a)
