@@ -7,7 +7,9 @@ flake-check due --repo URL --state DIR
 flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...]
     one `systemd-run --wait --collect` unit at a time, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
-    is of S, else evaluated), check-devenv-<task> per devenv task; then the gate-step and gate records (mode=scheduled)
+    is of S, else evaluated), check-devenv-<task> per devenv task; a check whose output reads `same-toplevel HOST
+    PATH` fails step same-toplevel unless check-toplevel-HOST printed PATH (one toplevel per unit, not two in one
+    evaluation); then the gate-step and gate records (mode=scheduled)
     and STATE/state.json in pkgs/daily-deploy's schema, both written as NAME when run as root. A red gate exits 0:
     state.json and the records carry it, so the service fails only when the host could not run the gate.
 flake-check host --tree DIR --host NAME --system S
@@ -35,6 +37,7 @@ UNIT_PROPERTIES = (
     "-p", "RuntimeMaxSec=3h",
 )
 UNIT_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
+SAME_TOPLEVEL = re.compile(r"same-toplevel (\S+) (/nix/store/\S+)\n?")
 
 
 @dataclass
@@ -146,18 +149,33 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
                                                                    "--apply", "builtins.attrNames"]), user, tree)
         failed += [("list", what) for what, got in (("checks", checks), ("hosts", hosts)) if got is None]
         units += [Unit(unit_name("", c), "nixos-flake-check", c,
-                       ["nix", "build", "--no-link", f".#checks.{system}.{c}"]) for c in checks or []]
+                       ["nix", "build", "--no-link", "--print-out-paths", f".#checks.{system}.{c}"])
+                  for c in checks or []]
         units += [Unit(unit_name("toplevel-", h), "flake-check-host", h,
                        [str(me), "host", "--tree", str(tree), "--host", h, "--system", system]) for h in hosts or []]
         units += [Unit(unit_name("devenv-", t.removeprefix("nixos:")), t, "",
                        ["devenv", "tasks", "run", t]) for t in tasks]
+    printed: dict[tuple[str, str], str] = {}
     for unit in units:
         t = time.monotonic()
-        ok = systemd_run(unit, user, tree, capture=False).returncode == 0
+        out = systemd_run(unit, user, tree, capture=True)
+        print(out.stdout, end="", flush=True)
+        ok = out.returncode == 0
+        printed[unit.step, unit.check] = out.stdout.strip().splitlines()[-1] if ok and out.stdout.strip() else ""
         record(owner, "gate-step", gate="nixos-qa", step=unit.step, check=unit.check,
                seconds=str(round(time.monotonic() - t)), result="pass" if ok else "fail", head=head)
         if not ok:
             failed.append((unit.step, unit.check))
+    for (step, check), path in printed.items():
+        out_file = pathlib.Path(path)
+        claim = (SAME_TOPLEVEL.fullmatch(out_file.read_text(errors="replace")[:4096])
+                 if step == "nixos-flake-check" and path and out_file.is_file() else None)
+        if claim:
+            same = printed.get(("flake-check-host", claim[1])) == claim[2]
+            record(owner, "gate-step", gate="nixos-qa", step="same-toplevel", check=check, seconds="0",
+                   result="pass" if same else "fail", head=head)
+            if not same:
+                failed.append(("same-toplevel", check))
     st.head, st.finished, st.seconds = head, time.time(), round(time.monotonic() - start)
     st.behind_since, st.retried = 0.0, retry
     if failed:
@@ -197,8 +215,8 @@ def host(tree: pathlib.Path, name: str, system: str) -> int:
         print(of.stderr, file=sys.stderr)
         return 1
     toplevel = f"{attr}.config.system.build.toplevel"
-    argv = (["nix", "build", "--no-link", toplevel] if of.stdout.strip() == system
-            else ["nix", "eval", "--raw", f"{toplevel}.drvPath"])
+    argv = (["nix", "build", "--no-link", "--print-out-paths", toplevel] if of.stdout.strip() == system
+            else ["nix", "eval", "--raw", f"{toplevel}.outPath"])
     return subprocess.run(argv, check=False).returncode
 
 

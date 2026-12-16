@@ -1,8 +1,9 @@
 """pkgs/flake-check on fake systemd-run, nix, git, devenv and platform-record, without Nix or systemd: ExecCondition's
 skip and retry decisions; one capped unit per check, host and devenv task, serial, each in heavy.slice under MemoryMax=7G
 and no swap, as the owner; exit 0 on a failed unit with every unit still run, the red in state.json in pkgs/daily-deploy's
-schema and the gate-step and gate records (mode=scheduled); a failed git ls-remote skips with a line on stderr; the
-module stops the check units with the service.
+schema and the gate-step and gate records (mode=scheduled); a check's `same-toplevel HOST PATH` passes only when
+check-toplevel-HOST printed PATH (seeded: another path fails step same-toplevel); a failed git ls-remote skips with a
+line on stderr; the module stops the check units with the service.
 Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE"""
 
 import json
@@ -59,7 +60,14 @@ if name == "nix":
     elif target.endswith(".pkgs.stdenv.hostPlatform.system"):
         print(systems[target.split("#nixosConfigurations.")[1].split(".")[0]], end="")
     elif args[0] == "build" and target.startswith(".#checks."):
-        sys.exit(int(target.rsplit(".", 1)[1] in os.environ.get("FAKE_FAIL", "").split()))
+        c = target.rsplit(".", 1)[1]
+        if c in os.environ.get("FAKE_FAIL", "").split():
+            sys.exit(1)
+        out = pathlib.Path(os.environ["FAKE_MARK"]).with_name(f"{c}-out")
+        out.write_text(os.environ.get(f"FAKE_CLAIM_{c}", "ok"))
+        print(out)
+    elif args[0] == "build" and target.endswith(".toplevel"):
+        print("/nix/store/" + target.split("#nixosConfigurations.")[1].split(".")[0] + "-toplevel")
     sys.exit(0)
 sys.exit(0)
 '''
@@ -124,7 +132,7 @@ def main():
         check(not any(e[0] == "overlap" for e in log), "units run one at a time, never two at once")
         nix = [e[1:] for e in log if e[0] == "nix"]
         check(any(a[0] == "build" and a[-1].endswith("nixosConfigurations.pc.config.system.build.toplevel") for a in nix)
-              and any(a[:2] == ["eval", "--raw"] and a[-1].endswith("nixosConfigurations.pi.config.system.build.toplevel.drvPath") for a in nix)
+              and any(a[:2] == ["eval", "--raw"] and a[-1].endswith("nixosConfigurations.pi.config.system.build.toplevel.outPath") for a in nix)
               and not any(a[0] == "build" and "nixosConfigurations.pi." in a[-1] for a in nix),
               "a host of the gate's system is built, another only evaluated")
         st = json.loads(sf.read_text())
@@ -136,6 +144,22 @@ def main():
               f"green run: one gate-step record per check, host and devenv task ({steps})")
         check(len(gates) == 1 and gates[0]["mode"] == "scheduled" and gates[0]["result"] == "pass" and gates[0]["head"] == HEAD,
               f"green run: one gate record, mode=scheduled ({gates})")
+
+        sf.unlink()
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner",
+                              FAKE_CLAIM_beta="same-toplevel pc /nix/store/pc-toplevel\n")
+        same = [s for s in records(log, "gate-step") if s["step"] == "same-toplevel"]
+        st = json.loads(sf.read_text())
+        check(rc == 0 and st["result"] == "pass" and [(s["check"], s["result"]) for s in same] == [("beta", "pass")],
+              f"beta's same-toplevel pc matches check-toplevel-pc's printed path: a passing same-toplevel step ({same}, {st['result']})")
+        sf.unlink()
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner",
+                              FAKE_CLAIM_beta="same-toplevel pc /nix/store/other-toplevel\n")
+        st = json.loads(sf.read_text())
+        check(st["result"] == "fail" and st["failed"] == ["same-toplevel\tbeta"]
+              and [g["result"] for g in records(log, "gate")] == ["fail"],
+              f"seeded: beta claims another toplevel for pc: the gate fails on step same-toplevel ({st['failed']})")
+        sf.write_text(json.dumps({"head": HEAD, "result": "pass", "green": HEAD}))
 
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_HEAD=OTHER, FAKE_FAIL="alpha")
         st = json.loads(sf.read_text())
