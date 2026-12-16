@@ -31,6 +31,7 @@ in
     ../../modules/homelab/monitoring/alloy-otlp.nix
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/scheduled-gate.nix
+    ../../modules/homelab/flake-check.nix
   ];
 
   homelab = {
@@ -38,7 +39,8 @@ in
     alloyOtlp.enable = true;
     shuntMetrics.enable = true;
     # the always-on heavy host: msi and asus are off at night
-    scheduledGate.enable = true;
+    scheduledGate.enable = false;
+    flakeCheck.enable = true;
     llmGateway.asus.enable = true;
     llmGateway.piLane.enable = true;
   };
@@ -79,18 +81,12 @@ in
           max = "6G";
           swapMax = "1536M";
         };
-        "system-gate.slice" = {
-          max = "11G";
-          swapMax = "2G";
-        };
       };
       expendable = {
         "environments.slice" = "the guests: a guest's work is redone, a host service's outage is not";
         "environments-agents.slice" = "the agent slots, the same as their parent environments.slice";
         "system-nixwork.slice" =
           "nix-daemon's builds, which fail and are retried, never the host's services";
-        "system-gate.slice" =
-          "the scheduled gate: a run killed records nothing and the next timer gates that head again";
       };
     };
     workers = {
@@ -157,10 +153,6 @@ in
         nix-daemon.serviceConfig = {
           Slice = "system-nixwork.slice";
           OOMScoreAdjust = 250;
-        };
-        scheduled-gate.serviceConfig = {
-          Slice = "system-gate.slice";
-          OOMScoreAdjust = 600;
         };
         wifi-selfheal = {
           description = "Reconnect WiFi when the LAN gateway is unreachable (headless self-heal)";

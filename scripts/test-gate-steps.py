@@ -706,15 +706,6 @@ if ct and qa_body and push_body:
                 check(r.returncode == 2 and "why" in r.stderr and "step=check-tuning" not in last,
                       f"seeded: a field the schema does not list fails the strict record, and so this test ({r.returncode}, {r.stderr.strip()!r})")
 
-# the scheduled gate's unit on acer gives the step the fleet's Loki, so it reads 7 days, not this host's spool: its two
-# attributes evaluated, not a toplevel build
-out = subprocess.run(["nix", "eval", "--json", f"{ROOT}#nixosConfigurations.acer-swift.config", "--apply",
-                      "c: { env = c.systemd.services.scheduled-gate.environment.LOKI_ADDR or null; url = c.sam.fleet.listeners.loki.url; }"],
-                     capture_output=True, text=True, check=False)
-unit = json.loads(out.stdout) if out.returncode == 0 else {}
-check(unit.get("env") is not None and unit.get("env") == unit.get("url"),
-      f"acer's scheduled-gate unit sets LOKI_ADDR to the fleet's Loki listener ({unit or out.stderr[-400:]})")
-
 nodes = subprocess.run(["nix", "eval", "--json", "--no-write-lock-file", f"{ROOT}#deploy.nodes", "--apply", "builtins.attrNames"],
                        capture_output=True, text=True)
 configs = subprocess.run(["nix", "eval", "--json", "--no-write-lock-file", f"{ROOT}#nixosConfigurations", "--apply", "builtins.attrNames"],

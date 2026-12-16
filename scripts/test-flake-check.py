@@ -1,8 +1,9 @@
 """pkgs/flake-check on fake systemd-run, nix, git, devenv and platform-record, without Nix or systemd: ExecCondition's
 skip and retry decisions; one capped unit per check, host and devenv task, serial, each in heavy.slice under MemoryMax=7G
-and no swap, as the owner; exit 1 on a failed unit with every unit still run; state.json in pkgs/daily-deploy's schema;
-the gate-step and gate records (mode=scheduled).
-Run: python3 scripts/test-flake-check.py FLAKE_CHECK"""
+and no swap, as the owner; exit 0 on a failed unit with every unit still run, the red in state.json in pkgs/daily-deploy's
+schema and the gate-step and gate records (mode=scheduled); a failed git ls-remote skips with a line on stderr; the
+module stops the check units with the service.
+Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE"""
 
 import json
 import os
@@ -39,6 +40,9 @@ if name == "systemd-run":
     sys.exit(rc)
 if name == "git":
     if args[0] == "ls-remote":
+        if os.environ.get("FAKE_LS_REMOTE_FAIL"):
+            print("fatal: unable to access 'https://example.invalid/r.git/'", file=sys.stderr)
+            sys.exit(128)
         print(os.environ["FAKE_HEAD"] + "\trefs/heads/main")
     elif args[0] == "clone":
         pathlib.Path(args[-1], ".git").mkdir(parents=True)
@@ -87,7 +91,7 @@ def records(log, kind):
 
 
 def main():
-    flake_check = sys.argv[1]
+    flake_check, module = sys.argv[1], pathlib.Path(sys.argv[2]).read_text()
     with tempfile.TemporaryDirectory() as t:
         state = pathlib.Path(t, "state")
         state.mkdir()
@@ -104,6 +108,9 @@ def main():
         check(due({"head": OTHER, "result": "pass"}) == 0, "due: main moved past a green run runs")
         check(due({"head": HEAD, "result": "fail", "retried": False}) == 0, "due: a red head not yet retried runs once more")
         check(due({"head": HEAD, "result": "fail", "retried": True}) == 1, "due: a red head already retried skips")
+        rc, err, _ = runner(flake_check, t, "due", *common, FAKE_LS_REMOTE_FAIL="1")
+        check(rc == 1 and "git ls-remote" in err and "unable to access" in err and "Traceback" not in err,
+              f"due: a failed git ls-remote skips and says so on stderr, the journal ({rc}, {err[-300:]!r})")
 
         sf.unlink()
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", "--devenv-task", "nixos:foo-test")
@@ -132,17 +139,19 @@ def main():
 
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_HEAD=OTHER, FAKE_FAIL="alpha")
         st = json.loads(sf.read_text())
-        check(rc == 1 and units(log)[-1] == "check-toplevel-pi" and "check-beta" in units(log),
-              f"a failed unit: exit 1, the remaining units still run ({rc}, {units(log)})")
+        check(rc == 0 and units(log)[-1] == "check-toplevel-pi" and "check-beta" in units(log),
+              f"a failed unit: exit 0, the red is the records' and state's, the remaining units still run ({rc}, {units(log)})")
         check(st["result"] == "fail" and st["head"] == OTHER and (st["step"], st["check"]) == ("nixos-flake-check", "alpha")
               and st["failed"] == ["nixos-flake-check\talpha"] and st["green"] == HEAD and not st["retried"],
               f"a failed unit: state names its step and check, keeps the last green ({st})")
         check([g["result"] for g in records(log, "gate")] == ["fail"], "a failed unit: the gate record says fail")
 
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_HEAD=OTHER, FAKE_FAIL="alpha")
-        check(rc == 1 and units(log) and json.loads(sf.read_text())["retried"], "a red head runs once more, marked retried")
+        check(rc == 0 and units(log) and json.loads(sf.read_text())["retried"], "a red head runs once more, marked retried")
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_HEAD=OTHER, FAKE_FAIL="alpha")
         check(rc == 0 and not units(log), f"a red head already retried runs nothing ({rc}, {units(log)})")
+    check("ExecStopPost = \"-${config.systemd.package}/bin/systemctl stop 'check-*.service'\";" in module,
+          "a stopped or timed-out flake-check.service stops its check units (ExecStopPost; PartOf misses a start timeout)")
     finish()
 
 

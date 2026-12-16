@@ -3,12 +3,13 @@
 
 flake-check due --repo URL --state DIR
     exit 0 when origin/main has moved past the last finished run, or that run was red and not yet retried; 1 skips
-    (ExecCondition).
+    (ExecCondition), and says why on stderr when git ls-remote failed.
 flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...]
     one `systemd-run --wait --collect` unit at a time, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
     is of S, else evaluated), check-devenv-<task> per devenv task; then the gate-step and gate records (mode=scheduled)
-    and STATE/state.json in pkgs/daily-deploy's schema. Exits 1 when any unit failed.
+    and STATE/state.json in pkgs/daily-deploy's schema, both written as NAME when run as root. A red gate exits 0:
+    state.json and the records carry it, so the service fails only when the host could not run the gate.
 flake-check host --tree DIR --host NAME --system S
     one host, inside its unit."""
 
@@ -18,6 +19,7 @@ import argparse
 import json
 import os
 import pathlib
+import pwd
 import re
 import subprocess
 import sys
@@ -71,14 +73,19 @@ def load(path: pathlib.Path) -> State:
         return State()
 
 
-def save(path: pathlib.Path, st: State) -> None:
+def save(path: pathlib.Path, st: State, owner: pwd.struct_passwd | None) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(asdict(st), sort_keys=True) + "\n")
+    if owner:
+        os.chown(tmp, owner.pw_uid, owner.pw_gid)
     tmp.replace(path)
 
 
 def main_head(repo: str) -> str:
-    out = subprocess.run(["git", "ls-remote", repo, "refs/heads/main"], check=True, capture_output=True, text=True)
+    out = subprocess.run(["git", "ls-remote", repo, "refs/heads/main"], check=False, capture_output=True, text=True)
+    if out.returncode != 0:
+        why = out.stderr.strip().splitlines()[-1:] or [f"exit {out.returncode}"]
+        raise SystemExit(f"flake-check: git ls-remote {repo} failed, no gate this time: {why[0]}")
     head = out.stdout.split()[0] if out.stdout.split() else ""
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise SystemExit(f"flake-check: no main head from {repo}")
@@ -109,12 +116,14 @@ def names(unit: Unit, user: str, tree: pathlib.Path) -> list[str] | None:
     return [str(n) for n in listed] if isinstance(listed, list) else None
 
 
-def record(kind: str, **fields: str) -> None:
-    subprocess.run(["platform-record", kind, *(f"{k}={v}" for k, v in fields.items())], check=False)
+def record(owner: pwd.struct_passwd | None, kind: str, **fields: str) -> None:
+    as_owner = ["setpriv", f"--reuid={owner.pw_uid}", f"--regid={owner.pw_gid}", "--init-groups"] if owner else []
+    subprocess.run([*as_owner, "platform-record", kind, *(f"{k}={v}" for k, v in fields.items())], check=False)
 
 
 def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[str]) -> int:
     state_file, tree = state_dir / "state.json", state_dir / "tree"
+    owner = pwd.getpwnam(user) if os.geteuid() == 0 else None
     head = main_head(repo)
     st = load(state_file)
     retry = head == st.head and st.result == "fail" and not st.retried
@@ -145,8 +154,8 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
     for unit in units:
         t = time.monotonic()
         ok = systemd_run(unit, user, tree, capture=False).returncode == 0
-        record("gate-step", gate="nixos-qa", step=unit.step, check=unit.check, seconds=str(round(time.monotonic() - t)),
-               result="pass" if ok else "fail", head=head)
+        record(owner, "gate-step", gate="nixos-qa", step=unit.step, check=unit.check,
+               seconds=str(round(time.monotonic() - t)), result="pass" if ok else "fail", head=head)
         if not ok:
             failed.append((unit.step, unit.check))
     st.head, st.finished, st.seconds = head, time.time(), round(time.monotonic() - start)
@@ -157,12 +166,12 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
     else:
         st.result, st.step, st.check, st.failed = "pass", "", "", []
         st.green, st.green_at, st.green_deferred = head, st.finished - st.seconds, []
-    save(state_file, st)
-    record("gate", gate="nixos-qa", seconds=str(st.seconds), result=st.result, sha=head[:12], mode="scheduled",
+    save(state_file, st, owner)
+    record(owner, "gate", gate="nixos-qa", seconds=str(st.seconds), result=st.result, sha=head[:12], mode="scheduled",
            deferred="0", head=head, checkout="clean")
     say(f"{st.result} on {head[:12]} in {st.seconds:g} s, {len(units)} unit(s)"
         + (f", failed: {', '.join(s + (f' ({c})' if c else '') for s, c in failed)}" if failed else ""))
-    return 1 if failed else 0
+    return 0
 
 
 def prepare(repo: str, state_dir: pathlib.Path, head: str) -> int:
