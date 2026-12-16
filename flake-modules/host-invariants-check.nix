@@ -95,7 +95,7 @@ let
     let
       c = hosts.${host}.config;
       x = expect "fleet-endpoints-${host}";
-      pages =
+      pages = lib.sort lib.lessThan (
         {
           acer-swift = [
             "alloy"
@@ -106,7 +106,11 @@ let
             "loki"
           ];
         }
-        .${host} or [ "alloy" ];
+        .${host} or [ "alloy" ]
+        ++ lib.optionals (c.homelab.deployUnits.enable or false) (
+          map (h: "deploy-${h}") (lib.attrNames c.homelab.deployUnits.hosts)
+        )
+      );
       runtime = lib.elem host [
         "acer-swift"
         "asus-b460m"
