@@ -21,7 +21,7 @@ nix run .#llm-bench -- capacity --route direct --base http://paddock-asus.fleet.
 ```
 
 - **The model id** is the one Paddock's `/api/server` and `/v1/models` report (the GGUF's file stem, as
-  `modules/homelab/llm-gateway-asus.toml` lists it), not a guessed alias.
+  `modules/homelab/llm-gateway-asus.nix`'s `settings` list it), not a guessed alias.
 - **The server's context applies.** `/v1` takes no `num_ctx`, so the loaded context is `homelab.paddock.contextLength`
   (32768 on asus): `--ctx 4096` and `--ctx 8192` both measure, and `context_length_loaded` in the result says what was
   loaded. A loaded context under `--ctx` warns and gives no agent count.

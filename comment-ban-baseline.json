@@ -93,7 +93,6 @@
   "modules/homelab/edge.nix": 26,
   "modules/homelab/journal-metrics.nix": 1,
   "modules/homelab/llm-gateway-asus.nix": 6,
-  "modules/homelab/llm-gateway-asus.toml": 15,
   "modules/homelab/llm-gateway.nix": 14,
   "modules/homelab/llm-gateway.toml": 50,
   "modules/homelab/loki-rules/fake/homelab.yaml": 15,

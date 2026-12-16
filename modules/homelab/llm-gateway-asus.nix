@@ -1,9 +1,9 @@
-# asus's gateway provider (llm-gateway-asus.toml) as assertions: `gateway` over acer's facts (llm-gateway.nix), `serving` against asus's
+# asus's gateway provider (`settings`, merged before llm-gateway.toml's catalog) as assertions: `gateway` over acer's facts (llm-gateway.nix), `serving` against asus's
 # Paddock and Pi's `local` (paddock.nix, only while homelab.paddock.enable is set); flake-modules/llm-gateway-asus-check.nix feeds wrong
 # ones that must each fail, and reads asus's option values whether Paddock is enabled or not, so the gaming specialisation hides no drift.
 { lib }:
 let
-  where = "modules/homelab/llm-gateway-asus.toml";
+  where = "modules/homelab/llm-gateway-asus.nix";
   pi =
     (import ../programs/cli/pi/homelab-provider.nix {
       baseUrl = "";
@@ -12,6 +12,38 @@ let
 in
 {
   piModels = pi;
+  settings =
+    {
+      address,
+      paddockPort,
+      stem,
+    }:
+    let
+      paddock = path: "http://${address}:${toString paddockPort}${path}";
+    in
+    {
+      providers = [
+        {
+          name = "asus-paddock";
+          kind = "self-hosted";
+          base_url = paddock "/v1";
+          max_concurrency = 1;
+          health_url = paddock "/healthz";
+        }
+      ];
+      models = [
+        {
+          provider = "asus-paddock";
+          id = stem;
+          tier = 3;
+          cost_class = "free";
+          enabled = true;
+          context_window = 131072;
+          tool_capable = true;
+          notes = "tool calls by Paddock's qwen4 template, finish_reason tool_calls on asus; Pi tool loop gated by the #620 canary through the gateway (#807)";
+        }
+      ];
+    };
   gateway =
     {
       base,
@@ -24,8 +56,8 @@ in
       unit,
     }:
     let
-      catalog = builtins.fromTOML fragment;
-      baseCatalog = builtins.fromTOML base;
+      catalog = fragment;
+      baseCatalog = base;
       providers = catalog.providers or [ ];
       byName = lib.listToAttrs (map (q: lib.nameValuePair (q.name or "") q) providers);
       paddock = byName.asus-paddock or { };
@@ -97,7 +129,7 @@ in
     }:
     let
       piFile = "modules/programs/cli/pi/homelab-provider.nix";
-      catalog = builtins.fromTOML fragment;
+      catalog = fragment;
       slots = map (q: q.max_concurrency or null) (
         lib.filter (q: q.name or null == "asus-paddock") (catalog.providers or [ ])
       );
