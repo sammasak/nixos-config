@@ -46,7 +46,7 @@ black-pi's probes are `blackbox.nix`: each site expects a 2xx unless `probeExcep
 (docs/adr/0049-public-names-probed-as-a-browser.md); `inside-names` covers every tcp listener and ntfy on an awake host
 whose firewall admits black-pi, by `reaches` in `lib/firewall.nix`: a listener's `from`, or a public entry matched by
 the `publicOn` and `opens` `network.nix` also renders from (docs/adr/0050-inside-listener-probes.md,
-docs/adr/0051-inside-names-resolve-as-agents-do.md); scripts/test-fleet-contract.py holds the job to the rendered rules; the
+docs/adr/0051-inside-names-resolve-as-agents-do.md); flake-modules/fleet-contract-check.nix holds the job to each host's rendered rules (`insideNames` in `lib/firewall.nix`, shared with the job); the
 exporter logs at warn (docs/adr/0052-blackbox-logs-at-warn.md).
 
 GPU power metrics distinguish the requested software limit

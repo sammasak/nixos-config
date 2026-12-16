@@ -54,6 +54,7 @@ let
     inputs.home-manager.nixosModules.home-manager
     inputs.disko.nixosModules.disko
     ../modules/workers
+    (import ../modules/programs/cli/claude-code/hooks-generation.nix inputs.skills)
     (os: {
       nixpkgs.overlays = [
         config.flake.overlays.default

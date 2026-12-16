@@ -427,7 +427,7 @@ in
       };
     }
 
-    (lib.mkIf (cfg.instances != { } && cfg.alert != null) (
+    (lib.mkIf ((cfg.instances != { } || hostSites != [ ]) && cfg.alert != null) (
       let
         sandboxed = {
           DynamicUser = true;

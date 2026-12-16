@@ -144,7 +144,7 @@ the session gets the path with a head and tail excerpt; failed commands are unto
 - On now: lenovo; acer's host and its slots are the off side. `homelab.shuntMetrics` labels every
   series `shunt="on|off"` (and `worker` for a guest) from this option, so on and off compare; ShuntSilent guards the on side.
 - Running sessions keep the hooks they started with: settings are read at session start, so restart a session to
-  pick up a change. `notifyHookGeneration` pings ntfy only when the skills store path changes (a pin bump), not
+  pick up a change. `claude-hooks-generation.service` pings ntfy only when the skills store path changes (a pin bump), not
   when this option flips.
 
 **Auto-compaction** (`sam.claude.autoCompactWindow`, null by default): sets Claude Code's `autoCompactWindow`; a guest

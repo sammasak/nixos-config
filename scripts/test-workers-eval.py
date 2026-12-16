@@ -247,7 +247,7 @@ def caddy_wrong(caddyfile):
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
              and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
              and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
-             and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110) \{", b[0]) and "".join(b[1:2]) == loop)]
+             and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112) \{", b[0]) and "".join(b[1:2]) == loop)]
     wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s not in (push, loop) and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
 
@@ -287,12 +287,13 @@ def check_push_filter():
     push = "/run/dev-env-egress-push/push.sock"
     check(f.get("push") == push and f"bind unix/{push}\n" in sites.get("github-push", "") and acer.get("egressRuntime") == ["dev-env-egress-push", None],
           f"the filter calls back on the push site's socket in the proxy's own runtime directory dev-env-egress-push, which is not preserved ({f.get('push')}, {acer.get('egressRuntime')})")
+    check_ntfy_site(sites.get("ntfy-host", ""))
     caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n",
                                            "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n",
                                            "http:// {\n  bind unix//run/dev-env-egress/dev1/anthropic.sock\n  log anthropic-dev1\n}\n",
                                            "http://127.0.0.1:4102 {\n  bind 127.0.0.1\n  log github-host\n}\n"]
     check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in seeds),
-          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, sites on an egress port bound to a guest veth's host address (10.233.<i>.1), and the host's own anthropic and gateway sites (hostEgress) on 127.0.0.1, no other bind; a site bound to 192.168.10.110:4190, addressed http://:4190, an egress port on the LAN address, a guest's unix socket or github on the host's loopback is caught ({caddy_wrong(caddy)})")
+          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, sites on an egress port bound to a guest veth's host address (10.233.<i>.1), and the host's own anthropic, gateway and ntfy sites (hostEgress) on 127.0.0.1, no other bind; a site bound to 192.168.10.110:4190, addressed http://:4190, an egress port on the LAN address, a guest's unix socket or github on the host's loopback is caught ({caddy_wrong(caddy)})")
     ls = acer.get("listeners", {})
     check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
           f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
@@ -586,6 +587,31 @@ in {
 ODD_PATHS = ["/V1/messages", "/x/v1/messages", "/v1//messages", "/v1/%6dessages", "/v1/messages/../models", "/v1/messages%2f..%2fmodels", "/v1/messages\\..\\models", "/v1/./messages"]
 
 
+def check_ntfy_site(site):
+    """acer's ntfy site (hostEgress) publishes to the fleet topics alone, POST or PUT, with the publish token it loads
+    as a credential, and refuses anything else; the agents' skill posts here with no header of their own."""
+    topics = re.findall(r'"([a-z-]+)"', pathlib.Path(ROOT, "modules/homelab/ntfy-topics.nix").read_text())
+    with tempfile.TemporaryDirectory() as d:
+        token = pathlib.Path(d, "ntfy_publish_token")
+        token.write_text("test-token")
+        site = site.replace("/run/credentials/dev-env-egress.service/ntfy_publish_token", str(token))
+        GitHubRecorder.seen = []
+        stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        try:
+            cases = ([("POST", f"/{t}", 200) for t in topics] + [("PUT", f"/{topics[0]}", 200)]
+                     + [(m, p, False) for m, p in [("GET", f"/{topics[0]}"), ("POST", "/"), ("POST", "/homelab-other"),
+                                                    ("POST", f"/{topics[0]}/json"), ("POST", f"//{topics[0]}"),
+                                                    ("GET", f"/{topics[0]}/json?poll=1"), ("DELETE", f"/{topics[0]}")]])
+            wrong = site_wrong(site, r"http://[0-9.]+:2586", cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
+        finally:
+            stub.shutdown()
+    auth = {a for _, a in GitHubRecorder.seen}
+    check(len(topics) == 4 and wrong == [] and auth == {"Bearer test-token"},
+          f"acer's ntfy site (127.0.0.1:4112) publishes to {topics} by POST or PUT with the loaded publish token, and "
+          f"refuses a read, another topic, the root, a subpath, a doubled slash and DELETE ({wrong}, {sorted(auth, key=str)})")
+
+
 def check_token_routes():
     out = run_eval(TOKEN_ROUTES % {"root": json.dumps(ROOT)})
     got = json.loads(out.stdout) if out.returncode == 0 else {}
@@ -717,6 +743,40 @@ def check_guard(acer, err):
         check(False, f"nft --check accepts the ruleset (nft {nft}, unshare {unshare}, ruleset {len(ruleset)} chars)")
 
 
+HOST_GUARD = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+in builtins.mapAttrs (_: h: let c = h.config; dev = c.services.devEnvironments; in {
+  guard = c.systemd.services.dev-environments-firewall.script or null;
+  ports = map (n: dev.egress.${n}.port) dev.hostEgress;
+  inherit (dev) uid;
+}) { inherit (flake.nixosConfigurations) lenovo acer-swift; }
+"""
+
+
+def check_host_guard():
+    out = run_eval(HOST_GUARD % {"root": json.dumps(ROOT)})
+    hosts = json.loads(out.stdout) if out.returncode == 0 else {}
+    check(set(hosts) == {"lenovo", "acer-swift"}, f"lenovo's and acer's host guards evaluate ({out.stderr.strip()[-300:]})")
+    nft, unshare = shutil.which("nft"), shutil.which("unshare")
+    for name, h in sorted(hosts.items()):
+        ruleset = (h.get("guard") or "").partition("<<'EOF'\n")[2].partition("\nEOF")[0]
+        rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
+        start = rules.index("chain output {") + 2 if "chain output {" in rules else 0
+        output = rules[start:rules.index("}", start)] if start else []
+        ports = sorted(set(h.get("ports", [])))
+        want = [f"ip daddr 127.0.0.1 tcp dport {{ {', '.join(map(str, ports))} }} meta skuid != {h.get('uid')} reject"] if ports else []
+        check(output == want and (rules[start - 1:start] == ["type filter hook output priority filter; policy accept;"] if ports else True),
+              f"{name}'s guard rejects connections to its hostEgress listeners on 127.0.0.1 ({ports}) from any uid but its user's "
+              f"({h.get('uid')}), so another local process cannot spend the proxy's tokens; no output chain without hostEgress ({output})")
+        if ports:
+            with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
+                f.write(ruleset)
+                f.flush()
+                res = subprocess.run([unshare, "-rn", nft, "-c", "-f", f.name], capture_output=True, text=True)
+            check(res.returncode == 0, f"nft --check accepts {name}'s guard with its output chain ({res.stderr.strip()[-300:]})")
+
+
 def main():
     require_tools()
     out = run_eval(GITHUB % {"root": json.dumps(ROOT)})
@@ -741,6 +801,7 @@ def main():
           f"no GitHub site for an instance without repos ({sorted(sites)})")
     check_github_proxy(gh)
     check_push_filter()
+    check_host_guard()
     check_token_routes()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,
           f"the proxy's Caddyfile ({got.get('config')}) names no path under /run/secrets")
