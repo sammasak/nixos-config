@@ -146,11 +146,10 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
   declares secrets from (`checks.x86_64-linux.ssh-known-hosts` fails a needless one), then
   `sops updatekeys -y` on each;
 - `scripts/test-ssh-known-hosts.py`: `EXPECTED`, `SOPS_RECIPIENTS`, the hard-coded host set;
-- the hand-kept host lists (#480). Caddy's OTLP allowlist (`modules/homelab/edge.nix`) and alloy-otlp's
-  `host.name` allowlist (`modules/homelab/monitoring/alloy-otlp.nix`) are derived from the fleet; these fail
-  `checks.x86_64-linux.ssh-known-hosts` until the host is added:
-  - for a `runtime-host` host, its row in `docs/nspawn-workers.md`'s pool table (README.md, docs/architecture.md
-    and CLAUDE.md point at `flake-modules/hosts.nix` instead of listing hosts);
+- the hand-kept host lists (#480): none left to edit. README.md, docs/architecture.md and CLAUDE.md point at
+  `flake-modules/hosts.nix`; Caddy's OTLP allowlist (`modules/homelab/edge.nix`) and alloy-otlp's `host.name`
+  allowlist (`modules/homelab/monitoring/alloy-otlp.nix`) are derived from the fleet; a runtime host's
+  `docs/nspawn-workers.md` row is below;
 - not checked yet: the hosts `scripts/test-alloy-otlp-sanitizer.sh` feeds the relabel;
 - for a host with the `runtime-host` role:
   - its store-cache key as `storeCacheKey` on its `modules/core/fleet.nix` entry: the role enables `sam.storeCache`,

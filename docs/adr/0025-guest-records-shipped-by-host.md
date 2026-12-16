@@ -1,5 +1,10 @@
 # 0025: The host ships guests' platform records
 
+## Status
+
+Superseded on 16 December 2026 (#1514 step 22): platform records go to each host's journal, a guest's
+records stay in its own journal, and `guest-records.py` is deleted. The rest is the decision as it was taken.
+
 ## Context
 
 Guests cannot reach Loki (blockedNetworks), and a push of their own could carry any labels.

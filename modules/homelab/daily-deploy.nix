@@ -10,7 +10,6 @@ let
   fleet = config.sam.fleet;
   pkg = pkgs.callPackage ../../pkgs/daily-deploy/package.nix { };
   order = [
-    "acer-swift"
     "msi-ms7758"
     "asus-b460m"
     "black-pi"
@@ -43,7 +42,7 @@ in
   options.homelab.dailyDeploy.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.networking.hostName == fleet.deployer;
-    description = "The deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy); a host built on the deployer (black-pi: lenovo's nix-daemon sends its aarch64 build to sam.fleet.builder, msi) is skipped while the deployer does not offer the builder (its `nix.settings.builders` file is absent) or the builder powers off within the hour; on by default on the fleet's deployer only. Set false to stop it.";
+    description = "The deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to msi-ms7758, asus-b460m and black-pi, in that order (acer-swift has deploy-acer-swift.service, modules/homelab/deploy-units.nix), through `just deploy` (pkgs/daily-deploy); a host built on the deployer (black-pi: lenovo's nix-daemon sends its aarch64 build to sam.fleet.builder, msi) is skipped while the deployer does not offer the builder (its `nix.settings.builders` file is absent) or the builder powers off within the hour; on by default on the fleet's deployer only. Set false to stop it.";
   };
 
   options.homelab.dailyDeploy.calendar = lib.mkOption {

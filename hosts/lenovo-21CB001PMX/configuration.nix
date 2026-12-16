@@ -147,13 +147,8 @@
 
   homelab = {
     deployUnits = {
-      enable = false;
-      hosts = {
-        acer-swift.calendar = "*-*-* 08:50";
-        msi-ms7758.calendar = "Mon-Fri 09:10";
-        asus-b460m.calendar = "Mon-Fri 09:50";
-        black-pi.calendar = "*-*-* 10:30";
-      };
+      enable = true;
+      hosts.acer-swift.calendar = "*-*-* 08:50";
     };
     journalCollector.enable = true;
     shuntMetrics.enable = true;

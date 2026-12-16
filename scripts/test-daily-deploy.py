@@ -300,11 +300,12 @@ check(lenovo["enable"] is True and lenovo["service"] and lenovo["service"]["Type
 check(lenovo["timer"] and lenovo["timer"]["timerConfig"].get("OnCalendar") == "*-*-* 08:50:00"
       and lenovo["timer"]["wantedBy"] == ["timers.target"],
       f"its timer fires once a day at 08:50 ({lenovo['timer']})")
-check(cfg.get("order") == ORDER and "lenovo" in cfg.get("never", []) and cfg.get("cutoff") == "20:30"
+check(cfg.get("order") == ORDER[1:] and "lenovo" in cfg.get("never", []) and cfg.get("cutoff") == "20:30"
       and set(cfg.get("windowed", {})) == {"msi-ms7758", "asus-b460m"} and cfg.get("timezone") == ZONE
       and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json" and cfg.get("viaBuilder") == ["black-pi"]
       and cfg.get("builder") == "msi-ms7758" and cfg.get("builderMachines") == "/run/nix-builders/machines",
-      f"its settings: the order, lenovo never, the 20:30 cutoff for the windowed hosts, the gate's state, black-pi "
+      f"its settings: the order without acer-swift (deploy-acer-swift.service deploys it), lenovo never, the 20:30 "
+      f"cutoff for the windowed hosts, the gate's state, black-pi "
       f"built through msi while lenovo's builders file exists ({cfg})")
 check(P["off"]["enable"] is False and P["off"]["service"] is None and P["off"]["timer"] is None,
       "homelab.dailyDeploy.enable = false removes the unit and the timer")

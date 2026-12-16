@@ -36,14 +36,13 @@ in
         type = types.bool;
         default = false;
         description = ''
-          This host runs unattended Claude Code workers started through Herdr
-          (skills `coord:spawn`, or `claude-worker` here): they start with
-          `--dangerously-skip-permissions` and Claude Code's settings skip its
-          acknowledgment dialog (`skipDangerousModePermissionPrompt`), and a
-          message the safeguards flag switches models instead of stopping at a
-          dialog (`switchModelsOnFlag`, which the Herdr launcher also hands to a
-          bypass-mode `claude` on any host). Plain
-          `claude` is unchanged.
+          This host runs unattended Claude Code workers: every `claude` starts
+          in bypassPermissions (`permissions.defaultMode`), a Herdr session
+          restore included, without the acknowledgment dialog
+          (`skipDangerousModePermissionPrompt`), and a message the safeguards
+          flag switches models instead of stopping at a dialog
+          (`switchModelsOnFlag`, which the Herdr launcher also hands to a
+          bypass-mode `claude` on any host).
         '';
       };
     };

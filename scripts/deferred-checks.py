@@ -4,13 +4,13 @@ have a record for that check's derivation: built, present or fetched (a valid ou
 owner), or expected-fail for a seeded check that must fail? dry (not built) and fail never count. The
 derivation, not the head: an owner run of another drv (a dirty checkout) does not count, and the same drv run on an
 earlier head does (the check did not change). Read-only: it queries the existing platform records (Loki's
-{job="platform"} stream, filtered in LogQL, newest first), or reads a spool file (a host's local copy, or a test).
+{job="platform"} stream, filtered in LogQL, newest first), or reads a file of records (a test).
 Usage: deferred-checks.py HEAD [--days N] [--limit N] [--loki URL | --spool FILE...]
 An owner record from Loki counts only if its stream's host label is that owner (the owner= field is the writer's own
-claim; a record without the label does not count); a spool is one host's local copy and carries no label.
+claim; a record without the label does not count); a file carries no label.
 The gate record must come from a fleet host's own stream: a gate run in a worker guest (stream host <host>-<guest>) is
 reported and not counted. The fleet's host names are the keys of the hosts table in modules/core/fleet.nix (sam.fleet.hosts,
-networking.hostName, which platform_record.py labels its stream with), read from the file's text: no evaluation here;
+networking.hostName, which the journal collector labels its stream with), read from the file's text: no evaluation here;
 scripts/test-fleet-source.py (checks.x86_64-linux.fleet-contract-source) holds the parse to the evaluated sam.fleet.hosts.
 Exit 0: a passing gate on a clean checkout of HEAD is recorded and every check its deferred_checks list names is
 covered (or it names none). 1: a check waits for its owner. 2: the records cannot say: no such gate record, a listed
@@ -26,18 +26,12 @@ import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-WRITER = "pkgs/platform-record/platform_record.py"
+LOKI_DEFAULT = "http://192.168.10.137:3100"
 
 
 def default_loki():
-    """PLATFORM_LOKI_URL, else pkgs/platform-record/platform_record.py's own default: the one place outside fleet.nix that may
-    name Loki's address (scripts/test-fleet-source.py holds it to the evaluated sam.fleet.listeners.loki.url)."""
-    if os.environ.get("PLATFORM_LOKI_URL"):
-        return os.environ["PLATFORM_LOKI_URL"]
-    m = re.search(r'^LOKI_DEFAULT = "(https?://[^"]+)"$', (ROOT / WRITER).read_text(), re.M)
-    if not m:
-        raise Unreadable(f"{WRITER} has no LOKI_DEFAULT to read Loki's address from")
-    return m[1]
+    """PLATFORM_LOKI_URL, else LOKI_DEFAULT."""
+    return os.environ.get("PLATFORM_LOKI_URL") or LOKI_DEFAULT
 PAIR = re.compile(r'(\w+)=("[^"]*"|\S*)')
 COVERING = re.compile(r"result=(built|present|fetched|expected-fail)( |$)")
 

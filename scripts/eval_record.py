@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What evaluated, per git tree (#900): one JSON file per HEAD^{tree} in $XDG_STATE_HOME/nixos-eval-records (default
-~/.local/state, beside platform-records), so the push hook and the flake check do not evaluate one
+~/.local/state), so the push hook and the flake check do not evaluate one
 tree twice. A record holds the nix that evaluated it (`nix --version`: another nix is another key), flake_show=ok with
 the output kinds that `nix flake show --json --all-systems --no-write-lock-file` listed, and each host's toplevel
 drvPath. Per user: a pool slot's records are its own HOME's, the host's sessions and the scheduled gate share the

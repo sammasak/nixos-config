@@ -1,8 +1,9 @@
 """#145/#149: Herdr-started Claude Code workers start in bypassPermissions without a prompt, in the nspawn workers only
 (docs/nspawn-workers.md; the worker "host" below is the guest of a probe instance added to acer at eval time, the committed
 config declaring none);
-skills#28: including a pane Herdr's session restore relaunches as a bare `claude --resume <id>` (the launcher supplies
-the flag on worker hosts inside Herdr; before, a restored worker came back in auto mode);
+skills#28: including a pane Herdr's session restore relaunches as a bare `claude --resume <id>` (worker hosts' settings
+carry permissions.defaultMode = "bypassPermissions", so the launcher adds no flag; before, a restored worker came back in
+auto mode);
 plain `claude` and the unattended Coordinator (dontAsk) keep their permissions.
 #157: a worker switches models when safeguards flag a message instead of stopping at the choice dialog: worker
 hosts' settings carry switchModelsOnFlag, and the launcher hands it to any bypass-mode claude, on every host,
@@ -98,6 +99,8 @@ def main():
         settings = P[host]["settings"]
         check(settings.get("crossSessionInbound") == "accept",
               f"{host}: settings deliver peer messages from sessions in another permission mode")
+        mode = settings.get("permissions", {}).get("defaultMode")
+        check((mode == "bypassPermissions") == worker, f"{host}: settings start every claude in bypassPermissions on a worker host only ({mode})")
         if worker:
             check(settings.get("skipDangerousModePermissionPrompt") is True, f"{host}: settings skip the bypass acknowledgment dialog")
             check(settings.get("switchModelsOnFlag") is True, f"{host}: settings switch models when safeguards flag a message (#157)")
@@ -106,20 +109,14 @@ def main():
             check("switchModelsOnFlag" not in settings, f"{host}: settings leave the safeguards model-switch choice to the owner")
         fish = P[host]["fish"]
         check(FLAG not in fish["claude"], f"{host}: plain claude (interactive) gets no bypass flag")
-        if worker:
-            check(re.search(r"herdr-agent-launcher claude " + FLAG + r" \$argv", fish.get("claude-worker", "")) is not None,
-                  f"{host}: claude-worker starts through the same Herdr launcher with {FLAG}")
-        else:
-            check("claude-worker" not in fish, f"{host}: no claude-worker function")
+        check("claude-worker" not in fish, f"{host}: no claude-worker function (a worker host's settings already start bypass)")
 
     launcher = pathlib.Path("modules/programs/cli/herdr/agent-launcher.sh").read_text()
     check("skipDangerous" not in launcher, "the launcher never skips the acknowledgment dialog itself (settings do)")
-    ws = None
     for args in (["--resume", "2438c230-e5ab-4232-9869-9115883906ec"], [], ["--model", "claude-opus-5-5"]):
         got = launched(WORKER, args)
-        ws = got[1] if got[:1] == ["--settings"] else ws
-        check(got == ["--settings", ws, FLAG, *args],
-              f"{WORKER}: inside a Herdr pane `claude {' '.join(args)}` (a session restore's argv) starts with {FLAG} (got {got})")
+        check(got == args,
+              f"{WORKER}: inside a Herdr pane `claude {' '.join(args)}` (a session restore's argv) is unchanged: the settings start it in bypass (got {got})")
     for args in (["--permission-mode", "plan"], ["--permission-mode=default"], ["-p", "hi"], ["--version"]):
         got = launched(WORKER, args)
         check(got == args, f"{WORKER}: `claude {' '.join(args)}` names its own mode or is non-interactive: unchanged (got {got})")

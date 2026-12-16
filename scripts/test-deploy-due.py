@@ -1,9 +1,9 @@
-"""pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record in strict mode:
+"""pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record:
 a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
 does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --record
-writes the sha and one deploy record that passes metrics/records.json, to the journal as platform-deploy, and a
-record the journal refuses writes no sha and exits 1.
-Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY RECORDS_JSON"""
+writes the sha and one deploy record to the journal as platform-deploy, and a record the journal refuses writes no
+sha and exits 1.
+Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
 import json
 import os
@@ -43,7 +43,7 @@ elif name == "systemd-cat":
 
 
 def main():
-    due_exe, record_py, schema = sys.argv[1:4]
+    due_exe, record_py = sys.argv[1:3]
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
         bins = t / "bin"
@@ -53,10 +53,8 @@ def main():
             (bins / n).chmod(0o755)
         (bins / "platform-record").write_text(f'#!/bin/sh\n[ -z "$FAKE_RECORD_FAIL" ] || exit 3\nexec {sys.executable} {record_py} "$@"\n')
         (bins / "platform-record").chmod(0o755)
-        state, spool, journal = t / "deploy", t / "spool", t / "journal"
-        base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "PLATFORM_RECORD_STRICT": "1",
-                "FAKE_JOURNAL": str(journal), "PLATFORM_RECORD_SPOOL": str(spool),
-                "PLATFORM_RECORD_SCHEMA": schema}
+        state, journal = t / "deploy", t / "journal"
+        base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "FAKE_JOURNAL": str(journal)}
         common = ["--repo", "https://example.invalid/r.git", "--state", str(state)]
 
         def run(*argv, **env):
@@ -83,15 +81,11 @@ def main():
         check(rc == 1 and "platform-record exited 3" in err and not (state / "acer-swift.sha").exists(),
               f"--record: a failed record fails the call and writes no sha, so the next run retries ({rc}, {err!r})")
         rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1")
-        recs = spool.read_text().splitlines() if spool.exists() else []
-        check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1
-              and " deploy node=acer-swift result=ok seconds=" in recs[0] and recs[0].endswith(f"sha={HEAD[:7]}")
-              and err == "" and [recs[0].split(" deploy ", 1)[1]] == [
-                  line.removeprefix("--identifier=platform-deploy --level-prefix=false|")
-                  for line in (journal.read_text().splitlines() if journal.exists() else [])
-                  if line.startswith("--identifier=platform-deploy --level-prefix=false|")],
-              f"--record writes main's head and one deploy record that passes the strict schema, to the journal once "
-              f"as platform-deploy ({rc}, {recs}, {journal.read_text() if journal.exists() else ''!r}, {err!r})")
+        recs = journal.read_text().splitlines() if journal.exists() else []
+        check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1 and err == ""
+              and recs[0].startswith("--identifier=platform-deploy --level-prefix=false|node=acer-swift result=ok seconds=")
+              and recs[0].endswith(f"sha={HEAD[:7]}"),
+              f"--record writes main's head and one deploy record, to the journal once as platform-deploy ({rc}, {recs}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
         check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
         refused, (rc, err) = (run(*common, "--record", "msi-ms7758", FAKE_JOURNAL_FAIL="1")[0],
