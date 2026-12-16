@@ -36,10 +36,11 @@ let
   bin = pkgs.writers.writePython3Bin "alert-finding" { doCheck = false; } (
     builtins.readFile ./alert_finding.py
   );
-  driver = pkgs.runCommand "alert-finding" { } ''
+  driver = pkgs.runCommand "alert-finding" { nativeBuildInputs = [ pkgs.ruff ]; } ''
     cp ${./alert_finding.py} alert_finding.py
     cp ${./test_alert_finding.py} test_alert_finding.py
-    ${lib.getExe pkgs.python3} test_alert_finding.py
+    ruff check --isolated --no-cache --select E4,E7,E9,F,B alert_finding.py test_alert_finding.py
+    ${lib.getExe pkgs.python3} -I test_alert_finding.py
     mkdir -p $out/bin
     ln -s ${lib.getExe bin} $out/bin/alert-finding
   '';
@@ -144,7 +145,7 @@ in
             "gateway-key:${config.sops.secrets.llm_gateway_pi_key.path}"
             "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}"
           ];
-          RuntimeMaxSec = "20min";
+          TimeoutStartSec = "20min";
         };
       };
 

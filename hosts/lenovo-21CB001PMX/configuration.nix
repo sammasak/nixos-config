@@ -85,7 +85,7 @@
         };
         # All login users combined, a client-side evaluation included; NOT MemoryHigh, or a runaway
         # stalls every session instead of being killed. The idle sessions' 4.6 GiB that cannot be dropped plus the
-        # largest measured unit (3.0 GiB), 7782M, fit under it with 250M to spare (scripts/test-lenovo-build-bounds.py).
+        # largest measured unit (3.0 GiB), 7782M, fit under it with 250M to spare (flake-modules/host-invariants-check.nix).
         "user.slice" = {
           max = "8032M";
           swapMax = "2008M";
