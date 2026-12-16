@@ -393,6 +393,9 @@ def check_agent_stop(u):
     load = start.find('. "${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}/spec.env"')
     check(-1 < start.find("set -a") < load < start.find("$MODEL"),
           f"acer's agent-start exports spec.env from its credentials before it reads MODEL (set -a at {start.find('set -a')}, load at {load}, first $MODEL at {start.find('$MODEL')})")
+    tail = start[start.find("pi-offload --class"):]
+    check(-1 < tail.find('echo "agent: result=$result rc=$rc"') < tail.find('if ((rc == 1)) && [[ $result != unknown ]]; then exit 0; fi') < tail.find('exit "$rc"'),
+          f"acer's agent-start logs the task's result and exits 0 on pi-offload's task-level 1 with a status, so a non-ok task leaves container@agent1 inactive, not failed; 2 or more, or 1 with no status (a crash), still fails it ({tail[-300:]!r})")
 
     rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS="2")
     check(rc == 0 and pushes(log) == [PUSH_ARGS] * 3 and timed(log) == ["100"] * 3 and [e for e in log if e[0] == "sleep"] == [["sleep", "10"]] * 2
