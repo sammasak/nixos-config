@@ -26,20 +26,17 @@ opening the same conversation a second time.
 Workers run unattended in `bypassPermissions` on worker hosts only
 (`sam.herdr.worker`, set inside the nspawn developer environments and on no physical
 host, docs/nspawn-workers.md): Claude Code's settings carry
-`skipDangerousModePermissionPrompt`, so a `--dangerously-skip-permissions`
-start no longer stops at the acknowledgment dialog. On every host the Home Manager
+`permissions.defaultMode = "bypassPermissions"` and
+`skipDangerousModePermissionPrompt`, so every `claude` there, a bare
+`claude --resume <id>` from Herdr's session restore (`resume_agents_on_restore`,
+skills#28) and one started over SSH included, starts in bypassPermissions without the
+acknowledgment dialog. On every host the Home Manager
 activation (`acceptClaudeStartupDialogs`, `modules/programs/cli/claude-code/mcp.nix`)
 pre-trusts `$HOME` plus `sam.herdr.trustedDirs` (and their subdirectories),
-nothing else. The flag itself comes
-from the caller: skills `coord:spawn`, or `claude-worker` (the `claude` wrapper
-with the flag) by hand. Herdr's session restore (`resume_agents_on_restore`)
-relaunches a pane as a bare `claude --resume <id>`, which drops that flag, and
-Claude Code then starts in auto mode (skills#28). So on a worker host the
-launcher supplies the flag itself to every interactive `claude` in a Herdr pane
-that names no permission mode of its own. On any host, a restored session whose
+nothing else. On the other hosts, a restored session whose
 transcript last recorded `bypassPermissions` comes back with the flag, and the
-launcher's `--settings` skips the acknowledgment for it. Outside Herdr (SSH, a plain shell)
-plain `claude` still asks. `checks.x86_64-linux.worker-permissions` pins all of it.
+launcher's `--settings` skips the acknowledgment for it; plain `claude` there still
+asks. `checks.x86_64-linux.worker-permissions` pins all of it.
 
 A worker never stops at Claude Code's safeguards dialog ("… safeguards flagged
 this session … Switch to Opus 4.8 and keep going?"), which nobody answers for an
@@ -47,8 +44,7 @@ unattended session (#157). The setting behind "Switch automatically" is
 `switchModelsOnFlag` (2.1.300; `true` switches, `false` is "Ask each time" and
 pauses, unset asks once). Worker hosts carry it in their settings, and the Herdr
 launcher passes it with `--settings` to any `claude` started with
-`--dangerously-skip-permissions`, which is how coord:spawn starts every worker,
-so lenovo's workers get it too while lenovo's `settings.json`, and the
+`--dangerously-skip-permissions` on any host, while lenovo's `settings.json`, and the
 Coordinator's own choice, is left to the owner.
 
 Herdr stores its session snapshot and pane history in `~/.config/herdr/`.

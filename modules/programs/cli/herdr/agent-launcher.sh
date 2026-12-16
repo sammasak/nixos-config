@@ -90,19 +90,6 @@ resume_reference() {
   esac
 }
 
-# skills#28: on a worker host every interactive claude in a Herdr pane is a worker. Herdr's session restore
-# relaunches a pane as a bare `claude --resume <id>`, dropping the caller's flag, and Claude Code then starts in
-# auto mode; so the flag is supplied here unless the call names its own permission mode
-if [[ $agent_kind == claude && -n ${HERDR_CLAUDE_WORKER_HOST:-} && -n ${HERDR_ENV:-} ]] && ! is_noninteractive_mode claude "$@"; then
-  own_mode=0
-  for arg in "$@"; do
-    case "$arg" in
-      --dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode|--permission-mode=*) own_mode=1 ;;
-    esac
-  done
-  ((own_mode)) || set -- --dangerously-skip-permissions "$@"
-fi
-
 # on any host, a Herdr restore brings a session back in bypassPermissions only when its transcript's last recorded
 # permission mode was bypassPermissions (Claude Code itself resumes in the default mode)
 if [[ $agent_kind == claude && -n ${HERDR_ENV:-} ]] && session_id=$(resume_reference "$@") \
