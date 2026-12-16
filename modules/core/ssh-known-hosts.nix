@@ -1,4 +1,9 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   self = [
     "localhost"
@@ -43,6 +48,18 @@ let
     }
   );
   pinned = lib.attrNames (removeAttrs config.programs.ssh.knownHosts [ "github" ]);
+  facts = {
+    inherit (config.networking) hostName;
+    ssh = lib.getExe' pkgs.openssh "ssh";
+    own = lib.findFirst (d: d == config.networking.hostName) null nodes;
+    pins = lib.genAttrs nodes (dir: {
+      names = lib.splitString "," (lib.elemAt (pin dir) 0) ++ addresses dir;
+      key = lib.elemAt (pin dir) 1;
+    });
+    knownHosts = builtins.unsafeDiscardStringContext config.environment.etc."ssh/ssh_known_hosts".text;
+    sshConfig = builtins.unsafeDiscardStringContext config.environment.etc."ssh/ssh_config".text;
+    planted = [ ];
+  };
 in
 {
   assertions = [
@@ -57,17 +74,31 @@ in
       message = "modules/core/ssh-known-hosts.nix pins ${toString pinned}, not the deploy nodes of flake-modules/hosts.nix (${toString nodes}): another module replaced programs.ssh.knownHosts.";
     }
   ];
-  programs.ssh.knownHosts = hosts;
-  programs.ssh.extraConfig = lib.mkMerge [
-    (lib.mkOrder 1400 ''
-      Host github.com
-        ServerAliveInterval 20
-        ServerAliveCountMax 60
-    '')
-    (lib.mkAfter ''
-      Host *
-        StrictHostKeyChecking yes
-        UpdateHostKeys no
-    '')
-  ];
+  system.checks = lib.optional (unpinned == [ ]) (
+    pkgs.runCommand "ssh-pins-check"
+      {
+        nativeBuildInputs = [ pkgs.python3 ];
+        passthru = { inherit facts; };
+      }
+      ''
+        python3 -I ${./test-ssh-pins.py} ${pkgs.writeText "ssh-pins-facts.json" (builtins.toJSON facts)}
+        touch $out
+      ''
+  );
+  programs.ssh = {
+    knownHosts = hosts;
+    systemd-ssh-proxy.enable = false;
+    extraConfig = lib.mkMerge [
+      (lib.mkOrder 1400 ''
+        Host github.com
+          ServerAliveInterval 20
+          ServerAliveCountMax 60
+      '')
+      (lib.mkAfter ''
+        Host *
+          StrictHostKeyChecking yes
+          UpdateHostKeys no
+      '')
+    ];
+  };
 }
