@@ -24,27 +24,27 @@ the order did not move.
 
 ## Proving a refactor moves no host
 
-A #295 pull request cites `just drv-parity origin/main HEAD` (`scripts/drv_parity.py compare`), run after
-`git fetch` and a merge of main, on acer (lenovo is refused; one evaluation peaks at about 4.3 GB).
-It evaluates every `nixosConfigurations` host of either ref, the aarch64 Pis included, in a throwaway worktree at each
-commit, with the flake.lock as committed, and builds no toplevel. Import-from-derivation stays on, so an IFD is built
-or substituted during evaluation; the Stylix hosts need one, base16-schemes.
+A #295 pull request cites `just drv-parity origin/main HEAD`, run after `git fetch` and a merge of main, on acer
+(lenovo is refused; one evaluation peaks at about 4.3 GB). It runs `scripts/bench.sh parity BASE` from a throwaway
+worktree at HEAD, under the heavy-work lock and the 7G `capped` unit: every `nixosConfigurations` host and deploy node
+of either ref, one evaluation at a time, the aarch64 Pis included, with each flake.lock as committed and no toplevel
+built. Import-from-derivation stays on, so an IFD is built or substituted during evaluation; the Stylix hosts need one,
+base16-schemes.
 
-- Output: a table of host, base drvPath, head drvPath and `same`, `differs`, `added`, `removed` or `failed`, then the
-  seconds it took. `just drv-paths [REF]` prints one ref's `host drvPath` lines instead.
-- Exit 0: every host is `same`. Exit 1: a host differs or failed, each named one per line on stdout and stderr, a
-  failure with its side and nix's whole error; or the head's hosts do not list (a flake.lock that does not pin an
-  input among the causes). Exit 2: it could not compare (a bad ref or `--skip`, a base whose hosts do not list, no
-  lock files).
-- Warnings: with HEAD among the refs, its uncommitted edits and untracked .nix files, which no ref holds; a HEAD that
-  lacks commits of BASE, whose changes would show as its own.
-- `--skip HOST` leaves a host out on purpose and says so.
-- Cost: each host is one nix process under the heavy-work lock and then the light one, as the flake check
+- Output: a line per host and deploy node, `same`, `MOVED` (then its base and tree values), `ADDED` or `REMOVED`, and
+  the deploy settings. `just drv-paths [REF]` prints one ref's `host drvPath` lines instead, a host at a time under
+  the heavy and light locks.
+- Exit 0: every host is `same`; non-zero otherwise, or when an evaluation fails (bench.sh stops at it).
+- `just drv-parity-py` and `just drv-paths-py` are the deprecated `scripts/drv_parity.py` (with `--skip HOST` and its
+  eval record); they go once a run on acer gives the same verdict per host both ways (#1514 step 6, slice 4).
+- `drv-parity-py` only: `--skip HOST` leaves a host out on purpose and says so.
+- `drv-parity-py`'s cost: each host is one nix process under the heavy-work lock and then the light one, as the flake check
   evaluates (an ancestor's heavy hold counts; listing the hosts takes the light one alone; a lock another process
   holds is named before the wait). A drvPath this user's eval record (`scripts/eval_record.py`) holds for that tree,
   from an earlier run or the flake check, is not evaluated again (stderr says `cached`).
 
-`just parity` remains the wider check of the working tree, deploy nodes and deploy settings included.
+`just parity` runs the same `bench.sh parity` against the working tree (tracked files with uncommitted edits) instead of
+a commit.
 
 ## Known fragility
 
