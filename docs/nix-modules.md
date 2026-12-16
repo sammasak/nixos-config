@@ -86,8 +86,8 @@ Put an assertion in the module that owns the rule, with a message that names the
 ```nix
 assertions = [
   {
-    assertion = cfg.enable -> config.homelab.secrets.enable;
-    message = "homelab.example needs homelab.secrets.enable for its token";
+    assertion = cfg.enable -> config.homelab.acme.enable;
+    message = "homelab.example needs homelab.acme.enable for its certificate";
   }
 ];
 ```

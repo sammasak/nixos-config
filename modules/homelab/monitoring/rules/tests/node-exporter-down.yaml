@@ -1,0 +1,50 @@
+rule_files: [../homelab.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node-exporter",node="acer-swift",instance="acer-swift"}'
+        values: '1x9 0x10 1x20'
+      - series: 'up{job="node-exporter",node="msi-ms7758",instance="msi-ms7758",sleeps="true"}'
+        values: '0x40'
+      - series: 'up{job="node-exporter",node="lenovo-21CB001PMX",instance="lenovo-21CB001PMX"}'
+        values: '1x40'
+      - series: 'up{job="node-exporter",node="black-pi",instance="black-pi"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: NodeExporterDown
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: NodeExporterDown
+        exp_alerts:
+          - exp_labels: {severity: critical, team: homelab, job: node-exporter, node: acer-swift, instance: acer-swift}
+            exp_annotations:
+              summary: "acer-swift does not answer black-pi's scrape"
+              description: "node-exporter on acer-swift, an always-on host, has not answered black-pi's scrape for 2 minutes: the host is hung or out of memory, off the LAN, or its exporter stopped. From lenovo, ping acer-swift and ssh to it (ping answering while ssh times out at the banner is a host out of memory); there, systemctl status prometheus-node-exporter."
+              query: 'up{job="node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodeexporterdown"
+      - eval_time: 22m
+        alertname: NodeExporterDown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: NodeChronicNotReady
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node-exporter",node="msi-ms7758",instance="msi-ms7758",sleeps="true"}'
+        values: '1x599 0x30'
+    alert_rule_test:
+      - eval_time: 10h20m
+        alertname: NodeExporterDown
+        exp_alerts: []
+      - eval_time: 10h20m
+        alertname: NodeChronicNotReady
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: msi-ms7758, instance: msi-ms7758, sleeps: "true"}
+            exp_annotations:
+              summary: "Host msi-ms7758 has been unreachable for 15+ minutes"
+              description: "Prometheus on black-pi has not scraped node-exporter on msi-ms7758 for 15 minutes: the host is down, off the LAN, or its exporter stopped. From lenovo, ping msi-ms7758 and ssh to it; there, systemctl status prometheus-node-exporter."
+              query: 'up{job="node-exporter",node="msi-ms7758"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodechronicnotready"

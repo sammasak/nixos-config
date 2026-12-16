@@ -14,7 +14,6 @@ let
 in
 {
   imports = [
-    ./sops.nix
     {
       sam.checks = lib.mkIf cfg.enable {
         tailscale = factsCheck pkgs "tailscale" ./test-tailscale.py {
@@ -35,8 +34,6 @@ in
   options.homelab.tailscale.enable = lib.mkEnableOption "the Tailscale subnet router advertising the LAN to the tailnet";
 
   config = lib.mkIf config.homelab.tailscale.enable {
-    homelab.secrets.enable = true;
-
     sops.secrets."tailscale/authkey" = {
       sopsFile = ../../secrets/homelab/tailscale.yaml;
       owner = "root";

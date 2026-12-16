@@ -46,7 +46,7 @@ black-pi's probes are `blackbox.nix`: each site expects a 2xx unless `probeExcep
 (docs/adr/0049-public-names-probed-as-a-browser.md); `inside-names` covers every tcp listener and ntfy on an awake host
 whose firewall admits black-pi, by `reaches` in `lib/firewall.nix`: a listener's `from`, or a public entry matched by
 the `publicOn` and `opens` `network.nix` also renders from (docs/adr/0050-inside-listener-probes.md,
-docs/adr/0051-inside-names-resolve-as-agents-do.md); scripts/test-fleet-contract.py holds the job to the rendered rules; the
+docs/adr/0051-inside-names-resolve-as-agents-do.md); flake-modules/fleet-contract-check.nix holds the job to each host's rendered rules (`insideNames` in `lib/firewall.nix`, shared with the job); the
 exporter logs at warn (docs/adr/0052-blackbox-logs-at-warn.md).
 
 GPU power metrics distinguish the requested software limit
@@ -67,8 +67,6 @@ What a host writes into node-exporter's textfile directory (`/run/node-exporter-
 Two collectors keep their own textfile directory, which node-exporter also reads: `shipping.prom` on lenovo
 (`shipping-metrics.nix`) and `nav.prom` on acer, lenovo, asus and msi (`nav-metrics.nix`), plus one
 `nav-guest-<name>.prom` per guest on a host with dev environments (acer, `/var/lib/nav-metrics-guests`).
-The scheduled full gate on acer writes `scheduled-gate.prom` in its own, `/var/lib/scheduled-gate/metrics`
-(`scheduled-gate.nix`, docs/shipping.md).
 
 Every journal-collector host also exposes bounded local reader/export/filter counters
 through `/run/journal-metrics/journal.prom`; see [delivery semantics and acceptance](journal-delivery-metrics.md).
@@ -124,7 +122,7 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - Host pages in `homelab.yaml`, beside the reachability ones:
   - NodeSystemdUnitFailed (warning, 15 m): any failed service, socket, timer, target or path unit.
   - NodeSystemdCollectorFailed (warning, 10 m): node exporter's systemd collector failed on a host, so every
-    `node_systemd_unit_state` series of that host may be gone; while it fires, StoreUploadStale, NodeSystemdUnitFailed and
+    `node_systemd_unit_state` series of that host may be gone; while it fires, NodeSystemdUnitFailed and
     ShuntCollectorStale's failed-unit leg cannot be trusted on that host, the failed-unit tables get a "systemd
     collector failed" row added for it, and real failed units it still reported can appear with that row
     ([runbook](alert-runbooks.md#nodesystemdcollectorfailed)).

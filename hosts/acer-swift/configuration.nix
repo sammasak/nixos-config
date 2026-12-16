@@ -30,7 +30,6 @@ in
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/monitoring/alloy-otlp.nix
     ../../modules/homelab/journal-collector.nix
-    ../../modules/homelab/scheduled-gate.nix
     ../../modules/homelab/flake-check.nix
   ];
 
@@ -39,7 +38,6 @@ in
     alloyOtlp.enable = true;
     shuntMetrics.enable = true;
     # the always-on heavy host: msi and asus are off at night
-    scheduledGate.enable = false;
     flakeCheck.enable = true;
     llmGateway.asus.enable = true;
     llmGateway.piLane.enable = true;
@@ -81,6 +79,7 @@ in
           max = "6G";
           swapMax = "1536M";
         };
+        "heavy.slice".high = "10G";
       };
       expendable = {
         "environments.slice" = "the guests: a guest's work is redone, a host service's outage is not";
@@ -107,6 +106,10 @@ in
 
   services.devEnvironments = {
     prefix = "acer";
+    hostEgress = [
+      "anthropic"
+      "gateway"
+    ];
     pool.memory = "9G";
     instances =
       lib.genAttrs devs (_: {
@@ -189,6 +192,7 @@ in
             serviceConfig.OOMScoreAdjust = 500;
           });
     }
+    { slices.environments.sliceConfig.MemoryLow = lib.mkForce 0; }
   ];
 
   # the workers' cap and 2.5G for Authentik and the rest

@@ -1,5 +1,5 @@
-"""nixos:qa's step runner, seeded with two red steps: a manual run ends at the first, a scheduled one runs every step and
-ends red naming each; a step that reads a red probe is skipped, not red. The eval record (scripts/eval_record.py): the
+"""nixos:qa's step runner, seeded with two red steps: a run ends at the first; a red probe ends it too, and a 77 while
+the probe passed is red. The eval record (scripts/eval_record.py): the
 push eval and the flake check record a pass on a clean tree, the flake check reads it for its flake show (seeded:
 NIXOS_EVAL_RECORD=0, another nix, another tree, corrupt, dirty, failed)."""
 import json
@@ -40,15 +40,15 @@ tm = re.search(r'\n  timed = lib\.concatMapStringsSep "\\n" \(g: \'\'\n(.*?)\n  
 so = re.search(r"\n  stepOutcomes = \'\'\n(.*?)\n  \'\';\n", src, re.DOTALL)
 qm = re.search(r'\n  qa =\s+gate\s+"nixos-qa".*?\'\'\n(.*?)\n *\'\';\n', src, re.DOTALL)
 pb = re.search(r"\n( *\$\{lightHeld\}\n *probe_out\(\).*?\n *fi\n)", qm.group(1), re.DOTALL) if qm else None
-check(tm is not None and so is not None and pb is not None and "${stepOutcomes}" in qm.group(1) and qm.group(1).rstrip().endswith("steps_end"),
-      "timed, stepOutcomes and the probe step found in devenv.nix; nixos:qa defines the outcomes and ends with steps_end")
+check(tm is not None and so is not None and pb is not None and "${stepOutcomes}" in qm.group(1) and qm.group(1).rstrip().endswith("${timed tests}"),
+      "timed, stepOutcomes and the probe step found in devenv.nix; nixos:qa defines the outcomes and ends with its tests")
 qbody = qm.group(1) if qm else ""
 check("\nexec 1>&2\n" in textwrap.dedent(qbody) and qbody.find("exec 1>&2") < qbody.find("${stepOutcomes}"),
       "nixos:qa sends its steps' stdout to stderr before the first step: devenv tasks keeps a failed task's last 1000 "
-      "stdout lines only, so a red step's FAIL line further up never reached the scheduled gate's journal")
+      "stdout lines only, so a red step's FAIL line further up never reached the journal")
 sr = re.search(r'\n  stepRun = gate "nixos-step" \[ \] \'\'\n(.*?)\n  \'\';\n', src, re.DOTALL)
 check(sr is not None and "\nexec 1>&2\n" in textwrap.dedent(sr.group(1)) and sr.group(1).find("exec 1>&2") < sr.group(1).find("case "),
-      "nixos:step (the rerun ScheduledGateRed prints) sends the step's stdout to stderr too, before it runs the step")
+      "nixos:step (the rerun RetroDueStepFailsRepeat prints) sends the step's stdout to stderr too, before it runs the step")
 if tm and so and pb:
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
@@ -66,7 +66,7 @@ if tm and so and pb:
                       .replace("${lib.getExe probe}", str(t / "probe")).replace("${probe.name}", "nixos-gate-probe")
                       .replace("nix eval --json .#nixosConfigurations --apply builtins.attrNames", "echo []"))
         script = t / "runner.sh"
-        body = "#!/usr/bin/env bash\nset -euo pipefail\nmode=$1 sha=abc\n" + unnix(so.group(1)) + "\n" + probe_step + timed_steps + "steps_end\n"
+        body = "#!/usr/bin/env bash\nset -euo pipefail\nmode=$1 sha=abc\n" + unnix(so.group(1)) + "\n" + probe_step + timed_steps
         left = re.findall(r"\$\{(?!GATE_PROBE|NIXOS_QA|NIXOS_QA_MODE|WORK_LOCKS_HELD|cap|#red|red|PROBE_RC)[^}]*\}", body)
         check(left == [], f"the step runner has no Nix interpolation the test does not stub ({left})")
         script.write_text(body)
@@ -79,26 +79,19 @@ if tm and so and pb:
                        for line in recs.read_text().splitlines() if "gate-step" in line]
             return r.returncode, results, [x for x in (t / "ran").read_text().split() if x != "record"], r.stderr
 
-        rc, res, ran, err = runner("scheduled")
-        check(rc == 1 and res == [("nixos-gate-probe", "pass"), ("A", "pass"), ("B", "fail"), ("C", "pass"), ("D", "fail")]
-              and "2 red step(s): B D" in err,
-              f"seeded: a scheduled run with two red steps runs every step, records each, and ends red naming both ({rc}, {res}, {err.strip()})")
         rc, res, ran, err = runner("manual")
         check(rc == 1 and res == [("nixos-gate-probe", "pass"), ("A", "pass"), ("B", "fail")] and ran == ["probe", "A", "B"],
-              f"seeded: a manual run stops at its first red step ({rc}, {res}, {ran})")
-        rc, res, ran, err = runner("scheduled", PROBE_RC="1")
-        check(rc == 1 and res == [("nixos-gate-probe", "fail"), ("A", "pass"), ("B", "fail"), ("C", "skipped"), ("D", "fail")]
-              and "3 red step(s): nixos-gate-probe B D" in err and "C skipped: it reads the gate probe" in err,
-              f"seeded: a red probe in a scheduled run: the step reading it is skipped and said so, the rest run ({rc}, {res}, {err.strip()})")
+              f"seeded: a run stops at its first red step ({rc}, {res}, {ran})")
         rc, res, ran, err = runner("manual", PROBE_RC="1")
         check(rc == 1 and res == [("nixos-gate-probe", "fail")] and ran == ["probe"],
-              f"seeded: a red probe ends a manual run, recorded as such ({rc}, {res}, {ran})")
-        (t / "C").write_text(f"#!/usr/bin/env bash\necho C >> {t}/ran\nexit 77\n")
-        rc, res, ran, err = runner("scheduled")
-        check(rc == 1 and ("C", "fail") in res, f"a 77 while the probe passed is red, not skipped ({res})")
-        for n in ("B", "C", "D"):
+              f"seeded: a red probe ends the run, recorded as such ({rc}, {res}, {ran})")
+        for n in ("B", "D"):
             (t / n).write_text(f"#!/usr/bin/env bash\necho {n} >> {t}/ran\nexit 0\n")
-        rc, res, ran, err = runner("scheduled")
+        (t / "C").write_text(f"#!/usr/bin/env bash\necho C >> {t}/ran\nexit 77\n")
+        rc, res, ran, err = runner("manual")
+        check(rc == 1 and res[-1] == ("C", "fail") and ran[-1] == "C", f"a 77 while the probe passed is red, not skipped ({res})")
+        (t / "C").write_text(f"#!/usr/bin/env bash\necho C >> {t}/ran\nexit 0\n")
+        rc, res, ran, err = runner("manual")
         check(rc == 0 and all(r == "pass" for _, r in res) and len(res) == 5, f"every step green: the run passes ({rc}, {res})")
 
 # devenvFresh on its own, with the hashes Nix would bake in (builtFrom) and sha256sum on a throwaway tree
@@ -179,8 +172,8 @@ if sm:
     want = {n: [["check", "--isolated", *ln.split()[2:]] for ln in text.splitlines() if ln.strip().startswith("ruff check ")]
             for n, text in pkgs.items()}
     want = {n: w for n, w in want.items() if w}
-    six = {"nixos-textfile", "heavy-lock", "scorecard", "platform-record", "exec-pool-push-filter"}
-    check(six | {"scheduled-gate"} <= set(want), f"every package whose build runs ruff is found from its package.nix ({sorted(want)})")
+    six = {"nixos-textfile", "flake-check", "scorecard", "platform-record", "exec-pool-push-filter"}
+    check(six <= set(want), f"every package whose build runs ruff is found from its package.nix ({sorted(want)})")
     NIX_ARGS = ["build", "--no-link", "--print-out-paths", "--inputs-from", ".", "nixpkgs#ruff^out"]
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
@@ -218,15 +211,15 @@ if sm:
             check(rc == 0 and ran == [(n, a) for a in w] and nix == [NIX_ARGS],
                   f"SL {n}: its {len(w)} ruff line(s) run in its dir with its flags plus --isolated, under nixpkgs#ruff ({rc}, {ran}, {nix}, {err.strip()})")
         check((t / "nix-lock").read_text() == "held 1\n", f"SL its nix build runs under the light lock ({(t / 'nix-lock').read_text()!r})")
-        lint_run("pkgs/heavy-lock", WORK_LOCKS_HELD="1")
+        lint_run("pkgs/flake-check", WORK_LOCKS_HELD="1")
         check((t / "nix-lock").read_text() == "free 1\n",
               f"SL with WORK_LOCKS_HELD (a caller holds it) the lock is not taken again ({(t / 'nix-lock').read_text()!r})")
         (t / "light.lock").unlink()
-        rc, ran, _, _ = lint_run("pkgs/heavy-lock")
+        rc, ran, _, _ = lint_run("pkgs/flake-check")
         check(rc == 0 and len(ran) == 2 and (t / "nix-lock").read_text() == "free 1\n",
               f"SL a host without the light lock builds ruff unlocked ({rc}, {(t / 'nix-lock').read_text()!r})")
         (t / "light.lock").touch()
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", NIX_RC="1")
+        rc, ran, _, err = lint_run("pkgs/flake-check", NIX_RC="1")
         check(rc == 1 and ran == [] and "no ruff from the flake.lock's nixpkgs" in err,
               f"SL seeded: a failed ruff build fails the lint, naming it ({rc}, {err.strip()})")
         rc, ran, nix, err = lint_run()
@@ -236,38 +229,38 @@ if sm:
         rc, ran, nix, _ = lint_run(*(f"pkgs/{n}/" for n in bare))
         check(bare and rc == 0 and ran == [] and nix == [],
               f"SL a package with no ruff in its build ({', '.join(bare)}) selects none, and builds no ruff ({rc}, {ran}, {nix})")
-        hl = pkgs["heavy-lock"]
+        hl = pkgs["flake-check"]
         first = [ln for ln in hl.splitlines() if ln.strip().startswith("ruff check ")][0]
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", RUFF_RC="1")
+        rc, ran, _, err = lint_run("pkgs/flake-check", RUFF_RC="1")
         check(rc == 1 and len(ran) == 1, f"SL seeded: ruff refusing the first line fails the lint ({rc}, {ran})")
         opts = first + "\n" + first.replace("ruff check --no-cache", "ruff --no-cache check")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, opts)})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, opts)})
         check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
               f"SL seeded: a ruff call with options before check is counted, so the lint refuses it ({rc}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("ruff check", "${lib.getExe ruff} check")})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace("ruff check", "${lib.getExe ruff} check")})
         check(rc == 1 and ran == [] and "2 ruff check call(s), 0 of them" in err,
               f"SL seeded: a check phase whose ruff lines it cannot read fails, not passes ({rc}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first.replace("ruff check", "cd . && ruff check"))})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, first.replace("ruff check", "cd . && ruff check"))})
         check(rc == 1 and ran == [] and "2 ruff check call(s), 1 of them" in err,
               f"SL seeded: one ruff line in another shape fails the lint, not just that line unlinted ({rc}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    ruff \\\n      check --select B heavy_lock.py")})
-        check(rc == 0 and ran[0] == ("heavy-lock", ["check", "--isolated", "--select", "B", "heavy_lock.py"]),
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, "    ruff \\\n      check --select B flake_check.py")})
+        check(rc == 0 and ran[0] == ("flake-check", ["check", "--isolated", "--select", "B", "flake_check.py"]),
               f"SL a ruff call continued on the next line is one call, linted as the shell joins it ({rc}, {ran}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    ruff format --check heavy_lock.py")})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, first + "\n    ruff format --check flake_check.py")})
         check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
               f"SL seeded: a ruff format --check is counted, so the lint refuses it ({rc}, {err.strip()})")
         for shape in ('checkPhase = "ruff check";', "preCheck = ''ruff check'';", "ruff check; pytest"):
-            rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, first + "\n    " + shape)})
+            rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, first + "\n    " + shape)})
             check(rc == 1 and ran == [] and "3 ruff check call(s), 2 of them" in err,
                   f"SL seeded: a call ending at a quote or ; is counted ({shape}: {rc}, {err.strip()})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # a note \\\n" + first)})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, "    # a note \\\n" + first)})
         check(rc == 0 and len(ran) == 2, f"SL a comment ending in a backslash does not swallow the next line's call ({rc}, {ran})")
-        rc, ran, _, err = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace(first, "    # ruff check runs here\n" + first)})
+        rc, ran, _, err = lint_run("pkgs/flake-check", change={"flake-check": hl.replace(first, "    # ruff check runs here\n" + first)})
         check(rc == 0 and len(ran) == 2, f"SL a comment line naming ruff check is no call ({rc}, {ran}, {err.strip()})")
-        rc, ran, _, _ = lint_run("pkgs/heavy-lock", change={"heavy-lock": hl.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py')})
-        check(rc == 0 and ran[1][1][-3:] == ['"E,F"', "*.py", "heavy_lock.py"],
+        rc, ran, _, _ = lint_run("pkgs/flake-check", change={"flake-check": hl.replace("--select E,F,W,I,UP,B", '--select "E,F" *.py')})
+        check(rc == 0 and ran[1][1][-3:] == ['"E,F"', "*.py", "flake_check.py"],
               f"SL quotes and globs reach ruff literally, never through a shell ({ran})")
-        rc, ran, nix, _ = lint_run("pkgs/heavy-lock/", change={"heavy-lock": None})
+        rc, ran, nix, _ = lint_run("pkgs/flake-check/", change={"flake-check": None})
         check(rc == 0 and ran == [] and nix == [], f"SL a package the push deletes has nothing to lint ({rc}, {ran})")
 
 
