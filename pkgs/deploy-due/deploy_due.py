@@ -83,8 +83,8 @@ def record(a: argparse.Namespace) -> int:
         return 1
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
-                          "failed_units=0", f"sha={head[:7]}"], env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"},
-                         check=False)
+                          "failed_units=0", f"sha={head[:7]}"],
+                         env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
         return 1
