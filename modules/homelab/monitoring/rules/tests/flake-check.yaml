@@ -1,8 +1,6 @@
-# promtool test rules for flake-check.yaml (flake-modules/monitoring-check.nix runs it).
 rule_files: [../flake-check.yaml]
 evaluation_interval: 1m
 tests:
-  # acer's last scheduled gate is green to 10m, red from 11m to 30m, green again from 31m; lenovo's is green throughout
   - interval: 1m
     input_series:
       - series: 'node:flake_check_gate_red:last7d{node="acer-swift"}'
@@ -26,8 +24,6 @@ tests:
         alertname: FlakeCheckRed
         exp_alerts: []
 
-  # flake-check.service activating from 0 to 6h30m, then inactive; a check unit activating as long is the service's, not
-  # paged on its own
   - interval: 5m
     input_series:
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="flake-check.service",state="activating"}'
@@ -51,7 +47,6 @@ tests:
         alertname: FlakeCheckStuck
         exp_alerts: []
 
-  # acer's timer last fired at 1 s and never again; lenovo's fires every 8 h; black-pi's has never fired (0)
   - interval: 1m
     input_series:
       - series: 'node_systemd_timer_last_trigger_seconds{job="node-exporter",node="acer-swift",name="flake-check.timer"}'

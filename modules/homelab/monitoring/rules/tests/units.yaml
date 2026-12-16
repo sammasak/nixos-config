@@ -6,7 +6,6 @@ tests:
     input_series:
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="caddy.service",state="failed"}'
         values: '0x10 1x30'
-      # a scheduled gate's failed check unit is FlakeCheckRed's; flake-check.service failing is the host's, paged here
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="check-alpha.service",state="failed"}'
         values: '0x10 1x30'
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="flake-check.service",state="failed"}'
