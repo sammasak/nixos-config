@@ -136,6 +136,10 @@
     adguardhome.serviceConfig.OOMScoreAdjust = -900;
     sshd.serviceConfig.OOMScoreAdjust = -900;
   };
+  systemd.tmpfiles.rules = [
+    "d /run/deploy 0755 root root -"
+    "f /run/deploy/lane.lock 0644 root root -"
+  ];
 
   homelab = {
     journalCollector.enable = true;

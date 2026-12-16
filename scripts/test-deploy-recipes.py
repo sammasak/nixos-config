@@ -99,6 +99,7 @@ def run(recipe, shadow="", check_script=None, host="acer-swift", runtime=None, j
                                 stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                 env=dict(os.environ, PATH=f"{tmp / 'bin'}:{env.pop('PATH', os.environ['PATH'])}",
                                          FIX=str(tmp), XDG_RUNTIME_DIR=str(runtime or tmp), LOG=str(tmp / "log"),
+                                         NIXWORK_LANE=str(tmp / "no-lane"),
                                          SHADOWED_USER_UNITS=str(tmp / "shadowed-user-units"), **env))
         if during:
             during(tmp / "log", proc)
@@ -349,10 +350,13 @@ with tempfile.TemporaryDirectory() as tmp:
         (tmp / rel).write_text("#!/usr/bin/env bash\n" + STUBS[rel] + "\n")
         (tmp / rel).chmod(0o755)
     (tmp / "log").touch()
-    env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", LOG=str(tmp / "log"), XDG_RUNTIME_DIR=str(tmp))
+    env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", LOG=str(tmp / "log"), XDG_RUNTIME_DIR=str(tmp),
+               NIXWORK_LANE=str(tmp / "no-lane"))
     launcher = [str(ROOT / "scripts/nixwork_run.py")]
     r = subprocess.run(launcher + ["nix", "exit", "7"], env=env, capture_output=True, text=True)
     check(r.returncode == 7, f"nixwork_run: the command's exit status is its own ({r.returncode})")
+    check("so no deploy lane: running unlocked" in r.stderr,
+          f"nixwork_run: without the lane file (a host without the deploy lane) it runs unlocked and says so ({r.stderr.strip()!r})")
     r = subprocess.run(launcher, env=env, capture_output=True, text=True)
     check(r.returncode == 2 and "usage" in r.stderr, f"nixwork_run: no command is a usage error ({r.returncode})")
     (tmp / "log").write_text("")
@@ -390,5 +394,24 @@ with tempfile.TemporaryDirectory() as tmp:
     proc, took, stops, err = interrupted(signal.SIGINT, STOP_RC="1")
     check(proc.returncode == -signal.SIGINT and f"could not stop nixwork-{proc.pid}.service" in err,
           f"nixwork_run: a stop that fails is said, with the command to run ({err.strip()})")
+
+    # the deploy lane (/run/deploy/lane.lock on lenovo): every user of system-nixwork.slice takes it, one at a time
+    lane = tmp / "lane"
+    lane.touch()
+    lenv = dict(env, NIXWORK_LANE=str(lane))
+    t0 = time.monotonic()
+    r = subprocess.run(launcher + ["nix", "exit", "0"], env=lenv, capture_output=True, text=True, check=False)
+    check(r.returncode == 0 and time.monotonic() - t0 < 3 and "waiting for the deploy lane" not in r.stderr,
+          f"nixwork_run: a free deploy lane is taken at once ({r.returncode}, {r.stderr.strip()!r})")
+    (tmp / "log").write_text("")
+    deploy = subprocess.Popen(["flock", str(lane), "sleep", "3"])
+    time.sleep(0.5)
+    t0 = time.monotonic()
+    r = subprocess.run(launcher + ["nix", "exit", "0"], env=lenv, capture_output=True, text=True, check=False)
+    took = time.monotonic() - t0
+    deploy.wait()
+    check(r.returncode == 0 and took >= 2 and f"nixwork: waiting for the deploy lane (pid {deploy.pid})" in r.stderr
+          and "systemd-run" in (tmp / "log").read_text(),
+          f"nixwork_run: a held deploy lane makes it wait, naming the holder, then run ({took:.1f}s, {r.stderr.strip()!r})")
 
 finish()
