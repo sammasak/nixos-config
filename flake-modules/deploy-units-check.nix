@@ -57,13 +57,17 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         deploy-units =
           assert expect "the four hosts fail no assertion (${toString (failing c)})" (failing c == [ ]);
-          assert expect "acer's conditions: ssh, then deploy-due; no canary on the canary" (
-            lib.length acer.serviceConfig.ExecCondition == 2
-            && lib.hasSuffix "deploy@acer-swift true" (lib.elemAt acer.serviceConfig.ExecCondition 0)
-            && lib.hasSuffix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git acer-swift" (
-              lib.elemAt acer.serviceConfig.ExecCondition 1
-            )
-          );
+          assert expect
+            "acer's conditions: reachable (ssh failure is a skip), then deploy-due; no canary on the canary"
+            (
+              lib.length acer.serviceConfig.ExecCondition == 2
+              && lib.hasSuffix "/bin/deploy-due --reachable acer-swift" (
+                lib.elemAt acer.serviceConfig.ExecCondition 0
+              )
+              && lib.hasSuffix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git acer-swift" (
+                lib.elemAt acer.serviceConfig.ExecCondition 1
+              )
+            );
           assert expect "msi waits for the canary" (
             lib.hasSuffix "/bin/deploy-due --canary deploy-acer-swift.service" (
               lib.last msi.serviceConfig.ExecCondition
@@ -79,13 +83,16 @@ in
             )
             && lib.hasSuffix "--record acer-swift" (lib.last acer.serviceConfig.ExecStartPost)
           );
-          assert expect "acer's unit: in the nixwork slice, 6G, 6 h, as the owner, paging on failure" (
-            acer.serviceConfig.Slice == "system-nixwork.slice"
-            && acer.serviceConfig.MemoryMax == "6G"
-            && acer.serviceConfig.TimeoutStartSec == "6h"
-            && acer.serviceConfig.User == "lukas"
-            && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
-          );
+          assert expect
+            "acer's unit: /var/lib/deploy as its state directory, in the nixwork slice, 6G, 6 h, as the owner, paging on failure"
+            (
+              acer.serviceConfig.Slice == "system-nixwork.slice"
+              && acer.serviceConfig.StateDirectory == "deploy"
+              && acer.serviceConfig.MemoryMax == "6G"
+              && acer.serviceConfig.TimeoutStartSec == "6h"
+              && acer.serviceConfig.User == "lukas"
+              && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
+            );
           assert expect "acer's timer" (
             c.systemd.timers.deploy-acer-swift.timerConfig == {
               OnCalendar = "*-*-* 08:50";

@@ -108,13 +108,14 @@ in
         serviceConfig = {
           Type = "oneshot";
           User = user;
+          StateDirectory = "deploy";
           Slice = "system-nixwork.slice";
           MemoryMax = "6G";
           MemorySwapMax = 0;
           OOMScoreAdjust = -500;
           TimeoutStartSec = "${toString timeout}h";
           ExecCondition = [
-            "${ssh} deploy@${target h} true"
+            "${due} --reachable ${target h}"
             "${due} --repo ${remote} ${h}"
           ]
           ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";

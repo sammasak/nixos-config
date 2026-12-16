@@ -7,6 +7,9 @@ deploy-due --repo URL HOST
     on stderr, when it is not due or git ls-remote fails.
 deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
+deploy-due --reachable TARGET
+    exit 0 when `ssh deploy@TARGET true` succeeds, else 1 with "down or asleep: skipped": an ExecCondition skips on 1 to
+    254, and ssh's 255 would fail the unit instead (and page).
 deploy-due --repo URL --record HOST
     one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
     wait counts and its conditions do not), then main's head to STATE/HOST.sha; exit 1, writing no sha, when the record
@@ -98,9 +101,15 @@ def main(argv: list[str]) -> int:
     p.add_argument("--state", type=pathlib.Path, default=pathlib.Path("/var/lib/deploy"))
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--canary", metavar="UNIT")
+    mode.add_argument("--reachable", metavar="TARGET")
     mode.add_argument("--record", metavar="HOST")
     mode.add_argument("host", nargs="?")
     a = p.parse_args(argv)
+    if a.reachable:
+        up = subprocess.run([*SSH, f"deploy@{a.reachable}", "true"], check=False).returncode == 0
+        if not up:
+            say(f"{a.reachable} down or asleep: skipped")
+        return 0 if up else 1
     if a.canary:
         failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
         if failed:

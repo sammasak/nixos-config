@@ -22,6 +22,8 @@ if name == "git":
         sys.exit(128)
     print(os.environ["FAKE_HEAD"] + "\trefs/heads/main")
 elif name == "ssh":
+    if args[-1] == "true":
+        sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
     state = os.environ.get("FAKE_STATE")
     if state is None:
         sys.exit(255)
@@ -88,6 +90,11 @@ def main():
         check(rc == 1 and "deploy-acer-swift.service is failed" in err, f"a failed canary: not due ({rc}, {err!r})")
         rc, err = run("--canary", "deploy-acer-swift.service")
         check(rc == 0, f"a canary that is not failed: due ({rc}, {err!r})")
+        rc, err = run("--reachable", "acer-swift")
+        check(rc == 0 and err == "", f"a host that answers ssh is reachable ({rc}, {err!r})")
+        rc, err = run("--reachable", "msi-ms7758", FAKE_SSH_RC="255")
+        check(rc == 1 and "msi-ms7758 down or asleep: skipped" in err,
+              f"ssh's 255 (down or asleep) becomes exit 1, an ExecCondition skip, not a failure ({rc}, {err!r})")
         rc, err = run("acer-swift")
         check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
     finish()
