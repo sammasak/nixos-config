@@ -110,9 +110,8 @@ in
               } (eval { }).sam.fleet.hosts.asus-b460m.sunshinePorts
             ) (eval { hosts.asus-b460m.sunshine = null; }).sam.fleet.public
           );
-          assert expect "a sleeping cache admits more than the store-upload receiver" (
-            (eval { }).sam.fleet.listeners.store-cache-msi-ms7758.from
-            == [ (eval { }).sam.fleet.storeUploadReceiver ]
+          assert expect "a sleeping cache admits a caller" (
+            (eval { }).sam.fleet.listeners.store-cache-msi-ms7758.from == [ ]
           );
           assert expect "an awake cache admits a host with no cache" (
             !lib.elem "extra"
@@ -122,19 +121,6 @@ in
           assert expect "an awake cache stops admitting the Prometheus host's probe" (
             lib.elem (eval { }).sam.fleet.listeners.prometheus.host
               (eval { }).sam.fleet.listeners.store-cache-lenovo-21CB001PMX.from
-          );
-          assert expect "a store-upload receiver that is no fleet host passes" (rejected {
-            storeUploadReceiver = "acer";
-          });
-          assert expect "a store-upload receiver without a cache passes" (
-            lib.any (lib.hasInfix "sam.fleet.storeUploadReceiver black-pi takes") (failing {
-              storeUploadReceiver = "black-pi";
-            })
-          );
-          assert expect "a sleeping store-upload receiver passes" (
-            lib.any (lib.hasInfix "sam.fleet.storeUploadReceiver msi-ms7758 takes") (failing {
-              storeUploadReceiver = "msi-ms7758";
-            })
           );
           assert expect "a listener named ntfy passes" (
             lib.any (lib.hasInfix "sam.fleet.listeners.ntfy shadows sam.fleet.ntfy") (failing {

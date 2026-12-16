@@ -4,9 +4,9 @@ sha, with `just deploy HOST` per host in the configured order, from its own clea
 required; the one check kept is the scheduled gate's last finished run on acer: when it failed on exactly that head,
 nothing is deployed (an unreadable, older or passing record does not block). A host already running that head's
 toplevel is left alone, a host that does not answer ssh is skipped and never woken, and a host with a power window
-gets no deploy started after the cutoff. A host in `prebuild` (black-pi) first gets `just prebuild HOST`, its closure
-built on `prebuilder` (msi) into the upload receiver's store cache, bounded apart from its deploy; when the builder is
-down or that fails, its deploy builds on the host. The run stops at the first failed deploy, rollback or failed
+gets no deploy started after the cutoff. A host in `viaBuilder` (black-pi) builds on lenovo, whose nix-daemon sends
+the build to `builder` (msi): it is skipped while the builder is down or powers off within the hour, and its deploy is
+bounded to end 5 min before the builder's power-off. The run stops at the first failed deploy, rollback or failed
 check after it. After each deploy it checks the host's failed units and records that verdict as a platform `deploy`
 record (result=verified or verify-failed).
 
@@ -44,9 +44,8 @@ class Config:
     deploy_timeout: int
     stop_wait: int
     never: list[str] = field(default_factory=list)
-    prebuild: list[str] = field(default_factory=list)
-    prebuilder: str = ""
-    prebuild_timeout: int = 10800
+    via_builder: list[str] = field(default_factory=list)
+    builder: str = ""
 
 
 class Refused(Exception):
@@ -71,9 +70,8 @@ def load_config(text: str) -> Config:
         deploy_timeout=int(raw["deployTimeout"]),
         stop_wait=int(raw.get("stopWait", 120)),
         never=[str(h) for h in raw.get("never", [])],
-        prebuild=[str(h) for h in raw.get("prebuild", [])],
-        prebuilder=str(raw.get("prebuilder", "")),
-        prebuild_timeout=int(raw.get("prebuildTimeout", 10800)),
+        via_builder=[str(h) for h in raw.get("viaBuilder", [])],
+        builder=str(raw.get("builder", "")),
     )
     banned = sorted(set(cfg.order) & set(cfg.never))
     if banned:
@@ -201,23 +199,6 @@ def just(cfg: Config, tree: pathlib.Path, recipe: str, host: str, bound: int) ->
     return rc, log.read_text(errors="replace")
 
 
-def prebuild(cfg: Config, tree: pathlib.Path, host: str, bound: int, down: set[str], now: float) -> None:
-    """`just prebuild HOST` on cfg.prebuilder before HOST's deploy, bounded by prebuildTimeout, the deploy's bound and
-    the builder's power-off, so the deploy keeps its whole bound; skipped at once when the builder did not answer ssh
-    in this run or now, or powers off within the hour (the recipe would refuse)."""
-    left = window_left(cfg, cfg.prebuilder, now)
-    cap = min(cfg.prebuild_timeout, bound, cfg.prebuild_timeout if left is None else int(left) - 300)
-    if not cfg.prebuilder or cfg.prebuilder in down or (left is not None and left < 3600) \
-            or ssh(cfg.prebuilder, "true").returncode != 0:
-        say(f"{host}: no prebuild, {cfg.prebuilder or 'no builder'} is down or powers off within the hour: the deploy "
-            f"builds what the caches lack on {host}")
-        return
-    pre, out = just(cfg, tree, "prebuild", host, cap)
-    why = next((ln[:300] for ln in reversed(out.splitlines()) if ln.startswith("prebuild: ")), "")
-    say(f"{host}: its closure is prebuilt and in the upload receiver's cache" if pre == 0 else
-        f"{host}: prebuild exited {pre} ({why}): the deploy builds what the caches lack on {host}")
-
-
 def deploy_all(cfg: Config, started: float) -> int:
     offset = started - time.time()
     tree, sha = checkout(cfg)
@@ -255,8 +236,14 @@ def deploy_all(cfg: Config, started: float) -> int:
         if left is not None and bound < 60:
             say(f"{host}: skipped, {host} powers off at {cfg.windowed[host]}, too soon for a deploy")
             continue
-        if host in cfg.prebuild:
-            prebuild(cfg, tree, host, bound, down, time.time() + offset)
+        if host in cfg.via_builder:
+            built = window_left(cfg, cfg.builder, now)
+            if not cfg.builder or cfg.builder in down or (built is not None and built < 3600) \
+                    or ssh(cfg.builder, "true").returncode != 0:
+                say(f"{host}: skipped, it builds on {cfg.builder or 'no builder'}, which is down or powers off within "
+                    "the hour (not woken)")
+                continue
+            bound = bound if built is None else min(bound, int(built) - 300)
         rc, text = just(cfg, tree, "deploy", host, bound)
         if rc != 0 or "deploy: rolled_back=1" in text.splitlines():
             for line in text.splitlines()[-15:]:

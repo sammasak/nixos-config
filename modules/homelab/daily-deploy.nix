@@ -30,9 +30,10 @@ let
     windowed = lib.genAttrs (builtins.filter (h: (fleet.hosts.${h}.power or null) != null) order) (
       _: fleet.night.start
     );
-    prebuild = builtins.filter (h: (fleet.hosts.${h} or { }).prebuilt or false) order;
-    prebuilder = fleet.aarch64Builder;
-    prebuildTimeout = 10800;
+    viaBuilder = builtins.filter (
+      h: !((import ../../flake-modules/hosts.nix).configurations.nixos.${h}.deploy.remoteBuild or false)
+    ) order;
+    inherit (fleet) builder;
     deployTimeout = 21600;
     stopWait = 120;
   };
@@ -41,7 +42,7 @@ in
   options.homelab.dailyDeploy.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.networking.hostName == fleet.deployer;
-    description = "The deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy), black-pi's closure first through `just prebuild` on msi-ms7758 when msi is up; on by default on the fleet's deployer only. Set false to stop it.";
+    description = "The deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy); a host built on the deployer (black-pi: lenovo's nix-daemon sends its aarch64 build to sam.fleet.builder, msi) is skipped while the builder is down or powers off within the hour; on by default on the fleet's deployer only. Set false to stop it.";
   };
 
   options.homelab.dailyDeploy.calendar = lib.mkOption {
