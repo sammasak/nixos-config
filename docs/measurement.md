@@ -11,7 +11,7 @@ https://github.com/sammasak/skills/blob/main/docs/measurement.md.
 `event -> platform record line -> journal -> Alloy -> Loki -> shipping-metrics exporter -> Prometheus -> dashboard + scorecard`
 
 Records are written by `platform-record` (`pkgs/platform-record`, kinds in `metrics/records.json`;
-`{job="platform"}` on black-pi, kept 30 days); guests ship through `scripts/guest-records.py`;
+`{job="platform"}` on black-pi, kept 30 days); a guest's records stay in its own journal, which nothing ships;
 `scripts/shipping-metrics.py` adds GitHub data and exports `shipping_*`.
 A kind whose writer is not live is `pending` in `metrics/records.json` (naming where the writer comes from) and has no
 max age; the commit that makes its writer live drops `pending` and adds the age.

@@ -1,7 +1,8 @@
 """pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record in strict mode:
 a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
 does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --record
-writes the sha and one deploy record that passes metrics/records.json, to the journal as platform-deploy.
+writes the sha and one deploy record that passes metrics/records.json, to the journal as platform-deploy, and a
+record the journal refuses writes no sha and exits 1.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY RECORDS_JSON"""
 
 import json
@@ -32,6 +33,8 @@ elif name == "systemctl":
     if args[:2] == ["show", "-P"]:
         print(os.environ.get("FAKE_START_USEC", "0"))
 elif name == "systemd-cat":
+    if os.environ.get("FAKE_JOURNAL_FAIL"):
+        sys.exit(1)
     with open(os.environ["FAKE_JOURNAL"], "a") as f:
         f.write(" ".join(args) + "|" + sys.stdin.read())
 '''
@@ -86,8 +89,11 @@ def main():
               f"as platform-deploy ({rc}, {recs}, {journal.read_text() if journal.exists() else ''!r}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
         check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
-        rc, err = run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
-        check(rc == 0, f"another host's record does not make this one current ({rc}, {err!r})")
+        refused, (rc, err) = (run(*common, "--record", "msi-ms7758", FAKE_JOURNAL_FAIL="1")[0],
+                              run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"})))
+        check(rc == 0 and refused == 1 and not (state / "msi-ms7758.sha").exists(),
+              f"another host's record does not make this one current, nor does its own --record whose deploy record "
+              f"the journal refuses: that exits 1 and writes no sha ({refused}, {rc}, {err!r})")
 
         rc, err = run("--canary", "deploy-acer-swift.service", FAKE_FAILED="deploy-acer-swift.service")
         check(rc == 1 and "deploy-acer-swift.service is failed" in err, f"a failed canary: not due ({rc}, {err!r})")

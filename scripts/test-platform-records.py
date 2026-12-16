@@ -239,12 +239,14 @@ with tempfile.TemporaryDirectory() as tmp:
 
 with tempfile.TemporaryDirectory() as tmp:
     spool = pathlib.Path(tmp) / "spool"
-    for why, extra, bin_dir in (("a journal that refuses it", {"JOURNAL_FAIL": "1"}, bins),
-                                ("no systemd-cat at all", {}, pathlib.Path(tmp))):
+    for why, extra, bin_dir, want in (("a journal that refuses it", {"JOURNAL_FAIL": "1"}, bins, 0),
+                                      ("no systemd-cat at all", {}, pathlib.Path(tmp), 0),
+                                      ("a refused record under PLATFORM_RECORD_REQUIRE_JOURNAL=1 (deploy-due)",
+                                       {"JOURNAL_FAIL": "1", "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, bins, 1)):
         rc, err = record(spool, bin_dir, "gate", "result=fail", **extra)
-        check(rc == 0 and "the journal did not take the gate record" in err and text(spool).endswith("gate result=fail\n"),
-              f"{why}: the caller still exits 0 and the spool keeps the record ({rc}, {err.strip()})")
-    check(status(spool, bins)["counts"].get("journal_failed") == 2, f"each failed journal write is counted ({status(spool, bins)})")
+        check(rc == want and "the journal did not take the gate record" in err and text(spool).endswith("gate result=fail\n"),
+              f"{why}: the caller exits {want} and the spool keeps the record ({rc}, {err.strip()})")
+    check(status(spool, bins)["counts"].get("journal_failed") == 3, f"each failed journal write is counted ({status(spool, bins)})")
 
 stubs.cleanup()
 report = {"metrics": {
