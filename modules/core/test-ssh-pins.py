@@ -1,9 +1,11 @@
-"""The host's rendered ssh_known_hosts and ssh_config (modules/core/ssh-known-hosts.nix): every name and address of
-each deploy node is pinned to its verified key alone, loopback to the host's own key alone, no line names a host by
-wildcard, marker (@cert-authority, @revoked) or hash; and the client, as `ssh -G` resolves the rendered config for each
-pinned name and a name outside the fleet, fails closed with no other known-hosts file and no Include. On the real
-artifacts each of the review's planted breaks must be caught under its own label; a seeded host's facts
-(flake-modules/seeded-checks.nix) must show exactly the breaks planted. The facts come from the module as a JSON file."""
+"""The host's rendered ssh_known_hosts and ssh_config (modules/core/ssh-known-hosts.nix): every name and address of each
+deploy node is pinned to its verified key alone, loopback to the host's own key alone, no line names a host by
+wildcard, marker (@cert-authority, @revoked) or hash; the config has no Match block but the gpg agent's exec line and
+sets StrictHostKeyChecking, UpdateHostKeys and HostName only in its trailing `Host *` blocks; and the client, as `ssh
+-G` resolves the rendered config for each pinned name and a name outside the fleet, fails closed with no other
+known-hosts file and no Include. On the real artifacts each of the review's planted breaks must be caught under its
+own label; a seeded host's facts (flake-modules/seeded-checks.nix) must show exactly the breaks planted. The facts
+come from the module as a JSON file."""
 
 import json
 import os
@@ -17,6 +19,10 @@ OWNER = "modules/core/test-ssh-pins.py"
 LOOPBACK = ["localhost", "127.0.0.1", "::1"]
 SSH = "ssh"
 USER_FILES = re.compile(r"\S*/\.ssh/known_hosts \S*/\.ssh/known_hosts2")
+HEADER = re.compile(r"(?i)\s*(host|match)(?:\s*=\s*|\s+)(.*)")
+KEYWORD = re.compile(r"(?i)\s*([a-z]+)(?:\s*=|\s)")
+PINNING = {"stricthostkeychecking", "updatehostkeys", "hostname"}
+GPG = re.compile(r'host \* exec "\S+/bin/bash -c \'\S+/bin/gpg-connect-agent --quiet updatestartuptty /bye >/dev/null 2>&1\'"')
 failed = 0
 
 
@@ -34,6 +40,19 @@ def resolved(config: str, host: str) -> dict[str, str]:
     finally:
         os.unlink(f.name)
     return dict(line.split(" ", 1) for line in out.stdout.splitlines() if " " in line) if out.returncode == 0 else {}
+
+
+def blocks(config: str) -> list[tuple[str, str, set[str]]]:
+    """(kind, arguments, keywords) per block of an ssh_config, the lines before the first Host or Match as kind ''."""
+    out: list[tuple[str, str, set[str]]] = [("", "", set())]
+    for line in config.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if m := HEADER.match(line):
+            out.append((m[1].lower(), m[2].strip(), set()))
+        elif m := KEYWORD.match(line):
+            out[-1][2].add(m[1].lower())
+    return out
 
 
 def problems(c: dict[str, Any], pins: dict[str, Any], own: str | None) -> set[str]:
@@ -57,8 +76,13 @@ def problems(c: dict[str, Any], pins: dict[str, Any], own: str | None) -> set[st
         found.add("loopback")
     if re.search(r"(?im)^\s*include\b", c["sshConfig"]):
         found.add("files")
-    aliases = {h for line in c["sshConfig"].splitlines() if re.match(r"(?i)\s*host\s", line)
-               for h in line.split()[1:] if not re.search(r"[*?!]", h)}
+    bs = blocks(c["sshConfig"])
+    last = max(i for i, (kind, args, _) in enumerate(bs) if not (kind == "host" and args == "*"))
+    if any(kind == "match" and (not GPG.fullmatch(args) or keys) for kind, args, keys in bs) or any(
+            keys & PINNING for i, (kind, args, keys) in enumerate(bs) if i <= last or args != "*"):
+        found.add("open")
+    aliases = {h.strip('"') for kind, args, _ in bs if kind == "host" for h in args.split()
+               if not re.search(r"[*?!]", h)}
     for host in sorted({n for p in pins.values() for n in p["names"]} | {"outside.invalid", "github.com"} | aliases):
         g = resolved(c["sshConfig"], host)
         if g.get("stricthostkeychecking") != "true" or g.get("updatehostkeys") != "false":
@@ -81,6 +105,14 @@ SEEDS = [
     ("include", "sshConfig", lambda t: "Include /etc/ssh/ssh_config.d/*\n" + t, "files"),
     ("wildcard-line", "knownHosts",
      lambda t: t + "* ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n", "unpinned"),
+    ("strict-no-behind-host-equals", "sshConfig",
+     lambda t: "Host=acer2\n  HostName 192.168.10.235\n  StrictHostKeyChecking no\n" + t, "open"),
+    ("strict-no-in-match-originalhost", "sshConfig",
+     lambda t: "Match originalhost acer3\n  HostName 192.168.10.235\n  StrictHostKeyChecking no\n" + t, "open"),
+    ("strict-no-for-root", "sshConfig", lambda t: "Match localuser root\n  StrictHostKeyChecking no\n" + t, "open"),
+    ("strict-no-for-deploy", "sshConfig", lambda t: "Match user deploy\n  StrictHostKeyChecking no\n" + t, "open"),
+    ("strict-no-for-a-wildcard", "sshConfig", lambda t: "Host 10.*\n  StrictHostKeyChecking no\n" + t, "open"),
+    ("strict-no-in-the-global-section", "sshConfig", lambda t: "StrictHostKeyChecking no\n" + t, "open"),
     ("cert-authority-line", "knownHosts",
      lambda t: t + "@cert-authority * ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n",
      "unpinned"),

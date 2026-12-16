@@ -1,9 +1,10 @@
-"""The host's rendered journal fragment of Alloy (modules/homelab/journal-collector.nix): it reads journald and no
-other source, references no secret, its drop stages never ship Authentik's, user units' or login sessions' lines or a
-line naming ak's command, and they are wired in: the source forwards through them, they forward to the writer, and
-the unit label is set from __journal__systemd_unit first. On the real fragment each of the review's planted breaks
-must be caught under its own label; a seeded host's facts (flake-modules/seeded-checks.nix) must show exactly the
-breaks planted. The facts come from the module as a JSON file."""
+"""The host's rendered journal fragment of Alloy (modules/homelab/journal-collector.nix): it reads journald and no other
+source, references no secret, its drop stages never ship Authentik's, user units' or login sessions' lines or a line
+naming ak's command, and they are wired in: the source forwards through them, they forward to the writer, the unit
+label is set from __journal__systemd_unit first, and the private-unit and ak drops are the process's first two
+stages, so no stage before them can set, drop or rewrite a label they read. On the real fragment each of the review's
+planted breaks must be caught under its own label; a seeded host's facts (flake-modules/seeded-checks.nix) must show
+exactly the breaks planted. The facts come from the module as a JSON file."""
 
 import json
 import os
@@ -48,7 +49,7 @@ def relabelled(relabel: str, unit: str) -> str:
     """The unit label one journal unit ends with, the relabel rules applied in order as Alloy applies them (action
     replace: the regex fullmatches the joined source labels, then the target gets the expanded replacement)."""
     labels = {"__journal__systemd_unit": unit}
-    for rule in relabel.split("rule {")[1:]:
+    for rule in re.split(r"\brule ?\{", relabel)[1:]:
         field = {k: json.loads(f'"{m[1]}"') for k in ("target_label", "regex", "replacement", "action")
                  if (m := re.search(FIELD.format(k), rule))}
         sources = re.search(r"source_labels = \[([^]]*)\]", rule)
@@ -77,19 +78,20 @@ def problems(path: str) -> set[str]:
     rules = re.search(r"relabel_rules = loki\.relabel\.([a-z_]+)\.rules", source)
     process = comps.get(("loki.process", to[1]), "") if to else ""
     relabel = comps.get(("loki.relabel", rules[1]), "") if rules else ""
-    first = re.search(r'rule \{ source_labels = \[([^]]*)\] target_label = "([^"]*)"', relabel)
+    first = re.search(r'\brule ?\{ source_labels = \[([^]]*)\] target_label = "([^"]*)"', relabel)
     if (not process or re.search(r"forward_to = \[loki\.write\.[a-z_]+\.receiver\]", process) is None
             or not first or first.groups() != ('"__journal__systemd_unit"', "unit")):
         found.add("pipeline")
-    private = re.search(r'stage\.match \{ selector = "\{unit = ~\\"([^"\\]+)\\"\}" action = "drop"', process)
-    rx = private[1] if private else "(?!)"
+    stages = re.sub(r"^ ?forward_to = \[[^]]*\]", "", process.strip(), count=1)
+    drops = re.match(r' ?stage\.match \{ selector = "\{unit = ~\\"([^"\\]+)\\"\}" action = "drop" '
+                     r'drop_counter_reason = "[a-z_]+" \} stage\.match \{ selector = "\{job = \\"host-journal\\"\} '
+                     r'\|~ \\"([^"\\]+)\\"" action = "drop" ', stages)
+    rx = drops[1] if drops else "(?!)"
     if {u: re.fullmatch(rx, u) is not None for u in PRIVATE} != PRIVATE:
         found.add("private")
     if {u: re.fullmatch(rx, relabelled(relabel, u)) is not None for u in RAW} != RAW:
         found.add("private")
-    ak = re.search(r'stage\.match \{ selector = "\{job = \\"host-journal\\"\} \|~ \\"([^"\\]+)\\"" action = "drop"',
-                   process)
-    if {line: bool(ak and re.search(ak[1], line)) for line in AK} != AK:
+    if {line: bool(drops and re.search(drops[2], line)) for line in AK} != AK:
         found.add("private")
     return found
 
@@ -102,6 +104,14 @@ SEEDS = [
      "private"),
     ("unit-label-overwritten", "  }\n}\n\nloki.process",
      '  }\n\n  rule {\n    target_label = "unit"\n    replacement  = "safe"\n  }\n}\n\nloki.process', "private"),
+    ("unit-label-overwritten-by-rule{", "  }\n}\n\nloki.process",
+     '  }\n\n  rule{\n    target_label = "unit"\n    replacement  = "safe"\n  }\n}\n\nloki.process', "private"),
+    ("unit-label-set-by-a-static-stage", "forward_to = [loki.write.loki.receiver]\n",
+     'forward_to = [loki.write.loki.receiver]\n\n  stage.static_labels {\n    values = {unit = "safe"}\n  }\n', "private"),
+    ("unit-label-dropped-by-a-stage", "forward_to = [loki.write.loki.receiver]\n",
+     'forward_to = [loki.write.loki.receiver]\n\n  stage.label_drop {\n    values = ["unit"]\n  }\n', "private"),
+    ("job-label-rewritten-between-the-drops", '"private_unit"\n  }\n',
+     '"private_unit"\n  }\n\n  stage.static_labels {\n    values = {job = "other"}\n  }\n', "private"),
 ]
 
 
