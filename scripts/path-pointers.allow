@@ -26,3 +26,5 @@ docs/adr/0094-alert-triage-forwarding.md modules/programs/cli/herdr/alert_triage
 # deleted with the guest nested sandbox (#1514 step 4), named in its superseded ADR and a dated feedback record
 docs/adr/0004-nested-sandboxes-in-guests.md modules/workers/nested-sandbox.nix
 docs/environments-feedback.md modules/workers/nested-sandbox.nix
+# deleted in #1514 step 5; its comment changes with the script's own deletion, since editing it moves every host
+scripts/shadowed-user-units.sh scripts/post-deploy-check.sh

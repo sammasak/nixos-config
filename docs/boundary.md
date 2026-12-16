@@ -93,7 +93,9 @@ the lane wrappers in `execution-pool.nix`.
 
 ## Borderline units, kept in class 3
 
-- `modules/programs/cli/herdr/agent-launcher.sh`, 157 lines.
+- `modules/programs/cli/herdr/agent-launcher.sh`, 144 lines. #1514 step 22 is complete with a held remainder: the
+  bypass restore and the `--settings` flag file for bypass starts on lenovo, msi and asus stay (decision 4: lenovo's
+  settings are the owner's choice), and the auto-attach stays as launcher code (decision 5).
 - The rf-lab tools, 476 embedded lines across five modules under `modules/rf-lab/`, each program under 150 lines.
 
 ## Totals at the read time
@@ -143,8 +145,8 @@ moved to `1643293b`, and of these units only exec-pool changed (#1019).
 - This repo keeps two things per tool, both class 2:
   - one eval assertion per option it sets, in a flake check or the consuming module's `assertions`, stating the
     value this fleet relies on (a listener's port, a host's enable, a bind the guests need);
-  - the post-deploy check `just deploy` runs (`scripts/post-deploy-check.sh`): the tool's unit is not failed or in a
-    restart loop, plus any file or socket other units here depend on.
+  - the deploy units' check after each deploy (`systemctl is-system-running --wait` on the target,
+    `modules/homelab/deploy-units.nix`): no unit, the tool's included, is failed.
 - A test of the tool's own behaviour does not stay here, even when this repo wrote it (rule 1 above).
 
 ### 4. A change that needs both sides

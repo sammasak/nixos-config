@@ -14,7 +14,7 @@ let
   );
   due = lib.getExe (pkgs.callPackage ../../pkgs/deploy-due/package.nix { });
   ssh = "${pkgs.openssh}/bin/ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes";
-  flake = "git+ssh://git@github.com/${cfg.repo}?ref=main";
+  flake = "git+ssh://git@github.com/${cfg.repo}";
   remote = "git@github.com:${cfg.repo}.git";
   timeout = 6;
   target = h: table.${h}.deploy.hostname or h;
@@ -116,6 +116,7 @@ in
           config.nix.package
           pkgs.git
           pkgs.openssh
+          pkgs.iputils
           (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
         ];
         serviceConfig = {
@@ -133,7 +134,7 @@ in
           ++ map (n: "${due} --reachable ${target n}") hc.needs
           ++ [ "${due} --repo ${remote} ${h}" ]
           ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
-          ExecStart = "${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix run --inputs-from ${flake} deploy-rs -- ${flake}#${h} --skip-checks";
+          ExecStart = "${due} --run ${h} --flake ${flake} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
           ExecStartPost = [
             "${ssh} deploy@${target h} systemctl is-system-running --wait"
             "${due} --repo ${remote} --record ${h}"

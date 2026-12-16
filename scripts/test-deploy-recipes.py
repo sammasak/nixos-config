@@ -67,7 +67,7 @@ IN_SLICE = (f"sudo systemd-run --quiet --uid={USER} --slice=system-nixwork.slice
 
 def in_slice(log, command):
     """the log's sudo lines that run COMMAND in a system unit in system-nixwork.slice, with the caller's PATH and agent"""
-    return [l for l in log.splitlines() if l.startswith(IN_SLICE) and "--setenv=PATH=" in l
+    return [l for l in log.splitlines() if l.startswith(IN_SLICE) and "--setenv=PATH=" in l and "--setenv=NIX_SSHOPTS=" in l
             and "--setenv=SSH_AUTH_SOCK=" in l and l.endswith(" -- " + command)]
 
 
@@ -77,6 +77,9 @@ check(rc == 0 and "sudo systemctl start --wait deploy-acer-swift.service" in log
       f"deploy: starts deploy-acer-swift.service through sudo and waits for it, no deploy-rs of its own (rc {rc}: {log!r})")
 rc, out, log = run("deploy", START_RC="3")
 check(rc == 3, f"deploy: a failed unit fails the recipe with systemctl's status (rc {rc})")
+rc, out, log = run("deploy", host="lenovo")
+check(rc == 1 and "lenovo is the deployer and has no deploy unit: use just switch" in out and "systemctl" not in log,
+      f"deploy: lenovo, which has no deploy unit, is refused with just switch named, before systemctl (rc {rc}: {out!r})")
 rc, out, log = run("deploy", host="nonesuch")
 check(rc != 0 and "systemctl" not in log, f"deploy: a name that is not a deploy node is refused before systemctl (rc {rc})")
 
@@ -90,6 +93,10 @@ check("ssh -o StrictHostKeyChecking=yes deploy@target sudo " in log and "/top/bi
       and "diff-closures /run/current-system" in log,
       "dry-activate: it reruns on the node's hostname through the deploy user's sudo, then the closure diff")
 check("would restart" not in out, "dry-activate: a passing rerun stays quiet: deploy-rs already printed its output")
+rc, out, log = run("dry-activate", NIX_CONFIG="access-tokens = github.com=fixture", NIX_SSHOPTS="-o Port=2222")
+check(rc == 0 and "NIX_CONFIG" not in log and "fixture" not in log and "--setenv=NIX_SSHOPTS=-o Port=2222" in log,
+      "dry-activate: NIX_SSHOPTS reaches the unit (deploy-rs copies over ssh); NIX_CONFIG, the home of access-tokens, never "
+      "does: sudo's argv is in the journal, and every private input is git+ssh")
 
 typed = "typed meanwhile\n" * 200
 for recipe, kw in (("dry-activate", {}),):
