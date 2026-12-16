@@ -1,8 +1,3 @@
-# acer's scheduled full gate (modules/homelab/flake-check.nix). A red gate exits 0, and its check units are started
-# with --collect, so a failed one is unloaded at once and never shows as failed to node-exporter: the red comes from the
-# last mode=scheduled gate record, recorded by Loki's ruler (loki-rules/fake/homelab.yaml), and the unit states here
-# are the scheduler's own. A failed flake-check.service is the host failing to run the gate and stays
-# NodeSystemdUnitFailed's, so each cause pages once.
 groups:
   - name: flake-check.alerts
     rules:
@@ -18,8 +13,6 @@ groups:
           query: 'node:flake_check_gate_red:last7d{node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckred"
 
-      # flock waits up to 6 h for the heavy-work lock and a run takes about an hour more, so 6 h activating is a long
-      # lock holder or a hung check, before TimeoutStartSec's 12 h kill
       - alert: FlakeCheckStuck
         expr: node_systemd_unit_state{job="node-exporter",name="flake-check.service",state="activating"} == 1
         for: 6h
@@ -32,8 +25,6 @@ groups:
           query: 'node_systemd_unit_state{job="node-exporter",node="{{ $labels.node }}",name=~"flake-check.service|check-.+[.]service",state="activating"} == 1'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckstuck"
 
-      # the timer fires at 03:20, 11:20 and 19:20 whether or not main moved, so 18 h is two missed triggers; a timer that
-      # has never fired reads 0 and is left out, so a fresh deploy does not page before its first trigger
       - alert: FlakeCheckTimerSilent
         expr: time() - (node_systemd_timer_last_trigger_seconds{job="node-exporter",name="flake-check.timer"} > 0) > 18 * 3600
         for: 30m
