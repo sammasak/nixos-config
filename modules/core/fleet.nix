@@ -193,7 +193,7 @@ in
                         };
                         interface = mkOption {
                           type = types.str;
-                          description = "The NIC whose Wake-on-LAN unit the host needs (wol-<interface>).";
+                          description = "The NIC the host arms for Wake-on-LAN (upstream's wakeOnLan, as 40-<interface>.link).";
                         };
                         wake = mkOption {
                           type = types.str;

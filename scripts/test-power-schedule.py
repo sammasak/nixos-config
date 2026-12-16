@@ -103,17 +103,19 @@ check(not seeds["everyDay"], "seeded: a wake whose days are not weekdays fails a
 check(not seeds["seconds"], "seeded: an off with seconds fails at evaluation")
 
 
-# Wake-on-LAN armed by each window host on its fleet interface, by the module; no other host has a wol unit
+# Wake-on-LAN armed by each window host on its fleet interface by upstream's wakeOnLan (.link); no wol unit anywhere
 for host, us in units.items():
-    mine = sorted(u for u in us if u.startswith("wol-"))
+    wol = sorted(u for u in us if u.startswith("wol-"))
+    links = {n: open(path).read() for n, path in P["links"][host].items()}
+    armed = sorted(n for n, text in links.items() if "WakeOnLan=" in text)
+    check(wol == [], f"{host} has no wol- unit: upstream's .link arms Wake-on-LAN ({wol})")
     if host in windowed:
         nic = windowed[host]["interface"]
-        service = us.get(f"wol-{nic}.service", "")
-        check(mine == [f"wol-{nic}.service"] and f"ethtool -s {nic} wol g" in service and "Type=oneshot" in service
-              and "RemainAfterExit=true" in service and "WantedBy=multi-user.target" in service,
-              f"{host} arms Wake-on-LAN on {nic} at boot ({mine})")
+        link = links.get(f"40-{nic}.link", "")
+        check(armed == [f"40-{nic}.link"] and f"OriginalName={nic}" in link and "WakeOnLan=magic" in link,
+              f"{host} arms Wake-on-LAN on {nic} in its .link ({armed})")
     else:
-        check(mine == [], f"{host} has no Wake-on-LAN unit ({mine})")
+        check(armed == [], f"{host} arms no Wake-on-LAN ({armed})")
 
 # asus's xHCI unbind (hosts/asus-b460m/configuration.nix): on poweroff only, and on no other host
 for host, hooks in P["shutdownHooks"].items():
@@ -130,7 +132,8 @@ awake = "modules/core/fleet.nix: asus-b460m has a power window, so it is off by 
 sleeper = ("sam.powerSchedule.waker runs only on an always-on host; msi-ms7758 sleeps (modules/core/fleet.nix), "
            "so it would miss the wakes.")
 nowol = ("asus-b460m has a power window on eno1 (modules/core/fleet.nix), so it needs "
-         "networking.interfaces.eno1.wakeOnLan.enable and its wol-eno1 unit, or no wake reaches it.")
+         "networking.interfaces.eno1.wakeOnLan.enable (WakeOnLan=magic in its 40-eno1.link, which udev applies), or no "
+         "wake reaches it.")
 power = [m for h in ("lenovo", "msi", "asus") for m in F[h] if "power" in m or "powerSchedule" in m]
 check(power == [], f"lenovo, msi and asus fail no power-window assertion ({power})")
 check(awake in F["awake"], f"seeded: a power window on a host not marked sleeps fails ({F['awake']})")

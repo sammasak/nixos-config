@@ -48,9 +48,24 @@ groups:
           query: 'up{job="node-exporter",node="{{ $labels.node }}"} and on (node) homelab:node:planned_off{node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#hostexpectedoff"
 
+      # An always-on host (its target carries no sleeps label) whose exporter stops answering: hung or out of memory,
+      # off the LAN, or the exporter stopped. #1195: acer was unresponsive for 4 minutes and paged nothing.
+      - alert: NodeExporterDown
+        expr: up{job="node-exporter",sleeps!="true"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: homelab
+        annotations:
+          summary: "{{ $labels.node }} does not answer black-pi's scrape"
+          description: "node-exporter on {{ $labels.node }}, an always-on host, has not answered black-pi's scrape for 2 minutes: the host is hung or out of memory, off the LAN, or its exporter stopped. From lenovo, ping {{ $labels.node }} and ssh to it (ping answering while ssh times out at the banner is a host out of memory); there, systemctl status prometheus-node-exporter."
+          query: 'up{job="node-exporter",node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodeexporterdown"
+
       - alert: NodeChronicNotReady
-        # a host off inside its plan (homelab:node:planned_off) is left out
-        expr: up{job="node-exporter"} == 0 unless on (node) homelab:node:planned_off
+        # a sleeping host down outside its plan; an always-on one is NodeExporterDown's, a host off inside its plan
+        # (homelab:node:planned_off) is left out
+        expr: up{job="node-exporter",sleeps="true"} == 0 unless on (node) homelab:node:planned_off
         for: 15m
         labels:
           severity: warning
@@ -92,9 +107,8 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodeoomkill"
 
       # The systemd collector reports services, sockets, timers, targets and paths; mounts and devices it leaves out.
-      # A scheduled gate's check unit failing is a red gate, FlakeCheckRed's (flake-check.yaml).
       - alert: NodeSystemdUnitFailed
-        expr: node_systemd_unit_state{job="node-exporter",state="failed",name!~"check-.+[.]service"} == 1
+        expr: node_systemd_unit_state{job="node-exporter",state="failed",name!~"check-.+[.]service|cluster-watchdog[.]service"} == 1
         for: 15m
         labels:
           severity: warning

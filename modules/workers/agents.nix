@@ -186,6 +186,7 @@ let
           GIT_AUTHOR_EMAIL = config.sam.userConfig.git.email;
           GIT_COMMITTER_NAME = config.sam.userConfig.git.userName;
           GIT_COMMITTER_EMAIL = config.sam.userConfig.git.email;
+          HEAVY_LOCK_WAIT_MAX = "600";
         };
         path = [
           pkgs.git

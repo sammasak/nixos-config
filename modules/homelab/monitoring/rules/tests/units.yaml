@@ -30,6 +30,15 @@ tests:
               query: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",state="failed"} == 1'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdunitfailed"
 
+  - interval: 1m
+    input_series:
+      - series: 'node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="cluster-watchdog.service",state="failed"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NodeSystemdUnitFailed
+        exp_alerts: []
+
   # msi's systemd collector fails from 5m; lenovo's at 20m for 5 minutes only; acer's never; black-pi serves no series
   - interval: 1m
     input_series:

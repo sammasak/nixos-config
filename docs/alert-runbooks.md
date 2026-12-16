@@ -31,14 +31,27 @@ First: nothing to do. If the host should be on, check its power window in `modul
 
 Fires: over 10 % of a job's scrape targets have not answered black-pi's Prometheus for 10 minutes, leaving out the
 targets of a host off as planned (`homelab:node:off_as_planned`). One page per job; a host down outside its plan also
-fires NodeChronicNotReady, which names it.
+fires NodeExporterDown (always-on, which inhibits TargetDown for `job="node-exporter"`) or NodeChronicNotReady
+(sleeping), which names it.
 First: the `query` lists the down targets; `http://prometheus.fleet.sammasak.dev:9090/targets?search=<job>` shows each one's scrape
 error. A refused connection is the exporter's unit on that host (`systemctl status` it there), a timeout the host or
 the LAN.
 
+## NodeExporterDown
+
+Fires: an always-on host's node-exporter (its target has no `sleeps="true"` label: acer-swift, lenovo-21CB001PMX,
+black-pi) has not answered black-pi's scrape for 2 minutes. Critical, so it pages at night. While it fires it
+inhibits TargetDown for `job="node-exporter"`, so one cause pages once; a sleeping host is NodeChronicNotReady's.
+#1195: acer was unresponsive for 4 minutes (out of memory) and nothing paged.
+First: from lenovo, `ping <host>` and `ssh <host>`. Ping answering while ssh times out at the banner is a host out of
+memory or swapping: wait for the kernel's OOM kill or recovery before acting, and do not restart services from
+outside. Ssh working: `systemctl status prometheus-node-exporter` there, then `free -m` and `journalctl -k --since -15m`.
+Do not: mark the host `sleeps` to silence it.
+
 ## NodeChronicNotReady
 
-Fires: `up{job="node-exporter"}` is 0 for 15 minutes outside the host's planned power-off.
+Fires: a sleeping host's `up{job="node-exporter",sleeps="true"}` is 0 for 15 minutes outside its planned power-off.
+An always-on host's outage is NodeExporterDown's.
 First: `ping` the host and `ssh` to it; on it, `systemctl status prometheus-node-exporter`.
 Do not: mark the host `sleeps` to silence it.
 
@@ -67,7 +80,8 @@ Do not: raise the unit's `MemoryMax` before its journal shows what grew.
 
 Fires: a service, socket, timer, target or path unit is in the failed state for 15 minutes; a scheduled gate's
 `check-*` unit is FlakeCheckRed's. `flake-check.service` failed is the host failing to run the gate (a red gate exits
-0), paged here.
+0), paged here. Not for `cluster-watchdog.service`: a failed check is how it pages, on its own topic
+(cluster-watchdog-page, OnFailure).
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
 
