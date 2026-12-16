@@ -413,13 +413,18 @@ def check_agent_stop(u):
     check(-1 < start.find("set -a") < load < start.find("$MODEL"),
           f"acer's agent-start exports spec.env from its credentials before it reads MODEL (set -a at {start.find('set -a')}, load at {load}, first $MODEL at {start.find('$MODEL')})")
     lines = start.splitlines()
-    decide = [ln for ln in lines if "$result == failed" in ln] + [ln for ln in lines if ln.strip() == 'exit "$rc"']
+    decide = [ln for ln in lines if "$result ==" in ln and ln.strip().endswith("then exit 0; fi")] + [ln for ln in lines if ln.strip() == 'exit "$rc"']
     shell = start.split("\n", 1)[0].removeprefix("#!")
-    cases = [("failed", 1, 0), ("invalid", 2, 0), ("garbage", 1, 1), ("passed", 0, 0), ("error", 70, 70)]
-    got = [subprocess.run([shell, "-c", f"result={r}; rc={c}\n" + "\n".join(decide)]).returncode if len(decide) == 2 else None
-           for r, c, _ in cases]
-    check(got == [w for _, _, w in cases],
-          f"acer's agent-start exit decision, run alone: (failed,1) (invalid,2) (garbage,1) (passed,0) (error,70) exit 0,0,1,0,70, so a non-ok task leaves container@agent1 inactive and anything else keeps its code ({got}, {decide})")
+    cases = [("failed", 1, "", 0), ("invalid", 2, "", 0), ("garbage", 1, "", 1), ("passed", 0, "", 0), ("error", 70, "", 70),
+             ("error", 70, "oracle-unavailable", 0), ("error", 70, "stuck", 70), ("error", 1, "oracle-unavailable", 1)]
+    got = [subprocess.run([shell, "-c", f"result={r}; rc={c}; stop={s}\n" + "\n".join(decide)]).returncode if len(decide) == 3 else None
+           for r, c, s, _ in cases]
+    check(got == [w for *_, w in cases],
+          f"acer's agent-start exit decision, run alone: (failed,1) (invalid,2) (garbage,1) (passed,0) exit 0,0,1,0; an internal (error,70) keeps 70, "
+          f"and (error,70) with stop_reason oracle-unavailable (pi-offload's check hit the heavy-lock wait, exit 75) exits 0, so the slot ends cleanly "
+          f"while a real internal error still fails container@agent1 ({got}, {decide})")
+    check('echo "agent: result=$result rc=$rc${stop:+ stop_reason=$stop}"' in start,
+          "acer's agent-start logs the task result with pi-offload's stop_reason when there is one")
 
     rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS="2")
     check(rc == 0 and pushes(log) == [PUSH_ARGS] * 3 and timed(log) == ["100"] * 3 and [e for e in log if e[0] == "sleep"] == [["sleep", "10"]] * 2
