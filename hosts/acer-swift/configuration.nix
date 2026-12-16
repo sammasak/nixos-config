@@ -81,6 +81,7 @@ in
           max = "6G";
           swapMax = "1536M";
         };
+        "heavy.slice".high = "10G";
       };
       expendable = {
         "environments.slice" = "the guests: a guest's work is redone, a host service's outage is not";
@@ -189,6 +190,7 @@ in
             serviceConfig.OOMScoreAdjust = 500;
           });
     }
+    { slices.environments.sliceConfig.MemoryLow = lib.mkForce 0; }
   ];
 
   # the workers' cap and 2.5G for Authentik and the rest

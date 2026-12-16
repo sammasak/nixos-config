@@ -180,7 +180,7 @@ and names its plan rows).
 | modules/core/systemd-verify.nix | 165 | build-time systemd-analyze verify | all | 0 | 7 | About 130 lines of shell in two heredocs belong in scripts/ with a test; fixture setup repeated (:58-97) |
 | modules/core/users.nix | 108 | primary user, HM base, shadowed-unit activation | all | 0 | 8 | Whole-unit review on PR 1029's head 201cbf6c (comment 7281533847): overall 8. Gone (A2): the role mkForce on `trusted-users`, now `sam.trustedNixUser.enable` with an assertion. Left: dconf, BROWSER, TERMINAL, video/audio groups on headless hosts |
 | modules/core/wifi.nix | 41 | home Wi-Fi profile from sops | lenovo, acer, black-pi, naked-pi | 0 | 8 | CAREFUL secrets. Active on import while homelab-agent.nix probes `profiles ? home-wifi`; runbook text in the header |
-| modules/core/work-locks.nix | 24 | /run/work-locks shared with guests | all (via modules/workers/default.nix, which sets it as `services.devEnvironments.sharedLocks`) | 0 | 8 | A core module imported from modules/workers, not base; path repeated in workers/default.nix, execution-pool.nix and pkgs/heavy-lock |
+| modules/core/work-locks.nix | 24 | /run/work-locks shared with guests | all (via modules/workers/default.nix, which sets it as `services.devEnvironments.sharedLocks`) | 0 | 8 | A core module imported from modules/workers, not base; path repeated in workers/default.nix, execution-pool.nix and devenv.nix |
 
 ### modules/roles, specialisations, themes, hardware, embedded
 

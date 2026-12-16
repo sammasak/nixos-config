@@ -1,10 +1,22 @@
 {
   writeShellScriptBin,
   nix,
-  heavyLock,
+  flock,
 }:
 let
-  locked = "HEAVY_LOCK_WAIT_MAX=\${HEAVY_LOCK_WAIT_MAX:-1800} exec ${heavyLock}";
+  locked = cmd: ''
+    lock=''${HEAVY_LOCK:-/run/work-locks/heavy-work.lock}
+    if [ -n "''${HEAVY_LOCK_HELD:-}" ] || [ -n "''${NIXOS_QA_LOCKED:-}" ] || [ ! -e "$lock" ]; then
+      exec ${nix}/bin/${cmd} "$@"
+    fi
+    wait=''${HEAVY_LOCK_WAIT_MAX:-1800}
+    exec 9<"$lock"
+    if ! ${flock} -w "$wait" 9; then
+      echo "${cmd}: gave up after $wait s waiting for $lock (HEAVY_LOCK_WAIT_MAX), held by the host or another guest's heavy work; not running" >&2
+      exit 75
+    fi
+    HEAVY_LOCK_HELD=1 exec ${nix}/bin/${cmd} "$@"
+  '';
 in
 [
   (writeShellScriptBin "nix" ''
@@ -22,22 +34,24 @@ in
         ((''${#words[@]} < 2)) || break
       fi
     done
+    heavy=
     case "''${words[0]:-} ''${words[1]:-}" in
-      "build "* | "eval "* | "flake check" | "derivation show")
-        ${locked} ${nix}/bin/nix "$@"
-        ;;
-      "path-info "*)
-        for a in "$@"; do [[ $a != --derivation ]] || ${locked} ${nix}/bin/nix "$@"; done
-        ;;
+      "build "* | "eval "* | "flake check" | "derivation show") heavy=1 ;;
+      "path-info "*) for a in "$@"; do [[ $a != --derivation ]] || heavy=1; done ;;
     esac
-    exec ${nix}/bin/nix "$@"
+    if [ -z "$heavy" ]; then
+      exec ${nix}/bin/nix "$@"
+    fi
+    ${locked "nix"}
   '')
-  (writeShellScriptBin "nix-build" ''${locked} ${nix}/bin/nix-build "$@"'')
-  (writeShellScriptBin "nix-instantiate" ''${locked} ${nix}/bin/nix-instantiate "$@"'')
+  (writeShellScriptBin "nix-build" (locked "nix-build"))
+  (writeShellScriptBin "nix-instantiate" (locked "nix-instantiate"))
   (writeShellScriptBin "nix-store" ''
-    for a in "$@"; do
-      [[ $a != --realise && $a != -r ]] || ${locked} ${nix}/bin/nix-store "$@"
-    done
-    exec ${nix}/bin/nix-store "$@"
+    heavy=
+    for a in "$@"; do [[ $a != --realise && $a != -r ]] || heavy=1; done
+    if [ -z "$heavy" ]; then
+      exec ${nix}/bin/nix-store "$@"
+    fi
+    ${locked "nix-store"}
   '')
 ]
