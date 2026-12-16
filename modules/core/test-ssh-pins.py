@@ -1,9 +1,10 @@
 """The host's rendered ssh_known_hosts and ssh_config (modules/core/ssh-known-hosts.nix): every name and address of each
 deploy node is pinned to its verified key alone, loopback to the host's own key alone, no line names a host by
 wildcard, marker (@cert-authority, @revoked) or hash; the config has no Match block but the gpg agent's exec line and
-sets StrictHostKeyChecking, UpdateHostKeys and HostName only in its trailing `Host *` blocks; and the client, as `ssh
--G` resolves the rendered config for each pinned name and a name outside the fleet, fails closed with no other
-known-hosts file and no Include. On the real artifacts each of the review's planted breaks must be caught under its
+sets StrictHostKeyChecking, UpdateHostKeys, HostName, VerifyHostKeyDNS and the known-hosts keywords
+(GlobalKnownHostsFile, UserKnownHostsFile, KnownHostsCommand, HostKeyAlias) only in its trailing `Host *` blocks; and
+the client, as `ssh -G` resolves the rendered config for each pinned name and a name outside the fleet, fails closed
+with no other known-hosts file, the user's default one, no known-hosts command or alias, and no Include. On the real artifacts each of the review's planted breaks must be caught under its
 own label; a seeded host's facts (flake-modules/seeded-checks.nix) must show exactly the breaks planted. The facts
 come from the module as a JSON file."""
 
@@ -18,10 +19,10 @@ from typing import Any
 OWNER = "modules/core/test-ssh-pins.py"
 LOOPBACK = ["localhost", "127.0.0.1", "::1"]
 SSH = "ssh"
-USER_FILES = re.compile(r"\S*/\.ssh/known_hosts \S*/\.ssh/known_hosts2")
 HEADER = re.compile(r"(?i)\s*(host|match)(?:\s*=\s*|\s+)(.*)")
 KEYWORD = re.compile(r"(?i)\s*([a-z]+)(?:\s*=|\s)")
-PINNING = {"stricthostkeychecking", "updatehostkeys", "hostname"}
+PINNING = {"stricthostkeychecking", "updatehostkeys", "hostname", "verifyhostkeydns"}
+KNOWN = {"globalknownhostsfile", "userknownhostsfile", "knownhostscommand", "hostkeyalias"}
 GPG = re.compile(r'host \* exec "\S+/bin/bash -c \'\S+/bin/gpg-connect-agent --quiet updatestartuptty /bye >/dev/null 2>&1\'"')
 failed = 0
 
@@ -78,17 +79,21 @@ def problems(c: dict[str, Any], pins: dict[str, Any], own: str | None) -> set[st
         found.add("files")
     bs = blocks(c["sshConfig"])
     last = max(i for i, (kind, args, _) in enumerate(bs) if not (kind == "host" and args == "*"))
+    outside = [keys for i, (kind, args, keys) in enumerate(bs) if i <= last or args != "*"]
     if any(kind == "match" and (not GPG.fullmatch(args) or keys) for kind, args, keys in bs) or any(
-            keys & PINNING for i, (kind, args, keys) in enumerate(bs) if i <= last or args != "*"):
+            keys & PINNING for keys in outside):
         found.add("open")
+    if any(keys & KNOWN for keys in outside):
+        found.add("files")
+    user_files = resolved("", "outside.invalid").get("userknownhostsfile")
     aliases = {h.strip('"') for kind, args, _ in bs if kind == "host" for h in args.split()
                if not re.search(r"[*?!]", h)}
     for host in sorted({n for p in pins.values() for n in p["names"]} | {"outside.invalid", "github.com"} | aliases):
         g = resolved(c["sshConfig"], host)
         if g.get("stricthostkeychecking") != "true" or g.get("updatehostkeys") != "false":
             found.add("open")
-        if g.get("globalknownhostsfile") != "/etc/ssh/ssh_known_hosts" or not USER_FILES.fullmatch(
-                g.get("userknownhostsfile", "")):
+        if g.get("globalknownhostsfile") != "/etc/ssh/ssh_known_hosts" or not user_files \
+                or g.get("userknownhostsfile") != user_files or "knownhostscommand" in g or "hostkeyalias" in g:
             found.add("files")
     return found
 
@@ -113,6 +118,16 @@ SEEDS = [
     ("strict-no-for-deploy", "sshConfig", lambda t: "Match user deploy\n  StrictHostKeyChecking no\n" + t, "open"),
     ("strict-no-for-a-wildcard", "sshConfig", lambda t: "Host 10.*\n  StrictHostKeyChecking no\n" + t, "open"),
     ("strict-no-in-the-global-section", "sshConfig", lambda t: "StrictHostKeyChecking no\n" + t, "open"),
+    ("known-hosts-command-for-msi", "sshConfig",
+     lambda t: "Host 192.168.10.235 msi msi-ms7758\n  KnownHostsCommand /tmp/kh-cmd %H\n" + t, "files"),
+    ("known-hosts-command-global", "sshConfig", lambda t: "KnownHostsCommand /tmp/kh-cmd %H\n" + t, "files"),
+    ("host-key-alias-for-msi", "sshConfig", lambda t: "Host 192.168.10.235\n  HostKeyAlias lenovo-21CB001PMX\n" + t,
+     "files"),
+    ("known-hosts-files-for-a-wildcard", "sshConfig",
+     lambda t: "Host 10.*\n  GlobalKnownHostsFile /tmp/kh\n  UserKnownHostsFile /tmp/kh\n" + t, "files"),
+    ("user-known-hosts-under-tmp", "sshConfig", lambda t: t + "Host *\n  UserKnownHostsFile /tmp/x/.ssh/known_hosts "
+     "/tmp/x/.ssh/known_hosts2\n", "files"),
+    ("verify-host-key-dns", "sshConfig", lambda t: "Host 192.168.10.235\n  VerifyHostKeyDNS yes\n" + t, "open"),
     ("cert-authority-line", "knownHosts",
      lambda t: t + "@cert-authority * ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n",
      "unpinned"),

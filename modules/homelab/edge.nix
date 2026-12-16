@@ -242,6 +242,7 @@ in
       };
       fleet = otlpSources;
       metricsPort = listeners.edge-metrics.port;
+      inherit authentikMetrics;
       planted = [ ];
     })
   ];

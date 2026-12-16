@@ -1,8 +1,9 @@
 """The host's rendered journal fragment of Alloy (modules/homelab/journal-collector.nix): it reads journald and no other
 source, references no secret, its drop stages never ship Authentik's, user units' or login sessions' lines or a line
 naming ak's command, and they are wired in: the source forwards through them, they forward to the writer, the unit
-label is set from __journal__systemd_unit first, and the private-unit and ak drops are the process's first two
-stages, so no stage before them can set, drop or rewrite a label they read. On the real fragment each of the review's
+label is set from __journal__systemd_unit first and no relabel rule targets job, the source's labels are job =
+"host-journal" and host alone, and the private-unit and ak drops are the process's first two stages, so no stage
+before them can set, drop or rewrite a label they read. Comments are stripped before any of it is read. On the real fragment each of the review's
 planted breaks must be caught under its own label; a seeded host's facts (flake-modules/seeded-checks.nix) must show
 exactly the breaks planted. The facts come from the module as a JSON file."""
 
@@ -43,6 +44,7 @@ RAW = {"authentik.service": True, "authentik-worker.service": True, "user@1000.s
        "session-12.scope": True, "authentik-migrate.service": False, "sshd.service": False,
        "user-runtime-dir@1000.service": False, "run-u7.scope": False, "systemd-coredump@0-1-0.service": False}
 FIELD = r'{} = "((?:[^"\\]|\\.)*)"'
+COMMENT = re.compile(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/', re.S)
 
 
 def relabelled(relabel: str, unit: str) -> str:
@@ -65,7 +67,8 @@ def relabelled(relabel: str, unit: str) -> str:
 def problems(path: str) -> set[str]:
     with open(path) as f:
         raw = f.read()
-    conf = re.sub(r"\s*=\s*", " = ", re.sub(r"\s+", " ", raw))
+    code = COMMENT.sub(lambda m: m[1] or " ", raw)
+    conf = re.sub(r"\s*=\s*", " = ", re.sub(r"\s+", " ", code))
     found = set()
     comps = components(conf)
     kinds = [k for k, _ in comps]
@@ -87,6 +90,11 @@ def problems(path: str) -> set[str]:
                      r'drop_counter_reason = "[a-z_]+" \} stage\.match \{ selector = "\{job = \\"host-journal\\"\} '
                      r'\|~ \\"([^"\\]+)\\"" action = "drop" ', stages)
     rx = drops[1] if drops else "(?!)"
+    labels = re.findall(r"\blabels = \{([^}]*)\}", source)
+    pairs = re.findall(r'([A-Za-z_]+) = "([^"]*)"', labels[0]) if len(labels) == 1 else []
+    if (len(pairs) != 2 or labels[0].count("=") != 2 or dict(pairs).get("job") != "host-journal"
+            or set(dict(pairs)) != {"job", "host"} or re.search(r'target_label = "job"', relabel)):
+        rx = "(?!)"
     if {u: re.fullmatch(rx, u) is not None for u in PRIVATE} != PRIVATE:
         found.add("private")
     if {u: re.fullmatch(rx, relabelled(relabel, u)) is not None for u in RAW} != RAW:
@@ -110,6 +118,15 @@ SEEDS = [
      'forward_to = [loki.write.loki.receiver]\n\n  stage.static_labels {\n    values = {unit = "safe"}\n  }\n', "private"),
     ("unit-label-dropped-by-a-stage", "forward_to = [loki.write.loki.receiver]\n",
      'forward_to = [loki.write.loki.receiver]\n\n  stage.label_drop {\n    values = ["unit"]\n  }\n', "private"),
+    ("source-job-not-host-journal", 'labels        = {job = "host-journal"', 'labels        = {job = "other"', "private"),
+    ("source-sets-unit", 'labels        = {job = "host-journal"', 'labels        = {job = "host-journal", unit = "safe"',
+     "private"),
+    ("relabel-sets-job", "  }\n}\n\nloki.process",
+     '  }\n\n  rule {\n    target_label = "job"\n    replacement  = "other"\n  }\n}\n\nloki.process', "private"),
+    ("commented-forward-to", "forward_to    = [loki.process.drop.receiver]",
+     "// forward_to = [loki.process.drop.receiver]\n  forward_to = [loki.write.loki.receiver]", "pipeline"),
+    ("commented-relabel-rules", "relabel_rules = loki.relabel.journal.rules",
+     "/* relabel_rules = loki.relabel.journal.rules */", "pipeline"),
     ("job-label-rewritten-between-the-drops", '"private_unit"\n  }\n',
      '"private_unit"\n  }\n\n  stage.static_labels {\n    values = {job = "other"}\n  }\n', "private"),
 ]

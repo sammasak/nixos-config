@@ -46,13 +46,15 @@ def paths(matchers):
     return tuple(p for m in matchers for p in m.get("path", []))
 
 
-def metrics_ok(server: dict[str, Any]) -> bool:
+def metrics_ok(server: dict[str, Any], upstreams: dict[str, str]) -> bool:
     steps = [(h, m) for r in server.get("routes", []) for h, m in flatten(r["handle"], tuple(r.get("match", [])))]
     handlers = {h.get("handler") for h, _ in steps} - {"subroute"}
     served = {paths(m) for h, m in steps if h.get("handler") in ("metrics", "reverse_proxy")}
     proxied = [d for h, _ in steps for d in dials(h)]
     return (handlers <= {"metrics", "reverse_proxy", "rewrite"} and served == METRICS_PATHS
             and all(d.startswith("127.0.0.1:") for d in proxied)
+            and {paths(m): dials(h) for h, m in steps if h.get("handler") == "reverse_proxy"}
+            == {(f"/authentik/{part}/metrics",): [listen] for part, listen in upstreams.items()}
             and [paths(m) for h, m in steps if h.get("handler") == "metrics"] == [("/metrics",)])
 
 
@@ -69,7 +71,7 @@ def problems(caddyfile: str, P: dict[str, Any]) -> set[str]:
     order = []
     for server in config["apps"]["http"]["servers"].values():
         if server.get("listen") == [metrics]:
-            found |= set() if metrics_ok(server) else {"metrics"}
+            found |= set() if metrics_ok(server, P["authentikMetrics"]) else {"metrics"}
             continue
         if metrics in server.get("listen", []):
             found.add("metrics")
@@ -138,6 +140,9 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
                                          f"{P['backends']['llm-gateway']}\n}}\n", "routes"),
         ("metrics-server-proxies-grafana", text.replace(site, site + f"\thandle /g/* {{\n\t\treverse_proxy "
                                                                      f"{P['backends']['grafana']}\n\t}}\n", 1),
+         "metrics"),
+        ("metrics-server-proxies-the-authentik-api", text.replace(f"reverse_proxy {P['authentikMetrics']['server']}\n",
+                                                                  f"reverse_proxy {P['backends']['auth']}\n", 1),
          "metrics"),
     ]
 
