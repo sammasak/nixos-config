@@ -37,11 +37,8 @@ just diff   [HOST]            # Build and print the package diff vs the running 
 just deploy HOST              # HOST: a deploy-rs node, any other name is refused
 #   then it checks the target and exits non-zero on a degraded host; the post-deploy check, the deploy lock, the
 #   daily deploy and the Pis' first steps: docs/gate-and-deploy.md
-#   lenovo      loopback self-push, proves the deploy-rs path
-#   acer-swift  builds on acer (remoteBuild)
-#   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
-#   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
-#   black-pi    builds on lenovo, the aarch64 build sent to msi: only in msi's Mon-Fri ~08:30-21:00 window
+#   the nodes are flake-modules/hosts.nix's entries; a host with a power window (modules/core/fleet.nix) deploys only
+#   inside it
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
                               # and the closure diff vs the running system; activates nothing, and exits
                               # non-zero when the dry activation fails (it reruns it: deploy-rs ignores the status)
@@ -49,8 +46,8 @@ just role-vm-test [BREAK=1]   # QEMU boot of the runtime-host role (msi only); B
                               # flake checks, so the gate boots them when their inputs change
 ```
 
-Current hostnames: `acer-swift`, `lenovo-21CB001PMX` (flake attribute `lenovo`), `msi-ms7758`, `asus-b460m`,
-and `black-pi` (aarch64; evaluated but not built on x86 hosts, build it on the Pi).
+Current hosts: the entries of `flake-modules/hosts.nix` (black-pi is aarch64: evaluated but not built on x86 hosts, build
+it on the Pi).
 naked-pi (Pi 3 `rf-lab` node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on
 brings it back.
 `HOST` is the **flake attribute**, which for lenovo is not its hostname — the
@@ -267,8 +264,7 @@ either side is only reported.
 - its pinned key in `hosts/<dir>/ssh_known_hosts` (read by `modules/core/ssh-known-hosts.nix`, which fails every
   host while a deploy node has none; `docs/ssh-host-keys.md`) and its sops
   recipient, both also in `scripts/test-ssh-known-hosts.py`;
-- its rows in this file's deploy block and hostnames, `docs/architecture.md`, and for a runtime host
-  `docs/nspawn-workers.md` (checked by the same test);
+- for a runtime host, its row in `docs/nspawn-workers.md` (checked by the same test);
 - a host with `sam.storeCache.enable` (runtime-host and lenovo): its key as `storeCacheKey` on its `modules/core/fleet.nix`
   entry, which derives its listener (admitting its callers, docs/adr/0085-store-cache-callers.md) and makes it a caller of the awake caches (asserted both ways);
 - a runtime host: its `sam.herdr.machines` entry on lenovo (asserted against

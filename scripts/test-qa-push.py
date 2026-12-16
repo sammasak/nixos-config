@@ -377,7 +377,7 @@ if pe and fc and fs:
         check(not any(left.values()), f"pushEval and flakeCheck have no Nix interpolation this test does not stub ({left})")
         pr = t / "repo"
         pr.mkdir()
-        genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in ("NIXOS_EVAL_RECORD", "NIXOS_QA_TOPLEVELS", "WORK_LOCKS_HELD")}
+        genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in ("NIXOS_EVAL_RECORD", "WORK_LOCKS_HELD")}
         (t / "tmp").mkdir()
         genv.update(PATH=f"{t / 'bin'}:{os.environ['PATH']}", XDG_STATE_HOME=str(t / "state"), HOME=str(t), TMPDIR=str(t / "tmp"), GIT_CONFIG_NOSYSTEM="1",
                     GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")

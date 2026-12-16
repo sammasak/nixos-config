@@ -26,7 +26,7 @@ Usage: eval_record.py tree                 this checkout's tree when it is clean
        eval_record.py basis                that ancestor's commit, this tree recorded as inferred from it, else exit 1
        eval_record.py put TREE [--flake-kinds JSON] [--toplevels FILE]
                                            record them for TREE, if this checkout is still TREE and clean; FILE has
-                                           "host drv" lines (the flake check's NIXOS_QA_TOPLEVELS). Never fails."""
+                                           "host drv" lines (the flake check's host toplevels). Never fails."""
 
 from __future__ import annotations
 
@@ -143,18 +143,6 @@ def flake_show(repo: pathlib.Path) -> str | None:
     (flake_show=ok), never one inferred from a basis."""
     rec = lookup(repo)
     return rec["flake_kinds"] if rec and rec.get("flake_show") == "ok" else None
-
-
-def toplevels(repo: pathlib.Path) -> dict[str, str]:
-    rec = lookup(repo)
-    return dict(rec.get("toplevel", {})) if rec else {}
-
-
-def baselines(repo: pathlib.Path, hosts: list[str]) -> dict[str, str]:
-    """The recorded toplevels of repo's tree when they cover every one of hosts, else none: a partial record (a
-    run that evaluated some hosts) would leave a check that compares them all short of some."""
-    tops = toplevels(repo)
-    return tops if tops and set(hosts) <= set(tops) else {}
 
 
 def unread_only(repo: pathlib.Path, base: str) -> str | None:

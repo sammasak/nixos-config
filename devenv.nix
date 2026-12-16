@@ -215,14 +215,8 @@ let
           cur=""
           took "eval $1" "$t"
         }
-        # each host's toplevel drvPath, "host drv" per line: seventh-host-test takes them as its unseeded baselines, and
-        # this tree's eval record (scripts/eval_record.py) at the end
-        toplevels=''${NIXOS_QA_TOPLEVELS:-}
-        own=""
-        if [ -z "$toplevels" ]; then
-          own=$(mktemp)
-          toplevels=$own
-        fi
+        # each host's toplevel drvPath, "host drv" per line, for this tree's eval record (scripts/eval_record.py) at the end
+        toplevels=$(mktemp)
         # this checkout's tree when clean: what passes here is recorded for it, a flake show recorded for it not rerun
         began=$(${lib.getExe evalRecord} tree 2>/dev/null) || began=""
         # Every output is evaluated, as before; only a build is ever left out. A check whose build would compile against
@@ -255,7 +249,7 @@ let
         cur=""
         failed_output() {
           local rc=$?
-          [ -z "$own" ] || rm -f "$own"
+          rm -f "$toplevels"
           [ "$rc" -eq 0 ] || [ -z "$cur" ] \
             || ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check="$cur" owner="$me" seconds=0 result=fail head="''${NIXOS_QA_HEAD:-}"
           rm -rf "''${roots:-}" || true
@@ -547,7 +541,7 @@ let
             n=-''${a#*-activatable-}
             if [ -z "$a" ] || ! nix-store -q --references "$a" \
               | awk -v h="$h" -v n="$n" 'substr($0, length($0) - length(n) + 1) == n { print h, $0; c++ } END { exit c != 1 }' >>"$toplevels"; then
-              echo "nixos-flake-check: no one system inside $c's activatable: seventh-host-test evaluates $h's toplevel again" \
+              echo "nixos-flake-check: no one system inside $c's activatable: $h's toplevel is left out of the eval record" \
                 | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
             fi
           else
@@ -657,30 +651,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
-      '';
-
-  # In nixos:qa's tests (about 110 s on asus, its on-demand gate-step record, 18 Nov) and on demand. Not named test-*:
-  # a docs-only push that edits a host table it reads would run it, and docs-only pushes run on lenovo, which it refuses.
-  seventhHostTest =
-    gate "seventh-host-test"
-      (with pkgs; [
-        git
-        nix
-        python3
-      ])
-      ''
-        # eleven host evals: the memory flake-check spares lenovo, and the same heavy-work lane as nixos:qa (once)
-        if [ "$(${pkgs.coreutils}/bin/uname -n)" = lenovo-21CB001PMX ]; then
-          echo "seventh-host-test: refused on lenovo: eleven host evaluations (memory); run it on msi, asus or acer" >&2
-          exit 1
-        fi
-        ${heavyLane "seventh-host-test"}
-        t=$SECONDS
-        if ${pkgs.python3}/bin/python scripts/seventh-host-check.py; then r=pass; else r=fail; fi
-        echo "seventh-host-test took $((SECONDS - t)) s"
-        # inside nixos:qa its tests loop writes the step's record
-        [ -n "''${NIXOS_QA_HEAD:-}" ] || ${lib.getExe record} gate-step gate=on-demand step=seventh-host-test seconds=$((SECONDS - t)) result=$r sha="$(git rev-parse HEAD)"
-        [ "$r" = pass ]
       '';
 
   # acer's Alloy, run flags and fragment from acer's config, not devenv's packages; Loki is black-pi's version from an
@@ -812,15 +782,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-night-quiet.py
-      '';
-
-  readabilityTest =
-    gate "readability-test"
-      (with pkgs; [
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-readability.py
       '';
 
   qaPushTest =
@@ -1043,8 +1004,6 @@ let
     claudeSettingsTest
     llmBenchTest
     nightQuietTest
-    readabilityTest
-    seventhHostTest
     typedInterfacesTest
     deployRecipesTest
     systemdCalendarTest
@@ -1152,13 +1111,9 @@ let
         # checks nixos-flake-check left to their own host's gate: in the summary and the gate's record, never silent
         NIXOS_QA_DEFERRED=$(mktemp)
         export NIXOS_QA_DEFERRED
-        # the flake check's host toplevels, the tests' unseeded baselines (seventh-host-test): this run's own
-        NIXOS_QA_TOPLEVELS=$(mktemp)
-        export NIXOS_QA_TOPLEVELS
         on_exit() {
           local rc=$? result=fail n
           [ "$rc" != 0 ] || result=pass
-          rm -f "$NIXOS_QA_TOPLEVELS"
           n=$(grep -c . "$NIXOS_QA_DEFERRED" || true)
           deferred=$(paste -sd, "$NIXOS_QA_DEFERRED")
           if [ "$n" -gt 0 ]; then
@@ -1415,14 +1370,10 @@ in
       task "The systemd-verify check passes a clean tree and fails, printing the line, on an unknown key, unknown section, unparseable value, non-absolute path, removed option or refused unit, in system or Home Manager units (fixture trees)" systemdVerifyTest;
     "nixos:night-quiet-test" =
       task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule)" nightQuietTest;
-    "nixos:readability-test" =
-      task "Docs state the hosts.nix fleet size and README lists every host; seeded breaks fail (option descriptions: checks.x86_64-linux.option-docs)" readabilityTest;
     "nixos:qa-push-test" =
       task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
-    "nixos:seventh-host-test" =
-      task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
       task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
     "nixos:platform-records-test" =

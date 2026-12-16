@@ -3,7 +3,8 @@
 (fingerprints recorded here, in docs/ssh-host-keys.md and beside each key in hosts/<dir>/ssh_known_hosts), every name and address of each host is covered, a host
 pins loopback to its own key only, every client fails closed, deploy-rs too, the old github pin is gone, and every
 sops secret a host declares is in a file encrypted to that host's key and names a key that file has. The hand-kept
-host lists (EXPECTED, SOPS_RECIPIENTS, the docs' host rows) name every deploy node; the Justfile's HOST recipes and the
+host lists (EXPECTED and SOPS_RECIPIENTS, verified out of band, and docs/nspawn-workers.md's runtime-host rows) name
+every deploy node; the docs' other host lists are pointers to flake-modules/hosts.nix; the Justfile's HOST recipes and the
 verify script's default read the hosts table instead (scripts/hosts-table.sh), held here to the evaluated nodes."""
 import json
 import os
@@ -288,10 +289,6 @@ def pin_files(root, hosts):
 
 
 DOCS = {
-    # the `just deploy` host notes: one `#   <node>  <how>` line per deploy-rs node
-    "CLAUDE.md deploy block": ("CLAUDE.md", r"\njust deploy HOST.*?\njust dry-activate HOST", r"^#   ({}) {{2,}}\S", "node"),
-    "CLAUDE.md Current hostnames": ("CLAUDE.md", r"\nCurrent hostnames:.*?\n\n", r"`({})`", "host"),
-    "docs/architecture.md host table": ("docs/architecture.md", r"\n\| Host \| Mode \|.*?\n\n", r"^\| `({})` \|", "host"),
     "docs/nspawn-workers.md runtime-host rows": ("docs/nspawn-workers.md", r"\n\| Host \| Pool \|.*?\n\n", r"^\| ({}) \|", "runtime-host"),
 }
 
@@ -312,9 +309,9 @@ def named(line, host):
     return any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", line) for n in {host, host.split("-")[0]})
 
 
-def window_drift(texts, fleet, deploy_block):
+def window_drift(texts, fleet):
     """Power windows the docs state that sam.fleet does not: a window on a line must be the window of every host with
-    one it names, and name at least one; and the CLAUDE.md deploy block states each window on that host's row."""
+    one it names, and name at least one."""
     windows = {h: power_window(v["power"]) for h, v in fleet.items() if v.get("power")}
     out = []
     for path, text in texts.items():
@@ -325,11 +322,6 @@ def window_drift(texts, fleet, deploy_block):
                 if not hosts:
                     out.append(f"{path}:{n}: {said} names no host with a power window")
                 out += [f"{path}:{n}: {h}'s window is {windows[h]}, not {said}" for h in hosts if windows[h] != said]
-    rows = re.search(r"\njust deploy HOST.*?\njust dry-activate HOST", deploy_block, re.DOTALL)
-    for h, w in windows.items():
-        row = rows and re.search(rf"^#   {re.escape(h)} {{2,}}.*$", rows[0], re.M)
-        if not row or w not in row[0]:
-            out.append(f"CLAUDE.md deploy block: {h}'s row does not state its power window {w}")
     return out
 
 
@@ -540,15 +532,12 @@ def main():
     check(uncache in F["uncached"], f"seeded: black-pi serving a store cache with no key listed fails ({F['uncached']})")
     # the docs' power windows and the CLAUDE.md secrets table, against sam.fleet and secrets/.sops.yaml
     docs = {str(p.relative_to(ROOT)): p.read_text() for p in [ROOT / "CLAUDE.md", ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]}
-    drift = window_drift(docs, P["fleet"], docs["CLAUDE.md"])
+    drift = window_drift(docs, P["fleet"])
     check(drift == [] and any(v.get("power") for v in P["fleet"].values()),
           f"the docs' power windows are sam.fleet's (wake and off): {drift}")
     seeded = dict(docs, **{"docs/x.md": "Run it in msi's Mon-Fri 09:00-21:00 window\n"})
-    check(any("msi-ms7758's window is Mon-Fri ~08:30-21:00, not Mon-Fri ~09:00-21:00" in d for d in window_drift(seeded, P["fleet"], docs["CLAUDE.md"])),
+    check(any("msi-ms7758's window is Mon-Fri ~08:30-21:00, not Mon-Fri ~09:00-21:00" in d for d in window_drift(seeded, P["fleet"])),
           "seeded: a doc giving msi a 09:00 wake fails")
-    cut = re.sub(r"(#   asus-b460m .*?); only in its Mon-Fri ~08:30-21:00 power window", r"\1", docs["CLAUDE.md"])
-    check(any("asus-b460m's row does not state its power window" in d for d in window_drift(docs, P["fleet"], cut)),
-          "seeded: the CLAUDE.md deploy row of a host with a window, without it, fails")
     sops = (ROOT / "secrets/.sops.yaml").read_text()
     drift = secrets_table_drift(sops, docs["CLAUDE.md"], SOPS_RECIPIENTS)
     check(drift == [], f"CLAUDE.md's secrets table is secrets/.sops.yaml's rules and recipients: {drift}")
@@ -567,15 +556,15 @@ def main():
     again = sops + "  - path_regex: homelab/grafana\\.yaml$\n    key_groups:\n      - age:\n          - age1x\n"
     check(any("listed again" in d for d in secrets_table_drift(again, docs["CLAUDE.md"], SOPS_RECIPIENTS)),
           "seeded: a path_regex listed twice in .sops.yaml fails (sops reads only the first)")
-    check(any("not Mon-Fri ~09:00-21:00" in d for d in window_drift({"docs/x.md": "msi: Mon–Fri ~9:00–21:00\n"}, P["fleet"], docs["CLAUDE.md"])),
+    check(any("not Mon-Fri ~09:00-21:00" in d for d in window_drift({"docs/x.md": "msi: Mon–Fri ~9:00–21:00\n"}, P["fleet"])),
           "seeded: a window with en dashes and a one-digit hour is read, and its drift found")
     texts = {path: (ROOT / path).read_text() for path, *_ in DOCS.values()}
     gaps = undocumented(texts, nodes, host_name, P["roles"])
     for doc, missing in gaps.items():
         check(not missing, f"{doc} lists every deploy node (not: {missing})")
-    cut = dict(texts, **{"docs/architecture.md": texts["docs/architecture.md"].replace("| `asus-b460m` |", "| asus |")})
-    check(undocumented(cut, nodes, host_name, P["roles"])["docs/architecture.md host table"] == ["asus-b460m"],
-          "seeded: the architecture host table without asus-b460m fails")
+    cut = dict(texts, **{"docs/nspawn-workers.md": texts["docs/nspawn-workers.md"].replace("| asus-b460m |", "| asus |")})
+    check(undocumented(cut, nodes, host_name, P["roles"])["docs/nspawn-workers.md runtime-host rows"] == ["asus-b460m"],
+          "seeded: the nspawn-workers runtime-host rows without asus-b460m fail")
     # alloy-otlp keeps host.name only for a fleet host: alloy-otlp.nix renders @hosts@ from sam.fleet.hosts
     def alloy_hosts(text):
         return re.findall(r'IsMatch\(resource\.attributes\["host\.name"\], "\^\(([^)]*)\)\$"\)', text)

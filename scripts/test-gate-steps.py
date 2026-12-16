@@ -218,14 +218,16 @@ for mode, dryrun in dryruns.items():
                                      + '[ "$2" = -qR ] && exit 0\necho /nix/store/c-cuda13.4-cuda_cudart-13.4.drv\n')
         eval_jobs(t, pair_names if mode.startswith("pair") else names)
         (t / "uname").write_text(f"#!/usr/bin/env bash\necho {'asus-b460m' if mode.startswith('owner') else 'acer-swift'}\n")
-        (t / "record").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{rec}"\n')
+        (t / "record").write_text('#!/usr/bin/env bash\ncase $1 in tree) echo 0123456789abcdef0123456789abcdef01234567 ;;\n'
+                                  f'  put) while [ $# -gt 0 ]; do [ "$1" != --toplevels ] || cp "$2" "{t / 'toplevels'}"; shift; done ;;\n'
+                                  f'  flake-show) exit 1 ;; *) echo "$*" >> "{rec}" ;; esac\n')
         for f in ("nix", "nix-store", "uname", "record"):
             (t / f).chmod(0o755)
         body = textwrap.dedent(fc.group(1)).replace("${pkgs.coreutils}/bin/uname", str(t / "uname"))
-        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", "false").replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("${samExpected}", sam_for(mode)).replace("${samExpected}", SAM_NONE).replace("''$", "$")
+        body = body.replace("${lib.getExe record}", str(t / "record")).replace("${lib.getExe evalRecord}", str(t / "record")).replace("${lib.getExe flakeShow}", "nix flake show --json --all-systems --no-write-lock-file").replace("${gateHeavy}", gate_heavy.group(1)).replace("${flakeKinds}", KINDS).replace("${samExpected}", sam_for(mode)).replace("${samExpected}", SAM_NONE).replace("''$", "$")
         r = subprocess.run(["bash", "-euo", "pipefail", "-c", body], capture_output=True, text=True, cwd=t,
                            env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "NIXOS_QA_DEFERRED": str(deferred),
-                                "NIXOS_QA_TOPLEVELS": str(t / "toplevels"), "NIXOS_QA_HEAD": "0123abc", **({"NIXOS_FLAKE_CHECK_DRY": "1"} if mode == "ownerdry" else {})})
+                                "NIXOS_QA_HEAD": "0123abc", **({"NIXOS_FLAKE_CHECK_DRY": "1"} if mode == "ownerdry" else {})})
         built = [c for c in calls.read_text().splitlines() if c.startswith("build ") and "--dry-run" not in c]
         check(not any("--max-jobs" in c for c in calls.read_text().splitlines()), f"{mode}: no substitute attempt with --max-jobs 0")
         if mode in ("defer", "single"):
@@ -288,7 +290,7 @@ for mode, dryrun in dryruns.items():
             check(sorted(tops) == ["acer-swift /nix/store/y-nixos-system-acer-swift-26.11.drv",
                                    "lone /nix/store/x-nixosConfigurations.lone.config.system.build.toplevel.drv",
                                    "pi /nix/store/x-nixosConfigurations.pi.config.system.build.toplevel.drv"],
-                  f"every host's toplevel reaches NIXOS_QA_TOPLEVELS, acer's the system its activatable wraps ({tops})")
+                  f"every host's toplevel reaches the eval record, acer's the system its activatable wraps ({tops})")
             check(any("nixosConfigurations.pi.config.system.build.toplevel" in l for l in alone)
                   and "checks.aarch64-linux.deploy-activate-pi holds no NixOS system: nixosConfigurations.pi evaluated on its own" in r.stderr,
                   f"seeded: a deploy-activate check whose closure holds no NixOS system leaves its host evaluated on its own ({alone})")
@@ -306,8 +308,8 @@ for mode, dryrun in dryruns.items():
         elif mode == "pairbare":
             tops = (t / "toplevels").read_text().splitlines()
             check(r.returncode == 0 and not any(l.startswith("acer-swift ") for l in tops)
-                  and "no one system inside checks.x86_64-linux.deploy-activate-acer-swift's activatable: seventh-host-test evaluates acer-swift's toplevel again" in r.stderr,
-                  f"seeded: a deploy check with no activatable leaves its host out of NIXOS_QA_TOPLEVELS, said ({r.returncode}, {tops}, {r.stderr[-400:]!r})")
+                  and "no one system inside checks.x86_64-linux.deploy-activate-acer-swift's activatable: acer-swift's toplevel is left out of the eval record" in r.stderr,
+                  f"seeded: a deploy check with no activatable leaves its host out of the eval record, said ({r.returncode}, {tops}, {r.stderr[-400:]!r})")
         elif mode == "pairsamgone":
             built = [c for c in built if "deploy-" in c]
             check(r.returncode != 0 and not built and f"acer-swift's sam.checks are [] but the gate expects [{' '.join(sorted(EXPECTED['acer-swift']))}]" in r.stderr,

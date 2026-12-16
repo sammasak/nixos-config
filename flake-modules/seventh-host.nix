@@ -149,8 +149,8 @@ in
               nodes = lib.attrNames flake.deploy.nodes;
             in
             assert expect "seventhFlake has a deploy node for the seed" (lib.elem "seventh" nodes);
-            assert expect "seeded: the deploy-node check passes without the seed" (
-              !lib.elem "seventh" (lib.remove "seventh" nodes)
+            assert expect "seventhFlake's deploy nodes are this flake's and the seed" (
+              nodes == lib.sort lib.lessThan (lib.attrNames config.flake.deploy.nodes ++ [ "seventh" ])
             );
             pkgs.writeText "seventh-deploy-node" "ok";
           seventh-unpinned =

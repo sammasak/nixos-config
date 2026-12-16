@@ -149,8 +149,8 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
 - the hand-kept host lists (#480). Caddy's OTLP allowlist (`modules/homelab/edge.nix`) and alloy-otlp's
   `host.name` allowlist (`modules/homelab/monitoring/alloy-otlp.nix`) are derived from the fleet; these fail
   `checks.x86_64-linux.ssh-known-hosts` until the host is added:
-  - the host rows in `docs/architecture.md`, CLAUDE.md's deploy block and hostnames;
-- the host rows in `README.md` and the fleet size the docs state (`nixos:readability-test`);
+  - for a `runtime-host` host, its row in `docs/nspawn-workers.md`'s pool table (README.md, docs/architecture.md
+    and CLAUDE.md point at `flake-modules/hosts.nix` instead of listing hosts);
 - not checked yet: the hosts `scripts/test-alloy-otlp-sanitizer.sh` feeds the relabel;
 - for a host with the `runtime-host` role:
   - its store-cache key as `storeCacheKey` on its `modules/core/fleet.nix` entry: the role enables `sam.storeCache`,
