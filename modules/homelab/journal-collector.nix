@@ -1,6 +1,8 @@
 {
   config,
+  factsCheck,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -184,6 +186,14 @@ in
   config = lib.mkIf cfg.enable {
     services.alloy.enable = true;
     homelab.alloy.fragments.journal = journal;
+
+    system.checks = [
+      (factsCheck pkgs "journal-collector" ./test-journal-collector.py {
+        inherit (config.networking) hostName;
+        fragment = config.homelab.alloy.files.journal;
+        planted = [ ];
+      })
+    ];
 
     assertions = [
       {

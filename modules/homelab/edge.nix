@@ -6,6 +6,7 @@
 {
   config,
   extendModules,
+  factsCheck,
   failedAssertions,
   lib,
   pkgs,
@@ -224,6 +225,26 @@ in
       assertion = insideServed == [ ];
       message = "modules/homelab/edge.nix: ${toString insideServed} is in sam.fleet.zone, the inside names with no Authentik: the edge must not serve or certify one.";
     }
+  ];
+
+  system.checks = [
+    (factsCheck pkgs "caddy-edge" ./test-caddy-edge.py {
+      inherit domain;
+      caddy = lib.getExe caddy.package;
+      caddyfile = caddy.configFile;
+      names = lib.attrNames sites;
+      backends = {
+        auth = authentik;
+        grafana = "${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}";
+        llm-gateway = "127.0.0.1:${toString listeners.gateway-api.port}";
+        otlp = "127.0.0.1:${toString config.sam.fleet.otlpPort}";
+        ntfy = "${hosts.${ntfy.host}.address}:${toString ntfy.port}";
+      };
+      fleet = otlpSources;
+      metricsPort = listeners.edge-metrics.port;
+      inherit authentikMetrics;
+      planted = [ ];
+    })
   ];
 
   sam.checks.edge-inside-names =
