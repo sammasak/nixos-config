@@ -121,13 +121,21 @@ let
     gate "nixos-nvim-check"
       (with pkgs; [
         nix
-        python3
         jq
         gnugrep
         coreutils
       ])
       ''
-        p=$(python3 scripts/gate_probe.py nvim-check)
+        p=$(cat "$(nix build --impure --no-link --print-out-paths --expr '
+          let
+            host = (builtins.getFlake (toString ./.)).nixosConfigurations.lenovo;
+            hm = host.config.home-manager.users.lukas;
+          in
+          host.pkgs.writeText "nvim-check.json" (builtins.toJSON {
+            nvim = hm.programs.neovim.finalPackage;
+            init = hm.xdg.configFile."nvim/init.lua".text;
+            nix = hm.xdg.configFile."nvim/nix.lua".text;
+          })')")
         NV=$(jq -r .nvim <<<"$p")
         cfg=$(mktemp -d); trap 'rm -rf "$cfg"' EXIT
         mkdir -p "$cfg/nvim"
@@ -610,7 +618,15 @@ let
         jq
       ])
       ''
-        p=$(python3 scripts/gate_probe.py claude-settings)
+        p=$(cat "$(nix build --impure --no-link --print-out-paths --expr '
+          let
+            host = (builtins.getFlake (toString ./.)).nixosConfigurations.lenovo;
+            hm = host.config.home-manager.users.lukas;
+          in
+          host.pkgs.writeText "claude-settings.json" (builtins.toJSON {
+            home-files = hm.home-files;
+            package = hm.programs.claude-code.package;
+          })')")
         CLAUDE_BIN=$(jq -r .package <<<"$p")/bin/claude \
           python3 scripts/test-native-otel-subprocess-env.py "$(jq -r '."home-files"' <<<"$p")/.claude/settings.json"
       '';
@@ -701,27 +717,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-daily-deploy.py
       '';
 
-  # sam.claude.bulkReader: shunt hooks only when on and pinned, appended after the fleet's; guests via a guest module
-  bulkReaderTest =
-    gate "bulk-reader-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-bulk-reader-hooks.py
-      '';
-
-  harnessTelemetryTest =
-    gate "harness-telemetry-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-harness-telemetry.py
-      '';
-
   journalCollectorTest =
     gate "journal-collector-test"
       (with pkgs; [
@@ -777,7 +772,8 @@ let
         [ "$r" = pass ]
       '';
 
-  # acer's Alloy, run flags and fragment from the gate probe, not devenv's packages
+  # acer's Alloy, run flags and fragment from acer's config, not devenv's packages; Loki is black-pi's version from an
+  # x86 package set (acer's, the same nixpkgs)
   alloyOtlpTest =
     gate "alloy-otlp-test"
       (with pkgs; [
@@ -792,6 +788,21 @@ let
         coreutils
       ])
       ''
+        ALLOY_OTLP=$(nix build --impure --no-link --print-out-paths --expr '
+          let
+            flake = builtins.getFlake (toString ./.);
+            host = flake.nixosConfigurations.acer-swift;
+            acer = host.config;
+          in
+          host.pkgs.writeText "alloy-otlp.json" (builtins.toJSON {
+            alloy = flake.inputs.nixpkgs.lib.getExe acer.services.alloy.package;
+            inherit (acer.homelab.alloy) runFlags;
+            config = acer.homelab.alloy.files.otlp;
+            loki = toString host.pkgs.grafana-loki + "/bin/loki";
+            lokiUrl = acer.sam.fleet.listeners.loki.url;
+            inherit (acer.sam.fleet) otlpPort;
+          })')
+        export ALLOY_OTLP
         bash scripts/test-alloy-otlp-sanitizer.sh
         ${pkgs.python3}/bin/python scripts/test-alloy-otlp-log-loki.py
       '';
@@ -990,7 +1001,6 @@ let
   readabilityTest =
     gate "readability-test"
       (with pkgs; [
-        nix
         python3
       ])
       ''
@@ -1273,8 +1283,6 @@ let
     nativeOtelRelayTest
     nativeOtelFishTest
     claudeSettingsTest
-    bulkReaderTest
-    harnessTelemetryTest
     piSdImageTest
     llmBenchTest
     powerRolesTest
@@ -1450,10 +1458,12 @@ let
         [ "$r" = pass ] || GATE_PROBE=red
         export GATE_PROBE
         if [ "$r" = pass ]; then
-          python3 scripts/gate_probe.py coverage | jq -r 'to_entries[] | "\(.key) \(.value.assertions) \(.value.checks)"' \
-            | while read -r node assertions checks; do
-              ${lib.getExe record} coverage node="$node" assertions="$assertions" system_checks="$checks"
-            done
+          # each host's assertion and system.checks counts for the Platform health dashboard, one host per nix process
+          for node in $(nix eval --json .#nixosConfigurations --apply builtins.attrNames | jq -r '.[]'); do
+            nix eval --raw ".#nixosConfigurations.$node.config" \
+              --apply 'c: toString (builtins.length c.assertions) + " " + toString (builtins.length c.system.checks) + "\n"' \
+              | { read -r assertions checks; ${lib.getExe record} coverage node="$node" assertions="$assertions" system_checks="$checks"; }
+          done
         fi
         # The flake check and the four slowest tests side by side where measured safe, each into its own log,
         # printed whole and recorded per step after all ended (#502); in this order, one after the other, elsewhere
@@ -1670,10 +1680,6 @@ in
       task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
       task "The developer-environment module rejects each wrong configuration at eval" workersEvalTest;
-    "nixos:bulk-reader-test" =
-      task "sam.claude.bulkReader: shunt hooks only when on and the skills pin has them, after the existing Bash hooks; guests via a guest module" bulkReaderTest;
-    "nixos:harness-telemetry-test" =
-      task "sam.claude.telemetry: Claude exports through the local relay with session and repository attributes; emit-work-ref.sh only when on and pinned" harnessTelemetryTest;
     "nixos:known-hosts-test" =
       task "Verified SSH host keys pinned fleet-wide, clients and deploy-rs fail closed, each declared sops secret encrypted to its host and present in its file" knownHostsTest;
     "nixos:systemd-calendar-test" =
@@ -1683,7 +1689,7 @@ in
     "nixos:power-schedule-test" =
       task "The fleet's night from the fleet facts: lenovo wakes each window host, each powers itself off, the quiet hosts throttle from the clock (decision tested over the edges and midnight), the seeded breaks fail" powerScheduleTest;
     "nixos:readability-test" =
-      task "Docs state the hosts.nix fleet size and README lists every host; every sam.*/homelab.* option leaf has a description (fleet.nix's owed); seeded breaks fail" readabilityTest;
+      task "Docs state the hosts.nix fleet size and README lists every host; seeded breaks fail (option descriptions: checks.x86_64-linux.option-docs)" readabilityTest;
     "nixos:build-bounds-test" =
       task "nix-daemon builds are bounded (cores, jobs, MemoryHigh/Max) on lenovo and the environment hosts; lenovo's user slice has a ceiling" buildBoundsTest;
     "nixos:qa-push-test" =

@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
 """Readability gates (#295): every fleet size the current docs state ("six-host", "six hosts") is the number of
-entries in flake-modules/hosts.nix, and the README host table has one row per entry; and every sam.* and homelab.*
-option leaf any host declares, submodule sub-options included, has a description (scripts/gate-probe.nix,
-option-docs) that is a real sentence, not blank, a placeholder or the option's own name. docs/records/ is dated and out
-of scope. Seeded cases: wrong counts and a missing README row must be caught, and the probe's undescribed and
-filler-described leaves, top level and in a submodule, must be reported."""
+entries in flake-modules/hosts.nix, and the README host table has one row per entry. docs/records/ is dated and out
+of scope. Seeded cases: wrong counts and a missing README row must be caught. Option descriptions are
+flake-modules/option-docs-check.nix's."""
 import pathlib
 import re
 
-import gate_probe
 from gate_probe import check, finish
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORDS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
 # "one host" is a scope ("one host at a time"), not a fleet size
 COUNT = re.compile(r"(?<![\w-])(" + "|".join(WORDS) + r"|[2-9]|1[0-9])[- ]hosts?\b(?!-)", re.IGNORECASE)
-PLACEHOLDERS = {"todo", "fixme", "tbd", "xxx", "description", "none", "n/a"}
 
 
 def number(token):
@@ -29,23 +25,6 @@ def wrong_counts(text, n):
 def readme_hosts(text):
     # | `lenovo-21CB001PMX` (`lenovo`) | … : the flake attribute where the row gives one, else the name
     return {m.group(2) or m.group(1) for m in re.finditer(r"^\| `([A-Za-z0-9-]+)`(?: \(`([a-z0-9-]+)`\))? \|", text, re.M)}
-
-
-def poor(leaf):
-    """Why a leaf's description is no description: missing, blank, a placeholder, its own name, or under 3 words."""
-    d = (leaf["description"] or "").strip()
-    own = leaf["name"].rsplit(".", 1)[-1]
-    if not d:
-        return "none" if leaf["description"] is None else "blank"
-    if d.strip(".:").lower() in PLACEHOLDERS | {own.lower(), leaf["name"].lower()}:
-        return f"placeholder {d!r}"
-    if len(d.split()) < 3 or len(d) < 15:
-        return f"too short {d!r}"
-    return None
-
-
-def poor_leaves(leaves):
-    return {leaf["name"]: why for leaf in leaves if (why := poor(leaf))}
 
 
 table = (ROOT / "flake-modules/hosts.nix").read_text()
@@ -69,17 +48,5 @@ check(readme_hosts(seeded) == {"lenovo", "acer-swift"}, "seeded: README rows are
 rows = readme_hosts((ROOT / "README.md").read_text())
 check(rows == hosts, f"the README host table has one row per hosts.nix entry (missing {sorted(hosts - rows)}, "
       f"extra {sorted(rows - hosts)})")
-
-P = gate_probe.section("option-docs")
-seeded = poor_leaves(P["seeded"])
-check({k: v.split()[0] for k, v in seeded.items()} == {
-    "sam.seededUndescribed": "none", "sam.seededEmpty": "blank", "sam.seededTodo": "placeholder",
-    "sam.seededOwnName": "placeholder", "homelab.seededDescribed.port": "none"},
-      f"seeded: a missing, blank, TODO and own-name description, top level and in a submodule, are reported, a hidden option is not ({seeded})")
-leaves = {leaf["name"]: leaf for ls in P["hosts"].values() for leaf in ls}
-missing = poor_leaves(leaves.values())
-check(len(leaves) > 100 and not missing,
-      f"every one of {len(leaves)} sam.*/homelab.* option leaves has a real description "
-      f"({ {m: [why, leaves[m]['files']] for m, why in sorted(missing.items())} })")
 
 finish()

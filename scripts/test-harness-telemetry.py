@@ -1,12 +1,12 @@
 """sam.claude.telemetry on lenovo (nativeOtel): Claude exports to the local relay, which adds the token, with session and
 repository attributes, no content, and the HARNESS_ copies its emit-work-ref.sh hook reads; the hook runs on Stop after
-check-git-state.sh and on SessionStart only while the skills pin carries it. Off, none of it. Both skills sources are
-evaluated, whichever the pin is: the pinned one and a copy with the hook added, or removed (--override-input)."""
+check-git-state.sh and on SessionStart only while the skills pin carries it. Off, none of it. Its argument is the JSON
+flake-modules/claude-hooks-check.nix writes: lenovo's settings from the pin and from a copy without the hooks."""
+import json
 import pathlib
-import tempfile
+import sys
 
-import gate_probe
-from gate_probe import check, finish, flipped
+from gate_probe import check, finish
 
 HOOK = "emit-work-ref.sh"
 SKILL_HOOK = "emit-skill-use.sh"
@@ -43,7 +43,7 @@ def with_hook(P, src):
     check(hook.get("timeout") == 5 and all(f"-{t}-" in path for t in ("jq", "coreutils", "curl", "git")),
           f"on: one SessionStart entry runs {HOOK} with jq, coreutils, curl and git on PATH, timeout 5 ({starts})")
     rest = lambda s: {k: [e for e in v if not any(h["command"].endswith(HOOK) for h in e["hooks"])] for k, v in s["hooks"].items()}
-    check(rest(on)["SessionStart"] == off["hooks"]["SessionStart"], "on: the other SessionStart entries are unchanged")
+    check(rest(on).get("SessionStart", []) == off["hooks"].get("SessionStart", []), "on: the other SessionStart entries are unchanged")
     check(not any(c.endswith((HOOK, SKILL_HOOK)) for c in commands(off)), f"off: no {HOOK} or {SKILL_HOOK} even with the pin carrying them")
     skill = {k: [e for e in on["hooks"].get(k, []) if any(h["command"].endswith(SKILL_HOOK) for h in e["hooks"])] for k in on["hooks"]}
     where = {k: [(e.get("matcher"), len(e["hooks"]), e["hooks"][0].get("timeout")) for e in v] for k, v in skill.items() if v}
@@ -58,16 +58,15 @@ def without_hook(P):
 
 
 def main():
-    P = gate_probe.section("harness-telemetry")
+    with open(sys.argv[1]) as f:
+        P = json.load(f)
     skills = P["skills"]
     has = all(pathlib.Path(skills, "hooks", h).exists() for h in (HOOK, SKILL_HOOK))
-    print(f"pinned skills {skills} {'carries' if has else 'lacks'} {HOOK} and {SKILL_HOOK}")
+    check(has, f"the pinned skills {skills} carries {HOOK} and {SKILL_HOOK}")
     env_checks(P)
-    with tempfile.TemporaryDirectory() as tmp:
-        F = flipped(skills, tmp, has, (HOOK, SKILL_HOOK), "harness-telemetry-probe.nix", missing_ok=True)
-        src = next(c.split(" ")[-1].rsplit("/hooks/", 1)[0] for c in commands(F["off"]) if "/hooks/check-git-state.sh" in c)
-    with_hook(*((P, skills) if has else (F, src)))
-    without_hook(F if has else P)
+    if has:
+        with_hook(P, skills)
+    without_hook(P["lacking"])
     finish()
 
 
