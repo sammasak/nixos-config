@@ -80,6 +80,14 @@ degraded, looping, off that generation or with a shadowed user unit. deploy-rs r
 `flake-modules/hosts.nix`; asus 600 s, since an arm switch or rollback re-hashes a ~20 GB model in `paddock-verify`). A failed check rolls nothing back, and a host degraded for an unrelated, pre-existing reason
 fails every deploy: read `systemctl --failed` on the target.
 
+Every user of lenovo's `system-nixwork.slice` (6G) other than nix-daemon's own builds takes the deploy lane first:
+`scripts/nixwork_run.py`, and so every `just deploy` and `just dry-activate` evaluation, holds an exclusive flock on
+`/run/deploy/lane.lock` (`hosts/lenovo-21CB001PMX/configuration.nix`, root 0644: a flock needs only a read-only
+descriptor, so lukas and root both take it) for as long as its unit runs, waits up to an hour for it, and says so
+(`nixwork: waiting for the deploy lane (pid …)`). Two evaluations never share the slice's 6G (#1594: a deploy
+OOM-killed at 4.4G beside a reviewer's evaluation). Without the file (a host that does not declare it) it runs
+unlocked and says so. nix-daemon's builds in the slice do not take it.
+
 A deploy of a HOST already being deployed is refused at once (`result=locked`, naming the holder); one of another host
 waits while one runs deploy-rs (a Pi's build on a cache miss included), up to `DEPLOY_LOCK_WAIT` s
 (default 1800; `result=waited`, or `result=lock-timeout`).
