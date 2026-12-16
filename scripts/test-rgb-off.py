@@ -50,8 +50,7 @@ for sel, _, _ in groups:
 
 # a stub openrgb as OpenRGB 1.0's CLI behaves: the first -d matching no device aborts the run before it sets anything
 # (exit(-1), 255); a mode a device lacks prints an error and the run goes on (exit 0); STUB_CRASH another failure
-STUB = r'''#!/usr/bin/env python3
-import os, sys
+STUB = r'''import os, sys
 present = [n for n in os.environ["STUB_DEVICES"].split("|") if n]
 bad = os.environ.get("STUB_NO_MODE", "")
 with open(os.environ["STUB_CALLS"], "a") as f:
@@ -74,7 +73,7 @@ if os.environ.get("STUB_CRASH"):
 def run(present, no_mode="", crash="", argv=None):
     with tempfile.TemporaryDirectory() as tmp:
         stub = pathlib.Path(tmp, "openrgb")
-        stub.write_text(STUB)
+        stub.write_text(f"#!{sys.executable}\n" + STUB)
         stub.chmod(0o755)
         calls = pathlib.Path(tmp, "calls")
         calls.touch()
