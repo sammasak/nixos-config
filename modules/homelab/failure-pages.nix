@@ -35,7 +35,6 @@
       secrets."ntfy/publish_token".sopsFile = ../../secrets/homelab/ntfy.yaml;
       templates."ntfy-publish.header" = {
         content = "Authorization: Bearer ${config.sops.placeholder."ntfy/publish_token"}\n";
-        owner = config.sam.profile.username;
         mode = "0400";
       };
     };
