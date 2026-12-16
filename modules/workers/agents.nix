@@ -134,6 +134,13 @@ let
       '';
       start = pkgs.writeShellScript "agent-start" ''
         ${spec}
+        ${pkgs.curl}/bin/curl -sS -m 5 -o /dev/null --retry 30 --retry-delay 3 --retry-all-errors --retry-max-time 90 \
+          http://${devEnvironment.hostAddress}:${toString dev.egress.github.port}/ || {
+          echo "agent: ${devEnvironment.hostAddress} did not answer within 90 s: its veth address comes up after the guest's boot" >&2
+          exit 1
+        }
+        ${prepare} || exit 1
+        cd ${work} || exit 1
         exec < "${creds}/prompt.md"
         [[ -s ${creds}/check ]] || exec ${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions
         set -o pipefail
@@ -196,7 +203,6 @@ let
           StandardOutput = "journal+console";
           StandardError = "journal+console";
           TimeoutStopSec = "10min";
-          ExecStartPre = "${prepare}";
           ExecStart = "${start}";
           ExecStopPost = [
             "+${stop}"

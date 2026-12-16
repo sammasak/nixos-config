@@ -187,7 +187,12 @@ in {
         listen = g.systemd.sockets.github-egress.listenStreams or [ ];
         exec = g.systemd.services.github-egress.serviceConfig.ExecStart or "";
       };
-      probe = if n == "agent1" then builtins.readFile (builtins.head (lib.toList g.systemd.services.agent.serviceConfig.ExecStartPre)) else "";
+      probe = let m = builtins.match ".*(/nix/store/[a-z0-9]{32}-agent-prepare).*" (builtins.readFile g.systemd.services.agent.serviceConfig.ExecStart); in
+        if n == "agent1" && m != null then builtins.readFile (builtins.head m) else "";
+      bootBlocking = builtins.attrNames (lib.filterAttrs (_: s:
+        (lib.elem "multi-user.target" s.wantedBy || lib.elem "default.target" s.wantedBy)
+        && (lib.elem (s.serviceConfig.Type or "simple") [ "oneshot" "notify" "forking" ] || s.preStart != "" || s.serviceConfig ? ExecStartPre)
+        && lib.hasInfix acer.containers.${n}.hostAddress (s.script + s.preStart)) g.systemd.services);
     });
   substituters = acer.nix.settings.substituters;
   agent1 = let c = acer.containers.agent1; u = acer.systemd.services."container@agent1"; in {
@@ -204,6 +209,9 @@ in {
       group = c.config.users.users.${s.User}.group;
       stop = if post == [ ] then "" else builtins.readFile (lib.removePrefix "+" (builtins.head post));
       start = builtins.readFile s.ExecStart;
+      pre = s.ExecStartPre or null;
+      type = s.Type or "simple";
+      hostAddress = c.hostAddress;
       bins = {
         git = "${pkgs.git}/bin/git";
         timeout = "${pkgs.coreutils}/bin/timeout";
@@ -377,6 +385,11 @@ def check_agent_stop(u):
     check(u.get("ImportCredential") == ["spec.env", "prompt.md", "check"] and u.get("condition") == "spec.env",
           f"acer's agent unit imports spec.env, prompt.md and check as credentials and runs only with spec.env ({u.get('ImportCredential')}, {u.get('condition')})")
     start = u.get("start", "")
+    check(u.get("pre") is None and u.get("type") == "simple",
+          f"acer's agent unit runs nothing before its start forks (no ExecStartPre, Type simple), so the guest's boot and nspawn's READY never wait on the host's veth address, which nixos-containers adds in ExecStartPost ({u.get('pre')}, {u.get('type')})")
+    wait, prep = start.find(f"http://{u.get('hostAddress')}:"), start.find("-agent-prepare")
+    check(-1 < wait < prep < start.find('exec < "'),
+          f"acer's agent-start waits for its host address before agent-prepare's lane probe and clone, and only then reads the prompt (wait at {wait}, prepare at {prep})")
     load = start.find('. "${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}/spec.env"')
     check(-1 < start.find("set -a") < load < start.find("$MODEL"),
           f"acer's agent-start exports spec.env from its credentials before it reads MODEL (set -a at {start.find('set -a')}, load at {load}, first $MODEL at {start.find('$MODEL')})")
@@ -564,6 +577,9 @@ def check_guest_ip(guests, hosts):
     """The guests call their egress on their veth's host address; the only proxyd left is gh's unix-socket shim."""
     dev, pi, agent = (guests.get(n, {}) for n in ("dev1", "pi1", "agent1"))
     d, p, a = (hosts.get(n, "") for n in ("dev1", "pi1", "agent1"))
+    blocking = {n: guests.get(n, {}).get("bootBlocking") for n in ("dev1", "pi1", "agent1")}
+    check(all(v == [] for v in blocking.values()),
+          f"no guest unit in the boot transaction (wanted by multi-user or default, and oneshot, notify, forking or with a pre-start) names its veth host address, which comes up only after the guest's boot ({blocking})")
     check(d and dev.get("anthropic") == f"http://{d}:4100" and agent.get("anthropic") == f"http://{a}:4100" and pi.get("anthropic") is None,
           f"a claude guest's ANTHROPIC_BASE_URL is its veth host address, port 4100; a pi guest has none ({dev.get('anthropic')}, {agent.get('anthropic')}, {pi.get('anthropic')})")
     check(p and pi.get("gateway") == f"http://{p}:4110", f"pi1's gateway is http://{p}:4110 ({pi.get('gateway')})")
