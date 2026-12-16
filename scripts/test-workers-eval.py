@@ -743,6 +743,40 @@ def check_guard(acer, err):
         check(False, f"nft --check accepts the ruleset (nft {nft}, unshare {unshare}, ruleset {len(ruleset)} chars)")
 
 
+HOST_GUARD = r"""
+let
+  flake = builtins.getFlake (toString %(root)s);
+in builtins.mapAttrs (_: h: let c = h.config; dev = c.services.devEnvironments; in {
+  guard = c.systemd.services.dev-environments-firewall.script or null;
+  ports = map (n: dev.egress.${n}.port) dev.hostEgress;
+  inherit (dev) uid;
+}) { inherit (flake.nixosConfigurations) lenovo acer-swift; }
+"""
+
+
+def check_host_guard():
+    out = run_eval(HOST_GUARD % {"root": json.dumps(ROOT)})
+    hosts = json.loads(out.stdout) if out.returncode == 0 else {}
+    check(set(hosts) == {"lenovo", "acer-swift"}, f"lenovo's and acer's host guards evaluate ({out.stderr.strip()[-300:]})")
+    nft, unshare = shutil.which("nft"), shutil.which("unshare")
+    for name, h in sorted(hosts.items()):
+        ruleset = (h.get("guard") or "").partition("<<'EOF'\n")[2].partition("\nEOF")[0]
+        rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
+        start = rules.index("chain output {") + 2 if "chain output {" in rules else 0
+        output = rules[start:rules.index("}", start)] if start else []
+        ports = sorted(set(h.get("ports", [])))
+        want = [f"ip daddr 127.0.0.1 tcp dport {{ {', '.join(map(str, ports))} }} meta skuid != {h.get('uid')} reject"] if ports else []
+        check(output == want and (rules[start - 1:start] == ["type filter hook output priority filter; policy accept;"] if ports else True),
+              f"{name}'s guard rejects connections to its hostEgress listeners on 127.0.0.1 ({ports}) from any uid but its user's "
+              f"({h.get('uid')}), so another local process cannot spend the proxy's tokens; no output chain without hostEgress ({output})")
+        if ports:
+            with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
+                f.write(ruleset)
+                f.flush()
+                res = subprocess.run([unshare, "-rn", nft, "-c", "-f", f.name], capture_output=True, text=True)
+            check(res.returncode == 0, f"nft --check accepts {name}'s guard with its output chain ({res.stderr.strip()[-300:]})")
+
+
 def main():
     require_tools()
     out = run_eval(GITHUB % {"root": json.dumps(ROOT)})
@@ -767,6 +801,7 @@ def main():
           f"no GitHub site for an instance without repos ({sorted(sites)})")
     check_github_proxy(gh)
     check_push_filter()
+    check_host_guard()
     check_token_routes()
     check(got.get("config", "").startswith("/nix/store/") and "/run/secrets" not in caddy,
           f"the proxy's Caddyfile ({got.get('config')}) names no path under /run/secrets")

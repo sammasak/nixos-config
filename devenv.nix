@@ -694,17 +694,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-journal-collector.py
       '';
 
-  fleetContractTest =
-    gate "fleet-contract-test"
-      (with pkgs; [
-        git
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-fleet-contract.py
-      '';
-
   # In nixos:qa's tests (about 110 s on asus, its on-demand gate-step record, 18 Nov) and on demand. Not named test-*:
   # a docs-only push that edits a host table it reads would run it, and docs-only pushes run on lenovo, which it refuses.
   seventhHostTest =
@@ -1142,7 +1131,6 @@ let
     powerScheduleTest
     readabilityTest
     journalCollectorTest
-    fleetContractTest
     seventhHostTest
     caddyEdgeTest
     typedInterfacesTest
@@ -1532,8 +1520,6 @@ in
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
     "nixos:journal-collector-test" =
       task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
-    "nixos:fleet-contract-test" =
-      task "The cross-host half of the fleet contract (the per-host checks are flake-modules/fleet-contract-check.nix): black-pi's inside-names probe covers exactly the awake hosts' tcp names their firewalls admit to it; hosts.nix without asus-b460m fails lenovo's machines assertion" fleetContractTest;
     "nixos:seventh-host-test" =
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =

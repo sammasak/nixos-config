@@ -422,9 +422,9 @@ in
         '';
     };
 
-    # sops-nix decrypts to /run/secrets/claude_oauth_token (modules/core/sops.nix).
-    # Literal path on purpose: this is an HM module, so config.sops.secrets — a
-    # NixOS option — is not in scope. ~/.env is a local dev override only.
+    # With hostEgress anthropic the token stays in the host's proxy (proxyEnv, a placeholder here); without it fish
+    # reads /run/secrets/claude_oauth_token by its literal path, as config.sops.secrets is a NixOS option out of an
+    # HM module's scope. ~/.env is a local dev override only.
     sessionVariables = proxyEnv;
   };
 
