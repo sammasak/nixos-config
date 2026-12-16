@@ -1,14 +1,13 @@
 """sam.claude.bulkReader registers the skills input's shunt hooks only when on and only when the pin carries them: off,
 the settings carry no shunt hook and no SHUNT_ variable; on, a Read entry and the Bash hook after the existing ones,
 which stay in order; on with a pin lacking the files, nothing. A developer environment's guest gets it from a guest
-module its host declares, beside its own no-verify-guard. Both skills sources are evaluated, whichever the pin is:
-the pinned one (scripts/gate-probe.nix) and a copy of it with the two hooks added, or removed (--override-input)."""
+module its host declares, beside its own no-verify-guard. Its argument is the JSON flake-modules/claude-hooks-check.nix
+writes: lenovo's settings from the pin and from a copy without the hooks, or acer's two guests'."""
 import json
 import pathlib
-import tempfile
+import sys
 
-import gate_probe
-from gate_probe import check, finish, flipped
+from gate_probe import check, finish
 
 HOOKS = ("shunt-check-read.sh", "shunt-check-bash-read.sh", "shunt-spill-output.sh")
 
@@ -57,6 +56,8 @@ def with_hooks(P, src):
           and {k: v for k, v in on["env"].items() if not k.startswith("SHUNT_")} == off["env"],
           f"on: minTokens and model reach settings.env as SHUNT_ variables, nothing else changes ({shunt_env(on)})")
 
+
+def guests(P):
     g_on, g_off = P["guestOn"], P["guestOff"]
     check(not any("shunt-" in c for c in commands(g_off["hooks"]["PreToolUse"])) and not shunt_env(g_off),
           "guest without the guest module: no shunt hook (the host's value is not inherited)")
@@ -75,21 +76,21 @@ def with_hooks(P, src):
 
 
 def without_hooks(P):
-    for case in ("on", "guestOn"):
-        check(P[case]["hooks"] == P["off" if case == "on" else "guestOff"]["hooks"] and not shunt_env(P[case]),
-              f"{case} with a pin lacking the hooks: the settings are the off ones")
+    check(P["on"]["hooks"] == P["off"]["hooks"] and not shunt_env(P["on"]),
+          "on with a pin lacking the hooks: the settings are the off ones")
 
 
 def main():
-    P = gate_probe.section("bulk-reader")
+    with open(sys.argv[1]) as f:
+        P = json.load(f)
     skills = P["skills"]
     has = all(pathlib.Path(skills, "hooks", h).exists() for h in HOOKS)
-    print(f"pinned skills {skills} {'carries' if has else 'lacks'} the shunt hooks")
-    with tempfile.TemporaryDirectory() as tmp:
-        F = flipped(skills, tmp, has, HOOKS, "bulk-reader-probe.nix")
-        src = next((c.split(" ")[-1].rsplit("/hooks/", 1)[0] for c in commands(F["off"]["hooks"]["PreToolUse"])), "")
-    with_hooks(*((P, skills) if has else (F, src)))
-    without_hooks(F if has else P)
+    check(has, f"the pinned skills {skills} carries the shunt hooks")
+    if has and "on" in P:
+        with_hooks(P, skills)
+        without_hooks(P["lacking"])
+    if has and "guestOn" in P:
+        guests(P)
     finish()
 
 

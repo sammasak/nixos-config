@@ -45,7 +45,6 @@ let
 in {
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   binds = builtins.mapAttrs (_: w: builtins.attrNames w.bindMounts) c.containers;
-  egress = builtins.mapAttrs (_: w: w.bindMounts."/run/egress".hostPath or null) c.containers;
   locks = builtins.mapAttrs (_: w: [ (w.bindMounts."/run/work-locks".hostPath or null) (w.bindMounts."/run/work-locks".isReadOnly or null) ]) c.containers;
   links = builtins.mapAttrs (_: w: builtins.filter (r: builtins.match ".*id_ed25519.*" r != null) w.config.systemd.tmpfiles.rules) c.containers;
   inherit config;
@@ -100,9 +99,14 @@ GITHUB_CASES += [(m, p, 502) for m, p in ISSUE_WRITES]
 GITHUB_SIGNED = {"/o/r.s/info/refs": True, "/x/pub/info/refs": False, "/x/pub.git/git-upload-pack": False}
 
 
+GUEST_CHECK = re.compile(r"\s*@not-the-guest not remote_ip \S+\n\s*handle @not-the-guest \{\n\s*respond 403\n\s*\}(?=\n)")
+
+
 def sites_of(caddyfile):
-    """Each unix-socket site by its bind line, cut before the next site (the guest's veth twin, http://:<port>)."""
-    return {b.split("\n", 2)[1].strip(): b.split("\nhttp://:")[0] for b in caddyfile.split("http:// {")[1:]}
+    """Each site by its log name, from its bind line to the next site, without the guest-source check that
+    check_twin_order covers."""
+    blocks = re.split(r"^http://\S* \{$", caddyfile, flags=re.M)[1:]
+    return {m.group(1): GUEST_CHECK.sub("", b) for b in blocks if (m := re.search(r"^\s*log (\S+)$", b, re.M))}
 
 
 def site_wrong(site, upstream, cases, to="http://127.0.0.1:1"):
@@ -163,11 +167,13 @@ in {
   listeners = builtins.mapAttrs (_: l: { inherit (l) host port; }) acer.sam.fleet.listeners;
   filter = {
     inherit (sc) User PrivateNetwork RestrictAddressFamilies ReadWritePaths;
+    push = builtins.elemAt split 2;
     slots = builtins.fromJSON (builtins.readFile (builtins.elemAt split 3));
     textfile = flake.inputs.nixpkgs.lib.last split;
     exporter = acer.services.prometheus.exporters.node.extraFlags;
   };
   egressUser = acer.systemd.services.dev-env-egress.serviceConfig.User;
+  egressRuntime = let e = acer.systemd.services.dev-env-egress.serviceConfig; in [ (e.RuntimeDirectory or null) (e.RuntimeDirectoryPreserve or null) ];
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) acer.assertions);
   guard = acer.systemd.services.dev-environments-firewall.script;
   egressListeners = acer.services.devEnvironments.egressListeners;
@@ -235,11 +241,11 @@ def caddy_wrong(caddyfile):
             blocks.append([])
         blocks[-1].append(s)
         depth += s.count("{") - s.count("}")
-    veth = re.compile(r"bind 10\.233\.[0-9]{1,3}\.1")
+    veth, push = re.compile(r"bind 10\.233\.[0-9]{1,3}\.1"), "bind unix//run/dev-env-egress-push/push.sock"
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
-             and not (b[0] == "http:// {" and "".join(b[1:2]).startswith("bind unix/"))
+             and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
              and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))]
-    wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and not re.fullmatch(r"bind unix/\S+", s) and not veth.fullmatch(s)]
+    wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s != push and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
 
 
@@ -261,17 +267,21 @@ def check_push_filter():
           f"acer's filter counts its pushes in a textfile of its own directory, which node-exporter reads ({ {k: f.get(k) for k in ('textfile', 'ReadWritePaths')} })")
     sites = sites_of(acer.get("caddy", ""))
     for n in slots:
-        site = sites.get(f"bind unix//run/dev-env-egress/{n}/github.sock", "")
+        site = sites.get(f"github-{n}", "")
         check(f"header_up X-Pool-Slot {n}\n" in site and site.find("handle @receive {") < site.find("handle @git {")
               and -1 < site.find("handle @pulls {") < site.find("handle @read {")
               and -1 < site.find("handle @pullEdit {") < site.find("handle @read {") and "@write" not in site,
               f"{n}'s site sends receive-pack and pull request creation and edit to the filter as {n}, ahead of its git and read routes, and has no direct write route")
         filtered_slot(f"acer's {n}", site, r"https://(api\.)?github\.com")
-    push_site("acer", sites.get("bind unix//run/dev-env-egress/.push.sock", ""), r"https://(api\.)?github\.com", True)
+    push_site("acer", sites.get("github-push", ""), r"https://(api\.)?github\.com", True)
+    push = "/run/dev-env-egress-push/push.sock"
+    check(f.get("push") == push and f"bind unix/{push}\n" in sites.get("github-push", "") and acer.get("egressRuntime") == ["dev-env-egress-push", None],
+          f"the filter calls back on the push site's socket in the proxy's own runtime directory dev-env-egress-push, which is not preserved ({f.get('push')}, {acer.get('egressRuntime')})")
     caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n",
-                                           "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n"]
+                                           "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n",
+                                           "http:// {\n  bind unix//run/dev-env-egress/dev1/anthropic.sock\n  log anthropic-dev1\n}\n"]
     check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in seeds),
-          f"acer's proxy Caddyfile is its global options, bare http:// sites each bound first to a unix socket, and their twins on an egress port bound to a guest veth's host address (10.233.<i>.1), no other bind; a site bound to 192.168.10.110:4190, addressed http://:4190, or an egress port on the LAN address is caught ({caddy_wrong(caddy)})")
+          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, and sites on an egress port bound to a guest veth's host address (10.233.<i>.1), no other bind; a site bound to 192.168.10.110:4190, addressed http://:4190, an egress port on the LAN address or a guest's unix socket is caught ({caddy_wrong(caddy)})")
     ls = acer.get("listeners", {})
     check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
           f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
@@ -393,6 +403,14 @@ def check_agent_stop(u):
     load = start.find('. "${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}/spec.env"')
     check(-1 < start.find("set -a") < load < start.find("$MODEL"),
           f"acer's agent-start exports spec.env from its credentials before it reads MODEL (set -a at {start.find('set -a')}, load at {load}, first $MODEL at {start.find('$MODEL')})")
+    lines = start.splitlines()
+    decide = [ln for ln in lines if "$result == failed" in ln] + [ln for ln in lines if ln.strip() == 'exit "$rc"']
+    shell = start.split("\n", 1)[0].removeprefix("#!")
+    cases = [("failed", 1, 0), ("invalid", 2, 0), ("garbage", 1, 1), ("passed", 0, 0), ("error", 70, 70)]
+    got = [subprocess.run([shell, "-c", f"result={r}; rc={c}\n" + "\n".join(decide)]).returncode if len(decide) == 2 else None
+           for r, c, _ in cases]
+    check(got == [w for _, _, w in cases],
+          f"acer's agent-start exit decision, run alone: (failed,1) (invalid,2) (garbage,1) (passed,0) (error,70) exit 0,0,1,0,70, so a non-ok task leaves container@agent1 inactive and anything else keeps its code ({got}, {decide})")
 
     rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS="2")
     check(rc == 0 and pushes(log) == [PUSH_ARGS] * 3 and timed(log) == ["100"] * 3 and [e for e in log if e[0] == "sleep"] == [["sleep", "10"]] * 2
@@ -559,7 +577,7 @@ def check_token_routes():
     host, route, upstream = "acer", "anthropic", r"https://api\.anthropic\.com"
     expected = [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]
     sites = sites_of(got.get(host, ""))
-    site = sites.get(f"bind unix//run/dev-env-egress/agent1/{route}.sock", "")
+    site = sites.get(f"{route}-agent1", "")
     GitHubRecorder.seen = []
     stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
     threading.Thread(target=stub.serve_forever, daemon=True).start()
@@ -690,11 +708,8 @@ def main():
     check(got.get("failing") == [], f"acer-swift with egress.github instances in place of its slots fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
     binds = got.get("binds", {})
     held = sorted(b for bs in binds.values() for b in bs if "credential" in b)
-    check(bool(binds.get("gh")) and not held and "/run/egress" in binds["gh"],
-          f"no instance binds a host credential, and an egress.github instance binds its egress directory ({held or binds})")
-    egress = got.get("egress", {})
-    check(egress != {} and all(path == f"/run/dev-env-egress/{n}" for n, path in egress.items()),
-          f"each instance's /run/egress is its own /run/dev-env-egress/<name> ({egress})")
+    check(bool(binds.get("gh")) and not held and not any("/run/egress" in bs for bs in binds.values()),
+          f"no instance binds a host credential or an egress directory ({held or binds})")
     locks = got.get("locks", {})
     check(set(locks) == {"gh", "gh2", "plain"} and all(v == ["/run/work-locks", True] for v in locks.values()),
           f"every guest binds the host's /run/work-locks read-only, so its flock and the host's take one inode ({locks})")
@@ -702,11 +717,11 @@ def main():
     check(set(links) == {"gh", "gh2", "plain"} and not any(links.values()), f"no guest links id_ed25519 ({links})")
     caddy = got.get("caddy", "")
     sites = sites_of(caddy)
-    gh = sites.get("bind unix//run/dev-env-egress/gh/github.sock", "")
+    gh = sites.get("github-gh", "")
     want = [r"path_regexp ^/repos/(?i:o/r\.s)(/.*)?$", r"path_regexp ^/(?i:o/r\.s)(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$",
             "@admin path_regexp (?i)^/repos/[^/]+/[^/]+/(rulesets|", "handle @admin {", "handle @odd {", "respond 403"]
     check(all(w in gh for w in want) and "x/y" not in gh, f"gh's GitHub site allows o/r.s alone, escaped and anchored, behind the admin and odd-URI denies ({[w for w in want if w not in gh]})")
-    check("bind unix//run/dev-env-egress/plain/github.sock" not in sites and "bind unix//run/dev-env-egress/gh2/github.sock" in sites,
+    check("github-plain" not in sites and "github-gh2" in sites,
           f"no GitHub site for an instance without repos ({sorted(sites)})")
     check_github_proxy(gh)
     check_push_filter()

@@ -18,7 +18,7 @@ let
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
-  pushSocket = "/run/dev-env-egress/.push.sock";
+  pushSocket = "/run/dev-env-egress-push/push.sock";
   repoRegex = repos: "(?i:${lib.concatMapStringsSep "|" lib.escapeRegex repos})";
   filterRoute =
     i:
@@ -551,6 +551,7 @@ in
         ];
       })
       (lib.mkIf (refsHeld != [ ]) {
+        services.dev-env-egress.serviceConfig.RuntimeDirectory = baseNameOf (dirOf pushSocket);
         tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
         services.exec-pool-push-filter = {
           description = "Holds the instances' git pushes to refs/heads/pool/ branches";

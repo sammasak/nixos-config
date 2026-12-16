@@ -61,7 +61,6 @@ let
 
   reservedMem = lib.foldl' (s: w: s + w.memory.reserved) 0 instances;
 
-  egressDir = "/run/dev-env-egress";
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
   egressOf = w: lib.filter (s: s.for w) egressAll;
   egressed = lib.filter (w: egressOf w != [ ]) instances;
@@ -84,11 +83,6 @@ let
     + lib.concatMapStrings (
       w:
       lib.concatMapStrings (s: ''
-        http:// {
-          bind unix/${egressDir}/${w.name}/${s.name}.sock
-          log ${s.name}-${w.name}
-          ${s.site w}
-        }
         http://:${toString s.port} {
           bind ${w.hostAddress}
           log ${s.name}-${w.name}
@@ -127,12 +121,6 @@ let
       };
       ${cfg.sharedLocks} = {
         hostPath = cfg.sharedLocks;
-        isReadOnly = true;
-      };
-    }
-    // lib.optionalAttrs (egressOf w != [ ]) {
-      "/run/egress" = {
-        hostPath = "${egressDir}/${w.name}";
         isReadOnly = true;
       };
     }
@@ -228,7 +216,7 @@ let
     };
   };
 
-  egressModule = { name, ... }: {
+  egressModule = {
     options = {
       for = mkOption {
         type = types.functionTo types.bool;
@@ -241,12 +229,6 @@ let
       port = mkOption {
         type = types.port;
         description = "The port of the instance's site on its veth host address, 10.233.<i>.1:<port>, where the guest calls it.";
-      };
-      socket = mkOption {
-        type = types.str;
-        default = "/run/egress/${name}.sock";
-        readOnly = true;
-        description = "The socket in the guest.";
       };
       secrets = mkOption {
         type = types.attrsOf (types.nullOr types.externalPath);
@@ -371,7 +353,7 @@ in
     egressSites = mkOption {
       type = types.lines;
       default = "";
-      description = "Caddy sites the proxy also serves beside the instances' sockets, with their credentials; it runs only while an instance or hostEgress has an egress service.";
+      description = "Caddy sites the proxy also serves beside the instances' listeners, with their credentials; it runs only while an instance or hostEgress has an egress service.";
     };
     hostEgress = mkOption {
       type = types.listOf types.str;
@@ -643,11 +625,6 @@ in
             ExecStart = "${pkgs.caddy}/bin/caddy run --adapter caddyfile --config ${caddyfile}";
             LoadCredential = map (x: "${x.n}:${x.path}") egressSecrets;
             ExecStartPre = lib.concatMap (s: s.prepare) egressUsed;
-            RuntimeDirectory = [
-              (baseNameOf egressDir)
-            ]
-            ++ map (w: "${baseNameOf egressDir}/${w.name}") egressed;
-            RuntimeDirectoryPreserve = true;
             InaccessiblePaths = [
               "/run/secrets.d"
               cfg.stateDir

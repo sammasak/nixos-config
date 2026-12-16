@@ -121,13 +121,21 @@ let
     gate "nixos-nvim-check"
       (with pkgs; [
         nix
-        python3
         jq
         gnugrep
         coreutils
       ])
       ''
-        p=$(python3 scripts/gate_probe.py nvim-check)
+        p=$(cat "$(nix build --impure --no-link --print-out-paths --expr '
+          let
+            host = (builtins.getFlake (toString ./.)).nixosConfigurations.lenovo;
+            hm = host.config.home-manager.users.lukas;
+          in
+          host.pkgs.writeText "nvim-check.json" (builtins.toJSON {
+            nvim = hm.programs.neovim.finalPackage;
+            init = hm.xdg.configFile."nvim/init.lua".text;
+            nix = hm.xdg.configFile."nvim/nix.lua".text;
+          })')")
         NV=$(jq -r .nvim <<<"$p")
         cfg=$(mktemp -d); trap 'rm -rf "$cfg"' EXIT
         mkdir -p "$cfg/nvim"
@@ -610,20 +618,17 @@ let
         jq
       ])
       ''
-        p=$(python3 scripts/gate_probe.py claude-settings)
+        p=$(cat "$(nix build --impure --no-link --print-out-paths --expr '
+          let
+            host = (builtins.getFlake (toString ./.)).nixosConfigurations.lenovo;
+            hm = host.config.home-manager.users.lukas;
+          in
+          host.pkgs.writeText "claude-settings.json" (builtins.toJSON {
+            home-files = hm.home-files;
+            package = hm.programs.claude-code.package;
+          })')")
         CLAUDE_BIN=$(jq -r .package <<<"$p")/bin/claude \
           python3 scripts/test-native-otel-subprocess-env.py "$(jq -r '."home-files"' <<<"$p")/.claude/settings.json"
-      '';
-
-  nativeOtelRelayTest =
-    gate "native-otel-relay-test"
-      (with pkgs; [
-        nginx
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-native-otel-relay.py "${pkgs.nginx}/bin/nginx"
       '';
 
   nativeOtelFishTest =
@@ -667,17 +672,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
       '';
 
-  hmBackupsTest =
-    gate "hm-backups-test"
-      (with pkgs; [
-        nix
-        python3
-        bash
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-hm-backups.py
-      '';
-
   scheduledGateTest =
     gate "scheduled-gate-test"
       (with pkgs; [
@@ -699,27 +693,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-daily-deploy.py
-      '';
-
-  # sam.claude.bulkReader: shunt hooks only when on and pinned, appended after the fleet's; guests via a guest module
-  bulkReaderTest =
-    gate "bulk-reader-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-bulk-reader-hooks.py
-      '';
-
-  harnessTelemetryTest =
-    gate "harness-telemetry-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-harness-telemetry.py
       '';
 
   journalCollectorTest =
@@ -767,7 +740,8 @@ let
         [ "$r" = pass ]
       '';
 
-  # acer's Alloy, run flags and fragment from the gate probe, not devenv's packages
+  # acer's Alloy, run flags and fragment from acer's config, not devenv's packages; Loki is black-pi's version from an
+  # x86 package set (acer's, the same nixpkgs)
   alloyOtlpTest =
     gate "alloy-otlp-test"
       (with pkgs; [
@@ -782,6 +756,21 @@ let
         coreutils
       ])
       ''
+        ALLOY_OTLP=$(nix build --impure --no-link --print-out-paths --expr '
+          let
+            flake = builtins.getFlake (toString ./.);
+            host = flake.nixosConfigurations.acer-swift;
+            acer = host.config;
+          in
+          host.pkgs.writeText "alloy-otlp.json" (builtins.toJSON {
+            alloy = flake.inputs.nixpkgs.lib.getExe acer.services.alloy.package;
+            inherit (acer.homelab.alloy) runFlags;
+            config = acer.homelab.alloy.files.otlp;
+            loki = toString host.pkgs.grafana-loki + "/bin/loki";
+            lokiUrl = acer.sam.fleet.listeners.loki.url;
+            inherit (acer.sam.fleet) otlpPort;
+          })')
+        export ALLOY_OTLP
         bash scripts/test-alloy-otlp-sanitizer.sh
         ${pkgs.python3}/bin/python scripts/test-alloy-otlp-log-loki.py
       '';
@@ -827,17 +816,6 @@ let
   navMetricsTest = gate "nav-metrics-test" [ pkgs.python3 ] ''
     ${pkgs.python3}/bin/python scripts/test-nav-metrics.py
   '';
-  shuntMetricsTest =
-    gate "shunt-metrics-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${lib.getExe pkgs.ruff} check --isolated --no-cache --select E4,E7,E9,F,B scripts/shunt-metrics.py scripts/test-shunt-metrics.py
-        ${lib.getExe pkgs.mypy} --strict --cache-dir=/dev/null scripts/shunt-metrics.py
-        ${pkgs.python3}/bin/python scripts/test-shunt-metrics.py
-      '';
   waitMetricsTest =
     gate "wait-metrics-test"
       (with pkgs; [
@@ -860,17 +838,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-caddy-edge.py
-      '';
-
-  # acer's ak wrapper, from the gate probe
-  authentikAkTest =
-    gate "authentik-ak-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
 
   tailscaleGroTest =
@@ -901,19 +868,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-power-roles.py
-      '';
-
-  rgbOffTest =
-    gate "rgb-off-test"
-      (with pkgs; [
-        nix
-        python3
-        bash
-        coreutils
-        gnugrep
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-rgb-off.py
       '';
 
   knownHostsTest =
@@ -969,7 +923,6 @@ let
   readabilityTest =
     gate "readability-test"
       (with pkgs; [
-        nix
         python3
       ])
       ''
@@ -1227,14 +1180,10 @@ let
   '';
   tests = [
     nvimCheck
-    nativeOtelRelayTest
     nativeOtelFishTest
     claudeSettingsTest
-    bulkReaderTest
-    harnessTelemetryTest
     llmBenchTest
     powerRolesTest
-    rgbOffTest
     knownHostsTest
     powerScheduleTest
     readabilityTest
@@ -1249,14 +1198,11 @@ let
     platformRecordsTest
     measurementTest
     scorecardTest
-    hmBackupsTest
     scheduledGateTest
     dailyDeployTest
     shippingMetricsTest
     navMetricsTest
-    shuntMetricsTest
     waitMetricsTest
-    authentikAkTest
     tailscaleGroTest
     rfBeaconsTest
     qaPushTest
@@ -1403,10 +1349,12 @@ let
         [ "$r" = pass ] || GATE_PROBE=red
         export GATE_PROBE
         if [ "$r" = pass ]; then
-          python3 scripts/gate_probe.py coverage | jq -r 'to_entries[] | "\(.key) \(.value.assertions) \(.value.checks)"' \
-            | while read -r node assertions checks; do
-              ${lib.getExe record} coverage node="$node" assertions="$assertions" system_checks="$checks"
-            done
+          # each host's assertion and system.checks counts for the Platform health dashboard, one host per nix process
+          for node in $(nix eval --json .#nixosConfigurations --apply builtins.attrNames | jq -r '.[]'); do
+            nix eval --raw ".#nixosConfigurations.$node.config" \
+              --apply 'c: toString (builtins.length c.assertions) + " " + toString (builtins.length c.system.checks) + "\n"' \
+              | { read -r assertions checks; ${lib.getExe record} coverage node="$node" assertions="$assertions" system_checks="$checks"; }
+          done
         fi
         # The flake check and the four slowest tests side by side where measured safe, each into its own log,
         # printed whole and recorded per step after all ended (#502); in this order, one after the other, elsewhere
@@ -1615,16 +1563,10 @@ in
       task "llm-bench (#493): the capacity run against the fake Paddock, quantile floors, no prompt in an aggregate" llmBenchTest;
     "nixos:power-roles-test" =
       task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
-    "nixos:rgb-off-test" =
-      task "asus's rgb-off unit: every device OpenRGB 1.0 detects there set to black in a mode it has, a missing device or a refused mode logged per device" rgbOffTest;
     "nixos:worker-permissions-test" =
       task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
       task "The developer-environment module rejects each wrong configuration at eval" workersEvalTest;
-    "nixos:bulk-reader-test" =
-      task "sam.claude.bulkReader: shunt hooks only when on and the skills pin has them, after the existing Bash hooks; guests via a guest module" bulkReaderTest;
-    "nixos:harness-telemetry-test" =
-      task "sam.claude.telemetry: Claude exports through the local relay with session and repository attributes; emit-work-ref.sh only when on and pinned" harnessTelemetryTest;
     "nixos:known-hosts-test" =
       task "Verified SSH host keys pinned fleet-wide, clients and deploy-rs fail closed, each declared sops secret encrypted to its host and present in its file" knownHostsTest;
     "nixos:systemd-calendar-test" =
@@ -1634,7 +1576,7 @@ in
     "nixos:power-schedule-test" =
       task "The fleet's night from the fleet facts: lenovo wakes each window host, each powers itself off, the quiet hosts throttle from the clock (decision tested over the edges and midnight), the seeded breaks fail" powerScheduleTest;
     "nixos:readability-test" =
-      task "Docs state the hosts.nix fleet size and README lists every host; every sam.*/homelab.* option leaf has a description (fleet.nix's owed); seeded breaks fail" readabilityTest;
+      task "Docs state the hosts.nix fleet size and README lists every host; seeded breaks fail (option descriptions: checks.x86_64-linux.option-docs)" readabilityTest;
     "nixos:qa-push-test" =
       task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
@@ -1647,8 +1589,6 @@ in
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
       task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
-    "nixos:hm-backups-test" =
-      task "Each host's cleanup-hm-backups script run on a fake home: a week-old *.backup goes, a fresh one stays, the unreadable podman store and other sessions' ~/.cache dirs are skipped, an unreadable dir elsewhere and an empty list of Home Manager's ~/.cache dirs still fail the unit" hmBackupsTest;
     "nixos:scheduled-gate-test" =
       task "The scheduled full gate on a throwaway origin, devenv stubbed: nixos:qa once per new main head, mode=scheduled, in a clean worktree at it; a red run names its first failed step and the last green head (unrecorded with no record) and lists every failed step; a run killed mid-gate records nothing; the textfile is what --list names" scheduledGateTest;
     "nixos:daily-deploy-test" =
@@ -1665,16 +1605,12 @@ in
       task "The dashboards check's exporter wait: a late exporter is waited for; none listening, no expected series or an exited exporter fails as 'exporter did not start' within its bound" waitMetricsTest;
     "nixos:nav-metrics-test" =
       task "Navigation collector on fixture transcripts: counts, misses and repeat reads by role, no prompt, command or path in the textfile, a thin role writes its sample size alone, a failed section is a series" navMetricsTest;
-    "nixos:shunt-metrics-test" =
-      task "Shunt collector on fixture hook logs: decisions by hook and result, tokens and chars seen versus returned, hook p50/p95, last-record and success timestamps; no session id, path or excerpt in the textfile; a missing log is idle, a failed run keeps its timestamps; ruff and mypy --strict; enabled on no host" shuntMetricsTest;
     "nixos:typed-interfaces-test" =
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success; prebuild builds the deploy profile on msi with the deploy lock free from the Pi's substituters, waits until the upload receiver's cache serves every output and copies nothing to the Pi, and refuses an x86 host, a Pi that does not substitute from that cache, an ungated tree, an unreachable msi, msi's poweroff within the hour, or a failed build before waiting" deployRecipesTest;
     "nixos:caddy-edge-test" =
       task "acer's Caddy edge, as caddy adapt reads it: admin off, every name routed, forward auth before grafana, otlp allowlisted, llm-gateway /v1 only" caddyEdgeTest;
-    "nixos:authentik-ak-test" =
-      task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
     "nixos:tailscale-gro-test" =
       task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:qa" = task "Every gate above, in order" qa;
