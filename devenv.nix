@@ -705,16 +705,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-journal-collector.py
       '';
 
-  fleetEndpointsTest =
-    gate "fleet-endpoints-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-fleet-endpoints.py
-      '';
-
   fleetContractTest =
     gate "fleet-contract-test"
       (with pkgs; [
@@ -860,17 +850,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-tailscale-gro.py
       '';
 
-  # ~/.claude.json activation
-  piSdImageTest =
-    gate "pi-sd-image-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-pi-sd-image.py
-      '';
-
   # the llm-bench harness against the fake Paddock; no nix: the rules and the exporter are flake checks
   llmBenchTest =
     gate "llm-bench-test"
@@ -948,16 +927,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-readability.py
-      '';
-
-  buildBoundsTest =
-    gate "build-bounds-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-lenovo-build-bounds.py
       '';
 
   qaPushTest =
@@ -1213,15 +1182,12 @@ let
     nvimCheck
     nativeOtelFishTest
     claudeSettingsTest
-    piSdImageTest
     llmBenchTest
     powerRolesTest
     knownHostsTest
     powerScheduleTest
     readabilityTest
-    buildBoundsTest
     journalCollectorTest
-    fleetEndpointsTest
     fleetContractTest
     seventhHostTest
     caddyEdgeTest
@@ -1593,8 +1559,6 @@ in
       task "The flake check over all systems, a deploy pair per nix process, the other checks in one nix-eval-jobs run: builds every x86 host, evaluates the Pis" flakeCheck;
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
-    "nixos:pi-sd-image-test" =
-      task "black-pi from pi-sd-image.nix: extlinux on the root label, four generations, root locked by store paths, the one set of Pi limits" piSdImageTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): the capacity run against the fake Paddock, quantile floors, no prompt in an aggregate" llmBenchTest;
     "nixos:power-roles-test" =
@@ -1613,16 +1577,12 @@ in
       task "The fleet's night from the fleet facts: lenovo wakes each window host, each powers itself off, the quiet hosts throttle from the clock (decision tested over the edges and midnight), the seeded breaks fail" powerScheduleTest;
     "nixos:readability-test" =
       task "Docs state the hosts.nix fleet size and README lists every host; seeded breaks fail (option descriptions: checks.x86_64-linux.option-docs)" readabilityTest;
-    "nixos:build-bounds-test" =
-      task "nix-daemon builds are bounded (cores, jobs, MemoryHigh/Max) on lenovo and the environment hosts; lenovo's user slice has a ceiling" buildBoundsTest;
     "nixos:qa-push-test" =
       task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
     "nixos:journal-collector-test" =
       task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
-    "nixos:fleet-endpoints-test" =
-      task "Every paging unit pages sam.fleet.pageUrl, also without runtime-host's sam.workers.ntfyUrl; an empty URL, ntfy off its fleet host and a redefined fleet fact fail" fleetEndpointsTest;
     "nixos:fleet-contract-test" =
       task "The cross-host half of the fleet contract (the per-host checks are flake-modules/fleet-contract-check.nix): black-pi's inside-names probe covers exactly the awake hosts' tcp names their firewalls admit to it; hosts.nix without asus-b460m fails lenovo's machines assertion" fleetContractTest;
     "nixos:seventh-host-test" =

@@ -1,1 +1,0 @@
-pkgs/flake-check/flake_check.py	python	157	#1514	step 19 slice 5 deletes pkgs/scheduled-gate (its 250-line predecessor); retire the line when step 21 moves the gate to nix flake check
