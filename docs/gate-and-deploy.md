@@ -15,7 +15,7 @@ compile against CUDA off its own node is deferred to that node's gate and listed
 The shims in `.githooks/` (core.hooksPath) run prek on the checkout's `.pre-commit-config.yaml`, which entering the
 devenv generates (`.envrc` does it on cd); without one, the main checkout's.
 
-- pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-glue-ratchet, lint-shell,
+- pre-commit: comment-ban, lint-pointers, statix (the tree, `statix.toml`), deadnix (the staged `.nix` files), lint-glue-ratchet, lint-shell,
   deploy-rs-pins.
 - commit-msg: subject at most 72 characters; a body needs a `Why:` line.
 - pre-push: the no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed

@@ -29,6 +29,24 @@ successful start.
     running state, one added by a switch, one not declared by this module.
   - The ruleset names no instance, so adding one changes nothing to reload: its veth is guarded before its container
     starts.
+- **Egress listeners (#1514 step 10).** Each egressed instance's Caddy sites also listen on its veth's host address,
+  `10.233.<i>.1:<port>` (one port per service: 4100 anthropic, 4102 github, 4108 lane, 4110 gateway), beside their
+  unix sockets until the guests move to them. The input chain holds them:
+  - first, before the `iifname != "ve-*" accept`: `ip daddr 10.233.0.0/16 tcp dport { <the services' ports> }
+    iifname != "ve-*" drop`, so no host process (over `lo`) and no LAN host routing 10.233/16 reaches a listener;
+  - per instance, before `ct state new drop`: `iifname "ve-<w>" ip daddr 10.233.<i>.1 tcp dport { <w>'s ports }
+    accept`, rendered from the instance declarations (`services.devEnvironments.egressListeners`). Linux's weak host
+    model would accept a packet for any local address on any interface, so the veth a packet enters on is the
+    guest's identity: pi1 cannot reach dev1's 4100 and have it signed with dev1's site.
+  - These rules name instances, so adding or removing an egressed instance reloads the table (the "names no
+    instance" point above holds for the rest).
+  - The host binds the addresses before their veths exist: `net.ipv4.ip_nonlocal_bind = 1` on hosts with an
+    egressed instance (host-wide; any service may then bind an absent address), so Caddy starts once, independent of
+    the guests' order. nixos-fw opens the four ports on `ve-+` (`sam.fleet.public`); this table narrows them per
+    guest. Each IP site's first route answers 403 to any source but its guest's `10.233.<i>.2` (a
+    `handle` ahead of the site's own, so the github sites' catch-all `handle` cannot answer first; checked on the
+    adapted Caddyfile by `scripts/test-workers-eval.py`), defence in depth: the listener, not the source address, picks
+    the credential.
 - **The unit exists only where there is something to guard:** `blockedNetworks` set and at least one running
   instance.
 - **nftables setting refused.** `networking.nftables.flushRuleset` is refused by an assertion: its flush would drop the

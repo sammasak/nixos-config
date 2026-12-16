@@ -60,13 +60,20 @@ let
   ratchetInputs = with pkgs; [
     python3
     git
-    statix
-    deadnix
     nix
   ];
-  nixRatchet = gate "nixos-lint-nix-ratchet" ratchetInputs ''
-    python3 scripts/lint_ratchet.py nix "$@"
-  '';
+  nixLint =
+    gate "nixos-lint-nix"
+      (with pkgs; [
+        git
+        statix
+        deadnix
+        findutils
+      ])
+      ''
+        statix check
+        git ls-files -z '*.nix' | xargs -0 deadnix --fail
+      '';
   glueRatchet = gate "nixos-lint-glue-ratchet" ratchetInputs ''
     python3 scripts/lint_ratchet.py glue "$@"
   '';
@@ -1046,7 +1053,7 @@ let
   lints = [
     lintComments
     lintPointers
-    nixRatchet
+    nixLint
     glueRatchet
     lintRatchetTest
     lintShell
@@ -1629,12 +1636,12 @@ in
       task "The comment ban (platform:comment-ban): no tracked file over its comment-ban-baseline.json entry, no entry or the total above the merge base with origin/main" lintComments;
     "nixos:lint-pointers" =
       task "Path pointers in .nix files, docs and .sh and .py comments that resolve to no tracked file" lintPointers;
-    "nixos:lint-nix-ratchet" =
-      task "statix and deadnix findings of each changed .nix file held to its text at the merge base with origin/main; the repo's totals" nixRatchet;
+    "nixos:lint-nix" =
+      task "statix check over the tree (statix.toml's ignores) and deadnix --fail over every tracked .nix file" nixLint;
     "nixos:lint-glue-ratchet" =
       task "Python statements, shell commands, writeShellScript, writeShellApplication and inline-shell Exec lines of each changed file held to the merge base with origin/main; the repo's totals" glueRatchet;
     "nixos:lint-ratchet-test" =
-      task "lint_ratchet.py nix and glue: the statix, deadnix and glue ratchets in a scratch repo" lintRatchetTest;
+      task "lint_ratchet.py glue: the glue ratchet in a scratch repo" lintRatchetTest;
     "nixos:lint-shell" = task "shellcheck scripts/*.sh" lintShell;
     "nixos:deploy-rs-pins" =
       task "deploy-rs's rev agrees in devenv.yaml, devenv.lock and flake.lock (seeded: each drift fails with both revs)" deployRsPins;
@@ -1748,12 +1755,15 @@ in
       excludes = [ "^flake-modules/hosts\\.nix$" ];
     };
     nixos-lint-pointers = hook "Path pointers" "pre-commit" lintPointers;
-    nixos-lint-nix-ratchet = hook "statix and deadnix ratchet" "pre-commit" nixRatchet // {
-      entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe nixRatchet}";
-      files = ''\.nix$'';
-      pass_filenames = true;
-      require_serial = true;
-      always_run = false;
+    statix = {
+      enable = true;
+      package = pkgs.statix;
+      stages = [ "pre-commit" ];
+    };
+    deadnix = {
+      enable = true;
+      package = pkgs.deadnix;
+      stages = [ "pre-commit" ];
     };
     nixos-lint-glue-ratchet = hook "glue ratchet" "pre-commit" glueRatchet // {
       entry = "env LINT_RATCHET_STAGED=1 ${lib.getExe glueRatchet}";

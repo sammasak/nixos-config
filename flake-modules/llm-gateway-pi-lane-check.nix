@@ -86,30 +86,35 @@ let
   };
 in
 {
-  x86Checks.llm-gateway-pi-lane =
-    _:
-    assert lib.assertMsg
-      (
-        !host.options.homelab.llmGateway.piLane.enable.default
-        && !lib.hasInfix "pi-lane" deployed
-        &&
-          acer.systemd.services.llm-gateway.serviceConfig.ExecStart
-          == execStart (deployed + lib.optionalString acer.homelab.llmGateway.piLane.enable fragment)
-      )
-      "llm-gateway-pi-lane: homelab.llmGateway.piLane.enable is not off by default, llm-gateway.toml names pi-lane, or acer's gateway config is not llm-gateway.toml's plus the fragment exactly when acer sets it";
-    assert lib.assertMsg
-      (
-        on.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart (deployed + fragment)
-        && lib.all (a: a.assertion) on.assertions
-      )
-      "llm-gateway-pi-lane: with piLane on, acer's gateway config is not its config with llm-gateway-pi-lane.toml appended, or an assertion fails";
-    assert lib.assertMsg (failing projects.pi-lane == [ ])
-      "llm-gateway-pi-lane: the deployed [projects.pi-lane] fails: ${toString (failing projects.pi-lane)}";
-    assert lib.all (
-      n:
-      lib.assertMsg (
-        failing seeds.${n} != [ ]
-      ) "llm-gateway-pi-lane: seed ${n} (${builtins.toJSON seeds.${n}}) passes"
-    ) (lib.attrNames seeds);
-    pkgs.writeText "llm-gateway-pi-lane" (builtins.toJSON (lib.mapAttrs (_: failing) seeds));
+  perSystem =
+    { system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        llm-gateway-pi-lane =
+          assert lib.assertMsg
+            (
+              !host.options.homelab.llmGateway.piLane.enable.default
+              && !lib.hasInfix "pi-lane" deployed
+              &&
+                acer.systemd.services.llm-gateway.serviceConfig.ExecStart
+                == execStart (deployed + lib.optionalString acer.homelab.llmGateway.piLane.enable fragment)
+            )
+            "llm-gateway-pi-lane: homelab.llmGateway.piLane.enable is not off by default, llm-gateway.toml names pi-lane, or acer's gateway config is not llm-gateway.toml's plus the fragment exactly when acer sets it";
+          assert lib.assertMsg
+            (
+              on.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart (deployed + fragment)
+              && lib.all (a: a.assertion) on.assertions
+            )
+            "llm-gateway-pi-lane: with piLane on, acer's gateway config is not its config with llm-gateway-pi-lane.toml appended, or an assertion fails";
+          assert lib.assertMsg (failing projects.pi-lane == [ ])
+            "llm-gateway-pi-lane: the deployed [projects.pi-lane] fails: ${toString (failing projects.pi-lane)}";
+          assert lib.all (
+            n:
+            lib.assertMsg (
+              failing seeds.${n} != [ ]
+            ) "llm-gateway-pi-lane: seed ${n} (${builtins.toJSON seeds.${n}}) passes"
+          ) (lib.attrNames seeds);
+          pkgs.writeText "llm-gateway-pi-lane" (builtins.toJSON (lib.mapAttrs (_: failing) seeds));
+      };
+    };
 }

@@ -49,13 +49,18 @@ let
   '';
 in
 {
-  x86Checks.pi-settings =
-    { pkgs, ... }:
-    assert lib.assertMsg (s.window - local.reserveTokens == s.trigger && s.trigger < s.gatewayLimit)
-      "pi-settings: homelab/local compacts at ${toString s.trigger}, not below the gateway's ${toString s.gatewayLimit}";
-    assert lib.assertMsg (local.keepRecentTokens + 4096 < s.trigger)
-      "pi-settings: homelab/local keeps ${toString local.keepRecentTokens} recent tokens, which with a 4096-token summary leaves no room under ${toString s.trigger}";
-    pkgs.runCommand "pi-settings" { nativeBuildInputs = [ pkgs.jq ]; } (
-      lib.concatStrings (lib.mapAttrsToList (run pkgs) cases) + "touch $out\n"
-    );
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        pi-settings =
+          assert lib.assertMsg (s.window - local.reserveTokens == s.trigger && s.trigger < s.gatewayLimit)
+            "pi-settings: homelab/local compacts at ${toString s.trigger}, not below the gateway's ${toString s.gatewayLimit}";
+          assert lib.assertMsg (local.keepRecentTokens + 4096 < s.trigger)
+            "pi-settings: homelab/local keeps ${toString local.keepRecentTokens} recent tokens, which with a 4096-token summary leaves no room under ${toString s.trigger}";
+          pkgs.runCommand "pi-settings" { nativeBuildInputs = [ pkgs.jq ]; } (
+            lib.concatStrings (lib.mapAttrsToList (run pkgs) cases) + "touch $out\n"
+          );
+      };
+    };
 }

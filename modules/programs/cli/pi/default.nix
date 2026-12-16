@@ -114,7 +114,13 @@ let
         "${pkgs.writeText "pi-nix-models.json" (
           builtins.toJSON {
             providers.homelab = homelab // {
-              models = lib.filter (m: m.id == "local") homelab.models;
+              models = lib.filter (
+                m:
+                lib.elem m.id [
+                  "local"
+                  "auto"
+                ]
+              ) homelab.models;
             };
           }
         )}"
@@ -122,7 +128,10 @@ let
           builtins.toJSON {
             defaultProvider = "homelab";
             defaultModel = "local";
-            enabledModels = [ "homelab/local" ];
+            enabledModels = [
+              "homelab/local"
+              "homelab/auto"
+            ];
             defaultProjectTrust = "never";
             compaction.modelOverrides."homelab/local" = piSettings.localCompaction;
           }
@@ -213,7 +222,9 @@ in
         PI_SKIP_VERSION_CHECK = "1";
         PI_TELEMETRY = "0";
         PICODE_EP = gatewayUrl;
-        PICODE_KEY_FILE = "/run/secrets/llm_gateway_pi_key";
+      }
+      // lib.optionalAttrs ((osConfig.sops.secrets or { }) ? llm_gateway_pi_key) {
+        PICODE_KEY_FILE = osConfig.sops.secrets.llm_gateway_pi_key.path;
       };
 
       activation.seedPiSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

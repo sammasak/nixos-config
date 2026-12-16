@@ -12,6 +12,27 @@ let
     "/run/secrets-for-users"
     "/run/credentials"
   ];
+  taskFiles = [
+    "check"
+    "prompt.md"
+    "spec.env"
+  ];
+  flagsOk =
+    roots: n:
+    lib.all (
+      f:
+      lib.elem f (map (x: "--load-credential=${x}:/run/agents/${n}/${x}") taskFiles)
+      || (
+        !lib.any (r: lib.hasInfix r f) roots
+        && !lib.any (x: lib.hasPrefix x f) [
+          "--bind"
+          "--tmpfs"
+          "--overlay"
+          "--load-credential"
+          "--set-credential"
+        ]
+      )
+    );
   sourceOf = lc: lib.concatStringsSep ":" (lib.tail (lib.splitString ":" lc));
   pathOf = m: lib.head (lib.splitString ":" m);
 
@@ -57,17 +78,9 @@ let
           "${h}: ${n} mounts nothing at /run/secrets or /run/credentials" = lib.all (
             p: !lib.any (overlaps p) guestRoots
           ) (map (b: b.guest) binds ++ map pathOf ct.tmpfs ++ lib.attrNames g.fileSystems);
-          "${h}: ${n}'s nspawn flags bind, mount or pass no path or credential" = lib.all (
-            f:
-            !lib.any (r: lib.hasInfix r f) hostRoots
-            && !lib.any (x: lib.hasPrefix x f) [
-              "--bind"
-              "--tmpfs"
-              "--overlay"
-              "--load-credential"
-              "--set-credential"
-            ]
-          ) ct.extraFlags;
+          "${h}: ${n}'s nspawn flags bind, mount or pass no path or credential but its own task files" =
+            flagsOk hostRoots n
+              ct.extraFlags;
           "${h}: container@${n} loads no credential" =
             !lib.any (k: unit ? ${k}) [
               "LoadCredential"
@@ -82,6 +95,9 @@ let
           "${h}: ${n}'s tmpfiles create nothing under /run/secrets" = lib.all (
             r: !lib.hasInfix "/run/secrets" r && !lib.hasInfix "/run/credentials" r
           ) g.systemd.tmpfiles.rules;
+          "${h}: ${n}'s environment names no secret or credential path" = lib.all (
+            src: lib.all (v: !lib.any (r: lib.hasInfix r (toString v)) guestRoots) (lib.attrValues src)
+          ) sources;
           "${h}: ${n}'s CLAUDE_CODE_OAUTH_TOKEN and GH_TOKEN are the placeholder" =
             held "CLAUDE_CODE_OAUTH_TOKEN" && held "GH_TOKEN";
           "${h}: ${n} gets the anthropic placeholder with its egress" =
@@ -99,13 +115,31 @@ let
 
   facts = {
     "a host declares worker guests" = hosts != { };
+    "a slot's own task files pass as credentials" = flagsOk guestRoots "agent1" (
+      map (x: "--load-credential=${x}:/run/agents/agent1/${x}") taskFiles
+    );
+    "a credential from /run/secrets, /run/credentials, a sops path, another slot or another file is refused" =
+      !lib.any (f: flagsOk (guestRoots ++ [ "/run/secrets.d/1" ]) "agent1" [ f ]) [
+        "--load-credential=check:/run/secrets/llm_gateway_pi_key"
+        "--load-credential=check:/run/credentials/dev-env-egress.service/claude_oauth_token"
+        "--load-credential=spec.env:/run/secrets.d/1/llm_gateway_pi_key"
+        "--load-credential=spec.env:/run/agents/agent2/spec.env"
+        "--load-credential=token:/run/agents/agent1/token"
+        "--load-credential=check:/run/agents/agent1/../../secrets/llm_gateway_pi_key"
+        "--set-credential=check:x"
+      ];
   }
   // lib.concatMapAttrs hostFacts hosts;
   failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) facts);
 in
 {
-  x86Checks.guest-secrets =
-    { pkgs, ... }:
-    assert lib.assertMsg (failed == [ ]) "guest-secrets: ${lib.concatStringsSep "; " failed}";
-    pkgs.writeText "guest-secrets" (builtins.toJSON facts);
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        guest-secrets =
+          assert lib.assertMsg (failed == [ ]) "guest-secrets: ${lib.concatStringsSep "; " failed}";
+          pkgs.writeText "guest-secrets" (builtins.toJSON facts);
+      };
+    };
 }

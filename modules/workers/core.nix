@@ -89,6 +89,15 @@ let
           log ${s.name}-${w.name}
           ${s.site w}
         }
+        http://:${toString s.port} {
+          bind ${w.hostAddress}
+          log ${s.name}-${w.name}
+          @not-the-guest not remote_ip ${w.address}
+          handle @not-the-guest {
+            respond 403
+          }
+          ${s.site w}
+        }
       '') (egressOf w)
     ) egressed
     + lib.concatMapStrings (s: ''
@@ -310,6 +319,11 @@ let
         );
         default = { };
         description = "Further host paths bound read-only and idmapped into the guest, keyed by the guest path.";
+      };
+      credentials = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        description = "Host files passed into the guest as system credentials (systemd-nspawn --load-credential ID:PATH), keyed by the credential ID; the file must exist when the container starts.";
       };
       memory.reserved = mkOption {
         type = size;
@@ -552,7 +566,10 @@ in
             inherit (w) hostAddress;
             localAddress = w.address;
             privateUsers = baseOf w;
-            extraFlags = [ "--private-users-ownership=auto" ];
+            extraFlags = [
+              "--private-users-ownership=auto"
+            ]
+            ++ lib.mapAttrsToList (id: path: "--load-credential=${id}:${path}") w.credentials;
             bindMounts = lib.mapAttrs (
               n: b:
               b
@@ -676,6 +693,18 @@ in
         wants = [ "dev-env-egress.service" ];
         after = [ "dev-env-egress.service" ];
       });
+    })
+
+    (lib.mkIf (egressed != [ ]) {
+      boot.kernel.sysctl."net.ipv4.ip_nonlocal_bind" = 1;
+      networking.firewall.interfaces."ve-+".allowedTCPPorts = lib.unique (
+        lib.concatMap (w: map (s: s.port) (egressOf w)) egressed
+      );
+      services.devEnvironments.egressListeners = map (w: {
+        veth = "ve-${w.name}";
+        inherit (w) hostAddress;
+        ports = map (s: s.port) (egressOf w);
+      }) egressed;
     })
 
   ];

@@ -907,10 +907,11 @@ let
           acerWithoutWorkersUrl = pages (
             extend "acer-swift" [ ({ lib, ... }: { sam.workers.ntfyUrl = lib.mkForce null; }) ]
           );
-          emptyUrl = evaluates (
-            (extend "black-pi" [ { homelab.failurePages.alloy.url = ""; } ])
-            .systemd.services.alloy-failed.script
-          );
+          emptyUrl =
+            let
+              piWithEmptyUrl = extend "black-pi" [ { homelab.failurePages.alloy.url = ""; } ];
+            in
+            evaluates piWithEmptyUrl.systemd.services.alloy-failed.script;
           ntfyOffHost = failing (
             extend "acer-swift" [
               ../modules/homelab/ntfy.nix
