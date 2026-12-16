@@ -924,71 +924,14 @@ let
         };
       };
 
-    # the fleet's ports (scripts/test-fleet-contract.py scans the tree for them), every host's rendered firewall
-    # against the sam.fleet listeners and public entries, the port each listener's service binds, and the seeded
-    # cases: a port off its fleet fact, an opening the facts do not list, lenovo's machines off the runtime hosts of
-    # hosts.nix, a node exporter and a collector on offFleet, a host of fleet.nix and the memory budget, no fleet entry
+    # the cross-host half of the fleet contract (scripts/test-fleet-contract.py): every host's accept rules against
+    # black-pi's inside-names probe; the per-host half is flake-modules/fleet-contract-check.nix
     fleet-contract =
       let
         blackPi = hosts.black-pi.config;
-        offFleet =
-          modules:
-          (lib.nixosSystem {
-            modules = [
-              ../modules/core/fleet.nix
-              ../modules/core/memory-budget.nix
-              {
-                networking.hostName = "off-fleet";
-                nixpkgs.hostPlatform = "x86_64-linux";
-                system.stateVersion = "25.11";
-                boot.loader.grub.enable = false;
-                fileSystems."/" = {
-                  device = "none";
-                  fsType = "tmpfs";
-                };
-              }
-            ]
-            ++ modules;
-          }).config;
-        withSites =
-          host: sites:
-          let
-            fleetModule = "${flake}/modules/core/fleet.nix";
-          in
-          extend host [
-            {
-              disabledModules = [ fleetModule ];
-              imports = [
-                (
-                  args:
-                  let
-                    m = import fleetModule args;
-                  in
-                  m // { config = lib.recursiveUpdate m.config { sam.fleet = { inherit sites; }; }; }
-                )
-              ];
-            }
-          ];
-        inherit (lenovo.sam) herdr;
         inherit (lenovo.sam.fleet) listeners;
-        ports = i: {
-          inherit (i)
-            allowedTCPPorts
-            allowedUDPPorts
-            allowedTCPPortRanges
-            allowedUDPPortRanges
-            ;
-        };
       in
       {
-        ports = {
-          ntfy = lenovo.sam.fleet.ntfy.port;
-          loki = listeners.loki.port;
-        };
-        windowed = lib.attrNames (lib.filterAttrs (_: h: h.power != null) lenovo.sam.fleet.hosts);
-        deployNodes = lib.attrNames flake.deploy.nodes;
-        # pkgs/platform-record/platform_record.py's default Loki, run without Nix, is checked against this
-        lokiUrl = listeners.loki.url;
         listeners = lib.mapAttrs (_: l: {
           inherit (l)
             host
@@ -997,69 +940,16 @@ let
             from
             ;
         }) listeners;
-        inherit (lenovo.sam.fleet) public lanCidr;
-        ntfy = {
-          baseUrl = lenovo.services.ntfy-sh.settings.base-url;
-          options = lib.attrNames hosts.lenovo.options.homelab.ntfy;
-          inherit (lenovo.sam.fleet) domain;
-        };
-        # a listener's or ntfy's address:port, which the tree names by its inside name instead
-        pairs = lib.mapAttrsToList (_: e: {
-          literal = "${lenovo.sam.fleet.hosts.${e.host}.address}:${toString e.port}";
-          name = "${e.dnsName}:${toString e.port}";
-        }) (listeners // { inherit (lenovo.sam.fleet) ntfy; });
+        inherit (lenovo.sam.fleet) lanCidr;
         firewall = lib.mapAttrs' (
           _: h:
           let
             fw = h.config.networking.firewall;
           in
-          lib.nameValuePair h.config.networking.hostName (
-            ports fw
-            // {
-              inherit (fw)
-                enable
-                backend
-                extraCommands
-                extraInputRules
-                trustedInterfaces
-                ;
-              interfaces = lib.mapAttrs (_: ports) fw.interfaces;
-            }
-          )
+          lib.nameValuePair h.config.networking.hostName {
+            inherit (fw) allowedTCPPorts allowedUDPPorts extraCommands;
+          }
         ) hosts;
-        # what the services bind, a drift check: each takes its port from its listener, so a new listener needs no
-        # entry here (scripts/test-fleet-contract.py); the gateway's toml is asserted in llm-gateway.nix
-        bound = {
-          alertmanager = blackPi.services.prometheus.alertmanager.port;
-          # the metrics server's virtual host, http://:<port> (edge.nix)
-          edge-metrics = lib.head (
-            lib.concatLists (
-              lib.filter (m: m != null) (
-                map (builtins.match "http://:([0-9]+)") (lib.attrNames acer.services.caddy.virtualHosts)
-              )
-            )
-          );
-          prometheus = blackPi.services.prometheus.port;
-          grafana = blackPi.services.grafana.settings.server.http_port;
-          loki = blackPi.services.loki.configuration.server.http_listen_port;
-          alloy-http = acer.homelab.alloy.port;
-        }
-        // lib.mapAttrs' (
-          _: h:
-          lib.nameValuePair "node-exporter-${h.config.networking.hostName}" h.config.services.prometheus.exporters.node.port
-        ) hosts
-        # the GPU hosts' exporters (gpu-exporter.nix, on where sam.fleet says gpu)
-        // lib.mapAttrs' (
-          _: h:
-          lib.nameValuePair "nvidia-gpu-${h.config.networking.hostName}" h.config.services.prometheus.exporters.nvidia-gpu.port
-        ) (lib.filterAttrs (_: h: h.config.homelab.gpuTelemetry.enable or false) hosts)
-        # harmonia's bind, [::]:<port>, on each host that serves a store cache (store-cache.nix)
-        // lib.mapAttrs' (
-          _: h:
-          lib.nameValuePair "store-cache-${h.config.networking.hostName}" (
-            lib.last (lib.splitString ":" h.config.services.harmonia.cache.settings.bind)
-          )
-        ) (lib.filterAttrs (_: h: h.config.sam.storeCache.enable) hosts);
         addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
         sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
         ntfyEndpoint = { inherit (lenovo.sam.fleet.ntfy) host port proto; };
@@ -1068,64 +958,6 @@ let
             (builtins.fromJSON (builtins.unsafeDiscardStringContext blackPi.services.prometheus.configText))
             .scrape_configs
         );
-        machines = map (m: m.target) herdr.machines;
-        failing = {
-          hosts = lib.mapAttrs (_: h: failing h.config) hosts;
-          lenovo = failing lenovo;
-          blackPi = failing blackPi;
-          openPort = failing (extend "acer-swift" [ { networking.firewall.allowedTCPPorts = [ 9999 ]; } ]);
-          upstreamOpen = failing (
-            extend "msi-ms7758" [ { services.prometheus.exporters.node.openFirewall = true; } ]
-          );
-          strayRule = failing (
-            extend "lenovo" [
-              {
-                networking.firewall.extraCommands = "iptables -w -A nixos-fw -s 192.168.10.50 -p tcp --dport 9100 -j nixos-fw-accept";
-              }
-            ]
-          );
-          trusted = failing (extend "black-pi" [ { networking.firewall.trustedInterfaces = [ "eth0" ]; } ]);
-          dnsAnySource = failing (
-            extend "lenovo" [
-              {
-                networking.firewall = {
-                  allowedUDPPorts = [ 53 ];
-                  allowedTCPPorts = [ 853 ];
-                };
-              }
-            ]
-          );
-          lokiAnySource = failing (
-            extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ listeners.loki.port ]; } ]
-          );
-          ntfyElsewhere = failing (
-            extend "msi-ms7758" [
-              ../modules/homelab/ntfy.nix
-              { homelab.ntfy.enable = true; }
-            ]
-          );
-          lanUnlisted = failing (extend "acer-swift" [ { sam.firewall.lanPorts = [ { port = 9998; } ]; } ]);
-          lokiLoopback = failing (
-            extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
-          );
-          siteUnlisted = failing (withSites "acer-swift" (lib.remove "herman" acer.sam.fleet.sites));
-          probeExceptionUnlisted = failing (withSites "black-pi" (lib.remove "ntfy" acer.sam.fleet.sites));
-          machineForgotten = failing (
-            extend "lenovo" [
-              (
-                { lib, ... }:
-                {
-                  sam.herdr.machines = lib.mkForce (lib.filter (m: m.target != "asus-b460m") herdr.machines);
-                }
-              )
-            ]
-          );
-          exporterOffFleet = failing (offFleet [ ../modules/homelab/monitoring/node-exporter.nix ]);
-          collectorOffFleet = failing (offFleet [
-            ../modules/homelab/journal-collector.nix
-            { homelab.journalCollector.enable = true; }
-          ]);
-        };
       };
   };
 in
