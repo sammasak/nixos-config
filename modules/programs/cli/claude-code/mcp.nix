@@ -349,29 +349,6 @@ in
           run ${script}
         '';
 
-      # Live sessions keep enforcing the hook generation loaded at their start,
-      # and the in-band Stop-hook warning only exists in NEW generations — so a
-      # generation change also pings ntfy out-of-band (fail-open: no LAN, no ping).
-      notifyHookGeneration =
-        let
-          header = osConfig.sops.templates."ntfy-publish.header".path or null;
-          script = pkgs.writeShellScript "notify-hook-generation" ''
-            state="$HOME/.local/state/claude-hooks/deployed-store"
-            [ "$(cat "$state" 2>/dev/null)" = "${skillsSrc}" ] && exit 0
-            mkdir -p "$(dirname "$state")"
-            printf '%s' "${skillsSrc}" > "$state"
-            ${pkgs.curl}/bin/curl -fsS -m 5 \
-              -H "Title: Claude hooks updated" -H "Priority: min" -H "Tags: wrench" ${
-                lib.optionalString (header != null) "-H @${lib.escapeShellArg header}"
-              } \
-              -d "New hook generation ${skillsSrc} deployed; running Claude sessions enforce their start-time generation until restarted." \
-              ${osConfig.sam.fleet.ntfy.url}/homelab-improvements >/dev/null 2>&1 || true
-          '';
-        in
-        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run ${script}
-        '';
-
       # The four manual-.githooks repos carry the no-force guard only when
       # core.hooksPath=.githooks is set, and that config does NOT travel with a
       # clone — a fresh checkout runs no guard until set. Every machine runs HM
