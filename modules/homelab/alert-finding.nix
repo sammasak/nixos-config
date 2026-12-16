@@ -87,6 +87,8 @@ in
   options.homelab.alertFindings.enable = lib.mkEnableOption "Pi's findings on homelab-alerts pages, by Paddock on asus, posted back to homelab-alerts";
 
   config = lib.mkIf config.homelab.alertFindings.enable {
+    sops.secrets.llm_gateway_pi_key.sopsFile = ../../secrets/claude/llm-gateway.yaml;
+
     users.users.alert-finding = {
       isSystemUser = true;
       group = "alert-finding";

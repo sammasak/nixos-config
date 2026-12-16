@@ -32,7 +32,6 @@
       pi = true;
       nativeOtel = true;
     };
-    hostSecrets.enable = true;
     storeCache.enable = true;
     cliTools.factum.enable = true;
     cliTools.nixAudit.enable = true;
@@ -103,7 +102,7 @@
   };
   services.devEnvironments.hostEgress = [ "anthropic" ];
 
-  # Declared here, not in the shared sam.hostSecrets tree, so acer never
+  # Declared here, not in a module every host imports, so acer never
   # decrypts the private signing key — it only needs the public half already
   # in nix.settings.trusted-public-keys.
   sops.secrets."nix_signing_key" = {

@@ -1,5 +1,7 @@
 # 0078: Operator credentials are per machine, apart from homelab secrets
 
+Superseded 2026-12-16 by nixos-config#1514 step 11: `sam.hostSecrets` and `homelab.secrets` are gone; each consumer declares the secret it reads, and `modules/core/sops.nix` sets the age identity on every host with a secret. The rest is the decision as it was taken, kept as history.
+
 ## Context
 
 Some credentials belong to the operator's machines whatever their homelab role (modules/core/sops.nix), while service
