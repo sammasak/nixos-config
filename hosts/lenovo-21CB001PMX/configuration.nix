@@ -157,7 +157,6 @@
         };
       };
     };
-    dailyDeploy.enable = false;
     journalCollector.enable = true;
     shuntMetrics.enable = true;
     alertFindings.enable = true;
