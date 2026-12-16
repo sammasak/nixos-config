@@ -2,6 +2,7 @@
   writeShellScriptBin,
   nix,
   flock,
+  stat,
 }:
 let
   locked = cmd: ''
@@ -9,9 +10,22 @@ let
     if [ -n "''${HEAVY_LOCK_HELD:-}" ] || [ -n "''${NIXOS_QA_LOCKED:-}" ] || [ ! -e "$lock" ]; then
       exec ${nix}/bin/${cmd} "$@"
     fi
+    id=$(${stat} -L -c %d:%i "$lock")
+    pid=$$
+    while [ "$pid" -gt 1 ]; do
+      for fd in /proc/"$pid"/fd/*; do
+        if [ "$(${stat} -L -c %d:%i "$fd" 2>/dev/null)" = "$id" ]; then
+          HEAVY_LOCK_HELD=1 exec ${nix}/bin/${cmd} "$@"
+        fi
+      done
+      read -r line 2>/dev/null </proc/"$pid"/stat || break
+      read -r _ pid _ <<<"''${line##*) }"
+    done
     wait=''${HEAVY_LOCK_WAIT_MAX:-1800}
     exec 9<"$lock"
-    if ! ${flock} -w "$wait" 9; then
+    if [ "$wait" = 0 ]; then
+      ${flock} 9
+    elif ! ${flock} -w "$wait" 9; then
       echo "${cmd}: gave up after $wait s waiting for $lock (HEAVY_LOCK_WAIT_MAX), held by the host or another guest's heavy work; not running" >&2
       exit 75
     fi

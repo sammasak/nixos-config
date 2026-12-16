@@ -16,6 +16,7 @@
           inherit (pkgs) writeShellScriptBin;
           nix = fakeNix;
           flock = "${pkgs.util-linux}/bin/flock";
+          stat = "${pkgs.coreutils}/bin/stat";
         };
       };
       cases = {
@@ -68,6 +69,18 @@
               ok "$(NIXOS_QA_LOCKED=1 nix eval --expr 1)" "ran held=unset" "held lock: under nixos:qa's lane (NIXOS_QA_LOCKED) runs at once"
               wait
               ok "$(HEAVY_LOCK=$TMPDIR/absent nix eval --expr 1)" "ran held=unset" "no lock file: runs unlocked"
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=2 flock -o "$HEAVY_LOCK" nix eval --expr 1 2>&1) || rc=$?
+              ok "$rc $msg" "0 ran held=1" "flock -o LOCK nix eval: the caller's flock holds it, so it runs at once"
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=2 flock "$HEAVY_LOCK" nix eval --expr 1 2>&1) || rc=$?
+              ok "$rc $msg" "0 ran held=1" "flock LOCK nix eval: the inherited descriptor holds it, so it runs at once"
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=2 flock "$HEAVY_LOCK" sh -c 'nix eval --expr 1' 2>&1) || rc=$?
+              ok "$rc $msg" "0 ran held=1" "a grandchild of the holder runs at once"
+              flock "$HEAVY_LOCK" sleep 2 &
+              sleep 0.5
+              start=$(date +%s)
+              rc=0; msg=$(HEAVY_LOCK_WAIT_MAX=0 nix eval --expr 1 2>&1) || rc=$?
+              ok "$rc $msg $((($(date +%s) - start) >= 1))" "0 ran held=1 1" "HEAVY_LOCK_WAIT_MAX=0: no limit, waits the holder out and runs"
+              wait
               [ "$failed" = 0 ]
               touch $out
             '';
