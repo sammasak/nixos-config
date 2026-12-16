@@ -28,9 +28,9 @@ devenv generates (`.envrc` does it on cd); without one, the main checkout's.
 
 ## The full gate
 
-`scheduled-gate.timer` on acer (`modules/homelab/scheduled-gate.nix`, three times a day) runs nixos:qa on origin/main
-in a fresh worktree when main has moved, mode=scheduled, under the heavy lock; ScheduledGateRed and
-ScheduledGateOverdue report it. For a risky change before merging: `just full-gate [REF]` (a clean worktree at REF,
+`flake-check.timer` on acer (`modules/homelab/flake-check.nix`, three times a day) gates origin/main when it has
+moved, one capped `check-*` unit per check, host and devenv task, mode=scheduled, under the heavy lock; FlakeCheckRed,
+FlakeCheckStuck and FlakeCheckTimerSilent report it (docs/shipping.md). For a risky change before merging: `just full-gate [REF]` (a clean worktree at REF,
 nixos:qa).
 
 - A manual nixos:qa that passes on a clean checkout, unchanged through the run, records its tree
@@ -92,9 +92,9 @@ origin/main's current head by sha, no green full gate required (owner, 9 Dec: a 
 scheduled gate is only a backstop); nothing only when the scheduled gate's last run failed on exactly that head.
 
 It runs `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout (black-pi
-after `just prebuild black-pi`, for each sam.fleet `prebuilt` host on `sam.fleet.aarch64Builder`, capped at 3 h and
-msi's power-off apart from the deploy's bound, skipped at once when msi is down or powers off within the hour; when it
-fails the deploy builds on the Pi), stopping at the first failure, rollback or failed check. A down or current host is
+builds on lenovo, whose nix-daemon sends the aarch64 build to `sam.fleet.builder`, msi: it is skipped when msi is down
+or powers off within the hour, and its deploy ends 5 min before msi's power-off), stopping at the first failure,
+rollback or failed check. A down or current host is
 skipped, msi and asus never after 20:30, lenovo never. After each it checks failed units; a deploy past its bound gets
 SIGTERM to its process group, which stops its nixwork unit (`journalctl --user -u daily-deploy`).
 
@@ -113,8 +113,7 @@ woke msi and asus at 07:09, outside their window.
 
 CLAUDE.md's deploy block has one line per host; the Pis need more.
 
-- black-pi: builds on the Pi; run inside zellij, it takes hours on a cache miss. Inside msi's window, first `just
-  prebuild black-pi`: msi builds its deploy profile (aarch64 under binfmt, its heavy lock, never woken, refused within
-  an hour of its poweroff or on a tree deploy would refuse) from the Pi's own substituters, store-upload hands it to
-  acer, and the recipe waits until acer's cache serves every output. The Pi substitutes from acer's and lenovo's caches
-  (sam.fleet `storeCacheCaller`), so its deploy downloads the closure signed by acer and copies nothing unsigned.
+- black-pi: `deploy.remoteBuild = false` (#1514 step 18): deploy-rs builds on lenovo, whose nix-daemon sends the
+  aarch64 build to msi (`sam.fleet.builder`, binfmt) over ssh-ng, only inside msi's window
+  (modules/core/remote-builds.nix); outside it black-pi's deploy cannot build. The Pi substitutes from acer's and
+  lenovo's caches (sam.fleet `storeCacheCaller`).

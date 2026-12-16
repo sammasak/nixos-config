@@ -2,9 +2,8 @@
 # dashboard queries must come from one of these sources, each read from what its host runs (from none is a finding):
 # - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
 #   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
-#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py, scripts/guest-records.py
-#   and pkgs/scheduled-gate print with --list (shipping.prom, nav.prom, shunt.prom,
-#   guest-records.prom, scheduled-gate.prom) and store-upload's textfile series (store-upload.prom);
+#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py and scripts/guest-records.py
+#   print with --list (shipping.prom, nav.prom, shunt.prom, guest-records.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
 #   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
@@ -42,8 +41,8 @@ let
   exporterHosts = lib.filterAttrs (
     _: h: h.config.services.prometheus.exporters.node.enable
   ) config.flake.nixosConfigurations;
-  # a textfile directory adds only the metrics of its own files (shipping_*, agent_nav_*, shunt_*,
-  # homelab_guest_records_* and homelab_scheduled_gate_* come from their collectors' --list below), so
+  # a textfile directory adds only the metrics of its own files (shipping_*, agent_nav_*, shunt_*
+  # and homelab_guest_records_* come from their collectors' --list below), so
   # those flags are left out of the comparison
   flagsOf =
     c: with c.services.prometheus.exporters.node; [
@@ -628,12 +627,6 @@ in
               python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
               # the dev environment hosts' record shipper textfile (scripts/guest-records.py)
               python3 -I ${../scripts/guest-records.py} --list > guest-records.prom
-              # acer's scheduled full gate textfile (modules/homelab/scheduled-gate.nix)
-              python3 -I ${../pkgs/scheduled-gate/scheduled_gate.py} --list > scheduled-gate.prom
-              # the store-upload textfile both its sides write (modules/core/store-upload.nix): its sample lines, typed or not
-              rg --no-filename -o '^\s*(echo ")?store_upload_[a-z_]+' ${../modules/core/store-upload.nix} | sed 's/^ *\(echo "\)\?//' | sort -u > store-upload.prom
-              grep -qx store_upload_roots_cap_bytes store-upload.prom
-              grep -qx store_upload_last_success_timestamp_seconds store-upload.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
               ${
                 lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
@@ -643,7 +636,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=guest-records.prom node-exporter=scheduled-gate.prom node-exporter=store-upload.prom node-exporter=push-filter.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=guest-records.prom node-exporter=push-filter.prom
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \

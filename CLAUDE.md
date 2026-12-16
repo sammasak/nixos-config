@@ -41,7 +41,7 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   acer-swift  builds on acer (remoteBuild)
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
 #   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
-#   black-pi    builds on the Pi, hours on a cache miss: inside msi's window `just prebuild black-pi` first
+#   black-pi    builds on lenovo, the aarch64 build sent to msi: only in msi's Mon-Fri ~08:30-21:00 window
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
                               # and the closure diff vs the running system; activates nothing, and exits
                               # non-zero when the dry activation fails (it reruns it: deploy-rs ignores the status)
@@ -74,9 +74,7 @@ specialisations, module layout).
 
 SOPS-nix with age-based encryption. Config in `secrets/.sops.yaml`. Secrets decrypt at activation (every switch and boot) to `/run/secrets/`.
 
-Two SOPS modules:
-- **`modules/homelab/sops.nix`** (`homelab.secrets.enable`): the host-key age identity for the homelab secrets. The Cloudflare API token and Tailscale authkey are declared by `acme.nix` and `tailscale.nix`: lenovo decrypts both, acer (edge.nix's ACME) the token. The OTLP token is declared by `native-otel-relay.nix` on `nativeOtel` hosts.
-- **`modules/core/sops.nix`** (`sam.hostSecrets.enable`): per-machine operator credentials (Claude Code OAuth token on `devTools` hosts and hosts with a claude worker instance, Pi gateway key on `pi` hosts, nix access token) on lenovo, black-pi and the runtime-host role (acer-swift, msi-ms7758, asus-b460m). Uses `mkDefault` for age config to avoid conflicts with the homelab module.
+Each consumer declares the `sops.secrets` it reads, next to its unit; `modules/core/sops.nix` sets the host-key age identity on any host that has a secret, and declares the nix access token. The Claude Code OAuth token: `modules/programs/cli/claude-code/oauth-token.nix` (`devTools` hosts) and the workers' anthropic egress. The Pi gateway key: `modules/programs/cli/pi/key.nix` (`pi` hosts), the workers' gateway egress and alert-finding. The ntfy publish token and its header: `homelab/failure-pages.nix`, on every host. The Cloudflare API token and Tailscale authkey: `acme.nix` and `tailscale.nix`. The OTLP token: `native-otel-relay.nix` on `nativeOtel` hosts.
 
 Secret scopes in `secrets/.sops.yaml`:
 
@@ -235,9 +233,8 @@ either side is only reported.
 - **Namespace boundary**: `homelab.*` is a homelab service capability, mostly
   turned on by a role (dns, acme, ntfy, tailscale);
   `sam.*` is host identity and personal-machine concern (profile, desktop,
-  thermal, hostSecrets). When both scopes need the same noun, the leaf
-  states its scope — `homelab.secrets` (homelab services) vs `sam.hostSecrets` (machine)
-  — because an option path is usually read without its module.
+  thermal). When both scopes need the same noun, the leaf states its scope,
+  because an option path is usually read without its module.
 - **No specialArgs**: Host data flows through `sam.profile` typed options, not `specialArgs` pass-through.
 - **Desktop is per-host, not a role**: Lenovo imports `modules/specialisations/desktop.nix` in its default boot; Acer imports it as an optional specialisation. Gate GUI config on `sam.desktop.enable`.
 - **User identity**: `lib/users.nix` holds git config and SSH keys, referenced as `sam.userConfig`.
@@ -280,7 +277,7 @@ either side is only reported.
   admits the fleet's addresses; asserted), and `sleeps = true` there if it
   may be powered off (the store caches skip it; `HostExpectedOff` covers it instead of `NodeChronicNotReady`);
   for a work-hours window also `power` there (MAC, NIC, wake and off times): lenovo wakes it and it powers
-  itself off, arming Wake-on-LAN on that NIC (`modules/core/power-schedule.nix`, its `wol-<nic>` unit);
+  itself off, arming Wake-on-LAN on that NIC (`modules/core/power-schedule.nix`, upstream's `wakeOnLan` as `40-<nic>.link`);
 - optionally `sam.cliTools.*` (factum, nix-audit) in its `configuration.nix`;
 - the hand-kept host lists in `docs/new-host.md` step 5 (`nixos:known-hosts-test` checks most; step 5 names the ones it does not).
 

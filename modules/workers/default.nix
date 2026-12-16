@@ -19,6 +19,7 @@ let
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
   pushSocket = "/run/dev-env-egress-push/push.sock";
+  egressUser = "dev-env-egress";
   repoRegex = repos: "(?i:${lib.concatMapStringsSep "|" lib.escapeRegex repos})";
   filterRoute =
     i:
@@ -448,12 +449,8 @@ in
             }
           '';
           port = 4100;
-          secrets.claude_oauth_token =
-            if config.sam.hostSecrets.enable && config.sops.secrets ? claude_oauth_token then
-              config.sops.secrets.claude_oauth_token.path
-            else
-              null;
-          missing = "sam.workers: a claude instance's calls are signed with the host's sops secret claude_oauth_token (sam.hostSecrets.enable), which this host does not declare.";
+          secrets.claude_oauth_token = config.sops.secrets.claude_oauth_token.path or null;
+          missing = "sam.workers: a claude instance's calls are signed with the host's sops secret claude_oauth_token, which this host does not declare.";
           guest.config =
             { devEnvironment, ... }:
             {
@@ -483,11 +480,7 @@ in
             }
           '';
           port = 4110;
-          secrets.llm_gateway_pi_key =
-            if config.sam.hostSecrets.enable && config.sops.secrets ? llm_gateway_pi_key then
-              config.sops.secrets.llm_gateway_pi_key.path
-            else
-              null;
+          secrets.llm_gateway_pi_key = config.sops.secrets.llm_gateway_pi_key.path or null;
           missing = "sam.workers: a pi instance's gateway calls are signed with the host's sops secret llm_gateway_pi_key (sam.profile.pi), which this host does not declare.";
           guest.env = {
             PI_SKIP_VERSION_CHECK = "1";
@@ -553,13 +546,14 @@ in
         ];
       })
       (lib.mkIf (refsHeld != [ ]) {
-        services.dev-env-egress.serviceConfig.RuntimeDirectory = baseNameOf (dirOf pushSocket);
-        tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
+        services.dev-env-egress.serviceConfig = {
+          RuntimeDirectory = baseNameOf (dirOf pushSocket);
+          User = egressUser;
+        };
         services.exec-pool-push-filter = {
           description = "Holds the instances' git pushes to refs/heads/pool/ branches";
           wantedBy = [ "multi-user.target" ];
           before = [ "dev-env-egress.service" ];
-          after = [ "systemd-tmpfiles-resetup.service" ];
           onFailure = lib.optional (dev.alert != null) "dev-env-alert@%n.service";
           serviceConfig = {
             ExecStart = "${
@@ -571,9 +565,12 @@ in
                 )
               )
             } ${filterMetrics}/push-filter.prom";
-            User = user;
-            RuntimeDirectory = baseNameOf (dirOf filterSocket);
-            ReadWritePaths = [ "-${filterMetrics}" ];
+            DynamicUser = true;
+            User = egressUser;
+            RuntimeDirectory = [
+              (baseNameOf (dirOf filterSocket))
+              (baseNameOf filterMetrics)
+            ];
             Restart = "always";
             RestartSec = 2;
             PrivateNetwork = true;
@@ -611,18 +608,32 @@ in
     ];
 
     sops.secrets = lib.mkMerge [
-      (lib.mkIf (
-        lib.any dev.egress.anthropic.for (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
-      ) { claude_oauth_token.restartUnits = [ "dev-env-egress.service" ]; })
-      (lib.mkIf (lib.elem "anthropic" dev.hostEgress && config.sam.hostSecrets.enable) {
+      (lib.mkIf (lib.any dev.egress.anthropic.for (lib.attrValues dev.instances)) {
         claude_oauth_token = {
+          sopsFile = ../../secrets/claude/oauth.yaml;
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
+      (lib.mkIf (lib.elem "anthropic" dev.hostEgress) {
+        claude_oauth_token = {
+          sopsFile = ../../secrets/claude/oauth.yaml;
           owner = lib.mkForce "root";
           restartUnits = [ "dev-env-egress.service" ];
         };
       })
-      (lib.mkIf (
-        lib.any (headless "pi") (lib.attrValues dev.instances) && config.sam.hostSecrets.enable
-      ) { llm_gateway_pi_key.restartUnits = [ "dev-env-egress.service" ]; })
+      (lib.mkIf (lib.elem "gateway" dev.hostEgress) {
+        llm_gateway_pi_key = {
+          sopsFile = ../../secrets/claude/llm-gateway.yaml;
+          owner = lib.mkForce "root";
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
+      (lib.mkIf (lib.any (headless "pi") (lib.attrValues dev.instances)) {
+        llm_gateway_pi_key = {
+          sopsFile = ../../secrets/claude/llm-gateway.yaml;
+          restartUnits = [ "dev-env-egress.service" ];
+        };
+      })
     ];
 
     assertions = [

@@ -12,6 +12,7 @@ devenvPlatform:
 }:
 let
   inherit (config.sam.pi) gatewayUrl;
+  hostGateway = lib.elem "gateway" (osConfig.services.devEnvironments.hostEgress or [ ]);
   # pi-ticket's quota check reads /status, which the gateway serves on its admin listener alone (the API answers 404)
   gatewayAdminUrl = osConfig.sam.fleet.listeners.gateway-admin.url;
 
@@ -153,13 +154,17 @@ in
   options.sam.pi = {
     gatewayUrl = lib.mkOption {
       type = lib.types.str;
-      default = osConfig.sam.fleet.listeners.gateway-api.url;
-      description = "The llm-gateway Pi's homelab provider calls: acer's (sam.fleet.listeners.gateway-api), whose firewall admits lenovo and which acer reaches locally; a worker guest's is its egress proxy.";
+      default =
+        if hostGateway then
+          "http://127.0.0.1:${toString osConfig.services.devEnvironments.egress.gateway.port}"
+        else
+          osConfig.sam.fleet.listeners.gateway-api.url;
+      description = "The llm-gateway Pi's homelab provider calls: acer's (sam.fleet.listeners.gateway-api), whose firewall admits lenovo and which acer reaches locally; the host's own egress proxy when services.devEnvironments.hostEgress has gateway; a worker guest's is its egress proxy.";
     };
     apiKey = lib.mkOption {
       type = lib.types.str;
-      default = "!cat /run/secrets/llm_gateway_pi_key";
-      description = "The homelab provider's apiKey: `!cat` reads the sops key per request; a worker guest's is a dummy its proxy replaces.";
+      default = if hostGateway then "held-by-the-host" else "!cat /run/secrets/llm_gateway_pi_key";
+      description = "The homelab provider's apiKey: `!cat` reads the sops key per request; behind an egress proxy (hostEgress gateway, or a worker guest) a dummy the proxy replaces.";
     };
   };
 
@@ -223,7 +228,7 @@ in
         PI_TELEMETRY = "0";
         PICODE_EP = gatewayUrl;
       }
-      // lib.optionalAttrs ((osConfig.sops.secrets or { }) ? llm_gateway_pi_key) {
+      // lib.optionalAttrs (!hostGateway && (osConfig.sops.secrets or { }) ? llm_gateway_pi_key) {
         PICODE_KEY_FILE = osConfig.sops.secrets.llm_gateway_pi_key.path;
       };
 

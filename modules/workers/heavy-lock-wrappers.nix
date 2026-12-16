@@ -2,7 +2,6 @@
   writeShellScriptBin,
   nix,
   flock,
-  stat,
 }:
 let
   locked = cmd: ''
@@ -10,11 +9,10 @@ let
     if [ -n "''${HEAVY_LOCK_HELD:-}" ] || [ -n "''${NIXOS_QA_LOCKED:-}" ] || [ ! -e "$lock" ]; then
       exec ${nix}/bin/${cmd} "$@"
     fi
-    id=$(${stat} -L -c %d:%i "$lock")
     pid=$$
     while [ "$pid" -gt 1 ]; do
       for fd in /proc/"$pid"/fd/*; do
-        if [ "$(${stat} -L -c %d:%i "$fd" 2>/dev/null)" = "$id" ]; then
+        if [[ $fd -ef $lock && $(<"/proc/$pid/fdinfo/''${fd##*/}") == *$'\n'lock:* ]]; then
           HEAVY_LOCK_HELD=1 exec ${nix}/bin/${cmd} "$@"
         fi
       done
