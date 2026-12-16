@@ -80,8 +80,7 @@ just bump [input]       # update one flake input (default: skills); then just sw
 just deploy HOST
 just dry-activate HOST  # the units a deploy would restart, and the closure diff; activates nothing, fails if the dry activation does
 
-just check              # full QA (lint, flake check with every host build, the tests)
-just verify             # flake check: build every x86 host, evaluate the Pis
+just check-commit SHA CHECK...  # build checks of a pushed commit on acer; the full gate runs there on main
 just parity [BASE]      # fail if any host's toplevel or deploy node moved since BASE
 ```
 

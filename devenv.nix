@@ -1,7 +1,7 @@
 # The gates, by binding (search `^  <name> =`): each check is a `gate` (writeShellApplication) in the let below.
-# `lints` (also pre-commit's hooks), `tests` (nixos:qa runs them in order after the probe), `sideBySide` (the flake
-# check and the slowest tests, in parallel on asus), `qa` (nixos:qa: every gate), `qaPush` (pre-push: qa on the pushed
-# commit in a temporary worktree, recording a green tree); then `tasks` (one nixos:* task per gate, its description
+# `lints` (also pre-commit's hooks), `tests` (nixos:qa runs them in order after the probe), `sideBySide` (the slowest
+# tests, in parallel on asus), `qa` (nixos:qa: every gate), `qaPush` (pre-push: the lints on the pushed commit in a
+# temporary worktree, recording the full gate owed); then `tasks` (one nixos:* task per gate, its description
 # what `devenv tasks list` shows) and `git-hooks.hooks`. A new test is three hunks: its `gate` binding, its entry in
 # `tests` or `sideBySide`, and its `tasks` entry.
 {
@@ -149,414 +149,6 @@ let
         fi
       '';
 
-  # What `nix flake check --all-systems` checks, without its one process, which holds every host and is killed under a
-  # 4G cap: a node's deploy pair per nix process, the other checks in one nix-eval-jobs run, every other output in a
-  # nix process of its own. Builds every x86 host (its deploy-activate check holds the toplevel)
-  # and evaluates the aarch64 Pis: the one place a host build is checked. An output kind not listed here
-  # fails the step, so a new kind cannot go unchecked.
-  # GC_FREE_SPACE_DIVISOR=16 (Boehm default 3) collects more often: acer-swift deploy check 2809 MiB, not
-  # 3174 MiB, under the 4G cap, for about +40% evaluation time on that process (#359).
-  # what a gate step built off its own node would compile against: CUDA or the NVIDIA driver (#502)
-  gateHeavy = "-cuda[0-9._]*-|cuda_|nvidia-x11";
-  # the output kinds the flake check evaluates, as `nix flake show --json | jq -c keys` prints them
-  samExpected = builtins.toJSON {
-    acer-swift = [
-      "edge-inside-names"
-      "host-negatives"
-      "store-cache"
-    ];
-    asus-b460m = [
-      "dual-boot"
-      "host-negatives"
-      "store-cache"
-    ];
-    black-pi = [
-      "host-negatives"
-      "store-cache-scrape"
-    ];
-    lenovo = [
-      "adguard-dns"
-      "host-negatives"
-      "store-cache"
-      "switch-safety"
-      "tailscale"
-    ];
-    msi-ms7758 = [
-      "dual-boot"
-      "host-negatives"
-      "store-cache"
-    ];
-  };
-  flakeKinds = builtins.toJSON (lib.importJSON ./scripts/flake-output-kinds.json);
-  flakeCheck =
-    gate "nixos-flake-check"
-      (with pkgs; [
-        nix
-        nix-eval-jobs
-        jq
-        gawk
-        gnugrep
-        gnused
-        coreutils
-      ])
-      ''
-        export GC_FREE_SPACE_DIVISOR=16
-        names() { nix eval --json --no-write-lock-file ".#$1" --apply builtins.attrNames | jq -r '.[]'; }
-        # a listing in `for x in $(names ...)` loses its exit status: a failed one would pass the step short of its outputs
-        listed() { list=$(names "$1") || { echo "nixos-flake-check: listing $1 failed" >&2; exit 1; }; }
-        # one line per output with its seconds, so a slow step shows where it spends them (#502)
-        took() { echo "nixos-flake-check: $1 took $((SECONDS - $2)) s" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2; }
-        drv() {
-          local t=$SECONDS
-          echo "nixos-flake-check: $1" >&2
-          cur=$1
-          got=$(nix eval --raw --no-write-lock-file ".#$1.drvPath")
-          cur=""
-          took "eval $1" "$t"
-        }
-        # each host's toplevel drvPath, "host drv" per line, for this tree's eval record (scripts/eval_record.py) at the end
-        toplevels=$(mktemp)
-        # this checkout's tree when clean: what passes here is recorded for it, a flake show recorded for it not rerun
-        began=$(${lib.getExe evalRecord} tree 2>/dev/null) || began=""
-        # Every output is evaluated, as before; only a build is ever left out. A check whose build would compile against
-        # CUDA or the NVIDIA driver is built only on the host it deploys to (deploy-activate-<node>, deploy-schema-<node>,
-        # both of which pull the node's closure) and deferred to that host's gate elsewhere: the dry-run that found it
-        # already asked the substituters. A heavy check of no node is built only on a host whose own system has CUDA,
-        # and fails the step elsewhere rather than go unbuilt. Deferrals are listed at the end, in NIXOS_QA_TIMES and as
-        # deferred gate-step records. CUDA shows in the to-build derivations' inputs (cuda_cudart, nvidia-x11), not in a
-        # name: a CUDA build keeps its plain package name (#502).
-        # args: this host, the check's name, the derivations a build would compile, their inputs, 1 if this host's system
-        # has CUDA
-        heavy='${gateHeavy}'
-        decide() {
-          local node=
-          case $2 in deploy-activate-* | deploy-schema-*) node=''${2#deploy-*-} ;; esac
-          if [ -z "$3" ] || ! grep -qE -e "$heavy" <<<"$4"; then
-            echo build
-          elif [ -n "$node" ]; then
-            if [[ $1 == "$node"* ]]; then echo build; else echo foreign; fi
-          elif [ "$5" = 1 ]; then
-            echo build
-          else
-            echo nodeless
-          fi
-        }
-        me=$(uname -n)
-        # an output that fails to evaluate or dry-run fails the step without a build record: this one names it, or
-        # RetroDueStepFailsRepeat can name the step alone and rerun the whole gate
-        # an empty $cur records nothing: every guard and evaluation before the per-output loop names itself first
-        cur=""
-        failed_output() {
-          local rc=$?
-          rm -f "$toplevels"
-          [ "$rc" -eq 0 ] || [ -z "$cur" ] \
-            || ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check="$cur" owner="$me" seconds=0 result=fail head="''${NIXOS_QA_HEAD:-}"
-          rm -rf "''${roots:-}" || true
-        }
-        trap failed_output EXIT
-        cudahost=0
-        if nix-store -qR /run/current-system 2>/dev/null | grep -qE -e "$heavy"; then cudahost=1; fi
-        deferred=()
-        here=$(nix eval --raw --impure --expr builtins.currentSystem)
-        # VM checks (NixOS tests, the ones with a driver) boot QEMU, up to 4 GiB: the gate refuses to run on lenovo
-        if [ "$(${pkgs.coreutils}/bin/uname -n)" = lenovo-21CB001PMX ]; then
-          cur=vm-list
-          t=$SECONDS
-          # shellcheck disable=SC2016 # the single-quoted ''${n} is Nix's, not the shell's
-          vms=$(nix eval --json --no-write-lock-file ".#checks.$here" \
-            --apply 'cs: builtins.filter (n: cs.''${n} ? driver) (builtins.attrNames cs)' | jq -r '.[]')
-          took vm-list "$t"
-          if [ -n "$vms" ]; then
-            cur=""
-            echo "nixos-flake-check: refused on lenovo: $(tr '\n' ' ' <<<"$vms")boot a QEMU VM (memory); run the gate on msi or acer" >&2
-            exit 1
-          fi
-        fi
-        # scripts/test-flake-output-kinds.py compares the flake with flakeKinds in seconds, without evaluating an output
-        cur=flake-output-kinds
-        cached=""
-        if kinds=$(${lib.getExe evalRecord} flake-show); then
-          cached=1
-          echo "nixos-flake-check: flake show skipped: tree ''${began:0:12} passed it before under this nix (eval record; NIXOS_EVAL_RECORD=0 runs it)" >&2
-        else
-          kinds=$(${lib.getExe flakeShow} | jq -c 'keys')
-        fi
-        [ "$kinds" = '${flakeKinds}' ] \
-          || { echo "nixos-flake-check: flake outputs are $kinds: add the new kind to this step" >&2; exit 1; }
-        # after the comparison: recorded kinds that differ leave the fail record alone
-        [ -z "$cached" ] \
-          || ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check=flake-output-kinds owner="$me" seconds=0 result=cached head="''${NIXOS_QA_HEAD:-}"
-        # flake show omits legacyPackages' contents: pkgsDir's entries are evaluated here
-        cur=legacyPackages
-        t=$SECONDS
-        nix eval --no-write-lock-file .#legacyPackages \
-          --apply 'builtins.mapAttrs (_: s: builtins.mapAttrs (_: p: p.drvPath) s.pkgsDir)' >/dev/null
-        took legacyPackages "$t"
-        cur=overlays
-        t=$SECONDS
-        nix eval --no-write-lock-file .#overlays --apply 'builtins.mapAttrs (_: o: assert builtins.isFunction o; true)' >/dev/null
-        took overlays "$t"
-        cur=templates
-        t=$SECONDS
-        nix eval --no-write-lock-file .#templates \
-          --apply 'builtins.mapAttrs (_: t: assert builtins.pathExists t.path && builtins.isString t.description; true)' >/dev/null
-        took templates "$t"
-        cur=output-list
-        all=()
-        for kind in packages checks; do
-          listed "$kind"
-          systems=$list
-          for s in $systems; do
-            listed "$kind.$s"
-            for o in $list; do all+=("$kind.$s.$o"); done
-          done
-        done
-        # A host's deploy-activate check wraps its toplevel (flake-modules/deploy.nix), so evaluating that check
-        # evaluates the host: a process for the toplevel alone evaluated acer and msi a second time (75 s each). After
-        # the checks, its derivation must hold a NixOS system, or the toplevel is evaluated on its own after all; that
-        # it is this host's rests on mkNode, which scripts/test-gate-steps.py pins.
-        # args: the host, then every output; prints the deploy-activate check of that name
-        covered() {
-          local h=$1 c
-          shift
-          for c in "$@"; do
-            case $c in checks.*.deploy-activate-"$h") echo "$c" && return ;; esac
-          done
-        }
-        declare -A pre=() evalwith=() evs=() samof=()
-        # args: the system, the check; true for a deploy check whose node has both
-        paired() {
-          local node=""
-          case $2 in deploy-activate-* | deploy-schema-*) node=''${2#deploy-*-} ;; esac
-          [ -n "$node" ] && [[ " ''${all[*]} " == *" checks.$1.deploy-activate-$node "* ]] \
-            && [[ " ''${all[*]} " == *" checks.$1.deploy-schema-$node "* ]]
-        }
-        # Every other check, of every system, in one nix-eval-jobs run: its workers share nixpkgs and the fleet's modules
-        # (2 workers x 2048 MiB, the run capped at their sum). A check it prints no drvPath for (an error line, a worker
-        # killed over its budget, a run that died mid-line) is evaluated by drvpath in a nix eval of its own, as before:
-        # never a failed step on the run's account. The roots keep the run's drvs until the step ends, its builds hours
-        # later.
-        roots=$(mktemp -d)
-        evaljobs() {
-          local t=$SECONDS c kind s o skip="" sel out rc=0 lines a v e n=0
-          for c in "''${all[@]}"; do
-            IFS=. read -r kind s o <<<"$c"
-            [ "$kind" != checks ] || ! paired "$s" "$o" || skip+=" \"$s.$o\""
-          done
-          # shellcheck disable=SC2016 # the single-quoted ''${s} and ''${n} are Nix's, not the shell's
-          sel='cs: let skip = ['"$skip"' ]; in builtins.mapAttrs (s: c: builtins.removeAttrs c (builtins.filter
-            (n: builtins.elem "''${s}.''${n}" skip) (builtins.attrNames c)) // { recurseForDerivations = true; }) cs'
-          echo "nixos-flake-check: eval every check but the deploy pairs in one nix-eval-jobs run" >&2
-          out=$(nix-eval-jobs --flake .#checks --select "$sel" --workers 2 --max-memory-size 2048 --gc-roots-dir "$roots") || rc=$?
-          [ "$rc" -eq 0 ] || echo "nixos-flake-check: nix-eval-jobs exited $rc: the checks it printed no drvPath for fall back" >&2
-          # line by line: a truncated last line (the run killed while writing) loses only itself
-          lines=$(jq -rR 'fromjson? | select(.drvPath) | "\(.attrPath | join(".")) \(.drvPath) \((.stats.wallMs // 0) / 1000 | round)"' \
-            <<<"$out") || lines=""
-          while read -r a v e; do
-            [ -n "$a" ] || continue
-            pre[checks.$a]=$v
-            evs[checks.$a]=$e
-            evalwith[checks.$a]=nix-eval-jobs
-            n=$((n + 1))
-          done <<<"$lines"
-          jq -rR 'fromjson? | select(.error) | "nixos-flake-check: nix-eval-jobs failed on checks.\(.attrPath | join(".")): it falls back"' <<<"$out" >&2 || true
-          took "eval $n checks in nix-eval-jobs" "$t"
-        }
-        # deploy-activate-<node> and deploy-schema-<node> hold the same host: one process evaluates the pair (acer: 86 s
-        # and +40 MiB for both, 86 s for either alone); nix-eval-jobs refuses acer's and msi's pair at any budget up to
-        # 6 GiB (4.2 GiB as a nix eval of their own). Sets d to the check's drvPath and with to its eval_with=: a pair's
-        # records name each other, the pair's eval seconds on the check evaluated first, 0 on the other; a check from
-        # the run names nix-eval-jobs, its own wallMs its eval seconds (evs), the run's wall time only in
-        # NIXOS_QA_TIMES; a check evaluated alone names none.
-        drvpath() {
-          local s=''${1#checks.} o out node a v want
-          o=''${s#*.}
-          s=''${s%%.*}
-          d=''${pre[$1]:-}
-          with=''${evalwith[$1]:-}
-          [ -z "$d" ] || return 0
-          if paired "$s" "$o"; then
-            node=''${o#deploy-*-}
-            echo "nixos-flake-check: eval checks.$s.deploy-activate-$node and deploy-schema-$node in one process" >&2
-            # the host's own sam.checks (modules/core/checks.nix) are printed by the same process: one evaluation per host
-            out=$(nix eval --json --impure --no-write-lock-file --expr "let f = builtins.getFlake (toString ./.); cs = f.checks.$s; in {
-              pair = map (n: cs.\''${n}.drvPath) [ \"deploy-activate-$node\" \"deploy-schema-$node\" ];
-              sam = builtins.mapAttrs (_: c: c.drvPath) f.nixosConfigurations.$node.config.sam.checks;
-            }")
-            pre[checks.$s.deploy-activate-$node]=$(jq -er '.pair[0]' <<<"$out") || return 1
-            pre[checks.$s.deploy-schema-$node]=$(jq -er '.pair[1]' <<<"$out") || return 1
-            samof[$node]=$(jq -er '.sam | keys | join(" ")' <<<"$out") || return 1
-            want=$(jq -r --arg h "$node" '.[$h] // [] | sort | join(" ")' <<<'${samExpected}')
-            [ "''${samof[$node]}" = "$want" ] || {
-              echo "nixos-flake-check: $node's sam.checks are [''${samof[$node]}] but the gate expects [$want] (samExpected in devenv.nix)" >&2
-              return 1
-            }
-            while read -r a v; do
-              [ -z "$a" ] || pre[sam.$node.$a]=$v
-            done < <(jq -r '.sam | to_entries[] | "\(.key) \(.value)"' <<<"$out")
-            evalwith[checks.$s.deploy-activate-$node]=checks.$s.deploy-schema-$node
-            evalwith[checks.$s.deploy-schema-$node]=checks.$s.deploy-activate-$node
-            d=''${pre[$1]}
-            with=''${evalwith[$1]}
-          else
-            echo "nixos-flake-check: $1 not in the nix-eval-jobs run: eval in a process of its own" \
-              | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
-            d=$(nix eval --raw --no-write-lock-file ".#$1.drvPath")
-            pre[$1]=$d
-            case $o in
-              deploy-*-*)
-                node=''${o#deploy-*-}
-                [ "$(jq -r --arg h "$node" '.[$h] // [] | length' <<<'${samExpected}')" = 0 ] || {
-                  echo "nixos-flake-check: $node expects sam.checks but is not paired: it needs both deploy-activate-$node and deploy-schema-$node" >&2
-                  return 1
-                }
-                ;;
-            esac
-          fi
-        }
-        # eval, dry-run and build one check on this host; args: its name, and the name decide() reads (a deploy check's
-        # node, a sam check's own)
-        build_check() {
-          local c=$1 o=$2 d with ev t dry todo inputs n m r owner
-          cur=$c
-          t=$SECONDS
-          drvpath "$c"
-          ev=''${evs[$c]:-$((SECONDS - t))}
-          echo "nixos-flake-check: eval $c took $ev s" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
-          # a failed dry-run fails the step: read as "nothing to build" it would hide the check (nix 2.34 also
-          # exits 0 on "don't know how to build")
-          if ! dry=$(nix build --dry-run --no-link "$d^*" 2>&1) || grep -q "know how to build" <<<"$dry"; then
-            printf '%s\n' "$dry" >&2
-            echo "nixos-flake-check: the dry-run of $c failed" >&2
-            exit 1
-          fi
-          todo=$(awk '/will be built:/ { f = 1; next } /will be fetched|^[^ ]/ { f = 0 } f { print $1 }' <<<"$dry")
-          inputs=""
-          # shellcheck disable=SC2086 # one store path per word
-          if [ -n "$todo" ]; then inputs=$(nix-store -q --references $todo); fi
-          n=$(grep -c . <<<"$todo" || true)
-          m=$(awk '/will be fetched/ { f = 1; next } /^[^ ]/ { f = 0 } f && $1 ~ /^[/]nix[/]store[/]/ { c++ } END { print c + 0 }' <<<"$dry")
-          t=$SECONDS
-          case $(decide "$me" "$o" "$todo" "$inputs" "$cudahost") in
-            build)
-              echo "nixos-flake-check: build $c (compiles $n) $d" >&2
-              # one record per check built here, for "where a gate's time goes" (Shipping): build and eval seconds,
-              # the derivations it compiled and fetched, and its result: compiled here (built), only substituted
-              # (fetched), already in the store (present), a failed build (fail), or nothing built at all (dry).
-              # owner is this host, so an owning host's own deploy check is the other half of a deferral
-              if [ -n "''${NIXOS_FLAKE_CHECK_DRY:-}" ]; then
-                r=dry
-              elif ! nix build --no-link "$d^*"; then
-                cur=""
-                ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check="$c" owner="$me" seconds=$((SECONDS - t)) eval_seconds="$ev" eval_with="$with" compiled="$n" fetched="$m" result=fail head="''${NIXOS_QA_HEAD:-}" drv="$d"
-                exit 1
-              elif [ "$n" -gt 0 ]; then
-                r=built
-              elif [ "$m" -gt 0 ]; then
-                r=fetched
-              else
-                r=present
-              fi
-              took "build $c" "$t"
-              ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check="$c" owner="$me" seconds=$((SECONDS - t)) eval_seconds="$ev" eval_with="$with" compiled="$n" fetched="$m" result=$r head="''${NIXOS_QA_HEAD:-}" drv="$d"
-              cur=""
-              ;;
-            foreign)
-              owner=''${o#deploy-*-}
-              deferred+=("$owner:$c")
-              echo "nixos-flake-check: deferred $c to $owner (compiles $n) $d: it would compile against $(grep -E -e "$heavy" <<<"$inputs" | sed 's|^/nix/store/[a-z0-9]*-||' | tr '\n' ' ')" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
-              ${lib.getExe record} gate-step gate=nixos-qa step=nixos-flake-check check="$c" owner="$owner" seconds=0 result=deferred head="''${NIXOS_QA_HEAD:-}" drv="$d"
-              cur=""
-              ;;
-            nodeless)
-              # a refusal, not this check failing: a fail record would name a rerun that builds and passes
-              cur=""
-              echo "nixos-flake-check: $c would compile against CUDA on $me, whose system has none, and names no deploy node to defer to: name it deploy-*-<node> or run this gate on a CUDA host" >&2
-              exit 1
-              ;;
-          esac
-        }
-        listed nixosConfigurations
-        hosts=$list
-        for k in $(jq -r 'keys[]' <<<'${samExpected}'); do
-          cur=sam-expected.$k
-          grep -qxF -- "$k" <<<"$hosts" || { echo "nixos-flake-check: samExpected names $k, which is not a nixosConfigurations host" >&2; exit 1; }
-          [[ " ''${all[*]} " == *".deploy-activate-$k "* && " ''${all[*]} " == *".deploy-schema-$k "* ]] \
-            || { echo "nixos-flake-check: $k expects sam.checks but has no deploy pair (deploy-activate-$k and deploy-schema-$k) to evaluate them with" >&2; exit 1; }
-        done
-        cur=output-list
-        listed formatter
-        formatters=$list
-        cur=""
-        held=()
-        for h in $hosts; do
-          c=$(covered "$h" "''${all[@]}")
-          if [ -n "$c" ]; then held+=("$h:$c"); else
-            drv "nixosConfigurations.$h.config.system.build.toplevel"
-            echo "$h $got" >>"$toplevels"
-            cur=sam-checks.$h
-            [ "$(nix eval --json --no-write-lock-file ".#nixosConfigurations.$h.config.sam.checks" --apply builtins.attrNames)" = '[]' ] \
-              || { echo "nixos-flake-check: $h declares sam.checks but has no deploy pair to evaluate them with" >&2; exit 1; }
-            cur=""
-          fi
-        done
-        for s in $formatters; do drv "formatter.$s"; done
-        evaljobs
-        for p in "''${all[@]}"; do
-          IFS=. read -r kind s o <<<"$p"
-          if [ "$kind.$s" = "checks.$here" ]; then
-            build_check "checks.$s.$o" "$o"
-            case $o in
-              deploy-activate-*)
-                node=''${o#deploy-activate-}
-                for n in ''${samof[$node]:-}; do build_check "sam.$node.$n" "$n"; done
-                ;;
-            esac
-          elif [ "$kind" = checks ]; then
-            cur=$p
-            t=$SECONDS
-            drvpath "$p"
-            cur=""
-            case $o in
-              deploy-activate-*)
-                [ -z "''${samof[''${o#deploy-activate-}]:-}" ] \
-                  || echo "nixos-flake-check: sam.checks of ''${o#deploy-activate-} [''${samof[''${o#deploy-activate-}]}] evaluated, not built: checks.$s is not this host's system ($here)" >&2
-                ;;
-            esac
-            echo "nixos-flake-check: eval $p took ''${evs[$p]:-$((SECONDS - t))} s" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
-          else
-            drv "$p"
-          fi
-        done
-        for hc in "''${held[@]}"; do
-          h=''${hc%%:*}
-          c=''${hc#*:}
-          k=$(nix-store -qR "''${pre[$c]}" | grep -cE -e '-nixos-system-[^/]*[.]drv$') || k=0
-          if [ "$k" -gt 0 ]; then
-            echo "nixos-flake-check: eval nixosConfigurations.$h.config.system.build.toplevel: inside $c, whose derivation holds a NixOS system" \
-              | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
-            # the toplevel is the system deploy-rs's activatable-<system> wraps (its activate-rs and activate-path are not)
-            a=$(nix-store -q --references "''${pre[$c]}" | grep -e '-activatable-') || a=""
-            n=-''${a#*-activatable-}
-            if [ -z "$a" ] || ! nix-store -q --references "$a" \
-              | awk -v h="$h" -v n="$n" 'substr($0, length($0) - length(n) + 1) == n { print h, $0; c++ } END { exit c != 1 }' >>"$toplevels"; then
-              echo "nixos-flake-check: no one system inside $c's activatable: $h's toplevel is left out of the eval record" \
-                | tee -a "''${NIXOS_QA_TIMES:-/dev/null}" >&2
-            fi
-          else
-            echo "nixos-flake-check: $c holds no NixOS system: nixosConfigurations.$h evaluated on its own" >&2
-            drv "nixosConfigurations.$h.config.system.build.toplevel"
-            echo "$h $got" >>"$toplevels"
-          fi
-        done
-        # every output evaluated: the flake show and the host toplevels go into the tree's record, if still clean
-        [ -z "$began" ] || ${lib.getExe evalRecord} put "$began" --flake-kinds "$kinds" --toplevels "$toplevels" || true
-        if [ ''${#deferred[@]} -gt 0 ]; then
-          echo "nixos-flake-check: not built here, deferred to their own host's gate: ''${deferred[*]}" >&2
-          printf '%s\n' "''${deferred[@]}" >>"''${NIXOS_QA_DEFERRED:-/dev/null}"
-        fi
-      '';
-
   # light_held CMD...: CMD under the light-work lane where there is one and no caller holds it (WORK_LOCKS_HELD),
   # closed in CMD as flock -o would, within 900 s. light_wait
   # and light_run: its wait (0 with no lock file, unknown under a caller's hold) and CMD's seconds, for a step's record.
@@ -585,7 +177,7 @@ let
     }
   '';
   # The values the tests below assert on, from one evaluation (scripts/gate-probe.nix); a test task run on
-  # its own builds only its section. GC_FREE_SPACE_DIVISOR as for flakeCheck: the probe holds acer too. The light
+  # its own builds only its section. GC_FREE_SPACE_DIVISOR=16 collects more often: the probe holds acer too. The light
   # lane where there is one (#827): the push hook's doc tests run it, and its nix is this one, not a slot's wrapper.
   probe =
     gate "nixos-gate-probe"
@@ -924,19 +516,17 @@ let
         done
         jq -s 'reduce .[] as $o ({}; . * $o)' "$dir"/out/*.json
       '';
-  # the push's one evaluation: the flake check's flake show, import-from-derivation off, so an output that needs IFD fails
+  # the push's one evaluation: the flake show, import-from-derivation off, so an output that needs IFD fails
   # the push (the light lane, per process, as eval-only). flakeShow runs its checks 8 to a nix process under a 3G heap cap,
   # a batch over it one check per process, 3.65 GiB at most measured on 2 Dec. No check's derivation is evaluated,
-  # and nothing is built: a check failing only when built waits for the scheduled full gate or a `just full-gate`.
+  # and nothing is built: a check failing only when built waits for the scheduled full gate (or `just check-commit`).
   pushEvalTask = "nixos:push-eval";
   pushEval =
     gate "nixos-push-eval"
       (with pkgs; [
         nix
-        jq
       ])
       ''
-        began=$(${lib.getExe evalRecord} tree 2>/dev/null) || began=""
         # the show's JSON to a file, not a pipe: the kill's 137 is nix's own status, not jq's on a cut-off stream
         out=$(mktemp)
         trap 'rm -f "$out"' EXIT
@@ -945,20 +535,6 @@ let
           [ "$rc" -ne 137 ] || echo "nixos-push-eval: a nix flake show was killed (SIGKILL) $SECONDS s into the push eval (the OOM killer; its largest process took 3.65 GiB on 2 Dec): push again when the host is idle" >&2
           exit "$rc"
         }
-        kinds=$(jq -c 'keys' "$out")
-        # a pass on a clean tree is recorded for it: the next push or flake check of it skips this
-        [ -z "$began" ] || ${lib.getExe evalRecord} put "$began" --flake-kinds "$kinds" || true
-      '';
-  # scripts/eval_record.py as built at devenv entry, under the nix the gates evaluate with (its version keys a record)
-  evalRecord =
-    gate "nixos-eval-record"
-      (with pkgs; [
-        git
-        nix
-        python3
-      ])
-      ''
-        exec python3 ${./scripts/eval_record.py} "$@"
       '';
   heavyLane = name: ''
     if [ -z "''${NIXOS_QA_LOCKED:-}" ]; then
@@ -1012,7 +588,6 @@ let
     qaPushTest
   ];
   sideBySide = [
-    flakeCheck
     workersEvalTest
     alloyOtlpTest
   ];
@@ -1133,7 +708,7 @@ let
               | { read -r assertions checks; ${lib.getExe record} coverage node="$node" assertions="$assertions" system_checks="$checks"; }
           done
         fi
-        # The flake check and the four slowest tests side by side where measured safe, each into its own log,
+        # The slowest tests side by side where measured safe, each into its own log,
         # printed whole and recorded per step after all ended (#502); in this order, one after the other, elsewhere
         side_by_side() {
           local dir n e r secs bad=() order=()
@@ -1330,8 +905,6 @@ in
     "nixos:nvim-check" = task "Build lenovo's nvim and start the generated config headless" nvimCheck;
     "nixos:flake-show" =
       task "nix flake show --json --all-systems as the push eval runs it: the checks 8 to a nix process under a 3G heap cap, the JSON merged" flakeShow;
-    "nixos:flake-check" =
-      task "The flake check over all systems, a deploy pair per nix process, the other checks in one nix-eval-jobs run: builds every x86 host, evaluates the Pis" flakeCheck;
     "nixos:claude-settings-test" =
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:llm-bench-test" =
@@ -1345,7 +918,7 @@ in
     "nixos:night-quiet-test" =
       task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule-hosts and power-schedule-seeds-N)" nightQuietTest;
     "nixos:qa-push-test" =
-      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); the flake check's deferral is recorded owner:check per head" qaPushTest;
+      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); the push eval shows the checks 8 to a nix process under the light lane and a 3G heap cap, retrying a batch out of memory one check per process" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
     "nixos:alloy-otlp-test" =

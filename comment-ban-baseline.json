@@ -167,7 +167,6 @@
   "scripts/authentik-metric-names.py": 1,
   "scripts/bench.sh": 17,
   "scripts/check-grafana-dashboards.py": 13,
-  "scripts/eval_record.py": 1,
   "scripts/export-nvim.sh": 8,
   "scripts/fixtures/seventh-host/configuration.nix": 2,
   "scripts/gate-probe.nix": 35,

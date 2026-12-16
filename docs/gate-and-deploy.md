@@ -3,12 +3,11 @@
 The detail behind CLAUDE.md's command list (Build & Deploy Commands). The scheduled gate's metrics and alerts are in
 [shipping.md](shipping.md#the-scheduled-full-gate).
 
-## nixos:flake-check
+## Checks before a merge
 
-What `nix flake check --all-systems` checks, one output per nix process (a node's two deploy checks share one; a
-host's toplevel is evaluated inside its deploy-activate check). It evaluates every output and builds every x86 check,
-the QEMU tests included; it, and so `just verify`, refuses on lenovo, which must not boot them. A check that would
-compile against CUDA off its own node is deferred to that node's gate and listed. It evaluates the Pis (= `just verify`).
+The full gate runs on main only, on acer (below). Before merging a risky change, `just check-commit <40-hex sha>
+<check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer under the heavy lock and posts
+a commit status each; a host's toplevel is `deploy-activate-<host>`.
 
 ## Hooks
 
@@ -22,16 +21,15 @@ devenv generates (`.envrc` does it on cd); without one, the main checkout's.
   commit, and the lints, `nix fmt --ci` and secrets-verify on the pushed commit in a temp worktree: at any hour, in
   seconds, with no nix evaluation of hosts, no build and no work lock. It prints `full QA not run for <sha>, owed to
   the scheduled gate on main` and records `gate … result=owed mode=fast`: never a pass, no green tree; `just qa-owed`
-  lists them. The push eval is `nixos:push-eval` (nix flake show, IFD off, its gate-step record and eval record,
-  `scripts/eval_record.py`). nixos:qa runs `scripts/test-qa-push.py` (the step runner and the eval record), without
-  Nix.
+  lists them. The push eval is `nixos:push-eval` (nix flake show, IFD off, and its gate-step record). nixos:qa runs
+  `scripts/test-qa-push.py` (the step runner), without Nix.
 
 ## The full gate
 
 `flake-check.timer` on acer (`modules/homelab/flake-check.nix`, three times a day) gates origin/main when it has
 moved, one capped `check-*` unit per check, host and devenv task, mode=scheduled, under the heavy lock; FlakeCheckRed,
-FlakeCheckStuck and FlakeCheckTimerSilent report it (docs/shipping.md). For a risky change before merging: `just full-gate [REF]` (a clean worktree at REF,
-nixos:qa).
+FlakeCheckStuck and FlakeCheckTimerSilent report it (docs/shipping.md). For a risky change before merging: `just
+check-commit` (above).
 
 - nixos:qa takes `/run/work-locks/heavy-work.lock` itself (`flock -w 21600`, `heavyLane` in devenv.nix), once: a
   caller that already holds it (a launcher across systemd-run, or `flock` around the task) sets `NIXOS_QA_LOCKED=1`,
