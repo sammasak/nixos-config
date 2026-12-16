@@ -63,7 +63,7 @@ in
       }
       {
         assertion = config.system.activationScripts ? lockEmptyRootPassword;
-        message = "role rf-lab: the SD image ships root with an empty password; import modules/hardware/pi-sd-image.nix in the host and set sam.hardware.piSdImage.enable = true.";
+        message = "role rf-lab: the SD image ships root with an empty password; set sam.hardware.piSdImage.enable = true (modules/hardware/pi-sd-image.nix).";
       }
       {
         assertion = heavy == [ ];
