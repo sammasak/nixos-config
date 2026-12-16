@@ -28,9 +28,9 @@ devenv generates (`.envrc` does it on cd); without one, the main checkout's.
 
 ## The full gate
 
-`scheduled-gate.timer` on acer (`modules/homelab/scheduled-gate.nix`, three times a day) runs nixos:qa on origin/main
-in a fresh worktree when main has moved, mode=scheduled, under the heavy lock; ScheduledGateRed and
-ScheduledGateOverdue report it. For a risky change before merging: `just full-gate [REF]` (a clean worktree at REF,
+`flake-check.timer` on acer (`modules/homelab/flake-check.nix`, three times a day) gates origin/main when it has
+moved, one capped `check-*` unit per check, host and devenv task, mode=scheduled, under the heavy lock; FlakeCheckRed,
+FlakeCheckStuck and FlakeCheckTimerSilent report it (docs/shipping.md). For a risky change before merging: `just full-gate [REF]` (a clean worktree at REF,
 nixos:qa).
 
 - A manual nixos:qa that passes on a clean checkout, unchanged through the run, records its tree
