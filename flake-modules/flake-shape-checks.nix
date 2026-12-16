@@ -25,10 +25,10 @@ in
         flake-shape =
           assert lib.assertMsg (outputs == kinds)
             "flake-shape: the flake's output kinds are ${builtins.toJSON outputs}, the gate knows ${builtins.toJSON kinds} (flake-modules/flake-shape-checks.nix): check the new kind's outputs, then list it there";
-          assert lib.assertMsg (lib.all builtins.isFunction (lib.attrValues self.overlays))
-            "flake-shape: overlays ${
-              toString (lib.attrNames (lib.filterAttrs (_: o: !builtins.isFunction o) self.overlays))
-            } are not functions";
+          assert lib.assertMsg (lib.all (o: builtins.isAttrs (o pkgs pkgs)) (lib.attrValues self.overlays))
+            "flake-shape: an overlay applied to this system's packages is not an attribute set: ${
+              toString (lib.attrNames (lib.filterAttrs (_: o: !builtins.isAttrs (o pkgs pkgs)) self.overlays))
+            }";
           assert lib.assertMsg (lib.all (t: builtins.pathExists t.path && builtins.isString t.description) (
             lib.attrValues self.templates
           )) "flake-shape: a template's path is missing or it has no description";
