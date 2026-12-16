@@ -20,10 +20,10 @@ OWNER = "modules/core/test-ssh-pins.py"
 LOOPBACK = ["localhost", "127.0.0.1", "::1"]
 SSH = "ssh"
 HEADER = re.compile(r"(?i)\s*(host|match)(?:\s*=\s*|\s+)(.*)")
-KEYWORD = re.compile(r"(?i)\s*([a-z]+)(?:\s*=|\s)")
+KEYWORD = re.compile(r"(?i)\s*([a-z][a-z0-9]*)(?:\s*=|\s)")
 PINNING = {"stricthostkeychecking", "updatehostkeys", "hostname", "verifyhostkeydns"}
 KNOWN = {"globalknownhostsfile", "userknownhostsfile", "knownhostscommand", "hostkeyalias"}
-GPG = re.compile(r'host \* exec "\S+/bin/bash -c \'\S+/bin/gpg-connect-agent --quiet updatestartuptty /bye >/dev/null 2>&1\'"')
+GPG = re.compile(r"host \* exec \S+/bin/bash -c '\S+/bin/gpg-connect-agent --quiet updatestartuptty /bye >/dev/null 2>&1'")
 failed = 0
 
 
@@ -44,15 +44,18 @@ def resolved(config: str, host: str) -> dict[str, str]:
 
 
 def blocks(config: str) -> list[tuple[str, str, set[str]]]:
-    """(kind, arguments, keywords) per block of an ssh_config, the lines before the first Host or Match as kind ''."""
+    """(kind, arguments, keywords) per block of an ssh_config, its quotes stripped as ssh strips them, the lines before
+    the first Host or Match as kind ''; a line that is neither a header nor a keyword line is kind '?', a break."""
     out: list[tuple[str, str, set[str]]] = [("", "", set())]
-    for line in config.splitlines():
+    for line in config.replace('"', "").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if m := HEADER.match(line):
             out.append((m[1].lower(), m[2].strip(), set()))
         elif m := KEYWORD.match(line):
             out[-1][2].add(m[1].lower())
+        else:
+            out.append(("?", line.strip(), set()))
     return out
 
 
@@ -80,7 +83,7 @@ def problems(c: dict[str, Any], pins: dict[str, Any], own: str | None) -> set[st
     bs = blocks(c["sshConfig"])
     last = max(i for i, (kind, args, _) in enumerate(bs) if not (kind == "host" and args == "*"))
     outside = [keys for i, (kind, args, keys) in enumerate(bs) if i <= last or args != "*"]
-    if any(kind == "match" and (not GPG.fullmatch(args) or keys) for kind, args, keys in bs) or any(
+    if any(kind == "?" or kind == "match" and (not GPG.fullmatch(args) or keys) for kind, args, keys in bs) or any(
             keys & PINNING for keys in outside):
         found.add("open")
     if any(keys & KNOWN for keys in outside):
@@ -90,7 +93,8 @@ def problems(c: dict[str, Any], pins: dict[str, Any], own: str | None) -> set[st
                if not re.search(r"[*?!]", h)}
     for host in sorted({n for p in pins.values() for n in p["names"]} | {"outside.invalid", "github.com"} | aliases):
         g = resolved(c["sshConfig"], host)
-        if g.get("stricthostkeychecking") != "true" or g.get("updatehostkeys") != "false":
+        if g.get("stricthostkeychecking") != "true" or g.get("updatehostkeys") != "false" \
+                or g.get("verifyhostkeydns", "false") != "false":
             found.add("open")
         if g.get("globalknownhostsfile") != "/etc/ssh/ssh_known_hosts" or not user_files \
                 or g.get("userknownhostsfile") != user_files or "knownhostscommand" in g or "hostkeyalias" in g:
@@ -125,8 +129,13 @@ SEEDS = [
      "files"),
     ("known-hosts-files-for-a-wildcard", "sshConfig",
      lambda t: "Host 10.*\n  GlobalKnownHostsFile /tmp/kh\n  UserKnownHostsFile /tmp/kh\n" + t, "files"),
-    ("user-known-hosts-under-tmp", "sshConfig", lambda t: t + "Host *\n  UserKnownHostsFile /tmp/x/.ssh/known_hosts "
+    ("user-known-hosts-under-tmp", "sshConfig", lambda t: t.rstrip("\n") + "\nHost *\n  UserKnownHostsFile /tmp/x/.ssh/known_hosts "
      "/tmp/x/.ssh/known_hosts2\n", "files"),
+    ("quoted-host-header-appended", "sshConfig",
+     lambda t: t.rstrip("\n") + '\n"Host" 10.*\n  "StrictHostKeyChecking" no\n', "open"),
+    ("quoted-keyword-in-a-wildcard", "sshConfig", lambda t: 'Host 10.*\n  "KnownHostsCommand" /tmp/kh %H\n' + t, "files"),
+    ("a-line-no-parser-reads", "sshConfig", lambda t: "Host 10.*\n  +StrictHostKeyChecking no\n" + t, "open"),
+    ("verify-host-key-dns-trailing", "sshConfig", lambda t: t.rstrip("\n") + "\nHost *\n  VerifyHostKeyDNS yes\n", "open"),
     ("verify-host-key-dns", "sshConfig", lambda t: "Host 192.168.10.235\n  VerifyHostKeyDNS yes\n" + t, "open"),
     ("cert-authority-line", "knownHosts",
      lambda t: t + "@cert-authority * ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n",

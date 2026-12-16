@@ -53,6 +53,7 @@ def metrics_ok(server: dict[str, Any], upstreams: dict[str, str]) -> bool:
     proxied = [d for h, _ in steps for d in dials(h)]
     return (handlers <= {"metrics", "reverse_proxy", "rewrite"} and served == METRICS_PATHS
             and all(d.startswith("127.0.0.1:") for d in proxied)
+            and all(h.get("uri") == "/metrics" for h, _ in steps if h.get("handler") == "rewrite")
             and {paths(m): dials(h) for h, m in steps if h.get("handler") == "reverse_proxy"}
             == {(f"/authentik/{part}/metrics",): [listen] for part, listen in upstreams.items()}
             and [paths(m) for h, m in steps if h.get("handler") == "metrics"] == [("/metrics",)])
@@ -141,6 +142,7 @@ def planted(text: str, P: dict[str, Any]) -> list[tuple[str, str, str]]:
         ("metrics-server-proxies-grafana", text.replace(site, site + f"\thandle /g/* {{\n\t\treverse_proxy "
                                                                      f"{P['backends']['grafana']}\n\t}}\n", 1),
          "metrics"),
+        ("metrics-server-rewrites-to-the-api", text.replace("rewrite * /metrics", "rewrite * /api/v3/", 1), "metrics"),
         ("metrics-server-proxies-the-authentik-api", text.replace(f"reverse_proxy {P['authentikMetrics']['server']}\n",
                                                                   f"reverse_proxy {P['backends']['auth']}\n", 1),
          "metrics"),

@@ -1,7 +1,7 @@
 """The host's rendered journal fragment of Alloy (modules/homelab/journal-collector.nix): it reads journald and no other
 source, references no secret, its drop stages never ship Authentik's, user units' or login sessions' lines or a line
 naming ak's command, and they are wired in: the source forwards through them, they forward to the writer, the unit
-label is set from __journal__systemd_unit first and no relabel rule targets job, the source's labels are job =
+label is set from __journal__systemd_unit first and every relabel rule targets unit with plain literals only, the source's labels are job =
 "host-journal" and host alone, and the private-unit and ak drops are the process's first two stages, so no stage
 before them can set, drop or rewrite a label they read. Comments are stripped before any of it is read. On the real fragment each of the review's
 planted breaks must be caught under its own label; a seeded host's facts (flake-modules/seeded-checks.nix) must show
@@ -64,6 +64,15 @@ def relabelled(relabel: str, unit: str) -> str:
     return labels.get("unit", "")
 
 
+def plain_rules(relabel: str) -> bool:
+    """Every relabel rule targets unit by a plain literal and replaces with plain literals only: no ${N} capture
+    expansion, escape or raw string can name another label or hide a value from relabelled()."""
+    return "`" not in relabel and all(
+        re.findall(r"\btarget_label = (\S+)", rule) == ['"unit"']
+        and all(re.fullmatch(r'"[A-Za-z0-9_.-]*"', v) for v in re.findall(r"\breplacement = (\S+)", rule))
+        for rule in re.split(r"\brule ?\{", relabel)[1:])
+
+
 def problems(path: str) -> set[str]:
     with open(path) as f:
         raw = f.read()
@@ -93,7 +102,7 @@ def problems(path: str) -> set[str]:
     labels = re.findall(r"\blabels = \{([^}]*)\}", source)
     pairs = re.findall(r'([A-Za-z_]+) = "([^"]*)"', labels[0]) if len(labels) == 1 else []
     if (len(pairs) != 2 or labels[0].count("=") != 2 or dict(pairs).get("job") != "host-journal"
-            or set(dict(pairs)) != {"job", "host"} or re.search(r'target_label = "job"', relabel)):
+            or set(dict(pairs)) != {"job", "host"} or not plain_rules(relabel)):
         rx = "(?!)"
     if {u: re.fullmatch(rx, u) is not None for u in PRIVATE} != PRIVATE:
         found.add("private")
@@ -123,6 +132,12 @@ SEEDS = [
      "private"),
     ("relabel-sets-job", "  }\n}\n\nloki.process",
      '  }\n\n  rule {\n    target_label = "job"\n    replacement  = "other"\n  }\n}\n\nloki.process', "private"),
+    ("job-by-capture-expansion", "  }\n}\n\nloki.process",
+     '  }\n\n  rule {\n    target_label = "jo${9}b"\n    replacement  = "other"\n  }\n}\n\nloki.process', "private"),
+    ("unit-by-escape", "  }\n}\n\nloki.process",
+     '  }\n\n  rule {\n    target_label = "u\\u006eit"\n    replacement  = "safe"\n  }\n}\n\nloki.process', "private"),
+    ("raw-string-replacement", "  }\n}\n\nloki.process",
+     '  }\n\n  rule {\n    target_label = "unit"\n    replacement  = `safe`\n  }\n}\n\nloki.process', "private"),
     ("commented-forward-to", "forward_to    = [loki.process.drop.receiver]",
      "// forward_to = [loki.process.drop.receiver]\n  forward_to = [loki.write.loki.receiver]", "pipeline"),
     ("commented-relabel-rules", "relabel_rules = loki.relabel.journal.rules",
