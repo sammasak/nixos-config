@@ -81,7 +81,7 @@ it waits for `systemctl is-system-running` on the target and writes the `deploy`
 (`homelab.failurePages`) and is not restarted. `just deploy HOST` starts the unit now and waits for its result
 (`sudo systemctl start --wait deploy-HOST.service`); lenovo itself is switched with `just switch`. `just dry-activate
 HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the
-same caps and lane. `scripts/post-deploy-check.sh` (restart loops, shadowed user units) is not run by the units yet.
+same caps and lane.
 
 ### The wake timers
 

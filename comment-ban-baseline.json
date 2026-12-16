@@ -180,7 +180,6 @@
   "scripts/nav-metrics.py": 25,
   "scripts/night-quiet.sh": 7,
   "scripts/nix-audit-candidate.sh": 5,
-  "scripts/post-deploy-check.sh": 14,
   "scripts/qa-green.sh": 10,
   "scripts/rf-analyze-test.sh": 7,
   "scripts/rf-beacons-table.sh": 11,
@@ -227,7 +226,6 @@
   "templates/node/flake.nix": 1,
   "templates/rust/flake.nix": 1,
   "tests/fixtures/rf-lab/craft-fixtures.py": 3,
-  "tests/post-deploy-check-vm.nix": 6,
   "tests/rf-hwsim-dataplane.nix": 6,
   "tests/runtime-host-role-vm.nix": 15
 }
