@@ -13,7 +13,7 @@ let
     map (builtins.match "http://([0-9.]+):([0-9]+)/?") config.nix.settings.substituters
   );
   guarded = cfg.blockedNetworks != [ ] && cfg.instances != { };
-  hostPorts = lib.unique (map (n: cfg.egress.${n}.port) cfg.hostEgress);
+  hostPorts = lib.sort lib.lessThan (lib.unique (map (n: cfg.egress.${n}.port) cfg.hostEgress));
   listenerPorts = lib.unique (lib.concatMap (l: l.ports) cfg.egressListeners);
   setOf = ports: "{ ${lib.concatMapStringsSep ", " toString ports} }";
   guardChain = hook: first: rules: ''
