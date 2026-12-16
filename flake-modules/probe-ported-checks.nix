@@ -367,7 +367,7 @@ let
       in
       {
         lenovo = unit lenovo;
-        on = unit (extend "lenovo" [ { homelab.dailyDeploy.enable = true; } ]);
+        on = unit (extend "lenovo" [ ({ lib, ... }: { homelab.dailyDeploy.enable = lib.mkForce true; }) ]);
         acer-swift = unit acer;
         msi-ms7758 = unit msi;
         failingLenovo = failing lenovo;
