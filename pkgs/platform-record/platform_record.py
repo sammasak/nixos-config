@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from datetime import datetime
 
 # sam.fleet.listeners.loki.url (modules/core/fleet.nix): the Justfile runs this without Nix;
-# scripts/test-fleet-contract.py holds the literal to the evaluated value
+# scripts/test-fleet-source.py (checks.x86_64-linux.fleet-contract-source) holds the literal to the evaluated value
 LOKI_DEFAULT = "http://192.168.10.137:3100"
 SPOOL_LINES = 2000
 RETRY_ENTRIES = 2000

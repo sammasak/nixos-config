@@ -1,0 +1,561 @@
+{
+  config,
+  inputs,
+  lib,
+  self,
+  ...
+}:
+let
+  hosts = config.flake.nixosConfigurations;
+  lenovo = hosts.lenovo.config;
+  acer = hosts.acer-swift.config;
+  inherit (lenovo.sam.fleet) listeners public lanCidr;
+  ports = {
+    ntfy = lenovo.sam.fleet.ntfy.port;
+    loki = listeners.loki.port;
+  };
+  addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
+  egressOnVeths = map (p: p.port) (lib.filter (p: p.interface == "ve-+" && p.proto == "tcp") public);
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
+  expect = name: ok: lib.assertMsg ok "fleet-contract: ${name}";
+  search = re: s: builtins.match ".*(${re}).*" s != null;
+  sp = "[[:space:]]";
+  inputAccept = "(-j|-g|--jump|--goto)(${sp}+|=)?(nixos-fw-accept|ACCEPT|[$])|(^|${sp})(-g|--goto)(${sp}|=)|-[AI] +(nixos-fw|INPUT) .*-j +RETURN";
+  loopback = "(^|${sp})(-i|--in-interface)${sp}+lo(${sp}|$)";
+  forward = "-[AI] +(FORWARD|nixos-filter-forward)( |$)|-t +(nat|mangle|raw)( |$)";
+  rule = "iptables -w -A nixos-fw -s ([^ ]+) -p (tcp|udp) --dport ([0-9]+) -j nixos-fw-accept";
+  triple =
+    a: proto: port:
+    "${a} ${proto} ${toString port}";
+
+  firewallWrong =
+    hostName: fw:
+    let
+      lines = lib.concatMap (
+        l:
+        map (c: lib.replaceStrings [ "'" "\"" ] [ "" "" ] (lib.trim c)) (
+          lib.filter lib.isString (builtins.split ";|&&|[|][|]" l)
+        )
+      ) (lib.splitString "\n" (lib.replaceStrings [ "\\\n" ] [ " " ] fw.extraCommands));
+      accepted = lib.filter (
+        l: search inputAccept l && !search forward l && !(search loopback l && !lib.hasInfix "!" l)
+      ) lines;
+      mine = lib.filter (p: p.host == null || p.host == hostName) public;
+      served = lib.filter (l: l.host == hostName) (lib.attrValues listeners);
+      servedPorts = map (l: "${l.proto} ${toString l.port}") served;
+      want = lib.sort lib.lessThan (
+        lib.concatMap (l: lib.concatMap (h: map (a: triple a l.proto l.port) addresses.${h}) l.from) served
+      );
+      parsed = map (l: {
+        line = l;
+        m = builtins.match rule l;
+      }) accepted;
+      got = lib.sort lib.lessThan (
+        map (p: triple (lib.elemAt p.m 0) (lib.elemAt p.m 1) (lib.elemAt p.m 2)) (
+          lib.filter (p: p.m != null && lib.elem "${lib.elemAt p.m 1} ${lib.elemAt p.m 2}" servedPorts) parsed
+        )
+      );
+      rest = lib.filter (
+        p: p.m == null || !lib.elem (triple (lib.elemAt p.m 0) (lib.elemAt p.m 1) (lib.elemAt p.m 2)) want
+      ) parsed;
+      unlisted = map (p: p.line) (
+        lib.filter (
+          p:
+          !(
+            p.m != null
+            && lib.elemAt p.m 0 == lanCidr
+            && lib.any (e: e.lan && toString e.port == lib.elemAt p.m 2 && e.proto == lib.elemAt p.m 1) mine
+          )
+        ) rest
+      );
+      openedIn =
+        iface: sc:
+        lib.concatMap
+          (
+            proto:
+            let
+              up = lib.toUpper proto;
+            in
+            map
+              (port: {
+                inherit iface proto port;
+              })
+              (
+                sc."allowed${up}Ports" ++ map (r: "${toString r.from}-${toString r.to}") sc."allowed${up}PortRanges"
+              )
+          )
+          [
+            "tcp"
+            "udp"
+          ];
+      opened = openedIn null fw ++ lib.concatLists (lib.mapAttrsToList openedIn fw.interfaces);
+      stray = lib.filter (
+        o:
+        !lib.any (
+          p:
+          !p.lan && p.port == o.port && p.proto == o.proto && (p.interface == null || p.interface == o.iface)
+        ) mine
+      ) opened;
+      trusted = lib.filter (
+        i: i != "lo" && !lib.any (p: p.port == null && p.interface == i) mine
+      ) fw.trustedInterfaces;
+      veths = lib.filter (
+        o:
+        o.iface != null
+        && lib.hasPrefix "ve-" o.iface
+        && !(o.iface == "ve-+" && o.proto == "tcp" && lib.elem o.port egressOnVeths)
+      ) opened;
+    in
+    lib.optional (
+      !(fw.enable && fw.backend == "iptables")
+    ) "runs ${fw.backend}, not the iptables firewall these checks read"
+    ++ lib.optional (
+      got != want
+    ) "admits ${toString got} for its listeners, not exactly its callers ${toString want}"
+    ++ lib.optional (
+      unlisted != [ ]
+    ) "accepts what no listener or lan public entry lists: ${toString unlisted}"
+    ++ lib.optional (
+      stray != [ ] || trusted != [ ]
+    ) "opens ${builtins.toJSON stray} or trusts ${toString trusted}, no public entry"
+    ++
+      lib.optional (veths != [ ])
+        "opens to its guests' veths more than the egress listeners' tcp ports on ve-+: ${builtins.toJSON veths}"
+    ++ lib.optional (lib.any (lib.hasPrefix "ve-") fw.trustedInterfaces) "trusts a guest's veth";
+
+  drift =
+    bound: lib.filterAttrs (n: p: lib.toInt (toString p) != (listeners.${n}.port or null)) bound;
+  boundOn =
+    h: c:
+    lib.optionalAttrs (h == "black-pi") {
+      alertmanager = c.services.prometheus.alertmanager.port;
+      prometheus = c.services.prometheus.port;
+      grafana = c.services.grafana.settings.server.http_port;
+      loki = c.services.loki.configuration.server.http_listen_port;
+    }
+    // lib.optionalAttrs (h == "acer-swift") {
+      edge-metrics = lib.head (
+        lib.concatLists (
+          lib.filter (m: m != null) (
+            map (builtins.match "http://:([0-9]+)") (lib.attrNames c.services.caddy.virtualHosts)
+          )
+        )
+      );
+      alloy-http = c.homelab.alloy.port;
+    }
+    // {
+      "node-exporter-${c.networking.hostName}" = c.services.prometheus.exporters.node.port;
+    }
+    // lib.optionalAttrs (c.homelab.gpuTelemetry.enable or false) {
+      "nvidia-gpu-${c.networking.hostName}" = c.services.prometheus.exporters.nvidia-gpu.port;
+    }
+    // lib.optionalAttrs c.sam.storeCache.enable {
+      "store-cache-${c.networking.hostName}" = lib.last (
+        lib.splitString ":" c.services.harmonia.cache.settings.bind
+      );
+    };
+
+  lenovoFacts =
+    let
+      fw = lenovo.networking.firewall;
+      mine = lib.filter (p: p.host == null || p.host == lenovo.networking.hostName) public;
+      dns = lib.filter (
+        p:
+        lib.elem p.port [
+          53
+          853
+          ports.ntfy
+        ]
+      ) mine;
+      runtime = [
+        "acer-swift"
+        "asus-b460m"
+        "msi-ms7758"
+      ];
+      windowed = lib.attrNames (lib.filterAttrs (_: h: h.power != null) lenovo.sam.fleet.hosts);
+    in
+    assert expect "the fleet's ports are ints" (lib.all lib.isInt (lib.attrValues ports));
+    assert expect "a public entry gives no reason" (lib.all (p: lib.trim p.why != "") public);
+    assert expect "Loki's callers are not every other fleet host" (
+      lib.sort lib.lessThan listeners.loki.from
+      == lib.sort lib.lessThan (lib.remove "black-pi" (lib.attrNames addresses))
+    );
+    assert expect "lenovo's AdGuard and ntfy entries are not lan-only ${builtins.toJSON dns}" (
+      lib.sort lib.lessThan (
+        map (p: "${toString p.port} ${p.proto} ${toString p.interface} ${lib.boolToString p.lan}") dns
+      ) == lib.sort lib.lessThan [
+        "53 udp  true"
+        "853 tcp  true"
+        "${toString ports.ntfy} tcp  true"
+      ]
+    );
+    assert expect "lenovo's rendered rules lack a lan rule for AdGuard or ntfy" (
+      lib.all (
+        p:
+        lib.hasInfix "iptables -w -A nixos-fw -s ${lanCidr} -p ${p.proto} --dport ${toString p.port} -j nixos-fw-accept" fw.extraCommands
+      ) dns
+    );
+    assert expect "lenovo opens AdGuard or ntfy beyond lanCidr and tailscale0" (
+      lib.all (
+        sc:
+        sc.allowedTCPPorts ++ sc.allowedUDPPorts ++ sc.allowedTCPPortRanges ++ sc.allowedUDPPortRanges
+        == [ ]
+      ) (lib.attrValues fw.interfaces)
+      && !lib.elem 53 (fw.allowedUDPPorts ++ fw.allowedTCPPorts)
+      && !lib.elem ports.ntfy fw.allowedTCPPorts
+      && lib.elem "tailscale0" fw.trustedInterfaces
+    );
+    assert expect "homelab.ntfy declares more than enable, or lenovo's base-url is not the edge site's"
+      (
+        lib.attrNames hosts.lenovo.options.homelab.ntfy == [ "enable" ]
+        && lenovo.services.ntfy-sh.settings.base-url == "https://ntfy.${lenovo.sam.fleet.domain}"
+      );
+    assert expect "a host with a power window is not a deploy.nodes attribute (${toString windowed})" (
+      windowed != [ ] && lib.all (h: lib.elem h (lib.attrNames config.flake.deploy.nodes)) windowed
+    );
+    assert expect "lenovo's machines are not the runtime hosts" (
+      lib.sort lib.lessThan (map (m: m.target) lenovo.sam.herdr.machines) == runtime
+    );
+    true;
+
+  perHost =
+    h:
+    let
+      c = hosts.${h}.config;
+      wrong = firewallWrong c.networking.hostName c.networking.firewall;
+      off = drift (boundOn h c);
+      serving =
+        lib.optionals (h == "black-pi") [
+          c.services.prometheus.enable
+          c.services.prometheus.alertmanager.enable
+          c.services.grafana.enable
+          c.services.loki.enable
+        ]
+        ++ lib.optionals (h == "acer-swift") [
+          c.services.caddy.enable
+          c.services.alloy.enable
+        ]
+        ++ [ c.services.prometheus.exporters.node.enable ];
+    in
+    assert expect "${h} fails its assertions: ${toString (failing c)}" (failing c == [ ]);
+    assert expect "${h}'s firewall: ${lib.concatStringsSep "; " wrong}" (wrong == [ ]);
+    assert expect "${h} binds off its listeners' ports: ${builtins.toJSON off}" (off == { });
+    assert expect
+      "${h} has switched off a service the bound-port check reads (${builtins.toJSON serving})"
+      (lib.all lib.id serving && lib.length (lib.attrNames (boundOn h c)) >= lib.length serving);
+    h != "lenovo" || lenovoFacts;
+
+  offFleet =
+    modules:
+    (inputs.nixpkgs.lib.nixosSystem {
+      modules = [
+        ../modules/core/fleet.nix
+        ../modules/core/memory-budget.nix
+        {
+          networking.hostName = "off-fleet";
+          nixpkgs.hostPlatform = "x86_64-linux";
+          system.stateVersion = "25.11";
+          boot.loader.grub.enable = false;
+          fileSystems."/" = {
+            device = "none";
+            fsType = "tmpfs";
+          };
+        }
+      ]
+      ++ modules;
+    }).config;
+  withSites =
+    host: sites:
+    let
+      fleetModule = ../modules/core/fleet.nix;
+    in
+    extend host [
+      {
+        disabledModules = [ fleetModule ];
+        imports = [
+          (
+            args:
+            let
+              m = import fleetModule args;
+            in
+            m // { config = lib.recursiveUpdate m.config { sam.fleet = { inherit sites; }; }; }
+          )
+        ];
+      }
+    ];
+  opens = "firewall opens what sam.fleet does not list";
+  caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
+  seeds = {
+    open-port = {
+      what = "allowedTCPPorts = [ 9999 ] on acer";
+      found = caught [
+        "acer-swift's ${opens}"
+        ''"port":9999''
+      ] (failing (extend "acer-swift" [ { networking.firewall.allowedTCPPorts = [ 9999 ]; } ]));
+    };
+    upstream-open = {
+      what = "the node exporter's upstream openFirewall on msi";
+      found = caught [
+        "msi-ms7758's ${opens}"
+        "--dport 9100"
+      ] (failing (extend "msi-ms7758" [ { services.prometheus.exporters.node.openFirewall = true; } ]));
+    };
+    stray-rule = {
+      what = "a hand-written accept rule on lenovo";
+      found =
+        caught
+          [
+            "lenovo-21CB001PMX's ${opens}"
+            "192.168.10.50"
+          ]
+          (
+            failing (
+              extend "lenovo" [
+                {
+                  networking.firewall.extraCommands = "iptables -w -A nixos-fw -s 192.168.10.50 -p tcp --dport 9100 -j nixos-fw-accept";
+                }
+              ]
+            )
+          );
+    };
+    trusted = {
+      what = "trustedInterfaces = [ eth0 ] on black-pi";
+      found = caught [
+        "black-pi's ${opens}"
+        "eth0"
+      ] (failing (extend "black-pi" [ { networking.firewall.trustedInterfaces = [ "eth0" ]; } ]));
+    };
+    dns-any-source = {
+      what = "AdGuard's 53/udp and 853/tcp to any source on lenovo";
+      found =
+        let
+          m = failing (
+            extend "lenovo" [
+              {
+                networking.firewall = {
+                  allowedUDPPorts = [ 53 ];
+                  allowedTCPPorts = [ 853 ];
+                };
+              }
+            ]
+          );
+        in
+        caught [
+          "lenovo-21CB001PMX's ${opens}"
+          ''"port":53''
+        ] m
+        && caught [ ''"port":853'' ] m;
+    };
+    loki-any-source = {
+      what = "Loki in black-pi's allowedTCPPorts";
+      found = caught [
+        "black-pi's ${opens}"
+        ''"port":${toString ports.loki}''
+      ] (failing (extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ ports.loki ]; } ]));
+    };
+    ntfy-elsewhere = {
+      what = "ntfy on msi, off its public entry's host";
+      found =
+        caught
+          [
+            "msi-ms7758's ${opens}"
+            "--dport ${toString ports.ntfy}"
+          ]
+          (
+            failing (
+              extend "msi-ms7758" [
+                ../modules/homelab/ntfy.nix
+                { homelab.ntfy.enable = true; }
+              ]
+            )
+          );
+    };
+    lan-unlisted = {
+      what = "sam.firewall.lanPorts = [ 9998 ] on acer, no lan public entry";
+      found =
+        let
+          m = failing (extend "acer-swift" [ { sam.firewall.lanPorts = [ { port = 9998; } ]; } ]);
+        in
+        caught [
+          "sam.firewall.lanPorts on acer-swift names"
+          ''"port":9998''
+        ] m
+        && caught [
+          "acer-swift's ${opens}"
+          "--dport 9998"
+        ] m;
+    };
+    loki-loopback = {
+      what = "black-pi's Loki on loopback";
+      found =
+        caught
+          [
+            "sam.fleet.listeners.loki is served here"
+            "loopback"
+          ]
+          (
+            failing (
+              extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
+            )
+          );
+    };
+    site-unlisted = {
+      what = "sam.fleet.sites without herman on acer";
+      found = caught [
+        "modules/homelab/edge.nix serves"
+        "but sam.fleet.sites is"
+      ] (failing (withSites "acer-swift" (lib.remove "herman" acer.sam.fleet.sites)));
+    };
+    probe-exception-unlisted = {
+      what = "sam.fleet.sites without ntfy on black-pi";
+      found = caught [
+        "probeExceptions names ntfy, which sam.fleet.sites does not list"
+      ] (failing (withSites "black-pi" (lib.remove "ntfy" acer.sam.fleet.sites)));
+    };
+    machine-forgotten = {
+      what = "a runtime host left out of sam.herdr.machines";
+      found =
+        caught
+          [
+            "sam.herdr.machines targets acer-swift msi-ms7758, not the runtime hosts"
+          ]
+          (
+            failing (
+              extend "lenovo" [
+                (
+                  { lib, ... }:
+                  {
+                    sam.herdr.machines = lib.mkForce (
+                      lib.filter (m: m.target != "asus-b460m") lenovo.sam.herdr.machines
+                    );
+                  }
+                )
+              ]
+            )
+          );
+    };
+    exporter-off-fleet = {
+      what = "node-exporter on off-fleet, which is not a fleet host";
+      found = caught [
+        "off-fleet has no sam.fleet listener node-exporter-off-fleet"
+      ] (failing (offFleet [ ../modules/homelab/monitoring/node-exporter.nix ]));
+    };
+    collector-off-fleet = {
+      what = "a collector on off-fleet, which has no fleet address";
+      found = caught [ "off-fleet has no address in sam.fleet.hosts" ] (
+        failing (offFleet [
+          ../modules/homelab/journal-collector.nix
+          { homelab.journalCollector.enable = true; }
+        ])
+      );
+    };
+    bound-off-port = {
+      what = "prometheus bound off its listener's port, and a listener the drift check does not read";
+      found =
+        drift { prometheus = 9091; } == {
+          prometheus = 9091;
+        }
+        && drift (removeAttrs (boundOn "black-pi" hosts.black-pi.config) [ "prometheus" ]) == { };
+    };
+    veth-egress-ports = {
+      what = "the egress listeners' 4100 on ve-+ passes; 22 on ve-+, 4100 on a guest's own veth, or trusting ve-+ fails";
+      found =
+        let
+          fw = hosts.black-pi.config.networking.firewall;
+          open = iface: ports: {
+            interfaces = fw.interfaces // {
+              ${iface} = {
+                allowedTCPPorts = ports;
+                allowedUDPPorts = [ ];
+                allowedTCPPortRanges = [ ];
+                allowedUDPPortRanges = [ ];
+              };
+            };
+          };
+        in
+        egressOnVeths != [ ]
+        && firewallWrong "black-pi" (fw // open "ve-+" [ 4100 ]) == [ ]
+        && firewallWrong "black-pi" (fw // open "ve-+" [ 22 ]) != [ ]
+        && firewallWrong "black-pi" (fw // open "ve-dev1" [ 4100 ]) != [ ]
+        &&
+          firewallWrong "black-pi" (fw // { trustedInterfaces = fw.trustedInterfaces ++ [ "ve-+" ]; }) != [ ];
+    };
+    firewall-cross-read = {
+      what = "a stray accept, a listener rule from a wrong source and an opened veth, read without network.nix";
+      found =
+        let
+          fw = hosts.black-pi.config.networking.firewall;
+        in
+        firewallWrong "black-pi" (
+          fw
+          // {
+            extraCommands =
+              fw.extraCommands
+              + "\niptables -w -A nixos-fw -s 192.168.10.50 -p tcp --dport 9100 -j nixos-fw-accept";
+          }
+        ) != [ ]
+        &&
+          firewallWrong "black-pi" (
+            fw
+            // {
+              interfaces.ve-x = {
+                allowedTCPPorts = [ 1 ];
+                allowedUDPPorts = [ ];
+                allowedTCPPortRanges = [ ];
+                allowedUDPPortRanges = [ ];
+              };
+            }
+          ) != [ ]
+        &&
+          firewallWrong "black-pi" (fw // { trustedInterfaces = fw.trustedInterfaces ++ [ "ve-x" ]; }) != [ ];
+    };
+  };
+
+  facts = builtins.toJSON {
+    inherit ports;
+    lokiUrl = listeners.loki.url;
+    prometheus = "http://${
+      lib.head addresses.${listeners.prometheus.host}
+    }:${toString listeners.prometheus.port}";
+    pairs = lib.mapAttrsToList (_: e: {
+      literal = "${lenovo.sam.fleet.hosts.${e.host}.address}:${toString e.port}";
+      name = "${e.dnsName}:${toString e.port}";
+    }) (listeners // { inherit (lenovo.sam.fleet) ntfy; });
+    hosts = lib.attrNames addresses;
+  };
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") (
+        lib.mapAttrs' (
+          h: _:
+          lib.nameValuePair "fleet-contract-${h}" (
+            pkgs.writeText "fleet-contract-${h}" (lib.boolToString (perHost h))
+          )
+        ) hosts
+        // lib.mapAttrs' (
+          n: s:
+          lib.nameValuePair "fleet-contract-seed-${n}" (
+            assert expect "seeded: ${s.what} passes" s.found;
+            pkgs.writeText "fleet-contract-seed-${n}" s.what
+          )
+        ) seeds
+        // {
+          fleet-contract-source =
+            pkgs.runCommand "fleet-contract-source"
+              {
+                nativeBuildInputs = [ pkgs.python3 ];
+                inherit facts;
+                passAsFile = [ "facts" ];
+              }
+              ''
+                python3 -I ${../scripts/test-fleet-source.py} ${self} "$factsPath"
+                touch "$out"
+              '';
+        }
+      );
+    };
+}

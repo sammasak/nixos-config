@@ -12,19 +12,28 @@ let
   slice = "environments-agents";
   memoryMax = "6G";
   runtimeMax = "2h";
-  lane = "http://127.0.0.1:${toString dev.egress.lane.port}";
+  laneOf = hostAddress: "http://${hostAddress}:${toString dev.egress.lane.port}";
   laneKey = "/run/agents-lane/pi-lane-key";
-  homelab = import ../programs/cli/pi/homelab-provider.nix {
-    baseUrl = "${lane}/v1";
-    apiKey = "held-by-the-host";
-  };
-  models = pkgs.writeText "lane-models.json" (
-    builtins.toJSON {
-      providers.homelab = homelab // {
-        models = lib.filter (m: m.id == "local") homelab.models;
+  laneModels = [
+    "local"
+    "auto"
+  ];
+  gatewayAdmin = config.sam.fleet.listeners.gateway-admin.url;
+  modelsFor =
+    hostAddress:
+    let
+      homelab = import ../programs/cli/pi/homelab-provider.nix {
+        baseUrl = "${laneOf hostAddress}/v1";
+        apiKey = "held-by-the-host";
       };
-    }
-  );
+    in
+    pkgs.writeText "lane-models.json" (
+      builtins.toJSON {
+        providers.homelab = homelab // {
+          models = lib.filter (m: lib.elem m.id laneModels) homelab.models;
+        };
+      }
+    );
   piSettings = pkgs.writeText "pi-settings.json" (
     builtins.toJSON {
       compaction = (import ../programs/cli/pi/settings.nix { inherit lib; }).localCompaction;
@@ -37,6 +46,8 @@ let
       pkgs.systemd
       pkgs.util-linux
       pkgs.findutils
+      pkgs.curl
+      pkgs.jq
     ];
     text = ''
       repo=''${1:?usage: agent-run REPO REV ID [CHECK...] < prompt} rev=''${2:?} id=''${3:?}
@@ -55,13 +66,18 @@ let
       dir=/run/agents/$slot
       rm -f "$dir/prompt.md" "$dir/check"
       (umask 077 && cat > "$dir/prompt.md")
-      (($# == 0)) || printf '%s\n' "$*" > "$dir/check"
-      printf 'REPO=%s\nREV=%s\nID=%s\n' "$repo" "$rev" "$id" > "$dir/spec.env"
+      if (($#)); then printf '%s\n' "$*"; fi > "$dir/check"
+      model=auto
+      status=$(curl -fsS -m 10 ${gatewayAdmin}/status) || status='{}'
+      if jq -e 'any(.models[]?; (.model | startswith("asus-paddock/")) and .health.state == "ready")' <<< "$status" > /dev/null; then
+        model=local
+      fi
+      printf 'REPO=%s\nREV=%s\nID=%s\nMODEL=%s\n' "$repo" "$rev" "$id" "$model" > "$dir/spec.env"
       home=${dev.stateDir}/$slot/home
       find "$home" -mindepth 1 ! -path "$home/.cache" -delete
       find "${dev.stateDir}/$slot/eval-cache" -mindepth 1 -delete
       systemctl start "container@$slot"
-      echo "$slot: journalctl -M $slot -u agent"
+      echo "$slot (lane model $model): journalctl -M $slot -u agent"
     '';
   };
 
@@ -75,13 +91,25 @@ let
     }:
     let
       home = config.users.users.${dev.user}.home;
+      lane = laneOf devEnvironment.hostAddress;
+      models = modelsFor devEnvironment.hostAddress;
       work = "${home}/work";
       git = "${pkgs.git}/bin/git -C ${work}";
-      probe = pkgs.writeShellScript "agent-lane-probe" ''
-        [[ ! -e /task/check ]] || ${pkgs.curl}/bin/curl -fsS -m 5 -o /dev/null ${lane}/livez || {
+      creds = "\${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}";
+      spec = ''
+        set -a
+        . "${creds}/spec.env"
+        set +a
+      '';
+      prepare = pkgs.writeShellScript "agent-prepare" ''
+        ${spec}
+        [[ ! -s ${creds}/check ]] || ${pkgs.curl}/bin/curl -fsS -m 5 -o /dev/null ${lane}/livez || {
           echo "agent: the llm-gateway (${config.sam.fleet.listeners.gateway-api.url}) did not answer /livez within 5 s" >&2
           exit 1
         }
+        ${pkgs.coreutils}/bin/rm -rf ${work}
+        ${pkgs.git}/bin/git clone "https://github.com/$REPO" ${work} || exit 1
+        ${git} checkout -b "pool/$ID" "$REV"
       '';
       park = pkgs.writeShellScript "agent-park" ''
         ${git} add -A
@@ -94,6 +122,7 @@ let
         exit 1
       '';
       stop = pkgs.writeShellScript "agent-stop" ''
+        ${spec}
         [[ -e ${work}/.git ]] || exec ${config.systemd.package}/bin/systemctl poweroff --no-block
         if ${pkgs.util-linux}/bin/setpriv --reuid=${dev.user} --regid=${
           config.users.users.${dev.user}.group
@@ -104,7 +133,16 @@ let
         exit 1
       '';
       start = pkgs.writeShellScript "agent-start" ''
-        [[ -e /task/check ]] || exec ${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions
+        ${spec}
+        ${pkgs.curl}/bin/curl -sS -m 5 -o /dev/null --retry 30 --retry-delay 3 --retry-all-errors --retry-max-time 90 \
+          http://${devEnvironment.hostAddress}:${toString dev.egress.github.port}/ || {
+          echo "agent: ${devEnvironment.hostAddress} did not answer within 90 s: its veth address comes up after the guest's boot" >&2
+          exit 1
+        }
+        ${prepare} || exit 1
+        cd ${work} || exit 1
+        exec < "${creds}/prompt.md"
+        [[ -s ${creds}/check ]] || exec ${pkgs.claude-code}/bin/claude -p --output-format json --dangerously-skip-permissions
         set -o pipefail
         export PATH=${
           lib.makeBinPath [
@@ -114,29 +152,35 @@ let
             pkgs.jq
           ]
         }:$PATH
-        id=$(curl -fsS -m 5 ${lane}/v1/models | jq -er '.data[0].id') || { echo "agent: the gateway lists no model for pi-lane" >&2; exit 1; }
+        [[ $MODEL == local || $MODEL == auto ]] || { echo "agent: spec.env names no lane model (MODEL=$MODEL)" >&2; exit 1; }
+        listed=$(curl -fsS -m 5 ${lane}/v1/models) || { echo "agent: the lane's /v1/models did not answer" >&2; exit 1; }
+        jq -e --arg m "$MODEL" 'any(.data[]; .id == $m)' <<< "$listed" > /dev/null || { echo "agent: the gateway does not list $MODEL for pi-lane" >&2; exit 1; }
         mkdir -p ~/.pi/agent
-        jq --arg id "$id" '.providers.homelab.models[0] |= (.id = $id | .name = $id)' ${models} > ~/.pi/agent/models.json || exit 1
-        install -m 0644 ${piSettings} ~/.pi/agent/settings.json || exit 1
+        install -m 0644 ${models} ~/.pi/agent/models.json || exit 1
+        [[ $MODEL != local ]] || install -m 0644 ${piSettings} ~/.pi/agent/settings.json || exit 1
         rc=0
         arm=${lib.escapeShellArg (import ../homelab/paddock-arms.nix).served.stem}
-        out=$(PI_OFFLOAD_ARM=$arm pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat /task/check)" --model "homelab/$id" --rounds 3) || rc=$?
+        [[ $MODEL == local ]] || arm=auto
+        out=$(PI_OFFLOAD_ARM=$arm pi-offload --class other --via agent-run --repo . --task "$(cat)" --check "$(cat "${creds}/check")" --model "homelab/$MODEL" --rounds 3) || rc=$?
         jq -ec --arg arm "$arm" '. + {arm: $arm}' <<< "$out" 2>/dev/null || printf '%s\n' "$out"
         patch=$(jq -r '.patch // empty' <<< "''${out##*$'\n'}")
+        result=$(jq -r '.status // "unknown"' <<< "''${out##*$'\n'}" 2>/dev/null) || result=unknown
+        echo "agent: result=$result rc=$rc"
         [[ ! -s $patch ]] || git apply "$patch" || exit 1
+        if [[ $result == failed || $result == invalid ]] && ((rc == 1 || rc == 2)); then exit 0; fi
         exit "$rc"
       '';
     in
     {
       systemd.services.agent = lib.mkIf (lib.elem devEnvironment.name names) {
-        description = "One coding task from /task, parked on a pool/<id> branch";
+        description = "One coding task from the slot's credentials, parked on a pool/<id> branch";
         wantedBy = [ "multi-user.target" ];
         wants = [ "home-manager-${dev.user}.service" ];
         after = [
           "home-manager-${dev.user}.service"
           "network-online.target"
         ];
-        unitConfig.ConditionPathExists = "/task/spec.env";
+        unitConfig.ConditionCredential = "spec.env";
         environment = lib.filterAttrs (_: v: !lib.hasInfix "$" v) config.environment.variables // {
           GIT_AUTHOR_NAME = config.sam.userConfig.git.userName;
           GIT_AUTHOR_EMAIL = config.sam.userConfig.git.email;
@@ -152,19 +196,16 @@ let
         ];
         serviceConfig = {
           User = dev.user;
-          EnvironmentFile = "/task/spec.env";
+          ImportCredential = [
+            "spec.env"
+            "prompt.md"
+            "check"
+          ];
           WorkingDirectory = "-${work}";
-          StandardInput = "file:/task/prompt.md";
           RuntimeMaxSec = runtimeMax;
           StandardOutput = "journal+console";
           StandardError = "journal+console";
           TimeoutStopSec = "10min";
-          ExecStartPre = [
-            "${probe}"
-            "${pkgs.coreutils}/bin/rm -rf ${work}"
-            "${pkgs.git}/bin/git clone https://github.com/\${REPO} ${work}"
-            "${git} checkout -b pool/\${ID} \${REV}"
-          ];
           ExecStart = "${start}";
           ExecStopPost = [
             "+${stop}"
@@ -189,31 +230,33 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    services.devEnvironments.instances = lib.genAttrs names (n: {
-      headlessAgents = [ "claude" ];
-      egress.github = { inherit (cfg) repos; };
-      memory.reserved = "1G";
-      bindMounts."/task".hostPath = taskDir n;
-    });
-    services.devEnvironments.guestModules = [ guest ];
-    services.devEnvironments.egress.lane = {
-      for = i: lib.elem i.name names;
-      site = _: ''
-        @other not path_regexp ^/(v1/|livez$)
-        respond @other 403
-        reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
-          header_up Host {upstream_hostport}
-          header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/pi_lane_key}"
-          header_up -Cookie
-          flush_interval -1
-        }
-      '';
-      port = 4108;
-      secrets.pi_lane_key = laneKey;
-      missing = "sam.agents: the agent slots' gateway calls are signed with the pi-lane project key.";
-      guest.env = {
-        PI_SKIP_VERSION_CHECK = "1";
-        PI_TELEMETRY = "0";
+    services.devEnvironments = {
+      instances = lib.genAttrs names (n: {
+        headlessAgents = [ "claude" ];
+        egress.github = { inherit (cfg) repos; };
+        memory.reserved = "1G";
+        credentials = lib.genAttrs [ "spec.env" "prompt.md" "check" ] (f: "${taskDir n}/${f}");
+      });
+      guestModules = [ guest ];
+      egress.lane = {
+        for = i: lib.elem i.name names;
+        site = _: ''
+          @other not path_regexp ^/(v1/|livez$)
+          respond @other 403
+          reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
+            header_up Host {upstream_hostport}
+            header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/pi_lane_key}"
+            header_up -Cookie
+            flush_interval -1
+          }
+        '';
+        port = 4108;
+        secrets.pi_lane_key = laneKey;
+        missing = "sam.agents: the agent slots' gateway calls are signed with the pi-lane project key.";
+        guest.env = {
+          PI_SKIP_VERSION_CHECK = "1";
+          PI_TELEMETRY = "0";
+        };
       };
     };
 

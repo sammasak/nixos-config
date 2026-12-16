@@ -18,7 +18,7 @@ let
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
-  pushSocket = "/run/dev-env-egress/.push.sock";
+  pushSocket = "/run/dev-env-egress-push/push.sock";
   repoRegex = repos: "(?i:${lib.concatMapStringsSep "|" lib.escapeRegex repos})";
   filterRoute =
     i:
@@ -89,11 +89,14 @@ let
     }
   '';
   githubToken = "${dev.paths.egress.private}/github-token";
-  githubRewrite."http://127.0.0.1:${toString dev.egress.github.port}/".insteadOf = [
-    "https://github.com/"
-    "git@github.com:"
-    "ssh://git@github.com/"
-  ];
+  githubRewrite = hostAddress: {
+    "http://${hostAddress}:${toString dev.egress.github.port}/".insteadOf = [
+      "https://github.com/"
+      "git@github.com:"
+      "ssh://git@github.com/"
+    ];
+  };
+  ghSocket = "/run/github-egress.sock";
   dnsLan =
     lib.findFirst (p: p.port == 53 && p.lan && p.host != null)
       (throw "sam.workers: no lan port-53 entry with a host in sam.fleet.public")
@@ -449,8 +452,12 @@ in
             else
               null;
           missing = "sam.workers: a claude instance's calls are signed with the host's sops secret claude_oauth_token (sam.hostSecrets.enable), which this host does not declare.";
+          guest.config =
+            { devEnvironment, ... }:
+            {
+              environment.variables.ANTHROPIC_BASE_URL = "http://${devEnvironment.hostAddress}:${toString dev.egress.anthropic.port}";
+            };
           guest.env = {
-            ANTHROPIC_BASE_URL = "http://127.0.0.1:${toString dev.egress.anthropic.port}";
             CLAUDE_CODE_OAUTH_TOKEN = "held-by-the-host";
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
             CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1";
@@ -484,13 +491,15 @@ in
             PI_SKIP_VERSION_CHECK = "1";
             PI_TELEMETRY = "0";
           };
-          guest.config = {
-            sam.profile.pi = lib.mkForce true;
-            home-manager.users.${user}.sam.pi = {
-              gatewayUrl = "http://127.0.0.1:${toString dev.egress.gateway.port}";
-              apiKey = "held-by-the-host";
+          guest.config =
+            { devEnvironment, ... }:
+            {
+              sam.profile.pi = lib.mkForce true;
+              home-manager.users.${user}.sam.pi = {
+                gatewayUrl = "http://${devEnvironment.hostAddress}:${toString dev.egress.gateway.port}";
+                apiKey = "held-by-the-host";
+              };
             };
-          };
         };
         github = {
           for = onGithub;
@@ -503,16 +512,30 @@ in
             GH_TOKEN = "held-by-the-host";
             GH_CONFIG_DIR = "${home}/.config/gh";
           };
-          guest.config = {
-            programs.git = {
-              enable = true;
-              config.url = githubRewrite;
+          guest.config =
+            { config, devEnvironment, ... }:
+            {
+              programs.git = {
+                enable = true;
+                config.url = githubRewrite devEnvironment.hostAddress;
+              };
+              home-manager.users.${user} = {
+                programs.git.settings.url = lib.mkForce (githubRewrite devEnvironment.hostAddress);
+                xdg.configFile."gh/config.yml".text = "http_unix_socket: ${ghSocket}\n";
+              };
+              systemd.sockets.github-egress = {
+                wantedBy = [ "sockets.target" ];
+                listenStreams = [ ghSocket ];
+                socketConfig = {
+                  SocketUser = user;
+                  SocketMode = "0600";
+                };
+              };
+              systemd.services.github-egress.serviceConfig = {
+                User = user;
+                ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${devEnvironment.hostAddress}:${toString dev.egress.github.port}";
+              };
             };
-            home-manager.users.${user} = {
-              programs.git.settings.url = lib.mkForce githubRewrite;
-              xdg.configFile."gh/config.yml".text = "http_unix_socket: ${dev.egress.github.socket}\n";
-            };
-          };
         };
       };
     };
@@ -528,6 +551,7 @@ in
         ];
       })
       (lib.mkIf (refsHeld != [ ]) {
+        services.dev-env-egress.serviceConfig.RuntimeDirectory = baseNameOf (dirOf pushSocket);
         tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
         services.exec-pool-push-filter = {
           description = "Holds the instances' git pushes to refs/heads/pool/ branches";

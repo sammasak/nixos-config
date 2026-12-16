@@ -114,7 +114,13 @@ let
         "${pkgs.writeText "pi-nix-models.json" (
           builtins.toJSON {
             providers.homelab = homelab // {
-              models = lib.filter (m: m.id == "local") homelab.models;
+              models = lib.filter (
+                m:
+                lib.elem m.id [
+                  "local"
+                  "auto"
+                ]
+              ) homelab.models;
             };
           }
         )}"
@@ -122,7 +128,10 @@ let
           builtins.toJSON {
             defaultProvider = "homelab";
             defaultModel = "local";
-            enabledModels = [ "homelab/local" ];
+            enabledModels = [
+              "homelab/local"
+              "homelab/auto"
+            ];
             defaultProjectTrust = "never";
             compaction.modelOverrides."homelab/local" = piSettings.localCompaction;
           }
@@ -155,70 +164,76 @@ in
   };
 
   config = {
-    home.packages = [
-      pkgs.pi-coding-agent
-      piOffload
-      (pkgs.writeShellApplication {
-        name = "pi-view";
-        runtimeInputs = with pkgs; [
-          curl
-          jq
-          coreutils
-        ];
-        text = lokiDefault + builtins.readFile "${devenvPlatform}/agents/pi/offload/pi-view";
-      })
-      # ADR-028 issue pipeline. Run in place from the pinned checkout, so it finds its
-      # contract files (docs/templates, configs/agent-issues) next to it. Managed clones
-      # push over ssh with the host key (github.com pinned in modules/core/ssh-known-hosts.nix);
-      # gh is only used for API and PR calls.
-      (pkgs.writeShellApplication {
-        name = "pi-ticket";
-        runtimeInputs = with pkgs; [
-          bash
-          gh
-          git
-          jq
-          coreutils
-          util-linux
-          curl
-          openssh
-          gawk
-          gnused
-          gnugrep
-          findutils
-          diffutils
-        ];
-        text = lokiDefault + ''
-          export PI_TICKET_OFFLOAD="''${PI_TICKET_OFFLOAD:-${piOffload}/bin/pi-offload}"
-          export PI_TICKET_GATEWAY_URL="''${PI_TICKET_GATEWAY_URL:-${gatewayAdminUrl}}"
-          exec bash ${devenvPlatform}/agents/pi/ticket/pi-ticket "$@"
-        '';
-      })
-    ]
-    ++ lib.optional (osConfig.networking.hostName == osConfig.sam.fleet.deployer) piNix;
+    home = {
+      packages = [
+        pkgs.pi-coding-agent
+        piOffload
+        (pkgs.writeShellApplication {
+          name = "pi-view";
+          runtimeInputs = with pkgs; [
+            curl
+            jq
+            coreutils
+          ];
+          text = lokiDefault + builtins.readFile "${devenvPlatform}/agents/pi/offload/pi-view";
+        })
+        # ADR-028 issue pipeline. Run in place from the pinned checkout, so it finds its
+        # contract files (docs/templates, configs/agent-issues) next to it. Managed clones
+        # push over ssh with the host key (github.com pinned in modules/core/ssh-known-hosts.nix);
+        # gh is only used for API and PR calls.
+        (pkgs.writeShellApplication {
+          name = "pi-ticket";
+          runtimeInputs = with pkgs; [
+            bash
+            gh
+            git
+            jq
+            coreutils
+            util-linux
+            curl
+            openssh
+            gawk
+            gnused
+            gnugrep
+            findutils
+            diffutils
+          ];
+          text = lokiDefault + ''
+            export PI_TICKET_OFFLOAD="''${PI_TICKET_OFFLOAD:-${piOffload}/bin/pi-offload}"
+            export PI_TICKET_GATEWAY_URL="''${PI_TICKET_GATEWAY_URL:-${gatewayAdminUrl}}"
+            exec bash ${devenvPlatform}/agents/pi/ticket/pi-ticket "$@"
+          '';
+        })
+      ]
+      ++ lib.optional (osConfig.networking.hostName == osConfig.sam.fleet.deployer) piNix;
 
-    # A store symlink: Pi only reads it, and updates arrive via `just bump devenv-platform`.
-    home.file.".pi/agent/extensions/router-free".source = "${devenvPlatform}/agents/pi/router-free";
-    home.file.".pi/agent/extensions/spill".source = ./spill;
-    home.file.".pi/agent/extensions/subagent/index.ts".source = ./subagent/index.ts;
-    home.file.".pi/agent/extensions/subagent/gate.ts".source = ./subagent/gate.ts;
-    home.file.".pi/agent/extensions/subagent/bundled".source =
-      "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo/examples/extensions/subagent";
-    home.file.".pi/agent/agents".source = ./subagent/agents;
+      # A store symlink: Pi only reads it, and updates arrive via `just bump devenv-platform`.
+      file = {
+        ".pi/agent/extensions/router-free".source = "${devenvPlatform}/agents/pi/router-free";
+        ".pi/agent/extensions/spill".source = ./spill;
+        ".pi/agent/extensions/subagent/index.ts".source = ./subagent/index.ts;
+        ".pi/agent/extensions/subagent/gate.ts".source = ./subagent/gate.ts;
+        ".pi/agent/extensions/subagent/bundled".source =
+          "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo/examples/extensions/subagent";
+        ".pi/agent/agents".source = ./subagent/agents;
+      };
 
-    home.sessionVariables = {
-      PI_SKIP_VERSION_CHECK = "1";
-      PI_TELEMETRY = "0";
-      PICODE_EP = gatewayUrl;
-      PICODE_KEY_FILE = "/run/secrets/llm_gateway_pi_key";
+      sessionVariables = {
+        PI_SKIP_VERSION_CHECK = "1";
+        PI_TELEMETRY = "0";
+        PICODE_EP = gatewayUrl;
+      }
+      // lib.optionalAttrs ((osConfig.sops.secrets or { }) ? llm_gateway_pi_key) {
+        PICODE_KEY_FILE = osConfig.sops.secrets.llm_gateway_pi_key.path;
+      };
+
+      activation.seedPiSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        run ${seedPiSettings}
+      '';
+
+      activation.mergePiModels = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        run ${mergePiModels}
+      '';
     };
-
-    home.activation.seedPiSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${seedPiSettings}
-    '';
-
-    home.activation.mergePiModels = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${mergePiModels}
-    '';
   };
 }

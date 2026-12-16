@@ -157,37 +157,42 @@ let
   tier3 = map (m: m.provider) (lib.filter (m: m.tier == 3) onCatalog.models);
 in
 {
-  x86Checks.llm-gateway-asus =
-    _:
-    assert lib.assertMsg (
-      off.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart base
-    ) "llm-gateway: with asus off the deployed config moved from llm-gateway.toml's rendering";
-    assert lib.assertMsg
-      (
-        withoutLane.systemd.services.llm-gateway.serviceConfig.ExecStart
-        == execStart (facts.fragment + base)
-      )
-      "llm-gateway: with asus on the deployed config is not llm-gateway-asus.toml then llm-gateway.toml";
-    assert lib.assertMsg (lib.all (
-      a: a.assertion
-    ) off.assertions) "acer with asus off fails an assertion";
-    assert lib.assertMsg (
-      tier3 == [ "asus-paddock" ] && lib.any (p: p.name == "asus-paddock") onCatalog.providers
-    ) "llm-gateway: with asus on, tier 3 is not Paddock's model alone (${toString tier3})";
-    assert lib.assertMsg (
-      !maxBatchType.check 0 && maxBatchType.check 1
-    ) "llm-gateway-asus: asus's homelab.paddock.maxBatch type does not reject 0 and admit 1";
-    assert lib.all (
-      n:
-      lib.assertMsg (failsExactly cases.${n})
-        "llm-gateway-asus: ${cases.${n}.list} case ${n} does not fail on exactly ${
-          builtins.toJSON cases.${n}.expect
-        } (${toString cases.${n}.got})"
-    ) (lib.attrNames cases);
-    pkgs.writeText "llm-gateway-asus" (
-      builtins.toJSON {
-        cases = lib.mapAttrs (_: c: c.got) cases;
-        inherit tier3;
-      }
-    );
+  perSystem =
+    { system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        llm-gateway-asus =
+          assert lib.assertMsg (
+            off.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart base
+          ) "llm-gateway: with asus off the deployed config moved from llm-gateway.toml's rendering";
+          assert lib.assertMsg
+            (
+              withoutLane.systemd.services.llm-gateway.serviceConfig.ExecStart
+              == execStart (facts.fragment + base)
+            )
+            "llm-gateway: with asus on the deployed config is not llm-gateway-asus.toml then llm-gateway.toml";
+          assert lib.assertMsg (lib.all (
+            a: a.assertion
+          ) off.assertions) "acer with asus off fails an assertion";
+          assert lib.assertMsg (
+            tier3 == [ "asus-paddock" ] && lib.any (p: p.name == "asus-paddock") onCatalog.providers
+          ) "llm-gateway: with asus on, tier 3 is not Paddock's model alone (${toString tier3})";
+          assert lib.assertMsg (
+            !maxBatchType.check 0 && maxBatchType.check 1
+          ) "llm-gateway-asus: asus's homelab.paddock.maxBatch type does not reject 0 and admit 1";
+          assert lib.all (
+            n:
+            lib.assertMsg (failsExactly cases.${n})
+              "llm-gateway-asus: ${cases.${n}.list} case ${n} does not fail on exactly ${
+                builtins.toJSON cases.${n}.expect
+              } (${toString cases.${n}.got})"
+          ) (lib.attrNames cases);
+          pkgs.writeText "llm-gateway-asus" (
+            builtins.toJSON {
+              cases = lib.mapAttrs (_: c: c.got) cases;
+              inherit tier3;
+            }
+          );
+      };
+    };
 }

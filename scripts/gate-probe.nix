@@ -16,7 +16,6 @@ let
   hm = c: c.home-manager.users.lukas;
   failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
-  skills = flake.inputs.skills.outPath;
   claudeOf = c: {
     inherit (hm c) home-files;
     settings = (hm c).programs.claude-code.settings;
@@ -27,114 +26,7 @@ let
     services = builtins.attrNames (hm c).systemd.user.services;
   };
 
-  # every visible sam.* and homelab.* option leaf a host declares, submodule sub-options included (named by the
-  # parent's path, no attrsOf key: sam.fleet.hosts.address), with its description (null if none) and declaring files
-  optionLeaves =
-    options:
-    let
-      walk =
-        path: opts:
-        lib.concatLists (
-          lib.mapAttrsToList (
-            n: o:
-            if lib.isOption o && (o.visible or true) == false then
-              [ ]
-            else if lib.isOption o then
-              [
-                {
-                  name = lib.concatStringsSep "." (path ++ [ n ]);
-                  # a string, or a literalMD-style { text } from an older module
-                  description =
-                    let
-                      d = o.description or null;
-                    in
-                    if d == null || builtins.isString d then d else d.text or "";
-                  files = map toString o.declarations;
-                }
-              ]
-              ++ walk (path ++ [ n ]) (
-                lib.filterAttrs (k: _: !lib.hasPrefix "_" k) (o.type.getSubOptions (path ++ [ n ]))
-              )
-            else if builtins.isAttrs o then
-              walk (path ++ [ n ]) o
-            else
-              [ ]
-          ) opts
-        );
-    in
-    walk [ "sam" ] (options.sam or { }) ++ walk [ "homelab" ] (options.homelab or { });
-
   sections = {
-    # counts for the Platform health dashboard, recorded by nixos:qa (pkgs/platform-record/platform_record.py), not asserted on
-    coverage = lib.mapAttrs (_: h: {
-      assertions = builtins.length h.config.assertions;
-      checks = builtins.length h.config.system.checks;
-    }) hosts;
-    # scripts/test-readability.py. Seeded: leaves without a description or with filler (blank, TODO, own name)
-    option-docs = {
-      hosts = lib.mapAttrs (_: h: optionLeaves h.options) hosts;
-      seeded =
-        optionLeaves
-          (hosts.lenovo.extendModules {
-            modules = [
-              {
-                options.sam.seededUndescribed = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                };
-                options.sam.seededEmpty = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  description = " ";
-                };
-                options.sam.seededTodo = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  description = "TODO";
-                };
-                options.sam.seededOwnName = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  description = "seededOwnName";
-                };
-                options.sam.seededHidden = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  visible = false;
-                };
-                options.homelab.seededDescribed = lib.mkOption {
-                  type = lib.types.attrsOf (
-                    lib.types.submodule { options.port = lib.mkOption { type = lib.types.port; }; }
-                  );
-                  default = { };
-                  description = "Seeded: described itself, its submodule's port is not.";
-                };
-              }
-            ];
-          }).options;
-    };
-    # ~/.claude.json activation
-    nvim-check = {
-      nvim = (hm lenovo).programs.neovim.finalPackage;
-      init = (hm lenovo).xdg.configFile."nvim/init.lua".text;
-      nix = (hm lenovo).xdg.configFile."nvim/nix.lua".text;
-    };
-
-    native-otel-relay =
-      let
-        s = lenovo.systemd.services.native-otel-relay.serviceConfig;
-      in
-      {
-        execStart = s.ExecStart;
-        execStartPre = s.ExecStartPre or null;
-        loadCredential = s.LoadCredential;
-        runtimeDirectory = s.RuntimeDirectory;
-        authTemplate = lenovo.sops.templates."native-otel-relay-auth.conf".content or null;
-        authRestartUnits = lenovo.sops.templates."native-otel-relay-auth.conf".restartUnits or null;
-      };
-
-    claude-settings = { inherit (claudeOf lenovo) home-files package; };
-
     daily-deploy =
       let
         unit = c: {
@@ -186,7 +78,7 @@ let
       };
       knownHostsFile = lenovo.environment.etc."ssh/ssh_known_hosts".text;
       sshConfig = lib.mapAttrs (_: c: c.environment.etc."ssh/ssh_config".text) {
-        lenovo = lenovo;
+        inherit lenovo;
         acer-swift = acer;
       };
       sshOpts = lib.mapAttrs (_: n: n.sshOpts) (
@@ -234,7 +126,7 @@ let
 
     build-bounds = {
       daemon = lib.mapAttrs (_: c: c.systemd.services.nix-daemon.serviceConfig or null) {
-        lenovo = lenovo;
+        inherit lenovo;
         acer-swift = acer;
         msi-ms7758 = msi;
       };
@@ -260,36 +152,6 @@ let
         );
       };
     };
-
-    bulk-reader = import ./bulk-reader-probe.nix hosts // {
-      inherit skills;
-    };
-
-    harness-telemetry = import ./harness-telemetry-probe.nix hosts // {
-      inherit skills;
-    };
-
-    # acer's OTLP fragment as deployed, with its Alloy and run flags; Loki is black-pi's version from an x86 package
-    # set (lenovo's, the same nixpkgs)
-    alloy-otlp = {
-      alloy = lib.getExe acer.services.alloy.package;
-      inherit (acer.homelab.alloy) runFlags;
-      config = acer.homelab.alloy.files.otlp;
-      loki = "${hosts.lenovo.pkgs.grafana-loki}/bin/loki";
-      lokiUrl = acer.sam.fleet.listeners.loki.url;
-      inherit (acer.sam.fleet) otlpPort;
-    };
-
-    # each host's cleanup-hm-backups script (modules/core/automation.nix): an x86 host's realised to run, a Pi's
-    # (aarch64) only as text, its store paths unrealised
-    hm-backups =
-      let
-        script = h: h.config.systemd.services.cleanup-hm-backups.script;
-      in
-      {
-        run = lib.mapAttrs (_: script) (lib.filterAttrs (_: h: h.pkgs.stdenv.hostPlatform.isx86_64) hosts);
-        text = lib.mapAttrs (_: h: builtins.unsafeDiscardStringContext (script h)) hosts;
-      };
 
     # the work-hours power windows (modules/core/power-schedule.nix): the rendered units per host and the seeded failures
     power-schedule =
@@ -427,16 +289,6 @@ let
           );
         };
       };
-
-    # asus's rgb-off unit (hosts/asus-b460m/configuration.nix): its rendered text, and its ExecStop, which realises the
-    # script the test runs (the unit's own context would fetch openrgb and systemd on every gate runner)
-    rgb-off = {
-      unit =
-        builtins.unsafeDiscardStringContext
-          hosts.asus-b460m.config.systemd.units."rgb-off.service".text;
-      stop = hosts.asus-b460m.config.systemd.services.rgb-off.serviceConfig.ExecStop;
-    };
-
     pi-sd-image = {
       hosts = lib.mapAttrs (
         _: h:
@@ -690,69 +542,12 @@ let
       cert = { inherit (acer.security.acme.certs."sammasak.dev") directory extraDomainNames; };
       failing.acer = failing acer;
     };
-
-    # acer's ak wrapper and the server unit environment it copies
-    authentik = {
-      ak = lib.findFirst (p: (p.name or "") == "ak") null acer.environment.systemPackages;
-      envKeys = builtins.attrNames acer.systemd.services.authentik.environment;
-      units = lib.genAttrs [ "authentik" "authentik-worker" ] (n: {
-        runtimeDirectory = acer.systemd.services.${n}.serviceConfig.RuntimeDirectory or null;
-        multiprocDir = acer.systemd.services.${n}.environment.PROMETHEUS_MULTIPROC_DIR or null;
-      });
-    };
-
     tailscale-gro = {
       dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
       links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
       oneshot = lenovo.systemd.services ? tailscale-gro-tune;
       systemdVersion = lenovo.systemd.package.version;
     };
-
-    # scripts/test-shunt-metrics.py: lenovo and acer (with its guests) run it, msi imports it off; context discarded
-    shunt-metrics =
-      let
-        facts =
-          c:
-          builtins.fromJSON (
-            builtins.unsafeDiscardStringContext (
-              builtins.toJSON {
-                flags = c.services.prometheus.exporters.node.extraFlags;
-                tmpfiles = c.systemd.tmpfiles.rules;
-                service = c.systemd.services.shunt-metrics.serviceConfig or null;
-                environment = c.systemd.services.shunt-metrics.environment or null;
-                timer = c.systemd.timers.shunt-metrics.timerConfig or null;
-                failing = failing c;
-                stateDir = c.services.devEnvironments.stateDir;
-                # per declared guest: its unit's command and timer, its declared switch and whether its Claude
-                # settings register the shunt Read hook
-                guests = lib.mapAttrs (n: _: {
-                  exec = c.systemd.services."shunt-metrics-guest-${n}".serviceConfig.ExecStart or null;
-                  timer = c.systemd.timers."shunt-metrics-guest-${n}".timerConfig or null;
-                  declared = c.containers.${n}.config.sam.claude.bulkReader.enable;
-                  readHook = lib.any (e: e.matcher or "" == "Read") (
-                    (hm c.containers.${n}.config).programs.claude-code.settings.hooks.PreToolUse or [ ]
-                  );
-                }) c.services.devEnvironments.instances;
-              }
-            )
-          );
-      in
-      {
-        enabled = lib.mapAttrs (_: h: h.config.homelab.shuntMetrics.enable or false) hosts;
-        imported = lib.mapAttrs (_: h: h.options ? homelab.shuntMetrics) hosts;
-        username = lenovo.sam.profile.username;
-        on = facts lenovo;
-        acer = facts acer;
-        off = facts msi;
-        offDevTools = failing (
-          # the flake's copy: black-pi imports node-exporter.nix from it, and a second path declares its options twice
-          extend "black-pi" [
-            "${flake}/modules/homelab/shunt-metrics.nix"
-            { homelab.shuntMetrics.enable = true; }
-          ]
-        );
-      };
-
     # every host, so a collector enabled anywhere else is seen; context discarded: nothing here needs a build
     journal-collector =
       let
@@ -903,10 +698,11 @@ let
           acerWithoutWorkersUrl = pages (
             extend "acer-swift" [ ({ lib, ... }: { sam.workers.ntfyUrl = lib.mkForce null; }) ]
           );
-          emptyUrl = evaluates (
-            (extend "black-pi" [ { homelab.failurePages.alloy.url = ""; } ])
-            .systemd.services.alloy-failed.script
-          );
+          emptyUrl =
+            let
+              piWithEmptyUrl = extend "black-pi" [ { homelab.failurePages.alloy.url = ""; } ];
+            in
+            evaluates piWithEmptyUrl.systemd.services.alloy-failed.script;
           ntfyOffHost = failing (
             extend "acer-swift" [
               ../modules/homelab/ntfy.nix
@@ -919,71 +715,14 @@ let
         };
       };
 
-    # the fleet's ports (scripts/test-fleet-contract.py scans the tree for them), every host's rendered firewall
-    # against the sam.fleet listeners and public entries, the port each listener's service binds, and the seeded
-    # cases: a port off its fleet fact, an opening the facts do not list, lenovo's machines off the runtime hosts of
-    # hosts.nix, a node exporter and a collector on offFleet, a host of fleet.nix and the memory budget, no fleet entry
+    # the cross-host half of the fleet contract (scripts/test-fleet-contract.py): every host's accept rules against
+    # black-pi's inside-names probe; the per-host half is flake-modules/fleet-contract-check.nix
     fleet-contract =
       let
         blackPi = hosts.black-pi.config;
-        offFleet =
-          modules:
-          (lib.nixosSystem {
-            modules = [
-              ../modules/core/fleet.nix
-              ../modules/core/memory-budget.nix
-              {
-                networking.hostName = "off-fleet";
-                nixpkgs.hostPlatform = "x86_64-linux";
-                system.stateVersion = "25.11";
-                boot.loader.grub.enable = false;
-                fileSystems."/" = {
-                  device = "none";
-                  fsType = "tmpfs";
-                };
-              }
-            ]
-            ++ modules;
-          }).config;
-        withSites =
-          host: sites:
-          let
-            fleetModule = "${flake}/modules/core/fleet.nix";
-          in
-          extend host [
-            {
-              disabledModules = [ fleetModule ];
-              imports = [
-                (
-                  args:
-                  let
-                    m = import fleetModule args;
-                  in
-                  m // { config = lib.recursiveUpdate m.config { sam.fleet = { inherit sites; }; }; }
-                )
-              ];
-            }
-          ];
-        inherit (lenovo.sam) herdr;
         inherit (lenovo.sam.fleet) listeners;
-        ports = i: {
-          inherit (i)
-            allowedTCPPorts
-            allowedUDPPorts
-            allowedTCPPortRanges
-            allowedUDPPortRanges
-            ;
-        };
       in
       {
-        ports = {
-          ntfy = lenovo.sam.fleet.ntfy.port;
-          loki = listeners.loki.port;
-        };
-        windowed = lib.attrNames (lib.filterAttrs (_: h: h.power != null) lenovo.sam.fleet.hosts);
-        deployNodes = lib.attrNames flake.deploy.nodes;
-        # pkgs/platform-record/platform_record.py's default Loki, run without Nix, is checked against this
-        lokiUrl = listeners.loki.url;
         listeners = lib.mapAttrs (_: l: {
           inherit (l)
             host
@@ -992,69 +731,16 @@ let
             from
             ;
         }) listeners;
-        inherit (lenovo.sam.fleet) public lanCidr;
-        ntfy = {
-          baseUrl = lenovo.services.ntfy-sh.settings.base-url;
-          options = lib.attrNames hosts.lenovo.options.homelab.ntfy;
-          inherit (lenovo.sam.fleet) domain;
-        };
-        # a listener's or ntfy's address:port, which the tree names by its inside name instead
-        pairs = lib.mapAttrsToList (_: e: {
-          literal = "${lenovo.sam.fleet.hosts.${e.host}.address}:${toString e.port}";
-          name = "${e.dnsName}:${toString e.port}";
-        }) (listeners // { inherit (lenovo.sam.fleet) ntfy; });
+        inherit (lenovo.sam.fleet) lanCidr;
         firewall = lib.mapAttrs' (
           _: h:
           let
             fw = h.config.networking.firewall;
           in
-          lib.nameValuePair h.config.networking.hostName (
-            ports fw
-            // {
-              inherit (fw)
-                enable
-                backend
-                extraCommands
-                extraInputRules
-                trustedInterfaces
-                ;
-              interfaces = lib.mapAttrs (_: ports) fw.interfaces;
-            }
-          )
+          lib.nameValuePair h.config.networking.hostName {
+            inherit (fw) allowedTCPPorts allowedUDPPorts extraCommands;
+          }
         ) hosts;
-        # what the services bind, a drift check: each takes its port from its listener, so a new listener needs no
-        # entry here (scripts/test-fleet-contract.py); the gateway's toml is asserted in llm-gateway.nix
-        bound = {
-          alertmanager = blackPi.services.prometheus.alertmanager.port;
-          # the metrics server's virtual host, http://:<port> (edge.nix)
-          edge-metrics = lib.head (
-            lib.concatLists (
-              lib.filter (m: m != null) (
-                map (builtins.match "http://:([0-9]+)") (lib.attrNames acer.services.caddy.virtualHosts)
-              )
-            )
-          );
-          prometheus = blackPi.services.prometheus.port;
-          grafana = blackPi.services.grafana.settings.server.http_port;
-          loki = blackPi.services.loki.configuration.server.http_listen_port;
-          alloy-http = acer.homelab.alloy.port;
-        }
-        // lib.mapAttrs' (
-          _: h:
-          lib.nameValuePair "node-exporter-${h.config.networking.hostName}" h.config.services.prometheus.exporters.node.port
-        ) hosts
-        # the GPU hosts' exporters (gpu-exporter.nix, on where sam.fleet says gpu)
-        // lib.mapAttrs' (
-          _: h:
-          lib.nameValuePair "nvidia-gpu-${h.config.networking.hostName}" h.config.services.prometheus.exporters.nvidia-gpu.port
-        ) (lib.filterAttrs (_: h: h.config.homelab.gpuTelemetry.enable or false) hosts)
-        # harmonia's bind, [::]:<port>, on each host that serves a store cache (store-cache.nix)
-        // lib.mapAttrs' (
-          _: h:
-          lib.nameValuePair "store-cache-${h.config.networking.hostName}" (
-            lib.last (lib.splitString ":" h.config.services.harmonia.cache.settings.bind)
-          )
-        ) (lib.filterAttrs (_: h: h.config.sam.storeCache.enable) hosts);
         addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
         sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
         ntfyEndpoint = { inherit (lenovo.sam.fleet.ntfy) host port proto; };
@@ -1063,64 +749,6 @@ let
             (builtins.fromJSON (builtins.unsafeDiscardStringContext blackPi.services.prometheus.configText))
             .scrape_configs
         );
-        machines = map (m: m.target) herdr.machines;
-        failing = {
-          hosts = lib.mapAttrs (_: h: failing h.config) hosts;
-          lenovo = failing lenovo;
-          blackPi = failing blackPi;
-          openPort = failing (extend "acer-swift" [ { networking.firewall.allowedTCPPorts = [ 9999 ]; } ]);
-          upstreamOpen = failing (
-            extend "msi-ms7758" [ { services.prometheus.exporters.node.openFirewall = true; } ]
-          );
-          strayRule = failing (
-            extend "lenovo" [
-              {
-                networking.firewall.extraCommands = "iptables -w -A nixos-fw -s 192.168.10.50 -p tcp --dport 9100 -j nixos-fw-accept";
-              }
-            ]
-          );
-          trusted = failing (extend "black-pi" [ { networking.firewall.trustedInterfaces = [ "eth0" ]; } ]);
-          dnsAnySource = failing (
-            extend "lenovo" [
-              {
-                networking.firewall = {
-                  allowedUDPPorts = [ 53 ];
-                  allowedTCPPorts = [ 853 ];
-                };
-              }
-            ]
-          );
-          lokiAnySource = failing (
-            extend "black-pi" [ { networking.firewall.allowedTCPPorts = [ listeners.loki.port ]; } ]
-          );
-          ntfyElsewhere = failing (
-            extend "msi-ms7758" [
-              ../modules/homelab/ntfy.nix
-              { homelab.ntfy.enable = true; }
-            ]
-          );
-          lanUnlisted = failing (extend "acer-swift" [ { sam.firewall.lanPorts = [ { port = 9998; } ]; } ]);
-          lokiLoopback = failing (
-            extend "black-pi" [ ({ lib, ... }: { homelab.loki.listenAddress = lib.mkForce "127.0.0.1"; }) ]
-          );
-          siteUnlisted = failing (withSites "acer-swift" (lib.remove "herman" acer.sam.fleet.sites));
-          probeExceptionUnlisted = failing (withSites "black-pi" (lib.remove "ntfy" acer.sam.fleet.sites));
-          machineForgotten = failing (
-            extend "lenovo" [
-              (
-                { lib, ... }:
-                {
-                  sam.herdr.machines = lib.mkForce (lib.filter (m: m.target != "asus-b460m") herdr.machines);
-                }
-              )
-            ]
-          );
-          exporterOffFleet = failing (offFleet [ ../modules/homelab/monitoring/node-exporter.nix ]);
-          collectorOffFleet = failing (offFleet [
-            ../modules/homelab/journal-collector.nix
-            { homelab.journalCollector.enable = true; }
-          ]);
-        };
       };
   };
 in

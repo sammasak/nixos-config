@@ -2,22 +2,27 @@
 # loopback and unix sockets, so it builds in the sandbox.
 { lib, ... }:
 {
-  x86Checks.exec-pool-push-filter =
-    { pkgs, ... }:
-    pkgs.runCommand "exec-pool-push-filter-test"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.caddy
-          pkgs.git
-        ];
-      }
-      ''
-        cp ${../scripts/gate_probe.py} gate_probe.py
-        export HOME=$TMPDIR
-        PYTHONPATH=$PWD python3 ${../scripts/test-exec-pool-push-filter.py} ${
-          lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
-        } > $out
-        cat $out
-      '';
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        exec-pool-push-filter =
+          pkgs.runCommand "exec-pool-push-filter-test"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.caddy
+                pkgs.git
+              ];
+            }
+            ''
+              cp ${../scripts/gate_probe.py} gate_probe.py
+              export HOME=$TMPDIR
+              PYTHONPATH=$PWD python3 ${../scripts/test-exec-pool-push-filter.py} ${
+                lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
+              } > $out
+              cat $out
+            '';
+      };
+    };
 }

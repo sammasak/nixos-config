@@ -61,7 +61,6 @@ let
 
   reservedMem = lib.foldl' (s: w: s + w.memory.reserved) 0 instances;
 
-  egressDir = "/run/dev-env-egress";
   egressAll = lib.mapAttrsToList (name: s: s // { inherit name; }) cfg.egress;
   egressOf = w: lib.filter (s: s.for w) egressAll;
   egressed = lib.filter (w: egressOf w != [ ]) instances;
@@ -84,9 +83,13 @@ let
     + lib.concatMapStrings (
       w:
       lib.concatMapStrings (s: ''
-        http:// {
-          bind unix/${egressDir}/${w.name}/${s.name}.sock
+        http://:${toString s.port} {
+          bind ${w.hostAddress}
           log ${s.name}-${w.name}
+          @not-the-guest not remote_ip ${w.address}
+          handle @not-the-guest {
+            respond 403
+          }
           ${s.site w}
         }
       '') (egressOf w)
@@ -121,18 +124,17 @@ let
         isReadOnly = true;
       };
     }
-    // lib.optionalAttrs (egressOf w != [ ]) {
-      "/run/egress" = {
-        hostPath = "${egressDir}/${w.name}";
-        isReadOnly = true;
-      };
-    }
     // lib.mapAttrs (_: b: b // { isReadOnly = true; }) w.bindMounts;
 
   guest = w: { ... }: {
     imports = cfg.guestModules ++ map (s: s.guest.config) (egressOf w);
     _module.args.devEnvironment = {
-      inherit (w) name hostName address;
+      inherit (w)
+        name
+        hostName
+        address
+        hostAddress
+        ;
     };
     users.users.${user} = {
       isNormalUser = true;
@@ -181,38 +183,17 @@ let
     documentation.enable = false;
     systemd = {
       oomd.enable = false;
-      sockets = lib.listToAttrs (
-        map (
-          s:
-          lib.nameValuePair "${s.name}-egress" {
-            wantedBy = [ "sockets.target" ];
-            listenStreams = [ "127.0.0.1:${toString s.port}" ];
-          }
-        ) (egressOf w)
-      );
-      services =
-        lib.listToAttrs (
-          map (
-            s:
-            lib.nameValuePair "${s.name}-egress" {
-              serviceConfig = {
-                User = user;
-                ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${s.socket}";
-              };
-            }
-          ) (egressOf w)
-        )
-        // {
-          nix-daemon.serviceConfig.OOMScoreAdjust = 500;
-          "user@" = {
-            serviceConfig = {
-              Restart = "on-failure";
-              RestartSec = 5;
-            };
-            startLimitIntervalSec = 600;
-            startLimitBurst = 3;
+      services = {
+        nix-daemon.serviceConfig.OOMScoreAdjust = 500;
+        "user@" = {
+          serviceConfig = {
+            Restart = "on-failure";
+            RestartSec = 5;
           };
+          startLimitIntervalSec = 600;
+          startLimitBurst = 3;
         };
+      };
     };
     services.udisks2.enable = false;
     xdg.sounds.enable = false;
@@ -235,7 +216,7 @@ let
     };
   };
 
-  egressModule = { name, ... }: {
+  egressModule = {
     options = {
       for = mkOption {
         type = types.functionTo types.bool;
@@ -247,13 +228,7 @@ let
       };
       port = mkOption {
         type = types.port;
-        description = "The guest's loopback port forwarded to the socket.";
-      };
-      socket = mkOption {
-        type = types.str;
-        default = "/run/egress/${name}.sock";
-        readOnly = true;
-        description = "The socket in the guest.";
+        description = "The port of the instance's site on its veth host address, 10.233.<i>.1:<port>, where the guest calls it.";
       };
       secrets = mkOption {
         type = types.attrsOf (types.nullOr types.externalPath);
@@ -310,6 +285,11 @@ let
         );
         default = { };
         description = "Further host paths bound read-only and idmapped into the guest, keyed by the guest path.";
+      };
+      credentials = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        description = "Host files passed into the guest as system credentials (systemd-nspawn --load-credential ID:PATH), keyed by the credential ID; the file must exist when the container starts.";
       };
       memory.reserved = mkOption {
         type = size;
@@ -373,7 +353,7 @@ in
     egressSites = mkOption {
       type = types.lines;
       default = "";
-      description = "Caddy sites the proxy also serves beside the instances' sockets, with their credentials; it runs only while an instance or hostEgress has an egress service.";
+      description = "Caddy sites the proxy also serves beside the instances' listeners, with their credentials; it runs only while an instance or hostEgress has an egress service.";
     };
     hostEgress = mkOption {
       type = types.listOf types.str;
@@ -552,7 +532,10 @@ in
             inherit (w) hostAddress;
             localAddress = w.address;
             privateUsers = baseOf w;
-            extraFlags = [ "--private-users-ownership=auto" ];
+            extraFlags = [
+              "--private-users-ownership=auto"
+            ]
+            ++ lib.mapAttrsToList (id: path: "--load-credential=${id}:${path}") w.credentials;
             bindMounts = lib.mapAttrs (
               n: b:
               b
@@ -642,11 +625,6 @@ in
             ExecStart = "${pkgs.caddy}/bin/caddy run --adapter caddyfile --config ${caddyfile}";
             LoadCredential = map (x: "${x.n}:${x.path}") egressSecrets;
             ExecStartPre = lib.concatMap (s: s.prepare) egressUsed;
-            RuntimeDirectory = [
-              (baseNameOf egressDir)
-            ]
-            ++ map (w: "${baseNameOf egressDir}/${w.name}") egressed;
-            RuntimeDirectoryPreserve = true;
             InaccessiblePaths = [
               "/run/secrets.d"
               cfg.stateDir
@@ -676,6 +654,18 @@ in
         wants = [ "dev-env-egress.service" ];
         after = [ "dev-env-egress.service" ];
       });
+    })
+
+    (lib.mkIf (egressed != [ ]) {
+      boot.kernel.sysctl."net.ipv4.ip_nonlocal_bind" = 1;
+      networking.firewall.interfaces."ve-+".allowedTCPPorts = lib.unique (
+        lib.concatMap (w: map (s: s.port) (egressOf w)) egressed
+      );
+      services.devEnvironments.egressListeners = map (w: {
+        veth = "ve-${w.name}";
+        inherit (w) hostAddress;
+        ports = map (s: s.port) (egressOf w);
+      }) egressed;
     })
 
   ];

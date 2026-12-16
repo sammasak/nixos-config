@@ -279,17 +279,29 @@ full-gate REF="HEAD":
       git worktree add --quiet --detach "$tree" "$rev"; \
       cd "$tree" && devenv tasks run nixos:qa
 
-[doc("Compare every host's toplevel drvPath at BASE (origin/main) and HEAD; non-zero, naming them, if any differs or fails; ARGS: [BASE [HEAD]] [--skip HOST]...; docs/flake-wiring.md")]
-[positional-arguments]
-drv-parity *ARGS:
+# scripts/bench.sh parity run from a worktree at HEAD: one host at a time, toplevels, deploy nodes and settings, under
+# the heavy-work lock and the 7G cap.
+[doc("Compare every host's toplevel (and deploy node) at BASE with HEAD's, one evaluation at a time; same/MOVED/ADDED/REMOVED per host, non-zero if any is not same; docs/flake-wiring.md")]
+drv-parity BASE="origin/main" HEAD="HEAD":
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
-      python3 scripts/drv_parity.py compare "$@"
+      base=$(git rev-parse --verify {{quote(BASE + "^{commit}")}}) && head=$(git rev-parse --verify {{quote(HEAD + "^{commit}")}}) || exit 2; \
+      behind=$(git rev-list --count "$head..$base"); \
+      [ "$behind" = 0 ] || echo "drv-parity: HEAD lacks $behind commit(s) of BASE; compare with the merge base, $(git merge-base "$head" "$base")" >&2; \
+      tree=$(mktemp -d) || exit 2; \
+      git worktree add --quiet --detach "$tree" "$head" || { rmdir "$tree"; exit 2; }; \
+      trap 'git worktree remove --force "$tree"' EXIT; \
+      flock -o /run/work-locks/heavy-work.lock {{capped}} bash "$tree/scripts/bench.sh" parity "$base"
 
-[doc("Print every host's toplevel drvPath at REF (HEAD), evaluated, no toplevel built; ARGS: [REF] [--skip HOST]...")]
-[positional-arguments]
-drv-paths *ARGS:
+[doc("Print every host's toplevel drvPath at REF (default HEAD), one evaluation at a time, no toplevel built")]
+drv-paths REF="HEAD":
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-paths: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
-      python3 scripts/drv_parity.py show "$@"
+      ref=$(git rev-parse --verify {{quote(REF + "^{commit}")}}) && tree=$(mktemp -d) || exit 2; \
+      git worktree add --quiet --detach "$tree" "$ref" || { rmdir "$tree"; exit 2; }; \
+      trap 'git worktree remove --force "$tree"' EXIT; \
+      hosts=$(flock -o /run/work-locks/light-work.lock nix eval --raw "$tree#nixosConfigurations" --apply 'c: toString (builtins.attrNames c)') || exit 1; \
+      for h in $hosts; do \
+        drv=$(flock -o /run/work-locks/heavy-work.lock flock -o /run/work-locks/light-work.lock {{capped}} nix eval --raw "$tree#nixosConfigurations.$h.config.system.build.toplevel.drvPath") || exit 1; \
+        echo "$h $drv"; done
 
 # The lock decides, not a process name: the gate runs as nixos-qa (`pgrep 'nixos:qa'` misses it), a `flock -o` job
 # under any name. The lock is per physical host, so a guest sees its host's jobs; a holder in another PID namespace

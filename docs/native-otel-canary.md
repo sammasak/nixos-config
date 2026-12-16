@@ -79,7 +79,7 @@ and for `emit-skill-use.sh` on `PreToolUse` (`Skill`) and `UserPromptSubmit`:
 Claude's own `skill_activated` event reports a user skill as `custom_skill`
 while the content flags are off, so this hook sends the skill's name and
 nothing else as a `skill_use` event.
-`nixos:harness-telemetry-test` checks all of this. A developer environment
+The `harness-telemetry-lenovo` flake check checks all of this. A developer environment
 sends through its host's relay with
 `services.devEnvironments.instances.<name>.telemetry`
 ([nspawn-workers.md](nspawn-workers.md)), on by default on a

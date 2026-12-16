@@ -1,0 +1,2 @@
+disabled = []
+ignore = [".direnv", "hosts/*/hardware-configuration.nix", "hosts/asus-b460m/configuration.nix"]

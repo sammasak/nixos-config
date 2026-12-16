@@ -45,7 +45,6 @@ let
 in {
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   binds = builtins.mapAttrs (_: w: builtins.attrNames w.bindMounts) c.containers;
-  egress = builtins.mapAttrs (_: w: w.bindMounts."/run/egress".hostPath or null) c.containers;
   locks = builtins.mapAttrs (_: w: [ (w.bindMounts."/run/work-locks".hostPath or null) (w.bindMounts."/run/work-locks".isReadOnly or null) ]) c.containers;
   links = builtins.mapAttrs (_: w: builtins.filter (r: builtins.match ".*id_ed25519.*" r != null) w.config.systemd.tmpfiles.rules) c.containers;
   inherit config;
@@ -100,8 +99,14 @@ GITHUB_CASES += [(m, p, 502) for m, p in ISSUE_WRITES]
 GITHUB_SIGNED = {"/o/r.s/info/refs": True, "/x/pub/info/refs": False, "/x/pub.git/git-upload-pack": False}
 
 
+GUEST_CHECK = re.compile(r"\s*@not-the-guest not remote_ip \S+\n\s*handle @not-the-guest \{\n\s*respond 403\n\s*\}(?=\n)")
+
+
 def sites_of(caddyfile):
-    return {b.split("\n", 2)[1].strip(): b for b in caddyfile.split("http:// {")[1:]}
+    """Each site by its log name, from its bind line to the next site, without the guest-source check that
+    check_twin_order covers."""
+    blocks = re.split(r"^http://\S* \{$", caddyfile, flags=re.M)[1:]
+    return {m.group(1): GUEST_CHECK.sub("", b) for b in blocks if (m := re.search(r"^\s*log (\S+)$", b, re.M))}
 
 
 def site_wrong(site, upstream, cases, to="http://127.0.0.1:1"):
@@ -162,13 +167,39 @@ in {
   listeners = builtins.mapAttrs (_: l: { inherit (l) host port; }) acer.sam.fleet.listeners;
   filter = {
     inherit (sc) User PrivateNetwork RestrictAddressFamilies ReadWritePaths;
+    push = builtins.elemAt split 2;
     slots = builtins.fromJSON (builtins.readFile (builtins.elemAt split 3));
     textfile = flake.inputs.nixpkgs.lib.last split;
     exporter = acer.services.prometheus.exporters.node.extraFlags;
   };
   egressUser = acer.systemd.services.dev-env-egress.serviceConfig.User;
+  egressRuntime = let e = acer.systemd.services.dev-env-egress.serviceConfig; in [ (e.RuntimeDirectory or null) (e.RuntimeDirectoryPreserve or null) ];
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) acer.assertions);
   guard = acer.systemd.services.dev-environments-firewall.script;
+  egressListeners = acer.services.devEnvironments.egressListeners;
+  guests = lib.genAttrs [ "dev1" "pi1" "agent1" ] (n:
+    let
+      g = acer.containers.${n}.config;
+      hm = g.home-manager.users.lukas;
+      egressNames = names: lib.filter (lib.hasSuffix "-egress") (builtins.attrNames names);
+    in {
+      anthropic = g.environment.variables.ANTHROPIC_BASE_URL or null;
+      gateway = hm.sam.pi.gatewayUrl or null;
+      gitUrl = builtins.attrNames (hm.programs.git.settings.url or { });
+      gh = hm.xdg.configFile."gh/config.yml".text or null;
+      services = egressNames g.systemd.services;
+      sockets = egressNames g.systemd.sockets;
+      shim = {
+        listen = g.systemd.sockets.github-egress.listenStreams or [ ];
+        exec = g.systemd.services.github-egress.serviceConfig.ExecStart or "";
+      };
+      probe = let m = builtins.match ".*(/nix/store/[a-z0-9]{32}-agent-prepare).*" (builtins.readFile g.systemd.services.agent.serviceConfig.ExecStart); in
+        if n == "agent1" && m != null then builtins.readFile (builtins.head m) else "";
+      bootBlocking = builtins.attrNames (lib.filterAttrs (_: s:
+        (lib.elem "multi-user.target" s.wantedBy || lib.elem "default.target" s.wantedBy)
+        && (lib.elem (s.serviceConfig.Type or "simple") [ "oneshot" "notify" "forking" ] || s.preStart != "" || s.serviceConfig ? ExecStartPre)
+        && lib.hasInfix acer.containers.${n}.hostAddress (s.script + s.preStart)) g.systemd.services);
+    });
   substituters = acer.nix.settings.substituters;
   agent1 = let c = acer.containers.agent1; u = acer.systemd.services."container@agent1"; in {
     inherit (c) privateUsers extraFlags ephemeral;
@@ -179,9 +210,14 @@ in {
     memory = acer.systemd.slices.environments-agents.sliceConfig.MemoryMax;
     runtime = c.config.systemd.services.agent.serviceConfig.RuntimeMaxSec;
     unit = let s = c.config.systemd.services.agent.serviceConfig; post = lib.toList s.ExecStopPost; in {
-      inherit (s) ExecStopPost TimeoutStopSec EnvironmentFile User WorkingDirectory;
+      inherit (s) ExecStopPost TimeoutStopSec ImportCredential User WorkingDirectory;
+      condition = c.config.systemd.services.agent.unitConfig.ConditionCredential or null;
       group = c.config.users.users.${s.User}.group;
       stop = if post == [ ] then "" else builtins.readFile (lib.removePrefix "+" (builtins.head post));
+      start = builtins.readFile s.ExecStart;
+      pre = s.ExecStartPre or null;
+      type = s.Type or "simple";
+      hostAddress = c.hostAddress;
       bins = {
         git = "${pkgs.git}/bin/git";
         timeout = "${pkgs.coreutils}/bin/timeout";
@@ -205,9 +241,11 @@ def caddy_wrong(caddyfile):
             blocks.append([])
         blocks[-1].append(s)
         depth += s.count("{") - s.count("}")
+    veth, push = re.compile(r"bind 10\.233\.[0-9]{1,3}\.1"), "bind unix//run/dev-env-egress-push/push.sock"
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
-             and not (b[0] == "http:// {" and "".join(b[1:2]).startswith("bind unix/"))]
-    wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and not re.fullmatch(r"bind unix/\S+", s)]
+             and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
+             and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))]
+    wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s != push and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
 
 
@@ -229,20 +267,27 @@ def check_push_filter():
           f"acer's filter counts its pushes in a textfile of its own directory, which node-exporter reads ({ {k: f.get(k) for k in ('textfile', 'ReadWritePaths')} })")
     sites = sites_of(acer.get("caddy", ""))
     for n in slots:
-        site = sites.get(f"bind unix//run/dev-env-egress/{n}/github.sock", "")
+        site = sites.get(f"github-{n}", "")
         check(f"header_up X-Pool-Slot {n}\n" in site and site.find("handle @receive {") < site.find("handle @git {")
               and -1 < site.find("handle @pulls {") < site.find("handle @read {")
               and -1 < site.find("handle @pullEdit {") < site.find("handle @read {") and "@write" not in site,
               f"{n}'s site sends receive-pack and pull request creation and edit to the filter as {n}, ahead of its git and read routes, and has no direct write route")
         filtered_slot(f"acer's {n}", site, r"https://(api\.)?github\.com")
-    push_site("acer", sites.get("bind unix//run/dev-env-egress/.push.sock", ""), r"https://(api\.)?github\.com", True)
-    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n"]
+    push_site("acer", sites.get("github-push", ""), r"https://(api\.)?github\.com", True)
+    push = "/run/dev-env-egress-push/push.sock"
+    check(f.get("push") == push and f"bind unix/{push}\n" in sites.get("github-push", "") and acer.get("egressRuntime") == ["dev-env-egress-push", None],
+          f"the filter calls back on the push site's socket in the proxy's own runtime directory dev-env-egress-push, which is not preserved ({f.get('push')}, {acer.get('egressRuntime')})")
+    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n",
+                                           "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n",
+                                           "http:// {\n  bind unix//run/dev-env-egress/dev1/anthropic.sock\n  log anthropic-dev1\n}\n"]
     check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in seeds),
-          f"acer's proxy Caddyfile is its global options and bare http:// sites each bound first to a unix socket, with no other bind; a site bound to 192.168.10.110:4190 or addressed http://:4190 is caught ({caddy_wrong(caddy)})")
+          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, and sites on an egress port bound to a guest veth's host address (10.233.<i>.1), no other bind; a site bound to 192.168.10.110:4190, addressed http://:4190, an egress port on the LAN address or a guest's unix socket is caught ({caddy_wrong(caddy)})")
     ls = acer.get("listeners", {})
     check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
           f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
     check_guard(acer, out.stderr.strip()[-300:])
+    check_guest_ip(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])})
+    check_twin_order(acer.get("caddy", ""))
     check_agent1(acer.get("agent1", {}))
 
 
@@ -255,6 +300,9 @@ def check_agent1(a):
           f"acer's agent1 runs in its own 65536-id block from 0x70000000 with its root tree mapped; its read-only binds are id-mapped, its writable ones not ({base}, {a.get('extraFlags')}, {binds})")
     check(isinstance(base, int) and set(a.get("allowed", [])) >= {"vu-agent1-1000", str(base + 1000)},
           f"acer's host daemon allows agent1's user by name and by its bare mapped uid ({a.get('allowed')})")
+    check(all(f"--load-credential={f}:/run/agents/agent1/{f}" in a.get("extraFlags", []) for f in ("spec.env", "prompt.md", "check"))
+          and not any(m.startswith("/task") for m, _ in binds),
+          f"acer's agent1 takes the task files as nspawn credentials and binds no /task ({a.get('extraFlags')}, {binds})")
     check(a.get("ephemeral") is True, f"acer's agent1 container has an ephemeral root ({a.get('ephemeral')})")
     check(a.get("runtime") == "2h" and a.get("Slice") == "environments-agents.slice" and a.get("memory") == "6G",
           f"acer's agent runs at most 2 h, in the agents slice capped at 6G ({a.get('runtime')}, {a.get('Slice')}, {a.get('memory')})")
@@ -344,7 +392,25 @@ def check_agent_stop(u):
     post = u.get("ExecStopPost")
     check(isinstance(post, list) and len(post) == 1 and post[0].startswith("+"),
           f"acer's agent unit has exactly one ExecStopPost entry and it runs privileged with +, so no failing entry before it skips the push ({post})")
-    check(u.get("EnvironmentFile") == "/task/spec.env", f"acer's agent unit reads ID from /task/spec.env ({u.get('EnvironmentFile')})")
+    check(u.get("ImportCredential") == ["spec.env", "prompt.md", "check"] and u.get("condition") == "spec.env",
+          f"acer's agent unit imports spec.env, prompt.md and check as credentials and runs only with spec.env ({u.get('ImportCredential')}, {u.get('condition')})")
+    start = u.get("start", "")
+    check(u.get("pre") is None and u.get("type") == "simple",
+          f"acer's agent unit runs nothing before its start forks (no ExecStartPre, Type simple), so the guest's boot and nspawn's READY never wait on the host's veth address, which nixos-containers adds in ExecStartPost ({u.get('pre')}, {u.get('type')})")
+    wait, prep = start.find(f"http://{u.get('hostAddress')}:"), start.find("-agent-prepare")
+    check(-1 < wait < prep < start.find('exec < "'),
+          f"acer's agent-start waits for its host address before agent-prepare's lane probe and clone, and only then reads the prompt (wait at {wait}, prepare at {prep})")
+    load = start.find('. "${CREDENTIALS_DIRECTORY:-/run/credentials/agent.service}/spec.env"')
+    check(-1 < start.find("set -a") < load < start.find("$MODEL"),
+          f"acer's agent-start exports spec.env from its credentials before it reads MODEL (set -a at {start.find('set -a')}, load at {load}, first $MODEL at {start.find('$MODEL')})")
+    lines = start.splitlines()
+    decide = [ln for ln in lines if "$result == failed" in ln] + [ln for ln in lines if ln.strip() == 'exit "$rc"']
+    shell = start.split("\n", 1)[0].removeprefix("#!")
+    cases = [("failed", 1, 0), ("invalid", 2, 0), ("garbage", 1, 1), ("passed", 0, 0), ("error", 70, 70)]
+    got = [subprocess.run([shell, "-c", f"result={r}; rc={c}\n" + "\n".join(decide)]).returncode if len(decide) == 2 else None
+           for r, c, _ in cases]
+    check(got == [w for _, _, w in cases],
+          f"acer's agent-start exit decision, run alone: (failed,1) (invalid,2) (garbage,1) (passed,0) (error,70) exit 0,0,1,0,70, so a non-ok task leaves container@agent1 inactive and anything else keeps its code ({got}, {decide})")
 
     rc, err, log = agent_script(u, "park", FAKE_PUSH_FAILS="2")
     check(rc == 0 and pushes(log) == [PUSH_ARGS] * 3 and timed(log) == ["100"] * 3 and [e for e in log if e[0] == "sleep"] == [["sleep", "10"]] * 2
@@ -511,7 +577,7 @@ def check_token_routes():
     host, route, upstream = "acer", "anthropic", r"https://api\.anthropic\.com"
     expected = [("POST", "/v1/messages?beta=true", 200), ("GET", "/v1/models", 200), ("GET", "/v1/models?after=a%2Fb//c", 200)]
     sites = sites_of(got.get(host, ""))
-    site = sites.get(f"bind unix//run/dev-env-egress/agent1/{route}.sock", "")
+    site = sites.get(f"{route}-agent1", "")
     GitHubRecorder.seen = []
     stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
     threading.Thread(target=stub.serve_forever, daemon=True).start()
@@ -525,6 +591,73 @@ def check_token_routes():
           f"{host}'s {route} route answers {expected} and refuses a path outside a lower-case /v1/ and an escape, dot segment, doubled slash or backslash in it ({wrong}, reached {sorted(reached)})")
 
 
+def check_guest_ip(guests, hosts):
+    """The guests call their egress on their veth's host address; the only proxyd left is gh's unix-socket shim."""
+    dev, pi, agent = (guests.get(n, {}) for n in ("dev1", "pi1", "agent1"))
+    d, p, a = (hosts.get(n, "") for n in ("dev1", "pi1", "agent1"))
+    blocking = {n: guests.get(n, {}).get("bootBlocking") for n in ("dev1", "pi1", "agent1")}
+    check(all(v == [] for v in blocking.values()),
+          f"no guest unit in the boot transaction (wanted by multi-user or default, and oneshot, notify, forking or with a pre-start) names its veth host address, which comes up only after the guest's boot ({blocking})")
+    check(d and dev.get("anthropic") == f"http://{d}:4100" and agent.get("anthropic") == f"http://{a}:4100" and pi.get("anthropic") is None,
+          f"a claude guest's ANTHROPIC_BASE_URL is its veth host address, port 4100; a pi guest has none ({dev.get('anthropic')}, {agent.get('anthropic')}, {pi.get('anthropic')})")
+    check(p and pi.get("gateway") == f"http://{p}:4110", f"pi1's gateway is http://{p}:4110 ({pi.get('gateway')})")
+    check(all(g.get("gitUrl") == [f"http://{h}:4102/"] for g, h in ((dev, d), (pi, p), (agent, a))),
+          f"git's insteadOf points at each guest's own 10.233.<i>.1:4102 ({[g.get('gitUrl') for g in (dev, pi, agent)]})")
+    check(a and f"http://{a}:4108/livez" in agent.get("probe", ""), f"agent1's lane probe calls http://{a}:4108")
+    check(all(g.get("services") == ["github-egress"] and g.get("sockets") == ["github-egress"] for g in (dev, pi, agent)),
+          f"no anthropic, gateway or lane proxyd is left in a guest, only gh's shim ({[(g.get('services'), g.get('sockets')) for g in (dev, pi, agent)]})")
+    check(all(g.get("shim", {}).get("listen") == ["/run/github-egress.sock"] and g.get("shim", {}).get("exec", "").endswith(f"systemd-socket-proxyd {h}:4102")
+              and g.get("gh") == "http_unix_socket: /run/github-egress.sock\n" for g, h in ((dev, d), (pi, p), (agent, a))),
+          f"gh's shim listens on the guest's /run/github-egress.sock and forwards to its own 10.233.<i>.1:4102 ({[g.get('shim') for g in (dev, pi, agent)]})")
+
+
+def first_routes(routes):
+    """The routes Caddy runs first for a site: through the single-route subroutes an address-only site is wrapped in."""
+    while len(routes) == 1 and not routes[0].get("match") and [h.get("handler") for h in routes[0].get("handle", [])] == ["subroute"]:
+        routes = routes[0]["handle"][0].get("routes", [])
+    return routes
+
+
+def guest_check_wrong(listen, routes):
+    """Why the first route of the server on 10.233.<i>.1:<port> that can answer (a request-header edit cannot) is not
+    `not remote_ip 10.233.<i>.2 -> 403`, else None."""
+    guest = re.fullmatch(r"10\.233\.([0-9]+)\.1:[0-9]+", listen)
+    if not guest:
+        return f"{listen} is no veth host address"
+    answering = [r for r in first_routes(routes) if any(h.get("handler") != "headers" for h in r.get("handle", []))]
+    first = answering[:1]
+    want = [{"not": [{"remote_ip": {"ranges": [f"10.233.{guest[1]}.2"]}}]}]
+    codes = re.findall(r'"status_code": ?"?([0-9]+)', json.dumps(first[0].get("handle", []))) if first else []
+    if not first or first[0].get("match") != want or codes != ["403"]:
+        return f"{listen}: first route {json.dumps(first)[:300]}"
+    return None
+
+
+def check_twin_order(caddyfile):
+    """caddy adapt of the evaluated Caddyfile: in every server on a guest veth's host address the guest-source check is
+    the first route that can answer, ahead of any handle block of the site (a catch-all handle would otherwise answer
+    first); only request-header edits may run before it."""
+    caddy = shutil.which("caddy")
+    with tempfile.TemporaryDirectory() as d:
+        conf = pathlib.Path(d, "Caddyfile")
+        conf.write_text(caddyfile)
+        res = subprocess.run([caddy or "caddy", "adapt", "--config", str(conf), "--adapter", "caddyfile"],
+                             capture_output=True, text=True, env=dict(os.environ, HOME=d)) if caddy else None
+    if res is None or res.returncode != 0:
+        check(False, f"caddy adapt reads acer's Caddyfile ({res.stderr.strip()[-300:] if res else 'no caddy'})")
+        return
+    servers = json.loads(res.stdout)["apps"]["http"]["servers"]
+    twins = {addr: srv.get("routes", []) for srv in servers.values() for addr in srv.get("listen", []) if addr.startswith("10.233.")}
+    wrong = [w for w in (guest_check_wrong(addr, r) for addr, r in sorted(twins.items())) if w]
+    check(len(twins) >= 4 and wrong == [],
+          f"in each of the {len(twins)} servers on a guest veth's host address the first route that can answer is the 403 to any source but that guest ({wrong})")
+    seeded = {"routes": [{"handle": [{"handler": "subroute", "routes": [
+        {"handle": [{"handler": "static_response", "status_code": 403}]},
+        {"match": [{"not": [{"remote_ip": {"ranges": ["10.233.1.2"]}}]}], "handle": [{"handler": "static_response", "status_code": 403}]}]}]}]}
+    check(guest_check_wrong("10.233.1.1:4102", seeded["routes"]) is not None,
+          "seeded: a twin whose catch-all handle comes before the guest check is caught")
+
+
 def check_guard(acer, err):
     check(acer.get("failing") == [], f"acer-swift as committed fails no assertion ({acer.get('failing', err)})")
     script = acer.get("guard", "")
@@ -532,7 +665,7 @@ def check_guard(acer, err):
     rules = [l.strip() for l in ruleset.splitlines() if l.strip()]
     check(rules[:3] == ["add table inet dev-environments", "delete table inet dev-environments", "table inet dev-environments {"]
           and any(re.fullmatch(r"ip daddr \S+ drop", l) for l in rules) and rules[-3:] == ["ct state new drop", "}", "}"]
-          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")] == ['iifname != "ve-*" accept'] * 2
+          and [rules[i + 1] for i, l in enumerate(rules) if l.startswith("type filter hook")][:1] == ['iifname != "ve-*" accept']
           and "chain forward {" in rules and rules[rules.index("chain forward {") + 3] == "meta nfproto ipv6 drop",
           f"acer's guard replaces its table in one transaction; both chains guard every ve-* veth first, the forward chain drops IPv6 next and new connections last ({rules})")
     caches = [f"ip daddr {h} tcp dport {p} accept" for h, p in (re.fullmatch(r"http://([0-9.]+):([0-9]+)/?", u).groups() for u in acer.get("substituters", []) if u.startswith("http://"))]
@@ -541,6 +674,22 @@ def check_guard(acer, err):
     check(len(caches) == 1 and forward == ["meta nfproto ipv6 drop", "meta l4proto { tcp, udp } th dport 53 accept", *caches]
           + [f"ip daddr {n} drop" for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")],
           f"acer's forward chain drops IPv6, accepts only DNS and its LAN store cache, then drops 10/8, 172.16/12, 192.168/16 and 169.254/16 ({forward})")
+    start = rules.index("chain input {") + 2 if "chain input {" in rules else 0
+    inp = rules[start:rules.index("}", start)] if start else []
+    listeners = acer.get("egressListeners", [])
+    ports = sorted({p for e in listeners for p in e["ports"]})
+    drop = re.fullmatch(r'ip daddr 10\.233\.0\.0/16 tcp dport \{ ([0-9, ]+) \} iifname != "ve-\*" drop', inp[0] if inp else "")
+    accepts = [re.fullmatch(r'iifname "(ve-[a-z0-9-]+)" ip daddr (10\.233\.[0-9]+\.1) tcp dport \{ ([0-9, ]+) \} accept', rule) for rule in inp]
+    got = {m[1]: (m[2], sorted(int(p) for p in m[3].split(", "))) for m in accepts if m}
+    check(drop is not None and sorted(int(p) for p in drop[1].split(", ")) == ports == [4100, 4102, 4108, 4110]
+          and inp[1:2] == ['iifname != "ve-*" accept'],
+          f"acer's input chain first drops the egress ports to 10.233.0.0/16 from anything but a veth, then passes non-veth traffic ({inp[:2]})")
+    want = {e["veth"]: (e["hostAddress"], sorted(e["ports"])) for e in listeners}
+    last = max((i for i, m in enumerate(accepts) if m), default=-1)
+    check(want and got == want and -1 < last < inp.index("ct state new drop") == len(inp) - 1,
+          f"acer's input chain admits each egressed guest to its own veth host address and services only, before the new-connection drop ({got} vs {want})")
+    check(got.get("ve-pi1", ("", []))[1] == [4102, 4110] and got.get("ve-dev1", ("", []))[1] == [4100, 4102],
+          f"a pi guest's accept lists only github and the gateway (4102, 4110); a claude guest's anthropic and github ({got})")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     if nft and unshare and ruleset:
         with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:
@@ -559,11 +708,8 @@ def main():
     check(got.get("failing") == [], f"acer-swift with egress.github instances in place of its slots fails no assertion ({got.get('failing', out.stderr.strip()[-600:])})")
     binds = got.get("binds", {})
     held = sorted(b for bs in binds.values() for b in bs if "credential" in b)
-    check(bool(binds.get("gh")) and not held and "/run/egress" in binds["gh"],
-          f"no instance binds a host credential, and an egress.github instance binds its egress directory ({held or binds})")
-    egress = got.get("egress", {})
-    check(egress != {} and all(path == f"/run/dev-env-egress/{n}" for n, path in egress.items()),
-          f"each instance's /run/egress is its own /run/dev-env-egress/<name> ({egress})")
+    check(bool(binds.get("gh")) and not held and not any("/run/egress" in bs for bs in binds.values()),
+          f"no instance binds a host credential or an egress directory ({held or binds})")
     locks = got.get("locks", {})
     check(set(locks) == {"gh", "gh2", "plain"} and all(v == ["/run/work-locks", True] for v in locks.values()),
           f"every guest binds the host's /run/work-locks read-only, so its flock and the host's take one inode ({locks})")
@@ -571,11 +717,11 @@ def main():
     check(set(links) == {"gh", "gh2", "plain"} and not any(links.values()), f"no guest links id_ed25519 ({links})")
     caddy = got.get("caddy", "")
     sites = sites_of(caddy)
-    gh = sites.get("bind unix//run/dev-env-egress/gh/github.sock", "")
+    gh = sites.get("github-gh", "")
     want = [r"path_regexp ^/repos/(?i:o/r\.s)(/.*)?$", r"path_regexp ^/(?i:o/r\.s)(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$",
             "@admin path_regexp (?i)^/repos/[^/]+/[^/]+/(rulesets|", "handle @admin {", "handle @odd {", "respond 403"]
     check(all(w in gh for w in want) and "x/y" not in gh, f"gh's GitHub site allows o/r.s alone, escaped and anchored, behind the admin and odd-URI denies ({[w for w in want if w not in gh]})")
-    check("bind unix//run/dev-env-egress/plain/github.sock" not in sites and "bind unix//run/dev-env-egress/gh2/github.sock" in sites,
+    check("github-plain" not in sites and "github-gh2" in sites,
           f"no GitHub site for an instance without repos ({sorted(sites)})")
     check_github_proxy(gh)
     check_push_filter()

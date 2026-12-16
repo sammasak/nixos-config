@@ -89,20 +89,25 @@ let
   };
 in
 {
-  x86Checks.sqlite-backup =
-    { pkgs, ... }:
-    assert lib.assertMsg (got == expected)
-      "sqlite-backup: the seeded unit differs: ${builtins.toJSON got}, expected ${builtins.toJSON expected}";
-    pkgs.runCommand "sqlite-backup-test"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.ruff
-        ];
-      }
-      ''
-        ruff check --isolated --no-cache --select E4,E7,E9,F,B ${../modules/homelab/sqlite-backup.py} ${../scripts/test-sqlite-backup.py}
-        python3 -I ${../scripts/test-sqlite-backup.py} ${../modules/homelab/sqlite-backup.py} ${lib.concatStringsSep "," gateway.tables} ${lib.concatStringsSep "," gateway.floorTables}
-        touch $out
-      '';
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        sqlite-backup =
+          assert lib.assertMsg (got == expected)
+            "sqlite-backup: the seeded unit differs: ${builtins.toJSON got}, expected ${builtins.toJSON expected}";
+          pkgs.runCommand "sqlite-backup-test"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.ruff
+              ];
+            }
+            ''
+              ruff check --isolated --no-cache --select E4,E7,E9,F,B ${../modules/homelab/sqlite-backup.py} ${../scripts/test-sqlite-backup.py}
+              python3 -I ${../scripts/test-sqlite-backup.py} ${../modules/homelab/sqlite-backup.py} ${lib.concatStringsSep "," gateway.tables} ${lib.concatStringsSep "," gateway.floorTables}
+              touch $out
+            '';
+      };
+    };
 }
