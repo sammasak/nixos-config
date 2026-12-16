@@ -123,20 +123,6 @@ let
       init = (hm lenovo).xdg.configFile."nvim/init.lua".text;
       nix = (hm lenovo).xdg.configFile."nvim/nix.lua".text;
     };
-
-    native-otel-relay =
-      let
-        s = lenovo.systemd.services.native-otel-relay.serviceConfig;
-      in
-      {
-        execStart = s.ExecStart;
-        execStartPre = s.ExecStartPre or null;
-        loadCredential = s.LoadCredential;
-        runtimeDirectory = s.RuntimeDirectory;
-        authTemplate = lenovo.sops.templates."native-otel-relay-auth.conf".content or null;
-        authRestartUnits = lenovo.sops.templates."native-otel-relay-auth.conf".restartUnits or null;
-      };
-
     claude-settings = { inherit (claudeOf lenovo) home-files package; };
 
     daily-deploy =
@@ -283,18 +269,6 @@ let
       lokiUrl = acer.sam.fleet.listeners.loki.url;
       inherit (acer.sam.fleet) otlpPort;
     };
-
-    # each host's cleanup-hm-backups script (modules/core/automation.nix): an x86 host's realised to run, a Pi's
-    # (aarch64) only as text, its store paths unrealised
-    hm-backups =
-      let
-        script = h: h.config.systemd.services.cleanup-hm-backups.script;
-      in
-      {
-        run = lib.mapAttrs (_: script) (lib.filterAttrs (_: h: h.pkgs.stdenv.hostPlatform.isx86_64) hosts);
-        text = lib.mapAttrs (_: h: builtins.unsafeDiscardStringContext (script h)) hosts;
-      };
-
     # the work-hours power windows (modules/core/power-schedule.nix): the rendered units per host and the seeded failures
     power-schedule =
       let
@@ -431,16 +405,6 @@ let
           );
         };
       };
-
-    # asus's rgb-off unit (hosts/asus-b460m/configuration.nix): its rendered text, and its ExecStop, which realises the
-    # script the test runs (the unit's own context would fetch openrgb and systemd on every gate runner)
-    rgb-off = {
-      unit =
-        builtins.unsafeDiscardStringContext
-          hosts.asus-b460m.config.systemd.units."rgb-off.service".text;
-      stop = hosts.asus-b460m.config.systemd.services.rgb-off.serviceConfig.ExecStop;
-    };
-
     pi-sd-image = {
       hosts = lib.mapAttrs (
         _: h:
@@ -694,69 +658,12 @@ let
       cert = { inherit (acer.security.acme.certs."sammasak.dev") directory extraDomainNames; };
       failing.acer = failing acer;
     };
-
-    # acer's ak wrapper and the server unit environment it copies
-    authentik = {
-      ak = lib.findFirst (p: (p.name or "") == "ak") null acer.environment.systemPackages;
-      envKeys = builtins.attrNames acer.systemd.services.authentik.environment;
-      units = lib.genAttrs [ "authentik" "authentik-worker" ] (n: {
-        runtimeDirectory = acer.systemd.services.${n}.serviceConfig.RuntimeDirectory or null;
-        multiprocDir = acer.systemd.services.${n}.environment.PROMETHEUS_MULTIPROC_DIR or null;
-      });
-    };
-
     tailscale-gro = {
       dropIn = lenovo.environment.etc."systemd/network/99-default.link.d/tailscale-gro.conf".text or null;
       links = builtins.filter (lib.hasSuffix ".link") (builtins.attrNames lenovo.systemd.network.units);
       oneshot = lenovo.systemd.services ? tailscale-gro-tune;
       systemdVersion = lenovo.systemd.package.version;
     };
-
-    # scripts/test-shunt-metrics.py: lenovo and acer (with its guests) run it, msi imports it off; context discarded
-    shunt-metrics =
-      let
-        facts =
-          c:
-          builtins.fromJSON (
-            builtins.unsafeDiscardStringContext (
-              builtins.toJSON {
-                flags = c.services.prometheus.exporters.node.extraFlags;
-                tmpfiles = c.systemd.tmpfiles.rules;
-                service = c.systemd.services.shunt-metrics.serviceConfig or null;
-                environment = c.systemd.services.shunt-metrics.environment or null;
-                timer = c.systemd.timers.shunt-metrics.timerConfig or null;
-                failing = failing c;
-                stateDir = c.services.devEnvironments.stateDir;
-                # per declared guest: its unit's command and timer, its declared switch and whether its Claude
-                # settings register the shunt Read hook
-                guests = lib.mapAttrs (n: _: {
-                  exec = c.systemd.services."shunt-metrics-guest-${n}".serviceConfig.ExecStart or null;
-                  timer = c.systemd.timers."shunt-metrics-guest-${n}".timerConfig or null;
-                  declared = c.containers.${n}.config.sam.claude.bulkReader.enable;
-                  readHook = lib.any (e: e.matcher or "" == "Read") (
-                    (hm c.containers.${n}.config).programs.claude-code.settings.hooks.PreToolUse or [ ]
-                  );
-                }) c.services.devEnvironments.instances;
-              }
-            )
-          );
-      in
-      {
-        enabled = lib.mapAttrs (_: h: h.config.homelab.shuntMetrics.enable or false) hosts;
-        imported = lib.mapAttrs (_: h: h.options ? homelab.shuntMetrics) hosts;
-        username = lenovo.sam.profile.username;
-        on = facts lenovo;
-        acer = facts acer;
-        off = facts msi;
-        offDevTools = failing (
-          # the flake's copy: black-pi imports node-exporter.nix from it, and a second path declares its options twice
-          extend "black-pi" [
-            "${flake}/modules/homelab/shunt-metrics.nix"
-            { homelab.shuntMetrics.enable = true; }
-          ]
-        );
-      };
-
     # every host, so a collector enabled anywhere else is seen; context discarded: nothing here needs a build
     journal-collector =
       let
