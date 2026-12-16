@@ -32,8 +32,8 @@ in
     programs.dconf.enable = true;
 
     # a hand-made user unit in a home shadows the NixOS one, and a deploy then changes nothing for that user: a warning
-    # in the activation's output (scripts/shadowed-user-units.sh), after /etc is linked, and a report the post-deploy
-    # check fails on (scripts/post-deploy-check.sh)
+    # in the activation's output (scripts/shadowed-user-units.sh), after /etc is linked, and a report in
+    # /run/shadowed-user-units that nothing reads since the post-deploy check's deletion (#1514 step 5)
     system.activationScripts.shadowedUserUnits = {
       deps = [ "etc" ];
       text = ''
