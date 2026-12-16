@@ -222,7 +222,7 @@ What the first movers are consumed by:
 | Unit | Repos | Hosts |
 |---|---|---|
 | heavy-lock (the program) | deleted (#1514 step 19, slice 4); `devenv.nix` takes the lane with `flock -w` | 0 of 6 |
-| the lock lanes (`work-locks.nix`) | nixos-config (`devenv.nix`'s `heavyLane`, the lane wrappers, exec-pool's runner, which reads `scheduled-gate.lock` to claim on fewer slots, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`); skills reads them (its `host:locks` task) | 6 of 6 |
+| the lock lanes (`work-locks.nix`) | nixos-config (`devenv.nix`'s `heavyLane`, the lane wrappers, exec-pool's runner, which reads `scheduled-gate.lock` to claim on fewer slots, and `scripts/nix-audit-candidate.sh`, which takes the heavy lane with `flock -o`) | 6 of 6 |
 | scheduled-gate | deleted (#1514 step 19, slice 5) | 0 of 6 |
 | platform-record | 1, nixos-config (`devenv.nix`, the workers, the lane wrappers, `coordinator-wakeup.nix`, two gate scripts). devenv-platform's pi-offload README uses it when it is on PATH. | 4: lenovo (the coordinator's delivery record), acer, msi and asus (the workers' records) |
 
