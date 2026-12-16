@@ -1,6 +1,11 @@
 { lib, ... }:
 {
   options.configurations = {
+    extraNixosModules = lib.mkOption {
+      description = "Modules appended to every host's modules, after the fleet's own: how a seeded flake gives every host a fact a seed adds (scripts/fixtures/seventh-host/seed.nix). No host of this flake sets it.";
+      default = [ ];
+      type = lib.types.listOf lib.types.deferredModule;
+    };
     nixos = lib.mkOption {
       description = "NixOS distribution declarations.";
       default = { };

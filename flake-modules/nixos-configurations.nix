@@ -105,7 +105,8 @@ let
         })
       ]
       ++ roleModules
-      ++ fleetModules;
+      ++ fleetModules
+      ++ config.configurations.extraNixosModules;
     };
 in
 {
