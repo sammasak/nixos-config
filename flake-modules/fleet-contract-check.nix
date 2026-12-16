@@ -268,6 +268,21 @@ let
       n.ntfyHere && !lib.elem "ntfy" n.probed
     ) "black-pi's inside-names job does not probe ntfy on ${h}";
 
+  jobWrong =
+    c:
+    let
+      rendered = lib.sort lib.lessThan (
+        lib.concatMap (j: map (sc: sc.labels.name) j.static_configs) (
+          lib.filter (j: j.job_name == "inside-names")
+            (builtins.fromJSON (builtins.unsafeDiscardStringContext c.services.prometheus.configText))
+            .scrape_configs
+        )
+      );
+      want = lib.attrNames (firewallLib.insideNames c.sam.fleet c.networking.hostName);
+    in
+    lib.optional (rendered != want)
+      "black-pi's rendered inside-names job probes ${builtins.toJSON rendered}, but insideNames gives ${builtins.toJSON want}";
+
   perHost =
     h:
     let
@@ -292,6 +307,9 @@ let
     assert expect "${h} binds off its listeners' ports: ${builtins.toJSON off}" (off == { });
     assert expect "${h}: ${lib.concatStringsSep "; " (insideWrong h c.networking.firewall)}" (
       insideWrong h c.networking.firewall == [ ]
+    );
+    assert expect (lib.concatStringsSep "; " (jobWrong c)) (
+      c.networking.hostName != c.sam.fleet.listeners.prometheus.host || jobWrong c == [ ]
     );
     assert expect
       "${h} has switched off a service the bound-port check reads (${builtins.toJSON serving})"
@@ -502,6 +520,26 @@ let
         && caught [ "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m, not the runtime hosts" ] (
           failing
             (hosts.lenovo.extendModules { modules = [ { _module.args.hostsTable = without; } ]; }).config
+        );
+    };
+    inside-job-narrowed = {
+      what = "black-pi's inside-names job without ntfy, which insideNames names";
+      found =
+        let
+          base = hosts.black-pi.config.homelab.monitoring.server.scrapeConfigs;
+          narrowed = map (
+            j:
+            if j.job_name == "inside-names" then
+              j // { static_configs = lib.filter (sc: sc.labels.name != "ntfy") j.static_configs; }
+            else
+              j
+          ) base;
+        in
+        caught [ "black-pi's rendered inside-names job probes" ] (
+          jobWrong
+            (hosts.black-pi.extendModules {
+              modules = [ { homelab.monitoring.server.scrapeConfigs = lib.mkForce narrowed; } ];
+            }).config
         );
     };
     inside-admitted-unprobed = {
