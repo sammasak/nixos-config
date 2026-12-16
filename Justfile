@@ -10,7 +10,7 @@ deploy-rs := "nix run --inputs-from . deploy-rs --"
 memcap := "-p MemoryMax=7G -p MemorySwapMax=0"
 # dry-activate's evaluations: a system unit as this user in the nix-daemon's slice, outside user.slice, whose cap the
 # sessions share, with the deploy units' caps and lane (modules/homelab/deploy-units.nix)
-in-slice := 'flock -w 3600 "${DEPLOY_LANE:-/run/deploy/lane.lock}" sudo systemd-run --quiet --uid="$(id -un)" --slice=system-nixwork.slice --pipe --wait --collect --expand-environment=no -p MemoryMax=6G -p MemorySwapMax=0 -p OOMScoreAdjust=-500 --working-directory="$PWD" --setenv=PATH="$PATH" --setenv=SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" --setenv=XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" --'
+in-slice := 'flock -w 3600 "${DEPLOY_LANE:-/run/deploy/lane.lock}" sudo systemd-run --quiet --uid="$(id -un)" --slice=system-nixwork.slice --pipe --wait --collect --expand-environment=no -p MemoryMax=6G -p MemorySwapMax=0 -p OOMScoreAdjust=-500 --working-directory="$PWD" --setenv=PATH="$PATH" --setenv=SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" --setenv=XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" --setenv=NIX_SSHOPTS="${NIX_SSHOPTS:-}" --'
 
 # ── Build & Deploy ────────────────────────────────────────────────────
 
@@ -45,6 +45,7 @@ audit-candidate HOST=host TARGET=(if HOST == host { "local" } else { HOST }):
 [doc("Deploy origin/main to HOST now through its deploy-HOST.service, and wait for its result")]
 deploy HOST:
     @{{quote(justfile_directory() / "scripts/hosts-table.sh")}} check {{quote(HOST)}}
+    @if [ {{quote(HOST)}} = lenovo ]; then echo "deploy: lenovo is the deployer and has no deploy unit: use just switch" >&2; exit 1; fi
     sudo systemctl start --wait deploy-{{HOST}}.service
 
 # What `just deploy HOST` would do, without activating it: deploy-rs's

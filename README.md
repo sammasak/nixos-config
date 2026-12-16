@@ -87,8 +87,7 @@ just parity [BASE]      # fail if any host's toplevel or deploy node moved since
 
 A deploy unit ends by waiting for `systemctl is-system-running` on the target and recording the deploy; a failed
 deploy or check fails the unit, which pages, and rolls nothing back beyond deploy-rs's own rollback of a failed
-activation. `scripts/post-deploy-check.sh` (restart loops, the system profile's generation, shadowed user units) is not
-run by the units yet.
+activation.
 
 Rollback with `sudo nixos-rebuild switch --rollback --no-reexec`, or pick an older generation in the boot menu
 (systemd-boot on lenovo and acer-swift, GRUB on msi-ms7758 and asus-b460m, which dual-boot Windows:
