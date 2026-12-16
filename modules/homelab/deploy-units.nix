@@ -62,9 +62,16 @@ in
       description = "The deployed hosts by flake attribute, each with its timer's OnCalendar; a windowed host's inside its power window, ending its 6 h bound two hours before power-off.";
       type = lib.types.attrsOf (
         lib.types.submodule {
-          options.calendar = lib.mkOption {
-            type = lib.types.str;
-            description = "The deploy timer's OnCalendar.";
+          options = {
+            calendar = lib.mkOption {
+              type = lib.types.str;
+              description = "The deploy timer's OnCalendar.";
+            };
+            needs = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+              description = "Deploy nodes besides the target that the deploy needs up, such as its builder: each unreachable one skips the run, as the target does.";
+            };
           };
         }
       );
@@ -84,6 +91,12 @@ in
         }, not a deploy node of flake-modules/hosts.nix.";
       }
       {
+        assertion = lib.all (h: table ? ${h}) (lib.concatMap (hc: hc.needs) (lib.attrValues cfg.hosts));
+        message = "homelab.deployUnits.hosts.<h>.needs names ${
+          toString (lib.filter (h: !(table ? ${h})) (lib.concatMap (hc: hc.needs) (lib.attrValues cfg.hosts)))
+        }, not a deploy node of flake-modules/hosts.nix.";
+      }
+      {
         assertion = !(cfg.hosts ? ${toString deployerAttr});
         message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it is switched by hand, never by its own timer.";
       }
@@ -96,7 +109,7 @@ in
     ];
 
     systemd.services = lib.mapAttrs' (
-      h: _:
+      h: hc:
       lib.nameValuePair "deploy-${h}" {
         description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
         path = [
@@ -116,8 +129,9 @@ in
           TimeoutStartSec = "${toString timeout}h";
           ExecCondition = [
             "${due} --reachable ${target h}"
-            "${due} --repo ${remote} ${h}"
           ]
+          ++ map (n: "${due} --reachable ${target n}") hc.needs
+          ++ [ "${due} --repo ${remote} ${h}" ]
           ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
           ExecStart = "${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix run --inputs-from ${flake} deploy-rs -- ${flake}#${h} --skip-checks";
           ExecStartPost = [

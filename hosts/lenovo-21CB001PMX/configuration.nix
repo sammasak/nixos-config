@@ -152,7 +152,10 @@
         acer-swift.calendar = "*-*-* 08:50";
         msi-ms7758.calendar = "Mon-Fri 09:10";
         asus-b460m.calendar = "Mon-Fri 09:50";
-        black-pi.calendar = "Mon-Fri 10:30";
+        black-pi = {
+          calendar = "Mon-Fri 10:30";
+          needs = [ "msi-ms7758" ];
+        };
       };
     };
     dailyDeploy.enable = false;

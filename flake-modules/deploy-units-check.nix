@@ -35,7 +35,10 @@ let
                   acer-swift.calendar = "*-*-* 08:50";
                   msi-ms7758.calendar = "Mon-Fri 09:10";
                   asus-b460m.calendar = "Mon-Fri 09:50";
-                  black-pi.calendar = "Mon-Fri 10:30";
+                  black-pi = {
+                    calendar = "Mon-Fri 10:30";
+                    needs = [ "msi-ms7758" ];
+                  };
                 };
               };
             };
@@ -67,6 +70,15 @@ in
                 lib.elemAt acer.serviceConfig.ExecCondition 1
               )
             );
+          assert expect "black-pi needs its builder msi reachable, msi only itself" (
+            let
+              conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
+              reach = h: lib.filter (lib.hasInfix "/bin/deploy-due --reachable ") (conds h);
+            in
+            lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758" (lib.elemAt (conds "black-pi") 1)
+            && lib.length (reach "black-pi") == 2
+            && lib.length (reach "msi-ms7758") == 1
+          );
           assert expect "msi, asus and black-pi wait for the canary" (
             lib.all
               (
