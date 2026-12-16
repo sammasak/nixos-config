@@ -1,4 +1,9 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   self = [
     "localhost"
@@ -43,6 +48,17 @@ let
     }
   );
   pinned = lib.attrNames (removeAttrs config.programs.ssh.knownHosts [ "github" ]);
+  facts = {
+    inherit (config.networking) hostName;
+    own = lib.findFirst (d: d == config.networking.hostName) null nodes;
+    pins = lib.genAttrs nodes (dir: {
+      names = lib.splitString "," (lib.elemAt (pin dir) 0) ++ addresses dir;
+      key = lib.elemAt (pin dir) 1;
+    });
+    knownHosts = builtins.unsafeDiscardStringContext config.environment.etc."ssh/ssh_known_hosts".text;
+    sshConfig = builtins.unsafeDiscardStringContext config.environment.etc."ssh/ssh_config".text;
+    planted = [ ];
+  };
 in
 {
   assertions = [
@@ -58,6 +74,17 @@ in
     }
   ];
   programs.ssh.knownHosts = hosts;
+  system.checks = lib.optional (unpinned == [ ]) (
+    pkgs.runCommand "ssh-pins-check"
+      {
+        nativeBuildInputs = [ pkgs.python3 ];
+        passthru = { inherit facts; };
+      }
+      ''
+        python3 -I ${./test-ssh-pins.py} ${pkgs.writeText "ssh-pins-facts.json" (builtins.toJSON facts)}
+        touch $out
+      ''
+  );
   programs.ssh.extraConfig = lib.mkMerge [
     (lib.mkOrder 1400 ''
       Host github.com
