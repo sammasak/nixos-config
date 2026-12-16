@@ -5,10 +5,10 @@ required; the one check kept is the scheduled gate's last finished run on acer: 
 nothing is deployed (an unreadable, older or passing record does not block). A host already running that head's
 toplevel is left alone, a host that does not answer ssh is skipped and never woken, and a host with a power window
 gets no deploy started after the cutoff. A host in `viaBuilder` (black-pi) builds on lenovo, whose nix-daemon sends
-the build to `builder` (msi): it is skipped while the builder is down or powers off within the hour, and its deploy is
-bounded to end 5 min before the builder's power-off. The run stops at the first failed deploy, rollback or failed
-check after it. After each deploy it checks the host's failed units and records that verdict as a platform `deploy`
-record (result=verified or verify-failed).
+the build to `builder` (msi) while `builderMachines` exists: it is skipped while that file is absent or the builder
+powers off within the hour, and its deploy is bounded to end 5 min before the builder's power-off. The run stops at
+the first failed deploy, rollback or failed check after it. After each deploy it checks the host's failed units and
+records that verdict as a platform `deploy` record (result=verified or verify-failed).
 
 Usage: DAILY_DEPLOY_CONFIG=JSON daily-deploy [--now EPOCH]"""
 
@@ -46,6 +46,7 @@ class Config:
     never: list[str] = field(default_factory=list)
     via_builder: list[str] = field(default_factory=list)
     builder: str = ""
+    builder_machines: str = ""
 
 
 class Refused(Exception):
@@ -72,6 +73,7 @@ def load_config(text: str) -> Config:
         never=[str(h) for h in raw.get("never", [])],
         via_builder=[str(h) for h in raw.get("viaBuilder", [])],
         builder=str(raw.get("builder", "")),
+        builder_machines=str(raw.get("builderMachines", "")),
     )
     banned = sorted(set(cfg.order) & set(cfg.never))
     if banned:
@@ -238,10 +240,11 @@ def deploy_all(cfg: Config, started: float) -> int:
             continue
         if host in cfg.via_builder:
             built = window_left(cfg, cfg.builder, now)
-            if not cfg.builder or cfg.builder in down or (built is not None and built < 3600) \
-                    or ssh(cfg.builder, "true").returncode != 0:
-                say(f"{host}: skipped, it builds on {cfg.builder or 'no builder'}, which is down or powers off within "
-                    "the hour (not woken)")
+            if not cfg.builder_machines or not os.path.exists(cfg.builder_machines) \
+                    or (built is not None and built < 3600):
+                say(f"{host}: skipped, it builds on {cfg.builder or 'no builder'}, which is not offered as a "
+                    f"builder ({cfg.builder_machines or 'no builderMachines'} absent) or powers off within the hour "
+                    "(not woken)")
                 continue
             bound = bound if built is None else min(bound, int(built) - 300)
         rc, text = just(cfg, tree, "deploy", host, bound)

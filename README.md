@@ -13,7 +13,7 @@ flake-parts and pushed with deploy-rs from the daily-driver laptop.
 | `acer-swift` | Laptop run headless | Always-on service host (Caddy edge, Authentik, llm-gateway); `desktop` boot entry adds the Niri GUI |
 | `msi-ms7758` | Tower, dual-boots Windows (GRUB) | Intermittent worker host, woken via Wake-on-LAN in its work-hours window |
 | `asus-b460m` | Tower, dual-boots Windows (GRUB) | Worker host, offline while booted into Windows |
-| `black-pi` | Raspberry Pi 4, aarch64 | Observability host (Prometheus, Grafana, Loki); builds its own closure on the Pi |
+| `black-pi` | Raspberry Pi 4, aarch64 | Observability host (Prometheus, Grafana, Loki); its closure is built on msi through lenovo's nix-daemon |
 
 ## Layout
 

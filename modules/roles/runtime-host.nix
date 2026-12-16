@@ -58,6 +58,11 @@ in
       };
       nix-optimise.after = [ "nix-gc.service" ];
     };
+
+    tmpfiles.rules = [
+      "R /nix/var/nix/gcroots/store-upload"
+      "R /var/lib/store-upload"
+    ];
   };
 
   # NetworkManager.conf is its restart trigger and a restart drops wifi: keep it, sysctl and modules-load the same with zero or more environments (modules/workers/core.nix).

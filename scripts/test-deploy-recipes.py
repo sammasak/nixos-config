@@ -41,10 +41,7 @@ case "$*" in
   run*) [ -z "${DEPLOY_SLEEP:-}" ] || exec sleep 30
         flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "deploy-rs shared=free" >> "$LOG" || echo "deploy-rs shared=held" >> "$LOG"
         echo "Success activating, done!"; exit "${DEPLOY_RC:-0}" ;;
-  *hostPlatform*) printf '{"system":"%s","subs":["https://pi.cache","%s","https://cache.nixos.org/"],"checks":["/nix/store/c.drv"],"receiver":"acer-swift","cache":"http://acer:5000","builder":"msi-ms7758"}' "${PI_SYSTEM:-aarch64-linux}" "${PI_SUB:-http://acer:5000}" ;;
   *profiles.system.path.drvPath*) printf /nix/store/p.drv ;;
-  *msi-ms7758.hostname*) printf builder ;;
-  build*--print-out-paths*) exit "${BUILD_RC:-0}" ;;
   *toplevel*) printf '%s' "$FIX/top" ;;
   *hostname*) printf target ;;
   *diff-closures*) exit "${DIFF_RC:-0}" ;;
@@ -54,19 +51,8 @@ esac""",
 case "$*" in "bash -s"*) ;; *) [ -z "${STDIN_PROBE:-}" ] || ! IFS= read -r -t 1 line || echo "ssh read stdin: $line" >> "$LOG" ;; esac
 case "$*" in "bash -s"*) flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "post-deploy shared=free" >> "$LOG" \
   || echo "post-deploy shared=held" >> "$LOG" ;; esac
-# the builder: off (255) or without the aarch64-linux registration when BINFMT_RC is set; its heavy lock is taken here
-case "$*" in *binfmt_misc/aarch64-linux*) exit "${BINFMT_RC:-0}" ;;
-  *msi-scheduled-shutdown.timer*NextElapseUSecRealtime*) date -d "${OFF_IN:-+10 hours}" '+%a %Y-%m-%d %H:%M:%S %Z'; exit 0 ;;
-  true) exit "${PI_SSH_RC:-0}" ;;
-  "flock -o /run/work-locks/heavy-work.lock "*) echo "heavy-work locked" >> "$LOG"
-    flock -n "$XDG_RUNTIME_DIR/deploy.lock" true && echo "build shared=free" >> "$LOG" || echo "build shared=held" >> "$LOG"
-    set -- ${*#flock -o /run/work-locks/heavy-work.lock }
-    [ "${BUILD_RC:-0}" != 0 ] || printf '/nix/store/aaa-top\n/nix/store/bbb-check\n' ;;
-esac
 exec bash -c "$*"
 """,
-    "bin/curl": """echo "curl ${*: -1}" >> "$LOG"; n=$(cat "$FIX/polls" 2>/dev/null || echo 0)
-case "${*: -1}" in *bbb.narinfo) echo $((n + 1)) > "$FIX/polls"; [ "$n" -ge "${UPLOAD_LAG:-0}" ] || exit 22 ;; esac""",
     "bin/sudo": 'echo "sudo $*" >> "$LOG"; exec "$@"',
     # a clean tree on origin/main
     "bin/git": 'case $1 in rev-parse) echo abc123 ;; status) [ -z "${GIT_DIRTY:-}" ] || echo " M x" ;; merge-base) exit "${GIT_AHEAD:-0}" ;; esac',

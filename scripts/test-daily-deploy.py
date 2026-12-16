@@ -5,8 +5,8 @@ unreadable, empty, older or passing record does not block); skips a
 host already on that head's system, one that does not answer ssh and, past the cutoff, the hosts with a power window;
 stops at the first failed or rolled-back deploy and at the first failed check after one (failed units); records verified or
 verify-failed through platform-record's deploy kind; never passes DEPLOY_UNGATED on; refuses lenovo in its order;
-skips a host in `viaBuilder` (it builds on msi through lenovo's nix-daemon) when msi is down or about to power off,
-and bounds its deploy to msi's power-off.
+skips a host in `viaBuilder` (it builds on msi through lenovo's nix-daemon) when lenovo's builders file is absent,
+whether msi answers ssh or not, or msi is about to power off, and bounds its deploy to msi's power-off.
 Then the wiring, from the gate probe: on lenovo by default, a user unit and an afternoon timer, off with the switch,
 absent elsewhere."""
 import json
@@ -125,7 +125,8 @@ with tempfile.TemporaryDirectory() as tmp:
     config = {"repo": str(origin), "state": str(state), "gateHost": "acer-swift",
               "gateState": "/var/lib/scheduled-gate/state.json", "order": ORDER, "never": ["lenovo"],
               "timezone": ZONE, "cutoff": "20:30", "windowed": {"msi-ms7758": "21:00", "asus-b460m": "21:00"},
-              "viaBuilder": ["black-pi"], "builder": "msi-ms7758", "deployTimeout": 600}
+              "viaBuilder": ["black-pi"], "builder": "msi-ms7758", "builderMachines": str(t / "machines"),
+              "deployTimeout": 600}
     gate_pass = json.dumps({"head": green, "result": "pass", "green": green})
 
     def world(**over):
@@ -138,6 +139,10 @@ with tempfile.TemporaryDirectory() as tmp:
         for f in ("calls", "records", "deferred-called"):
             (t / f).unlink(missing_ok=True)
         (t / "world.json").write_text(json.dumps(w))
+        machines = t / "machines"
+        machines.unlink(missing_ok=True)
+        if w.get("machines", "msi-ms7758" not in w["down"]):
+            machines.write_text("ssh-ng://nix-builder@msi x86_64-linux,aarch64-linux\n")
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t),
                "DAILY_DEPLOY_CONFIG": json.dumps(cfg or config), **(extra_env or {})}
         r = subprocess.run([sys.executable, str(PROG), "--now", str(at(now))], env=env, capture_output=True,
@@ -188,12 +193,17 @@ with tempfile.TemporaryDirectory() as tmp:
     probes = [c for c in calls if c[0] == "ssh" and c[1] == "msi-ms7758"]
     check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "asus-b460m"] and len(probes) == 1
           and "black-pi: skipped, it builds on msi-ms7758" in r.stderr,
-          f"msi down earlier in the run: black-pi is skipped without another ssh to msi ({probes}; "
+          f"msi down and lenovo's builders file absent: black-pi is skipped without another ssh to msi ({probes}; "
           f"{r.stderr.strip()[-300:]})")
+    r, calls, records, deploys = go(world(machines=False))
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER[:-1]
+          and "black-pi: skipped, it builds on msi-ms7758" in r.stderr,
+          f"msi answers ssh (woken outside its window) but lenovo's builders file is absent: black-pi is skipped "
+          f"({deploys}; {r.stderr.strip()[-300:]})")
     r, calls, records, deploys = go(world(), cfg={**config, "order": ["acer-swift", "black-pi"]})
-    check(any(c[0] == "ssh" and c[1] == "msi-ms7758" and c[2] == "true" for c in calls)
+    check(not any(c[0] == "ssh" and c[1] == "msi-ms7758" for c in calls)
           and [d[0] for d in deploys] == ["acer-swift", "black-pi"],
-          f"msi not in the run's order is probed with ssh before black-pi's deploy "
+          f"msi not in the run's order: black-pi's deploy is decided by lenovo's builders file, no ssh to msi "
           f"({[c for c in calls if c[1] == 'msi-ms7758']})")
 
     r, calls, records, deploys = go(world(failed={"acer-swift": "foo.service loaded failed failed Foo\n"}))
@@ -287,9 +297,9 @@ check(lenovo["timer"] and lenovo["timer"]["timerConfig"].get("OnCalendar") == "*
 check(cfg.get("order") == ORDER and "lenovo" in cfg.get("never", []) and cfg.get("cutoff") == "20:30"
       and set(cfg.get("windowed", {})) == {"msi-ms7758", "asus-b460m"} and cfg.get("timezone") == ZONE
       and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json" and cfg.get("viaBuilder") == ["black-pi"]
-      and cfg.get("builder") == "msi-ms7758",
+      and cfg.get("builder") == "msi-ms7758" and cfg.get("builderMachines") == "/run/nix-builders/machines",
       f"its settings: the order, lenovo never, the 20:30 cutoff for the windowed hosts, the gate's state, black-pi "
-      f"built through msi ({cfg})")
+      f"built through msi while lenovo's builders file exists ({cfg})")
 check(P["off"]["enable"] is False and P["off"]["service"] is None and P["off"]["timer"] is None,
       "homelab.dailyDeploy.enable = false removes the unit and the timer")
 check(all(P[h]["service"] is None and P[h]["timer"] is None for h in ("acer-swift", "msi-ms7758")),

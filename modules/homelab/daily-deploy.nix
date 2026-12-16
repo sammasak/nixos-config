@@ -34,6 +34,7 @@ let
       h: !((import ../../flake-modules/hosts.nix).configurations.nixos.${h}.deploy.remoteBuild or false)
     ) order;
     inherit (fleet) builder;
+    builderMachines = lib.removePrefix "@" config.nix.settings.builders;
     deployTimeout = 21600;
     stopWait = 120;
   };
@@ -42,7 +43,7 @@ in
   options.homelab.dailyDeploy.enable = lib.mkOption {
     type = lib.types.bool;
     default = config.networking.hostName == fleet.deployer;
-    description = "The deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy); a host built on the deployer (black-pi: lenovo's nix-daemon sends its aarch64 build to sam.fleet.builder, msi) is skipped while the builder is down or powers off within the hour; on by default on the fleet's deployer only. Set false to stop it.";
+    description = "The deploy of origin/main's head (skipped when the scheduled gate failed on exactly that head) to acer-swift, msi-ms7758, asus-b460m and black-pi, in that order, through `just deploy` (pkgs/daily-deploy); a host built on the deployer (black-pi: lenovo's nix-daemon sends its aarch64 build to sam.fleet.builder, msi) is skipped while the deployer does not offer the builder (its `nix.settings.builders` file is absent) or the builder powers off within the hour; on by default on the fleet's deployer only. Set false to stop it.";
   };
 
   options.homelab.dailyDeploy.calendar = lib.mkOption {

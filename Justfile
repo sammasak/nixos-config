@@ -125,8 +125,8 @@ deploy HOST:
 # ("Completed dry-activate!" proves nothing), so the recipe runs the same
 # switch-to-configuration dry-activate once more over ssh, quiet unless it fails,
 # and exits non-zero if it does (scripts/test-deploy-recipes.py). Not side effect
-# free: the full build runs where a deploy builds (acer and the Pis on
-# themselves, lenovo in nix-daemon), the closure stays on the
+# free: the full build runs where a deploy builds (acer on itself, lenovo
+# in nix-daemon, black-pi on msi through it), the closure stays on the
 # target without a GC root, and root runs the pre-switch checks and the dry
 # activation scripts twice, through the same deploy-user sudo as a deploy. Not a
 # guarantee: nothing is started, so a unit that would fail is not shown, and
