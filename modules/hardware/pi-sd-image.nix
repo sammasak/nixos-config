@@ -61,8 +61,6 @@
         ];
       };
 
-      nixpkgs.hostPlatform = lib.mkDefault "aarch64-linux";
-
       # No UEFI: the Pi firmware chains U-Boot, which reads /boot/extlinux.
       # https://wiki.nixos.org/wiki/NixOS_on_ARM/Raspberry_Pi
       boot.loader = {

@@ -181,7 +181,7 @@
   "scripts/eval_record.py": 1,
   "scripts/export-nvim.sh": 8,
   "scripts/fixtures/seventh-host/configuration.nix": 2,
-  "scripts/gate-probe.nix": 50,
+  "scripts/gate-probe.nix": 35,
   "scripts/gate_probe.py": 3,
   "scripts/guest-records.py": 15,
   "scripts/harness-telemetry-probe.nix": 2,

@@ -883,8 +883,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-tailscale-gro.py
       '';
 
-  # ~/.claude.json activation
-
   # the llm-bench harness against the fake Paddock; no nix: the rules and the exporter are flake checks
   llmBenchTest =
     gate "llm-bench-test"

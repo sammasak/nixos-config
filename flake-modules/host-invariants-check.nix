@@ -90,6 +90,55 @@ let
       );
     true;
 
+  hostFacts =
+    host:
+    let
+      c = hosts.${host}.config;
+      x = expect "fleet-endpoints-${host}";
+      pages =
+        {
+          acer-swift = [
+            "alloy"
+            "caddy"
+          ];
+          black-pi = [
+            "alloy"
+            "loki"
+          ];
+        }
+        .${host} or [ "alloy" ];
+      runtime = lib.elem host [
+        "acer-swift"
+        "asus-b460m"
+        "msi-ms7758"
+      ];
+      piTicketHost = lib.elem host [
+        "acer-swift"
+        "lenovo"
+      ];
+      ntfyUrl = c.sam.workers.ntfyUrl or null;
+      hasPiTicket = lib.any (p: (p.name or "") == "pi-ticket") (
+        c.home-manager.users.lukas.home.packages or [ ]
+      );
+    in
+    assert x
+      "${host}'s paging units are ${toString pages}, each paging sam.fleet.pageUrl (${toString (lib.attrNames c.homelab.failurePages)})"
+      (lib.attrNames c.homelab.failurePages == pages && !fails "not sam.fleet.pageUrl" c);
+    assert x
+      "sam.workers.ntfyUrl is set by the runtime-host role alone, as sam.fleet.pageUrl (${toString ntfyUrl})"
+      (if runtime then ntfyUrl == c.sam.fleet.pageUrl else ntfyUrl == null);
+    assert x "pi-ticket's wrapper is on acer and lenovo alone" (hasPiTicket == piTicketHost);
+    assert x
+      "${host} fails no sam.hardware.piSdImage assertion, imported on every host by the base role"
+      (!fails "sam.hardware.piSdImage" c);
+    assert x "the SD-image boot is black-pi's alone: elsewhere no extlinux and no root lock" (
+      (host == "black-pi") == (
+        c.boot.loader.generic-extlinux-compatible.enable
+        && c.system.activationScripts ? lockEmptyRootPassword
+      )
+    );
+    true;
+
   daemonBound =
     host: bound:
     let
@@ -149,6 +198,7 @@ in
             pi = hosts.black-pi.config;
           in
           assert fleetFacts pi;
+          assert hostFacts "black-pi";
           assert x "black-pi as committed pages only sam.fleet.pageUrl" (!fails "not sam.fleet.pageUrl" pi);
           assert x "seeded: a pager posting elsewhere fails" (
             fails "not sam.fleet.pageUrl" (
@@ -174,6 +224,7 @@ in
 
         fleet-endpoints-lenovo =
           assert piTicket "lenovo";
+          assert hostFacts "lenovo";
           pkgs.writeText "fleet-endpoints-lenovo" "";
 
         fleet-endpoints-acer-swift =
@@ -182,6 +233,7 @@ in
             x = expect "fleet-endpoints-acer-swift";
           in
           assert piTicket "acer-swift";
+          assert hostFacts "acer-swift";
           assert x
             "the runtime-host role's sam.workers.ntfyUrl is sam.fleet.pageUrl (${toString acer.sam.workers.ntfyUrl})"
             (acer.sam.workers.ntfyUrl == acer.sam.fleet.pageUrl);
@@ -193,7 +245,26 @@ in
               ]
             )
           );
+          assert x "seeded: acer without sam.workers.ntfyUrl still pages sam.fleet.pageUrl by caddy and alloy"
+            (
+              let
+                c = extend "acer-swift" [ ({ lib, ... }: { sam.workers.ntfyUrl = lib.mkForce null; }) ];
+              in
+              lib.attrNames c.homelab.failurePages == [
+                "alloy"
+                "caddy"
+              ]
+              && !fails "not sam.fleet.pageUrl" c
+            );
           pkgs.writeText "fleet-endpoints-acer-swift" "";
+
+        fleet-endpoints-msi-ms7758 =
+          assert hostFacts "msi-ms7758";
+          pkgs.writeText "fleet-endpoints-msi-ms7758" "";
+
+        fleet-endpoints-asus-b460m =
+          assert hostFacts "asus-b460m";
+          pkgs.writeText "fleet-endpoints-asus-b460m" "";
 
         build-bounds-lenovo =
           let
