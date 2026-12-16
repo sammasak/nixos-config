@@ -20,21 +20,12 @@ tests:
           - exp_labels: {severity: warning, job: node-exporter}
             exp_annotations:
               summary: "Scrape targets are unreachable."
-              description: "50% of the node-exporter targets have not answered black-pi's scrape for 10 minutes. The query lists them and http://prometheus.fleet.sammasak.dev:9090/targets?search=node-exporter shows each one's error; a node-exporter target down is also NodeChronicNotReady's page for that host."
+              description: "50% of the node-exporter targets have not answered black-pi's scrape for 10 minutes. The query lists them and http://prometheus.fleet.sammasak.dev:9090/targets?search=node-exporter shows each one's error; a node-exporter target down is also NodeExporterDown's page for an always-on host (it inhibits this one) and NodeChronicNotReady's for a sleeping one."
               query: "up == 0 unless on (node) homelab:node:off_as_planned"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#targetdown"
-      - eval_time: 23m
-        alertname: NodeChronicNotReady
-        exp_alerts: []
       - eval_time: 26m
         alertname: NodeChronicNotReady
-        exp_alerts:
-          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: acer-swift, instance: acer-swift}
-            exp_annotations:
-              summary: "Host acer-swift has been unreachable for 15+ minutes"
-              description: "Prometheus on black-pi has not scraped node-exporter on acer-swift for 15 minutes: the host is down, off the LAN, or its exporter stopped. From lenovo, ping acer-swift and ssh to it; there, systemctl status prometheus-node-exporter."
-              query: 'up{job="node-exporter",node="acer-swift"}'
-              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodechronicnotready"
+        exp_alerts: []
   # one OOM kill at 11m: pending for 2 minutes, so UnitOOMKilled's journal line can inhibit it
   - interval: 1m
     input_series:

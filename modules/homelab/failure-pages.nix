@@ -31,6 +31,14 @@
   };
 
   config = {
+    sops = {
+      secrets."ntfy/publish_token".sopsFile = ../../secrets/homelab/ntfy.yaml;
+      templates."ntfy-publish.header" = {
+        content = "Authorization: Bearer ${config.sops.placeholder."ntfy/publish_token"}\n";
+        mode = "0400";
+      };
+    };
+
     systemd.services = lib.mkMerge (
       lib.mapAttrsToList (name: page: {
         ${page.unit}.onFailure = [ "${name}-failed.service" ];

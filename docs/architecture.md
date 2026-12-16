@@ -56,7 +56,7 @@ imports `modules/specialisations/desktop.nix` in its default boot:
 | `acer-swift` | **headless** (the always-on service host: Caddy edge, Authentik, llm-gateway) | `desktop` (Niri GUI) |
 | `msi-ms7758` | **headless** (intermittent worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam; no inference, no Sunshine or inbound ports, no evening power-off) |
 | `asus-b460m` | **headless** (worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam, Sunshine; no inference, no evening power-off) |
-| `black-pi` | **headless** (aarch64 observability host, Raspberry Pi 4 on SD card, builds its own closure) | none |
+| `black-pi` | **headless** (aarch64 observability host, Raspberry Pi 4 on SD card, built on msi through lenovo's nix-daemon) | none |
 
 `modules/specialisations/desktop.nix` imports `modules/desktop/common`
 (compositor-agnostic bar, launcher, lock/idle, notifications, GTK) and
@@ -119,7 +119,6 @@ build error if a host sets it):
 Sibling options, outside the profile:
 - `sam.desktop.enable` (bool) — whether a GUI desktop session is active (outside the profile so `modules/specialisations/desktop.nix` can set it)
 - `sam.thermal.*` — fan/CPU thermal policy, see `modules/hardware/thermal.nix`
-- `sam.hostSecrets.enable` (bool) — per-machine operator credentials, see `modules/core/sops.nix`
 - `sam.cliTools.factum.enable`, `sam.cliTools.nixAudit.enable` (bool, default false): CLI tools in the user's Home Manager profile (factum on lenovo; nixAudit on lenovo and by the runtime-host role); outside the profile because a developer environment's guest copies its host's profile
 - `sam.fleet` (read-only, set in `modules/core/fleet.nix`): LAN facts more than one module reads, `hosts.<hostName>.address` and `gateway` (IPv4), per host `extraAddresses` (other NIC addresses, for source-scoped rules), `sleeps` (may be off: store caches skip it, alerts expect it), `power` (work-hours window: `mac`, `interface`, `wake`, `off`; `modules/core/power-schedule.nix`) and `gpu` (`"nvidia"`, for its telemetry); fleet-wide `edge`, the fleet hostName that serves `*.<domain>`, `domain` (`sammasak.dev`) and `sites`, the names it serves there, `lanCidr`, the trusted LAN subnet of the firewall rules as a CIDR (every address and the gateway asserted inside it, none listed twice), `deployer`, the fleet hostName whose key `deploy-target.nix` accepts and that refuses developer environments, `listeners` (each port one host serves another, `loki` and `edge-metrics` among them: `host`, `port`, `from`, and the derived `url`), and `ntfy` (`host`, `port`, `url`) with `pageUrl`, the ntfy topic every failed service pages and the default of each module's page URL; a host that sets it fails evaluation
 

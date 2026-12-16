@@ -29,7 +29,12 @@ let
   runtime = lib.filterAttrs (
     _: c: c.sam.workers.ntfyUrl or null != null && c.services.devEnvironments.instances or { } != { }
   ) hosts;
-  watchdog = lenovo.systemd.services.cluster-watchdog;
+  watchdog = map (n: lenovo.systemd.services.${n}) [
+    "cluster-watchdog"
+    "cluster-watchdog-page"
+    "cluster-watchdog-ok"
+  ];
+  watchdogScript = lib.concatMapStrings (u: u.script) watchdog;
   am = black-pi.services.prometheus.alertmanager;
   hook =
     lib.head
@@ -77,10 +82,11 @@ let
         && lib.hasInfix viaCredential c.services.devEnvironments.alert.text
       ) (lib.attrValues runtime);
     "cluster-watchdog sends the header on each of its publishes" =
-      watchdog.environment.NTFY_AUTH == header lenovo
+      lib.all (u: u.environment.NTFY_AUTH == header lenovo) (lib.tail watchdog)
+      && lib.hasInfix ''"$NTFY_URL"'' watchdogScript
       &&
-        lib.length (lib.splitString ''-H @"$NTFY_AUTH" "$NTFY_URL"'' watchdog.script)
-        == lib.length (lib.splitString ''"$NTFY_URL"'' watchdog.script);
+        lib.length (lib.splitString ''-H @"$NTFY_AUTH" "$NTFY_URL"'' watchdogScript)
+        == lib.length (lib.splitString ''"$NTFY_URL"'' watchdogScript);
     "tailscale's page sends the header" =
       lib.hasInfix "-H @${header lenovo}" lenovo.systemd.services.tailscale-autoconnect.script;
     "Alertmanager's ntfy webhook sends the token it loads" =

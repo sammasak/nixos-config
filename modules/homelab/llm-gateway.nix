@@ -14,36 +14,17 @@ let
   fw = config.networking.firewall;
   state = "/var/lib/llm-gateway";
   db = "${state}/state.sqlite3";
-  asusAddress = config.sam.fleet.hosts.asus-b460m.address;
-  asusText =
-    lib.replaceStrings
-      [ "@asus@" "@paddockPort@" "@paddockModel@" ]
-      [
-        asusAddress
-        (toString config.sam.fleet.listeners.paddock-asus.port)
-        (import ./paddock-arms.nix).served.stem
-      ]
-      (builtins.readFile ./llm-gateway-asus.toml);
-  # without asus the text is the base file's alone
-  configText =
-    lib.optionalString config.homelab.llmGateway.asus.enable asusText
-    + builtins.readFile ./llm-gateway.toml
-    + lib.optionalString config.homelab.llmGateway.piLane.enable (
-      builtins.readFile ./llm-gateway-pi-lane.toml
-    );
-  configFile = pkgs.writeText "llm-gateway.toml" configText;
-  # every key file the config names, so a provider added there needs its key in the sops file to build: the gateway
-  # reads each one at startup, enabled or not
-  keyFiles = lib.unique (
-    lib.concatLists (
-      builtins.filter builtins.isList (
-        builtins.split "/run/credentials/llm-gateway.service/([^\"[:space:]]+)" configText
-      )
-    )
-  );
-  # the gateway's own parse rules (llm-gateway crates/core/src/catalog.rs), checked at evaluation: a syntax error
-  # throws in fromTOML, and the gateway would otherwise refuse these only at service start
-  catalog = builtins.fromTOML configText;
+  cfg = config.homelab.llmGateway;
+  settingsFormat = pkgs.formats.toml { };
+  asus = (import ./llm-gateway-asus.nix { inherit lib; }).settings {
+    address = config.sam.fleet.hosts.asus-b460m.address;
+    paddockPort = config.sam.fleet.listeners.paddock-asus.port;
+    inherit ((import ./paddock-arms.nix).served) stem;
+  };
+  piLane = import ./llm-gateway-pi-lane.nix;
+  base = builtins.fromTOML (builtins.readFile ./llm-gateway.toml);
+  configFile = settingsFormat.generate "llm-gateway.toml" cfg.settings;
+  catalog = cfg.settings;
   credentials = "/run/credentials/llm-gateway.service/";
   fileReads =
     v:
@@ -58,6 +39,9 @@ let
     else
       [ ];
   badReads = builtins.filter (f: !lib.hasPrefix credentials f) (fileReads catalog);
+  keyFiles = lib.unique (
+    map (lib.removePrefix credentials) (builtins.filter (lib.hasPrefix credentials) (fileReads catalog))
+  );
   badCredentials = builtins.filter (
     c:
     let
@@ -118,13 +102,25 @@ in
     ./sqlite-backup.nix
     {
       options.homelab.llmGateway.asus.enable =
-        lib.mkEnableOption "asus's Paddock as the tier-3 provider, a floor that may be off (llm-gateway-asus.toml)";
+        lib.mkEnableOption "asus's Paddock as the tier-3 provider, a floor that may be off (llm-gateway-asus.nix's settings)";
+    }
+    {
+      options.homelab.llmGateway.settings = lib.mkOption {
+        inherit (settingsFormat) type;
+        description = "The gateway's config, rendered with pkgs.formats.toml: llm-gateway.toml's catalog, after asus's provider when homelab.llmGateway.asus.enable is set and before the pi-lane project when homelab.llmGateway.piLane.enable is.";
+      };
     }
     {
       options.homelab.llmGateway.piLane.enable =
-        lib.mkEnableOption "the pi-lane project (llm-gateway-pi-lane.toml), which needs its pi-lane entry in the project-keys secret: a project without a key stops the gateway";
+        lib.mkEnableOption "the pi-lane project (llm-gateway-pi-lane.nix's settings), which needs its pi-lane entry in the project-keys secret: a project without a key stops the gateway";
     }
   ];
+  homelab.llmGateway.settings = lib.mkMerge [
+    (lib.mkIf cfg.asus.enable asus)
+    base
+    (lib.mkIf cfg.piLane.enable piLane.settings)
+  ];
+
   homelab.sqliteBackups.llm-gateway = {
     database = db;
     tables = [
@@ -224,16 +220,12 @@ in
       } need provider (a declared one), id, tier, cost_class (free, prepaid-capped, trial-credit, paid or unknown), enabled and context_window; an enabled one must be free, or prepaid-capped on a provider with billing.";
     }
   ]
-  ++ import ./llm-gateway-pi-lane.nix (builtins.fromTOML (
-    builtins.readFile ./llm-gateway-pi-lane.toml
-  )).projects
-  ++ lib.optionals config.homelab.llmGateway.piLane.enable (
-    import ./llm-gateway-pi-lane.nix catalog.projects
-  )
+  ++ piLane.assertions piLane.settings.projects
+  ++ lib.optionals cfg.piLane.enable (piLane.assertions catalog.projects)
   ++ (import ./llm-gateway-asus.nix { inherit lib; }).gateway {
-    base = builtins.readFile ./llm-gateway.toml;
-    fragment = asusText;
-    address = asusAddress;
+    inherit base;
+    fragment = asus;
+    address = config.sam.fleet.hosts.asus-b460m.address;
     paddockPort = config.sam.fleet.listeners.paddock-asus.port;
     enabledByDefault = options.homelab.llmGateway.asus.enable.default;
     unit = config.systemd.services.llm-gateway;

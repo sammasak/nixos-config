@@ -65,7 +65,7 @@ SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
 
 The gateway's `pi-lane` project (the Pi lane, #1209; acer's `agent<n>` slots sign with it through their `lane`
 egress, `modules/workers/agents.nix`) is
-`modules/homelab/llm-gateway-pi-lane.toml`: `priority = "batch"`,
+`modules/homelab/llm-gateway-pi-lane.nix`'s `settings`: `priority = "batch"`,
 `tiers = [1, 2, 3]`, `models = ["local", "auto"]`: local first, the free cloud tiers when Paddock is off.
 `agent-run` asks acer's gateway `/status` whether an `asus-paddock/` model is ready and writes `MODEL=local`, else
 `MODEL=auto`, into the slot's `spec.env`; the guest asks for `homelab/$MODEL`. `local` admits only self-hosted

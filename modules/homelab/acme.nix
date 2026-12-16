@@ -6,13 +6,9 @@ let
   cfg = config.homelab.acme;
 in
 {
-  imports = [ ./sops.nix ];
-
   options.homelab.acme.enable = lib.mkEnableOption "ACME certificate management";
 
   config = lib.mkIf cfg.enable {
-    homelab.secrets.enable = true;
-
     sops.secrets."cloudflare/api_token" = {
       sopsFile = ../../secrets/homelab/cloudflare.yaml;
       mode = "0400";

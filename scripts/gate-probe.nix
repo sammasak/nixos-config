@@ -49,7 +49,6 @@ let
       };
 
     # the worker "host" is the guest of a probe instance declared only here (the committed config declares none)
-    # every host, so a collector enabled anywhere else is seen; context discarded: nothing here needs a build
     power-roles = {
       hosts = lib.mapAttrs (
         _:
@@ -257,44 +256,6 @@ let
         );
       };
     };
-
-    # acer's Caddyfile as deployed (realised, so caddy fmt has run) and the Caddy that runs it
-
-    # the cross-host half of the fleet contract (scripts/test-fleet-contract.py): every host's accept rules against
-    # black-pi's inside-names probe; the per-host half is flake-modules/fleet-contract-check.nix
-    fleet-contract =
-      let
-        blackPi = hosts.black-pi.config;
-        inherit (lenovo.sam.fleet) listeners;
-      in
-      {
-        listeners = lib.mapAttrs (_: l: {
-          inherit (l)
-            host
-            port
-            proto
-            from
-            ;
-        }) listeners;
-        inherit (lenovo.sam.fleet) lanCidr;
-        firewall = lib.mapAttrs' (
-          _: h:
-          let
-            fw = h.config.networking.firewall;
-          in
-          lib.nameValuePair h.config.networking.hostName {
-            inherit (fw) allowedTCPPorts allowedUDPPorts extraCommands;
-          }
-        ) hosts;
-        addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
-        sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
-        ntfyEndpoint = { inherit (lenovo.sam.fleet.ntfy) host port proto; };
-        insideNames = lib.concatMap (j: map (c: c.labels.name) j.static_configs) (
-          lib.filter (j: j.job_name == "inside-names")
-            (builtins.fromJSON (builtins.unsafeDiscardStringContext blackPi.services.prometheus.configText))
-            .scrape_configs
-        );
-      };
   };
 in
 {

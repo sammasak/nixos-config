@@ -1,7 +1,7 @@
 # Alert runbooks
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
-`modules/homelab/monitoring/rules/llm-gateway.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -31,14 +31,27 @@ First: nothing to do. If the host should be on, check its power window in `modul
 
 Fires: over 10 % of a job's scrape targets have not answered black-pi's Prometheus for 10 minutes, leaving out the
 targets of a host off as planned (`homelab:node:off_as_planned`). One page per job; a host down outside its plan also
-fires NodeChronicNotReady, which names it.
+fires NodeExporterDown (always-on, which inhibits TargetDown for `job="node-exporter"`) or NodeChronicNotReady
+(sleeping), which names it.
 First: the `query` lists the down targets; `http://prometheus.fleet.sammasak.dev:9090/targets?search=<job>` shows each one's scrape
 error. A refused connection is the exporter's unit on that host (`systemctl status` it there), a timeout the host or
 the LAN.
 
+## NodeExporterDown
+
+Fires: an always-on host's node-exporter (its target has no `sleeps="true"` label: acer-swift, lenovo-21CB001PMX,
+black-pi) has not answered black-pi's scrape for 2 minutes. Critical, so it pages at night. While it fires it
+inhibits TargetDown for `job="node-exporter"`, so one cause pages once; a sleeping host is NodeChronicNotReady's.
+#1195: acer was unresponsive for 4 minutes (out of memory) and nothing paged.
+First: from lenovo, `ping <host>` and `ssh <host>`. Ping answering while ssh times out at the banner is a host out of
+memory or swapping: wait for the kernel's OOM kill or recovery before acting, and do not restart services from
+outside. Ssh working: `systemctl status prometheus-node-exporter` there, then `free -m` and `journalctl -k --since -15m`.
+Do not: mark the host `sleeps` to silence it.
+
 ## NodeChronicNotReady
 
-Fires: `up{job="node-exporter"}` is 0 for 15 minutes outside the host's planned power-off.
+Fires: a sleeping host's `up{job="node-exporter",sleeps="true"}` is 0 for 15 minutes outside its planned power-off.
+An always-on host's outage is NodeExporterDown's.
 First: `ping` the host and `ssh` to it; on it, `systemctl status prometheus-node-exporter`.
 Do not: mark the host `sleeps` to silence it.
 
@@ -65,16 +78,46 @@ Do not: raise the unit's `MemoryMax` before its journal shows what grew.
 
 ## NodeSystemdUnitFailed
 
-Fires: a service, socket, timer, target or path unit is in the failed state for 15 minutes.
+Fires: a service, socket, timer, target or path unit is in the failed state for 15 minutes; a scheduled gate's
+`check-*` unit is FlakeCheckRed's. `flake-check.service` failed is the host failing to run the gate (a red gate exits
+0), paged here. Not for `cluster-watchdog.service`: a failed check is how it pages, on its own topic
+(cluster-watchdog-page, OnFailure).
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
+
+## FlakeCheckRed
+
+Fires: the newest `mode=scheduled` gate record of a host in 7 days says `result=fail`, for 5 minutes
+(`node:flake_check_gate_red:last7d`, recorded by Loki's ruler from the platform records). It clears when a later
+scheduled run passes, the retry of the same head included. The check units themselves never show as failed:
+they are started with `--collect` and unloaded at once, and a red gate exits 0, so NodeSystemdUnitFailed stays quiet.
+First: on acer, `journalctl -u 'check-*' -o short-iso --since -12h` for the failed unit, and
+`jq . /var/lib/scheduled-gate/state.json` for its head, step and check, and the last green head. Rerun the check alone
+in a checkout of that head: `nix build -L .#checks.x86_64-linux.<check>`, or `nix eval --raw
+.#nixosConfigurations.<host>.config.system.build.toplevel.drvPath` for a `check-toplevel-<host>` unit.
+Do not: edit `state.json` to clear it; a fix merged to main is what clears it.
+
+## FlakeCheckStuck
+
+Fires: `flake-check.service` has been activating for 6 hours. It waits up to 6 hours for the heavy-work lock, then
+runs its check units one at a time; `TimeoutStartSec` kills it at 12 hours, and its `ExecStopPost` stops the check
+units with it.
+First: on acer, `just heavy-busy` for the lock's holder, `systemctl list-units 'check-*'` for the unit running now,
+and `journalctl -u flake-check -n 50`.
+
+## FlakeCheckTimerSilent
+
+Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly triggers (it fires whether or not main
+moved). A timer that has never fired reads 0 and is not paged.
+First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
+`homelab.flakeCheck.enable` off in the deployed generation.
 
 ## NodeSystemdCollectorFailed
 
 Fires: the host's node-exporter answers but `node_scrape_collector_success{collector="systemd"}` is 0 for 10
 minutes. A host that is down or asleep serves no series and is TargetDown's or HostExpectedOff's, not this one's.
-Blind while it fires: every `node_systemd_unit_state` series of that host, so NodeSystemdUnitFailed, ShuntCollectorStale's
-failed-unit leg and StoreUploadStale (which picks its senders by `store-upload.path`) cannot fire for it.
+Blind while it fires: every `node_systemd_unit_state` series of that host, so NodeSystemdUnitFailed and
+ShuntCollectorStale's failed-unit leg cannot fire for it.
 First: on the host, `journalctl -u prometheus-node-exporter --since -30m | grep systemd` for the collector's error,
 then `systemctl status dbus` and `busctl --system list` to see whether D-Bus answers.
 Fix: what the error names, then `systemctl restart prometheus-node-exporter`. If D-Bus itself does not answer,
@@ -177,26 +220,6 @@ First: on the host, `journalctl -u dev-env-records -n 20`: `Loki unreachable` or
 side (black-pi, `systemctl status loki`); a timeout is a slow run.
 Do not: delete the worker's spool or its progress under `/var/lib/private/dev-env-records`; the next run that
 reaches Loki ships what waits.
-
-## StoreUploadStuck
-
-Fires: a sleeping store cache (msi-ms7758, asus-b460m) has built paths queued for acer-swift
-(`store_upload_queue_paths` above 0) and no batch taken for over an hour
-(`store_upload_last_success_timestamp_seconds`, 0 if never), for 30 minutes while the sender and acer-swift are
-both up. A successful send zeroes the queue, so a nonzero one means the last try failed. Those paths are only in the
-sender's store and leave the cache at its next power-off. An asleep sender has no series; acer down does not fire.
-The gauges are written after each try, so a pull still running shows the last failed try's values.
-First: on the sender, `systemctl status store-upload.path store-upload.timer store-upload` (`active (running)` is a
-transfer in progress) and `journalctl -u store-upload -n 20`: `store-upload: acer-swift did not take N paths` is the
-ssh to `store-upload@acer-swift` refused or timed out, or acer unable to reach the sender's cache at
-`http://<sender>:5000` (nix's error from `nix store info` precedes it; check the sender's harmonia). A
-`copied N, failed M` line is a send that succeeded: paths acer could not pull are dropped, counted in acer's
-`store_upload_received_paths_total{result="failed"}`, not in this alert.
-StoreUploadStale: the sender's `store-upload.prom` is over 30 minutes old or missing, so its tries fail before the
-write and the gauges above are stale; run `df -h /var` on the sender (a full /var fails the queue and state writes).
-A sender is a host with `store-upload.path` loaded (node-exporter's systemd collector), so it counts from boot
-however long it was off.
-Do not: delete `/var/lib/store-upload/queue.sending` on the sender; the next try sends it. Issue #835.
 
 ## BackupStale
 
@@ -333,7 +356,7 @@ the slot's egress proxy (`modules/workers/default.nix` `monitoring`; any other p
 
 | what | route |
 |---|---|
-| a unit's journal | Loki `$LOKI_ADDR/loki/api/v1/query_range`, `{job="host-journal",host="<host>",unit="<unit>"}` (e.g. `unit="scheduled-gate.service"`, host `acer-swift`, for ScheduledGateRed) |
+| a unit's journal | Loki `$LOKI_ADDR/loki/api/v1/query_range`, `{job="host-journal",host="<host>",unit="<unit>"}` (e.g. `unit="flake-check.service"`, host `acer-swift`, for FlakeCheckStuck) |
 | gate records, one per step | Loki `{job="platform",kind="gate-step"} \| logfmt`, by `check`, `result` and `head` (`kind="gate"` for the run) |
 | the rules Prometheus loaded, their state and last evaluation | `$PROMETHEUS_URL/api/v1/rules`, and `/api/v1/alerts` |
 | a series | `$PROMETHEUS_URL/api/v1/query` or `query_range` |

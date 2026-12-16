@@ -14,6 +14,7 @@ kill); systemd-run's summary on stderr names the result and the memory peak. SIG
 and then ends this process by the same signal, so an interrupted deploy does not go on unwatched; a SIGKILL of this
 process leaves it running. Usage: nixwork_run.py COMMAND [ARG...] (scripts/test-deploy-recipes.py)."""
 
+import fcntl
 import os
 import pwd
 import shlex
@@ -21,6 +22,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 SSH = ["ssh", "-o", "StrictHostKeyChecking=yes", "deploy@127.0.0.1"]
 SLICE = "system-nixwork.slice"
@@ -29,6 +31,39 @@ SLICE = "system-nixwork.slice"
 CAP = ["-p", "MemoryMax=6G", "-p", "MemorySwapMax=0", "-p", "OOMScoreAdjust=-500"]
 ENV = ("PATH", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "NIX_SSHOPTS", "NIX_PATH", "TERM")
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+LANE = os.environ.get("NIXWORK_LANE", "/run/deploy/lane.lock")
+LANE_WAIT = 3600
+
+
+def holder(fd):
+    st = os.fstat(fd)
+    key = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    try:
+        with open("/proc/locks") as f:
+            pids = [w[4] for w in (line.split() for line in f) if len(w) > 5 and w[1] == "FLOCK" and w[5] == key]
+    except OSError:
+        pids = []
+    return f"pid {pids[0]}" if pids else "holder unknown"
+
+
+def lane():
+    try:
+        fd = os.open(LANE, os.O_RDONLY)
+    except FileNotFoundError:
+        print(f"nixwork: no {LANE} here, so no deploy lane: running unlocked", file=sys.stderr)
+        return None
+    deadline, said = time.monotonic() + LANE_WAIT, False
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                sys.exit(f"nixwork: the deploy lane {LANE} stayed held for {LANE_WAIT} s: nothing run")
+            if not said:
+                print(f"nixwork: waiting for the deploy lane ({holder(fd)})", file=sys.stderr, flush=True)
+                said = True
+            time.sleep(1)
 
 
 def main(argv: list[str]) -> int:
@@ -39,6 +74,7 @@ def main(argv: list[str]) -> int:
     if command is None:
         print(f"nixwork_run: {argv[0]}: not found on PATH", file=sys.stderr)
         return 127
+    held = lane()
     unit = f"nixwork-{os.getpid()}"
     remote = ["sudo", "systemd-run", f"--unit={unit}", f"--uid={pwd.getpwuid(os.getuid()).pw_name}",
               f"--slice={SLICE}", "--pipe", "--wait", "--collect", "--expand-environment=no", *CAP,
@@ -71,6 +107,8 @@ def main(argv: list[str]) -> int:
     if pending:
         stop(pending[0], None)
     rc = proc.wait()
+    if held is not None:
+        os.close(held)
     if rc == 255:
         print("nixwork_run: exit 255: ssh to deploy@127.0.0.1 failed (it runs on lenovo only), or the command died "
               "of a signal (systemd-run's summary above)", file=sys.stderr)
