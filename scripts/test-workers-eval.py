@@ -165,6 +165,7 @@ in {
   caddy = builtins.readFile (flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " acer.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   repos = acer.sam.agents.repos;
   listeners = builtins.mapAttrs (_: l: { inherit (l) host port; }) acer.sam.fleet.listeners;
+  ntfyPort = acer.sam.fleet.ntfy.port;
   filter = {
     inherit (sc) User DynamicUser PrivateNetwork RestrictAddressFamilies RuntimeDirectory;
     RuntimeDirectoryPreserve = sc.RuntimeDirectoryPreserve or null;
@@ -287,7 +288,7 @@ def check_push_filter():
     push = "/run/dev-env-egress-push/push.sock"
     check(f.get("push") == push and f"bind unix/{push}\n" in sites.get("github-push", "") and acer.get("egressRuntime") == ["dev-env-egress-push", None],
           f"the filter calls back on the push site's socket in the proxy's own runtime directory dev-env-egress-push, which is not preserved ({f.get('push')}, {acer.get('egressRuntime')})")
-    check_ntfy_site(sites.get("ntfy-host", ""))
+    check_ntfy_site(sites.get("ntfy-host", ""), acer.get("ntfyPort"))
     caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n",
                                            "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n",
                                            "http:// {\n  bind unix//run/dev-env-egress/dev1/anthropic.sock\n  log anthropic-dev1\n}\n",
@@ -588,7 +589,7 @@ ODD_PATHS = ["/V1/messages", "/x/v1/messages", "/v1//messages", "/v1/%6dessages"
 API_PATHS = ["/api/oauth/usage/x", "/api/oauth/usage/", "/API/oauth/usage", "/api/oauth/profile", "/api/hello", "/x/api/oauth/usage"]
 
 
-def check_ntfy_site(site):
+def check_ntfy_site(site, port):
     """acer's ntfy site (hostEgress) publishes to the fleet topics alone, POST or PUT, with the publish token it loads
     as a credential, and refuses anything else; the agents' skill posts here with no header of their own."""
     topics = re.findall(r'"([a-z-]+)"', pathlib.Path(ROOT, "modules/homelab/ntfy-topics.nix").read_text())
@@ -604,7 +605,8 @@ def check_ntfy_site(site):
                      + [(m, p, False) for m, p in [("GET", f"/{topics[0]}"), ("POST", "/"), ("POST", "/homelab-other"),
                                                     ("POST", f"/{topics[0]}/json"), ("POST", f"//{topics[0]}"),
                                                     ("GET", f"/{topics[0]}/json?poll=1"), ("DELETE", f"/{topics[0]}")]])
-            wrong = site_wrong(site, r"http://[0-9.]+:2586", cases, f"http://127.0.0.1:{stub.server_port}") if site else ["no site"]
+            wrong = (site_wrong(site, rf"http://[0-9.]+:{port}", cases, f"http://127.0.0.1:{stub.server_port}")
+                     if site and port else ["no site" if not site else "no ntfy port in the facts"])
         finally:
             stub.shutdown()
     auth = {a for _, a in GitHubRecorder.seen}
