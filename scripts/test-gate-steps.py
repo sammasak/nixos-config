@@ -14,8 +14,6 @@ import time
 
 from gate_probe import check, finish
 
-import gate_defer
-
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -342,13 +340,6 @@ for mode, dryrun in dryruns.items():
 # one line of "would compile", and a missing one must hit the step's failure test
 awk = re.search(r"todo=\$\(awk '([^']*)' <<<\"\$dry\"\)", src)
 check(awk is not None, "the step's dry-run awk is found")
-# one parse: scripts/gate_defer.py (the gpu test's rule) reads the same dry-run texts as the flake check's awk
-for mode, dryrun in dryruns.items():
-    if dryrun is None or awk is None:
-        continue
-    text = dryrun.replace("\\n", "\n")
-    by_awk = subprocess.run(["awk", awk.group(1)], input=text, capture_output=True, text=True, check=False).stdout.split()
-    check(gate_defer.to_build(text) == by_awk, f"{mode}: gate_defer.to_build and the flake check's awk list the same derivations ({by_awk})")
 if awk:
     import shutil, time
     nix = shutil.which("nix")
@@ -552,32 +543,6 @@ for kind in ("packages", "packages.x86_64-linux", "checks", "checks.x86_64-linux
         check(r.returncode != 0 and f"nixos-flake-check: listing {kind} failed" in r.stderr
               and len(lines) == 1 and "check=output-list " in lines[0],
               f"seeded: a failed listing of {kind} alone fails the step, named, with an output-list fail record ({r.returncode}, {lines}, {r.stderr[-200:]!r})")
-
-# the deferral contract a gate step outside the flake check uses (scripts/gate_defer.py):
-# the same owner:check line and head=/drv= record the flake check writes, which scripts/deferred-checks.py reads
-with tempfile.TemporaryDirectory() as t:
-    t = pathlib.Path(t)
-    rec, lst = t / "records", t / "deferred"
-    (t / "record").write_text(f'#!/usr/bin/env bash\necho "$*" >> "{rec}"\n')
-    (t / "record").chmod(0o755)
-    saved = {k: os.environ.get(k) for k in ("PLATFORM_RECORD", "NIXOS_QA_DEFERRED", "NIXOS_QA_HEAD")}
-    os.environ.update(PLATFORM_RECORD=str(t / "record"), NIXOS_QA_DEFERRED=str(lst), NIXOS_QA_HEAD="0123abc")
-    gate_defer.record_deferral("paddock-gpu-test", "paddock-gpu-test/asus-paddock-gpu-check", "asus-b460m", "/nix/store/x-a.drv")
-    gate_defer.record_owned("paddock-gpu-test", "paddock-gpu-test/asus-paddock-gpu-check", "asus-b460m", "/nix/store/x-a.drv")
-    records = rec.read_text().splitlines()
-    check(lst.read_text() == "asus-b460m:paddock-gpu-test/asus-paddock-gpu-check\n"
-          and records == ["gate-step gate=nixos-qa step=paddock-gpu-test check=paddock-gpu-test/asus-paddock-gpu-check "
-                          f"owner=asus-b460m seconds=0 result={r} head=0123abc drv=/nix/store/x-a.drv" for r in ("deferred", "built")],
-          f"a step's deferral is owner:check with a head= and drv= record, and its owner's is result=built ({records})")
-    try:
-        gate_defer.record_deferral("paddock-gpu-test", "asus-paddock-gpu-check (no NVIDIA libs)", "asus-b460m", "/nix/store/x-b.drv")
-        spaced = False
-    except AssertionError:
-        spaced = True
-    check(spaced and "no NVIDIA" not in lst.read_text(), "seeded: a check name with spaces is refused, not written to the list")
-    for k, v in saved.items():
-        os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-
 
 nodes = subprocess.run(["nix", "eval", "--json", "--no-write-lock-file", f"{ROOT}#deploy.nodes", "--apply", "builtins.attrNames"],
                        capture_output=True, text=True)

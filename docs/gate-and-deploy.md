@@ -33,20 +33,15 @@ moved, one capped `check-*` unit per check, host and devenv task, mode=scheduled
 FlakeCheckStuck and FlakeCheckTimerSilent report it (docs/shipping.md). For a risky change before merging: `just full-gate [REF]` (a clean worktree at REF,
 nixos:qa).
 
-- A manual nixos:qa that passes on a clean checkout, unchanged through the run, records its tree
-  (`scripts/qa-green.sh`, in the common git dir's nixos-qa-green); with any change no commit holds, it records nothing.
-  Tracked files only: what .gitignore hides is not compared.
 - nixos:qa takes `/run/work-locks/heavy-work.lock` itself (`flock -w 21600`, `heavyLane` in devenv.nix), once: a
   caller that already holds it (a launcher across systemd-run, or `flock` around the task) sets `NIXOS_QA_LOCKED=1`,
   else the task waits on its own lane. Without the lock file it runs unlocked and says so. "Is a heavy job running on this
   host?" is `just heavy-busy` (the lock and its holder; exit 0 busy, 1 free), not pgrep: the gate's process is
   nixos-qa, and a `flock -o` job has any name.
-- A check deferred to its own host is printed as `nixos-qa: deferred-checks head=<sha> checkout=clean|dirty
-  <owner>:<check>…` and in the gate record (`head=`, `checkout=`, `deferred_checks=`). The flake check records every
-  check it builds, an owner's own deploy checks included, as `check=<check> owner=<host> seconds= eval_seconds=
-  compiled=<n> fetched=<n> result=built|fetched|present|fail|dry head=<sha> drv=<drv>`, the deferral as
-  `result=deferred … drv=<drv>`; Shipping's "where a gate's time goes" panels read them. `just deferred-checks <full
-  sha>` lists them and exits 1 while one still waits for its owner; merge on 0.
+- The manual nixos:qa's gate record carries `head=` and `checkout=clean|dirty` (git status at the start). The flake
+  check records every check it builds, an owner's own deploy checks included, as `check=<check> owner=<host> seconds=
+  eval_seconds= compiled=<n> fetched=<n> result=built|fetched|present|fail|dry head=<sha> drv=<drv>`, a CUDA check
+  deferred to its node as `result=deferred … drv=<drv>`; Shipping's "where a gate's time goes" panels read them.
 - The tests read the hosts through one probe evaluation (`scripts/gate-probe.nix`), built once by nixos:qa.
 
 ## Gate runner: a host gating a branch it did not write

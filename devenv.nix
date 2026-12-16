@@ -156,8 +156,7 @@ let
   # fails the step, so a new kind cannot go unchecked.
   # GC_FREE_SPACE_DIVISOR=16 (Boehm default 3) collects more often: acer-swift deploy check 2809 MiB, not
   # 3174 MiB, under the 4G cap, for about +40% evaluation time on that process (#359).
-  # what a gate step built off its own node would compile against: CUDA or the NVIDIA driver (#502); one pattern for the
-  # flake check and scripts/gate_defer.py (GATE_HEAVY)
+  # what a gate step built off its own node would compile against: CUDA or the NVIDIA driver (#502)
   gateHeavy = "-cuda[0-9._]*-|cuda_|nvidia-x11";
   # the output kinds the flake check evaluates, as `nix flake show --json | jq -c keys` prints them
   samExpected = builtins.toJSON {
@@ -802,7 +801,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-flake-show.py ${lib.getExe flakeShow}
         ${pkgs.python3}/bin/python scripts/test-prepush-one-ref.py
         ${pkgs.python3}/bin/python scripts/test-gate-steps.py
-        ${pkgs.python3}/bin/python scripts/test-deferred-checks.py
       '';
 
   timedRun = gate "nixos-timed" [ pkgs.git ] ''
@@ -971,10 +969,6 @@ let
     fi
     [ -z "''${NIXOS_QA_LANE_FROM:-}" ] || export HEAVY_LOCK_WAIT_SECONDS=$((EPOCHSECONDS - NIXOS_QA_LANE_FROM)) NIXOS_QA_LANE_FROM=
   '';
-  qaGreen = gate "qa-green" (with pkgs; [
-    git
-    coreutils
-  ]) (builtins.readFile ./scripts/qa-green.sh);
   record = pkgs.callPackage ./pkgs/platform-record/package.nix { };
   # seconds per step, to see where a slow gate spends its time (#334); prek hides a passing hook's
   # output, so the push gate also appends them to NIXOS_QA_TIMES. Each step, failed ones included, also goes to the
@@ -1099,33 +1093,14 @@ let
         mode=manual
         # devenv tasks prints a failed task's stdout as its last 1000 lines only, its stderr whole as it comes
         exec 1>&2
-        # a manual run's green counts for the pre-push hook when the checkout was clean throughout (scripts/qa-green.sh)
-        began=
-        [ "$mode" != manual ] || began=$(${lib.getExe qaGreen} begin 2>/dev/null) || began=
         # whether head= names what was checked: a manual run may be dirty
-        checkout=clean
-        [ "$mode" != manual ] || checkout=''${began##* }
-        checkout=''${checkout:-unknown}
+        checkout=dirty
+        [ -n "$(git status --porcelain 2>/dev/null)" ] || checkout=clean
         start=$SECONDS
-        # checks nixos-flake-check left to their own host's gate: in the summary and the gate's record, never silent
-        NIXOS_QA_DEFERRED=$(mktemp)
-        export NIXOS_QA_DEFERRED
         on_exit() {
-          local rc=$? result=fail n
+          local rc=$? result=fail
           [ "$rc" != 0 ] || result=pass
-          n=$(grep -c . "$NIXOS_QA_DEFERRED" || true)
-          deferred=$(paste -sd, "$NIXOS_QA_DEFERRED")
-          if [ "$n" -gt 0 ]; then
-            echo "nixos-qa: $result, but $n check(s) were not built here, deferred to their own host's gate: $(tr '\n' ' ' <"$NIXOS_QA_DEFERRED")" \
-              | tee -a "''${NIXOS_QA_TIMES:-/dev/null}"
-            # one line a coordinator reads: the head, then owner:check for each check its owning host must build
-            echo "nixos-qa: deferred-checks head=$NIXOS_QA_HEAD checkout=$checkout $(tr '\n' ' ' <"$NIXOS_QA_DEFERRED")" | tee -a "''${NIXOS_QA_TIMES:-/dev/null}"
-          fi
-          ${lib.getExe record} gate gate=nixos-qa seconds=$((SECONDS - start)) result=$result sha="$sha" mode=$mode deferred="$n" head="$NIXOS_QA_HEAD" checkout="$checkout" deferred_checks="$deferred" wait_seconds="''${HEAVY_LOCK_WAIT_SECONDS:-unknown}"
-          if [ -n "$began" ]; then
-            # shellcheck disable=SC2086 # the state is three words
-            ${lib.getExe qaGreen} record "$0" "$result" "$mode" $began || true
-          fi
+          ${lib.getExe record} gate gate=nixos-qa seconds=$((SECONDS - start)) result=$result sha="$sha" mode=$mode head="$NIXOS_QA_HEAD" checkout="$checkout" wait_seconds="''${HEAVY_LOCK_WAIT_SECONDS:-unknown}"
         }
         trap on_exit EXIT
         ${stepOutcomes}
@@ -1370,7 +1345,7 @@ in
     "nixos:night-quiet-test" =
       task "The quiet hosts throttle from the clock: the decision tested over the night's edges and midnight (the power schedule itself is checks.x86_64-linux.power-schedule-hosts and power-schedule-seeds-N)" nightQuietTest;
     "nixos:qa-push-test" =
-      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
+      task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); the flake check's deferral is recorded owner:check per head" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
     "nixos:alloy-otlp-test" =

@@ -660,7 +660,6 @@ let
       literal = "${lenovo.sam.fleet.hosts.${e.host}.address}:${toString e.port}";
       name = "${e.dnsName}:${toString e.port}";
     }) (listeners // { inherit (lenovo.sam.fleet) ntfy; });
-    hosts = lib.attrNames addresses;
   };
 in
 {
