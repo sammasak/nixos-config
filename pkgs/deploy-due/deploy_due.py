@@ -7,9 +7,14 @@ deploy-due --repo URL HOST
     on stderr, when it is not due or git ls-remote fails.
 deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
+deploy-due --reachable TARGET
+    exit 0 when `ssh deploy@TARGET true` succeeds, else 1 with "down or asleep: skipped": an ExecCondition skips on 1 to
+    254, and ssh's 255 would fail the unit instead (and page).
 deploy-due --repo URL --record HOST
-    one platform `deploy` record (result=ok), seconds since deploy-HOST.service started, then main's head to
-    STATE/HOST.sha; a record the journal refuses writes no sha and exits 1 (PLATFORM_RECORD_REQUIRE_JOURNAL=1)."""
+    one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
+    wait counts and its conditions do not), then main's head to STATE/HOST.sha; exit 1, writing no sha, when the record
+    fails or the journal refuses it (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again.
+    The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
 
 from __future__ import annotations
 
@@ -66,7 +71,7 @@ def due(a: argparse.Namespace) -> int:
 
 
 def seconds(unit: str) -> str:
-    out = subprocess.run(["systemctl", "show", "-P", "InactiveExitTimestampMonotonic", unit], capture_output=True,
+    out = subprocess.run(["systemctl", "show", "-P", "ExecMainStartTimestampMonotonic", unit], capture_output=True,
                          text=True, check=False)
     start = out.stdout.strip()
     return str(round(time.monotonic() - int(start) / 1e6)) if start.isdigit() and int(start) > 0 else "unknown"
@@ -76,14 +81,17 @@ def record(a: argparse.Namespace) -> int:
     head = main_head(a.repo)
     if head is None:
         return 1
-    if subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
-                       f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
-                       "failed_units=0", f"sha={head[:7]}"], env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"},
-                      check=False).returncode != 0:
+    rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
+                          f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
+                          "failed_units=0", f"sha={head[:7]}"],
+                         env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
+    if rec.returncode != 0:
+        say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
         return 1
     a.state.mkdir(parents=True, exist_ok=True)
-    (a.state / f".{a.record}.sha").write_text(head + "\n")
-    (a.state / f".{a.record}.sha").replace(a.state / f"{a.record}.sha")
+    tmp = a.state / f".{a.record}.sha"
+    tmp.write_text(head + "\n")
+    tmp.replace(a.state / f"{a.record}.sha")
     return 0
 
 
@@ -95,9 +103,15 @@ def main(argv: list[str]) -> int:
     p.add_argument("--state", type=pathlib.Path, default=pathlib.Path("/var/lib/deploy"))
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--canary", metavar="UNIT")
+    mode.add_argument("--reachable", metavar="TARGET")
     mode.add_argument("--record", metavar="HOST")
     mode.add_argument("host", nargs="?")
     a = p.parse_args(argv)
+    if a.reachable:
+        up = subprocess.run([*SSH, f"deploy@{a.reachable}", "true"], check=False).returncode == 0
+        if not up:
+            say(f"{a.reachable} down or asleep: skipped")
+        return 0 if up else 1
     if a.canary:
         failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
         if failed:

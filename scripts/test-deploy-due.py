@@ -23,6 +23,8 @@ if name == "git":
         sys.exit(128)
     print(os.environ["FAKE_HEAD"] + "\trefs/heads/main")
 elif name == "ssh":
+    if args[-1] == "true":
+        sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
     state = os.environ.get("FAKE_STATE")
     if state is None:
         sys.exit(255)
@@ -49,7 +51,7 @@ def main():
         for n in ("git", "ssh", "systemctl", "systemd-cat"):
             (bins / n).write_text(f"#!{sys.executable}\n{FAKE}")
             (bins / n).chmod(0o755)
-        (bins / "platform-record").write_text(f'#!/bin/sh\nexec {sys.executable} {record_py} "$@"\n')
+        (bins / "platform-record").write_text(f'#!/bin/sh\n[ -z "$FAKE_RECORD_FAIL" ] || exit 3\nexec {sys.executable} {record_py} "$@"\n')
         (bins / "platform-record").chmod(0o755)
         state, spool, journal = t / "deploy", t / "spool", t / "journal"
         base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "PLATFORM_RECORD_STRICT": "1",
@@ -77,6 +79,9 @@ def main():
         check(rc == 1 and "git ls-remote" in err and "unable to access" in err and "Traceback" not in err,
               f"a failed git ls-remote: not due, and the reason on stderr, the journal ({rc}, {err!r})")
 
+        rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1", FAKE_RECORD_FAIL="1")
+        check(rc == 1 and "platform-record exited 3" in err and not (state / "acer-swift.sha").exists(),
+              f"--record: a failed record fails the call and writes no sha, so the next run retries ({rc}, {err!r})")
         rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1")
         recs = spool.read_text().splitlines() if spool.exists() else []
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1
@@ -99,6 +104,11 @@ def main():
         check(rc == 1 and "deploy-acer-swift.service is failed" in err, f"a failed canary: not due ({rc}, {err!r})")
         rc, err = run("--canary", "deploy-acer-swift.service")
         check(rc == 0, f"a canary that is not failed: due ({rc}, {err!r})")
+        rc, err = run("--reachable", "acer-swift")
+        check(rc == 0 and err == "", f"a host that answers ssh is reachable ({rc}, {err!r})")
+        rc, err = run("--reachable", "msi-ms7758", FAKE_SSH_RC="255")
+        check(rc == 1 and "msi-ms7758 down or asleep: skipped" in err,
+              f"ssh's 255 (down or asleep) becomes exit 1, an ExecCondition skip, not a failure ({rc}, {err!r})")
         rc, err = run("acer-swift")
         check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
     finish()
