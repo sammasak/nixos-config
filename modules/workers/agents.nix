@@ -50,7 +50,9 @@ let
       pkgs.jq
     ];
     text = ''
-      repo=''${1:?usage: agent-run REPO REV ID [CHECK...] < prompt} rev=''${2:?} id=''${3:?}
+      model=
+      if [[ ''${1-} == --auto ]]; then model=auto; shift; fi
+      repo=''${1:?usage: agent-run [--auto] REPO REV ID [CHECK...] < prompt} rev=''${2:?} id=''${3:?}
       shift 3
       [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $repo != *..* && $rev =~ ^[0-9a-f]{40}$ && $id =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$ ]] || { echo "agent-run: bad argument" >&2; exit 2; }
       allowed=${lib.escapeShellArg " ${lib.concatStringsSep " " cfg.repos} "}
@@ -67,10 +69,12 @@ let
       rm -f "$dir/prompt.md" "$dir/check"
       (umask 077 && cat > "$dir/prompt.md")
       if (($#)); then printf '%s\n' "$*"; fi > "$dir/check"
-      model=auto
-      status=$(curl -fsS -m 10 ${gatewayAdmin}/status) || status='{}'
-      if jq -e 'any(.models[]?; (.model | startswith("asus-paddock/")) and .health.state == "ready")' <<< "$status" > /dev/null; then
-        model=local
+      if [[ -z $model ]]; then
+        model=auto
+        status=$(curl -fsS -m 10 ${gatewayAdmin}/status) || status='{}'
+        if jq -e 'any(.models[]?; (.model | startswith("asus-paddock/")) and .health.state == "ready")' <<< "$status" > /dev/null; then
+          model=local
+        fi
       fi
       printf 'REPO=%s\nREV=%s\nID=%s\nMODEL=%s\n' "$repo" "$rev" "$id" "$model" > "$dir/spec.env"
       home=${dev.stateDir}/$slot/home
@@ -209,6 +213,7 @@ let
           StandardOutput = "journal+console";
           StandardError = "journal+console";
           TimeoutStopSec = "10min";
+          IgnoreSIGPIPE = false;
           ExecStart = "${start}";
           ExecStopPost = [
             "+${stop}"

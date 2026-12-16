@@ -4,6 +4,7 @@ Run: python3 test_pi_nix.py"""
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 
 spec = importlib.util.spec_from_file_location("pi_nix", pathlib.Path(__file__).with_name("pi-nix.py"))
@@ -316,4 +317,66 @@ check(pi_nix.lane_models_ok(["gemini/x"], None) is not None, "an unknown lane is
 check(pi_nix.lane_model(READY, [pi_nix.MODEL]) == "local", "a chat with Paddock ready and serving Qwen runs local")
 check(pi_nix.lane_model(DOWN, []) == "auto", "a chat with Paddock off runs on auto")
 raises(lambda: pi_nix.lane_model(READY, ["other-model"]), "a chat with Paddock serving another model is refused")
+check(pi_nix.lane_model(READY, []) == "auto", "Paddock the gateway still calls ready but serving nothing runs on auto")
+
+
+class Canned:
+    """acer's gateway /status, Paddock's /v1/models and agent-run, canned: agent-run picks local from a ready gateway
+    unless told --auto, as modules/workers/agents.nix does; each run's journal line comes from `journals` in order."""
+
+    def __init__(self, status: dict, models: dict, journals: list[dict]):
+        self.status, self.models, self.journals, self.calls = status, models, journals, []
+
+    def urlopen(self, url, timeout=None):
+        assert url.endswith("/status"), url
+        return contextlib.nullcontext(io.StringIO(json.dumps(self.status)))
+
+    def acer(self, script, check=True):
+        assert script.endswith("/v1/models"), script
+        return subprocess.CompletedProcess([], 0, json.dumps(self.models), "")
+
+    def run(self, argv, stdin=None, check=True):
+        cmd = " ".join(argv)
+        if "agent-run" in cmd:
+            self.calls.append(cmd)
+            lane = "auto" if "agent-run --auto " in cmd else "local"
+            return subprocess.CompletedProcess(argv, 0, f"agent1 (lane model {lane}): journalctl -M agent1 -u agent\n", "")
+        if "is-active" in cmd:
+            return subprocess.CompletedProcess(argv, 0, "inactive\n", "")
+        return subprocess.CompletedProcess(argv, 0, "agent-start: " + json.dumps(self.journals.pop(0)) + "\n", "")
+
+    def __enter__(self):
+        self.saved = (pi_nix.urllib.request.urlopen, pi_nix.acer, pi_nix.run, pi_nix.time.sleep, pi_nix.log)
+        pi_nix.urllib.request.urlopen, pi_nix.acer, pi_nix.run = self.urlopen, self.acer, self.run
+        pi_nix.time.sleep, pi_nix.log = (lambda s: None), (lambda m: None)
+        return self
+
+    def __exit__(self, *exc):
+        pi_nix.urllib.request.urlopen, pi_nix.acer, pi_nix.run, pi_nix.time.sleep, pi_nix.log = self.saved
+
+
+REV = "0" * 40
+PASSED = {"status": "passed", "models": ["gemini/gemini-3.6-flash"]}
+SHUTTING = {"status": "failed", "rounds": 1, "models": ["homelab/local"], "pi_tokens": 0,
+            "summary": "the server is shutting down - retry the request"}
+with Canned(READY, {"object": "list", "data": []}, [PASSED]) as c:
+    result = pi_nix.agent_run(REV, "pi-nix-x-1", "task", "true")
+check(c.calls[0].endswith(f"agent-run --auto {pi_nix.REPO} {REV} pi-nix-x-1 true") and result["lane"] == "auto",
+      "gateway ready but Paddock's /v1/models empty: agent-run is told --auto, no exit 3")
+with Canned(READY, {"data": [{"id": pi_nix.MODEL}]}, [SHUTTING, PASSED]) as c:
+    run_id, result = pi_nix.lane_run(REV, "pi-nix-x-1", "task", "true")
+check(len(c.calls) == 2 and "--auto" not in c.calls[0] and "agent-run --auto" in c.calls[1], "local first, then --auto")
+check(run_id == "pi-nix-x-1a" and result["lane"] == "auto" and result["status"] == "passed",
+      "a local run that hit 'server is shutting down' runs again on auto as its own pool branch")
+for own, why in (
+    ({"status": "failed", "models": local}, "a local run that failed on its own"),
+    ({"status": "failed", "summary": "test failed: expected 'server is shutting down'", "models": local, "pi_tokens": 812},
+     "a failed local run whose summary quotes the phrase"),
+    ({"status": "passed", "summary": "fixed handling of 'server is shutting down'", "models": local, "pi_tokens": 1460},
+     "a passed local run that mentions the phrase"),
+):
+    with Canned(READY, {"data": [{"id": pi_nix.MODEL}]}, [own]) as c:
+        run_id, result = pi_nix.lane_run(REV, "pi-nix-x-1", "task", "true")
+    check(len(c.calls) == 1 and run_id == "pi-nix-x-1" and result["lane"] == "local" and result["status"] == own["status"],
+          f"{why} is kept, not rerun")
 print(f"ok: {counts['pass']} cases")
