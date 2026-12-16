@@ -3,7 +3,9 @@ source, references no secret, its drop stages never ship Authentik's, user units
 naming ak's command, and they are wired in: the source forwards through them, they forward to the writer, the unit
 label is set from __journal__systemd_unit first and every relabel rule targets unit with plain literals only, the source's labels are job =
 "host-journal" and host alone, and the private-unit and ak drops are the process's first two stages, so no stage
-before them can set, drop or rewrite a label they read. Comments are stripped before any of it is read. On the real fragment each of the review's
+before them can set, drop or rewrite a label they read. A second journal source ships the platform records: it
+matches only SYSLOG_IDENTIFIER=platform-<kind> terms, its labels are job = "platform" and host alone, it forwards to the
+writer, and its one relabel rule sets kind from the identifier. Comments are stripped before any of it is read. On the real fragment each of the review's
 planted breaks must be caught under its own label; a seeded host's facts (flake-modules/seeded-checks.nix) must show
 exactly the breaks planted. The facts come from the module as a JSON file."""
 
@@ -47,10 +49,14 @@ FIELD = r'{} = "((?:[^"\\]|\\.)*)"'
 COMMENT = re.compile(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/', re.S)
 
 
-def relabelled(relabel: str, unit: str) -> str:
-    """The unit label one journal unit ends with, the relabel rules applied in order as Alloy applies them (action
-    replace: the regex fullmatches the joined source labels, then the target gets the expanded replacement)."""
-    labels = {"__journal__systemd_unit": unit}
+PLATFORM = {"platform-gate-step": "gate-step", "platform-deploy": "deploy"}
+MATCHES = re.compile(r"SYSLOG_IDENTIFIER = platform-[a-z][a-z0-9-]*( SYSLOG_IDENTIFIER = platform-[a-z][a-z0-9-]*)*")
+
+
+def relabelled(relabel: str, value: str, source: str = "__journal__systemd_unit", target: str = "unit") -> str:
+    """The target label one journal field value ends with, the relabel rules applied in order as Alloy applies them
+    (action replace: the regex fullmatches the joined source labels, then the target gets the expanded replacement)."""
+    labels = {source: value}
     for rule in re.split(r"\brule ?\{", relabel)[1:]:
         field = {k: json.loads(f'"{m[1]}"') for k in ("target_label", "regex", "replacement", "action")
                  if (m := re.search(FIELD.format(k), rule))}
@@ -61,7 +67,7 @@ def relabelled(relabel: str, unit: str) -> str:
         if m := re.fullmatch(field.get("regex", "(.*)"), value):
             labels[field["target_label"]] = re.sub(r"\$\{?(\d+)\}?", lambda g: m.group(int(g[1])) or "",
                                                    field.get("replacement", "$1"))
-    return labels.get("unit", "")
+    return labels.get(target, "")
 
 
 def plain_rules(relabel: str) -> bool:
@@ -73,6 +79,20 @@ def plain_rules(relabel: str) -> bool:
         for rule in re.split(r"\brule ?\{", relabel)[1:])
 
 
+def platform_wrong(comps: dict[tuple[str, str], str]) -> bool:
+    source = comps.get(("loki.source.journal", "platform"), "")
+    rules = re.search(r"relabel_rules = loki\.relabel\.([a-z_]+)\.rules", source)
+    relabel = comps.get(("loki.relabel", rules[1]), "") if rules else ""
+    matches = re.findall(r'\bmatches = "([^"]*)"', source)
+    labels = re.findall(r"\blabels = \{([^}]*)\}", source)
+    pairs = dict(re.findall(r'([A-Za-z_]+) = "([^"]*)"', labels[0])) if len(labels) == 1 else {}
+    return (len(matches) != 1 or not MATCHES.fullmatch(matches[0])
+            or pairs.keys() != {"job", "host"} or labels[0].count("=") != 2 or pairs["job"] != "platform"
+            or re.search(r"forward_to = \[loki\.write\.[a-z_]+\.receiver\]", source) is None
+            or "`" in relabel or re.findall(r"\btarget_label = (\S+)", relabel) != ['"kind"']
+            or any(relabelled(relabel, i, "__journal_syslog_identifier", "kind") != k for i, k in PLATFORM.items()))
+
+
 def problems(path: str) -> set[str]:
     with open(path) as f:
         raw = f.read()
@@ -81,11 +101,11 @@ def problems(path: str) -> set[str]:
     found = set()
     comps = components(conf)
     kinds = [k for k, _ in comps]
-    if not set(kinds) <= KINDS or kinds.count("loki.source.journal") != 1:
+    if not set(kinds) <= KINDS or sorted(l for k, l in comps if k == "loki.source.journal") != ["host", "platform"]:
         found.add("source")
     if SECRET.search(raw):
         found.add("secret")
-    source = next((b for (k, _), b in comps.items() if k == "loki.source.journal"), "")
+    source = comps.get(("loki.source.journal", "host"), "")
     to = re.search(r"forward_to = \[loki\.process\.([a-z_]+)\.receiver\]", source)
     rules = re.search(r"relabel_rules = loki\.relabel\.([a-z_]+)\.rules", source)
     process = comps.get(("loki.process", to[1]), "") if to else ""
@@ -110,6 +130,8 @@ def problems(path: str) -> set[str]:
         found.add("private")
     if {line: bool(drops and re.search(drops[2], line)) for line in AK} != AK:
         found.add("private")
+    if platform_wrong(comps):
+        found.add("platform")
     return found
 
 
@@ -142,6 +164,13 @@ SEEDS = [
      "// forward_to = [loki.process.drop.receiver]\n  forward_to = [loki.write.loki.receiver]", "pipeline"),
     ("commented-relabel-rules", "relabel_rules = loki.relabel.journal.rules",
      "/* relabel_rules = loki.relabel.journal.rules */", "pipeline"),
+    ("platform-matches-a-unit", 'matches       = "', 'matches       = "_SYSTEMD_UNIT=sshd.service ', "platform"),
+    ("platform-matches-commented", 'matches       = "', '// matches = "', "platform"),
+    ("platform-job-host-journal", 'labels        = {job = "platform"', 'labels        = {job = "host-journal"', "platform"),
+    ("platform-relabel-sets-job", 'target_label  = "kind"', 'target_label  = "job"', "platform"),
+    ("platform-kind-constant", 'target_label  = "kind"\n  }', 'target_label  = "kind"\n    replacement   = "gate"\n  }',
+     "platform"),
+    ("platform-source-dropped", 'loki.source.journal "platform"', 'loki.source.journal "other"', "source"),
     ("job-label-rewritten-between-the-drops", '"private_unit"\n  }\n',
      '"private_unit"\n  }\n\n  stage.static_labels {\n    values = {job = "other"}\n  }\n', "private"),
 ]
@@ -152,7 +181,7 @@ def main(path: str) -> int:
         P: dict[str, Any] = json.load(f)
     got = problems(P["fragment"])
     planted = set(P["planted"])
-    check(got == planted, ("seeded, each planted break caught: " if planted else "") + f"{P['hostName']}'s journal fragment reads journald alone, references no secret, drops Authentik's, user units' and ak's lines"
+    check(got == planted, ("seeded, each planted break caught: " if planted else "") + f"{P['hostName']}'s journal fragment reads journald alone, references no secret, drops Authentik's, user units' and ak's lines, and ships only platform-<kind> identifiers as job=platform"
           + f" (found {sorted(got)}, planted {sorted(planted)})")
     if not planted:
         with open(P["fragment"]) as f:
