@@ -21,7 +21,7 @@ nix run .#llm-bench -- capacity --route direct --base http://paddock-asus.fleet.
 ```
 
 - **The model id** is the one Paddock's `/api/server` and `/v1/models` report (the GGUF's file stem, as
-  `modules/homelab/llm-gateway-asus.toml` lists it), not a guessed alias.
+  `modules/homelab/llm-gateway-asus.nix`'s `settings` list it), not a guessed alias.
 - **The server's context applies.** `/v1` takes no `num_ctx`, so the loaded context is `homelab.paddock.contextLength`
   (32768 on asus): `--ctx 4096` and `--ctx 8192` both measure, and `context_length_loaded` in the result says what was
   loaded. A loaded context under `--ctx` warns and gives no agent count.
@@ -39,7 +39,7 @@ nix run .#llm-bench -- capacity --route direct --base http://paddock-asus.fleet.
   reports no queue wait. A level with a tool-call or reasoning-only turn has no content TTFT for that turn, so it gets
   no verdict and the ramp stops there. Synthetic streamed turns do not measure Pi task success (#494).
 - **No pi session beside a capacity run.** Paddock serves one sequence at a time, so a Pi turn lands in the measured
-  rows. Hold `/run/work-locks/heavy-work.lock` for the run, as nixos:qa does (`pkgs/heavy-lock`).
+  rows. Hold `/run/work-locks/heavy-work.lock` for the run, as nixos:qa does (`heavyLane` in devenv.nix).
 - **Through the gateway:** `--route gateway --base http://127.0.0.1:8081/v1 --model homelab/local --key-file
   /run/secrets/llm_gateway_pi_key`, the Pi project key on acer. No backend metadata is read on this route: the
   gateway chooses the backend. Keep direct and gateway results apart.

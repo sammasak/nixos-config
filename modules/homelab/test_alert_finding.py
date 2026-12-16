@@ -83,6 +83,8 @@ def findings() -> None:
     check(af.finding("FINDING: maybe it is fine") is None, "an unknown class is ignored")
     check(af.finding("") is None, "empty output has no finding")
     check(af.finding("FINDING: degraded x  \n\n") == (af.Class.degraded, "x"), "trailing blank lines are skipped")
+    check(all(af.finding(f"FINDING: {c} x") == (c, "x") for c in af.Class), "every Class parses")
+    check(af.FINDING.pattern.count("|") == len(af.Class) - 1, "FINDING names exactly the Class values")
 
 
 def scrubbing() -> None:
@@ -219,6 +221,22 @@ def failing() -> None:
     drained(fake, [], NOW + 60, into=d)
     check(fake.pi_calls == 1 and len(fake.posts) == 1, "the next drain posts the kept finding with no new Pi call")
     check(not list((d / "queue").glob("*.json")), "a posted retry leaves the queue")
+    fake = Fake(ready=True, active=True, pi="FINDING: noise flap")
+    fake.failing = 1
+    d = drained(fake, [page("[WARNING] DiskFull", ident="rep1"), page("[WARNING] DiskFull", ident="rep2")])
+    drained(fake, [], NOW + 60, into=d)
+    check(fake.pi_calls == 1 and [p[0] for p in fake.posts] == ["Finding: DiskFull"],
+          "a failed post and a repeat page inside 4 h: one Pi call, one Finding")
+    fake = Fake(ready=True, active=True, pi="FINDING: noise flap")
+    fake.failing = 1
+    d = pathlib.Path(tempfile.mkdtemp(dir=ROOT.name))
+    (d / "queue").mkdir()
+    with contextlib.redirect_stdout(io.StringIO()):
+        af.enqueue(page("[WARNING] DiskFull"), d / "queue")
+    inode = (d / "queue" / "abc123.json").stat().st_ino
+    drained(fake, [], into=d)
+    check((d / "queue" / "abc123.json").stat().st_ino != inode and not list((d / "queue").glob(".*.tmp")),
+          "a retry replaces the queue file, leaving no temporary file")
     fake = Fake(ready=False, active=True, pi="FINDING: noise flap")
     fake.failing = 99
     s = af.State()
@@ -236,7 +254,7 @@ def argv() -> None:
         check(flag in a, f"pi runs with {flag}")
     check(a[a.index("--model") + 1] == "homelab/local" and a[a.index("--models") + 1] == "homelab/local",
           "pi runs the local model only")
-    check(af.PI_SECONDS * 2 < 20 * 60, "two Pi calls fit RuntimeMaxSec")
+    check(af.PI_SECONDS * 2 < 20 * 60, "two Pi calls fit TimeoutStartSec")
 
 
 def dry_run() -> None:

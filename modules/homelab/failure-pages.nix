@@ -46,9 +46,17 @@
         };
       }) config.homelab.failurePages
     );
-    assertions = lib.mapAttrsToList (name: page: {
-      assertion = config.systemd.services.${page.unit}.serviceConfig ? ExecStart;
-      message = "homelab.failurePages.${name}: ${page.unit}.service has no ExecStart, so it never fails and never pages.";
-    }) config.homelab.failurePages;
+    assertions = lib.concatLists (
+      lib.mapAttrsToList (name: page: [
+        {
+          assertion = config.systemd.services.${page.unit}.serviceConfig ? ExecStart;
+          message = "homelab.failurePages.${name}: ${page.unit}.service has no ExecStart, so it never fails and never pages.";
+        }
+        {
+          assertion = page.url == config.sam.fleet.pageUrl;
+          message = "homelab.failurePages.${name}: pages ${page.url}, not sam.fleet.pageUrl (${config.sam.fleet.pageUrl}), so the page misses the owner's topic.";
+        }
+      ]) config.homelab.failurePages
+    );
   };
 }
