@@ -18,8 +18,14 @@ let
     in
     lib.optionals (config.sam.fleet.hosts ? ${name}) ([ h.address ] ++ h.extraAddresses);
   nodes = lib.mapAttrsToList (name: h: h.hostDir or name) deployNodes;
-  deployNodes = (import ../../flake-modules/hosts.nix).configurations.nixos;
-  file = dir: ../../hosts + "/${dir}/ssh_known_hosts";
+  deployNodes =
+    (config._module.args.hostsTable or (import ../../flake-modules/hosts.nix)).configurations.nixos;
+  dirs = lib.listToAttrs (
+    lib.mapAttrsToList (name: h: lib.nameValuePair (h.hostDir or name) (h.dir or null)) deployNodes
+  );
+  file =
+    name:
+    (if dirs.${name} != null then dirs.${name} else ../../hosts + "/${name}") + "/ssh_known_hosts";
   pin =
     dir:
     let
@@ -66,7 +72,9 @@ in
     {
       assertion = unpinned == [ ];
       message = "modules/core/ssh-known-hosts.nix: no host key pinned at ${
-        lib.concatMapStringsSep ", " (d: "hosts/${d}/ssh_known_hosts") unpinned
+        lib.concatMapStringsSep ", " (
+          d: if dirs.${d} != null then toString (file d) else "hosts/${d}/ssh_known_hosts"
+        ) unpinned
       }: each must exist and hold one `<names> ssh-ed25519 <key>` line (docs/ssh-host-keys.md).";
     }
     {

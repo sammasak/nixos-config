@@ -74,6 +74,7 @@ let
     name:
     {
       hostDir,
+      dir,
       roles,
       ...
     }:
@@ -94,7 +95,7 @@ let
     '';
     inputs.nixpkgs.lib.nixosSystem {
       modules = [
-        ../hosts/${hostDir}/configuration.nix
+        (if dir != null then dir + "/configuration.nix" else ../hosts/${hostDir}/configuration.nix)
         ({ config, ... }: {
           sam.profile.roles = roles;
           assertions = [
