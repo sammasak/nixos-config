@@ -60,56 +60,28 @@ form compares, per host, the branch head merged locally with current origin/main
 main's own commits never show; it is what the gate runner reports. Parity's lines, per host, `node <host>` and
 `deploy-settings`: `same`, `MOVED` (base:/tree: below), `ADDED`/`REMOVED`, `none` (no node).
 
-No gate while that host is deployed or switched: `just deploy` takes no heavy lock, and the green is keyed on
+No gate while that host is deployed or switched: a deploy takes no heavy lock, and the green is keyed on
 `/run/current-system`, so a switch mid-run leaves its green unrecorded and the next push of that tree gates in full.
 
 `gh` is not signed in on asus-b460m and msi-ms7758 (no `sam.workers.ghHostsFile` there): git pushes over SSH work,
 `gh` (PRs, comments, reviews) fails; leave the PR text in a file for a host with a login to post.
 
-## just deploy
+## The deploy units
 
-`just deploy HOST` pushes from lenovo with deploy-rs (magic rollback; logs in as `deploy`, no password), with
-`--skip-checks`. The deploy-rs client and the evaluations run as a system unit in the nix-daemon's slice (6G, no swap;
-`scripts/nixwork_run.py` through deploy@127.0.0.1's sudo), outside user.slice. The scheduled gate runs the flake check
-on main; a dirty tree or a HEAD not on origin/main is refused (`DEPLOY_UNGATED=1` breaks glass).
-
-Then, whatever deploy-rs returned, it checks the target (`scripts/post-deploy-check.sh`: running, no unit in a restart
-loop, condition-skipped units listed; `/run/current-system` = the system profile's generation; no home shadowing a
-NixOS user unit, per the activation's `/run/shadowed-user-units`) and exits non-zero if any fails: a host left
-degraded, looping, off that generation or with a shadowed user unit. deploy-rs rolls back a failed activation itself, and one that outlasts its node's `activationTimeout` (180 s, `deploy.activationTimeout` in
-`flake-modules/hosts.nix`; asus 600 s, since an arm switch or rollback re-hashes a ~20 GB model in `paddock-verify`). A failed check rolls nothing back, and a host degraded for an unrelated, pre-existing reason
-fails every deploy: read `systemctl --failed` on the target.
-
-Every user of lenovo's `system-nixwork.slice` (6G) other than nix-daemon's own builds takes the deploy lane first:
-`scripts/nixwork_run.py`, and so every `just deploy` and `just dry-activate` evaluation, holds an exclusive flock on
-`/run/deploy/lane.lock` (`hosts/lenovo-21CB001PMX/configuration.nix`, root 0644: a flock needs only a read-only
-descriptor, so lukas and root both take it) for as long as its unit runs, waits up to an hour for it, and says so
-(`nixwork: waiting for the deploy lane (pid …)`). Two evaluations never share the slice's 6G (#1594: a deploy
-OOM-killed at 4.4G beside a reviewer's evaluation). Without the file (a host that does not declare it) it runs
-unlocked and says so. nix-daemon's builds in the slice do not take it.
-
-A deploy of a HOST already being deployed is refused at once (`result=locked`, naming the holder); one of another host
-waits while one runs deploy-rs (a Pi's build on a cache miss included), up to `DEPLOY_LOCK_WAIT` s
-(default 1800; `result=waited`, or `result=lock-timeout`).
-
-### The daily deploy
-
-lenovo's user timer daily-deploy (once a day at 08:50, after the 08:30 weekday wake of msi and asus, option `homelab.dailyDeploy.calendar`,
-`modules/homelab/daily-deploy.nix`, `pkgs/daily-deploy`; off with `homelab.dailyDeploy.enable = false`) deploys
-origin/main's current head by sha, no green full gate required (owner, 9 Dec: a merged head is deployed at once, the
-scheduled gate is only a backstop); nothing only when the scheduled gate's last run failed on exactly that head.
-
-It runs `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout (black-pi
-builds on lenovo, whose nix-daemon sends the aarch64 build to `sam.fleet.builder`, msi: it is skipped when msi is down
-or powers off within the hour, and its deploy ends 5 min before msi's power-off), stopping at the first failure,
-rollback or failed check. A down or current host is
-skipped, msi and asus never after 20:30, lenovo never. After each it checks failed units; a deploy past its bound gets
-SIGTERM to its process group, which stops its nixwork unit (`journalctl --user -u daily-deploy`).
-
-Any system switch on lenovo re-enables the daily-deploy timer (a NixOS-declared user timer,
-`modules/homelab/daily-deploy.nix`). With its one 08:50 run, a GPU window on msi or asus that opens later that day no
-longer collides with it; only a window open across 08:50 still stops it (`systemctl --user stop daily-deploy.timer`).
-Every other PR is deployed by hand with its live check.
+lenovo deploys every other host with one oneshot per host, `deploy-<host>.service`, and its timer
+(`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: acer daily 08:50, msi Mon-Fri
+09:10, asus Mon-Fri 09:50, black-pi Mon-Fri 10:30). A unit deploys origin/main's head with deploy-rs (`--skip-checks`;
+magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no swap, OOMScoreAdjust -500, 6 h), behind
+the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
+(#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
+`needs` (black-pi's builder msi) does not answer ssh; main's head is already its recorded sha, or the scheduled gate
+failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
+it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
+`/var/lib/deploy/<host>.sha`); a failed deploy, check or record fails the unit, which pages once
+(`homelab.failurePages`) and is not restarted. `just deploy HOST` starts the unit now and waits for its result
+(`sudo systemctl start --wait deploy-HOST.service`); lenovo itself is switched with `just switch`. `just dry-activate
+HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the
+same caps and lane. `scripts/post-deploy-check.sh` (restart loops, shadowed user units) is not run by the units yet.
 
 ### The wake timers
 

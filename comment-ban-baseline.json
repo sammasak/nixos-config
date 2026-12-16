@@ -180,7 +180,6 @@
   "scripts/nav-metrics.py": 25,
   "scripts/night-quiet.sh": 7,
   "scripts/nix-audit-candidate.sh": 5,
-  "scripts/nixwork_run.py": 3,
   "scripts/post-deploy-check.sh": 14,
   "scripts/qa-green.sh": 10,
   "scripts/rf-analyze-test.sh": 7,

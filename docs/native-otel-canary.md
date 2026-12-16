@@ -11,9 +11,8 @@ Claude and Codex both export through a localhost-only Nginx relay on
 `nativeOtel = true`, which also declares its `native_otlp_auth` secret, a token of `[A-Za-z0-9._~+/=-]` only,
 such as `openssl rand -hex 32`, since the relay's nginx reads it inside a quoted header;
 `checks.x86_64-linux.ssh-known-hosts` fails if that host is not a recipient of the file;
-that test runs only in `nixos:qa` (the scheduled gate on main, or `just full-gate`), and `just deploy` skips checks;
-it refuses a dirty tree or a HEAD not on origin/main, but a host deployed with
-`DEPLOY_UNGATED=1` that is not a recipient still fails at activation. No eval-time check covers recipients:
+that test runs only in `nixos:qa` (the scheduled gate on main, or `just full-gate`), and the deploy units skip checks
+and deploy only main, but a host that is not a recipient still fails at activation. No eval-time check covers recipients:
 the #379 assertion only checks that the telemetry surfaces match the flags).
 The relay runs as a dynamic systemd user with a store nginx configuration that
 includes the SOPS-rendered Authorization line from `LoadCredential`; its pid and

@@ -19,7 +19,7 @@ let
 in
 {
   options.homelab.flakeCheck = {
-    enable = lib.mkEnableOption "the scheduled full gate on nixos-config's main, one capped unit per check, host and devenv task. A red gate exits 0: state.json, the gate records and the check units carry it, and flake-check.service fails only when the host could not run the gate, so daily-deploy's failed-unit check reads the host, not the tree";
+    enable = lib.mkEnableOption "the scheduled full gate on nixos-config's main, one capped unit per check, host and devenv task. A red gate exits 0: state.json, the gate records and the check units carry it, and flake-check.service fails only when the host could not run the gate, so the deploy units' gate condition (deploy-due) reads the host, not the tree";
     repo = lib.mkOption {
       type = lib.types.str;
       default = "https://github.com/sammasak/nixos-config.git";

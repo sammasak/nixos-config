@@ -1,6 +1,6 @@
 """pkgs/flake-check on fake systemd-run, nix, git, devenv and platform-record, without Nix or systemd: ExecCondition's
 skip and retry decisions; one capped unit per check, host and devenv task, serial, each in heavy.slice under MemoryMax=7G
-and no swap, as the owner; the worktree removed only when it exists; exit 0 on a failed unit with every unit still run, the red in state.json in pkgs/daily-deploy's
+and no swap, as the owner; the worktree removed only when it exists; exit 0 on a failed unit with every unit still run, the red in state.json in pkgs/deploy-due's
 schema and the gate-step and gate records (mode=scheduled); a check's `same-toplevel HOST PATH` passes only when
 check-toplevel-HOST printed PATH (seeded: another path fails step same-toplevel); a failed git ls-remote skips with a
 line on stderr; the module stops the check units with the service.
@@ -142,7 +142,7 @@ def main():
               "a host of the gate's system is built, another only evaluated")
         st = json.loads(sf.read_text())
         check(set(st) == SCHEMA and st["head"] == HEAD and st["result"] == "pass" and st["green"] == HEAD and st["failed"] == [],
-              f"green run: state.json in daily-deploy's schema, head and green at main ({st})")
+              f"green run: state.json in deploy-due's schema, head and green at main ({st})")
         steps, gates = records(log, "gate-step"), records(log, "gate")
         check(len(steps) == 5 and all(s["result"] == "pass" and s["head"] == HEAD and s["gate"] == "nixos-qa" for s in steps)
               and [s["check"] for s in steps[:2]] == ["alpha", "beta"],

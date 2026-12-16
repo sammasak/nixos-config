@@ -75,12 +75,8 @@ just diff   [HOST]      # build and show the package diff vs the running system
 just switch [HOST]      # build and activate locally
 just bump [input]       # update one flake input (default: skills); then just switch
 
-# Push from lenovo with deploy-rs (magic rollback); the deploy-rs client and the evaluations run as a system unit in
-# the nix-daemon's slice (6G, scripts/nixwork_run.py), outside user.slice, so no one lifts the slice's cap by hand,
-# and it skips deploy-rs's own flake check. The pre-push gate runs it on pushed non-docs
-# commits; the recipe refuses a dirty tree or a HEAD not on origin/main (DEPLOY_UNGATED=1 breaks glass).
-# HOST: lenovo (loopback), acer-swift, msi-ms7758 and asus-b460m (each Mon-Fri ~08:30-21:00),
-# black-pi (its aarch64 build goes to msi: only inside msi's window)
+# Deploy origin/main to HOST now: starts lenovo's deploy-HOST.service and waits (docs/gate-and-deploy.md); the
+# units' timers deploy every host on their own
 just deploy HOST
 just dry-activate HOST  # the units a deploy would restart, and the closure diff; activates nothing, fails if the dry activation does
 
@@ -89,16 +85,10 @@ just verify             # flake check: build every x86 host, evaluate the Pis
 just parity [BASE]      # fail if any host's toplevel or deploy node moved since BASE
 ```
 
-`just deploy` ends, whatever deploy-rs returned, by checking on the target that
-`systemctl is-system-running` says `running`, no unit is in a restart loop (`auto-restart`, or
-`activating` after a restart, which `running` hides) and `/run/current-system` is the system profile's
-generation, and exits non-zero if any fails; it lists condition-skipped units without failing
-(`scripts/post-deploy-check.sh`). That catches a deploy that left the host degraded, looping
-or off that generation, for example a unit that fails after activation reported success. It also fails when a
-home's `~/.config/systemd/user` shadows a NixOS user unit, so the deploy did not change it for that user: the
-activation scans the homes as root and writes `/run/shadowed-user-units`, which the check reads. A failed check
-rolls nothing back: the new generation stays. A host degraded for an unrelated, pre-existing
-reason fails every deploy until fixed; read `systemctl --failed` on the target.
+A deploy unit ends by waiting for `systemctl is-system-running` on the target and recording the deploy; a failed
+deploy or check fails the unit, which pages, and rolls nothing back beyond deploy-rs's own rollback of a failed
+activation. `scripts/post-deploy-check.sh` (restart loops, the system profile's generation, shadowed user units) is not
+run by the units yet.
 
 Rollback with `sudo nixos-rebuild switch --rollback --no-reexec`, or pick an older generation in the boot menu
 (systemd-boot on lenovo and acer-swift, GRUB on msi-ms7758 and asus-b460m, which dual-boot Windows:

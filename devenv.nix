@@ -701,6 +701,7 @@ let
         coreutils
         gnugrep
         gnused
+        util-linux
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-deploy-recipes.py
@@ -1389,7 +1390,7 @@ in
     "nixos:typed-interfaces-test" =
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:deploy-recipes-test" =
-      task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success" deployRecipesTest;
+      task "just deploy and dry-activate against stub nix/ssh/sudo/systemctl: deploy starts the host's deploy unit and keeps its status; dry-activate runs in the nixwork slice behind the deploy lane, and a failed dry activation or closure diff fails it though deploy-rs reports success" deployRecipesTest;
     "nixos:qa" = task "Every gate above, in order" qa;
     "nixos:step" =
       task "One nixos:qa step by its recorded name, NIXOS_STEP=<step>: the rerun a red gate's alert names" stepRun;

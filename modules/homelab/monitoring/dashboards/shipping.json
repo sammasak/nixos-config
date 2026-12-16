@@ -827,38 +827,6 @@
       }
     },
     {
-      "id": 19,
-      "type": "stat",
-      "title": "Deploys rolled back",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 4,
-        "x": 16,
-        "y": 52
-      },
-      "targets": [
-        {
-          "expr": "shipping_deploy_rollbacks",
-          "legendFormat": "{{window}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      }
-    },
-    {
       "id": 20,
       "type": "stat",
       "title": "Escapes",

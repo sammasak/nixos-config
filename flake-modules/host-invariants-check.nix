@@ -276,8 +276,9 @@ in
             ram = 15.3 * GiB;
             cap = bytes d.MemoryMax;
             ucap = bytes user.MemoryMax;
-            nixwork = builtins.readFile ../scripts/nixwork_run.py;
-            runCap = builtins.match ''.*"MemoryMax=([0-9]+[KMG])".*'' nixwork;
+            deploys = lib.filterAttrs (
+              n: _: lib.hasPrefix "deploy-" n && !lib.hasSuffix "-failed" n
+            ) c.systemd.services;
             overRam = failing (
               extend "lenovo" [ ({ lib, ... }: { sam.memory.floors."adguardhome.service" = lib.mkForce "1G"; }) ]
             );
@@ -303,11 +304,13 @@ in
             && work.MemoryMax == d.MemoryMax
             && work.MemorySwapMax == d.MemorySwapMax
           );
-          assert x "the deploy recipes' unit is in that slice, under a cap below the slice's" (
-            lib.hasInfix "--slice={SLICE}" nixwork
-            && lib.hasInfix ''SLICE = "system-nixwork.slice"'' nixwork
-            && runCap != null
-            && bytes (lib.head runCap) < bytes work.MemoryMax
+          assert x "the deploy units are in that slice, each under a cap below the slice's" (
+            deploys != { }
+            && lib.all (
+              u:
+              u.serviceConfig.Slice == "system-nixwork.slice"
+              && bytes u.serviceConfig.MemoryMax < bytes work.MemoryMax
+            ) (lib.attrValues deploys)
           );
           assert x
             "the budget counts the slice's cap and not the daemon's inside it, so the 6400M is counted once"
