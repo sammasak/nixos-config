@@ -95,6 +95,9 @@ let
           "${h}: ${n}'s tmpfiles create nothing under /run/secrets" = lib.all (
             r: !lib.hasInfix "/run/secrets" r && !lib.hasInfix "/run/credentials" r
           ) g.systemd.tmpfiles.rules;
+          "${h}: ${n}'s environment names no secret or credential path" = lib.all (
+            src: lib.all (v: !lib.any (r: lib.hasInfix r (toString v)) guestRoots) (lib.attrValues src)
+          ) sources;
           "${h}: ${n}'s CLAUDE_CODE_OAUTH_TOKEN and GH_TOKEN are the placeholder" =
             held "CLAUDE_CODE_OAUTH_TOKEN" && held "GH_TOKEN";
           "${h}: ${n} gets the anthropic placeholder with its egress" =

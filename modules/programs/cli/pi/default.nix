@@ -222,7 +222,9 @@ in
         PI_SKIP_VERSION_CHECK = "1";
         PI_TELEMETRY = "0";
         PICODE_EP = gatewayUrl;
-        PICODE_KEY_FILE = "/run/secrets/llm_gateway_pi_key";
+      }
+      // lib.optionalAttrs ((osConfig.sops.secrets or { }) ? llm_gateway_pi_key) {
+        PICODE_KEY_FILE = osConfig.sops.secrets.llm_gateway_pi_key.path;
       };
 
       activation.seedPiSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
