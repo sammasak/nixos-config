@@ -15,6 +15,7 @@ let
     loki = listeners.loki.port;
   };
   addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
+  egressOnVeths = map (p: p.port) (lib.filter (p: p.interface == "ve-+" && p.proto == "tcp") public);
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
   expect = name: ok: lib.assertMsg ok "fleet-contract: ${name}";
@@ -99,9 +100,12 @@ let
       trusted = lib.filter (
         i: i != "lo" && !lib.any (p: p.port == null && p.interface == i) mine
       ) fw.trustedInterfaces;
-      veths = lib.filter (i: lib.hasPrefix "ve-" i && lib.any (o: o.iface == i) opened) (
-        lib.attrNames fw.interfaces
-      );
+      veths = lib.filter (
+        o:
+        o.iface != null
+        && lib.hasPrefix "ve-" o.iface
+        && !(o.iface == "ve-+" && o.proto == "tcp" && lib.elem o.port egressOnVeths)
+      ) opened;
     in
     lib.optional (
       !(fw.enable && fw.backend == "iptables")
@@ -115,7 +119,9 @@ let
     ++ lib.optional (
       stray != [ ] || trusted != [ ]
     ) "opens ${builtins.toJSON stray} or trusts ${toString trusted}, no public entry"
-    ++ lib.optional (veths != [ ]) "opens a port to its guests' veths ${toString veths}"
+    ++
+      lib.optional (veths != [ ])
+        "opens to its guests' veths more than the egress listeners' tcp ports on ve-+: ${builtins.toJSON veths}"
     ++ lib.optional (lib.any (lib.hasPrefix "ve-") fw.trustedInterfaces) "trusts a guest's veth";
 
   drift =
@@ -219,10 +225,25 @@ let
       c = hosts.${h}.config;
       wrong = firewallWrong c.networking.hostName c.networking.firewall;
       off = drift (boundOn h c);
+      serving =
+        lib.optionals (h == "black-pi") [
+          c.services.prometheus.enable
+          c.services.prometheus.alertmanager.enable
+          c.services.grafana.enable
+          c.services.loki.enable
+        ]
+        ++ lib.optionals (h == "acer-swift") [
+          c.services.caddy.enable
+          c.services.alloy.enable
+        ]
+        ++ [ c.services.prometheus.exporters.node.enable ];
     in
     assert expect "${h} fails its assertions: ${toString (failing c)}" (failing c == [ ]);
     assert expect "${h}'s firewall: ${lib.concatStringsSep "; " wrong}" (wrong == [ ]);
     assert expect "${h} binds off its listeners' ports: ${builtins.toJSON off}" (off == { });
+    assert expect
+      "${h} has switched off a service the bound-port check reads (${builtins.toJSON serving})"
+      (lib.all lib.id serving && lib.length (lib.attrNames (boundOn h c)) >= lib.length serving);
     h != "lenovo" || lenovoFacts;
 
   offFleet =
@@ -264,7 +285,7 @@ let
       }
     ];
   opens = "firewall opens what sam.fleet does not list";
-  caught = markers: messages: lib.all (mk: lib.any (lib.hasInfix mk) messages) markers;
+  caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
   seeds = {
     open-port = {
       what = "allowedTCPPorts = [ 9999 ] on acer";
@@ -308,24 +329,23 @@ let
     dns-any-source = {
       what = "AdGuard's 53/udp and 853/tcp to any source on lenovo";
       found =
-        caught
-          [
-            "lenovo-21CB001PMX's ${opens}"
-            ''"port":53''
-            ''"port":853''
-          ]
-          (
-            failing (
-              extend "lenovo" [
-                {
-                  networking.firewall = {
-                    allowedUDPPorts = [ 53 ];
-                    allowedTCPPorts = [ 853 ];
-                  };
-                }
-              ]
-            )
+        let
+          m = failing (
+            extend "lenovo" [
+              {
+                networking.firewall = {
+                  allowedUDPPorts = [ 53 ];
+                  allowedTCPPorts = [ 853 ];
+                };
+              }
+            ]
           );
+        in
+        caught [
+          "lenovo-21CB001PMX's ${opens}"
+          ''"port":53''
+        ] m
+        && caught [ ''"port":853'' ] m;
     };
     loki-any-source = {
       what = "Loki in black-pi's allowedTCPPorts";
@@ -437,6 +457,29 @@ let
           prometheus = 9091;
         }
         && drift (removeAttrs (boundOn "black-pi" hosts.black-pi.config) [ "prometheus" ]) == { };
+    };
+    veth-egress-ports = {
+      what = "the egress listeners' 4100 on ve-+ passes; 22 on ve-+, 4100 on a guest's own veth, or trusting ve-+ fails";
+      found =
+        let
+          fw = hosts.black-pi.config.networking.firewall;
+          open = iface: ports: {
+            interfaces = fw.interfaces // {
+              ${iface} = {
+                allowedTCPPorts = ports;
+                allowedUDPPorts = [ ];
+                allowedTCPPortRanges = [ ];
+                allowedUDPPortRanges = [ ];
+              };
+            };
+          };
+        in
+        egressOnVeths != [ ]
+        && firewallWrong "black-pi" (fw // open "ve-+" [ 4100 ]) == [ ]
+        && firewallWrong "black-pi" (fw // open "ve-+" [ 22 ]) != [ ]
+        && firewallWrong "black-pi" (fw // open "ve-dev1" [ 4100 ]) != [ ]
+        &&
+          firewallWrong "black-pi" (fw // { trustedInterfaces = fw.trustedInterfaces ++ [ "ve-+" ]; }) != [ ];
     };
     firewall-cross-read = {
       what = "a stray accept, a listener rule from a wrong source and an opened veth, read without network.nix";

@@ -9,10 +9,10 @@ Consequence and Verification below are the decision as it was taken, kept as his
 
 ## Current state
 
-No host opens udp 53, or any port, on `ve-+`. The only guests are on hosts that are not the DNS host (acer's
+No host opens udp 53 on `ve-+`, nor any port but the egress listeners' tcp ports (4100, 4102, 4108, 4110; ADR 0067). The only guests are on hosts that are not the DNS host (acer's
 `agent<n>`, `dev<n>` and `pi<n>`), so their queries to lenovo's AdGuard are forwarded and masqueraded and arrive as
-LAN sources under the `lan` udp 53 entry. `scripts/test-fleet-contract.py` asserts that no host, lenovo included,
-opens a port to its guests' veths.
+LAN sources under the `lan` udp 53 entry. Each host's `fleet-contract-<host>` check (`flake-modules/fleet-contract-check.nix`) asserts that no host, lenovo
+included, opens more than those egress ports to its guests' veths, or trusts one.
 
 Open question: a host that is both the DNS host and a worker host would again drop its own guests' lookups, and today
 nothing opens that path or fails evaluation on that combination.
