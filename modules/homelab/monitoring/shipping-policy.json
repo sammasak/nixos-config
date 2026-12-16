@@ -72,16 +72,6 @@
         "tunedBy": "max(shipping_deploy_lag_hours)"
       }
     },
-    "DeployRolledBack": {
-      "max": {
-        "value": 0,
-        "tunedBy": "max(shipping_deploy_rollbacks_open{window=\"24h\"})"
-      },
-      "forMinutes": {
-        "value": 0,
-        "tunedBy": "count_over_time(ALERTS{alertname=\"DeployRolledBack\"}[1d])"
-      }
-    },
     "EscapeFound": {
       "max": {
         "value": 0,

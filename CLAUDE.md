@@ -32,11 +32,9 @@ just switch [HOST]            # Build and activate
 just build  [HOST]            # Build only
 just diff   [HOST]            # Build and print the package diff vs the running system
 
-# Push from lenovo with deploy-rs (magic rollback, as `deploy`); a dirty tree or a HEAD not on origin/main is
-# refused (DEPLOY_UNGATED=1 breaks glass).
-just deploy HOST              # HOST: a deploy-rs node, any other name is refused
-#   then it checks the target and exits non-zero on a degraded host; the post-deploy check, the deploy lock, the
-#   daily deploy and the Pis' first steps: docs/gate-and-deploy.md
+# Deploy origin/main from lenovo: each host's deploy-HOST.service (its timer, or this recipe) runs deploy-rs (magic
+# rollback, as `deploy`); the units, their conditions and the Pis' first steps: docs/gate-and-deploy.md
+just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo itself: just switch
 #   the nodes are flake-modules/hosts.nix's entries; a host with a power window (modules/core/fleet.nix) deploys only
 #   inside it
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
