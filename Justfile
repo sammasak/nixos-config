@@ -284,33 +284,24 @@ full-gate REF="HEAD":
 [doc("Compare every host's toplevel (and deploy node) at BASE with HEAD's, one evaluation at a time; same/MOVED/ADDED/REMOVED per host, non-zero if any is not same; docs/flake-wiring.md")]
 drv-parity BASE="origin/main" HEAD="HEAD":
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
-      base=$(git rev-parse --verify {{quote(BASE + "^{commit}")}}) && tree=$(mktemp -d) || exit 2; \
+      base=$(git rev-parse --verify {{quote(BASE + "^{commit}")}}) && head=$(git rev-parse --verify {{quote(HEAD + "^{commit}")}}) || exit 2; \
+      behind=$(git rev-list --count "$head..$base"); \
+      [ "$behind" = 0 ] || echo "drv-parity: HEAD lacks $behind commit(s) of BASE; compare with the merge base, $(git merge-base "$head" "$base")" >&2; \
+      tree=$(mktemp -d) || exit 2; \
+      git worktree add --quiet --detach "$tree" "$head" || { rmdir "$tree"; exit 2; }; \
       trap 'git worktree remove --force "$tree"' EXIT; \
-      git worktree add --quiet --detach "$tree" {{quote(HEAD)}}; \
       flock -o /run/work-locks/heavy-work.lock {{capped}} bash "$tree/scripts/bench.sh" parity "$base"
 
 [doc("Print every host's toplevel drvPath at REF (default HEAD), one evaluation at a time, no toplevel built")]
 drv-paths REF="HEAD":
     @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-paths: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
-      tree=$(mktemp -d); trap 'git worktree remove --force "$tree"' EXIT; \
-      git worktree add --quiet --detach "$tree" {{quote(REF)}}; \
-      for h in $(cd "$tree" && scripts/hosts-table.sh nodes); do \
+      ref=$(git rev-parse --verify {{quote(REF + "^{commit}")}}) && tree=$(mktemp -d) || exit 2; \
+      git worktree add --quiet --detach "$tree" "$ref" || { rmdir "$tree"; exit 2; }; \
+      trap 'git worktree remove --force "$tree"' EXIT; \
+      hosts=$(flock -o /run/work-locks/light-work.lock nix eval --raw "$tree#nixosConfigurations" --apply 'c: toString (builtins.attrNames c)') || exit 1; \
+      for h in $hosts; do \
         drv=$(flock -o /run/work-locks/heavy-work.lock flock -o /run/work-locks/light-work.lock {{capped}} nix eval --raw "$tree#nixosConfigurations.$h.config.system.build.toplevel.drvPath") || exit 1; \
         echo "$h $drv"; done
-
-# Deprecated (#1514 step 6, slice 4): the Python drv-parity, kept until one run on acer gives the same verdict per host
-# as drv-parity above; slice 4b deletes it with scripts/test-drv-parity.py.
-[doc("Deprecated: scripts/drv_parity.py compare; ARGS: [BASE [HEAD]] [--skip HOST]...")]
-[positional-arguments]
-drv-parity-py *ARGS:
-    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-parity: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
-      python3 scripts/drv_parity.py compare "$@"
-
-[doc("Deprecated: scripts/drv_parity.py show; ARGS: [REF] [--skip HOST]...")]
-[positional-arguments]
-drv-paths-py *ARGS:
-    @[ "$(uname -n)" != lenovo-21CB001PMX ] || { echo "drv-paths: run it on acer or a pool slot, not lenovo" >&2; exit 2; }; \
-      python3 scripts/drv_parity.py show "$@"
 
 # The lock decides, not a process name: the gate runs as nixos-qa (`pgrep 'nixos:qa'` misses it), a `flock -o` job
 # under any name. The lock is per physical host, so a guest sees its host's jobs; a holder in another PID namespace

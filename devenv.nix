@@ -1007,18 +1007,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-lenovo-build-bounds.py
       '';
 
-  drvParityTest =
-    gate "drv-parity-test"
-      (with pkgs; [
-        nix
-        python3
-        git
-        util-linux
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-drv-parity.py
-      '';
-
   qaPushTest =
     gate "qa-push-test"
       (with pkgs; [
@@ -1306,7 +1294,6 @@ let
     tailscaleGroTest
     rfBeaconsTest
     qaPushTest
-    drvParityTest
   ];
   sideBySide = [
     flakeCheck
@@ -1690,8 +1677,6 @@ in
       task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
-    "nixos:drv-parity-test" =
-      task "drv-parity on a fixture flake (real nix): a one-host change names that host alone and exits 1; one tree evaluates once; heavy, then light, an ancestor's heavy hold counts; TERM, HUP and INT clean up; a host failing on both sides counts once; no toplevel built, the lock as committed" drvParityTest;
     "nixos:journal-collector-test" =
       task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
     "nixos:fleet-endpoints-test" =
