@@ -10,7 +10,6 @@ let
   dir = "/var/lib/scheduled-gate";
   runner = pkgs.callPackage ../../pkgs/flake-check/package.nix { };
   record = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
-  gib = v: lib.toInt (lib.removeSuffix "G" v);
   common = [
     "--repo"
     cfg.repo
@@ -35,21 +34,11 @@ in
     sliceMax = lib.mkOption {
       type = lib.types.strMatching "[0-9]+G";
       default = "11G";
-      description = "heavy.slice's MemoryMax: the ceiling over the gate and its check units together, each unit capped at 7G or its unitCaps entry.";
-    };
-    unitCaps = lib.mkOption {
-      type = lib.types.attrsOf (lib.types.strMatching "[0-9]+G");
-      default = { };
-      description = "MemoryMax per check unit, by unit name, in place of 7G, for a check that holds more than one host's evaluation; check-rf-lab-boundary gets 10G by default, since it evaluates acer's toplevel twice in one eval. Units run one at a time, so each stays below sliceMax.";
+      description = "heavy.slice's MemoryMax: the ceiling over the gate and its check units together, each unit capped at 7G.";
     };
   };
 
   config = lib.mkIf cfg.enable {
-    homelab.flakeCheck.unitCaps.check-rf-lab-boundary = lib.mkDefault "10G";
-    assertions = lib.mapAttrsToList (unit: cap: {
-      assertion = gib cap < gib cfg.sliceMax;
-      message = "homelab.flakeCheck.unitCaps.${unit} = ${cap} is not below sliceMax ${cfg.sliceMax}: the unit and the runner share heavy.slice.";
-    }) cfg.unitCaps;
     sam.memory = {
       caps."heavy.slice".max = cfg.sliceMax;
       expendable."heavy.slice" =
@@ -101,12 +90,6 @@ in
               "--devenv-task"
               t
             ]) cfg.devenvTasks
-            ++ lib.concatLists (
-              lib.mapAttrsToList (unit: cap: [
-                "--unit-cap"
-                "${unit}=${cap}"
-              ]) cfg.unitCaps
-            )
           );
           ExecStopPost = "-${config.systemd.package}/bin/systemctl stop 'check-*.service'";
         };

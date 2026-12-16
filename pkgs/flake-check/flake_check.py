@@ -4,11 +4,12 @@
 flake-check due --repo URL --state DIR
     exit 0 when origin/main has moved past the last finished run, or that run was red and not yet retried; 1 skips
     (ExecCondition), and says why on stderr when git ls-remote failed.
-flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...] [--unit-cap UNIT=SIZE...]
-    one `systemd-run --wait --collect` unit at a time, each in heavy.slice under MemoryMax=7G (or its --unit-cap) and
-    no swap, as NAME:
+flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...]
+    one `systemd-run --wait --collect` unit at a time, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
-    is of S, else evaluated), check-devenv-<task> per devenv task; then the gate-step and gate records (mode=scheduled)
+    is of S, else evaluated), check-devenv-<task> per devenv task; a check with an output reading `same-toplevel HOST
+    PATH` fails step same-toplevel unless check-toplevel-HOST printed PATH (one toplevel per unit, not two in one
+    evaluation); then the gate-step and gate records (mode=scheduled)
     and STATE/state.json in pkgs/daily-deploy's schema, both written as NAME when run as root. A red gate exits 0:
     state.json and the records carry it, so the service fails only when the host could not run the gate.
 flake-check host --tree DIR --host NAME --system S
@@ -29,12 +30,14 @@ from dataclasses import asdict, dataclass, field
 
 UNIT_PROPERTIES = (
     "--slice=heavy.slice",
+    "-p", "MemoryMax=7G",
     "-p", "MemorySwapMax=0",
     "-p", "OOMScoreAdjust=600",
     "-p", "Nice=10",
     "-p", "RuntimeMaxSec=3h",
 )
 UNIT_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
+SAME_TOPLEVEL = re.compile(r"same-toplevel (\S+) (/nix/store/\S+)\n?")
 
 
 @dataclass
@@ -59,7 +62,6 @@ class Unit:
     step: str
     check: str
     argv: list[str]
-    cap: str = "7G"
 
 
 def say(text: str) -> None:
@@ -97,20 +99,13 @@ def due(st: State, head: str) -> bool:
     return head != st.head or (st.result == "fail" and not st.retried)
 
 
-def unit_cap(value: str) -> tuple[str, str]:
-    name, eq, size = value.partition("=")
-    if not (name and eq and re.fullmatch(r"[0-9]+[KMG]", size)):
-        raise argparse.ArgumentTypeError(f"want UNIT=SIZE such as check-x=10G, not {value!r}")
-    return name, size
-
-
 def unit_name(kind: str, name: str) -> str:
     return f"check-{kind}{UNIT_CHARS.sub('_', name)}"
 
 
 def systemd_run(unit: Unit, user: str, tree: pathlib.Path, capture: bool) -> subprocess.CompletedProcess[str]:
     argv = ["systemd-run", "--wait", "--collect", "--pipe", "-q", f"--unit={unit.name}", *UNIT_PROPERTIES,
-            "-p", f"MemoryMax={unit.cap}", "-p", f"User={user}", f"--working-directory={tree}",
+            "-p", f"User={user}", f"--working-directory={tree}",
             "-E", f"HOME=/home/{user}", "-E", f"PATH={os.environ.get('PATH', '')}", "--", *unit.argv]
     return subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE if capture else None)
 
@@ -129,7 +124,7 @@ def record(owner: pwd.struct_passwd | None, kind: str, **fields: str) -> None:
     subprocess.run([*as_owner, "platform-record", kind, *(f"{k}={v}" for k, v in fields.items())], check=False)
 
 
-def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[str], caps: dict[str, str]) -> int:
+def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[str]) -> int:
     state_file, tree = state_dir / "state.json", state_dir / "tree"
     owner = pwd.getpwnam(user) if os.geteuid() == 0 else None
     head = main_head(repo)
@@ -154,21 +149,32 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
                                                                    "--apply", "builtins.attrNames"]), user, tree)
         failed += [("list", what) for what, got in (("checks", checks), ("hosts", hosts)) if got is None]
         units += [Unit(unit_name("", c), "nixos-flake-check", c,
-                       ["nix", "build", "--no-link", f".#checks.{system}.{c}"]) for c in checks or []]
+                       ["nix", "build", "--no-link", "--print-out-paths", f".#checks.{system}.{c}"])
+                  for c in checks or []]
         units += [Unit(unit_name("toplevel-", h), "flake-check-host", h,
                        [str(me), "host", "--tree", str(tree), "--host", h, "--system", system]) for h in hosts or []]
         units += [Unit(unit_name("devenv-", t.removeprefix("nixos:")), t, "",
                        ["devenv", "tasks", "run", t]) for t in tasks]
-        for name in sorted(set(caps) - {u.name for u in units}):
-            say(f"--unit-cap for unknown unit {name} ignored")
+    printed: dict[tuple[str, str], list[str]] = {}
     for unit in units:
-        unit.cap = caps.get(unit.name, unit.cap)
         t = time.monotonic()
-        ok = systemd_run(unit, user, tree, capture=False).returncode == 0
+        out = systemd_run(unit, user, tree, capture=True)
+        print(out.stdout, end="", flush=True)
+        ok = out.returncode == 0
+        printed[unit.step, unit.check] = out.stdout.split() if ok else []
         record(owner, "gate-step", gate="nixos-qa", step=unit.step, check=unit.check,
                seconds=str(round(time.monotonic() - t)), result="pass" if ok else "fail", head=head)
         if not ok:
             failed.append((unit.step, unit.check))
+    for (step, check), paths in printed.items():
+        claims = [SAME_TOPLEVEL.fullmatch(pathlib.Path(p).read_text(errors="replace")[:4096]) for p in paths
+                  if step == "nixos-flake-check" and pathlib.Path(p).is_file()]
+        for claim in filter(None, claims):
+            same = claim[2] in printed.get(("flake-check-host", claim[1]), [])
+            record(owner, "gate-step", gate="nixos-qa", step="same-toplevel", check=check, seconds="0",
+                   result="pass" if same else "fail", head=head)
+            if not same:
+                failed.append(("same-toplevel", check))
     st.head, st.finished, st.seconds = head, time.time(), round(time.monotonic() - start)
     st.behind_since, st.retried = 0.0, retry
     if failed:
@@ -209,8 +215,8 @@ def host(tree: pathlib.Path, name: str, system: str) -> int:
         print(of.stderr, file=sys.stderr)
         return 1
     toplevel = f"{attr}.config.system.build.toplevel"
-    argv = (["nix", "build", "--no-link", toplevel] if of.stdout.strip() == system
-            else ["nix", "eval", "--raw", f"{toplevel}.drvPath"])
+    argv = (["nix", "build", "--no-link", "--print-out-paths", toplevel] if of.stdout.strip() == system
+            else ["nix", "eval", "--raw", f"{toplevel}.outPath"])
     return subprocess.run(argv, check=False).returncode
 
 
@@ -225,7 +231,6 @@ def main(argv: list[str]) -> int:
             s.add_argument("--user", required=True)
             s.add_argument("--system", default="x86_64-linux")
             s.add_argument("--devenv-task", action="append", default=[])
-            s.add_argument("--unit-cap", action="append", default=[], type=unit_cap)
         if cmd == "prepare":
             s.add_argument("--head", required=True)
     h = sub.add_parser("host")
@@ -236,7 +241,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "due":
         return 0 if due(load(a.state / "state.json"), main_head(a.repo)) else 1
     if a.cmd == "run":
-        return run(a.repo, a.state, a.user, a.system, a.devenv_task, dict(a.unit_cap))
+        return run(a.repo, a.state, a.user, a.system, a.devenv_task)
     if a.cmd == "prepare":
         return prepare(a.repo, a.state, a.head)
     return host(a.tree, a.host, a.system)
