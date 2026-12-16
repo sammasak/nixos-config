@@ -569,7 +569,6 @@ in
               (baseNameOf (dirOf filterSocket))
               (baseNameOf filterMetrics)
             ];
-            RuntimeDirectoryPreserve = true;
             Restart = "always";
             RestartSec = 2;
             PrivateNetwork = true;

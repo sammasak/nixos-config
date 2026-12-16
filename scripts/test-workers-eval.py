@@ -166,7 +166,8 @@ in {
   repos = acer.sam.agents.repos;
   listeners = builtins.mapAttrs (_: l: { inherit (l) host port; }) acer.sam.fleet.listeners;
   filter = {
-    inherit (sc) User DynamicUser PrivateNetwork RestrictAddressFamilies RuntimeDirectory RuntimeDirectoryPreserve;
+    inherit (sc) User DynamicUser PrivateNetwork RestrictAddressFamilies RuntimeDirectory;
+    RuntimeDirectoryPreserve = sc.RuntimeDirectoryPreserve or null;
     push = builtins.elemAt split 2;
     slots = builtins.fromJSON (builtins.readFile (builtins.elemAt split 3));
     textfile = flake.inputs.nixpkgs.lib.last split;
@@ -265,8 +266,14 @@ def check_push_filter():
           f"acer's filter reads each agent's repositories with no network, as the proxy's dynamic user dev-env-egress, so the socket pair shares one uid and lukas owns neither ({f or out.stderr.strip()[-300:]})")
     d = "/run/exec-pool-push-filter-metrics"
     check(f.get("textfile") == f"{d}/push-filter.prom" and f.get("RuntimeDirectory") == ["exec-pool-push-filter", d.removeprefix("/run/")]
-          and f.get("RuntimeDirectoryPreserve") is True and f"--collector.textfile.directory={d}" in f.get("exporter", []),
-          f"acer's filter counts its pushes in a textfile of its own preserved runtime directory, which node-exporter reads ({ {k: f.get(k) for k in ('textfile', 'RuntimeDirectory', 'RuntimeDirectoryPreserve')} })")
+          and f"--collector.textfile.directory={d}" in f.get("exporter", []),
+          f"acer's filter counts its pushes in a textfile of its own runtime directory, which node-exporter reads ({ {k: f.get(k) for k in ('textfile', 'RuntimeDirectory')} })")
+    preserved = {n: p for n, p in (("exec-pool-push-filter", f.get("RuntimeDirectoryPreserve")),
+                                   ("dev-env-egress", (acer.get("egressRuntime") or [None, None])[1]))
+                 if p not in (None, False, "no")}
+    check(f.get("DynamicUser") is True and acer.get("egressDynamic") is True and not preserved,
+          f"no DynamicUser unit on the egress path preserves its runtime directories: systemd would put them under "
+          f"/run/private (root 0700), out of the other unit's and node-exporter's reach ({preserved})")
     sites = sites_of(acer.get("caddy", ""))
     for n in slots:
         site = sites.get(f"github-{n}", "")
