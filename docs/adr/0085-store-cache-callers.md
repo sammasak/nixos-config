@@ -36,8 +36,3 @@ store-upload and `just prebuild` are deleted: black-pi deploys with `remoteBuild
 sends its aarch64 build to `sam.fleet.builder` (msi) inside msi's window. `sam.fleet.storeUploadReceiver`,
 `aarch64Builder` and `prebuilt` are gone; a sleeping cache now admits no host on its store-cache listener, and what
 msi and asus build no longer survives their power-off on acer.
-
-What store-upload left behind has no owner after this: its GC roots (`/nix/var/nix/gcroots/store-upload`, 10,765 on
-acer on 16 Dec) and its state `/var/lib/store-upload` on acer, msi and asus. Two tmpfiles `R` rules in
-`modules/roles/runtime-host.nix` remove them at the next switch (systemd-tmpfiles-resetup) or boot. They are temporary:
-delete them once a live reading on acer, msi and asus shows both paths gone.
