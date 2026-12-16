@@ -75,7 +75,7 @@ def git(repo: pathlib.Path, *args: str) -> str | None:
 
 
 def clean_tree(repo: pathlib.Path) -> str | None:
-    """repo's HEAD tree when the checkout holds nothing else (as scripts/qa-green.sh judges it), else None."""
+    """repo's HEAD tree when the checkout holds nothing else (nothing staged, modified or untracked), else None."""
     if any(os.environ.get(v) for v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")):
         return None
     status = git(repo, "status", "--porcelain", "--untracked-files=all")

@@ -17,11 +17,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 WRITER = ROOT / "pkgs/platform-record/platform_record.py"
 CALLERS = ["devenv.nix", "Justfile"]
 
-# the callers' kinds: a shell call in devenv.nix or the Justfile, gate_defer.py's, and the Python writers in pkgs/
+# the callers' kinds: a shell call in devenv.nix or the Justfile, and the Python writers in pkgs/
 WRITE = re.compile(r"(?:platform_record\.py|getExe (?:record|platformRecord)\}|\$recorder)\"? ([a-z-]+)")
 writers = {k for c in CALLERS for k in WRITE.findall((ROOT / c).read_text())}
 check({"gate", "gate-step", "instructions", "coverage"} <= writers, f"devenv.nix's and the Justfile's calls are read ({sorted(writers)})")
-check('[record, "gate-step",' in (ROOT / "scripts/gate_defer.py").read_text(), "gate_defer.py writes gate-step records")
 py_kinds = {k for f in sorted((ROOT / "pkgs").glob("*/*.py"))
             for k in re.findall(r'(?:record\((?:owner|None), |platform[-_]record(?:\.py)?", )"([a-z-]+)"', f.read_text())}
 collector = re.search(r"platformKinds = \[(.*?)\];", (ROOT / "modules/homelab/journal-collector.nix").read_text(), re.S)
