@@ -89,9 +89,13 @@ in
           script = ''
             # Pages when the failure set changes and repeats an unchanged one every
             # 6 h. The state moves only once ntfy took the page, so a failed send is
-            # retried at the next run. An empty set means the check itself failed.
-            failures=$(cat "$STATE_DIRECTORY/current" 2>/dev/null) || true
-            [ -n "$failures" ] || failures="\n• the watchdog check itself failed: journalctl -u cluster-watchdog"
+            # retried at the next run. Only the check's own exit 1 wrote this run's set; any other result
+            # (a crash, or a setup failure before the script ran) is reported as the check failing.
+            failures=""
+            if [ "''${MONITOR_SERVICE_RESULT:-}" = exit-code ] && [ "''${MONITOR_EXIT_STATUS:-}" = 1 ]; then
+              failures=$(cat "$STATE_DIRECTORY/current" 2>/dev/null) || true
+            fi
+            [ -n "$failures" ] || failures="\n• the watchdog check itself failed (''${MONITOR_SERVICE_RESULT:-unknown result}, status ''${MONITOR_EXIT_STATUS:-unknown}): journalctl -u cluster-watchdog"
             last="$STATE_DIRECTORY/failures"
             paged="$STATE_DIRECTORY/paged-at"
             before=$(cat "$last" 2>/dev/null) || true

@@ -116,8 +116,8 @@ First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status 
 
 Fires: the host's node-exporter answers but `node_scrape_collector_success{collector="systemd"}` is 0 for 10
 minutes. A host that is down or asleep serves no series and is TargetDown's or HostExpectedOff's, not this one's.
-Blind while it fires: every `node_systemd_unit_state` series of that host, so NodeSystemdUnitFailed, ShuntCollectorStale's
-failed-unit leg and StoreUploadStale (which picks its senders by `store-upload.path`) cannot fire for it.
+Blind while it fires: every `node_systemd_unit_state` series of that host, so NodeSystemdUnitFailed and
+ShuntCollectorStale's failed-unit leg cannot fire for it.
 First: on the host, `journalctl -u prometheus-node-exporter --since -30m | grep systemd` for the collector's error,
 then `systemctl status dbus` and `busctl --system list` to see whether D-Bus answers.
 Fix: what the error names, then `systemctl restart prometheus-node-exporter`. If D-Bus itself does not answer,
@@ -220,26 +220,6 @@ First: on the host, `journalctl -u dev-env-records -n 20`: `Loki unreachable` or
 side (black-pi, `systemctl status loki`); a timeout is a slow run.
 Do not: delete the worker's spool or its progress under `/var/lib/private/dev-env-records`; the next run that
 reaches Loki ships what waits.
-
-## StoreUploadStuck
-
-Fires: a sleeping store cache (msi-ms7758, asus-b460m) has built paths queued for acer-swift
-(`store_upload_queue_paths` above 0) and no batch taken for over an hour
-(`store_upload_last_success_timestamp_seconds`, 0 if never), for 30 minutes while the sender and acer-swift are
-both up. A successful send zeroes the queue, so a nonzero one means the last try failed. Those paths are only in the
-sender's store and leave the cache at its next power-off. An asleep sender has no series; acer down does not fire.
-The gauges are written after each try, so a pull still running shows the last failed try's values.
-First: on the sender, `systemctl status store-upload.path store-upload.timer store-upload` (`active (running)` is a
-transfer in progress) and `journalctl -u store-upload -n 20`: `store-upload: acer-swift did not take N paths` is the
-ssh to `store-upload@acer-swift` refused or timed out, or acer unable to reach the sender's cache at
-`http://<sender>:5000` (nix's error from `nix store info` precedes it; check the sender's harmonia). A
-`copied N, failed M` line is a send that succeeded: paths acer could not pull are dropped, counted in acer's
-`store_upload_received_paths_total{result="failed"}`, not in this alert.
-StoreUploadStale: the sender's `store-upload.prom` is over 30 minutes old or missing, so its tries fail before the
-write and the gauges above are stale; run `df -h /var` on the sender (a full /var fails the queue and state writes).
-A sender is a host with `store-upload.path` loaded (node-exporter's systemd collector), so it counts from boot
-however long it was off.
-Do not: delete `/var/lib/store-upload/queue.sending` on the sender; the next try sends it. Issue #835.
 
 ## BackupStale
 
