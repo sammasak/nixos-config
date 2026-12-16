@@ -1,5 +1,0 @@
-
-[projects.pi-lane]
-priority = "batch"
-tiers = [1, 2, 3]
-models = ["local", "auto"]
