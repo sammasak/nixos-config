@@ -7,7 +7,7 @@ flake-check due --repo URL --state DIR
 flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...]
     one `systemd-run --wait --collect` unit at a time, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
-    is of S, else evaluated), check-devenv-<task> per devenv task; a check whose output reads `same-toplevel HOST
+    is of S, else evaluated), check-devenv-<task> per devenv task; a check with an output reading `same-toplevel HOST
     PATH` fails step same-toplevel unless check-toplevel-HOST printed PATH (one toplevel per unit, not two in one
     evaluation); then the gate-step and gate records (mode=scheduled)
     and STATE/state.json in pkgs/daily-deploy's schema, both written as NAME when run as root. A red gate exits 0:
@@ -155,23 +155,22 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
                        [str(me), "host", "--tree", str(tree), "--host", h, "--system", system]) for h in hosts or []]
         units += [Unit(unit_name("devenv-", t.removeprefix("nixos:")), t, "",
                        ["devenv", "tasks", "run", t]) for t in tasks]
-    printed: dict[tuple[str, str], str] = {}
+    printed: dict[tuple[str, str], list[str]] = {}
     for unit in units:
         t = time.monotonic()
         out = systemd_run(unit, user, tree, capture=True)
         print(out.stdout, end="", flush=True)
         ok = out.returncode == 0
-        printed[unit.step, unit.check] = out.stdout.strip().splitlines()[-1] if ok and out.stdout.strip() else ""
+        printed[unit.step, unit.check] = out.stdout.split() if ok else []
         record(owner, "gate-step", gate="nixos-qa", step=unit.step, check=unit.check,
                seconds=str(round(time.monotonic() - t)), result="pass" if ok else "fail", head=head)
         if not ok:
             failed.append((unit.step, unit.check))
-    for (step, check), path in printed.items():
-        out_file = pathlib.Path(path)
-        claim = (SAME_TOPLEVEL.fullmatch(out_file.read_text(errors="replace")[:4096])
-                 if step == "nixos-flake-check" and path and out_file.is_file() else None)
-        if claim:
-            same = printed.get(("flake-check-host", claim[1])) == claim[2]
+    for (step, check), paths in printed.items():
+        claims = [SAME_TOPLEVEL.fullmatch(pathlib.Path(p).read_text(errors="replace")[:4096]) for p in paths
+                  if step == "nixos-flake-check" and pathlib.Path(p).is_file()]
+        for claim in filter(None, claims):
+            same = claim[2] in printed.get(("flake-check-host", claim[1]), [])
             record(owner, "gate-step", gate="nixos-qa", step="same-toplevel", check=check, seconds="0",
                    result="pass" if same else "fail", head=head)
             if not same:
@@ -201,7 +200,8 @@ def prepare(repo: str, state_dir: pathlib.Path, head: str) -> int:
     if not (clone / ".git").exists():
         subprocess.run(["git", "clone", "--quiet", "--no-checkout", repo, str(clone)], check=True)
     git("fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")
-    subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=clone, check=False)
+    if tree.exists():
+        subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=clone, check=False)
     git("worktree", "prune")
     git("worktree", "add", "--quiet", "--detach", str(tree), head)
     return 0
