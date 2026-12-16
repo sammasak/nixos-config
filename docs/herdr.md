@@ -39,7 +39,7 @@ launcher supplies the flag itself to every interactive `claude` in a Herdr pane
 that names no permission mode of its own. On any host, a restored session whose
 transcript last recorded `bypassPermissions` comes back with the flag, and the
 launcher's `--settings` skips the acknowledgment for it. Outside Herdr (SSH, a plain shell)
-plain `claude` still asks. `nixos:worker-permissions-test` pins all of it.
+plain `claude` still asks. `checks.x86_64-linux.worker-permissions` pins all of it.
 
 A worker never stops at Claude Code's safeguards dialog ("… safeguards flagged
 this session … Switch to Opus 4.8 and keep going?"), which nobody answers for an

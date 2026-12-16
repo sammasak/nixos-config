@@ -3,12 +3,14 @@ turns rx-udp-gro-forwarding on and rx-gro-list off, under a systemd that knows b
 runs ethtool, and no .link of lenovo's own sorts before 99-default.link, which would take the links it matches away
 from the drop-in."""
 import configparser
+import json
+import pathlib
 import re
+import sys
 
-import gate_probe
 from gate_probe import check, finish
 
-P = gate_probe.section("tailscale-gro")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
 ini = configparser.ConfigParser()
 ini.optionxform = str
 ini.read_string(P["dropIn"] or "")

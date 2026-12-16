@@ -357,7 +357,7 @@ in
     hostEgress = mkOption {
       type = types.listOf types.str;
       default = [ ];
-      description = "Names in egress the proxy also serves to the host itself on 127.0.0.1 at their port, so the token stays out of the host user's environment and files: sessions hold only the placeholder and the proxy, a DynamicUser, holds the credential (the host user can still reach root, so this is no boundary against it). The anthropic site passes only /v1/ paths; anything else, Claude Code's /api/oauth/usage included, gets 403.";
+      description = "Names in egress the proxy also serves to the host itself on 127.0.0.1 at their port, so the token stays out of the host user's environment and files: sessions hold only the placeholder and the proxy, a DynamicUser, holds the credential (the host user can still reach root, so this is no boundary against it). The anthropic site passes only /v1/ paths and, on this host site alone, GET /api/oauth/usage (Claude Code's quota status line); anything else gets 403.";
     };
     guestModules = mkOption {
       type = types.listOf types.deferredModule;

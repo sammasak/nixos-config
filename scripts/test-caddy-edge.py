@@ -9,21 +9,22 @@ import copy
 import http.server as http_server
 import json
 import os
+import pathlib
 import re
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.request
 
-import gate_probe
 from gate_probe import check, finish
 
 
 
-P = gate_probe.section("caddy-edge")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
 fleet = P["fleet"]
 config = json.loads(subprocess.run([P["caddy"], "adapt", "--config", P["configFile"], "--adapter", "caddyfile"],
                                    check=True, stdout=subprocess.PIPE, text=True).stdout)
