@@ -166,13 +166,14 @@ in {
   repos = acer.sam.agents.repos;
   listeners = builtins.mapAttrs (_: l: { inherit (l) host port; }) acer.sam.fleet.listeners;
   filter = {
-    inherit (sc) User PrivateNetwork RestrictAddressFamilies ReadWritePaths;
+    inherit (sc) User DynamicUser PrivateNetwork RestrictAddressFamilies RuntimeDirectory RuntimeDirectoryPreserve;
     push = builtins.elemAt split 2;
     slots = builtins.fromJSON (builtins.readFile (builtins.elemAt split 3));
     textfile = flake.inputs.nixpkgs.lib.last split;
     exporter = acer.services.prometheus.exporters.node.extraFlags;
   };
   egressUser = acer.systemd.services.dev-env-egress.serviceConfig.User;
+  egressDynamic = acer.systemd.services.dev-env-egress.serviceConfig.DynamicUser or null;
   egressRuntime = let e = acer.systemd.services.dev-env-egress.serviceConfig; in [ (e.RuntimeDirectory or null) (e.RuntimeDirectoryPreserve or null) ];
   failing = map (a: a.message) (builtins.filter (a: !a.assertion) acer.assertions);
   guard = acer.systemd.services.dev-environments-firewall.script;
@@ -259,12 +260,13 @@ def check_push_filter():
     f = acer.get("filter", {})
     slots = f.get("slots", {})
     check(slots and all(v == {"repos": acer.get("repos")} for n, v in slots.items())
-          and f.get("User") == acer.get("egressUser") and f.get("PrivateNetwork") is True and f.get("RestrictAddressFamilies") == ["AF_UNIX"],
-          f"acer's filter reads each agent's repositories, as the proxy's user with no network ({f or out.stderr.strip()[-300:]})")
+          and f.get("User") == acer.get("egressUser") == "dev-env-egress" and f.get("DynamicUser") is True
+          and acer.get("egressDynamic") is True and f.get("PrivateNetwork") is True and f.get("RestrictAddressFamilies") == ["AF_UNIX"],
+          f"acer's filter reads each agent's repositories with no network, as the proxy's dynamic user dev-env-egress, so the socket pair shares one uid and lukas owns neither ({f or out.stderr.strip()[-300:]})")
     d = "/run/exec-pool-push-filter-metrics"
-    check(f.get("textfile") == f"{d}/push-filter.prom" and f.get("ReadWritePaths") == [f"-{d}"]
-          and f"--collector.textfile.directory={d}" in f.get("exporter", []),
-          f"acer's filter counts its pushes in a textfile of its own directory, which node-exporter reads ({ {k: f.get(k) for k in ('textfile', 'ReadWritePaths')} })")
+    check(f.get("textfile") == f"{d}/push-filter.prom" and f.get("RuntimeDirectory") == ["exec-pool-push-filter", d.removeprefix("/run/")]
+          and f.get("RuntimeDirectoryPreserve") is True and f"--collector.textfile.directory={d}" in f.get("exporter", []),
+          f"acer's filter counts its pushes in a textfile of its own preserved runtime directory, which node-exporter reads ({ {k: f.get(k) for k in ('textfile', 'RuntimeDirectory', 'RuntimeDirectoryPreserve')} })")
     sites = sites_of(acer.get("caddy", ""))
     for n in slots:
         site = sites.get(f"github-{n}", "")

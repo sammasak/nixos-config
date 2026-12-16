@@ -19,6 +19,7 @@ let
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
   pushSocket = "/run/dev-env-egress-push/push.sock";
+  egressUser = "dev-env-egress";
   repoRegex = repos: "(?i:${lib.concatMapStringsSep "|" lib.escapeRegex repos})";
   filterRoute =
     i:
@@ -543,13 +544,14 @@ in
         ];
       })
       (lib.mkIf (refsHeld != [ ]) {
-        services.dev-env-egress.serviceConfig.RuntimeDirectory = baseNameOf (dirOf pushSocket);
-        tmpfiles.rules = [ "d ${filterMetrics} 0755 ${user} users -" ];
+        services.dev-env-egress.serviceConfig = {
+          RuntimeDirectory = baseNameOf (dirOf pushSocket);
+          User = egressUser;
+        };
         services.exec-pool-push-filter = {
           description = "Holds the instances' git pushes to refs/heads/pool/ branches";
           wantedBy = [ "multi-user.target" ];
           before = [ "dev-env-egress.service" ];
-          after = [ "systemd-tmpfiles-resetup.service" ];
           onFailure = lib.optional (dev.alert != null) "dev-env-alert@%n.service";
           serviceConfig = {
             ExecStart = "${
@@ -561,9 +563,13 @@ in
                 )
               )
             } ${filterMetrics}/push-filter.prom";
-            User = user;
-            RuntimeDirectory = baseNameOf (dirOf filterSocket);
-            ReadWritePaths = [ "-${filterMetrics}" ];
+            DynamicUser = true;
+            User = egressUser;
+            RuntimeDirectory = [
+              (baseNameOf (dirOf filterSocket))
+              (baseNameOf filterMetrics)
+            ];
+            RuntimeDirectoryPreserve = true;
             Restart = "always";
             RestartSec = 2;
             PrivateNetwork = true;
