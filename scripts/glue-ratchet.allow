@@ -1,2 +1,2 @@
-pkgs/deploy-due/deploy_due.py	python	78	#1514	step 20 S0: the deploy units condition and record; replaces daily_deploy.py (307), which S4 deletes
+pkgs/deploy-due/deploy_due.py	python	81	#1514	step 20 S0: the deploy units condition and record; replaces daily_deploy.py (307), which S4 deletes
 scripts/nixwork_run.py	python	81	#1514	step 20 S0b: the deploy lane (fcntl, so a stop still reaches the unit); S4 deletes nixwork_run.py

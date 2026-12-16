@@ -43,7 +43,7 @@ def main():
         for n in ("git", "ssh", "systemctl"):
             (bins / n).write_text(f"#!{sys.executable}\n{FAKE}")
             (bins / n).chmod(0o755)
-        (bins / "platform-record").write_text(f'#!/bin/sh\nexec {sys.executable} {record_py} "$@"\n')
+        (bins / "platform-record").write_text(f'#!/bin/sh\n[ -z "$FAKE_RECORD_FAIL" ] || exit 3\nexec {sys.executable} {record_py} "$@"\n')
         (bins / "platform-record").chmod(0o755)
         state, spool = t / "deploy", t / "spool"
         base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "PLATFORM_RECORD_STRICT": "1",
@@ -71,6 +71,9 @@ def main():
         check(rc == 1 and "git ls-remote" in err and "unable to access" in err and "Traceback" not in err,
               f"a failed git ls-remote: not due, and the reason on stderr, the journal ({rc}, {err!r})")
 
+        rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1", FAKE_RECORD_FAIL="1")
+        check(rc == 1 and "platform-record exited 3" in err and not (state / "acer-swift.sha").exists(),
+              f"--record: a failed record fails the call and writes no sha, so the next run retries ({rc}, {err!r})")
         rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1")
         recs = spool.read_text().splitlines() if spool.exists() else []
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1
