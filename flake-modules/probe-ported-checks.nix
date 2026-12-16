@@ -123,6 +123,55 @@ let
           ]
         );
       };
+    known-hosts = {
+      pinned = {
+        lenovo = lenovo.programs.ssh.knownHosts;
+        acer-swift = acer.programs.ssh.knownHosts;
+      };
+      knownHostsFile = lenovo.environment.etc."ssh/ssh_known_hosts".text;
+      sshConfig = lib.mapAttrs (_: c: c.environment.etc."ssh/ssh_config".text) {
+        inherit lenovo;
+        acer-swift = acer;
+      };
+      sshOpts = lib.mapAttrs (_: n: n.sshOpts) (
+        lib.getAttrs [ "lenovo" "acer-swift" "black-pi" ] config.flake.deploy.nodes
+      );
+      sops =
+        let
+          files = c: lib.mapAttrs (_: s: lib.removePrefix "${self}/" (toString s.sopsFile)) c.sops.secrets;
+        in
+        {
+          hosts = builtins.mapAttrs (_: h: {
+            inherit (h.config.networking) hostName;
+            files = files h.config;
+            keys = lib.mapAttrs (_: s: { inherit (s) key format; }) h.config.sops.secrets;
+            age = { inherit (h.config.sops.age) sshKeyPaths keyFile generateKey; };
+            gnupg = { inherit (h.config.sops.gnupg) home sshKeyPaths; };
+          }) hosts;
+          seeded = files (
+            extend "black-pi" [ ({ lib, ... }: { sam.profile.nativeOtel = lib.mkForce true; }) ]
+          );
+        };
+      deployNodes = builtins.attrNames config.flake.deploy.nodes;
+      fleet = lenovo.sam.fleet.hosts;
+      failing = {
+        lenovo = failing lenovo;
+        unpinned = failing (
+          extend "lenovo" [
+            (
+              { lib, ... }:
+              {
+                programs.ssh.knownHosts = lib.mkForce (removeAttrs lenovo.programs.ssh.knownHosts [ "asus-b460m" ]);
+              }
+            )
+          ]
+        );
+        uncached = failing (
+          extend "black-pi" [ ({ lib, ... }: { sam.storeCache.enable = lib.mkForce true; }) ]
+        );
+      };
+      roles = lib.mapAttrs (_: h: h.config.sam.profile.roles) hosts;
+    };
   };
 in
 {
@@ -146,6 +195,28 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         caddy-edge = run "caddy-edge" [ pkgs.openssl ] sections.caddy-edge;
         journal-collector = run "journal-collector" [ ] sections.journal-collector;
+        ssh-known-hosts =
+          pkgs.runCommand "ssh-known-hosts"
+            {
+              nativeBuildInputs = with pkgs; [
+                python3
+                openssh
+                ssh-to-age
+                just
+                gawk
+                bash
+                jq
+              ];
+              facts = builtins.toJSON sections.known-hosts;
+              passAsFile = [ "facts" ];
+            }
+            ''
+              cp -r ${self} repo
+              chmod -R u+w repo
+              patchShebangs --build repo/scripts >/dev/null
+              cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath" && cd ..
+              touch $out
+            '';
       };
     };
 }

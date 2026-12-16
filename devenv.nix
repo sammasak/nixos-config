@@ -848,22 +848,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-power-roles.py
       '';
 
-  knownHostsTest =
-    gate "known-hosts-test"
-      (with pkgs; [
-        nix
-        python3
-        openssh
-        ssh-to-age
-        just
-        gawk
-        coreutils
-        gnugrep
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-ssh-known-hosts.py
-      '';
-
   systemdCalendarTest =
     gate "systemd-calendar-test"
       (with pkgs; [
@@ -1162,7 +1146,6 @@ let
     claudeSettingsTest
     llmBenchTest
     powerRolesTest
-    knownHostsTest
     powerScheduleTest
     readabilityTest
     fleetContractTest
@@ -1543,8 +1526,6 @@ in
       task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
       task "The developer-environment module rejects each wrong configuration at eval" workersEvalTest;
-    "nixos:known-hosts-test" =
-      task "Verified SSH host keys pinned fleet-wide, clients and deploy-rs fail closed, each declared sops secret encrypted to its host and present in its file" knownHostsTest;
     "nixos:systemd-calendar-test" =
       task "The systemd-calendar check passes parsing NixOS and Home Manager timer specs and fails, naming the timer (and user), on a bad one (fixture trees)" systemdCalendarTest;
     "nixos:systemd-verify-test" =

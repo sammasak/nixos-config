@@ -100,7 +100,7 @@ Secret scopes in `secrets/.sops.yaml`:
 | `claude/*.yaml` | Personal + lenovo, acer-swift, acer `lukas` | Pi's gateway key |
 
 Every acer-swift recipient except `native-otlp-auth.yaml`, `llm-gateway.yaml` and `authentik.yaml` also includes acer's own `lukas` user
-key. A fleet host is a recipient only of files it declares a secret from (`nixos:known-hosts-test`); trimming a
+key. A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
 recipient revokes nothing already in git history, only rotating the secret does.
 
 The `CLAUDE_CODE_OAUTH_TOKEN` is decrypted to `/run/secrets/claude_oauth_token` and exported in fish shell init via `modules/programs/cli/claude-code/mcp.nix`.
@@ -282,7 +282,7 @@ either side is only reported.
   for a work-hours window also `power` there (MAC, NIC, wake and off times): lenovo wakes it and it powers
   itself off, arming Wake-on-LAN on that NIC (`modules/core/power-schedule.nix`, its `wol-<nic>` unit);
 - optionally `sam.cliTools.*` (factum, nix-audit) in its `configuration.nix`;
-- the hand-kept host lists in `docs/new-host.md` step 5 (`nixos:known-hosts-test` checks most; step 5 names the ones it does not).
+- the hand-kept host lists in `docs/new-host.md` step 5 (`checks.x86_64-linux.ssh-known-hosts` checks most; step 5 names the ones it does not).
 
 `just parity` picks the host up on its own. Full procedure, including a Windows
 dual boot: `docs/new-host.md`.

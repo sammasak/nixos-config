@@ -17,7 +17,7 @@ while a deploy node has none or it does not hold exactly one such line. List
 in the file only what `sam.fleet` does not give (msi's `msi` alias). github.com's pin stays in the module. The file is plain
 `known_hosts`, so `ssh-keygen -lf hosts/<dir>/ssh_known_hosts` prints the
 fingerprint to compare with its comment.
-`scripts/test-ssh-known-hosts.py` (gate `nixos:known-hosts-test`, part of
+`scripts/test-ssh-known-hosts.py` (check `checks.x86_64-linux.ssh-known-hosts`, part of
 `nixos:qa`) pins the fingerprints below; `scripts/ssh-known-hosts-verify.sh`
 re-reads the keys live from their sources.
 
@@ -106,7 +106,7 @@ who it is. It is fine as a cross-check once the fingerprint is known.
    `SOPS_RECIPIENTS` in `scripts/test-ssh-known-hosts.py`; add the row above.
    For an SD-image Pi the host key can be generated on this workstation and
    written into the image, which verifies it by construction.
-4. `devenv tasks run nixos:known-hosts-test` and `nix flake check --no-build`,
+4. `nix build .#checks.x86_64-linux.ssh-known-hosts` and `nix flake check --no-build`,
    then open the PR. After the switch, every host connects to the new one
    without a prompt; until then connections to it fail closed, which is the
    intended state for an unverified machine. There is no

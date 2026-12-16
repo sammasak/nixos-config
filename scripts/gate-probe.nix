@@ -71,59 +71,6 @@ let
       msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
     };
 
-    known-hosts = {
-      pinned = {
-        lenovo = lenovo.programs.ssh.knownHosts;
-        acer-swift = acer.programs.ssh.knownHosts;
-      };
-      knownHostsFile = lenovo.environment.etc."ssh/ssh_known_hosts".text;
-      sshConfig = lib.mapAttrs (_: c: c.environment.etc."ssh/ssh_config".text) {
-        inherit lenovo;
-        acer-swift = acer;
-      };
-      sshOpts = lib.mapAttrs (_: n: n.sshOpts) (
-        lib.getAttrs [ "lenovo" "acer-swift" "black-pi" ] flake.deploy.nodes
-      );
-      # each declared sops secret's file, repo-relative, and the identities sops-nix decrypts with
-      sops =
-        let
-          files =
-            c: lib.mapAttrs (_: s: lib.removePrefix "${flake.outPath}/" (toString s.sopsFile)) c.sops.secrets;
-        in
-        {
-          hosts = builtins.mapAttrs (_: h: {
-            inherit (h.config.networking) hostName;
-            files = files h.config;
-            keys = lib.mapAttrs (_: s: { inherit (s) key format; }) h.config.sops.secrets;
-            age = { inherit (h.config.sops.age) sshKeyPaths keyFile generateKey; };
-            gnupg = { inherit (h.config.sops.gnupg) home sshKeyPaths; };
-          }) hosts;
-          # re-seed if black-pi becomes a recipient of claude/native-otlp-auth.yaml or turns nativeOtel on
-          seeded = files (
-            extend "black-pi" [ ({ lib, ... }: { sam.profile.nativeOtel = lib.mkForce true; }) ]
-          );
-        };
-      deployNodes = builtins.attrNames flake.deploy.nodes;
-      fleet = lenovo.sam.fleet.hosts;
-      failing = {
-        lenovo = failing lenovo;
-        unpinned = failing (
-          extend "lenovo" [
-            (
-              { lib, ... }:
-              {
-                programs.ssh.knownHosts = lib.mkForce (removeAttrs lenovo.programs.ssh.knownHosts [ "asus-b460m" ]);
-              }
-            )
-          ]
-        );
-        uncached = failing (
-          extend "black-pi" [ ({ lib, ... }: { sam.storeCache.enable = lib.mkForce true; }) ]
-        );
-      };
-      roles = lib.mapAttrs (_: h: h.config.sam.profile.roles) hosts;
-    };
-
     # the work-hours power windows (modules/core/power-schedule.nix): the rendered units per host and the seeded failures
     power-schedule =
       let

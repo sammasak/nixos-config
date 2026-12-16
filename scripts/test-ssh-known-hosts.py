@@ -5,6 +5,7 @@ pins loopback to its own key only, every client fails closed, deploy-rs too, the
 sops secret a host declares is in a file encrypted to that host's key and names a key that file has. The hand-kept
 host lists (EXPECTED, SOPS_RECIPIENTS, the docs' host rows) name every deploy node; the Justfile's HOST recipes and the
 verify script's default read the hosts table instead (scripts/hosts-table.sh), held here to the evaluated nodes."""
+import json
 import os
 import pathlib
 import re
@@ -13,7 +14,6 @@ import subprocess
 import sys
 import tempfile
 
-import gate_probe
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILED = False
@@ -463,7 +463,7 @@ def bare_rollbacks(texts):
 
 
 def main():
-    P = gate_probe.section("known-hosts")
+    P = json.loads(pathlib.Path(sys.argv[1]).read_text())
     hosts = P["pinned"]["lenovo"]
     check(set(hosts) == set(EXPECTED), f"exactly the verified hosts are pinned (got {sorted(hosts)})")
     for name, (names, fp) in EXPECTED.items():
