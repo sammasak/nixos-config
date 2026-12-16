@@ -85,18 +85,24 @@ def main():
         out = subprocess.run([due_exe, *common, "--head", "acer-swift"], env=base, capture_output=True, text=True)
         check(out.returncode == 0 and out.stdout.strip() == HEAD, f"--head prints main's head from git ls-remote ({out!r})")
         flake = "git+ssh://git@example.invalid/o/r"
-        rc, err = run(*common, "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix"))
+        rc, err = run("--state", str(state), "--run", "black-pi", "--flake", flake, "--", str(bins / "nix"))
+        check(rc == 1 and "no rev in" in err and not (t / "nix-argv").exists(),
+              f"--run without a rev from the due check refuses and runs nothing ({rc}, {err!r})")
+        rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
+        check(rc == 0 and (state / "acer-swift.rev").read_text().strip() == HEAD,
+              f"a passing due check hands the head it checked to --run in STATE/HOST.rev ({rc}, {err!r})")
+        rc, err = run("--state", str(state), "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix"),
+                      FAKE_HEAD=OTHER)
         argv = (t / "nix-argv").read_text().splitlines() if (t / "nix-argv").exists() else []
         check(rc == 0 and argv == ["run", "--inputs-from", f"{flake}?rev={HEAD}", "deploy-rs", "--",
-                                   f"{flake}?rev={HEAD}#acer-swift", "--skip-checks"]
-              and (state / "acer-swift.rev").read_text().strip() == HEAD and "ref=main" not in " ".join(argv),
-              f"--run deploys main's head as an immutable ?rev=, never ?ref=main, and writes it to STATE/HOST.rev "
-              f"({rc}, {argv}, {err!r})")
+                                   f"{flake}?rev={HEAD}#acer-swift", "--skip-checks"] and "ref=main" not in " ".join(argv),
+              f"--run deploys the head the due check checked as an immutable ?rev=, never ?ref=main, though main moved "
+              f"since ({rc}, {argv}, {err!r})")
         rc, err = run(*common, "--run", "acer-swift", "--flake", flake)
         check(rc == 2 and "--run needs --flake BASE and the command after --" in err, f"--run without its command is a usage error ({rc})")
         rc, err = run(*common, "--record", "asus-b460m", FAKE_START_USEC="1")
-        check(rc == 1 and "no deployed rev" in err and not (state / "asus-b460m.sha").exists(),
-              f"--record without a rev --run wrote refuses and writes no sha ({rc}, {err!r})")
+        check(rc == 1 and "no rev in" in err and not (state / "asus-b460m.sha").exists(),
+              f"--record without a rev from the due check refuses and writes no sha ({rc}, {err!r})")
         rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1", FAKE_RECORD_FAIL="1")
         check(rc == 1 and "platform-record exited 3" in err and not (state / "acer-swift.sha").exists()
               and (state / "acer-swift.rev").exists(),
@@ -112,7 +118,7 @@ def main():
         check(rc == 0, f"main moved past the deployed rev: due again, not hidden by the record ({rc}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
         check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
-        run(*common, "--run", "msi-ms7758", "--flake", flake, "--", str(bins / "nix"))
+        run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
         refused, (rc, err) = (run(*common, "--record", "msi-ms7758", FAKE_JOURNAL_FAIL="1")[0],
                               run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"})))
         check(rc == 0 and refused == 1 and not (state / "msi-ms7758.sha").exists(),

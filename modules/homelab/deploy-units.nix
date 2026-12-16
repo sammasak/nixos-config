@@ -134,7 +134,7 @@ in
           ++ map (n: "${due} --reachable ${target n}") hc.needs
           ++ [ "${due} --repo ${remote} ${h}" ]
           ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
-          ExecStart = "${due} --repo ${remote} --run ${h} --flake ${flake} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
+          ExecStart = "${due} --run ${h} --flake ${flake} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
           ExecStartPost = [
             "${ssh} deploy@${target h} systemctl is-system-running --wait"
             "${due} --repo ${remote} --record ${h}"
