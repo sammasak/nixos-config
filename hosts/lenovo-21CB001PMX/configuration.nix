@@ -21,6 +21,7 @@
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/daily-deploy.nix
+    ../../modules/homelab/deploy-units.nix
     ../../modules/homelab/alert-finding.nix
     ./switch-safety-check.nix
   ];
@@ -145,6 +146,15 @@
   ];
 
   homelab = {
+    deployUnits = {
+      enable = false;
+      hosts = {
+        acer-swift.calendar = "*-*-* 08:50";
+        msi-ms7758.calendar = "Mon-Fri 09:10";
+        asus-b460m.calendar = "Mon-Fri 09:50";
+        black-pi.calendar = "*-*-* 10:30";
+      };
+    };
     journalCollector.enable = true;
     shuntMetrics.enable = true;
     alertFindings.enable = true;

@@ -1,0 +1,108 @@
+{ inputs, lib, ... }:
+let
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  caught = marker: lib.any (lib.hasInfix marker);
+  expect = name: ok: lib.assertMsg ok "deploy-units: ${name}";
+  bare =
+    extra:
+    (inputs.nixpkgs.lib.nixosSystem {
+      modules = [
+        inputs.sops-nix.nixosModules.sops
+        ../modules/core/fleet.nix
+        ../modules/homelab/failure-pages.nix
+        ../modules/homelab/deploy-units.nix
+        (
+          { lib, ... }:
+          {
+            options.sam.profile.username = lib.mkOption {
+              type = lib.types.str;
+              default = "lukas";
+            };
+            config = {
+              networking.hostName = "lenovo-21CB001PMX";
+              sops.age.keyFile = "/var/lib/sops-nix/key.txt";
+              users.users.lukas.isNormalUser = true;
+              nixpkgs.hostPlatform = "x86_64-linux";
+              system.stateVersion = "25.11";
+              boot.loader.grub.enable = false;
+              fileSystems."/" = {
+                device = "none";
+                fsType = "tmpfs";
+              };
+              homelab.deployUnits = {
+                enable = true;
+                hosts = {
+                  acer-swift.calendar = "*-*-* 08:50";
+                  msi-ms7758.calendar = "Mon-Fri 09:10";
+                  asus-b460m.calendar = "Mon-Fri 09:50";
+                  black-pi.calendar = "*-*-* 10:30";
+                };
+              };
+            };
+          }
+        )
+      ]
+      ++ extra;
+    }).config;
+  c = bare [ ];
+  acer = c.systemd.services.deploy-acer-swift;
+  msi = c.systemd.services.deploy-msi-ms7758;
+  late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
+  listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        deploy-units =
+          assert expect "the four hosts fail no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert expect "acer's conditions: ssh, then deploy-due; no canary on the canary" (
+            lib.length acer.serviceConfig.ExecCondition == 2
+            && lib.hasSuffix "deploy@acer-swift true" (lib.elemAt acer.serviceConfig.ExecCondition 0)
+            && lib.hasSuffix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git acer-swift" (
+              lib.elemAt acer.serviceConfig.ExecCondition 1
+            )
+          );
+          assert expect "msi waits for the canary" (
+            lib.hasSuffix "/bin/deploy-due --canary deploy-acer-swift.service" (
+              lib.last msi.serviceConfig.ExecCondition
+            )
+          );
+          assert expect "acer's deploy takes the lane and runs deploy-rs on main, skipping checks" (
+            lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " acer.serviceConfig.ExecStart
+            && lib.hasSuffix "run --inputs-from git+ssh://git@github.com/sammasak/nixos-config?ref=main deploy-rs -- git+ssh://git@github.com/sammasak/nixos-config?ref=main#acer-swift --skip-checks" acer.serviceConfig.ExecStart
+          );
+          assert expect "acer's deploy checks the host, then records" (
+            lib.hasSuffix "deploy@acer-swift systemctl is-system-running --wait" (
+              lib.head acer.serviceConfig.ExecStartPost
+            )
+            && lib.hasSuffix "--record acer-swift" (lib.last acer.serviceConfig.ExecStartPost)
+          );
+          assert expect "acer's unit: in the nixwork slice, 6G, 6 h, as the owner, paging on failure" (
+            acer.serviceConfig.Slice == "system-nixwork.slice"
+            && acer.serviceConfig.MemoryMax == "6G"
+            && acer.serviceConfig.TimeoutStartSec == "6h"
+            && acer.serviceConfig.User == "lukas"
+            && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
+          );
+          assert expect "acer's timer" (
+            c.systemd.timers.deploy-acer-swift.timerConfig == {
+              OnCalendar = "*-*-* 08:50";
+              Persistent = false;
+            }
+          );
+          pkgs.writeText "deploy-units" "ok";
+        deploy-units-seed-msi-late =
+          assert expect "seeded: msi at Mon-Fri 20:30 passes" (
+            caught "msi-ms7758 at Mon-Fri 20:30 is not inside its power window" (failing late)
+          );
+          pkgs.writeText "deploy-units-seed-msi-late" "ok";
+        deploy-units-seed-deployer-listed =
+          assert expect "seeded: lenovo among the hosts passes" (
+            caught "names lenovo, the deployer itself" (failing listed)
+          );
+          pkgs.writeText "deploy-units-seed-deployer-listed" "ok";
+      };
+    };
+}

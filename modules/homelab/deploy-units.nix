@@ -1,0 +1,149 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.homelab.deployUnits;
+  fleet = config.sam.fleet;
+  user = config.sam.profile.username;
+  table = (import ../../flake-modules/hosts.nix).configurations.nixos;
+  deployerAttr = lib.findFirst (n: (table.${n}.hostDir or n) == fleet.deployer) null (
+    lib.attrNames table
+  );
+  due = lib.getExe (pkgs.callPackage ../../pkgs/deploy-due/package.nix { });
+  ssh = "${pkgs.openssh}/bin/ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes";
+  flake = "git+ssh://git@github.com/${cfg.repo}?ref=main";
+  remote = "git@github.com:${cfg.repo}.git";
+  timeout = 6;
+  target = h: table.${h}.deploy.hostname or h;
+  fleetName = h: table.${h}.hostDir or h;
+  minutes =
+    spec:
+    let
+      m = builtins.match "(.* )?([0-9]{2}):([0-9]{2})" spec;
+    in
+    if m == null then
+      null
+    else
+      lib.toIntBase10 (lib.elemAt m 1) * 60 + lib.toIntBase10 (lib.elemAt m 2);
+  days =
+    spec:
+    let
+      m = builtins.match "(.*) [0-9]{2}:[0-9]{2}" spec;
+    in
+    if m == null then null else lib.head m;
+  outsideWindow = lib.filterAttrs (
+    h: hc:
+    let
+      power = fleet.hosts.${fleetName h}.power or null;
+      at = minutes hc.calendar;
+    in
+    power != null
+    && (
+      at == null
+      || days hc.calendar != days power.wake
+      || at < minutes power.wake
+      || at + timeout * 60 + 120 > minutes power.off
+    )
+  ) cfg.hosts;
+in
+{
+  options.homelab.deployUnits = {
+    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer";
+    repo = lib.mkOption {
+      type = lib.types.strMatching "[A-Za-z0-9-]+/[A-Za-z0-9._-]+";
+      default = "sammasak/nixos-config";
+      description = "The GitHub owner/name whose main the units deploy, over git+ssh with the deployer's key.";
+    };
+    hosts = lib.mkOption {
+      default = { };
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar; a windowed host's inside its power window, ending its 6 h bound two hours before power-off.";
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options.calendar = lib.mkOption {
+            type = lib.types.str;
+            description = "The deploy timer's OnCalendar.";
+          };
+        }
+      );
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = config.networking.hostName == fleet.deployer;
+        message = "homelab.deployUnits deploys with the deployer's key and lane: only on sam.fleet.deployer (${fleet.deployer}), not ${config.networking.hostName}.";
+      }
+      {
+        assertion = lib.all (h: table ? ${h}) (lib.attrNames cfg.hosts);
+        message = "homelab.deployUnits.hosts names ${
+          toString (lib.filter (h: !(table ? ${h})) (lib.attrNames cfg.hosts))
+        }, not a deploy node of flake-modules/hosts.nix.";
+      }
+      {
+        assertion = !(cfg.hosts ? ${toString deployerAttr});
+        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it is switched by hand, never by its own timer.";
+      }
+      {
+        assertion = outsideWindow == { };
+        message = "homelab.deployUnits: ${
+          lib.concatStringsSep ", " (lib.mapAttrsToList (h: hc: "${h} at ${hc.calendar}") outsideWindow)
+        } is not inside its power window with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
+      }
+    ];
+
+    systemd.services = lib.mapAttrs' (
+      h: _:
+      lib.nameValuePair "deploy-${h}" {
+        description = "Deploy origin/main to ${h}";
+        path = [
+          config.nix.package
+          pkgs.git
+          pkgs.openssh
+          (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
+        ];
+        serviceConfig = {
+          Type = "oneshot";
+          User = user;
+          Slice = "system-nixwork.slice";
+          MemoryMax = "6G";
+          MemorySwapMax = 0;
+          OOMScoreAdjust = -500;
+          TimeoutStartSec = "${toString timeout}h";
+          ExecCondition = [
+            "${ssh} deploy@${target h} true"
+            "${due} --repo ${remote} ${h}"
+          ]
+          ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
+          ExecStart = "${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix run --inputs-from ${flake} deploy-rs -- ${flake}#${h} --skip-checks";
+          ExecStartPost = [
+            "${ssh} deploy@${target h} systemctl is-system-running --wait"
+            "${due} --repo ${remote} --record ${h}"
+          ];
+        };
+      }
+    ) cfg.hosts;
+
+    systemd.timers = lib.mapAttrs' (
+      h: hc:
+      lib.nameValuePair "deploy-${h}" {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = hc.calendar;
+          Persistent = false;
+        };
+      }
+    ) cfg.hosts;
+
+    homelab.failurePages = lib.mapAttrs' (
+      h: _:
+      lib.nameValuePair "deploy-${h}" {
+        unit = "deploy-${h}";
+        message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
+      }
+    ) cfg.hosts;
+  };
+}
