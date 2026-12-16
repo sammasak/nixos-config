@@ -11,12 +11,11 @@ A NixOS + Home Manager configuration repository using **flake-parts**. Manages L
 ```bash
 # ── Verification: devenv tasks, also run by the git hooks. nixos:qa runs every gate; most
 #    gates also have their own nixos:* task, listed with descriptions in devenv.nix `tasks`. ──
-devenv tasks run nixos:qa           # every gate (= just check): lints, secrets-verify, the probe, flake check, then the tests; on asus the flake check and the four slowest tests run side by side
+devenv tasks run nixos:qa           # lints, secrets-verify, the probe, then the tests; on asus the slowest tests run side by side
 just check-commit <40-hex sha> <check>...   # build checks.x86_64-linux.<check> of a pushed commit on acer (CHECK_BUILDER=msi-ms7758 by day) and post a check/<check> commit status each; exit 1 if any failed
 devenv tasks run nixos:workers-eval-test  # scripts/test-workers-eval.py; run it only so (needs caddy, nft on PATH), never as bare python
-devenv tasks run nixos:flake-check  # every output evaluated, every x86 check built, the Pis evaluated (= just verify); refuses on lenovo; docs/gate-and-deploy.md
 # Hooks, the full gate, parity and the gate runner: docs/gate-and-deploy.md. The push runs lints only and owes
-# the full gate to `flake-check.timer` on acer; `just full-gate [REF]` gates a risky change before merging.
+# the full gate to `flake-check.timer` on acer; before merging a risky change, `just check-commit` its checks.
 
 nix fmt                             # nixfmt over every .nix file except the flake-modules/hosts.nix table; nixos:qa runs it
                                     # in CI mode (nixos:fmt-check), so an unformatted file fails the gate

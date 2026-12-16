@@ -42,7 +42,7 @@ Not measured:
 - Hosts with no good deploy record in the last 14 days of Loki have no lag series. A `just switch` writes no record.
 - Reviews posted as PR reviews rather than issue comments are not counted.
 - PR phases see only the gates above on a PR's own commits before its merge, and `just deploy` records: the fast set's
-  `gate` phase is the push hook's run, not a full gate (that runs on main after the merge), and a `just full-gate` is
+  `gate` phase is the push hook's run, not a full gate (that runs on main after the merge), and a manual nixos:qa is
   `mode=manual`. A PR gated another way (a green-tree shortcut, which writes no gate record, a host whose record
   never reached Loki) is `no_gate`, and a `just switch` writes no deploy record, so its PRs match the next `just deploy`.
   PRs in other repos have no phases. A PR whose commits were not read yet (`pending`) is left out until a run reads it.
@@ -78,8 +78,8 @@ origin/main has moved since the last finished run, or once more after a red one:
 records the gate (`gate=nixos-qa mode=scheduled`) and a gate-step per unit in Loki, and keeps the last finished run in
 `/var/lib/scheduled-gate/state.json`. A red gate exits 0. Its alerts, FlakeCheckRed, FlakeCheckStuck and
 FlakeCheckTimerSilent, are in `modules/homelab/monitoring/rules/flake-check.yaml`, with their runbooks in
-[alert-runbooks.md](alert-runbooks.md#flakecheckred). To gate a branch now, before merging a risky change:
-`just full-gate [REF]`.
+[alert-runbooks.md](alert-runbooks.md#flakecheckred). To check a branch now, before merging a risky change:
+`just check-commit <sha> <check>...`.
 
 ## Changing a number
 

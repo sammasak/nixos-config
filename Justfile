@@ -84,15 +84,10 @@ role-vm-test BREAK="":
 
 # ── Configuration Verification ────────────────────────────────────────
 
-# QA gates live in devenv.nix as tasks; the git hooks run the same ones.
-verify:
-    devenv tasks run nixos:flake-check
-
+# QA gates live in devenv.nix as tasks; the git hooks run the same ones. The full gate runs on main only, on acer
+# (flake-check.timer); before a merge, `just check-commit SHA NAME...` builds the named checks of a pushed commit.
 lint-comments:
     devenv tasks run nixos:lint-comments
-
-check:
-    devenv tasks run nixos:qa
 
 check-builder := env("CHECK_BUILDER", "acer-swift")
 
@@ -125,20 +120,10 @@ check-commit SHA +NAMES:
 # One evaluation run in a transient user unit under a 7G memory cap, no swap.
 capped := "systemd-run --user --wait --collect --pipe -q " + memcap + " --working-directory=" + quote(justfile_directory()) + " --setenv=HOME=" + quote(env_var("HOME")) + " --setenv=XDG_CACHE_HOME=" + quote(env_var_or_default("XDG_CACHE_HOME", env_var("HOME") + "/.cache"))
 
-# This host's journal only; a later full gate on the same commit (scheduled, or `just full-gate`) does not clear a line.
+# This host's journal only; the scheduled full gate on main (acer's flake-check.timer) does not clear a line.
 [doc("List commits pushed from this host without the full gate (result=owed records)")]
 qa-owed:
     journalctl --no-pager -o short-iso -t platform-gate -g 'result=owed' || echo "no owed gate in this host's journal"
-
-# What a push owes, now, for a risky change before it merges: a worktree at REF's commit, so neither edits nor another
-# branch count; nixos:qa waits for this host's heavy-work lock. Heavy: one at a time per host.
-[doc("Run the full nixos:qa now on a clean worktree at REF (default HEAD), as a push no longer does")]
-full-gate REF="HEAD":
-    rev=$(git rev-parse --verify {{quote(REF + "^{commit}")}}); \
-      tree=$(mktemp -d); \
-      trap 'git worktree remove --force "$tree"' EXIT; \
-      git worktree add --quiet --detach "$tree" "$rev"; \
-      cd "$tree" && devenv tasks run nixos:qa
 
 # scripts/bench.sh parity run from a worktree at HEAD: one host at a time, toplevels, deploy nodes and settings, under
 # the heavy-work lock and the 7G cap.

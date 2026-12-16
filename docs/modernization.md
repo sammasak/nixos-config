@@ -525,7 +525,7 @@ either side), then one `deploy-settings` line. It exits non-zero if anything mov
 when an evaluation fails. The recipe runs under the Justfile's `capped` (`systemd-run --user`, MemoryMax=7G,
 MemorySwapMax=0, the caller's environment not inherited), so it needs a user systemd manager. Run it in the heavy lane:
 `flock -o /run/work-locks/heavy-work.lock just parity`. `just pool-merge-check BRANCH` also evaluates each host's
-drvPath (gate step `pool-merge-eval`, kept in scripts/eval_record.py's record) but does not compare with a base.
+drvPath (gate step `pool-merge-eval`) but does not compare with a base.
 
 Time: measured by this session on the msi pool slot `msi-pool1` (8 cores, 15 GiB), not on acer, with plain
 `nix eval --raw .#nixosConfigurations.<host>.config.system.build.toplevel.drvPath --option eval-cache false`, one at a
