@@ -616,6 +616,21 @@ in
         lan = true;
         why = "SSH, key-only: management and break-glass from the LAN (network.nix).";
       }
+    ]
+    ++
+      map
+        (port: {
+          inherit port;
+          interface = "ve-+";
+          why = "a dev environment's egress listener on its veth's host address (modules/workers/core.nix); the dev-environments nft table admits each guest to its own address and services only (ADR 0067).";
+        })
+        [
+          4100
+          4102
+          4108
+          4110
+        ]
+    ++ [
       {
         port = 67;
         proto = "udp";
