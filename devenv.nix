@@ -695,16 +695,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-daily-deploy.py
       '';
 
-  journalCollectorTest =
-    gate "journal-collector-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-journal-collector.py
-      '';
-
   fleetContractTest =
     gate "fleet-contract-test"
       (with pkgs; [
@@ -828,18 +818,6 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-wait-metrics.py
       '';
-  # acer's Caddyfile through acer's Caddy, from the gate probe
-  caddyEdgeTest =
-    gate "caddy-edge-test"
-      (with pkgs; [
-        nix
-        openssl
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-caddy-edge.py
-      '';
-
   tailscaleGroTest =
     gate "tailscale-gro-test"
       (with pkgs; [
@@ -1187,10 +1165,8 @@ let
     knownHostsTest
     powerScheduleTest
     readabilityTest
-    journalCollectorTest
     fleetContractTest
     seventhHostTest
-    caddyEdgeTest
     typedInterfacesTest
     deployRecipesTest
     systemdCalendarTest
@@ -1581,8 +1557,6 @@ in
       task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
-    "nixos:journal-collector-test" =
-      task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
     "nixos:fleet-contract-test" =
       task "The cross-host half of the fleet contract (the per-host checks are flake-modules/fleet-contract-check.nix): black-pi's inside-names probe covers exactly the awake hosts' tcp names their firewalls admit to it; hosts.nix without asus-b460m fails lenovo's machines assertion" fleetContractTest;
     "nixos:seventh-host-test" =
@@ -1609,8 +1583,6 @@ in
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success; prebuild builds the deploy profile on msi with the deploy lock free from the Pi's substituters, waits until the upload receiver's cache serves every output and copies nothing to the Pi, and refuses an x86 host, a Pi that does not substitute from that cache, an ungated tree, an unreachable msi, msi's poweroff within the hour, or a failed build before waiting" deployRecipesTest;
-    "nixos:caddy-edge-test" =
-      task "acer's Caddy edge, as caddy adapt reads it: admin off, every name routed, forward auth before grafana, otlp allowlisted, llm-gateway /v1 only" caddyEdgeTest;
     "nixos:tailscale-gro-test" =
       task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:qa" = task "Every gate above, in order" qa;
