@@ -124,7 +124,7 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - Host pages in `homelab.yaml`, beside the reachability ones:
   - NodeSystemdUnitFailed (warning, 15 m): any failed service, socket, timer, target or path unit.
   - NodeSystemdCollectorFailed (warning, 10 m): node exporter's systemd collector failed on a host, so every
-    `node_systemd_unit_state` series of that host may be gone; while it fires, StoreUploadStale, NodeSystemdUnitFailed and
+    `node_systemd_unit_state` series of that host may be gone; while it fires, NodeSystemdUnitFailed and
     ShuntCollectorStale's failed-unit leg cannot be trusted on that host, the failed-unit tables get a "systemd
     collector failed" row added for it, and real failed units it still reported can appear with that row
     ([runbook](alert-runbooks.md#nodesystemdcollectorfailed)).

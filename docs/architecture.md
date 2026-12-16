@@ -56,7 +56,7 @@ imports `modules/specialisations/desktop.nix` in its default boot:
 | `acer-swift` | **headless** (the always-on service host: Caddy edge, Authentik, llm-gateway) | `desktop` (Niri GUI) |
 | `msi-ms7758` | **headless** (intermittent worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam; no inference, no Sunshine or inbound ports, no evening power-off) |
 | `asus-b460m` | **headless** (worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam, Sunshine; no inference, no evening power-off) |
-| `black-pi` | **headless** (aarch64 observability host, Raspberry Pi 4 on SD card, builds its own closure) | none |
+| `black-pi` | **headless** (aarch64 observability host, Raspberry Pi 4 on SD card, built on msi through lenovo's nix-daemon) | none |
 
 `modules/specialisations/desktop.nix` imports `modules/desktop/common`
 (compositor-agnostic bar, launcher, lock/idle, notifications, GTK) and
