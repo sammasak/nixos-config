@@ -100,7 +100,10 @@
     # ThinkPad-class laptop: thinkfan with the quiet curve instead of thermald.
     thermal.platform = "thinkpad";
   };
-  services.devEnvironments.hostEgress = [ "anthropic" ];
+  services.devEnvironments.hostEgress = [
+    "anthropic"
+    "gateway"
+  ];
 
   # Declared here, not in a module every host imports, so acer never
   # decrypts the private signing key — it only needs the public half already
