@@ -192,12 +192,12 @@ Work leaves an environment only by `git push` from inside it.
   gpg-agent, dconf or guest firewall; `flake-registry` is empty and `nixpkgs`
   resolves to the store's.
 - The logins stay on the host. `dev-env-egress` (Caddy) listens per instance
-  in `/run/dev-env-egress/<name>/`, bound read-only at `/run/egress` until #1514 step 10 slice 3, and the same
-  sites on the instance's veth host address `10.233.<i>.1:<port>`, where the guests call them now: the listener
-  is the instance's identity (ADR 0067). `anthropic` adds the Claude login
+  on the instance's veth host address `10.233.<i>.1:<port>`, where the guest calls it: the listener is the
+  instance's identity (ADR 0067). No guest binds a host socket; the proxy's one unix socket is the push filter's
+  callback, `/run/dev-env-egress-push/push.sock` (its own runtime directory, since the filter has no network). `anthropic` adds the Claude login
   to `/v1/*`; the guest holds a placeholder and
   `ANTHROPIC_BASE_URL=http://10.233.<i>.1:4100`.
-  With `egress.github.repos`, `github.sock` adds the host user's gh token
+  With `egress.github.repos`, `github` adds the host user's gh token
   (read from `hosts.yml` at each proxy start) to git smart-HTTP and
   `/repos/<owner>/<repo>` REST calls for those repos, everything else 403.
   It also refuses the repository's administration and any URI with an encoded slash, backslash, dot or
@@ -207,5 +207,5 @@ Work leaves an environment only by `git push` from inside it.
   `GH_TOKEN`. `lane` (`10.233.<i>.1:4108`, the `agent<n>` slots only) passes `/v1/` and `/livez` to acer's
   llm-gateway as its batch `pi-lane` project (tier 3, `local`: Paddock on asus), signed with the `pi-lane` key that
   the root oneshot `agents-lane-key` copies alone out of the gateway's project keys (the guest's key is a dummy). Requests are in `journalctl -u dev-env-egress`, logger
-  `<socket>-<name>`. A rotated token restarts the proxy: sops restarts it for
+  `<service>-<name>`. A rotated token restarts the proxy: sops restarts it for
   the Claude login, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.

@@ -631,17 +631,6 @@ let
           python3 scripts/test-native-otel-subprocess-env.py "$(jq -r '."home-files"' <<<"$p")/.claude/settings.json"
       '';
 
-  nativeOtelRelayTest =
-    gate "native-otel-relay-test"
-      (with pkgs; [
-        nginx
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-native-otel-relay.py "${pkgs.nginx}/bin/nginx"
-      '';
-
   nativeOtelFishTest =
     gate "native-otel-fish-test"
       (with pkgs; [
@@ -681,17 +670,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-workers-eval.py
-      '';
-
-  hmBackupsTest =
-    gate "hm-backups-test"
-      (with pkgs; [
-        nix
-        python3
-        bash
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-hm-backups.py
       '';
 
   scheduledGateTest =
@@ -848,17 +826,6 @@ let
   navMetricsTest = gate "nav-metrics-test" [ pkgs.python3 ] ''
     ${pkgs.python3}/bin/python scripts/test-nav-metrics.py
   '';
-  shuntMetricsTest =
-    gate "shunt-metrics-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${lib.getExe pkgs.ruff} check --isolated --no-cache --select E4,E7,E9,F,B scripts/shunt-metrics.py scripts/test-shunt-metrics.py
-        ${lib.getExe pkgs.mypy} --strict --cache-dir=/dev/null scripts/shunt-metrics.py
-        ${pkgs.python3}/bin/python scripts/test-shunt-metrics.py
-      '';
   waitMetricsTest =
     gate "wait-metrics-test"
       (with pkgs; [
@@ -881,17 +848,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-caddy-edge.py
-      '';
-
-  # acer's ak wrapper, from the gate probe
-  authentikAkTest =
-    gate "authentik-ak-test"
-      (with pkgs; [
-        nix
-        python3
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-authentik-ak.py
       '';
 
   tailscaleGroTest =
@@ -933,19 +889,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-power-roles.py
-      '';
-
-  rgbOffTest =
-    gate "rgb-off-test"
-      (with pkgs; [
-        nix
-        python3
-        bash
-        coreutils
-        gnugrep
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-rgb-off.py
       '';
 
   knownHostsTest =
@@ -1015,18 +958,6 @@ let
       ])
       ''
         ${pkgs.python3}/bin/python scripts/test-lenovo-build-bounds.py
-      '';
-
-  drvParityTest =
-    gate "drv-parity-test"
-      (with pkgs; [
-        nix
-        python3
-        git
-        util-linux
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-drv-parity.py
       '';
 
   qaPushTest =
@@ -1280,13 +1211,11 @@ let
   '';
   tests = [
     nvimCheck
-    nativeOtelRelayTest
     nativeOtelFishTest
     claudeSettingsTest
     piSdImageTest
     llmBenchTest
     powerRolesTest
-    rgbOffTest
     knownHostsTest
     powerScheduleTest
     readabilityTest
@@ -1303,18 +1232,14 @@ let
     platformRecordsTest
     measurementTest
     scorecardTest
-    hmBackupsTest
     scheduledGateTest
     dailyDeployTest
     shippingMetricsTest
     navMetricsTest
-    shuntMetricsTest
     waitMetricsTest
-    authentikAkTest
     tailscaleGroTest
     rfBeaconsTest
     qaPushTest
-    drvParityTest
   ];
   sideBySide = [
     flakeCheck
@@ -1674,8 +1599,6 @@ in
       task "llm-bench (#493): the capacity run against the fake Paddock, quantile floors, no prompt in an aggregate" llmBenchTest;
     "nixos:power-roles-test" =
       task "Power settings as the roles render them: sleep.conf refuses sleep and the watchdog is armed where the roles say, the laptop role's daemons, Wi-Fi and fan control; a sleep hook this repo defines fails" powerRolesTest;
-    "nixos:rgb-off-test" =
-      task "asus's rgb-off unit: every device OpenRGB 1.0 detects there set to black in a mode it has, a missing device or a refused mode logged per device" rgbOffTest;
     "nixos:worker-permissions-test" =
       task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
@@ -1696,8 +1619,6 @@ in
       task "The pre-push hook without Nix: every push runs the lints, format and secrets checks on the pushed commit and records the full gate owed, never a green; evaluation is not in the hook; a clean manual nixos:qa records its tree per gate and generation; the shim refuses new commits to two refs; nixos:qa takes the heavy-work lock once (an ancestor's counts); a deferred check is recorded owner:check per head, and built by its owner; deferred-checks.py says which still wait for their owner" qaPushTest;
     ${pushEvalTask} =
       task "The push's one evaluation (nix flake show, IFD off), its gate record is what the merge step reads" pushEval;
-    "nixos:drv-parity-test" =
-      task "drv-parity on a fixture flake (real nix): a one-host change names that host alone and exits 1; one tree evaluates once; heavy, then light, an ancestor's heavy hold counts; TERM, HUP and INT clean up; a host failing on both sides counts once; no toplevel built, the lock as committed" drvParityTest;
     "nixos:journal-collector-test" =
       task "homelab.journalCollector on msi only: journald to Loki, no secret, a local readiness probe" journalCollectorTest;
     "nixos:fleet-endpoints-test" =
@@ -1708,8 +1629,6 @@ in
       task "Also on demand (then it records its own gate-step): a seventh host seeded from fixture data (its hosts.nix and fleet.nix entries, hosts/seventh) into a temporary tree: it evaluates, every list derived from the fleet names it, only the hosts rendering one move; the places it still needs edited by hand are listed exactly (seeded: each derived list hard-coded without it)" seventhHostTest;
     "nixos:alloy-otlp-test" =
       task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
-    "nixos:hm-backups-test" =
-      task "Each host's cleanup-hm-backups script run on a fake home: a week-old *.backup goes, a fresh one stays, the unreadable podman store and other sessions' ~/.cache dirs are skipped, an unreadable dir elsewhere and an empty list of Home Manager's ~/.cache dirs still fail the unit" hmBackupsTest;
     "nixos:scheduled-gate-test" =
       task "The scheduled full gate on a throwaway origin, devenv stubbed: nixos:qa once per new main head, mode=scheduled, in a clean worktree at it; a red run names its first failed step and the last green head (unrecorded with no record) and lists every failed step; a run killed mid-gate records nothing; the textfile is what --list names" scheduledGateTest;
     "nixos:daily-deploy-test" =
@@ -1726,16 +1645,12 @@ in
       task "The dashboards check's exporter wait: a late exporter is waited for; none listening, no expected series or an exited exporter fails as 'exporter did not start' within its bound" waitMetricsTest;
     "nixos:nav-metrics-test" =
       task "Navigation collector on fixture transcripts: counts, misses and repeat reads by role, no prompt, command or path in the textfile, a thin role writes its sample size alone, a failed section is a series" navMetricsTest;
-    "nixos:shunt-metrics-test" =
-      task "Shunt collector on fixture hook logs: decisions by hook and result, tokens and chars seen versus returned, hook p50/p95, last-record and success timestamps; no session id, path or excerpt in the textfile; a missing log is idle, a failed run keeps its timestamps; ruff and mypy --strict; enabled on no host" shuntMetricsTest;
     "nixos:typed-interfaces-test" =
       task "no types.attrs option and no `or` fallback on a sam.* option read; seeded snippets of both are caught" typedInterfacesTest;
     "nixos:deploy-recipes-test" =
       task "just deploy and dry-activate against stub nix/ssh/systemctl: a looping unit fails the post-deploy check, a failed dry activation or closure diff fails dry-activate though deploy-rs reports success; prebuild builds the deploy profile on msi with the deploy lock free from the Pi's substituters, waits until the upload receiver's cache serves every output and copies nothing to the Pi, and refuses an x86 host, a Pi that does not substitute from that cache, an ungated tree, an unreachable msi, msi's poweroff within the hour, or a failed build before waiting" deployRecipesTest;
     "nixos:caddy-edge-test" =
       task "acer's Caddy edge, as caddy adapt reads it: admin off, every name routed, forward auth before grafana, otlp allowlisted, llm-gateway /v1 only" caddyEdgeTest;
-    "nixos:authentik-ak-test" =
-      task "acer's ak: lifecycle/ak as authentik in the server unit's sandbox and environment, the env file by path; each Authentik unit's multiproc dir is its own RuntimeDirectory entry" authentikAkTest;
     "nixos:tailscale-gro-test" =
       task "lenovo's UDP GRO forwarding: a 99-default.link drop-in, no ethtool oneshot, no lenovo .link sorting before 99-default.link" tailscaleGroTest;
     "nixos:qa" = task "Every gate above, in order" qa;

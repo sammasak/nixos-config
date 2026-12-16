@@ -11,7 +11,9 @@ import shlex
 import subprocess
 import tempfile
 
-import gate_probe
+import json
+import sys
+
 from gate_probe import check, finish
 
 # the devices OpenRGB 1.0 detects on asus, and per controller the modes that take a fixed
@@ -26,13 +28,13 @@ DETECTED = {
 DETECTED_LIST = ["Corsair Vengeance RGB Pro DDR4", "Corsair Vengeance RGB Pro DDR4",
                  "Gigabyte GeForce RTX 3070 Gaming OC LHR V3", "Corsair Commander Core", "ASUS TUF GAMING B460M-PLUS"]
 
-P = gate_probe.section("rgb-off")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
 unit = P["unit"]
 lines = dict(l.split("=", 1) for l in unit.splitlines() if "=" in l and not l.startswith("["))
 stop = lines.get("ExecStop", "")
 check(stop.startswith("-"), f"a failed ExecStop does not fail the unit or the poweroff ({stop[:80]})")
 check(lines.get("TimeoutStopSec") == "20", f"the stop is bounded at 20 s (TimeoutStopSec {lines.get('TimeoutStopSec')})")
-check(P["stop"] == stop, "the probe's ExecStop is the unit's")
+check(P["stop"] == stop, "the evaluated ExecStop is the unit's")
 argv = shlex.split(stop.lstrip("-"))
 script, args = argv[0], argv[1:]
 groups = [args[i:i + 6] for i in range(0, len(args), 6)]
@@ -48,8 +50,7 @@ for sel, _, _ in groups:
 
 # a stub openrgb as OpenRGB 1.0's CLI behaves: the first -d matching no device aborts the run before it sets anything
 # (exit(-1), 255); a mode a device lacks prints an error and the run goes on (exit 0); STUB_CRASH another failure
-STUB = r'''#!/usr/bin/env python3
-import os, sys
+STUB = r'''import os, sys
 present = [n for n in os.environ["STUB_DEVICES"].split("|") if n]
 bad = os.environ.get("STUB_NO_MODE", "")
 with open(os.environ["STUB_CALLS"], "a") as f:
@@ -72,7 +73,7 @@ if os.environ.get("STUB_CRASH"):
 def run(present, no_mode="", crash="", argv=None):
     with tempfile.TemporaryDirectory() as tmp:
         stub = pathlib.Path(tmp, "openrgb")
-        stub.write_text(STUB)
+        stub.write_text(f"#!{sys.executable}\n" + STUB)
         stub.chmod(0o755)
         calls = pathlib.Path(tmp, "calls")
         calls.touch()

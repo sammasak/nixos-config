@@ -35,13 +35,8 @@ base16-schemes.
   the deploy settings. `just drv-paths [REF]` prints one ref's `host drvPath` lines instead, a host at a time under
   the heavy and light locks.
 - Exit 0: every host is `same`; non-zero otherwise, or when an evaluation fails (bench.sh stops at it).
-- `just drv-parity-py` and `just drv-paths-py` are the deprecated `scripts/drv_parity.py` (with `--skip HOST` and its
-  eval record); they go once a run on acer gives the same verdict per host both ways (#1514 step 6, slice 4).
-- `drv-parity-py` only: `--skip HOST` leaves a host out on purpose and says so.
-- `drv-parity-py`'s cost: each host is one nix process under the heavy-work lock and then the light one, as the flake check
-  evaluates (an ancestor's heavy hold counts; listing the hosts takes the light one alone; a lock another process
-  holds is named before the wait). A drvPath this user's eval record (`scripts/eval_record.py`) holds for that tree,
-  from an earlier run or the flake check, is not evaluated again (stderr says `cached`).
+- A HEAD that lacks commits of BASE is named before the run ("HEAD lacks N commit(s) of BASE; compare with the merge
+  base"): those commits' changes would show as HEAD's own.
 
 `just parity` runs the same `bench.sh parity` against the working tree (tracked files with uncommitted edits) instead of
 a commit.

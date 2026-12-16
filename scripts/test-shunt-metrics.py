@@ -12,12 +12,13 @@ Its trashed homes (a slot's earlier turns): two inside the window add to the liv
 another worker are not read, a record in both a live and a trashed home counts once, a linked trashed home or .trash
 is refused, one past TRASH_MAX is over_cap; a total worker byte budget prioritizes the live/current files and is not extended
 by file growth; a missing log directory or day file is counted, not a failed run.
-The wiring, from the probe: imported on the devTools hosts with node-exporter, enabled on lenovo and acer; on lenovo the
-unit reads the hook log read-only with --shunt on and node-exporter the dir; on acer the host says off and each guest's
-unit passes its own declared switch, off for the agent slot; enabled off devTools, it
-fails evaluation.
+The wiring, one host per run from its evaluated config (FACTS_JSON): imported on the devTools hosts with node-exporter,
+enabled on lenovo and acer; on lenovo the unit reads the hook log read-only with --shunt on and node-exporter the dir;
+on acer the host says off and each guest's unit passes its own declared switch, off for the agent slot; on msi no unit,
+timer or flag; enabled off devTools (black-pi), it fails evaluation.
 
-Usage: test-shunt-metrics.py [SCRIPT] (a mutated copy for a seed)."""
+Usage: test-shunt-metrics.py [SCRIPT] (the fixtures; SCRIPT a mutated copy for a seed)
+       test-shunt-metrics.py --wiring FACTS_JSON (one host's wiring)"""
 import contextlib
 import importlib.util
 import io
@@ -31,10 +32,57 @@ import tempfile
 import time
 from typing import Any
 
-import gate_probe
 from gate_probe import check, finish
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# (imported, enabled) per fleet host: the devTools hosts import the module, lenovo and acer enable it
+EXPECT = {"lenovo": (True, True), "acer-swift": (True, True), "msi-ms7758": (True, False), "asus-b460m": (True, False),
+          "black-pi": (False, False)}
+
+
+def wiring(p: dict[str, Any]) -> None:
+    host, f, user = p["host"], p["facts"], p["username"]
+    check(host in EXPECT and (p["imported"], p["enabled"]) == EXPECT[host],
+          f"{host} imports and enables the collector as the fleet expects ({p['imported']}, {p['enabled']}, {EXPECT.get(host)})")
+    d = "--collector.textfile.directory=/var/lib/shunt-metrics"
+    if host == "lenovo":
+        svc = f["service"] or {}
+        logdir = f"/home/{user}/.local/state/claude-hooks"
+        check(d in f["flags"], "on lenovo node-exporter reads the dir")
+        check(svc.get("User") == user and svc.get("ProtectHome") == "tmpfs" and svc.get("BindReadOnlyPaths") == [f"-{logdir}"]
+              and svc.get("PrivateNetwork") is True and f"--log-dir {logdir}" in svc.get("ExecStart", "")
+              and "-shunt-metrics.py --out /var/lib/shunt-metrics/shunt.prom --shunt on " in svc.get("ExecStart", ""),
+              f"the unit runs as {user}, offline, with the hook log alone bound in read-only {svc.get('ExecStart')}")
+        check(f"d /var/lib/shunt-metrics 0755 {user} - -" in f["tmpfiles"] and f["failing"] == [],
+              f"the dir exists before the first run, and lenovo evaluates clean (its memory budget included) {f['failing']}")
+        check((f["timer"] or {}).get("OnCalendar") == "*:07/15", f"every 15 minutes {f['timer']}")
+    if host == "msi-ms7758":
+        check(d not in f["flags"] and f["service"] is None and f["timer"] is None, "off (msi): no unit, timer or flag")
+    if host == "black-pi":
+        check(any("homelab.shuntMetrics" in m for m in p["offDevTools"]), "enabled off devTools, it fails evaluation")
+    if host == "acer-swift":
+        guests = f["guests"]
+        check("--shunt off " in (f["service"] or {}).get("ExecStart", "") and f["failing"] == [],
+              f"acer's own collector says off, and acer evaluates clean {f['failing']}")
+        check("agent1" in guests and all((g["declared"], g["readHook"]) == (False, False) for g in guests.values()),
+              f"Shunt is declared off, and its Read hook unregistered, for every acer guest, the agent slot included {guests}")
+        for n, g in guests.items():
+            want = f"--out /var/lib/shunt-metrics-guests/shunt-guest-{n}.prom --shunt {'on' if g['declared'] else 'off'} " \
+                   f"--state-dir {f['stateDir']} --worker {n}"
+            check(want in (g["exec"] or "") and (g["timer"] or {}).get("OnCalendar") == "*:07/15",
+                  f"{n}'s unit reads its own home with its own switch every 15 minutes {g['exec']}")
+    if host in ("lenovo", "acer-swift"):
+        gd = "--collector.textfile.directory=/var/lib/shunt-metrics-guests"
+        rule = "d /var/lib/shunt-metrics-guests 0755 root root m:2d"
+        declared = bool(f["guests"])
+        check((gd in f["flags"]) == declared and (rule in f["tmpfiles"]) == declared,
+              f"{host}'s node-exporter reads the guests' dir and tmpfiles creates it with aging iff guests are declared")
+
+
+if sys.argv[1:2] == ["--wiring"]:
+    wiring(json.loads(pathlib.Path(sys.argv[2]).read_text()))
+    finish()
+
 SCRIPT = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "scripts/shunt-metrics.py"
 spec = importlib.util.spec_from_file_location("shunt_metrics", SCRIPT)
 assert spec and spec.loader
@@ -570,44 +618,4 @@ with tempfile.TemporaryDirectory() as tmp:
     check(kb is not None and kb < memory_max * 3 // 4 and capped,
           f"a guest's 64 MiB day file of distinct records peaks at {kb} kB, under 3/4 of MemoryMax, past KEYS_MAX")
 
-# the wiring
-p = gate_probe.section("shunt-metrics")
-imported = sorted(h for h, i in p["imported"].items() if i)
-check(imported == ["acer-swift", "asus-b460m", "lenovo", "msi-ms7758"], f"imported on the devTools hosts {imported}")
-on_hosts = sorted(h for h, e in p["enabled"].items() if e)
-check(on_hosts == ["acer-swift", "lenovo"], f"enabled on lenovo and acer {on_hosts}")
-on, off, user = p["on"], p["off"], p["username"]
-d = "--collector.textfile.directory=/var/lib/shunt-metrics"
-check(d in on["flags"] and d not in off["flags"] and off["service"] is None and off["timer"] is None,
-      "on lenovo node-exporter reads the dir; off (msi), no unit, timer or flag")
-svc = on["service"] or {}
-logdir = f"/home/{user}/.local/state/claude-hooks"
-check(svc.get("User") == user and svc.get("ProtectHome") == "tmpfs" and svc.get("BindReadOnlyPaths") == [f"-{logdir}"]
-      and svc.get("PrivateNetwork") is True and f"--log-dir {logdir}" in svc.get("ExecStart", "")
-      and "-shunt-metrics.py --out /var/lib/shunt-metrics/shunt.prom --shunt on " in svc.get("ExecStart", ""),
-      f"the unit runs as {user}, offline, with the hook log alone bound in read-only {svc.get('ExecStart')}")
-check(f"d /var/lib/shunt-metrics 0755 {user} - -" in on["tmpfiles"] and on["failing"] == [],
-      f"the dir exists before the first run, and lenovo evaluates clean (its memory budget included) {on['failing']}")
-check((on["timer"] or {}).get("OnCalendar") == "*:07/15", f"every 15 minutes {on['timer']}")
-check(any("homelab.shuntMetrics" in m for m in p["offDevTools"]), "enabled off devTools, it fails evaluation")
-
-# acer: the host off, each guest's unit passing its own declared switch
-acer = p["acer"]
-guests = acer["guests"]
-check("--shunt off " in (acer["service"] or {}).get("ExecStart", "") and acer["failing"] == [],
-      f"acer's own collector says off, and acer evaluates clean {acer['failing']}")
-check("agent1" in guests and all((g["declared"], g["readHook"]) == (False, False) for g in guests.values()),
-      f"Shunt is declared off, and its Read hook unregistered, for every acer guest, the agent slot included {guests}")
-for n, g in guests.items():
-    want = f"--out /var/lib/shunt-metrics-guests/shunt-guest-{n}.prom --shunt {'on' if g['declared'] else 'off'} " \
-           f"--state-dir {acer['stateDir']} --worker {n}"
-    check(want in (g["exec"] or "") and (g["timer"] or {}).get("OnCalendar") == "*:07/15",
-          f"{n}'s unit reads its own home with its own switch every 15 minutes {g['exec']}")
-d = "--collector.textfile.directory=/var/lib/shunt-metrics-guests"
-guest_dir_rule = "d /var/lib/shunt-metrics-guests 0755 root root m:2d"
-for host, fixture in (("lenovo", on), ("acer", acer)):
-    has_declared_guests = bool(fixture["guests"])
-    check((d in fixture["flags"]) == has_declared_guests
-          and (guest_dir_rule in fixture["tmpfiles"]) == has_declared_guests,
-          f"{host}'s node-exporter reads the guests' dir and tmpfiles creates it with aging iff guests are declared")
 finish()

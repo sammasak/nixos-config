@@ -30,8 +30,8 @@ successful start.
   - The ruleset names no instance, so adding one changes nothing to reload: its veth is guarded before its container
     starts.
 - **Egress listeners (#1514 step 10).** Each egressed instance's Caddy sites also listen on its veth's host address,
-  `10.233.<i>.1:<port>` (one port per service: 4100 anthropic, 4102 github, 4108 lane, 4110 gateway), beside their
-  unix sockets until the guests move to them. The input chain holds them:
+  `10.233.<i>.1:<port>` (one port per service: 4100 anthropic, 4102 github, 4108 lane, 4110 gateway), their only
+  listener: the per-instance unix sockets and the `/run/egress` bind are gone (slice 3). The input chain holds them:
   - first, before the `iifname != "ve-*" accept`: `ip daddr 10.233.0.0/16 tcp dport { <the services' ports> }
     iifname != "ve-*" drop`, so no host process (over `lo`) and no LAN host routing 10.233/16 reaches a listener;
   - per instance, before `ct state new drop`: `iifname "ve-<w>" ip daddr 10.233.<i>.1 tcp dport { <w>'s ports }
