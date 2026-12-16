@@ -83,6 +83,14 @@ check(set(writers) == here - pending, f"every kind the schema says is written he
 check(not pending & set(writers), f"a kind marked pending has no caller here yet; drop pending once it has ({sorted(pending & set(writers))})")
 unknown = {k: sorted(n - fields.get(k, set())) for k, n in written.items() if n - fields.get(k, set())}
 check(not unknown, f"every field a caller writes is in its kind's schema (unknown: {unknown})")
+py_kinds = {k for f in sorted((ROOT / "pkgs").glob("*/*.py"))
+            for k in re.findall(r'(?:record\((?:owner|None), |platform[-_]record(?:\.py)?", )"([a-z-]+)"', f.read_text())}
+collector = re.search(r"platformKinds = \[(.*?)\];", (ROOT / "modules/homelab/journal-collector.nix").read_text(), re.S)
+shipped = set(re.findall(r'"([a-z-]+)"', collector[1])) if collector else set()
+outside = {(ROOT / "scripts/fixtures/pi-offload-record.txt").read_text().split()[0]}
+check({"gate", "gate-step", "deploy"} <= py_kinds and set(writers) | py_kinds | outside <= shipped,
+      f"every kind a writer here or pi-offload uses is in the journal collector's platformKinds, which ships nothing "
+      f"else as a record (missing: {sorted((set(writers) | py_kinds | outside) - shipped)}, python writers {sorted(py_kinds)})")
 unwritten = {k: sorted(required[k] - n) for k, n in written.items() if k in here - pending and required[k] - n}
 check(not unwritten, f"every field of a kind written here is written by some caller (never: {unwritten})")
 
