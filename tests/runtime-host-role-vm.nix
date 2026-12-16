@@ -42,6 +42,7 @@ let
           secrets = lib.mkForce { };
           templates = lib.mkForce { };
         };
+        services.devEnvironments.hostEgress = lib.mkForce [ ];
         systemd.services.systemd-time-wait-sync.wantedBy = lib.mkForce [ ];
         virtualisation.memorySize = 2048;
 
