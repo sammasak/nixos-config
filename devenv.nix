@@ -670,19 +670,6 @@ let
       ''
         ${pkgs.python3}/bin/python scripts/test-scheduled-gate.py
       '';
-  dailyDeployTest =
-    gate "daily-deploy-test"
-      (with pkgs; [
-        nix
-        python3
-        git
-        coreutils
-        bash
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-daily-deploy.py
-      '';
-
   fleetContractTest =
     gate "fleet-contract-test"
       (with pkgs; [
@@ -1135,7 +1122,6 @@ let
     measurementTest
     scorecardTest
     scheduledGateTest
-    dailyDeployTest
     shippingMetricsTest
     navMetricsTest
     waitMetricsTest
@@ -1519,8 +1505,6 @@ in
       task "acer's OTLP fragment, as evaluated, on its own Alloy and run flags: log prompts, identities and trace ids never reach Loki (metric exemplars stop at acer's queue: Prometheus stores none)" alloyOtlpTest;
     "nixos:scheduled-gate-test" =
       task "The scheduled full gate on a throwaway origin, devenv stubbed: nixos:qa once per new main head, mode=scheduled, in a clean worktree at it; a red run names its first failed step and the last green head (unrecorded with no record) and lists every failed step; a run killed mid-gate records nothing; the textfile is what --list names" scheduledGateTest;
-    "nixos:daily-deploy-test" =
-      task "lenovo's daily gated deploy against a throwaway origin, ssh, nix and just stubbed: the head the scheduled gate last passed on, in order, stopping at the first failure, rollback or failed check; down, current and late hosts skipped; then its unit, timer and off switch from the gate probe" dailyDeployTest;
     "nixos:platform-records-test" =
       task "Platform health records: dashboard kinds match the helper and its callers, labels job/kind/host only, a down Loki or unknown kind never fails the caller" platformRecordsTest;
     "nixos:measurement-test" =

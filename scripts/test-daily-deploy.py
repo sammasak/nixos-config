@@ -12,6 +12,7 @@ absent elsewhere."""
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,6 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import gate_probe  # noqa: E402
 from gate_probe import check, finish  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -81,6 +81,12 @@ sys.exit(out["rc"])
 '''
 
 
+def hermetic(text):
+    """A stub's `#!/usr/bin/env` line resolved here, so it also runs where /usr/bin/env does not exist (a build sandbox)."""
+    return text.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1).replace(
+        "#!/usr/bin/env bash", f"#!{shutil.which('bash')}", 1)
+
+
 def git(*args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -95,7 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
     bin_dir, origin, work = t / "bin", t / "origin.git", t / "work"
     bin_dir.mkdir()
     for name, text in (("ssh", SSH_STUB), ("nix", NIX_STUB), ("just", JUST_STUB)):
-        (bin_dir / name).write_text(text)
+        (bin_dir / name).write_text(hermetic(text))
         (bin_dir / name).chmod(0o755)
     git("init", "--quiet", "--bare", "--initial-branch=main", str(origin), cwd=t)
     git("clone", "--quiet", str(origin), str(work), cwd=t)
@@ -109,7 +115,7 @@ with tempfile.TemporaryDirectory() as tmp:
                        'sys.exit(w["deferredRc"])\n')):
         p = work / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
+        p.write_text(hermetic(text))
         p.chmod(0o755)
 
     def commit(msg):
@@ -294,7 +300,7 @@ with tempfile.TemporaryDirectory() as tmp:
     r, calls, records, deploys = go(world())
     check(r.returncode == 1 and not deploys and "dirty" in r.stderr, "a dirty deploy checkout deploys nothing")
 
-P = gate_probe.section("daily-deploy")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
 lenovo = P["lenovo"]
 cfg = json.loads((lenovo.get("service") or {}).get("config") or "{}")
 check(lenovo["enable"] is True and lenovo["service"] and lenovo["service"]["Type"] == "oneshot"

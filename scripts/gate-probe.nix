@@ -10,46 +10,10 @@ let
   flake = builtins.getFlake (toString root);
   inherit (flake.inputs.nixpkgs) lib;
   hosts = flake.nixosConfigurations;
-  lenovo = hosts.lenovo.config;
-  acer = hosts.acer-swift.config;
-  msi = hosts.msi-ms7758.config;
   failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
 
   sections = {
-    daily-deploy =
-      let
-        unit = c: {
-          enable = c.homelab.dailyDeploy.enable or null;
-          service =
-            if c.systemd.user.services ? daily-deploy then
-              let
-                u = c.systemd.user.services.daily-deploy;
-              in
-              {
-                inherit (u.serviceConfig) ExecStart Type TimeoutStartSec;
-                inherit (u) unitConfig;
-                config = u.environment.DAILY_DEPLOY_CONFIG;
-              }
-            else
-              null;
-          timer =
-            if c.systemd.user.timers ? daily-deploy then
-              { inherit (c.systemd.user.timers.daily-deploy) timerConfig wantedBy unitConfig; }
-            else
-              null;
-        };
-      in
-      {
-        lenovo = unit lenovo;
-        off = unit (extend "lenovo" [ { homelab.dailyDeploy.enable = false; } ]);
-        acer-swift = unit acer;
-        msi-ms7758 = unit msi;
-        failingLenovo = failing lenovo;
-      };
-
-    # the worker "host" is the guest of a probe instance declared only here (the committed config declares none)
-    # every host, so a collector enabled anywhere else is seen; context discarded: nothing here needs a build
     power-roles = {
       hosts = lib.mapAttrs (
         _:
@@ -262,39 +226,6 @@ let
 
     # the cross-host half of the fleet contract (scripts/test-fleet-contract.py): every host's accept rules against
     # black-pi's inside-names probe; the per-host half is flake-modules/fleet-contract-check.nix
-    fleet-contract =
-      let
-        blackPi = hosts.black-pi.config;
-        inherit (lenovo.sam.fleet) listeners;
-      in
-      {
-        listeners = lib.mapAttrs (_: l: {
-          inherit (l)
-            host
-            port
-            proto
-            from
-            ;
-        }) listeners;
-        inherit (lenovo.sam.fleet) lanCidr;
-        firewall = lib.mapAttrs' (
-          _: h:
-          let
-            fw = h.config.networking.firewall;
-          in
-          lib.nameValuePair h.config.networking.hostName {
-            inherit (fw) allowedTCPPorts allowedUDPPorts extraCommands;
-          }
-        ) hosts;
-        addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
-        sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
-        ntfyEndpoint = { inherit (lenovo.sam.fleet.ntfy) host port proto; };
-        insideNames = lib.concatMap (j: map (c: c.labels.name) j.static_configs) (
-          lib.filter (j: j.job_name == "inside-names")
-            (builtins.fromJSON (builtins.unsafeDiscardStringContext blackPi.services.prometheus.configText))
-            .scrape_configs
-        );
-      };
   };
 in
 {

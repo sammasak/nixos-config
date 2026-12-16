@@ -332,6 +332,70 @@ let
       };
       msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
     };
+    daily-deploy =
+      let
+        unit = c: {
+          enable = c.homelab.dailyDeploy.enable or null;
+          service =
+            if c.systemd.user.services ? daily-deploy then
+              let
+                u = c.systemd.user.services.daily-deploy;
+              in
+              {
+                inherit (u.serviceConfig) ExecStart Type TimeoutStartSec;
+                inherit (u) unitConfig;
+                config = u.environment.DAILY_DEPLOY_CONFIG;
+              }
+            else
+              null;
+          timer =
+            if c.systemd.user.timers ? daily-deploy then
+              { inherit (c.systemd.user.timers.daily-deploy) timerConfig wantedBy unitConfig; }
+            else
+              null;
+        };
+      in
+      {
+        lenovo = unit lenovo;
+        off = unit (extend "lenovo" [ { homelab.dailyDeploy.enable = false; } ]);
+        acer-swift = unit acer;
+        msi-ms7758 = unit msi;
+        failingLenovo = failing lenovo;
+      };
+
+    inside-names =
+      let
+        blackPi = hosts.black-pi.config;
+        inherit (lenovo.sam.fleet) listeners;
+      in
+      {
+        listeners = lib.mapAttrs (_: l: {
+          inherit (l)
+            host
+            port
+            proto
+            from
+            ;
+        }) listeners;
+        inherit (lenovo.sam.fleet) lanCidr;
+        firewall = lib.mapAttrs' (
+          _: h:
+          let
+            fw = h.config.networking.firewall;
+          in
+          lib.nameValuePair h.config.networking.hostName {
+            inherit (fw) allowedTCPPorts allowedUDPPorts extraCommands;
+          }
+        ) hosts;
+        addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
+        sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
+        ntfyEndpoint = { inherit (lenovo.sam.fleet.ntfy) host port proto; };
+        insideNames = lib.concatMap (j: map (c: c.labels.name) j.static_configs) (
+          lib.filter (j: j.job_name == "inside-names")
+            (builtins.fromJSON (builtins.unsafeDiscardStringContext blackPi.services.prometheus.configText))
+            .scrape_configs
+        );
+      };
   };
 in
 {
@@ -357,6 +421,12 @@ in
         journal-collector = run "journal-collector" [ ] sections.journal-collector;
         power-schedule = run "power-schedule" [ pkgs.systemd ] sections.power-schedule;
         tailscale-gro = run "tailscale-gro" [ ] sections.tailscale-gro;
+        daily-deploy = run "daily-deploy" [
+          pkgs.git
+          pkgs.bash
+          pkgs.coreutils
+        ] sections.daily-deploy;
+        inside-names = run "inside-names" [ ] sections.inside-names;
         worker-permissions =
           pkgs.runCommand "worker-permissions"
             {
