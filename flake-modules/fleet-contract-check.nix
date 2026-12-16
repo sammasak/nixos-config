@@ -17,6 +17,7 @@ let
   addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
   egressOnVeths = map (p: p.port) (lib.filter (p: p.interface == "ve-+" && p.proto == "tcp") public);
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  firewallLib = import ../lib/firewall.nix lib;
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
   expect = name: ok: lib.assertMsg ok "fleet-contract: ${name}";
   search = re: s: builtins.match ".*(${re}).*" s != null;
@@ -219,6 +220,54 @@ let
     );
     true;
 
+  insideNames =
+    h: fw:
+    let
+      c = hosts.${h}.config;
+      fleet = c.sam.fleet;
+      me = c.networking.hostName;
+      prober = fleet.listeners.prometheus.host;
+      sources = [
+        fleet.hosts.${prober}.address
+      ]
+      ++ fleet.hosts.${prober}.extraAddresses
+      ++ [ fleet.lanCidr ];
+      accepts =
+        e: l:
+        let
+          m = builtins.match rule (lib.trim l);
+        in
+        m != null
+        && lib.elem (lib.elemAt m 0) sources
+        && lib.elemAt m 1 == "tcp"
+        && lib.elemAt m 2 == toString e.port;
+      admits =
+        e:
+        me == prober
+        || lib.elem e.port fw.allowedTCPPorts
+        || lib.any (accepts e) (lib.splitString "\n" fw.extraCommands);
+      mine = lib.filterAttrs (_: e: e.host == me) (fleet.listeners // { inherit (fleet) ntfy; });
+      candidates = lib.filterAttrs (_: e: e.proto == "tcp" && !fleet.hosts.${me}.sleeps) mine;
+    in
+    {
+      probed = lib.attrNames (
+        lib.filterAttrs (_: e: e.host == me) (firewallLib.insideNames fleet prober)
+      );
+      admitted = lib.attrNames (lib.filterAttrs (_: admits) candidates);
+      candidates = lib.attrNames candidates;
+      ntfyHere = fleet.ntfy.host == me;
+    };
+  insideWrong =
+    h: fw:
+    let
+      n = insideNames h fw;
+    in
+    lib.optional (n.probed != n.admitted)
+      "black-pi's inside-names job probes ${builtins.toJSON n.probed} on ${h}, whose firewall admits ${builtins.toJSON n.admitted}"
+    ++ lib.optional (
+      n.ntfyHere && !lib.elem "ntfy" n.probed
+    ) "black-pi's inside-names job does not probe ntfy on ${h}";
+
   perHost =
     h:
     let
@@ -241,6 +290,9 @@ let
     assert expect "${h} fails its assertions: ${toString (failing c)}" (failing c == [ ]);
     assert expect "${h}'s firewall: ${lib.concatStringsSep "; " wrong}" (wrong == [ ]);
     assert expect "${h} binds off its listeners' ports: ${builtins.toJSON off}" (off == { });
+    assert expect "${h}: ${lib.concatStringsSep "; " (insideWrong h c.networking.firewall)}" (
+      insideWrong h c.networking.firewall == [ ]
+    );
     assert expect
       "${h} has switched off a service the bound-port check reads (${builtins.toJSON serving})"
       (lib.all lib.id serving && lib.length (lib.attrNames (boundOn h c)) >= lib.length serving);
@@ -434,6 +486,53 @@ let
               ]
             )
           );
+    };
+    table-without-asus = {
+      what = "flake-modules/hosts.nix without asus-b460m, read by lenovo's machines assertion";
+      found =
+        let
+          table = import ../flake-modules/hosts.nix;
+          without = table // {
+            configurations = table.configurations // {
+              nixos = removeAttrs table.configurations.nixos [ "asus-b460m" ];
+            };
+          };
+        in
+        table.configurations.nixos ? asus-b460m
+        && caught [ "sam.herdr.machines targets acer-swift msi-ms7758 asus-b460m, not the runtime hosts" ] (
+          failing
+            (hosts.lenovo.extendModules { modules = [ { _module.args.hostsTable = without; } ]; }).config
+        );
+    };
+    inside-admitted-unprobed = {
+      what = "acer's firewall admitting gateway-api, which black-pi does not probe";
+      found =
+        let
+          fw = acer.networking.firewall;
+        in
+        !lib.elem "gateway-api" (insideNames "acer-swift" fw).probed
+        &&
+          insideWrong "acer-swift" (
+            fw // { allowedTCPPorts = fw.allowedTCPPorts ++ [ listeners.gateway-api.port ]; }
+          ) != [ ];
+    };
+    inside-admission-dropped = {
+      what = "acer's firewall without its accept rules for node-exporter, which black-pi probes";
+      found =
+        let
+          fw = acer.networking.firewall;
+          port = "--dport ${toString listeners.node-exporter-acer-swift.port} ";
+        in
+        lib.elem "node-exporter-acer-swift" (insideNames "acer-swift" fw).probed
+        &&
+          insideWrong "acer-swift" (
+            fw
+            // {
+              extraCommands = lib.concatStringsSep "\n" (
+                lib.filter (l: !lib.hasInfix port l) (lib.splitString "\n" fw.extraCommands)
+              );
+            }
+          ) != [ ];
     };
     exporter-off-fleet = {
       what = "node-exporter on off-fleet, which is not a fleet host";

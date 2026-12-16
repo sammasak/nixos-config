@@ -181,8 +181,9 @@ let
   headless = a: i: lib.elem a i.headlessAgents;
   runtimeHosts = lib.sort lib.lessThan (
     lib.mapAttrsToList (name: h: h.hostDir or name) (
-      lib.filterAttrs (_: h: lib.elem "runtime-host" h.roles)
-        (import ../../flake-modules/hosts.nix).configurations.nixos
+      lib.filterAttrs (
+        _: h: lib.elem "runtime-host" h.roles
+      ) config._module.args.hostsTable.configurations.nixos
     )
   );
   sameHosts = names: lib.sort lib.lessThan names == runtimeHosts;
@@ -378,6 +379,7 @@ in
   };
 
   config = {
+    _module.args.hostsTable = lib.mkDefault (import ../../flake-modules/hosts.nix);
     services.devEnvironments = {
       inherit user;
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;

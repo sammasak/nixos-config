@@ -211,7 +211,6 @@
   "scripts/test-deferred-checks.py": 6,
   "scripts/test-deploy-recipes.py": 9,
   "scripts/test-exec-pool-push-filter.py": 2,
-  "scripts/test-fleet-contract.py": 10,
   "scripts/test-gate-steps.py": 38,
   "scripts/test-grafana-dashboard-removal.sh": 5,
   "scripts/test-journal-collector.py": 4,
