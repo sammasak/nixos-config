@@ -214,7 +214,7 @@ in
               cp -r ${self} repo
               chmod -R u+w repo
               patchShebangs --build repo/scripts >/dev/null
-              cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath" && cd ..
+              (cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath")
               touch $out
             '';
       };
