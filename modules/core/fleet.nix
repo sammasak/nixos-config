@@ -157,8 +157,7 @@ let
 in
 {
   options.sam.fleet = mkOption {
-    readOnly = true;
-    description = "Fleet-wide LAN facts, set in modules/core/fleet.nix only.";
+    description = "Fleet-wide LAN facts, set in modules/core/fleet.nix; a seed adds a host to `hosts` (scripts/fixtures/seventh-host/fleet.nix).";
     type = types.submodule (fleet: {
       options = {
         hosts = mkOption {
