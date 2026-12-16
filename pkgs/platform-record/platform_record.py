@@ -9,10 +9,11 @@ Usage: platform-record KIND key=value...    record one line
 An unknown kind, an unknown field or a token that is not key=value exits 2 when PLATFORM_RECORD_STRICT=1 (tests and
 gates). Otherwise it is reported on stderr and counted: the record is kept for a bad field or an unreadable schema and
 dropped for an unknown kind, and the caller still exits 0, since a record is evidence and never breaks a deploy. A
-journal write that fails is reported and counted, and exits 1 under PLATFORM_RECORD_REQUIRE_JOURNAL=1 (deploy-due, whose
-record marks a host current); the journal is the buffer while Loki is away. Labels are job, kind
-and this host only (modules/homelab/journal-collector.nix); callers put no path or secret in a value. The line is the
-arguments joined by one space, as given (scripts/test-platform-records.py)."""
+journal write that fails, or a spool that cannot be written (then the journal is not tried), is reported and exits 1
+under PLATFORM_RECORD_REQUIRE_JOURNAL=1 (deploy-due, whose record marks a host current); the journal is the buffer
+while Loki is away. Labels are job, kind and this host only (modules/homelab/journal-collector.nix); callers put no
+path or secret in a value. The line is the arguments joined by one space, as given
+(scripts/test-platform-records.py)."""
 
 import contextlib
 import fcntl
@@ -154,6 +155,7 @@ def main(argv: list[str]) -> int:
                 return int(os.environ.get("PLATFORM_RECORD_REQUIRE_JOURNAL") == "1")
     except OSError as e:
         warn(f"the {kind} record could not be kept ({e})")
+        return int(os.environ.get("PLATFORM_RECORD_REQUIRE_JOURNAL") == "1")
     return 0
 
 

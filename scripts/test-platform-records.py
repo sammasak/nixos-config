@@ -247,6 +247,8 @@ with tempfile.TemporaryDirectory() as tmp:
         check(rc == want and "the journal did not take the gate record" in err and text(spool).endswith("gate result=fail\n"),
               f"{why}: the caller exits {want} and the spool keeps the record ({rc}, {err.strip()})")
     check(status(spool, bins)["counts"].get("journal_failed") == 3, f"each failed journal write is counted ({status(spool, bins)})")
+    check([record(pathlib.Path("/proc/nope/spool"), bins, "deploy", "node=x", **e)[0] for e in ({}, {"PLATFORM_RECORD_REQUIRE_JOURNAL": "1"})]
+          == [0, 1], "a spool that cannot be written exits 0, and 1 under PLATFORM_RECORD_REQUIRE_JOURNAL=1 (the record is in neither)")
 
 stubs.cleanup()
 report = {"metrics": {
