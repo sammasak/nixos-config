@@ -50,13 +50,7 @@ Desktop mode is niri + SDDM + Waybar/Rofi/theming + GUI apps; headless mode
 is simply its absence. **Each host has exactly one mode**, chosen by whether it
 imports `modules/specialisations/desktop.nix` in its default boot:
 
-| Host | Mode | Specialisations |
-|------|------|-----------------|
-| `lenovo-21CB001PMX` | **desktop** (daily-driver laptop, also the DNS, ntfy and deploy host) | none |
-| `acer-swift` | **headless** (the always-on service host: Caddy edge, Authentik, llm-gateway) | `desktop` (Niri GUI) |
-| `msi-ms7758` | **headless** (intermittent worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam; no inference, no Sunshine or inbound ports, no evening power-off) |
-| `asus-b460m` | **headless** (worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam, Sunshine; no inference, no evening power-off) |
-| `black-pi` | **headless** (aarch64 observability host, Raspberry Pi 4 on SD card, built on msi through lenovo's nix-daemon) | none |
+Which hosts import it, and their specialisations: each host's configuration, found from its `flake-modules/hosts.nix` entry.
 
 `modules/specialisations/desktop.nix` imports `modules/desktop/common`
 (compositor-agnostic bar, launcher, lock/idle, notifications, GTK) and

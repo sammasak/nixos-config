@@ -7,13 +7,7 @@ flake-parts and pushed with deploy-rs from the daily-driver laptop.
 
 ## Hosts
 
-| Host (flake attribute) | Hardware | Role |
-|------------------------|----------|------|
-| `lenovo-21CB001PMX` (`lenovo`) | Laptop | Daily driver with desktop; DNS, ntfy and Tailscale; deploys every other host |
-| `acer-swift` | Laptop run headless | Always-on service host (Caddy edge, Authentik, llm-gateway); `desktop` boot entry adds the Niri GUI |
-| `msi-ms7758` | Tower, dual-boots Windows (GRUB) | Intermittent worker host, woken via Wake-on-LAN in its work-hours window |
-| `asus-b460m` | Tower, dual-boots Windows (GRUB) | Worker host, offline while booted into Windows |
-| `black-pi` | Raspberry Pi 4, aarch64 | Observability host (Prometheus, Grafana, Loki); its closure is built on msi through lenovo's nix-daemon |
+The hosts are the entries of `flake-modules/hosts.nix`, each one's configuration in the `hosts/` directory its entry names.
 
 ## Layout
 

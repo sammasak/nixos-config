@@ -119,7 +119,7 @@ woke msi and asus at 07:09, outside their window.
 
 ### The Pis
 
-CLAUDE.md's deploy block has one line per host; the Pis need more.
+The Pis need more than the other hosts.
 
 - black-pi: `deploy.remoteBuild = false` (#1514 step 18): deploy-rs builds on lenovo, whose nix-daemon sends the
   aarch64 build to msi (`sam.fleet.builder`, binfmt) over ssh-ng, only inside msi's window
