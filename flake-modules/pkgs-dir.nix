@@ -1,5 +1,5 @@
 # Each pkgs/<dir> as the derivation the fleet builds from it, keyed by the dir's name. legacyPackages: neither `nix flake check` nor `nix flake show`
-# walks it, so no gate evaluates these entries on their own (#1514 step 21a adds that check).
+# walks it: checks.x86_64-linux.pkgs-dir-<system> evaluates each entry's drvPath (flake-modules/flake-shape-checks.nix).
 { lib, ... }:
 {
   perSystem =
