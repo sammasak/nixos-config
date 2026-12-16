@@ -2,7 +2,7 @@
 """The fleet's ports and listener addresses held to their definitions in the source tree (flake-modules/fleet-contract-check.nix
 runs it as checks.x86_64-linux.fleet-contract-source): no file but modules/core/fleet.nix (and the rule unit tests'
 series labels) names the ntfy or Loki port, no file names a listener by its evaluated address:port instead of its inside
-name, the two Nix-less defaults (platform-record, scorecard) are the evaluated urls, only network.nix renders firewall
+name, the two Nix-less defaults (deferred-checks, scorecard) are the evaluated urls, only network.nix renders firewall
 rules, and deferred-checks.py's text parse of fleet.nix names the evaluated hosts. Seeded cases must be caught.
 Run: test-fleet-source.py SOURCE_TREE FACTS_JSON"""
 import importlib.util
@@ -17,12 +17,12 @@ SERIES_LABELS = "modules/homelab/monitoring/rules/tests/"
 PAIR_ALLOWED = (
     "docs/records/",
     SERIES_LABELS,
-    "pkgs/platform-record/platform_record.py",
+    "scripts/deferred-checks.py",
     "pkgs/scorecard/scorecard.py",
 )
 LITERAL = re.compile(r"(?<![0-9.])([0-9]{1,3}(?:[.][0-9]{1,3}){3}:[0-9]+)(?![0-9])")
 ALLOWED = {
-    ("pkgs/platform-record/platform_record.py", "loki", 'LOKI_DEFAULT = "http://'),
+    ("scripts/deferred-checks.py", "loki", 'LOKI_DEFAULT = "http://'),
     ("pkgs/scorecard/scorecard.py", "loki", 'DEFAULT_LOKI = "http://'),
 }
 failures: list[str] = []
@@ -80,9 +80,9 @@ for path, name, marker in ALLOWED:
     lines = [ln for ln in dict(files).get(path, "").splitlines() if re.search(rf"(?<![0-9]){ports[name]}(?![0-9])", ln)]
     check(len(lines) == 1 and marker in lines[0], f"allowlisted {path} names the {name} port on its one marked line only")
 seeded = literals(files + [("modules/homelab/x.nix", f'  listen = ":{ports["ntfy"]}";'),
-                           ("pkgs/platform-record/platform_record.py", f'READY = "http://loki:{ports["loki"]}/ready"'),
+                           ("scripts/deferred-checks.py", f'READY = "http://loki:{ports["loki"]}/ready"'),
                            (SERIES_LABELS + "x.yaml", f'instance="loki.fleet.sammasak.dev:{ports["loki"]}"')])
-check([(p, k) for p, _, k, _ in seeded] == [("modules/homelab/x.nix", "ntfy"), ("pkgs/platform-record/platform_record.py", "loki")],
+check([(p, k) for p, _, k, _ in seeded] == [("modules/homelab/x.nix", "ntfy"), ("scripts/deferred-checks.py", "loki")],
       f"seeded: a module naming the ntfy port and a second Loki literal in the allowlisted script are found, a rule "
       f"test's series label is not ({seeded})")
 
@@ -98,8 +98,8 @@ seeded_pairs = pair_literals([("docs/x.md", f"curl http://{lit}/ready"), ("docs/
 check([(p, x) for p, _, x, _ in seeded_pairs] == [("docs/x.md", lit)],
       f"seeded: a runbook naming {lit} is found, a dated record is not ({seeded_pairs})")
 
-helper = dict(files)["pkgs/platform-record/platform_record.py"]
-check(f'LOKI_DEFAULT = "{FACTS["lokiUrl"]}"' in helper, f"platform-record's default Loki is {FACTS['lokiUrl']}")
+helper = dict(files)["scripts/deferred-checks.py"]
+check(f'LOKI_DEFAULT = "{FACTS["lokiUrl"]}"' in helper, f"deferred-checks' default Loki is {FACTS['lokiUrl']}")
 scorecard = dict(files)["pkgs/scorecard/scorecard.py"]
 check(f'DEFAULT_LOKI = "{FACTS["lokiUrl"]}"' in scorecard and f'DEFAULT_PROMETHEUS = "{FACTS["prometheus"]}"' in scorecard,
       f"the scorecard's defaults are {FACTS['lokiUrl']} and {FACTS['prometheus']}")

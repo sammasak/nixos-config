@@ -21,6 +21,43 @@ from gate_probe import check, finish
 
 
 P = json.loads(pathlib.Path(sys.argv[1]).read_text())
+awake = "modules/core/fleet.nix: asus-b460m has a power window, so it is off by plan: set sleeps = true on its entry."
+sleeper = ("sam.powerSchedule.waker runs only on an always-on host; msi-ms7758 sleeps (modules/core/fleet.nix), "
+           "so it would miss the wakes.")
+nowol = ("asus-b460m has a power window on eno1 (modules/core/fleet.nix), so it needs "
+         "networking.interfaces.eno1.wakeOnLan.enable (WakeOnLan=magic in its 40-eno1.link, which udev applies), or no "
+         "wake reaches it.")
+both = "modules/core/fleet.nix: msi-ms7758 has both a power window and a quiet night; a host is either off or throttled through the night."
+pi = ("modules/core/fleet.nix: black-pi is an ARM board, fanless, with no Wake-on-LAN NIC or intel_pstate: it declares "
+      "neither a power window nor a quiet night.")
+pstate = "acer-swift is quiet through the night with driver intel_pstate (modules/core/fleet.nix), so it must be an x86_64 Intel host"
+KNOWN = {"asIs", "acrossMidnight", "noDays", "everyDay", "seconds", "awake", "sleepingWaker", "noWol",
+         "quietWithWindow", "quietPi", "quietNoPstate"}
+
+S = P["seeded"]
+check(set(S) == set(P["seedNames"]) <= KNOWN, f"this part evaluates exactly its seeds {sorted(S)}")
+if "asIs" in S:
+    check(S["asIs"], "msi's window as it is renders its slots")
+for seed, what in [("acrossMidnight", "a window across midnight"), ("noDays", "a wake without its days"),
+                   ("everyDay", "a wake whose days are not weekdays"), ("seconds", "an off with seconds")]:
+    if seed in S:
+        check(not S[seed], f"seeded: {what} fails at evaluation")
+for seed, message, what in [("awake", awake, "a power window on a host not marked sleeps"),
+                            ("sleepingWaker", sleeper, "the waker on msi, a sleeping host"),
+                            ("noWol", nowol, "asus without eno1's Wake-on-LAN"),
+                            ("quietWithWindow", both, "msi both windowed and quiet"),
+                            ("quietPi", pi, "a quiet black-pi")]:
+    if seed in S:
+        check(message in S[seed], f"seeded: {what} fails ({S[seed]})")
+if "quietNoPstate" in S:
+    check(any(m.startswith(pstate) for m in S["quietNoPstate"]),
+          f"seeded: acer with intel_pstate=disable fails ({S['quietNoPstate']})")
+if "units" not in P:
+    finish()
+
+check(set(P["allSeeds"]) == KNOWN and sorted(sum(P["chunks"], [])) == sorted(P["allSeeds"]),
+      f"the seeds the checks evaluate are exactly the ones this test reads, each in exactly one seed check "
+      f"({sorted(set(P['allSeeds']) ^ KNOWN)}, chunks {P['chunks']})")
 units, fleet, F = P["units"], P["fleet"], P["failing"]
 windowed = {n: h["power"] for n, h in fleet.items() if h["power"]}
 check(set(windowed) == {"msi-ms7758", "asus-b460m"}, f"msi-ms7758 and asus-b460m have a power window ({sorted(windowed)})")
@@ -80,7 +117,7 @@ for name, window in windowed.items():
     check(next_occurrences(window["wake"]) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)],
           f"{name} still has no automatic weekend wake")
 
-slots, seeds = P["storeSlots"], P["storeSlotSeeds"]
+slots = P["storeSlots"]
 for name, window in windowed.items():
     wake, off = (window[edge].split()[-1] + ":00" for edge in ("wake", "off"))
     runs = {}
@@ -98,11 +135,6 @@ for name, window in windowed.items():
 for name in set(slots) - set(windowed):
     check(slots[name]["optimise"] == ["weekly"] and slots[name]["gc"] in (["monthly"], ["weekly"]),
           f"{name} keeps the fleet's calendars ({slots[name]})")
-check(seeds["asIs"], "msi's window as it is renders its slots")
-check(not seeds["acrossMidnight"], "seeded: a window across midnight fails at evaluation")
-check(not seeds["noDays"], "seeded: a wake without its days fails at evaluation")
-check(not seeds["everyDay"], "seeded: a wake whose days are not weekdays fails at evaluation")
-check(not seeds["seconds"], "seeded: an off with seconds fails at evaluation")
 
 
 # Wake-on-LAN armed by each window host on its fleet interface by upstream's wakeOnLan (.link); no wol unit anywhere
@@ -130,17 +162,8 @@ for host, hooks in P["shutdownHooks"].items():
         check("asus-xhci-unbind" not in hooks, f"{host} has no xHCI unbind hook ({sorted(hooks)})")
 
 # assertions: clean on the real hosts, each seeded break fails with its message
-awake = "modules/core/fleet.nix: asus-b460m has a power window, so it is off by plan: set sleeps = true on its entry."
-sleeper = ("sam.powerSchedule.waker runs only on an always-on host; msi-ms7758 sleeps (modules/core/fleet.nix), "
-           "so it would miss the wakes.")
-nowol = ("asus-b460m has a power window on eno1 (modules/core/fleet.nix), so it needs "
-         "networking.interfaces.eno1.wakeOnLan.enable (WakeOnLan=magic in its 40-eno1.link, which udev applies), or no "
-         "wake reaches it.")
 power = [m for h in ("lenovo", "msi", "asus") for m in F[h] if "power" in m or "powerSchedule" in m]
 check(power == [], f"lenovo, msi and asus fail no power-window assertion ({power})")
-check(awake in F["awake"], f"seeded: a power window on a host not marked sleeps fails ({F['awake']})")
-check(sleeper in F["sleepingWaker"], f"seeded: the waker on msi, a sleeping host, fails ({F['sleepingWaker']})")
-check(nowol in F["noWol"], f"seeded: asus without eno1's Wake-on-LAN fails ({F['noWol']})")
 
 # the night: one fact, two behaviours
 night = P["night"]
@@ -165,14 +188,7 @@ for host, us in units.items():
               f"{host} sets its CPU from the clock at boot and at both edges of the night, to {pct} % ({mine})")
     else:
         check(mine == [], f"{host} has no night-quiet unit ({mine})")
-both = "modules/core/fleet.nix: msi-ms7758 has both a power window and a quiet night; a host is either off or throttled through the night."
-pi = ("modules/core/fleet.nix: black-pi is an ARM board, fanless, with no Wake-on-LAN NIC or intel_pstate: it declares "
-      "neither a power window nor a quiet night.")
-pstate = "acer-swift is quiet through the night with driver intel_pstate (modules/core/fleet.nix), so it must be an x86_64 Intel host"
 quietfails = [m for h in ("lenovo", "msi", "asus") for m in F[h] if "quiet" in m]
 check(quietfails == [], f"lenovo, msi and asus fail no quiet-night assertion ({quietfails})")
-check(both in F["quietWithWindow"], f"seeded: msi both windowed and quiet fails ({F['quietWithWindow']})")
-check(pi in F["quietPi"], f"seeded: a quiet black-pi fails ({F['quietPi']})")
-check(any(m.startswith(pstate) for m in F["quietNoPstate"]), f"seeded: acer with intel_pstate=disable fails ({F['quietNoPstate']})")
 
 finish()

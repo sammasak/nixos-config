@@ -37,10 +37,6 @@ let
           skipDangerousModePermissionPrompt = true;
         }
       );
-    }
-    // lib.optionalAttrs osConfig.sam.herdr.worker.enable {
-      # skills#28: a worker host's Herdr panes start claude in bypassPermissions, a restored one included
-      HERDR_CLAUDE_WORKER_HOST = "1";
     };
     text = builtins.readFile ./agent-launcher.sh;
   };
@@ -72,12 +68,6 @@ in
     '';
     codex = ''
       command ${herdrAgentLauncher}/bin/herdr-agent-launcher codex $argv
-    '';
-  }
-  // lib.optionalAttrs osConfig.sam.herdr.worker.enable {
-    # The worker start by hand, through the same launcher; outside a Herdr pane plain `claude` still asks.
-    claude-worker = ''
-      command ${herdrAgentLauncher}/bin/herdr-agent-launcher claude --dangerously-skip-permissions $argv
     '';
   };
 

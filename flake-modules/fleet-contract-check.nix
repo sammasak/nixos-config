@@ -320,6 +320,7 @@ let
     modules:
     (inputs.nixpkgs.lib.nixosSystem {
       modules = [
+        inputs.sops-nix.nixosModules.sops
         ../modules/core/fleet.nix
         ../modules/core/memory-budget.nix
         {

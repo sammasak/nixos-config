@@ -11,7 +11,7 @@ Read at main `5955a92f`, 30 Nov 2026 14:10 CET. "30 days" means `git log --since
 
 | Class | What it is | Where it lives |
 |:-:|---|---|
-| 1 | Configuration: hosts, roles, modules, option values, overlays, patches and recipes for upstream packages, data the fleet reads (`metrics/records.json`, `pkgs/llm-bench/thresholds.json`) | Stays where it is |
+| 1 | Configuration: hosts, roles, modules, option values, overlays, patches and recipes for upstream packages, data the fleet reads (`records.json`, `pkgs/llm-bench/thresholds.json`) | Stays where it is |
 | 2 | A check or test of this repo's own configuration: the gate's scripts, lints, probes, flake checks, VM tests and their fixtures | Stays, under one tests/checks tree |
 | 3 | Host glue under about 150 lines with no consumer outside this repo, such as a textfile writer, a backup wrapper or a unit's script | Stays, as a package next to the module that runs it |
 | 4 | A tool or app: it has its own tests, its own release cadence or a possible second consumer | Moves to its own repository and comes back as a flake input |
@@ -31,7 +31,7 @@ Apply these in order. The first one that matches decides the class.
 A unit is one directory or set of scripts with a common purpose, together with its test file. The size limit in rule 2
 counts the program only, not its test. "About" 150 lets a program up to roughly 170 lines stay in class 3 when it
 has no second consumer and is wired to this fleet's units; rule 3 then does not apply to it. The data a tool reads
-from this fleet stays in class 1 when the tool moves. Examples are the record kinds in `metrics/records.json`, the
+from this fleet stays in class 1 when the tool moves. Examples are the record kinds in the journal collector's `platformKinds`, the
 scorecard targets in `metrics/targets.json`, and the model list and recording rules in `pkgs/llm-bench/models.nix` and
 `pkgs/llm-bench/rules.nix`.
 
@@ -79,8 +79,8 @@ test.
 | 8 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/` | `modules/workers/default.nix`, `flake-modules/exec-pool-push-filter-check.nix` | 1288 | 5 | 5 | agent-runtime (new) |
 | 9 | llm-bench program | `pkgs/llm-bench/llm_bench.py`, `pkgs/llm-bench/fixtures/` | `flake-modules/llm-bench.nix`, `modules/homelab/monitoring/gpu-exporter.nix`, `modules/homelab/monitoring/prometheus.nix` | 1322 | 8 | 5 | llm-bench (new) |
 | 10 | scheduled-gate | deleted by #1514 step 19, slice 5: acer's flake-check.timer replaced it | none | 0 | 9 | 7 | none |
-| 11 | guest-records | `scripts/guest-records.py` | none | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
-| 12 | platform-record | `pkgs/platform-record/` | `modules/workers/core.nix`, `execution-pool.nix`, `coordinator-wakeup.nix`, `modules/homelab/loki.nix`, `devenv.nix`, `metrics/records.json` | 543 | 13 | 11 | agent-runtime (new) |
+| 11 | guest-records | `guest-records.py` | none | 798 | 8 | 8 | agent-runtime (new), with platform-record, whose spool it reads |
+| 12 | platform-record | `pkgs/platform-record/` | `modules/workers/core.nix`, `execution-pool.nix`, `coordinator-wakeup.nix`, `modules/homelab/loki.nix`, `devenv.nix`, `records.json` | 543 | 13 | 11 | agent-runtime (new) |
 | 13 | shipping-metrics | `scripts/shipping-metrics.py` | `modules/homelab/shipping-metrics.nix`, `flake-modules/shipping-check.nix` | 1347 | 21 | 16 | platform-metrics (new) |
 | 14 | exec-pool | `pkgs/exec-pool/` | `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `execution-pool.nix`, `exec-pool.nix`, `exec-pool-ssh.nix` | 21333 | 76 | 32 | agent-runtime (new) |
 
@@ -183,8 +183,8 @@ reads the scheduled gate's lock. Figures are over 31 Oct to 30 Nov, from issue #
 | exec-pool | `pkgs/exec-pool/` (74 files: the crate, `tests/*.rs`, 49 migrations), `exec-pool.nix`, `execution-pool-vm.nix`; as its module, `exec-pool.nix`, `exec-pool-runner.nix`, `exec-pool-legacy-sessions.nix`, `exec-pool-options.nix`, `exec-pool-ssh.nix` and the lane wrappers in `execution-pool.nix` | the `homelab.execPool.*` options in `exec-pool-options.nix` (17 top-level, 24 with the 3 nested under `slot` and the 4 under `light`), names kept | `exec-pool-db-check.nix` (acer's Postgres, firewall and sops wiring), `exec-pool.yaml` and its test, each host's option values | 21333 | 76 | 32 |
 | exec-pool-push-filter | `pkgs/exec-pool-push-filter/`, `scripts/test-exec-pool-push-filter.py`, `flake-modules/exec-pool-push-filter-check.nix`, the `exec-pool-push-filter` unit now in `modules/workers/default.nix` | the socket and metrics paths | the Caddy egress matchers in `modules/workers/default.nix` | 1288 | 5 | 5 |
 | scheduled-gate | deleted by #1514 step 19, slice 5 (`modules/homelab/flake-check.nix` gates main on acer) | none | none | 0 | 9 | 7 |
-| platform-record | `pkgs/platform-record/`, the writer half of `scripts/test-platform-records.py`, `scripts/fixtures/platform-record-parity.json` | none: a package its callers run | `metrics/records.json` and the schema half of the test (dashboard kinds against callers); `pool_merge_check.py` and `deferred-checks.py`, which run or read `platform_record.py` by path and take it from the input | 543 | 13 | 11 |
-| guest-records | `scripts/guest-records.py` (no unit runs it now) | none | none | 798 | 8 | 8 |
+| platform-record | `pkgs/platform-record/`, the writer half of `scripts/test-platform-records.py`, `platform-record-parity.json` | none: a package its callers run | `records.json` and the schema half of the test (dashboard kinds against callers); `pool_merge_check.py` and `deferred-checks.py`, which run or read `platform_record.py` by path and take it from the input | 543 | 13 | 11 |
+| guest-records | `guest-records.py` (deleted in #1514 step 22) | none | none | 798 | 8 | 8 |
 
 Family totals: 24456 lines. 107 PRs touched at least one of the five (the per-unit sum, 111, counts a PR once per
 unit), and 72 of them also touched a consumer of any of the five (70 without `devenv.nix`). Counted with

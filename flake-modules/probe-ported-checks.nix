@@ -219,34 +219,36 @@ let
         msiPower = lenovo.sam.fleet.hosts.msi-ms7758.power;
       in
       {
-        units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
-        links = lib.mapAttrs (
-          _: h:
-          lib.mapAttrs' (n: e: lib.nameValuePair (lib.removePrefix "systemd/network/" n) (toString e.source))
-            (
-              lib.filterAttrs (
-                n: _: lib.hasPrefix "systemd/network/" n && lib.hasSuffix ".link" n
-              ) h.config.environment.etc
-            )
-        ) hosts;
-        storeSlots = lib.mapAttrs (_: h: {
-          gc = h.config.nix.gc.dates;
-          optimise = h.config.nix.optimise.dates;
-        }) hosts;
-        storeSlotSeeds = {
+        hosts = {
+          units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
+          links = lib.mapAttrs (
+            _: h:
+            lib.mapAttrs' (n: e: lib.nameValuePair (lib.removePrefix "systemd/network/" n) (toString e.source))
+              (
+                lib.filterAttrs (
+                  n: _: lib.hasPrefix "systemd/network/" n && lib.hasSuffix ".link" n
+                ) h.config.environment.etc
+              )
+          ) hosts;
+          storeSlots = lib.mapAttrs (_: h: {
+            gc = h.config.nix.gc.dates;
+            optimise = h.config.nix.optimise.dates;
+          }) hosts;
+          shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;
+          fleet = lib.mapAttrs (_: h: { inherit (h) sleeps power quiet; }) lenovo.sam.fleet.hosts;
+          inherit (lenovo.sam.fleet) night;
+          failing = {
+            lenovo = failing lenovo;
+            msi = failing msi;
+            asus = failing hosts.asus-b460m.config;
+          };
+        };
+        seeded = {
           asIs = storeSlotsWith msiPower;
           acrossMidnight = storeSlotsWith (msiPower // { off = "Mon-Fri 07:00"; });
           noDays = storeSlotsWith (msiPower // { wake = "08:30"; });
           everyDay = storeSlotsWith (msiPower // { wake = "*-*-* 08:30"; });
           seconds = storeSlotsWith (msiPower // { off = "Mon-Fri 21:00:00"; });
-        };
-        shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;
-        fleet = lib.mapAttrs (_: h: { inherit (h) sleeps power quiet; }) lenovo.sam.fleet.hosts;
-        inherit (lenovo.sam.fleet) night;
-        failing = {
-          lenovo = failing lenovo;
-          msi = failing msi;
-          asus = failing hosts.asus-b460m.config;
           sleepingWaker = failing (extend "msi-ms7758" [ { sam.powerSchedule.waker.enable = true; } ]);
           noWol = failing (
             extend "asus-b460m" [
@@ -581,6 +583,10 @@ let
   };
   roleSeeds = builtins.attrNames sections.power-roles.seeded;
   roleChunks = lib.genList (i: lib.sublist (i * 4) 4 roleSeeds) ((builtins.length roleSeeds + 3) / 4);
+  scheduleSeeds = builtins.attrNames sections.power-schedule.seeded;
+  scheduleChunks = lib.genList (i: lib.sublist (i * 4) 4 scheduleSeeds) (
+    (builtins.length scheduleSeeds + 3) / 4
+  );
 in
 {
   perSystem =
@@ -605,7 +611,15 @@ in
         {
           caddy-edge = run "caddy-edge" [ pkgs.openssl ] sections.caddy-edge;
           journal-collector = run "journal-collector" [ ] sections.journal-collector;
-          power-schedule = run "power-schedule" [ pkgs.systemd ] sections.power-schedule;
+          power-schedule-hosts = runAs "power-schedule-hosts" "power-schedule" [ pkgs.systemd ] (
+            sections.power-schedule.hosts
+            // {
+              allSeeds = scheduleSeeds;
+              chunks = scheduleChunks;
+              seeded = { };
+              seedNames = [ ];
+            }
+          );
           tailscale-gro = run "tailscale-gro" [ ] sections.tailscale-gro;
           daily-deploy = run "daily-deploy" [
             pkgs.git
@@ -671,6 +685,17 @@ in
               }
             )
           ) roleChunks
+        )
+        // lib.listToAttrs (
+          lib.imap0 (
+            i: names:
+            lib.nameValuePair "power-schedule-seeds-${toString i}" (
+              runAs "power-schedule-seeds-${toString i}" "power-schedule" [ ] {
+                seeded = lib.getAttrs names sections.power-schedule.seeded;
+                seedNames = names;
+              }
+            )
+          ) scheduleChunks
         )
       );
     };
