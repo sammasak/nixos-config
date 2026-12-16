@@ -13,18 +13,8 @@ let
   lenovo = hosts.lenovo.config;
   acer = hosts.acer-swift.config;
   msi = hosts.msi-ms7758.config;
-  hm = c: c.home-manager.users.lukas;
   failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
-  claudeOf = c: {
-    inherit (hm c) home-files;
-    settings = (hm c).programs.claude-code.settings;
-    fish = (hm c).programs.fish.functions;
-    package = (hm c).programs.claude-code.package;
-    finalPackage = (hm c).programs.claude-code.finalPackage;
-    activation = (hm c).home.activation.acceptClaudeStartupDialogs.data or null;
-    services = builtins.attrNames (hm c).systemd.user.services;
-  };
 
   sections = {
     daily-deploy =
@@ -59,18 +49,6 @@ let
       };
 
     # the worker "host" is the guest of a probe instance declared only here (the committed config declares none)
-    worker-permissions = {
-      "acer-swift/probe" =
-        claudeOf
-          (extend "acer-swift" [
-            ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce { probe = { }; }; })
-          ]).containers.probe.config;
-      lenovo = claudeOf lenovo // {
-        inherit (lenovo.sam.herdr) trustedDirs;
-      };
-      msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
-    };
-
     # every host, so a collector enabled anywhere else is seen; context discarded: nothing here needs a build
     power-roles = {
       hosts = lib.mapAttrs (

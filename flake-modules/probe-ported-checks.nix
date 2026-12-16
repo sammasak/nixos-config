@@ -9,6 +9,16 @@ let
   lenovo = hosts.lenovo.config;
   acer = hosts.acer-swift.config;
   msi = hosts.msi-ms7758.config;
+  hm = c: c.home-manager.users.lukas;
+  claudeOf = c: {
+    inherit (hm c) home-files;
+    settings = (hm c).programs.claude-code.settings;
+    fish = (hm c).programs.fish.functions;
+    package = (hm c).programs.claude-code.package;
+    finalPackage = (hm c).programs.claude-code.finalPackage;
+    activation = (hm c).home.activation.acceptClaudeStartupDialogs.data or null;
+    services = builtins.attrNames (hm c).systemd.user.services;
+  };
   failing = c: map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
   sections = {
@@ -311,6 +321,17 @@ let
       oneshot = lenovo.systemd.services ? tailscale-gro-tune;
       systemdVersion = lenovo.systemd.package.version;
     };
+    worker-permissions = {
+      "acer-swift/probe" =
+        claudeOf
+          (extend "acer-swift" [
+            ({ lib, ... }: { services.devEnvironments.instances = lib.mkForce { probe = { }; }; })
+          ]).containers.probe.config;
+      lenovo = claudeOf lenovo // {
+        inherit (lenovo.sam.herdr) trustedDirs;
+      };
+      msi-ms7758.fish.claude = (hm msi).programs.fish.functions.claude or null;
+    };
   };
 in
 {
@@ -336,6 +357,25 @@ in
         journal-collector = run "journal-collector" [ ] sections.journal-collector;
         power-schedule = run "power-schedule" [ pkgs.systemd ] sections.power-schedule;
         tailscale-gro = run "tailscale-gro" [ ] sections.tailscale-gro;
+        worker-permissions =
+          pkgs.runCommand "worker-permissions"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.coreutils
+                pkgs.util-linux
+                pkgs.bash
+              ];
+              facts = builtins.toJSON sections.worker-permissions;
+              passAsFile = [ "facts" ];
+            }
+            ''
+              cp -r ${self} repo
+              chmod -R u+w repo
+              patchShebangs --build repo/scripts repo/modules >/dev/null
+              (cd repo && SHELL=${pkgs.bash}/bin/bash python3 scripts/test-worker-permissions.py "$factsPath")
+              touch $out
+            '';
         ssh-known-hosts =
           pkgs.runCommand "ssh-known-hosts"
             {
@@ -355,7 +395,7 @@ in
               cp -r ${self} repo
               chmod -R u+w repo
               patchShebangs --build repo/scripts >/dev/null
-              cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath" && cd ..
+              (cd repo && python3 scripts/test-ssh-known-hosts.py "$factsPath")
               touch $out
             '';
       };

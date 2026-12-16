@@ -643,18 +643,6 @@ let
         ${pkgs.python3}/bin/python scripts/test-native-otel-fish.py "$nixpkgs_source"
       '';
 
-  workerPermissionsTest =
-    gate "worker-permissions-test"
-      (with pkgs; [
-        nix
-        python3
-        coreutils
-        util-linux
-      ])
-      ''
-        ${pkgs.python3}/bin/python scripts/test-worker-permissions.py
-      '';
-
   workersEvalTest =
     gate "workers-eval-test"
       (with pkgs; [
@@ -1156,7 +1144,6 @@ let
   ];
   sideBySide = [
     flakeCheck
-    workerPermissionsTest
     workersEvalTest
     alloyOtlpTest
   ];
@@ -1508,8 +1495,6 @@ in
       task "Generated Claude settings: default mode, bypass on request, no OTLP leak, Bash outlives its startup shell path" claudeSettingsTest;
     "nixos:llm-bench-test" =
       task "llm-bench (#493): the capacity run against the fake Paddock, quantile floors, no prompt in an aggregate" llmBenchTest;
-    "nixos:worker-permissions-test" =
-      task "#145/#157/#487: Herdr workers in the nspawn guests start in bypassPermissions, a restored pane too, and switch models on a safeguards flag; every host accepts cross-session messages; plain claude and the Coordinator (dontAsk) keep their modes" workerPermissionsTest;
     "nixos:workers-eval-test" =
       task "The developer-environment module rejects each wrong configuration at eval" workersEvalTest;
     "nixos:systemd-calendar-test" =
