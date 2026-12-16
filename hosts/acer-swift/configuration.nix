@@ -149,12 +149,6 @@ in
   # wedged, driver stuck, associated but carrying no traffic.
   systemd = lib.mkMerge [
     {
-      slices.environments.sliceConfig = {
-        MemoryHigh = "6G";
-        MemoryLow = lib.mkForce 0;
-      };
-    }
-    {
       tmpfiles.rules = map (n: "d /run/agents/${n} 0755 root root -") devs;
       services = {
         nix-daemon.serviceConfig = {
@@ -196,6 +190,7 @@ in
             serviceConfig.OOMScoreAdjust = 500;
           });
     }
+    { slices.environments.sliceConfig.MemoryLow = lib.mkForce 0; }
   ];
 
   # the workers' cap and 2.5G for Authentik and the rest
