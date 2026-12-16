@@ -5,8 +5,8 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) hosts listeners;
-  inherit (import ../../../lib/firewall.nix lib) reaches;
+  inherit (config.sam.fleet) listeners;
+  inherit (import ../../../lib/firewall.nix lib) insideNames;
   blackbox = config.services.prometheus.exporters.blackbox;
   me = config.networking.hostName;
   siteUrl = name: "https://${name}.${config.sam.fleet.domain}";
@@ -54,9 +54,6 @@ let
       }
     ];
   };
-  insideNames = lib.filterAttrs (
-    _: e: e.proto == "tcp" && !hosts.${e.host}.sleeps && reaches config.sam.fleet me e
-  ) (listeners // { inherit (config.sam.fleet) ntfy; });
   https = codes: {
     prober = "http";
     timeout = "10s";
@@ -147,7 +144,7 @@ in
             inherit name;
             __param_module = "tcp_inside";
           };
-        }) insideNames
+        }) (insideNames config.sam.fleet me)
       ))
     ];
 

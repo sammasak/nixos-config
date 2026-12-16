@@ -33,7 +33,7 @@ in
     poweroff.enable = lib.mkOption {
       type = lib.types.bool;
       default = own != null;
-      description = "This host's scheduled poweroff and Wake-on-LAN unit from its fleet power window.";
+      description = "This host's scheduled poweroff and Wake-on-LAN (upstream's networking.interfaces.<nic>.wakeOnLan) from its fleet power window.";
     };
     quiet.enable = lib.mkOption {
       type = lib.types.bool;
@@ -81,9 +81,8 @@ in
       ]
       ++ lib.optional (own != null && cfg.poweroff.enable) {
         assertion =
-          config.networking.interfaces.${own.interface}.wakeOnLan.enable or false
-          && config.systemd.services ? "wol-${own.interface}";
-        message = "${host} has a power window on ${own.interface} (modules/core/fleet.nix), so it needs networking.interfaces.${own.interface}.wakeOnLan.enable and its wol-${own.interface} unit, or no wake reaches it.";
+          (config.systemd.network.links."40-${own.interface}".linkConfig.WakeOnLan or null) == "magic";
+        message = "${host} has a power window on ${own.interface} (modules/core/fleet.nix), so it needs networking.interfaces.${own.interface}.wakeOnLan.enable (WakeOnLan=magic in its 40-${own.interface}.link, which udev applies), or no wake reaches it.";
       };
     }
 
@@ -149,16 +148,6 @@ in
       networking.interfaces.${own.interface}.wakeOnLan.enable = true;
       systemd = {
         services = {
-          "wol-${own.interface}" = {
-            description = "Enable Wake on LAN for ${own.interface}";
-            after = [ "network-addresses-${own.interface}.service" ];
-            wantedBy = [ "multi-user.target" ];
-            serviceConfig = {
-              Type = "oneshot";
-              RemainAfterExit = true;
-              ExecStart = "${pkgs.ethtool}/sbin/ethtool -s ${own.interface} wol g";
-            };
-          };
           "${prefix host}-scheduled-shutdown" = {
             description = "Scheduled poweroff of ${prefix host}";
             serviceConfig = {

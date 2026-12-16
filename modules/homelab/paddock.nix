@@ -149,12 +149,12 @@ in
     contextLength = lib.mkOption {
       type = lib.types.ints.positive;
       default = 131072;
-      description = "max_ctx. 131072 with K/V in host RAM (kv_offload): recall 5/5, decode 9.7 to 12.75 tok/s, cold full prefill 806 s on asus; llm-gateway-asus.toml's context_window and Pi's `local` contextWindow (modules/programs/cli/pi/homelab-provider.nix) must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
+      description = "max_ctx. 131072 with K/V in host RAM (kv_offload): recall 5/5, decode 9.7 to 12.75 tok/s, cold full prefill 806 s on asus; llm-gateway-asus.nix's context_window and Pi's `local` contextWindow (modules/programs/cli/pi/homelab-provider.nix) must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
     };
     maxBatch = lib.mkOption {
       type = lib.types.ints.positive;
       default = 1;
-      description = "max_batch: the sequences the runner decodes at once. llm-gateway-asus.toml's max_concurrency for asus-paddock must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
+      description = "max_batch: the sequences the runner decodes at once. llm-gateway-asus.nix's max_concurrency for asus-paddock must equal it: this module asserts it on asus while homelab.paddock.enable is set, and checks.x86_64-linux.llm-gateway-asus proves seeded mismatches fail.";
     };
   };
 
@@ -295,9 +295,11 @@ in
       inherit (cfg) maxBatch;
       inherit (served) contextLength;
       stem = servedStem;
-      fragment = lib.replaceStrings [ "@paddockModel@" ] [ arms.served.stem ] (
-        builtins.readFile ./llm-gateway-asus.toml
-      );
+      fragment = (import ./llm-gateway-asus.nix { inherit lib; }).settings {
+        address = config.sam.fleet.hosts.asus-b460m.address;
+        paddockPort = config.sam.fleet.listeners.paddock-asus.port;
+        inherit (arms.served) stem;
+      };
     };
   };
 }

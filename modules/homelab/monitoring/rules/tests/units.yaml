@@ -6,6 +6,10 @@ tests:
     input_series:
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="caddy.service",state="failed"}'
         values: '0x10 1x30'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="check-alpha.service",state="failed"}'
+        values: '0x10 1x30'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="flake-check.service",state="failed"}'
+        values: '0x10 1x30'
     alert_rule_test:
       - eval_time: 20m
         alertname: NodeSystemdUnitFailed
@@ -19,6 +23,21 @@ tests:
               description: "caddy.service has been in the failed state on acer-swift for 15 minutes. Run systemctl status caddy.service and journalctl -u caddy.service there; systemctl reset-failed clears it once fixed."
               query: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",state="failed"} == 1'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdunitfailed"
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: acer-swift, name: flake-check.service, state: failed}
+            exp_annotations:
+              summary: "flake-check.service failed on acer-swift"
+              description: "flake-check.service has been in the failed state on acer-swift for 15 minutes. Run systemctl status flake-check.service and journalctl -u flake-check.service there; systemctl reset-failed clears it once fixed."
+              query: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",state="failed"} == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdunitfailed"
+
+  - interval: 1m
+    input_series:
+      - series: 'node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="cluster-watchdog.service",state="failed"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NodeSystemdUnitFailed
+        exp_alerts: []
 
   # msi's systemd collector fails from 5m; lenovo's at 20m for 5 minutes only; acer's never; black-pi serves no series
   - interval: 1m
@@ -41,7 +60,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, node: msi-ms7758}
             exp_annotations:
               summary: "node-exporter's systemd collector fails on msi-ms7758"
-              description: "node-exporter on msi-ms7758 has answered for 10 minutes without its systemd collector, so no unit state reaches black-pi: NodeSystemdUnitFailed and StoreUploadStale are blind for it. Run journalctl -u prometheus-node-exporter --since -30m | grep systemd there."
+              description: "node-exporter on msi-ms7758 has answered for 10 minutes without its systemd collector, so no unit state reaches black-pi: NodeSystemdUnitFailed is blind for it. Run journalctl -u prometheus-node-exporter --since -30m | grep systemd there."
               query: 'node_scrape_collector_success{job="node-exporter",node="msi-ms7758",collector="systemd"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdcollectorfailed"
       # lenovo has been at 0 since 20m, less than for:, and acer and black-pi never: msi alone
@@ -51,7 +70,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, node: msi-ms7758}
             exp_annotations:
               summary: "node-exporter's systemd collector fails on msi-ms7758"
-              description: "node-exporter on msi-ms7758 has answered for 10 minutes without its systemd collector, so no unit state reaches black-pi: NodeSystemdUnitFailed and StoreUploadStale are blind for it. Run journalctl -u prometheus-node-exporter --since -30m | grep systemd there."
+              description: "node-exporter on msi-ms7758 has answered for 10 minutes without its systemd collector, so no unit state reaches black-pi: NodeSystemdUnitFailed is blind for it. Run journalctl -u prometheus-node-exporter --since -30m | grep systemd there."
               query: 'node_scrape_collector_success{job="node-exporter",node="msi-ms7758",collector="systemd"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdcollectorfailed"
       - eval_time: 40m
@@ -60,7 +79,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, node: msi-ms7758}
             exp_annotations:
               summary: "node-exporter's systemd collector fails on msi-ms7758"
-              description: "node-exporter on msi-ms7758 has answered for 10 minutes without its systemd collector, so no unit state reaches black-pi: NodeSystemdUnitFailed and StoreUploadStale are blind for it. Run journalctl -u prometheus-node-exporter --since -30m | grep systemd there."
+              description: "node-exporter on msi-ms7758 has answered for 10 minutes without its systemd collector, so no unit state reaches black-pi: NodeSystemdUnitFailed is blind for it. Run journalctl -u prometheus-node-exporter --since -30m | grep systemd there."
               query: 'node_scrape_collector_success{job="node-exporter",node="msi-ms7758",collector="systemd"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdcollectorfailed"
 
@@ -76,7 +95,7 @@ tests:
           - exp_labels: {severity: warning, team: homelab, node: msi-ms7758}
             exp_annotations:
               summary: "node-exporter's systemd collector fails on msi-ms7758"
-              description: "node-exporter on msi-ms7758 has answered for 10 minutes without its systemd collector, so no unit state reaches black-pi: NodeSystemdUnitFailed and StoreUploadStale are blind for it. Run journalctl -u prometheus-node-exporter --since -30m | grep systemd there."
+              description: "node-exporter on msi-ms7758 has answered for 10 minutes without its systemd collector, so no unit state reaches black-pi: NodeSystemdUnitFailed is blind for it. Run journalctl -u prometheus-node-exporter --since -30m | grep systemd there."
               query: 'node_scrape_collector_success{job="node-exporter",node="msi-ms7758",collector="systemd"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdcollectorfailed"
       - eval_time: 30m

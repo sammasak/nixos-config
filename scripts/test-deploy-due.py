@@ -1,0 +1,94 @@
+"""pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record in strict mode:
+a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
+does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --record
+writes the sha and one deploy record that passes metrics/records.json.
+Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY RECORDS_JSON"""
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+from gate_probe import check, finish
+
+HEAD, OTHER = "a" * 40, "b" * 40
+FAKE = r'''import os, sys
+name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+if name == "git":
+    if os.environ.get("FAKE_LS_REMOTE_FAIL"):
+        print("fatal: unable to access 'https://example.invalid/r.git/'", file=sys.stderr)
+        sys.exit(128)
+    print(os.environ["FAKE_HEAD"] + "\trefs/heads/main")
+elif name == "ssh":
+    state = os.environ.get("FAKE_STATE")
+    if state is None:
+        sys.exit(255)
+    print(state)
+elif name == "systemctl":
+    if args[:2] == ["is-failed", "--quiet"]:
+        sys.exit(0 if args[2] in os.environ.get("FAKE_FAILED", "").split() else 1)
+    if args[:2] == ["show", "-P"]:
+        print(os.environ.get("FAKE_START_USEC", "0"))
+'''
+
+
+def main():
+    due_exe, record_py, schema = sys.argv[1:4]
+    with tempfile.TemporaryDirectory() as t:
+        t = pathlib.Path(t)
+        bins = t / "bin"
+        bins.mkdir()
+        for n in ("git", "ssh", "systemctl"):
+            (bins / n).write_text(f"#!{sys.executable}\n{FAKE}")
+            (bins / n).chmod(0o755)
+        (bins / "platform-record").write_text(f'#!/bin/sh\nexec {sys.executable} {record_py} "$@"\n')
+        (bins / "platform-record").chmod(0o755)
+        state, spool = t / "deploy", t / "spool"
+        base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "PLATFORM_RECORD_STRICT": "1",
+                "PLATFORM_RECORD_SHIPPER": "host", "PLATFORM_RECORD_SPOOL": str(spool),
+                "PLATFORM_RECORD_SCHEMA": schema}
+        common = ["--repo", "https://example.invalid/r.git", "--state", str(state)]
+
+        def run(*argv, **env):
+            r = subprocess.run([due_exe, *argv], env={**base, **env}, capture_output=True, text=True, check=False)
+            return r.returncode, r.stderr
+
+        red = json.dumps({"head": HEAD, "result": "fail"})
+        rc, err = run(*common, "acer-swift", FAKE_STATE=red)
+        check(rc == 1 and "gate failed on main's head" in err, f"the gate red on exactly main's head: not due ({rc}, {err!r})")
+        rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
+        check(rc == 0, f"the gate red on another head: due ({rc}, {err!r})")
+        rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
+        check(rc == 0, f"the gate green on main's head: due ({rc}, {err!r})")
+        rc, err = run(*common, "acer-swift")
+        check(rc == 0 and "could not read the gate's state" in err and "not blocking" in err,
+              f"an unreadable gate state does not block, and says so ({rc}, {err!r})")
+        rc, err = run(*common, "acer-swift", FAKE_STATE="not json")
+        check(rc == 0 and "could not read the gate's state" in err, f"an unparsable gate state does not block ({rc}, {err!r})")
+        rc, err = run(*common, "acer-swift", FAKE_LS_REMOTE_FAIL="1", FAKE_STATE=red)
+        check(rc == 1 and "git ls-remote" in err and "unable to access" in err and "Traceback" not in err,
+              f"a failed git ls-remote: not due, and the reason on stderr, the journal ({rc}, {err!r})")
+
+        rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1")
+        recs = spool.read_text().splitlines() if spool.exists() else []
+        check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1
+              and " deploy node=acer-swift result=ok seconds=" in recs[0] and recs[0].endswith(f"sha={HEAD[:7]}"),
+              f"--record writes main's head and one deploy record that passes the strict schema ({rc}, {recs}, {err!r})")
+        rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
+        check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
+        rc, err = run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
+        check(rc == 0, f"another host's record does not make this one current ({rc}, {err!r})")
+
+        rc, err = run("--canary", "deploy-acer-swift.service", FAKE_FAILED="deploy-acer-swift.service")
+        check(rc == 1 and "deploy-acer-swift.service is failed" in err, f"a failed canary: not due ({rc}, {err!r})")
+        rc, err = run("--canary", "deploy-acer-swift.service")
+        check(rc == 0, f"a canary that is not failed: due ({rc}, {err!r})")
+        rc, err = run("acer-swift")
+        check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
+    finish()
+
+
+if __name__ == "__main__":
+    main()

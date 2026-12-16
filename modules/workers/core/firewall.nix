@@ -13,6 +13,7 @@ let
     map (builtins.match "http://([0-9.]+):([0-9]+)/?") config.nix.settings.substituters
   );
   guarded = cfg.blockedNetworks != [ ] && cfg.instances != { };
+  hostPorts = lib.sort lib.lessThan (lib.unique (map (n: cfg.egress.${n}.port) cfg.hostEgress));
   listenerPorts = lib.unique (lib.concatMap (l: l.ports) cfg.egressListeners);
   setOf = ports: "{ ${lib.concatMapStringsSep ", " toString ports} }";
   guardChain = hook: first: rules: ''
@@ -28,30 +29,39 @@ let
     add table inet dev-environments
     delete table inet dev-environments
     table inet dev-environments {
-    ${guardChain "forward" [ ] (
-      [
-        "meta nfproto ipv6 drop"
-        "meta l4proto { tcp, udp } th dport 53 accept"
-      ]
-      ++ cacheRules
-      ++ map (c: "ip daddr ${c} drop") cfg.blockedNetworks
-    )}
-    ${guardChain "input"
-      (lib.optional (
-        listenerPorts != [ ]
-      ) "ip daddr 10.233.0.0/16 tcp dport ${setOf listenerPorts} iifname != \"ve-*\" drop")
-      (
+    ${lib.optionalString guarded (
+      guardChain "forward" [ ] (
         [
-          "meta l4proto ipv6-icmp accept"
-          "meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 accept"
+          "meta nfproto ipv6 drop"
+          "meta l4proto { tcp, udp } th dport 53 accept"
         ]
         ++ cacheRules
-        ++ map (
-          l: "iifname \"${l.veth}\" ip daddr ${l.hostAddress} tcp dport ${setOf l.ports} accept"
-        ) cfg.egressListeners
-        ++ [ "ct state new drop" ]
+        ++ map (c: "ip daddr ${c} drop") cfg.blockedNetworks
       )
-    }
+    )}
+    ${lib.optionalString (hostPorts != [ ]) ''
+      chain output {
+        type filter hook output priority filter; policy accept;
+        ip daddr 127.0.0.1 tcp dport ${setOf hostPorts} meta skuid != ${toString cfg.uid} reject
+      }
+    ''}
+    ${lib.optionalString guarded (
+      guardChain "input"
+        (lib.optional (
+          listenerPorts != [ ]
+        ) "ip daddr 10.233.0.0/16 tcp dport ${setOf listenerPorts} iifname != \"ve-*\" drop")
+        (
+          [
+            "meta l4proto ipv6-icmp accept"
+            "meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 accept"
+          ]
+          ++ cacheRules
+          ++ map (
+            l: "iifname \"${l.veth}\" ip daddr ${l.hostAddress} tcp dport ${setOf l.ports} accept"
+          ) cfg.egressListeners
+          ++ [ "ct state new drop" ]
+        )
+    )}
     }
     EOF
   '';
@@ -99,10 +109,10 @@ in
         }
       ];
     })
-    (lib.mkIf guarded {
+    (lib.mkIf (guarded || hostPorts != [ ]) {
       systemd.services = {
         dev-environments-firewall = {
-          description = "Keep the dev environments off blockedNetworks and their host";
+          description = "Keep the dev environments off blockedNetworks and their host, and the host's own egress listeners (hostEgress) to its user";
           wantedBy = [ "multi-user.target" ];
           reloadIfChanged = true;
           script = applyGuard;
