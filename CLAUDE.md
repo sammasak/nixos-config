@@ -41,7 +41,7 @@ just deploy HOST              # HOST: a deploy-rs node, any other name is refuse
 #   acer-swift  builds on acer (remoteBuild)
 #   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
 #   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
-#   black-pi    builds on the Pi, hours on a cache miss: inside msi's window `just prebuild black-pi` first
+#   black-pi    builds on lenovo, the aarch64 build sent to msi: only in msi's Mon-Fri ~08:30-21:00 window
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
                               # and the closure diff vs the running system; activates nothing, and exits
                               # non-zero when the dry activation fails (it reruns it: deploy-rs ignores the status)
