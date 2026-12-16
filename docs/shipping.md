@@ -63,50 +63,24 @@ covers 21:00 to 08:30 Stockholm in both seasons, and mutes one hour more: 20:00 
 | LeadTimeFallbacksHigh | More than `maxRatio` of the PRs merged in 7 d took their lead time from their open time after an HTTP error on GitHub's commits API, so the lead time reads low while the section looks fresh |
 | ReviewFirstPassLow | The first-pass rate is under `minRatio` over a full sample of `lastVerdicts` reviewed PRs |
 | GateFailRateHigh | The fleet's outstanding full gate failure share (run-weighted over the hosts, push failures and scheduled failures not superseded by a newer scheduled pass) is over `maxRatio` over a full sample of `lastRuns` full gates |
-| ScheduledGateRed | The scheduled full gate on main failed (`homelab_scheduled_gate_red`), for `forMinutes`. It names the head, the first failed step and the last green head; see [below](#scheduledgatered) |
-| ScheduledGateOverdue | No scheduled full gate has finished for `hours` while main has moved since the last one, or the scheduler has not read main for `hours`, for `forMinutes`; see [below](#scheduledgateoverdue) |
 | HostBehindMain | The host has been up and more than `maxHours` behind main for `upHours` (6) in a row (`shipping_deploy_lag_hours`: the age of the oldest merge its last good `just deploy` lacks). A host off as planned is not paged, and one that wakes behind, or misses a scrape, starts its `upHours` again. Fix: `just deploy <host>` from lenovo, after `git fetch` on main |
 | DeployRolledBack | Per host, rollbacks in the last 24 h with no good deploy of that host since (`shipping_deploy_rollbacks_open`) exceed `max`. Fix: what the deploy's output names, then `just deploy <host>` from lenovo; the good deploy clears it |
 | EscapeFound | Escapes in the last 24 h exceed `max`: a revert on a default branch, unless a later commit of its repo reapplied it (git's `Reapply "X"`, or `Revert "Revert "X""`; an edited subject pairs with the newest earlier revert, over 30 d) or its message has an `Escape: no` line (reverted on purpose), and open issues labelled `escape` (closing one is it handled) |
 | RetroDueGateSlower | Per host: its median full gate (`shipping_gate_seconds{quantile="0.5"}`) is over `factor` times its own 7-d average and its outstanding failure share is above its own 7-d average, for `forMinutes`, once its series is at least 5 d old (`offset 5d`): slower alone is no retro, a bigger change gates longer, and a new host (a guest) slow from the start fires nothing and moves no other host's median |
-| RetroDueStepFailsRepeat | One full-gate step, or one check inside the flake check, failed on at least `minFailures` distinct heads in 7 d (`shipping_gate_step_failures`) over a full sample of `lastRuns` full gates, for `forMinutes`. One bad change that fails on a second host makes 2, so 3 is a pattern; it names the step and the command that reruns it alone (as ScheduledGateRed, [below](#scheduledgatered)). It clears when a scheduled full gate on main that started after that unit's last failure passes (`homelab_scheduled_gate_green_timestamp_seconds`), unless that gate deferred the check to its owner host (`homelab_scheduled_gate_green_deferred`), when a scheduled run since passed that step or check though another step left it red (`shipping_gate_step_scheduled_pass_timestamp_seconds`, the unit's own pass record on that head), and `newFailureHours` after that unit's last failure (`shipping_gate_step_last_failure_timestamp_seconds`) unless its count rose since (a failure Loki received late), so a handled pattern stops paging within a day instead of a week, and fires again on its next failure while the count holds; the window outlasts the quiet hours (asserted), so a night's failure still pages in the morning |
+| RetroDueStepFailsRepeat | One full-gate step, or one check inside the flake check, failed on at least `minFailures` distinct heads in 7 d (`shipping_gate_step_failures`) over a full sample of `lastRuns` full gates, for `forMinutes`. One bad change that fails on a second host makes 2, so 3 is a pattern; it names the step and the command that reruns it alone (as FlakeCheckRed's runbook, [alert-runbooks.md](alert-runbooks.md#flakecheckred)). It clears when a scheduled full gate on main that started after that unit's last failure passes (`homelab_scheduled_gate_green_timestamp_seconds`), unless that gate deferred the check to its owner host (`homelab_scheduled_gate_green_deferred`), when a scheduled run since passed that step or check though another step left it red (`shipping_gate_step_scheduled_pass_timestamp_seconds`, the unit's own pass record on that head), and `newFailureHours` after that unit's last failure (`shipping_gate_step_last_failure_timestamp_seconds`) unless its count rose since (a failure Loki received late), so a handled pattern stops paging within a day instead of a week, and fires again on its next failure while the count holds; the window outlasts the quiet hours (asserted), so a night's failure still pages in the morning |
 | ShippingCollectorStale | A section has not succeeded for `maxHours`, or failed two runs in a row, or the collector ran without the owner's gh login (`shipping_collector_authenticated` under `minAuthenticated`: public repos only), unless lenovo itself is down |
 
 ## The scheduled full gate
 
-A push runs the lints, the format check and secrets-verify (CLAUDE.md, the pre-push hook), and owes the full gate. `scheduled-gate.timer` on
-acer-swift (`modules/homelab/scheduled-gate.nix`, at 03:20, 11:20 and 19:20) fetches origin/main into
-`/var/lib/scheduled-gate/repo` and, when main has moved since the last finished run, runs `devenv tasks run nixos:qa`
-in a worktree just added at that commit, as the owner. nixos:qa waits for the heavy-work lock itself and records the
-gate (`gate=nixos-qa mode=scheduled`) and its steps in Loki, as a push's gate did; its step times are in
-`/var/lib/scheduled-gate/nixos-qa-times`. `pkgs/scheduled-gate` keeps the last finished run in `state.json` there and
-writes `metrics/scheduled-gate.prom` (`homelab_scheduled_gate_*`) for acer's node-exporter. A red head is run once
-more on the next timer, so a failure outside the tree clears itself; red again, it waits for the next commit to main. To gate a branch now, before merging a risky change:
+A push runs the lints, the format check and secrets-verify (CLAUDE.md, the pre-push hook), and owes the full gate.
+`flake-check.timer` on acer-swift (`modules/homelab/flake-check.nix`, at 03:20, 11:20 and 19:20) runs when
+origin/main has moved since the last finished run, or once more after a red one: under the heavy-work lock, one
+`check-*` unit at a time in `heavy.slice` (7G each), one per flake check, host and devenv task, as the owner. It
+records the gate (`gate=nixos-qa mode=scheduled`) and a gate-step per unit in Loki, and keeps the last finished run in
+`/var/lib/scheduled-gate/state.json`. A red gate exits 0. Its alerts, FlakeCheckRed, FlakeCheckStuck and
+FlakeCheckTimerSilent, are in `modules/homelab/monitoring/rules/flake-check.yaml`, with their runbooks in
+[alert-runbooks.md](alert-runbooks.md#flakecheckred). To gate a branch now, before merging a risky change:
 `just full-gate [REF]`.
-
-### ScheduledGateRed
-
-Fires: the last finished scheduled gate failed. The summary names the head, the first failed step (`step`; for the
-flake check, the check inside it, `check`, whether it failed to build, evaluate or dry-run) and `green..head`, the
-commits since the last green scheduled run; `unrecorded` means nixos:qa failed before its first step record (devenv's
-evaluation, the devenv-fresh guard). A scheduled run does not stop at that step: every step runs, and
-`homelab_scheduled_gate_failed_step{head,step,check}` (and the run's last journal line) lists each red one; a step that
-reads the gate probe is recorded `result=skipped` while the probe is red.
-First: rerun that step alone in a checkout of the head, with the command the summary names: `nix build -L .#<check>`
-for a flake check's check, `NIXOS_STEP=<step> devenv tasks run nixos:step` for any other step, `devenv tasks run
-nixos:qa` for `unrecorded`. RetroDueStepFailsRepeat names the same command. On acer, `journalctl -u scheduled-gate -n
-200` has the run's log, and `git log --oneline <green>..<head>` lists the suspects. The alert clears when a later
-scheduled run on main passes, the retry of the same head included.
-Do not: edit `state.json` to clear it; a fix merged to main is what clears it.
-
-### ScheduledGateOverdue
-
-Fires: main has moved and no scheduled gate has finished for `hours`, or the scheduler has not read main for that
-long (`homelab_scheduled_gate_checked_timestamp_seconds`). Usually a long wait for the heavy-work lock, a run killed
-at its 8 h `TimeoutStartSec`, or a failed fetch.
-First: on acer, `systemctl status scheduled-gate.timer scheduled-gate`, `just heavy-busy` for the lock's holder, and
-`journalctl -u scheduled-gate -n 50`. A failed unit also shows as NodeSystemdUnitFailed. The textfile is absent until
-the unit's first run, and then this alert cannot fire: after a deploy of acer, check that the series exists.
 
 ## Changing a number
 

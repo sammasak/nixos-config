@@ -172,10 +172,6 @@ in
         message = "modules/homelab/monitoring/grafana.nix: keep the login form, basic, proxy and anonymous auth off; the admin password copied from the cluster is weak, and sign-in goes through Authentik.";
       }
       {
-        assertion = config.sam.hostSecrets.enable;
-        message = "modules/homelab/monitoring/grafana.nix: its credentials are sops secrets; set sam.hostSecrets.enable.";
-      }
-      {
         assertion = unknownUids == [ ];
         message = "modules/homelab/monitoring/grafana.nix: dashboard datasources not provisioned (${toString uids}): ${lib.concatStringsSep ", " unknownUids}.";
       }

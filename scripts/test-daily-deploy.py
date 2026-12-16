@@ -5,8 +5,8 @@ unreadable, empty, older or passing record does not block); skips a
 host already on that head's system, one that does not answer ssh and, past the cutoff, the hosts with a power window;
 stops at the first failed or rolled-back deploy and at the first failed check after one (failed units); records verified or
 verify-failed through platform-record's deploy kind; never passes DEPLOY_UNGATED on; refuses lenovo in its order;
-runs `just prebuild` right before the deploy of a host in `prebuild`, capped apart from the deploy's bound and msi's
-power-off, skips it at once when msi is down or about to power off, and deploys the host whether it passed or not.
+skips a host in `viaBuilder` (it builds on msi through lenovo's nix-daemon) when lenovo's builders file is absent,
+whether msi answers ssh or not, or msi is about to power off, and bounds its deploy to msi's power-off.
 Then the wiring, from the gate probe: on lenovo by default, a user unit and an afternoon timer, off with the switch,
 absent elsewhere."""
 import json
@@ -131,12 +131,13 @@ with tempfile.TemporaryDirectory() as tmp:
     config = {"repo": str(origin), "state": str(state), "gateHost": "acer-swift",
               "gateState": "/var/lib/scheduled-gate/state.json", "order": ORDER, "never": ["lenovo"],
               "timezone": ZONE, "cutoff": "20:30", "windowed": {"msi-ms7758": "21:00", "asus-b460m": "21:00"},
-              "prebuild": ["black-pi"], "prebuilder": "msi-ms7758", "prebuildTimeout": 300, "deployTimeout": 600}
+              "viaBuilder": ["black-pi"], "builder": "msi-ms7758", "builderMachines": str(t / "machines"),
+              "deployTimeout": 600}
     gate_pass = json.dumps({"head": green, "result": "pass", "green": green})
 
     def world(**over):
         w = {"gate": gate_pass, "down": [], "running": {}, "failed": {}, "deferredRc": 0,
-             "deploy": {}, "prebuild": {}}
+             "deploy": {}}
         w.update(over)
         return w
 
@@ -144,6 +145,10 @@ with tempfile.TemporaryDirectory() as tmp:
         for f in ("calls", "records", "deferred-called"):
             (t / f).unlink(missing_ok=True)
         (t / "world.json").write_text(json.dumps(w))
+        machines = t / "machines"
+        machines.unlink(missing_ok=True)
+        if w.get("machines", "msi-ms7758" not in w["down"]):
+            machines.write_text("ssh-ng://nix-builder@msi x86_64-linux,aarch64-linux\n")
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "T": str(t),
                "DAILY_DEPLOY_CONFIG": json.dumps(cfg or config), **(extra_env or {})}
         r = subprocess.run([sys.executable, str(PROG), "--now", str(at(now))], env=env, capture_output=True,
@@ -179,50 +184,33 @@ with tempfile.TemporaryDirectory() as tmp:
           and all(ln.startswith("deploy node=") for ln in records),
           f"each host's checks after its deploy are recorded as a platform deploy record, result=verified ({records})")
     justs = [(c[4], c[1]) for c in calls if c[0] == "just"]
-    check(justs == [("deploy", h) for h in ORDER[:-1]] + [("prebuild", "black-pi"), ("deploy", "black-pi")]
-          and not any(c[3] for c in calls if c[0] == "just") and "black-pi: its closure is prebuilt" in r.stderr,
-          f"black-pi, and only black-pi, is prebuilt on msi right before its deploy, without DEPLOY_UNGATED ({justs})")
-    off = "prebuild: msi-ms7758 is off, unreachable or cannot run aarch64-linux (not woken)"
-    r, calls, records, deploys = go(world(prebuild={"black-pi": {"rc": 1, "text": off + "\nerror: recipe failed"}}))
-    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER and len(records) == 4
-          and f"prebuild exited 1 ({off}): the deploy builds what the caches lack on black-pi" in r.stderr,
-          f"a failed prebuild (msi off) is said with its reason and black-pi is still deployed, building on itself "
-          f"({deploys}; {r.stderr.strip()[-300:]})")
-    r, calls, records, deploys = go(world(running={"black-pi": f"/nix/store/top-black-pi-{newer[:12]}"}))
-    check(r.returncode == 0 and not any(c[4] == "prebuild" for c in calls if c[0] == "just"),
-          f"black-pi already on the head is not prebuilt ({[c for c in calls if c[0] == 'just']})")
-    r, calls, records, deploys = go(world(prebuild={"black-pi": {"rc": 0, "text": "slow", "sleep": 5}}),
-                                    cfg={**config, "prebuildTimeout": 2})
-    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER
-          and "black-pi: just prebuild ran past 2 s" in r.stderr and "prebuild exited 124" in r.stderr
-          and "black-pi: just deploy black-pi (bounded to 10 min" in r.stderr,
-          f"a prebuild past its own cap is stopped as exit 124 and black-pi is still deployed with its whole bound "
-          f"({deploys}; {r.stderr.strip()[-300:]})")
-    real = {**config, "deployTimeout": 21600, "prebuildTimeout": 10800}
-    r, calls, records, deploys = go(world(), cfg=real)
-    check("black-pi: just prebuild black-pi (bounded to 180 min" in r.stderr
-          and "black-pi: just deploy black-pi (bounded to 360 min" in r.stderr,
-          f"with the module's numbers at 14:00 the prebuild is capped at 3 h and the deploy keeps its 6 h "
-          f"({r.stderr.strip()[-400:]})")
+    check(justs == [("deploy", h) for h in ORDER] and not any(c[3] for c in calls if c[0] == "just"),
+          f"every host deployed in order through just deploy alone, no prebuild, without DEPLOY_UNGATED ({justs})")
+    real = {**config, "deployTimeout": 21600}
     r, calls, records, deploys = go(world(), now="19:30", cfg=real)
-    check(any(f"black-pi: just prebuild black-pi (bounded to {m} min" in r.stderr for m in (84, 85))
-          and "black-pi: just deploy black-pi (bounded to 360 min" in r.stderr,
-          f"at 19:30 the prebuild ends 5 min before msi's 21:00 power-off, the deploy still gets 6 h "
+    check([d[0] for d in deploys] == ORDER and any(f"black-pi: just deploy black-pi (bounded to {m} min" in r.stderr
+                                                   for m in (84, 85)),
+          f"at 19:30 black-pi's deploy ends 5 min before msi's 21:00 power-off, its build being msi's "
           f"({r.stderr.strip()[-400:]})")
     r, calls, records, deploys = go(world(), now="20:15", cfg=real)
-    check([d[0] for d in deploys] == ORDER and not any(c[0] == "just" and c[4] == "prebuild" for c in calls)
-          and "black-pi: no prebuild" in r.stderr,
-          f"within the hour before msi's power-off no prebuild starts and black-pi deploys at once ({deploys})")
+    check([d[0] for d in deploys] == ORDER[:-1] and "black-pi: skipped, it builds on msi-ms7758" in r.stderr,
+          f"within the hour before msi's power-off black-pi is skipped ({deploys})")
     r, calls, records, deploys = go(world(down=["msi-ms7758"]))
     probes = [c for c in calls if c[0] == "ssh" and c[1] == "msi-ms7758"]
-    check([d[0] for d in deploys] == ["acer-swift", "asus-b460m", "black-pi"] and len(probes) == 1
-          and not any(c[0] == "just" and c[4] == "prebuild" for c in calls) and "black-pi: no prebuild" in r.stderr,
-          f"msi down earlier in the run: black-pi's prebuild is skipped without another ssh to msi, no evaluation "
-          f"({probes}; {r.stderr.strip()[-300:]})")
+    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "asus-b460m"] and len(probes) == 1
+          and "black-pi: skipped, it builds on msi-ms7758" in r.stderr,
+          f"msi down and lenovo's builders file absent: black-pi is skipped without another ssh to msi ({probes}; "
+          f"{r.stderr.strip()[-300:]})")
+    r, calls, records, deploys = go(world(machines=False))
+    check(r.returncode == 0 and [d[0] for d in deploys] == ORDER[:-1]
+          and "black-pi: skipped, it builds on msi-ms7758" in r.stderr,
+          f"msi answers ssh (woken outside its window) but lenovo's builders file is absent: black-pi is skipped "
+          f"({deploys}; {r.stderr.strip()[-300:]})")
     r, calls, records, deploys = go(world(), cfg={**config, "order": ["acer-swift", "black-pi"]})
-    check(any(c[0] == "ssh" and c[1] == "msi-ms7758" and c[2] == "true" for c in calls)
-          and any(c[0] == "just" and c[4] == "prebuild" for c in calls),
-          f"msi not in the run's order is probed with ssh before the prebuild ({[c for c in calls if c[1] == 'msi-ms7758']})")
+    check(not any(c[0] == "ssh" and c[1] == "msi-ms7758" for c in calls)
+          and [d[0] for d in deploys] == ["acer-swift", "black-pi"],
+          f"msi not in the run's order: black-pi's deploy is decided by lenovo's builders file, no ssh to msi "
+          f"({[c for c in calls if c[1] == 'msi-ms7758']})")
 
     r, calls, records, deploys = go(world(failed={"acer-swift": "foo.service loaded failed failed Foo\n"}))
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and "failed_units=1" in records[0]
@@ -245,25 +233,27 @@ with tempfile.TemporaryDirectory() as tmp:
           f"the recipe's rollback marker after the echo stops the run ({deploys})")
 
     r, calls, records, deploys = go(world(down=["msi-ms7758"]))
-    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "asus-b460m", "black-pi"]
-          and "does not answer ssh" in r.stderr, f"a host that is down is skipped, never woken; the rest go on ({deploys})")
+    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "asus-b460m"]
+          and "does not answer ssh" in r.stderr and "black-pi: skipped, it builds on msi-ms7758" in r.stderr,
+          f"a host that is down is skipped, never woken; the rest go on, black-pi (built on msi) skipped ({deploys})")
     r, calls, records, deploys = go(world(running={"asus-b460m": f"/nix/store/top-asus-b460m-{newer[:12]}"}))
     check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "msi-ms7758", "black-pi"]
           and "already runs" in r.stderr, f"a host already on that head's system is not deployed again ({deploys})")
     r, calls, records, deploys = go(world(), now="20:45")
-    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "black-pi"]
+    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift"]
           and not any(c[0] == "ssh" and c[1] in ("msi-ms7758", "asus-b460m") for c in calls),
-          f"past 20:30 no deploy starts on msi or asus, not even an ssh to them ({deploys})")
+          f"past 20:30 no deploy starts on msi, asus or black-pi (built on msi), not even an ssh to them ({deploys})")
     r, calls, records, deploys = go(world(), now="20:29")
-    check([d[0] for d in deploys] == ORDER, f"before 20:30 they are still deployed ({deploys})")
+    check([d[0] for d in deploys] == ORDER[:-1], f"before 20:30 msi and asus are still deployed, black-pi not within "
+          f"msi's last hour ({deploys})")
 
     r, calls, records, deploys = go(world(), now="20:20", cfg={**config, "deployTimeout": 7200})
-    check([d[0] for d in deploys] == ORDER and any(f"msi-ms7758: just deploy msi-ms7758 (bounded to {m} min" in r.stderr for m in (34, 35))
-          and "black-pi: just deploy black-pi (bounded to 120 min" in r.stderr,
-          f"msi's deploy at 20:20 is bounded to 5 min before its 21:00 power-off, black-pi's to deployTimeout ({r.stderr[-400:]})")
+    check([d[0] for d in deploys] == ORDER[:-1] and any(f"msi-ms7758: just deploy msi-ms7758 (bounded to {m} min" in r.stderr for m in (34, 35))
+          and "black-pi: skipped, it builds on msi-ms7758" in r.stderr,
+          f"msi's deploy at 20:20 is bounded to 5 min before its 21:00 power-off, black-pi skipped ({r.stderr[-400:]})")
     r, calls, records, deploys = go(world(), now="20:56", cfg={**config, "cutoff": "20:59"})
-    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift", "black-pi"] and "too soon for a deploy" in r.stderr,
-          f"before the cutoff but within 5 min of the power-off, msi and asus are skipped ({deploys})")
+    check(r.returncode == 0 and [d[0] for d in deploys] == ["acer-swift"] and "too soon for a deploy" in r.stderr,
+          f"before the cutoff but within 5 min of the power-off, msi, asus and black-pi (built on msi) are skipped ({deploys})")
     r, calls, records, deploys = go(world(deploy={"acer-swift": {"rc": 0, "text": "slow", "sleep": 5}}),
                                     cfg={**config, "deployTimeout": 2})
     check(r.returncode == 1 and [d[0] for d in deploys] == ["acer-swift"] and "exited 124" in r.stderr and not records,
@@ -312,10 +302,10 @@ check(lenovo["timer"] and lenovo["timer"]["timerConfig"].get("OnCalendar") == "*
       f"its timer fires once a day at 08:50 ({lenovo['timer']})")
 check(cfg.get("order") == ORDER and "lenovo" in cfg.get("never", []) and cfg.get("cutoff") == "20:30"
       and set(cfg.get("windowed", {})) == {"msi-ms7758", "asus-b460m"} and cfg.get("timezone") == ZONE
-      and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json" and cfg.get("prebuild") == ["black-pi"]
-      and cfg.get("prebuilder") == "msi-ms7758" and cfg.get("prebuildTimeout") == 10800,
+      and cfg.get("gateState") == "/var/lib/scheduled-gate/state.json" and cfg.get("viaBuilder") == ["black-pi"]
+      and cfg.get("builder") == "msi-ms7758" and cfg.get("builderMachines") == "/run/nix-builders/machines",
       f"its settings: the order, lenovo never, the 20:30 cutoff for the windowed hosts, the gate's state, black-pi "
-      f"prebuilt ({cfg})")
+      f"built through msi while lenovo's builders file exists ({cfg})")
 check(P["off"]["enable"] is False and P["off"]["service"] is None and P["off"]["timer"] is None,
       "homelab.dailyDeploy.enable = false removes the unit and the timer")
 check(all(P[h]["service"] is None and P[h]["timer"] is None for h in ("acer-swift", "msi-ms7758")),

@@ -65,11 +65,13 @@ m = hosts.get("msi-ms7758", {})
 conf = norm(m.get("config"))
 comps = components(conf)
 kinds = sorted(k for k, _ in comps)
-check(kinds == ["loki.process", "loki.relabel", "loki.source.journal", "loki.write"],
-      f"components: one journald source, its relabel, the drop stage and the Loki writer {kinds}")
+check(kinds == ["loki.process", "loki.relabel", "loki.relabel", "loki.source.journal", "loki.source.journal", "loki.write"]
+      and sorted(l for k, l in comps if k == "loki.source.journal") == ["host", "platform"],
+      f"components: the host journal source and the platform records' source (modules/homelab/test-journal-collector.py), "
+      f"each with its relabel, the drop stage and the Loki writer {kinds}")
 
-src = next((b for (k, _), b in comps.items() if k == "loki.source.journal"), "")
-relabel = next((l for k, l in comps if k == "loki.relabel"), None)
+src = comps.get(("loki.source.journal", "host"), "")
+relabel = (re.search(r"relabel_rules = loki\.relabel\.([a-z_]+)\.rules", src) or [None, None])[1]
 write = next((l for k, l in comps if k == "loki.write"), None)
 proc = next((l for k, l in comps if k == "loki.process"), None)
 check(f"relabel_rules = loki.relabel.{relabel}.rules" in src and f"forward_to = [loki.process.{proc}.receiver]" in src

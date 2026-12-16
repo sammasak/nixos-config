@@ -39,7 +39,7 @@
     llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=b9b1b5d89580c6b29b087aae1ccf40f35c75ed03";
     llm-gateway.flake = false;
 
-    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=7f41955749fc473d11173ffbc18e76973a7bb224";
+    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=02c6afce621f9d1b6615b45fc03c69ee4a176a3e";
     herman.flake = false;
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;

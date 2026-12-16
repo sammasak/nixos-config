@@ -195,7 +195,6 @@ let
               || lib.hasInfix "-scheduled-shutdown." n
               || lib.hasPrefix "wol-" n
               || lib.hasPrefix "night-quiet" n
-              || lib.hasPrefix "store-upload." n
             ) c.systemd.units
           );
         storeSlotsWith =
@@ -221,6 +220,15 @@ let
       in
       {
         units = lib.mapAttrs (_: h: unitsOf h.config) hosts;
+        links = lib.mapAttrs (
+          _: h:
+          lib.mapAttrs' (n: e: lib.nameValuePair (lib.removePrefix "systemd/network/" n) (toString e.source))
+            (
+              lib.filterAttrs (
+                n: _: lib.hasPrefix "systemd/network/" n && lib.hasSuffix ".link" n
+              ) h.config.environment.etc
+            )
+        ) hosts;
         storeSlots = lib.mapAttrs (_: h: {
           gc = h.config.nix.gc.dates;
           optimise = h.config.nix.optimise.dates;
@@ -363,39 +371,6 @@ let
         failingLenovo = failing lenovo;
       };
 
-    inside-names =
-      let
-        blackPi = hosts.black-pi.config;
-        inherit (lenovo.sam.fleet) listeners;
-      in
-      {
-        listeners = lib.mapAttrs (_: l: {
-          inherit (l)
-            host
-            port
-            proto
-            from
-            ;
-        }) listeners;
-        inherit (lenovo.sam.fleet) lanCidr;
-        firewall = lib.mapAttrs' (
-          _: h:
-          let
-            fw = h.config.networking.firewall;
-          in
-          lib.nameValuePair h.config.networking.hostName {
-            inherit (fw) allowedTCPPorts allowedUDPPorts extraCommands;
-          }
-        ) hosts;
-        addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
-        sleeps = lib.mapAttrs (_: h: h.sleeps) lenovo.sam.fleet.hosts;
-        ntfyEndpoint = { inherit (lenovo.sam.fleet.ntfy) host port proto; };
-        insideNames = lib.concatMap (j: map (c: c.labels.name) j.static_configs) (
-          lib.filter (j: j.job_name == "inside-names")
-            (builtins.fromJSON (builtins.unsafeDiscardStringContext blackPi.services.prometheus.configText))
-            .scrape_configs
-        );
-      };
   };
 in
 {
@@ -426,7 +401,6 @@ in
           pkgs.bash
           pkgs.coreutils
         ] sections.daily-deploy;
-        inside-names = run "inside-names" [ ] sections.inside-names;
         worker-permissions =
           pkgs.runCommand "worker-permissions"
             {

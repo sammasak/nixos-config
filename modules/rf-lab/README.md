@@ -47,8 +47,10 @@ analysis workstation, never on the 1 GiB board. Protocol parsers live in
 - the fleet: an assertion in `default.nix` fails any host that turns on
   `sam.rfLab.enable` without the rf-lab role, on the same evaluations. Every
   file here is gated on `sam.rfLab.enable`, so importing the module with it off
-  adds nothing; the `rf-lab-boundary` check (`flake-modules/rf-lab-boundary-check.nix`)
-  proves both on acer-swift.
+  adds nothing; the `rf-lab-boundary` and `rf-lab-boundary-off` checks
+  (`flake-modules/rf-lab-boundary-check.nix`) prove both on acer-swift, the second with
+  the scheduled gate comparing its toplevel to `check-toplevel-acer-swift`'s (one
+  toplevel per evaluation).
 
 ## Crafted pcap fixtures
 

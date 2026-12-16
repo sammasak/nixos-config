@@ -221,11 +221,6 @@ let
         );
       };
     };
-
-    # acer's Caddyfile as deployed (realised, so caddy fmt has run) and the Caddy that runs it
-
-    # the cross-host half of the fleet contract (scripts/test-fleet-contract.py): every host's accept rules against
-    # black-pi's inside-names probe; the per-host half is flake-modules/fleet-contract-check.nix
   };
 in
 {

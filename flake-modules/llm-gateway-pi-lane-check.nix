@@ -3,28 +3,20 @@ let
   host = config.flake.nixosConfigurations.acer-swift;
   acer = host.config;
   inherit (host) pkgs;
-  execStart = text: "${lib.getExe pkgs.llmGateway} ${pkgs.writeText "llm-gateway.toml" text}";
-  stem = (import ../modules/homelab/paddock-arms.nix).served.stem;
-  deployed =
-    lib.replaceStrings
-      [ "@asus@" "@paddockPort@" "@paddockModel@" ]
-      [
-        acer.sam.fleet.hosts.asus-b460m.address
-        (toString acer.sam.fleet.listeners.paddock-asus.port)
-        stem
-      ]
-      (builtins.readFile ../modules/homelab/llm-gateway-asus.toml)
-    + builtins.readFile ../modules/homelab/llm-gateway.toml;
+  execStart =
+    settings:
+    "${lib.getExe pkgs.llmGateway} ${(pkgs.formats.toml { }).generate "llm-gateway.toml" settings}";
+  base = builtins.fromTOML (builtins.readFile ../modules/homelab/llm-gateway.toml);
+  piLane = import ../modules/homelab/llm-gateway-pi-lane.nix;
+  inherit ((import ../modules/homelab/paddock-arms.nix).served) stem;
+  deployed = acer.homelab.llmGateway.settings;
   on = (host.extendModules { modules = [ { homelab.llmGateway.piLane.enable = true; } ]; }).config;
-  fragment = builtins.readFile ../modules/homelab/llm-gateway-pi-lane.toml;
-  inherit (builtins.fromTOML (builtins.readFile ../modules/homelab/llm-gateway-pi-lane.toml))
-    projects
-    ;
+  inherit (piLane.settings) projects;
   failing =
     lane:
     map (a: a.message) (
       lib.filter (a: !a.assertion) (
-        import ../modules/homelab/llm-gateway-pi-lane.nix (
+        piLane.assertions (
           if lane == null then removeAttrs projects [ "pi-lane" ] else projects // { pi-lane = lane; }
         )
       )
@@ -94,18 +86,19 @@ in
           assert lib.assertMsg
             (
               !host.options.homelab.llmGateway.piLane.enable.default
-              && !lib.hasInfix "pi-lane" deployed
-              &&
-                acer.systemd.services.llm-gateway.serviceConfig.ExecStart
-                == execStart (deployed + lib.optionalString acer.homelab.llmGateway.piLane.enable fragment)
+              && !(base.projects ? pi-lane)
+              && deployed.projects ? pi-lane == acer.homelab.llmGateway.piLane.enable
+              && acer.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart deployed
             )
-            "llm-gateway-pi-lane: homelab.llmGateway.piLane.enable is not off by default, llm-gateway.toml names pi-lane, or acer's gateway config is not llm-gateway.toml's plus the fragment exactly when acer sets it";
+            "llm-gateway-pi-lane: homelab.llmGateway.piLane.enable is not off by default, llm-gateway.toml names pi-lane, or acer's gateway config does not hold the lane exactly when acer sets it";
           assert lib.assertMsg
             (
-              on.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart (deployed + fragment)
+              on.homelab.llmGateway.settings == deployed // { projects = deployed.projects // projects; }
+              &&
+                on.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart on.homelab.llmGateway.settings
               && lib.all (a: a.assertion) on.assertions
             )
-            "llm-gateway-pi-lane: with piLane on, acer's gateway config is not its config with llm-gateway-pi-lane.toml appended, or an assertion fails";
+            "llm-gateway-pi-lane: with piLane on, acer's gateway config is not its config plus llm-gateway-pi-lane.nix's project, or an assertion fails";
           assert lib.assertMsg (failing projects.pi-lane == [ ])
             "llm-gateway-pi-lane: the deployed [projects.pi-lane] fails: ${toString (failing projects.pi-lane)}";
           assert lib.all (
