@@ -36,7 +36,6 @@ POST_TRIES = 3
 PADDOCK_PROVIDER = "asus-paddock/"
 TITLE = re.compile(r"\[(?P<kind>CRITICAL|WARNING|RESOLVED)\] (?P<name>[A-Za-z0-9_:.-]+)(?: ×[0-9]+)?")
 IDENT = re.compile(r"[A-Za-z0-9]{1,64}")
-FINDING = re.compile(r"FINDING: (outage|degraded|noise|unknown) (.*\S)")
 UNIT = re.compile(r"[A-Za-z0-9@._:-]+")
 CLICK = re.compile(r"https?://[!-~]+")
 PREFIX = "[alert-pipeline, not the owner]"
@@ -68,6 +67,9 @@ class Class(StrEnum):
     degraded = "degraded"
     noise = "noise"
     unknown = "unknown"
+
+
+FINDING = re.compile(rf"FINDING: ({'|'.join(Class)}) (.*\S)")
 
 
 @dataclass
@@ -162,7 +164,9 @@ class State:
         self.posts.append(now)
 
 
-def admit(state: State, name: str, now: float) -> str | None:
+def admit(state: State, name: str, now: float, pending: frozenset[str] = frozenset()) -> str | None:
+    if name in pending:
+        return "a finding for it waiting to be posted"
     if (last := state.findings.get(name)) and now - last.time < DEDUP_SECONDS:
         return "a finding for it in the last 4 h"
     if sum(1 for t in state.posts if now - t < 3600) >= HOUR_CAP:
@@ -258,7 +262,7 @@ def bundle(cfg: Config, io: Io, alert: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def investigate(cfg: Config, io: Io, state: State, msg: Message, now: float) -> Post | None:
+def investigate(cfg: Config, io: Io, state: State, msg: Message, now: float, pending: frozenset[str]) -> Post | None:
     try:
         alerts = active(cfg, io, msg.name)
     except (OSError, ValueError) as e:
@@ -267,7 +271,7 @@ def investigate(cfg: Config, io: Io, state: State, msg: Message, now: float) -> 
     if not alerts:
         log(f"{msg.id}: {msg.name} is no longer active, dropped without a finding")
         return None
-    if reason := admit(state, msg.name, now):
+    if reason := admit(state, msg.name, now, pending):
         log(f"{msg.id}: {reason}, {msg.name} dropped")
         return None
     alert = alerts[0]
@@ -304,7 +308,9 @@ def deliver(io: Io, state: State, item: Queued, path: Path, now: float) -> None:
         log(f"{msg.id}: posted {post.title}: {post.line}")
     elif item.tries + 1 < POST_TRIES:
         item.tries += 1
-        path.write_text(json.dumps(item.dump()))
+        tmp = path.with_name(f".{path.stem}.tmp")
+        tmp.write_text(json.dumps(item.dump()))
+        tmp.replace(path)
         log(f"{msg.id}: posting {post.title} failed {item.tries} time(s), kept for the next drain")
         return
     else:
@@ -319,12 +325,14 @@ def drain(cfg: Config, io: Io, now: float) -> None:
         state = State.load(cfg.state / "state.json")
         ready: bool | None = None
         waiting: list[str] = []
+        items: list[tuple[Path, Queued]] = []
         for path in sorted(queue.glob("*.json"), key=lambda p: p.stat().st_mtime):
             try:
-                item = Queued.load(path.read_text())
+                items.append((path, Queued.load(path.read_text())))
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 path.unlink(missing_ok=True)
-                continue
+        pending = frozenset(i.msg.name for _, i in items if i.post and i.msg.kind is not Kind.RESOLVED)
+        for path, item in items:
             if item.post is None and item.msg.kind is Kind.RESOLVED:
                 item.post = resolve(state, item.msg, now)
             elif item.post is None:
@@ -332,7 +340,8 @@ def drain(cfg: Config, io: Io, now: float) -> None:
                 if not ready:
                     waiting.append(item.msg.name)
                     continue
-                item.post = investigate(cfg, io, state, item.msg, now)
+                item.post = investigate(cfg, io, state, item.msg, now, pending)
+                pending |= {item.msg.name} if item.post else set()
             if item.post is None:
                 path.unlink(missing_ok=True)
             else:
