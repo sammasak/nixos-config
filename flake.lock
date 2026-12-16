@@ -93,11 +93,11 @@
     "devenv-platform": {
       "flake": false,
       "locked": {
-        "lastModified": 1797410312,
-        "narHash": "sha256-XkRqY0lWWYcBvl/47OBkJF6OgKGU9rfIAk03nFicH8U=",
+        "lastModified": 1797420717,
+        "narHash": "sha256-csJGJYbkkh9mOe/mmeoPEdfReTO77o/3/1/PVvxZ7Cg=",
         "ref": "refs/heads/main",
-        "rev": "f2fbd44d4facec6e02f3d4aca0b5af549e0c6c6c",
-        "revCount": 350,
+        "rev": "dffcff7e955158b444a0082fb3e990106c3436a4",
+        "revCount": 352,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/devenv-platform"
       },
@@ -557,11 +557,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1797416450,
-        "narHash": "sha256-TURvcslQMapwz5jOPbXsFhtxu5XE4C0sNgxZyLYdmBw=",
+        "lastModified": 1797425323,
+        "narHash": "sha256-P34DxwAqS+d+GHpSKfgnJXo/6yUSZcxLqLs5sXEsqWc=",
         "ref": "refs/heads/main",
-        "rev": "edbba2722a33ed2dac2718528453794c4d333b83",
-        "revCount": 564,
+        "rev": "a23bc82dc804cb046a04c4d9fc071ce2ea754758",
+        "revCount": 565,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },
