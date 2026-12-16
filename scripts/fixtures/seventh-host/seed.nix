@@ -1,8 +1,23 @@
-{
-  configurations.nixos.seventh = {
-    hostDir = "../scripts/fixtures/seventh-host";
+dir:
+let
+  entry = {
+    hostDir = "seventh";
+    inherit dir;
     roles = [ "base" ];
     deploy.remoteBuild = true;
   };
-  flake.modules.nixos.role-base = ./fleet.nix;
+  table = import ../../../flake-modules/hosts.nix;
+in
+{
+  configurations.nixos.seventh = entry;
+  flake.modules.nixos.role-base = {
+    imports = [ ./fleet.nix ];
+    _module.args.hostsTable = table // {
+      configurations = table.configurations // {
+        nixos = table.configurations.nixos // {
+          seventh = entry;
+        };
+      };
+    };
+  };
 }

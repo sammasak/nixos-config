@@ -15,6 +15,11 @@
                 description = "Directory under hosts/ used for this distribution.";
               };
 
+              dir = lib.mkOption {
+                type = lib.types.nullOr lib.types.path;
+                default = null;
+                description = "The host's directory when it is not hosts/<hostDir>: a seed's fixture (scripts/fixtures/seventh-host); its configuration.nix and ssh_known_hosts are read from there.";
+              };
               roles = lib.mkOption {
                 type = lib.types.listOf lib.types.str;
                 description = "Role modules resolved via flake.modules.nixos.role-<name>; also sets sam.profile.roles.";

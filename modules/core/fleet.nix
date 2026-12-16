@@ -65,7 +65,7 @@ let
   loki = {
     host = "black-pi";
     port = 3100;
-    from = lib.remove loki.host (lib.attrNames hosts);
+    from = lib.remove loki.host (lib.attrNames config.sam.fleet.hosts);
   };
   night = {
     start = "21:00";
@@ -144,7 +144,7 @@ let
         inherit port;
         from = [ "black-pi" ];
       }
-    ) (lib.filterAttrs (_: only) hosts);
+    ) (lib.filterAttrs (_: only) config.sam.fleet.hosts);
   ntfy = {
     host = "lenovo-21CB001PMX";
     port = 2586;
