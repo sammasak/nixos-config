@@ -78,7 +78,8 @@ Do not: raise the unit's `MemoryMax` before its journal shows what grew.
 
 ## NodeSystemdUnitFailed
 
-Fires: a service, socket, timer, target or path unit is in the failed state for 15 minutes.
+Fires: a service, socket, timer, target or path unit is in the failed state for 15 minutes. Not for
+`cluster-watchdog.service`: a failed check is how it pages, on its own topic (cluster-watchdog-page, OnFailure).
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
 
