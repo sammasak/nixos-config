@@ -76,6 +76,16 @@ it waits for `systemctl is-system-running` on the target and writes the `deploy`
 HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the
 same caps and lane.
 
+### The weekly nixpkgs lane
+
+`nixpkgs-weekly-lane.service` on lenovo (`modules/homelab/nixpkgs-weekly-lane.nix`, Mon 11:00, no catch-up, skipped
+while msi or acer does not answer ssh) runs as lukas with lukas's own `gh` login: `nixos-config-flake-update` pushes
+`pool/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
+`nixpkgs-weekly-pull@<sha>` on acer start over the `deploy` login, and the PR opens (or its body is replaced) with a
+row per host: drvPath, outPath, acer's cache, kernel and systemd, closure change, predicted mode, and a watchlist
+(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR with the journal's tail, class Review, and fails
+the unit, which pages.
+
 ### The wake timers
 
 lenovo's system timers `msi-wake` and `asus-wake` (`modules/core/power-schedule.nix`) are re-armed with
