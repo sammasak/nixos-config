@@ -10,13 +10,21 @@ let
   host = config.networking.hostName;
   source = config.sam.fleet.listeners."store-cache-${builder}";
   runner = lib.getExe (pkgs.callPackage ../../pkgs/nixpkgs-weekly/package.nix { });
+  power = config.sam.fleet.hosts.${host}.power or null;
   unit = description: limits: argv: {
     inherit description;
-    path = [ config.nix.package ];
+    path = [
+      config.nix.package
+      config.systemd.package
+    ];
     serviceConfig = limits // {
       Type = "oneshot";
       StateDirectory = "nixpkgs-weekly";
+      Slice = "heavy.slice";
+      OOMScoreAdjust = 600;
       Nice = 10;
+      MemoryMax = "7G";
+      MemorySwapMax = 0;
       ExecStart = lib.escapeShellArgs (
         [
           "${pkgs.util-linux}/bin/flock"
@@ -53,8 +61,15 @@ in
       systemd.services."nixpkgs-weekly@" =
         unit "nixos-config's toplevels and checks at %i, a manifest and GC roots"
           {
-            MemoryMax = "7G";
             TimeoutStartSec = "8h";
+            ExecCondition = lib.mkIf (power != null) (
+              lib.escapeShellArgs [
+                runner
+                "window"
+                power.wake
+                power.off
+              ]
+            );
           }
           [
             "build"
@@ -72,8 +87,6 @@ in
         lib.recursiveUpdate
           (unit "nixos-config's toplevels at %i from ${builder}'s store cache, a manifest and GC roots"
             {
-              Slice = "heavy.slice";
-              OOMScoreAdjust = 600;
               TimeoutStartSec = "2h";
             }
             [

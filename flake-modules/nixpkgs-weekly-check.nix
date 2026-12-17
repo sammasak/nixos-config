@@ -25,22 +25,34 @@ in
           assert expect "msi's cache admits acer only, asus's none" (
             from "msi-ms7758" == [ "acer-swift" ] && from "asus-b460m" == [ ]
           );
-          assert expect "msi's build unit renders with its limits" (
+          assert expect "msi's build unit renders capped, in heavy.slice, refusing outside its power window" (
             has (rendered msi "nixpkgs-weekly@.service") [
               "MemoryMax=7G"
+              "MemorySwapMax=0"
+              "Slice=heavy.slice"
+              "OOMScoreAdjust=600"
               "TimeoutStartSec=8h"
             ]
+            && lib.any (
+              l:
+              lib.hasPrefix "ExecCondition=/nix/store/" l
+              && lib.hasSuffix " window 'Mon-Fri 08:30' 'Mon-Fri 21:00'" l
+            ) (rendered msi "nixpkgs-weekly@.service")
             &&
               lib.hasInfix " build %i --state /var/lib/nixpkgs-weekly "
                 msi.systemd.services."nixpkgs-weekly@".serviceConfig.ExecStart
           );
-          assert expect "acer's pull unit renders in heavy.slice" (
-            has (rendered acer "nixpkgs-weekly-pull@.service") [
-              "Slice=heavy.slice"
-              "OOMScoreAdjust=600"
-              "TimeoutStartSec=2h"
-            ]
-          );
+          assert expect "acer's pull unit renders capped in heavy.slice, with no window condition of its own"
+            (
+              has (rendered acer "nixpkgs-weekly-pull@.service") [
+                "MemoryMax=7G"
+                "MemorySwapMax=0"
+                "Slice=heavy.slice"
+                "OOMScoreAdjust=600"
+                "TimeoutStartSec=2h"
+              ]
+              && !(pullUnit.serviceConfig ? ExecCondition)
+            );
           assert expect "msi builds with no pull unit, acer pulls with no build unit" (
             hosts.msi-ms7758.config.systemd.services ? "nixpkgs-weekly@"
             && !(hosts.msi-ms7758.config.systemd.services ? "nixpkgs-weekly-pull@")
