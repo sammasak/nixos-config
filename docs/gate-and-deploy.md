@@ -70,7 +70,9 @@ the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-ac
 `needs` (black-pi's builder msi) does not answer ssh; main's head is already its recorded sha, or the scheduled gate
 failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
 it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
-`/var/lib/deploy/<host>.sha`); a failed deploy, check or record fails the unit, which pages once
+`/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of
+the host's toplevel that are not `preferLocalBuild` and that neither the target's store nor its substituters hold
+(`unknown` when a query fails); `homelab.deployUnits.refuseHeavyBuilds` (off) refuses a deploy above 0 or unknown; a failed deploy, check or record fails the unit, which pages once
 (`homelab.failurePages`) and is not restarted. `just deploy HOST` starts the unit now and waits for its result
 (`sudo systemctl start --wait deploy-HOST.service`); lenovo itself is switched with `just switch`. `just dry-activate
 HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the

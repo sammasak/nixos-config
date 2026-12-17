@@ -12,21 +12,28 @@ deploy-due --reachable TARGET
     254, and ssh's 255 would fail the unit instead (and page).
 deploy-due --repo URL --head HOST
     print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
-deploy-due --run HOST --flake BASE -- PREFIX...
+deploy-due --run HOST --flake BASE --target TARGET [--refuse-heavy] -- PREFIX...
     exec PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
     --skip-checks`, SHA from STATE/HOST.rev: the head the due check resolved with `git ls-remote` (fresh, never nix's
     fetcher cache, which serves `?ref=main` up to tarball-ttl old) and checked against the gate, as an immutable rev;
-    exit 1 without a rev there.
+    exit 1 without a rev there. First, through PREFIX, the heavy builds to STATE/HOST.heavy: the derivations of HOST's
+    toplevel at SHA, evaluated here, that are not preferLocalBuild and whose outputs neither TARGET's store
+    (ssh-ng://deploy@TARGET, path-info only) nor one of HOST's substituters (a narinfo HEAD) has, walked from the
+    toplevel down only through derivations that build; "unknown" when a query fails. `nix build --dry-run --store
+    ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
+    toplevel alone. --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
 deploy-due --repo URL --record HOST
     one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
     wait counts and its conditions do not) for the rev --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
     exit 1, writing no sha, when no rev was written, or the record fails or the journal refuses it
-    (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again.
+    (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
+    heavy_builds from STATE/HOST.heavy, "unknown" without one.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -34,8 +41,11 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
+STORE = "/nix/store/"
 
 
 def say(text: str) -> None:
@@ -101,11 +111,87 @@ def deployed(state: pathlib.Path, host: str) -> str | None:
     return rev
 
 
+def nix(prefix: list[str], *argv: str) -> str:
+    return subprocess.run([*prefix, *argv], capture_output=True, text=True, check=True,
+                          env={**os.environ, "NIX_SSHOPTS": " ".join(SSH[1:])}).stdout
+
+
+def on_target(prefix: list[str], target: str, paths: list[str]) -> set[str]:
+    info = json.loads(nix(prefix, "path-info", "--json", "--json-format", "1", "--store", f"ssh-ng://deploy@{target}",
+                          *paths))
+    return {p for p, v in info.items() if v is not None}
+
+
+def in_cache(cache: str, path: str) -> bool:
+    url = f"{cache.rstrip('/')}/{path.removeprefix(STORE).split('-', 1)[0]}.narinfo"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=20):
+            return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+
+
+def light(drv: dict[str, object]) -> bool:
+    env = drv.get("env")
+    env = env if isinstance(env, dict) else {}
+    attrs = drv.get("structuredAttrs") or (json.loads(env["__json"]) if "__json" in env else {})
+    return env.get("preferLocalBuild") == "1" or (isinstance(attrs, dict) and attrs.get("preferLocalBuild") is True)
+
+
+def heavy_builds(prefix: list[str], flake: str, host: str, target: str) -> int:
+    config = f"{flake}#nixosConfigurations.{host}.config"
+    top = nix(prefix, "eval", "--raw", f"{config}.system.build.toplevel.drvPath")
+    caches: list[str] = json.loads(nix(prefix, "eval", "--json", f"{config}.nix.settings.substituters"))
+    seen: set[str] = {top}
+    frontier: dict[str, set[str] | None] = {top: None}
+    heavy = 0
+    while frontier:
+        drvs = {STORE + k.removeprefix(STORE): v for k, v in
+                json.loads(nix(prefix, "derivation", "show", *frontier))["derivations"].items()}
+        outs = {d: [o.get("path") for n, o in v["outputs"].items() if n in (frontier[d] or v["outputs"])]
+                for d, v in drvs.items()}
+        wanted = [STORE + p.removeprefix(STORE) for ps in outs.values() for p in ps if p]
+        missing = set(wanted) - on_target(prefix, target, wanted)
+        with concurrent.futures.ThreadPoolExecutor(16) as pool:
+            for cache in caches:
+                hits = dict(zip(missing, pool.map(lambda p, c=cache: in_cache(c, p), missing), strict=True))
+                missing -= {p for p, hit in hits.items() if hit}
+        frontier = {}
+        for d, v in drvs.items():
+            if all(p and STORE + p.removeprefix(STORE) not in missing for p in outs[d]):
+                continue
+            heavy += not light(v)
+            for i, dep in v["inputs"]["drvs"].items():
+                i = STORE + i.removeprefix(STORE)
+                if i not in seen:
+                    seen.add(i)
+                    frontier[i] = set(dep["outputs"])
+    return heavy
+
+
+def count(a: argparse.Namespace, prefix: list[str], flake: str) -> str:
+    try:
+        n = str(heavy_builds(prefix, flake, a.run, a.target))
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
+        detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
+        say(f"could not count the heavy builds of {a.run} on {a.target}: {detail}")
+        n = "unknown"
+    write(a.state, f"{a.run}.heavy", n)
+    return n
+
+
 def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
         return 1
     flake = f"{a.flake}?rev={head}"
+    heavy = count(a, prefix, flake)
+    say(f"{heavy} heavy builds for {a.run} on {a.target}")
+    if a.refuse_heavy and heavy != "0":
+        say(f"--refuse-heavy: {heavy} heavy builds, not deploying {head[:12]} to {a.run}")
+        return 1
     say(f"deploying main's head {head[:12]} to {a.run}")
     os.execvp(prefix[0], [*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
                           "--skip-checks"])
@@ -115,15 +201,18 @@ def record(a: argparse.Namespace) -> int:
     head = deployed(a.state, a.record)
     if head is None:
         return 1
+    heavyf = a.state / f"{a.record}.heavy"
+    heavy = heavyf.read_text().strip() if heavyf.exists() else "unknown"
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
-                          "failed_units=0", f"sha={head[:7]}"],
+                          "failed_units=0", f"sha={head[:7]}", f"heavy_builds={heavy}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
         return 1
     write(a.state, f"{a.record}.sha", head)
     (a.state / f"{a.record}.rev").unlink()
+    heavyf.unlink(missing_ok=True)
     return 0
 
 
@@ -141,6 +230,8 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("host", nargs="?")
     p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
+    p.add_argument("--target", help="with --run: the host deploy-rs logs in to, whose store the heavy builds query")
+    p.add_argument("--refuse-heavy", action="store_true", help="with --run: no deploy above 0 heavy builds or unknown")
     prefix = argv[argv.index("--") + 1:] if "--" in argv else []
     a = p.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     if a.reachable:
@@ -149,8 +240,8 @@ def main(argv: list[str]) -> int:
             say(f"{a.reachable} down or asleep: skipped")
         return 0 if up else 1
     if a.run:
-        if not a.flake or not prefix:
-            p.error("--run needs --flake BASE and the command after --")
+        if not a.flake or not a.target or not prefix:
+            p.error("--run needs --flake BASE, --target TARGET and the command after --")
         return run(a, prefix)
     if a.canary:
         failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
