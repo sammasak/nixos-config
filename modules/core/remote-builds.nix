@@ -116,10 +116,9 @@ in
         };
         services.nix-builder-window-close = {
           description = "Withdraw ${builder} as a remote builder at its power-off";
-          conflicts = [ "nix-builder-window.service" ];
           serviceConfig = {
             Type = "oneshot";
-            ExecStart = "${pkgs.coreutils}/bin/true";
+            ExecStart = "${config.systemd.package}/bin/systemctl stop nix-builder-window.service";
           };
         };
         timers.nix-builder-window = {
