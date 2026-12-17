@@ -94,6 +94,7 @@ in
     services.alloy = {
       configPath = configDir;
       extraFlags = cfg.runFlags ++ [ "--server.http.listen-addr=${cfg.address}:${toString cfg.port}" ];
+      checkConfigFlags = [ "--stability.level=${cfg.stabilityLevel}" ];
     };
 
     homelab.failurePages.alloy = {
@@ -107,13 +108,6 @@ in
         swapMax = "${toString (cfg.memoryMiB / 4)}M";
       };
     };
-
-    system.checks = [
-      (pkgs.runCommand "alloy-config-check" { nativeBuildInputs = [ config.services.alloy.package ]; } ''
-        alloy validate --stability.level=${cfg.stabilityLevel} ${configDir}
-        touch $out
-      '')
-    ];
 
     systemd.services.alloy = {
       environment.GOMEMLIMIT = "${toString (cfg.memoryMiB * 25 / 32)}MiB";
