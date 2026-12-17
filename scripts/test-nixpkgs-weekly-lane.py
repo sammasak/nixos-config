@@ -1,0 +1,200 @@
+"""pkgs/nixpkgs-weekly-lane on fake gh, git, ssh, nix and update command: no gh login runs nothing; a current lock
+(no branch) stops after the update; a run updates, builds on the builder, then pulls on the puller, in that order, and
+opens the PR from pool/nixpkgs-<ISO week> with a row per manifest host (full drvPath and outPath, cache, kernel and
+systemd old -> new, release, closure and its change, mode live or boot) and the watchlist; Routine for patch moves
+only, Review for a kernel minor, a NVIDIA major, a path the cache lacks or a host that does not answer; a failed build
+skips the pull and opens the PR with its journal tail, exit 1, and so does a failed pull; a build unit that exits 0
+with no manifest (skipped by its window) ends the run with no pull and no PR; an existing PR gets its body replaced.
+Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE"""
+
+import datetime
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+from gate_probe import check, finish
+
+SHA = "e" * 40
+S = "/nix/store/"
+FAKE = r'''import json, os, sys
+name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+w = json.load(open(os.environ["WORLD"]))
+with open(os.environ["LOG"], "a") as f:
+    f.write(json.dumps([name, args]) + "\n")
+if name == "update":
+    sys.exit(0)
+if name == "gh":
+    if args[:2] == ["auth", "status"]:
+        sys.exit(w.get("auth_rc", 0))
+    if args[:2] == ["pr", "view"]:
+        sys.exit(0 if w.get("pr_exists") else 1)
+    sys.exit(0)
+if name == "git":
+    sub = args[2]
+    if sub == "ls-remote":
+        if w.get("pushed"):
+            print(w["sha"] + "\t" + args[-1])
+    elif sub == "show":
+        rev = args[3].split(":")[0]
+        print(json.dumps({"nodes": {"nixpkgs": {"locked": w["locks"][rev]}}}))
+    sys.exit(0)
+if name == "ssh":
+    target, cmd = args[-2].split("@")[1], args[-1]
+    if cmd.startswith("sudo systemctl start --wait "):
+        sys.exit(w.get("units", {}).get(cmd.split()[-1], 0))
+    if cmd.startswith("sudo journalctl"):
+        print("error: builder for '/nix/store/x-linux-7.3.9.drv' failed")
+        sys.exit(0)
+    if cmd.startswith("cat "):
+        if w.get("no_manifest"):
+            sys.exit(1)
+        print(json.dumps(w["manifest"]))
+        sys.exit(0)
+    if cmd.startswith("readlink -f "):
+        links = w["links"].get(target)
+        if links is None:
+            sys.exit(255)
+        print("\n".join(links))
+        sys.exit(0)
+    sys.exit(9)
+if name == "nix":
+    store = args[args.index("--store") + 1]
+    paths = [a for a in args if a.startswith("/nix/store/")]
+    if "-r" in args:
+        print(json.dumps({p: {} for q in paths for p in w["closures"].get(store, {}).get(q, [])}))
+    else:
+        print(json.dumps({p: w["infos"].get(store, {}).get(p) for p in paths}))
+'''
+
+
+def world(**over):
+    builder, cache = "ssh-ng://deploy@msi.lan", "http://acer.lan:5000"
+    new = {h: f"{S}{h[0]}new-nixos-system-{h}-27.05.20261215.0e38b80" for h in ("acer-swift", "black-pi")}
+    old = {h: f"{S}{h[0]}old-nixos-system-{h}-27.05.20261201.fe13242" for h in ("acer-swift", "black-pi")}
+    k8, k9, sd = f"{S}k8-linux-7.3.8", f"{S}k9-linux-7.3.9", f"{S}sd-systemd-262.1"
+    w = {
+        "sha": SHA, "pushed": True,
+        "locks": {"origin/main": {"lastModified": 1765756800, "rev": "fe132422aaaa"},
+                  SHA: {"lastModified": 1797333387, "rev": "0e38b80e8995"}},
+        "manifest": {"checks": "pass", "hosts": [{"host": h, "drvPath": f"{S}d{h[0]}-nixos-system-{h}.drv",
+                                                  "outPath": new[h]} for h in new]},
+        "infos": {
+            builder: {new["acer-swift"]: {"references": [k9, sd], "closureSize": 3 * 2**30},
+                      new["black-pi"]: {"references": [k9, sd], "closureSize": 2**30}},
+            cache: {new["acer-swift"]: {}, new["black-pi"]: {}},
+            "ssh-ng://deploy@acer.lan": {old["acer-swift"]: {"references": [k9, sd], "closureSize": 3 * 2**30 - 2**20}},
+            "ssh-ng://deploy@black-pi": {old["black-pi"]: {"references": [k8, sd], "closureSize": 2**30 + 5 * 2**20}},
+        },
+        "closures": {builder: {new["acer-swift"]: [f"{S}n1-nvidia-x11-620.85.02", f"{S}p1-postgresql-17.6"]},
+                     "ssh-ng://deploy@acer.lan": {old["acer-swift"]: [f"{S}n0-nvidia-x11-620.80.01",
+                                                                       f"{S}p0-postgresql-17.5"]}},
+        "links": {"acer.lan": [old["acer-swift"], f"{k9}/bzImage", sd],
+                  "black-pi": [old["black-pi"], f"{k8}/Image", sd]},
+    }
+    w.update(over)
+    return w
+
+
+def main():
+    lane = sys.argv[1]
+    week = datetime.date.today().isocalendar()
+    branch = f"pool/nixpkgs-{week.year}-W{week.week:02d}"
+    with tempfile.TemporaryDirectory() as tmp:
+        t = pathlib.Path(tmp)
+        bins = t / "bin"
+        bins.mkdir()
+        for n in ("gh", "git", "ssh", "nix", "update"):
+            (bins / n).write_text(f"#!{sys.executable}\n{FAKE}")
+            (bins / n).chmod(0o755)
+        log = t / "log"
+
+        def run(w):
+            (t / "world.json").write_text(json.dumps(w))
+            log.write_text("")
+            r = subprocess.run([lane, "--repo-dir", str(t), "--repo", "o/r", "--update", str(bins / "update"),
+                                "--builder", "msi.lan", "--puller", "acer.lan", "--cache", "http://acer.lan:5000",
+                                "--targets", json.dumps({"acer-swift": "acer.lan", "black-pi": "black-pi"})],
+                               env={"PATH": f"{bins}:{os.environ['PATH']}", "WORLD": str(t / "world.json"),
+                                    "LOG": str(log)}, capture_output=True, text=True, check=False)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            pr = next((c[1] for c in calls if c[0] == "gh" and c[1][:2] in (["pr", "create"], ["pr", "edit"])), None)
+            text = pr[pr.index("--body") + 1] if pr else ""
+            return r.returncode, r.stderr, calls, pr, text
+
+        rc, err, calls, pr, _ = run(world(auth_rc=1))
+        check(rc == 1 and [c[0] for c in calls] == ["gh"] and "not signed in" in err,
+              f"no gh login: exit 1 before the update pushes anything ({rc}, {calls})")
+
+        rc, err, calls, pr, _ = run(world(pushed=False))
+        check(rc == 0 and pr is None and not any(c[0] == "ssh" for c in calls) and "nothing to build" in err,
+              f"the lock is current (no branch): exit 0, nothing started, no PR ({rc}, {err!r})")
+
+        rc, err, calls, pr, text = run(world())
+        order = [c[0] if c[0] != "ssh" else c[1][-1].split()[-1] if "systemctl" in c[1][-1] else "ssh" for c in calls]
+        steps = [o for o in order if o in ("update", f"nixpkgs-weekly@{SHA}.service",
+                                            f"nixpkgs-weekly-pull@{SHA}.service")]
+        check(rc == 0 and steps == ["update", f"nixpkgs-weekly@{SHA}.service", f"nixpkgs-weekly-pull@{SHA}.service"]
+              and order[0] == "gh" and calls[-1][0] == "gh",
+              f"gh login, update, build on the builder, pull on the puller, then the PR, in order ({rc}, {steps})")
+        starts = [c[1] for c in calls if c[0] == "ssh" and "systemctl" in c[1][-1]]
+        check([s[-2] for s in starts] == ["deploy@msi.lan", "deploy@acer.lan"]
+              and all("StrictHostKeyChecking=yes" in s for s in starts),
+              f"the units start over ssh as deploy, host keys pinned ({starts})")
+        check(pr[:2] == ["pr", "create"] and pr[pr.index("--head") + 1] == branch and "--base" in pr
+              and pr[pr.index("--title") + 1] == "flake: weekly nixpkgs 2025-12-15 (fe132422) -> 2026-12-15 (0e38b80e)",
+              f"the PR opens from {branch} against main, titled by the lock dates ({pr})")
+        check("**Class: Routine**" in text and f"`{SHA}`" in text and "checks: pass" in text
+              and "eval warnings: not recorded" in text,
+              f"patch moves only, all cached: Routine, the head and the checks named ({text[:300]!r})")
+        check("| acer-swift | `da-nixos-system-acer-swift.drv` | `anew-nixos-system-acer-swift-27.05.20261215.0e38b80` "
+              "| yes | 7.3.9 -> 7.3.9 | 262.1 -> 262.1 | 27.05 | 3072 (+1) | live |" in text
+              and "| black-pi | `db-nixos-system-black-pi.drv` | `bnew-nixos-system-black-pi-27.05.20261215.0e38b80` "
+              "| yes | 7.3.8 -> 7.3.9 | 262.1 -> 262.1 | 27.05 | 1024 (-5) | boot |" in text,
+              f"one row per host: full drvPath and outPath, cache, kernel and systemd old -> new, release, closure "
+              f"MiB and its change, live when kernel and systemd stay, boot when the kernel moves ({text!r})")
+        check("| acer-swift | 620.80.01 -> 620.85.02 | none | none | 17.5 -> 17.6 |" in text,
+              f"the watchlist: NVIDIA, grub, lego, postgresql in the closures, old -> new ({text!r})")
+
+        w = world()
+        w["infos"]["ssh-ng://deploy@msi.lan"][w["manifest"]["hosts"][1]["outPath"]]["references"][0] = f"{S}k10-linux-7.4.1"
+        w["closures"]["ssh-ng://deploy@msi.lan"][w["manifest"]["hosts"][0]["outPath"]][0] = f"{S}n2-nvidia-x11-630.10"
+        del w["infos"]["http://acer.lan:5000"][w["manifest"]["hosts"][0]["outPath"]]
+        rc, err, calls, pr, text = run(w)
+        check(rc == 0 and "**Class: Review**" in text and "black-pi: kernel 7.3.8 -> 7.4.1" in text
+              and "acer-swift: nvidia 620.80.01 -> 630.10" in text and "acer-swift: not on the cache" in text
+              and "| NO |" in text,
+              f"a kernel minor, a NVIDIA major and a toplevel the cache lacks: Review, each named ({text[:400]!r})")
+
+        rc, err, calls, pr, text = run(world(links={"acer.lan": world()["links"]["acer.lan"]}))
+        check(rc == 0 and "**Class: Review**" in text and "black-pi: running system unread" in text
+              and "| ? -> 7.3.9 |" in text and text.count("| unknown |") == 1,
+              f"a host that does not answer: its old side and mode unknown, Review ({text[:300]!r})")
+
+        rc, err, calls, pr, text = run(world(units={f"nixpkgs-weekly@{SHA}.service": 1}))
+        check(rc == 1 and pr is not None and not any("nixpkgs-weekly-pull@" in " ".join(c[1]) for c in calls)
+              and "**Class: Review**" in text and f"nixpkgs-weekly@{SHA}.service on msi.lan failed (exit 1" in text
+              and "builder for '/nix/store/x-linux-7.3.9.drv' failed" in text and "| host |" not in text,
+              f"a failed build: no pull, the PR opens with its journal tail, exit 1 ({rc}, {text!r})")
+
+        rc, err, calls, pr, text = run(world(units={f"nixpkgs-weekly-pull@{SHA}.service": 3}))
+        check(rc == 1 and pr is not None and "**Class: Review**" in text
+              and f"nixpkgs-weekly@{SHA}.service on msi.lan: ok" in text
+              and f"nixpkgs-weekly-pull@{SHA}.service on acer.lan failed (exit 3" in text and "| host |" not in text,
+              f"a failed pull: the PR opens as Review with the build ok and the pull's journal tail, exit 1 ({rc}, {text!r})")
+
+        rc, err, calls, pr, text = run(world(no_manifest=True))
+        check(rc == 1 and pr is None and not any("nixpkgs-weekly-pull@" in " ".join(c[1]) for c in calls)
+              and "wrote no manifest (its power-window condition skipped it?)" in err,
+              f"a build unit skipped by its window (exit 0, no manifest): no pull, no PR, the reason said ({rc}, {err!r})")
+
+        rc, err, calls, pr, text = run(world(pr_exists=True))
+        check(rc == 0 and pr[:3] == ["pr", "edit", branch] and "**Class: Routine**" in text and "updated" in err,
+              f"a rerun with the PR open replaces its body ({rc}, {pr[:3] if pr else None})")
+    finish()
+
+
+if __name__ == "__main__":
+    main()
