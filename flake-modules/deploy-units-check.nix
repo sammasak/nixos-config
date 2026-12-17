@@ -74,6 +74,23 @@ in
         deploy-units =
           assert expect "the four hosts fail no assertion (${toString (failing c)})" (failing c == [ ]);
           assert expect
+            "lenovo, the deployer, has a timer-less deploy-lenovo (just deploy lenovo): due, healthy, run on localhost in the lane and the 6G cap, then the deploy record; no switch restarts a deploy unit mid-run"
+            (
+              let
+                u = c.systemd.services.deploy-lenovo;
+              in
+              !(c.systemd.timers ? deploy-lenovo)
+              && healthy (conds "lenovo")
+              && lib.hasInfix "/bin/deploy-due --run lenovo " u.serviceConfig.ExecStart
+              && lib.hasInfix " --target localhost --build-on local -- " u.serviceConfig.ExecStart
+              && lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " u.serviceConfig.ExecStart
+              && lib.hasSuffix "--record lenovo" (lib.last u.serviceConfig.ExecStartPost)
+              && u.serviceConfig.MemoryMax == "6G"
+              && u.serviceConfig.Slice == "system-nixwork.slice"
+              && c.homelab.failurePages ? deploy-lenovo
+              && lib.all (h: !c.systemd.services."deploy-${h}".restartIfChanged) (hosts ++ [ "lenovo" ])
+            );
+          assert expect
             "acer's conditions: reachable (ssh failure is a skip), due, then healthy; no canary on the canary"
             (
               lib.length acer.serviceConfig.ExecCondition == 3

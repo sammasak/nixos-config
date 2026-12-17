@@ -78,8 +78,8 @@ check(rc == 0 and "sudo systemctl start --wait deploy-acer-swift.service" in log
 rc, out, log = run("deploy", START_RC="3")
 check(rc == 3, f"deploy: a failed unit fails the recipe with systemctl's status (rc {rc})")
 rc, out, log = run("deploy", host="lenovo")
-check(rc == 1 and "lenovo is the deployer and has no deploy unit: use just switch" in out and "systemctl" not in log,
-      f"deploy: lenovo, which has no deploy unit, is refused with just switch named, before systemctl (rc {rc}: {out!r})")
+check(rc == 0 and "sudo systemctl start --wait deploy-lenovo.service" in log.splitlines() and "deploy-rs" not in log,
+      f"deploy: lenovo, the deployer, starts its own timer-less deploy-lenovo.service, which records (rc {rc}: {log!r})")
 rc, out, log = run("deploy", host="nonesuch")
 check(rc != 0 and "systemctl" not in log, f"deploy: a name that is not a deploy node is refused before systemctl (rc {rc})")
 
