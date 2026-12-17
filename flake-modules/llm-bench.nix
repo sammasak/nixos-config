@@ -207,9 +207,13 @@ in
       };
       checks = {
         gpu-telemetry-exporter =
-          assert lib.assertMsg (lib.hasInfix "--nvidia-smi-command ${discard smi} " (
-            discard exec
-          )) "llm-bench: the GPU exporter does not run its host driver's nvidia-smi (${discard exec})";
+          assert lib.assertMsg (
+            gpuHost.services.prometheus.exporters.nvidia-gpu.settings."collect.backend" == "exec"
+            &&
+              discard gpuHost.services.prometheus.exporters.nvidia-gpu.settings."nvidia-smi-command"
+              == discard smi
+            && lib.hasInfix "\"--nvidia-smi-command=${discard smi}\"" (discard exec)
+          ) "llm-bench: the GPU exporter does not run its host driver's nvidia-smi (${discard exec})";
           assert lib.assertMsg (lib.hasPrefix "${discard "${pkgs.prometheus-nvidia-gpu-exporter}"}/bin/" (
             lib.trim (discard exec)
           )) "llm-bench: the GPU exporter on the host is not this check's prometheus-nvidia-gpu-exporter";

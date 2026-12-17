@@ -3,8 +3,9 @@ a host is due unless main's head is its recorded sha or the gate failed on exact
 does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --head
 prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev; --record writes that rev,
 not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
-a record the journal refuses writes no sha and exits 1 (#1633). --run first counts the heavy builds on a fake
-derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
+a record the journal refuses writes no sha and exits 1 (#1633); --healthy skips a target that is not running or has a
+unit switch-to-configuration counts as failed (an auto-restart after a non-zero exit included) and records the skip.
+--run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
 narinfos from a local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose requested outputs the
 target or a cache has, signed by a trusted key, are not counted, nor is anything below a cached derivation; an output
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
@@ -34,6 +35,21 @@ if name == "git":
 elif name == "ssh":
     if args[-1] == "true":
         sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
+    if args[-1] == "systemctl is-system-running":
+        if os.environ.get("FAKE_SSH_RC"):
+            sys.exit(int(os.environ["FAKE_SSH_RC"]))
+        system = os.environ.get("FAKE_SYSTEM", "running")
+        print(system)
+        sys.exit(0 if system == "running" else 1)
+    if args[-1].startswith("systemctl list-units "):
+        if os.environ.get("FAKE_SSH_RC"):
+            sys.exit(int(os.environ["FAKE_SSH_RC"]))
+        print("\n".join(os.environ.get("FAKE_UNITS", "").split(";")))
+        sys.exit(0)
+    if args[-1].startswith("systemctl show -p Id -p ExecMainStatus "):
+        print("\n\n".join(f"ExecMainStatus={c}\nId={u}" for u, c in
+                          (x.split(":") for x in os.environ.get("FAKE_STATUS", "").split(";") if x)))
+        sys.exit(0)
     state = os.environ.get("FAKE_STATE")
     if state is None:
         sys.exit(255)
@@ -263,6 +279,34 @@ def main():
         rc, err = run("--reachable", "msi-ms7758", FAKE_SSH_RC="255")
         check(rc == 1 and "msi-ms7758 down or asleep: skipped" in err,
               f"ssh's 255 (down or asleep) becomes exit 1, an ExecCondition skip, not a failure ({rc}, {err!r})")
+        def health(**env):
+            journal.unlink(missing_ok=True)
+            rc, err = run("--state", str(state), "--healthy", "asus-b460m", **env)
+            recs = journal.read_text().splitlines() if journal.exists() else []
+            return rc, err, recs
+
+        rc, err, recs = health(FAKE_UNITS="")
+        check(rc == 0 and recs == [], f"--healthy: running with no failed unit: due, no record ({rc}, {recs}, {err!r})")
+        rc, err, recs = health(FAKE_UNITS="acme-order-renew-sammasak.dev.service loaded activating auto-restart Order",
+                               FAKE_STATUS="acme-order-renew-sammasak.dev.service:10")
+        check(rc == 1 and "acme-order-renew-sammasak.dev.service" in err and len(recs) == 1
+              and "result=skipped reason=auto-restart" in recs[0] and "failed_units=1" in recs[0],
+              f"--healthy: running, but a unit in auto-restart after exit 10 (17 Dec 13:09): skipped and recorded "
+              f"({rc}, {recs}, {err!r})")
+        rc, err, recs = health(FAKE_UNITS="relay.service loaded activating auto-restart Relay",
+                               FAKE_STATUS="relay.service:0")
+        check(rc == 0 and recs == [],
+              f"--healthy: a unit in auto-restart after a clean exit, which s-t-c does not count: due ({rc}, {err!r})")
+        rc, err, recs = health(FAKE_SYSTEM="degraded",
+                               FAKE_UNITS=r"dev-disk-by\x2duuid-x.swap loaded failed failed Swap")
+        check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0] and "failed_units=1" in recs[0],
+              f"--healthy: degraded by a failed swap, which no unit alert covers: skipped and recorded ({rc}, {recs})")
+        rc, err, recs = health(FAKE_SYSTEM="starting", FAKE_UNITS="")
+        check(rc == 1 and "reason=starting" in "".join(recs), f"--healthy: still starting: skipped ({rc}, {recs})")
+        rc, err, recs = health(FAKE_SSH_RC="255")
+        check(rc == 1 and "reason=unreadable" in "".join(recs),
+              f"--healthy: state unreadable: skipped, not deployed blind ({rc}, {recs}, {err!r})")
+
         rc, err = run("acer-swift")
         check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
     finish()

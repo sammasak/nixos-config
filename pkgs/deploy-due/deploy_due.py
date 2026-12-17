@@ -7,6 +7,11 @@ deploy-due --repo URL HOST
     checked, goes to STATE/HOST.rev for --run. Exit 1, the reason on stderr, when it is not due or git ls-remote fails.
 deploy-due --canary UNIT
     exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
+deploy-due --healthy HOST
+    exit 0 when HOST is `running` and has no unit switch-to-configuration would count as failed (failed, or in
+    auto-restart after a non-zero exit, which leaves is-system-running at `running`); else exit 1, a skip, with one
+    deploy record result=skipped (reason: HOST's state, or auto-restart), since a switch there exits 4 and deploy-rs
+    rolls it back (17 Dec 13:09). An unreadable state is a skip too.
 deploy-due --reachable TARGET
     exit 0 when `ssh deploy@TARGET true` succeeds, else 1 with "down or asleep: skipped": an ExecCondition skips on 1 to
     254, and ssh's 255 would fail the unit instead (and page).
@@ -40,6 +45,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -198,6 +204,39 @@ def count(a: argparse.Namespace, prefix: list[str], flake: str) -> str:
     return n
 
 
+def healthy(a: argparse.Namespace) -> int:
+    host = a.healthy
+    state = subprocess.run([*SSH, f"deploy@{host}", "systemctl is-system-running"], capture_output=True, text=True,
+                           check=False)
+    listed = subprocess.run([*SSH, f"deploy@{host}",
+                             "systemctl list-units --all --state=failed,auto-restart --no-legend --plain --full"],
+                            capture_output=True, text=True, check=False)
+    running = state.stdout.strip() or "unreadable"
+    rows = [r.split() for r in listed.stdout.splitlines() if r.split()]
+    bad = [r[0] for r in rows if len(r) > 2 and r[2] == "failed"]
+    waiting = [r[0] for r in rows if len(r) > 3 and r[2] != "failed" and r[3] == "auto-restart"]
+    if waiting:
+        shown = subprocess.run([*SSH, f"deploy@{host}", "systemctl show -p Id -p ExecMainStatus "
+                                + " ".join(map(shlex.quote, waiting))], capture_output=True, text=True, check=False)
+        status = {}
+        for block in shown.stdout.split("\n\n"):
+            props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+            status[props.get("Id", "")] = props.get("ExecMainStatus", "unknown")
+        bad += [u for u in waiting if shown.returncode != 0 or status.get(u, "unknown") != "0"]
+    if state.returncode == 255 or listed.returncode != 0:
+        running = "unreadable"
+    if running == "running" and not bad:
+        return 0
+    reason = running if running != "running" else "auto-restart"
+    say(f"{host} is {running} with {', '.join(bad) or 'no failed unit'}: skipped, since switch-to-configuration "
+        f"would exit 4 and deploy-rs roll the deploy back")
+    revf = a.state / f"{host}.rev"
+    sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
+    subprocess.run(["platform-record", "deploy", f"node={host}", "result=skipped", f"reason={reason}", "seconds=0",
+                    "rolled_back=0", "units_restarted=0", f"failed_units={len(bad)}", f"sha={sha}"], check=False)
+    return 1
+
+
 def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
@@ -241,6 +280,7 @@ def main(argv: list[str]) -> int:
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--canary", metavar="UNIT")
     mode.add_argument("--reachable", metavar="TARGET")
+    mode.add_argument("--healthy", metavar="HOST")
     mode.add_argument("--record", metavar="HOST")
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
@@ -257,6 +297,8 @@ def main(argv: list[str]) -> int:
         if not up:
             say(f"{a.reachable} down or asleep: skipped")
         return 0 if up else 1
+    if a.healthy:
+        return healthy(a)
     if a.run:
         if not a.flake or not a.target or not prefix:
             p.error("--run needs --flake BASE, --target TARGET and the command after --")

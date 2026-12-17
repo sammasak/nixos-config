@@ -7,10 +7,12 @@
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/monitoring/node-exporter.nix
     ../../modules/homelab/nav-metrics.nix
+    ../../modules/homelab/nixpkgs-weekly.nix
     ../../modules/homelab/shunt-metrics.nix
   ];
 
   homelab.journalCollector.enable = true;
+  homelab.nixpkgsWeekly.build.enable = true;
 
   boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 

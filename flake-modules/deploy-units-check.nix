@@ -52,6 +52,19 @@ let
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
   refusing = bare [ { homelab.deployUnits.refuseHeavyBuilds = true; } ];
+  healthy =
+    conds:
+    let
+      host = lib.last (lib.splitString " " (lib.head conds));
+      at = lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --healthy ${host}") null conds;
+      due = lib.lists.findFirstIndex (lib.hasInfix "/bin/deploy-due --repo ") null conds;
+    in
+    lib.hasInfix "/bin/deploy-due --reachable " (lib.head conds)
+    && at != null
+    && due != null
+    && at > due;
+  hosts = lib.attrNames c.homelab.deployUnits.hosts;
+  conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
 in
 {
   perSystem =
@@ -61,9 +74,9 @@ in
         deploy-units =
           assert expect "the four hosts fail no assertion (${toString (failing c)})" (failing c == [ ]);
           assert expect
-            "acer's conditions: reachable (ssh failure is a skip), then deploy-due; no canary on the canary"
+            "acer's conditions: reachable (ssh failure is a skip), due, then healthy; no canary on the canary"
             (
-              lib.length acer.serviceConfig.ExecCondition == 2
+              lib.length acer.serviceConfig.ExecCondition == 3
               && lib.hasSuffix "/bin/deploy-due --reachable acer-swift" (
                 lib.elemAt acer.serviceConfig.ExecCondition 0
               )
@@ -71,6 +84,22 @@ in
                 lib.elemAt acer.serviceConfig.ExecCondition 1
               )
             );
+          assert expect
+            "every due deploy is skipped while its target is not running or has a unit s-t-c counts as failed (deploy-due --healthy, after the due check so a skip is recorded only when a deploy was due): s-t-c exits 4 on it and deploy-rs rolls back (17 Dec 13:09)"
+            (lib.all (h: healthy (conds h)) hosts);
+          assert expect "seeded: a deploy without the health condition is caught" (
+            !healthy (lib.filter (x: !lib.hasInfix "--healthy" x) (conds "acer-swift"))
+          );
+          assert expect "seeded: the health condition before the due check is caught" (
+            !healthy (lib.reverseList (conds "acer-swift"))
+          );
+          assert expect "seeded: the health condition on another host than the target is caught" (
+            !healthy (
+              map (builtins.replaceStrings [ "--healthy acer-swift" ] [ "--healthy msi-ms7758" ]) (
+                conds "acer-swift"
+              )
+            )
+          );
           assert expect "black-pi needs its builder msi reachable, msi only itself" (
             let
               conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
