@@ -13,17 +13,17 @@ target or a cache has, signed by a trusted key, are not counted, nor is anything
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
 its own substituters and keys, never the target's; a failing cache makes the count unknown;
 --refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
---idle runs its real read through sh on this /proc with machinectl stubbed: busy for a guest in machinectl list, a
-live process named claude, pi, .claude-wrapped or .pi-wrapped, a real flock on the lock, or the host's deploy unit
-running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
+--idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
+for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
+/proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
 systemd links: pending while one differs; when both agree the .boot goes; half a reading keeps it; neither reboots.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
-import fcntl
 import http.server
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,6 +51,7 @@ elif name == "ssh":
             sys.exit(int(os.environ["FAKE_IDLE_RC"]))
         import subprocess
         cmd = args[-1].replace("/run/work-locks/heavy-work.lock", os.environ["FAKE_LOCKFILE"])
+        cmd = cmd.replace("/proc/", os.environ["FAKE_PROC"] + "/")
         sys.exit(subprocess.run(["sh", "-c", cmd]).returncode)
     if args[-1] == "systemctl is-system-running":
         if os.environ.get("FAKE_SSH_RC"):
@@ -357,44 +358,53 @@ def main():
         lockfile = t / "heavy-work.lock"
         lockfile.touch()
         guest = "dev1 container systemd-nspawn nixos 27.05 10.233.193.2…\n"
+        proc = t / "proc"
+        comms = ["systemd", "systemd", "(sd-pam)", "MainThread", "dbus-broker-lau", "dbus-broker", "systemd-socket-",
+                 "systemd-logind", "systemd-journal", "nsncd", "fish", "agetty", "bash", "sh", "cat"]
+
+        def fake_proc(extra=(), held=False):
+            shutil.rmtree(proc, ignore_errors=True)
+            for pid, comm in enumerate([*comms, *extra], start=1):
+                (proc / str(pid)).mkdir(parents=True)
+                (proc / str(pid) / "comm").write_text(comm + "\n")
+            st = os.stat(lockfile)
+            dev = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}"
+            (proc / "locks").write_text(f"1: POSIX  ADVISORY  WRITE 9 {dev}:{st.st_ino + 1} 0 EOF\n"
+                                        + (f"2: FLOCK  ADVISORY  WRITE 7 {dev}:{st.st_ino} 0 EOF\n"
+                                           f"3: -> FLOCK  ADVISORY  WRITE 8 {dev}:{st.st_ino} 0 EOF\n" if held else ""))
 
         def idle(*extra, **env):
-            r = run("--idle", "acer-swift", *extra, **{"FAKE_LOCKFILE": str(lockfile), **env})
+            r = run("--idle", "acer-swift", *extra, **{"FAKE_LOCKFILE": str(lockfile), "FAKE_PROC": str(proc), **env})
             return r[0], r[1].strip()
-
-        def agent(comm):
-            proc = subprocess.Popen([sys.executable, "-c", "import sys, time\nopen('/proc/self/comm', 'w').write("
-                                     f"{comm!r})\nprint(open('/proc/self/comm').read().strip(), flush=True)\n"
-                                     "time.sleep(30)"], stdout=subprocess.PIPE, text=True)
-            named = proc.stdout.readline().strip()
-            check(named == comm and proc.poll() is None, f"a live process named {comm} ({named!r})")
-            return proc
+        fake_proc()
         rc, err = idle()
         sent = (t / "nix-argv.idle").read_text().splitlines()
-        check(rc == 0 and err == "", f"idle: no guest, no claude or pi process in this /proc, the lock free ({rc}, {err!r})")
+        check(rc == 0 and err == "", f"idle: no guest, no claude or pi among a guest's real comms, the lock free, another "
+                                     f"lock on the same device ({rc}, {err!r})")
         check(sent[-2] == "deploy@acer-swift" and "StrictHostKeyChecking=yes" in sent and "ps " not in sent[-1]
-              and "cat /proc/[0-9]*/comm" in sent[-1] and "/run/work-locks/heavy-work.lock" in sent[-1],
+              and "cat /proc/[0-9]*/comm" in sent[-1] and "cat /proc/locks" in sent[-1]
+              and "/run/work-locks/heavy-work.lock" in sent[-1],
               f"one ssh as deploy, host key pinned, reading /proc/*/comm, never ps's truncated cgroup ({sent[-1]})")
         for comm in (".claude-wrapped", "claude", ".pi-wrapped", "pi"):
-            proc = agent(comm)
+            fake_proc([comm])
             rc, err = idle()
-            proc.kill()
-            proc.wait()
             check(rc == 1 and err == "deploy-due: acer-swift is not idle: 1 claude or pi processes",
-                  f"a live process named {comm} in this /proc: busy ({rc}, {err!r})")
-        proc = agent("claude-helper")
+                  f"a process named {comm}: busy ({rc}, {err!r})")
+        fake_proc([".claude-wrapped", ".claude-wrapped"])
         rc, err = idle()
-        proc.kill()
-        proc.wait()
-        check(rc == 0, f"another comm (claude-helper) keeps nothing busy ({rc}, {err!r})")
+        check(rc == 1 and err.endswith("2 claude or pi processes"), f"two sessions, as acer's dev1 and dev2: busy ({err!r})")
+        fake_proc(["claude-helper", "pi-hole", "node"])
+        rc, err = idle()
+        check(rc == 0, f"other comms (claude-helper, pi-hole, node) keep nothing busy ({rc}, {err!r})")
+        fake_proc()
         rc, err = idle(FAKE_MACHINES=guest)
         check(rc == 1 and err.endswith("guest dev1 running"),
               f"a guest in machinectl list, even with no agent in it: busy ({rc}, {err!r})")
-        with open(lockfile) as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
-            rc, err = idle()
+        fake_proc(held=True)
+        rc, err = idle()
         check(rc == 1 and err.endswith("/run/work-locks/heavy-work.lock held"),
-              f"a real flock on the heavy-work lock, seen in /proc/locks: busy ({rc}, {err!r})")
+              f"a holder of the heavy-work lock's device and inode in /proc/locks: busy ({rc}, {err!r})")
+        fake_proc()
         rc, err = idle(FAKE_MACHINECTL_RC="1")
         check(rc == 1 and "no complete reading" in err, f"machinectl failing: busy, not idle ({rc}, {err!r})")
         rc, err = idle(FAKE_LOCKFILE=str(t / "absent.lock"))
