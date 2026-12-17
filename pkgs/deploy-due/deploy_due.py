@@ -12,11 +12,15 @@ deploy-due --reachable TARGET
     254, and ssh's 255 would fail the unit instead (and page).
 deploy-due --repo URL --head HOST
     print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
-deploy-due --run HOST --flake BASE -- PREFIX...
-    exec PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
+deploy-due --run HOST --flake BASE [--reboot-timeout S] -- PREFIX...
+    run PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
     --skip-checks`, SHA from STATE/HOST.rev: the head the due check resolved with `git ls-remote` (fresh, never nix's
     fetcher cache, which serves `?ref=main` up to tarball-ttl old) and checked against the gate, as an immutable rev;
-    exit 1 without a rev there.
+    exit 1 without a rev there. When the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
+    host needs no local build) is not HOST's /run/current-system/systemd, or its `kernel` link not
+    /run/booted-system/kernel, deploy-rs gets --boot, then HOST reboots (`sudo -n systemctl reboot`) and the run waits
+    up to S seconds (900) for a new boot id: a live switch of PID 1 across systemd versions can fail both ways (17 Dec).
+    An unreadable link on either side exits 1 and deploys nothing.
 deploy-due --repo URL --record HOST
     one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
     wait counts and its conditions do not) for the rev --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
@@ -35,6 +39,7 @@ import subprocess
 import sys
 import time
 
+LINKS = 'c: [ "${c.systemd.package}" "${c.boot.kernelPackages.kernel}/${c.system.boot.loader.kernelFile}" ]'
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 
 
@@ -101,14 +106,59 @@ def deployed(state: pathlib.Path, host: str) -> str | None:
     return rev
 
 
+def on(host: str, command: str) -> str | None:
+    out = subprocess.run([*SSH, f"deploy@{host}", command], capture_output=True, text=True, check=False)
+    return out.stdout if out.returncode == 0 else None
+
+
+def links(a: argparse.Namespace, prefix: list[str], flake: str) -> tuple[list[str], list[str]] | None:
+    want = subprocess.run([*prefix, "eval", "--json", f"{flake}#nixosConfigurations.{a.run}.config", "--apply", LINKS],
+                          capture_output=True, text=True, check=False)
+    have = on(a.run, "readlink /run/current-system/systemd /run/booted-system/kernel")
+    try:
+        cand = [str(p) for p in json.loads(want.stdout)] if want.returncode == 0 else []
+    except ValueError:
+        cand = []
+    live = have.split() if have else []
+    if len(cand) != 2 or len(live) != 2:
+        say(f"could not read the systemd and kernel links (candidate {cand}, {a.run} {live}): refusing")
+        return None
+    return cand, live
+
+
+def rebooted(host: str, timeout: float) -> bool:
+    before = on(host, "cat /proc/sys/kernel/random/boot_id")
+    if not before:
+        say(f"could not read {host}'s boot id: not rebooting")
+        return False
+    subprocess.run([*SSH, f"deploy@{host}", "sudo -n systemctl reboot"], check=False)
+    deadline = time.monotonic() + timeout
+    while True:
+        now = on(host, "cat /proc/sys/kernel/random/boot_id")
+        if now and now != before:
+            return True
+        if time.monotonic() >= deadline:
+            say(f"{host} did not come back with a new boot id within {timeout:.0f} s")
+            return False
+        time.sleep(10)
+
+
 def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
         return 1
     flake = f"{a.flake}?rev={head}"
-    say(f"deploying main's head {head[:12]} to {a.run}")
-    os.execvp(prefix[0], [*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
-                          "--skip-checks"])
+    pair = links(a, prefix, flake)
+    if pair is None:
+        return 1
+    boot = pair[0] != pair[1]
+    say(f"deploying main's head {head[:12]} to {a.run}"
+        + (f" at its next boot, then rebooting it: systemd or kernel {pair[1]} -> {pair[0]}" if boot else ""))
+    rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
+                         "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
+    if rc != 0 or not boot:
+        return rc
+    return 0 if rebooted(a.run, a.reboot_timeout) else 1
 
 
 def record(a: argparse.Namespace) -> int:
@@ -141,6 +191,7 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("host", nargs="?")
     p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
+    p.add_argument("--reboot-timeout", type=float, default=900.0, help="with --run: seconds to wait for a reboot")
     prefix = argv[argv.index("--") + 1:] if "--" in argv else []
     a = p.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     if a.reachable:

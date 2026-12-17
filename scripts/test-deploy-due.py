@@ -1,7 +1,8 @@
 """pkgs/deploy-due on fake git, ssh and systemctl, without Nix or systemd, and the real platform-record:
 a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
 does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --head
-prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev; --record writes that rev,
+prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev, live while the target
+runs the candidate's systemd and kernel (fake store paths), else with --boot and a reboot that must bring a new boot id; --record writes that rev,
 not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
 a record the journal refuses writes no sha and exits 1 (#1633).
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
@@ -16,6 +17,8 @@ import tempfile
 from gate_probe import check, finish
 
 HEAD, OTHER = "a" * 40, "b" * 40
+SYSTEMD, KERNEL = "/nix/store/" + "1" * 32 + "-systemd-262.2", "/nix/store/" + "2" * 32 + "-linux-7.3.9/bzImage"
+OLD_SYSTEMD, OLD_KERNEL = "/nix/store/" + "3" * 32 + "-systemd-261.4", "/nix/store/" + "4" * 32 + "-linux-7.2.10/bzImage"
 FAKE = r'''import os, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 if name == "git":
@@ -26,6 +29,17 @@ if name == "git":
 elif name == "ssh":
     if args[-1] == "true":
         sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
+    if args[-1].startswith("readlink "):
+        if "FAKE_LINKS" not in os.environ:
+            sys.exit(255)
+        print("\n".join(os.environ["FAKE_LINKS"].split()))
+        sys.exit(0)
+    if args[-1] == "cat /proc/sys/kernel/random/boot_id":
+        print("new-boot" if os.path.exists(os.environ["FAKE_REBOOTED"]) and not os.environ.get("FAKE_NO_BOOT") else "old-boot")
+        sys.exit(0)
+    if args[-1] == "sudo -n systemctl reboot":
+        open(os.environ["FAKE_REBOOTED"], "w").close()
+        sys.exit(255)
     state = os.environ.get("FAKE_STATE")
     if state is None:
         sys.exit(255)
@@ -36,8 +50,14 @@ elif name == "systemctl":
     if args[:2] == ["show", "-P"]:
         print(os.environ.get("FAKE_START_USEC", "0"))
 elif name == "nix":
+    if args[0] == "eval":
+        if "FAKE_EVAL" not in os.environ:
+            sys.exit(1)
+        print(os.environ["FAKE_EVAL"])
+        sys.exit(0)
     with open(os.environ["FAKE_NIX"], "w") as f:
         f.write("\n".join(args))
+    sys.exit(int(os.environ.get("FAKE_NIX_RC", "0")))
 elif name == "systemd-cat":
     if os.environ.get("FAKE_JOURNAL_FAIL"):
         sys.exit(1)
@@ -59,7 +79,8 @@ def main():
         (bins / "platform-record").chmod(0o755)
         state, journal = t / "deploy", t / "journal"
         base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "FAKE_JOURNAL": str(journal),
-                "FAKE_NIX": str(t / "nix-argv")}
+                "FAKE_NIX": str(t / "nix-argv"), "FAKE_REBOOTED": str(t / "rebooted"),
+                "FAKE_EVAL": json.dumps([SYSTEMD, KERNEL]), "FAKE_LINKS": f"{SYSTEMD} {KERNEL}"}
         common = ["--repo", "https://example.invalid/r.git", "--state", str(state)]
 
         def run(*argv, **env):
@@ -98,6 +119,38 @@ def main():
                                    f"{flake}?rev={HEAD}#acer-swift", "--skip-checks"] and "ref=main" not in " ".join(argv),
               f"--run deploys the head the due check checked as an immutable ?rev=, never ?ref=main, though main moved "
               f"since ({rc}, {argv}, {err!r})")
+        check(not (t / "rebooted").exists(), "--run: the target already runs the candidate's systemd and kernel: a live "
+              "switch, no reboot")
+
+        def deploy(links, **env):
+            for f in ("nix-argv", "rebooted"):
+                (t / f).unlink(missing_ok=True)
+            rc, err = run("--state", str(state), "--run", "acer-swift", "--flake", flake, "--reboot-timeout", "0",
+                          "--", str(bins / "nix"), FAKE_LINKS=" ".join(links), **env)
+            argv = (t / "nix-argv").read_text().splitlines() if (t / "nix-argv").exists() else []
+            return rc, err, argv, (t / "rebooted").exists()
+
+        rc, err, argv, rebooted = deploy([OLD_SYSTEMD, KERNEL])
+        check(rc == 0 and argv[-2:] == ["--skip-checks", "--boot"] and rebooted and "rebooting" in err,
+              f"--run: another systemd than the target's current one: deploy-rs --boot, then a reboot awaited by a new "
+              f"boot id ({rc}, {argv}, {rebooted}, {err!r})")
+        rc, err, argv, rebooted = deploy([SYSTEMD, OLD_KERNEL])
+        check(rc == 0 and argv[-1] == "--boot" and rebooted,
+              f"--run: another kernel than the booted one: --boot and a reboot ({rc}, {argv}, {rebooted}, {err!r})")
+        rc, err, argv, rebooted = deploy([OLD_SYSTEMD, OLD_KERNEL], FAKE_NIX_RC="1")
+        check(rc == 1 and argv[-1] == "--boot" and not rebooted,
+              f"--run: a failed --boot deploy reboots nothing ({rc}, {argv}, {rebooted}, {err!r})")
+        rc, err, argv, rebooted = deploy([OLD_SYSTEMD, KERNEL], FAKE_NO_BOOT="1")
+        check(rc == 1 and "did not come back with a new boot id" in err,
+              f"--run: a host that does not come back with a new boot id fails the run ({rc}, {err!r})")
+        rc, err, argv, rebooted = deploy([])
+        check(rc == 1 and "could not read the systemd and kernel links" in err and argv == [] and not rebooted,
+              f"--run: the target's links unreadable: refuses, deploys nothing ({rc}, {argv}, {err!r})")
+        env_no_eval = {k: v for k, v in base.items() if k != "FAKE_EVAL"}
+        r = subprocess.run([due_exe, "--state", str(state), "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix")],
+                           env=env_no_eval, capture_output=True, text=True, check=False)
+        check(r.returncode == 1 and "could not read the systemd and kernel links" in r.stderr,
+              f"--run: the candidate does not evaluate: refuses ({r.returncode}, {r.stderr!r})")
         rc, err = run(*common, "--run", "acer-swift", "--flake", flake)
         check(rc == 2 and "--run needs --flake BASE and the command after --" in err, f"--run without its command is a usage error ({rc})")
         rc, err = run(*common, "--record", "asus-b460m", FAKE_START_USEC="1")
