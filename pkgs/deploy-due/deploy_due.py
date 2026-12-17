@@ -18,7 +18,7 @@ deploy-due --reachable TARGET
 deploy-due --repo URL --head HOST
     print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
 deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--refuse-heavy] -- PREFIX...
-    exec PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
+    run PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
     --skip-checks`, SHA from STATE/HOST.rev: the head the due check resolved with `git ls-remote` (fresh, never nix's
     fetcher cache, which serves `?ref=main` up to tarball-ttl old) and checked against the gate, as an immutable rev;
     exit 1 without a rev there. First, through PREFIX, the heavy builds to STATE/HOST.heavy: the derivations of HOST's
@@ -29,12 +29,20 @@ deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--
     (deploy-rs without remoteBuild) this host's, with its own (nix config show). `nix build --dry-run --store
     ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
     toplevel alone. --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
+    Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
+    host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
+    /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
+    versions can fail both ways (17 Dec), and a reboot kills the guests' sessions, so the owner or coordinator picks
+    the moment. A staged deploy writes STATE/HOST.boot (old -> new), which pages "reboot pending" (the unit's
+    OnSuccess) and makes --record say mode=boot; a live one removes it. An unreadable link on either side exits 1 and
+    deploys nothing.
 deploy-due --repo URL --record HOST
     one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
     wait counts and its conditions do not) for the rev --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
     exit 1, writing no sha, when no rev was written, or the record fails or the journal refuses it
     (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
-    heavy_builds from STATE/HOST.heavy, "unknown" without one.
+    heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
+    mode=switch.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
 
 from __future__ import annotations
@@ -52,6 +60,7 @@ import time
 import urllib.error
 import urllib.request
 
+LINKS = 'c: [ "${c.systemd.package}" "${c.boot.kernelPackages.kernel}/${c.system.boot.loader.kernelFile}" ]'
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 STORE = "/nix/store/"
 
@@ -204,6 +213,23 @@ def count(a: argparse.Namespace, prefix: list[str], flake: str) -> str:
     return n
 
 
+def links(a: argparse.Namespace, prefix: list[str], flake: str) -> tuple[list[str], list[str]] | None:
+    want = subprocess.run([*prefix, "eval", "--json", f"{flake}#nixosConfigurations.{a.run}.config", "--apply", LINKS],
+                          capture_output=True, text=True, check=False)
+    out = subprocess.run([*SSH, f"deploy@{a.target}", "readlink /run/current-system/systemd /run/booted-system/kernel"],
+                         capture_output=True, text=True, check=False)
+    have = out.stdout if out.returncode == 0 else None
+    try:
+        cand = [str(p) for p in json.loads(want.stdout)] if want.returncode == 0 else []
+    except ValueError:
+        cand = []
+    live = have.split() if have else []
+    if len(cand) != 2 or len(live) != 2:
+        say(f"could not read the systemd and kernel links (candidate {cand}, {a.run} {live}): refusing")
+        return None
+    return cand, live
+
+
 def healthy(a: argparse.Namespace) -> int:
     host = a.healthy
     state = subprocess.run([*SSH, f"deploy@{host}", "systemctl is-system-running"], capture_output=True, text=True,
@@ -247,9 +273,20 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     if a.refuse_heavy and heavy != "0":
         say(f"--refuse-heavy: {heavy} heavy builds, not deploying {head[:12]} to {a.run}")
         return 1
-    say(f"deploying main's head {head[:12]} to {a.run}")
-    os.execvp(prefix[0], [*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
-                          "--skip-checks"])
+    pair = links(a, prefix, flake)
+    if pair is None:
+        return 1
+    boot = pair[0] != pair[1]
+    change = f"systemd and kernel {' '.join(pair[1])} -> {' '.join(pair[0])}"
+    staged = f" as its next boot, reboot pending: {change}" if boot else ""
+    say(f"deploying main's head {head[:12]} to {a.run}{staged}")
+    rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
+                         "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
+    if rc == 0 and boot:
+        write(a.state, f"{a.run}.boot", f"{head[:12]} {change}")
+    elif rc == 0:
+        (a.state / f"{a.run}.boot").unlink(missing_ok=True)
+    return rc
 
 
 def record(a: argparse.Namespace) -> int:
@@ -260,7 +297,8 @@ def record(a: argparse.Namespace) -> int:
     heavy = heavyf.read_text().strip() if heavyf.exists() else "unknown"
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
-                          "failed_units=0", f"sha={head[:7]}", f"heavy_builds={heavy}"],
+                          "failed_units=0", f"sha={head[:7]}", f"heavy_builds={heavy}",
+                          f"mode={'boot' if (a.state / f'{a.record}.boot').exists() else 'switch'}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")

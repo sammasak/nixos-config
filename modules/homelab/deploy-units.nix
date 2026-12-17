@@ -109,9 +109,8 @@ in
       }
     ];
 
-    systemd.services = lib.mapAttrs' (
-      h: hc:
-      lib.nameValuePair "deploy-${h}" {
+    systemd.services = lib.concatMapAttrs (h: hc: {
+      "deploy-${h}" = {
         description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
         path = [
           config.nix.package
@@ -146,8 +145,21 @@ in
             "${due} --repo ${remote} --record ${h}"
           ];
         };
-      }
-    ) cfg.hosts;
+        onSuccess = [ "deploy-${h}-reboot-pending.service" ];
+      };
+      "deploy-${h}-reboot-pending" = {
+        description = "Page that a deploy of ${h} is staged as its next boot (deploy-due --run, a systemd or kernel change)";
+        unitConfig.ConditionPathExists = "/var/lib/deploy/${h}.boot";
+        serviceConfig = {
+          Type = "oneshot";
+          DynamicUser = true;
+          LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
+        };
+        script = ''
+          ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "reboot pending ${h}: deployed as its next boot, systemd or kernel changed; pause its guests, then reboot it. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
+        '';
+      };
+    }) cfg.hosts;
 
     systemd.timers = lib.mapAttrs' (
       h: hc:
