@@ -2,7 +2,10 @@
 let
   hosts = config.flake.nixosConfigurations;
   acer = hosts.acer-swift.config;
+  msi = hosts.msi-ms7758.config;
   pullUnit = acer.systemd.services."nixpkgs-weekly-pull@";
+  rendered = cfg: name: lib.splitString "\n" cfg.systemd.units.${name}.text;
+  has = lines: wanted: lib.all (l: lib.elem l lines) wanted;
   from = h: acer.sam.fleet.listeners."store-cache-${h}".from;
   expect = name: ok: lib.assertMsg ok "nixpkgs-weekly: ${name}";
 in
@@ -19,12 +22,24 @@ in
           assert expect "acer trusts msi's store-cache key" (
             lib.elem acer.sam.fleet.hosts.msi-ms7758.storeCacheKey acer.nix.settings.trusted-public-keys
           );
-          assert expect "msi's cache admits the awake caches only, asus's none" (
-            from "msi-ms7758" == [
-              "acer-swift"
-              "lenovo-21CB001PMX"
+          assert expect "msi's cache admits acer only, asus's none" (
+            from "msi-ms7758" == [ "acer-swift" ] && from "asus-b460m" == [ ]
+          );
+          assert expect "msi's build unit renders with its limits" (
+            has (rendered msi "nixpkgs-weekly@.service") [
+              "MemoryMax=7G"
+              "TimeoutStartSec=8h"
             ]
-            && from "asus-b460m" == [ ]
+            &&
+              lib.hasInfix " build %i --state /var/lib/nixpkgs-weekly "
+                msi.systemd.services."nixpkgs-weekly@".serviceConfig.ExecStart
+          );
+          assert expect "acer's pull unit renders in heavy.slice" (
+            has (rendered acer "nixpkgs-weekly-pull@.service") [
+              "Slice=heavy.slice"
+              "OOMScoreAdjust=600"
+              "TimeoutStartSec=2h"
+            ]
           );
           assert expect "msi builds with no pull unit, acer pulls with no build unit" (
             hosts.msi-ms7758.config.systemd.services ? "nixpkgs-weekly@"

@@ -51,7 +51,11 @@ in
   config = lib.mkMerge [
     (lib.mkIf cfg.build.enable {
       systemd.services."nixpkgs-weekly@" =
-        unit "nixos-config's toplevels and checks at %i, a manifest and GC roots" "8h"
+        unit "nixos-config's toplevels and checks at %i, a manifest and GC roots"
+          {
+            MemoryMax = "7G";
+            TimeoutStartSec = "8h";
+          }
           [
             "build"
           ];

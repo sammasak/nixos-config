@@ -414,9 +414,7 @@ in
               port = 5000;
               from =
                 if v.sleeps then
-                  lib.optionals (h == fleet.config.builder) (
-                    lib.attrNames (lib.filterAttrs (n: c: n != h && !c.sleeps) caches)
-                  )
+                  lib.optionals (h == fleet.config.builder) [ "acer-swift" ]
                 else
                   lib.remove h (
                     lib.unique (

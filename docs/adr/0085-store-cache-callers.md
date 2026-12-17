@@ -39,7 +39,7 @@ msi and asus build no longer survives their power-off on acer.
 
 ## Amendment (2026-12-17, #1195 weekly nixpkgs flow, slice 2)
 
-The sleeping `sam.fleet.builder` (msi) admits its build clients, the awake caches (acer, lenovo), on its store-cache
-listener again; asus still admits none. `nixpkgs-weekly-pull@<sha>` on acer copies the week's toplevels from it inside
+The sleeping `sam.fleet.builder` (msi) admits acer, the one host that pulls from it, on its store-cache listener again;
+lenovo and asus admit none there. `nixpkgs-weekly-pull@<sha>` on acer copies the week's toplevels from it inside
 its window (`modules/homelab/nixpkgs-weekly.nix`) and trusts `msi-ms7758-store-1` to do so, so acer's own cache serves
 them after msi powers off. This adds no trust: those hosts already take unsigned build results from msi over ssh-ng.
