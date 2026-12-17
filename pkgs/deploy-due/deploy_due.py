@@ -12,20 +12,23 @@ deploy-due --reachable TARGET
     254, and ssh's 255 would fail the unit instead (and page).
 deploy-due --repo URL --head HOST
     print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
-deploy-due --run HOST --flake BASE [--reboot-timeout S] -- PREFIX...
+deploy-due --run HOST --flake BASE -- PREFIX...
     run PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
     --skip-checks`, SHA from STATE/HOST.rev: the head the due check resolved with `git ls-remote` (fresh, never nix's
     fetcher cache, which serves `?ref=main` up to tarball-ttl old) and checked against the gate, as an immutable rev;
     exit 1 without a rev there. When the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
     host needs no local build) is not HOST's /run/current-system/systemd, or its `kernel` link not
-    /run/booted-system/kernel, deploy-rs gets --boot, then HOST reboots (`sudo -n systemctl reboot`) and the run waits
-    up to S seconds (900) for a new boot id: a live switch of PID 1 across systemd versions can fail both ways (17 Dec).
-    An unreadable link on either side exits 1 and deploys nothing.
+    /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
+    versions can fail both ways (17 Dec), and a reboot kills the guests' sessions, so the owner or coordinator picks
+    the moment. A staged deploy writes STATE/HOST.boot (old -> new), which pages "reboot pending" (the unit's
+    OnSuccess) and makes --record say mode=boot; a live one removes it. An unreadable link on either side exits 1 and
+    deploys nothing.
 deploy-due --repo URL --record HOST
     one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
     wait counts and its conditions do not) for the rev --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
     exit 1, writing no sha, when no rev was written, or the record fails or the journal refuses it
-    (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again.
+    (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. mode=boot while STATE/HOST.boot
+    exists, else mode=switch.
     The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
 
 from __future__ import annotations
@@ -106,15 +109,12 @@ def deployed(state: pathlib.Path, host: str) -> str | None:
     return rev
 
 
-def on(host: str, command: str) -> str | None:
-    out = subprocess.run([*SSH, f"deploy@{host}", command], capture_output=True, text=True, check=False)
-    return out.stdout if out.returncode == 0 else None
-
-
 def links(a: argparse.Namespace, prefix: list[str], flake: str) -> tuple[list[str], list[str]] | None:
     want = subprocess.run([*prefix, "eval", "--json", f"{flake}#nixosConfigurations.{a.run}.config", "--apply", LINKS],
                           capture_output=True, text=True, check=False)
-    have = on(a.run, "readlink /run/current-system/systemd /run/booted-system/kernel")
+    out = subprocess.run([*SSH, f"deploy@{a.run}", "readlink /run/current-system/systemd /run/booted-system/kernel"],
+                         capture_output=True, text=True, check=False)
+    have = out.stdout if out.returncode == 0 else None
     try:
         cand = [str(p) for p in json.loads(want.stdout)] if want.returncode == 0 else []
     except ValueError:
@@ -126,23 +126,6 @@ def links(a: argparse.Namespace, prefix: list[str], flake: str) -> tuple[list[st
     return cand, live
 
 
-def rebooted(host: str, timeout: float) -> bool:
-    before = on(host, "cat /proc/sys/kernel/random/boot_id")
-    if not before:
-        say(f"could not read {host}'s boot id: not rebooting")
-        return False
-    subprocess.run([*SSH, f"deploy@{host}", "sudo -n systemctl reboot"], check=False)
-    deadline = time.monotonic() + timeout
-    while True:
-        now = on(host, "cat /proc/sys/kernel/random/boot_id")
-        if now and now != before:
-            return True
-        if time.monotonic() >= deadline:
-            say(f"{host} did not come back with a new boot id within {timeout:.0f} s")
-            return False
-        time.sleep(10)
-
-
 def run(a: argparse.Namespace, prefix: list[str]) -> int:
     head = deployed(a.state, a.run)
     if head is None:
@@ -152,13 +135,16 @@ def run(a: argparse.Namespace, prefix: list[str]) -> int:
     if pair is None:
         return 1
     boot = pair[0] != pair[1]
-    say(f"deploying main's head {head[:12]} to {a.run}"
-        + (f" at its next boot, then rebooting it: systemd or kernel {pair[1]} -> {pair[0]}" if boot else ""))
+    change = f"systemd and kernel {' '.join(pair[1])} -> {' '.join(pair[0])}"
+    staged = f" as its next boot, reboot pending: {change}" if boot else ""
+    say(f"deploying main's head {head[:12]} to {a.run}{staged}")
     rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
                          "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
-    if rc != 0 or not boot:
-        return rc
-    return 0 if rebooted(a.run, a.reboot_timeout) else 1
+    if rc == 0 and boot:
+        write(a.state, f"{a.run}.boot", f"{head[:12]} {change}")
+    elif rc == 0:
+        (a.state / f"{a.run}.boot").unlink(missing_ok=True)
+    return rc
 
 
 def record(a: argparse.Namespace) -> int:
@@ -167,7 +153,8 @@ def record(a: argparse.Namespace) -> int:
         return 1
     rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
                           f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
-                          "failed_units=0", f"sha={head[:7]}"],
+                          "failed_units=0", f"sha={head[:7]}",
+                          f"mode={'boot' if (a.state / f'{a.record}.boot').exists() else 'switch'}"],
                          env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
     if rec.returncode != 0:
         say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
@@ -191,7 +178,6 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("host", nargs="?")
     p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
-    p.add_argument("--reboot-timeout", type=float, default=900.0, help="with --run: seconds to wait for a reboot")
     prefix = argv[argv.index("--") + 1:] if "--" in argv else []
     a = p.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
     if a.reachable:

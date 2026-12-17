@@ -101,6 +101,22 @@ in
               && lib.hasSuffix "/bin/nix" acer.serviceConfig.ExecStart
               && !lib.hasInfix "?ref=" acer.serviceConfig.ExecStart
             );
+          assert expect
+            "every deploy pages reboot pending on success only when deploy-due staged it as the next boot, never rebooting"
+            (
+              lib.all (
+                h:
+                let
+                  pending = c.systemd.services."deploy-${h}-reboot-pending";
+                  unit = c.systemd.services."deploy-${h}";
+                in
+                unit.onSuccess == [ "deploy-${h}-reboot-pending.service" ]
+                && pending.unitConfig.ConditionPathExists == "/var/lib/deploy/${h}.boot"
+                && lib.hasInfix "reboot pending ${h}" pending.script
+                && lib.hasInfix c.sam.fleet.pageUrl pending.script
+                && !lib.any (lib.hasInfix "reboot") (lib.toList unit.serviceConfig.ExecStartPost)
+              ) (lib.attrNames c.homelab.deployUnits.hosts)
+            );
           assert expect "acer's deploy checks the host, then records" (
             lib.hasSuffix "deploy@acer-swift systemctl is-system-running --wait" (
               lib.head acer.serviceConfig.ExecStartPost

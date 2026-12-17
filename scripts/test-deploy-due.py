@@ -2,7 +2,8 @@
 a host is due unless main's head is its recorded sha or the gate failed on exactly that head; an unreadable gate state
 does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --head
 prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev, live while the target
-runs the candidate's systemd and kernel (fake store paths), else with --boot and a reboot that must bring a new boot id; --record writes that rev,
+runs the candidate's systemd and kernel (fake store paths), else with --boot, staged in STATE/HOST.boot and never
+rebooting; --record says mode=boot while it is staged; --record writes that rev,
 not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
 a record the journal refuses writes no sha and exits 1 (#1633).
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
@@ -34,10 +35,7 @@ elif name == "ssh":
             sys.exit(255)
         print("\n".join(os.environ["FAKE_LINKS"].split()))
         sys.exit(0)
-    if args[-1] == "cat /proc/sys/kernel/random/boot_id":
-        print("new-boot" if os.path.exists(os.environ["FAKE_REBOOTED"]) and not os.environ.get("FAKE_NO_BOOT") else "old-boot")
-        sys.exit(0)
-    if args[-1] == "sudo -n systemctl reboot":
+    if "reboot" in args[-1] or "kexec" in args[-1] or "poweroff" in args[-1]:
         open(os.environ["FAKE_REBOOTED"], "w").close()
         sys.exit(255)
     state = os.environ.get("FAKE_STATE")
@@ -123,28 +121,30 @@ def main():
               "switch, no reboot")
 
         def deploy(links, **env):
-            for f in ("nix-argv", "rebooted"):
-                (t / f).unlink(missing_ok=True)
-            rc, err = run("--state", str(state), "--run", "acer-swift", "--flake", flake, "--reboot-timeout", "0",
-                          "--", str(bins / "nix"), FAKE_LINKS=" ".join(links), **env)
+            (t / "nix-argv").unlink(missing_ok=True)
+            rc, err = run("--state", str(state), "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix"),
+                          FAKE_LINKS=" ".join(links), **env)
             argv = (t / "nix-argv").read_text().splitlines() if (t / "nix-argv").exists() else []
-            return rc, err, argv, (t / "rebooted").exists()
+            marker = (state / "acer-swift.boot").read_text() if (state / "acer-swift.boot").exists() else None
+            return rc, err, argv, marker
 
-        rc, err, argv, rebooted = deploy([OLD_SYSTEMD, KERNEL])
-        check(rc == 0 and argv[-2:] == ["--skip-checks", "--boot"] and rebooted and "rebooting" in err,
-              f"--run: another systemd than the target's current one: deploy-rs --boot, then a reboot awaited by a new "
-              f"boot id ({rc}, {argv}, {rebooted}, {err!r})")
-        rc, err, argv, rebooted = deploy([SYSTEMD, OLD_KERNEL])
-        check(rc == 0 and argv[-1] == "--boot" and rebooted,
-              f"--run: another kernel than the booted one: --boot and a reboot ({rc}, {argv}, {rebooted}, {err!r})")
-        rc, err, argv, rebooted = deploy([OLD_SYSTEMD, OLD_KERNEL], FAKE_NIX_RC="1")
-        check(rc == 1 and argv[-1] == "--boot" and not rebooted,
-              f"--run: a failed --boot deploy reboots nothing ({rc}, {argv}, {rebooted}, {err!r})")
-        rc, err, argv, rebooted = deploy([OLD_SYSTEMD, KERNEL], FAKE_NO_BOOT="1")
-        check(rc == 1 and "did not come back with a new boot id" in err,
-              f"--run: a host that does not come back with a new boot id fails the run ({rc}, {err!r})")
-        rc, err, argv, rebooted = deploy([])
-        check(rc == 1 and "could not read the systemd and kernel links" in err and argv == [] and not rebooted,
+        rc, err, argv, marker = deploy([OLD_SYSTEMD, OLD_KERNEL], FAKE_NIX_RC="1")
+        check(rc == 1 and argv[-1] == "--boot" and marker is None,
+              f"--run: a failed --boot deploy stages nothing, so nothing pages ({rc}, {argv}, {marker!r}, {err!r})")
+        rc, err, argv, marker = deploy([OLD_SYSTEMD, KERNEL])
+        check(rc == 0 and argv[-2:] == ["--skip-checks", "--boot"] and marker is not None
+              and f"{OLD_SYSTEMD} {KERNEL} -> {SYSTEMD} {KERNEL}" in marker and "reboot pending" in err,
+              f"--run: another systemd than the target's current one: deploy-rs --boot and STATE/HOST.boot, which pages "
+              f"reboot pending ({rc}, {argv}, {marker!r}, {err!r})")
+        rc, err, argv, marker = deploy([SYSTEMD, OLD_KERNEL])
+        check(rc == 0 and argv[-1] == "--boot" and marker is not None and OLD_KERNEL in marker,
+              f"--run: another kernel than the booted one: --boot, staged ({rc}, {argv}, {marker!r})")
+        rc, err, argv, marker = deploy([SYSTEMD, KERNEL])
+        check(rc == 0 and argv[-1] == "--skip-checks" and marker is None,
+              f"--run: once rebooted into the candidate's systemd and kernel: live again, the marker gone ({rc}, {argv})")
+        check(not (t / "rebooted").exists(), "--run never reboots, powers off or kexecs the target in any of these")
+        rc, err, argv, marker = deploy([])
+        check(rc == 1 and "could not read the systemd and kernel links" in err and argv == [],
               f"--run: the target's links unreadable: refuses, deploys nothing ({rc}, {argv}, {err!r})")
         env_no_eval = {k: v for k, v in base.items() if k != "FAKE_EVAL"}
         r = subprocess.run([due_exe, "--state", str(state), "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix")],
@@ -160,11 +160,12 @@ def main():
         check(rc == 1 and "platform-record exited 3" in err and not (state / "acer-swift.sha").exists()
               and (state / "acer-swift.rev").exists(),
               f"--record: a failed record fails the call and writes no sha, keeping the rev, so the next run retries ({rc}, {err!r})")
+        (state / "acer-swift.boot").write_text("staged\n")
         rc, err = run(*common, "--record", "acer-swift", FAKE_START_USEC="1", FAKE_HEAD=OTHER)
         recs = journal.read_text().splitlines() if journal.exists() else []
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1 and err == ""
               and recs[0].startswith("--identifier=platform-deploy --level-prefix=false|node=acer-swift result=ok seconds=")
-              and recs[0].endswith(f"sha={HEAD[:7]}") and not (state / "acer-swift.rev").exists(),
+              and recs[0].endswith(f"sha={HEAD[:7]} mode=boot") and not (state / "acer-swift.rev").exists(),
               f"--record writes the deployed rev, not main's head after main moved, and one deploy record to the journal "
               f"as platform-deploy (#1633) ({rc}, {recs}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_HEAD=OTHER, FAKE_STATE=json.dumps({"head": HEAD, "result": "fail"}))
