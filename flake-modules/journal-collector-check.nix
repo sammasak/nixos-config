@@ -1,5 +1,5 @@
 # black-pi's journal collector, validated in nixos:qa: an aarch64 host is only evaluated there, so the module's own
-# alloy-config-check never builds before a deploy. This runs x86 Alloy's `alloy validate` on the config text black-pi
+# alloy-config-checked never builds before a deploy. This runs x86 Alloy's `alloy validate` on the config text black-pi
 # renders; the x86 hosts' collectors are validated by their own toplevel builds. lenovo, the one ntfy host, has its
 # ntfy receipt and fail-closed stages run in real Alloy here, which its toplevel's syntax check does not.
 { config, lib, ... }:

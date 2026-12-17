@@ -55,7 +55,7 @@ check(swaps == quarter and any(quarter.values()),
       f"a host with a memory budget caps Alloy's swap at a quarter of its MemoryMax, any other leaves it alone {swaps}")
 for h in shipping:
     f = hosts.get(h, {})
-    check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-check" in f.get("checks", []),
+    check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-checked" in f.get("checks", []),
           f"{h} labels its lines with its own hostname and validates its config at build ({f.get('hostName')}, {f.get('checks')})")
     check((f.get("unit") or {}).get("onFailure") == ["alloy-failed.service"] and f"alloy failed on {f.get('hostName')}" in (f.get("failed") or ""),
           f"{h} pages ntfy when Alloy fails ({(f.get('unit') or {}).get('onFailure')})")
@@ -245,6 +245,6 @@ check(unit.get("startLimitBurst") == 4 and unit.get("startLimitIntervalSec") == 
 check(isinstance(m.get("configPath"), str) and m["configPath"].startswith("/nix/store/")
       and m["configPath"] in (m.get("execStart") or ""),
       "the config is a store file named in ExecStart: a config change restarts Alloy (through the probe)")
-check("alloy-config-check" in m.get("checks", []), f"the build validates the config (system.checks) {m.get('checks')}")
+check("alloy-config-checked" in m.get("checks", []), f"the build validates the config (system.checks) {m.get('checks')}")
 check(svc.get("RestartSec") == 30, f"RestartSec 30: four starts cannot burn out in seconds {svc.get('RestartSec')}")
 finish()
