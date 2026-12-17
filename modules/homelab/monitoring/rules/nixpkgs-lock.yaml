@@ -1,0 +1,14 @@
+groups:
+  - name: nixpkgs-lock.alerts
+    rules:
+      - alert: NixpkgsLockStale
+        expr: time() - max by (job) (homelab_nixpkgs_last_modified_seconds{job="node-exporter"}) > 21 * 86400
+        for: 1h
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "The newest deployed nixpkgs is over 21 days old"
+          description: "The newest flake.lock nixpkgs any host runs was committed {{ $value | humanizeDuration }} ago, over 21 days, for an hour: the weekly nixpkgs update has not reached main and a deploy. Run nix flake metadata --json | jq .locks.nodes.nixpkgs.locked on main, then check the nixpkgs-weekly units and the update PR."
+          query: 'time() - homelab_nixpkgs_last_modified_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nixpkgslockstale"
