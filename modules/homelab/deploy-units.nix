@@ -17,6 +17,12 @@ let
   flake = "git+ssh://git@github.com/${cfg.repo}";
   remote = "git@github.com:${cfg.repo}.git";
   timeout = 6;
+  units = cfg.hosts // {
+    ${deployerAttr} = {
+      calendar = null;
+      needs = [ ];
+    };
+  };
   target = h: table.${h}.deploy.hostname or h;
   fleetName = h: table.${h}.hostDir or h;
   windowed = h: (fleet.hosts.${fleetName h}.power or null) != null;
@@ -53,7 +59,7 @@ let
 in
 {
   options.homelab.deployUnits = {
-    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer";
+    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer, and the deployer's own deploy-<deployer> oneshot without a timer";
     repo = lib.mkOption {
       type = lib.types.strMatching "[A-Za-z0-9-]+/[A-Za-z0-9._-]+";
       default = "sammasak/nixos-config";
@@ -101,7 +107,7 @@ in
       }
       {
         assertion = !(cfg.hosts ? ${toString deployerAttr});
-        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it is switched by hand, never by its own timer.";
+        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it has a deploy unit without a timer (just deploy ${toString deployerAttr}), never its own timer.";
       }
       {
         assertion = outsideWindow == { };
@@ -115,6 +121,7 @@ in
       lib.concatMapAttrs (h: hc: {
         "deploy-${h}" = {
           description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
+          restartIfChanged = false;
           path = [
             config.nix.package
             pkgs.git
@@ -162,12 +169,14 @@ in
             ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "reboot pending ${h}: deployed as its next boot, systemd or kernel changed; ${
               if windowed h then
                 "it boots it at its next wake"
+              else if !(rebooting ? ${h}) then
+                "it is the deployer and never reboots itself: reboot it by hand when its sessions allow"
               else
                 "deploy-${h}-reboot reboots it, paging, once no guest runs (stop them first), no claude or pi runs and no heavy-work lock is held"
             }. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
           '';
         };
-      }) cfg.hosts
+      }) units
       // lib.mapAttrs' (
         h: _:
         lib.nameValuePair "deploy-${h}-reboot" {
@@ -223,7 +232,7 @@ in
           unit = "deploy-${h}";
           message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
         }
-      ) cfg.hosts
+      ) units
       // lib.mapAttrs' (
         h: _:
         lib.nameValuePair "deploy-${h}-reboot" {

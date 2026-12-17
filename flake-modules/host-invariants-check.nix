@@ -108,7 +108,7 @@ let
         }
         .${host} or [ "alloy" ]
         ++ lib.optionals (c.homelab.deployUnits.enable or false) (
-          map (h: "deploy-${h}") (lib.attrNames c.homelab.deployUnits.hosts)
+          map (h: "deploy-${h}") (lib.attrNames c.homelab.deployUnits.hosts ++ [ "lenovo" ])
           ++ [
             "deploy-acer-swift-reboot"
             "deploy-black-pi-reboot"

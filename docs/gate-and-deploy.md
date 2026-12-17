@@ -74,7 +74,10 @@ it waits for `systemctl is-system-running` on the target and writes the `deploy`
 the host's toplevel that are not `preferLocalBuild` and that neither the building store (the target's with
 `remoteBuild`, else lenovo's) nor its substituters, signed by a key it trusts, hold (`unknown` when a query fails); `homelab.deployUnits.refuseHeavyBuilds` (off) refuses a deploy above 0 or unknown; a failed deploy, check or record fails the unit, which pages once
 (`homelab.failurePages`) and is not restarted. `just deploy HOST` starts the unit now and waits for its result
-(`sudo systemctl start --wait deploy-HOST.service`); lenovo itself is switched with `just switch`. `just dry-activate
+(`sudo systemctl start --wait deploy-HOST.service`); lenovo, the deployer, has the same unit
+without a timer, run only by `just deploy lenovo`, which deploys main over loopback and writes its deploy record
+(a `just switch` writes none, so HostBehindMain reads lenovo from its last `just deploy`); no switch restarts a
+running deploy unit (`restartIfChanged = false`). `just dry-activate
 HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the
 same caps and lane.
 
