@@ -414,7 +414,9 @@ in
               port = 5000;
               from =
                 if v.sleeps then
-                  [ ]
+                  lib.optionals (h == fleet.config.builder) (
+                    lib.attrNames (lib.filterAttrs (n: c: n != h && !c.sleeps) caches)
+                  )
                 else
                   lib.remove h (
                     lib.unique (
