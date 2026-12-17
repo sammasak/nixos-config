@@ -1,76 +1,64 @@
-# Weekly `nix flake update` for the personal nixos-config checkout.
-#
-# Keeps the lock from rotting between manual rebuilds. It commits locally and
-# never pushes: the human still reviews the diff, rebuilds, and pushes.
-# The script still no-ops when ~/nixos-config is not a git checkout.
-{ pkgs, ... }:
+{
+  lib,
+  osConfig,
+  pkgs,
+  ...
+}:
 let
   flakeUpdate = pkgs.writeShellApplication {
     name = "nixos-config-flake-update";
     runtimeInputs = [
+      pkgs.coreutils
       pkgs.git
       pkgs.nix
     ];
     text = ''
       repo="$HOME/nixos-config"
+      dry=()
+      [ "''${1:-}" != --dry-run ] || dry=(--dry-run)
 
       if [ ! -d "$repo/.git" ]; then
         echo "flake-update: $repo is not a git checkout, nothing to do"
         exit 0
       fi
 
-      # Only ever act on an otherwise-clean tree. Any modified, staged or
-      # untracked path other than flake.lock means work is in progress, and an
-      # automated commit would sweep it up. Back off entirely instead.
-      dirty="$(git -C "$repo" status --porcelain | grep -Ev '^( M|M |MM) flake\.lock$' || true)"
-      if [ -n "$dirty" ]; then
-        echo "flake-update: working tree is not clean, skipping. Offending paths:"
-        echo "$dirty"
+      branch="pool/nixpkgs-$(date +%G-W%V)"
+      if git -C "$repo" ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+        echo "flake-update: $branch already exists, nothing to do"
         exit 0
       fi
 
-      nix flake update --flake "$repo"
+      git -C "$repo" fetch -q origin main
+      tree=$(mktemp -d)
+      trap 'git -C "$repo" worktree remove --force "$tree"' EXIT
+      git -C "$repo" worktree add -q --detach "$tree" origin/main
+      [ ! -e "$repo/.pre-commit-config.yaml" ] || ln -s "$(readlink -f "$repo/.pre-commit-config.yaml")" "$tree/.pre-commit-config.yaml"
 
-      if git -C "$repo" diff --quiet -- flake.lock; then
-        echo "flake-update: lock is already current, nothing to commit"
+      nix flake update --flake "$tree" nixpkgs
+
+      if git -C "$tree" diff --quiet -- flake.lock; then
+        echo "flake-update: lock is already current, nothing to push"
         exit 0
       fi
 
-      git -C "$repo" add flake.lock
-      git -C "$repo" commit -m "chore(flake): weekly lock update"
-      echo "flake-update: committed a new flake.lock — review, rebuild, then push"
+      git -C "$tree" commit -q -m "flake: weekly nixpkgs update" -m "Why: keep the inputs current; the coordinator opens the PR." flake.lock
+      git -C "$tree" push "''${dry[@]}" origin "HEAD:refs/heads/$branch"
+      echo "flake-update: ''${dry[*]:+(dry run) }pushed $branch at $(git -C "$tree" rev-parse HEAD); open its PR against main"
     '';
   };
 in
-{
+lib.mkIf (osConfig.networking.hostName == osConfig.sam.fleet.deployer) {
   home.packages = [ flakeUpdate ];
 
   systemd.user.services.nixos-config-flake-update = {
     Unit = {
-      Description = "Weekly flake.lock update for ~/nixos-config";
+      Description = "The nixpkgs lock update, pushed as pool/nixpkgs-<ISO week>; nixpkgs-weekly-lane runs it";
       After = [ "network-online.target" ];
       Wants = [ "network-online.target" ];
     };
     Service = {
       Type = "oneshot";
       ExecStart = "${flakeUpdate}/bin/nixos-config-flake-update";
-    };
-  };
-
-  systemd.user.timers.nixos-config-flake-update = {
-    Unit = {
-      Description = "Weekly flake.lock update for ~/nixos-config";
-    };
-    Timer = {
-      # Sunday morning, after the 03:00-04:05 backup chain.
-      OnCalendar = "Sun 05:00";
-      # Laptops are asleep more often than not — run on next boot if missed.
-      Persistent = true;
-      RandomizedDelaySec = "30m";
-      Unit = "nixos-config-flake-update.service";
-    };
-    Install = {
-      WantedBy = [ "timers.target" ];
     };
   };
 }

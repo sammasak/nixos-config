@@ -51,6 +51,20 @@ let
   acer = c.systemd.services.deploy-acer-swift;
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
+  refusing = bare [ { homelab.deployUnits.refuseHeavyBuilds = true; } ];
+  healthy =
+    conds:
+    let
+      host = lib.last (lib.splitString " " (lib.head conds));
+      at = lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --healthy ${host}") null conds;
+      due = lib.lists.findFirstIndex (lib.hasInfix "/bin/deploy-due --repo ") null conds;
+    in
+    lib.hasInfix "/bin/deploy-due --reachable " (lib.head conds)
+    && at != null
+    && due != null
+    && at > due;
+  hosts = lib.attrNames c.homelab.deployUnits.hosts;
+  conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
 in
 {
   perSystem =
@@ -60,9 +74,9 @@ in
         deploy-units =
           assert expect "the four hosts fail no assertion (${toString (failing c)})" (failing c == [ ]);
           assert expect
-            "acer's conditions: reachable (ssh failure is a skip), then deploy-due; no canary on the canary"
+            "acer's conditions: reachable (ssh failure is a skip), due, then healthy; no canary on the canary"
             (
-              lib.length acer.serviceConfig.ExecCondition == 2
+              lib.length acer.serviceConfig.ExecCondition == 3
               && lib.hasSuffix "/bin/deploy-due --reachable acer-swift" (
                 lib.elemAt acer.serviceConfig.ExecCondition 0
               )
@@ -70,6 +84,22 @@ in
                 lib.elemAt acer.serviceConfig.ExecCondition 1
               )
             );
+          assert expect
+            "every due deploy is skipped while its target is not running or has a unit s-t-c counts as failed (deploy-due --healthy, after the due check so a skip is recorded only when a deploy was due): s-t-c exits 4 on it and deploy-rs rolls back (17 Dec 13:09)"
+            (lib.all (h: healthy (conds h)) hosts);
+          assert expect "seeded: a deploy without the health condition is caught" (
+            !healthy (lib.filter (x: !lib.hasInfix "--healthy" x) (conds "acer-swift"))
+          );
+          assert expect "seeded: the health condition before the due check is caught" (
+            !healthy (lib.reverseList (conds "acer-swift"))
+          );
+          assert expect "seeded: the health condition on another host than the target is caught" (
+            !healthy (
+              map (builtins.replaceStrings [ "--healthy acer-swift" ] [ "--healthy msi-ms7758" ]) (
+                conds "acer-swift"
+              )
+            )
+          );
           assert expect "black-pi needs its builder msi reachable, msi only itself" (
             let
               conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
@@ -96,11 +126,32 @@ in
           assert expect
             "acer's deploy resolves main's head itself and deploys that rev (deploy-due --run), never ?ref=main, in the lane (#1633)"
             (
-              lib.hasInfix "/bin/deploy-due --run acer-swift --flake git+ssh://git@github.com/sammasak/nixos-config -- " acer.serviceConfig.ExecStart
+              lib.hasInfix "/bin/deploy-due --run acer-swift --flake git+ssh://git@github.com/sammasak/nixos-config --target acer-swift --build-on target -- " acer.serviceConfig.ExecStart
               && lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " acer.serviceConfig.ExecStart
               && lib.hasSuffix "/bin/nix" acer.serviceConfig.ExecStart
               && !lib.hasInfix "?ref=" acer.serviceConfig.ExecStart
             );
+          assert expect
+            "every deploy pages reboot pending on success only when deploy-due staged it as the next boot, never rebooting"
+            (
+              lib.all (
+                h:
+                let
+                  pending = c.systemd.services."deploy-${h}-reboot-pending";
+                  unit = c.systemd.services."deploy-${h}";
+                in
+                unit.onSuccess == [ "deploy-${h}-reboot-pending.service" ]
+                && pending.unitConfig.ConditionPathExists == "/var/lib/deploy/${h}.boot"
+                && lib.hasInfix "reboot pending ${h}" pending.script
+                && lib.hasInfix c.sam.fleet.pageUrl pending.script
+                && !lib.any (lib.hasInfix "reboot") (lib.toList unit.serviceConfig.ExecStartPost)
+              ) (lib.attrNames c.homelab.deployUnits.hosts)
+            );
+          assert expect "heavy builds are counted and recorded, refused only with refuseHeavyBuilds" (
+            !lib.hasInfix "--refuse-heavy" acer.serviceConfig.ExecStart
+            && lib.hasInfix " --target acer-swift --build-on target --refuse-heavy -- " refusing.systemd.services.deploy-acer-swift.serviceConfig.ExecStart
+            && lib.hasInfix " --build-on local " c.systemd.services.deploy-black-pi.serviceConfig.ExecStart
+          );
           assert expect "acer's deploy checks the host, then records" (
             lib.hasSuffix "deploy@acer-swift systemctl is-system-running --wait" (
               lib.head acer.serviceConfig.ExecStartPost

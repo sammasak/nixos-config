@@ -1,7 +1,8 @@
 # Alert runbooks
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
-`modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml`,
+`modules/homelab/monitoring/rules/nixpkgs-lock.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -111,6 +112,15 @@ Fires: `flake-check.timer` has not fired for 18 hours, two of its 8-hourly trigg
 moved). A timer that has never fired reads 0 and is not paged.
 First: on acer, `systemctl list-timers flake-check.timer` and `systemctl status flake-check.timer`; a missing timer is
 `homelab.flakeCheck.enable` off in the deployed generation.
+
+## NixpkgsLockStale
+
+Fires: the newest `homelab_nixpkgs_last_modified_seconds` across the hosts, the `lastModified` of flake.lock's nixpkgs
+that each host's running generation was built from (`modules/homelab/monitoring/nixpkgs-lock.nix`, a textfile in the
+generation itself), is over 21 days old for an hour. The newest wins, so a host asleep on an old generation does not
+fire it; no host serving the series does not fire it either.
+First: `nix flake metadata --json | jq .locks.nodes.nixpkgs.locked` on main for the lock's date; if main is fresh, a
+deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the weekly nixpkgs update is stuck.
 
 ## NodeSystemdCollectorFailed
 

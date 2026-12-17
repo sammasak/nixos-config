@@ -70,11 +70,23 @@ the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-ac
 `needs` (black-pi's builder msi) does not answer ssh; main's head is already its recorded sha, or the scheduled gate
 failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
 it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
-`/var/lib/deploy/<host>.sha`); a failed deploy, check or record fails the unit, which pages once
+`/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of
+the host's toplevel that are not `preferLocalBuild` and that neither the building store (the target's with
+`remoteBuild`, else lenovo's) nor its substituters, signed by a key it trusts, hold (`unknown` when a query fails); `homelab.deployUnits.refuseHeavyBuilds` (off) refuses a deploy above 0 or unknown; a failed deploy, check or record fails the unit, which pages once
 (`homelab.failurePages`) and is not restarted. `just deploy HOST` starts the unit now and waits for its result
 (`sudo systemctl start --wait deploy-HOST.service`); lenovo itself is switched with `just switch`. `just dry-activate
 HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the
 same caps and lane.
+
+### The weekly nixpkgs lane
+
+`nixpkgs-weekly-lane.service` on lenovo (`modules/homelab/nixpkgs-weekly-lane.nix`, Mon 11:00, no catch-up, skipped
+while msi or acer does not answer ssh) runs as lukas with lukas's own `gh` login: `nixos-config-flake-update` pushes
+`pool/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
+`nixpkgs-weekly-pull@<sha>` on acer start over the `deploy` login, and the PR opens (or its body is replaced) with a
+row per host: drvPath, outPath, acer's cache, kernel and systemd, closure change, predicted mode, and a watchlist
+(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR with the journal's tail, class Review, and fails
+the unit, which pages.
 
 ### The wake timers
 

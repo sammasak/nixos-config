@@ -57,6 +57,7 @@ in
       default = "sammasak/nixos-config";
       description = "The GitHub owner/name whose main the units deploy, over git+ssh with the deployer's key.";
     };
+    refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
       description = "The deployed hosts by flake attribute, each with its timer's OnCalendar; a windowed host's inside its power window, ending its 6 h bound two hours before power-off.";
@@ -108,9 +109,8 @@ in
       }
     ];
 
-    systemd.services = lib.mapAttrs' (
-      h: hc:
-      lib.nameValuePair "deploy-${h}" {
+    systemd.services = lib.concatMapAttrs (h: hc: {
+      "deploy-${h}" = {
         description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
         path = [
           config.nix.package
@@ -132,16 +132,34 @@ in
             "${due} --reachable ${target h}"
           ]
           ++ map (n: "${due} --reachable ${target n}") hc.needs
-          ++ [ "${due} --repo ${remote} ${h}" ]
+          ++ [
+            "${due} --repo ${remote} ${h}"
+            "${due} --healthy ${target h}"
+          ]
           ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
-          ExecStart = "${due} --run ${h} --flake ${flake} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
+          ExecStart = "${due} --run ${h} --flake ${flake} --target ${target h} --build-on ${
+            if table.${h}.deploy.remoteBuild then "target" else "local"
+          }${lib.optionalString cfg.refuseHeavyBuilds " --refuse-heavy"} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
           ExecStartPost = [
             "${ssh} deploy@${target h} systemctl is-system-running --wait"
             "${due} --repo ${remote} --record ${h}"
           ];
         };
-      }
-    ) cfg.hosts;
+        onSuccess = [ "deploy-${h}-reboot-pending.service" ];
+      };
+      "deploy-${h}-reboot-pending" = {
+        description = "Page that a deploy of ${h} is staged as its next boot (deploy-due --run, a systemd or kernel change)";
+        unitConfig.ConditionPathExists = "/var/lib/deploy/${h}.boot";
+        serviceConfig = {
+          Type = "oneshot";
+          DynamicUser = true;
+          LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
+        };
+        script = ''
+          ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "reboot pending ${h}: deployed as its next boot, systemd or kernel changed; pause its guests, then reboot it. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
+        '';
+      };
+    }) cfg.hosts;
 
     systemd.timers = lib.mapAttrs' (
       h: hc:
