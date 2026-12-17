@@ -31,6 +31,12 @@ in
         host:
         pkgs.writeText "nix-builder-window-${host}.service"
           (nixos host).units."nix-builder-window.service".text;
+      close =
+        host:
+        pkgs.writeText "nix-builder-window-close-${host}.service"
+          (nixos host).units."nix-builder-window-close.service".text;
+      systemctl =
+        host: "${config.flake.nixosConfigurations.${host}.config.systemd.package}/bin/systemctl";
       persistent =
         host:
         lib.any (t: (nixos host).timers.${t}.timerConfig.Persistent or true != false) [
@@ -52,6 +58,8 @@ in
           grep -qxF 'ExecCondition=${condition host}' ${unit host} || fail "${host}: the unit runs no ExecCondition on a start"
           grep -qxF 'RemainAfterExit=true' ${unit host} || fail "${host}: a second start of an open window is not a no-op"
           ${lib.boolToString (!persistent host)} || fail "${host}: a window timer is Persistent"
+          if grep -q '^Conflicts=' ${close host}; then fail "${host}: the close unit conflicts with the window, so the window's 21:00 start kills it (Result=signal, a failed unit)"; fi
+          grep -qxF 'ExecStart=${systemctl host} stop nix-builder-window.service' ${close host} || fail "${host}: the close unit does not stop the window, which removes its machines link"
         '';
     in
     {
@@ -65,7 +73,7 @@ in
             ${cases "acer-swift"}
           done
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59, shut at 21:00, before 08:30 and at weekends, by timer or manual start; timers not Persistent" > $out
+          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59, shut at 21:00, before 08:30 and at weekends, by timer or manual start; timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed" > $out
           cat $out
         '';
       };
