@@ -301,7 +301,6 @@ let
         systemd.user = {
           services.herdr.Install.WantedBy = lib.mkForce [ ];
           timers.repo-sweep.Install.WantedBy = lib.mkForce [ ];
-          timers.nixos-config-flake-update.Install.WantedBy = lib.mkForce [ ];
         };
         programs.claude-code.settings = {
           permissions.deny = lib.mkForce [ "AskUserQuestion" ];
