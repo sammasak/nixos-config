@@ -111,6 +111,9 @@ let
           map (h: "deploy-${h}") (lib.attrNames c.homelab.deployUnits.hosts)
         )
         ++ lib.optional (c.homelab.nixpkgsWeeklyLane.enable or false) "nixpkgs-weekly-lane"
+        ++ lib.optionals (c.homelab.acme.enable or false) (
+          map (cert: "acme-order-renew-${cert}") (lib.attrNames c.security.acme.certs)
+        )
       );
       runtime = lib.elem host [
         "acer-swift"
@@ -255,10 +258,13 @@ in
               let
                 c = extend "acer-swift" [ ({ lib, ... }: { sam.workers.ntfyUrl = lib.mkForce null; }) ];
               in
-              lib.attrNames c.homelab.failurePages == [
-                "alloy"
-                "caddy"
-              ]
+              lib.attrNames c.homelab.failurePages == lib.sort lib.lessThan (
+                [
+                  "alloy"
+                  "caddy"
+                ]
+                ++ map (cert: "acme-order-renew-${cert}") (lib.attrNames c.security.acme.certs)
+              )
               && !fails "not sam.fleet.pageUrl" c
             );
           pkgs.writeText "fleet-endpoints-acer-swift" "";
