@@ -53,7 +53,7 @@ in
         IPAddressAllow = "localhost";
         MemoryMax = "16M";
         MemorySwapMax = 0;
-        TimeoutStartSec = 15;
+        TimeoutStartSec = 40;
       };
     };
     systemd.timers.journal-metrics = {

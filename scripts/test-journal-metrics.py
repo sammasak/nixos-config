@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HELPER = Path(sys.argv.pop(1)).resolve()
@@ -24,11 +25,16 @@ loki_process_dropped_lines_total{component_id="loki.process.drop",reason="privat
 class Handler(http.server.BaseHTTPRequestHandler):
     body = FIXTURE.encode()
     code = 200
+    delays = []
 
     def do_GET(self):
-        self.send_response(self.code)
-        self.end_headers()
-        self.wfile.write(self.body)
+        time.sleep(self.delays.pop(0) if self.delays else 0)
+        try:
+            self.send_response(self.code)
+            self.end_headers()
+            self.wfile.write(self.body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def log_message(self, *_args):
         pass
@@ -53,12 +59,12 @@ class CollectorTests(unittest.TestCase):
         self.directory = Path(self.tmp.name)
         self.output = self.directory / 'journal.prom'
 
-    def collect(self, body=FIXTURE, code=200):
-        Handler.body, Handler.code = body.encode(), code
+    def collect(self, body=FIXTURE, code=200, delays=()):
+        Handler.body, Handler.code, Handler.delays = body.encode(), code, list(delays)
         result = subprocess.run(
             ['bash', str(HELPER), str(self.directory), f'http://127.0.0.1:{self.server.server_port}/metrics'],
             capture_output=True, text=True, timeout=10,
-            env={**os.environ, 'LC_ALL': 'C'})
+            env={**os.environ, 'LC_ALL': 'C', 'JOURNAL_METRICS_TIMEOUT': '1', 'JOURNAL_METRICS_RETRY_WAIT': '1'})
         text = self.output.read_text()
         self.assertEqual(list(self.directory.iterdir()), [self.output])
         self.assertEqual(stat.S_IMODE(self.output.stat().st_mode), 0o644)
@@ -101,6 +107,18 @@ class CollectorTests(unittest.TestCase):
                 self.assertNotIn('_total', text)
                 self.assertNotIn('private response body', result.stderr)
 
+    def test_a_slow_alloy_is_retried_once_then_skipped_not_failed(self):
+        result, text = self.collect(delays=[2])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('homelab_journal_metrics_collection_success 1', text)
+        self.collect()
+        result, text = self.collect(delays=[2, 2])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Alloy timed out twice; skipped', result.stderr)
+        self.assertNotIn('collection failed', result.stderr)
+        self.assertIn('homelab_journal_metrics_collection_success 0', text)
+        self.assertNotIn('_total', text)
+
     def test_future_reasons_are_bounded_and_aggregated(self):
         extra = '\n'.join(
             f'loki_write_dropped_entries_total{{reason="{r}",component_id="loki.write.loki"}} {v}'
@@ -131,6 +149,7 @@ class CollectorTests(unittest.TestCase):
                 self.assertIn(f"{facts['url']}/metrics", unit['ExecStart'])
                 self.assertIn('alloy.service', facts['after'])
                 self.assertIn('alloy.service', facts['wants'])
+                self.assertEqual(unit['TimeoutStartSec'], 40)
                 self.assertEqual(unit['MemoryMax'], '16M')
                 self.assertEqual(unit['MemorySwapMax'], 0)
                 self.assertFalse(unit['DynamicUser'])
