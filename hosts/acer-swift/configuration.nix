@@ -31,6 +31,7 @@ in
     ../../modules/homelab/monitoring/alloy-otlp.nix
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/flake-check.nix
+    ../../modules/homelab/nixpkgs-weekly.nix
   ];
 
   homelab = {
@@ -41,6 +42,7 @@ in
     flakeCheck.enable = true;
     llmGateway.asus.enable = true;
     llmGateway.piLane.enable = true;
+    nixpkgsWeekly.pull.enable = true;
   };
 
   sam = {

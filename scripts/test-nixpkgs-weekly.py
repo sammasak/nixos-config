@@ -3,7 +3,8 @@ with import-from-derivation off; a toplevel that does not build leaves no manife
 each host's drvPath and outPath and the checks' result, one out-link per host, and drops the other shas' roots; a
 rerun on a sha with a manifest calls no nix; red flake checks (also with import-from-derivation off) write no manifest,
 so a rerun checks again; window runs inside OnCalendar WAKE to OFF only, by systemd-analyze, and refuses an unparsable
-answer.
+answer; pull evaluates the same way, copies exactly those outPaths from the cache, roots and records them, and a copy
+that fails leaves no manifest.
 Run: python3 scripts/test-nixpkgs-weekly.py NIXPKGS_WEEKLY"""
 
 import json
@@ -34,6 +35,8 @@ elif args[0] == "build" and "--out-link" in args:
     os.symlink("/nix/store/o-" + os.path.basename(link), link)
 elif args[0] == "build":
     sys.exit(int(os.environ.get("FAKE_BUILD_RC", "0")))
+elif args[0] == "copy":
+    sys.exit(int(os.environ.get("FAKE_COPY_RC", "0")))
 elif args[:2] == ["flake", "check"]:
     sys.exit(int(os.environ.get("FAKE_CHECK_RC", "0")))
 '''
@@ -61,9 +64,9 @@ def main():
         (state / "notes").write_text("kept")
         env = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_LOG": str(log)}
 
-        def run(sha, **extra):
+        def run(sha, *cmd, **extra):
             log.write_text("")
-            r = subprocess.run([exe, "build", sha, "--state", str(state), "--flake-base", "github:o/r"],
+            r = subprocess.run([exe, *(cmd or ["build"]), sha, "--state", str(state), "--flake-base", "github:o/r"],
                                env={**env, **extra}, capture_output=True, text=True, check=False)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             return r.returncode, r.stderr, calls
@@ -121,6 +124,29 @@ def main():
               f"outside the window (the next wake comes first): skipped ({rc}, {err!r})")
         rc, err = window("garbage", "2026-12-17 20:00:00")
         check(rc == 1 and "skipped" in err, f"an unparsable systemd-analyze answer is not a pass ({rc}, {err!r})")
+
+        state = t / "pulled"
+        state.mkdir()
+        (state / SHA).mkdir()
+        cache = ["pull", "--from", "http://192.0.2.1:5000"]
+        rc, err, calls = run(OLD, *cache, FAKE_COPY_RC="1")
+        check(rc == 1 and not (state / OLD / "manifest.json").exists() and (state / SHA).exists(),
+              f"a copy that fails (the cache lacks a path this evaluation names): exit 1, no manifest ({rc}, {err!r})")
+        rc, err, calls = run(OLD, *cache)
+        pulled = json.loads((state / OLD / "manifest.json").read_text())
+        check(rc == 0 and ["copy", "--from", "http://192.0.2.1:5000", "/nix/store/o-black-pi",
+                           "/nix/store/o-msi-ms7758"] in calls
+              and all("allow-import-from-derivation false" in " ".join(c) for c in calls if c[0] == "eval")
+              and not any(c[0] == "build" and "--out-link" not in c for c in calls),
+              f"pull evaluates here with import-from-derivation off and copies exactly those outPaths, builds nothing "
+              f"({rc}, {calls})")
+        check(pulled["from"] == "http://192.0.2.1:5000" and [h["outPath"] for h in pulled["hosts"]]
+              == ["/nix/store/o-black-pi", "/nix/store/o-msi-ms7758"]
+              and all(os.readlink(state / OLD / h) == f"/nix/store/o-{h}" for h in ("black-pi", "msi-ms7758"))
+              and not (state / SHA).exists(),
+              "pull records the cache and the paths, roots each, drops the other shas' roots")
+        rc, err, calls = run(OLD, *cache, FAKE_COPY_RC="1")
+        check(rc == 0 and calls == [], f"a rerun of pull on a sha with a manifest calls no nix ({rc}, {calls})")
     finish()
 
 
