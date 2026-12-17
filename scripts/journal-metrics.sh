@@ -8,8 +8,10 @@ input=$(mktemp "$directory/.journal-input.XXXXXX")
 output=$(mktemp "$directory/.journal-output.XXXXXX")
 trap 'rm -f "$input" "$output"' EXIT
 success=0
+fetch=0
+curl -fsS --max-time "${JOURNAL_METRICS_TIMEOUT:-15}" --retry 1 --retry-delay "${JOURNAL_METRICS_RETRY_WAIT:-2}" --max-filesize 1048576 "$url" -o "$input" || fetch=$?
 
-if curl -fsS --max-time 5 --max-filesize 1048576 "$url" -o "$input" && LC_ALL=C awk '
+if [ "$fetch" = 0 ] && LC_ALL=C awk '
   function emit(name, value, reason, key) {
     key = name (reason == "" ? "" : "{reason=\"" reason "\"}")
     values[key] += value
@@ -60,7 +62,7 @@ if curl -fsS --max-time 5 --max-filesize 1048576 "$url" -o "$input" && LC_ALL=C 
 else
   # Do not leave old counter values looking freshly collected after a failed scrape or schema change.
   : > "$output"
-  echo 'journal-metrics: loopback collection failed' >&2
+  [ "$fetch" = 28 ] || echo 'journal-metrics: loopback collection failed' >&2
 fi
 {
   echo '# HELP homelab_journal_metrics_collection_success Whether the last loopback counter collection succeeded.'
@@ -72,4 +74,5 @@ fi
 } >> "$output"
 chmod 0644 "$output"
 mv -f "$output" "$directory/journal.prom"
+[ "$fetch" = 28 ] && { echo 'journal-metrics: Alloy timed out twice; skipped, counters marked not collected' >&2; exit 0; }
 [ "$success" = 1 ]
