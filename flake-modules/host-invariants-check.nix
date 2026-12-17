@@ -109,6 +109,10 @@ let
         .${host} or [ "alloy" ]
         ++ lib.optionals (c.homelab.deployUnits.enable or false) (
           map (h: "deploy-${h}") (lib.attrNames c.homelab.deployUnits.hosts)
+          ++ [
+            "deploy-acer-swift-reboot"
+            "deploy-black-pi-reboot"
+          ]
         )
         ++ lib.optional (c.homelab.nixpkgsWeeklyLane.enable or false) "nixpkgs-weekly-lane"
         ++ lib.optionals (c.homelab.acme.enable or false) (

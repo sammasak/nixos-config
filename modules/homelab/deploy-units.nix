@@ -163,7 +163,7 @@ in
               if windowed h then
                 "it boots it at its next wake"
               else
-                "deploy-${h}-reboot reboots it once no guest agent runs and no heavy-work lock is held"
+                "deploy-${h}-reboot reboots it, paging, once no guest runs (stop them first), no claude or pi runs and no heavy-work lock is held"
             }. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
           '';
         };
@@ -171,21 +171,26 @@ in
       // lib.mapAttrs' (
         h: _:
         lib.nameValuePair "deploy-${h}-reboot" {
-          description = "Reboot ${h} into its staged deploy once it is idle: no guest agent session, no heavy-work lock holder";
+          description = "Reboot ${h} into its staged deploy once it is idle: no guest running, no claude or pi process, no heavy-work lock holder, deploy-${h} not running; pages first";
           path = [ pkgs.openssh ];
+          after = [ "deploy-${h}.service" ];
           unitConfig.ConditionPathExists = "/var/lib/deploy/${h}.boot";
           serviceConfig = {
             Type = "oneshot";
             User = user;
             StateDirectory = "deploy";
             TimeoutStartSec = "2min";
+            LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
             ExecCondition = [
               "${due} --reachable ${target h}"
               "${due} --pending ${h} --target ${target h}"
-              "${due} --idle ${target h}"
+              "${due} --idle ${target h} --unit deploy-${h}.service"
             ];
-            ExecStart = "${ssh} deploy@${target h} sudo systemd-run --on-active=10 systemctl reboot";
           };
+          script = ''
+            ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" --data-binary "rebooting ${h} into its staged deploy, idle: $(cat /var/lib/deploy/${h}.boot)" ${lib.escapeShellArg fleet.pageUrl}
+            ${ssh} deploy@${target h} sudo -n systemd-run --on-active=5 systemctl reboot
+          '';
         }
       ) rebooting;
 
@@ -211,12 +216,20 @@ in
         }
       ) rebooting;
 
-    homelab.failurePages = lib.mapAttrs' (
-      h: _:
-      lib.nameValuePair "deploy-${h}" {
-        unit = "deploy-${h}";
-        message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
-      }
-    ) cfg.hosts;
+    homelab.failurePages =
+      lib.mapAttrs' (
+        h: _:
+        lib.nameValuePair "deploy-${h}" {
+          unit = "deploy-${h}";
+          message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
+        }
+      ) cfg.hosts
+      // lib.mapAttrs' (
+        h: _:
+        lib.nameValuePair "deploy-${h}-reboot" {
+          unit = "deploy-${h}-reboot";
+          message = "reboot of ${h} into its staged deploy failed: journalctl -u deploy-${h}-reboot on ${fleet.deployer}";
+        }
+      ) rebooting;
   };
 }

@@ -148,7 +148,7 @@ in
               ) (lib.attrNames c.homelab.deployUnits.hosts)
             );
           assert expect
-            "acer and black-pi, always on, reboot into a staged deploy by day once reachable, still pending and idle; msi and asus boot it at their wake; none reboots otherwise"
+            "acer and black-pi, always on, reboot into a staged deploy by day once reachable, still pending and idle with their deploy not running, paging first and on failure, through sudo -n; msi and asus boot it at their wake; none reboots otherwise"
             (
               let
                 reboots = lib.filter (lib.hasSuffix "-reboot") (lib.attrNames c.systemd.services);
@@ -163,9 +163,17 @@ in
                     == [
                       "--reachable ${h}"
                       "--pending ${h} --target ${h}"
-                      "--idle ${h}"
+                      "--idle ${h} --unit deploy-${h}.service"
                     ]
-                  && lib.hasSuffix "deploy@${h} sudo systemd-run --on-active=10 systemctl reboot" unit.serviceConfig.ExecStart
+                  && unit.after == [ "deploy-${h}.service" ]
+                  && lib.hasInfix "rebooting ${h} into its staged deploy" unit.script
+                  && lib.hasInfix c.sam.fleet.pageUrl unit.script
+                  && lib.hasInfix "deploy@${h} sudo -n systemd-run --on-active=5 systemctl reboot" unit.script
+                  &&
+                    lib.length (
+                      lib.splitString "rebooting ${h}" (lib.head (lib.splitString "systemctl reboot" unit.script))
+                    ) == 2
+                  && c.homelab.failurePages ? "deploy-${h}-reboot"
                   && unit.serviceConfig.User == "lukas"
                   &&
                     c.systemd.timers."deploy-${h}-reboot".timerConfig == {

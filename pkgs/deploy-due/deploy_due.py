@@ -15,15 +15,18 @@ deploy-due --healthy HOST
 deploy-due --reachable TARGET
     exit 0 when `ssh deploy@TARGET true` succeeds, else 1 with "down or asleep: skipped": an ExecCondition skips on 1 to
     254, and ssh's 255 would fail the unit instead (and page).
-deploy-due --idle TARGET
-    exit 0 when TARGET is idle, else 1 with what keeps it busy. Idle, read in one `ssh deploy@TARGET`: no process in a
-    guest (its cgroup under container@devN.service or container@piN.service) whose comm is claude or pi (as nix's
-    .claude-wrapped or .pi-wrapped too), and no holder of /run/work-locks/heavy-work.lock (a /proc/locks line on its
-    device and inode that is not a -> waiter). A failed ssh or a reading without both parts is busy, never idle.
+deploy-due --idle TARGET [--unit UNIT]
+    exit 0 when TARGET is idle, else 1 with what keeps it busy. Idle, read in one `ssh deploy@TARGET`: no guest running
+    (`machinectl list` empty: pausing or stopping them is the coordinator's step), no claude or pi process on the host
+    or in a guest (/proc/*/comm, untruncated, as nix's .claude-wrapped or .pi-wrapped too), and no holder of
+    /run/work-locks/heavy-work.lock (a /proc/locks line on its device and inode that is not a -> waiter); and UNIT here
+    (the host's deploy) neither active nor activating. A failed ssh, a failed part or a reading without all its parts is
+    busy, never idle.
 deploy-due --pending HOST --target TARGET
-    exit 0 when TARGET's /run/booted-system is not its next boot (/nix/var/nix/profiles/system), both resolved in one
-    `ssh deploy@TARGET`: a staged deploy waits for a reboot. When they agree it booted the staged deploy (a reboot or a
-    wake), so STATE/HOST.boot goes and it exits 1; an unreadable pair exits 1 and keeps it.
+    exit 0 when TARGET's booted kernel or systemd (/run/booted-system's links) is not its next boot's
+    (/nix/var/nix/profiles/system's, through deploy-rs's activatable wrapper), all read in one `ssh deploy@TARGET`: a
+    staged deploy waits for a reboot. When both agree it booted the staged deploy (a reboot or a wake), so
+    STATE/HOST.boot goes and it exits 1; a reading without all four exits 1 and keeps it.
 deploy-due --repo URL --head HOST
     print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
 deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--refuse-heavy] -- PREFIX...
@@ -70,9 +73,11 @@ import urllib.error
 import urllib.request
 
 LOCK = "/run/work-locks/heavy-work.lock"
-GUEST = re.compile(r"/container@((?:dev|pi)[0-9]+)\.service(?:/|$)")
-AGENTS = {"claude", "pi"}
-IDLE_READ = f"ps -eo cgroup=,comm= && echo @@ && stat -L -c '%Hd %Ld %i' {LOCK} && echo @@ && cat /proc/locks"
+AGENTS = {"claude", "pi", ".claude-wrapped", ".pi-wrapped"}
+IDLE_READ = (f"machinectl list --no-legend || echo @@failed; echo @@; cat /proc/[0-9]*/comm 2>/dev/null; echo @@; "
+             f"stat -L -c '%Hd %Ld %i' {LOCK} || echo @@failed; echo @@; cat /proc/locks || echo @@failed; echo @@end")
+BOOTED = "/run/booted-system"
+NEXT = "/nix/var/nix/profiles/system"
 LINKS = 'c: [ "${c.systemd.package}" "${c.boot.kernelPackages.kernel}/${c.system.boot.loader.kernelFile}" ]'
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 STORE = "/nix/store/"
@@ -106,40 +111,43 @@ def gate_red_on(gate_host: str, gate_state: str, head: str) -> bool:
 
 def busy(reading: str) -> list[str]:
     parts = reading.split("@@\n")
-    if len(parts) != 3 or len(parts[1].split()) != 3:
-        return [f"no complete reading of its guests and {LOCK}"]
-    why = []
-    for line in parts[0].splitlines():
-        cgroup, _, comm = line.strip().partition(" ")
-        guest = GUEST.search(cgroup)
-        name = comm.strip().removeprefix(".").removesuffix("-wrapped")
-        if guest and name in AGENTS:
-            why.append(f"{name} running in {guest.group(1)}")
-    major, minor, inode = (int(n) for n in parts[1].split())
+    if (len(parts) != 4 or "@@failed" in reading.split() or not reading.endswith("@@end\n") or not parts[1].split()
+            or len(parts[2].split()) != 3):
+        return [f"no complete reading of its guests, processes and {LOCK}"]
+    why = [f"guest {line.split()[0]} running" for line in parts[0].splitlines() if line.strip()]
+    agents = sum(1 for comm in parts[1].splitlines() if comm.strip() in AGENTS)
+    if agents:
+        why.append(f"{agents} claude or pi processes")
+    major, minor, inode = (int(n) for n in parts[2].split())
     lock = f"{major:02x}:{minor:02x}:{inode}"
-    if any(lock in line.split() and "->" not in line.split() for line in parts[2].splitlines()):
+    if any(lock in line.split() and "->" not in line.split() for line in parts[3].splitlines()):
         why.append(f"{LOCK} held")
     return why
 
 
-def idle(target: str) -> int:
+def idle(target: str, unit: str | None) -> int:
     out = subprocess.run([*SSH, f"deploy@{target}", IDLE_READ], capture_output=True, text=True, check=False)
     why = busy(out.stdout) if out.returncode == 0 else [f"ssh exited {out.returncode}: {out.stderr.strip()[-200:]}"]
+    if unit:
+        state = subprocess.run(["systemctl", "show", "-P", "ActiveState", unit], capture_output=True, text=True,
+                               check=False).stdout.strip()
+        if state not in ("inactive", "failed"):
+            why.append(f"{unit} is {state or 'unreadable'}")
     if why:
         say(f"{target} is not idle: {'; '.join(why)}")
     return 1 if why else 0
 
 
 def pending(a: argparse.Namespace) -> int:
-    out = subprocess.run([*SSH, f"deploy@{a.target}", "readlink -e /run/booted-system /nix/var/nix/profiles/system"],
-                         capture_output=True, text=True, check=False)
-    pair = out.stdout.split() if out.returncode == 0 else []
-    if len(pair) != 2:
-        say(f"could not read {a.target}'s booted and next-boot systems ({pair}): not rebooting")
+    read = f"readlink -e {BOOTED}/kernel {BOOTED}/systemd {NEXT}/kernel {NEXT}/systemd"
+    out = subprocess.run([*SSH, f"deploy@{a.target}", read], capture_output=True, text=True, check=False)
+    links = out.stdout.split() if out.returncode == 0 else []
+    if len(links) != 4:
+        say(f"could not read {a.target}'s booted and next-boot kernel and systemd ({links}): not rebooting")
         return 1
-    if pair[0] == pair[1]:
+    if links[:2] == links[2:]:
         (a.state / f"{a.pending}.boot").unlink(missing_ok=True)
-        say(f"{a.target} runs its next-boot system {pair[0]}: no reboot pending")
+        say(f"{a.target} booted its next-boot kernel and systemd: no reboot pending")
         return 1
     return 0
 
@@ -378,6 +386,7 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("host", nargs="?")
+    p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating")
     p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
     p.add_argument("--target", help="with --run or --pending: the host deploy-rs logs in to")
     p.add_argument("--build-on", choices=["target", "local"], default="target",
@@ -391,7 +400,7 @@ def main(argv: list[str]) -> int:
             say(f"{a.reachable} down or asleep: skipped")
         return 0 if up else 1
     if a.idle:
-        return idle(a.idle)
+        return idle(a.idle, a.unit)
     if a.pending:
         if not a.target:
             p.error("--pending needs --target TARGET")
