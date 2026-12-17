@@ -304,16 +304,16 @@
     "llm-gateway": {
       "flake": false,
       "locked": {
-        "lastModified": 1797429200,
-        "narHash": "sha256-S64klgDSEdVTOib+3JPHKSOyQcOsjGTnJFcFp3cYvZg=",
+        "lastModified": 1797276635,
+        "narHash": "sha256-WMJsaSjDWZddeOAUoUJvSY0+Pv4iXisjZ9QBkAQot50=",
         "ref": "refs/heads/main",
-        "rev": "c2378dc5ffa5631413df6acbdd02edf1c74f7b59",
-        "revCount": 80,
+        "rev": "b9b1b5d89580c6b29b087aae1ccf40f35c75ed03",
+        "revCount": 78,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/llm-gateway"
       },
       "original": {
-        "rev": "c2378dc5ffa5631413df6acbdd02edf1c74f7b59",
+        "rev": "b9b1b5d89580c6b29b087aae1ccf40f35c75ed03",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/llm-gateway"
       }
