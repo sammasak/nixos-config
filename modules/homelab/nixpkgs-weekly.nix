@@ -7,6 +7,7 @@
 let
   cfg = config.homelab.nixpkgsWeekly;
   runner = lib.getExe (pkgs.callPackage ../../pkgs/nixpkgs-weekly/package.nix { });
+  power = config.sam.fleet.hosts.${config.networking.hostName}.power or null;
 in
 {
   options.homelab.nixpkgsWeekly = {
@@ -21,13 +22,27 @@ in
   config = lib.mkIf cfg.build.enable {
     systemd.services."nixpkgs-weekly@" = {
       description = "nixos-config's toplevels and checks at %i, a manifest and GC roots";
-      path = [ config.nix.package ];
+      path = [
+        config.nix.package
+        config.systemd.package
+      ];
       serviceConfig = {
         Type = "oneshot";
         StateDirectory = "nixpkgs-weekly";
+        Slice = "heavy.slice";
+        OOMScoreAdjust = 600;
         Nice = 10;
         MemoryMax = "7G";
+        MemorySwapMax = 0;
         TimeoutStartSec = "8h";
+        ExecCondition = lib.mkIf (power != null) (
+          lib.escapeShellArgs [
+            runner
+            "window"
+            power.wake
+            power.off
+          ]
+        );
         ExecStart = lib.escapeShellArgs [
           "${pkgs.util-linux}/bin/flock"
           "-w"

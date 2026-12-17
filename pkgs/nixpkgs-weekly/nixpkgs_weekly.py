@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """nixpkgs-weekly build SHA: every host's toplevel and the flake checks at one immutable commit, a manifest of each
 host's drvPath and outPath, and an out-link per toplevel as this state directory's only GC roots. A sha with a
-manifest is not built again: the run repeats the recorded result."""
+manifest is not built again; red checks write none, so a rerun builds (cached) and checks again.
+nixpkgs-weekly window WAKE OFF: exit 0 inside the power window from OnCalendar WAKE to OFF, else 1 (an ExecCondition
+skip): OFF elapses before WAKE does, by systemd-analyze."""
 
 import argparse
 import json
@@ -33,6 +35,21 @@ def toplevels(flake: str) -> list[dict[str, str]]:
     return out
 
 
+def next_elapse(spec: str) -> str | None:
+    out = subprocess.run(["systemd-analyze", "calendar", spec], capture_output=True, text=True, check=False).stdout
+    m = re.search(r"\(in UTC\): \w+ (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC", out)
+    return m.group(1) if m else None
+
+
+def window(wake: str, off: str) -> int:
+    at_off, at_wake = next_elapse(off), next_elapse(wake)
+    if at_off is None or at_wake is None or at_off >= at_wake:
+        print(f"nixpkgs-weekly: outside the power window {wake} to {off} (next off {at_off}, next wake {at_wake}): "
+              "skipped", file=sys.stderr)
+        return 1
+    return 0
+
+
 def keep_only(state: Path, sha: str) -> None:
     for old in state.iterdir():
         if old.name != sha and SHA.fullmatch(old.name) and old.is_dir():
@@ -43,9 +60,8 @@ def build(sha: str, state: Path, flake_base: str) -> int:
     run = state / sha
     manifest = run / "manifest.json"
     if manifest.exists():
-        recorded = json.loads(manifest.read_text())
-        print(f"nixpkgs-weekly: {manifest} exists, checks {recorded['checks']}: nothing to build")
-        return 0 if recorded["checks"] == "pass" else 1
+        print(f"nixpkgs-weekly: {manifest} exists, checks pass: nothing to build")
+        return 0
     flake = f"{flake_base}/{sha}"
     hosts = toplevels(flake)
     built = subprocess.run(["nix", "build", "--keep-going", "--no-link", "--print-build-logs",
@@ -56,14 +72,16 @@ def build(sha: str, state: Path, flake_base: str) -> int:
     run.mkdir(parents=True, exist_ok=True)
     for h in hosts:
         nix("build", "--out-link", str(run / h["host"]), h["drvPath"] + "^*")
-    checks = subprocess.run(["nix", "flake", "check", "--keep-going", "--print-build-logs", flake], check=False)
-    result = "pass" if checks.returncode == 0 else "fail"
+    checks = subprocess.run(["nix", "flake", "check", *PURE, "--keep-going", "--print-build-logs", flake], check=False)
+    if checks.returncode != 0:
+        print(f"nixpkgs-weekly: the flake checks at {sha} failed, no manifest; the roots stay", file=sys.stderr)
+        return 1
     tmp = run / "manifest.json.tmp"
-    tmp.write_text(json.dumps({"sha": sha, "flake": flake, "checks": result, "hosts": hosts}, indent=2) + "\n")
+    tmp.write_text(json.dumps({"sha": sha, "flake": flake, "checks": "pass", "hosts": hosts}, indent=2) + "\n")
     os.replace(tmp, manifest)
     keep_only(state, sha)
-    print(f"nixpkgs-weekly: {manifest}, {len(hosts)} toplevels, checks {result}")
-    return 0 if result == "pass" else 1
+    print(f"nixpkgs-weekly: {manifest}, {len(hosts)} toplevels, checks pass")
+    return 0
 
 
 def main() -> int:
@@ -73,7 +91,12 @@ def main() -> int:
     b.add_argument("sha")
     b.add_argument("--state", type=Path, required=True)
     b.add_argument("--flake-base", required=True)
+    w = sub.add_parser("window")
+    w.add_argument("wake")
+    w.add_argument("off")
     a = p.parse_args()
+    if a.cmd == "window":
+        return window(a.wake, a.off)
     if not SHA.fullmatch(a.sha):
         p.error(f"{a.sha!r} is not a full commit sha")
     try:

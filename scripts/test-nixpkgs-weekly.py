@@ -1,7 +1,9 @@
 """pkgs/nixpkgs-weekly on a fake nix: a sha that is not 40 hex runs nothing; every evaluation is of github:<repo>/<sha>
 with import-from-derivation off; a toplevel that does not build leaves no manifest; a built sha gets a manifest of
 each host's drvPath and outPath and the checks' result, one out-link per host, and drops the other shas' roots; a
-rerun on a sha with a manifest calls no nix and repeats the recorded result.
+rerun on a sha with a manifest calls no nix; red flake checks (also with import-from-derivation off) write no manifest,
+so a rerun checks again; window runs inside OnCalendar WAKE to OFF only, by systemd-analyze, and refuses an unparsable
+answer.
 Run: python3 scripts/test-nixpkgs-weekly.py NIXPKGS_WEEKLY"""
 
 import json
@@ -27,11 +29,18 @@ if args[0] == "eval":
         print(json.dumps({"drvPath": f"/nix/store/d-{host}.drv", "outPath": f"/nix/store/o-{host}"}))
 elif args[0] == "build" and "--out-link" in args:
     link = args[args.index("--out-link") + 1]
+    if os.path.islink(link):
+        os.remove(link)
     os.symlink("/nix/store/o-" + os.path.basename(link), link)
 elif args[0] == "build":
     sys.exit(int(os.environ.get("FAKE_BUILD_RC", "0")))
 elif args[:2] == ["flake", "check"]:
     sys.exit(int(os.environ.get("FAKE_CHECK_RC", "0")))
+'''
+ANALYZE = r'''import os, sys
+spec = sys.argv[-1]
+at = os.environ["FAKE_OFF" if spec.endswith("21:00") else "FAKE_WAKE"]
+print(f"  Original form: {spec}\nNormalized form: {spec}:00\n    Next elapse: Thu {at} CET\n       (in UTC): Thu {at} UTC")
 '''
 
 
@@ -43,6 +52,8 @@ def main():
         bins.mkdir()
         (bins / "nix").write_text(f"#!{sys.executable}\n{FAKE}")
         (bins / "nix").chmod(0o755)
+        (bins / "systemd-analyze").write_text(f"#!{sys.executable}\n{ANALYZE}")
+        (bins / "systemd-analyze").chmod(0o755)
         state, log = t / "state", t / "log"
         state.mkdir()
         (state / OLD).mkdir()
@@ -83,18 +94,33 @@ def main():
               "one out-link per host's toplevel: the week's GC roots")
         check(not (state / OLD).exists() and (state / "notes").exists(),
               "the other shas' roots are dropped, nothing else in the state directory")
-        check(["flake", "check", "--keep-going", "--print-build-logs", f"github:o/r/{SHA}"] in calls,
-              "the flake checks run at the same sha")
+        check(["flake", "check", "--option", "allow-import-from-derivation", "false", "--keep-going",
+               "--print-build-logs", f"github:o/r/{SHA}"] in calls,
+              "the flake checks run at the same sha, with import-from-derivation off")
 
         rc, err, calls = run(SHA, FAKE_BUILD_RC="1")
         check(rc == 0 and calls == [], f"a rerun on a sha with a manifest calls no nix and repeats its pass ({rc}, {calls})")
 
         rc, err, calls = run(OLD, FAKE_CHECK_RC="1")
-        failed = json.loads((state / OLD / "manifest.json").read_text())
-        check(rc == 1 and failed["checks"] == "fail" and (state / OLD / "black-pi").is_symlink(),
-              f"red checks: the manifest records them, the roots stay, exit 1 ({rc})")
+        check(rc == 1 and not (state / OLD / "manifest.json").exists() and (state / OLD / "black-pi").is_symlink()
+              and (state / SHA / "manifest.json").exists(),
+              f"red checks: no manifest, the roots stay, last week's sha kept, exit 1 ({rc}, {err!r})")
         rc, err, calls = run(OLD)
-        check(rc == 1 and calls == [], f"a rerun on a red sha calls no nix and repeats its failure ({rc}, {calls})")
+        check(rc == 0 and any(c[:2] == ["flake", "check"] for c in calls)
+              and (state / OLD / "manifest.json").exists() and not (state / SHA).exists(),
+              f"a rerun after red checks checks again, and a green one writes the manifest ({rc}, {calls})")
+
+        def window(wake, off):
+            r = subprocess.run([exe, "window", "Mon-Fri 08:30", "Mon-Fri 21:00"],
+                               env={**env, "FAKE_WAKE": wake, "FAKE_OFF": off}, capture_output=True, text=True)
+            return r.returncode, r.stderr
+        rc, err = window("2026-12-18 07:30:00", "2026-12-17 20:00:00")
+        check(rc == 0 and err == "", f"inside the window (off comes before the next wake): runs ({rc}, {err!r})")
+        rc, err = window("2026-12-18 07:30:00", "2026-12-18 20:00:00")
+        check(rc == 1 and "outside the power window Mon-Fri 08:30 to Mon-Fri 21:00" in err,
+              f"outside the window (the next wake comes first): skipped ({rc}, {err!r})")
+        rc, err = window("garbage", "2026-12-17 20:00:00")
+        check(rc == 1 and "skipped" in err, f"an unparsable systemd-analyze answer is not a pass ({rc}, {err!r})")
     finish()
 
 
