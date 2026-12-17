@@ -97,14 +97,15 @@ in
           assert expect
             "acer's deploy resolves main's head itself and deploys that rev (deploy-due --run), never ?ref=main, in the lane (#1633)"
             (
-              lib.hasInfix "/bin/deploy-due --run acer-swift --flake git+ssh://git@github.com/sammasak/nixos-config --target acer-swift -- " acer.serviceConfig.ExecStart
+              lib.hasInfix "/bin/deploy-due --run acer-swift --flake git+ssh://git@github.com/sammasak/nixos-config --target acer-swift --build-on target -- " acer.serviceConfig.ExecStart
               && lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " acer.serviceConfig.ExecStart
               && lib.hasSuffix "/bin/nix" acer.serviceConfig.ExecStart
               && !lib.hasInfix "?ref=" acer.serviceConfig.ExecStart
             );
           assert expect "heavy builds are counted and recorded, refused only with refuseHeavyBuilds" (
             !lib.hasInfix "--refuse-heavy" acer.serviceConfig.ExecStart
-            && lib.hasInfix " --target acer-swift --refuse-heavy -- " refusing.systemd.services.deploy-acer-swift.serviceConfig.ExecStart
+            && lib.hasInfix " --target acer-swift --build-on target --refuse-heavy -- " refusing.systemd.services.deploy-acer-swift.serviceConfig.ExecStart
+            && lib.hasInfix " --build-on local " c.systemd.services.deploy-black-pi.serviceConfig.ExecStart
           );
           assert expect "acer's deploy checks the host, then records" (
             lib.hasSuffix "deploy@acer-swift systemctl is-system-running --wait" (

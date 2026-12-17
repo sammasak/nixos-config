@@ -4,9 +4,11 @@ does not block; a failed git ls-remote is not due and says why; the canary block
 prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev; --record writes that rev,
 not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
 a record the journal refuses writes no sha and exits 1 (#1633). --run first counts the heavy builds on a fake
-derivation graph (nix derivation show's v4 JSON), a fake target store (path-info over ssh-ng) and narinfo HEADs to a
-local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose needed outputs the target or a cache
-has are not counted, nor is anything below a cached derivation; a failing cache makes the count unknown;
+derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
+narinfos from a local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose requested outputs the
+target or a cache has, signed by a trusted key, are not counted, nor is anything below a cached derivation; an output
+of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
+its own substituters and keys, never the target's; a failing cache makes the count unknown;
 --refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
@@ -48,16 +50,17 @@ elif name == "nix":
     with open(os.environ["FAKE_NIX"] + ".calls", "a") as f:
         f.write(json.dumps([args, os.environ.get("NIX_SSHOPTS")]) + "\n")
     graph = json.load(open(os.environ["FAKE_GRAPH"]))
-    if args[0] == "eval" and args[-1].endswith(".drvPath"):
-        print("/nix/store/" + graph["top"], end="")
-    elif args[0] == "eval":
-        print(json.dumps(graph["caches"]))
+    if args[0] == "eval":
+        print(json.dumps({"drv": "/nix/store/" + graph["top"], "caches": graph["caches"], "keys": graph["keys"]}))
+    elif args[:2] == ["config", "show"]:
+        print(" ".join(graph["local_" + args[2].replace("-", "_")]))
     elif args[:2] == ["derivation", "show"]:
         names = [a.removeprefix("/nix/store/") for a in args[2:]]
         print(json.dumps({"version": 4, "derivations": {n: graph["drvs"][n] for n in names}}))
     elif args[0] == "path-info":
         paths = [a for a in args if a.startswith("/nix/store/")]
-        print(json.dumps({p: {"narSize": 1} if p.removeprefix("/nix/store/") in graph["target"] else None for p in paths}))
+        have = graph["target"] if any(a.startswith("ssh-ng://") for a in args) else graph["local_store"]
+        print(json.dumps({p: {"narSize": 1} if p.removeprefix("/nix/store/") in have else None for p in paths}))
 elif name == "systemd-cat":
     if os.environ.get("FAKE_JOURNAL_FAIL"):
         sys.exit(1)
@@ -86,15 +89,17 @@ GRAPH = {
         "g-g.drv": drv({"out": "0g-g"}),
     },
 }
-CACHED = {"c1": {"0c"}, "c2": {"0d"}}
+CACHED = {"c1": {"0c": "c1-1"}, "c2": {"0d": "c2-1"}, "evil": {"0a": "evil-1", "0g": "evil-1"}}
 
 
 class Cache(http.server.BaseHTTPRequestHandler):
-    def do_HEAD(self):
+    def do_GET(self):
         cache, name = self.path.strip("/").split("/")
-        hit = name.removesuffix(".narinfo") in CACHED.get(cache, set())
-        self.send_response(500 if cache == "broken" else 200 if hit else 404)
+        key = CACHED.get(cache, {}).get(name.removesuffix(".narinfo"))
+        self.send_response(500 if cache == "broken" else 200 if key else 404)
         self.end_headers()
+        if key:
+            self.wfile.write(f"StorePath: /nix/store/x\nSig: {key}:c2lnbmF0dXJl\n".encode())
 
     def log_message(self, *args):
         pass
@@ -117,7 +122,10 @@ def main():
         url = f"http://127.0.0.1:{server.server_address[1]}"
 
         def graph(name, **over):
-            (t / name).write_text(json.dumps({**GRAPH, "caches": [f"{url}/c1", f"{url}/c2"], **over}))
+            (t / name).write_text(json.dumps({**GRAPH, "caches": [f"{url}/evil", f"{url}/c1", f"{url}/c2"],
+                                              "keys": ["c1-1:a2V5", "c2-1:a2V5"], "local_store": ["0a-a", "0b-b"],
+                                              "local_substituters": [f"{url}/c1"], "local_trusted_public_keys":
+                                              ["c1-1:a2V5"], **over}))
             return str(t / name)
         base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "FAKE_JOURNAL": str(journal),
                 "FAKE_NIX": str(t / "nix-argv"), "FAKE_GRAPH": graph("graph.json")}
@@ -161,9 +169,12 @@ def main():
         check(rc == 0 and (state / "acer-swift.heavy").read_text().strip() == "2" and "2 heavy builds" in err,
               f"--run counts 2 heavy builds: a and g; not the preferLocalBuild top and f, nor b whose needed out the "
               f"target has, nor c and d that a cache has ({rc}, {err!r})")
-        check("/nix/store/e-e.drv" not in shown and calls[0][0][:2] == ["eval", "--raw"]
-              and calls[0][0][2] == f"{flake}?rev={HEAD}#nixosConfigurations.acer-swift.config.system.build.toplevel.drvPath",
-              f"the count evaluates the deployed rev and walks no deeper than a cached or present derivation ({shown})")
+        evals = [c for c, _ in calls if c[0] == "eval"]
+        check("/nix/store/e-e.drv" not in shown and len(evals) == 1
+              and evals[0][:3] == ["eval", "--json", f"{flake}?rev={HEAD}#nixosConfigurations.acer-swift.config"]
+              and not any(c[:2] == ["config", "show"] for c, _ in calls),
+              f"one evaluation of the deployed rev gives the toplevel, substituters and keys; the walk goes no deeper "
+              f"than a cached or present derivation, and a narinfo signed by an untrusted key is no hit ({evals}, {shown})")
         stores = [c for c, ssh in calls if c[0] == "path-info"]
         check(stores and all("ssh-ng://deploy@acer-swift.lan" in c for c in stores)
               and all("StrictHostKeyChecking=yes" in (ssh or "") for c, ssh in calls if c[0] == "path-info"),
@@ -182,6 +193,22 @@ def main():
             rc, err = run("--state", str(state), "--run", "lenovo", "--flake", flake, "--target", "lenovo", *name,
                           "--", str(bins / "nix"), **env)
             return rc, err, (t / "nix-argv").exists(), (state / "lenovo.heavy").read_text().strip()
+        (t / "nix-argv.calls").unlink()
+        rc, err, ran, heavy = refuse(["--build-on", "local"])
+        calls = [json.loads(line) for line in (t / "nix-argv.calls").read_text().splitlines()]
+        infos = [c for c, _ in calls if c[0] == "path-info"]
+        check(rc == 0 and ran and heavy == "0" and infos and not any("--store" in c for c in infos)
+              and ["config", "show", "substituters"] in [c for c, _ in calls],
+              f"--build-on local (no remoteBuild, black-pi): this host's store has a and b, its own cache c: 0, and "
+              f"the target's store is never asked ({heavy}, {infos})")
+        shared = graph("shared.json", top="t-top.drv", target=["0s-s"], drvs={
+            "t-top.drv": drv({"out": "0t-top"}, [("x-x.drv", ["out"]), ("s-s.drv", ["out"])], {"preferLocalBuild": "1"}),
+            "x-x.drv": drv({"out": "0x-x"}, [("s-s.drv", ["lib"])]),
+            "s-s.drv": drv({"out": "0s-s", "lib": "0s-lib"}),
+        })
+        rc, err, ran, heavy = refuse([], FAKE_GRAPH=shared)
+        check(rc == 0 and heavy == "2", f"a shared dependency whose out the target has, but whose lib a later parent "
+                                        f"requests and nobody has, builds: x and s ({heavy}, {err!r})")
         rc, err, ran, heavy = refuse(["--refuse-heavy"])
         check(rc == 1 and not ran and heavy == "2" and "--refuse-heavy: 2 heavy builds" in err,
               f"--refuse-heavy above 0: exit 1, no deploy ({rc}, {err!r})")

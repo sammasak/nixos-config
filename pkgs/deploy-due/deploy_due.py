@@ -12,14 +12,16 @@ deploy-due --reachable TARGET
     254, and ssh's 255 would fail the unit instead (and page).
 deploy-due --repo URL --head HOST
     print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
-deploy-due --run HOST --flake BASE --target TARGET [--refuse-heavy] -- PREFIX...
+deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--refuse-heavy] -- PREFIX...
     exec PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
     --skip-checks`, SHA from STATE/HOST.rev: the head the due check resolved with `git ls-remote` (fresh, never nix's
     fetcher cache, which serves `?ref=main` up to tarball-ttl old) and checked against the gate, as an immutable rev;
     exit 1 without a rev there. First, through PREFIX, the heavy builds to STATE/HOST.heavy: the derivations of HOST's
-    toplevel at SHA, evaluated here, that are not preferLocalBuild and whose outputs neither TARGET's store
-    (ssh-ng://deploy@TARGET, path-info only) nor one of HOST's substituters (a narinfo HEAD) has, walked from the
-    toplevel down only through derivations that build; "unknown" when a query fails. `nix build --dry-run --store
+    toplevel at SHA, from one evaluation here, that are not preferLocalBuild and whose requested outputs neither the
+    building store has (path-info) nor one of its substituters with a signature by a key it trusts (the narinfo's Sig
+    key names), walked from the toplevel down only through derivations that build; "unknown" when a query fails. The
+    building store is TARGET's (ssh-ng://deploy@TARGET) with HOST's substituters and keys, or with --build-on local
+    (deploy-rs without remoteBuild) this host's, with its own (nix config show). `nix build --dry-run --store
     ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
     toplevel alone. --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
 deploy-due --repo URL --record HOST
@@ -116,21 +118,21 @@ def nix(prefix: list[str], *argv: str) -> str:
                           env={**os.environ, "NIX_SSHOPTS": " ".join(SSH[1:])}).stdout
 
 
-def on_target(prefix: list[str], target: str, paths: list[str]) -> set[str]:
-    info = json.loads(nix(prefix, "path-info", "--json", "--json-format", "1", "--store", f"ssh-ng://deploy@{target}",
-                          *paths))
+def present(prefix: list[str], store: list[str], paths: list[str]) -> set[str]:
+    info = json.loads(nix(prefix, "path-info", "--json", "--json-format", "1", *store, *paths))
     return {p for p, v in info.items() if v is not None}
 
 
-def in_cache(cache: str, path: str) -> bool:
+def in_cache(cache: str, keys: set[str], path: str) -> bool:
     url = f"{cache.rstrip('/')}/{path.removeprefix(STORE).split('-', 1)[0]}.narinfo"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=20):
-            return True
+        with urllib.request.urlopen(url, timeout=20) as r:
+            info = r.read().decode()
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return False
         raise
+    return any(line.split(":", 2)[1].strip() in keys for line in info.splitlines() if line.startswith("Sig:"))
 
 
 def light(drv: dict[str, object]) -> bool:
@@ -140,11 +142,23 @@ def light(drv: dict[str, object]) -> bool:
     return env.get("preferLocalBuild") == "1" or (isinstance(attrs, dict) and attrs.get("preferLocalBuild") is True)
 
 
-def heavy_builds(prefix: list[str], flake: str, host: str, target: str) -> int:
-    config = f"{flake}#nixosConfigurations.{host}.config"
-    top = nix(prefix, "eval", "--raw", f"{config}.system.build.toplevel.drvPath")
-    caches: list[str] = json.loads(nix(prefix, "eval", "--json", f"{config}.nix.settings.substituters"))
-    seen: set[str] = {top}
+HOST_VIEW = ("c: { drv = c.system.build.toplevel.drvPath; caches = c.nix.settings.substituters ++ "
+             "(c.nix.settings.extra-substituters or [ ]); keys = c.nix.settings.trusted-public-keys ++ "
+             "(c.nix.settings.extra-trusted-public-keys or [ ]); }")
+
+
+def heavy_builds(prefix: list[str], flake: str, host: str, target: str, local: bool) -> int:
+    view = json.loads(nix(prefix, "eval", "--json", f"{flake}#nixosConfigurations.{host}.config", "--apply", HOST_VIEW))
+    top: str = view["drv"]
+    if local:
+        caches = nix(prefix, "config", "show", "substituters").split()
+        keys = nix(prefix, "config", "show", "trusted-public-keys").split()
+    else:
+        caches, keys = view["caches"], view["keys"]
+    names = {k.split(":", 1)[0] for k in keys}
+    store = [] if local else ["--store", f"ssh-ng://deploy@{target}"]
+    asked: dict[str, set[str]] = {}
+    built: set[str] = set()
     frontier: dict[str, set[str] | None] = {top: None}
     heavy = 0
     while frontier:
@@ -153,27 +167,29 @@ def heavy_builds(prefix: list[str], flake: str, host: str, target: str) -> int:
         outs = {d: [o.get("path") for n, o in v["outputs"].items() if n in (frontier[d] or v["outputs"])]
                 for d, v in drvs.items()}
         wanted = [STORE + p.removeprefix(STORE) for ps in outs.values() for p in ps if p]
-        missing = set(wanted) - on_target(prefix, target, wanted)
+        missing = set(wanted) - present(prefix, store, wanted)
         with concurrent.futures.ThreadPoolExecutor(16) as pool:
             for cache in caches:
-                hits = dict(zip(missing, pool.map(lambda p, c=cache: in_cache(c, p), missing), strict=True))
+                hits = dict(zip(missing, pool.map(lambda p, c=cache: in_cache(c, names, p), missing), strict=True))
                 missing -= {p for p, hit in hits.items() if hit}
         frontier = {}
         for d, v in drvs.items():
-            if all(p and STORE + p.removeprefix(STORE) not in missing for p in outs[d]):
+            if d in built or all(p and STORE + p.removeprefix(STORE) not in missing for p in outs[d]):
                 continue
+            built.add(d)
             heavy += not light(v)
             for i, dep in v["inputs"]["drvs"].items():
                 i = STORE + i.removeprefix(STORE)
-                if i not in seen:
-                    seen.add(i)
-                    frontier[i] = set(dep["outputs"])
+                new = set(dep["outputs"]) - asked.setdefault(i, set())
+                if new and i not in built:
+                    asked[i] |= new
+                    frontier[i] = (frontier.get(i) or set()) | new
     return heavy
 
 
 def count(a: argparse.Namespace, prefix: list[str], flake: str) -> str:
     try:
-        n = str(heavy_builds(prefix, flake, a.run, a.target))
+        n = str(heavy_builds(prefix, flake, a.run, a.target, a.build_on == "local"))
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
         detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
         say(f"could not count the heavy builds of {a.run} on {a.target}: {detail}")
@@ -231,6 +247,8 @@ def main(argv: list[str]) -> int:
     mode.add_argument("host", nargs="?")
     p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
     p.add_argument("--target", help="with --run: the host deploy-rs logs in to, whose store the heavy builds query")
+    p.add_argument("--build-on", choices=["target", "local"], default="target",
+                   help="with --run: where deploy-rs builds (remoteBuild, or this host), whose store the count asks")
     p.add_argument("--refuse-heavy", action="store_true", help="with --run: no deploy above 0 heavy builds or unknown")
     prefix = argv[argv.index("--") + 1:] if "--" in argv else []
     a = p.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
