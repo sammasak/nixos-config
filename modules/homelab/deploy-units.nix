@@ -57,6 +57,7 @@ in
       default = "sammasak/nixos-config";
       description = "The GitHub owner/name whose main the units deploy, over git+ssh with the deployer's key.";
     };
+    refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
       description = "The deployed hosts by flake attribute, each with its timer's OnCalendar; a windowed host's inside its power window, ending its 6 h bound two hours before power-off.";
@@ -137,7 +138,9 @@ in
             "${due} --healthy ${target h}"
           ]
           ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
-          ExecStart = "${due} --run ${h} --flake ${flake} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
+          ExecStart = "${due} --run ${h} --flake ${flake} --target ${target h} --build-on ${
+            if table.${h}.deploy.remoteBuild then "target" else "local"
+          }${lib.optionalString cfg.refuseHeavyBuilds " --refuse-heavy"} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
           ExecStartPost = [
             "${ssh} deploy@${target h} systemctl is-system-running --wait"
             "${due} --repo ${remote} --record ${h}"
