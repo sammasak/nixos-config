@@ -9,6 +9,7 @@ in
 {
   stylix = {
     enable = config.sam.desktop.enable;
+    enableReleaseChecks = false;
 
     image = wallpaper;
 
