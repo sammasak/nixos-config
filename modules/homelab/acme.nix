@@ -13,6 +13,14 @@ in
       cert: _: lib.nameValuePair "acme-${cert}" { restartIfChanged = false; }
     ) config.security.acme.certs;
 
+    homelab.failurePages = lib.mapAttrs' (
+      cert: _:
+      lib.nameValuePair "acme-order-renew-${cert}" {
+        unit = "acme-order-renew-${cert}";
+        message = "ACME order or renewal of ${cert} failed, retrying every renewIntervalFailed: journalctl -u acme-order-renew-${cert} on ${config.networking.hostName}";
+      }
+    ) config.security.acme.certs;
+
     sops.secrets."cloudflare/api_token" = {
       sopsFile = ../../secrets/homelab/cloudflare.yaml;
       mode = "0400";

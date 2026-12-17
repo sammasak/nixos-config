@@ -284,6 +284,16 @@ in
               ]
             )
           );
+          assert x "every acme-order-renew-<cert> pages its failure, each failed attempt (RestartMode=normal)"
+            (
+              lib.all (
+                cert:
+                lib.elem "acme-order-renew-${cert}-failed.service"
+                  acer.systemd.services."acme-order-renew-${cert}".onFailure
+                &&
+                  acer.systemd.services."acme-order-renew-${cert}".serviceConfig.RestartMode or "normal" == "normal"
+              ) certs
+            );
           pkgs.writeText "acme-switch-acer-swift" "";
 
         fleet-endpoints-msi-ms7758 =
