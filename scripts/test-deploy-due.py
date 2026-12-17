@@ -7,21 +7,29 @@ rebooting; --record says mode=boot while it is staged; --record writes that rev,
 not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
 a record the journal refuses writes no sha and exits 1 (#1633); --healthy skips a target that is not running or has a
 unit switch-to-configuration counts as failed (an auto-restart after a non-zero exit included) and records the skip.
+--run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
+narinfos from a local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose requested outputs the
+target or a cache has, signed by a trusted key, are not counted, nor is anything below a cached derivation; an output
+of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
+its own substituters and keys, never the target's; a failing cache makes the count unknown;
+--refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
+import http.server
 import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import threading
 
 from gate_probe import check, finish
 
 HEAD, OTHER = "a" * 40, "b" * 40
 SYSTEMD, KERNEL = "/nix/store/" + "1" * 32 + "-systemd-262.2", "/nix/store/" + "2" * 32 + "-linux-7.3.9/bzImage"
 OLD_SYSTEMD, OLD_KERNEL = "/nix/store/" + "3" * 32 + "-systemd-261.4", "/nix/store/" + "4" * 32 + "-linux-7.2.10/bzImage"
-FAKE = r'''import os, sys
+FAKE = r'''import json, os, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 if name == "git":
     if os.environ.get("FAKE_LS_REMOTE_FAIL"):
@@ -63,21 +71,71 @@ elif name == "systemctl":
         sys.exit(0 if args[2] in os.environ.get("FAKE_FAILED", "").split() else 1)
     if args[:2] == ["show", "-P"]:
         print(os.environ.get("FAKE_START_USEC", "0"))
-elif name == "nix":
-    if args[0] == "eval":
-        if "FAKE_EVAL" not in os.environ:
-            sys.exit(1)
-        print(os.environ["FAKE_EVAL"])
-        sys.exit(0)
+elif name == "nix" and args[0] == "run":
     with open(os.environ["FAKE_NIX"], "w") as f:
         f.write("\n".join(args))
     sys.exit(int(os.environ.get("FAKE_NIX_RC", "0")))
+elif name == "nix" and args[0] == "eval" and "systemd.package" in args[-1]:
+    if "FAKE_EVAL" not in os.environ:
+        sys.exit(1)
+    print(os.environ["FAKE_EVAL"])
+elif name == "nix":
+    with open(os.environ["FAKE_NIX"] + ".calls", "a") as f:
+        f.write(json.dumps([args, os.environ.get("NIX_SSHOPTS")]) + "\n")
+    graph = json.load(open(os.environ["FAKE_GRAPH"]))
+    if args[0] == "eval":
+        print(json.dumps({"drv": "/nix/store/" + graph["top"], "caches": graph["caches"], "keys": graph["keys"]}))
+    elif args[:2] == ["config", "show"]:
+        print(" ".join(graph["local_" + args[2].replace("-", "_")]))
+    elif args[:2] == ["derivation", "show"]:
+        names = [a.removeprefix("/nix/store/") for a in args[2:]]
+        print(json.dumps({"version": 4, "derivations": {n: graph["drvs"][n] for n in names}}))
+    elif args[0] == "path-info":
+        paths = [a for a in args if a.startswith("/nix/store/")]
+        have = graph["target"] if any(a.startswith("ssh-ng://") for a in args) else graph["local_store"]
+        print(json.dumps({p: {"narSize": 1} if p.removeprefix("/nix/store/") in have else None for p in paths}))
 elif name == "systemd-cat":
     if os.environ.get("FAKE_JOURNAL_FAIL"):
         sys.exit(1)
     with open(os.environ["FAKE_JOURNAL"], "a") as f:
         f.write(" ".join(args) + "|" + sys.stdin.read())
 '''
+
+
+def drv(outs, inputs=(), env=None, **extra):
+    return {"outputs": {o: {"path": p} for o, p in outs.items()}, "env": env or {},
+            "inputs": {"drvs": {i: {"outputs": wanted} for i, wanted in inputs}, "srcs": []}, **extra}
+
+
+GRAPH = {
+    "top": "t-top.drv",
+    "target": ["0b-b", "0x-gone"],
+    "drvs": {
+        "t-top.drv": drv({"out": "0t-top"}, [("a-a.drv", ["out"]), ("b-b.drv", ["out"]), ("c-c.drv", ["out"])],
+                         {"preferLocalBuild": "1"}),
+        "a-a.drv": drv({"out": "0a-a"}, [("d-d.drv", ["out"]), ("f-f.drv", ["out"])]),
+        "b-b.drv": drv({"out": "0b-b", "dev": "0b-dev"}, [("e-e.drv", ["out"])]),
+        "c-c.drv": drv({"out": "0c-c"}, [("e-e.drv", ["out"])]),
+        "d-d.drv": drv({"out": "0d-d"}),
+        "e-e.drv": drv({"out": "0e-e"}),
+        "f-f.drv": drv({"out": "0f-f"}, [("g-g.drv", ["out"])], {"__json": json.dumps({"preferLocalBuild": True})}),
+        "g-g.drv": drv({"out": "0g-g"}),
+    },
+}
+CACHED = {"c1": {"0c": "c1-1"}, "c2": {"0d": "c2-1"}, "evil": {"0a": "evil-1", "0g": "evil-1"}}
+
+
+class Cache(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        cache, name = self.path.strip("/").split("/")
+        key = CACHED.get(cache, {}).get(name.removesuffix(".narinfo"))
+        self.send_response(500 if cache == "broken" else 200 if key else 404)
+        self.end_headers()
+        if key:
+            self.wfile.write(f"StorePath: /nix/store/x\nSig: {key}:c2lnbmF0dXJl\n".encode())
+
+    def log_message(self, *args):
+        pass
 
 
 def main():
@@ -92,8 +150,18 @@ def main():
         (bins / "platform-record").write_text(f'#!/bin/sh\n[ -z "$FAKE_RECORD_FAIL" ] || exit 3\nexec {sys.executable} {record_py} "$@"\n')
         (bins / "platform-record").chmod(0o755)
         state, journal = t / "deploy", t / "journal"
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cache)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+
+        def graph(name, **over):
+            (t / name).write_text(json.dumps({**GRAPH, "caches": [f"{url}/evil", f"{url}/c1", f"{url}/c2"],
+                                              "keys": ["c1-1:a2V5", "c2-1:a2V5"], "local_store": ["0a-a", "0b-b"],
+                                              "local_substituters": [f"{url}/c1"], "local_trusted_public_keys":
+                                              ["c1-1:a2V5"], **over}))
+            return str(t / name)
         base = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_HEAD": HEAD, "FAKE_JOURNAL": str(journal),
-                "FAKE_NIX": str(t / "nix-argv"), "FAKE_REBOOTED": str(t / "rebooted"),
+                "FAKE_NIX": str(t / "nix-argv"), "FAKE_GRAPH": graph("graph.json"), "FAKE_REBOOTED": str(t / "rebooted"),
                 "FAKE_EVAL": json.dumps([SYSTEMD, KERNEL]), "FAKE_LINKS": f"{SYSTEMD} {KERNEL}"}
         common = ["--repo", "https://example.invalid/r.git", "--state", str(state)]
 
@@ -120,15 +188,31 @@ def main():
         out = subprocess.run([due_exe, *common, "--head", "acer-swift"], env=base, capture_output=True, text=True)
         check(out.returncode == 0 and out.stdout.strip() == HEAD, f"--head prints main's head from git ls-remote ({out!r})")
         flake = "git+ssh://git@example.invalid/o/r"
-        rc, err = run("--state", str(state), "--run", "black-pi", "--flake", flake, "--", str(bins / "nix"))
+        rc, err = run("--state", str(state), "--run", "black-pi", "--flake", flake, "--target", "black-pi", "--",
+                      str(bins / "nix"))
         check(rc == 1 and "no rev in" in err and not (t / "nix-argv").exists(),
               f"--run without a rev from the due check refuses and runs nothing ({rc}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
         check(rc == 0 and (state / "acer-swift.rev").read_text().strip() == HEAD,
               f"a passing due check hands the head it checked to --run in STATE/HOST.rev ({rc}, {err!r})")
-        rc, err = run("--state", str(state), "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix"),
-                      FAKE_HEAD=OTHER)
+        rc, err = run("--state", str(state), "--run", "acer-swift", "--flake", flake, "--target", "acer-swift.lan", "--",
+                      str(bins / "nix"), FAKE_HEAD=OTHER)
         argv = (t / "nix-argv").read_text().splitlines() if (t / "nix-argv").exists() else []
+        calls = [json.loads(line) for line in (t / "nix-argv.calls").read_text().splitlines()]
+        shown = [a for c, _ in calls if c[:2] == ["derivation", "show"] for a in c[2:]]
+        check(rc == 0 and (state / "acer-swift.heavy").read_text().strip() == "2" and "2 heavy builds" in err,
+              f"--run counts 2 heavy builds: a and g; not the preferLocalBuild top and f, nor b whose needed out the "
+              f"target has, nor c and d that a cache has ({rc}, {err!r})")
+        evals = [c for c, _ in calls if c[0] == "eval"]
+        check("/nix/store/e-e.drv" not in shown and len(evals) == 1
+              and evals[0][:3] == ["eval", "--json", f"{flake}?rev={HEAD}#nixosConfigurations.acer-swift.config"]
+              and not any(c[:2] == ["config", "show"] for c, _ in calls),
+              f"one evaluation of the deployed rev gives the toplevel, substituters and keys; the walk goes no deeper "
+              f"than a cached or present derivation, and a narinfo signed by an untrusted key is no hit ({evals}, {shown})")
+        stores = [c for c, ssh in calls if c[0] == "path-info"]
+        check(stores and all("ssh-ng://deploy@acer-swift.lan" in c for c in stores)
+              and all("StrictHostKeyChecking=yes" in (ssh or "") for c, ssh in calls if c[0] == "path-info"),
+              f"the target's store is queried with path-info over ssh-ng as deploy, host key pinned ({stores})")
         check(rc == 0 and argv == ["run", "--inputs-from", f"{flake}?rev={HEAD}", "deploy-rs", "--",
                                    f"{flake}?rev={HEAD}#acer-swift", "--skip-checks"] and "ref=main" not in " ".join(argv),
               f"--run deploys the head the due check checked as an immutable ?rev=, never ?ref=main, though main moved "
@@ -138,8 +222,8 @@ def main():
 
         def deploy(links, **env):
             (t / "nix-argv").unlink(missing_ok=True)
-            rc, err = run("--state", str(state), "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix"),
-                          FAKE_LINKS=" ".join(links), **env)
+            rc, err = run("--state", str(state), "--run", "acer-swift", "--flake", flake, "--target", "acer-swift", "--",
+                          str(bins / "nix"), FAKE_LINKS=" ".join(links), **env)
             argv = (t / "nix-argv").read_text().splitlines() if (t / "nix-argv").exists() else []
             marker = (state / "acer-swift.boot").read_text() if (state / "acer-swift.boot").exists() else None
             return rc, err, argv, marker
@@ -163,12 +247,50 @@ def main():
         check(rc == 1 and "could not read the systemd and kernel links" in err and argv == [],
               f"--run: the target's links unreadable: refuses, deploys nothing ({rc}, {argv}, {err!r})")
         env_no_eval = {k: v for k, v in base.items() if k != "FAKE_EVAL"}
-        r = subprocess.run([due_exe, "--state", str(state), "--run", "acer-swift", "--flake", flake, "--", str(bins / "nix")],
+        r = subprocess.run([due_exe, "--state", str(state), "--run", "acer-swift", "--flake", flake, "--target",
+                            "acer-swift", "--", str(bins / "nix")],
                            env=env_no_eval, capture_output=True, text=True, check=False)
         check(r.returncode == 1 and "could not read the systemd and kernel links" in r.stderr,
               f"--run: the candidate does not evaluate: refuses ({r.returncode}, {r.stderr!r})")
         rc, err = run(*common, "--run", "acer-swift", "--flake", flake)
-        check(rc == 2 and "--run needs --flake BASE and the command after --" in err, f"--run without its command is a usage error ({rc})")
+        check(rc == 2 and "--run needs --flake BASE, --target TARGET and the command after --" in err,
+              f"--run without its target or command is a usage error ({rc})")
+
+        def refuse(name, **env):
+            (state / "lenovo.rev").write_text(HEAD + "\n")
+            (t / "nix-argv").unlink(missing_ok=True)
+            rc, err = run("--state", str(state), "--run", "lenovo", "--flake", flake, "--target", "lenovo", *name,
+                          "--", str(bins / "nix"), **env)
+            return rc, err, (t / "nix-argv").exists(), (state / "lenovo.heavy").read_text().strip()
+        (t / "nix-argv.calls").unlink()
+        rc, err, ran, heavy = refuse(["--build-on", "local"])
+        calls = [json.loads(line) for line in (t / "nix-argv.calls").read_text().splitlines()]
+        infos = [c for c, _ in calls if c[0] == "path-info"]
+        check(rc == 0 and ran and heavy == "0" and infos and not any("--store" in c for c in infos)
+              and ["config", "show", "substituters"] in [c for c, _ in calls],
+              f"--build-on local (no remoteBuild, black-pi): this host's store has a and b, its own cache c: 0, and "
+              f"the target's store is never asked ({heavy}, {infos})")
+        shared = graph("shared.json", top="t-top.drv", target=["0s-s"], drvs={
+            "t-top.drv": drv({"out": "0t-top"}, [("x-x.drv", ["out"]), ("s-s.drv", ["out"])], {"preferLocalBuild": "1"}),
+            "x-x.drv": drv({"out": "0x-x"}, [("s-s.drv", ["lib"])]),
+            "s-s.drv": drv({"out": "0s-s", "lib": "0s-lib"}),
+        })
+        rc, err, ran, heavy = refuse([], FAKE_GRAPH=shared)
+        check(rc == 0 and heavy == "2", f"a shared dependency whose out the target has, but whose lib a later parent "
+                                        f"requests and nobody has, builds: x and s ({heavy}, {err!r})")
+        rc, err, ran, heavy = refuse(["--refuse-heavy"])
+        check(rc == 1 and not ran and heavy == "2" and "--refuse-heavy: 2 heavy builds" in err,
+              f"--refuse-heavy above 0: exit 1, no deploy ({rc}, {err!r})")
+        rc, err, ran, heavy = refuse(["--refuse-heavy"], FAKE_GRAPH=graph("cached.json", target=["0a-a", "0b-b", "0c-c"]))
+        check(rc == 0 and ran and heavy == "0", f"--refuse-heavy at 0: deploys ({rc}, {err!r})")
+        broken = graph("broken.json", caches=[f"{url}/broken"])
+        rc, err, ran, heavy = refuse([], FAKE_GRAPH=broken)
+        check(rc == 0 and ran and heavy == "unknown" and "could not count the heavy builds" in err,
+              f"a cache answering 500: the count is unknown, and without the flag the deploy goes on ({rc}, {err!r})")
+        rc, err, ran, heavy = refuse(["--refuse-heavy"], FAKE_GRAPH=broken)
+        check(rc == 1 and not ran and heavy == "unknown", f"--refuse-heavy refuses an unknown count too ({rc}, {err!r})")
+        (state / "lenovo.rev").unlink()
+        (state / "lenovo.heavy").unlink()
         rc, err = run(*common, "--record", "asus-b460m", FAKE_START_USEC="1")
         check(rc == 1 and "no rev in" in err and not (state / "asus-b460m.sha").exists(),
               f"--record without a rev from the due check refuses and writes no sha ({rc}, {err!r})")
@@ -181,13 +303,20 @@ def main():
         recs = journal.read_text().splitlines() if journal.exists() else []
         check(rc == 0 and (state / "acer-swift.sha").read_text().strip() == HEAD and len(recs) == 1 and err == ""
               and recs[0].startswith("--identifier=platform-deploy --level-prefix=false|node=acer-swift result=ok seconds=")
-              and recs[0].endswith(f"sha={HEAD[:7]} mode=boot") and not (state / "acer-swift.rev").exists(),
+              and recs[0].endswith(f"sha={HEAD[:7]} heavy_builds=2 mode=boot") and not (state / "acer-swift.rev").exists()
+              and not (state / "acer-swift.heavy").exists(),
               f"--record writes the deployed rev, not main's head after main moved, and one deploy record to the journal "
               f"as platform-deploy (#1633) ({rc}, {recs}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_HEAD=OTHER, FAKE_STATE=json.dumps({"head": HEAD, "result": "fail"}))
         check(rc == 0, f"main moved past the deployed rev: due again, not hidden by the record ({rc}, {err!r})")
         rc, err = run(*common, "acer-swift", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"}))
         check(rc == 1 and "already runs main's head" in err, f"main's head is the recorded sha: not due ({rc}, {err!r})")
+        run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
+        journal.unlink()
+        rc, err = run(*common, "--record", "msi-ms7758", FAKE_START_USEC="1")
+        check(rc == 0 and journal.read_text().strip().endswith("heavy_builds=unknown mode=switch"),
+              f"--record with no count from --run says heavy_builds=unknown ({rc}, {journal.read_text()!r})")
+        (state / "msi-ms7758.sha").unlink()
         run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": HEAD, "result": "pass"}))
         refused, (rc, err) = (run(*common, "--record", "msi-ms7758", FAKE_JOURNAL_FAIL="1")[0],
                               run(*common, "msi-ms7758", FAKE_STATE=json.dumps({"head": OTHER, "result": "fail"})))
