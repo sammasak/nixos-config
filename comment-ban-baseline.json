@@ -139,7 +139,6 @@
   "modules/programs/cli/dev-init/dev-init.sh": 2,
   "modules/programs/cli/dev-tools/default.nix": 8,
   "modules/programs/cli/direnv/default.nix": 2,
-  "modules/programs/cli/flake-update/default.nix": 7,
   "modules/programs/cli/git/default.nix": 5,
   "modules/programs/cli/herdr/agent-launcher.sh": 6,
   "modules/programs/cli/herdr/default.nix": 17,
