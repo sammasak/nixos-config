@@ -20,6 +20,10 @@ deploy-due --idle TARGET
     guest (its cgroup under container@devN.service or container@piN.service) whose comm is claude or pi (as nix's
     .claude-wrapped or .pi-wrapped too), and no holder of /run/work-locks/heavy-work.lock (a /proc/locks line on its
     device and inode that is not a -> waiter). A failed ssh or a reading without both parts is busy, never idle.
+deploy-due --pending HOST --target TARGET
+    exit 0 when TARGET's /run/booted-system is not its next boot (/nix/var/nix/profiles/system), both resolved in one
+    `ssh deploy@TARGET`: a staged deploy waits for a reboot. When they agree it booted the staged deploy (a reboot or a
+    wake), so STATE/HOST.boot goes and it exits 1; an unreadable pair exits 1 and keeps it.
 deploy-due --repo URL --head HOST
     print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
 deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--refuse-heavy] -- PREFIX...
@@ -124,6 +128,20 @@ def idle(target: str) -> int:
     if why:
         say(f"{target} is not idle: {'; '.join(why)}")
     return 1 if why else 0
+
+
+def pending(a: argparse.Namespace) -> int:
+    out = subprocess.run([*SSH, f"deploy@{a.target}", "readlink -e /run/booted-system /nix/var/nix/profiles/system"],
+                         capture_output=True, text=True, check=False)
+    pair = out.stdout.split() if out.returncode == 0 else []
+    if len(pair) != 2:
+        say(f"could not read {a.target}'s booted and next-boot systems ({pair}): not rebooting")
+        return 1
+    if pair[0] == pair[1]:
+        (a.state / f"{a.pending}.boot").unlink(missing_ok=True)
+        say(f"{a.target} runs its next-boot system {pair[0]}: no reboot pending")
+        return 1
+    return 0
 
 
 def due(a: argparse.Namespace) -> int:
@@ -354,13 +372,14 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--canary", metavar="UNIT")
     mode.add_argument("--reachable", metavar="TARGET")
     mode.add_argument("--idle", metavar="TARGET")
+    mode.add_argument("--pending", metavar="HOST")
     mode.add_argument("--healthy", metavar="HOST")
     mode.add_argument("--record", metavar="HOST")
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
     mode.add_argument("host", nargs="?")
     p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
-    p.add_argument("--target", help="with --run: the host deploy-rs logs in to, whose store the heavy builds query")
+    p.add_argument("--target", help="with --run or --pending: the host deploy-rs logs in to")
     p.add_argument("--build-on", choices=["target", "local"], default="target",
                    help="with --run: where deploy-rs builds (remoteBuild, or this host), whose store the count asks")
     p.add_argument("--refuse-heavy", action="store_true", help="with --run: no deploy above 0 heavy builds or unknown")
@@ -373,6 +392,10 @@ def main(argv: list[str]) -> int:
         return 0 if up else 1
     if a.idle:
         return idle(a.idle)
+    if a.pending:
+        if not a.target:
+            p.error("--pending needs --target TARGET")
+        return pending(a)
     if a.healthy:
         return healthy(a)
     if a.run:

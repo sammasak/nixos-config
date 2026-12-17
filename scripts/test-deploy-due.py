@@ -15,7 +15,8 @@ its own substituters and keys, never the target's; a failing cache makes the cou
 --refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
 --idle reads the target's processes, the heavy-work lock's device and inode and /proc/locks in one ssh: busy
 for claude or pi (plain or nix-wrapped) in a dev or pi guest, or a holder of the lock; idle for agents outside the
-guests, other comms, other locks and waiters; a failed ssh or a partial reading is busy.
+guests, other comms, other locks and waiters; a failed ssh or a partial reading is busy. --pending holds a reboot pending only while booted is not the next boot; when they agree the
+.boot goes; half a reading keeps it; neither ever reboots.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
 import http.server
@@ -374,6 +375,25 @@ def main():
         check(rc == 1 and "no complete reading" in err, f"no lock inode in the reading: busy, not idle ({rc}, {err!r})")
         rc, err = idle(FAKE_IDLE_RC="255")
         check(rc == 1 and "ssh exited 255" in err, f"a failed ssh: busy, not idle ({rc}, {err!r})")
+
+        booted, staged = "/nix/store/b-nixos-system-old", "/nix/store/s-nixos-system-new"
+
+        def pend(links, **env):
+            state.mkdir(exist_ok=True)
+            (state / "acer-swift.boot").write_text("staged\n")
+            rc, err = run("--state", str(state), "--pending", "acer-swift", "--target", "acer-swift",
+                          FAKE_LINKS=links, **env)
+            return rc, err, (state / "acer-swift.boot").exists()
+        rc, err, kept = pend(f"{booted} {staged}")
+        check(rc == 0 and kept, f"--pending: booted is not the next boot: a reboot is pending ({rc}, {kept}, {err!r})")
+        rc, err, kept = pend(f"{staged} {staged}")
+        check(rc == 1 and not kept and "no reboot pending" in err,
+              f"--pending: it booted the staged system (a reboot or a wake): no reboot, the .boot goes ({rc}, {kept})")
+        rc, err, kept = pend(staged)
+        check(rc == 1 and kept, f"--pending: half a reading: no reboot, the .boot stays ({rc}, {kept}, {err!r})")
+        rc, err = run("--pending", "acer-swift")
+        check(rc == 2 and "--target" in err, f"--pending without --target is a usage error ({rc}, {err!r})")
+        check(not (t / "rebooted").exists(), "--pending and --idle never reboot")
         def health(**env):
             journal.unlink(missing_ok=True)
             rc, err = run("--state", str(state), "--healthy", "asus-b460m", **env)
