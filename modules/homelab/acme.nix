@@ -9,6 +9,10 @@ in
   options.homelab.acme.enable = lib.mkEnableOption "ACME certificate management";
 
   config = lib.mkIf cfg.enable {
+    systemd.services = lib.mapAttrs' (
+      cert: _: lib.nameValuePair "acme-${cert}" { restartIfChanged = false; }
+    ) config.security.acme.certs;
+
     sops.secrets."cloudflare/api_token" = {
       sopsFile = ../../secrets/homelab/cloudflare.yaml;
       mode = "0400";

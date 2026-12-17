@@ -262,6 +262,30 @@ in
             );
           pkgs.writeText "fleet-endpoints-acer-swift" "";
 
+        acme-switch-acer-swift =
+          let
+            acer = hosts.acer-swift.config;
+            certs = lib.attrNames acer.security.acme.certs;
+            pinned =
+              c:
+              lib.all (
+                cert: lib.hasInfix "X-RestartIfChanged=false" c.systemd.units."acme-${cert}.service".text
+              ) certs;
+            x = expect "acme-switch-acer-swift";
+          in
+          assert x "acer declares ACME certificates (${toString certs})" (certs != [ ]);
+          assert x
+            "no acme-<cert> unit restarts on a switch, so a renewal never runs inside deploy-rs's activation (17 Dec rollback)"
+            (pinned acer);
+          assert x "seeded: acme-sammasak.dev restarting on a switch is caught" (
+            !pinned (
+              extend "acer-swift" [
+                ({ lib, ... }: { systemd.services."acme-sammasak.dev".restartIfChanged = lib.mkForce true; })
+              ]
+            )
+          );
+          pkgs.writeText "acme-switch-acer-swift" "";
+
         fleet-endpoints-msi-ms7758 =
           assert hostFacts "msi-ms7758";
           pkgs.writeText "fleet-endpoints-msi-ms7758" "";
