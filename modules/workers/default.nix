@@ -7,7 +7,6 @@
 let
   inherit (lib) mkOption types;
   cfg = config.sam.workers;
-  guestClaude = "2.1.311";
   workLocks = "/run/work-locks";
   dev = config.services.devEnvironments;
   profile = config.sam.profile;
@@ -242,28 +241,11 @@ let
       ]
       ++ cfg.guestModules;
 
-      _module.args.pkgs = lib.mkForce (
-        pkgs
-        // {
-          claude-code = pkgs.claude-code.override {
-            manifest = {
-              version = guestClaude;
-              platforms.linux-x64 = {
-                binary = "claude.zst";
-                checksum = "d0c00b80761f3030f34cf0812266f6c6f8210ff9af7242f7c6c76c5600499caf";
-              };
-            };
-          };
-        }
-      );
+      _module.args.pkgs = lib.mkForce pkgs;
       assertions = [
         {
           assertion = os.config.nixpkgs.overlays == [ ];
           message = "A worker guest shares the host's nixpkgs instance, so its nixpkgs.overlays are ignored: put overlays on the host (modules/workers/default.nix).";
-        }
-        {
-          assertion = lib.versionOlder pkgs.claude-code.version guestClaude;
-          message = "The pinned nixpkgs carries claude-code ${pkgs.claude-code.version}, at or past the guests' ${guestClaude}: drop the guest claude-code override in modules/workers/default.nix.";
         }
       ];
       sam = {
