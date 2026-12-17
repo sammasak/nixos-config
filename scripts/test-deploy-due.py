@@ -13,12 +13,17 @@ target or a cache has, signed by a trusted key, are not counted, nor is anything
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
 its own substituters and keys, never the target's; a failing cache makes the count unknown;
 --refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
+--idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
+for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
+/proc/locks, or the host's deploy unit running; a failing part, a failed ssh or a missing lock is busy. --pending compares the booted and next-boot kernel and
+systemd links: pending while one differs; when both agree the .boot goes; half a reading keeps it; neither reboots.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
 import http.server
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,6 +44,15 @@ if name == "git":
 elif name == "ssh":
     if args[-1] == "true":
         sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
+    if args[-1].startswith("machinectl list"):
+        with open(os.environ["FAKE_NIX"] + ".idle", "w") as f:
+            f.write("\n".join(args))
+        if os.environ.get("FAKE_IDLE_RC"):
+            sys.exit(int(os.environ["FAKE_IDLE_RC"]))
+        import subprocess
+        cmd = args[-1].replace("/run/work-locks/heavy-work.lock", os.environ["FAKE_LOCKFILE"])
+        cmd = cmd.replace("/proc/", os.environ["FAKE_PROC"] + "/")
+        sys.exit(subprocess.run(["sh", "-c", cmd]).returncode)
     if args[-1] == "systemctl is-system-running":
         if os.environ.get("FAKE_SSH_RC"):
             sys.exit(int(os.environ["FAKE_SSH_RC"]))
@@ -55,6 +69,8 @@ elif name == "ssh":
                           (x.split(":") for x in os.environ.get("FAKE_STATUS", "").split(";") if x)))
         sys.exit(0)
     if args[-1].startswith("readlink "):
+        with open(os.environ["FAKE_NIX"] + ".readlink", "w") as f:
+            f.write(args[-1])
         if "FAKE_LINKS" not in os.environ:
             sys.exit(255)
         print("\n".join(os.environ["FAKE_LINKS"].split()))
@@ -66,7 +82,13 @@ elif name == "ssh":
     if state is None:
         sys.exit(255)
     print(state)
+elif name == "machinectl":
+    sys.stdout.write(os.environ.get("FAKE_MACHINES", ""))
+    sys.exit(int(os.environ.get("FAKE_MACHINECTL_RC", "0")))
 elif name == "systemctl":
+    if args[:3] == ["show", "-P", "ActiveState"]:
+        print(os.environ.get("FAKE_ACTIVE", "inactive"))
+        sys.exit(0)
     if args[:2] == ["is-failed", "--quiet"]:
         sys.exit(0 if args[2] in os.environ.get("FAKE_FAILED", "").split() else 1)
     if args[:2] == ["show", "-P"]:
@@ -144,7 +166,7 @@ def main():
         t = pathlib.Path(t)
         bins = t / "bin"
         bins.mkdir()
-        for n in ("git", "ssh", "systemctl", "systemd-cat", "nix"):
+        for n in ("git", "ssh", "systemctl", "systemd-cat", "nix", "machinectl"):
             (bins / n).write_text(f"#!{sys.executable}\n{FAKE}")
             (bins / n).chmod(0o755)
         (bins / "platform-record").write_text(f'#!/bin/sh\n[ -z "$FAKE_RECORD_FAIL" ] || exit 3\nexec {sys.executable} {record_py} "$@"\n')
@@ -333,6 +355,93 @@ def main():
         rc, err = run("--reachable", "msi-ms7758", FAKE_SSH_RC="255")
         check(rc == 1 and "msi-ms7758 down or asleep: skipped" in err,
               f"ssh's 255 (down or asleep) becomes exit 1, an ExecCondition skip, not a failure ({rc}, {err!r})")
+        lockfile = t / "heavy-work.lock"
+        lockfile.touch()
+        guest = "dev1 container systemd-nspawn nixos 27.05 10.233.193.2…\n"
+        proc = t / "proc"
+        comms = ["systemd", "systemd", "(sd-pam)", "MainThread", "dbus-broker-lau", "dbus-broker", "systemd-socket-",
+                 "systemd-logind", "systemd-journal", "nsncd", "fish", "agetty", "bash", "sh", "cat"]
+
+        def fake_proc(extra=(), held=False):
+            shutil.rmtree(proc, ignore_errors=True)
+            for pid, comm in enumerate([*comms, *extra], start=1):
+                (proc / str(pid)).mkdir(parents=True)
+                (proc / str(pid) / "comm").write_text(comm + "\n")
+            st = os.stat(lockfile)
+            dev = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}"
+            (proc / "locks").write_text(f"1: POSIX  ADVISORY  WRITE 9 {dev}:{st.st_ino + 1} 0 EOF\n"
+                                        + (f"2: FLOCK  ADVISORY  WRITE 7 {dev}:{st.st_ino} 0 EOF\n"
+                                           f"3: -> FLOCK  ADVISORY  WRITE 8 {dev}:{st.st_ino} 0 EOF\n" if held else ""))
+
+        def idle(*extra, **env):
+            r = run("--idle", "acer-swift", *extra, **{"FAKE_LOCKFILE": str(lockfile), "FAKE_PROC": str(proc), **env})
+            return r[0], r[1].strip()
+        fake_proc()
+        rc, err = idle()
+        sent = (t / "nix-argv.idle").read_text().splitlines()
+        check(rc == 0 and err == "", f"idle: no guest, no claude or pi among a guest's real comms, the lock free, another "
+                                     f"lock on the same device ({rc}, {err!r})")
+        check(sent[-2] == "deploy@acer-swift" and "StrictHostKeyChecking=yes" in sent and "ps " not in sent[-1]
+              and "cat /proc/[0-9]*/comm" in sent[-1] and "cat /proc/locks" in sent[-1]
+              and "/run/work-locks/heavy-work.lock" in sent[-1],
+              f"one ssh as deploy, host key pinned, reading /proc/*/comm, never ps's truncated cgroup ({sent[-1]})")
+        for comm in (".claude-wrapped", "claude", ".pi-wrapped", "pi"):
+            fake_proc([comm])
+            rc, err = idle()
+            check(rc == 1 and err == "deploy-due: acer-swift is not idle: 1 claude or pi processes",
+                  f"a process named {comm}: busy ({rc}, {err!r})")
+        fake_proc([".claude-wrapped", ".claude-wrapped"])
+        rc, err = idle()
+        check(rc == 1 and err.endswith("2 claude or pi processes"), f"two sessions, as acer's dev1 and dev2: busy ({err!r})")
+        fake_proc(["claude-helper", "pi-hole", "node"])
+        rc, err = idle()
+        check(rc == 0, f"other comms (claude-helper, pi-hole, node) keep nothing busy ({rc}, {err!r})")
+        fake_proc()
+        rc, err = idle(FAKE_MACHINES=guest)
+        check(rc == 1 and err.endswith("guest dev1 running"),
+              f"a guest in machinectl list, even with no agent in it: busy ({rc}, {err!r})")
+        fake_proc(held=True)
+        rc, err = idle()
+        check(rc == 1 and err.endswith("/run/work-locks/heavy-work.lock held"),
+              f"a holder of the heavy-work lock's device and inode in /proc/locks: busy ({rc}, {err!r})")
+        fake_proc()
+        rc, err = idle(FAKE_MACHINECTL_RC="1")
+        check(rc == 1 and "no complete reading" in err, f"machinectl failing: busy, not idle ({rc}, {err!r})")
+        rc, err = idle(FAKE_LOCKFILE=str(t / "absent.lock"))
+        check(rc == 1 and "no complete reading" in err, f"no lock to stat: busy, not idle ({rc}, {err!r})")
+        rc, err = idle(FAKE_IDLE_RC="255")
+        check(rc == 1 and "ssh exited 255" in err, f"a failed ssh: busy, not idle ({rc}, {err!r})")
+        for unit in ("active", "activating", "deactivating", ""):
+            rc, err = idle("--unit", "deploy-acer-swift.service", FAKE_ACTIVE=unit)
+            check(rc == 1 and f"deploy-acer-swift.service is {unit or 'unreadable'}" in err,
+                  f"the host's deploy {unit or 'unreadable'}: busy ({rc}, {err!r})")
+        for unit in ("inactive", "failed"):
+            rc, err = idle("--unit", "deploy-acer-swift.service", FAKE_ACTIVE=unit)
+            check(rc == 0, f"the host's deploy {unit}: idle ({rc}, {err!r})")
+
+        def pend(links, **env):
+            state.mkdir(exist_ok=True)
+            (state / "acer-swift.boot").write_text("staged\n")
+            rc, err = run("--state", str(state), "--pending", "acer-swift", "--target", "acer-swift",
+                          FAKE_LINKS=links, **env)
+            return rc, err, (state / "acer-swift.boot").exists()
+        rc, err, kept = pend(f"{OLD_KERNEL} {OLD_SYSTEMD} {KERNEL} {SYSTEMD}")
+        asked = (t / "nix-argv.readlink").read_text()
+        check(rc == 0 and kept, f"--pending: booted kernel and systemd are not the next boot's: pending ({rc}, {err!r})")
+        check(asked == "readlink -e /run/booted-system/kernel /run/booted-system/systemd "
+                       "/nix/var/nix/profiles/system/kernel /nix/var/nix/profiles/system/systemd",
+              f"--pending reads the kernel and systemd links, through deploy-rs's activatable wrapper ({asked!r})")
+        rc, err, kept = pend(f"{KERNEL} {OLD_SYSTEMD} {KERNEL} {SYSTEMD}")
+        check(rc == 0 and kept, f"--pending: only systemd differs: pending ({rc}, {err!r})")
+        rc, err, kept = pend(f"{KERNEL} {SYSTEMD} {KERNEL} {SYSTEMD}")
+        check(rc == 1 and not kept and "no reboot pending" in err,
+              f"--pending: it booted the staged kernel and systemd (a reboot or a wake), though /run/booted-system is not "
+              f"the activatable profile: no reboot, the .boot goes ({rc}, {kept})")
+        rc, err, kept = pend(f"{KERNEL} {SYSTEMD} {KERNEL}")
+        check(rc == 1 and kept, f"--pending: half a reading: no reboot, the .boot stays ({rc}, {kept}, {err!r})")
+        rc, err = run("--pending", "acer-swift")
+        check(rc == 2 and "--target" in err, f"--pending without --target is a usage error ({rc}, {err!r})")
+        check(not (t / "rebooted").exists(), "--pending and --idle never reboot")
         def health(**env):
             journal.unlink(missing_ok=True)
             rc, err = run("--state", str(state), "--healthy", "asus-b460m", **env)

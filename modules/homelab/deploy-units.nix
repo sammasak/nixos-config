@@ -25,6 +25,8 @@ let
   };
   target = h: table.${h}.deploy.hostname or h;
   fleetName = h: table.${h}.hostDir or h;
+  windowed = h: (fleet.hosts.${fleetName h}.power or null) != null;
+  rebooting = lib.filterAttrs (h: _: !windowed h) cfg.hosts;
   minutes =
     spec:
     let
@@ -115,76 +117,128 @@ in
       }
     ];
 
-    systemd.services = lib.concatMapAttrs (h: hc: {
-      "deploy-${h}" = {
-        description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
-        restartIfChanged = false;
-        path = [
-          config.nix.package
-          pkgs.git
-          pkgs.openssh
-          pkgs.iputils
-          (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
-        ];
-        serviceConfig = {
-          Type = "oneshot";
-          User = user;
-          StateDirectory = "deploy";
-          Slice = "system-nixwork.slice";
-          MemoryMax = "6G";
-          MemorySwapMax = 0;
-          OOMScoreAdjust = -500;
-          TimeoutStartSec = "${toString timeout}h";
-          ExecCondition = [
-            "${due} --reachable ${target h}"
-          ]
-          ++ map (n: "${due} --reachable ${target n}") hc.needs
-          ++ [
-            "${due} --repo ${remote} ${h}"
-            "${due} --healthy ${target h}"
-          ]
-          ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
-          ExecStart = "${due} --run ${h} --flake ${flake} --target ${target h} --build-on ${
-            if table.${h}.deploy.remoteBuild then "target" else "local"
-          }${lib.optionalString cfg.refuseHeavyBuilds " --refuse-heavy"} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
-          ExecStartPost = [
-            "${ssh} deploy@${target h} systemctl is-system-running --wait"
-            "${due} --repo ${remote} --record ${h}"
+    systemd.services =
+      lib.concatMapAttrs (h: hc: {
+        "deploy-${h}" = {
+          description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
+          restartIfChanged = false;
+          path = [
+            config.nix.package
+            pkgs.git
+            pkgs.openssh
+            pkgs.iputils
+            (pkgs.callPackage ../../pkgs/platform-record/package.nix { })
           ];
+          serviceConfig = {
+            Type = "oneshot";
+            User = user;
+            StateDirectory = "deploy";
+            Slice = "system-nixwork.slice";
+            MemoryMax = "6G";
+            MemorySwapMax = 0;
+            OOMScoreAdjust = -500;
+            TimeoutStartSec = "${toString timeout}h";
+            ExecCondition = [
+              "${due} --reachable ${target h}"
+            ]
+            ++ map (n: "${due} --reachable ${target n}") hc.needs
+            ++ [
+              "${due} --repo ${remote} ${h}"
+              "${due} --healthy ${target h}"
+            ]
+            ++ lib.optional (h != "acer-swift") "${due} --canary deploy-acer-swift.service";
+            ExecStart = "${due} --run ${h} --flake ${flake} --target ${target h} --build-on ${
+              if table.${h}.deploy.remoteBuild then "target" else "local"
+            }${lib.optionalString cfg.refuseHeavyBuilds " --refuse-heavy"} -- ${pkgs.util-linux}/bin/flock -w 3600 /run/deploy/lane.lock ${config.nix.package}/bin/nix";
+            ExecStartPost = [
+              "${ssh} deploy@${target h} systemctl is-system-running --wait"
+              "${due} --repo ${remote} --record ${h}"
+            ];
+          };
+          onSuccess = [ "deploy-${h}-reboot-pending.service" ];
         };
-        onSuccess = [ "deploy-${h}-reboot-pending.service" ];
-      };
-      "deploy-${h}-reboot-pending" = {
-        description = "Page that a deploy of ${h} is staged as its next boot (deploy-due --run, a systemd or kernel change)";
-        unitConfig.ConditionPathExists = "/var/lib/deploy/${h}.boot";
-        serviceConfig = {
-          Type = "oneshot";
-          DynamicUser = true;
-          LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
+        "deploy-${h}-reboot-pending" = {
+          description = "Page that a deploy of ${h} is staged as its next boot (deploy-due --run, a systemd or kernel change)";
+          unitConfig.ConditionPathExists = "/var/lib/deploy/${h}.boot";
+          serviceConfig = {
+            Type = "oneshot";
+            DynamicUser = true;
+            LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
+          };
+          script = ''
+            ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "reboot pending ${h}: deployed as its next boot, systemd or kernel changed; ${
+              if windowed h then
+                "it boots it at its next wake"
+              else if !(rebooting ? ${h}) then
+                "it is the deployer and never reboots itself: reboot it by hand when its sessions allow"
+              else
+                "deploy-${h}-reboot reboots it, paging, once no guest runs (stop them first), no claude or pi runs and no heavy-work lock is held"
+            }. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
+          '';
         };
-        script = ''
-          ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "reboot pending ${h}: deployed as its next boot, systemd or kernel changed; pause its guests, then reboot it. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
-        '';
-      };
-    }) units;
+      }) units
+      // lib.mapAttrs' (
+        h: _:
+        lib.nameValuePair "deploy-${h}-reboot" {
+          description = "Reboot ${h} into its staged deploy once it is idle: no guest running, no claude or pi process, no heavy-work lock holder, deploy-${h} not running; pages first";
+          path = [ pkgs.openssh ];
+          after = [ "deploy-${h}.service" ];
+          unitConfig.ConditionPathExists = "/var/lib/deploy/${h}.boot";
+          serviceConfig = {
+            Type = "oneshot";
+            User = user;
+            StateDirectory = "deploy";
+            TimeoutStartSec = "2min";
+            LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
+            ExecCondition = [
+              "${due} --reachable ${target h}"
+              "${due} --pending ${h} --target ${target h}"
+              "${due} --idle ${target h} --unit deploy-${h}.service"
+            ];
+          };
+          script = ''
+            ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" --data-binary "rebooting ${h} into its staged deploy, idle: $(cat /var/lib/deploy/${h}.boot)" ${lib.escapeShellArg fleet.pageUrl}
+            ${ssh} deploy@${target h} sudo -n systemd-run --on-active=5 systemctl reboot
+          '';
+        }
+      ) rebooting;
 
-    systemd.timers = lib.mapAttrs' (
-      h: hc:
-      lib.nameValuePair "deploy-${h}" {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = hc.calendar;
-          Persistent = false;
-        };
-      }
-    ) cfg.hosts;
+    systemd.timers =
+      lib.mapAttrs' (
+        h: hc:
+        lib.nameValuePair "deploy-${h}" {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = hc.calendar;
+            Persistent = false;
+          };
+        }
+      ) cfg.hosts
+      // lib.mapAttrs' (
+        h: _:
+        lib.nameValuePair "deploy-${h}-reboot" {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "*-*-* 08..20:20";
+            Persistent = false;
+          };
+        }
+      ) rebooting;
 
-    homelab.failurePages = lib.mapAttrs' (
-      h: _:
-      lib.nameValuePair "deploy-${h}" {
-        unit = "deploy-${h}";
-        message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
-      }
-    ) units;
+    homelab.failurePages =
+      lib.mapAttrs' (
+        h: _:
+        lib.nameValuePair "deploy-${h}" {
+          unit = "deploy-${h}";
+          message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
+        }
+      ) units
+      // lib.mapAttrs' (
+        h: _:
+        lib.nameValuePair "deploy-${h}-reboot" {
+          unit = "deploy-${h}-reboot";
+          message = "reboot of ${h} into its staged deploy failed: journalctl -u deploy-${h}-reboot on ${fleet.deployer}";
+        }
+      ) rebooting;
   };
 }

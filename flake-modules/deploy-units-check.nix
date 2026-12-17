@@ -164,6 +164,68 @@ in
                 && !lib.any (lib.hasInfix "reboot") (lib.toList unit.serviceConfig.ExecStartPost)
               ) (lib.attrNames c.homelab.deployUnits.hosts)
             );
+          assert expect
+            "acer and black-pi, always on, reboot into a staged deploy by day once reachable, still pending and idle with their deploy not running, paging first and on failure, through sudo -n; msi and asus boot it at their wake; none reboots otherwise"
+            (
+              let
+                reboots = lib.filter (lib.hasSuffix "-reboot") (lib.attrNames c.systemd.services);
+                ok =
+                  h:
+                  let
+                    unit = c.systemd.services."deploy-${h}-reboot";
+                  in
+                  unit.unitConfig.ConditionPathExists == "/var/lib/deploy/${h}.boot"
+                  &&
+                    map (lib.removePrefix "${lib.head (lib.splitString " --" (lib.head unit.serviceConfig.ExecCondition))} ") unit.serviceConfig.ExecCondition
+                    == [
+                      "--reachable ${h}"
+                      "--pending ${h} --target ${h}"
+                      "--idle ${h} --unit deploy-${h}.service"
+                    ]
+                  && unit.after == [ "deploy-${h}.service" ]
+                  && lib.hasInfix "rebooting ${h} into its staged deploy" unit.script
+                  && lib.hasInfix c.sam.fleet.pageUrl unit.script
+                  && lib.hasInfix "deploy@${h} sudo -n systemd-run --on-active=5 systemctl reboot" unit.script
+                  &&
+                    lib.length (
+                      lib.splitString "rebooting ${h}" (lib.head (lib.splitString "systemctl reboot" unit.script))
+                    ) == 2
+                  && c.homelab.failurePages ? "deploy-${h}-reboot"
+                  && unit.serviceConfig.User == "lukas"
+                  &&
+                    c.systemd.timers."deploy-${h}-reboot".timerConfig == {
+                      OnCalendar = "*-*-* 08..20:20";
+                      Persistent = false;
+                    }
+                  &&
+                    lib.hasInfix "deploy-${h}-reboot reboots it"
+                      c.systemd.services."deploy-${h}-reboot-pending".script;
+              in
+              reboots == [
+                "deploy-acer-swift-reboot"
+                "deploy-black-pi-reboot"
+              ]
+              && ok "acer-swift"
+              && ok "black-pi"
+              &&
+                lib.all
+                  (
+                    h:
+                    lib.hasInfix "it boots it at its next wake" c.systemd.services."deploy-${h}-reboot-pending".script
+                  )
+                  [
+                    "msi-ms7758"
+                    "asus-b460m"
+                  ]
+            );
+          assert expect
+            "deploy-units-lenovo: no reboot unit or timer for lenovo, the deployer; its reboot-pending page says to reboot it by hand"
+            (
+              !(c.systemd.services ? deploy-lenovo-reboot)
+              && !(c.systemd.timers ? deploy-lenovo-reboot)
+              && !(c.homelab.failurePages ? deploy-lenovo-reboot)
+              && lib.hasInfix "never reboots itself" c.systemd.services.deploy-lenovo-reboot-pending.script
+            );
           assert expect "heavy builds are counted and recorded, refused only with refuseHeavyBuilds" (
             !lib.hasInfix "--refuse-heavy" acer.serviceConfig.ExecStart
             && lib.hasInfix " --target acer-swift --build-on target --refuse-heavy -- " refusing.systemd.services.deploy-acer-swift.serviceConfig.ExecStart
