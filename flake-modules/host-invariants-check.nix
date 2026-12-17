@@ -263,6 +263,44 @@ in
             );
           pkgs.writeText "fleet-endpoints-acer-swift" "";
 
+        acme-switch-acer-swift =
+          let
+            acer = hosts.acer-swift.config;
+            certs = lib.attrNames acer.security.acme.certs;
+            pinned =
+              c:
+              lib.all (
+                cert: lib.hasInfix "X-RestartIfChanged=false" c.systemd.units."acme-${cert}.service".text
+              ) certs;
+            x = expect "acme-switch-acer-swift";
+          in
+          assert x "acer declares ACME certificates (${toString certs})" (certs != [ ]);
+          assert x
+            "no acme-<cert> unit restarts on a switch, so a renewal never runs inside deploy-rs's activation (17 Dec rollback)"
+            (pinned acer);
+          assert x "seeded: acme-sammasak.dev restarting on a switch is caught" (
+            !pinned (
+              extend "acer-swift" [
+                ({ lib, ... }: { systemd.services."acme-sammasak.dev".restartIfChanged = lib.mkForce true; })
+              ]
+            )
+          );
+          assert x
+            "every acme-order-renew-<cert> pages each failed attempt (RestartMode=normal), its retries backing off from 15 min to daily: about 6 pages on a dying renewal's first day, then one a day"
+            (
+              lib.all (
+                cert:
+                let
+                  s = acer.systemd.services."acme-order-renew-${cert}";
+                in
+                lib.elem "acme-order-renew-${cert}-failed.service" s.onFailure
+                && s.serviceConfig.RestartMode or "normal" == "normal"
+                && s.serviceConfig.RestartSteps == 5
+                && s.serviceConfig.RestartMaxDelaySec == "1d"
+              ) certs
+            );
+          pkgs.writeText "acme-switch-acer-swift" "";
+
         fleet-endpoints-msi-ms7758 =
           assert hostFacts "msi-ms7758";
           pkgs.writeText "fleet-endpoints-msi-ms7758" "";

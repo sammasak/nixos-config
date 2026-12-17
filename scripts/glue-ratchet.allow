@@ -1,3 +1,4 @@
-pkgs/deploy-due/deploy_due.py	python	117	#1633	step 20 S0: the deploy units condition, run and record; --run pins main as ?rev= (#1633); replaced daily_deploy.py (307), deleted in S4
+pkgs/deploy-due/deploy_due.py	python	146	#1633	step 20 S0: the deploy units condition, run and record; --run pins main as ?rev= (#1633); replaced daily_deploy.py (307), deleted in S4
 modules/core/remote-builds.nix	writeShellScript	1	#1545	the ExecCondition time check of the builder window; retire when systemd has a native wall-clock unit condition or the builder has no power window
 pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py	python	149	#1195	slice 3 of the weekly nixpkgs flow: lock, build on msi, pull on acer, PR with the manifest table from lenovo; retire when the weekly flow is dropped or a hosted CI builds and reports the bump
+pkgs/nixpkgs-weekly/nixpkgs_weekly.py	python	81	#1195	slice 1 of the weekly nixpkgs flow: evaluate, build and root one sha on msi, refusing outside its power window (the builder window's systemd-analyze test, as remote-builds.nix); retire when nix has a native build-and-root-manifest command or the weekly flow is dropped
