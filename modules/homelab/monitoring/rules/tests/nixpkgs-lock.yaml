@@ -1,0 +1,45 @@
+rule_files: [../nixpkgs-lock.yaml]
+evaluation_interval: 1h
+tests:
+  - interval: 1h
+    input_series:
+      - series: 'homelab_nixpkgs_last_modified_seconds{job="node-exporter",node="acer-swift",instance="192.168.10.154:9100"}'
+        values: '0+0x600'
+      - series: 'homelab_nixpkgs_last_modified_seconds{job="node-exporter",node="lenovo-21CB001PMX",instance="192.168.10.110:9100"}'
+        values: '0+0x600'
+    alert_rule_test:
+      - eval_time: 20d
+        alertname: NixpkgsLockStale
+        exp_alerts: []
+      - eval_time: 22d
+        alertname: NixpkgsLockStale
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter}
+            exp_annotations:
+              summary: "The newest deployed nixpkgs is over 21 days old"
+              description: "The newest flake.lock nixpkgs any host runs was committed 22d 0h 0m 0s ago, over 21 days, for an hour: the weekly nixpkgs update has not reached main and a deploy. Run nix flake metadata --json | jq .locks.nodes.nixpkgs.locked on main, then check the nixpkgs-weekly units and the update PR."
+              query: 'time() - homelab_nixpkgs_last_modified_seconds{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nixpkgslockstale"
+
+  - interval: 1h
+    input_series:
+      - series: 'homelab_nixpkgs_last_modified_seconds{job="node-exporter",node="acer-swift",instance="192.168.10.154:9100"}'
+        values: '0+3600x600'
+      - series: 'homelab_nixpkgs_last_modified_seconds{job="node-exporter",node="msi-ms7758",instance="192.168.10.235:9100"}'
+        values: '0+0x600'
+    alert_rule_test:
+      - eval_time: 22d
+        alertname: NixpkgsLockStale
+        exp_alerts: []
+
+  - interval: 1h
+    input_series:
+      - series: 'homelab_nixpkgs_last_modified_seconds{job="node-exporter",node="acer-swift",instance="192.168.10.154:9100"}'
+        values: '1209600+0x600'
+    alert_rule_test:
+      - eval_time: 22d
+        alertname: NixpkgsLockStale
+        exp_alerts: []
+      - eval_time: 25d
+        alertname: NixpkgsLockStale
+        exp_alerts: []
