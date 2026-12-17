@@ -1,14 +1,14 @@
 { config, lib, ... }:
 let
-  condition =
-    host:
-    config.flake.nixosConfigurations.${host}.config.systemd.services.nix-builder-window.serviceConfig.ExecCondition;
   open = [
+    "2026-12-14 08:30:00"
     "2026-12-16 08:30:00"
     "2026-12-16 12:00:00"
     "2026-12-18 20:59:59"
   ];
   shut = [
+    "2026-12-13 23:59:59"
+    "2026-12-14 08:29:59"
     "2026-12-16 08:29:59"
     "2026-12-16 21:00:00"
     "2026-12-16 21:00:01"
@@ -17,27 +17,55 @@ let
     "2026-12-19 12:00:00"
     "2026-12-20 10:00:00"
   ];
-  cases =
-    host:
-    lib.concatMapStrings (t: ''
-      ${condition host} "${t}" || { echo "FAIL ${host} $TZ: closed at ${t}"; exit 1; }
-    '') open
-    + lib.concatMapStrings (t: ''
-      if ${condition host} "${t}"; then echo "FAIL ${host} $TZ: open at ${t}"; exit 1; fi
-    '') shut;
 in
 {
   perSystem =
     { pkgs, system, ... }:
+    let
+      nixos = host: config.flake.nixosConfigurations.${host}.config.systemd;
+      condition =
+        host:
+        (nixos host).services.nix-builder-window.serviceConfig.ExecCondition
+          or "${pkgs.coreutils}/bin/true";
+      unit =
+        host:
+        pkgs.writeText "nix-builder-window-${host}.service"
+          (nixos host).units."nix-builder-window.service".text;
+      persistent =
+        host:
+        lib.any (t: (nixos host).timers.${t}.timerConfig.Persistent or true != false) [
+          "nix-builder-window"
+          "nix-builder-window-close"
+        ];
+      faketime = "${pkgs.libfaketime}/bin/faketime";
+      cases =
+        host:
+        lib.concatMapStrings (t: ''
+          ${condition host} "${t}" || fail "${host} $TZ: closed at ${t}"
+          ${faketime} -f "${t}" ${condition host} || fail "${host} $TZ: manual start refused at ${t}"
+        '') open
+        + lib.concatMapStrings (t: ''
+          if ${condition host} "${t}"; then fail "${host} $TZ: open at ${t}"; fi
+          if ${faketime} -f "${t}" ${condition host}; then fail "${host} $TZ: manual start opened at ${t}"; fi
+        '') shut
+        + ''
+          grep -qxF 'ExecCondition=${condition host}' ${unit host} || fail "${host}: the unit runs no ExecCondition on a start"
+          grep -qxF 'RemainAfterExit=true' ${unit host} || fail "${host}: a second start of an open window is not a no-op"
+          ${lib.boolToString (!persistent host)} || fail "${host}: a window timer is Persistent"
+        '';
+    in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         builder-window = pkgs.runCommand "builder-window" { TZDIR = "${pkgs.tzdata}/share/zoneinfo"; } ''
+          failed=0
+          fail() { echo "FAIL $1"; failed=1; }
           for TZ in UTC Europe/Stockholm; do
             export TZ
             ${cases "lenovo"}
             ${cases "acer-swift"}
           done
-          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59, shut at 21:00, before 08:30 and at weekends" > $out
+          [ $failed = 0 ] || exit 1
+          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59, shut at 21:00, before 08:30 and at weekends, by timer or manual start; timers not Persistent" > $out
           cat $out
         '';
       };
