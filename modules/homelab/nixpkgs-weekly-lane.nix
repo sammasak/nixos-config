@@ -12,6 +12,9 @@ let
   target = h: table.${h}.deploy.hostname or h;
   attrOf = name: lib.findFirst (h: (table.${h}.hostDir or h) == name) name (lib.attrNames table);
   due = lib.getExe (pkgs.callPackage ../../pkgs/deploy-due/package.nix { });
+  update =
+    toString
+      config.home-manager.users.${user}.systemd.user.services.nixos-config-flake-update.Service.ExecStart;
   lane = lib.getExe (pkgs.callPackage ../../pkgs/nixpkgs-weekly-lane/package.nix { });
   timeout = 9;
   minutes =
@@ -69,6 +72,9 @@ in
       serviceConfig = {
         Type = "oneshot";
         User = user;
+        Slice = "system-nixwork.slice";
+        MemoryMax = "2G";
+        MemorySwapMax = 0;
         TimeoutStartSec = "${toString timeout}h";
         ExecCondition = map (h: "${due} --reachable ${target (attrOf h)}") [
           fleet.builder
@@ -81,7 +87,7 @@ in
           "--repo"
           config.homelab.deployUnits.repo
           "--update"
-          "nixos-config-flake-update"
+          update
           "--builder"
           (target (attrOf fleet.builder))
           "--puller"

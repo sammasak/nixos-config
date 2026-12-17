@@ -7,7 +7,8 @@ nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARG
 2. CMD (nixos-config-flake-update, #1645) pushes pool/nixpkgs-<ISO week> with the nixpkgs node moved; its sha is the
    branch head by `git ls-remote`. No branch (the lock is current): exit 0, nothing else runs.
 3. `sudo systemctl start --wait nixpkgs-weekly@SHA` on the builder (slice 1) over ssh deploy@TARGET, then
-   nixpkgs-weekly-pull@SHA on the puller (slice 2); a failed build skips the pull.
+   nixpkgs-weekly-pull@SHA on the puller (slice 2); a failed build skips the pull. A build unit that exits 0 with
+   no manifest (its power-window condition skipped it) ends the run: exit 1, no pull, no PR.
 4. The builder's manifest, and per host from the builder's store (the new toplevel) and the host's (its running one,
    when it answers): the kernel and systemd the toplevel references, closure size and its change, NixOS release,
    NVIDIA, grub, lego and postgresql in the closure, the predicted deploy mode (live, or boot when the kernel differs
@@ -185,6 +186,7 @@ def main(argv: list[str]) -> int:
     steps: list[str] = []
     failure: str | None = None
     rows: list[dict[str, Any]] = []
+    manifest: dict[str, Any] = {}
     units = ((a.builder, f"nixpkgs-weekly@{sha}.service"), (a.puller, f"nixpkgs-weekly-pull@{sha}.service"))
     for target, unit in units:
         start = time.monotonic()
@@ -196,8 +198,14 @@ def main(argv: list[str]) -> int:
             steps.append(f"{failure}; its journal's last lines:\n\n```\n{tail.strip()}\n```")
             break
         steps.append(f"{unit} on {target}: ok, {took}")
+        if target == a.builder:
+            read = remote(a.builder, f"cat {STATE}/{sha}/manifest.json", check=False)
+            if read.returncode != 0:
+                say(f"{unit} on {target} exited 0 but wrote no manifest (its power-window condition skipped it?): "
+                    "no pull, no PR")
+                return 1
+            manifest = json.loads(read.stdout)
     if failure is None:
-        manifest = json.loads(remote(a.builder, f"cat {STATE}/{sha}/manifest.json").stdout)
         steps.append(f"checks: {manifest['checks']} (nix flake check at {sha[:12]}, import-from-derivation off)")
         rows = [host_row(h, a.builder, targets.get(h["host"]), a.cache) for h in manifest["hosts"]]
     text = body(sha, lock, steps, rows, failure)

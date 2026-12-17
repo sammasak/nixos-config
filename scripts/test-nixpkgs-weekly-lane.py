@@ -3,7 +3,8 @@
 opens the PR from pool/nixpkgs-<ISO week> with a row per manifest host (full drvPath and outPath, cache, kernel and
 systemd old -> new, release, closure and its change, mode live or boot) and the watchlist; Routine for patch moves
 only, Review for a kernel minor, a NVIDIA major, a path the cache lacks or a host that does not answer; a failed build
-skips the pull and opens the PR with its journal tail, exit 1; an existing PR gets its body replaced.
+skips the pull and opens the PR with its journal tail, exit 1, and so does a failed pull; a build unit that exits 0
+with no manifest (skipped by its window) ends the run with no pull and no PR; an existing PR gets its body replaced.
 Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE"""
 
 import datetime
@@ -48,6 +49,8 @@ if name == "ssh":
         print("error: builder for '/nix/store/x-linux-7.3.9.drv' failed")
         sys.exit(0)
     if cmd.startswith("cat "):
+        if w.get("no_manifest"):
+            sys.exit(1)
         print(json.dumps(w["manifest"]))
         sys.exit(0)
     if cmd.startswith("readlink -f "):
@@ -175,6 +178,17 @@ def main():
               and "**Class: Review**" in text and f"nixpkgs-weekly@{SHA}.service on msi.lan failed (exit 1" in text
               and "builder for '/nix/store/x-linux-7.3.9.drv' failed" in text and "| host |" not in text,
               f"a failed build: no pull, the PR opens with its journal tail, exit 1 ({rc}, {text!r})")
+
+        rc, err, calls, pr, text = run(world(units={f"nixpkgs-weekly-pull@{SHA}.service": 3}))
+        check(rc == 1 and pr is not None and "**Class: Review**" in text
+              and f"nixpkgs-weekly@{SHA}.service on msi.lan: ok" in text
+              and f"nixpkgs-weekly-pull@{SHA}.service on acer.lan failed (exit 3" in text and "| host |" not in text,
+              f"a failed pull: the PR opens as Review with the build ok and the pull's journal tail, exit 1 ({rc}, {text!r})")
+
+        rc, err, calls, pr, text = run(world(no_manifest=True))
+        check(rc == 1 and pr is None and not any("nixpkgs-weekly-pull@" in " ".join(c[1]) for c in calls)
+              and "wrote no manifest (its power-window condition skipped it?)" in err,
+              f"a build unit skipped by its window (exit 0, no manifest): no pull, no PR, the reason said ({rc}, {err!r})")
 
         rc, err, calls, pr, text = run(world(pr_exists=True))
         check(rc == 0 and pr[:3] == ["pr", "edit", branch] and "**Class: Routine**" in text and "updated" in err,
