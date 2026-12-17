@@ -39,7 +39,7 @@ node-exporter. Its calls are read-only:
 | `shipping_collector_section_failed{section}` | 1 when the section failed this run (an error, or the 240 s run deadline), else 0; a skipped `reviews` or `phases` (their `prs` failed) counts as failed |
 
 Not measured:
-- Hosts with no good deploy record in the last 14 days of Loki have no lag series. A `just switch` writes no record.
+- Hosts with no good deploy record in the last 14 days of Loki have no lag series. A `just switch` writes no record; `just deploy lenovo` does.
 - Reviews posted as PR reviews rather than issue comments are not counted.
 - PR phases see only the gates above on a PR's own commits before its merge, and `just deploy` records: the fast set's
   `gate` phase is the push hook's run, not a full gate (that runs on main after the merge), and a manual nixos:qa is

@@ -17,6 +17,12 @@ let
   flake = "git+ssh://git@github.com/${cfg.repo}";
   remote = "git@github.com:${cfg.repo}.git";
   timeout = 6;
+  units = cfg.hosts // {
+    ${deployerAttr} = {
+      calendar = null;
+      needs = [ ];
+    };
+  };
   target = h: table.${h}.deploy.hostname or h;
   fleetName = h: table.${h}.hostDir or h;
   minutes =
@@ -51,7 +57,7 @@ let
 in
 {
   options.homelab.deployUnits = {
-    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer";
+    enable = lib.mkEnableOption "one deploy-<host> timer and oneshot per deployed host, on the deployer, and the deployer's own deploy-<deployer> oneshot without a timer";
     repo = lib.mkOption {
       type = lib.types.strMatching "[A-Za-z0-9-]+/[A-Za-z0-9._-]+";
       default = "sammasak/nixos-config";
@@ -99,7 +105,7 @@ in
       }
       {
         assertion = !(cfg.hosts ? ${toString deployerAttr});
-        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it is switched by hand, never by its own timer.";
+        message = "homelab.deployUnits.hosts names ${toString deployerAttr}, the deployer itself: it has a deploy unit without a timer (just deploy ${toString deployerAttr}), never its own timer.";
       }
       {
         assertion = outsideWindow == { };
@@ -112,6 +118,7 @@ in
     systemd.services = lib.concatMapAttrs (h: hc: {
       "deploy-${h}" = {
         description = "Deploy origin/main to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
+        restartIfChanged = false;
         path = [
           config.nix.package
           pkgs.git
@@ -159,7 +166,7 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "reboot pending ${h}: deployed as its next boot, systemd or kernel changed; pause its guests, then reboot it. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
         '';
       };
-    }) cfg.hosts;
+    }) units;
 
     systemd.timers = lib.mapAttrs' (
       h: hc:
@@ -178,6 +185,6 @@ in
         unit = "deploy-${h}";
         message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
       }
-    ) cfg.hosts;
+    ) units;
   };
 }

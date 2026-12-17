@@ -33,7 +33,7 @@ just diff   [HOST]            # Build and print the package diff vs the running 
 
 # Deploy origin/main from lenovo: each host's deploy-HOST.service (its timer, or this recipe) runs deploy-rs (magic
 # rollback, as `deploy`); the units, their conditions and the Pis' first steps: docs/gate-and-deploy.md
-just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo itself: just switch
+just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo too (no timer); just switch writes no deploy record
 #   the nodes are flake-modules/hosts.nix's entries; a host with a power window (modules/core/fleet.nix) deploys only
 #   inside it
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
