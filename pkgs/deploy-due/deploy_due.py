@@ -10,6 +10,11 @@ deploy-due --canary UNIT
 deploy-due --reachable TARGET
     exit 0 when `ssh deploy@TARGET true` succeeds, else 1 with "down or asleep: skipped": an ExecCondition skips on 1 to
     254, and ssh's 255 would fail the unit instead (and page).
+deploy-due --idle TARGET
+    exit 0 when TARGET is idle, else 1 with what keeps it busy. Idle, read in one `ssh deploy@TARGET`: no process in a
+    guest (its cgroup under container@devN.service or container@piN.service) whose comm is claude or pi (as nix's
+    .claude-wrapped or .pi-wrapped too), and no holder of /run/work-locks/heavy-work.lock (a /proc/locks line on its
+    device and inode that is not a -> waiter). A failed ssh or a reading without both parts is busy, never idle.
 deploy-due --repo URL --head HOST
     print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
 deploy-due --run HOST --flake BASE -- PREFIX...
@@ -35,6 +40,10 @@ import subprocess
 import sys
 import time
 
+LOCK = "/run/work-locks/heavy-work.lock"
+GUEST = re.compile(r"/container@((?:dev|pi)[0-9]+)\.service(?:/|$)")
+AGENTS = {"claude", "pi"}
+IDLE_READ = f"ps -eo cgroup=,comm= && echo @@ && stat -L -c '%Hd %Ld %i' {LOCK} && echo @@ && cat /proc/locks"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
 
 
@@ -62,6 +71,32 @@ def gate_red_on(gate_host: str, gate_state: str, head: str) -> bool:
     if st is None:
         say(f"could not read the gate's state {gate_host}:{gate_state} (exit {out.returncode}): not blocking")
     return red
+
+
+def busy(reading: str) -> list[str]:
+    parts = reading.split("@@\n")
+    if len(parts) != 3 or len(parts[1].split()) != 3:
+        return [f"no complete reading of its guests and {LOCK}"]
+    why = []
+    for line in parts[0].splitlines():
+        cgroup, _, comm = line.strip().partition(" ")
+        guest = GUEST.search(cgroup)
+        name = comm.strip().removeprefix(".").removesuffix("-wrapped")
+        if guest and name in AGENTS:
+            why.append(f"{name} running in {guest.group(1)}")
+    major, minor, inode = (int(n) for n in parts[1].split())
+    lock = f"{major:02x}:{minor:02x}:{inode}"
+    if any(lock in line.split() and "->" not in line.split() for line in parts[2].splitlines()):
+        why.append(f"{LOCK} held")
+    return why
+
+
+def idle(target: str) -> int:
+    out = subprocess.run([*SSH, f"deploy@{target}", IDLE_READ], capture_output=True, text=True, check=False)
+    why = busy(out.stdout) if out.returncode == 0 else [f"ssh exited {out.returncode}: {out.stderr.strip()[-200:]}"]
+    if why:
+        say(f"{target} is not idle: {'; '.join(why)}")
+    return 1 if why else 0
 
 
 def due(a: argparse.Namespace) -> int:
@@ -136,6 +171,7 @@ def main(argv: list[str]) -> int:
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--canary", metavar="UNIT")
     mode.add_argument("--reachable", metavar="TARGET")
+    mode.add_argument("--idle", metavar="TARGET")
     mode.add_argument("--record", metavar="HOST")
     mode.add_argument("--head", metavar="HOST")
     mode.add_argument("--run", metavar="HOST")
@@ -148,6 +184,8 @@ def main(argv: list[str]) -> int:
         if not up:
             say(f"{a.reachable} down or asleep: skipped")
         return 0 if up else 1
+    if a.idle:
+        return idle(a.idle)
     if a.run:
         if not a.flake or not prefix:
             p.error("--run needs --flake BASE and the command after --")

@@ -3,7 +3,10 @@ a host is due unless main's head is its recorded sha or the gate failed on exact
 does not block; a failed git ls-remote is not due and says why; the canary blocks while its unit is failed; --head
 prints main's head; --run deploys it as ?rev= (a stub nix) and keeps it in STATE/HOST.rev; --record writes that rev,
 not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
-a record the journal refuses writes no sha and exits 1 (#1633).
+a record the journal refuses writes no sha and exits 1 (#1633). --idle reads the target's processes, the heavy-work
+lock's device and inode and /proc/locks in one ssh: busy for claude or pi (plain or nix-wrapped) in a dev or pi guest,
+or a holder of the lock; idle for agents outside the guests, other comms, other locks and waiters; a failed ssh or a
+partial reading is busy.
 Run: python3 scripts/test-deploy-due.py DEPLOY_DUE PLATFORM_RECORD_PY"""
 
 import json
@@ -26,6 +29,11 @@ if name == "git":
 elif name == "ssh":
     if args[-1] == "true":
         sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
+    if args[-1].startswith("ps -eo cgroup=,comm="):
+        with open(os.environ["FAKE_NIX"] + ".idle", "w") as f:
+            f.write("\n".join(args))
+        sys.stdout.write(os.environ.get("FAKE_IDLE", ""))
+        sys.exit(int(os.environ.get("FAKE_IDLE_RC", "0")))
     state = os.environ.get("FAKE_STATE")
     if state is None:
         sys.exit(255)
@@ -134,6 +142,40 @@ def main():
         rc, err = run("--reachable", "msi-ms7758", FAKE_SSH_RC="255")
         check(rc == 1 and "msi-ms7758 down or asleep: skipped" in err,
               f"ssh's 255 (down or asleep) becomes exit 1, an ExecCondition skip, not a failure ({rc}, {err!r})")
+        procs = ("0::/init.scope systemd\n"
+                 "0::/user.slice/user-1000.slice/session-2.scope .claude-wrapped\n"
+                 "0::/environments.slice/container@dev1.service/payload/user.slice/session-c2.scope fish\n"
+                 "0::/environments.slice/container@pi1.service/payload/system.slice/x.service claude-helper\n"
+                 "0::/environments.slice/container@devbox.service/payload/init.scope pi\n")
+        locks = ("3: OFDLCK ADVISORY  WRITE -1 00:1d:17327 0 EOF\n"
+                 "4: -> FLOCK  ADVISORY  WRITE 4242 00:1d:6375 0 EOF\n")
+
+        def idle(procs=procs, locks=locks, stat="0 29 6375\n", **env):
+            r = run("--idle", "acer-swift", FAKE_IDLE=f"{procs}@@\n{stat}@@\n{locks}", **env)
+            return r[0], r[1].strip()
+        rc, err = idle()
+        sent = (t / "nix-argv.idle").read_text().splitlines()
+        check(rc == 0 and err == "", f"idle: claude outside the guests, a shell or other comm in one, another lock and a "
+                                     f"waiter on the heavy-work lock keep nothing busy ({rc}, {err!r})")
+        check(sent[-2] == "deploy@acer-swift" and "StrictHostKeyChecking=yes" in sent
+              and sent[-1].startswith("ps -eo cgroup=,comm= && echo @@ && stat -L -c '%Hd %Ld %i' "
+                                      "/run/work-locks/heavy-work.lock && echo @@ && cat /proc/locks"),
+              f"one ssh as deploy, host key pinned, reads processes, the lock's inode and /proc/locks ({sent})")
+        rc, err = idle(procs + "0::/environments.slice/container@dev1.service/payload/user.slice/s.scope .claude-wrapped\n")
+        check(rc == 1 and err == "deploy-due: acer-swift is not idle: claude running in dev1",
+              f"nix's .claude-wrapped in dev1: busy, and says so ({rc}, {err!r})")
+        rc, err = idle(procs + "0::/environments.slice/environments-agents.slice/container@pi2.service/payload/a pi\n"
+                       + "0::/environments.slice/container@dev2.service/payload/b .pi-wrapped\n")
+        check(rc == 1 and "pi running in pi2" in err and "pi running in dev2" in err,
+              f"pi in an agent slot and in a dev guest: busy ({rc}, {err!r})")
+        rc, err = idle(locks=locks + "5: FLOCK  ADVISORY  WRITE 4241 00:1d:6375 0 EOF\n")
+        check(rc == 1 and err.endswith("/run/work-locks/heavy-work.lock held"),
+              f"a holder of the heavy-work lock (device 0:29 as 00:1d): busy ({rc}, {err!r})")
+        rc, err = idle(stat="")
+        check(rc == 1 and "no complete reading" in err, f"no lock inode in the reading: busy, not idle ({rc}, {err!r})")
+        rc, err = idle(FAKE_IDLE_RC="255")
+        check(rc == 1 and "ssh exited 255" in err, f"a failed ssh: busy, not idle ({rc}, {err!r})")
+
         rc, err = run("acer-swift")
         check(rc == 2 and "--repo is required" in err, f"HOST without --repo is a usage error ({rc}, {err!r})")
     finish()
