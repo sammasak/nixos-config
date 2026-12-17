@@ -284,14 +284,18 @@ in
               ]
             )
           );
-          assert x "every acme-order-renew-<cert> pages its failure, each failed attempt (RestartMode=normal)"
+          assert x
+            "every acme-order-renew-<cert> pages each failed attempt (RestartMode=normal), its retries backing off from 15 min to daily: about 6 pages on a dying renewal's first day, then one a day"
             (
               lib.all (
                 cert:
-                lib.elem "acme-order-renew-${cert}-failed.service"
-                  acer.systemd.services."acme-order-renew-${cert}".onFailure
-                &&
-                  acer.systemd.services."acme-order-renew-${cert}".serviceConfig.RestartMode or "normal" == "normal"
+                let
+                  s = acer.systemd.services."acme-order-renew-${cert}";
+                in
+                lib.elem "acme-order-renew-${cert}-failed.service" s.onFailure
+                && s.serviceConfig.RestartMode or "normal" == "normal"
+                && s.serviceConfig.RestartSteps == 5
+                && s.serviceConfig.RestartMaxDelaySec == "1d"
               ) certs
             );
           pkgs.writeText "acme-switch-acer-swift" "";

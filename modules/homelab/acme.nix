@@ -9,15 +9,19 @@ in
   options.homelab.acme.enable = lib.mkEnableOption "ACME certificate management";
 
   config = lib.mkIf cfg.enable {
-    systemd.services = lib.mapAttrs' (
-      cert: _: lib.nameValuePair "acme-${cert}" { restartIfChanged = false; }
-    ) config.security.acme.certs;
+    systemd.services = lib.concatMapAttrs (cert: _: {
+      "acme-${cert}".restartIfChanged = false;
+      "acme-order-renew-${cert}".serviceConfig = {
+        RestartSteps = 5;
+        RestartMaxDelaySec = "1d";
+      };
+    }) config.security.acme.certs;
 
     homelab.failurePages = lib.mapAttrs' (
       cert: _:
       lib.nameValuePair "acme-order-renew-${cert}" {
         unit = "acme-order-renew-${cert}";
-        message = "ACME order or renewal of ${cert} failed, retrying every renewIntervalFailed: journalctl -u acme-order-renew-${cert} on ${config.networking.hostName}";
+        message = "ACME order or renewal of ${cert} failed, retrying from 15 min backing off to daily: journalctl -u acme-order-renew-${cert} on ${config.networking.hostName}";
       }
     ) config.security.acme.certs;
 

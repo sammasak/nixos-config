@@ -55,11 +55,13 @@ let
     conds:
     let
       host = lib.last (lib.splitString " " (lib.head conds));
-      at =
-        lib.lists.findFirstIndex (lib.hasSuffix " deploy@${host} systemctl is-system-running") null
-          conds;
+      at = lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --healthy ${host}") null conds;
+      due = lib.lists.findFirstIndex (lib.hasInfix "/bin/deploy-due --repo ") null conds;
     in
-    lib.hasInfix "/bin/deploy-due --reachable " (lib.head conds) && at != null && at > 0;
+    lib.hasInfix "/bin/deploy-due --reachable " (lib.head conds)
+    && at != null
+    && due != null
+    && at > due;
   hosts = lib.attrNames c.homelab.deployUnits.hosts;
   conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
 in
@@ -71,28 +73,30 @@ in
         deploy-units =
           assert expect "the four hosts fail no assertion (${toString (failing c)})" (failing c == [ ]);
           assert expect
-            "acer's conditions: reachable (ssh failure is a skip), not degraded, then deploy-due; no canary on the canary"
+            "acer's conditions: reachable (ssh failure is a skip), due, then healthy; no canary on the canary"
             (
               lib.length acer.serviceConfig.ExecCondition == 3
               && lib.hasSuffix "/bin/deploy-due --reachable acer-swift" (
                 lib.elemAt acer.serviceConfig.ExecCondition 0
               )
               && lib.hasSuffix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git acer-swift" (
-                lib.elemAt acer.serviceConfig.ExecCondition 2
+                lib.elemAt acer.serviceConfig.ExecCondition 1
               )
             );
           assert expect
-            "every deploy is skipped while its target is not running (degraded, starting), checked once it is reachable: s-t-c counts a unit failed before the switch and rolls back (17 Dec 13:09)"
+            "every due deploy is skipped while its target is not running or has a unit s-t-c counts as failed (deploy-due --healthy, after the due check so a skip is recorded only when a deploy was due): s-t-c exits 4 on it and deploy-rs rolls back (17 Dec 13:09)"
             (lib.all (h: healthy (conds h)) hosts);
           assert expect "seeded: a deploy without the health condition is caught" (
-            !healthy (lib.filter (x: !lib.hasSuffix "systemctl is-system-running" x) (conds "acer-swift"))
+            !healthy (lib.filter (x: !lib.hasInfix "--healthy" x) (conds "acer-swift"))
           );
-          assert expect "seeded: the health condition before the reachability skip is caught" (
+          assert expect "seeded: the health condition before the due check is caught" (
             !healthy (lib.reverseList (conds "acer-swift"))
           );
           assert expect "seeded: the health condition on another host than the target is caught" (
             !healthy (
-              map (builtins.replaceStrings [ "deploy@acer-swift " ] [ "deploy@msi-ms7758 " ]) (conds "acer-swift")
+              map (builtins.replaceStrings [ "--healthy acer-swift" ] [ "--healthy msi-ms7758" ]) (
+                conds "acer-swift"
+              )
             )
           );
           assert expect "black-pi needs its builder msi reachable, msi only itself" (
