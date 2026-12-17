@@ -52,28 +52,13 @@ lib.mkIf (osConfig.networking.hostName == osConfig.sam.fleet.deployer) {
 
   systemd.user.services.nixos-config-flake-update = {
     Unit = {
-      Description = "Weekly nixpkgs lock update, pushed as a pool/ branch";
+      Description = "The nixpkgs lock update, pushed as pool/nixpkgs-<ISO week>; nixpkgs-weekly-lane runs it";
       After = [ "network-online.target" ];
       Wants = [ "network-online.target" ];
     };
     Service = {
       Type = "oneshot";
       ExecStart = "${flakeUpdate}/bin/nixos-config-flake-update";
-    };
-  };
-
-  systemd.user.timers.nixos-config-flake-update = {
-    Unit = {
-      Description = "Weekly nixpkgs lock update, pushed as a pool/ branch";
-    };
-    Timer = {
-      OnCalendar = "Sun 05:00";
-      Persistent = true;
-      RandomizedDelaySec = "30m";
-      Unit = "nixos-config-flake-update.service";
-    };
-    Install = {
-      WantedBy = [ "timers.target" ];
     };
   };
 }

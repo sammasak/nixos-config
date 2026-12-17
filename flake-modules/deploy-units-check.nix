@@ -51,6 +51,7 @@ let
   acer = c.systemd.services.deploy-acer-swift;
   late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
   listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
+  refusing = bare [ { homelab.deployUnits.refuseHeavyBuilds = true; } ];
   healthy =
     conds:
     let
@@ -125,11 +126,32 @@ in
           assert expect
             "acer's deploy resolves main's head itself and deploys that rev (deploy-due --run), never ?ref=main, in the lane (#1633)"
             (
-              lib.hasInfix "/bin/deploy-due --run acer-swift --flake git+ssh://git@github.com/sammasak/nixos-config -- " acer.serviceConfig.ExecStart
+              lib.hasInfix "/bin/deploy-due --run acer-swift --flake git+ssh://git@github.com/sammasak/nixos-config --target acer-swift --build-on target -- " acer.serviceConfig.ExecStart
               && lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " acer.serviceConfig.ExecStart
               && lib.hasSuffix "/bin/nix" acer.serviceConfig.ExecStart
               && !lib.hasInfix "?ref=" acer.serviceConfig.ExecStart
             );
+          assert expect
+            "every deploy pages reboot pending on success only when deploy-due staged it as the next boot, never rebooting"
+            (
+              lib.all (
+                h:
+                let
+                  pending = c.systemd.services."deploy-${h}-reboot-pending";
+                  unit = c.systemd.services."deploy-${h}";
+                in
+                unit.onSuccess == [ "deploy-${h}-reboot-pending.service" ]
+                && pending.unitConfig.ConditionPathExists == "/var/lib/deploy/${h}.boot"
+                && lib.hasInfix "reboot pending ${h}" pending.script
+                && lib.hasInfix c.sam.fleet.pageUrl pending.script
+                && !lib.any (lib.hasInfix "reboot") (lib.toList unit.serviceConfig.ExecStartPost)
+              ) (lib.attrNames c.homelab.deployUnits.hosts)
+            );
+          assert expect "heavy builds are counted and recorded, refused only with refuseHeavyBuilds" (
+            !lib.hasInfix "--refuse-heavy" acer.serviceConfig.ExecStart
+            && lib.hasInfix " --target acer-swift --build-on target --refuse-heavy -- " refusing.systemd.services.deploy-acer-swift.serviceConfig.ExecStart
+            && lib.hasInfix " --build-on local " c.systemd.services.deploy-black-pi.serviceConfig.ExecStart
+          );
           assert expect "acer's deploy checks the host, then records" (
             lib.hasSuffix "deploy@acer-swift systemctl is-system-running --wait" (
               lib.head acer.serviceConfig.ExecStartPost
