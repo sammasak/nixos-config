@@ -59,7 +59,7 @@ in
             cp ${../scripts/gate_probe.py} gate_probe.py
             PYTHONPATH=$PWD python3 ${../scripts/test-nixpkgs-weekly-lane.py} ${
               lib.getExe (pkgs.callPackage ../pkgs/nixpkgs-weekly-lane/package.nix { })
-            } > $out
+            } ${../scripts/fixtures/nixpkgs-weekly-lane/archive-fail.json} > $out
             cat $out
           '';
       };

@@ -1,6 +1,6 @@
 """pkgs/nixpkgs-weekly on a fake nix: a sha that is not 40 hex runs nothing; every evaluation is of github:<repo>/<sha>
 with import-from-derivation as nix's default allows (stylix's base16 needs it, as in deploy-rs and the gate), never
-turned off, and with GC_MAXIMUM_HEAP_SIZE=3000M (msi's OOM kill, 18 Dec); a toplevel that does not build leaves no
+turned off, and with GC_MAXIMUM_HEAP_SIZE=5000M (acer's eval peaks at 3.4G, 18 Dec); a toplevel that does not build leaves no
 manifest; a built sha gets a manifest of each host's drvPath and outPath, one out-link per host, and drops the other
 shas' roots, with no flake check run; a rerun on a sha with a manifest calls no nix; window runs inside OnCalendar WAKE to OFF only, by systemd-analyze, and refuses an unparsable
 answer; pull evaluates the same way, copies exactly those outPaths from the cache, roots and records them, and a copy
@@ -107,8 +107,8 @@ def main():
             "hosts": [{"host": h, "drvPath": paths[h][0], "outPath": paths[h][1]} for h in ("black-pi", "msi-ms7758")]},
               f"a built sha: a manifest of every host's drvPath and outPath ({rc}, {err!r})")
         heap = [line.split() for line in pathlib.Path(str(log) + ".heap").read_text().splitlines()]
-        check([h for h in heap if h[0] == "eval"] == [["eval", "3000M"]] * 3,
-              f"every evaluation, one nix process per host, runs with GC_MAXIMUM_HEAP_SIZE=3000M ({heap})")
+        check([h for h in heap if h[0] == "eval"] == [["eval", "5000M"]] * 3,
+              f"every evaluation, one nix process per host, runs with GC_MAXIMUM_HEAP_SIZE=5000M ({heap})")
         check(len(evals) == 3 and all(f"github:o/r/{SHA}#" in " ".join(c) for c in evals)
               and not any("allow-import-from-derivation" in " ".join(c) for c in evals),
               f"every evaluation is of the immutable github:<repo>/<sha>, IFD left allowed ({evals})")

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """nixpkgs-weekly build SHA: every host's toplevel at one immutable commit, a manifest of each host's drvPath and
 outPath, and an out-link per toplevel as this state directory's only GC roots. A sha with a manifest is not built
-again. Each host is evaluated in its own nix process with GC_MAXIMUM_HEAP_SIZE=3000M, which bounds the evaluator's
-heap inside the unit's MemoryMax (msi, 18 Dec: OOM-killed at 186 s under 7G); the flake checks are not run here: the
-push checks and the scheduled gate run them.
+again. Each host is evaluated in its own nix process with GC_MAXIMUM_HEAP_SIZE=5000M, which bounds the evaluator's
+heap inside the unit's MemoryMax 7G (msi, 18 Dec: the one-process flake check OOM-killed at 186 s; per host, peaks
+lenovo 1.1G, msi 1.4G, asus 1.8G, black-pi 0.7G, and acer 3.4G, out of memory under a 3000M cap); the flake checks
+are not run here: the push checks and the scheduled gate run them.
 nixpkgs-weekly window WAKE OFF: exit 0 inside the power window from OnCalendar WAKE to OFF, else 1 (an ExecCondition
 skip): OFF elapses before WAKE does, by systemd-analyze.
 nixpkgs-weekly pull SHA --from CACHE: the same toplevels, evaluated here, copied from the cache that built them, with a
@@ -20,7 +21,7 @@ from pathlib import Path
 
 SHA = re.compile(r"[0-9a-f]{40}")
 TOPLEVEL = "t: { drv = t.drvPath; out = t.outPath; }"
-HEAP = {"GC_MAXIMUM_HEAP_SIZE": "3000M"}
+HEAP = {"GC_MAXIMUM_HEAP_SIZE": "5000M"}
 
 
 def nix(*argv: str) -> str:

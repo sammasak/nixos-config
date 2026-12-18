@@ -5,9 +5,9 @@ systemd old -> new, release, closure and its change, mode live or boot) and the 
 only, Review for a kernel minor, a NVIDIA major, a path the cache lacks or a host that does not answer; a failed build
 skips the pull and opens the PR with its journal tail, exit 1, and so does a failed pull; a build unit that exits 0
 with no manifest (skipped by its window) ends the run with no pull and no PR; an existing PR gets its body replaced; the flake and its inputs are archived to the builder and the puller before
-either unit starts (msi has no GitHub key for the private inputs, 18 Dec), and a failed archive starts no unit and opens
+either unit starts (msi has no GitHub key for the private inputs, 18 Dec), and a failed archive (its rc and output captured from a real one) starts no unit and opens
 the PR with its error, exit 1; a drvPath the puller evaluated otherwise than the builder fails the run as Review.
-Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE"""
+Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE ARCHIVE_FAIL (a real failed nix flake archive's rc and output)"""
 
 import datetime
 import json
@@ -65,8 +65,10 @@ if name == "ssh":
 if name == "nix" and args[:2] == ["flake", "archive"]:
     target = args[args.index("--to") + 1]
     if target in w.get("archive_fail", []):
-        print("error: cannot connect to '" + target + "'", file=sys.stderr)
-        sys.exit(1)
+        cap = w["archive_capture"]
+        sys.stdout.write(cap["stdout"])
+        sys.stderr.write(cap["stderr"])
+        sys.exit(cap["rc"])
     sys.exit(0)
 if name == "nix":
     store = args[args.index("--store") + 1]
@@ -199,10 +201,11 @@ def main():
               and f"nixpkgs-weekly-pull@{SHA}.service on acer.lan failed (exit 3" in text and "| host |" not in text,
               f"a failed pull: the PR opens as Review with the build ok and the pull's journal tail, exit 1 ({rc}, {text!r})")
 
-        rc, err, calls, pr, text = run(world(archive_fail=["ssh-ng://deploy@acer.lan"]))
+        cap = json.loads(pathlib.Path(sys.argv[2]).read_text())
+        rc, err, calls, pr, text = run(world(archive_fail=["ssh-ng://deploy@acer.lan"], archive_capture=cap))
         check(rc == 1 and pr is not None and not any(c[0] == "ssh" and "systemctl" in c[1][-1] for c in calls)
               and "**Class: Review**" in text and f"nix flake archive of {SHA[:12]} to acer.lan failed (exit 1)" in text
-              and "cannot connect to 'ssh-ng://deploy@acer.lan'" in text and "| host |" not in text,
+              and cap["stderr"].strip() in text and "| host |" not in text,
               f"a failed archive: no unit starts, the PR opens as Review with the error, exit 1 ({rc}, {text!r})")
 
         w = world()
