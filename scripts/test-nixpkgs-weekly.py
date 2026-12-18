@@ -1,9 +1,8 @@
 """pkgs/nixpkgs-weekly on a fake nix: a sha that is not 40 hex runs nothing; every evaluation is of github:<repo>/<sha>
 with import-from-derivation as nix's default allows (stylix's base16 needs it, as in deploy-rs and the gate), never
-turned off; a toplevel that does not build leaves no manifest; a built sha gets a manifest of
-each host's drvPath and outPath and the checks' result, one out-link per host, and drops the other shas' roots; a
-rerun on a sha with a manifest calls no nix; red flake checks (IFD allowed there too) write no manifest,
-so a rerun checks again; window runs inside OnCalendar WAKE to OFF only, by systemd-analyze, and refuses an unparsable
+turned off, and with GC_MAXIMUM_HEAP_SIZE=5000M (acer's eval peaks at 3.4G, 18 Dec); a toplevel that does not build leaves no
+manifest; a built sha gets a manifest of each host's drvPath and outPath, one out-link per host, and drops the other
+shas' roots, with no flake check run; a rerun on a sha with a manifest calls no nix; window runs inside OnCalendar WAKE to OFF only, by systemd-analyze, and refuses an unparsable
 answer; pull evaluates the same way, copies exactly those outPaths from the cache, roots and records them, and a copy
 that fails leaves no manifest.
 The fake nix answers a toplevel's evaluation only from real `nix eval --json --apply` output of the same expression
@@ -26,6 +25,8 @@ FAKE = r'''import json, os, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps(args) + "\n")
+with open(os.environ["FAKE_LOG"] + ".heap", "a") as f:
+    f.write(args[0] + " " + os.environ.get("GC_MAXIMUM_HEAP_SIZE", "unset") + "\n")
 if args[0] == "eval":
     target = [a for a in args if "#" in a][0]
     real = json.load(open(os.environ["FAKE_EVALS"]))
@@ -49,8 +50,6 @@ elif args[0] == "build":
     sys.exit(int(os.environ.get("FAKE_BUILD_RC", "0")))
 elif args[0] == "copy":
     sys.exit(int(os.environ.get("FAKE_COPY_RC", "0")))
-elif args[:2] == ["flake", "check"]:
-    sys.exit(int(os.environ.get("FAKE_CHECK_RC", "0")))
 '''
 ANALYZE = r'''import os, sys
 spec = sys.argv[-1]
@@ -87,6 +86,7 @@ def main():
 
         def run(sha, *cmd, **extra):
             log.write_text("")
+            pathlib.Path(str(log) + ".heap").write_text("")
             r = subprocess.run([exe, *(cmd or ["build"]), sha, "--state", str(state), "--flake-base", "github:o/r"],
                                env={**env, **extra}, capture_output=True, text=True, check=False)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -103,9 +103,12 @@ def main():
         manifest = json.loads((state / SHA / "manifest.json").read_text())
         evals = [c for c in calls if c[0] == "eval"]
         check(rc == 0 and manifest == {
-            "sha": SHA, "flake": f"github:o/r/{SHA}", "checks": "pass",
+            "sha": SHA, "flake": f"github:o/r/{SHA}",
             "hosts": [{"host": h, "drvPath": paths[h][0], "outPath": paths[h][1]} for h in ("black-pi", "msi-ms7758")]},
-              f"a built sha: a manifest of every host's drvPath and outPath and the checks' result ({rc}, {err!r})")
+              f"a built sha: a manifest of every host's drvPath and outPath ({rc}, {err!r})")
+        heap = [line.split() for line in pathlib.Path(str(log) + ".heap").read_text().splitlines()]
+        check([h for h in heap if h[0] == "eval"] == [["eval", "5000M"]] * 3,
+              f"every evaluation, one nix process per host, runs with GC_MAXIMUM_HEAP_SIZE=5000M ({heap})")
         check(len(evals) == 3 and all(f"github:o/r/{SHA}#" in " ".join(c) for c in evals)
               and not any("allow-import-from-derivation" in " ".join(c) for c in evals),
               f"every evaluation is of the immutable github:<repo>/<sha>, IFD left allowed ({evals})")
@@ -116,20 +119,15 @@ def main():
               "one out-link per host's toplevel: the week's GC roots")
         check(not (state / OLD).exists() and (state / "notes").exists(),
               "the other shas' roots are dropped, nothing else in the state directory")
-        check(["flake", "check", "--keep-going", "--print-build-logs", f"github:o/r/{SHA}"] in calls,
-              "the flake checks run at the same sha, IFD left allowed")
+        check(not any(c[:2] == ["flake", "check"] for c in calls),
+              "no nix flake check on the builder: the push checks and the scheduled gate run them")
 
         rc, err, calls = run(SHA, FAKE_BUILD_RC="1")
         check(rc == 0 and calls == [], f"a rerun on a sha with a manifest calls no nix and repeats its pass ({rc}, {calls})")
 
-        rc, err, calls = run(OLD, FAKE_CHECK_RC="1")
-        check(rc == 1 and not (state / OLD / "manifest.json").exists() and (state / OLD / "black-pi").is_symlink()
-              and (state / SHA / "manifest.json").exists(),
-              f"red checks: no manifest, the roots stay, last week's sha kept, exit 1 ({rc}, {err!r})")
         rc, err, calls = run(OLD)
-        check(rc == 0 and any(c[:2] == ["flake", "check"] for c in calls)
-              and (state / OLD / "manifest.json").exists() and not (state / SHA).exists(),
-              f"a rerun after red checks checks again, and a green one writes the manifest ({rc}, {calls})")
+        check(rc == 0 and (state / OLD / "manifest.json").exists() and not (state / SHA).exists(),
+              f"another sha builds, writes its manifest and drops the last one's roots ({rc}, {calls})")
 
         def window(wake, off):
             r = subprocess.run([exe, "window", "Mon-Fri 08:30", "Mon-Fri 21:00"],

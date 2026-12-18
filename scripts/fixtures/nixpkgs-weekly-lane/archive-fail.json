@@ -1,0 +1,6 @@
+{
+ "argv": "NIX_SSHOPTS=\"-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes\" nix flake archive --to ssh-ng://deploy@acer-swift path:scripts/fixtures/nixpkgs-weekly-toplevel, from acer-dev2 (no key there), Nix 2.35.6, 18 Dec",
+ "rc": 1,
+ "stdout": "",
+ "stderr": "ssh: connect to host acer-swift port 22: Connection timed out\nerror: failed to start SSH connection to 'acer-swift'\n"
+}

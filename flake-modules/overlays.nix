@@ -54,7 +54,9 @@ let
           cargoBuildNoDefaultFeatures = true;
           doCheck = false;
         };
-        paddockCudaSm86 = inputs.paddock.packages.x86_64-linux.paddock-cuda-sm86;
+        paddockCudaSm86 = inputs.paddock.packages.x86_64-linux.paddock-cuda-pack.override {
+          cudaArches = [ "86" ];
+        };
       }
     )
   ];

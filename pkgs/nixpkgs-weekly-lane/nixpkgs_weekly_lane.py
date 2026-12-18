@@ -6,15 +6,18 @@ nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARG
 1. `gh auth status`, before anything is pushed: no login, no run.
 2. CMD (nixos-config-flake-update, #1645) pushes pool/nixpkgs-<ISO week> with the nixpkgs node moved; its sha is the
    branch head by `git ls-remote`. No branch (the lock is current): exit 0, nothing else runs.
-3. `sudo systemctl start --wait nixpkgs-weekly@SHA` on the builder (slice 1) over ssh deploy@TARGET, then
-   nixpkgs-weekly-pull@SHA on the puller (slice 2); a failed build skips the pull. A build unit that exits 0 with
-   no manifest (its power-window condition skipped it) ends the run: exit 1, no pull, no PR.
+3. `nix flake archive --to ssh-ng://deploy@TARGET github:OWNER/NAME/SHA` here, to the builder then the puller, so
+   each has the flake's private git+ssh inputs (llm-gateway, skills, factum...) by narHash without a GitHub credential
+   of its own; a failed archive starts nothing. Then `sudo systemctl start --wait nixpkgs-weekly@SHA` on the builder
+   (slice 1) over ssh deploy@TARGET, then nixpkgs-weekly-pull@SHA on the puller (slice 2); a failed build skips the
+   pull. A build unit that exits 0 with no manifest (its power-window condition skipped it) ends the run: exit 1, no
+   pull, no PR. The puller's manifest must name the builder's drvPath for every host, else the run failed.
 4. The builder's manifest, and per host from the builder's store (the new toplevel) and the host's (its running one,
    when it answers): the kernel and systemd the toplevel references, closure size and its change, NixOS release,
    NVIDIA, grub, lego and postgresql in the closure, the predicted deploy mode (live, or boot when the kernel differs
    from /run/booted-system/kernel's or systemd from /run/current-system/systemd's), and presence on CACHE.
-5. The PR from the branch, or its body replaced when it exists. Class Routine only when the build, checks and pull
-   passed, every toplevel answers on CACHE, kernel and systemd moved at patch level at most and no release, NVIDIA,
+5. The PR from the branch, or its body replaced when it exists. Class Routine only when the build and pull passed,
+   every toplevel answers on CACHE, kernel and systemd moved at patch level at most and no release, NVIDIA,
    postgresql or grub major changed; else Review. Eval warnings are not recorded (the manifest has none), so a
    Routine PR still needs its reviewer.
 Exit 1 when a step fails or the PR cannot be opened; the PR, when it opens, says which step failed."""
@@ -187,7 +190,17 @@ def main(argv: list[str]) -> int:
     failure: str | None = None
     rows: list[dict[str, Any]] = []
     manifest: dict[str, Any] = {}
-    units = ((a.builder, f"nixpkgs-weekly@{sha}.service"), (a.puller, f"nixpkgs-weekly-pull@{sha}.service"))
+    units: tuple[tuple[str, str], ...] = ((a.builder, f"nixpkgs-weekly@{sha}.service"),
+                                          (a.puller, f"nixpkgs-weekly-pull@{sha}.service"))
+    for target in (a.builder, a.puller):
+        archive = sh("nix", "flake", "archive", "--to", f"ssh-ng://deploy@{target}", f"github:{a.repo}/{sha}",
+                     check=False)
+        if archive.returncode != 0:
+            failure = f"nix flake archive of {sha[:12]} to {target} failed (exit {archive.returncode})"
+            steps.append(f"{failure}:\n\n```\n{archive.stderr.strip()[-1500:]}\n```")
+            units = ()
+            break
+        steps.append(f"flake and inputs archived to {target}")
     for target, unit in units:
         start = time.monotonic()
         rc = remote(target, f"sudo systemctl start --wait {unit}", check=False).returncode
@@ -206,7 +219,17 @@ def main(argv: list[str]) -> int:
                 return 1
             manifest = json.loads(read.stdout)
     if failure is None:
-        steps.append(f"checks: {manifest['checks']} (nix flake check at {sha[:12]}, import-from-derivation off)")
+        read = remote(a.puller, f"cat {STATE}/{sha}/manifest.json", check=False)
+        pulled = {h["host"]: h["drvPath"] for h in json.loads(read.stdout or "{}").get("hosts", [])}
+        built = {h["host"]: h["drvPath"] for h in manifest["hosts"]}
+        differ = sorted(h for h in built.keys() | pulled.keys() if built.get(h) != pulled.get(h))
+        if differ:
+            failure = f"{a.puller}'s drvPaths differ from {a.builder}'s: {', '.join(differ)}"
+            steps.append(failure)
+        else:
+            steps.append(f"{a.puller} evaluated the same {len(built)} drvPaths as {a.builder}")
+    if failure is None:
+        steps.append("checks: not run on the builder; this PR's push checks and the scheduled gate on main run them")
         rows = [host_row(h, a.builder, targets.get(h["host"]), a.cache) for h in manifest["hosts"]]
     text = body(sha, lock, steps, rows, failure)
     exists = sh("gh", "pr", "view", branch, "--repo", a.repo, "--json", "number", check=False).returncode == 0

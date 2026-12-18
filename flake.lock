@@ -304,16 +304,16 @@
     "llm-gateway": {
       "flake": false,
       "locked": {
-        "lastModified": 1797276635,
-        "narHash": "sha256-WMJsaSjDWZddeOAUoUJvSY0+Pv4iXisjZ9QBkAQot50=",
+        "lastModified": 1797517695,
+        "narHash": "sha256-lBuzDIr68gZdYQKgkfE7h0sI1b/DGO32a0uoONAReMQ=",
         "ref": "refs/heads/main",
-        "rev": "b9b1b5d89580c6b29b087aae1ccf40f35c75ed03",
-        "revCount": 78,
+        "rev": "21e0d6bcc49f3651a13484912a7338a830dda608",
+        "revCount": 84,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/llm-gateway"
       },
       "original": {
-        "rev": "b9b1b5d89580c6b29b087aae1ccf40f35c75ed03",
+        "rev": "21e0d6bcc49f3651a13484912a7338a830dda608",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/llm-gateway"
       }
@@ -456,17 +456,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1797445059,
-        "narHash": "sha256-nnqUGJp+5mjeoXeD+g/tEw8GXAyCAMNZhtXXxYSNWno=",
-        "ref": "asus/integration-b898c8d",
-        "rev": "eba576ee04f8b0885f8ce842a830efdc00f01ab1",
-        "revCount": 370,
+        "lastModified": 1797580756,
+        "narHash": "sha256-FEWRbe1KaiCamuuYUNRbVTHHqXkru1N90JLXrQaZ4+o=",
+        "ref": "asus/integration-9c24a89",
+        "rev": "9c24a89e1d8c4ce8dc3d25cbc906f221a0f68ad4",
+        "revCount": 215,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
-        "ref": "asus/integration-b898c8d",
-        "rev": "eba576ee04f8b0885f8ce842a830efdc00f01ab1",
+        "ref": "asus/integration-9c24a89",
+        "rev": "9c24a89e1d8c4ce8dc3d25cbc906f221a0f68ad4",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
@@ -474,17 +474,17 @@
     "paddock-serve": {
       "flake": false,
       "locked": {
-        "lastModified": 1797445059,
-        "narHash": "sha256-nnqUGJp+5mjeoXeD+g/tEw8GXAyCAMNZhtXXxYSNWno=",
-        "ref": "asus/integration-b898c8d",
-        "rev": "eba576ee04f8b0885f8ce842a830efdc00f01ab1",
-        "revCount": 370,
+        "lastModified": 1797580756,
+        "narHash": "sha256-FEWRbe1KaiCamuuYUNRbVTHHqXkru1N90JLXrQaZ4+o=",
+        "ref": "asus/integration-9c24a89",
+        "rev": "9c24a89e1d8c4ce8dc3d25cbc906f221a0f68ad4",
+        "revCount": 215,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       },
       "original": {
-        "ref": "asus/integration-b898c8d",
-        "rev": "eba576ee04f8b0885f8ce842a830efdc00f01ab1",
+        "ref": "asus/integration-9c24a89",
+        "rev": "9c24a89e1d8c4ce8dc3d25cbc906f221a0f68ad4",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/paddock"
       }
