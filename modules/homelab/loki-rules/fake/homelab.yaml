@@ -38,6 +38,19 @@ groups:
               | __error__=""
             [7d]
           ) by (node)
+      # 1 when the newest flake-check-host gate-step of a gated host (check=) in 7 days says result=deferred (its
+      # builder window was shut and it would have built locally), 0 when it ran; FlakeCheckHostDeferred reads it.
+      - record: node_gated:flake_check_host_deferred:last7d
+        expr: |
+          last_over_time(
+            {job="platform", kind="gate-step"}
+              | logfmt
+              | step="flake-check-host"
+              | label_format node="{{ .host }}", gated="{{ .check }}", deferred=`{{ if eq .result "deferred" }}1{{ else }}0{{ end }}`
+              | unwrap deferred
+              | __error__=""
+            [7d]
+          ) by (node, gated)
 
   - name: journal.alerts
     rules:

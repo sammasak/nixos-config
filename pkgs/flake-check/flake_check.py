@@ -2,8 +2,9 @@
 """The scheduled full gate on nixos-config's main as capped systemd units (modules/homelab/flake-check.nix).
 
 flake-check due --repo URL --state DIR
-    exit 0 when origin/main has moved past the last finished run, or that run was red and not yet retried; 1 skips
-    (ExecCondition), and says why on stderr when git ls-remote failed.
+    exit 0 when origin/main has moved past the last finished run, or that run was red and not yet retried, or (with
+    --builders) it was green with hosts deferred and the builder window is now open; 1 skips (ExecCondition), and says
+    why on stderr when git ls-remote failed. That last run gates only the deferred hosts, on the same head.
 flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...] [--in-window HOST...
                    --builders FILE]
     one `systemd-run --wait --collect` unit at a time, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
@@ -101,8 +102,16 @@ def main_head(repo: str) -> str:
     return head
 
 
-def due(st: State, head: str) -> bool:
-    return head != st.head or (st.result == "fail" and not st.retried)
+def due(st: State, head: str, window: bool = False) -> bool:
+    return head != st.head or (st.result == "fail" and not st.retried) or rerun(st, head, window)
+
+
+def rerun(st: State, head: str, window: bool) -> bool:
+    return window and head == st.head and st.result == "pass" and bool(st.green_deferred)
+
+
+def window_open(builders: str | None) -> bool:
+    return bool(builders) and pathlib.Path(str(builders)).exists()
 
 
 def unit_name(kind: str, name: str) -> str:
@@ -137,10 +146,13 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
     head = main_head(repo)
     st = load(state_file)
     retry = head == st.head and st.result == "fail" and not st.retried
-    if not due(st, head):
+    again = rerun(st, head, window_open(builders))
+    if not due(st, head, window_open(builders)):
         say(f"origin/main is {head[:12]}, gated already ({st.result}): nothing to run")
         return 0
-    say(f"gate on origin/main {head[:12]}" + (" again, once: it was red" if retry else ""))
+    say(f"gate on origin/main {head[:12]}" + (" again, once: it was red" if retry else "")
+        + (f", only the hosts deferred to the builder window, now open: {', '.join(st.green_deferred)}" if again
+           else ""))
     start = time.monotonic()
     me = pathlib.Path(sys.argv[0]).resolve()
     prepare = Unit("check-prepare", "prepare", "", [str(me), "prepare", "--repo", repo, "--state", str(state_dir),
@@ -150,10 +162,10 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
     if systemd_run(prepare, user, state_dir, capture=False).returncode != 0:
         failed.append(("prepare", ""))
     else:
-        checks = names(Unit("check-list-checks", "list", "checks", ["nix", "eval", "--json", f".#checks.{system}",
-                                                                      "--apply", "builtins.attrNames"]), user, tree)
-        hosts = names(Unit("check-list-hosts", "list", "hosts", ["nix", "eval", "--json", ".#nixosConfigurations",
-                                                                   "--apply", "builtins.attrNames"]), user, tree)
+        checks = [] if again else names(Unit("check-list-checks", "list", "checks", [
+            "nix", "eval", "--json", f".#checks.{system}", "--apply", "builtins.attrNames"]), user, tree)
+        hosts = list(st.green_deferred) if again else names(Unit("check-list-hosts", "list", "hosts", [
+            "nix", "eval", "--json", ".#nixosConfigurations", "--apply", "builtins.attrNames"]), user, tree)
         failed += [("list", what) for what, got in (("checks", checks), ("hosts", hosts)) if got is None]
         units += [Unit(unit_name("", c), "nixos-flake-check", c,
                        ["nix", "build", "--no-link", "--print-out-paths", f".#checks.{system}.{c}"])
@@ -162,7 +174,7 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
                        [str(me), "host", "--tree", str(tree), "--host", h, "--system", system,
                         *(["--builders", builders] if builders and h in in_window else [])]) for h in hosts or []]
         units += [Unit(unit_name("devenv-", t.removeprefix("nixos:")), t, "",
-                       ["devenv", "tasks", "run", t]) for t in tasks]
+                       ["devenv", "tasks", "run", t]) for t in ([] if again else tasks)]
     printed: dict[tuple[str, str], list[str]] = {}
     deferred: list[str] = []
     for unit in units:
@@ -196,7 +208,8 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
         st.failed = ["\t".join(u) for u in failed]
     else:
         st.result, st.step, st.check, st.failed = "pass", "", "", []
-        st.green, st.green_at, st.green_deferred = head, st.finished - st.seconds, deferred
+        st.green, st.green_deferred = head, deferred
+        st.green_at = st.green_at if again else st.finished - st.seconds
     save(state_file, st, owner)
     record(owner, "gate", gate="nixos-qa", seconds=str(st.seconds), result=st.result, sha=head[:12], mode="scheduled",
            deferred=str(len(deferred)), head=head, checkout="clean")
@@ -251,6 +264,8 @@ def main(argv: list[str]) -> int:
         s = sub.add_parser(cmd)
         s.add_argument("--repo", required=True)
         s.add_argument("--state", type=pathlib.Path, required=True)
+        if cmd == "due":
+            s.add_argument("--builders")
         if cmd == "run":
             s.add_argument("--user", required=True)
             s.add_argument("--system", default="x86_64-linux")
@@ -266,7 +281,7 @@ def main(argv: list[str]) -> int:
     h.add_argument("--builders")
     a = p.parse_args(argv)
     if a.cmd == "due":
-        return 0 if due(load(a.state / "state.json"), main_head(a.repo)) else 1
+        return 0 if due(load(a.state / "state.json"), main_head(a.repo), window_open(a.builders)) else 1
     if a.cmd == "run":
         return run(a.repo, a.state, a.user, a.system, a.devenv_task, a.in_window, a.builders)
     if a.cmd == "prepare":

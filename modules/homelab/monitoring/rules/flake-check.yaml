@@ -13,6 +13,18 @@ groups:
           query: 'node:flake_check_gate_red:last7d{node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckred"
 
+      - alert: FlakeCheckHostDeferred
+        expr: node_gated:flake_check_host_deferred:last7d == 1
+        for: 3d
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "The scheduled gate has deferred {{ $labels.gated }}'s toplevel on {{ $labels.node }} for 3 days"
+          description: "The newest scheduled gate step for {{ $labels.gated }} on {{ $labels.node }} has said result=deferred for 3 days: it would build locally while msi's builder window was shut, and no run inside the window built it. Run systemctl list-timers nix-builder-window.timer and jq .green_deferred /var/lib/scheduled-gate/state.json there."
+          query: 'node_gated:flake_check_host_deferred:last7d{node="{{ $labels.node }}",gated="{{ $labels.gated }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckhostdeferred"
+
       - alert: FlakeCheckStuck
         expr: node_systemd_unit_state{job="node-exporter",name="flake-check.service",state="activating"} == 1
         for: 6h
