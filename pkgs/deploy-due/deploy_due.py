@@ -320,7 +320,7 @@ def healthy(a: argparse.Namespace) -> int:
     revf = a.state / f"{host}.rev"
     sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
     subprocess.run(["platform-record", "deploy", f"node={host}", "result=skipped", f"reason={reason}", "seconds=0",
-                    "rolled_back=0", "units_restarted=0", f"failed_units={len(bad)}", f"sha={sha}"], check=False)
+                    "rolled_back=0", "units_restarted=0", "failed_units=0", f"sha={sha}"], check=False)
     return 1
 
 
