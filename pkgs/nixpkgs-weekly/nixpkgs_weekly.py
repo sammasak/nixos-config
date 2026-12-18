@@ -17,7 +17,6 @@ import sys
 from pathlib import Path
 
 SHA = re.compile(r"[0-9a-f]{40}")
-PURE = ["--option", "allow-import-from-derivation", "false"]
 TOPLEVEL = "t: { drvPath = t.drvPath; outPath = t.outPath; }"
 
 
@@ -26,11 +25,11 @@ def nix(*argv: str) -> str:
 
 
 def toplevels(flake: str) -> list[dict[str, str]]:
-    hosts: list[str] = json.loads(nix("eval", "--json", *PURE, f"{flake}#nixosConfigurations",
+    hosts: list[str] = json.loads(nix("eval", "--json", f"{flake}#nixosConfigurations",
                                       "--apply", "builtins.attrNames"))
     out = []
     for host in hosts:
-        paths = json.loads(nix("eval", "--json", *PURE,
+        paths = json.loads(nix("eval", "--json",
                                f"{flake}#nixosConfigurations.{host}.config.system.build.toplevel",
                                "--apply", TOPLEVEL))
         out.append({"host": host, "drvPath": paths["drvPath"], "outPath": paths["outPath"]})
@@ -74,7 +73,7 @@ def build(sha: str, state: Path, flake_base: str) -> int:
     run.mkdir(parents=True, exist_ok=True)
     for h in hosts:
         nix("build", "--out-link", str(run / h["host"]), h["drvPath"] + "^*")
-    checks = subprocess.run(["nix", "flake", "check", *PURE, "--keep-going", "--print-build-logs", flake], check=False)
+    checks = subprocess.run(["nix", "flake", "check", "--keep-going", "--print-build-logs", flake], check=False)
     if checks.returncode != 0:
         print(f"nixpkgs-weekly: the flake checks at {sha} failed, no manifest; the roots stay", file=sys.stderr)
         return 1
