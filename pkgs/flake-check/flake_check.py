@@ -4,16 +4,20 @@
 flake-check due --repo URL --state DIR
     exit 0 when origin/main has moved past the last finished run, or that run was red and not yet retried; 1 skips
     (ExecCondition), and says why on stderr when git ls-remote failed.
-flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...]
+flake-check run --repo URL --state DIR --user NAME [--system S] [--devenv-task TASK...] [--in-window HOST...
+                   --builders FILE]
     one `systemd-run --wait --collect` unit at a time, each in heavy.slice under MemoryMax=7G and no swap, as NAME:
     check-prepare (the worktree at main), check-<name> per flake check, check-toplevel-<host> per host (built when it
     is of S, else evaluated), check-devenv-<task> per devenv task; a check with an output reading `same-toplevel HOST
     PATH` fails step same-toplevel unless check-toplevel-HOST printed PATH (one toplevel per unit, not two in one
-    evaluation); then the gate-step and gate records (mode=scheduled)
+    evaluation); an --in-window host (one only its builder should build) whose builder window is shut (no FILE,
+    the machines file nix's builders setting names) is built only when nothing would build here (`nix build --dry-run`):
+    else its unit exits 3, recorded result=deferred, not red, and in state.json's green_deferred and the gate record's
+    deferred count (a same-toplevel claim on it is deferred too); then the gate-step and gate records (mode=scheduled)
     and STATE/state.json in pkgs/daily-deploy's schema, both written as NAME when run as root. A red gate exits 0:
     state.json and the records carry it, so the service fails only when the host could not run the gate.
-flake-check host --tree DIR --host NAME --system S
-    one host, inside its unit."""
+flake-check host --tree DIR --host NAME --system S [--builders FILE]
+    one host, inside its unit; with --builders, deferred (exit 3) when FILE is absent and its toplevel would build."""
 
 from __future__ import annotations
 
@@ -38,6 +42,8 @@ UNIT_PROPERTIES = (
 )
 UNIT_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
 SAME_TOPLEVEL = re.compile(r"same-toplevel (\S+) (/nix/store/\S+)\n?")
+BUILDS = re.compile(r"derivations? will be built")
+DEFERRED = 3
 
 
 @dataclass
@@ -124,7 +130,8 @@ def record(owner: pwd.struct_passwd | None, kind: str, **fields: str) -> None:
     subprocess.run([*as_owner, "platform-record", kind, *(f"{k}={v}" for k, v in fields.items())], check=False)
 
 
-def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[str]) -> int:
+def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[str], in_window: list[str],
+        builders: str | None) -> int:
     state_file, tree = state_dir / "state.json", state_dir / "tree"
     owner = pwd.getpwnam(user) if os.geteuid() == 0 else None
     head = main_head(repo)
@@ -152,28 +159,35 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
                        ["nix", "build", "--no-link", "--print-out-paths", f".#checks.{system}.{c}"])
                   for c in checks or []]
         units += [Unit(unit_name("toplevel-", h), "flake-check-host", h,
-                       [str(me), "host", "--tree", str(tree), "--host", h, "--system", system]) for h in hosts or []]
+                       [str(me), "host", "--tree", str(tree), "--host", h, "--system", system,
+                        *(["--builders", builders] if builders and h in in_window else [])]) for h in hosts or []]
         units += [Unit(unit_name("devenv-", t.removeprefix("nixos:")), t, "",
                        ["devenv", "tasks", "run", t]) for t in tasks]
     printed: dict[tuple[str, str], list[str]] = {}
+    deferred: list[str] = []
     for unit in units:
         t = time.monotonic()
         out = systemd_run(unit, user, tree, capture=True)
         print(out.stdout, end="", flush=True)
         ok = out.returncode == 0
+        later = out.returncode == DEFERRED and unit.step == "flake-check-host"
         printed[unit.step, unit.check] = out.stdout.split() if ok else []
         record(owner, "gate-step", gate="nixos-qa", step=unit.step, check=unit.check,
-               seconds=str(round(time.monotonic() - t)), result="pass" if ok else "fail", head=head)
-        if not ok:
+               seconds=str(round(time.monotonic() - t)), result="pass" if ok else "deferred" if later else "fail",
+               head=head)
+        if later:
+            deferred.append(unit.check)
+        elif not ok:
             failed.append((unit.step, unit.check))
     for (step, check), paths in printed.items():
         claims = [SAME_TOPLEVEL.fullmatch(pathlib.Path(p).read_text(errors="replace")[:4096]) for p in paths
                   if step == "nixos-flake-check" and pathlib.Path(p).is_file()]
         for claim in filter(None, claims):
             same = claim[2] in printed.get(("flake-check-host", claim[1]), [])
+            later = not same and claim[1] in deferred
             record(owner, "gate-step", gate="nixos-qa", step="same-toplevel", check=check, seconds="0",
-                   result="pass" if same else "fail", head=head)
-            if not same:
+                   result="pass" if same else "deferred" if later else "fail", head=head)
+            if not same and not later:
                 failed.append(("same-toplevel", check))
     st.head, st.finished, st.seconds = head, time.time(), round(time.monotonic() - start)
     st.behind_since, st.retried = 0.0, retry
@@ -182,12 +196,13 @@ def run(repo: str, state_dir: pathlib.Path, user: str, system: str, tasks: list[
         st.failed = ["\t".join(u) for u in failed]
     else:
         st.result, st.step, st.check, st.failed = "pass", "", "", []
-        st.green, st.green_at, st.green_deferred = head, st.finished - st.seconds, []
+        st.green, st.green_at, st.green_deferred = head, st.finished - st.seconds, deferred
     save(state_file, st, owner)
     record(owner, "gate", gate="nixos-qa", seconds=str(st.seconds), result=st.result, sha=head[:12], mode="scheduled",
-           deferred="0", head=head, checkout="clean")
+           deferred=str(len(deferred)), head=head, checkout="clean")
     say(f"{st.result} on {head[:12]} in {st.seconds:g} s, {len(units)} unit(s)"
-        + (f", failed: {', '.join(s + (f' ({c})' if c else '') for s, c in failed)}" if failed else ""))
+        + (f", failed: {', '.join(s + (f' ({c})' if c else '') for s, c in failed)}" if failed else "")
+        + (f", deferred to the builder window: {', '.join(deferred)}" if deferred else ""))
     return 0
 
 
@@ -207,7 +222,7 @@ def prepare(repo: str, state_dir: pathlib.Path, head: str) -> int:
     return 0
 
 
-def host(tree: pathlib.Path, name: str, system: str) -> int:
+def host(tree: pathlib.Path, name: str, system: str, builders: str | None) -> int:
     attr = f"{tree}#nixosConfigurations.{name}"
     of = subprocess.run(["nix", "eval", "--raw", f"{attr}.pkgs.stdenv.hostPlatform.system"], check=False,
                         capture_output=True, text=True)
@@ -215,6 +230,15 @@ def host(tree: pathlib.Path, name: str, system: str) -> int:
         print(of.stderr, file=sys.stderr)
         return 1
     toplevel = f"{attr}.config.system.build.toplevel"
+    if of.stdout.strip() == system and builders and not pathlib.Path(builders).exists():
+        dry = subprocess.run(["nix", "build", "--dry-run", "--no-link", toplevel], check=False, capture_output=True,
+                             text=True)
+        if dry.returncode != 0:
+            print(dry.stderr, file=sys.stderr)
+            return 1
+        if BUILDS.search(dry.stderr):
+            say(f"{name} would build here and its builder window is shut ({builders} absent): deferred")
+            return DEFERRED
     argv = (["nix", "build", "--no-link", "--print-out-paths", toplevel] if of.stdout.strip() == system
             else ["nix", "eval", "--raw", f"{toplevel}.outPath"])
     return subprocess.run(argv, check=False).returncode
@@ -231,20 +255,23 @@ def main(argv: list[str]) -> int:
             s.add_argument("--user", required=True)
             s.add_argument("--system", default="x86_64-linux")
             s.add_argument("--devenv-task", action="append", default=[])
+            s.add_argument("--in-window", action="append", default=[])
+            s.add_argument("--builders")
         if cmd == "prepare":
             s.add_argument("--head", required=True)
     h = sub.add_parser("host")
     h.add_argument("--tree", type=pathlib.Path, required=True)
     h.add_argument("--host", required=True)
     h.add_argument("--system", required=True)
+    h.add_argument("--builders")
     a = p.parse_args(argv)
     if a.cmd == "due":
         return 0 if due(load(a.state / "state.json"), main_head(a.repo)) else 1
     if a.cmd == "run":
-        return run(a.repo, a.state, a.user, a.system, a.devenv_task)
+        return run(a.repo, a.state, a.user, a.system, a.devenv_task, a.in_window, a.builders)
     if a.cmd == "prepare":
         return prepare(a.repo, a.state, a.head)
-    return host(a.tree, a.host, a.system)
+    return host(a.tree, a.host, a.system, a.builders)
 
 
 if __name__ == "__main__":
