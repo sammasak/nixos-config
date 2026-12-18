@@ -330,7 +330,7 @@ in
             cap = bytes d.MemoryMax;
             ucap = bytes user.MemoryMax;
             deploys = lib.filterAttrs (
-              n: _: lib.hasPrefix "deploy-" n && !lib.hasSuffix "-failed" n
+              n: _: lib.hasPrefix "deploy-" n && hosts ? ${lib.removePrefix "deploy-" n}
             ) c.systemd.services;
             overRam = failing (
               extend "lenovo" [ ({ lib, ... }: { sam.memory.floors."adguardhome.service" = lib.mkForce "1G"; }) ]
