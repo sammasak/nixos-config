@@ -1,7 +1,8 @@
 """pkgs/nixpkgs-weekly on a fake nix: a sha that is not 40 hex runs nothing; every evaluation is of github:<repo>/<sha>
-with import-from-derivation off; a toplevel that does not build leaves no manifest; a built sha gets a manifest of
+with import-from-derivation as nix's default allows (stylix's base16 needs it, as in deploy-rs and the gate), never
+turned off; a toplevel that does not build leaves no manifest; a built sha gets a manifest of
 each host's drvPath and outPath and the checks' result, one out-link per host, and drops the other shas' roots; a
-rerun on a sha with a manifest calls no nix; red flake checks (also with import-from-derivation off) write no manifest,
+rerun on a sha with a manifest calls no nix; red flake checks (IFD allowed there too) write no manifest,
 so a rerun checks again; window runs inside OnCalendar WAKE to OFF only, by systemd-analyze, and refuses an unparsable
 answer; pull evaluates the same way, copies exactly those outPaths from the cache, roots and records them, and a copy
 that fails leaves no manifest.
@@ -88,8 +89,8 @@ def main():
                        "outPath": "/nix/store/o-msi-ms7758"}]},
               f"a built sha: a manifest of every host's drvPath and outPath and the checks' result ({rc}, {err!r})")
         check(len(evals) == 3 and all(f"github:o/r/{SHA}#" in " ".join(c) for c in evals)
-              and all("allow-import-from-derivation false" in " ".join(c) for c in evals),
-              f"every evaluation is of the immutable github:<repo>/<sha>, with import-from-derivation off ({evals})")
+              and not any("allow-import-from-derivation" in " ".join(c) for c in evals),
+              f"every evaluation is of the immutable github:<repo>/<sha>, IFD left allowed ({evals})")
         builds = [c for c in calls if c[0] == "build" and "--out-link" not in c]
         check(len(builds) == 1 and builds[0][-2:] == ["/nix/store/d-black-pi.drv^*", "/nix/store/d-msi-ms7758.drv^*"],
               f"every toplevel in one nix build, started together ({builds})")
@@ -97,9 +98,8 @@ def main():
               "one out-link per host's toplevel: the week's GC roots")
         check(not (state / OLD).exists() and (state / "notes").exists(),
               "the other shas' roots are dropped, nothing else in the state directory")
-        check(["flake", "check", "--option", "allow-import-from-derivation", "false", "--keep-going",
-               "--print-build-logs", f"github:o/r/{SHA}"] in calls,
-              "the flake checks run at the same sha, with import-from-derivation off")
+        check(["flake", "check", "--keep-going", "--print-build-logs", f"github:o/r/{SHA}"] in calls,
+              "the flake checks run at the same sha, IFD left allowed")
 
         rc, err, calls = run(SHA, FAKE_BUILD_RC="1")
         check(rc == 0 and calls == [], f"a rerun on a sha with a manifest calls no nix and repeats its pass ({rc}, {calls})")
@@ -136,9 +136,9 @@ def main():
         pulled = json.loads((state / OLD / "manifest.json").read_text())
         check(rc == 0 and ["copy", "--from", "http://192.0.2.1:5000", "/nix/store/o-black-pi",
                            "/nix/store/o-msi-ms7758"] in calls
-              and all("allow-import-from-derivation false" in " ".join(c) for c in calls if c[0] == "eval")
+              and not any("allow-import-from-derivation" in " ".join(c) for c in calls)
               and not any(c[0] == "build" and "--out-link" not in c for c in calls),
-              f"pull evaluates here with import-from-derivation off and copies exactly those outPaths, builds nothing "
+              f"pull evaluates here, IFD allowed, and copies exactly those outPaths, builds nothing "
               f"({rc}, {calls})")
         check(pulled["from"] == "http://192.0.2.1:5000" and [h["outPath"] for h in pulled["hosts"]]
               == ["/nix/store/o-black-pi", "/nix/store/o-msi-ms7758"]
