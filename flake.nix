@@ -36,7 +36,7 @@
     nix-audit.url = "git+ssh://git@github.com/sammasak/nix-audit?rev=38789c530998164335637c6b6982b5ddc9e0fda1";
     nix-audit.flake = false;
 
-    llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=b9b1b5d89580c6b29b087aae1ccf40f35c75ed03";
+    llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=21e0d6bcc49f3651a13484912a7338a830dda608";
     llm-gateway.flake = false;
 
     herman.url = "git+ssh://git@github.com/sammasak/herman?rev=02c6afce621f9d1b6615b45fc03c69ee4a176a3e";
