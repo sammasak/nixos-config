@@ -73,7 +73,7 @@ in
             ''
               ${lib.getExe' pkgs.grafana-loki "loki"} -verify-config -config.file="$configPath"
               mkdir work
-              python3 -I ${../scripts/test-loki-ruler.py} ${lib.getExe' pkgs.grafana-loki "loki"} ${lib.getExe pkgs.prometheus} "$configPath" "$PWD/work"
+              python3 -I ${../scripts/test-loki-ruler.py} ${lib.getExe' pkgs.grafana-loki "loki"} ${lib.getExe pkgs.prometheus} "$configPath" "$PWD/work" ${../scripts/fixtures/gate-step-deferred.jsonl}
               touch $out
             '';
       };

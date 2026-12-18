@@ -1,8 +1,9 @@
 """Loki's ruler as black-pi renders it (homelab.loki.ruler), on loopback: synthetic compaction events and systemd OOM
 lines pushed to Loki must reach a real Prometheus by remote write as the per-host, per-worker recording, and a stub
-Alertmanager as UnitOOMKilled, with no other label, whose query annotation runs on that Loki. The rules are evaluated
-as Loki parses them, not imitated.
-Usage: test-loki-ruler.py LOKI PROMETHEUS CONFIG_JSON WORKDIR"""
+Alertmanager as UnitOOMKilled, with no other label, whose query annotation runs on that Loki; the gate-step records
+platform-record wrote to a journal (GATE_STEPS, captured with journalctl -o json) must record each gated host's
+newest flake-check-host result as deferred 1 or 0. The rules are evaluated as Loki parses them, not imitated.
+Usage: test-loki-ruler.py LOKI PROMETHEUS CONFIG_JSON WORKDIR GATE_STEPS"""
 import http.server
 import json
 import pathlib
@@ -14,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-loki_bin, prom_bin, config, work = sys.argv[1:5]
+loki_bin, prom_bin, config, work, gate_steps = sys.argv[1:6]
 root = pathlib.Path(work)
 LOKI, PROM, AM = 13100, 19090, 19093
 
@@ -85,6 +86,11 @@ try:
         return {'stream': {'job': 'host-journal', 'host': 'msi-ms7758', 'unit': unit},
                 'values': [[str(now - 1000 * (len(lines) - i)), line] for i, line in enumerate(lines)]}
 
+    def platform(host, entries):
+        now = time.time_ns()
+        return [{'stream': {'job': 'platform', 'host': host, 'kind': e['SYSLOG_IDENTIFIER'].removeprefix('platform-')},
+                 'values': [[str(now - 1000 * (len(entries) - i)), e['MESSAGE']]]} for i, e in enumerate(entries)]
+
     oom = 'A process of this unit has been killed by the OOM killer.'
     push([
         compactions('acer-swift', [
@@ -102,6 +108,7 @@ try:
         journal('quoting.service', [f'quoted.service: {oom}']),
         # what UnitOOMKilled's query annotation names besides init.scope: the unit's own stream
         journal('nav-metrics.service', ['fatal error: runtime: out of memory']),
+        *platform('acer-swift', [json.loads(line) for line in open(gate_steps)]),
     ])
     # a second batch a minute boundary later: counted once, in its own window
     time.sleep(75)
@@ -111,6 +118,14 @@ try:
     want_recorded = {(('host', 'acer-swift'), ('worker', 'herman')): '3', (('host', 'acer-swift'), ('worker', 'a1')): '1',
                      (('host', 'acer-swift'),): '1', (('host', 'lenovo-21cb001pmx'), ('worker', 'w2')): '1'}
     want_alerts = {'nav-metrics.service', 'transient', 'session'}
+    deferred_query = urllib.parse.urlencode({'query': 'node_gated:flake_check_host_deferred:last7d'})
+    want_deferred = {(('gated', 'asus-b460m'), ('node', 'acer-swift')): '1',
+                     (('gated', 'black-pi'), ('node', 'acer-swift')): '1',
+                     (('gated', 'msi-ms7758'), ('node', 'acer-swift')): '0'}
+
+    def deferred():
+        result = json.loads(get(f'http://127.0.0.1:{PROM}/api/v1/query?{deferred_query}'))['data']['result']
+        return {tuple(sorted((k, v) for k, v in s['metric'].items() if k != '__name__')): s['value'][1] for s in result}
 
     def read():
         result = json.loads(get(f'http://127.0.0.1:{PROM}/api/v1/query?{query}'))['data']['result']
@@ -124,10 +139,11 @@ try:
 
     recorded, fired = read()
     deadline = time.time() + 300
-    while time.time() < deadline and (recorded != want_recorded or fired != want_alerts):
+    while time.time() < deadline and (recorded != want_recorded or fired != want_alerts or deferred() != want_deferred):
         time.sleep(10)
         recorded, fired = read()
     assert recorded == want_recorded, f'recorded {recorded}, want {want_recorded}'
+    assert deferred() == want_deferred, f'deferred {deferred()}, want {want_deferred}'
     assert fired == want_alerts, f'fired {fired}, want {want_alerts}'
     # past every window that could still hold the lines: an overlapping or repeated count shows here
     time.sleep(150)
@@ -145,7 +161,7 @@ try:
         assert any(oom in l for l in streams.get('init.scope', [])), f'the query annotation {q!r} finds no OOM line ({streams})'
         assert unit in ('transient', 'session') or unit in streams, f"the query annotation {q!r} misses {unit}'s stream ({streams})"
     print('PASS: the ruler remote-writes auto compactions once per host and worker, and sends UnitOOMKilled per unit, '
-          'whose query annotation runs', flush=True)
+          'whose query annotation runs; the captured gate-step records give each gated host deferred 1 or 0', flush=True)
 except BaseException:
     sys.stderr.write((root / 'loki.log').read_text()[-4000:])
     raise

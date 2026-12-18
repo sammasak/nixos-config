@@ -9,7 +9,7 @@ result=deferred, green_deferred, deferred=1) and never built here, its same-topl
 window open, or for a host only evaluated, no dry run; a failed dry run fails the host. A green head with a host
 deferred is due again once the window opens (due --builders), and that run gates only the deferred hosts, clearing
 green_deferred, or turning the head red when one fails.
-Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE"""
+Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE GATE_STEPS"""
 
 import json
 import os
@@ -115,6 +115,7 @@ def records(log, kind):
 
 def main():
     flake_check, module = sys.argv[1], pathlib.Path(sys.argv[2]).read_text()
+    captured = [json.loads(line)["MESSAGE"].split() for line in pathlib.Path(sys.argv[3]).read_text().splitlines()]
     with tempfile.TemporaryDirectory() as t:
         state = pathlib.Path(t, "state")
         state.mkdir()
@@ -232,6 +233,12 @@ def main():
         st = json.loads(sf.read_text())
         check(same == ["deferred"] and st["result"] == "pass",
               f"a same-toplevel claim on a deferred host is deferred, not red ({same}, {st['result']})")
+        pc = next(e[2:] for e in log if e[:2] == ["platform-record", "gate-step"] and "check=pc" in e
+                  and "step=flake-check-host" in e)
+        want = next(c for c in captured if "result=deferred" in c)
+        check([a.split("=", 1)[0] for a in pc] == [a.split("=", 1)[0] for a in want] and "result=deferred" in pc,
+              f"a deferred host's gate-step record has the fields, in order, of the one platform-record wrote to a "
+              f"journal (scripts/fixtures/gate-step-deferred.jsonl, the Loki ruler test's input) ({pc}, {want})")
         deferred_green = {"head": HEAD, "result": "pass", "green": HEAD, "green_at": 7.0, "green_deferred": ["pc"]}
         check(due(deferred_green) == 1, "due: a green head with a deferred host and no --builders skips")
         sf.write_text(json.dumps(deferred_green))

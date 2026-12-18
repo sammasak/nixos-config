@@ -42,6 +42,16 @@ in
               lib.hasInfix " build %i --state /var/lib/nixpkgs-weekly "
                 msi.systemd.services."nixpkgs-weekly@".serviceConfig.ExecStart
           );
+          assert expect
+            "the build and pull evaluate with import-from-derivation allowed (stylix's base16, as deploy-rs and the gate): no option in the script, the units or msi's and acer's nix.conf turns it off"
+            (
+              !lib.hasInfix "import-from-derivation" (builtins.readFile ../pkgs/nixpkgs-weekly/nixpkgs_weekly.py)
+              && !lib.any (lib.hasInfix "import-from-derivation") (
+                rendered msi "nixpkgs-weekly@.service" ++ rendered acer "nixpkgs-weekly-pull@.service"
+              )
+              && (msi.nix.settings.allow-import-from-derivation or true) != false
+              && (acer.nix.settings.allow-import-from-derivation or true) != false
+            );
           assert expect "acer's pull unit renders capped in heavy.slice, with no window condition of its own"
             (
               has (rendered acer "nixpkgs-weekly-pull@.service") [
@@ -62,7 +72,7 @@ in
             cp ${../scripts/gate_probe.py} gate_probe.py
             PYTHONPATH=$PWD python3 ${../scripts/test-nixpkgs-weekly.py} ${
               lib.getExe (pkgs.callPackage ../pkgs/nixpkgs-weekly/package.nix { })
-            } > $out
+            } ${../scripts/fixtures/nixpkgs-weekly-toplevel/eval.json} > $out
             cat $out
           '';
       };
