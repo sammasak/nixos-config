@@ -513,6 +513,7 @@ in
                 pkgs.ripgrep
               ];
               inherit promConfig;
+              textfileStoreDirs = lib.filter (lib.hasPrefix "--collector.textfile.directory=${builtins.storeDir}/") node.extraFlags;
               amConfig = builtins.toJSON pi.services.prometheus.alertmanager.configuration;
               spec = builtins.toJSON {
                 inherit dashboards hosts builtin;
