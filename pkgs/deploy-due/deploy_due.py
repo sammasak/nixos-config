@@ -36,7 +36,8 @@ deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--
     exit 1 without a rev there. First, through PREFIX, the heavy builds to STATE/HOST.heavy: the derivations of HOST's
     toplevel at SHA, from one evaluation here, that are not preferLocalBuild and whose requested outputs neither the
     building store has (path-info) nor one of its substituters with a signature by a key it trusts (the narinfo's Sig
-    key names), walked from the toplevel down only through derivations that build; "unknown" when a query fails. The
+    key names, asked as User-Agent deploy-due: Cloudflare answers Python-urllib's default with 403, error code 1010),
+    walked from the toplevel down only through derivations that build; "unknown" when a query fails. The
     building store is TARGET's (ssh-ng://deploy@TARGET) with HOST's substituters and keys, or with --build-on local
     (deploy-rs without remoteBuild) this host's, with its own (nix config show). `nix build --dry-run --store
     ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
@@ -202,7 +203,7 @@ def present(prefix: list[str], store: list[str], paths: list[str]) -> set[str]:
 def in_cache(cache: str, keys: set[str], path: str) -> bool:
     url = f"{cache.rstrip('/')}/{path.removeprefix(STORE).split('-', 1)[0]}.narinfo"
     try:
-        with urllib.request.urlopen(url, timeout=20) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "deploy-due"}), timeout=20) as r:
             info = r.read().decode()
     except urllib.error.HTTPError as e:
         if e.code == 404:

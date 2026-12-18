@@ -12,7 +12,8 @@ with failed_units=0, since a skip deploys nothing.
 narinfos from a local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose requested outputs the
 target or a cache has, signed by a trusted key, are not counted, nor is anything below a cached derivation; an output
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
-its own substituters and keys, never the target's; a failing cache makes the count unknown;
+its own substituters and keys, never the target's; a failing cache makes the count unknown; every cache answers
+Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Cloudflare error code 1010, 18 Dec);
 --refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
 --idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
@@ -148,8 +149,19 @@ GRAPH = {
 CACHED = {"c1": {"0c": "c1-1"}, "c2": {"0d": "c2-1"}, "evil": {"0a": "evil-1", "0g": "evil-1"}}
 
 
+CLOUDFLARE_1010 = (403, {"Content-Type": "text/plain; charset=UTF-8", "Server": "cloudflare"}, b"error code: 1010\n")
+
+
 class Cache(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.headers.get("User-Agent", "").startswith("Python-urllib/"):
+            code, headers, body = CLOUDFLARE_1010
+            self.send_response(code)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+            return
         cache, name = self.path.strip("/").split("/")
         key = CACHED.get(cache, {}).get(name.removesuffix(".narinfo"))
         self.send_response(500 if cache == "broken" else 200 if key else 404)
