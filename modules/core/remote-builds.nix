@@ -103,14 +103,17 @@ in
             Type = "oneshot";
             RemainAfterExit = true;
             RuntimeDirectory = baseNameOf (dirOf machines);
-            ExecCondition = pkgs.writeShellScript "nix-builder-window-open" ''
-              next() {
-                ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$1" |
-                  ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
-              }
-              base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
-              [[ $(next ${lib.escapeShellArg window.off}) < $(next ${lib.escapeShellArg window.wake}) ]]
-            '';
+            ExecCondition = [
+              (pkgs.writeShellScript "nix-builder-window-open" ''
+                next() {
+                  ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$1" |
+                    ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
+                }
+                base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
+                [[ $(next ${lib.escapeShellArg window.off}) < $(next ${lib.escapeShellArg window.wake}) ]]
+              '')
+              "${pkgs.netcat-openbsd}/bin/nc -z -w 3 ${address} 22"
+            ];
             ExecStart = "${pkgs.coreutils}/bin/ln -s /etc/nix/machines ${machines}";
           };
         };
