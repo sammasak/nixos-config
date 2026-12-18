@@ -1,0 +1,27 @@
+{
+ "nix": "nix (Nix) 2.35.6",
+ "flake": "scripts/fixtures/nixpkgs-weekly-toplevel/flake.nix",
+ "hosts": "[\"black-pi\",\"msi-ms7758\"]\n",
+ "captures": [
+  {
+   "host": "black-pi",
+   "apply": "t: { drvPath = t.drvPath; outPath = t.outPath; }",
+   "stdout": "\"/nix/store/69r9q0lg0wxsjminrmimrfs29w2i7ypv-nixos-system-black-pi\"\n"
+  },
+  {
+   "host": "black-pi",
+   "apply": "t: { drv = t.drvPath; out = t.outPath; }",
+   "stdout": "{\"drv\":\"/nix/store/xqc09nidlylv74dn7q7xpzqndbc13ns0-nixos-system-black-pi.drv\",\"out\":\"/nix/store/69r9q0lg0wxsjminrmimrfs29w2i7ypv-nixos-system-black-pi\"}\n"
+  },
+  {
+   "host": "msi-ms7758",
+   "apply": "t: { drvPath = t.drvPath; outPath = t.outPath; }",
+   "stdout": "\"/nix/store/7n90j723pj4an7mc9s7aljgrd648gypv-nixos-system-msi-ms7758\"\n"
+  },
+  {
+   "host": "msi-ms7758",
+   "apply": "t: { drv = t.drvPath; out = t.outPath; }",
+   "stdout": "{\"drv\":\"/nix/store/zclnnv74zpr6sdr5xwjbq0x1vdr5a5dz-nixos-system-msi-ms7758.drv\",\"out\":\"/nix/store/7n90j723pj4an7mc9s7aljgrd648gypv-nixos-system-msi-ms7758\"}\n"
+  }
+ ]
+}

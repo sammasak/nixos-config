@@ -6,7 +6,11 @@ rerun on a sha with a manifest calls no nix; red flake checks (IFD allowed there
 so a rerun checks again; window runs inside OnCalendar WAKE to OFF only, by systemd-analyze, and refuses an unparsable
 answer; pull evaluates the same way, copies exactly those outPaths from the cache, roots and records them, and a copy
 that fails leaves no manifest.
-Run: python3 scripts/test-nixpkgs-weekly.py NIXPKGS_WEEKLY"""
+The fake nix answers a toplevel's evaluation only from real `nix eval --json --apply` output of the same expression
+(scripts/fixtures/nixpkgs-weekly-toplevel/eval.json, captured with Nix 2.35.6 on acer from the flake.nix beside it),
+and fails on any --apply it has no capture of: Nix serializes an attrset with an outPath attribute as that string, which
+a hand-written fake returning an object hid.
+Run: python3 scripts/test-nixpkgs-weekly.py NIXPKGS_WEEKLY scripts/fixtures/nixpkgs-weekly-toplevel/eval.json"""
 
 import json
 import os
@@ -24,11 +28,18 @@ with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps(args) + "\n")
 if args[0] == "eval":
     target = [a for a in args if "#" in a][0]
+    real = json.load(open(os.environ["FAKE_EVALS"]))
     if target.endswith("#nixosConfigurations"):
-        print(json.dumps(["black-pi", "msi-ms7758"]))
+        sys.stdout.write(real["hosts"])
     else:
         host = target.split("#nixosConfigurations.")[1].split(".")[0]
-        print(json.dumps({"drvPath": f"/nix/store/d-{host}.drv", "outPath": f"/nix/store/o-{host}"}))
+        apply = args[args.index("--apply") + 1]
+        got = [c["stdout"] for c in real["captures"] if c["host"] == host and c["apply"] == apply]
+        if not got:
+            print(f"no real nix eval capture of --apply {apply!r}: capture it (scripts/fixtures/nixpkgs-weekly-toplevel)",
+                  file=sys.stderr)
+            sys.exit(1)
+        sys.stdout.write(got[0])
 elif args[0] == "build" and "--out-link" in args:
     link = args[args.index("--out-link") + 1]
     if os.path.islink(link):
@@ -49,7 +60,16 @@ print(f"  Original form: {spec}\nNormalized form: {spec}:00\n    Next elapse: Th
 
 
 def main():
-    exe = sys.argv[1]
+    exe, evals = sys.argv[1], sys.argv[2]
+    real = json.load(open(evals))
+    parsed = [(c["host"], json.loads(c["stdout"])) for c in real["captures"]]
+    paths = {h: (v["drv"], v["out"]) for h, v in parsed if isinstance(v, dict)}
+    check(sorted(paths) == ["black-pi", "msi-ms7758"] and all(d.endswith(".drv") and not o.endswith(".drv")
+                                                             for d, o in paths.values()),
+          f"the real capture ({real['nix']}) gives each host's drv and out ({paths})")
+    check(any(isinstance(v, str) for _, v in parsed) and real["captures"][0]["apply"].count("outPath =") == 1,
+          "the trap, as real nix answers it: an attrset with an outPath attribute is serialized as that string, so its "
+          "drvPath is lost (msi, 17 Dec: string indices must be integers)")
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
         bins = t / "bin"
@@ -63,7 +83,7 @@ def main():
         (state / OLD).mkdir()
         (state / OLD / "msi-ms7758").symlink_to("/nix/store/o-old")
         (state / "notes").write_text("kept")
-        env = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_LOG": str(log)}
+        env = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_LOG": str(log), "FAKE_EVALS": evals}
 
         def run(sha, *cmd, **extra):
             log.write_text("")
@@ -84,15 +104,13 @@ def main():
         evals = [c for c in calls if c[0] == "eval"]
         check(rc == 0 and manifest == {
             "sha": SHA, "flake": f"github:o/r/{SHA}", "checks": "pass",
-            "hosts": [{"host": "black-pi", "drvPath": "/nix/store/d-black-pi.drv", "outPath": "/nix/store/o-black-pi"},
-                      {"host": "msi-ms7758", "drvPath": "/nix/store/d-msi-ms7758.drv",
-                       "outPath": "/nix/store/o-msi-ms7758"}]},
+            "hosts": [{"host": h, "drvPath": paths[h][0], "outPath": paths[h][1]} for h in ("black-pi", "msi-ms7758")]},
               f"a built sha: a manifest of every host's drvPath and outPath and the checks' result ({rc}, {err!r})")
         check(len(evals) == 3 and all(f"github:o/r/{SHA}#" in " ".join(c) for c in evals)
               and not any("allow-import-from-derivation" in " ".join(c) for c in evals),
               f"every evaluation is of the immutable github:<repo>/<sha>, IFD left allowed ({evals})")
         builds = [c for c in calls if c[0] == "build" and "--out-link" not in c]
-        check(len(builds) == 1 and builds[0][-2:] == ["/nix/store/d-black-pi.drv^*", "/nix/store/d-msi-ms7758.drv^*"],
+        check(len(builds) == 1 and builds[0][-2:] == [paths["black-pi"][0] + "^*", paths["msi-ms7758"][0] + "^*"],
               f"every toplevel in one nix build, started together ({builds})")
         check(all(os.readlink(state / SHA / h) == f"/nix/store/o-{h}" for h in ("black-pi", "msi-ms7758")),
               "one out-link per host's toplevel: the week's GC roots")
@@ -134,14 +152,14 @@ def main():
               f"a copy that fails (the cache lacks a path this evaluation names): exit 1, no manifest ({rc}, {err!r})")
         rc, err, calls = run(OLD, *cache)
         pulled = json.loads((state / OLD / "manifest.json").read_text())
-        check(rc == 0 and ["copy", "--from", "http://192.0.2.1:5000", "/nix/store/o-black-pi",
-                           "/nix/store/o-msi-ms7758"] in calls
+        check(rc == 0 and ["copy", "--from", "http://192.0.2.1:5000", paths["black-pi"][1],
+                           paths["msi-ms7758"][1]] in calls
               and not any("allow-import-from-derivation" in " ".join(c) for c in calls)
               and not any(c[0] == "build" and "--out-link" not in c for c in calls),
               f"pull evaluates here, IFD allowed, and copies exactly those outPaths, builds nothing "
               f"({rc}, {calls})")
         check(pulled["from"] == "http://192.0.2.1:5000" and [h["outPath"] for h in pulled["hosts"]]
-              == ["/nix/store/o-black-pi", "/nix/store/o-msi-ms7758"]
+              == [paths["black-pi"][1], paths["msi-ms7758"][1]]
               and all(os.readlink(state / OLD / h) == f"/nix/store/o-{h}" for h in ("black-pi", "msi-ms7758"))
               and not (state / SHA).exists(),
               "pull records the cache and the paths, roots each, drops the other shas' roots")
