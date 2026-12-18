@@ -17,6 +17,11 @@ let
   first = hour wake + 1;
   last = hour off - (if lib.elemAt off 2 == "00" then 1 else 0);
   hourly = "${lib.head wake} ${lib.fixedWidthNumber 2 first}..${lib.fixedWidthNumber 2 last}:00";
+  opens =
+    let
+      at = hour wake * 60 + lib.toInt (lib.removePrefix "0" (lib.elemAt wake 2)) + 10;
+    in
+    "${lib.head wake} ${lib.fixedWidthNumber 2 (at / 60)}:${lib.fixedWidthNumber 2 (lib.mod at 60)}";
   clients = lib.attrNames (
     lib.filterAttrs (n: h: n != builder && !h.sleeps && h.storeCacheKey != null) hosts
   );
@@ -128,7 +133,7 @@ in
           wantedBy = [ "timers.target" ];
           timerConfig = {
             OnCalendar = [
-              window.wake
+              opens
               hourly
             ];
             Persistent = false;

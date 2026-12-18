@@ -45,6 +45,23 @@ in
         else
           reach host;
       nc = "${pkgs.netcat-openbsd}/bin/nc";
+      wakes =
+        let
+          lenovo = config.flake.nixosConfigurations.lenovo.config;
+          inherit (lenovo.sam.fleet) hosts builder;
+        in
+        map (t: lenovo.systemd.timers.${t}.timerConfig.OnCalendar) (
+          lib.filter (
+            t:
+            lib.hasSuffix "-wake" t
+            && lib.hasInfix hosts.${builder}.power.mac (
+              lenovo.systemd.services.${t}.serviceConfig.ExecStart or ""
+            )
+          ) (lib.attrNames lenovo.systemd.timers)
+        );
+      elapse = "${pkgs.systemd}/bin/systemd-analyze calendar --base-time='2026-12-14 00:00:00'";
+      firstOpen =
+        host: lib.head (lib.toList (nixos host).timers.nix-builder-window.timerConfig.OnCalendar);
       unit =
         host:
         pkgs.writeText "nix-builder-window-${host}.service"
@@ -76,6 +93,10 @@ in
           grep -qxF 'ExecCondition=${condition host}' ${unit host} || fail "${host}: the unit runs no ExecCondition on a start"
           ${lib.boolToString (lib.hasSuffix " ${builder host} 22" (reach host))} || fail "${host}: the second ExecCondition does not probe the builder's ssh port"
           [ "$(grep '^ExecCondition=' ${unit host})" = "$(printf 'ExecCondition=%s\nExecCondition=%s' '${condition host}' '${reach host}')" ] || fail "${host}: the reachability probe does not run after the time condition, so it could contact the builder outside its window"
+          ${lib.boolToString (wakes != [ ])} || fail "${host}: lenovo sends the builder no wake"
+          ${lib.concatMapStrings (w: ''
+            [[ "$(${elapse} ${lib.escapeShellArg w} | sed -n 's/^ *Next elapse: //p')" < "$(${elapse} ${lib.escapeShellArg (firstOpen host)} | sed -n 's/^ *Next elapse: //p')" ]] || fail "${host}: the window first opens (${firstOpen host}) no later than the builder's wake (${w}), so the probe refuses while it boots"
+          '') wakes}
           ${reachLocal host "40022"} || fail "${host}: the window refused to open with the builder answering"
           if ${reachLocal host "40023"}; then fail "${host}: the window opened with the builder not answering"; fi
           grep -qxF 'RemainAfterExit=true' ${unit host} || fail "${host}: a second start of an open window is not a no-op"
@@ -98,7 +119,7 @@ in
           done
           kill %1
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59 only while the builder answers on its ssh port (probed after the time condition), shut at 21:00, before 08:30 and at weekends, by timer or manual start; timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed" > $out
+          echo "PASS (UTC, Europe/Stockholm): open Mon-Fri 08:30-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and at weekends, by timer or manual start; timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed" > $out
           cat $out
         '';
       };
