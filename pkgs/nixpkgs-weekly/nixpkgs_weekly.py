@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""nixpkgs-weekly build SHA: every host's toplevel and the flake checks at one immutable commit, a manifest of each
-host's drvPath and outPath, and an out-link per toplevel as this state directory's only GC roots. A sha with a
-manifest is not built again; red checks write none, so a rerun builds (cached) and checks again.
+"""nixpkgs-weekly build SHA: every host's toplevel at one immutable commit, a manifest of each host's drvPath and
+outPath, and an out-link per toplevel as this state directory's only GC roots. A sha with a manifest is not built
+again. Each host is evaluated in its own nix process with GC_MAXIMUM_HEAP_SIZE=5000M, which bounds the evaluator's
+heap inside the unit's MemoryMax 7G (msi, 18 Dec: the one-process flake check OOM-killed at 186 s; per host, peaks
+lenovo 1.1G, msi 1.4G, asus 1.8G, black-pi 0.7G, and acer 3.4G, out of memory under a 3000M cap); the flake checks
+are not run here: the push checks and the scheduled gate run them.
 nixpkgs-weekly window WAKE OFF: exit 0 inside the power window from OnCalendar WAKE to OFF, else 1 (an ExecCondition
 skip): OFF elapses before WAKE does, by systemd-analyze.
 nixpkgs-weekly pull SHA --from CACHE: the same toplevels, evaluated here, copied from the cache that built them, with a
@@ -18,10 +21,12 @@ from pathlib import Path
 
 SHA = re.compile(r"[0-9a-f]{40}")
 TOPLEVEL = "t: { drv = t.drvPath; out = t.outPath; }"
+HEAP = {"GC_MAXIMUM_HEAP_SIZE": "5000M"}
 
 
 def nix(*argv: str) -> str:
-    return subprocess.run(["nix", *argv], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["nix", *argv], check=True, capture_output=True, text=True,
+                          env={**os.environ, **HEAP}).stdout
 
 
 def toplevels(flake: str) -> list[dict[str, str]]:
@@ -61,7 +66,7 @@ def build(sha: str, state: Path, flake_base: str) -> int:
     run = state / sha
     manifest = run / "manifest.json"
     if manifest.exists():
-        print(f"nixpkgs-weekly: {manifest} exists, checks pass: nothing to build")
+        print(f"nixpkgs-weekly: {manifest} exists: nothing to build")
         return 0
     flake = f"{flake_base}/{sha}"
     hosts = toplevels(flake)
@@ -73,15 +78,11 @@ def build(sha: str, state: Path, flake_base: str) -> int:
     run.mkdir(parents=True, exist_ok=True)
     for h in hosts:
         nix("build", "--out-link", str(run / h["host"]), h["drvPath"] + "^*")
-    checks = subprocess.run(["nix", "flake", "check", "--keep-going", "--print-build-logs", flake], check=False)
-    if checks.returncode != 0:
-        print(f"nixpkgs-weekly: the flake checks at {sha} failed, no manifest; the roots stay", file=sys.stderr)
-        return 1
     tmp = run / "manifest.json.tmp"
-    tmp.write_text(json.dumps({"sha": sha, "flake": flake, "checks": "pass", "hosts": hosts}, indent=2) + "\n")
+    tmp.write_text(json.dumps({"sha": sha, "flake": flake, "hosts": hosts}, indent=2) + "\n")
     os.replace(tmp, manifest)
     keep_only(state, sha)
-    print(f"nixpkgs-weekly: {manifest}, {len(hosts)} toplevels, checks pass")
+    print(f"nixpkgs-weekly: {manifest}, {len(hosts)} toplevels")
     return 0
 
 

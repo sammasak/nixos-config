@@ -42,11 +42,24 @@ in
               && lib.hasInfix ''nix flake update --flake "$tree" nixpkgs'' script
               && !(hm.timers ? nixos-config-flake-update)
             );
+          assert expect
+            "the lane archives the flake msi builds and acer pulls (github:<repo>/<sha>), so their private inputs come from lenovo's key"
+            (
+              lib.all
+                (
+                  h:
+                  lib.hasInfix " --repo ${config.flake.nixosConfigurations.${h}.config.homelab.nixpkgsWeekly.repo} " unit.ExecStart
+                )
+                [
+                  "msi-ms7758"
+                  "acer-swift"
+                ]
+            );
           pkgs.runCommand "nixpkgs-weekly-lane" { nativeBuildInputs = [ pkgs.python3 ]; } ''
             cp ${../scripts/gate_probe.py} gate_probe.py
             PYTHONPATH=$PWD python3 ${../scripts/test-nixpkgs-weekly-lane.py} ${
               lib.getExe (pkgs.callPackage ../pkgs/nixpkgs-weekly-lane/package.nix { })
-            } > $out
+            } ${../scripts/fixtures/nixpkgs-weekly-lane/archive-fail.json} > $out
             cat $out
           '';
       };

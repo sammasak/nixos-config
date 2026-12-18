@@ -4,8 +4,10 @@ opens the PR from pool/nixpkgs-<ISO week> with a row per manifest host (full drv
 systemd old -> new, release, closure and its change, mode live or boot) and the watchlist; Routine for patch moves
 only, Review for a kernel minor, a NVIDIA major, a path the cache lacks or a host that does not answer; a failed build
 skips the pull and opens the PR with its journal tail, exit 1, and so does a failed pull; a build unit that exits 0
-with no manifest (skipped by its window) ends the run with no pull and no PR; an existing PR gets its body replaced.
-Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE"""
+with no manifest (skipped by its window) ends the run with no pull and no PR; an existing PR gets its body replaced; the flake and its inputs are archived to the builder and the puller before
+either unit starts (msi has no GitHub key for the private inputs, 18 Dec), and a failed archive (its rc and output captured from a real one) starts no unit and opens
+the PR with its error, exit 1; a drvPath the puller evaluated otherwise than the builder fails the run as Review.
+Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE ARCHIVE_FAIL (a real failed nix flake archive's rc and output)"""
 
 import datetime
 import json
@@ -51,7 +53,7 @@ if name == "ssh":
     if cmd.startswith("cat "):
         if w.get("no_manifest"):
             sys.exit(1)
-        print(json.dumps(w["manifest"]))
+        print(json.dumps(w.get("manifests", {}).get(target, w["manifest"])))
         sys.exit(0)
     if cmd.startswith("readlink -f "):
         links = w["links"].get(target)
@@ -60,6 +62,14 @@ if name == "ssh":
         print("\n".join(links))
         sys.exit(0)
     sys.exit(9)
+if name == "nix" and args[:2] == ["flake", "archive"]:
+    target = args[args.index("--to") + 1]
+    if target in w.get("archive_fail", []):
+        cap = w["archive_capture"]
+        sys.stdout.write(cap["stdout"])
+        sys.stderr.write(cap["stderr"])
+        sys.exit(cap["rc"])
+    sys.exit(0)
 if name == "nix":
     store = args[args.index("--store") + 1]
     paths = [a for a in args if a.startswith("/nix/store/")]
@@ -79,7 +89,7 @@ def world(**over):
         "sha": SHA, "pushed": True,
         "locks": {"origin/main": {"lastModified": 1765756800, "rev": "fe132422aaaa"},
                   SHA: {"lastModified": 1797333387, "rev": "0e38b80e8995"}},
-        "manifest": {"checks": "pass", "hosts": [{"host": h, "drvPath": f"{S}d{h[0]}-nixos-system-{h}.drv",
+        "manifest": {"hosts": [{"host": h, "drvPath": f"{S}d{h[0]}-nixos-system-{h}.drv",
                                                   "outPath": new[h]} for h in new]},
         "infos": {
             builder: {new["acer-swift"]: {"references": [k9, sd], "closureSize": 3 * 2**30},
@@ -133,6 +143,12 @@ def main():
               f"the lock is current (no branch): exit 0, nothing started, no PR ({rc}, {err!r})")
 
         rc, err, calls, pr, text = run(world())
+        archives = [i for i, c in enumerate(calls) if c[0] == "nix" and c[1][:2] == ["flake", "archive"]]
+        first_start = next(i for i, c in enumerate(calls) if c[0] == "ssh" and "systemctl" in c[1][-1])
+        check([calls[i][1] for i in archives] == [
+            ["flake", "archive", "--to", f"ssh-ng://deploy@{t}", f"github:o/r/{SHA}"] for t in ("msi.lan", "acer.lan")]
+              and archives[-1] < first_start,
+              f"the flake and its inputs are archived to the builder, then the puller, before any unit starts ({archives})")
         order = [c[0] if c[0] != "ssh" else c[1][-1].split()[-1] if "systemctl" in c[1][-1] else "ssh" for c in calls]
         steps = [o for o in order if o in ("update", f"nixpkgs-weekly@{SHA}.service",
                                             f"nixpkgs-weekly-pull@{SHA}.service")]
@@ -146,7 +162,7 @@ def main():
         check(pr[:2] == ["pr", "create"] and pr[pr.index("--head") + 1] == branch and "--base" in pr
               and pr[pr.index("--title") + 1] == "flake: weekly nixpkgs 2025-12-15 (fe132422) -> 2026-12-15 (0e38b80e)",
               f"the PR opens from {branch} against main, titled by the lock dates ({pr})")
-        check("**Class: Routine**" in text and f"`{SHA}`" in text and "checks: pass" in text
+        check("**Class: Routine**" in text and f"`{SHA}`" in text and "checks: not run on the builder" in text
               and "eval warnings: not recorded" in text,
               f"patch moves only, all cached: Routine, the head and the checks named ({text[:300]!r})")
         check("| acer-swift | `da-nixos-system-acer-swift.drv` | `anew-nixos-system-acer-swift-27.05.20261215.0e38b80` "
@@ -184,6 +200,23 @@ def main():
               and f"nixpkgs-weekly@{SHA}.service on msi.lan: ok" in text
               and f"nixpkgs-weekly-pull@{SHA}.service on acer.lan failed (exit 3" in text and "| host |" not in text,
               f"a failed pull: the PR opens as Review with the build ok and the pull's journal tail, exit 1 ({rc}, {text!r})")
+
+        cap = json.loads(pathlib.Path(sys.argv[2]).read_text())
+        rc, err, calls, pr, text = run(world(archive_fail=["ssh-ng://deploy@acer.lan"], archive_capture=cap))
+        check(rc == 1 and pr is not None and not any(c[0] == "ssh" and "systemctl" in c[1][-1] for c in calls)
+              and "**Class: Review**" in text and f"nix flake archive of {SHA[:12]} to acer.lan failed (exit 1)" in text
+              and cap["stderr"].strip() in text and "| host |" not in text,
+              f"a failed archive: no unit starts, the PR opens as Review with the error, exit 1 ({rc}, {text!r})")
+
+        w = world()
+        w["manifests"] = {"acer.lan": {"hosts": [dict(w["manifest"]["hosts"][0], drvPath=f"{S}zz-other.drv"),
+                                                 w["manifest"]["hosts"][1]]}}
+        rc, err, calls, pr, text = run(w)
+        check(rc == 1 and pr is not None and "**Class: Review**" in text
+              and "acer.lan's drvPaths differ from msi.lan's: acer-swift" in text and "| host |" not in text,
+              f"the puller evaluated another drvPath for a host: Review, the host named, exit 1 ({rc}, {text[:400]!r})")
+        rc, err, calls, pr, text = run(world())
+        check("acer.lan evaluated the same 2 drvPaths as msi.lan" in text, f"same drvPaths on both: said ({text[:500]!r})")
 
         rc, err, calls, pr, text = run(world(no_manifest=True))
         check(rc == 1 and pr is None and not any("nixpkgs-weekly-pull@" in " ".join(c[1]) for c in calls)
