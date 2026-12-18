@@ -24,6 +24,29 @@ tests:
         alertname: FlakeCheckRed
         exp_alerts: []
 
+  - interval: 1m
+    input_series:
+      - series: 'node_gated:flake_check_host_deferred:last7d{node="acer-swift",gated="asus-b460m"}'
+        values: '1x4500 0x600'
+      - series: 'node_gated:flake_check_host_deferred:last7d{node="acer-swift",gated="black-pi"}'
+        values: '1x4200 0x900'
+    alert_rule_test:
+      - eval_time: 71h
+        alertname: FlakeCheckHostDeferred
+        exp_alerts: []
+      - eval_time: 73h
+        alertname: FlakeCheckHostDeferred
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, node: acer-swift, gated: asus-b460m}
+            exp_annotations:
+              summary: "The scheduled gate has deferred asus-b460m's toplevel on acer-swift for 3 days"
+              description: "The newest scheduled gate step for asus-b460m on acer-swift has said result=deferred for 3 days: it would build locally while msi's builder window was shut, and no run inside the window built it. Run systemctl list-timers nix-builder-window.timer and jq .green_deferred /var/lib/scheduled-gate/state.json there."
+              query: 'node_gated:flake_check_host_deferred:last7d{node="acer-swift",gated="asus-b460m"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckhostdeferred"
+      - eval_time: 77h
+        alertname: FlakeCheckHostDeferred
+        exp_alerts: []
+
   - interval: 5m
     input_series:
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="flake-check.service",state="activating"}'

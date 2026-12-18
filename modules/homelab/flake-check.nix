@@ -86,6 +86,10 @@ in
               "due"
             ]
             ++ common
+            ++ lib.optionals (cfg.inWindowHosts != [ ]) [
+              "--builders"
+              machines
+            ]
           );
           ExecStart = lib.escapeShellArgs (
             [

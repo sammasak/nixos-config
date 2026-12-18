@@ -6,8 +6,10 @@ check-toplevel-HOST printed PATH (seeded: another path fails step same-toplevel)
 line on stderr; the module stops the check units with the service. An --in-window host (asus's CUDA closure) while the
 builder window's machines file is absent: built only when its dry run fetches everything, else deferred (exit 3,
 result=deferred, green_deferred, deferred=1) and never built here, its same-toplevel claim deferred, not red; with the
-window open, or for a host only evaluated, no dry run; a failed dry run fails the host.
-Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE"""
+window open, or for a host only evaluated, no dry run; a failed dry run fails the host. A green head with a host
+deferred is due again once the window opens (due --builders), and that run gates only the deferred hosts, clearing
+green_deferred, or turning the head red when one fails.
+Run: python3 scripts/test-flake-check.py FLAKE_CHECK MODULE GATE_STEPS"""
 
 import json
 import os
@@ -78,6 +80,8 @@ if name == "nix":
         print("these 3 derivations will be built:" if builds else "these 2 paths will be fetched (1.0 MiB download):",
               file=sys.stderr)
     elif args[0] == "build" and target.endswith(".toplevel"):
+        if target.split("#nixosConfigurations.")[1].split(".")[0] in os.environ.get("FAKE_TOPLEVEL_FAIL", "").split():
+            sys.exit(1)
         print("/nix/store/" + target.split("#nixosConfigurations.")[1].split(".")[0] + "-toplevel")
     sys.exit(0)
 sys.exit(0)
@@ -111,6 +115,7 @@ def records(log, kind):
 
 def main():
     flake_check, module = sys.argv[1], pathlib.Path(sys.argv[2]).read_text()
+    captured = [json.loads(line)["MESSAGE"].split() for line in pathlib.Path(sys.argv[3]).read_text().splitlines()]
     with tempfile.TemporaryDirectory() as t:
         state = pathlib.Path(t, "state")
         state.mkdir()
@@ -228,6 +233,41 @@ def main():
         st = json.loads(sf.read_text())
         check(same == ["deferred"] and st["result"] == "pass",
               f"a same-toplevel claim on a deferred host is deferred, not red ({same}, {st['result']})")
+        pc = next(e[2:] for e in log if e[:2] == ["platform-record", "gate-step"] and "check=pc" in e
+                  and "step=flake-check-host" in e)
+        want = next(c for c in captured if "result=deferred" in c)
+        check([a.split("=", 1)[0] for a in pc] == [a.split("=", 1)[0] for a in want] and "result=deferred" in pc,
+              f"a deferred host's gate-step record has the fields, in order, of the one platform-record wrote to a "
+              f"journal (scripts/fixtures/gate-step-deferred.jsonl, the Loki ruler test's input) ({pc}, {want})")
+        deferred_green = {"head": HEAD, "result": "pass", "green": HEAD, "green_at": 7.0, "green_deferred": ["pc"]}
+        check(due(deferred_green) == 1, "due: a green head with a deferred host and no --builders skips")
+        sf.write_text(json.dumps(deferred_green))
+        dues = [runner(flake_check, t, "due", *common, "--builders", str(machines))[0]]
+        machines.write_text("ssh-ng://nix-builder@msi x86_64-linux\n")
+        dues.append(runner(flake_check, t, "due", *common, "--builders", str(machines))[0])
+        sf.write_text(json.dumps({**deferred_green, "green_deferred": []}))
+        dues.append(runner(flake_check, t, "due", *common, "--builders", str(machines))[0])
+        check(dues == [1, 0, 1], f"due: a deferred host on main's green head runs once the window opens, not while it is "
+                                 f"shut nor with nothing deferred ({dues})")
+        sf.write_text(json.dumps(deferred_green))
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", *window, FAKE_WOULD_BUILD="pc")
+        st = json.loads(sf.read_text())
+        steps = [(s["step"], s["check"], s["result"]) for s in records(log, "gate-step")]
+        check(rc == 0 and units(log) == ["check-prepare", "check-toplevel-pc"] and steps == [("flake-check-host", "pc", "pass")]
+              and not any(e[:3] == ["nix", "build", "--dry-run"] for e in log),
+              f"window open on the same head: only the deferred host is gated, built through the builder ({units(log)}, {steps})")
+        check(st["result"] == "pass" and st["head"] == HEAD and st["green_deferred"] == [] and st["green_at"] == 7.0
+              and [(g["result"], g["deferred"]) for g in records(log, "gate")] == [("pass", "0")],
+              f"the rerun clears green_deferred, keeps green_at, records a gate with deferred=0 ({st})")
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", *window)
+        check(rc == 0 and not units(log), f"rerun done: nothing deferred, the head is not gated again ({units(log)})")
+        sf.write_text(json.dumps(deferred_green))
+        rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", *window, FAKE_DRY_FAIL="pc",
+                              FAKE_TOPLEVEL_FAIL="pc")
+        st = json.loads(sf.read_text())
+        check(st["result"] == "fail" and st["failed"] == ["flake-check-host\tpc"],
+              f"a deferred host that fails once built makes main's head red ({st['result']}, {st['failed']})")
+        machines.unlink()
         sf.unlink()
         rc, err, log = runner(flake_check, t, "run", *common, "--user", "owner", FAKE_WOULD_BUILD="pc")
         check(not any(e[:3] == ["nix", "build", "--dry-run"] for e in log),

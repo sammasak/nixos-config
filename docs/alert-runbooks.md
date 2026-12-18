@@ -86,6 +86,16 @@ Fires: a service, socket, timer, target or path unit is in the failed state for 
 First: on the host, `systemctl status <unit>` and `journalctl -u <unit> -b`. `systemctl reset-failed <unit>` once
 the cause is fixed.
 
+## FlakeCheckHostDeferred
+
+Fires: the newest scheduled gate step for a host's toplevel (`gated`) has said `result=deferred` for 3 days
+(`node_gated:flake_check_host_deferred:last7d`, recorded by Loki's ruler from the gate-step records): acer's gate
+defers asus's and black-pi's toplevels while msi's builder window is shut, and reruns them, on the same head, at its
+first run inside the window. It clears when a run builds that host. First: on acer,
+`systemctl list-timers nix-builder-window.timer` and `ls -l /run/nix-builders/machines` (msi's window opening), and
+`jq .green_deferred /var/lib/scheduled-gate/state.json`; if msi is up and the window open, `systemctl start
+flake-check.service` gates the deferred hosts now.
+
 ## FlakeCheckRed
 
 Fires: the newest `mode=scheduled` gate record of a host in 7 days says `result=fail`, for 5 minutes
