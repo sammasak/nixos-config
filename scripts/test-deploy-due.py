@@ -6,12 +6,14 @@ runs the candidate's systemd and kernel (fake store paths), else with --boot, st
 rebooting; --record says mode=boot while it is staged; --record writes that rev,
 not main's later head, as the sha and one deploy record to the journal as platform-deploy, refuses without a rev, and
 a record the journal refuses writes no sha and exits 1 (#1633); --healthy skips a target that is not running or has a
-unit switch-to-configuration counts as failed (an auto-restart after a non-zero exit included) and records the skip.
+unit switch-to-configuration counts as failed (an auto-restart after a non-zero exit included) and records the skip
+with failed_units=0, since a skip deploys nothing.
 --run first counts the heavy builds on a fake derivation graph (nix derivation show's v4 JSON), from one evaluation, a fake target store (path-info over ssh-ng) and
 narinfos from a local HTTP cache: preferLocalBuild ones (env or structured attrs) and those whose requested outputs the
 target or a cache has, signed by a trusted key, are not counted, nor is anything below a cached derivation; an output
 of a shared dependency first requested by a later parent is checked too; --build-on local asks this host's store and
-its own substituters and keys, never the target's; a failing cache makes the count unknown;
+its own substituters and keys, never the target's; a failing cache makes the count unknown; every cache answers
+Python-urllib's default User-Agent with nix-community.cachix.org's real 403 (Cloudflare error code 1010, 18 Dec);
 --refuse-heavy refuses above 0 or unknown; --record carries heavy_builds.
 --idle runs its real read through sh on a fake /proc root (comms read in an acer guest) with machinectl stubbed: busy
 for a guest in machinectl list, a process named claude, pi, .claude-wrapped or .pi-wrapped, a holder of the lock in
@@ -147,8 +149,19 @@ GRAPH = {
 CACHED = {"c1": {"0c": "c1-1"}, "c2": {"0d": "c2-1"}, "evil": {"0a": "evil-1", "0g": "evil-1"}}
 
 
+CLOUDFLARE_1010 = (403, {"Content-Type": "text/plain; charset=UTF-8", "Server": "cloudflare"}, b"error code: 1010\n")
+
+
 class Cache(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.headers.get("User-Agent", "").startswith("Python-urllib/"):
+            code, headers, body = CLOUDFLARE_1010
+            self.send_response(code)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+            return
         cache, name = self.path.strip("/").split("/")
         key = CACHED.get(cache, {}).get(name.removesuffix(".narinfo"))
         self.send_response(500 if cache == "broken" else 200 if key else 404)
@@ -453,21 +466,23 @@ def main():
         rc, err, recs = health(FAKE_UNITS="acme-order-renew-sammasak.dev.service loaded activating auto-restart Order",
                                FAKE_STATUS="acme-order-renew-sammasak.dev.service:10")
         check(rc == 1 and "acme-order-renew-sammasak.dev.service" in err and len(recs) == 1
-              and "result=skipped reason=auto-restart" in recs[0] and "failed_units=1" in recs[0],
-              f"--healthy: running, but a unit in auto-restart after exit 10 (17 Dec 13:09): skipped and recorded "
-              f"({rc}, {recs}, {err!r})")
+              and "result=skipped reason=auto-restart" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
+              f"--healthy: running, but a unit in auto-restart after exit 10 (17 Dec 13:09): skipped and recorded, "
+              f"failed_units=0 since a skip deploys nothing (#1664) ({rc}, {recs}, {err!r})")
         rc, err, recs = health(FAKE_UNITS="relay.service loaded activating auto-restart Relay",
                                FAKE_STATUS="relay.service:0")
         check(rc == 0 and recs == [],
               f"--healthy: a unit in auto-restart after a clean exit, which s-t-c does not count: due ({rc}, {err!r})")
         rc, err, recs = health(FAKE_SYSTEM="degraded",
                                FAKE_UNITS=r"dev-disk-by\x2duuid-x.swap loaded failed failed Swap")
-        check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0] and "failed_units=1" in recs[0],
-              f"--healthy: degraded by a failed swap, which no unit alert covers: skipped and recorded ({rc}, {recs})")
-        rc, err, recs = health(FAKE_SYSTEM="starting", FAKE_UNITS="")
-        check(rc == 1 and "reason=starting" in "".join(recs), f"--healthy: still starting: skipped ({rc}, {recs})")
+        check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
+              f"--healthy: degraded by a failed swap, which no unit alert covers: skipped and recorded, "
+              f"failed_units=0 (#1664) ({rc}, {recs})")
+        rc, err, recs = health(FAKE_SYSTEM="starting", FAKE_UNITS=r"dev-disk-by\x2duuid-x.swap loaded failed failed Swap")
+        check(rc == 1 and len(recs) == 1 and "reason=starting" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
+              f"--healthy: still starting, a unit failed: skipped, failed_units=0 (#1664) ({rc}, {recs})")
         rc, err, recs = health(FAKE_SSH_RC="255")
-        check(rc == 1 and "reason=unreadable" in "".join(recs),
+        check(rc == 1 and len(recs) == 1 and "reason=unreadable" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
               f"--healthy: state unreadable: skipped, not deployed blind ({rc}, {recs}, {err!r})")
 
         rc, err = run("acer-swift")
