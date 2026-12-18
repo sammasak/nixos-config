@@ -17,6 +17,11 @@ let
   first = hour wake + 1;
   last = hour off - (if lib.elemAt off 2 == "00" then 1 else 0);
   hourly = "${lib.head wake} ${lib.fixedWidthNumber 2 first}..${lib.fixedWidthNumber 2 last}:00";
+  opens =
+    let
+      at = hour wake * 60 + lib.toInt (lib.removePrefix "0" (lib.elemAt wake 2)) + 10;
+    in
+    "${lib.head wake} ${lib.fixedWidthNumber 2 (at / 60)}:${lib.fixedWidthNumber 2 (lib.mod at 60)}";
   clients = lib.attrNames (
     lib.filterAttrs (n: h: n != builder && !h.sleeps && h.storeCacheKey != null) hosts
   );
@@ -103,14 +108,17 @@ in
             Type = "oneshot";
             RemainAfterExit = true;
             RuntimeDirectory = baseNameOf (dirOf machines);
-            ExecCondition = pkgs.writeShellScript "nix-builder-window-open" ''
-              next() {
-                ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$1" |
-                  ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
-              }
-              base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
-              [[ $(next ${lib.escapeShellArg window.off}) < $(next ${lib.escapeShellArg window.wake}) ]]
-            '';
+            ExecCondition = [
+              (pkgs.writeShellScript "nix-builder-window-open" ''
+                next() {
+                  ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$1" |
+                    ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
+                }
+                base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
+                [[ $(next ${lib.escapeShellArg window.off}) < $(next ${lib.escapeShellArg window.wake}) ]]
+              '')
+              "${pkgs.netcat-openbsd}/bin/nc -z -w 3 ${address} 22"
+            ];
             ExecStart = "${pkgs.coreutils}/bin/ln -s /etc/nix/machines ${machines}";
           };
         };
@@ -125,7 +133,7 @@ in
           wantedBy = [ "timers.target" ];
           timerConfig = {
             OnCalendar = [
-              window.wake
+              opens
               hourly
             ];
             Persistent = false;
