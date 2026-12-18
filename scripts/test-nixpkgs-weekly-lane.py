@@ -6,7 +6,7 @@ only, Review for a kernel minor, a NVIDIA major, a path the cache lacks or a hos
 skips the pull and opens the PR with its journal tail, exit 1, and so does a failed pull; a build unit that exits 0
 with no manifest (skipped by its window) ends the run with no pull and no PR; an existing PR gets its body replaced; the flake and its inputs are archived to the builder and the puller before
 either unit starts (msi has no GitHub key for the private inputs, 18 Dec), and a failed archive starts no unit and opens
-the PR with its error, exit 1.
+the PR with its error, exit 1; a drvPath the puller evaluated otherwise than the builder fails the run as Review.
 Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE"""
 
 import datetime
@@ -53,7 +53,7 @@ if name == "ssh":
     if cmd.startswith("cat "):
         if w.get("no_manifest"):
             sys.exit(1)
-        print(json.dumps(w["manifest"]))
+        print(json.dumps(w.get("manifests", {}).get(target, w["manifest"])))
         sys.exit(0)
     if cmd.startswith("readlink -f "):
         links = w["links"].get(target)
@@ -204,6 +204,16 @@ def main():
               and "**Class: Review**" in text and f"nix flake archive of {SHA[:12]} to acer.lan failed (exit 1)" in text
               and "cannot connect to 'ssh-ng://deploy@acer.lan'" in text and "| host |" not in text,
               f"a failed archive: no unit starts, the PR opens as Review with the error, exit 1 ({rc}, {text!r})")
+
+        w = world()
+        w["manifests"] = {"acer.lan": {"hosts": [dict(w["manifest"]["hosts"][0], drvPath=f"{S}zz-other.drv"),
+                                                 w["manifest"]["hosts"][1]]}}
+        rc, err, calls, pr, text = run(w)
+        check(rc == 1 and pr is not None and "**Class: Review**" in text
+              and "acer.lan's drvPaths differ from msi.lan's: acer-swift" in text and "| host |" not in text,
+              f"the puller evaluated another drvPath for a host: Review, the host named, exit 1 ({rc}, {text[:400]!r})")
+        rc, err, calls, pr, text = run(world())
+        check("acer.lan evaluated the same 2 drvPaths as msi.lan" in text, f"same drvPaths on both: said ({text[:500]!r})")
 
         rc, err, calls, pr, text = run(world(no_manifest=True))
         check(rc == 1 and pr is None and not any("nixpkgs-weekly-pull@" in " ".join(c[1]) for c in calls)

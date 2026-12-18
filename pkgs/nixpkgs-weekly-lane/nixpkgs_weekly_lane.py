@@ -11,7 +11,7 @@ nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARG
    of its own; a failed archive starts nothing. Then `sudo systemctl start --wait nixpkgs-weekly@SHA` on the builder
    (slice 1) over ssh deploy@TARGET, then nixpkgs-weekly-pull@SHA on the puller (slice 2); a failed build skips the
    pull. A build unit that exits 0 with no manifest (its power-window condition skipped it) ends the run: exit 1, no
-   pull, no PR.
+   pull, no PR. The puller's manifest must name the builder's drvPath for every host, else the run failed.
 4. The builder's manifest, and per host from the builder's store (the new toplevel) and the host's (its running one,
    when it answers): the kernel and systemd the toplevel references, closure size and its change, NixOS release,
    NVIDIA, grub, lego and postgresql in the closure, the predicted deploy mode (live, or boot when the kernel differs
@@ -218,6 +218,16 @@ def main(argv: list[str]) -> int:
                     "no pull, no PR")
                 return 1
             manifest = json.loads(read.stdout)
+    if failure is None:
+        read = remote(a.puller, f"cat {STATE}/{sha}/manifest.json", check=False)
+        pulled = {h["host"]: h["drvPath"] for h in json.loads(read.stdout or "{}").get("hosts", [])}
+        built = {h["host"]: h["drvPath"] for h in manifest["hosts"]}
+        differ = sorted(h for h in built.keys() | pulled.keys() if built.get(h) != pulled.get(h))
+        if differ:
+            failure = f"{a.puller}'s drvPaths differ from {a.builder}'s: {', '.join(differ)}"
+            steps.append(failure)
+        else:
+            steps.append(f"{a.puller} evaluated the same {len(built)} drvPaths as {a.builder}")
     if failure is None:
         steps.append("checks: not run on the builder; this PR's push checks and the scheduled gate on main run them")
         rows = [host_row(h, a.builder, targets.get(h["host"]), a.cache) for h in manifest["hosts"]]
