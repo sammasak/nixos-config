@@ -88,7 +88,7 @@ the cause is fixed.
 
 ## FlakeCheckHostDeferred
 
-Fires: the newest scheduled gate step for a host's toplevel (`gated`) has said `result=deferred` for 2 days
+Fires: the newest scheduled gate step for a host's toplevel (`gated`) has said `result=deferred` for 3 days
 (`node_gated:flake_check_host_deferred:last7d`, recorded by Loki's ruler from the gate-step records): acer's gate
 defers asus's and black-pi's toplevels while msi's builder window is shut, and reruns them, on the same head, at its
 first run inside the window. It clears when a run builds that host. First: on acer,
