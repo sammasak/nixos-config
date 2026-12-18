@@ -2,6 +2,7 @@
 import http.server
 import json
 import os
+import socket
 from pathlib import Path
 import stat
 import subprocess
@@ -26,11 +27,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     body = FIXTURE.encode()
     code = 200
     delays = []
+    codes = []
 
     def do_GET(self):
         time.sleep(self.delays.pop(0) if self.delays else 0)
         try:
-            self.send_response(self.code)
+            self.send_response(self.codes.pop(0) if self.codes else self.code)
             self.end_headers()
             self.wfile.write(self.body)
         except (BrokenPipeError, ConnectionResetError):
@@ -59,10 +61,10 @@ class CollectorTests(unittest.TestCase):
         self.directory = Path(self.tmp.name)
         self.output = self.directory / 'journal.prom'
 
-    def collect(self, body=FIXTURE, code=200, delays=()):
-        Handler.body, Handler.code, Handler.delays = body.encode(), code, list(delays)
+    def collect(self, body=FIXTURE, code=200, delays=(), codes=(), port=None):
+        Handler.body, Handler.code, Handler.delays, Handler.codes = body.encode(), code, list(delays), list(codes)
         result = subprocess.run(
-            ['bash', str(HELPER), str(self.directory), f'http://127.0.0.1:{self.server.server_port}/metrics'],
+            [str(HELPER), str(self.directory), f'http://127.0.0.1:{port or self.server.server_port}/metrics'],
             capture_output=True, text=True, timeout=10,
             env={**os.environ, 'LC_ALL': 'C', 'JOURNAL_METRICS_TIMEOUT': '1', 'JOURNAL_METRICS_RETRY_WAIT': '1'})
         text = self.output.read_text()
@@ -116,6 +118,41 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Alloy timed out twice; skipped', result.stderr)
         self.assertNotIn('collection failed', result.stderr)
+        self.assertIn('homelab_journal_metrics_collection_success 0', text)
+        self.assertNotIn('_total', text)
+
+    def test_one_503_is_retried_and_a_refused_connection_fails(self):
+        result, text = self.collect(codes=[503])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('homelab_journal_metrics_collection_success 1', text)
+        with socket.socket() as closed:
+            closed.bind(('127.0.0.1', 0))
+            port = closed.getsockname()[1]
+        result, text = self.collect(port=port)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('loopback collection failed', result.stderr)
+        self.assertIn('homelab_journal_metrics_collection_success 0', text)
+        self.assertNotIn('_total', text)
+
+    def test_a_connection_closed_before_a_response_fails(self):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+
+            def close_each():
+                for _ in range(2):
+                    try:
+                        connection, _address = listener.accept()
+                    except OSError:
+                        return
+                    connection.recv(65536)
+                    connection.close()
+
+            threading.Thread(target=close_each, daemon=True).start()
+            self.collect()
+            result, text = self.collect(port=listener.getsockname()[1])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
         self.assertIn('homelab_journal_metrics_collection_success 0', text)
         self.assertNotIn('_total', text)
 
