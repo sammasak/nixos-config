@@ -47,7 +47,7 @@ let
 in
 {
   options.homelab.nixpkgsWeekly = {
-    build.enable = lib.mkEnableOption "nixpkgs-weekly@<sha>.service: every host's toplevel and the flake checks of nixos-config at that commit, fetched from GitHub with no credential, under the heavy-work lock; /var/lib/nixpkgs-weekly/<sha>/manifest.json holds each host's drvPath and outPath and the checks' result, an out-link per toplevel beside it is the state's only GC root, and a sha with a manifest is not built again";
+    build.enable = lib.mkEnableOption "nixpkgs-weekly@<sha>.service: every host's toplevel of nixos-config at that commit (its private inputs archived here by the lane on the deployer), each host evaluated in its own nix process with a 3000M GC heap cap, under the heavy-work lock, with no flake check (the push checks and the scheduled gate run them); /var/lib/nixpkgs-weekly/<sha>/manifest.json holds each host's drvPath and outPath, an out-link per toplevel beside it is the state's only GC root, and a sha with a manifest is not built again";
     pull.enable = lib.mkEnableOption "nixpkgs-weekly-pull@<sha>.service: the same toplevels, evaluated here, copied from sam.fleet.builder's signed store cache (its key trusted here) while its power window is open (nix-builder-window.service, Requisite), so this host's own store cache serves them; a manifest and out-links in /var/lib/nixpkgs-weekly as for build";
     repo = lib.mkOption {
       type = lib.types.strMatching "[A-Za-z0-9-]+/[A-Za-z0-9._-]+";
@@ -59,7 +59,7 @@ in
   config = lib.mkMerge [
     (lib.mkIf cfg.build.enable {
       systemd.services."nixpkgs-weekly@" =
-        unit "nixos-config's toplevels and checks at %i, a manifest and GC roots"
+        unit "nixos-config's toplevels at %i, a manifest and GC roots"
           {
             TimeoutStartSec = "8h";
             ExecCondition = lib.mkIf (power != null) (
