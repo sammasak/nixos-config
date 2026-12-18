@@ -10,6 +10,7 @@ not a failed unit. The file is replaced whole, mode 0644, for node-exporter's te
 
 from __future__ import annotations
 
+import http.client
 import os
 import re
 import sys
@@ -79,6 +80,10 @@ def attempt(url: str, timeout: float) -> bytes:
         if isinstance(e.reason, TimeoutError):
             raise TimeoutError from None
         raise Refused(f"unreachable: {e.reason}") from None
+    except TimeoutError:
+        raise
+    except (OSError, http.client.HTTPException) as e:
+        raise Refused(f"unreachable: {e}") from None
     raise Refused(f"more than {MAX_BYTES} bytes")
 
 

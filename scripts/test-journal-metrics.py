@@ -134,6 +134,28 @@ class CollectorTests(unittest.TestCase):
         self.assertIn('homelab_journal_metrics_collection_success 0', text)
         self.assertNotIn('_total', text)
 
+    def test_a_connection_closed_before_a_response_fails(self):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+
+            def close_each():
+                for _ in range(2):
+                    try:
+                        connection, _address = listener.accept()
+                    except OSError:
+                        return
+                    connection.recv(65536)
+                    connection.close()
+
+            threading.Thread(target=close_each, daemon=True).start()
+            self.collect()
+            result, text = self.collect(port=listener.getsockname()[1])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertIn('homelab_journal_metrics_collection_success 0', text)
+        self.assertNotIn('_total', text)
+
     def test_future_reasons_are_bounded_and_aggregated(self):
         extra = '\n'.join(
             f'loki_write_dropped_entries_total{{reason="{r}",component_id="loki.write.loki"}} {v}'
