@@ -10,6 +10,8 @@ let
   dir = "/var/lib/scheduled-gate";
   runner = pkgs.callPackage ../../pkgs/flake-check/package.nix { };
   record = pkgs.callPackage ../../pkgs/platform-record/package.nix { };
+  builders = config.nix.settings.builders or "";
+  machines = lib.removePrefix "@" builders;
   common = [
     "--repo"
     cfg.repo
@@ -31,6 +33,14 @@ in
       example = [ "nixos:alloy-otlp-test" ];
       description = "The devenv tasks no flake check holds yet, each run as its own check-devenv-<task> unit.";
     };
+    inWindowHosts = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [
+        "asus-b460m"
+        "black-pi"
+      ];
+      description = "Hosts whose toplevel the gate builds only through the remote builder: while its window is shut (no machines file behind nix.settings.builders, modules/core/remote-builds.nix) a host that would build here is recorded deferred instead, so acer never builds asus's CUDA closure itself.";
+    };
     sliceMax = lib.mkOption {
       type = lib.types.strMatching "[0-9]+G";
       default = "11G";
@@ -39,6 +49,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.inWindowHosts == [ ] || lib.hasPrefix "@" builders;
+        message = "homelab.flakeCheck.inWindowHosts needs a builder window: nix.settings.builders as @<machines file> (modules/core/remote-builds.nix), not ${builtins.toJSON builders}.";
+      }
+    ];
     sam.memory = {
       caps."heavy.slice".max = cfg.sliceMax;
       expendable."heavy.slice" =
@@ -89,6 +105,16 @@ in
               "--devenv-task"
               t
             ]) cfg.devenvTasks
+            ++ lib.optionals (cfg.inWindowHosts != [ ]) (
+              lib.concatMap (h: [
+                "--in-window"
+                h
+              ]) cfg.inWindowHosts
+              ++ [
+                "--builders"
+                machines
+              ]
+            )
           );
           ExecStopPost = "-${config.systemd.package}/bin/systemctl stop 'check-*.service'";
         };
