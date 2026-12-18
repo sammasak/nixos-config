@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 SHA = re.compile(r"[0-9a-f]{40}")
-TOPLEVEL = "t: { drvPath = t.drvPath; outPath = t.outPath; }"
+TOPLEVEL = "t: { drv = t.drvPath; out = t.outPath; }"
 
 
 def nix(*argv: str) -> str:
@@ -32,7 +32,7 @@ def toplevels(flake: str) -> list[dict[str, str]]:
         paths = json.loads(nix("eval", "--json",
                                f"{flake}#nixosConfigurations.{host}.config.system.build.toplevel",
                                "--apply", TOPLEVEL))
-        out.append({"host": host, "drvPath": paths["drvPath"], "outPath": paths["outPath"]})
+        out.append({"host": host, "drvPath": paths["drv"], "outPath": paths["out"]})
     return out
 
 
