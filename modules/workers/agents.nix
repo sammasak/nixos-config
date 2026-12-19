@@ -17,6 +17,7 @@ let
   laneOf = hostAddress: "http://${hostAddress}:${toString dev.egress.lane.port}";
   laneKey = "/run/agents-lane/pi-lane-key";
   ticketKey = "/run/agents-lane/pi-ticket-key";
+  freeKey = "/run/agents-lane/pi-ticket-free-key";
   arms = import ../homelab/paddock-arms.nix;
   stable = arms.stem arms.stable;
   laneModels = [
@@ -57,6 +58,7 @@ let
       pkgs.jq
     ];
     text = ''
+      target=
       mode=normal
       model=
       rounds=3
@@ -64,9 +66,9 @@ let
       project=
       if [[ ''${1-} == --local ]]; then
         mode=local
-        [[ $# == 11 && $2 == --rounds && $4 == --check-timeout && $6 == --project ]] || { echo "usage: agent-run --local --rounds N --check-timeout S --project DIR REPO REV ID CHECK < prompt" >&2; exit 2; }
+        [[ $# == 12 && $2 == --rounds && $4 == --check-timeout && $6 == --project ]] || { echo "usage: agent-run --local --rounds N --check-timeout S --project DIR REPO REV ID CHECK NEW_FILE < prompt" >&2; exit 2; }
         rounds=$3 check_timeout=$5 project=$7
-        repo=$8 rev=$9 id=''${10} check=''${11}
+        repo=$8 rev=$9 id=''${10} check=''${11} target=''${12}
       else
         if [[ ''${1-} == --auto ]]; then model=auto; shift; fi
         repo=''${1:?usage: agent-run [--auto] REPO REV ID [CHECK...] < prompt} rev=''${2:?} id=''${3:?}
@@ -74,6 +76,7 @@ let
       fi
       [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $repo != *..* && $rev =~ ^[0-9a-f]{40}$ && $id =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$ ]] || { echo "agent-run: bad argument" >&2; exit 2; }
       if [[ $mode == local ]]; then
+        [[ -z $target || ( $target =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $target =~ (^|/)\.(\.|git)?(/|$) ) ]] || exit 2
         [[ $rounds =~ ^[1-3]$ && $check_timeout =~ ^([1-9]|[1-9][0-9]|[1-8][0-9]{2}|900)$ ]] || { echo "agent-run: bad local budget" >&2; exit 2; }
         [[ $project =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && ! $project =~ (^|/)\.\.(/|$) && -n $check ]] || { echo "agent-run: bad project or empty check" >&2; exit 2; }
       fi
@@ -108,7 +111,7 @@ let
           model=local
         fi
       fi
-      printf 'REPO=%s\nREV=%s\nID=%s\nMODEL=%s\nTICKET=%s\nPROJECT=%s\nROUNDS=%s\nCHECK_TIMEOUT=%s\n' "$repo" "$rev" "$id" "$model" "$([[ $mode == local ]] && echo 1 || echo 0)" "$project" "$rounds" "$check_timeout" > "$dir/spec.env"
+      printf 'REPO=%s\nREV=%s\nID=%s\nMODEL=%s\nTICKET=%s\nPROJECT=%s\nROUNDS=%s\nCHECK_TIMEOUT=%s\nTARGET=%s\n' "$repo" "$rev" "$id" "$model" "$([[ $mode == local ]] && echo 1 || echo 0)" "$project" "$rounds" "$check_timeout" "$target" > "$dir/spec.env"
       home=${dev.stateDir}/$slot/home
       find "$home" -mindepth 1 ! -path "$home/.cache" -delete
       find "${dev.stateDir}/$slot/eval-cache" -mindepth 1 -delete
@@ -228,6 +231,13 @@ let
         [[ $MODEL == local ]] || arm=auto
         if [[ $TICKET == 1 ]]; then
           arm=${lib.escapeShellArg stable}
+          if [[ -n $TARGET ]]; then
+            export PICODE_EP=${lane}
+            export PICODE_GATE_TIMEOUT_MS=20000
+            export PI_OFFLOAD_HARNESS=${../home/pi-harness/ticket.bundle.mjs}
+            export PI_OFFLOAD_TARGET="$TARGET"
+            export PATH=${lib.makeBinPath [ pkgs.nodejs ]}:$PATH
+          fi
           export PI_OFFLOAD_SPILL=${../programs/cli/pi/spill}/index.ts
           [[ -d $PROJECT ]] || ticket_unavailable
           check=$(cat "${creds}/check")
@@ -245,11 +255,11 @@ let
             --task "$(cat)" --check "$check" --check-timeout "$CHECK_TIMEOUT" \
             --model homelab/local --rounds "$ROUNDS" "''${runner[@]}") || rc=$?
           summary=$(jq -ec --arg id "$ID" '
-            {ticket_id:$id, status:(if (.pi_tokens // 0) == 0 or .stop_reason == "oracle-unavailable"
+            {ticket_id:$id, status:(if .stop_reason == "oracle-unavailable" or (.pi_tokens == 0 and .status == "error" and has("rounds"))
               then "unavailable" else .status end),
              served_models, models, pi_tokens, tokens_in, tokens_out, tool_errors, rounds,
-             elapsed_s, first_pass, stop_reason}' <<< "''${out##*$'\n'}") || ticket_unavailable
-          [[ -n $summary ]] || ticket_unavailable
+             elapsed_s, first_pass, route, harness_calls, stop_reason}' <<< "''${out##*$'\n'}") || exit 70
+          [[ -n $summary ]] || exit 70
           if [[ $(jq -r .status <<< "$summary") == passed ]]; then
             patch=$(jq -r '.patch // empty' <<< "''${out##*$'\n'}")
             if [[ $rc != 0 || ! -s $patch ]] ||
@@ -348,6 +358,29 @@ in
         credentials = lib.genAttrs [ "spec.env" "prompt.md" "check" ] (f: "${taskDir n}/${f}");
       });
       guestModules = [ guest ];
+      hostEgress = [ "ticket-free" ];
+      egress.ticket-free = {
+        for = _: false;
+        site = _: ''
+          @completion {
+            method POST
+            path /v1/chat/completions
+          }
+          handle @completion {
+            reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
+              header_up Host {upstream_hostport}
+              header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/pi_ticket_free_key}"
+              header_up -Cookie
+            }
+          }
+          handle {
+            respond 403
+          }
+        '';
+        port = 4114;
+        secrets.pi_ticket_free_key = freeKey;
+        missing = "The host-only hosted ticket endpoint needs the pi-ticket-free key.";
+      };
       egress.lane = {
         for = i: lib.elem i.name names;
         site = w: ''
@@ -394,7 +427,7 @@ in
         })
         // {
           agents-lane-key = {
-            description = "Extract the two agent project keys for the host egress proxy";
+            description = "Extract the agent project keys for the host egress proxy";
             requiredBy = [ "dev-env-egress.service" ];
             before = [ "dev-env-egress.service" ];
             serviceConfig = {
@@ -409,19 +442,30 @@ in
                 ${config.sops.secrets."llm-gateway/project-keys.toml".path} > ${laneKey}
               ${pkgs.gawk}/bin/awk -F' = ' '{ gsub(/"/, "") } $1 == "pi-ticket" { printf "%s", $2; found = 1 } END { exit !found }' \
                 ${config.sops.secrets."llm-gateway/project-keys.toml".path} > ${ticketKey}
+              ${pkgs.gawk}/bin/awk -F' = ' '{ gsub(/"/, "") } $1 == "pi-ticket-free" { printf "%s", $2; found = 1 } END { exit !found }' \
+                ${config.sops.secrets."llm-gateway/project-keys.toml".path} > ${freeKey}
             '';
           };
         };
     };
 
-    environment.systemPackages = [ agentRun ];
+    environment = {
+      systemPackages = [ agentRun ];
 
-    environment.etc."pi-ticket/local.json".text = builtins.toJSON {
-      agent_run = lib.getExe agentRun;
-      inherit (cfg) repos;
-      model = stable;
-      gateway = gatewayAdmin;
-      paddock = config.sam.fleet.listeners.paddock-asus.url;
+      etc."pi-ticket/free.json".text = builtins.toJSON {
+        inherit (cfg) repos;
+        gateway = gatewayAdmin;
+        endpoint = "http://127.0.0.1:${toString dev.egress.ticket-free.port}";
+      };
+
+      etc."pi-ticket/local.json".text = builtins.toJSON {
+        agent_run = lib.getExe agentRun;
+        inherit (cfg) repos;
+        model = stable;
+        gateway = gatewayAdmin;
+        paddock = config.sam.fleet.listeners.paddock-asus.url;
+      };
+
     };
 
     security.sudo.extraRules = [

@@ -51,6 +51,11 @@ with the host's `llm_gateway_pi_key`, so the guest holds only the dummy key `hel
 (`pi` is Herdr's canonical executable for its `pi` agent kind; the polkit rule lists `pi1` and `pi2` too).
 `homelab/local` is Paddock on asus, so it answers only in asus's window; `homelab/auto` does not need it.
 
+For [prepared tickets](pi.md#prepared-github-issues-on-local-qwen4), the dedicated `ticket1` guest uses only the
+local Qwen4 project. Acer signs requests for the separate `pi-ticket-free` project on loopback port 4114.
+Only POST requests to `/v1/chat/completions` are forwarded. The hosted model receives reviewed text snapshots
+with file aliases and a sanitized task. It has no tools, checkout or access to the guest.
+
 Host-wide: `services.devEnvironments.pool.memory` (below) and `sam.workers.ntfyUrl` (null, or the ntfy topic that hears of failures, see Alerts).
 
 Every environment of a host runs in `environments.slice`, whose `MemoryMax` is

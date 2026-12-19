@@ -19,6 +19,9 @@ let
   ticketLocal = pkgs.writers.writePython3Bin "pi-ticket-local" { doCheck = false; } (
     builtins.readFile "${devenvPlatform}/agents/pi/ticket/local_runner.py"
   );
+  ticketFree = pkgs.writers.writePython3Bin "pi-ticket-free" { doCheck = false; } (
+    builtins.readFile "${devenvPlatform}/agents/pi/ticket/free_runner.py"
+  );
   pollRepos = config.sam.pi.pollRepos;
   poll = pollRepos != [ ];
 
@@ -217,6 +220,7 @@ in
         pkgs.pi-coding-agent
         piOffload
         ticketLocal
+        ticketFree
         (pkgs.writeShellApplication {
           name = "pi-view";
           runtimeInputs = with pkgs; [
@@ -248,6 +252,7 @@ in
             diffutils
           ];
           text = lokiDefault + ''
+            export PI_TICKET_FREE_RUNNER="''${PI_TICKET_FREE_RUNNER:-${lib.getExe ticketFree}}"
             export PI_TICKET_LOCAL_RUNNER="''${PI_TICKET_LOCAL_RUNNER:-${lib.getExe ticketLocal}}"
             export PI_TICKET_OFFLOAD="''${PI_TICKET_OFFLOAD:-${piOffload}/bin/pi-offload}"
             export PI_TICKET_GATEWAY_URL="''${PI_TICKET_GATEWAY_URL:-${gatewayAdminUrl}}"

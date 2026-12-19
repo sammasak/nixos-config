@@ -163,8 +163,23 @@ The owner adds `agent:pi-ready` after lint. Handoff reports the Herdr pane on Ac
 in that pane describes the outcome. Omit `--on acer-swift` when already there. An ordinary run without
 `--local` still defaults to the hosted `homelab/auto` route.
 
-- The run lock and five-per-UTC-day cap cover both routes. Failed readiness or a busy slot returns 75.
-  The local adapter checks acer's gateway and the exact stable Qwen4 ID listed by Paddock on asus.
+- Run at most one local ticket and one free hosted ticket together, on different repositories. Ordinary runs
+  take an exclusive lock. The default, local and free hosted routes share five starts per UTC day.
+  A busy worker returns 75. The existing exec-pool path has separate limits.
+- The local adapter checks the gateway policy and the stable Qwen4 model served by Paddock on ASUS.
+  For a new file, `modules/home/pi-harness/ticket.bundle.mjs` classifies the task and can generate a candidate in
+  one pass. Pi handles edits and bounded repairs. `pi_tokens` includes the classifier and generator.
+  Regenerate the bundle from [pi-harness](https://github.com/sammasak/pi-harness) at `e2536f8` with
+  `npm ci && npm run bundle` and copy `dist/ticket.mjs` to that path.
+- Use `pi-ticket run OWNER/REPO#N --free-hosted --on acer-swift` only with a reviewed
+  [isolated bundle](https://github.com/sammasak/devenv-platform/blob/main/agents/pi/ticket/FREE_HOSTED.md)
+  for low-risk public work or a self-contained sanitized task from a private repository. Only the sanitized
+  prompt and selected snapshots may leave the host. Exclude credentials, issue text, identifying paths and logs.
+  Acer signs the request for the batch project `pi-ticket-free` on port 4114. Its only model is `auto` in
+  free hosted tiers 1 and 2. A local outage never selects this route.
+- Give independent implementation tasks to Luna while Pi runs. The coordinating agent reviews the exact diff,
+  reruns the checks and decides whether to advance the draft. Track coordinator and Luna usage separately
+  when available. The dashboard compares worker tokens per verified draft, including recorded failed attempts.
 - The dedicated `ticket1` guest receives a prompt, a check and a task specification. Its egress proxy signs
   with the separate `pi-ticket` batch key, limited to tier 3 and `local`. No hosted fallback is available.
   The guest can fetch and push through the pool filter. Only the dispatcher can edit the issue or open the PR.
@@ -183,6 +198,21 @@ with no protected test changes or hosted inference, obtain owner sign-off before
 option `sam.pi.pollRepos` to an approved subset of `sam.agents.repos`. Supply a repository-scoped `GH_TOKEN`
 in the private user environment file `~/.config/pi-ticket/poll.env` outside the Nix store. The user timer tries
 one eligible issue every 15 minutes on weekdays from 08:30 to 20:45 local time. An empty list disables it.
+
+#### Supervised comparison
+
+The local trial on [skills #202](https://github.com/sammasak/skills/issues/202) used the same base
+(`d1c4c2d`) and Qwen4 model through the existing gateway. These runs exercised generation and verification
+outside the dedicated guest. They do not count toward enabling polling.
+
+| Route | Seconds | Reported worker tokens | Review |
+|---|---:|---:|---|
+| Pi loop | 57 | 567 | Selected. Checks for missing directories, empty discovery and duplicates. |
+| One-shot | 32 | 855 | Focused tests passed. Unused imports and redundant code. |
+| One-shot with Pi repair | 167 | 2,412 | A shorter-output request needed a repair. Tests passed but the nonempty check was missing. |
+
+Use the one-shot route for self-contained new files with strong checks. Review the acceptance criteria
+against the diff even after tests pass. Count failed attempts when comparing tokens per accepted draft.
 
 ### In an nspawn guest on acer (`pi1`, `pi2`)
 

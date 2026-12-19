@@ -239,6 +239,7 @@ in {
     start = builtins.readFile g.systemd.services.agent.serviceConfig.ExecStart;
     run = builtins.readFile "${agentRun}/bin/agent-run";
     localJson = acer.environment.etc."pi-ticket/local.json".text;
+    freeJson = acer.environment.etc."pi-ticket/free.json".text;
     sudoRules = acer.security.sudo.extraRules;
     keys = acer.systemd.services.agents-lane-key.script;
   };
@@ -261,7 +262,7 @@ def caddy_wrong(caddyfile):
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
              and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
              and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
-             and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112) \{", b[0]) and "".join(b[1:2]) == loop)]
+             and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112|4114) \{", b[0]) and "".join(b[1:2]) == loop)]
     wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s not in (push, loop) and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
 
@@ -289,6 +290,17 @@ def check_push_filter():
           and any(command.get("command", "").endswith(" --local *") and command.get("options") == ["NOPASSWD"] for command in sudo),
           f"ticket1 is an ephemeral guest with no headless agent; ordinary dispatch lists agent1 alone and sudo permits only agent-run --local ({ticket.get('ephemeral')}, {ticket.get('headless')}, {sudo})")
     local = json.loads(ticket.get("localJson", "{}"))
+    free = json.loads(ticket.get("freeJson", "{}"))
+    host_site = sites.get("ticket-free-host", "")
+    check(free.get("endpoint") == "http://127.0.0.1:4114" and free.get("repos") == acer.get("repos")
+          and free.get("gateway") == local.get("gateway") and "pi_ticket_free_key" in host_site
+          and not any("pi_ticket_free_key" in v for k, v in sites.items() if k != "ticket-free-host"),
+          "free hosted completion signing is confined to the host loopback endpoint")
+    if host_site:
+        wrong = site_wrong(host_site, r"http://[0-9.]+:\d+", [
+            ("POST", "/v1/chat/completions", 502), ("GET", "/v1/chat/completions", False),
+            ("POST", "/v1/models", False), ("GET", "/status", False)])
+        check(not wrong, f"free ticket endpoint accepts only completion POSTs ({wrong})")
     check(local.get("agent_run", "").endswith("/bin/agent-run") and local.get("repos") == acer.get("repos")
           and local.get("model") and local.get("gateway") and local.get("paddock")
           and 'Bearer {file./run/credentials/dev-env-egress.service/pi_ticket_key}' in lane_ticket
@@ -299,6 +311,7 @@ def check_push_filter():
     start = ticket.get("start", "")
     check("--project \"$PROJECT\"" in start and "--check-timeout \"$CHECK_TIMEOUT\"" in start
           and "--runner 'devenv shell --'" in start and "PI_OFFLOAD_SPILL=" in start
+          and "PI_OFFLOAD_HARNESS=" in start and "PI_OFFLOAD_TARGET=" in start and "PICODE_EP=" in start
           and "bash -eo pipefail -c \"$check\"" in start
           and all(field in start for field in ("served_models", "models", "pi_tokens", "tokens_in", "tokens_out", "tool_errors", "stop_reason")),
           f"ticket1 preflights the exact check before inference, invokes pi-offload with project, timeout, devenv runner and spill, then emits telemetry without patch paths ({start[-900:]})")

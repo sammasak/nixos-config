@@ -107,12 +107,12 @@ in
     {
       options.homelab.llmGateway.settings = lib.mkOption {
         inherit (settingsFormat) type;
-        description = "The gateway's config, rendered with pkgs.formats.toml: llm-gateway.toml's catalog, after asus's provider when homelab.llmGateway.asus.enable is set and before the pi-lane and pi-ticket projects when homelab.llmGateway.piLane.enable is.";
+        description = "The gateway's config, rendered with pkgs.formats.toml: llm-gateway.toml's catalog, after asus's provider when homelab.llmGateway.asus.enable is set and before the pi-lane, pi-ticket and pi-ticket-free projects when homelab.llmGateway.piLane.enable is.";
       };
     }
     {
       options.homelab.llmGateway.piLane.enable =
-        lib.mkEnableOption "the pi-lane and pi-ticket projects, which both require matching entries in the project-keys secret";
+        lib.mkEnableOption "the pi-lane, pi-ticket and pi-ticket-free projects, which require matching entries in the project-keys secret";
     }
   ];
   homelab.llmGateway.settings = lib.mkMerge [
@@ -189,6 +189,10 @@ in
   };
 
   assertions = [
+    {
+      assertion = !cfg.piLane.enable || piLane.freeCatalog catalog.models;
+      message = "pi-ticket-free requires every enabled model in hosted tiers 1 and 2 to be free.";
+    }
     {
       assertion = badReads == [ ] && badCredentials == [ ];
       message = "modules/homelab/llm-gateway.nix: the gateway reads ${toString badReads} outside ${credentials}, or LoadCredential ${toString badCredentials} does not load a config key from /run/secrets/llm-gateway/.";
