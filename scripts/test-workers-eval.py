@@ -229,6 +229,19 @@ in {
       };
     };
   };
+  ticket1 = let
+    c = acer.containers.ticket1;
+    g = c.config;
+    agentRun = lib.findFirst (p: (p.meta.mainProgram or "") == "agent-run") null acer.environment.systemPackages;
+  in {
+    ephemeral = c.ephemeral;
+    headless = acer.services.devEnvironments.instances.ticket1.headlessAgents;
+    start = builtins.readFile g.systemd.services.agent.serviceConfig.ExecStart;
+    run = builtins.readFile "${agentRun}/bin/agent-run";
+    localJson = acer.environment.etc."pi-ticket/local.json".text;
+    sudoRules = acer.security.sudo.extraRules;
+    keys = acer.systemd.services.agents-lane-key.script;
+  };
 }
 """
 RECEIVE = ["/sammasak/nixos-config.git/git-receive-pack", "/SAMMASAK/nixos-config/GIT-RECEIVE-PACK", "/sammasak/skills/git-receive-pack/"]
@@ -266,6 +279,29 @@ def check_push_filter():
           and f.get("User") == acer.get("egressUser") == "dev-env-egress" and f.get("DynamicUser") is True
           and acer.get("egressDynamic") is True and f.get("PrivateNetwork") is True and f.get("RestrictAddressFamilies") == ["AF_UNIX"],
           f"acer's filter reads each agent's repositories with no network, as the proxy's dynamic user dev-env-egress, so the socket pair shares one uid and lukas owns neither ({f or out.stderr.strip()[-300:]})")
+    ticket = acer.get("ticket1", {})
+    sites = sites_of(acer.get("caddy", ""))
+    lane_ticket = sites.get("lane-ticket1", "")
+    lane_agent = sites.get("lane-agent1", "")
+    sudo = [command for rule in ticket.get("sudoRules", []) for command in rule.get("commands", [])]
+    check(ticket.get("ephemeral") is True and ticket.get("headless") == []
+          and "slots=(agent1)" in ticket.get("run", "") and 'slot=ticket1' in ticket.get("run", "")
+          and any(command.get("command", "").endswith(" --local *") and command.get("options") == ["NOPASSWD"] for command in sudo),
+          f"ticket1 is an ephemeral guest with no headless agent; ordinary dispatch lists agent1 alone and sudo permits only agent-run --local ({ticket.get('ephemeral')}, {ticket.get('headless')}, {sudo})")
+    local = json.loads(ticket.get("localJson", "{}"))
+    check(local.get("agent_run", "").endswith("/bin/agent-run") and local.get("repos") == acer.get("repos")
+          and local.get("model") and local.get("gateway") and local.get("paddock")
+          and 'Bearer {file./run/credentials/dev-env-egress.service/pi_ticket_key}' in lane_ticket
+          and 'Bearer {file./run/credentials/dev-env-egress.service/pi_lane_key}' in lane_agent
+          and "pi_ticket_key" not in lane_agent
+          and '"pi-lane"' in ticket.get("keys", "") and '"pi-ticket"' in ticket.get("keys", ""),
+          f"ticket1 has its local dispatch settings and uses only pi-ticket while agent1 retains pi-lane ({local}, {lane_ticket[-250:]}, {lane_agent[-250:]})")
+    start = ticket.get("start", "")
+    check("--project \"$PROJECT\"" in start and "--check-timeout \"$CHECK_TIMEOUT\"" in start
+          and "--runner 'devenv shell --'" in start and "PI_OFFLOAD_SPILL=" in start
+          and "bash -eo pipefail -c \"$check\"" in start
+          and all(field in start for field in ("served_models", "models", "pi_tokens", "tokens_in", "tokens_out", "tool_errors", "stop_reason")),
+          f"ticket1 preflights the exact check before inference, invokes pi-offload with project, timeout, devenv runner and spill, then emits telemetry without patch paths ({start[-900:]})")
     d = "/run/exec-pool-push-filter-metrics"
     check(f.get("textfile") == f"{d}/push-filter.prom" and f.get("RuntimeDirectory") == ["exec-pool-push-filter", d.removeprefix("/run/")]
           and f"--collector.textfile.directory={d}" in f.get("exporter", []),
@@ -279,6 +315,17 @@ def check_push_filter():
     sites = sites_of(acer.get("caddy", ""))
     for n in slots:
         site = sites.get(f"github-{n}", "")
+        if n == "ticket1":
+            with tempfile.TemporaryDirectory() as t:
+                stub = re.sub(r"unix/\S+", f"unix/{t}/filter.sock", site)
+                cases = ([("POST", path, 502) for path in RECEIVE] + [("POST", path, False) for path in PULLS]
+                         + [(method, path, False) for method, path in ISSUES]
+                         + [("GET", "/repos/sammasak/nixos-config/issues", False), ("POST", "/graphql", False),
+                            ("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 502)])
+                wrong = site_wrong(stub, r"https://(api\.)?github\.com", cases) if site else ["no site"]
+                check(not wrong and "header_up X-Pool-Slot ticket1" in site and site.find("handle @receive {") < site.find("handle @git {"),
+                      f"ticket1 can fetch and use the pool push filter while REST and GraphQL are denied ({wrong})")
+            continue
         check(f"header_up X-Pool-Slot {n}\n" in site and site.find("handle @receive {") < site.find("handle @git {")
               and -1 < site.find("handle @pulls {") < site.find("handle @read {")
               and -1 < site.find("handle @pullEdit {") < site.find("handle @read {") and "@write" not in site,
@@ -467,6 +514,14 @@ def check_agent_stop(u):
     rc, err, log = agent_script(u, "stop", SERVICE_RESULT="timeout")
     check(rc not in (0, None) and systemctl(log) == [["exit", "1", "--no-block"]] and pushes(log) == [PUSH_ARGS],
           f"stop after a run that timed out still pushes, then exits the container with 1 and fails, without powering off (exit {rc}, systemctl {systemctl(log)})")
+    for reason in ("timeout", "exit-code"):
+        rc, err, log = agent_script(u, "stop", TICKET="1", SERVICE_RESULT=reason)
+        check(rc == 0 and log == [["systemctl", "poweroff", "--no-block"]],
+              f"local ticket ending with {reason} powers down without pushing ({rc}, {log[:4]})")
+    rc, err, log = agent_script(u, "stop", TICKET="1", SERVICE_RESULT="success", FAKE_DIRTY="1")
+    commits = [e for e in log if e[0] == "git" and e[3] == "commit"]
+    check(rc == 0 and len(commits) == 1 and "Pi-Run: t-9" in commits[0] and pushes(log) == [PUSH_ARGS],
+          f"only a successful ticket parks its changes with the task id ({rc}, {commits})")
     rc, err, log = agent_script(u, "stop", SERVICE_RESULT="success", FAKE_PUSH_FAILS=ALWAYS)
     check(rc not in (0, None) and systemctl(log) == [["exit", "1", "--no-block"]] and len(pushes(log)) == 5,
           f"stop whose park cannot push exits the container with 1 and fails, without powering off (exit {rc}, systemctl {systemctl(log)}, {len(pushes(log))} pushes)")
@@ -737,6 +792,8 @@ def check_guard(acer, err):
           f"acer's input chain admits each egressed guest to its own veth host address and services only, before the new-connection drop ({got} vs {want})")
     check(got.get("ve-pi1", ("", []))[1] == [4102, 4110] and got.get("ve-dev1", ("", []))[1] == [4100, 4102],
           f"a pi guest's accept lists only github and the gateway (4102, 4110); a claude guest's anthropic and github ({got})")
+    check(got.get("ve-ticket1", ("", []))[1] == [4102, 4108],
+          "ticket1 reaches only GitHub and the ticket lane through its veth")
     nft, unshare = shutil.which("nft"), shutil.which("unshare")
     if nft and unshare and ruleset:
         with tempfile.NamedTemporaryFile("w", suffix=".nft") as f:

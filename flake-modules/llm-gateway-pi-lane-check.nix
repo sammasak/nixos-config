@@ -22,6 +22,11 @@ let
       )
     );
   with' = attrs: projects.pi-lane // attrs;
+  ticketFails =
+    overrides:
+    lib.any (a: !a.assertion) (
+      piLane.assertions (projects // { pi-ticket = projects.pi-ticket // overrides; })
+    );
   seeds = {
     absent = null;
     interactive = with' { priority = "interactive"; };
@@ -87,6 +92,8 @@ in
             (
               !host.options.homelab.llmGateway.piLane.enable.default
               && !(base.projects ? pi-lane)
+              && !(base.projects ? pi-ticket)
+              && deployed.projects ? pi-ticket == acer.homelab.llmGateway.piLane.enable
               && deployed.projects ? pi-lane == acer.homelab.llmGateway.piLane.enable
               && acer.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart deployed
             )
@@ -101,6 +108,24 @@ in
             "llm-gateway-pi-lane: with piLane on, acer's gateway config is not its config plus llm-gateway-pi-lane.nix's project, or an assertion fails";
           assert lib.assertMsg (failing projects.pi-lane == [ ])
             "llm-gateway-pi-lane: the deployed [projects.pi-lane] fails: ${toString (failing projects.pi-lane)}";
+          assert lib.assertMsg
+            (
+              ticketFails {
+                tiers = [
+                  1
+                  3
+                ];
+              }
+              && ticketFails {
+                models = [
+                  "local"
+                  "auto"
+                ];
+              }
+              && ticketFails { priority = "interactive"; }
+              && lib.any (a: !a.assertion) (piLane.assertions (removeAttrs projects [ "pi-ticket" ]))
+            )
+            "the ticket project must fail closed on missing configuration, hosted tiers, aliases or priority drift";
           assert lib.all (
             n:
             lib.assertMsg (

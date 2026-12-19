@@ -206,8 +206,11 @@ Work leaves an environment only by `git push` from inside it.
   percent, `..` or `//`. Git reaches it through `10.233.<i>.1:4102` (`insteadOf` for `https://github.com/`,
   `git@github.com:` and `ssh://git@github.com/`), gh through `http_unix_socket` at the guest's
   `/run/github-egress.sock`, whose `github-egress` socket-proxyd forwards to that address, with a placeholder
-  `GH_TOKEN`. `lane` (`10.233.<i>.1:4108`, the `agent<n>` slots only) passes `/v1/` and `/livez` to acer's
-  llm-gateway as its batch `pi-lane` project (tier 3, `local`: Paddock on asus), signed with the `pi-lane` key that
-  the root oneshot `agents-lane-key` copies alone out of the gateway's project keys (the guest's key is a dummy). Requests are in `journalctl -u dev-env-egress`, logger
+  `GH_TOKEN`. The `ticket1` instance sets `egress.github.gitOnly` to deny REST access.
+  `lane` (`10.233.<i>.1:4108`) passes `/v1/` and `/livez` to acer's llm-gateway.
+  The `agent<n>` slots use the batch `pi-lane` project for `local` and `auto`. The dedicated
+  `ticket1` slot uses the batch `pi-ticket` project for `local` alone (tier 3, Paddock on asus).
+  The root oneshot `agents-lane-key` extracts both keys for host signing. Each guest has a dummy key.
+  Requests are in `journalctl -u dev-env-egress`, logger
   `<service>-<name>`. A rotated token restarts the proxy: sops restarts it for
   the Claude login, the path unit `dev-env-egress-gh` on `hosts.yml` for gh's.

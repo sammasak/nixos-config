@@ -16,6 +16,12 @@ let
   # pi-ticket's quota check reads /status, which the gateway serves on its admin listener alone (the API answers 404)
   gatewayAdminUrl = osConfig.sam.fleet.listeners.gateway-admin.url;
 
+  ticketLocal = pkgs.writers.writePython3Bin "pi-ticket-local" { doCheck = false; } (
+    builtins.readFile "${devenvPlatform}/agents/pi/ticket/local_runner.py"
+  );
+  pollRepos = config.sam.pi.pollRepos;
+  poll = pollRepos != [ ];
+
   piSettings = import ./settings.nix { inherit lib; };
 
   # Seeded only when missing.
@@ -152,6 +158,11 @@ let
 in
 {
   options.sam.pi = {
+    pollRepos = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+");
+      default = [ ];
+      description = "Approved repositories for polling prepared local Pi tickets on the worker host.";
+    };
     gatewayUrl = lib.mkOption {
       type = lib.types.str;
       default =
@@ -169,10 +180,43 @@ in
   };
 
   config = {
+    assertions = [
+      {
+        assertion =
+          !poll
+          || (
+            (osConfig.sam.agents.enable or false)
+            && lib.all (repo: lib.elem repo osConfig.sam.agents.repos) pollRepos
+          );
+        message = "sam.pi.pollRepos must be a subset of the local agent host's repositories.";
+      }
+    ];
+    systemd.user = lib.mkIf poll {
+      timers.pi-ticket-local = {
+        Unit.Description = "Check approved repositories for a prepared Pi ticket";
+        Timer.OnCalendar = [
+          "Mon..Fri *-*-* 08:30,45:00"
+          "Mon..Fri *-*-* 09..20:00/15:00"
+        ];
+        Install.WantedBy = [ "timers.target" ];
+      };
+      services.pi-ticket-local = {
+        Unit.Description = "Run one local Pi ticket through the draft PR gate";
+        Service = {
+          Type = "oneshot";
+          EnvironmentFile = "%h/.config/pi-ticket/poll.env";
+          Environment = "PATH=/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+          ExecStart = "${lib.getExe ticketLocal} poll ${lib.concatStringsSep " " pollRepos}";
+          SuccessExitStatus = "75";
+          TimeoutStartSec = "3h";
+        };
+      };
+    };
     home = {
       packages = [
         pkgs.pi-coding-agent
         piOffload
+        ticketLocal
         (pkgs.writeShellApplication {
           name = "pi-view";
           runtimeInputs = with pkgs; [
@@ -204,6 +248,7 @@ in
             diffutils
           ];
           text = lokiDefault + ''
+            export PI_TICKET_LOCAL_RUNNER="''${PI_TICKET_LOCAL_RUNNER:-${lib.getExe ticketLocal}}"
             export PI_TICKET_OFFLOAD="''${PI_TICKET_OFFLOAD:-${piOffload}/bin/pi-offload}"
             export PI_TICKET_GATEWAY_URL="''${PI_TICKET_GATEWAY_URL:-${gatewayAdminUrl}}"
             exec bash ${devenvPlatform}/agents/pi/ticket/pi-ticket "$@"

@@ -107,12 +107,12 @@ in
     {
       options.homelab.llmGateway.settings = lib.mkOption {
         inherit (settingsFormat) type;
-        description = "The gateway's config, rendered with pkgs.formats.toml: llm-gateway.toml's catalog, after asus's provider when homelab.llmGateway.asus.enable is set and before the pi-lane project when homelab.llmGateway.piLane.enable is.";
+        description = "The gateway's config, rendered with pkgs.formats.toml: llm-gateway.toml's catalog, after asus's provider when homelab.llmGateway.asus.enable is set and before the pi-lane and pi-ticket projects when homelab.llmGateway.piLane.enable is.";
       };
     }
     {
       options.homelab.llmGateway.piLane.enable =
-        lib.mkEnableOption "the pi-lane project (llm-gateway-pi-lane.nix's settings), which needs its pi-lane entry in the project-keys secret: a project without a key stops the gateway";
+        lib.mkEnableOption "the pi-lane and pi-ticket projects, which both require matching entries in the project-keys secret";
     }
   ];
   homelab.llmGateway.settings = lib.mkMerge [

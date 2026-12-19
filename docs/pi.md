@@ -147,6 +147,43 @@ with `</dev/null`.
 
 A/B runs of Paddock's local model (arms, switch, evaluation, promotion): `docs/paddock-ab.md`.
 
+### Prepared GitHub issues on local Qwen4
+
+For an owner-authored, low-risk XS or S issue with the Pi task template, name up to three paths, checkable
+acceptance criteria and a short Verification. Prepare a failing test and prove the check can pass. Run from a
+clone of the project, substituting a real issue and test commit.
+
+```bash
+pi-ticket lint OWNER/REPO#N
+pi-ticket prepare OWNER/REPO#N --red TEST_COMMIT --green KNOWN_GOOD_FIX
+pi-ticket run OWNER/REPO#N --local --on acer-swift
+```
+
+The owner adds `agent:pi-ready` after lint. Handoff reports the Herdr pane on Acer. Only the final run result
+in that pane describes the outcome. Omit `--on acer-swift` when already there. An ordinary run without
+`--local` still defaults to the hosted `homelab/auto` route.
+
+- The run lock and five-per-UTC-day cap cover both routes. Failed readiness or a busy slot returns 75.
+  The local adapter checks acer's gateway and the exact stable Qwen4 ID listed by Paddock on asus.
+- The dedicated `ticket1` guest receives a prompt, a check and a task specification. Its egress proxy signs
+  with the separate `pi-ticket` batch key, limited to tier 3 and `local`. No hosted fallback is available.
+  The guest can fetch and push through the pool filter. Only the dispatcher can edit the issue or open the PR.
+  The guest checks the prepared revision before calling Pi, with up to three rounds and 900 seconds per check.
+  Spill shortens large tool results. Keep the issue context small, ideally under 16k tokens.
+- Only a successful patch with matching model evidence is parked on `pool/ID`. Acer checks the branch ancestry,
+  scope, protected tests and project gates independently before creating a draft PR. Review and merge stay manual.
+  Use the Pi agents dashboard for local outcomes and acer's `~/.local/state/pi-ticket/runs.jsonl` for the
+  run record. For interrupted runs, inspect the matching `container@ticket1` journal and remote refs before
+  restoring a stale running label.
+- Deploy the gateway configuration, encrypted key and worker together on acer, then update the dispatch client.
+  Roll back the project and its key together. A missing or extra project key prevents gateway startup.
+
+Polling is off by default. After at least eight clean results from ten prepared issues across two repositories,
+with no protected test changes or hosted inference, obtain owner sign-off before setting the Acer Home Manager
+option `sam.pi.pollRepos` to an approved subset of `sam.agents.repos`. Supply a repository-scoped `GH_TOKEN`
+in the private user environment file `~/.config/pi-ticket/poll.env` outside the Nix store. The user timer tries
+one eligible issue every 15 minutes on weekdays from 08:30 to 20:45 local time. An empty list disables it.
+
 ### In an nspawn guest on acer (`pi1`, `pi2`)
 
 The same Pi, with no key in the guest: its provider calls the `gateway` egress on its veth's host address, `10.233.<i>.1:4110`, whose
