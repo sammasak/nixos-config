@@ -262,7 +262,7 @@ def caddy_wrong(caddyfile):
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
              and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
              and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
-             and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112|4114) \{", b[0]) and "".join(b[1:2]) == loop)]
+             and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112|4114|4115) \{", b[0]) and "".join(b[1:2]) == loop)]
     wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s not in (push, loop) and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
 
@@ -296,11 +296,17 @@ def check_push_filter():
           and free.get("gateway") == local.get("gateway") and "pi_ticket_free_key" in host_site
           and not any("pi_ticket_free_key" in v for k, v in sites.items() if k != "ticket-free-host"),
           "free hosted completion signing is confined to the host loopback endpoint")
-    if host_site:
+    prepare_site = sites.get("ticket-prepare-host", "")
+    check("http://127.0.0.1:4115 {" in acer.get("caddy", "") and "pi_ticket_prepare_key" in prepare_site
+          and "pi_ticket_free_key" not in prepare_site and "pi_lane_key" not in prepare_site,
+          "local preparation has only the local ticket key on loopback")
+    for host_site in (host_site, prepare_site):
+        if not host_site:
+            continue
         wrong = site_wrong(host_site, r"http://[0-9.]+:\d+", [
             ("POST", "/v1/chat/completions", 502), ("GET", "/v1/chat/completions", False),
             ("POST", "/v1/models", False), ("GET", "/status", False)])
-        check(not wrong, f"free ticket endpoint accepts only completion POSTs ({wrong})")
+        check(not wrong, f"ticket endpoint accepts only completion POSTs ({wrong})")
     check(local.get("agent_run", "").endswith("/bin/agent-run") and local.get("repos") == acer.get("repos")
           and local.get("model") and local.get("gateway") and local.get("paddock")
           and 'Bearer {file./run/credentials/dev-env-egress.service/pi_ticket_key}' in lane_ticket

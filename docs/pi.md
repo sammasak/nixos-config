@@ -193,11 +193,50 @@ in that pane describes the outcome. Omit `--on acer-swift` when already there. A
 - Deploy the gateway configuration, encrypted key and worker together on acer, then update the dispatch client.
   Roll back the project and its key together. A missing or extra project key prevents gateway startup.
 
-Polling is off by default. After at least eight clean results from ten prepared issues across two repositories,
-with no protected test changes or hosted inference, obtain owner sign-off before setting the Acer Home Manager
-option `sam.pi.pollRepos` to an approved subset of `sam.agents.repos`. Supply a repository-scoped `GH_TOKEN`
-in the private user environment file `~/.config/pi-ticket/poll.env` outside the Nix store. The user timer tries
-one eligible issue every 15 minutes on weekdays from 08:30 to 20:45 local time. An empty list disables it.
+#### Autonomous tickets on Acer
+
+The user timers work without an open Codex session. Keep production polling off until at least eight clean
+results from ten prepared local tickets across two repositories, with no protected test changes or hosted
+implementation. Review each run and obtain owner sign-off before enabling the timers. Use a repository-scoped
+`GH_TOKEN` in a mode-0600 `~/.config/pi-ticket/poll.env` outside the Nix store. Verify noninteractive Git SSH,
+user lingering, Loki, the local gateway project, the serving model and the dedicated guest before enrollment.
+
+Example Home Manager enrollment after qualification:
+
+```nix
+sam.pi = {
+  pollRepos = [ "sammasak/skills" "sammasak/devenv-platform" ];
+  autonomousRepos = [ "sammasak/skills" "sammasak/devenv-platform" ];
+  freeRepos = [ ];
+  reviewRepos = [ ];
+};
+```
+
+- `pollRepos` selects repositories from `sam.agents.repos`. With only this option, tickets need
+  `agent:pi-ready` and a prepared branch. Set it to `[ ]` to stop all three timers.
+- `autonomousRepos` gives standing approval to prepare and run owner-authored issues that meet the
+  [contract](https://github.com/sammasak/devenv-platform/blob/main/docs/templates/pi-task.md).
+  Include `size:xs` or `size:s` and `risk:low`. Use `agent:hold` to pause one issue.
+  Existing linked PRs and active, blocked or review states stay out of dispatch.
+- The NixOS option `sam.agents.ticketChecks` maps each exact command to its protected Python test file per repo.
+  The initial commands are `python3 -B tests/comment_ban_test.py` in devenv-platform and
+  `cd evals && python3 -B -m pytest -q tests/test_nix_audit_regressions.py` in skills. Include the test
+  and one or two source files in scope. Review additional suites before enrolling them.
+  Generated tests use only the local ticket project on loopback port 4115. The host checks a real regression
+  in an offline bubblewrap sandbox, then verifies the fix, test identity, scope, complete 60-line budget and lint.
+- `freeRepos` runs an independent timer only for explicitly approved sanitized bundles. Preparing a bundle
+  reserves that ticket for the free worker. Local failure never enables the hosted route.
+- `reviewRepos` explicitly permits sending masked requirements, a bounded diff and gate evidence to Codex.
+  Leave strictly local work out. At 21:05 on weekdays, review new clean heads and save findings under
+  `~/.local/state/pi-ticket/reviews/OWNER/REPO/PR/SHA.json`. The service never merges or approves a PR.
+
+Local and free workers check every 15 minutes on weekdays from 08:30 to 17:45 Stockholm time.
+The three-hour service limit leaves a buffer before ASUS powers down. Use `pi-ticket queue --dry-run
+--autonomous sammasak/skills sammasak/skills` to explain eligibility. `pi-ticket discover --limit 3
+sammasak/skills` asks local Pi for proposed slices without filing issues. Proposals require review.
+Check the Pi agents dashboard for queue depth, oldest age and blocked reasons, then the service journal
+and per-issue state in `~/.local/state/pi-ticket/queue`. Resolve a blocked branch before requeueing.
+An interrupted run with no active worker and no linked PR becomes blocked after three hours.
 
 #### Supervised comparison
 

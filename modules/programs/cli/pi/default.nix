@@ -22,8 +22,58 @@ let
   ticketFree = pkgs.writers.writePython3Bin "pi-ticket-free" { doCheck = false; } (
     builtins.readFile "${devenvPlatform}/agents/pi/ticket/free_runner.py"
   );
-  pollRepos = config.sam.pi.pollRepos;
+  ticketCommand =
+    name: script:
+    pkgs.runCommand name
+      {
+        nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+        meta.mainProgram = name;
+      }
+      ''
+        makeBinaryWrapper ${pkgs.python3}/bin/python3 "$out/bin/${name}" \
+          --prefix PATH : ${
+            lib.makeBinPath [
+              pkgs.gh
+              pkgs.git
+              pkgs.openssh
+            ]
+          } \
+          --set PYTHONTZPATH ${pkgs.tzdata}/share/zoneinfo \
+          --set-default PI_OFFLOAD_LOKI_URL ${lib.escapeShellArg osConfig.sam.fleet.listeners.loki.url} \
+          --add-flags "-B -s ${devenvPlatform}/agents/pi/ticket/${script}"
+      '';
+  ticketQueue = ticketCommand "pi-ticket-queue" "ticket_queue.py";
+  ticketReview = ticketCommand "pi-ticket-review" "review_worker.py";
+  inherit (config.sam.pi)
+    pollRepos
+    autonomousRepos
+    freeRepos
+    reviewRepos
+    ;
   poll = pollRepos != [ ];
+  pollSchedule = [
+    "Mon..Fri *-*-* 08:30,45:00 Europe/Stockholm"
+    "Mon..Fri *-*-* 09..17:00/15:00 Europe/Stockholm"
+  ];
+  ticketTimer = name: description: schedule: argv: {
+    timers.${name} = {
+      Unit.Description = description;
+      Timer.OnCalendar = schedule;
+      Install.WantedBy = [ "timers.target" ];
+    };
+    services.${name} = {
+      Unit.Description = description;
+      Service = {
+        Type = "oneshot";
+        EnvironmentFile = "%h/.config/pi-ticket/poll.env";
+        Environment = "PATH=/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+        ExecStart = lib.escapeShellArgs argv;
+        SuccessExitStatus = "75";
+        TimeoutStartSec = "3h";
+        UMask = "0077";
+      };
+    };
+  };
 
   piSettings = import ./settings.nix { inherit lib; };
 
@@ -166,6 +216,21 @@ in
       default = [ ];
       description = "Approved repositories for polling prepared local Pi tickets on the worker host.";
     };
+    autonomousRepos = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+");
+      default = [ ];
+      description = "Repositories enrolled for standing local Pi issue preparation.";
+    };
+    freeRepos = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+");
+      default = [ ];
+      description = "Approved repositories for bundled free-hosted Pi tasks.";
+    };
+    reviewRepos = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+");
+      default = [ ];
+      description = "Repositories opted in to daily Codex Pi ticket review.";
+    };
     gatewayUrl = lib.mkOption {
       type = lib.types.str;
       default =
@@ -190,37 +255,52 @@ in
           || (
             (osConfig.sam.agents.enable or false)
             && lib.all (repo: lib.elem repo osConfig.sam.agents.repos) pollRepos
+            && lib.all (repo: lib.elem repo pollRepos) (autonomousRepos ++ freeRepos ++ reviewRepos)
           );
-        message = "sam.pi.pollRepos must be a subset of the local agent host's repositories.";
+        message = "Set sam.pi.pollRepos on the agent host, within sam.agents.repos. All queue and review lists must be subsets of pollRepos.";
       }
     ];
-    systemd.user = lib.mkIf poll {
-      timers.pi-ticket-local = {
-        Unit.Description = "Check approved repositories for a prepared Pi ticket";
-        Timer.OnCalendar = [
-          "Mon..Fri *-*-* 08:30,45:00"
-          "Mon..Fri *-*-* 09..20:00/15:00"
-        ];
-        Install.WantedBy = [ "timers.target" ];
-      };
-      services.pi-ticket-local = {
-        Unit.Description = "Run one local Pi ticket through the draft PR gate";
-        Service = {
-          Type = "oneshot";
-          EnvironmentFile = "%h/.config/pi-ticket/poll.env";
-          Environment = "PATH=/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
-          ExecStart = "${lib.getExe ticketLocal} poll ${lib.concatStringsSep " " pollRepos}";
-          SuccessExitStatus = "75";
-          TimeoutStartSec = "3h";
-        };
-      };
-    };
+    systemd.user = lib.mkIf poll (
+      lib.mkMerge [
+        (ticketTimer "pi-ticket-local" "Process one eligible local Pi ticket" pollSchedule (
+          [
+            (lib.getExe ticketQueue)
+            "poll"
+            "--lane"
+            "local"
+          ]
+          ++ lib.concatMap (repo: [
+            "--autonomous"
+            repo
+          ]) autonomousRepos
+          ++ pollRepos
+        ))
+        (lib.mkIf (freeRepos != [ ]) (
+          ticketTimer "pi-ticket-free" "Process one approved sanitized Pi bundle" pollSchedule (
+            [
+              (lib.getExe ticketQueue)
+              "poll"
+              "--lane"
+              "free-hosted"
+            ]
+            ++ freeRepos
+          )
+        ))
+        (lib.mkIf (reviewRepos != [ ]) (
+          ticketTimer "pi-ticket-review" "Review new verified Pi drafts with Codex"
+            "Mon..Fri *-*-* 21:05:00 Europe/Stockholm"
+            ([ (lib.getExe ticketReview) ] ++ reviewRepos)
+        ))
+      ]
+    );
     home = {
       packages = [
         pkgs.pi-coding-agent
         piOffload
         ticketLocal
         ticketFree
+        ticketQueue
+        ticketReview
         (pkgs.writeShellApplication {
           name = "pi-view";
           runtimeInputs = with pkgs; [
@@ -244,14 +324,33 @@ in
             coreutils
             util-linux
             curl
+            bubblewrap
             openssh
             gawk
             gnused
             gnugrep
             findutils
             diffutils
+            python3
           ];
           text = lokiDefault + ''
+            export PI_TICKET_CHECK_PATH=${
+              lib.makeBinPath [
+                (pkgs.python3.withPackages (ps: [
+                  ps.pytest
+                  ps.pyyaml
+                ]))
+                pkgs.git
+                pkgs.coreutils
+                pkgs.bash
+                pkgs.jq
+                pkgs.gnugrep
+                pkgs.gnused
+                pkgs.gawk
+                pkgs.findutils
+                pkgs.ruff
+              ]
+            }
             export PI_TICKET_FREE_RUNNER="''${PI_TICKET_FREE_RUNNER:-${lib.getExe ticketFree}}"
             export PI_TICKET_LOCAL_RUNNER="''${PI_TICKET_LOCAL_RUNNER:-${lib.getExe ticketLocal}}"
             export PI_TICKET_OFFLOAD="''${PI_TICKET_OFFLOAD:-${piOffload}/bin/pi-offload}"

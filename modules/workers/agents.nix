@@ -25,6 +25,28 @@ let
     "auto"
   ];
   gatewayAdmin = config.sam.fleet.listeners.gateway-admin.url;
+  completionSite = port: key: path: {
+    inherit port;
+    for = _: false;
+    site = _: ''
+      @completion {
+        method POST
+        path /v1/chat/completions
+      }
+      handle @completion {
+        reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
+          header_up Host {upstream_hostport}
+          header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/${key}}"
+          header_up -Cookie
+        }
+      }
+      handle {
+        respond 403
+      }
+    '';
+    secrets.${key} = path;
+    missing = "The host-only completion endpoint needs ${key}.";
+  };
   modelsFor =
     hostAddress: localOnly:
     let
@@ -208,6 +230,10 @@ let
           lib.makeBinPath [
             pkgs.pi-coding-agent
             pkgs.piOffload
+            (pkgs.python3.withPackages (ps: [
+              ps.pytest
+              ps.pyyaml
+            ]))
             pkgs.curl
             pkgs.jq
           ]
@@ -339,6 +365,15 @@ in
       default = 1;
       description = "How many agent containers agent1..agentN are declared, alongside ticket1.";
     };
+    ticketChecks = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
+      default = {
+        "sammasak/devenv-platform"."python3 -B tests/comment_ban_test.py" = "tests/comment_ban_test.py";
+        "sammasak/skills"."cd evals && python3 -B -m pytest -q tests/test_nix_audit_regressions.py" =
+          "evals/tests/test_nix_audit_regressions.py";
+      };
+      description = "Approved unattended Python verification commands and protected test files, keyed by repository.";
+    };
     repos = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -358,50 +393,35 @@ in
         credentials = lib.genAttrs [ "spec.env" "prompt.md" "check" ] (f: "${taskDir n}/${f}");
       });
       guestModules = [ guest ];
-      hostEgress = [ "ticket-free" ];
-      egress.ticket-free = {
-        for = _: false;
-        site = _: ''
-          @completion {
-            method POST
-            path /v1/chat/completions
-          }
-          handle @completion {
+      hostEgress = [
+        "ticket-free"
+        "ticket-prepare"
+      ];
+      egress = {
+        ticket-free = completionSite 4114 "pi_ticket_free_key" freeKey;
+        ticket-prepare = completionSite 4115 "pi_ticket_prepare_key" ticketKey;
+        lane = {
+          for = i: lib.elem i.name names;
+          site = w: ''
+            @other not path_regexp ^/(v1/|livez$)
+            respond @other 403
             reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
               header_up Host {upstream_hostport}
-              header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/pi_ticket_free_key}"
+              header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/${
+                if w.name == ticketName then "pi_ticket_key" else "pi_lane_key"
+              }}"
               header_up -Cookie
+              flush_interval -1
             }
-          }
-          handle {
-            respond 403
-          }
-        '';
-        port = 4114;
-        secrets.pi_ticket_free_key = freeKey;
-        missing = "The host-only hosted ticket endpoint needs the pi-ticket-free key.";
-      };
-      egress.lane = {
-        for = i: lib.elem i.name names;
-        site = w: ''
-          @other not path_regexp ^/(v1/|livez$)
-          respond @other 403
-          reverse_proxy ${config.sam.fleet.listeners.gateway-api.url} {
-            header_up Host {upstream_hostport}
-            header_up Authorization "Bearer {file.${dev.paths.egress.credentials}/${
-              if w.name == ticketName then "pi_ticket_key" else "pi_lane_key"
-            }}"
-            header_up -Cookie
-            flush_interval -1
-          }
-        '';
-        port = 4108;
-        secrets.pi_lane_key = laneKey;
-        secrets.pi_ticket_key = ticketKey;
-        missing = "sam.agents: agent slots require the pi-lane key and ticket1 requires the pi-ticket key for gateway calls.";
-        guest.env = {
-          PI_SKIP_VERSION_CHECK = "1";
-          PI_TELEMETRY = "0";
+          '';
+          port = 4108;
+          secrets.pi_lane_key = laneKey;
+          secrets.pi_ticket_key = ticketKey;
+          missing = "sam.agents: agent slots require the pi-lane key and ticket1 requires the pi-ticket key for gateway calls.";
+          guest.env = {
+            PI_SKIP_VERSION_CHECK = "1";
+            PI_TELEMETRY = "0";
+          };
         };
       };
     };
@@ -460,6 +480,7 @@ in
 
       etc."pi-ticket/local.json".text = builtins.toJSON {
         agent_run = lib.getExe agentRun;
+        checks = cfg.ticketChecks;
         inherit (cfg) repos;
         model = stable;
         gateway = gatewayAdmin;
