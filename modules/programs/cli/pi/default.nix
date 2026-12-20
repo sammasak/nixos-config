@@ -92,6 +92,7 @@ let
   '';
 
   piOffload = pkgs.piOffload.override { lokiUrl = osConfig.sam.fleet.listeners.loki.url; };
+  subagentExtension = import ./subagent/package.nix { inherit pkgs; };
   paddock = osConfig.sam.fleet.listeners.paddock-asus;
   piNixBin = pkgs.writers.writePython3Bin "pi-nix" { doCheck = false; } (
     builtins.replaceStrings
@@ -216,10 +217,9 @@ in
       file = {
         ".pi/agent/extensions/router-free".source = "${devenvPlatform}/agents/pi/router-free";
         ".pi/agent/extensions/spill".source = ./spill;
-        ".pi/agent/extensions/subagent/index.ts".source = ./subagent/index.ts;
-        ".pi/agent/extensions/subagent/gate.ts".source = ./subagent/gate.ts;
-        ".pi/agent/extensions/subagent/bundled".source =
-          "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo/examples/extensions/subagent";
+        ".pi/agent/extensions/subagent/index.ts".source = "${subagentExtension}/index.ts";
+        ".pi/agent/extensions/subagent/gate.ts".source = "${subagentExtension}/gate.ts";
+        ".pi/agent/extensions/subagent/bundled".source = "${subagentExtension}/bundled";
         ".pi/agent/agents".source = ./subagent/agents;
       };
 
