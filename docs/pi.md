@@ -201,15 +201,19 @@ one eligible issue every 15 minutes on weekdays from 08:30 to 20:45 local time. 
 
 #### Supervised comparison
 
-The local trial on [skills #202](https://github.com/sammasak/skills/issues/202) used the same base
-(`d1c4c2d`) and Qwen4 model through the existing gateway. These runs exercised generation and verification
-outside the dedicated guest. They do not count toward enabling polling.
+On 20 December 2026 both routes ran [skills #202](https://github.com/sammasak/skills/issues/202)
+on base `d1c4c2d` with the same task and Qwen4 model through the existing gateway.
+Both passed 11 focused tests. Gateway token deltas matched the updated worker counters, including
+Pi's cache reads and writes. These runs took place outside the dedicated guest.
 
-| Route | Seconds | Reported worker tokens | Review |
-|---|---:|---:|---|
-| Pi loop | 57 | 567 | Selected. Checks for missing directories, empty discovery and duplicates. |
-| One-shot | 32 | 855 | Focused tests passed. Unused imports and redundant code. |
-| One-shot with Pi repair | 167 | 2,412 | A shorter-output request needed a repair. Tests passed but the nonempty check was missing. |
+| Route | Seconds | Requests | Input | Output | Total | Independent review |
+|---|---:|---:|---:|---:|---:|---|
+| Pi loop | 59 | 5 | 19,709 | 521 | 20,230 | Needed a final newline. |
+| One-shot | 31 | 2 | 360 | 495 | 855 | Nine Ruff findings and no directory-type check. |
+
+The old Pi counter omitted cached prompts. Discard its token totals when comparing these routes.
+An earlier repair trial passed its checks but missed the explicit nonempty assertion.
+The one-shot result still needed work, so these figures measure generation only.
 
 Use the one-shot route for self-contained new files with strong checks. Review the acceptance criteria
 against the diff even after tests pass. Count failed attempts when comparing tokens per accepted draft.
