@@ -4,7 +4,9 @@ not working, `herdr pane read` of its pane's last lines, as one node-exporter te
 says so, or when its tail shows a usage limit (Claude's limit dialog leaves the agent idle). A blocked pane's reason is
 usage_limit, permission_prompt, question or other, from fixed patterns on that tail; no pane text leaves the process.
 How long a pane has been blocked, or idle or done, comes from a state file keyed on the agent's state_change_seq, since
-Herdr reports no timestamps: the first run that sees such a seq starts its clock, a new seq restarts it.
+Herdr reports no timestamps: under one seq a pane has a blocked clock and an idle clock, each started by the first run
+that sees the pane so (an idle pane whose tail turns to a usage limit keeps its seq), and a new seq restarts both. A run
+whose `herdr agent list` fails writes up 0 and leaves the state file as it was.
 
 Usage: herdr-metrics.py --out FILE --state FILE [--herdr BIN]
        herdr-metrics.py --list   (the metric names it can emit, one per line)"""
@@ -21,7 +23,7 @@ from dataclasses import dataclass
 METRICS = {
     "herdr_server_up": "1 when this host's Herdr server answered `herdr agent list`, else 0.",
     "herdr_panes": "Herdr agent panes on this host by harness, Herdr status and, for a blocked pane, its reason.",
-    "herdr_pane_blocked_seconds": "Seconds a pane has been blocked, counted from the first run that saw its current state_change_seq.",
+    "herdr_pane_blocked_seconds": "Seconds a pane has been blocked, counted from the first run that saw it blocked under its current state_change_seq.",
     "herdr_pane_idle_seconds": "Seconds an idle or done pane that is not blocked has held its status, counted the same way.",
 }
 HARNESSES = frozenset({"claude", "codex", "pi"})
@@ -84,8 +86,10 @@ def since(panes: list[Pane], state: dict[str, dict[str, int]], now: int) -> dict
     kept = {}
     for p in panes:
         if p.blocked or p.idle:
-            old = state.get(p.pane)
-            kept[p.pane] = old if old and old.get("seq") == p.seq else {"seq": p.seq, "since": now}
+            old = state.get(p.pane, {})
+            clock = dict(old) if old.get("seq") == p.seq else {"seq": p.seq}
+            clock.setdefault("blocked" if p.blocked else "idle", now)
+            kept[p.pane] = clock
     return kept
 
 
@@ -108,11 +112,11 @@ def render(up: bool, panes: list[Pane], clocks: dict[str, dict[str, int]], now: 
                     for (h, s, r), n in sorted(counts.items())]
         elif metric == "herdr_pane_blocked_seconds":
             out += [f'herdr_pane_blocked_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
-                    f'harness="{label(p.harness)}"}} {now - clocks[p.pane]["since"]}'
+                    f'harness="{label(p.harness)}"}} {now - clocks[p.pane]["blocked"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.blocked and p.pane in clocks]
         else:
             out += [f'herdr_pane_idle_seconds{{pane="{label(p.pane)}",name="{label(p.name)}",'
-                    f'harness="{label(p.harness)}",status="{label(p.status)}"}} {now - clocks[p.pane]["since"]}'
+                    f'harness="{label(p.harness)}",status="{label(p.status)}"}} {now - clocks[p.pane]["idle"]}'
                     for p in sorted(panes, key=lambda p: p.pane) if p.idle and p.pane in clocks]
     return "\n".join(out) + "\n"
 
@@ -173,7 +177,8 @@ def main() -> int:
     agents = reader.agents()
     panes = panes_of(agents or [], reader)
     clocks = since(panes, load(args.state), now)
-    write(args.state, json.dumps(clocks))
+    if agents is not None:
+        write(args.state, json.dumps(clocks))
     write(args.out, render(agents is not None, panes, clocks, now))
     return 0
 

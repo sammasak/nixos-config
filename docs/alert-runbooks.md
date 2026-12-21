@@ -393,6 +393,15 @@ lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnig
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
 `herdr agent prompt <pane>`, or close it if its PR has merged.
 
+## HerdrMetricsStale
+
+Fires: `herdr.prom` on a host has not been rewritten for over 5 minutes, for 10 minutes. node-exporter keeps serving
+the last file, so HerdrPaneBlocked and HerdrPaneIdle read frozen clocks there: one under its threshold never fires,
+one over it never clears. A failed `herdr agent list` still rewrites the file (`herdr_server_up 0`), so this is the
+user timer or service itself.
+First: as the owner on that host, `systemctl --user list-timers herdr-metrics` and
+`journalctl --user -u herdr-metrics --since -30m`.
+
 ## LLMGatewayFreeFloorLow
 
 Fires: every tier-2 (free floor) quota group has under 10 % of its daily allowance left, for 10 minutes. Requests fall

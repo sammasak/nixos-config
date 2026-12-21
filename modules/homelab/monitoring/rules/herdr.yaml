@@ -26,3 +26,14 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneidle"
           query: 'herdr_pane_idle_seconds{node="{{ $labels.node }}"} or herdr_panes{node="{{ $labels.node }}"}'
           description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been {{ $labels.status }} for {{ $value | humanizeDuration }} while approved issues wait in the queue. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 20 shows it; give it the next brief or close it."
+      - alert: HerdrMetricsStale
+        expr: time() - node_textfile_mtime_seconds{job="node-exporter",file=~".*/herdr[.]prom"} > 300
+        for: 10m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "Herdr pane states on {{ $labels.node }} are stale"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrmetricsstale"
+          query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="{{ $labels.node }}",file=~".*/herdr[.]prom"}'
+          description: "herdr-metrics has not rewritten its file on {{ $labels.node }} for {{ $value | humanizeDuration }}, so HerdrPaneBlocked and HerdrPaneIdle read frozen clocks there. Check systemctl --user list-timers herdr-metrics as the owner on that host."
