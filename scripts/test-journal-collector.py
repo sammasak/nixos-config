@@ -1,16 +1,17 @@
-"""homelab.journalCollector (modules/homelab/journal-collector.nix): Alloy ships the journal on every host but naked-pi,
+"""homelab.journalCollector (modules/homelab/journal-collector.nix): Alloy ships the journal on every host,
 reads journald and nothing else, references no secret, keeps its readiness probe on the host, restarts on a config
 change, never ships Authentik's or user units' lines, drops the egress proxy's info-level 2xx/3xx access lines and Loki's info-level
 per-query lines, and pages ntfy (with retries) when it fails. The
-negative case enables the module on naked-pi in the probe only. The detailed checks read msi-ms7758's unit.
+negative case turns the module and Alloy off on msi-ms7758 in the check's facts only (flake-modules/probe-ported-checks.nix). The detailed checks read msi-ms7758's unit.
 
 Evaluation only: options, the generated config.alloy and the unit, never a build. The drop stage's semantics (the
 ";" separator, a missing field or a non-JSON line keeps the line) are modelled in Python; that model was checked
 once against real Alloy 1.17.1, not in this gate."""
 import json
+import pathlib
 import re
+import sys
 
-import gate_probe
 from gate_probe import check, finish
 
 
@@ -30,13 +31,13 @@ def components(conf):
             for i, m in enumerate(heads)}
 
 
-r = gate_probe.section("journal-collector")
+r = json.loads(pathlib.Path(sys.argv[1]).read_text())
 hosts = r["hosts"]
 check(set(r["deployNodes"]) <= set(hosts), f"every deploy node is evaluated {sorted(hosts)}")
-shipping = sorted(set(r["deployNodes"]) - {"naked-pi"})
-check(enabled(hosts) == shipping, f"the collector and Alloy run on every host but naked-pi {enabled(hosts)}")
-seeded = enabled({**hosts, "naked-pi": r["seeded"]})
-check(seeded == sorted(shipping + ["naked-pi"]), f"negative case: enabling it on naked-pi shows in the hosts check {seeded}")
+shipping = sorted(r["deployNodes"])
+check(enabled(hosts) == shipping, f"the collector and Alloy run on every host {enabled(hosts)}")
+seeded = enabled({**hosts, "msi-ms7758": r["seeded"]})
+check(seeded == sorted(set(shipping) - {"msi-ms7758"}), f"negative case: turning it off on msi-ms7758 shows in the hosts check {seeded}")
 refused = r["refused"]
 for case, needle in [("noFragment", "with no homelab.alloy.fragments"), ("badName", "(not: a/b)"),
                      ("otlpOffEdge", "but sam.fleet.edge is acer-swift"), ("otlpOffEdge", "whose host is acer-swift")]:
@@ -48,11 +49,13 @@ check(merged["msi"] == {"stabilityLevel": "public-preview", "memoryMiB": 300, "a
 check(merged["budgeted"] == {"MemoryMax": "300M", "MemorySwapMax": "75M"},
       f"msi with a memory budget: Alloy's MemorySwapMax is a quarter of its MemoryMax {merged['budgeted']}")
 swaps = {h: (hosts.get(h, {}).get("service") or {}).get("MemorySwapMax") for h in shipping}
-check(swaps == {h: "64M" if h == "lenovo" else None for h in shipping},
-      f"only lenovo, the host with a memory budget, caps Alloy's swap {swaps}")
+quarter = {h: f"{int((hosts[h].get('service') or {}).get('MemoryMax', '0M')[:-1]) // 4}M"
+           if hosts.get(h, {}).get("memoryBudget") else None for h in shipping}
+check(swaps == quarter and any(quarter.values()),
+      f"a host with a memory budget caps Alloy's swap at a quarter of its MemoryMax, any other leaves it alone {swaps}")
 for h in shipping:
     f = hosts.get(h, {})
-    check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-check" in f.get("checks", []),
+    check(f'host = "{f.get("hostName")}"' in norm(f.get("config")) and "alloy-config-checked" in f.get("checks", []),
           f"{h} labels its lines with its own hostname and validates its config at build ({f.get('hostName')}, {f.get('checks')})")
     check((f.get("unit") or {}).get("onFailure") == ["alloy-failed.service"] and f"alloy failed on {f.get('hostName')}" in (f.get("failed") or ""),
           f"{h} pages ntfy when Alloy fails ({(f.get('unit') or {}).get('onFailure')})")
@@ -62,11 +65,13 @@ m = hosts.get("msi-ms7758", {})
 conf = norm(m.get("config"))
 comps = components(conf)
 kinds = sorted(k for k, _ in comps)
-check(kinds == ["loki.process", "loki.relabel", "loki.source.journal", "loki.write"],
-      f"components: one journald source, its relabel, the drop stage and the Loki writer {kinds}")
+check(kinds == ["loki.process", "loki.relabel", "loki.relabel", "loki.source.journal", "loki.source.journal", "loki.write"]
+      and sorted(l for k, l in comps if k == "loki.source.journal") == ["host", "platform"],
+      f"components: the host journal source and the platform records' source (modules/homelab/test-journal-collector.py), "
+      f"each with its relabel, the drop stage and the Loki writer {kinds}")
 
-src = next((b for (k, _), b in comps.items() if k == "loki.source.journal"), "")
-relabel = next((l for k, l in comps if k == "loki.relabel"), None)
+src = comps.get(("loki.source.journal", "host"), "")
+relabel = (re.search(r"relabel_rules = loki\.relabel\.([a-z_]+)\.rules", src) or [None, None])[1]
 write = next((l for k, l in comps if k == "loki.write"), None)
 proc = next((l for k, l in comps if k == "loki.process"), None)
 check(f"relabel_rules = loki.relabel.{relabel}.rules" in src and f"forward_to = [loki.process.{proc}.receiver]" in src
@@ -240,6 +245,6 @@ check(unit.get("startLimitBurst") == 4 and unit.get("startLimitIntervalSec") == 
 check(isinstance(m.get("configPath"), str) and m["configPath"].startswith("/nix/store/")
       and m["configPath"] in (m.get("execStart") or ""),
       "the config is a store file named in ExecStart: a config change restarts Alloy (through the probe)")
-check("alloy-config-check" in m.get("checks", []), f"the build validates the config (system.checks) {m.get('checks')}")
+check("alloy-config-checked" in m.get("checks", []), f"the build validates the config (system.checks) {m.get('checks')}")
 check(svc.get("RestartSec") == 30, f"RestartSec 30: four starts cannot burn out in seconds {svc.get('RestartSec')}")
 finish()

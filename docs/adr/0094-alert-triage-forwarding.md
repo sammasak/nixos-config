@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded on 15 December 2026: alert triage was deleted (#1514, Fable decision 3: 3 triages in 14 days, none changed an outcome); pages reach the owner by Alertmanager's ntfy routing alone. The rest is the decision as it was taken, kept as history.
+
 Accepted on 11 December 2026. Builds on 0093-alert-triage.md, whose verdict was only logged.
 
 ## Context
@@ -23,6 +25,8 @@ The driver (`modules/programs/cli/herdr/alert_triage.py`), not the model, acts o
 - `owner`: `curl -H @/run/secrets/rendered/ntfy-publish.header -H 'Priority: 4' --data-binary @- <ntfy>/homelab-urgent`.
   The token stays in the sops template file and never reaches a command line; the body goes on stdin. The body is
   the same subject, the alert's topic and id, and the same data block.
+  That header file is root-only since #1599; a user on a dev host now publishes through the host's ntfy egress site
+  (#1611), which adds the token itself: `curl -H 'Priority: 4' --data-binary @- http://127.0.0.1:4112/homelab-urgent`.
 
 The subject outside the markers is a fixed kind word: `critical alert`, `unit failure on <host>` or `environment
 host`, where `<host>` is kept only when it is one of the fleet's host names (`sam.fleet.hosts`, passed as

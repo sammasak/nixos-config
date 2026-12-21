@@ -86,8 +86,8 @@ Put an assertion in the module that owns the rule, with a message that names the
 ```nix
 assertions = [
   {
-    assertion = cfg.enable -> config.homelab.secrets.enable;
-    message = "homelab.example needs homelab.secrets.enable for its token";
+    assertion = cfg.enable -> config.homelab.acme.enable;
+    message = "homelab.example needs homelab.acme.enable for its certificate";
   }
 ];
 ```
@@ -116,11 +116,11 @@ statix check FILE          # one file per call
 deadnix --fail FILE...
 ```
 
-The rule (`nixos:lint-nix-ratchet`): each changed file is held to its own statix and deadnix findings at the merge
-base with origin/main, so a change may not add one; only a new file must be clean. A ticket may still ask for a file
-to be made clean.
+The rule (`nixos:lint-nix` and the `statix` and `deadnix` pre-commit hooks): the tree has no statix finding outside
+`statix.toml`'s `ignore` (the generated `hardware-configuration.nix` files and asus's topical configuration) and no
+deadnix finding.
 
-Then the repo's own gates: the pre-commit hooks (`comment-ban`, `lint-pointers`, `lint-nix-ratchet`,
+Then the repo's own gates: the pre-commit hooks (`comment-ban`, `lint-pointers`, `statix`, `deadnix`,
 `lint-glue-ratchet`), the pre-push lints and `nix fmt -- --ci`.
 
 The proof of a Nix change is the drvPath, not a build log. `just parity` evaluates every host twice, at the merge

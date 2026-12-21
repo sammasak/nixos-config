@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""The condition and record of a per-host deploy unit on the deployer (#1514 step 20; S1 wires it).
+
+deploy-due --repo URL HOST
+    exit 0 when HOST is due: origin/main's head is not the sha recorded at HOST's last good deploy, and the scheduled
+    gate on GATE_HOST did not fail on exactly that head (an unreadable gate state does not block); that head, the one
+    checked, goes to STATE/HOST.rev for --run. Exit 1, the reason on stderr, when it is not due or git ls-remote fails.
+deploy-due --canary UNIT
+    exit 1 when UNIT is failed (a later host waits for the canary's next good deploy), else 0.
+deploy-due --healthy HOST
+    exit 0 when HOST is `running` and has no unit switch-to-configuration would count as failed (failed, or in
+    auto-restart after a non-zero exit, which leaves is-system-running at `running`); else exit 1, a skip, with one
+    deploy record result=skipped (reason: HOST's state, or auto-restart), since a switch there exits 4 and deploy-rs
+    rolls it back (17 Dec 13:09). An unreadable state is a skip too.
+deploy-due --reachable TARGET
+    exit 0 when `ssh deploy@TARGET true` succeeds, else 1 with "down or asleep: skipped": an ExecCondition skips on 1 to
+    254, and ssh's 255 would fail the unit instead (and page).
+deploy-due --idle TARGET [--unit UNIT]
+    exit 0 when TARGET is idle, else 1 with what keeps it busy. Idle, read in one `ssh deploy@TARGET`: no guest running
+    (`machinectl list` empty: pausing or stopping them is the coordinator's step), no claude or pi process on the host
+    or in a guest (/proc/*/comm, untruncated, as nix's .claude-wrapped or .pi-wrapped too), and no holder of
+    /run/work-locks/heavy-work.lock (a /proc/locks line on its device and inode that is not a -> waiter); and UNIT here
+    (the host's deploy) neither active nor activating. A failed ssh, a failed part or a reading without all its parts is
+    busy, never idle.
+deploy-due --pending HOST --target TARGET
+    exit 0 when TARGET's booted kernel or systemd (/run/booted-system's links) is not its next boot's
+    (/nix/var/nix/profiles/system's, through deploy-rs's activatable wrapper), all read in one `ssh deploy@TARGET`: a
+    staged deploy waits for a reboot. When both agree it booted the staged deploy (a reboot or a wake), so
+    STATE/HOST.boot goes and it exits 1; a reading without all four exits 1 and keeps it.
+deploy-due --repo URL --head HOST
+    print main's head as `git ls-remote` gives it now: what a due check of HOST checks and hands to --run.
+deploy-due --run HOST --flake BASE --target TARGET [--build-on target|local] [--refuse-heavy] -- PREFIX...
+    run PREFIX (the lane's flock and nix) with `run --inputs-from BASE?rev=SHA deploy-rs -- BASE?rev=SHA#HOST
+    --skip-checks`, SHA from STATE/HOST.rev: the head the due check resolved with `git ls-remote` (fresh, never nix's
+    fetcher cache, which serves `?ref=main` up to tarball-ttl old) and checked against the gate, as an immutable rev;
+    exit 1 without a rev there. First, through PREFIX, the heavy builds to STATE/HOST.heavy: the derivations of HOST's
+    toplevel at SHA, from one evaluation here, that are not preferLocalBuild and whose requested outputs neither the
+    building store has (path-info) nor one of its substituters with a signature by a key it trusts (the narinfo's Sig
+    key names, asked as User-Agent deploy-due: Cloudflare answers Python-urllib's default with 403, error code 1010),
+    walked from the toplevel down only through derivations that build; "unknown" when a query fails. The
+    building store is TARGET's (ssh-ng://deploy@TARGET) with HOST's substituters and keys, or with --build-on local
+    (deploy-rs without remoteBuild) this host's, with its own (nix config show). `nix build --dry-run --store
+    ssh-ng://` cannot give this: the target lacks the new .drv files, so it answers "don't know how to build" for the
+    toplevel alone. --refuse-heavy exits 1 instead of deploying when the count is above 0 or unknown.
+    Then when the candidate's systemd (its closure's `systemd` link, evaluated, so a remote-built
+    host needs no local build) is not TARGET's /run/current-system/systemd, or its `kernel` link not
+    /run/booted-system/kernel, deploy-rs gets --boot and nothing reboots: a live switch of PID 1 across systemd
+    versions can fail both ways (17 Dec), and a reboot kills the guests' sessions, so the owner or coordinator picks
+    the moment. A staged deploy writes STATE/HOST.boot (old -> new), which pages "reboot pending" (the unit's
+    OnSuccess) and makes --record say mode=boot; a live one removes it. An unreadable link on either side exits 1 and
+    deploys nothing.
+deploy-due --repo URL --record HOST
+    one platform `deploy` record (result=ok; seconds since deploy-HOST.service's ExecStart began, so the deploy lane's
+    wait counts and its conditions do not) for the rev --run deployed (STATE/HOST.rev), then that rev to STATE/HOST.sha;
+    exit 1, writing no sha, when no rev was written, or the record fails or the journal refuses it
+    (PLATFORM_RECORD_REQUIRE_JOURNAL=1), so the unit fails and the next run tries again. The record carries
+    heavy_builds from STATE/HOST.heavy, "unknown" without one, and mode=boot while STATE/HOST.boot exists, else
+    mode=switch.
+    The gate's ssh has a connect timeout only: the unit's TimeoutStartSec bounds it."""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+LOCK = "/run/work-locks/heavy-work.lock"
+AGENTS = {"claude", "pi", ".claude-wrapped", ".pi-wrapped"}
+IDLE_READ = (f"machinectl list --no-legend || echo @@failed; echo @@; cat /proc/[0-9]*/comm 2>/dev/null; echo @@; "
+             f"stat -L -c '%Hd %Ld %i' {LOCK} || echo @@failed; echo @@; cat /proc/locks || echo @@failed; echo @@end")
+BOOTED = "/run/booted-system"
+NEXT = "/nix/var/nix/profiles/system"
+LINKS = 'c: [ "${c.systemd.package}" "${c.boot.kernelPackages.kernel}/${c.system.boot.loader.kernelFile}" ]'
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
+STORE = "/nix/store/"
+
+
+def say(text: str) -> None:
+    print(f"deploy-due: {text}", file=sys.stderr, flush=True)
+
+
+def main_head(repo: str) -> str | None:
+    out = subprocess.run(["git", "ls-remote", repo, "refs/heads/main"], capture_output=True, text=True, check=False)
+    head = out.stdout.split()[0] if out.returncode == 0 and out.stdout.split() else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        say(f"git ls-remote {repo} gave no main head (exit {out.returncode}): {out.stderr.strip()[-200:]}")
+        return None
+    return head
+
+
+def gate_red_on(gate_host: str, gate_state: str, head: str) -> bool:
+    out = subprocess.run([*SSH, f"deploy@{gate_host}", f"cat {gate_state}"], capture_output=True, text=True,
+                         check=False)
+    try:
+        st = json.loads(out.stdout) if out.returncode == 0 else None
+        red = st is not None and str(st["head"]) == head and str(st["result"]) == "fail"
+    except (ValueError, KeyError, TypeError):
+        st, red = None, False
+    if st is None:
+        say(f"could not read the gate's state {gate_host}:{gate_state} (exit {out.returncode}): not blocking")
+    return red
+
+
+def busy(reading: str) -> list[str]:
+    parts = reading.split("@@\n")
+    if (len(parts) != 4 or "@@failed" in reading.split() or not reading.endswith("@@end\n") or not parts[1].split()
+            or len(parts[2].split()) != 3):
+        return [f"no complete reading of its guests, processes and {LOCK}"]
+    why = [f"guest {line.split()[0]} running" for line in parts[0].splitlines() if line.strip()]
+    agents = sum(1 for comm in parts[1].splitlines() if comm.strip() in AGENTS)
+    if agents:
+        why.append(f"{agents} claude or pi processes")
+    major, minor, inode = (int(n) for n in parts[2].split())
+    lock = f"{major:02x}:{minor:02x}:{inode}"
+    if any(lock in line.split() and "->" not in line.split() for line in parts[3].splitlines()):
+        why.append(f"{LOCK} held")
+    return why
+
+
+def idle(target: str, unit: str | None) -> int:
+    out = subprocess.run([*SSH, f"deploy@{target}", IDLE_READ], capture_output=True, text=True, check=False)
+    why = busy(out.stdout) if out.returncode == 0 else [f"ssh exited {out.returncode}: {out.stderr.strip()[-200:]}"]
+    if unit:
+        state = subprocess.run(["systemctl", "show", "-P", "ActiveState", unit], capture_output=True, text=True,
+                               check=False).stdout.strip()
+        if state not in ("inactive", "failed"):
+            why.append(f"{unit} is {state or 'unreadable'}")
+    if why:
+        say(f"{target} is not idle: {'; '.join(why)}")
+    return 1 if why else 0
+
+
+def pending(a: argparse.Namespace) -> int:
+    read = f"readlink -e {BOOTED}/kernel {BOOTED}/systemd {NEXT}/kernel {NEXT}/systemd"
+    out = subprocess.run([*SSH, f"deploy@{a.target}", read], capture_output=True, text=True, check=False)
+    links = out.stdout.split() if out.returncode == 0 else []
+    if len(links) != 4:
+        say(f"could not read {a.target}'s booted and next-boot kernel and systemd ({links}): not rebooting")
+        return 1
+    if links[:2] == links[2:]:
+        (a.state / f"{a.pending}.boot").unlink(missing_ok=True)
+        say(f"{a.target} booted its next-boot kernel and systemd: no reboot pending")
+        return 1
+    return 0
+
+
+def due(a: argparse.Namespace) -> int:
+    head = main_head(a.repo)
+    if head is None:
+        return 1
+    sha = a.state / f"{a.host}.sha"
+    if sha.exists() and sha.read_text().strip() == head:
+        say(f"{a.host} already runs main's head {head[:12]}: not due")
+        return 1
+    if gate_red_on(a.gate_host, a.gate_state, head):
+        say(f"the scheduled gate failed on main's head {head[:12]}: not due")
+        return 1
+    write(a.state, f"{a.host}.rev", head)
+    return 0
+
+
+def seconds(unit: str) -> str:
+    out = subprocess.run(["systemctl", "show", "-P", "ExecMainStartTimestampMonotonic", unit], capture_output=True,
+                         text=True, check=False)
+    start = out.stdout.strip()
+    return str(round(time.monotonic() - int(start) / 1e6)) if start.isdigit() and int(start) > 0 else "unknown"
+
+
+def write(state: pathlib.Path, name: str, sha: str) -> None:
+    state.mkdir(parents=True, exist_ok=True)
+    (state / f".{name}").write_text(sha + "\n")
+    (state / f".{name}").replace(state / name)
+
+
+def deployed(state: pathlib.Path, host: str) -> str | None:
+    revf = state / f"{host}.rev"
+    rev = revf.read_text().strip() if revf.exists() else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", rev):
+        say(f"no rev in {revf} from the due check: refusing")
+        return None
+    return rev
+
+
+def nix(prefix: list[str], *argv: str) -> str:
+    return subprocess.run([*prefix, *argv], capture_output=True, text=True, check=True,
+                          env={**os.environ, "NIX_SSHOPTS": " ".join(SSH[1:])}).stdout
+
+
+def present(prefix: list[str], store: list[str], paths: list[str]) -> set[str]:
+    info = json.loads(nix(prefix, "path-info", "--json", "--json-format", "1", *store, *paths))
+    return {p for p, v in info.items() if v is not None}
+
+
+def in_cache(cache: str, keys: set[str], path: str) -> bool:
+    url = f"{cache.rstrip('/')}/{path.removeprefix(STORE).split('-', 1)[0]}.narinfo"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "deploy-due"}), timeout=20) as r:
+            info = r.read().decode()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+    return any(line.split(":", 2)[1].strip() in keys for line in info.splitlines() if line.startswith("Sig:"))
+
+
+def light(drv: dict[str, object]) -> bool:
+    env = drv.get("env")
+    env = env if isinstance(env, dict) else {}
+    attrs = drv.get("structuredAttrs") or (json.loads(env["__json"]) if "__json" in env else {})
+    return env.get("preferLocalBuild") == "1" or (isinstance(attrs, dict) and attrs.get("preferLocalBuild") is True)
+
+
+HOST_VIEW = ("c: { drv = c.system.build.toplevel.drvPath; caches = c.nix.settings.substituters ++ "
+             "(c.nix.settings.extra-substituters or [ ]); keys = c.nix.settings.trusted-public-keys ++ "
+             "(c.nix.settings.extra-trusted-public-keys or [ ]); }")
+
+
+def heavy_builds(prefix: list[str], flake: str, host: str, target: str, local: bool) -> int:
+    view = json.loads(nix(prefix, "eval", "--json", f"{flake}#nixosConfigurations.{host}.config", "--apply", HOST_VIEW))
+    top: str = view["drv"]
+    if local:
+        caches = nix(prefix, "config", "show", "substituters").split()
+        keys = nix(prefix, "config", "show", "trusted-public-keys").split()
+    else:
+        caches, keys = view["caches"], view["keys"]
+    names = {k.split(":", 1)[0] for k in keys}
+    store = [] if local else ["--store", f"ssh-ng://deploy@{target}"]
+    asked: dict[str, set[str]] = {}
+    built: set[str] = set()
+    frontier: dict[str, set[str] | None] = {top: None}
+    heavy = 0
+    while frontier:
+        drvs = {STORE + k.removeprefix(STORE): v for k, v in
+                json.loads(nix(prefix, "derivation", "show", *frontier))["derivations"].items()}
+        outs = {d: [o.get("path") for n, o in v["outputs"].items() if n in (frontier[d] or v["outputs"])]
+                for d, v in drvs.items()}
+        wanted = [STORE + p.removeprefix(STORE) for ps in outs.values() for p in ps if p]
+        missing = set(wanted) - present(prefix, store, wanted)
+        with concurrent.futures.ThreadPoolExecutor(16) as pool:
+            for cache in caches:
+                hits = dict(zip(missing, pool.map(lambda p, c=cache: in_cache(c, names, p), missing), strict=True))
+                missing -= {p for p, hit in hits.items() if hit}
+        frontier = {}
+        for d, v in drvs.items():
+            if d in built or all(p and STORE + p.removeprefix(STORE) not in missing for p in outs[d]):
+                continue
+            built.add(d)
+            heavy += not light(v)
+            for i, dep in v["inputs"]["drvs"].items():
+                i = STORE + i.removeprefix(STORE)
+                new = set(dep["outputs"]) - asked.setdefault(i, set())
+                if new and i not in built:
+                    asked[i] |= new
+                    frontier[i] = (frontier.get(i) or set()) | new
+    return heavy
+
+
+def count(a: argparse.Namespace, prefix: list[str], flake: str) -> str:
+    try:
+        n = str(heavy_builds(prefix, flake, a.run, a.target, a.build_on == "local"))
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as e:
+        detail = e.stderr.strip()[-300:] if isinstance(e, subprocess.CalledProcessError) else repr(e)
+        say(f"could not count the heavy builds of {a.run} on {a.target}: {detail}")
+        n = "unknown"
+    write(a.state, f"{a.run}.heavy", n)
+    return n
+
+
+def links(a: argparse.Namespace, prefix: list[str], flake: str) -> tuple[list[str], list[str]] | None:
+    want = subprocess.run([*prefix, "eval", "--json", f"{flake}#nixosConfigurations.{a.run}.config", "--apply", LINKS],
+                          capture_output=True, text=True, check=False)
+    out = subprocess.run([*SSH, f"deploy@{a.target}", "readlink /run/current-system/systemd /run/booted-system/kernel"],
+                         capture_output=True, text=True, check=False)
+    have = out.stdout if out.returncode == 0 else None
+    try:
+        cand = [str(p) for p in json.loads(want.stdout)] if want.returncode == 0 else []
+    except ValueError:
+        cand = []
+    live = have.split() if have else []
+    if len(cand) != 2 or len(live) != 2:
+        say(f"could not read the systemd and kernel links (candidate {cand}, {a.run} {live}): refusing")
+        return None
+    return cand, live
+
+
+def healthy(a: argparse.Namespace) -> int:
+    host = a.healthy
+    state = subprocess.run([*SSH, f"deploy@{host}", "systemctl is-system-running"], capture_output=True, text=True,
+                           check=False)
+    listed = subprocess.run([*SSH, f"deploy@{host}",
+                             "systemctl list-units --all --state=failed,auto-restart --no-legend --plain --full"],
+                            capture_output=True, text=True, check=False)
+    running = state.stdout.strip() or "unreadable"
+    rows = [r.split() for r in listed.stdout.splitlines() if r.split()]
+    bad = [r[0] for r in rows if len(r) > 2 and r[2] == "failed"]
+    waiting = [r[0] for r in rows if len(r) > 3 and r[2] != "failed" and r[3] == "auto-restart"]
+    if waiting:
+        shown = subprocess.run([*SSH, f"deploy@{host}", "systemctl show -p Id -p ExecMainStatus "
+                                + " ".join(map(shlex.quote, waiting))], capture_output=True, text=True, check=False)
+        status = {}
+        for block in shown.stdout.split("\n\n"):
+            props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+            status[props.get("Id", "")] = props.get("ExecMainStatus", "unknown")
+        bad += [u for u in waiting if shown.returncode != 0 or status.get(u, "unknown") != "0"]
+    if state.returncode == 255 or listed.returncode != 0:
+        running = "unreadable"
+    if running == "running" and not bad:
+        return 0
+    reason = running if running != "running" else "auto-restart"
+    say(f"{host} is {running} with {', '.join(bad) or 'no failed unit'}: skipped, since switch-to-configuration "
+        f"would exit 4 and deploy-rs roll the deploy back")
+    revf = a.state / f"{host}.rev"
+    sha = revf.read_text().strip()[:7] if revf.exists() else "unknown"
+    subprocess.run(["platform-record", "deploy", f"node={host}", "result=skipped", f"reason={reason}", "seconds=0",
+                    "rolled_back=0", "units_restarted=0", "failed_units=0", f"sha={sha}"], check=False)
+    return 1
+
+
+def run(a: argparse.Namespace, prefix: list[str]) -> int:
+    head = deployed(a.state, a.run)
+    if head is None:
+        return 1
+    flake = f"{a.flake}?rev={head}"
+    heavy = count(a, prefix, flake)
+    say(f"{heavy} heavy builds for {a.run} on {a.target}")
+    if a.refuse_heavy and heavy != "0":
+        say(f"--refuse-heavy: {heavy} heavy builds, not deploying {head[:12]} to {a.run}")
+        return 1
+    pair = links(a, prefix, flake)
+    if pair is None:
+        return 1
+    boot = pair[0] != pair[1]
+    change = f"systemd and kernel {' '.join(pair[1])} -> {' '.join(pair[0])}"
+    staged = f" as its next boot, reboot pending: {change}" if boot else ""
+    say(f"deploying main's head {head[:12]} to {a.run}{staged}")
+    rc = subprocess.run([*prefix, "run", "--inputs-from", flake, "deploy-rs", "--", f"{flake}#{a.run}",
+                         "--skip-checks", *(["--boot"] if boot else [])], check=False).returncode
+    if rc == 0 and boot:
+        write(a.state, f"{a.run}.boot", f"{head[:12]} {change}")
+    elif rc == 0:
+        (a.state / f"{a.run}.boot").unlink(missing_ok=True)
+    return rc
+
+
+def record(a: argparse.Namespace) -> int:
+    head = deployed(a.state, a.record)
+    if head is None:
+        return 1
+    heavyf = a.state / f"{a.record}.heavy"
+    heavy = heavyf.read_text().strip() if heavyf.exists() else "unknown"
+    rec = subprocess.run(["platform-record", "deploy", f"node={a.record}", "result=ok",
+                          f"seconds={seconds(f'deploy-{a.record}.service')}", "rolled_back=0", "units_restarted=0",
+                          "failed_units=0", f"sha={head[:7]}", f"heavy_builds={heavy}",
+                          f"mode={'boot' if (a.state / f'{a.record}.boot').exists() else 'switch'}"],
+                         env={**os.environ, "PLATFORM_RECORD_REQUIRE_JOURNAL": "1"}, check=False)
+    if rec.returncode != 0:
+        say(f"platform-record exited {rec.returncode}: no deploy record, so no sha either; the next run deploys again")
+        return 1
+    write(a.state, f"{a.record}.sha", head)
+    (a.state / f"{a.record}.rev").unlink()
+    heavyf.unlink(missing_ok=True)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="deploy-due")
+    p.add_argument("--repo")
+    p.add_argument("--gate-host", default="acer-swift")
+    p.add_argument("--gate-state", default="/var/lib/scheduled-gate/state.json")
+    p.add_argument("--state", type=pathlib.Path, default=pathlib.Path("/var/lib/deploy"))
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--canary", metavar="UNIT")
+    mode.add_argument("--reachable", metavar="TARGET")
+    mode.add_argument("--idle", metavar="TARGET")
+    mode.add_argument("--pending", metavar="HOST")
+    mode.add_argument("--healthy", metavar="HOST")
+    mode.add_argument("--record", metavar="HOST")
+    mode.add_argument("--head", metavar="HOST")
+    mode.add_argument("--run", metavar="HOST")
+    mode.add_argument("host", nargs="?")
+    p.add_argument("--unit", help="with --idle: a unit here that must be neither active nor activating")
+    p.add_argument("--flake", help="with --run: the flake URL without ?ref or ?rev")
+    p.add_argument("--target", help="with --run or --pending: the host deploy-rs logs in to")
+    p.add_argument("--build-on", choices=["target", "local"], default="target",
+                   help="with --run: where deploy-rs builds (remoteBuild, or this host), whose store the count asks")
+    p.add_argument("--refuse-heavy", action="store_true", help="with --run: no deploy above 0 heavy builds or unknown")
+    prefix = argv[argv.index("--") + 1:] if "--" in argv else []
+    a = p.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
+    if a.reachable:
+        up = subprocess.run([*SSH, f"deploy@{a.reachable}", "true"], check=False).returncode == 0
+        if not up:
+            say(f"{a.reachable} down or asleep: skipped")
+        return 0 if up else 1
+    if a.idle:
+        return idle(a.idle, a.unit)
+    if a.pending:
+        if not a.target:
+            p.error("--pending needs --target TARGET")
+        return pending(a)
+    if a.healthy:
+        return healthy(a)
+    if a.run:
+        if not a.flake or not a.target or not prefix:
+            p.error("--run needs --flake BASE, --target TARGET and the command after --")
+        return run(a, prefix)
+    if a.canary:
+        failed = subprocess.run(["systemctl", "is-failed", "--quiet", a.canary], check=False).returncode == 0
+        if failed:
+            say(f"{a.canary} is failed: not due until its next good deploy")
+        return 1 if failed else 0
+    if not a.repo:
+        p.error("--repo is required with HOST, --head or --record")
+    if a.head:
+        head = main_head(a.repo)
+        if head is not None:
+            print(head)
+        return 0 if head else 1
+    if a.record:
+        return record(a)
+    return due(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

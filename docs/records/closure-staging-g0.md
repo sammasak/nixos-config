@@ -41,7 +41,7 @@ realized lazily by whichever command first needs them, on the host store, while 
 | Topic | Today | Evidence |
 |---|---|---|
 | Store visibility | whole host `/nix/store`, nix db and `daemon-socket` bound into every guest | `docs/nspawn-workers.md` "Made of"; observed below |
-| Realization | host daemon, outside the pool; bounded 2 jobs of 2 cores, `MemoryHigh` 4G, `MemoryMax` 6G on acer, msi, lenovo | `docs/nspawn-workers.md` "What fails at build"/intro, `nixos:build-bounds-test` |
+| Realization | host daemon, outside the pool; bounded 2 jobs of 2 cores, `MemoryHigh` 4G, `MemoryMax` 6G on acer, msi, lenovo | `docs/nspawn-workers.md` "What fails at build"/intro, `checks.build-bounds-*` (`flake-modules/host-invariants-check.nix`) |
 | GC-root creation | the daemon registers a guest's roots under `/nix/var/nix/gcroots/per-container/<name>`, which dangles on the host; `dev-environments-gcroots` re-roots every `*/.devenv/gc/*` symlink found in each home (pruning `node_modules`, `target`, `.git`) as `home-<sha1>` links | `modules/workers/core.nix:262-282` |
 | GC-root timing | only `requiredBy`/`before` `nix-gc.service`; it runs only when `nix.gc.automatic` and instances exist. A manual `nix-collect-garbage` does not run it | `modules/workers/core.nix:263-267` |
 | GC-root release | only for names in `retired` and only while `container@<name>` is stopped: `rm -rf` of home, `profiles/per-container/<n>`, `gcroots/per-container/<n>`. Removing a declaration stops the unit and keeps all of it | `modules/workers/core.nix:243-249` |

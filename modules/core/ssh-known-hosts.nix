@@ -1,4 +1,9 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   self = [
     "localhost"
@@ -13,8 +18,14 @@ let
     in
     lib.optionals (config.sam.fleet.hosts ? ${name}) ([ h.address ] ++ h.extraAddresses);
   nodes = lib.mapAttrsToList (name: h: h.hostDir or name) deployNodes;
-  deployNodes = (import ../../flake-modules/hosts.nix).configurations.nixos;
-  file = dir: ../../hosts + "/${dir}/ssh_known_hosts";
+  deployNodes =
+    (config._module.args.hostsTable or (import ../../flake-modules/hosts.nix)).configurations.nixos;
+  dirs = lib.listToAttrs (
+    lib.mapAttrsToList (name: h: lib.nameValuePair (h.hostDir or name) (h.dir or null)) deployNodes
+  );
+  file =
+    name:
+    (if dirs.${name} != null then dirs.${name} else ../../hosts + "/${name}") + "/ssh_known_hosts";
   pin =
     dir:
     let
@@ -43,13 +54,27 @@ let
     }
   );
   pinned = lib.attrNames (removeAttrs config.programs.ssh.knownHosts [ "github" ]);
+  facts = {
+    inherit (config.networking) hostName;
+    ssh = lib.getExe' pkgs.openssh "ssh";
+    own = lib.findFirst (d: d == config.networking.hostName) null nodes;
+    pins = lib.genAttrs nodes (dir: {
+      names = lib.splitString "," (lib.elemAt (pin dir) 0) ++ addresses dir;
+      key = lib.elemAt (pin dir) 1;
+    });
+    knownHosts = builtins.unsafeDiscardStringContext config.environment.etc."ssh/ssh_known_hosts".text;
+    sshConfig = builtins.unsafeDiscardStringContext config.environment.etc."ssh/ssh_config".text;
+    planted = [ ];
+  };
 in
 {
   assertions = [
     {
       assertion = unpinned == [ ];
       message = "modules/core/ssh-known-hosts.nix: no host key pinned at ${
-        lib.concatMapStringsSep ", " (d: "hosts/${d}/ssh_known_hosts") unpinned
+        lib.concatMapStringsSep ", " (
+          d: if dirs.${d} != null then toString (file d) else "hosts/${d}/ssh_known_hosts"
+        ) unpinned
       }: each must exist and hold one `<names> ssh-ed25519 <key>` line (docs/ssh-host-keys.md).";
     }
     {
@@ -57,17 +82,31 @@ in
       message = "modules/core/ssh-known-hosts.nix pins ${toString pinned}, not the deploy nodes of flake-modules/hosts.nix (${toString nodes}): another module replaced programs.ssh.knownHosts.";
     }
   ];
-  programs.ssh.knownHosts = hosts;
-  programs.ssh.extraConfig = lib.mkMerge [
-    (lib.mkOrder 1400 ''
-      Host github.com
-        ServerAliveInterval 20
-        ServerAliveCountMax 60
-    '')
-    (lib.mkAfter ''
-      Host *
-        StrictHostKeyChecking yes
-        UpdateHostKeys no
-    '')
-  ];
+  system.checks = lib.optional (unpinned == [ ]) (
+    pkgs.runCommand "ssh-pins-check"
+      {
+        nativeBuildInputs = [ pkgs.python3 ];
+        passthru = { inherit facts; };
+      }
+      ''
+        python3 -I ${./test-ssh-pins.py} ${pkgs.writeText "ssh-pins-facts.json" (builtins.toJSON facts)}
+        touch $out
+      ''
+  );
+  programs.ssh = {
+    knownHosts = hosts;
+    systemd-ssh-proxy.enable = false;
+    extraConfig = lib.mkMerge [
+      (lib.mkOrder 1400 ''
+        Host github.com
+          ServerAliveInterval 20
+          ServerAliveCountMax 60
+      '')
+      (lib.mkAfter ''
+        Host *
+          StrictHostKeyChecking yes
+          UpdateHostKeys no
+      '')
+    ];
+  };
 }

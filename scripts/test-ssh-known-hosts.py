@@ -3,8 +3,10 @@
 (fingerprints recorded here, in docs/ssh-host-keys.md and beside each key in hosts/<dir>/ssh_known_hosts), every name and address of each host is covered, a host
 pins loopback to its own key only, every client fails closed, deploy-rs too, the old github pin is gone, and every
 sops secret a host declares is in a file encrypted to that host's key and names a key that file has. The hand-kept
-host lists (EXPECTED, SOPS_RECIPIENTS, the docs' host rows) name every deploy node; the Justfile's HOST recipes and the
+host lists (EXPECTED and SOPS_RECIPIENTS, verified out of band, and docs/nspawn-workers.md's runtime-host rows) name
+every deploy node; the docs' other host lists are pointers to flake-modules/hosts.nix; the Justfile's HOST recipes and the
 verify script's default read the hosts table instead (scripts/hosts-table.sh), held here to the evaluated nodes."""
+import json
 import os
 import pathlib
 import re
@@ -13,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 
-import gate_probe
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FAILED = False
@@ -26,7 +27,6 @@ EXPECTED = {
     "msi-ms7758": (["msi-ms7758", "msi", "192.168.10.235"], "SHA256:JebDBAzSWRc/WHY8wQG7jVcidYFp4eFKyjuTzXl5Jwc"),
     "asus-b460m": (["asus-b460m", "192.168.10.113"], "SHA256:SsemYL0zG8kEdMlejNVgNsVsI+DF/PVHs3olZqR8S84"),
     "black-pi": (["black-pi", "192.168.10.137", "192.168.10.136"], "SHA256:i78xzl+ImmEgGFp0QehlBaa3zuFgkpk2nU5ALIHZMjY"),
-    "naked-pi": (["naked-pi", "192.168.10.127", "192.168.10.138", "192.168.10.180"], "SHA256:auOEtU3d4yfB4U6iB7WIt0gSCLwK7hCDPorJAwVs0sY"),
 }
 # every fleet host decrypts its sops secrets with its ssh host key: the key's age form must be that host's recipient
 SOPS_RECIPIENTS = {
@@ -35,7 +35,6 @@ SOPS_RECIPIENTS = {
     "msi-ms7758": "age1g0k9vwsduy0sclensm38ksxgj5pkjds4r4su5dqufee6lxtl0gzsmvcx4r",
     "asus-b460m": "age1ye0ma9wl5nt33u73744jv7qsqtelw70tsxlm8wkgaelm7crpsf7sxh2ksl",
     "black-pi": "age16l5rqqh0xv9r6rcuyyz2s9ca5ex25azg9dp4z460zh2r3eqwd3ps9yx7tn",
-    "naked-pi": "age1kdjqlt6s6fklcdjm2y9dggyvc9nmpcglsu3gduzudcl85ur8jdwqz26wer",
 }
 # files encrypted ahead of the module that will declare them: the host that will, and what lands it
 AWAITING: dict[str, tuple[str, str]] = {}
@@ -160,13 +159,13 @@ def sops_checks(S, nodes):
     acer = S["hosts"]["acer-swift"]
     check(not host_key_identity(dict(acer, age=dict(acer["age"], generateKey=False))),
           "seeded: a provisioned age.keyFile (generateKey off) is not the host key identity")
-    seed = "secrets/homelab/open-webui.yaml"
+    seed = "secrets/homelab/llm-gateway.yaml"
     dropped = lambda f: recipients_of(f) - {SOPS_RECIPIENTS["acer-swift"]} if f == seed else recipients_of(f)
     bad = undecryptable(acer["files"], "acer-swift", dropped)
     want = sorted(f"{n} ({f})" for n, f in acer["files"].items() if f == seed)
-    check(want and bad == want, f"seeded: open-webui.yaml with acer's recipient dropped fails acer's open-webui keys ({bad})")
-    typo = dict(acer["keys"], open_webui_secret_key={"key": "open_webui_secret_kye", "format": "yaml"})
-    check(missing_keys(typo, acer["files"], paths_of) == ["open_webui_secret_key (secrets/homelab/open-webui.yaml: yaml open_webui_secret_kye)"],
+    check(want and bad == want, f"seeded: llm-gateway.yaml with acer's recipient dropped fails acer's llm-gateway keys ({bad})")
+    typo = dict(acer["keys"], claude_oauth_token={"key": "claude_oauth_tokne", "format": "yaml"})
+    check(missing_keys(typo, acer["files"], paths_of) == ["claude_oauth_token (secrets/claude/oauth.yaml: yaml claude_oauth_tokne)"],
           "seeded: a misspelt top-level key is reported")
     black = S["hosts"]["black-pi"]
     nested = dict(black["keys"], **{n: dict(k, key=k["key"].replace("/", "/x_")) for n, k in black["keys"].items() if "/" in k["key"]})
@@ -177,15 +176,15 @@ def sops_checks(S, nodes):
     check(missing_keys(parent, black["files"], paths_of) == sorted(f"{n} ({black['files'][n]}: yaml {k['key']})"
           for n, k in parent.items() if "/" in black["keys"][n]["key"]),
           "seeded: a key naming a mapping (black-pi's nested keys cut to their parent) is reported, not taken as a leaf")
-    check(missing_keys(dict(acer["keys"], open_webui_secret_key={"key": "sops/mac", "format": "yaml"}), acer["files"], paths_of)
-          == ["open_webui_secret_key (secrets/homelab/open-webui.yaml: yaml sops/mac)"],
+    check(missing_keys(dict(acer["keys"], claude_oauth_token={"key": "sops/mac", "format": "yaml"}), acer["files"], paths_of)
+          == ["claude_oauth_token (secrets/claude/oauth.yaml: yaml sops/mac)"],
           "seeded: a key inside the sops: metadata is reported, not taken as a secret")
-    check(missing_keys(acer["keys"], dict(acer["files"], open_webui_secret_key="secrets/homelab/absent.yaml"), paths_of)
-          == ["open_webui_secret_key (secrets/homelab/absent.yaml: yaml open_webui_secret_key)"],
+    check(missing_keys(acer["keys"], dict(acer["files"], claude_oauth_token="secrets/homelab/absent.yaml"), paths_of)
+          == ["claude_oauth_token (secrets/homelab/absent.yaml: yaml claude_oauth_token)"],
           "seeded: a file that does not exist has no keys")
     check(key_paths(ROOT / "secrets/.sops.yaml") == set(), "seeded: a file with lines it cannot read (a list) has no keys")
-    check(missing_keys(dict(acer["keys"], open_webui_secret_key={"key": "open_webui_secret_key", "format": "binary"}), acer["files"], paths_of)
-          == ["open_webui_secret_key (secrets/homelab/open-webui.yaml: binary open_webui_secret_key)"],
+    check(missing_keys(dict(acer["keys"], claude_oauth_token={"key": "claude_oauth_token", "format": "binary"}), acer["files"], paths_of)
+          == ["claude_oauth_token (secrets/claude/oauth.yaml: binary claude_oauth_token)"],
           "seeded: a non-yaml format is reported, not read as yaml")
     check(undecryptable(acer["files"], "acer", recipients_of) == sorted(f"{n} ({f})" for n, f in acer["files"].items()),
           "seeded: a host with no recorded recipient fails every secret it declares")
@@ -272,7 +271,7 @@ def table_checks(nodes, host_name):
     check(hosts_table("nodes", table="{ }\n")[0] == 2, "seeded: a table with no entry it can read exits 2, not an empty list")
     justfile = (ROOT / "Justfile").read_text()
     recipes = re.findall(r"^([a-z-]+) HOST:", justfile, re.M)
-    check(sorted(recipes) == ["checks", "deploy", "dry-activate", "prebuild"] and unchecked_recipes(justfile) == [],
+    check(sorted(recipes) == ["deploy", "dry-activate"] and unchecked_recipes(justfile) == [],
           f"every recipe requiring a HOST starts with the hosts-table check ({recipes}; not: {unchecked_recipes(justfile)})")
     check(unchecked_recipes(justfile.replace("dry-activate HOST:\n" + CHECK_LINE + "\n", "dry-activate HOST:\n")) == ["dry-activate"],
           "seeded: a HOST recipe without the check is found")
@@ -290,10 +289,6 @@ def pin_files(root, hosts):
 
 
 DOCS = {
-    # the `just deploy` host notes: one `#   <node>  <how>` line per deploy-rs node
-    "CLAUDE.md deploy block": ("CLAUDE.md", r"\njust deploy HOST.*?\njust checks HOST", r"^#   ({}) {{2,}}\S", "node"),
-    "CLAUDE.md Current hostnames": ("CLAUDE.md", r"\nCurrent hostnames:.*?\n\n", r"`({})`", "host"),
-    "docs/architecture.md host table": ("docs/architecture.md", r"\n\| Host \| Mode \|.*?\n\n", r"^\| `({})` \|", "host"),
     "docs/nspawn-workers.md runtime-host rows": ("docs/nspawn-workers.md", r"\n\| Host \| Pool \|.*?\n\n", r"^\| ({}) \|", "runtime-host"),
 }
 
@@ -314,9 +309,9 @@ def named(line, host):
     return any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", line) for n in {host, host.split("-")[0]})
 
 
-def window_drift(texts, fleet, deploy_block):
+def window_drift(texts, fleet):
     """Power windows the docs state that sam.fleet does not: a window on a line must be the window of every host with
-    one it names, and name at least one; and the CLAUDE.md deploy block states each window on that host's row."""
+    one it names, and name at least one."""
     windows = {h: power_window(v["power"]) for h, v in fleet.items() if v.get("power")}
     out = []
     for path, text in texts.items():
@@ -327,11 +322,6 @@ def window_drift(texts, fleet, deploy_block):
                 if not hosts:
                     out.append(f"{path}:{n}: {said} names no host with a power window")
                 out += [f"{path}:{n}: {h}'s window is {windows[h]}, not {said}" for h in hosts if windows[h] != said]
-    rows = re.search(r"\njust deploy HOST.*?\njust checks HOST", deploy_block, re.DOTALL)
-    for h, w in windows.items():
-        row = rows and re.search(rf"^#   {re.escape(h)} {{2,}}.*$", rows[0], re.M)
-        if not row or w not in row[0]:
-            out.append(f"CLAUDE.md deploy block: {h}'s row does not state its power window {w}")
     return out
 
 
@@ -465,7 +455,7 @@ def bare_rollbacks(texts):
 
 
 def main():
-    P = gate_probe.section("known-hosts")
+    P = json.loads(pathlib.Path(sys.argv[1]).read_text())
     hosts = P["pinned"]["lenovo"]
     check(set(hosts) == set(EXPECTED), f"exactly the verified hosts are pinned (got {sorted(hosts)})")
     for name, (names, fp) in EXPECTED.items():
@@ -542,25 +532,22 @@ def main():
     check(uncache in F["uncached"], f"seeded: black-pi serving a store cache with no key listed fails ({F['uncached']})")
     # the docs' power windows and the CLAUDE.md secrets table, against sam.fleet and secrets/.sops.yaml
     docs = {str(p.relative_to(ROOT)): p.read_text() for p in [ROOT / "CLAUDE.md", ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]}
-    drift = window_drift(docs, P["fleet"], docs["CLAUDE.md"])
+    drift = window_drift(docs, P["fleet"])
     check(drift == [] and any(v.get("power") for v in P["fleet"].values()),
           f"the docs' power windows are sam.fleet's (wake and off): {drift}")
     seeded = dict(docs, **{"docs/x.md": "Run it in msi's Mon-Fri 09:00-21:00 window\n"})
-    check(any("msi-ms7758's window is Mon-Fri ~08:30-21:00, not Mon-Fri ~09:00-21:00" in d for d in window_drift(seeded, P["fleet"], docs["CLAUDE.md"])),
+    check(any("msi-ms7758's window is Mon-Fri ~08:30-21:00, not Mon-Fri ~09:00-21:00" in d for d in window_drift(seeded, P["fleet"])),
           "seeded: a doc giving msi a 09:00 wake fails")
-    cut = re.sub(r"(#   asus-b460m .*?); only in its Mon-Fri ~08:30-21:00 power window", r"\1", docs["CLAUDE.md"])
-    check(any("asus-b460m's row does not state its power window" in d for d in window_drift(docs, P["fleet"], cut)),
-          "seeded: the CLAUDE.md deploy row of a host with a window, without it, fails")
     sops = (ROOT / "secrets/.sops.yaml").read_text()
     drift = secrets_table_drift(sops, docs["CLAUDE.md"], SOPS_RECIPIENTS)
     check(drift == [], f"CLAUDE.md's secrets table is secrets/.sops.yaml's rules and recipients: {drift}")
     cut = docs["CLAUDE.md"].replace("acer `lukas`, black-pi, naked-pi (msi is wired)", "acer `lukas`, naked-pi (msi is wired)")
     check(any("homelab/wifi.yaml" in d and "black-pi" in d for d in secrets_table_drift(sops, cut, SOPS_RECIPIENTS)),
           "seeded: a table row leaving out a recipient .sops.yaml lists fails")
-    extra = sops.replace("  - path_regex: homelab/open-webui\\.yaml$\n    key_groups:\n      - age:\n",
-                         "  - path_regex: homelab/open-webui\\.yaml$\n    key_groups:\n      - age:\n"
+    extra = sops.replace("  - path_regex: homelab/llm-gateway\\.yaml$\n    key_groups:\n      - age:\n",
+                         "  - path_regex: homelab/llm-gateway\\.yaml$\n    key_groups:\n      - age:\n"
                          f"          - {SOPS_RECIPIENTS['msi-ms7758']}  # msi-ms7758\n")
-    check(extra != sops and any("homelab/open-webui.yaml" in d and "msi-ms7758" in d for d in secrets_table_drift(extra, docs["CLAUDE.md"], SOPS_RECIPIENTS)),
+    check(extra != sops and any("homelab/llm-gateway.yaml" in d and "msi-ms7758" in d for d in secrets_table_drift(extra, docs["CLAUDE.md"], SOPS_RECIPIENTS)),
           "seeded: a .sops.yaml rule with a recipient the table does not name fails")
     row = re.search(r"^\| `homelab/grafana.yaml` .*$", docs["CLAUDE.md"], re.M)[0]
     stale = docs["CLAUDE.md"].replace(row, row.replace("black-pi", "msi-ms7758") + "\n" + row)
@@ -569,15 +556,15 @@ def main():
     again = sops + "  - path_regex: homelab/grafana\\.yaml$\n    key_groups:\n      - age:\n          - age1x\n"
     check(any("listed again" in d for d in secrets_table_drift(again, docs["CLAUDE.md"], SOPS_RECIPIENTS)),
           "seeded: a path_regex listed twice in .sops.yaml fails (sops reads only the first)")
-    check(any("not Mon-Fri ~09:00-21:00" in d for d in window_drift({"docs/x.md": "msi: Mon–Fri ~9:00–21:00\n"}, P["fleet"], docs["CLAUDE.md"])),
+    check(any("not Mon-Fri ~09:00-21:00" in d for d in window_drift({"docs/x.md": "msi: Mon–Fri ~9:00–21:00\n"}, P["fleet"])),
           "seeded: a window with en dashes and a one-digit hour is read, and its drift found")
     texts = {path: (ROOT / path).read_text() for path, *_ in DOCS.values()}
     gaps = undocumented(texts, nodes, host_name, P["roles"])
     for doc, missing in gaps.items():
         check(not missing, f"{doc} lists every deploy node (not: {missing})")
-    cut = dict(texts, **{"docs/architecture.md": texts["docs/architecture.md"].replace("| `asus-b460m` |", "| asus |")})
-    check(undocumented(cut, nodes, host_name, P["roles"])["docs/architecture.md host table"] == ["asus-b460m"],
-          "seeded: the architecture host table without asus-b460m fails")
+    cut = dict(texts, **{"docs/nspawn-workers.md": texts["docs/nspawn-workers.md"].replace("| asus-b460m |", "| asus |")})
+    check(undocumented(cut, nodes, host_name, P["roles"])["docs/nspawn-workers.md runtime-host rows"] == ["asus-b460m"],
+          "seeded: the nspawn-workers runtime-host rows without asus-b460m fail")
     # alloy-otlp keeps host.name only for a fleet host: alloy-otlp.nix renders @hosts@ from sam.fleet.hosts
     def alloy_hosts(text):
         return re.findall(r'IsMatch\(resource\.attributes\["host\.name"\], "\^\(([^)]*)\)\$"\)', text)

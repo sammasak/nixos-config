@@ -1,6 +1,7 @@
 {
   lib,
   rustPlatform,
+  sqlite,
   src,
 }:
 let
@@ -11,6 +12,7 @@ rustPlatform.buildRustPackage {
   inherit (manifest) version;
   inherit src;
   cargoLock.lockFile = "${src}/Cargo.lock";
+  buildInputs = [ sqlite ];
   cargoBuildFlags = [
     "-p"
     "llm-gateway"

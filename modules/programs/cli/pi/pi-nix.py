@@ -1,8 +1,8 @@
 """pi-nix: the local Pi model as a Nix expert for nixos-config, on lenovo.
 
   pi-nix [chat [PI_ARGS...]]
-      An interactive Pi chat (model homelab/local, Paddock on asus) in a fresh nixos-config worktree from origin/main,
-      under ~/.cache/pi-nix/chats; PI_ARGS go to pi. In the chat, /gate HOST [VERIFY: ...] gates the change and
+      An interactive Pi chat (homelab/local while Paddock on asus is ready, else homelab/auto) in a fresh nixos-config
+      worktree from origin/main under ~/.cache/pi-nix/chats; PI_ARGS go to pi. In the chat, /gate HOST [VERIFY: ...] gates the change and
       /pr HOST [VERIFY: ...] gates it and opens the pull request. On exit an unchanged worktree is removed.
   pi-nix find HOST options|option|packages QUERY
       Read-only lookups for HOST at the base, built on acer: options REGEX (option names and descriptions),
@@ -82,7 +82,7 @@ TRIPWIRE = re.compile(
 CONTEXT = 8
 NEGATION = re.compile(r"\b(no|not|without|never|nor)\b|n't\b", re.IGNORECASE)
 TEST_NAME = re.compile(r"(^|/)(tests?/|test[-_]|check[-_])|[-_](test|check)s?\.nix$")
-LINTS = "nixos:lint-nix-ratchet nixos:lint-glue-ratchet nixos:fmt-check nixos:lint-comments nixos:lint-pointers"
+LINTS = "nixos:lint-nix nixos:lint-glue-ratchet nixos:fmt-check nixos:lint-comments nixos:lint-pointers"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 ATTRIBUTION = "🤖 Generated with Pi on the local Paddock model, through pi-nix"
 SEGMENT = r'(?:[A-Za-z_][A-Za-z0-9_\'-]*|"[A-Za-z0-9_.@:-]+")'
@@ -603,26 +603,68 @@ def guest_check(t: Target) -> str:
         f"o=$(printf '%s\\n' $s | grep -Ev {shlex.quote(allowed)} || true); "
         '[ -z "$o" ] || { echo "out of scope: $o"; exit 1; }; '
         'n=$(for f in $s; do [ -f "$f" ] && [[ $f == *.nix ]] && echo "$f"; done); '
-        '[ -z "$n" ] || { nixfmt --check $n; LINT_RATCHET_UPSTREAM=$B python3 scripts/lint_ratchet.py nix $n; }; '
-        'for f in $(git ls-files -o --exclude-standard -- "*.nix"); do statix check "$f"; deadnix --fail "$f"; done; '
+        '[ -z "$n" ] || { nixfmt --check $n; statix check; deadnix --fail $n; }; '
         "echo ok"
     )
 
 
-def paddock_ready() -> None:
-    off = f"asus serves Paddock only in its power window ({PADDOCK_WINDOW})"
+LANE = re.compile(r"([A-Za-z0-9_-]+) \(lane model (local|auto)\):")
+
+
+def gateway_status() -> dict:
     try:
         with urllib.request.urlopen(f"{GATEWAY_ADMIN}/status", timeout=10) as r:
             status = json.load(r)
-    except OSError as e:
+    except (OSError, ValueError) as e:
         raise Unavailable(f"acer's gateway status is unreachable ({e}); nothing was run") from e
+    return status if isinstance(status, dict) else {}
+
+
+def paddock_reason(status: dict) -> str | None:
+    """None when the gateway reports an asus-paddock model ready, else why not."""
     states = [m["health"]["state"] for m in status.get("models", []) if m["model"].startswith(PADDOCK_PROVIDER)]
-    if states != ["ready"]:
-        raise Unavailable(f"Paddock is not ready on acer's gateway ({states or 'not listed'}); {off}; nothing was run")
+    if states == ["ready"]:
+        return None
+    return f"Paddock is not ready on acer's gateway ({states or 'not listed'}); asus serves it only in its power window ({PADDOCK_WINDOW})"
+
+
+def paddock_served() -> list[str]:
     served = acer(f"curl -fsS -m 5 {PADDOCK}/v1/models", check=False)
-    ids = [] if served.returncode else [d["id"] for d in json.loads(served.stdout).get("data", [])]
-    if not any(MODEL in i for i in ids):
-        raise Unavailable(f"Paddock serves {ids or 'nothing'}, not {MODEL}: another model holds the GPU; {off}")
+    return [] if served.returncode else [d["id"] for d in json.loads(served.stdout).get("data", [])]
+
+
+def lane_model(status: dict, served: list[str]) -> str:
+    """local while Paddock is ready and serves MODEL, auto (the free cloud tiers) while it is off or serves nothing (for
+    about a minute after it stops, the gateway still reports it ready); another model on the GPU is refused, as an A/B
+    arm pi-nix was not meant for."""
+    if paddock_reason(status) is not None or not served:
+        return "auto"
+    if not any(MODEL in i for i in served):
+        raise Unavailable(f"Paddock serves {served or 'nothing'}, not {MODEL}: another model holds the GPU")
+    return "local"
+
+
+def lane_of(stdout: str) -> tuple[str, str | None]:
+    """agent-run's first line: its slot and the lane's model (local or auto), None from an agent-run without it."""
+    first = stdout.strip().splitlines()[0] if stdout.strip() else ""
+    if m := LANE.match(first):
+        return m[1], m[2]
+    slot, sep, _ = first.partition(":")
+    if not sep or not re.fullmatch(r"[A-Za-z0-9_-]+", slot.strip()):
+        raise Refused(f"agent-run printed no slot: {first[:200]!r}")
+    return slot.strip(), None
+
+
+def lane_models_ok(models: list[str], lane: str | None) -> str | None:
+    """None when the run's models fit its lane: Paddock's MODEL for local (and for an unknown lane), any model the
+    gateway's free tiers chose for auto."""
+    if not models:
+        return f"models {models}"
+    if lane == "auto":
+        return None
+    if any(not (m.startswith("paddock/") and MODEL in m) for m in models):
+        return f"models {models} on the {lane or 'local'} lane"
+    return None
 
 
 def paddock_requests() -> int:
@@ -635,18 +677,22 @@ def paddock_requests() -> int:
     return sum(m.get("today", {}).get("requests", 0) for m in models if m["model"].startswith(PADDOCK_PROVIDER))
 
 
-def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
-    paddock_ready()
+def agent_run(rev: str, run_id: str, text: str, check: str, auto: bool = False) -> dict:
+    status = gateway_status()
+    reason = paddock_reason(status)
+    expected = "auto" if auto else lane_model(status, paddock_served() if reason is None else [])
+    log(f"{reason or 'Paddock is ready'}: agent-run's lane should run {expected}")
     start = int(time.time())
+    force = expected == "auto" and reason is None
     proc = run(
-        SSH + [f"deploy@{ACER}", f"sudo -n agent-run {REPO} {rev} {run_id} {shlex.quote(check)}"],
+        SSH + [f"deploy@{ACER}", f"sudo -n agent-run{' --auto' * force} {REPO} {rev} {run_id} {shlex.quote(check)}"],
         stdin=text,
         check=False,
     )
     if proc.returncode:
         raise Unavailable(f"agent-run refused: {tail(proc.stderr, 5)}")
-    slot = proc.stdout.split(":", 1)[0].strip()
-    log(f"Pi is running in {slot} on {ACER} as pool/{run_id}")
+    slot, lane = lane_of(proc.stdout)
+    log(f"Pi is running in {slot} on {ACER} as pool/{run_id}, lane model {lane or 'not stated'}")
     time.sleep(15)
     while run(
         SSH + [f"deploy@{ACER}", "systemctl", "is-active", f"container@{slot}"], check=False
@@ -661,7 +707,22 @@ def agent_run(rev: str, run_id: str, text: str, check: str) -> dict:
     lines = [ln[ln.index('{"status"') :] for ln in journal.splitlines() if '{"status"' in ln]
     result = json.loads(lines[-1]) if lines else {"status": "no result"}
     result["elapsed_wall_s"] = int(time.time()) - start
+    result["lane"] = lane
     return result
+
+
+def lane_run(rev: str, run_id: str, text: str, check: str) -> tuple[str, dict]:
+    """agent_run, once more on auto as run_id + "a" when the local lane's Paddock was shutting down under it."""
+    result = agent_run(rev, run_id, text, check)
+    if not (
+        result.get("lane") == "local"
+        and result.get("status") in ("failed", "error")
+        and result.get("pi_tokens") == 0
+        and "server is shutting down" in str(result.get("summary") or "")
+    ):
+        return run_id, result
+    log(f"{run_id}: Paddock shut down under the local lane; the same attempt runs again on auto")
+    return run_id + "a", agent_run(rev, run_id + "a", text, check, auto=True)
 
 
 def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
@@ -673,13 +734,14 @@ def gate(repo: str, t: Target, run_id: str, result: dict, request: str) -> Gate:
         g.failure = f"{step}: {why}"
         return g
 
-    if not models or any(not (m.startswith("paddock/") and MODEL in m) for m in models):
-        return fail("local model only", f"models {models}")
-    g.rows.append(("local model only", ", ".join(models)))
+    lane = result.get("lane")
+    if why := lane_models_ok(models, lane):
+        return fail("lane model", why)
+    g.rows.append((f"lane model ({lane or 'local'})", ", ".join(models)))
     if result.get("status") != "passed":
         return fail("in-guest check", f"Pi's run ended {result.get('status')}: {result.get('summary', '')}")
     g.rows.append(
-        ("in-guest check (scope, nixfmt, statix/deadnix ratchet)", f"passed, {result.get('rounds')} round(s)")
+        ("in-guest check (scope, nixfmt, statix, deadnix)", f"passed, {result.get('rounds')} round(s)")
     )
     summary = str(result.get("summary") or "")
     try:
@@ -908,9 +970,11 @@ def chat_gate(host: str, verify: str, request: str, pr: bool) -> int:
     g = Gate(False)
     g.head = snapshot(wt, base, stamp)
     served = paddock_requests() - int(os.environ.get("PI_NIX_PADDOCK_START", "0") or 0)
-    g.rows.append(
-        ("model", f"homelab/local; the gateway's asus-paddock served {served} requests since this chat started")
-    )
+    model = f"homelab/{os.environ.get('PI_NIX_MODEL') or 'local'}"
+    g.rows.append((
+        "model",
+        f"{model}; the gateway's asus-paddock served {served} requests since this chat started",
+    ))
     if g.head == base:
         print("nothing to gate: the worktree has no change against its base")
         return 1
@@ -926,11 +990,11 @@ def chat_gate(host: str, verify: str, request: str, pr: bool) -> int:
     print("GATE PASSED" + (" (no configuration change: a PR would be a draft)" if g.outcome == "draft" else ""))
     if pr:
         origin = (
-            f"Pi chat `{stamp}` on lenovo (pi-nix), model homelab/local ({served} asus-paddock requests through acer's "
+            f"Pi chat `{stamp}` on lenovo (pi-nix), model {model} ({served} asus-paddock requests through acer's "
             "gateway since the chat started). The chat model ran with the owner's shell: this gate verifies a wrong "
             "model's change, not a hostile one."
         )
-        print(open_pr(wt, t, request or f"chat change on {host}", g, f"chat-{stamp}", "homelab/local", verify, origin))
+        print(open_pr(wt, t, request or f"chat change on {host}", g, f"chat-{stamp}", model, verify, origin))
     return 0
 
 
@@ -957,7 +1021,10 @@ def find(host: str, kind: str, query: str) -> int:
 
 
 def chat(repo: str) -> int:
-    paddock_ready()
+    status = gateway_status()
+    model = lane_model(status, paddock_served() if paddock_reason(status) is None else [])
+    if model == "auto":
+        log(f"{paddock_reason(status) or 'Paddock serves nothing'}: the chat runs on the gateway's free cloud tiers (homelab/auto)")
     base = origin_main(repo)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     wt = STATE / "chats" / stamp
@@ -976,13 +1043,14 @@ def chat(repo: str) -> int:
         PI_CODING_AGENT_DIR=str(agent),
         PI_NIX_BASE=base,
         PI_NIX_STAMP=stamp,
+        PI_NIX_MODEL=model,
         PI_NIX_SELF=os.path.realpath(sys.argv[0]),
         PI_SKIP_VERSION_CHECK="1",
         PI_TELEMETRY="0",
     )
-    log(f"chat worktree {wt} on branch {branch}, base origin/main {base[:12]}; model homelab/local")
+    log(f"chat worktree {wt} on branch {branch}, base origin/main {base[:12]}; model homelab/{model}")
     argv = ["pi", "--no-extensions", "-e", PI_EXTENSION, "--no-skills", "--no-prompt-templates", "--no-mcp"]
-    argv += ["--append-system-prompt", str(system), "--model", "homelab/local", "--models", "homelab/local"]
+    argv += ["--append-system-prompt", str(system), "--model", f"homelab/{model}", "--models", f"homelab/{model}"]
     argv += ["--session-dir", str(STATE / "sessions")]
     rc = subprocess.run(argv + sys.argv[2:], cwd=wt, env=env, check=False).returncode
     run(["git", "-C", repo, "update-ref", "-d", f"refs/pi-nix/{stamp}"], check=False)
@@ -1030,17 +1098,7 @@ def main() -> int:
             ap.add_argument("--request", default="")
             g = ap.parse_args(argv[1:])
             return chat_gate(g.host, g.verify, g.request, argv[0] == "pr")
-    except Refused as e:
-        log(f"refused: {e}")
-        return 2
-    except Unavailable as e:
-        log(str(e))
-        return 3
-    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
-        log(f"error: {tail(str(e), 10)}")
-        return 4
-    a = oneshot_args(argv, repo)
-    try:
+        a = oneshot_args(argv, repo)
         t = prepare(a.repo, a.request)
         log(f"lookups for {t.host}: {t.find}")
         text = prompt(a.repo, t, a.request)
@@ -1048,8 +1106,7 @@ def main() -> int:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         rev, extra = t.base, ""
         for attempt in (1, 2):
-            run_id = f"pi-nix-{stamp}-{attempt}"
-            result = agent_run(rev, run_id, text + extra, check)
+            run_id, result = lane_run(rev, f"pi-nix-{stamp}-{attempt}", text + extra, check)
             log(
                 f"attempt {attempt}: Pi {result.get('status')}, {result.get('rounds')} round(s), "
                 f"{result.get('elapsed_s')} s, models {result.get('models')}; reply: {str(result.get('summary'))[:400]}"
@@ -1076,7 +1133,7 @@ def main() -> int:
             if g.head:
                 rev = g.head
             extra = f"\n\nYour previous attempt failed the gate after the run. Fix exactly this:\n{g.failure}\n"
-        log(f"stopped after one retry; no PR. Pi's attempts stay on pool/pi-nix-{stamp}-1 and -2")
+        log(f"stopped after one retry; no PR. Pi's attempts stay on pool/pi-nix-{stamp}-*")
         return 1
     except Refused as e:
         log(f"refused: {e}")
@@ -1084,7 +1141,7 @@ def main() -> int:
     except Unavailable as e:
         log(str(e))
         return 3
-    except (RuntimeError, OSError, ValueError, KeyError) as e:
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         log(f"error: {tail(str(e), 10)}")
         return 4
 

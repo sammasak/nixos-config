@@ -20,21 +20,12 @@ tests:
           - exp_labels: {severity: warning, job: node-exporter}
             exp_annotations:
               summary: "Scrape targets are unreachable."
-              description: "50% of the node-exporter targets have not answered black-pi's scrape for 10 minutes. The query lists them and http://prometheus.fleet.sammasak.dev:9090/targets?search=node-exporter shows each one's error; a node-exporter target down is also NodeChronicNotReady's page for that host."
+              description: "50% of the node-exporter targets have not answered black-pi's scrape for 10 minutes. The query lists them and http://prometheus.fleet.sammasak.dev:9090/targets?search=node-exporter shows each one's error; a node-exporter target down is also NodeExporterDown's page for an always-on host (it inhibits this one) and NodeChronicNotReady's for a sleeping one."
               query: "up == 0 unless on (node) homelab:node:off_as_planned"
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#targetdown"
-      - eval_time: 23m
-        alertname: NodeChronicNotReady
-        exp_alerts: []
       - eval_time: 26m
         alertname: NodeChronicNotReady
-        exp_alerts:
-          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: acer-swift, instance: acer-swift}
-            exp_annotations:
-              summary: "Host acer-swift has been unreachable for 15+ minutes"
-              description: "Prometheus on black-pi has not scraped node-exporter on acer-swift for 15 minutes: the host is down, off the LAN, or its exporter stopped. From lenovo, ping acer-swift and ssh to it; there, systemctl status prometheus-node-exporter."
-              query: 'up{job="node-exporter",node="acer-swift"}'
-              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodechronicnotready"
+        exp_alerts: []
   # one OOM kill at 11m: pending for 2 minutes, so UnitOOMKilled's journal line can inhibit it
   - interval: 1m
     input_series:
@@ -44,7 +35,7 @@ tests:
       - series: 'node_filesystem_avail_bytes{job="node-exporter",node="black-pi",mountpoint="/",fstype="ext4",device="/dev/mmcblk0p2"}'
         values: '2147483648x30'
       # a certificate 10 days and an hour from expiry at the start
-      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox",instance="https://chat.sammasak.dev"}'
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox",instance="https://grafana.sammasak.dev"}'
         values: '867600x70'
     alert_rule_test:
       - eval_time: 12m
@@ -74,11 +65,11 @@ tests:
       - eval_time: 60m
         alertname: CertificateExpiringSoon
         exp_alerts:
-          - exp_labels: {severity: warning, team: homelab, job: blackbox, instance: "https://chat.sammasak.dev"}
+          - exp_labels: {severity: warning, team: homelab, job: blackbox, instance: "https://grafana.sammasak.dev"}
             exp_annotations:
-              summary: "TLS certificate of https://chat.sammasak.dev expires in 10d 0h 0m 0s"
-              description: "black-pi's HTTPS probe of https://chat.sammasak.dev has seen a certificate expiring in under 14 days for an hour: no renewed certificate is being served. Run journalctl -u caddy --since -1d | grep -i acme on acer for the renewal's error."
-              query: '(probe_ssl_earliest_cert_expiry{job="blackbox",instance="https://chat.sammasak.dev"} - time()) / 86400'
+              summary: "TLS certificate of https://grafana.sammasak.dev expires in 10d 0h 0m 0s"
+              description: "black-pi's HTTPS probe of https://grafana.sammasak.dev has seen a certificate expiring in under 14 days for an hour: no renewed certificate is being served. Run journalctl -u caddy --since -1d | grep -i acme on acer for the renewal's error."
+              query: '(probe_ssl_earliest_cert_expiry{job="blackbox",instance="https://grafana.sammasak.dev"} - time()) / 86400'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#certificateexpiringsoon"
   # loki's inside name down from 0m, store-cache-acer-swift's from 10m, prometheus's answering
   - interval: 1m

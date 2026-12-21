@@ -3,49 +3,45 @@
 The detail behind CLAUDE.md's command list (Build & Deploy Commands). The scheduled gate's metrics and alerts are in
 [shipping.md](shipping.md#the-scheduled-full-gate).
 
-## nixos:flake-check
+## Checks before a merge
 
-What `nix flake check --all-systems` checks, one output per nix process (a node's two deploy checks share one; a
-host's toplevel is evaluated inside its deploy-activate check). It evaluates every output and builds every x86 check,
-the QEMU tests included; it, and so `just verify`, refuses on lenovo, which must not boot them. A check that would
-compile against CUDA off its own node is deferred to that node's gate and listed. It evaluates the Pis (= `just verify`).
+The full gate runs on main only, on acer (below). Before merging a risky change, `just check-commit <40-hex sha>
+<check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer under the heavy lock and posts
+a commit status each; a host's toplevel is `deploy-activate-<host>`.
 
 ## Hooks
 
 The shims in `.githooks/` (core.hooksPath) run prek on the checkout's `.pre-commit-config.yaml`, which entering the
 devenv generates (`.envrc` does it on cd); without one, the main checkout's.
 
-- pre-commit: comment-ban, lint-pointers, lint-nix-ratchet (statix, deadnix), lint-glue-ratchet, lint-shell,
+- pre-commit: comment-ban, lint-pointers, statix (the tree, `statix.toml`), deadnix (the staged `.nix` files), lint-glue-ratchet, lint-shell,
   deploy-rs-pins.
 - commit-msg: subject at most 72 characters; a body needs a `Why:` line.
 - pre-push: the no-force guard, one ref with new commits per push, the commit-msg rules on each origin/main..pushed
   commit, and the lints, `nix fmt --ci` and secrets-verify on the pushed commit in a temp worktree: at any hour, in
   seconds, with no nix evaluation of hosts, no build and no work lock. It prints `full QA not run for <sha>, owed to
   the scheduled gate on main` and records `gate … result=owed mode=fast`: never a pass, no green tree; `just qa-owed`
-  lists them. The push eval is `nixos:push-eval` (nix flake show, IFD off, its gate-step record and eval record,
-  `scripts/eval_record.py`). nixos:qa runs `scripts/test-qa-push.py` (the step runner and the eval record), without
-  Nix.
+  lists them. The push eval is `nixos:push-eval` (nix flake show, IFD off, and its gate-step record). nixos:qa runs
+  `scripts/test-qa-push.py` (the step runner), without Nix.
 
 ## The full gate
 
-`scheduled-gate.timer` on acer (`modules/homelab/scheduled-gate.nix`, three times a day) runs nixos:qa on origin/main
-in a fresh worktree when main has moved, mode=scheduled, under the heavy lock; ScheduledGateRed and
-ScheduledGateOverdue report it. For a risky change before merging: `just full-gate [REF]` (a clean worktree at REF,
-nixos:qa).
+`flake-check.timer` on acer (`modules/homelab/flake-check.nix`, three times a day) gates origin/main when it has
+moved, one capped `check-*` unit per check, host and devenv task, mode=scheduled, under the heavy lock. asus's and
+black-pi's toplevels (`homelab.flakeCheck.inWindowHosts`) build only while msi's builder window is open; outside it one
+that would build on acer is recorded `result=deferred` (not red; `green_deferred`, the gate record's `deferred=`). FlakeCheckRed,
+FlakeCheckStuck and FlakeCheckTimerSilent report it (docs/shipping.md). For a risky change before merging: `just
+check-commit` (above).
 
-- A manual nixos:qa that passes on a clean checkout, unchanged through the run, records its tree
-  (`scripts/qa-green.sh`, in the common git dir's nixos-qa-green); with any change no commit holds, it records nothing.
-  Tracked files only: what .gitignore hides is not compared.
-- nixos:qa takes `/run/work-locks/heavy-work.lock` itself (`pkgs/heavy-lock`); an ancestor that holds it (`flock -o`)
-  counts, and a launcher holding it across systemd-run sets `NIXOS_QA_LOCKED=1`. "Is a heavy job running on this
+- nixos:qa takes `/run/work-locks/heavy-work.lock` itself (`flock -w 21600`, `heavyLane` in devenv.nix), once: a
+  caller that already holds it (a launcher across systemd-run, or `flock` around the task) sets `NIXOS_QA_LOCKED=1`,
+  else the task waits on its own lane. Without the lock file it runs unlocked and says so. "Is a heavy job running on this
   host?" is `just heavy-busy` (the lock and its holder; exit 0 busy, 1 free), not pgrep: the gate's process is
   nixos-qa, and a `flock -o` job has any name.
-- A check deferred to its own host is printed as `nixos-qa: deferred-checks head=<sha> checkout=clean|dirty
-  <owner>:<check>…` and in the gate record (`head=`, `checkout=`, `deferred_checks=`). The flake check records every
-  check it builds, an owner's own deploy checks included, as `check=<check> owner=<host> seconds= eval_seconds=
-  compiled=<n> fetched=<n> result=built|fetched|present|fail|dry head=<sha> drv=<drv>`, the deferral as
-  `result=deferred … drv=<drv>`; Shipping's "where a gate's time goes" panels read them. `just deferred-checks <full
-  sha>` lists them and exits 1 while one still waits for its owner; merge on 0.
+- The manual nixos:qa's gate record carries `head=` and `checkout=clean|dirty` (git status at the start). The flake
+  check records every check it builds, an owner's own deploy checks included, as `check=<check> owner=<host> seconds=
+  eval_seconds= compiled=<n> fetched=<n> result=built|fetched|present|fail|dry head=<sha> drv=<drv>`, a CUDA check
+  deferred to its node as `result=deferred … drv=<drv>`; Shipping's "where a gate's time goes" panels read them.
 - The tests read the hosts through one probe evaluation (`scripts/gate-probe.nix`), built once by nixos:qa.
 
 ## Gate runner: a host gating a branch it did not write
@@ -59,49 +55,43 @@ form compares, per host, the branch head merged locally with current origin/main
 main's own commits never show; it is what the gate runner reports. Parity's lines, per host, `node <host>` and
 `deploy-settings`: `same`, `MOVED` (base:/tree: below), `ADDED`/`REMOVED`, `none` (no node).
 
-No gate while that host is deployed or switched: `just deploy` takes no heavy lock, and the green is keyed on
+No gate while that host is deployed or switched: a deploy takes no heavy lock, and the green is keyed on
 `/run/current-system`, so a switch mid-run leaves its green unrecorded and the next push of that tree gates in full.
 
 `gh` is not signed in on asus-b460m and msi-ms7758 (no `sam.workers.ghHostsFile` there): git pushes over SSH work,
 `gh` (PRs, comments, reviews) fails; leave the PR text in a file for a host with a login to post.
 
-## just deploy
+## The deploy units
 
-`just deploy HOST` pushes from lenovo with deploy-rs (magic rollback; logs in as `deploy`, no password), with
-`--skip-checks`. The deploy-rs client and the evaluations run as a system unit in the nix-daemon's slice (6G, no swap;
-`scripts/nixwork_run.py` through deploy@127.0.0.1's sudo), outside user.slice. The scheduled gate runs the flake check
-on main; a dirty tree or a HEAD not on origin/main is refused (`DEPLOY_UNGATED=1` breaks glass).
+lenovo deploys every other host with one oneshot per host, `deploy-<host>.service`, and its timer
+(`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: acer daily 08:50, msi Mon-Fri
+09:10, asus Mon-Fri 09:50, black-pi Mon-Fri 10:30). A unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633), with deploy-rs (`--skip-checks`;
+magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no swap, OOMScoreAdjust -500, 6 h), behind
+the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
+(#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
+`needs` (black-pi's builder msi) does not answer ssh; main's head is already its recorded sha, or the scheduled gate
+failed on exactly that head (`deploy-due`); acer's own unit is failed (the canary, for every other host). After deploy-rs
+it waits for `systemctl is-system-running` on the target and writes the `deploy` record (journal, then
+`/var/lib/deploy/<host>.sha`). The record's `heavy_builds` counts, before deploy-rs and in the lane, the derivations of
+the host's toplevel that are not `preferLocalBuild` and that neither the building store (the target's with
+`remoteBuild`, else lenovo's) nor its substituters, signed by a key it trusts, hold (`unknown` when a query fails); `homelab.deployUnits.refuseHeavyBuilds` (off) refuses a deploy above 0 or unknown; a failed deploy, check or record fails the unit, which pages once
+(`homelab.failurePages`) and is not restarted. `just deploy HOST` starts the unit now and waits for its result
+(`sudo systemctl start --wait deploy-HOST.service`); lenovo, the deployer, has the same unit
+without a timer, run only by `just deploy lenovo`, which deploys main over loopback and writes its deploy record
+(a `just switch` writes none, so HostBehindMain reads lenovo from its last `just deploy`); no switch restarts a
+running deploy unit (`restartIfChanged = false`). `just dry-activate
+HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the
+same caps and lane.
 
-Then, whatever deploy-rs returned, it checks the target (`scripts/post-deploy-check.sh`: running, no unit in a restart
-loop, condition-skipped units listed; `/run/current-system` = the system profile's generation; no home shadowing a
-NixOS user unit, per the activation's `/run/shadowed-user-units`) and exits non-zero if any fails: a host left
-degraded, looping, off that generation or with a shadowed user unit. deploy-rs rolls back a failed activation itself
-(naked-pi not until #474), and one that outlasts its node's `activationTimeout` (180 s, `deploy.activationTimeout` in
-`flake-modules/hosts.nix`; asus 600 s, since an arm switch or rollback re-hashes a ~20 GB model in `paddock-verify`). A failed check rolls nothing back, and a host degraded for an unrelated, pre-existing reason
-fails every deploy: read `systemctl --failed` on the target.
+### The weekly nixpkgs lane
 
-A deploy of a HOST already being deployed is refused at once (`result=locked`, naming the holder); one of another host
-waits while one runs its checks and deploy-rs (a Pi's build on a cache miss included), up to `DEPLOY_LOCK_WAIT` s
-(default 1800; `result=waited`, or `result=lock-timeout`).
-
-### The daily deploy
-
-lenovo's user timer daily-deploy (once a day at 08:50, after the 08:30 weekday wake of msi and asus, option `homelab.dailyDeploy.calendar`,
-`modules/homelab/daily-deploy.nix`, `pkgs/daily-deploy`; off with `homelab.dailyDeploy.enable = false`) deploys
-origin/main's current head by sha, no green full gate required (owner, 9 Dec: a merged head is deployed at once, the
-scheduled gate is only a backstop); nothing only when the scheduled gate's last run failed on exactly that head.
-
-It runs `just deploy` to acer-swift, msi-ms7758, asus-b460m, black-pi in that order from its own checkout (black-pi
-after `just prebuild black-pi`, for each sam.fleet `prebuilt` host on `sam.fleet.aarch64Builder`, capped at 3 h and
-msi's power-off apart from the deploy's bound, skipped at once when msi is down or powers off within the hour; when it
-fails the deploy builds on the Pi), stopping at the first failure, rollback or failed check. A down or current host is
-skipped, msi and asus never after 20:30, lenovo never. After each it checks failed units; a deploy past its bound gets
-SIGTERM to its process group, which stops its nixwork unit (`journalctl --user -u daily-deploy`).
-
-Any system switch on lenovo re-enables the daily-deploy timer (a NixOS-declared user timer,
-`modules/homelab/daily-deploy.nix`). With its one 08:50 run, a GPU window on msi or asus that opens later that day no
-longer collides with it; only a window open across 08:50 still stops it (`systemctl --user stop daily-deploy.timer`).
-Every other PR is deployed by hand with its live check.
+`nixpkgs-weekly-lane.service` on lenovo (`modules/homelab/nixpkgs-weekly-lane.nix`, Mon 11:00, no catch-up, skipped
+while msi or acer does not answer ssh) runs as lukas with lukas's own `gh` login: `nixos-config-flake-update` pushes
+`pool/nixpkgs-<ISO week>` with only the nixpkgs node moved, then `nixpkgs-weekly@<sha>` on msi and
+`nixpkgs-weekly-pull@<sha>` on acer start over the `deploy` login, and the PR opens (or its body is replaced) with a
+row per host: drvPath, outPath, acer's cache, kernel and systemd, closure change, predicted mode, and a watchlist
+(`pkgs/nixpkgs-weekly-lane`). A failed build or pull still opens the PR with the journal's tail, class Review, and fails
+the unit, which pages.
 
 ### The wake timers
 
@@ -111,21 +101,9 @@ woke msi and asus at 07:09, outside their window.
 
 ### The Pis
 
-CLAUDE.md's deploy block has one line per host; the Pis need more.
+The Pis need more than the other hosts.
 
-- black-pi: builds on the Pi; run inside zellij, it takes hours on a cache miss. Inside msi's window, first `just
-  prebuild black-pi`: msi builds its deploy profile (aarch64 under binfmt, its heavy lock, never woken, refused within
-  an hour of its poweroff or on a tree deploy would refuse) from the Pi's own substituters, store-upload hands it to
-  acer, and the recipe waits until acer's cache serves every output. The Pi substitutes from acer's and lenovo's caches
-  (sam.fleet `storeCacheCaller`), so its deploy downloads the closure signed by acer and copies nothing unsigned.
-- naked-pi: Pi 3 rf-lab; builds on the Pi, cache hits only, except the patched deploy-rs (not cached, a 2.3 GiB Rust
-  build). First, from lenovo, with black-pi deployed first (the path is unsigned and naked-pi trusts only root, hence
-  sudo):
-
-  ```bash
-  nix copy --no-check-sigs --from ssh-ng://deploy@black-pi \
-    --to 'ssh://deploy@naked-pi?remote-program=sudo%20nix-store' \
-    $(ssh deploy@black-pi nix-store -qR /nix/var/nix/profiles/system | grep -- '-deploy-rs-')
-  ```
-
-  Owed (#474): naked-pi was offline when this landed, so its next deploy needs this step first.
+- black-pi: `deploy.remoteBuild = false` (#1514 step 18): deploy-rs builds on lenovo, whose nix-daemon sends the
+  aarch64 build to msi (`sam.fleet.builder`, binfmt) over ssh-ng, only inside msi's window
+  (modules/core/remote-builds.nix); outside it black-pi's deploy cannot build. The Pi substitutes from acer's and
+  lenovo's caches (sam.fleet `storeCacheCaller`).

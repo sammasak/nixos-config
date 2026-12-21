@@ -7,8 +7,6 @@
     # wlan0 is the secondary NIC here, end0 carries the LAN.
     ../../modules/core/wifi.nix
 
-    ../../modules/hardware/pi-sd-image.nix
-
     ../../modules/homelab/monitoring/prometheus.nix
     ../../modules/homelab/monitoring/alertmanager.nix
     ../../modules/homelab/monitoring/grafana.nix
@@ -36,7 +34,6 @@
       devTools = false;
     };
     hardware.piSdImage.enable = true;
-    hostSecrets.enable = true;
   };
 
   boot.kernelParams = [ "nohz=off" ];

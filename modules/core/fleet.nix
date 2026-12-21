@@ -65,7 +65,7 @@ let
   loki = {
     host = "black-pi";
     port = 3100;
-    from = lib.remove loki.host (lib.attrNames hosts);
+    from = lib.remove loki.host (lib.attrNames config.sam.fleet.hosts);
   };
   night = {
     start = "21:00";
@@ -91,6 +91,7 @@ let
     msi-ms7758 = {
       address = "192.168.10.235";
       sleeps = true;
+      alwaysOnUntilOwnerSays = "2026-12-21";
       storeCacheKey = "msi-ms7758-store-1:xIr/Ee7u3rhCm4bhycovNFbfA2UAB6OITroVVWmv7wQ=";
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
@@ -102,6 +103,7 @@ let
     asus-b460m = {
       address = "192.168.10.113";
       sleeps = true;
+      alwaysOnUntilOwnerSays = "2026-12-21";
       storeCacheKey = "asus-b460m-store-1:UkdmV23WWg1N85R4uTEl0JHp5MB6Inx36T+08F/cpdg=";
       gpu = "nvidia";
       sunshine = 47989;
@@ -117,7 +119,6 @@ let
     black-pi = {
       address = "192.168.10.137";
       storeCacheCaller = true;
-      prebuilt = true;
       extraAddresses = [ "192.168.10.136" ];
     };
   };
@@ -145,7 +146,7 @@ let
         inherit port;
         from = [ "black-pi" ];
       }
-    ) (lib.filterAttrs (_: only) hosts);
+    ) (lib.filterAttrs (_: only) config.sam.fleet.hosts);
   ntfy = {
     host = "lenovo-21CB001PMX";
     port = 2586;
@@ -158,8 +159,7 @@ let
 in
 {
   options.sam.fleet = mkOption {
-    readOnly = true;
-    description = "Fleet-wide LAN facts, set in modules/core/fleet.nix only.";
+    description = "Fleet-wide LAN facts, set in modules/core/fleet.nix; a seed adds a host to `hosts` (scripts/fixtures/seventh-host/fleet.nix).";
     type = types.submodule (fleet: {
       options = {
         hosts = mkOption {
@@ -181,6 +181,11 @@ in
                   description = "The host may be powered off at any time: the store caches skip it, the alerts expect it (modules/homelab/monitoring/rules/homelab.yaml).";
                   default = false;
                 };
+                alwaysOnUntilOwnerSays = mkOption {
+                  type = types.nullOr (types.strMatching "[0-9]{4}-[0-9]{2}-[0-9]{2}");
+                  default = null;
+                  description = "The date (YYYY-MM-DD) from which the owner keeps this sleeping host on around the clock, until the owner says otherwise: it does not power itself off (modules/core/power-schedule.nix) and the alerts never expect it off (modules/homelab/monitoring/rules/homelab.nix); its builder window, deploys and weekly lane keep its power window. null: its power window holds.";
+                };
                 power = mkOption {
                   default = null;
                   description = "A work-hours power window (modules/core/power-schedule.nix); null for an always-on host.";
@@ -193,7 +198,7 @@ in
                         };
                         interface = mkOption {
                           type = types.str;
-                          description = "The NIC whose Wake-on-LAN unit the host needs (wol-<interface>).";
+                          description = "The NIC the host arms for Wake-on-LAN (upstream's wakeOnLan, as 40-<interface>.link).";
                         };
                         wake = mkOption {
                           type = types.str;
@@ -238,17 +243,12 @@ in
                 storeCacheKey = mkOption {
                   type = types.nullOr (types.strMatching "[A-Za-z0-9.-]+-store-1:[A-Za-z0-9+/]{43}=");
                   default = null;
-                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to storeUploadReceiver alone when it sleeps (docs/adr/0085-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
+                  description = "The public half of the host's store-cache signing key, <hostName>-store-1:<base64>, as `cat /var/lib/store-cache/public-key` prints it on the host (docs/new-host.md step 5). Set: the host serves its Nix store as a signed binary cache on its store-cache-<hostName> listener, to the other cache hosts and the Prometheus host when awake and to no host when it sleeps (docs/adr/0085-store-cache-callers.md), and it substitutes from the awake caches; and sam.storeCache.enable must be on there (modules/core/store-cache.nix). null: it serves none.";
                 };
                 storeCacheCaller = mkOption {
                   type = types.bool;
                   default = false;
                   description = "The host substitutes from the awake store caches and trusts their keys without serving one (modules/core/store-cache.nix); the awake caches admit it on their store-cache listeners (docs/adr/0085-store-cache-callers.md). A host with a storeCacheKey is a caller already.";
-                };
-                prebuilt = mkOption {
-                  type = types.bool;
-                  default = false;
-                  description = "The daily deploy runs `just prebuild` for the host first: aarch64Builder builds its deploy closure and store-upload hands it to storeUploadReceiver, whose cache it substitutes from (modules/homelab/daily-deploy.nix). The host must be aarch64-linux and a storeCacheCaller (asserted in modules/core/store-upload.nix).";
                 };
                 sunshine = mkOption {
                   type = types.nullOr types.port;
@@ -328,14 +328,6 @@ in
           type = hostName fleet.config;
           description = "networking.hostName of the host whose user key deploys every host.";
         };
-        storeUploadReceiver = mkOption {
-          type = hostName fleet.config;
-          description = "networking.hostName of the host that takes the sleeping store caches' builds (modules/core/store-upload.nix): it pulls them from their caches, so it is a sleeping cache's one caller. It serves a store cache itself and does not sleep.";
-        };
-        aarch64Builder = mkOption {
-          type = hostName fleet.config;
-          description = "networking.hostName of the host that builds the prebuilt hosts' aarch64 closures under binfmt emulation (`just prebuild`); it must emulate aarch64-linux and hand its builds to storeUploadReceiver (asserted in modules/core/store-upload.nix).";
-        };
         builder = mkOption {
           type = hostName fleet.config;
           description = "networking.hostName of the host the always-on store caches (no sleeps, a storeCacheKey) send their x86_64-linux and aarch64-linux builds to over ssh-ng as nix-builder (modules/core/remote-builds.nix); while it is off they build locally.";
@@ -377,7 +369,7 @@ in
                 host = mkOption {
                   type = types.nullOr (hostName fleet.config);
                   default = null;
-                  description = "networking.hostName it may be open on; null: every host, naked-pi too.";
+                  description = "networking.hostName it may be open on; null: every host.";
                 };
                 port = mkOption {
                   type = types.nullOr types.port;
@@ -429,7 +421,7 @@ in
               port = 5000;
               from =
                 if v.sleeps then
-                  [ fleet.config.storeUploadReceiver ]
+                  lib.optionals (h == fleet.config.builder) [ "acer-swift" ]
                 else
                   lib.remove h (
                     lib.unique (
@@ -481,7 +473,6 @@ in
       doubled = map (e: "${e.name} on ${e.socket}") (
         lib.filter (e: lib.count (o: o.socket == e.socket) endpoints > 1) endpoints
       );
-      receiver = config.sam.fleet.hosts.${config.sam.fleet.storeUploadReceiver};
       both = lib.attrNames (
         lib.filterAttrs (_: h: h.storeCacheCaller && h.storeCacheKey != null) config.sam.fleet.hosts
       );
@@ -522,10 +513,6 @@ in
         assertion = both == [ ];
         message = "sam.fleet: ${lib.concatStringsSep ", " both} set storeCacheCaller and storeCacheKey; a host with a storeCacheKey is a caller already, so drop storeCacheCaller.";
       }
-      {
-        assertion = receiver.storeCacheKey != null && !receiver.sleeps;
-        message = "sam.fleet.storeUploadReceiver ${config.sam.fleet.storeUploadReceiver} takes the sleeping caches' builds into its own store cache, so it needs a storeCacheKey and must not sleep.";
-      }
     ];
 
   config.sam.fleet = {
@@ -539,7 +526,6 @@ in
     otlpPort = 4318;
     sites = [
       "auth"
-      "chat"
       "grafana"
       "herman"
       "llm-gateway"
@@ -549,8 +535,6 @@ in
     gateway = "192.168.10.1";
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
-    storeUploadReceiver = "acer-swift";
-    aarch64Builder = "msi-ms7758";
     builder = "msi-ms7758";
     inherit ntfy;
     listeners = {
@@ -599,6 +583,14 @@ in
         port = 12346;
         from = [ "black-pi" ];
       };
+      github-egress = {
+        host = "acer-swift";
+        port = 4190;
+        from = [
+          "asus-b460m"
+          "msi-ms7758"
+        ];
+      };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {
         host = "asus-b460m";
@@ -617,6 +609,21 @@ in
         lan = true;
         why = "SSH, key-only: management and break-glass from the LAN (network.nix).";
       }
+    ]
+    ++
+      map
+        (port: {
+          inherit port;
+          interface = "ve-+";
+          why = "a dev environment's egress listener on its veth's host address (modules/workers/core.nix); the dev-environments nft table admits each guest to its own address and services only (ADR 0067).";
+        })
+        [
+          4100
+          4102
+          4108
+          4110
+        ]
+    ++ [
       {
         port = 67;
         proto = "udp";
@@ -658,7 +665,7 @@ in
       {
         host = edge;
         port = 443;
-        why = "Caddy, the edge: every *.${domain} site; chat and grafana behind Authentik, llm-gateway and otlp keyed, herman and ntfy unauthenticated (edge.nix).";
+        why = "Caddy, the edge: every *.${domain} site; grafana behind Authentik, llm-gateway and otlp keyed, herman and ntfy unauthenticated (edge.nix).";
       }
       {
         host = edge;

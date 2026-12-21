@@ -6,15 +6,7 @@
 }:
 let
   directory = "/run/journal-metrics";
-  helper = pkgs.writeShellApplication {
-    name = "journal-metrics";
-    runtimeInputs = [
-      pkgs.curl
-      pkgs.gawk
-      pkgs.coreutils
-    ];
-    text = builtins.readFile ../../scripts/journal-metrics.sh;
-  };
+  helper = pkgs.callPackage ../../pkgs/journal-metrics/package.nix { };
 in
 {
   config = lib.mkIf config.homelab.journalCollector.enable {
@@ -53,7 +45,7 @@ in
         IPAddressAllow = "localhost";
         MemoryMax = "16M";
         MemorySwapMax = 0;
-        TimeoutStartSec = 15;
+        TimeoutStartSec = 40;
       };
     };
     systemd.timers.journal-metrics = {

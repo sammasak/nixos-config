@@ -3,19 +3,23 @@ fake home: a week-old *.backup goes, a fresh one and an old non-backup stay, and
 subuid-owned dirs under ~/.local/share/containers) is skipped, an old *.backup in it included. ~/.cache is read only
 in the dirs Home Manager links into, one level deep: another session's unreadable dir there (Codex's
 ~/.cache/codex-native-*) is left alone. Seeded: an unreadable dir anywhere else still fails the unit, and so does an
-empty list of those dirs, before a find with no start path walks the cwd. The Pis' (aarch64) scripts are compared as
-text with the store paths cut."""
+empty list of those dirs, before a find with no start path walks the cwd. One host per run (FACTS_JSON: host, its script
+as text, and as a runnable path on an x86 host); a Pi's (aarch64) script is held to the same rendered shape as text.
+Run: test-hm-backups.py FACTS_JSON"""
+import json
 import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
-from gate_probe import check, finish, section
+from gate_probe import check, finish
 
-P = section("hm-backups")
-SCRIPTS = P["run"]
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
+HOST = P["host"]
+SCRIPTS = {HOST: P["run"]} if P["run"] else {}
 OLD = time.time() - 8 * 86400
 
 
@@ -61,11 +65,12 @@ def run(script, unreadable_elsewhere=False):
 
 
 check(os.geteuid() != 0, "runs as a user, so a mode-0 dir is unreadable as on the host")
-check(sorted(P["text"]) == sorted(["lenovo", "acer-swift", "msi-ms7758", "asus-b460m", "black-pi", "naked-pi"]),
-      f"every host carries the unit ({sorted(P['text'])})")
-check(sorted(SCRIPTS) == ["acer-swift", "asus-b460m", "lenovo", "msi-ms7758"], f"the x86 hosts run ({sorted(SCRIPTS)})")
-shape = {h: re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/", t) for h, t in P["text"].items()}
-check(len(set(shape.values())) == 1, f"every host's script is the same text but for its store paths ({shape})")
+check(bool(P["text"]), f"{HOST} carries the unit")
+check(bool(SCRIPTS) == P["x86"], f"{HOST} runs its script exactly when it is x86 ({P['x86']})")
+shape = re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/", P["text"] or "")
+check(len(re.findall(r"^cacheDirs=\(.*\)$", shape, flags=re.M)) == 1 and "no Home Manager dir under ~/.cache" in shape
+      and "/.local/share/containers" in shape,
+      f"{HOST}'s script has the rendered shape: one cacheDirs= line, the empty-list refusal and the podman skip")
 for host, script in sorted(SCRIPTS.items()):
     rc, left, out = run(script)
     check(rc == 0,

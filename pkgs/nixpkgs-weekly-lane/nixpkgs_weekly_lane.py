@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""The weekly nixpkgs lane on the deployer (#1195 slice 3): one run from lock to PR, no hand step.
+
+nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARGET --puller TARGET --cache URL
+                    --targets JSON
+1. `gh auth status`, before anything is pushed: no login, no run.
+2. CMD (nixos-config-flake-update, #1645) pushes pool/nixpkgs-<ISO week> with the nixpkgs node moved; its sha is the
+   branch head by `git ls-remote`. No branch (the lock is current): exit 0, nothing else runs.
+3. `nix flake archive --to ssh-ng://deploy@TARGET github:OWNER/NAME/SHA` here, to the builder then the puller, so
+   each has the flake's private git+ssh inputs (llm-gateway, skills, factum...) by narHash without a GitHub credential
+   of its own; a failed archive starts nothing. Then `sudo systemctl start --wait nixpkgs-weekly@SHA` on the builder
+   (slice 1) over ssh deploy@TARGET, then nixpkgs-weekly-pull@SHA on the puller (slice 2); a failed build skips the
+   pull. A build unit that exits 0 with no manifest (its power-window condition skipped it) ends the run: exit 1, no
+   pull, no PR. The puller's manifest must name the builder's drvPath for every host, else the run failed.
+4. The builder's manifest, and per host from the builder's store (the new toplevel) and the host's (its running one,
+   when it answers): the kernel and systemd the toplevel references, closure size and its change, NixOS release,
+   NVIDIA, grub, lego and postgresql in the closure, the predicted deploy mode (live, or boot when the kernel differs
+   from /run/booted-system/kernel's or systemd from /run/current-system/systemd's), and presence on CACHE.
+5. The PR from the branch, or its body replaced when it exists. Class Routine only when the build and pull passed,
+   every toplevel answers on CACHE, kernel and systemd moved at patch level at most and no release, NVIDIA,
+   postgresql or grub major changed; else Review. Eval warnings are not recorded (the manifest has none), so a
+   Routine PR still needs its reviewer.
+Exit 1 when a step fails or the PR cannot be opened; the PR, when it opens, says which step failed."""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import subprocess
+import sys
+import time
+from typing import Any
+
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
+STATE = "/var/lib/nixpkgs-weekly"
+WATCH = {"nvidia": r"nvidia-x11-(\d[\w.]*)", "grub": r"grub-(\d[\w.~]*)", "lego": r"lego-(\d[\w.]*)",
+         "postgresql": r"postgresql-(\d[\w.]*)"}
+
+
+def say(text: str) -> None:
+    print(f"nixpkgs-weekly-lane: {text}", file=sys.stderr, flush=True)
+
+
+def sh(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    out = subprocess.run(argv, capture_output=True, text=True, check=False)
+    if check and out.returncode != 0:
+        raise RuntimeError(f"{' '.join(argv[:6])} exited {out.returncode}: {out.stderr.strip()[-400:]}")
+    return out
+
+
+def remote(target: str, command: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return sh(*SSH, f"deploy@{target}", command, check=check)
+
+
+def info(store: str, paths: list[str], *flags: str) -> dict[str, Any]:
+    out = sh("nix", "path-info", "--json", "--json-format", "1", *flags, "--store", store, *paths, check=False)
+    try:
+        return {p: v for p, v in json.loads(out.stdout).items() if v is not None}
+    except ValueError:
+        return {}
+
+
+def name(path: str) -> str:
+    return path.split("/")[-1].split("-", 1)[-1]
+
+
+def ref(refs: list[str], pkg: str) -> str | None:
+    return next((r for r in refs if re.fullmatch(rf"{pkg}-\d[\w.\-]*", name(r))), None)
+
+
+def version(path: str | None) -> str:
+    return re.sub(r"^[a-z]+-", "", name(path)) if path else "?"
+
+
+def watch(closure: list[str]) -> dict[str, str]:
+    found = {}
+    for key, pattern in WATCH.items():
+        hits = sorted({m.group(1) for p in closure if (m := re.fullmatch(pattern, name(p)))})
+        found[key] = ", ".join(hits) or "none"
+    return found
+
+
+def major(v: str, parts: int) -> str:
+    return ".".join(v.split(".")[:parts])
+
+
+def host_row(host: dict[str, str], builder: str, target: str | None, cache: str) -> dict[str, Any]:
+    out = host["outPath"]
+    new = info(f"ssh-ng://deploy@{builder}", [out], "-S").get(out, {})
+    closure = list(info(f"ssh-ng://deploy@{builder}", [out], "-r"))
+    kernel, systemd = ref(new.get("references", []), "linux"), ref(new.get("references", []), "systemd")
+    row: dict[str, Any] = {
+        "host": host["host"], "drv": host["drvPath"], "out": out, "kernel": version(kernel),
+        "systemd": version(systemd), "release": re.sub(r"^nixos-system-.+?-(\d+\.\d+)\..*", r"\1", name(out)),
+        "size": new.get("closureSize"), "cached": bool(info(cache, [out])), "watch": watch(closure),
+        "old": None, "mode": "unknown"}
+    up = remote(target, "readlink -f /run/current-system /run/booted-system/kernel /run/current-system/systemd",
+                check=False) if target else None
+    links = up.stdout.split() if up and up.returncode == 0 else []
+    if len(links) == 3 and kernel and systemd:
+        store = f"ssh-ng://deploy@{target}"
+        old = info(store, [links[0]], "-S").get(links[0], {})
+        row["old"] = {"kernel": version(ref(old.get("references", []), "linux")),
+                      "systemd": version(ref(old.get("references", []), "systemd")),
+                      "size": old.get("closureSize"), "watch": watch(list(info(store, [links[0]], "-r")))}
+        same = links[1].startswith(kernel + "/") and links[2] == systemd
+        row["mode"] = "live" if same else "boot"
+    return row
+
+
+def routine(rows: list[dict[str, Any]]) -> list[str]:
+    why = [f"{r['host']}: not on the cache" for r in rows if not r["cached"]]
+    for r in rows:
+        o = r["old"]
+        if o is None:
+            why.append(f"{r['host']}: running system unread")
+            continue
+        for key, parts in (("kernel", 2), ("systemd", 1)):
+            if major(o[key], parts) != major(r[key], parts):
+                why.append(f"{r['host']}: {key} {o[key]} -> {r[key]}")
+        for key, parts in (("nvidia", 1), ("postgresql", 1), ("grub", 1)):
+            if {major(v, parts) for v in o["watch"][key].split(", ")} != {major(v, parts) for v in
+                                                                           r["watch"][key].split(", ")}:
+                why.append(f"{r['host']}: {key} {o['watch'][key]} -> {r['watch'][key]}")
+    return why
+
+
+def mib(n: int | None) -> str:
+    return f"{n / 2**20:.0f}" if isinstance(n, int) else "?"
+
+
+def body(sha: str, lock: str, steps: list[str], rows: list[dict[str, Any]], failure: str | None) -> str:
+    review = [failure] if failure else routine(rows)
+    lines = [f"Weekly nixpkgs bump, {lock}, branch head `{sha}`, opened by nixpkgs-weekly-lane (#1195).", "",
+             f"**Class: {'Review' if review else 'Routine'}**" + (": " + "; ".join(review) if review else ""), "",
+             *[f"- {s}" for s in steps], "- eval warnings: not recorded", ""]
+    if rows:
+        lines += ["| host | drvPath | outPath | cache | kernel | systemd | release | closure MiB (change) | mode |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for r in rows:
+            o = r["old"] or {}
+            delta = (f"{(r['size'] - o['size']) / 2**20:+.0f}" if isinstance(r["size"], int)
+                     and isinstance(o.get("size"), int) else "?")
+            lines.append(f"| {r['host']} | `{r['drv'].split('/')[-1]}` | `{r['out'].split('/')[-1]}` | "
+                         f"{'yes' if r['cached'] else 'NO'} | "
+                         f"{o.get('kernel', '?')} -> {r['kernel']} | {o.get('systemd', '?')} -> {r['systemd']} | "
+                         f"{r['release']} | {mib(r['size'])} ({delta}) | {r['mode']} |")
+        lines += ["", "| host | " + " | ".join(WATCH) + " |", "|---|" + "---|" * len(WATCH)]
+        for r in rows:
+            old = (r["old"] or {}).get("watch", {})
+            lines.append(f"| {r['host']} | " + " | ".join(
+                r["watch"][k] if old.get(k) in (None, r["watch"][k]) else f"{old[k]} -> {r['watch'][k]}"
+                for k in WATCH) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def lock_date(repo_dir: str, rev: str) -> str:
+    out = sh("git", "-C", repo_dir, "show", f"{rev}:flake.lock", check=False)
+    try:
+        node = json.loads(out.stdout)["nodes"]["nixpkgs"]["locked"]
+        when = datetime.datetime.fromtimestamp(node["lastModified"], datetime.UTC).date()
+        return f"{when} ({node['rev'][:8]})"
+    except (ValueError, KeyError, TypeError):
+        return "?"
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="nixpkgs-weekly-lane")
+    for arg in ("--repo-dir", "--repo", "--update", "--builder", "--puller", "--cache", "--targets"):
+        p.add_argument(arg, required=True)
+    a = p.parse_args(argv)
+    targets: dict[str, str] = json.loads(a.targets)
+    auth = sh("gh", "auth", "status", "--hostname", "github.com", check=False)
+    if auth.returncode != 0:
+        say(f"gh is not signed in for this user: {auth.stderr.strip()[-300:]}; nothing pushed")
+        return 1
+    week = datetime.date.today().isocalendar()
+    branch = f"pool/nixpkgs-{week.year}-W{week.week:02d}"
+    sh(a.update)
+    head = sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
+    if not head:
+        say(f"no {branch}: the nixpkgs lock is current, nothing to build")
+        return 0
+    sha = head[0]
+    sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main", f"refs/heads/{branch}")
+    lock = f"nixpkgs {lock_date(a.repo_dir, 'origin/main')} -> {lock_date(a.repo_dir, sha)}"
+    steps: list[str] = []
+    failure: str | None = None
+    rows: list[dict[str, Any]] = []
+    manifest: dict[str, Any] = {}
+    units: tuple[tuple[str, str], ...] = ((a.builder, f"nixpkgs-weekly@{sha}.service"),
+                                          (a.puller, f"nixpkgs-weekly-pull@{sha}.service"))
+    for target in (a.builder, a.puller):
+        archive = sh("nix", "flake", "archive", "--to", f"ssh-ng://deploy@{target}", f"github:{a.repo}/{sha}",
+                     check=False)
+        if archive.returncode != 0:
+            failure = f"nix flake archive of {sha[:12]} to {target} failed (exit {archive.returncode})"
+            steps.append(f"{failure}:\n\n```\n{archive.stderr.strip()[-1500:]}\n```")
+            units = ()
+            break
+        steps.append(f"flake and inputs archived to {target}")
+    for target, unit in units:
+        start = time.monotonic()
+        rc = remote(target, f"sudo systemctl start --wait {unit}", check=False).returncode
+        took = f"{(time.monotonic() - start) / 60:.0f} min"
+        if rc != 0:
+            tail = remote(target, f"sudo journalctl -u {unit} -n 30 -o cat --no-pager", check=False).stdout
+            failure = f"{unit} on {target} failed (exit {rc}, {took})"
+            steps.append(f"{failure}; its journal's last lines:\n\n```\n{tail.strip()}\n```")
+            break
+        steps.append(f"{unit} on {target}: ok, {took}")
+        if target == a.builder:
+            read = remote(a.builder, f"cat {STATE}/{sha}/manifest.json", check=False)
+            if read.returncode != 0:
+                say(f"{unit} on {target} exited 0 but wrote no manifest (its power-window condition skipped it?): "
+                    "no pull, no PR")
+                return 1
+            manifest = json.loads(read.stdout)
+    if failure is None:
+        read = remote(a.puller, f"cat {STATE}/{sha}/manifest.json", check=False)
+        pulled = {h["host"]: h["drvPath"] for h in json.loads(read.stdout or "{}").get("hosts", [])}
+        built = {h["host"]: h["drvPath"] for h in manifest["hosts"]}
+        differ = sorted(h for h in built.keys() | pulled.keys() if built.get(h) != pulled.get(h))
+        if differ:
+            failure = f"{a.puller}'s drvPaths differ from {a.builder}'s: {', '.join(differ)}"
+            steps.append(failure)
+        else:
+            steps.append(f"{a.puller} evaluated the same {len(built)} drvPaths as {a.builder}")
+    if failure is None:
+        steps.append("checks: not run on the builder; this PR's push checks and the scheduled gate on main run them")
+        rows = [host_row(h, a.builder, targets.get(h["host"]), a.cache) for h in manifest["hosts"]]
+    text = body(sha, lock, steps, rows, failure)
+    exists = sh("gh", "pr", "view", branch, "--repo", a.repo, "--json", "number", check=False).returncode == 0
+    if exists:
+        sh("gh", "pr", "edit", branch, "--repo", a.repo, "--body", text)
+    else:
+        sh("gh", "pr", "create", "--repo", a.repo, "--base", "main", "--head", branch,
+           "--title", f"flake: weekly {lock}", "--body", text)
+    say(f"{'updated' if exists else 'opened'} the PR for {branch} at {sha[:12]}" + (f": {failure}" if failure else ""))
+    return 1 if failure else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except RuntimeError as e:
+        say(str(e))
+        sys.exit(1)

@@ -1,20 +1,13 @@
 # NixOS Configuration
 
-One flake that builds and deploys a six-host homelab: two laptops, two towers
-and two Raspberry Pis, sharing one user and one Home Manager tree. Five of the
-hosts run the homelab's services as NixOS units; the sixth is a Wi-Fi lab appliance. It is built with
+One flake that builds and deploys a five-host homelab: two laptops, two towers
+and a Raspberry Pi, sharing one user and one Home Manager tree. Every host runs
+the homelab's services as NixOS units. It is built with
 flake-parts and pushed with deploy-rs from the daily-driver laptop.
 
 ## Hosts
 
-| Host (flake attribute) | Hardware | Role |
-|------------------------|----------|------|
-| `lenovo-21CB001PMX` (`lenovo`) | Laptop | Daily driver with desktop; DNS, ntfy and Tailscale; deploys every other host |
-| `acer-swift` | Laptop run headless | Always-on service host (Caddy edge, Authentik, chat, llm-gateway); `desktop` boot entry adds the Niri GUI |
-| `msi-ms7758` | Tower, dual-boots Windows (GRUB) | Intermittent worker host, woken via Wake-on-LAN in its work-hours window |
-| `asus-b460m` | Tower, dual-boots Windows (GRUB) | Worker host, offline while booted into Windows |
-| `black-pi` | Raspberry Pi 4, aarch64 | Observability host (Prometheus, Grafana, Loki); builds its own closure on the Pi |
-| `naked-pi` | Raspberry Pi 3, aarch64 | `rf-lab` Wi-Fi learning node and ESP32 host |
+The hosts are the entries of `flake-modules/hosts.nix`, each one's configuration in the `hosts/` directory its entry names.
 
 ## Layout
 
@@ -29,7 +22,7 @@ modules/homelab/        host services: edge, AdGuard, ACME, sops, tailscale, ntf
 modules/home/, programs/  the one Home Manager tree every host gets
 modules/desktop/, specialisations/  the niri GUI and the boot entry that enables it
 modules/workers/        nspawn developer environments (docs/nspawn-workers.md)
-modules/rf-lab/         naked-pi appliance stack: the Wi-Fi lab
+modules/rf-lab/         the Wi-Fi lab stack, on no host since naked-pi was retired (#1514)
 modules/hardware/       Intel video, thermal policy, disk layout, the Pi SD image, ESP32 probe access
 modules/themes/         Catppuccin via Stylix
 lib/, pkgs/             pure helpers; packages not in nixpkgs, exposed as an overlay
@@ -82,31 +75,18 @@ just diff   [HOST]      # build and show the package diff vs the running system
 just switch [HOST]      # build and activate locally
 just bump [input]       # update one flake input (default: skills); then just switch
 
-# Push from lenovo with deploy-rs (magic rollback); the deploy-rs client and the evaluations run as a system unit in
-# the nix-daemon's slice (6G, scripts/nixwork_run.py), outside user.slice, so no one lifts the slice's cap by hand,
-# and it skips deploy-rs's own flake check. The pre-push gate runs it on pushed non-docs
-# commits; the recipe refuses a dirty tree or a HEAD not on origin/main (DEPLOY_UNGATED=1 breaks glass).
-# HOST: lenovo (loopback), acer-swift, msi-ms7758 and asus-b460m (each Mon-Fri ~08:30-21:00),
-# black-pi (builds on the Pi, run inside zellij), naked-pi
-just prebuild black-pi  # first, inside msi's window: msi builds the Pi's closure (binfmt) into acer's store cache, which the Pi substitutes from
+# Deploy origin/main to HOST now: starts lenovo's deploy-HOST.service and waits (docs/gate-and-deploy.md); the
+# units' timers deploy every host on their own
 just deploy HOST
 just dry-activate HOST  # the units a deploy would restart, and the closure diff; activates nothing, fails if the dry activation does
 
-just check              # full QA (lint, flake check with every host build, the tests)
-just verify             # flake check: build every x86 host, evaluate the Pis
+just check-commit SHA CHECK...  # build checks of a pushed commit on acer; the full gate runs there on main
 just parity [BASE]      # fail if any host's toplevel or deploy node moved since BASE
 ```
 
-`just deploy` ends, whatever deploy-rs returned, by checking on the target that
-`systemctl is-system-running` says `running`, no unit is in a restart loop (`auto-restart`, or
-`activating` after a restart, which `running` hides) and `/run/current-system` is the system profile's
-generation, and exits non-zero if any fails; it lists condition-skipped units without failing
-(`scripts/post-deploy-check.sh`). That catches a deploy that left the host degraded, looping
-or off that generation, for example a unit that fails after activation reported success. It also fails when a
-home's `~/.config/systemd/user` shadows a NixOS user unit, so the deploy did not change it for that user: the
-activation scans the homes as root and writes `/run/shadowed-user-units`, which the check reads. A failed check
-rolls nothing back: the new generation stays. A host degraded for an unrelated, pre-existing
-reason fails every deploy until fixed; read `systemctl --failed` on the target.
+A deploy unit ends by waiting for `systemctl is-system-running` on the target and recording the deploy; a failed
+deploy or check fails the unit, which pages, and rolls nothing back beyond deploy-rs's own rollback of a failed
+activation.
 
 Rollback with `sudo nixos-rebuild switch --rollback --no-reexec`, or pick an older generation in the boot menu
 (systemd-boot on lenovo and acer-swift, GRUB on msi-ms7758 and asus-b460m, which dual-boot Windows:
@@ -127,8 +107,7 @@ Policy lives in `modules/core/services.nix`, `network.nix` and `users.nix`:
 Apply an SSH policy change with `just deploy HOST`: magic rollback should revert a host the
 `deploy` login can no longer reach, but that connectivity rollback is unexercised on every host (the
 msi and black-pi rehearsals covered a failed activation, which the patched deploy-rs activate rolls
-back), and it does not test `lukas`'s login, so keep a session open until a new one gets in. Not on naked-pi until it takes the patched activate (#474): apply it from a console there
-first.
+back), and it does not test `lukas`'s login, so keep a session open until a new one gets in.
 
 ## Automation
 

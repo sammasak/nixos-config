@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Ratchets on each file changed since the merge base with UPSTREAM (LINT_RATCHET_UPSTREAM, default origin/main),
+"""The glue ratchet on each file changed since the merge base with UPSTREAM (LINT_RATCHET_UPSTREAM, default origin/main),
 held to its own text there (the blob of the same path, or of the path it was renamed from).
 
-  lint_ratchet.py nix [FILE...]     statix and deadnix findings per .nix file
   lint_ratchet.py glue [FILE...]    python statements, shell commands, Nix shell writers and inline-shell Exec* values
 
 The pre-commit hook (STAGED set) reads the index; with FILE arguments only those files are checked; without either it
@@ -10,7 +9,6 @@ also prints the repo's totals. Without a merge base the hook compares with HEAD 
 1 on a finding, 2 when a file, a tool or git cannot be read. The policy is in CLAUDE.md, Comment Ban."""
 
 import ast
-import json
 import os
 import re
 import shlex
@@ -19,24 +17,15 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Iterable
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-COVERED = (".nix",)
 STAGED = "LINT_RATCHET_STAGED"
 UPSTREAM = os.environ.get("LINT_RATCHET_UPSTREAM", "origin/main")
 
 
 class Unreadable(Exception):
     pass
-
-
-@dataclass
-class Finding:
-    line: int
-    rule: str
-    text: str
 
 
 def read(path: str) -> str:
@@ -57,46 +46,6 @@ def run(argv: list[str], ok: tuple[int, ...] = (0,), quiet: bool = False) -> str
     if proc.returncode not in ok or quiet and proc.stderr.strip():
         raise Unreadable(f"{' '.join(argv[:3])} exited {proc.returncode}: {proc.stderr.strip()}")
     return proc.stdout
-
-
-def statix(path: str, name: str) -> list[Finding]:
-    found = []
-    text, i = run(["statix", "check", "-u", "-o", "json", path], ok=(0, 1), quiet=True), 0
-    while text[i:].strip():
-        i += len(text[i:]) - len(text[i:].lstrip())
-        obj, i = json.JSONDecoder().raw_decode(text, i)
-        for report in obj["report"]:
-            where = report["diagnostics"][0]
-            line = where["at"]["from"]["line"]
-            if report["code"] == 0:
-                raise Unreadable(f"{name}:{line}: statix: {where['message']}")
-            found.append(Finding(line, f"statix-W{report['code']:02}", report["note"]))
-    return found
-
-
-def deadnix(paths: dict[str, str]) -> dict[str, list[Finding]]:
-    """deadnix findings per name, for {file on disk: name}."""
-    found: dict[str, list[Finding]] = {name: [] for name in paths.values()}
-    for line in run(["deadnix", "-o", "json", *paths]).splitlines() if paths else []:
-        obj = json.loads(line)
-        name = paths[obj["file"]]
-        for result in obj["results"]:
-            if "line" not in result:
-                raise Unreadable(f"{name}: deadnix: {result['message']}")
-            found[name].append(Finding(result["line"], "deadnix", result["message"]))
-    return found
-
-
-def nix_findings(texts: dict[str, str]) -> dict[str, list[Finding]]:
-    """statix and deadnix findings of {name: Nix text}, each linted as a temporary file of its own."""
-    with tempfile.TemporaryDirectory() as tmp:
-        files = {}
-        for n, (name, text) in enumerate(texts.items()):
-            files[f"{tmp}/{n}.nix"] = name
-            pathlib.Path(tmp, f"{n}.nix").write_text(text)
-        linted = {name: statix(file, name) for file, name in files.items()}
-        dead = deadnix(files)
-        return {name: linted[name] + dead[name] for name in linted}
 
 
 def git_lines(argv: list[str]) -> list[str]:
@@ -134,11 +83,7 @@ def diff_args() -> list[str]:
     return ["diff", "--cached"] if staged() else ["diff"]
 
 
-def nix_covers(path: str, ref: str | None) -> bool:
-    return path.endswith(COVERED)
-
-
-def changes(base: str, covers: Callable[[str, str | None], bool] = nix_covers, follow: bool = False
+def changes(base: str, covers: Callable[[str, str | None], bool], follow: bool = False
             ) -> tuple[dict[str, str | None], set[str]]:
     """Each covered path changed since base (the index in the hook, else the working tree) -> its path at base
     (None: new), and the deleted ones; with follow also a covered path renamed to an uncovered one. covers(path,
@@ -169,41 +114,6 @@ def changes(base: str, covers: Callable[[str, str | None], bool] = nix_covers, f
 
 def blob(ref: str, path: str) -> str:
     return run(["git", "show", f"{ref}:{path}"])
-
-
-def tree_texts() -> dict[str, str]:
-    """Every tracked covered file's text in the working tree."""
-    return {path: read(path) for path in git_lines(["ls-files", "-z"])
-            if path.endswith(COVERED) and (ROOT / path).exists()}
-
-
-def check(files: list[str]) -> int:
-    base = base_ref()
-    changed, gone = changes(base)
-    scope = [p for p in changed if p not in gone and (not files or p in files)]
-    unchanged = [f for f in files if f.endswith(COVERED) and f not in changed]
-    if unchanged:
-        print(f"lint-ratchet: unchanged since {base[:12]}, not checked: {' '.join(unchanged)}")
-    problems: list[str] = []
-    head = nix_findings({p: head_text(p) for p in scope})
-    then = nix_findings({p: blob(base, old) for p in scope if (old := changed[p])})
-    for path in scope:
-        for tool in ("statix", "deadnix"):
-            now = [f for f in head[path] if (f.rule == "deadnix") == (tool == "deadnix")]
-            was = len([f for f in then.get(path, []) if (f.rule == "deadnix") == (tool == "deadnix")])
-            if len(now) > was:
-                problems.append(f"{path}: {tool} {len(now)} finding(s), {was} at {base[:12]}")
-                problems += [f"{path}:{f.line}: {f.rule}: {f.text}" for f in now]
-    if not files and not staged():
-        found = Counter(f.rule == "deadnix" for fs in nix_findings(tree_texts()).values() for f in fs)
-        print(f"totals statix: {found[False]}\ntotals deadnix: {found[True]}")
-    for line in problems:
-        print(line, file=sys.stderr)
-    if problems:
-        print(f"lint-ratchet nix: {len(problems)} problem(s)", file=sys.stderr)
-        return 1
-    print(f"lint-ratchet nix: {len(scope)} changed file(s) checked against {base[:12]}")
-    return 0
 
 
 GLUE_COVERED = (".nix", ".py", ".sh")
@@ -313,9 +223,10 @@ def glue(path: str, text: str) -> Counter:
     return Counter({f"shell{test}": shell_commands(text)}) if lang == "shell" else Counter()
 
 
-def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
-    """An allow line whose path is gone, whose ceiling is above the file's count or, unless base is HEAD and the count
-    unchanged (a gate on main), at or below its count at base."""
+def stale_allowances(allow: dict[tuple[str, str], int], base: str, changed: Iterable[str] = ()) -> list[str]:
+    """An allow line whose path is gone, whose ceiling is above the file's count, below its count at base or, for a
+    file this diff changes, equal to it; unless base is HEAD and the count unchanged (a gate on main). A ceiling equal
+    to the base count on an unchanged file grants nothing but is not wrong: the commit after a raise lands passes."""
     problems = []
     for (path, cat), ceiling in sorted(allow.items()):
         present = (subprocess.run(["git", "cat-file", "-e", f":{path}"], cwd=ROOT, capture_output=True).returncode == 0
@@ -327,7 +238,8 @@ def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
         then = glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0
         if ceiling > now:
             problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} above its count {now}, lower it")
-        if ceiling <= then and not (then == now and not staged() and run(["git", "rev-parse", "HEAD"]).strip() == base):
+        if (ceiling < then or ceiling == then and path in changed) and not (
+                then == now and not staged() and run(["git", "rev-parse", "HEAD"]).strip() == base):
             problems.append(f"{ALLOW}: {path} {cat} ceiling {ceiling} at or below {then} at {base[:12]}, drop its line")
     return problems
 
@@ -362,7 +274,7 @@ def glue_check(files: list[str]) -> int:
             elif shrunk[held]:
                 problems.append(f"{path}: {cat} {n}, {was[cat]} at {base[:12]} while held {held} glue shrank by "
                                 f"{shrunk[held]} in this diff: a move into a test")
-    problems += stale_allowances(allow, base)
+    problems += stale_allowances(allow, base, changed)
     if not files and not staged():
         totals: Counter = Counter()
         for path in git_lines(["ls-files", "-z"]):
@@ -383,8 +295,6 @@ def glue_check(files: list[str]) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["nix"]:
-        return check(argv[1:])
     if argv[:1] == ["glue"]:
         return glue_check(argv[1:])
     print(__doc__, file=sys.stderr)

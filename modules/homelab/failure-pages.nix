@@ -31,6 +31,14 @@
   };
 
   config = {
+    sops = {
+      secrets."ntfy/publish_token".sopsFile = ../../secrets/homelab/ntfy.yaml;
+      templates."ntfy-publish.header" = {
+        content = "Authorization: Bearer ${config.sops.placeholder."ntfy/publish_token"}\n";
+        mode = "0400";
+      };
+    };
+
     systemd.services = lib.mkMerge (
       lib.mapAttrsToList (name: page: {
         ${page.unit}.onFailure = [ "${name}-failed.service" ];
@@ -46,9 +54,17 @@
         };
       }) config.homelab.failurePages
     );
-    assertions = lib.mapAttrsToList (name: page: {
-      assertion = config.systemd.services.${page.unit}.serviceConfig ? ExecStart;
-      message = "homelab.failurePages.${name}: ${page.unit}.service has no ExecStart, so it never fails and never pages.";
-    }) config.homelab.failurePages;
+    assertions = lib.concatLists (
+      lib.mapAttrsToList (name: page: [
+        {
+          assertion = config.systemd.services.${page.unit}.serviceConfig ? ExecStart;
+          message = "homelab.failurePages.${name}: ${page.unit}.service has no ExecStart, so it never fails and never pages.";
+        }
+        {
+          assertion = page.url == config.sam.fleet.pageUrl;
+          message = "homelab.failurePages.${name}: pages ${page.url}, not sam.fleet.pageUrl (${config.sam.fleet.pageUrl}), so the page misses the owner's topic.";
+        }
+      ]) config.homelab.failurePages
+    );
   };
 }

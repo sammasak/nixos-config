@@ -58,19 +58,19 @@ Verified on the pinned 1.1.0 build:
 Pi on the hosts holds **no provider key**. Since 2026-10-16
 (sammasak/llm-gateway#8) llm-gateway on acer (`modules/homelab/llm-gateway.nix`)
 is the only path to cloud models. It holds the Gemini, Workers AI, Groq and Cerebras keys
-(`secrets/homelab/llm-gateway.yaml`) and the free-quota ledger that Pi shares with Open
-WebUI and factum. Pi authenticates with its project key `llm_gateway_pi_key`
+(`secrets/homelab/llm-gateway.yaml`) and the free-quota ledger that Pi shares with
+factum. Pi authenticates with its project key `llm_gateway_pi_key`
 (above). Adding or rotating a provider key is a gateway change: edit that
 SOPS file and the catalog in `modules/homelab/llm-gateway.toml`.
 
 The gateway's `pi-lane` project (the Pi lane, #1209; acer's `agent<n>` slots sign with it through their `lane`
 egress, `modules/workers/agents.nix`) is
-`modules/homelab/llm-gateway-pi-lane.toml`: `priority = "batch"`,
-`tiers = [3]`, `models = ["local"]`, so the gateway, not the prompt, keeps the
-lane on tier-3 models of keyless self-hosted providers (`local`, Paddock on asus). `batch` only holds a
-project out of a daily quota's interactive reserve, and tier-3 models have no
-daily quota: it does not queue the lane behind interactive callers on a
-provider's slot. `llm-gateway.nix` asserts the three values
+`modules/homelab/llm-gateway-pi-lane.nix`'s `settings`: `priority = "batch"`,
+`tiers = [1, 2, 3]`, `models = ["local", "auto"]`: local first, the free cloud tiers when Paddock is off.
+`agent-run` asks acer's gateway `/status` whether an `asus-paddock/` model is ready and writes `MODEL=local`, else
+`MODEL=auto`, into the slot's `spec.env`; the guest asks for `homelab/$MODEL`. `local` admits only self-hosted
+models and `auto` only the catalog's free (non-billing) ones, and no physical cloud model may be named. `batch` holds
+the lane out of a daily quota's interactive reserve (30 %), so on the cloud tiers it yields to interactive callers. `llm-gateway.nix` asserts the three values
 (`modules/homelab/llm-gateway-pi-lane.nix`, seeded by the `llm-gateway-pi-lane`
 check) and appends the project to the gateway's config only with
 `homelab.llmGateway.piLane.enable` (default off): a project without a key
@@ -147,9 +147,125 @@ with `</dev/null`.
 
 A/B runs of Paddock's local model (arms, switch, evaluation, promotion): `docs/paddock-ab.md`.
 
+### Prepared GitHub issues on local Qwen4
+
+For an owner-authored, low-risk XS or S issue with the Pi task template, name up to three paths, checkable
+acceptance criteria and a short Verification. Prepare a failing test and prove the check can pass. Run from a
+clone of the project, substituting a real issue and test commit.
+
+```bash
+pi-ticket lint OWNER/REPO#N
+pi-ticket prepare OWNER/REPO#N --red TEST_COMMIT --green KNOWN_GOOD_FIX
+pi-ticket run OWNER/REPO#N --local --on acer-swift
+```
+
+`--local` runs `sudo -n agent-run --local …`, which needs a sudo rule for `lukas` that no host grants yet: it is an
+open owner gate (nixos-config#1676), so until then a local ticket fails at dispatch.
+
+The owner adds `agent:pi-ready` after lint. Handoff reports the Herdr pane on Acer. Only the final run result
+in that pane describes the outcome. Omit `--on acer-swift` when already there. An ordinary run without
+`--local` still defaults to the hosted `homelab/auto` route.
+
+- Run at most one local ticket and one free hosted ticket together, on different repositories. Ordinary runs
+  take an exclusive lock. The default, local and free hosted routes share five starts per UTC day.
+  A busy worker returns 75. The existing exec-pool path has separate limits.
+- The local adapter checks the gateway policy and the stable Qwen4 model served by Paddock on ASUS.
+  For a new file, `modules/home/pi-harness/ticket.bundle.mjs` classifies the task and can generate a candidate in
+  one pass. Pi handles edits and bounded repairs. `pi_tokens` includes the classifier and generator.
+  Regenerate the bundle from [pi-harness](https://github.com/sammasak/pi-harness) at `1f08200` with
+  `npm ci && npm run bundle` and copy `dist/ticket.mjs` to that path.
+- The free hosted route is off: `sam.agents.freeHosted.enable` (default false, unset on acer) adds its
+  4114 signer, extracted key and `/etc/pi-ticket/free.json`. The gateway keeps the `pi-ticket-free` project, since
+  its key is in the project-keys secret, but without the signer only the gateway holds that key.
+- Once the owner turns it on, use `pi-ticket run OWNER/REPO#N --free-hosted --on acer-swift` only with a reviewed
+  [isolated bundle](https://github.com/sammasak/devenv-platform/blob/main/agents/pi/ticket/FREE_HOSTED.md)
+  for low-risk public work or a self-contained sanitized task from a private repository. Only the sanitized
+  prompt and selected snapshots may leave the host. Exclude credentials, issue text, identifying paths and logs.
+  Acer signs the request for the batch project `pi-ticket-free` on port 4114. Its only model is `auto` in
+  free hosted tiers 1 and 2. A local outage never selects this route.
+- Give independent implementation tasks to Luna while Pi runs. The coordinating agent reviews the exact diff,
+  reruns the checks and decides whether to advance the draft. Track coordinator and Luna usage separately
+  when available. The dashboard compares worker tokens per verified draft, including recorded failed attempts.
+- The dedicated `ticket1` guest receives a prompt, a check and a task specification. Its egress proxy signs
+  with the separate `pi-ticket` batch key, limited to tier 3 and `local`. No hosted fallback is available.
+  The guest can fetch and push through the pool filter. Only the dispatcher can edit the issue or open the PR.
+  The guest checks the prepared revision before calling Pi, with up to three rounds and 900 seconds per check.
+  Spill shortens large tool results. Keep the issue context small, ideally under 16k tokens.
+- Only a successful patch with matching model evidence is parked on `pool/ID`. Acer checks the branch ancestry,
+  scope, protected tests and project gates independently before creating a draft PR. Review and merge stay manual.
+  Use the Pi agents dashboard for local outcomes and acer's `~/.local/state/pi-ticket/runs.jsonl` for the
+  run record. For interrupted runs, inspect the matching `container@ticket1` journal and remote refs before
+  restoring a stale running label.
+- Deploy the gateway configuration, encrypted key and worker together on acer, then update the dispatch client.
+  Roll back the project and its key together. A missing or extra project key prevents gateway startup.
+
+#### Autonomous tickets on Acer
+
+The user timers work without an open Codex session. Keep production polling off until at least eight clean
+results from ten prepared local tickets across two repositories, with no protected test changes or hosted
+implementation. Review each run and obtain owner sign-off before enabling the timers. Use a repository-scoped
+`GH_TOKEN` in a mode-0600 `~/.config/pi-ticket/poll.env` outside the Nix store. Verify noninteractive Git SSH,
+user lingering, Loki, the local gateway project, the serving model and the dedicated guest before enrollment.
+
+Example Home Manager enrollment after qualification:
+
+```nix
+sam.pi = {
+  pollRepos = [ "sammasak/skills" "sammasak/devenv-platform" ];
+  autonomousRepos = [ "sammasak/skills" "sammasak/devenv-platform" ];
+  freeRepos = [ ];
+  reviewRepos = [ ];
+};
+```
+
+- `pollRepos` selects repositories from `sam.agents.repos`. With only this option, tickets need
+  `agent:pi-ready` and a prepared branch. Set it to `[ ]` to stop all three timers.
+- `autonomousRepos` gives standing approval to prepare and run owner-authored issues that meet the
+  [contract](https://github.com/sammasak/devenv-platform/blob/main/docs/templates/pi-task.md).
+  Include `size:xs` or `size:s` and `risk:low`. Use `agent:hold` to pause one issue.
+  Existing linked PRs and active, blocked or review states stay out of dispatch.
+- The NixOS option `sam.agents.ticketChecks` maps each exact command to its protected Python test file per repo.
+  The initial commands are `python3 -B tests/comment_ban_test.py` in devenv-platform and
+  `cd evals && python3 -B -m pytest -q tests/test_nix_audit_regressions.py` in skills. Include the test
+  and one or two source files in scope. Review additional suites before enrolling them.
+  Generated tests use only the local ticket project on loopback port 4115. The host checks a real regression
+  in an offline bubblewrap sandbox, then verifies the fix, test identity, scope, complete 60-line budget and lint.
+- `freeRepos` runs an independent timer only for explicitly approved sanitized bundles. Preparing a bundle
+  reserves that ticket for the free worker. Local failure never enables the hosted route.
+- `reviewRepos` explicitly permits sending masked requirements, a bounded diff and gate evidence to Codex.
+  Leave strictly local work out. At 21:05 on weekdays, review new clean heads and save findings under
+  `~/.local/state/pi-ticket/reviews/OWNER/REPO/PR/SHA.json`. The service never merges or approves a PR.
+
+Local and free workers check every 15 minutes on weekdays from 08:30 to 17:45 Stockholm time.
+The three-hour service limit leaves a buffer before ASUS powers down. Use `pi-ticket queue --dry-run
+--autonomous sammasak/skills sammasak/skills` to explain eligibility. `pi-ticket discover --limit 3
+sammasak/skills` asks local Pi for proposed slices without filing issues. Proposals require review.
+Check the Pi agents dashboard for queue depth, oldest age and blocked reasons, then the service journal
+and per-issue state in `~/.local/state/pi-ticket/queue`. Resolve a blocked branch before requeueing.
+An interrupted run with no active worker and no linked PR becomes blocked after three hours.
+
+#### Supervised comparison
+
+On 20 December 2026 both routes ran [skills #202](https://github.com/sammasak/skills/issues/202)
+on base `d1c4c2d` with the same task and Qwen4 model through the existing gateway.
+Both passed 11 focused tests. Gateway token deltas matched the updated worker counters, including
+Pi's cache reads and writes. These runs took place outside the dedicated guest.
+
+| Route | Seconds | Requests | Input | Output | Total | Independent review |
+|---|---:|---:|---:|---:|---:|---|
+| Pi loop | 59 | 5 | 19,709 | 521 | 20,230 | Needed a final newline. |
+| One-shot | 31 | 2 | 360 | 495 | 855 | Nine Ruff findings and no directory-type check. |
+
+The old Pi counter omitted cached prompts. Discard its token totals when comparing these routes.
+An earlier repair trial passed its checks but missed the explicit nonempty assertion.
+The one-shot result still needed work, so these figures measure generation only.
+
+Use the one-shot route for self-contained new files with strong checks. Review the acceptance criteria
+against the diff even after tests pass. Count failed attempts when comparing tokens per accepted draft.
+
 ### In an nspawn guest on acer (`pi1`, `pi2`)
 
-The same Pi, with no key in the guest: its provider calls the guest's `gateway` egress on `127.0.0.1:4110`, whose
+The same Pi, with no key in the guest: its provider calls the `gateway` egress on its veth's host address, `10.233.<i>.1:4110`, whose
 host-side proxy signs with `llm_gateway_pi_key` (docs/nspawn-workers.md). On acer:
 
 ```bash
@@ -225,10 +341,12 @@ pi-nix            # an interactive Pi chat in a fresh nixos-config worktree from
 
 - The worktree is `~/.cache/pi-nix/chats/<stamp>` on branch `pi-nix/chat-<stamp>`. On exit it is removed with its
   branch when nothing changed; otherwise pi-nix prints its path and keeps it.
-- Pi's own model traffic is forced local: Pi runs with its own agent directory (`~/.cache/pi-nix/chats/<stamp>.agent`) whose only
-  provider is the gateway's `homelab/local`, no provider keys in its environment, and no other extension. On acer's
-  gateway `local` has one tier-3 model, Paddock on asus (lenovo cannot reach asus:11540 itself). pi-nix refuses to
-  start when the gateway does not report Paddock ready or Paddock serves another model.
+- Pi's own model traffic goes through the gateway only: Pi runs with its own agent directory
+  (`~/.cache/pi-nix/chats/<stamp>.agent`) whose only provider is the gateway's `homelab`, no provider keys in its
+  environment, and no other extension. The chat runs on `homelab/local` (one tier-3 model, Paddock on asus; lenovo
+  cannot reach asus:11540 itself) while the gateway reports Paddock ready, and on `homelab/auto`, the gateway's free
+  cloud tiers, while it does not (#1546). pi-nix still refuses to start when the gateway's `/status` does not answer,
+  or when Paddock is ready but serves another model than Qwen 4.
 - Paddock is the only local engine (no Ollama, no llama.cpp). Its window is 131072 tokens (#1462), and the first long
   prompt cold-fills slowly: 108k tokens took 687 s on 14 Dec.
 - The 14 Dec reading on the 131072 window: with spill on (the default) a six-doc read answered correctly in 136 s at a
@@ -290,10 +408,14 @@ unavailable, 4 a tool or host failed.
 
 The model understands and solves; pi-nix only verifies.
 
-- Forced local: Pi runs through `agent-run` on acer, whose guest has one provider, Paddock on asus. Before each
-  attempt pi-nix reads acer's gateway `/status` and, through acer, the model Paddock serves (it must be Qwen 4);
-  otherwise it exits 3 and names the power window from `sam.fleet`. It never contacts asus. A run whose `models` name
-  anything else fails.
+- Local first: Pi runs through `agent-run` on acer, whose lane (`pi-lane`, #1543) runs `local` while the gateway
+  reports Paddock ready and `auto`, its free cloud tiers, otherwise. Before each attempt pi-nix reads acer's gateway
+  `/status`: unreachable, it exits 3; Paddock ready but serving another model than Qwen 4, it exits 3; Paddock off, it
+  logs that the lane runs `auto` and starts the run (#1546). For about a minute after Paddock stops, the gateway still
+  reports it ready while its `/v1/models` lists nothing: pi-nix then runs `agent-run --auto`. A `local` run that ends
+  `failed` or `error` with 0 Pi tokens and "server is shutting down" in its summary (pi-offload's report of a Paddock
+  that stopped under it) is run once more on `auto`, as `pool/<id>a`. It never contacts asus. A `local` run whose
+  `models` name anything but Paddock's Qwen 4 fails; an `auto` run's models are the gateway's free choice.
 - pi-nix finds only the one host the request names. On acer, at origin/main, it builds Pi's read-only lookups into the
   store, which the guest shares: `nix-find options|option|packages`, over the host's `pkgs.nixosOptionsDoc` (without
   defaults and examples; lenovo: 26,119 options, 10.5 MB) and the pinned nixpkgs `nix-env -qaP --meta` index
@@ -301,7 +423,7 @@ The model understands and solves; pi-nix only verifies.
 - Pi gets the request, the lookups, `docs/nix-modules.md` inline, and one duty: end its reply with
   `VERIFY: option <path> = <JSON>; option <path> absent; package <attr>` (any number of clauses).
 - The gate, on acer, trusting nothing Pi says:
-  - only the local model ran;
+  - the run's models fit its lane (`local`: only Paddock's Qwen 4);
   - scope: only added or modified regular `.nix` files under `hosts/<dir>/` and `modules/`, never
     `modules/programs/cli/pi/` or `modules/core/checks.nix`, no deletion, rename, symlink, test or check file; no added
     line looks like a key or token; no line of a changed hunk (8 lines of context, so a condition below a bare

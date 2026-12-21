@@ -1,0 +1,270 @@
+{ inputs, lib, ... }:
+let
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  caught = marker: lib.any (lib.hasInfix marker);
+  expect = name: ok: lib.assertMsg ok "deploy-units: ${name}";
+  bare =
+    extra:
+    (inputs.nixpkgs.lib.nixosSystem {
+      modules = [
+        inputs.sops-nix.nixosModules.sops
+        ../modules/core/fleet.nix
+        ../modules/homelab/failure-pages.nix
+        ../modules/homelab/deploy-units.nix
+        (
+          { lib, ... }:
+          {
+            options.sam.profile.username = lib.mkOption {
+              type = lib.types.str;
+              default = "lukas";
+            };
+            config = {
+              networking.hostName = "lenovo-21CB001PMX";
+              sops.age.keyFile = "/var/lib/sops-nix/key.txt";
+              users.users.lukas.isNormalUser = true;
+              nixpkgs.hostPlatform = "x86_64-linux";
+              system.stateVersion = "25.11";
+              boot.loader.grub.enable = false;
+              fileSystems."/" = {
+                device = "none";
+                fsType = "tmpfs";
+              };
+              homelab.deployUnits = {
+                enable = true;
+                hosts = {
+                  acer-swift.calendar = "*-*-* 08:50";
+                  msi-ms7758.calendar = "Mon-Fri 09:10";
+                  asus-b460m.calendar = "Mon-Fri 09:50";
+                  black-pi = {
+                    calendar = "Mon-Fri 10:30";
+                    needs = [ "msi-ms7758" ];
+                  };
+                };
+              };
+            };
+          }
+        )
+      ]
+      ++ extra;
+    }).config;
+  c = bare [ ];
+  acer = c.systemd.services.deploy-acer-swift;
+  late = bare [ { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 20:30"; } ];
+  listed = bare [ { homelab.deployUnits.hosts.lenovo.calendar = "*-*-* 08:00"; } ];
+  refusing = bare [ { homelab.deployUnits.refuseHeavyBuilds = true; } ];
+  healthy =
+    conds:
+    let
+      host = lib.last (lib.splitString " " (lib.head conds));
+      at = lib.lists.findFirstIndex (lib.hasSuffix "/bin/deploy-due --healthy ${host}") null conds;
+      due = lib.lists.findFirstIndex (lib.hasInfix "/bin/deploy-due --repo ") null conds;
+    in
+    lib.hasInfix "/bin/deploy-due --reachable " (lib.head conds)
+    && at != null
+    && due != null
+    && at > due;
+  hosts = lib.attrNames c.homelab.deployUnits.hosts;
+  conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        deploy-units =
+          assert expect "the four hosts fail no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert expect
+            "lenovo, the deployer, has a timer-less deploy-lenovo (just deploy lenovo): due, healthy, run on localhost in the lane and the 6G cap, then the deploy record; no switch restarts a deploy unit mid-run"
+            (
+              let
+                u = c.systemd.services.deploy-lenovo;
+              in
+              !(c.systemd.timers ? deploy-lenovo)
+              && healthy (conds "lenovo")
+              && lib.hasInfix "/bin/deploy-due --run lenovo " u.serviceConfig.ExecStart
+              && lib.hasInfix " --target localhost --build-on local -- " u.serviceConfig.ExecStart
+              && lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " u.serviceConfig.ExecStart
+              && lib.hasSuffix "--record lenovo" (lib.last u.serviceConfig.ExecStartPost)
+              && u.serviceConfig.MemoryMax == "6G"
+              && u.serviceConfig.Slice == "system-nixwork.slice"
+              && c.homelab.failurePages ? deploy-lenovo
+              && lib.all (h: !c.systemd.services."deploy-${h}".restartIfChanged) (hosts ++ [ "lenovo" ])
+            );
+          assert expect
+            "acer's conditions: reachable (ssh failure is a skip), due, then healthy; no canary on the canary"
+            (
+              lib.length acer.serviceConfig.ExecCondition == 3
+              && lib.hasSuffix "/bin/deploy-due --reachable acer-swift" (
+                lib.elemAt acer.serviceConfig.ExecCondition 0
+              )
+              && lib.hasSuffix "/bin/deploy-due --repo git@github.com:sammasak/nixos-config.git acer-swift" (
+                lib.elemAt acer.serviceConfig.ExecCondition 1
+              )
+            );
+          assert expect
+            "every due deploy is skipped while its target is not running or has a unit s-t-c counts as failed (deploy-due --healthy, after the due check so a skip is recorded only when a deploy was due): s-t-c exits 4 on it and deploy-rs rolls back (17 Dec 13:09)"
+            (lib.all (h: healthy (conds h)) hosts);
+          assert expect "seeded: a deploy without the health condition is caught" (
+            !healthy (lib.filter (x: !lib.hasInfix "--healthy" x) (conds "acer-swift"))
+          );
+          assert expect "seeded: the health condition before the due check is caught" (
+            !healthy (lib.reverseList (conds "acer-swift"))
+          );
+          assert expect "seeded: the health condition on another host than the target is caught" (
+            !healthy (
+              map (builtins.replaceStrings [ "--healthy acer-swift" ] [ "--healthy msi-ms7758" ]) (
+                conds "acer-swift"
+              )
+            )
+          );
+          assert expect "black-pi needs its builder msi reachable, msi only itself" (
+            let
+              conds = h: c.systemd.services."deploy-${h}".serviceConfig.ExecCondition;
+              reach = h: lib.filter (lib.hasInfix "/bin/deploy-due --reachable ") (conds h);
+            in
+            lib.hasSuffix "/bin/deploy-due --reachable msi-ms7758" (lib.elemAt (conds "black-pi") 1)
+            && lib.length (reach "black-pi") == 2
+            && lib.length (reach "msi-ms7758") == 1
+          );
+          assert expect "msi, asus and black-pi wait for the canary" (
+            lib.all
+              (
+                h:
+                lib.hasSuffix "/bin/deploy-due --canary deploy-acer-swift.service" (
+                  lib.last c.systemd.services."deploy-${h}".serviceConfig.ExecCondition
+                )
+              )
+              [
+                "msi-ms7758"
+                "asus-b460m"
+                "black-pi"
+              ]
+          );
+          assert expect
+            "acer's deploy resolves main's head itself and deploys that rev (deploy-due --run), never ?ref=main, in the lane (#1633)"
+            (
+              lib.hasInfix "/bin/deploy-due --run acer-swift --flake git+ssh://git@github.com/sammasak/nixos-config --target acer-swift --build-on target -- " acer.serviceConfig.ExecStart
+              && lib.hasInfix "/bin/flock -w 3600 /run/deploy/lane.lock " acer.serviceConfig.ExecStart
+              && lib.hasSuffix "/bin/nix" acer.serviceConfig.ExecStart
+              && !lib.hasInfix "?ref=" acer.serviceConfig.ExecStart
+            );
+          assert expect
+            "every deploy pages reboot pending on success only when deploy-due staged it as the next boot, never rebooting"
+            (
+              lib.all (
+                h:
+                let
+                  pending = c.systemd.services."deploy-${h}-reboot-pending";
+                  unit = c.systemd.services."deploy-${h}";
+                in
+                unit.onSuccess == [ "deploy-${h}-reboot-pending.service" ]
+                && pending.unitConfig.ConditionPathExists == "/var/lib/deploy/${h}.boot"
+                && lib.hasInfix "reboot pending ${h}" pending.script
+                && lib.hasInfix c.sam.fleet.pageUrl pending.script
+                && !lib.any (lib.hasInfix "reboot") (lib.toList unit.serviceConfig.ExecStartPost)
+              ) (lib.attrNames c.homelab.deployUnits.hosts)
+            );
+          assert expect
+            "acer and black-pi, always on, reboot into a staged deploy by day once reachable, still pending and idle with their deploy not running, paging first and on failure, through sudo -n; msi and asus boot it at their wake; none reboots otherwise"
+            (
+              let
+                reboots = lib.filter (lib.hasSuffix "-reboot") (lib.attrNames c.systemd.services);
+                ok =
+                  h:
+                  let
+                    unit = c.systemd.services."deploy-${h}-reboot";
+                  in
+                  unit.unitConfig.ConditionPathExists == "/var/lib/deploy/${h}.boot"
+                  &&
+                    map (lib.removePrefix "${lib.head (lib.splitString " --" (lib.head unit.serviceConfig.ExecCondition))} ") unit.serviceConfig.ExecCondition
+                    == [
+                      "--reachable ${h}"
+                      "--pending ${h} --target ${h}"
+                      "--idle ${h} --unit deploy-${h}.service"
+                    ]
+                  && unit.after == [ "deploy-${h}.service" ]
+                  && lib.hasInfix "rebooting ${h} into its staged deploy" unit.script
+                  && lib.hasInfix c.sam.fleet.pageUrl unit.script
+                  && lib.hasInfix "deploy@${h} sudo -n systemd-run --on-active=5 systemctl reboot" unit.script
+                  &&
+                    lib.length (
+                      lib.splitString "rebooting ${h}" (lib.head (lib.splitString "systemctl reboot" unit.script))
+                    ) == 2
+                  && c.homelab.failurePages ? "deploy-${h}-reboot"
+                  && unit.serviceConfig.User == "lukas"
+                  &&
+                    c.systemd.timers."deploy-${h}-reboot".timerConfig == {
+                      OnCalendar = "*-*-* 08..20:20";
+                      Persistent = false;
+                    }
+                  &&
+                    lib.hasInfix "deploy-${h}-reboot reboots it"
+                      c.systemd.services."deploy-${h}-reboot-pending".script;
+              in
+              reboots == [
+                "deploy-acer-swift-reboot"
+                "deploy-black-pi-reboot"
+              ]
+              && ok "acer-swift"
+              && ok "black-pi"
+              &&
+                lib.all
+                  (
+                    h:
+                    lib.hasInfix "it boots it at its next wake" c.systemd.services."deploy-${h}-reboot-pending".script
+                  )
+                  [
+                    "msi-ms7758"
+                    "asus-b460m"
+                  ]
+            );
+          assert expect
+            "deploy-units-lenovo: no reboot unit or timer for lenovo, the deployer; its reboot-pending page says to reboot it by hand"
+            (
+              !(c.systemd.services ? deploy-lenovo-reboot)
+              && !(c.systemd.timers ? deploy-lenovo-reboot)
+              && !(c.homelab.failurePages ? deploy-lenovo-reboot)
+              && lib.hasInfix "never reboots itself" c.systemd.services.deploy-lenovo-reboot-pending.script
+            );
+          assert expect "heavy builds are counted and recorded, refused only with refuseHeavyBuilds" (
+            !lib.hasInfix "--refuse-heavy" acer.serviceConfig.ExecStart
+            && lib.hasInfix " --target acer-swift --build-on target --refuse-heavy -- " refusing.systemd.services.deploy-acer-swift.serviceConfig.ExecStart
+            && lib.hasInfix " --build-on local " c.systemd.services.deploy-black-pi.serviceConfig.ExecStart
+          );
+          assert expect "acer's deploy checks the host, then records" (
+            lib.hasSuffix "deploy@acer-swift systemctl is-system-running --wait" (
+              lib.head acer.serviceConfig.ExecStartPost
+            )
+            && lib.hasSuffix "--record acer-swift" (lib.last acer.serviceConfig.ExecStartPost)
+          );
+          assert expect
+            "acer's unit: /var/lib/deploy as its state directory, in the nixwork slice, 6G, 6 h, as the owner, paging on failure"
+            (
+              acer.serviceConfig.Slice == "system-nixwork.slice"
+              && acer.serviceConfig.StateDirectory == "deploy"
+              && acer.serviceConfig.MemoryMax == "6G"
+              && acer.serviceConfig.TimeoutStartSec == "6h"
+              && acer.serviceConfig.User == "lukas"
+              && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
+            );
+          assert expect "acer's timer daily, black-pi's on msi's weekdays (its builder)" (
+            c.systemd.timers.deploy-acer-swift.timerConfig == {
+              OnCalendar = "*-*-* 08:50";
+              Persistent = false;
+            }
+            && c.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 10:30"
+          );
+          pkgs.writeText "deploy-units" "ok";
+        deploy-units-seed-msi-late =
+          assert expect "seeded: msi at Mon-Fri 20:30 passes" (
+            caught "msi-ms7758 at Mon-Fri 20:30 is not inside its power window" (failing late)
+          );
+          pkgs.writeText "deploy-units-seed-msi-late" "ok";
+        deploy-units-seed-deployer-listed =
+          assert expect "seeded: lenovo among the hosts passes" (
+            caught "names lenovo, the deployer itself" (failing listed)
+          );
+          pkgs.writeText "deploy-units-seed-deployer-listed" "ok";
+      };
+    };
+}

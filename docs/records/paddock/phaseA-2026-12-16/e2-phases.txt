@@ -1,0 +1,15 @@
+  8192 prefill           n=  35 pwr    91 W  sm 100%  rx med 14.14 p90 18.10 GB/s  tx 2.75  pclk 1920
+  8192 decode first 12.37 n=   9 pwr    94 W  sm 100%  rx med 15.49 p90 17.25 GB/s  tx 2.03  pclk 1950
+  8192 decode repeat11.85 n=   9 pwr    89 W  sm 100%  rx med 12.76 p90 14.12 GB/s  tx 2.30  pclk 1950
+ 32768 prefill           n= 174 pwr    92 W  sm 100%  rx med 13.68 p90 16.72 GB/s  tx 2.91  pclk 1950
+ 32768 decode first 10.88 n=   9 pwr    91 W  sm 100%  rx med 13.35 p90 15.41 GB/s  tx 2.65  pclk 1950
+ 32768 decode repeat12.24 n=   9 pwr    91 W  sm 100%  rx med 13.11 p90 17.14 GB/s  tx 2.23  pclk 1950
+ 65536 prefill           n= 361 pwr    92 W  sm 100%  rx med 13.82 p90 17.47 GB/s  tx 2.91  pclk 1950
+ 65536 decode first  9.76 n=  11 pwr    92 W  sm 100%  rx med 12.89 p90 13.71 GB/s  tx 2.68  pclk 1950
+ 65536 decode repeat12.66 n=   7 pwr    90 W  sm 100%  rx med 14.11 p90 21.60 GB/s  tx 2.84  pclk 1950
+ 81920 prefill           n= 459 pwr    92 W  sm 100%  rx med 13.72 p90 17.61 GB/s  tx 2.89  pclk 1950
+ 81920 decode first  9.23 n=  13 pwr    89 W  sm 100%  rx med 12.97 p90 13.94 GB/s  tx 2.41  pclk 1950
+ 81920 decode repeat 9.23 n=  12 pwr    91 W  sm 100%  rx med 12.97 p90 13.67 GB/s  tx 2.74  pclk 1950
+131072 prefill           n= 756 pwr    92 W  sm 100%  rx med 13.73 p90 17.28 GB/s  tx 2.89  pclk 1950
+131072 decode first  7.77 n=  13 pwr    93 W  sm 100%  rx med 13.34 p90 18.06 GB/s  tx 2.03  pclk 1950
+131072 decode repeat12.38 n=   8 pwr    86 W  sm 100%  rx med 12.49 p90 12.98 GB/s  tx 2.27  pclk 1950

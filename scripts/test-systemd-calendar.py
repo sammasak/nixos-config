@@ -72,6 +72,12 @@ hm = {**hm, "guest": {"other-sweep.timer": "[Timer]\nOnCalendar=Mon-Fry 09:00\n"
 rc, out, made = run({"system/a.timer": good}, hm)
 check(rc != 0 and not made and "home-manager guest: other-sweep.timer: OnCalendar=Mon-Fry 09:00 does not parse" in out,
       f"seeded: a bad spec in a Home Manager user timer fails, naming the user and timer ({rc}, {out.strip()!r})")
+deploys = {f"system/deploy-{h}.timer": f"[Timer]\nOnCalendar={c}\n" for h, c in
+           (("acer-swift", "*-*-* 08:50"), ("msi-ms7758", "Mon-Fri 09:10"), ("asus-b460m", "Mon-Fri 09:50"),
+            ("black-pi", "Mon-Fri 10:30"))}
+rc, out, made = run(deploys)
+check(rc == 0 and made and "4 OnCalendar= specs parse" in out,
+      f"the deploy timers' calendars on lenovo (modules/homelab/deploy-units.nix) parse ({rc}, {out.strip()!r})")
 rc, out, made = run({"system/a.service": "[Service]\nExecStart=/bin/true\n"})
 check(rc != 0 and not made and "no OnCalendar= in this host's timers" in out,
       f"a tree without any OnCalendar= fails as not this host's ({rc}, {out.strip()!r})")

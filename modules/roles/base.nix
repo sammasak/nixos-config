@@ -2,10 +2,13 @@
   imports = [
     ../core/automation.nix
     ../core/boot.nix
+    ../hardware/pi-sd-image.nix
     ../core/checks.nix
     ../core/system.nix
     ../programs/cli/herdr/options.nix
     ../programs/cli/claude-code/options.nix
+    ../programs/cli/claude-code/oauth-token.nix
+    ../programs/cli/pi/key.nix
     ../programs/cli/cli-tools/options.nix
     ../core/agent-assertions.nix
     ../core/users.nix
@@ -21,11 +24,11 @@
     ../core/hang-watchdog.nix
     ../core/no-suspend.nix
     ../core/store-cache.nix
-    ../core/store-upload.nix
     ../core/deploy-target.nix
     ../core/remote-builds.nix
     ../hardware/thermal.nix
     ../homelab/native-otel-relay.nix
+    ../homelab/failure-pages.nix
     ../themes/Catppuccin
   ];
 }

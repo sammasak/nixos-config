@@ -12,10 +12,10 @@ a pull request's head travel in the request body, which Caddy cannot read, and G
 - GraphQL stays refused except one mutation: the ready mark of the slot's own task's pull request. Without the filter
   GraphQL is off unless asked for.
 - The filter runs as the proxy's user, the two connect to each other's sockets (only the owner may), and it has no
-  network of its own. The push socket sits in the proxy's runtime directory, which no guest binds whole, under a dot
-  name no instance can take. Its metrics directory is its own (node-exporter's is root's) and exists before the
+  network of its own. The push socket sits in the proxy's own runtime directory,
+  `/run/dev-env-egress-push`, which no guest binds. Its metrics directory is its own (node-exporter's is root's) and exists before the
   filter's first write: a missing one is a textfile scrape error; one lost at runtime loses the count, never the push.
-- acer's proxy binds unix sockets only. Each slot's site sends receive-pack, pull request creation and edit, issue
+- acer's proxy binds each slot's veth host address and the push socket only. Each slot's site sends receive-pack, pull request creation and edit, issue
   writes and GraphQL to the filter under the slot's own name (X-Pool-Slot). There is no fleet site, no path trusted by
   source address and no `.fleet` slot: #1367 removed acer's fleet github-egress site, and the filter's `.fleet` code
   followed (issue #1313).

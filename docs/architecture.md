@@ -11,7 +11,7 @@
 - `hosts-option.nix` — typed host declaration options
 - `nixos-configurations.nix` — transforms declarations into `nixosConfigurations`
 - `rf-hwsim-test.nix` — the rf-lab hwsim test package
-- `runtime-host-vm-test.nix`: the QEMU tests (x86_64-linux only), `runtime-host-role-vm` (the base and runtime-host roles with msi-ms7758's role list), `socket-rebind-vm` and `post-deploy-check-vm` (`just deploy`'s unit check against real systemd states), as flake checks only (the gate boots them; `just role-vm-test` builds the check and its `.broken`; not packages too: nixos:flake-check evaluates each package in its own process)
+- `runtime-host-vm-test.nix`: the QEMU tests (x86_64-linux only), `runtime-host-role-vm` (the base and runtime-host roles with msi-ms7758's role list), as a flake check only (the gate boots them; `just role-vm-test` builds the check and its `.broken`; not packages too)
 - `templates.nix`: devShell flake templates (with `.envrc`) stamped by `dev-init`
 - `loki-check.nix`: the `loki-config-msi-ms7758` check (x86_64-linux), homelab.loki on a seeded msi: `loki -verify-config` on the rendered file and the module's assertions, held and failing; `loki-ruler-black-pi`, black-pi's ruler config verified and run on loopback (`scripts/test-loki-ruler.py`)
 - `authentik-backup-check.nix`: Authentik's off-host copy spans acer (dump, `latest`) and lenovo (pull); neither host's evaluation sees both halves
@@ -50,14 +50,7 @@ Desktop mode is niri + SDDM + Waybar/Rofi/theming + GUI apps; headless mode
 is simply its absence. **Each host has exactly one mode**, chosen by whether it
 imports `modules/specialisations/desktop.nix` in its default boot:
 
-| Host | Mode | Specialisations |
-|------|------|-----------------|
-| `lenovo-21CB001PMX` | **desktop** (daily-driver laptop, also the DNS, ntfy and deploy host) | none |
-| `acer-swift` | **headless** (the always-on service host: Caddy edge, Authentik, chat, llm-gateway) | `desktop` (Niri GUI) |
-| `msi-ms7758` | **headless** (intermittent worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam; no inference, no Sunshine or inbound ports, no evening power-off) |
-| `asus-b460m` | **headless** (worker host, dual-boot Windows) | `gaming` (Niri GUI, Steam, Sunshine; no inference, no evening power-off) |
-| `black-pi` | **headless** (aarch64 observability host, Raspberry Pi 4 on SD card, builds its own closure) | none |
-| `naked-pi` | **headless** (aarch64 Wi-Fi learning node, Raspberry Pi 3, role `rf-lab`) | none |
+Which hosts import it, and their specialisations: each host's configuration, found from its `flake-modules/hosts.nix` entry.
 
 `modules/specialisations/desktop.nix` imports `modules/desktop/common`
 (compositor-agnostic bar, launcher, lock/idle, notifications, GTK) and
@@ -120,7 +113,6 @@ build error if a host sets it):
 Sibling options, outside the profile:
 - `sam.desktop.enable` (bool) — whether a GUI desktop session is active (outside the profile so `modules/specialisations/desktop.nix` can set it)
 - `sam.thermal.*` — fan/CPU thermal policy, see `modules/hardware/thermal.nix`
-- `sam.hostSecrets.enable` (bool) — per-machine operator credentials, see `modules/core/sops.nix`
 - `sam.cliTools.factum.enable`, `sam.cliTools.nixAudit.enable` (bool, default false): CLI tools in the user's Home Manager profile (factum on lenovo; nixAudit on lenovo and by the runtime-host role); outside the profile because a developer environment's guest copies its host's profile
 - `sam.fleet` (read-only, set in `modules/core/fleet.nix`): LAN facts more than one module reads, `hosts.<hostName>.address` and `gateway` (IPv4), per host `extraAddresses` (other NIC addresses, for source-scoped rules), `sleeps` (may be off: store caches skip it, alerts expect it), `power` (work-hours window: `mac`, `interface`, `wake`, `off`; `modules/core/power-schedule.nix`) and `gpu` (`"nvidia"`, for its telemetry); fleet-wide `edge`, the fleet hostName that serves `*.<domain>`, `domain` (`sammasak.dev`) and `sites`, the names it serves there, `lanCidr`, the trusted LAN subnet of the firewall rules as a CIDR (every address and the gateway asserted inside it, none listed twice), `deployer`, the fleet hostName whose key `deploy-target.nix` accepts and that refuses developer environments, `listeners` (each port one host serves another, `loki` and `edge-metrics` among them: `host`, `port`, `from`, and the derived `url`), and `ntfy` (`host`, `port`, `url`) with `pageUrl`, the ntfy topic every failed service pages and the default of each module's page URL; a host that sets it fails evaluation
 
@@ -140,7 +132,7 @@ Composable role modules assigned per host in `flake-modules/hosts.nix`:
   (`sam.workers`, docs/nspawn-workers.md): the run credential, no Stylix outside a
   desktop specialisation, and nix-gc / nix-optimise that wait for a synchronised clock
   (`systemd-time-wait-sync`), never catch up at boot and run one at a time
-- **rf-lab** — headless Wi-Fi learning appliance (naked-pi)
+- **rf-lab** — headless Wi-Fi learning appliance (no host since naked-pi was retired, #1514)
 - **embedded** — ESP32 development host (USB-serial, debug probes)
 
 ### Module Layout

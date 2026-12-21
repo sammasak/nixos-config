@@ -10,10 +10,9 @@ Claude and Codex both export through a localhost-only Nginx relay on
 `127.0.0.1:4319` (`modules/homelab/native-otel-relay.nix`, on every host with
 `nativeOtel = true`, which also declares its `native_otlp_auth` secret, a token of `[A-Za-z0-9._~+/=-]` only,
 such as `openssl rand -hex 32`, since the relay's nginx reads it inside a quoted header;
-`nixos:known-hosts-test` fails if that host is not a recipient of the file;
-that test runs only in `nixos:qa` (the scheduled gate on main, or `just full-gate`), and `just deploy` skips checks;
-it refuses a dirty tree or a HEAD not on origin/main, but a host deployed with
-`DEPLOY_UNGATED=1` that is not a recipient still fails at activation. No eval-time check covers recipients:
+`checks.x86_64-linux.ssh-known-hosts` fails if that host is not a recipient of the file;
+that check runs on acer's scheduled gate on main (or `just check-commit`), and the deploy units skip checks
+and deploy only main, but a host that is not a recipient still fails at activation. No eval-time check covers recipients:
 the #379 assertion only checks that the telemetry surfaces match the flags).
 The relay runs as a dynamic systemd user with a store nginx configuration that
 includes the SOPS-rendered Authorization line from `LoadCredential`; its pid and
@@ -79,7 +78,7 @@ and for `emit-skill-use.sh` on `PreToolUse` (`Skill`) and `UserPromptSubmit`:
 Claude's own `skill_activated` event reports a user skill as `custom_skill`
 while the content flags are off, so this hook sends the skill's name and
 nothing else as a `skill_use` event.
-`nixos:harness-telemetry-test` checks all of this. A developer environment
+The `harness-telemetry-lenovo` flake check checks all of this. A developer environment
 sends through its host's relay with
 `services.devEnvironments.instances.<name>.telemetry`
 ([nspawn-workers.md](nspawn-workers.md)), on by default on a

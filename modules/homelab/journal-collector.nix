@@ -1,6 +1,8 @@
 {
   config,
+  factsCheck,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -29,6 +31,15 @@ let
   ) config.homelab.clusterWatchdog.topic;
   pageTopic = lib.removePrefix "${config.sam.fleet.ntfy.url}/" config.sam.fleet.pageUrl;
   alertTopics = lib.unique ([ pageTopic ] ++ watchdogTopics);
+  platformKinds = [
+    "checks-run"
+    "coverage"
+    "deploy"
+    "gate"
+    "gate-step"
+    "instructions"
+    "offload"
+  ];
   isAlertTopic = lib.concatMapStringsSep " " (t: "(eq .topic ${builtins.toJSON t})") alertTopics;
   ntfyReceipt = lib.optionalString config.services.ntfy-sh.enable ''
 
@@ -151,6 +162,26 @@ let
       labels        = {job = "host-journal", host = ${builtins.toJSON config.networking.hostName}}
     }
 
+    loki.relabel "platform" {
+      forward_to = []
+
+      rule {
+        source_labels = ["__journal_syslog_identifier"]
+        regex         = "platform-(.+)"
+        target_label  = "kind"
+      }
+    }
+
+    loki.source.journal "platform" {
+      forward_to    = [loki.write.loki.receiver]
+      relabel_rules = loki.relabel.platform.rules
+      matches       = ${
+        builtins.toJSON (lib.concatMapStringsSep " " (k: "SYSLOG_IDENTIFIER=platform-${k}") platformKinds)
+      }
+      max_age       = "72h"
+      labels        = {job = "platform", host = ${builtins.toJSON config.networking.hostName}}
+    }
+
     loki.write "loki" {
       endpoint {
         url                 = ${builtins.toJSON cfg.lokiUrl}
@@ -184,6 +215,14 @@ in
   config = lib.mkIf cfg.enable {
     services.alloy.enable = true;
     homelab.alloy.fragments.journal = journal;
+
+    system.checks = [
+      (factsCheck pkgs "journal-collector" ./test-journal-collector.py {
+        inherit (config.networking) hostName;
+        fragment = config.homelab.alloy.files.journal;
+        planted = [ ];
+      })
+    ];
 
     assertions = [
       {

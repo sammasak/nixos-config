@@ -46,8 +46,6 @@ METRICS = {
     "shipping_gate_step_last_failure_timestamp_seconds": "Unix time of the newest of those failures, by step and check.",
     "shipping_gate_step_scheduled_pass_timestamp_seconds": "Unix time a scheduled full gate on main last passed a failed step or check, by step and check.",
     "shipping_deploys": "Recorded deploys in the last 7 d, by result.",
-    "shipping_deploy_rollbacks": "Deploys deploy-rs rolled back, in the window.",
-    "shipping_deploy_rollbacks_open": "Per host, deploys rolled back in the last 24 h with no good deploy of that host since.",
     "shipping_deploy_lag_commits": "Commits on main the host's last good deploy does not have.",
     "shipping_deploy_lag_hours": "Hours since the oldest commit on main the host does not have was made (0 when current).",
     "shipping_deployed_info": "1 per host, labelled with the sha (12 hex) of its last good deploy.",
@@ -527,18 +525,6 @@ def deploys(loki, gh, out, owner, repo, hostnames, now):
     week = [d for t, d in recs if t >= now.timestamp() - 7 * 86400]
     for result in sorted({d.get("result", "?") for d in week}):
         out.add("shipping_deploys", sum(d.get("result", "?") == result for d in week), result=result, window="7d")
-    for window, secs in (("24h", 86400), ("7d", 7 * 86400)):
-        out.add("shipping_deploy_rollbacks", sum(d.get("rolled_back") == "1" for t, d in recs if t >= now.timestamp() - secs), window=window)
-    # a good deploy of the host after its rollback is the rollback handled: DeployRolledBack reads this one
-    good, rolled = {}, {}
-    for t, d in recs:
-        if d.get("result") == "ok" and d.get("rolled_back") != "1" and d.get("node"):
-            good.setdefault(d["node"], t)
-    for t, d in recs:
-        if d.get("rolled_back") == "1" and d.get("node") and t >= now.timestamp() - 86400 and t > good.get(d["node"], 0):
-            rolled[d["node"]] = rolled.get(d["node"], 0) + 1
-    for host in sorted(set(good) | set(rolled)):
-        out.add("shipping_deploy_rollbacks_open", rolled.get(host, 0), host=host, node=node_of(host, hostnames), window="24h")
     last = {d["node"]: d["sha"] for _, d in reversed(recs)
             if d.get("result") == "ok" and re.fullmatch(r"[0-9a-f]{7,40}", d.get("sha", "")) and d.get("node")}
     for host, sha in sorted(last.items()):

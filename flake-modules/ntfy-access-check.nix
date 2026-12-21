@@ -29,17 +29,23 @@ let
   runtime = lib.filterAttrs (
     _: c: c.sam.workers.ntfyUrl or null != null && c.services.devEnvironments.instances or { } != { }
   ) hosts;
-  watchdog = lenovo.systemd.services.cluster-watchdog;
+  watchdog = map (n: lenovo.systemd.services.${n}) [
+    "cluster-watchdog"
+    "cluster-watchdog-page"
+    "cluster-watchdog-ok"
+  ];
+  watchdogScript = lib.concatMapStrings (u: u.script) watchdog;
   am = black-pi.services.prometheus.alertmanager;
   hook =
     lib.head
       (lib.findFirst (r: r.name == "ntfy") null am.configuration.receivers).webhook_configs;
   amCredential = "ntfy-token:${black-pi.sops.secrets."ntfy/publish_token".path}";
   sendsToken = {
-    "the fleet topics are the four" =
+    "the fleet topics are the five" =
       lib.sort lib.lessThan fleetTopics == [
         "homelab-alerts"
         "homelab-improvements"
+        "homelab-owner"
         "homelab-urgent"
         "homelab-watchdog"
       ];
@@ -77,10 +83,11 @@ let
         && lib.hasInfix viaCredential c.services.devEnvironments.alert.text
       ) (lib.attrValues runtime);
     "cluster-watchdog sends the header on each of its publishes" =
-      watchdog.environment.NTFY_AUTH == header lenovo
+      lib.all (u: u.environment.NTFY_AUTH == header lenovo) (lib.tail watchdog)
+      && lib.hasInfix ''"$NTFY_URL"'' watchdogScript
       &&
-        lib.length (lib.splitString ''-H @"$NTFY_AUTH" "$NTFY_URL"'' watchdog.script)
-        == lib.length (lib.splitString ''"$NTFY_URL"'' watchdog.script);
+        lib.length (lib.splitString ''-H @"$NTFY_AUTH" "$NTFY_URL"'' watchdogScript)
+        == lib.length (lib.splitString ''"$NTFY_URL"'' watchdogScript);
     "tailscale's page sends the header" =
       lib.hasInfix "-H @${header lenovo}" lenovo.systemd.services.tailscale-autoconnect.script;
     "Alertmanager's ntfy webhook sends the token it loads" =
@@ -108,64 +115,69 @@ let
   ph = lenovo.sops.placeholder;
 in
 {
-  x86Checks.ntfy-access =
-    { pkgs, ... }:
-    assert lib.assertMsg (failed == [ ]) "ntfy-access: ${lib.concatStringsSep "; " failed}";
-    pkgs.runCommand "ntfy-access-test"
-      {
-        nativeBuildInputs = [
-          pkgs.curl
-          pkgs.mkpasswd
-          lenovo.services.ntfy-sh.package
-        ];
-        envTemplate = pkgs.writeText "ntfy.env" lenovo.sops.templates."ntfy.env".content;
-        headerTemplate =
-          pkgs.writeText "ntfy-publish.header"
-            lenovo.sops.templates."ntfy-publish.header".content;
-      }
-      ''
-        token=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
-        hash=$(echo seeded-password | mkpasswd -s -m bcrypt -R 10)
-        password=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
-        ohash=$(printf '%s\n' "$password" | mkpasswd -s -m bcrypt -R 10)
-        otoken=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
-        e=$(<"$envTemplate"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
-        e=''${e//"${ph."ntfy/owner_hash"}"/"$ohash"}; e=''${e//"${ph."ntfy/owner_token"}"/"$otoken"}
-        printf '%s\n' "$e" >ntfy.env
-        h=$(<"$headerTemplate"); printf '%s\n' "''${h//"${ph."ntfy/publish_token"}"/"$token"}" >header
-        set -a; . ./ntfy.env; set +a
-        NTFY_LISTEN_HTTP=127.0.0.1:${toString lenovo.sam.fleet.ntfy.port} NTFY_CACHE_FILE=$PWD/cache.db NTFY_AUTH_FILE=$PWD/user.db \
-          NTFY_ATTACHMENT_CACHE_DIR=$PWD/attachments ntfy serve -c ${
-            lenovo.environment.etc."ntfy/server.yml".source
-          } &
-        u=http://127.0.0.1:${toString lenovo.sam.fleet.ntfy.port}
-        for _ in $(seq 50); do curl -sf $u/v1/health >/dev/null && break; sleep 0.2; done
-        code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-        expect() { got=$(code "''${@:3}"); [ "$got" = "$2" ] || { echo "FAIL $1: $got, expected $2"; exit 1; }; echo "ok $1: $got"; }
-        for t in ${lib.escapeShellArgs fleetTopics}; do
-          expect "$t: anonymous publish" 403 -d anon $u/$t
-          expect "$t: a wrong token's publish" 401 -H "Authorization: Bearer tk_$(printf 'x%.0s' $(seq 29))" -d wrong $u/$t
-          expect "$t: the header's publish" 200 -H @header -d "fleet $t" $u/$t
-          expect "$t: anonymous read" 200 "$u/$t/json?poll=1"
-          curl -sf "$u/$t/json?poll=1" | grep -q "\"message\":\"fleet $t\"" || { echo "FAIL $t: the published page is not read back"; exit 1; }
-        done
-        for t in personal-test homelab-alerts-raw; do
-          expect "$t: anonymous publish" 200 -d anon $u/$t
-          expect "$t: anonymous read" 200 "$u/$t/json?poll=1"
-        done
-        for t in ${lib.escapeShellArgs fleetTopics} personal-test; do
-          expect "$t: the owner token's publish" 200 -H "Authorization: Bearer $otoken" -d owner $u/$t
-          expect "$t: the owner token's read" 200 -H "Authorization: Bearer $otoken" "$u/$t/json?poll=1"
-        done
-        expect "homelab-urgent: the owner's app login publishes" 200 -u "${owner}:$password" -d app $u/homelab-urgent
-        account=$(curl -s -H @header $u/v1/account)
-        case "$account" in *fleet-publisher*) ;; *) echo "FAIL: the fleet token reads no account"; exit 1 ;; esac
-        case "$account" in *'$2'*) echo "FAIL: the fleet token's account view holds a hash"; exit 1 ;; esac
-        echo "ok the fleet token's account view holds no password hash"
-        got=$(code -H @header $u/v1/users)
-        [ "$got" != 200 ] || { echo "FAIL: the fleet token lists users"; exit 1; }
-        echo "ok the fleet token cannot list users or their hashes: $got"
-        kill %1
-        touch $out
-      '';
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        ntfy-access =
+          assert lib.assertMsg (failed == [ ]) "ntfy-access: ${lib.concatStringsSep "; " failed}";
+          pkgs.runCommand "ntfy-access-test"
+            {
+              nativeBuildInputs = [
+                pkgs.curl
+                pkgs.mkpasswd
+                lenovo.services.ntfy-sh.package
+              ];
+              envTemplate = pkgs.writeText "ntfy.env" lenovo.sops.templates."ntfy.env".content;
+              headerTemplate =
+                pkgs.writeText "ntfy-publish.header"
+                  lenovo.sops.templates."ntfy-publish.header".content;
+            }
+            ''
+              token=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
+              hash=$(echo seeded-password | mkpasswd -s -m bcrypt -R 10)
+              password=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+              ohash=$(printf '%s\n' "$password" | mkpasswd -s -m bcrypt -R 10)
+              otoken=tk_$(od -An -tx1 -N15 /dev/urandom | tr -d ' \n' | cut -c1-29)
+              e=$(<"$envTemplate"); e=''${e//"${ph."ntfy/publisher_hash"}"/"$hash"}; e=''${e//"${ph."ntfy/publish_token"}"/"$token"}
+              e=''${e//"${ph."ntfy/owner_hash"}"/"$ohash"}; e=''${e//"${ph."ntfy/owner_token"}"/"$otoken"}
+              printf '%s\n' "$e" >ntfy.env
+              h=$(<"$headerTemplate"); printf '%s\n' "''${h//"${ph."ntfy/publish_token"}"/"$token"}" >header
+              set -a; . ./ntfy.env; set +a
+              NTFY_LISTEN_HTTP=127.0.0.1:${toString lenovo.sam.fleet.ntfy.port} NTFY_CACHE_FILE=$PWD/cache.db NTFY_AUTH_FILE=$PWD/user.db \
+                NTFY_ATTACHMENT_CACHE_DIR=$PWD/attachments ntfy serve -c ${
+                  lenovo.environment.etc."ntfy/server.yml".source
+                } &
+              u=http://127.0.0.1:${toString lenovo.sam.fleet.ntfy.port}
+              for _ in $(seq 50); do curl -sf $u/v1/health >/dev/null && break; sleep 0.2; done
+              code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+              expect() { got=$(code "''${@:3}"); [ "$got" = "$2" ] || { echo "FAIL $1: $got, expected $2"; exit 1; }; echo "ok $1: $got"; }
+              for t in ${lib.escapeShellArgs fleetTopics}; do
+                expect "$t: anonymous publish" 403 -d anon $u/$t
+                expect "$t: a wrong token's publish" 401 -H "Authorization: Bearer tk_$(printf 'x%.0s' $(seq 29))" -d wrong $u/$t
+                expect "$t: the header's publish" 200 -H @header -d "fleet $t" $u/$t
+                expect "$t: anonymous read" 200 "$u/$t/json?poll=1"
+                curl -sf "$u/$t/json?poll=1" | grep -q "\"message\":\"fleet $t\"" || { echo "FAIL $t: the published page is not read back"; exit 1; }
+              done
+              for t in personal-test homelab-alerts-raw; do
+                expect "$t: anonymous publish" 200 -d anon $u/$t
+                expect "$t: anonymous read" 200 "$u/$t/json?poll=1"
+              done
+              for t in ${lib.escapeShellArgs fleetTopics} personal-test; do
+                expect "$t: the owner token's publish" 200 -H "Authorization: Bearer $otoken" -d owner $u/$t
+                expect "$t: the owner token's read" 200 -H "Authorization: Bearer $otoken" "$u/$t/json?poll=1"
+              done
+              expect "homelab-urgent: the owner's app login publishes" 200 -u "${owner}:$password" -d app $u/homelab-urgent
+              account=$(curl -s -H @header $u/v1/account)
+              case "$account" in *fleet-publisher*) ;; *) echo "FAIL: the fleet token reads no account"; exit 1 ;; esac
+              case "$account" in *'$2'*) echo "FAIL: the fleet token's account view holds a hash"; exit 1 ;; esac
+              echo "ok the fleet token's account view holds no password hash"
+              got=$(code -H @header $u/v1/users)
+              [ "$got" != 200 ] || { echo "FAIL: the fleet token lists users"; exit 1; }
+              echo "ok the fleet token cannot list users or their hashes: $got"
+              kill %1
+              touch $out
+            '';
+      };
+    };
 }

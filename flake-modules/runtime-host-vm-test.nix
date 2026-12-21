@@ -9,8 +9,6 @@
     { pkgs, system, ... }:
     let
       vmTests = {
-        socket-rebind-vm = import ../tests/socket-rebind-vm.nix { inherit pkgs; };
-        post-deploy-check-vm = import ../tests/post-deploy-check-vm.nix { inherit pkgs; };
         runtime-host-role-vm = import ../tests/runtime-host-role-vm.nix {
           inherit pkgs fleetModules;
           inherit (config.configurations.nixos.msi-ms7758) roles;
@@ -23,9 +21,5 @@
     in
     lib.optionalAttrs (system == "x86_64-linux") {
       checks = vmTests;
-      packages.post-deploy-check-nspawn = import ../tests/post-deploy-check-vm.nix {
-        inherit pkgs;
-        nativeContainer = true;
-      };
     };
 }

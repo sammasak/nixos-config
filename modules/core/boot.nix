@@ -1,8 +1,23 @@
-{ pkgs, lib, ... }:
+{
+  config,
+  pkgs,
+  lib,
+  ...
+}:
 let
   generations = 4;
 in
 {
+  assertions = [
+    {
+      assertion = lib.all (l: config.boot.loader.${l}.configurationLimit == generations) [
+        "systemd-boot"
+        "grub"
+        "generic-extlinux-compatible"
+      ];
+      message = "modules/core/boot.nix: every boot loader keeps ${toString generations} generations (systemd-boot ${toString config.boot.loader.systemd-boot.configurationLimit}, grub ${toString config.boot.loader.grub.configurationLimit}, extlinux ${toString config.boot.loader.generic-extlinux-compatible.configurationLimit}).";
+    }
+  ];
   boot = {
     supportedFilesystems = [
       "ntfs"

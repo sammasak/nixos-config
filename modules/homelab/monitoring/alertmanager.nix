@@ -164,6 +164,13 @@ in
             ];
           }
           {
+            source_matchers = [ "alertname = NodeExporterDown" ];
+            target_matchers = [
+              "alertname = TargetDown"
+              ''job = "node-exporter"''
+            ];
+          }
+          {
             source_matchers = [ "alertname = UnitOOMKilled" ];
             target_matchers = [ "alertname = NodeOOMKill" ];
             equal = [ "node" ];

@@ -20,58 +20,93 @@
     ../../modules/homelab/shipping-metrics.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
-    ../../modules/homelab/daily-deploy.nix
+    ../../modules/homelab/deploy-units.nix
+    ../../modules/homelab/nixpkgs-weekly-lane.nix
+    ../../modules/homelab/alert-finding.nix
     ./switch-safety-check.nix
   ];
 
-  homelab.journalCollector.enable = true;
-  homelab.shuntMetrics.enable = true;
+  sam = {
+    profile = {
+      username = "lukas";
+      hostname = "lenovo-21CB001PMX";
+      pi = true;
+      nativeOtel = true;
+    };
+    storeCache.enable = true;
+    cliTools.factum.enable = true;
+    cliTools.nixAudit.enable = true;
+    claude = {
+      bulkReader.enable = true;
+      memorySync.enable = true;
+      nightlyRetro.enable = true;
+    };
+    herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
+      "claude-code-skills"
+      "devenv-platform"
+      "factum"
+      "herman"
+      "knowledge"
+      "llm-gateway"
+      "nixos-config"
+      "rf-proto"
+      ".cache/wt"
+    ];
+    # The worker hosts; their declared nspawn workers are workspaces in the host's Herdr (docs/nspawn-workers.md).
+    herdr.machines = [
+      {
+        label = "acer-swift";
+        target = "acer-swift";
+      }
+      {
+        label = "msi-ms7758";
+        target = "msi-ms7758";
+      }
+      {
+        label = "asus-b460m";
+        target = "asus-b460m";
+      }
+    ];
+    # As the always-on control plane, lenovo sends every host with a fleet power window its wake.
+    powerSchedule.waker.enable = true;
+    memory = {
+      ram = "15667M";
+      caps = {
+        "system-nixwork.slice" = {
+          max = "6400M";
+          swapMax = "1600M";
+        };
+        # the measured cores-2 build peak is 6118 MiB with no swap: MemoryHigh throttles first, MemoryMax fails the
+        # build, not the host
+        "nix-daemon.service" = {
+          high = "6G";
+          max = "6400M";
+          swapMax = "1600M";
+        };
+        # All login users combined, a client-side evaluation included; NOT MemoryHigh, or a runaway
+        # stalls every session instead of being killed. The idle sessions' 4.6 GiB that cannot be dropped plus the
+        # largest measured unit (3.0 GiB), 7782M, fit under it with 250M to spare (flake-modules/host-invariants-check.nix).
+        "user.slice" = {
+          max = "8032M";
+          swapMax = "2008M";
+        };
+      };
+      # the LAN's DNS and the way in keep answering while the user slice and a build are both at their caps
+      floors = {
+        "adguardhome.service" = "256M";
+        "sshd.service" = "64M";
+      };
+    };
 
-  sam.profile = {
-    username = "lukas";
-    hostname = "lenovo-21CB001PMX";
-    pi = true;
-    nativeOtel = true;
+    # ThinkPad-class laptop: thinkfan with the quiet curve instead of thermald.
+    thermal.platform = "thinkpad";
   };
-  sam.hostSecrets.enable = true;
-  sam.storeCache.enable = true;
-  sam.cliTools.factum.enable = true;
-  sam.cliTools.nixAudit.enable = true;
-  sam.claude.bulkReader.enable = true;
-  sam.claude.memorySync.enable = true;
-  sam.claude.nightlyRetro.enable = true;
-  services.devEnvironments.hostEgress = [ "anthropic" ];
-  sam.herdr.alertTriage.enable = true;
-  sam.herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
-    "claude-code-skills"
-    "devenv-platform"
-    "factum"
-    "herman"
-    "knowledge"
-    "llm-gateway"
-    "nixos-config"
-    "rf-proto"
-    ".cache/wt"
+  services.devEnvironments.hostEgress = [
+    "anthropic"
+    "gateway"
   ];
-  # The worker hosts; their declared nspawn workers are workspaces in the host's Herdr (docs/nspawn-workers.md).
-  sam.herdr.machines = [
-    {
-      label = "acer-swift";
-      target = "acer-swift";
-    }
-    {
-      label = "msi-ms7758";
-      target = "msi-ms7758";
-    }
-    {
-      label = "asus-b460m";
-      target = "asus-b460m";
-    }
-  ];
-  # As the always-on control plane, lenovo sends every host with a fleet power window its wake.
-  sam.powerSchedule.waker.enable = true;
 
-  # Declared here, not in the shared sam.hostSecrets tree, so acer never
+  # Declared here, not in a module every host imports, so acer never
   # decrypts the private signing key — it only needs the public half already
   # in nix.settings.trusted-public-keys.
   sops.secrets."nix_signing_key" = {
@@ -97,48 +132,37 @@
   # nav-metrics 48M and shunt-metrics 48M from their modules) plus the floors fits in it. The kernel, page tables and the zram store (about 1 GiB
   # measured) are outside: the caps meet only with the daemon pushed past its MemoryHigh while the user slice is at
   # its ceiling. Swap is a quarter of each cap, as the worker pools: zram is charged to no cgroup.
-  # deploy's and dry-activate's evaluations (scripts/nixwork_run.py) share the daemon's budget: both build the toplevel
-  # before deploy-rs evaluates, so the two do not peak together; the budget counts the slice, not the daemon in it.
+  # the deploy-<host> units (modules/homelab/deploy-units.nix) and dry-activate share the daemon's budget: both build the
+  # toplevel before deploy-rs evaluates, so the two do not peak together; the budget counts the slice, not the daemon in it.
   # The switch that moves it restarts the daemon; a build already running finishes outside the slice (KillMode=process).
   systemd.services = {
     nix-daemon.serviceConfig.Slice = "system-nixwork.slice";
     adguardhome.serviceConfig.OOMScoreAdjust = -900;
     sshd.serviceConfig.OOMScoreAdjust = -900;
   };
-  sam.memory = {
-    ram = "15667M";
-    caps = {
-      "system-nixwork.slice" = {
-        max = "6400M";
-        swapMax = "1600M";
-      };
-      # the measured cores-2 build peak is 6118 MiB with no swap: MemoryHigh throttles first, MemoryMax fails the
-      # build, not the host
-      "nix-daemon.service" = {
-        high = "6G";
-        max = "6400M";
-        swapMax = "1600M";
-      };
-      # All login users combined, a client-side evaluation included; NOT MemoryHigh, or a runaway
-      # stalls every session instead of being killed. The idle sessions' 4.6 GiB that cannot be dropped plus the
-      # largest measured unit (3.0 GiB), 7782M, fit under it with 250M to spare (scripts/test-lenovo-build-bounds.py).
-      "user.slice" = {
-        max = "8032M";
-        swapMax = "2008M";
+  systemd.tmpfiles.rules = [
+    "d /run/deploy 0755 root root -"
+    "f /run/deploy/lane.lock 0644 root root -"
+  ];
+
+  homelab = {
+    deployUnits = {
+      enable = true;
+      hosts = {
+        acer-swift.calendar = "*-*-* 08:50";
+        msi-ms7758.calendar = "Mon-Fri 09:10";
+        asus-b460m.calendar = "Mon-Fri 09:50";
+        black-pi = {
+          calendar = "Mon-Fri 10:30";
+          needs = [ "msi-ms7758" ];
+        };
       };
     };
-    # the LAN's DNS and the way in keep answering while the user slice and a build are both at their caps
-    floors = {
-      "adguardhome.service" = "256M";
-      "sshd.service" = "64M";
-    };
-  };
-
-  # ThinkPad-class laptop: thinkfan with the quiet curve instead of thermald.
-  sam.thermal.platform = "thinkpad";
-
-  homelab.dns = {
-    rewrites = [
+    nixpkgsWeeklyLane.enable = true;
+    journalCollector.enable = true;
+    shuntMetrics.enable = true;
+    alertFindings.enable = true;
+    dns.rewrites = [
       # Wildcard and apex to Caddy on the edge host (modules/homelab/edge.nix). External-DNS
       # writes AdGuard *filtering rules*, not rewrites, which persist under
       # mutableSettings; a stale one could pin a name to the old address.

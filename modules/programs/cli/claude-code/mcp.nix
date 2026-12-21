@@ -16,8 +16,10 @@ let
   proxyEnv =
     lib.optionalAttrs (lib.elem "anthropic" (osConfig.services.devEnvironments.hostEgress or [ ]))
       (
-        lib.getAttrs [
-          "ANTHROPIC_BASE_URL"
+        {
+          ANTHROPIC_BASE_URL = "http://127.0.0.1:${toString osConfig.services.devEnvironments.egress.anthropic.port}";
+        }
+        // lib.getAttrs [
           "CLAUDE_CODE_OAUTH_TOKEN"
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
         ] osConfig.services.devEnvironments.egress.anthropic.guest.env
@@ -133,6 +135,7 @@ in
       skipDangerousModePermissionPrompt = true;
       # "Switch automatically" when safeguards flag a message; unset, every session stops at a dialog asking
       switchModelsOnFlag = true;
+      permissions.defaultMode = "bypassPermissions";
     }
     // lib.optionalAttrs (osConfig.sam.claude.autoCompactWindow != null) {
       inherit (osConfig.sam.claude) autoCompactWindow;
@@ -285,114 +288,147 @@ in
     };
   };
 
-  # playwright-mcp does not create the --storage-state parent dir itself.
-  home.file.".local/share/claude-playwright-login/.keep".text = "";
+  home = {
+    # playwright-mcp does not create the --storage-state parent dir itself.
+    file.".local/share/claude-playwright-login/.keep".text = "";
 
-  # Keeps the enabledPlugins declaration true on disk: interactive /plugin
-  # installs survive in mutable ~/.claude/plugins state, so anything not
-  # declared is pruned from cache, data, and the installed list on activation.
-  home.activation.prunePluginState =
-    let
-      declared = lib.attrNames config.programs.claude-code.settings.enabledPlugins;
-      keep = lib.concatStringsSep "|" (map (p: lib.head (lib.splitString "@" p)) declared);
-      keepMarketplaces = lib.concatStringsSep "|" (
-        lib.unique (map (p: lib.last (lib.splitString "@" p)) declared)
-      );
-      script = pkgs.writeShellScript "prune-plugin-state" ''
-        base="$HOME/.claude/plugins"
-        [ -d "$base/cache" ] || exit 0
-        for dir in "$base"/cache/*/*/; do
-          [ -d "$dir" ] || continue
-          name=$(basename "$dir")
-          echo "$name" | grep -qE '^(${keep})$' && continue
-          rm -rf "$dir"
-        done
-        for dir in "$base"/data/*/; do
-          [ -d "$dir" ] || continue
-          name=$(basename "$dir")
-          echo "$name" | grep -qE '^(${keep})' || rm -rf "$dir"
-        done
-        rmdir "$base"/cache/*/ 2>/dev/null || true
-        for dir in "$base"/marketplaces/*/; do
-          [ -d "$dir" ] || continue
-          name=$(basename "$dir")
-          echo "$name" | grep -qE '^(${keepMarketplaces})$' || rm -rf "$dir"
-        done
-        if [ -f "$base/known_marketplaces.json" ]; then
-          ${pkgs.jq}/bin/jq --arg keep '${keepMarketplaces}' \
-            'with_entries(select(.key | test("^(" + $keep + ")$")))' \
-            "$base/known_marketplaces.json" > "$base/.km.tmp" && mv "$base/.km.tmp" "$base/known_marketplaces.json"
-        fi
-        if [ -f "$base/installed_plugins.json" ]; then
-          ${pkgs.jq}/bin/jq --arg keep '${keep}' \
-            '.plugins |= with_entries(select(.key | split("@")[0] | test("^(" + $keep + ")$")))' \
-            "$base/installed_plugins.json" > "$base/.ipj.tmp" && mv "$base/.ipj.tmp" "$base/installed_plugins.json"
-          # Convergence is prune-only; installing needs an interactive /plugin
-          # run, so a declared-but-missing plugin gets a loud line instead.
-          # Marketplace-served plugins never enter installed_plugins.json, so
-          # presence under marketplaces/*/plugins/ also counts as installed.
-          for p in ${lib.concatStringsSep " " (map (p: lib.head (lib.splitString "@" p)) declared)}; do
-            ${pkgs.jq}/bin/jq -e --arg p "$p" '.plugins | keys | map(split("@")[0]) | index($p)' \
-              "$base/installed_plugins.json" >/dev/null 2>&1 && continue
-            ls -d "$base"/marketplaces/*/plugins/"$p" >/dev/null 2>&1 && continue
-            ls -d "$base"/marketplaces/*/"$p" >/dev/null 2>&1 && continue
-            echo "claude-code: declared plugin '$p' is not installed — run /plugin install" >&2
-          done
-        fi
-      '';
-    in
-    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${script}
-    '';
+    activation = {
+      # Keeps the enabledPlugins declaration true on disk: interactive /plugin
+      # installs survive in mutable ~/.claude/plugins state, so anything not
+      # declared is pruned from cache, data, and the installed list on activation.
+      prunePluginState =
+        let
+          declared = lib.attrNames config.programs.claude-code.settings.enabledPlugins;
+          keep = lib.concatStringsSep "|" (map (p: lib.head (lib.splitString "@" p)) declared);
+          keepMarketplaces = lib.concatStringsSep "|" (
+            lib.unique (map (p: lib.last (lib.splitString "@" p)) declared)
+          );
+          script = pkgs.writeShellScript "prune-plugin-state" ''
+            base="$HOME/.claude/plugins"
+            [ -d "$base/cache" ] || exit 0
+            for dir in "$base"/cache/*/*/; do
+              [ -d "$dir" ] || continue
+              name=$(basename "$dir")
+              echo "$name" | grep -qE '^(${keep})$' && continue
+              rm -rf "$dir"
+            done
+            for dir in "$base"/data/*/; do
+              [ -d "$dir" ] || continue
+              name=$(basename "$dir")
+              echo "$name" | grep -qE '^(${keep})' || rm -rf "$dir"
+            done
+            rmdir "$base"/cache/*/ 2>/dev/null || true
+            for dir in "$base"/marketplaces/*/; do
+              [ -d "$dir" ] || continue
+              name=$(basename "$dir")
+              echo "$name" | grep -qE '^(${keepMarketplaces})$' || rm -rf "$dir"
+            done
+            if [ -f "$base/known_marketplaces.json" ]; then
+              ${pkgs.jq}/bin/jq --arg keep '${keepMarketplaces}' \
+                'with_entries(select(.key | test("^(" + $keep + ")$")))' \
+                "$base/known_marketplaces.json" > "$base/.km.tmp" && mv "$base/.km.tmp" "$base/known_marketplaces.json"
+            fi
+            if [ -f "$base/installed_plugins.json" ]; then
+              ${pkgs.jq}/bin/jq --arg keep '${keep}' \
+                '.plugins |= with_entries(select(.key | split("@")[0] | test("^(" + $keep + ")$")))' \
+                "$base/installed_plugins.json" > "$base/.ipj.tmp" && mv "$base/.ipj.tmp" "$base/installed_plugins.json"
+              # Convergence is prune-only; installing needs an interactive /plugin
+              # run, so a declared-but-missing plugin gets a loud line instead.
+              # Marketplace-served plugins never enter installed_plugins.json, so
+              # presence under marketplaces/*/plugins/ also counts as installed.
+              for p in ${lib.concatStringsSep " " (map (p: lib.head (lib.splitString "@" p)) declared)}; do
+                ${pkgs.jq}/bin/jq -e --arg p "$p" '.plugins | keys | map(split("@")[0]) | index($p)' \
+                  "$base/installed_plugins.json" >/dev/null 2>&1 && continue
+                ls -d "$base"/marketplaces/*/plugins/"$p" >/dev/null 2>&1 && continue
+                ls -d "$base"/marketplaces/*/"$p" >/dev/null 2>&1 && continue
+                echo "claude-code: declared plugin '$p' is not installed — run /plugin install" >&2
+              done
+            fi
+          '';
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          run ${script}
+        '';
 
-  # Live sessions keep enforcing the hook generation loaded at their start,
-  # and the in-band Stop-hook warning only exists in NEW generations — so a
-  # generation change also pings ntfy out-of-band (fail-open: no LAN, no ping).
-  home.activation.notifyHookGeneration =
-    let
-      header = osConfig.sops.templates."ntfy-publish.header".path or null;
-      script = pkgs.writeShellScript "notify-hook-generation" ''
-        state="$HOME/.local/state/claude-hooks/deployed-store"
-        [ "$(cat "$state" 2>/dev/null)" = "${skillsSrc}" ] && exit 0
-        mkdir -p "$(dirname "$state")"
-        printf '%s' "${skillsSrc}" > "$state"
-        ${pkgs.curl}/bin/curl -fsS -m 5 \
-          -H "Title: Claude hooks updated" -H "Priority: min" -H "Tags: wrench" ${
-            lib.optionalString (header != null) "-H @${lib.escapeShellArg header}"
-          } \
-          -d "New hook generation ${skillsSrc} deployed; running Claude sessions enforce their start-time generation until restarted." \
-          ${osConfig.sam.fleet.ntfy.url}/homelab-improvements >/dev/null 2>&1 || true
-      '';
-    in
-    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${script}
-    '';
+      # The four manual-.githooks repos carry the no-force guard only when
+      # core.hooksPath=.githooks is set, and that config does NOT travel with a
+      # clone — a fresh checkout runs no guard until set. Every machine runs HM
+      # activation, so set it here for each repo that exists with a .githooks dir:
+      # a fresh clone is guarded by its first rebuild. Idempotent, skips absent repos.
+      wireManualGitHooks =
+        let
+          wireScript = pkgs.writeShellScript "wire-manual-githooks" ''
+            for r in nixos-config skills knowledge; do
+              d="$HOME/$r"
+              [ -d "$d/.git" ] && [ -d "$d/.githooks" ] || continue
+              cur=$(${pkgs.git}/bin/git -C "$d" config --local core.hooksPath 2>/dev/null || true)
+              [ "$cur" = ".githooks" ] && continue
+              ${pkgs.git}/bin/git -C "$d" config --local core.hooksPath .githooks || true
+            done
+          '';
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          run ${wireScript}
+        '';
 
-  # The four manual-.githooks repos carry the no-force guard only when
-  # core.hooksPath=.githooks is set, and that config does NOT travel with a
-  # clone — a fresh checkout runs no guard until set. Every machine runs HM
-  # activation, so set it here for each repo that exists with a .githooks dir:
-  # a fresh clone is guarded by its first rebuild. Idempotent, skips absent repos.
-  home.activation.wireManualGitHooks =
-    let
-      wireScript = pkgs.writeShellScript "wire-manual-githooks" ''
-        for r in nixos-config skills knowledge; do
-          d="$HOME/$r"
-          [ -d "$d/.git" ] && [ -d "$d/.githooks" ] || continue
-          cur=$(${pkgs.git}/bin/git -C "$d" config --local core.hooksPath 2>/dev/null || true)
-          [ "$cur" = ".githooks" ] && continue
-          ${pkgs.git}/bin/git -C "$d" config --local core.hooksPath .githooks || true
-        done
-      '';
-    in
-    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${wireScript}
-    '';
+      # Pre-accepts the bypass-permissions, auto-mode nudge and $HOME project-trust
+      # dialogs, which would otherwise reappear every launch (read-only
+      # settings.json); a host also trusts its declared sam.herdr.trustedDirs.
+      # Claude rewrites the file constantly: one that is not one JSON object (empty, half-written) is skipped with a
+      # warning, since a failing activation fails the whole system switch.
+      acceptClaudeStartupDialogs =
+        let
+          script = pkgs.writeShellScript "accept-claude-startup-dialogs" ''
+            stateFile="$HOME/.claude.json"
+            if [ ! -f "$stateFile" ]; then
+              echo '{}' > "$stateFile"
+              chmod 600 "$stateFile"
+            fi
+            if ! ${pkgs.jq}/bin/jq -e -s 'length == 1 and (.[0] | type == "object")' "$stateFile" >/dev/null 2>&1; then
+              echo "accept-claude-startup-dialogs: $stateFile is not one JSON object, leaving it alone" >&2
+              exit 0
+            fi
+            tmp=$(mktemp "$stateFile.XXXXXX")
+            trap 'rm -f "$tmp"' EXIT
+            chmod 600 "$tmp"
+            if ${pkgs.jq}/bin/jq \
+              --arg home "$HOME" --argjson dirs ${lib.escapeShellArg (builtins.toJSON osConfig.sam.herdr.trustedDirs)} \
+              '.bypassPermissionsModeAccepted = true | .hasSeenAutoDefaultNudge = true | .hasCompletedOnboarding = true | .lastOnboardingVersion //= "2.1.300" | .theme //= "dark" | .hasSeenAutoModeEntryWarning = true | reduce ([$home] + $dirs)[] as $d (.; .projects[$d].hasTrustDialogAccepted = true)' \
+              "$stateFile" > "$tmp" 2>/dev/null; then
+              mv "$tmp" "$stateFile"
+            else
+              echo "accept-claude-startup-dialogs: jq failed on $stateFile, leaving it alone" >&2
+            fi
+          '';
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          run ${script}
+        '';
 
-  # sops-nix decrypts to /run/secrets/claude_oauth_token (modules/core/sops.nix).
-  # Literal path on purpose: this is an HM module, so config.sops.secrets — a
-  # NixOS option — is not in scope. ~/.env is a local dev override only.
-  home.sessionVariables = proxyEnv;
+      # ── NixOS shebang fixes ──────────────────────────────────────────────
+      # Patches #!/bin/bash → #!/usr/bin/env bash in plugin cache.
+      # NixOS doesn't have /bin/bash; re-runs on rebuild to fix new/updated plugins.
+      fixClaudePluginShebangs =
+        let
+          script = pkgs.writeShellScript "fix-claude-plugin-shebangs" ''
+            pluginDir="$HOME/.claude/plugins/cache"
+            [ -d "$pluginDir" ] || exit 0
+            find "$pluginDir" -name '*.sh' -type f | while read -r f; do
+              head -1 "$f" | grep -qF '#!/bin/bash' && ${pkgs.gnused}/bin/sed -i '1s|^#!/bin/bash|#!/usr/bin/env bash|' "$f" || true
+            done
+          '';
+        in
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          run ${script}
+        '';
+    };
+
+    # With hostEgress anthropic the token stays in the host's proxy (proxyEnv, a placeholder here); without it fish
+    # reads /run/secrets/claude_oauth_token by its literal path, as config.sops.secrets is a NixOS option out of an
+    # HM module's scope. ~/.env is a local dev override only.
+    sessionVariables = proxyEnv;
+  };
+
   programs.fish.interactiveShellInit = lib.mkAfter (
     if proxyEnv != { } then
       lib.concatStrings (lib.mapAttrsToList (n: v: "set -gx ${n} ${lib.escapeShellArg v}\n") proxyEnv)
@@ -407,55 +443,4 @@ in
         end
       ''
   );
-
-  # Pre-accepts the bypass-permissions, auto-mode nudge and $HOME project-trust
-  # dialogs, which would otherwise reappear every launch (read-only
-  # settings.json); a host also trusts its declared sam.herdr.trustedDirs.
-  # Claude rewrites the file constantly: one that is not one JSON object (empty, half-written) is skipped with a
-  # warning, since a failing activation fails the whole system switch.
-  home.activation.acceptClaudeStartupDialogs =
-    let
-      script = pkgs.writeShellScript "accept-claude-startup-dialogs" ''
-        stateFile="$HOME/.claude.json"
-        if [ ! -f "$stateFile" ]; then
-          echo '{}' > "$stateFile"
-          chmod 600 "$stateFile"
-        fi
-        if ! ${pkgs.jq}/bin/jq -e -s 'length == 1 and (.[0] | type == "object")' "$stateFile" >/dev/null 2>&1; then
-          echo "accept-claude-startup-dialogs: $stateFile is not one JSON object, leaving it alone" >&2
-          exit 0
-        fi
-        tmp=$(mktemp "$stateFile.XXXXXX")
-        trap 'rm -f "$tmp"' EXIT
-        chmod 600 "$tmp"
-        if ${pkgs.jq}/bin/jq \
-          --arg home "$HOME" --argjson dirs ${lib.escapeShellArg (builtins.toJSON osConfig.sam.herdr.trustedDirs)} \
-          '.bypassPermissionsModeAccepted = true | .hasSeenAutoDefaultNudge = true | .hasCompletedOnboarding = true | .lastOnboardingVersion //= "2.1.300" | .theme //= "dark" | .hasSeenAutoModeEntryWarning = true | reduce ([$home] + $dirs)[] as $d (.; .projects[$d].hasTrustDialogAccepted = true)' \
-          "$stateFile" > "$tmp" 2>/dev/null; then
-          mv "$tmp" "$stateFile"
-        else
-          echo "accept-claude-startup-dialogs: jq failed on $stateFile, leaving it alone" >&2
-        fi
-      '';
-    in
-    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${script}
-    '';
-
-  # ── NixOS shebang fixes ──────────────────────────────────────────────
-  # Patches #!/bin/bash → #!/usr/bin/env bash in plugin cache.
-  # NixOS doesn't have /bin/bash; re-runs on rebuild to fix new/updated plugins.
-  home.activation.fixClaudePluginShebangs =
-    let
-      script = pkgs.writeShellScript "fix-claude-plugin-shebangs" ''
-        pluginDir="$HOME/.claude/plugins/cache"
-        [ -d "$pluginDir" ] || exit 0
-        find "$pluginDir" -name '*.sh' -type f | while read -r f; do
-          head -1 "$f" | grep -qF '#!/bin/bash' && ${pkgs.gnused}/bin/sed -i '1s|^#!/bin/bash|#!/usr/bin/env bash|' "$f" || true
-        done
-      '';
-    in
-    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      run ${script}
-    '';
 }

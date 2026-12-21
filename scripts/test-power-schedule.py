@@ -1,6 +1,7 @@
 """The work-hours power windows (modules/core/power-schedule.nix) as each host renders them: lenovo, the always-on
 waker, sends every host whose fleet entry has a power window its Wake-on-LAN packet at the window's wake, each such host
-powers itself off at its off and arms Wake-on-LAN on its fleet interface, and no other host gets any of these units.
+powers itself off at its off and arms Wake-on-LAN on its fleet interface, unless its fleet entry sets
+alwaysOnUntilOwnerSays (kept on by the owner: still woken, never powered off), and no other host gets any of these units.
 asus alone unbinds its xHCI controller on poweroff, or it boots again.
 Both edges come from the fleet's one night (sam.fleet.night): the windows' off and wake on their days, and the quiet
 hosts' night-quiet units every night (scripts/test-night-quiet.py tests their decision). The assertions refuse a window
@@ -9,18 +10,58 @@ a host both windowed and quiet, a quiet Pi, and a quiet host that disables intel
 week) and optimise (daily) slots fall a third and two thirds into each window on its wake days; a window they cannot be placed in fails at evaluation."""
 
 import datetime
+import json
 import os
+import pathlib
 import re
 import subprocess
+import sys
 
-import gate_probe
 from gate_probe import check, finish
 
 
 
-P = gate_probe.section("power-schedule")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
+awake = "modules/core/fleet.nix: asus-b460m has a power window, so it is off by plan: set sleeps = true on its entry."
+sleeper = ("sam.powerSchedule.waker runs only on an always-on host; msi-ms7758 sleeps (modules/core/fleet.nix), "
+           "so it would miss the wakes.")
+nowol = ("asus-b460m has a power window on eno1 (modules/core/fleet.nix), so it needs "
+         "networking.interfaces.eno1.wakeOnLan.enable (WakeOnLan=magic in its 40-eno1.link, which udev applies), or no "
+         "wake reaches it.")
+both = "modules/core/fleet.nix: msi-ms7758 has both a power window and a quiet night; a host is either off or throttled through the night."
+pi = ("modules/core/fleet.nix: black-pi is an ARM board, fanless, with no Wake-on-LAN NIC or intel_pstate: it declares "
+      "neither a power window nor a quiet night.")
+pstate = "acer-swift is quiet through the night with driver intel_pstate (modules/core/fleet.nix), so it must be an x86_64 Intel host"
+KNOWN = {"asIs", "acrossMidnight", "noDays", "everyDay", "seconds", "awake", "sleepingWaker", "noWol",
+         "quietWithWindow", "quietPi", "quietNoPstate"}
+
+S = P["seeded"]
+check(set(S) == set(P["seedNames"]) <= KNOWN, f"this part evaluates exactly its seeds {sorted(S)}")
+if "asIs" in S:
+    check(S["asIs"], "msi's window as it is renders its slots")
+for seed, what in [("acrossMidnight", "a window across midnight"), ("noDays", "a wake without its days"),
+                   ("everyDay", "a wake whose days are not weekdays"), ("seconds", "an off with seconds")]:
+    if seed in S:
+        check(not S[seed], f"seeded: {what} fails at evaluation")
+for seed, message, what in [("awake", awake, "a power window on a host not marked sleeps"),
+                            ("sleepingWaker", sleeper, "the waker on msi, a sleeping host"),
+                            ("noWol", nowol, "asus without eno1's Wake-on-LAN"),
+                            ("quietWithWindow", both, "msi both windowed and quiet"),
+                            ("quietPi", pi, "a quiet black-pi")]:
+    if seed in S:
+        check(message in S[seed], f"seeded: {what} fails ({S[seed]})")
+if "quietNoPstate" in S:
+    check(any(m.startswith(pstate) for m in S["quietNoPstate"]),
+          f"seeded: acer with intel_pstate=disable fails ({S['quietNoPstate']})")
+if "units" not in P:
+    finish()
+
+check(set(P["allSeeds"]) == KNOWN and sorted(sum(P["chunks"], [])) == sorted(P["allSeeds"]),
+      f"the seeds the checks evaluate are exactly the ones this test reads, each in exactly one seed check "
+      f"({sorted(set(P['allSeeds']) ^ KNOWN)}, chunks {P['chunks']})")
 units, fleet, F = P["units"], P["fleet"], P["failing"]
 windowed = {n: h["power"] for n, h in fleet.items() if h["power"]}
+on_duty = {n for n, h in fleet.items() if h["alwaysOnUntilOwnerSays"]}
 check(set(windowed) == {"msi-ms7758", "asus-b460m"}, f"msi-ms7758 and asus-b460m have a power window ({sorted(windowed)})")
 
 
@@ -42,7 +83,7 @@ check(wakes == [], f"no host but lenovo sends a wake ({wakes})")
 # the poweroff: each window host its own, at its off; nothing on any other host
 for host, us in units.items():
     mine = sorted(u for u in us if "-scheduled-shutdown." in u)
-    if host in windowed:
+    if host in windowed and host not in on_duty:
         timer = us.get(f"{prefix(host)}-scheduled-shutdown.timer", "")
         check(mine == [f"{prefix(host)}-scheduled-shutdown.service", f"{prefix(host)}-scheduled-shutdown.timer"]
               and f"OnCalendar={windowed[host]['off']}" in timer and "Persistent=false" in timer
@@ -78,7 +119,7 @@ for name, window in windowed.items():
     check(next_occurrences(window["wake"]) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)],
           f"{name} still has no automatic weekend wake")
 
-slots, seeds = P["storeSlots"], P["storeSlotSeeds"]
+slots = P["storeSlots"]
 for name, window in windowed.items():
     wake, off = (window[edge].split()[-1] + ":00" for edge in ("wake", "off"))
     runs = {}
@@ -96,24 +137,21 @@ for name, window in windowed.items():
 for name in set(slots) - set(windowed):
     check(slots[name]["optimise"] == ["weekly"] and slots[name]["gc"] in (["monthly"], ["weekly"]),
           f"{name} keeps the fleet's calendars ({slots[name]})")
-check(seeds["asIs"], "msi's window as it is renders its slots")
-check(not seeds["acrossMidnight"], "seeded: a window across midnight fails at evaluation")
-check(not seeds["noDays"], "seeded: a wake without its days fails at evaluation")
-check(not seeds["everyDay"], "seeded: a wake whose days are not weekdays fails at evaluation")
-check(not seeds["seconds"], "seeded: an off with seconds fails at evaluation")
 
 
-# Wake-on-LAN armed by each window host on its fleet interface, by the module; no other host has a wol unit
+# Wake-on-LAN armed by each window host on its fleet interface by upstream's wakeOnLan (.link); no wol unit anywhere
 for host, us in units.items():
-    mine = sorted(u for u in us if u.startswith("wol-"))
-    if host in windowed:
+    wol = sorted(u for u in us if u.startswith("wol-"))
+    links = {n: open(path).read() for n, path in P["links"][host].items()}
+    armed = sorted(n for n, text in links.items() if "WakeOnLan=" in text)
+    check(wol == [], f"{host} has no wol- unit: upstream's .link arms Wake-on-LAN ({wol})")
+    if host in windowed and host not in on_duty:
         nic = windowed[host]["interface"]
-        service = us.get(f"wol-{nic}.service", "")
-        check(mine == [f"wol-{nic}.service"] and f"ethtool -s {nic} wol g" in service and "Type=oneshot" in service
-              and "RemainAfterExit=true" in service and "WantedBy=multi-user.target" in service,
-              f"{host} arms Wake-on-LAN on {nic} at boot ({mine})")
+        link = links.get(f"40-{nic}.link", "")
+        check(armed == [f"40-{nic}.link"] and f"OriginalName={nic}" in link and "WakeOnLan=magic" in link,
+              f"{host} arms Wake-on-LAN on {nic} in its .link ({armed})")
     else:
-        check(mine == [], f"{host} has no Wake-on-LAN unit ({mine})")
+        check(armed == [], f"{host} arms no Wake-on-LAN ({armed})")
 
 # asus's xHCI unbind (hosts/asus-b460m/configuration.nix): on poweroff only, and on no other host
 for host, hooks in P["shutdownHooks"].items():
@@ -126,16 +164,8 @@ for host, hooks in P["shutdownHooks"].items():
         check("asus-xhci-unbind" not in hooks, f"{host} has no xHCI unbind hook ({sorted(hooks)})")
 
 # assertions: clean on the real hosts, each seeded break fails with its message
-awake = "modules/core/fleet.nix: asus-b460m has a power window, so it is off by plan: set sleeps = true on its entry."
-sleeper = ("sam.powerSchedule.waker runs only on an always-on host; msi-ms7758 sleeps (modules/core/fleet.nix), "
-           "so it would miss the wakes.")
-nowol = ("asus-b460m has a power window on eno1 (modules/core/fleet.nix), so it needs "
-         "networking.interfaces.eno1.wakeOnLan.enable and its wol-eno1 unit, or no wake reaches it.")
 power = [m for h in ("lenovo", "msi", "asus") for m in F[h] if "power" in m or "powerSchedule" in m]
 check(power == [], f"lenovo, msi and asus fail no power-window assertion ({power})")
-check(awake in F["awake"], f"seeded: a power window on a host not marked sleeps fails ({F['awake']})")
-check(sleeper in F["sleepingWaker"], f"seeded: the waker on msi, a sleeping host, fails ({F['sleepingWaker']})")
-check(nowol in F["noWol"], f"seeded: asus without eno1's Wake-on-LAN fails ({F['noWol']})")
 
 # the night: one fact, two behaviours
 night = P["night"]
@@ -160,27 +190,7 @@ for host, us in units.items():
               f"{host} sets its CPU from the clock at boot and at both edges of the night, to {pct} % ({mine})")
     else:
         check(mine == [], f"{host} has no night-quiet unit ({mine})")
-both = "modules/core/fleet.nix: msi-ms7758 has both a power window and a quiet night; a host is either off or throttled through the night."
-pi = ("modules/core/fleet.nix: black-pi is an ARM board, fanless, with no Wake-on-LAN NIC or intel_pstate: it declares "
-      "neither a power window nor a quiet night.")
-pstate = "acer-swift is quiet through the night with driver intel_pstate (modules/core/fleet.nix), so it must be an x86_64 Intel host"
 quietfails = [m for h in ("lenovo", "msi", "asus") for m in F[h] if "quiet" in m]
 check(quietfails == [], f"lenovo, msi and asus fail no quiet-night assertion ({quietfails})")
-check(both in F["quietWithWindow"], f"seeded: msi both windowed and quiet fails ({F['quietWithWindow']})")
-check(pi in F["quietPi"], f"seeded: a quiet black-pi fails ({F['quietPi']})")
-check(any(m.startswith(pstate) for m in F["quietNoPstate"]), f"seeded: acer with intel_pstate=disable fails ({F['quietNoPstate']})")
-
-# a sleeping store cache's upload (modules/core/store-upload.nix): a build burst refills the queue after every send, so
-# the path unit restarts the service within seconds; a start limit on it fails store-upload.path and degrades the host
-uploaders = sorted(h for h, us in units.items() if "store-upload.path" in us)
-check(set(windowed) <= set(uploaders), f"msi-ms7758 and asus-b460m queue their builds for upload ({uploaders})")
-for host in uploaders:
-    service = units[host].get("store-upload.service", "")
-    path = units[host]["store-upload.path"]
-    check("PathExists=/var/lib/store-upload/queue" in path, f"{host}'s store-upload.path starts the send while the queue exists")
-    check("StartLimitIntervalSec=0" in service.split("[Service]")[0],
-          f"{host}'s store-upload.service has no start limit, so a burst of queue writes cannot fail store-upload.path")
-    check(re.search(r"^ExecStopPost=\S+/bin/sleep [1-9]", service, re.M) is not None,
-          f"{host}'s store-upload.service waits after each run, so a send that keeps failing cannot restart in a hot loop")
 
 finish()

@@ -11,12 +11,11 @@ A NixOS + Home Manager configuration repository using **flake-parts**. Manages L
 ```bash
 # ── Verification: devenv tasks, also run by the git hooks. nixos:qa runs every gate; most
 #    gates also have their own nixos:* task, listed with descriptions in devenv.nix `tasks`. ──
-devenv tasks run nixos:qa           # every gate (= just check): lints, secrets-verify, the probe, flake check, then the tests; on asus the flake check and the four slowest tests run side by side
+devenv tasks run nixos:qa           # lints, secrets-verify, the probe, then the tests; on asus the slowest tests run side by side
 just check-commit <40-hex sha> <check>...   # build checks.x86_64-linux.<check> of a pushed commit on acer (CHECK_BUILDER=msi-ms7758 by day) and post a check/<check> commit status each; exit 1 if any failed
 devenv tasks run nixos:workers-eval-test  # scripts/test-workers-eval.py; run it only so (needs caddy, nft on PATH), never as bare python
-devenv tasks run nixos:flake-check  # every output evaluated, every x86 check built, the Pis evaluated (= just verify); refuses on lenovo; docs/gate-and-deploy.md
 # Hooks, the full gate, parity and the gate runner: docs/gate-and-deploy.md. The push runs lints only and owes
-# the full gate to `scheduled-gate.timer` on acer; `just full-gate [REF]` gates a risky change before merging.
+# the full gate to `flake-check.timer` on acer; before merging a risky change, `just check-commit` its checks.
 
 nix fmt                             # nixfmt over every .nix file except the flake-modules/hosts.nix table; nixos:qa runs it
                                     # in CI mode (nixos:fmt-check), so an unformatted file fails the gate
@@ -32,20 +31,11 @@ just switch [HOST]            # Build and activate
 just build  [HOST]            # Build only
 just diff   [HOST]            # Build and print the package diff vs the running system
 
-# Push from lenovo with deploy-rs (magic rollback, as `deploy`); a dirty tree or a HEAD not on origin/main is
-# refused (DEPLOY_UNGATED=1 breaks glass).
-just deploy HOST              # HOST: a deploy-rs node, any other name is refused
-#   then it checks the target and exits non-zero on a degraded host; the post-deploy check, the deploy lock, the
-#   daily deploy and the Pis' first steps: docs/gate-and-deploy.md
-#   lenovo      loopback self-push, proves the deploy-rs path
-#   acer-swift  builds on acer (remoteBuild)
-#   msi-ms7758  builds on msi; only in its Mon-Fri ~08:30-21:00 power window
-#   asus-b460m  builds on the asus (Windows dual-boot worker); only in its Mon-Fri ~08:30-21:00 power window
-#   black-pi    builds on the Pi, hours on a cache miss: inside msi's window `just prebuild black-pi` first
-#   naked-pi    Pi 3 rf-lab, cache hits only: copy the patched deploy-rs in from black-pi first (#474)
-just checks HOST              # Realise HOST's system.checks where its deploy builds and print, per check, built or
-                              # substituted (and the cache keys that signed it); deploy and dry-activate run it first, and stop on a failure;
-                              # lenovo only, as deploy and dry-activate: its evaluations run through scripts/nixwork_run.py
+# Deploy origin/main from lenovo: each host's deploy-HOST.service (its timer, or this recipe) runs deploy-rs (magic
+# rollback, as `deploy`); the units, their conditions and the Pis' first steps: docs/gate-and-deploy.md
+just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo too (no timer); just switch writes no deploy record
+#   the nodes are flake-modules/hosts.nix's entries; a host with a power window (modules/core/fleet.nix) deploys only
+#   inside it
 just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
                               # and the closure diff vs the running system; activates nothing, and exits
                               # non-zero when the dry activation fails (it reruns it: deploy-rs ignores the status)
@@ -53,10 +43,10 @@ just role-vm-test [BREAK=1]   # QEMU boot of the runtime-host role (msi only); B
                               # flake checks, so the gate boots them when their inputs change
 ```
 
-Current hostnames: `acer-swift`, `lenovo-21CB001PMX` (flake attribute `lenovo`), `msi-ms7758`, `asus-b460m`,
-`black-pi` (aarch64; evaluated but not built on x86 hosts, build it on the Pi),
-and `naked-pi` (Pi 3 `rf-lab` node; `just deploy naked-pi`;
-runbook `~/knowledge/homelab/runbooks/naked-pi-rf-lab.md`).
+Current hosts: the entries of `flake-modules/hosts.nix` (black-pi is aarch64: evaluated but not built on x86 hosts; it
+builds through msi, so only in msi's window).
+naked-pi (Pi 3 `rf-lab` node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on
+brings it back.
 `HOST` is the **flake attribute**, which for lenovo is not its hostname — the
 `host` variable at the top of the Justfile does that mapping, so `switch`, `build`, `diff` and `audit-candidate` need
 the argument only when targeting another machine; `deploy`, `dry-activate` and `checks` always need it.
@@ -78,9 +68,7 @@ specialisations, module layout).
 
 SOPS-nix with age-based encryption. Config in `secrets/.sops.yaml`. Secrets decrypt at activation (every switch and boot) to `/run/secrets/`.
 
-Two SOPS modules:
-- **`modules/homelab/sops.nix`** (`homelab.secrets.enable`): the host-key age identity for the homelab secrets. The Cloudflare API token and Tailscale authkey are declared by `acme.nix` and `tailscale.nix`: lenovo decrypts both, acer (edge.nix's ACME) the token. The OTLP token is declared by `native-otel-relay.nix` on `nativeOtel` hosts.
-- **`modules/core/sops.nix`** (`sam.hostSecrets.enable`): per-machine operator credentials (Claude Code OAuth token on `devTools` hosts and hosts with a claude worker instance, Pi gateway key on `pi` hosts, nix access token) on lenovo, black-pi and the runtime-host role (acer-swift, msi-ms7758, asus-b460m); not naked-pi. Uses `mkDefault` for age config to avoid conflicts with the homelab module.
+Each consumer declares the `sops.secrets` it reads, next to its unit; `modules/core/sops.nix` sets the host-key age identity on any host that has a secret, and declares the nix access token. The Claude Code OAuth token: `modules/programs/cli/claude-code/oauth-token.nix` (`devTools` hosts) and the workers' anthropic egress. The Pi gateway key: `modules/programs/cli/pi/key.nix` (`pi` hosts), the workers' gateway egress and alert-finding. The ntfy publish token and its header: `homelab/failure-pages.nix`, on every host. The Cloudflare API token and Tailscale authkey: `acme.nix` and `tailscale.nix`. The OTLP token: `native-otel-relay.nix` on `nativeOtel` hosts.
 
 Secret scopes in `secrets/.sops.yaml`:
 
@@ -88,7 +76,6 @@ Secret scopes in `secrets/.sops.yaml`:
 |--------------|-----------|---------|
 | `homelab/nix-signing-key.yaml` | Personal + lenovo | deploy-rs closure-signing private key (workers trust the public half) |
 | `homelab/wifi.yaml` | Personal + lenovo, acer-swift, acer `lukas`, black-pi, naked-pi (msi is wired) | Home Wi-Fi PSK |
-| `homelab/open-webui.yaml` | Personal + acer-swift | open-webui's gateway and session keys |
 | `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
 | `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key and the Grafana OIDC pair its blueprint reads |
 | `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
@@ -104,8 +91,8 @@ Secret scopes in `secrets/.sops.yaml`:
 | `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
 | `claude/*.yaml` | Personal + lenovo, acer-swift, acer `lukas` | Pi's gateway key |
 
-Every acer-swift recipient except `native-otlp-auth.yaml`, `open-webui.yaml`, `llm-gateway.yaml` and `authentik.yaml` also includes acer's own `lukas` user
-key. A fleet host is a recipient only of files it declares a secret from (`nixos:known-hosts-test`); trimming a
+Every acer-swift recipient except `native-otlp-auth.yaml`, `llm-gateway.yaml` and `authentik.yaml` also includes acer's own `lukas` user
+key. A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
 recipient revokes nothing already in git history, only rotating the secret does.
 
 The `CLAUDE_CODE_OAUTH_TOKEN` is decrypted to `/run/secrets/claude_oauth_token` and exported in fish shell init via `modules/programs/cli/claude-code/mcp.nix`.
@@ -151,7 +138,7 @@ the session gets the path with a head and tail excerpt; failed commands are unto
 - On now: lenovo; acer's host and its slots are the off side. `homelab.shuntMetrics` labels every
   series `shunt="on|off"` (and `worker` for a guest) from this option, so on and off compare; ShuntSilent guards the on side.
 - Running sessions keep the hooks they started with: settings are read at session start, so restart a session to
-  pick up a change. `notifyHookGeneration` pings ntfy only when the skills store path changes (a pin bump), not
+  pick up a change. `claude-hooks-generation.service` pings ntfy only when the skills store path changes (a pin bump), not
   when this option flips.
 
 **Auto-compaction** (`sam.claude.autoCompactWindow`, null by default): sets Claude Code's `autoCompactWindow`; a guest
@@ -209,9 +196,9 @@ push's fast set) runs `platform:comment-ban` against the merge base. Deleting co
 What a comment would have said goes elsewhere: a decision to an ADR in `docs/adr/` (`NNNN-title`, Markdown), a hack or
 workaround to an issue labelled `comment-excuse`, the history to the commit message. `nixos:lint-pointers` fails a
 repo path in a `.nix` file, a doc or a `.sh`/`.py` comment that names no tracked file (paths in other repositories go
-in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix-ratchet` (`scripts/lint_ratchet.py nix`) holds
-each changed `.nix` file's statix and deadnix findings to its text at the merge base; a new file holds none.
-`nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) does the same for glue: `python` statements (ast) and `shell`
+in `scripts/path-pointers.allow`, with their reason). `nixos:lint-nix` and the `statix` and `deadnix`
+pre-commit hooks hold the tree at zero statix findings (outside `statix.toml`'s `ignore`) and zero deadnix findings.
+`nixos:lint-glue-ratchet` (`lint_ratchet.py glue`) holds each changed file's glue to its text at the merge base: `python` statements (ast) and `shell`
 commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file, and any other with a `sh`, `bash`
 or `python` shebang, wherever it moves, and in `.nix` files
 (`nix-instantiate --parse`, strings stripped) the `writeShellScript` and `writeShellApplication` names and `Exec*`
@@ -240,9 +227,8 @@ either side is only reported.
 - **Namespace boundary**: `homelab.*` is a homelab service capability, mostly
   turned on by a role (dns, acme, ntfy, tailscale);
   `sam.*` is host identity and personal-machine concern (profile, desktop,
-  thermal, hostSecrets). When both scopes need the same noun, the leaf
-  states its scope — `homelab.secrets` (homelab services) vs `sam.hostSecrets` (machine)
-  — because an option path is usually read without its module.
+  thermal). When both scopes need the same noun, the leaf states its scope,
+  because an option path is usually read without its module.
 - **No specialArgs**: Host data flows through `sam.profile` typed options, not `specialArgs` pass-through.
 - **Desktop is per-host, not a role**: Lenovo imports `modules/specialisations/desktop.nix` in its default boot; Acer imports it as an optional specialisation. Gate GUI config on `sam.desktop.enable`.
 - **User identity**: `lib/users.nix` holds git config and SSH keys, referenced as `sam.userConfig`.
@@ -255,7 +241,7 @@ either side is only reported.
   `openFirewall` included). The serving module takes its port from its listener
   (`config.sam.fleet.listeners.<name>.port`), so a new listener is that one entry plus the module. A port for
   non-fleet LAN clients is a `lan` public entry plus the module's `sam.firewall.lanPorts`, which network.nix renders.
-- **Unfree is opt-in**: `nixpkgs.config.allowUnfree` is `false`. Adding an unfree package means adding its name to `allowUnfreePredicate` in `core/system.nix` (antigravity-cli, claude-code, open-webui, unrar, and on asus the NVIDIA driver and the CUDA runtime Paddock needs); otherwise eval fails and names it. Redistributable firmware is unaffected (separate nixpkgs knob).
+- **Unfree is opt-in**: `nixpkgs.config.allowUnfree` is `false`. Adding an unfree package means adding its name to `allowUnfreePredicate` in `core/system.nix` (antigravity-cli, claude-code, unrar, and on asus the NVIDIA driver and the CUDA runtime Paddock needs); otherwise eval fails and names it. Redistributable firmware is unaffected (separate nixpkgs knob).
 - **Workers are not trusted-users**: `modules/roles/homelab-agent.nix` and `rf-lab.nix` set `sam.trustedNixUser.enable = false`, and `core/users.nix` then fails evaluation if any `trusted-users` entry (the user, `@` one of its groups, `*`) still trusts the login user. Deploys are push-from-lenovo; lenovo itself keeps `root` + `lukas` from `core/users.nix`.
 - **stateVersion**: Set to `25.11` in `core/system.nix`.
 - **Check reporting**: every session reply states the minutes of each check it ran and what any failure caught; an
@@ -275,8 +261,7 @@ either side is only reported.
 - its pinned key in `hosts/<dir>/ssh_known_hosts` (read by `modules/core/ssh-known-hosts.nix`, which fails every
   host while a deploy node has none; `docs/ssh-host-keys.md`) and its sops
   recipient, both also in `scripts/test-ssh-known-hosts.py`;
-- its rows in this file's deploy block and hostnames, `docs/architecture.md`, and for a runtime host
-  `docs/nspawn-workers.md` (checked by the same test);
+- for a runtime host, its row in `docs/nspawn-workers.md` (checked by the same test);
 - a host with `sam.storeCache.enable` (runtime-host and lenovo): its key as `storeCacheKey` on its `modules/core/fleet.nix`
   entry, which derives its listener (admitting its callers, docs/adr/0085-store-cache-callers.md) and makes it a caller of the awake caches (asserted both ways);
 - a runtime host: its `sam.herdr.machines` entry on lenovo (asserted against
@@ -285,9 +270,9 @@ either side is only reported.
   admits the fleet's addresses; asserted), and `sleeps = true` there if it
   may be powered off (the store caches skip it; `HostExpectedOff` covers it instead of `NodeChronicNotReady`);
   for a work-hours window also `power` there (MAC, NIC, wake and off times): lenovo wakes it and it powers
-  itself off, arming Wake-on-LAN on that NIC (`modules/core/power-schedule.nix`, its `wol-<nic>` unit);
+  itself off, arming Wake-on-LAN on that NIC (`modules/core/power-schedule.nix`, upstream's `wakeOnLan` as `40-<nic>.link`);
 - optionally `sam.cliTools.*` (factum, nix-audit) in its `configuration.nix`;
-- the hand-kept host lists in `docs/new-host.md` step 5 (`nixos:known-hosts-test` checks most; step 5 names the ones it does not).
+- the hand-kept host lists in `docs/new-host.md` step 5 (`checks.x86_64-linux.ssh-known-hosts` checks most; step 5 names the ones it does not).
 
 `just parity` picks the host up on its own. Full procedure, including a Windows
 dual boot: `docs/new-host.md`.

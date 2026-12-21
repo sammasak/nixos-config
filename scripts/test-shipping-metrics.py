@@ -274,7 +274,7 @@ check(sm.step_failures([check_rec(DASH, H1), step_rec("nixos-flake-check", H1)])
       "seeded: the flake check's own record and its failing check's on one head count once, under the check")
 check(sm.step_failures([step_rec("nixos-flake-check", H2)]) == {("nixos-flake-check", "step"): 1},
       "a flake check that failed with no inner check record (an evaluation error) counts at the step")
-check(sm.step_failures([step_rec("seventh-host-test", H1, gate="on-demand"), step_rec("seventh-host-test", H2, gate="on-demand")]) == {},
+check(sm.step_failures([step_rec("alloy-otlp-test", H1, gate="on-demand"), step_rec("alloy-otlp-test", H2, gate="on-demand")]) == {},
       "seeded: an on-demand check's failures are not the push gate's")
 three = [r for h in (H1, H2, H3) for r in (check_rec(DASH, h), step_rec("nixos-flake-check", h))]
 check(sm.step_failures(three) == {("nixos-flake-check", DASH): 3},
@@ -435,10 +435,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check(spent.get("shipping_prs_open_unread") == 5 and not any(k.startswith("shipping_pr_open_age_hours") for k in spent)
           and spent.get('shipping_collector_section_failed{section="open_prs"}') == 0,
           "past the open_prs budget every open PR is counted unread and the section still succeeds")
-    check(m.get('shipping_deploy_rollbacks{window="24h"}') == 2, "a rolled-back deploy is counted")
-    check(m.get('shipping_deploy_rollbacks_open{host="acer-swift",node="acer-swift",window="24h"}') == 1
-          and m.get('shipping_deploy_rollbacks_open{host="lenovo",node="lenovo-21CB001PMX",window="24h"}') == 0,
-          "an open rollback is one with no good deploy of its host since: acer's older one is handled, lenovo has none")
+    check(not any(k.startswith("shipping_deploy_rollbacks") for k in m),
+          "no rollback series: a rollback is a failed deploy unit and its page (#1514 step 20)")
     check(m.get('shipping_escapes{kind="revert",window="7d"}') == 2 and m.get('shipping_escapes{kind="revert",window="24h"}') == 1,
           "a revert on a default branch is an escape in its window only, unless reapplied since or marked Escape: no")
     check(m.get('shipping_escapes{kind="label",window="24h"}') == 1, "a closed escape issue is handled: open ones count")

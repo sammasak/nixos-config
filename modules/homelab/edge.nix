@@ -1,11 +1,12 @@
 # The *.sammasak.dev edge on acer (#420): Caddy terminates TLS with one DNS-01 wildcard from security.acme and
-# proxies each name to its backend, with forward auth through the native Authentik (authentik.nix) for chat and
+# proxies each name to its backend, with forward auth through the native Authentik (authentik.nix) for
 # grafana. The admin API answers only on a socket only caddy may write to, so no other local process can load a
 # config without forward_auth; a config change or renewal reloads Caddy.
 # herman is a static site from its Nix build.
 {
   config,
   extendModules,
+  factsCheck,
   failedAssertions,
   lib,
   pkgs,
@@ -59,12 +60,6 @@ let
     auth = ''
       reverse_proxy ${authentik} {
         ${authentikHost}
-      }
-    '';
-    chat = ''
-      route {
-        import authentik
-        reverse_proxy unix//run/open-webui-edge.sock
       }
     '';
     grafana = ''
@@ -230,6 +225,26 @@ in
       assertion = insideServed == [ ];
       message = "modules/homelab/edge.nix: ${toString insideServed} is in sam.fleet.zone, the inside names with no Authentik: the edge must not serve or certify one.";
     }
+  ];
+
+  system.checks = [
+    (factsCheck pkgs "caddy-edge" ./test-caddy-edge.py {
+      inherit domain;
+      caddy = lib.getExe caddy.package;
+      caddyfile = caddy.configFile;
+      names = lib.attrNames sites;
+      backends = {
+        auth = authentik;
+        grafana = "${hosts.${listeners.grafana.host}.address}:${toString listeners.grafana.port}";
+        llm-gateway = "127.0.0.1:${toString listeners.gateway-api.port}";
+        otlp = "127.0.0.1:${toString config.sam.fleet.otlpPort}";
+        ntfy = "${hosts.${ntfy.host}.address}:${toString ntfy.port}";
+      };
+      fleet = otlpSources;
+      metricsPort = listeners.edge-metrics.port;
+      inherit authentikMetrics;
+      planted = [ ];
+    })
   ];
 
   sam.checks.edge-inside-names =

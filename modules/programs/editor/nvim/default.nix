@@ -70,20 +70,21 @@ in
     })
   ];
 
-  # Nix-provided debugpy interpreter for the live Lua config (Mason is off).
-  xdg.configFile."nvim/nix.lua".text = ''
-    return {
-      debugpy_python = "${pythonDebug}/bin/python",
-      codelldb = "${codelldb}/bin/codelldb",
-      liblldb = "${pkgs.llvmPackages_21.lldb}/lib/liblldb.so",
-    }
-  '';
+  xdg.configFile = {
+    # Nix-provided debugpy interpreter for the live Lua config (Mason is off).
+    "nvim/nix.lua".text = ''
+      return {
+        debugpy_python = "${pythonDebug}/bin/python",
+        codelldb = "${codelldb}/bin/codelldb",
+        liblldb = "${pkgs.llvmPackages_21.lldb}/lib/liblldb.so",
+      }
+    '';
 
-  # Out-of-store symlinks: Lua edits and lock bumps apply without a rebuild.
-  # The lock is symlinked (not just repo-resident) because lazy.lua now resolves
-  # it at stdpath("config") so the same config works as a standalone clone.
-  xdg.configFile."nvim/lua".source =
-    config.lib.file.mkOutOfStoreSymlink "${repoRoot}/dotfiles/nvim/lua";
-  xdg.configFile."nvim/lazy-lock.json".source =
-    config.lib.file.mkOutOfStoreSymlink "${repoRoot}/dotfiles/nvim/lazy-lock.json";
+    # Out-of-store symlinks: Lua edits and lock bumps apply without a rebuild.
+    # The lock is symlinked (not just repo-resident) because lazy.lua now resolves
+    # it at stdpath("config") so the same config works as a standalone clone.
+    "nvim/lua".source = config.lib.file.mkOutOfStoreSymlink "${repoRoot}/dotfiles/nvim/lua";
+    "nvim/lazy-lock.json".source =
+      config.lib.file.mkOutOfStoreSymlink "${repoRoot}/dotfiles/nvim/lazy-lock.json";
+  };
 }

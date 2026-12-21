@@ -1,5 +1,5 @@
 {
-  description = "Six-host NixOS fleet: typed host table, role modules, Home Manager, sops-nix, deploy-rs";
+  description = "Five-host NixOS fleet: typed host table, role modules, Home Manager, sops-nix, deploy-rs";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -16,9 +16,11 @@
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
 
     # Firefox add-ons (rycee's firefox-addons set) for declarative extensions.
-    nur.url = "github:nix-community/NUR";
-    nur.inputs.nixpkgs.follows = "nixpkgs";
-    nur.inputs.flake-parts.follows = "flake-parts";
+    nur = {
+      url = "github:nix-community/NUR";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+    };
 
     # Weekly prebuilt nix-index DB: powers `, cmd` (comma) without ever
     # running nix-index locally.
@@ -31,19 +33,19 @@
     factum.url = "git+ssh://git@github.com/sammasak/factum?rev=7cdef8819efe6c84ccaf13f8434d6036bdba17a8";
     factum.flake = false;
 
-    nix-audit.url = "git+ssh://git@github.com/sammasak/nix-audit?rev=38789c530998164335637c6b6982b5ddc9e0fda1";
+    nix-audit.url = "git+ssh://git@github.com/sammasak/nix-audit?rev=873626bcb22115fc5ac2e80f518cc4c01216a132";
     nix-audit.flake = false;
 
-    llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=b9b1b5d89580c6b29b087aae1ccf40f35c75ed03";
+    llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=21e0d6bcc49f3651a13484912a7338a830dda608";
     llm-gateway.flake = false;
 
-    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=7f41955749fc473d11173ffbc18e76973a7bb224";
+    herman.url = "git+ssh://git@github.com/sammasak/herman?rev=02c6afce621f9d1b6615b45fc03c69ee4a176a3e";
     herman.flake = false;
 
     # The fork's flake (its own nixpkgs, CUDA 13 and toolchain) for the runner's recipe and the sm_86 kernel pack;
     # paddock-serve is the serving branch it builds the runner from (modules/homelab/paddock.nix).
-    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=fix/q4x-family-without-nvf4&rev=b898c8da7c42ee96db25443a91d33317bebbb810";
-    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=fix/q4x-family-without-nvf4&rev=b898c8da7c42ee96db25443a91d33317bebbb810";
+    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-9c6f555&rev=9c6f555035caf0e2992d82d737bc448b3714a233";
+    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-9c6f555&rev=9c6f555035caf0e2992d82d737bc448b3714a233";
     paddock-serve.flake = false;
 
     rust-overlay.url = "github:oxalica/rust-overlay";

@@ -1,7 +1,6 @@
 """acer's Caddy edge (modules/homelab/edge.nix), as `caddy adapt` reads the deployed Caddyfile: the admin API is a
-socket only caddy may write to, every name has its route and backend, chat and grafana pass forward auth before
-their backend with the five X-Authentik-* fields copied, otlp admits the fleet alone, llm-gateway serves /v1 only,
-open-webui listens on the edge socket alone, the apex and any other name under the wildcard are 404, herman is
+socket only caddy may write to, every name has its route and backend, grafana passes forward auth before its
+backend with the five X-Authentik-* fields copied, otlp admits the fleet alone, llm-gateway serves /v1 only, the apex and any other name under the wildcard are 404, herman is
 its Nix build with the Cache-Control matrix and SPA fallback of its deploy/nginx.conf, and the metrics server is
 plain HTTP on its own port, serving Caddy's /metrics and, at /authentik/server/metrics and /authentik/worker/metrics,
 Authentik's loopback metrics listeners only, which black-pi scrapes at the fleet address; the deployed config, run on
@@ -10,21 +9,22 @@ import copy
 import http.server as http_server
 import json
 import os
+import pathlib
 import re
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.request
 
-import gate_probe
 from gate_probe import check, finish
 
 
 
-P = gate_probe.section("caddy-edge")
+P = json.loads(pathlib.Path(sys.argv[1]).read_text())
 fleet = P["fleet"]
 config = json.loads(subprocess.run([P["caddy"], "adapt", "--config", P["configFile"], "--adapter", "caddyfile"],
                                    check=True, stdout=subprocess.PIPE, text=True).stdout)
@@ -32,7 +32,6 @@ config = json.loads(subprocess.run([P["caddy"], "adapt", "--config", P["configFi
 authentik = "127.0.0.1:9000"
 backends = {
     "auth": authentik,
-    "chat": "unix//run/open-webui-edge.sock",
     "grafana": f"{fleet['black-pi']}:3000",
     "llm-gateway": "127.0.0.1:8081",
     "otlp": "127.0.0.1:4318",
@@ -62,8 +61,6 @@ check(config.get("admin") == {"listen": "unix//run/caddy/admin.sock|0200"},
       f"the admin API listens on caddy's own socket, not TCP {config.get('admin')}")
 check(P["enableReload"] is True, "a Caddyfile change reloads Caddy instead of restarting it (every site drops)")
 check(P["failing"]["acer"] == [], f"acer fails no assertion {P['failing']['acer']}")
-check(any("services.caddy" in m and "open-webui" in m for m in P["failing"]["noCaddy"]),
-      f"the open-webui edge socket without Caddy is rejected {P['failing']['noCaddy']}")
 
 servers = config["apps"]["http"]["servers"]
 metrics_listen = f":{P['edgeMetrics']['port']}"
@@ -141,7 +138,7 @@ for name, backend in backends.items():
     steps = list(flatten(route["handle"]))
     proxied = [i for i, (h, _) in enumerate(steps) if backend in dials(h) and not is_forward_auth(h)]
     check(len(proxied) == 1, f"{name} proxies to {backend}")
-    if name in ("chat", "grafana"):
+    if name == "grafana":
         auth = [i for i, (h, m) in enumerate(steps) if is_forward_auth(h) and m == ()]
         check(len(auth) == 1 and proxied and auth[0] < proxied[0],
               f"{name} runs forward_auth, unconditionally, before its backend")
@@ -173,8 +170,6 @@ gateway = [m for h, m in steps if "127.0.0.1:8081" in dials(h)]
 check(gateway == [({"path": ["/v1", "/v1/*"]},)], f"llm-gateway proxies /v1 and /v1/* only {gateway}")
 rest = [(h.get("status_code"), m) for h, m in steps if h.get("handler") == "static_response"]
 check(rest == [(404, ())], f"everything else on llm-gateway is 404 {rest}")
-
-check(P["chatStreams"] == ["/run/open-webui-edge.sock"], f"open-webui listens on Caddy's socket alone {P['chatStreams']}")
 
 static = {
     "herman": (["/sw.js"], ["*.wasm", "*.js", "*.css", "/manifest.json", "/favicon.ico"]),
@@ -232,7 +227,7 @@ def redial(node, old, new):
 def stray_run(run):
     """`run`, the deployed config or a changed copy, on loopback ports with a throwaway certificate for the same names
     and Authentik replaced by a listener that records each request's Host and X-Forwarded-Host. Four TLS requests:
-    an unserved name under the wildcard, and chat, chat's outpost ping and auth, each with a port in the Host.
+    an unserved name under the wildcard, and grafana, grafana's outpost ping and auth, each with a port in the Host.
     Returns Caddy's caddy_http_ lines and the Host values Authentik saw."""
     run = copy.deepcopy(run)
     run["admin"] = {"disabled": True}
@@ -259,6 +254,7 @@ def stray_run(run):
     upstream = http_server.ThreadingHTTPServer(("127.0.0.1", 0), Authentik)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
     redial(run, authentik, f"127.0.0.1:{upstream.server_port}")
+    redial(run, backends["grafana"], f"127.0.0.1:{free_port()}")
     with tempfile.TemporaryDirectory() as tmp:
         cert, key = f"{tmp}/cert.pem", f"{tmp}/key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
@@ -285,8 +281,8 @@ def stray_run(run):
             tls = ssl.create_default_context()
             tls.check_hostname, tls.verify_mode = False, ssl.CERT_NONE
             for sni, host, path in (("stray-x7k2.sammasak.dev", "stray-x7k2.sammasak.dev", "/"),
-                                    ("chat.sammasak.dev", "chat.sammasak.dev:4711", "/"),
-                                    ("chat.sammasak.dev", "chat.sammasak.dev:4711", "/outpost.goauthentik.io/ping"),
+                                    ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "/"),
+                                    ("grafana.sammasak.dev", "grafana.sammasak.dev:4711", "/outpost.goauthentik.io/ping"),
                                     ("auth.sammasak.dev", "auth.sammasak.dev:4711", "/")):
                 with socket.create_connection(("127.0.0.1", https), timeout=5) as raw, \
                         tls.wrap_socket(raw, server_hostname=sni) as c:
@@ -310,7 +306,7 @@ lines, seen = stray_run(config)
 counted = [line for line in lines if line.startswith("caddy_http_requests_total{") and 'server="public"' in line]
 check(stray(lines) == [] and counted, f"a stray name or Host port adds no caddy_http_ series, the public server counts "
       f"them {stray(lines)[:3]} {counted}")
-check(seen == {"chat.sammasak.dev", "auth.sammasak.dev"},
+check(seen == {"grafana.sammasak.dev", "auth.sammasak.dev"},
       f"Authentik gets the served name alone as Host and X-Forwarded-Host, whatever port the client sent {sorted(seen)}")
 # seeded: per_host (as Caddy 2.11 runs it on a TLS server), and Authentik's calls without the Host rewrite, must let
 # the stray values through, or the probe proves nothing
@@ -322,7 +318,7 @@ for h, _ in flatten([h for srv in seeded["apps"]["http"]["servers"].values() for
             h.get("headers", {}).get("request", {}).get("set", {}).pop(k, None)
 lines, seen = stray_run(seeded)
 check(any("stray-x7k2" in line for line in lines) and any(":4711" in line for line in lines)
-      and "auth.sammasak.dev:4711" in seen and "chat.sammasak.dev:4711" in seen,
+      and "auth.sammasak.dev:4711" in seen and "grafana.sammasak.dev:4711" in seen,
       f"seeded: with per_host and no Host rewrite the stray name and port show {len(stray(lines))} {sorted(seen)}")
 
 finish()

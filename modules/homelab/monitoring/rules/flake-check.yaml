@@ -1,0 +1,50 @@
+groups:
+  - name: flake-check.alerts
+    rules:
+      - alert: FlakeCheckRed
+        expr: node:flake_check_gate_red:last7d == 1
+        for: 5m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "The scheduled full gate on main is red on {{ $labels.node }}"
+          description: "The last scheduled gate record from {{ $labels.node }} in 7 days says result=fail, for 5 minutes: main does not pass its flake checks. Run journalctl -u 'check-*' -o short-iso --since -12h there for the failed check, and jq . /var/lib/scheduled-gate/state.json for its head and step."
+          query: 'node:flake_check_gate_red:last7d{node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckred"
+
+      - alert: FlakeCheckHostDeferred
+        expr: node_gated:flake_check_host_deferred:last7d == 1
+        for: 3d
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "The scheduled gate has deferred {{ $labels.gated }}'s toplevel on {{ $labels.node }} for 3 days"
+          description: "The newest scheduled gate step for {{ $labels.gated }} on {{ $labels.node }} has said result=deferred for 3 days: it would build locally while msi's builder window was shut, and no run inside the window built it. Run systemctl list-timers nix-builder-window.timer and jq .green_deferred /var/lib/scheduled-gate/state.json there."
+          query: 'node_gated:flake_check_host_deferred:last7d{node="{{ $labels.node }}",gated="{{ $labels.gated }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckhostdeferred"
+
+      - alert: FlakeCheckStuck
+        expr: node_systemd_unit_state{job="node-exporter",name="flake-check.service",state="activating"} == 1
+        for: 6h
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "flake-check.service has run for 6 hours on {{ $labels.node }}"
+          description: "flake-check.service has been activating on {{ $labels.node }} for 6 hours: waiting for the heavy-work lock or a check unit that does not finish. Run systemctl list-units 'check-*' and just heavy-busy there."
+          query: 'node_systemd_unit_state{job="node-exporter",node="{{ $labels.node }}",name=~"flake-check.service|check-.+[.]service",state="activating"} == 1'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckstuck"
+
+      - alert: FlakeCheckTimerSilent
+        expr: time() - (node_systemd_timer_last_trigger_seconds{job="node-exporter",name="flake-check.timer"} > 0) > 18 * 3600
+        for: 30m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "flake-check.timer has not fired for 18 hours on {{ $labels.node }}"
+          description: "flake-check.timer on {{ $labels.node }} last fired {{ $value | humanizeDuration }} ago, over 18 hours: the scheduled gate has stopped. Run systemctl list-timers flake-check.timer and systemctl status flake-check.timer there."
+          query: 'time() - node_systemd_timer_last_trigger_seconds{job="node-exporter",node="{{ $labels.node }}",name="flake-check.timer"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakechecktimersilent"

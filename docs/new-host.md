@@ -143,14 +143,13 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
 - the fingerprint read on the console (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`),
   never `ssh-keyscan` (`docs/ssh-host-keys.md`);
 - `ssh-to-age` of the same key as the recipient of exactly the files the host
-  declares secrets from (`nixos:known-hosts-test` fails a needless one), then
+  declares secrets from (`checks.x86_64-linux.ssh-known-hosts` fails a needless one), then
   `sops updatekeys -y` on each;
 - `scripts/test-ssh-known-hosts.py`: `EXPECTED`, `SOPS_RECIPIENTS`, the hard-coded host set;
-- the hand-kept host lists (#480). Caddy's OTLP allowlist (`modules/homelab/edge.nix`) and alloy-otlp's
-  `host.name` allowlist (`modules/homelab/monitoring/alloy-otlp.nix`) are derived from the fleet; these fail
-  `nixos:known-hosts-test` until the host is added:
-  - the host rows in `docs/architecture.md`, CLAUDE.md's deploy block and hostnames;
-- the host rows in `README.md` and the fleet size the docs state (`nixos:readability-test`);
+- the hand-kept host lists (#480): none left to edit. README.md, docs/architecture.md and CLAUDE.md point at
+  `flake-modules/hosts.nix`; Caddy's OTLP allowlist (`modules/homelab/edge.nix`) and alloy-otlp's `host.name`
+  allowlist (`modules/homelab/monitoring/alloy-otlp.nix`) are derived from the fleet; a runtime host's
+  `docs/nspawn-workers.md` row is below;
 - not checked yet: the hosts `scripts/test-alloy-otlp-sanitizer.sh` feeds the relabel;
 - for a host with the `runtime-host` role:
   - its store-cache key as `storeCacheKey` on its `modules/core/fleet.nix` entry: the role enables `sam.storeCache`,
@@ -167,7 +166,7 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
 
   - its `sam.herdr.machines` entry on lenovo: lenovo's evaluation fails while it
     differs from the runtime hosts of `flake-modules/hosts.nix` (and on a host's removal there until it drops it);
-  - the `docs/nspawn-workers.md` row (`nixos:known-hosts-test`), its pool columns "not measured yet" until
+  - the `docs/nspawn-workers.md` row (`checks.x86_64-linux.ssh-known-hosts`), its pool columns "not measured yet" until
     step 7 sizes `services.devEnvironments.pool`;
 - for a host that is not always up (scheduled power-off, dual boot), `sleeps = true`
   on its `modules/core/fleet.nix` entry. That one fact keeps it out of every store
@@ -175,7 +174,7 @@ Only once both systems boot. Per `CLAUDE.md` "Adding a New Host", plus:
   no rule edit. With a `power` window it is planned off only outside that window
   (`homelab:node:planned_off`, rendered from the fleet by `modules/homelab/monitoring/rules/homelab.nix`).
 - for a work-hours window, `power = { mac; interface; wake; off; }` on the same entry: lenovo
-  wakes it, and it arms Wake-on-LAN on `interface` (`wol-<interface>`) and powers itself off
+  wakes it, and it arms Wake-on-LAN on `interface` (`40-<interface>.link`) and powers itself off
   (`modules/core/power-schedule.nix`). Evaluation fails unless it also has `sleeps = true`. Add
   `power.manualOff = true` when the owner also powers it off by hand (asus-b460m): the alerts then expect it
   off at any time, not only outside its window.

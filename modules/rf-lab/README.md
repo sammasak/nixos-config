@@ -1,5 +1,10 @@
 # rf-lab: naked-pi 2.4 GHz RF lab
 
+naked-pi is retired (#1514), so no host imports this module. The devenv tasks below that reached the Pi
+(`rf:beacons`, `rf:capture`, `rf:btscan`, `rf:list`, `rf:sim`, `rf:ap-*`, `rf:bt-*`, `rf:preflight`,
+`embedded:*`) went with it. Only the offline `rf:analyze`, `rf:analyze-test` and `rf:beacons-test` remain.
+Reverting #1514 brings them back.
+
 Opt-in 2.4 GHz tooling for the `naked-pi` host (Raspberry Pi 3, role `rf-lab`):
 passive capture and discovery, plus the owned-AP lab (`ap.nix`) and the
 Ethernet-gated HIL kick test (`hil.nix`) as the only deauth/AP-mode paths, all
@@ -35,15 +40,17 @@ tools it drives: Ghidra, Binwalk, Unblob, JADX, a Node toolchain) runs on the
 analysis workstation, never on the 1 GiB board. Protocol parsers live in
 `sammasak/rf-proto`. Two halves enforce this by evaluation:
 - the board: assertions in `modules/roles/rf-lab.nix` fail when naked-pi
-  declares one of those tools in its system, per-user or Home Manager packages. They fire on any evaluation of its toplevel: in `nixos:qa` through
-  `nixos:flake-check` (which evaluates the Pis), and in parity or a deploy.
+  declares one of those tools in its system, per-user or Home Manager packages. They fire on any evaluation of its toplevel: on acer's scheduled
+  gate (which evaluates the Pis' toplevels), and in parity or a deploy.
   They read declared packages, not the built closure: a tool pulled in
   transitively by another package is not seen;
 - the fleet: an assertion in `default.nix` fails any host that turns on
   `sam.rfLab.enable` without the rf-lab role, on the same evaluations. Every
   file here is gated on `sam.rfLab.enable`, so importing the module with it off
-  adds nothing; the `rf-lab-boundary` check (`flake-modules/rf-lab-boundary-check.nix`)
-  proves both on acer-swift.
+  adds nothing; the `rf-lab-boundary` and `rf-lab-boundary-off` checks
+  (`flake-modules/rf-lab-boundary-check.nix`) prove both on acer-swift, the second with
+  the scheduled gate comparing its toplevel to `check-toplevel-acer-swift`'s (one
+  toplevel per evaluation).
 
 ## Crafted pcap fixtures
 

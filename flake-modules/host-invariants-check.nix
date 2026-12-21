@@ -1,0 +1,452 @@
+{ config, lib, ... }:
+let
+  hosts = config.flake.nixosConfigurations;
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
+  evaluates = x: (builtins.tryEval (builtins.deepSeq x x)).success;
+  fails = msg: c: lib.any (lib.hasInfix msg) (failing c);
+  expect =
+    check: name: ok:
+    lib.assertMsg ok "${check}: ${name}";
+  bytes =
+    v:
+    let
+      m = builtins.match "([0-9]+)([KMG]?)" (toString v);
+    in
+    if m == null then
+      null
+    else
+      lib.toInt (lib.elemAt m 0)
+      * {
+        "" = 1;
+        K = 1024;
+        M = 1048576;
+        G = 1073741824;
+      }
+      .${lib.elemAt m 1};
+  GiB = 1073741824;
+
+  piTicket =
+    host:
+    let
+      c = hosts.${host}.config;
+      admin = c.sam.fleet.listeners.gateway-admin;
+      text =
+        (lib.findFirst (p: (p.name or "") == "pi-ticket") { } c.home-manager.users.lukas.home.packages).text
+          or "";
+      line = ''export PI_TICKET_GATEWAY_URL="''${PI_TICKET_GATEWAY_URL:-${admin.url}}"'';
+      names =
+        t:
+        let
+          lines = map lib.trim (lib.splitString "\n" t);
+          run = lib.lists.findFirstIndex (
+            l: lib.hasPrefix "exec bash " l && lib.hasSuffix ''/pi-ticket "$@"'' l
+          ) null lines;
+        in
+        run != null && lib.elem line (lib.take run lines);
+      withoutExport = lib.concatStringsSep "\n" (
+        lib.filter (l: !lib.hasInfix "PI_TICKET_GATEWAY_URL" l) (lib.splitString "\n" text)
+      );
+      x = expect "fleet-endpoints-${host}";
+    in
+    assert x "pi-ticket's wrapper runs `${line}` before its exec" (names text);
+    assert x "seeded: a wrapper without the export is caught" (!names withoutExport);
+    assert x "seeded: a wrapper naming another address is caught" (
+      !names (builtins.replaceStrings [ admin.url ] [ "http://10.43.0.80:8080" ] text)
+    );
+    assert x "seeded: a wrapper naming the API listener, where /status is 404, is caught" (
+      !names (builtins.replaceStrings [ admin.url ] [ c.sam.fleet.listeners.gateway-api.url ] text)
+    );
+    true;
+
+  fleetFacts =
+    c:
+    let
+      f = c.sam.fleet;
+      api = f.listeners.gateway-api;
+      admin = f.listeners.gateway-admin;
+      x = expect "fleet-endpoints";
+    in
+    assert x
+      "sam.fleet.pageUrl is the ntfy host's homelab-alerts topic on its LAN address and fleet port (${f.pageUrl})"
+      (f.pageUrl == "http://${f.hosts.${f.ntfy.host}.address}:${toString f.ntfy.port}/homelab-alerts");
+    assert x "the llm-gateway API listener is acer's 8081, its URL derived from acer's address" (
+      api.host == "acer-swift"
+      && api.port == 8081
+      && api.url == "http://${f.hosts.acer-swift.address}:8081"
+    );
+    assert x "the llm-gateway admin listener is acer's 9091, its URL derived from acer's address" (
+      admin.host == "acer-swift"
+      && admin.port == 9091
+      && admin.url == "http://${f.hosts.acer-swift.address}:9091"
+    );
+    assert x
+      "the admin listener admits black-pi's scrape and lenovo's pi-ticket, no other source (${toString admin.from})"
+      (
+        lib.sort lib.lessThan admin.from == [
+          "black-pi"
+          "lenovo-21CB001PMX"
+        ]
+      );
+    true;
+
+  hostFacts =
+    host:
+    let
+      c = hosts.${host}.config;
+      x = expect "fleet-endpoints-${host}";
+      pages = lib.sort lib.lessThan (
+        {
+          acer-swift = [
+            "alloy"
+            "caddy"
+          ];
+          black-pi = [
+            "alloy"
+            "loki"
+          ];
+        }
+        .${host} or [ "alloy" ]
+        ++ lib.optionals (c.homelab.deployUnits.enable or false) (
+          map (h: "deploy-${h}") (lib.attrNames c.homelab.deployUnits.hosts ++ [ "lenovo" ])
+          ++ [
+            "deploy-acer-swift-reboot"
+            "deploy-black-pi-reboot"
+          ]
+        )
+        ++ lib.optional (c.homelab.nixpkgsWeeklyLane.enable or false) "nixpkgs-weekly-lane"
+        ++ lib.optionals (c.homelab.acme.enable or false) (
+          map (cert: "acme-order-renew-${cert}") (lib.attrNames c.security.acme.certs)
+        )
+      );
+      runtime = lib.elem host [
+        "acer-swift"
+        "asus-b460m"
+        "msi-ms7758"
+      ];
+      piTicketHost = lib.elem host [
+        "acer-swift"
+        "lenovo"
+      ];
+      ntfyUrl = c.sam.workers.ntfyUrl or null;
+      hasPiTicket = lib.any (p: (p.name or "") == "pi-ticket") (
+        c.home-manager.users.lukas.home.packages or [ ]
+      );
+    in
+    assert x
+      "${host}'s paging units are ${toString pages}, each paging sam.fleet.pageUrl (${toString (lib.attrNames c.homelab.failurePages)})"
+      (lib.attrNames c.homelab.failurePages == pages && !fails "not sam.fleet.pageUrl" c);
+    assert x
+      "sam.workers.ntfyUrl is set by the runtime-host role alone, as sam.fleet.pageUrl (${toString ntfyUrl})"
+      (if runtime then ntfyUrl == c.sam.fleet.pageUrl else ntfyUrl == null);
+    assert x "pi-ticket's wrapper is on acer and lenovo alone" (hasPiTicket == piTicketHost);
+    assert x
+      "${host} fails no sam.hardware.piSdImage assertion, imported on every host by the base role"
+      (!fails "sam.hardware.piSdImage" c);
+    assert x "the SD-image boot is black-pi's alone: elsewhere no extlinux and no root lock" (
+      (host == "black-pi") == (
+        c.boot.loader.generic-extlinux-compatible.enable
+        && c.system.activationScripts ? lockEmptyRootPassword
+      )
+    );
+    true;
+
+  daemonBound =
+    host: bound:
+    let
+      c = hosts.${host}.config;
+      d = c.systemd.services.nix-daemon.serviceConfig;
+      inherit (c.nix.settings) max-jobs cores;
+      x = expect "build-bounds-${host}";
+    in
+    assert x
+      "${host}, whose environments build in its daemon, bounds it at most ${bound} (${toString d.MemoryHigh}, ${toString d.MemoryMax})"
+      (
+        bytes d.MemoryHigh != null
+        && bytes d.MemoryMax != null
+        && bytes d.MemoryHigh < bytes d.MemoryMax
+        && bytes d.MemoryMax <= bytes bound
+      );
+    assert x
+      "${host} caps the daemon's CPU at the ${toString max-jobs} jobs x ${toString cores} cores a guest's -j and --cores cannot lift (${toString d.CPUQuota})"
+      (d.CPUQuota == "${toString (max-jobs * cores * 100)}%");
+    true;
+in
+{
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        pi-sd-image-black-pi =
+          let
+            pi = hosts.black-pi.config;
+            x = expect "pi-sd-image-black-pi";
+            lock = pi.system.activationScripts.lockEmptyRootPassword.text or "";
+            bare = lib.any (l: builtins.match ".*(^|[ (|])(getent|cut|usermod) .*" l != null) (
+              lib.splitString "\n" lock
+            );
+          in
+          assert x "black-pi as committed fails no sam.hardware.piSdImage assertion" (
+            !fails "sam.hardware.piSdImage" pi
+          );
+          assert x "root is locked while empty, every command a store path" (
+            lib.hasInfix "/bin/usermod -p '!' root" lock && !bare
+          );
+          assert x "seeded: a module raising the Pi's max-jobs fails the limits assertion" (
+            fails "the SD card's limits" (
+              extend "black-pi" [ ({ lib, ... }: { nix.settings.max-jobs = lib.mkForce 4; }) ]
+            )
+          );
+          assert x "seeded: the aarch64 host without the SD-image boot fails" (
+            fails "the SD-image boot is the aarch64 hosts' and only theirs" (
+              extend "black-pi" [ ({ lib, ... }: { sam.hardware.piSdImage.enable = lib.mkForce false; }) ]
+            )
+          );
+          pkgs.writeText "pi-sd-image-black-pi" "";
+
+        fleet-endpoints-black-pi =
+          let
+            x = expect "fleet-endpoints-black-pi";
+            pi = hosts.black-pi.config;
+          in
+          assert fleetFacts pi;
+          assert hostFacts "black-pi";
+          assert x "black-pi as committed pages only sam.fleet.pageUrl" (!fails "not sam.fleet.pageUrl" pi);
+          assert x "seeded: a pager posting elsewhere fails" (
+            fails "not sam.fleet.pageUrl" (
+              extend "black-pi" [
+                (
+                  { lib, ... }:
+                  {
+                    homelab.failurePages.alloy.url = lib.mkForce "${pi.sam.fleet.ntfy.url}/elsewhere";
+                  }
+                )
+              ]
+            )
+          );
+          assert x "seeded: an empty homelab.failurePages URL does not evaluate" (
+            !evaluates
+              (extend "black-pi" [ { homelab.failurePages.alloy.url = ""; } ])
+              .systemd.services.alloy-failed.script
+          );
+          assert x "seeded: a host setting sam.fleet.ntfy.port does not evaluate (read-only)" (
+            !evaluates (extend "black-pi" [ { sam.fleet.ntfy.port = 2587; } ]).sam.fleet.pageUrl
+          );
+          pkgs.writeText "fleet-endpoints-black-pi" "";
+
+        fleet-endpoints-lenovo =
+          assert piTicket "lenovo";
+          assert hostFacts "lenovo";
+          pkgs.writeText "fleet-endpoints-lenovo" "";
+
+        fleet-endpoints-acer-swift =
+          let
+            acer = hosts.acer-swift.config;
+            x = expect "fleet-endpoints-acer-swift";
+          in
+          assert piTicket "acer-swift";
+          assert hostFacts "acer-swift";
+          assert x
+            "the runtime-host role's sam.workers.ntfyUrl is sam.fleet.pageUrl (${toString acer.sam.workers.ntfyUrl})"
+            (acer.sam.workers.ntfyUrl == acer.sam.fleet.pageUrl);
+          assert x "seeded: ntfy enabled on acer fails the fleet-host assertion" (
+            fails "sam.fleet.ntfy.host is lenovo-21CB001PMX" (
+              extend "acer-swift" [
+                ../modules/homelab/ntfy.nix
+                { homelab.ntfy.enable = true; }
+              ]
+            )
+          );
+          assert x "seeded: acer without sam.workers.ntfyUrl still pages sam.fleet.pageUrl by caddy and alloy"
+            (
+              let
+                c = extend "acer-swift" [ ({ lib, ... }: { sam.workers.ntfyUrl = lib.mkForce null; }) ];
+              in
+              lib.attrNames c.homelab.failurePages == lib.sort lib.lessThan (
+                [
+                  "alloy"
+                  "caddy"
+                ]
+                ++ map (cert: "acme-order-renew-${cert}") (lib.attrNames c.security.acme.certs)
+              )
+              && !fails "not sam.fleet.pageUrl" c
+            );
+          pkgs.writeText "fleet-endpoints-acer-swift" "";
+
+        acme-switch-acer-swift =
+          let
+            acer = hosts.acer-swift.config;
+            certs = lib.attrNames acer.security.acme.certs;
+            pinned =
+              c:
+              lib.all (
+                cert: lib.hasInfix "X-RestartIfChanged=false" c.systemd.units."acme-${cert}.service".text
+              ) certs;
+            x = expect "acme-switch-acer-swift";
+          in
+          assert x "acer declares ACME certificates (${toString certs})" (certs != [ ]);
+          assert x
+            "no acme-<cert> unit restarts on a switch, so a renewal never runs inside deploy-rs's activation (17 Dec rollback)"
+            (pinned acer);
+          assert x "seeded: acme-sammasak.dev restarting on a switch is caught" (
+            !pinned (
+              extend "acer-swift" [
+                ({ lib, ... }: { systemd.services."acme-sammasak.dev".restartIfChanged = lib.mkForce true; })
+              ]
+            )
+          );
+          assert x
+            "every acme-order-renew-<cert> pages each failed attempt (RestartMode=normal), its retries backing off from 15 min to daily: about 6 pages on a dying renewal's first day, then one a day"
+            (
+              lib.all (
+                cert:
+                let
+                  s = acer.systemd.services."acme-order-renew-${cert}";
+                in
+                lib.elem "acme-order-renew-${cert}-failed.service" s.onFailure
+                && s.serviceConfig.RestartMode or "normal" == "normal"
+                && s.serviceConfig.RestartSteps == 5
+                && s.serviceConfig.RestartMaxDelaySec == "1d"
+              ) certs
+            );
+          pkgs.writeText "acme-switch-acer-swift" "";
+
+        fleet-endpoints-msi-ms7758 =
+          assert hostFacts "msi-ms7758";
+          pkgs.writeText "fleet-endpoints-msi-ms7758" "";
+
+        fleet-endpoints-asus-b460m =
+          assert hostFacts "asus-b460m";
+          pkgs.writeText "fleet-endpoints-asus-b460m" "";
+
+        build-bounds-lenovo =
+          let
+            c = hosts.lenovo.config;
+            d = c.systemd.services.nix-daemon.serviceConfig;
+            work = c.systemd.slices.system-nixwork.sliceConfig;
+            user = c.systemd.slices.user.sliceConfig;
+            mem = c.sam.memory;
+            ram = 15.3 * GiB;
+            cap = bytes d.MemoryMax;
+            ucap = bytes user.MemoryMax;
+            deploys = lib.filterAttrs (
+              n: _: lib.hasPrefix "deploy-" n && hosts ? ${lib.removePrefix "deploy-" n}
+            ) c.systemd.services;
+            overRam = failing (
+              extend "lenovo" [ ({ lib, ... }: { sam.memory.floors."adguardhome.service" = lib.mkForce "1G"; }) ]
+            );
+            x = expect "build-bounds-lenovo";
+          in
+          assert x "lenovo builds at most 2 derivations at once, 2 cores each" (
+            c.nix.settings.max-jobs == 2 && c.nix.settings.cores == 2
+          );
+          assert x
+            "lenovo's nix-daemon is throttled before it is capped (${toString d.MemoryHigh} < ${toString d.MemoryMax})"
+            (bytes d.MemoryHigh < cap);
+          assert x
+            "the measured cores-2 build peak (6118 MiB, acer 2026-11-04, cargo-semver-checks) fits under MemoryMax"
+            (6118 * 1048576 < cap);
+          assert x
+            "lenovo's nix-daemon swap is at most a quarter of its MemoryMax: zram is charged to no cgroup"
+            (bytes d.MemorySwapMax * 4 <= cap);
+          assert x
+            "MemoryMax leaves at least half of lenovo's 15.3 GiB to its services, the agents and the desktop"
+            (cap <= ram / 2);
+          assert x "lenovo's nix-daemon runs in system-nixwork.slice, capped as the daemon" (
+            d.Slice == "system-nixwork.slice"
+            && work.MemoryMax == d.MemoryMax
+            && work.MemorySwapMax == d.MemorySwapMax
+          );
+          assert x "the deploy units are in that slice, each under a cap below the slice's" (
+            deploys != { }
+            && lib.all (
+              u:
+              u.serviceConfig.Slice == "system-nixwork.slice"
+              && bytes u.serviceConfig.MemoryMax < bytes work.MemoryMax
+            ) (lib.attrValues deploys)
+          );
+          assert x
+            "the budget counts the slice's cap and not the daemon's inside it, so the 6400M is counted once"
+            (
+              lib.any (lib.hasInfix "system-nixwork.slice 6400M") overRam
+              && !lib.any (lib.hasInfix "nix-daemon.service") overRam
+            );
+          assert x
+            "the user ceiling plus the measured control plane (6.7 GiB at its peaks, with k3s; now an upper bound) fits in 15.3 GiB"
+            (ucap + (3.1 + 1.7 + 0.9 + 0.6 + 0.44) * GiB <= ram);
+          assert x
+            "the idle sessions (4.6 GiB not reclaimable) plus the largest measured unit (3.0 GiB) fit under the user ceiling"
+            ((4.6 + 3.0) * GiB < ucap);
+          assert x "the user slice's swap is at most a quarter of its ceiling" (
+            bytes user.MemorySwapMax * 4 <= ucap
+          );
+          assert x
+            "the user slice has no MemoryHigh: a runaway reaches the limit and is killed instead of stalling every session"
+            (!(user ? MemoryHigh));
+          assert x "lenovo declares its RAM and floors for its DNS and sshd" (
+            mem.ram == "15667M" && mem.floors ? "adguardhome.service" && mem.floors ? "sshd.service"
+          );
+          assert x "the floors reach the units as MemoryMin" (
+            c.systemd.services.adguardhome.serviceConfig.MemoryMin == mem.floors."adguardhome.service"
+            && c.systemd.services.sshd.serviceConfig.MemoryMin == mem.floors."sshd.service"
+          );
+          assert x
+            "system.slice's MemoryMin is the floors' sum: a child's floor holds only under its parent's"
+            (
+              bytes c.systemd.slices.system.sliceConfig.MemoryMin
+              == lib.foldl' (s: v: s + bytes v) 0 (lib.attrValues mem.floors)
+            );
+          assert x "lenovo fails no assertion (${toString (failing c)})" (failing c == [ ]);
+          assert x "seeded: a floor raised past what the caps leave of the RAM fails evaluation" (
+            lib.any (lib.hasInfix "exceed the RAM") overRam
+          );
+          pkgs.writeText "build-bounds-lenovo" "";
+
+        build-bounds-acer-swift =
+          assert daemonBound "acer-swift" "6G";
+          pkgs.writeText "build-bounds-acer-swift" "";
+
+        build-bounds-msi-ms7758 =
+          assert daemonBound "msi-ms7758" "11G";
+          pkgs.writeText "build-bounds-msi-ms7758" "";
+
+        system-checks-local =
+          let
+            exempt = [
+              "adguardhome-config-check"
+              "adguardhome-fleet-names"
+              "alloy-config-checked"
+              "authentik-backup-script-check"
+              "authentik-blueprints-check"
+              "authentik-offhost-script-check"
+              "caddy-edge-check"
+              "check-sshd-config"
+              "firewall-scripts-syntax-check"
+              "host-negatives-check"
+              "journal-collector-check"
+              "native-otel-relay-nginx-check"
+              "postgresql-configfile-check"
+              "postgresql-user-clauses-check"
+              "ssh-pins-check"
+              "store-cache-check"
+              "store-cache-scrape-check"
+              "switch-safety-check"
+              "tailscale-check"
+            ];
+            remote = lib.unique (
+              lib.concatMap (
+                h: map (d: d.name) (lib.filter (d: !(d.preferLocalBuild or false)) h.config.system.checks)
+              ) (lib.attrValues hosts)
+            );
+            x = expect "system-checks-local";
+          in
+          assert x "every system.checks derivation is local (${toString (lib.subtractLists exempt remote)})" (
+            lib.subtractLists exempt remote == [ ]
+          );
+          assert x "every exempt check is still remote (${toString (lib.subtractLists remote exempt)})" (
+            lib.subtractLists remote exempt == [ ]
+          );
+          pkgs.writeText "system-checks-local" "";
+      };
+    };
+}

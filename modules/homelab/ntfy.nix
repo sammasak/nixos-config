@@ -6,12 +6,7 @@ let
   inherit (config.sops) placeholder;
   publisher = "fleet-publisher";
   owner = "lukas";
-  fleetTopics = [
-    "homelab-alerts"
-    "homelab-watchdog"
-    "homelab-improvements"
-    "homelab-urgent"
-  ];
+  fleetTopics = import ./ntfy-topics.nix;
 in
 {
   options.homelab.ntfy.enable = lib.mkEnableOption "ntfy.sh push notification server";

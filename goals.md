@@ -29,27 +29,30 @@ Goal 3 is reached by deleting. It is the one place platform work gets time.
 
 ## Next 24 hours, in order
 
-Status as of 15 Dec 15:22, from the
-[#1195 checkpoints](https://github.com/sammasak/nixos-config/issues/1195#issuecomment-7738124498) of that day.
+Status as of 18 Dec 12:55, from the
+[#1195 checkpoints](https://github.com/sammasak/nixos-config/issues/1195#issuecomment-7838931250) of that day and the
+[17 Dec retro](https://github.com/sammasak/nixos-config/issues/1195#issuecomment-7822864395).
 
-Live outcomes. The daily deploy runs once a day and ran at 08:50 (#1476). The Paddock A/B retained the stable arm
-(#1483): the Nail-Qwen4 B arm took 808 s against 794 s on the five-rung ladder at 5/5 and MemAvailable fell to 5.86
-GiB, under the 6 GiB floor, and its rollback (#1503) is live. The paddock stack (paddock#44, #59, #66) is 9/10 on
-each exact head; paddock#66's GPU gate passed in a four-minute Paddock window and Paddock is back with healthz 200.
-herman#14 is at its decision boundary after herman#96, #97 and #98 merged. The triage sweep closed or re-scoped
-issues across the repos, from 84 open issues to 70.
+Live outcomes. All five hosts run main b706138a or later on nixpkgs 2026-12-15 (kernel 7.3.9, systemd 262) with 0
+failed units, and the backlog is read on each, so the retro's two work-in-progress rows are clear. msi and asus woke
+by timer at 08:30 (#1587). acer's 08:50 unit run was ok in 89 s with heavy_builds=0 (#1651, #1648). lenovo deploys
+through its own unit and writes a deploy record (#1657), so HostBehindMain cleared. #1659 to #1662 are live. Root
+disk reads lenovo 37 %, acer 22 %, black-pi 62 %, msi 72 % and asus 76 %. The weekly nixpkgs flow has slices 1, 2,
+3, 5, 6 and 7a merged, but slice 1 has not yet passed a live run. The Paddock stack L0 to L6 is done at 9c24a89e.
 
-The queue, in order. First, herman#99: its one-string fix after the 8/10 review, then a re-review. Second, the
-paddock ptxas runs and the refreshed paddock#32 and #33 tables, which complete the paddock#65 evidence for the
-owner. Third, the #1483 follow-ups: a cross-arm mode for `perf:compare` and a MemAvailable window in
-`docs/paddock-ab.md`. Fourth, #879, where Loki refuses pushes from the records and usage units on acer. Fifth, #1316
-and #1220, the shared cache substitution for black-pi that has never been read live. Then llm-gateway#69, a review
-of skills PR #211, skills#202, herman#85 and herman#21, and the readings that close devenv-platform#155 and #129.
-herman#15 slice 1 is in progress on msi.
+The queue, in order. First, main's gate is red at dc5c9dd8 (`build-bounds-lenovo`, `grafana-dashboards`); dev1's
+fix on pool/fix-gate-red-1218 blocks the Paddock deploy. Second, the weekly flow in its current shape: dev2's bounded
+eval, the flake-archive step and heavy_builds=unknown, accepted live in msi's window. Fable's one-evaluator shape
+([design](https://github.com/sammasak/nixos-config/issues/1195#issuecomment-7838865399)) stays a follow-up option.
+Third, Paddock D on asus once main is green: reconcile the pack (k7kcx0pa against the tested 1y5n1di8) on
+paddock/pin-9c24a89, then a window with mix.py, the asus OOM history and a baseline compare. Fourth, herman#15
+criterion 2, the organizer warning, pushed before msi's 20:45. Fifth, #807: the Pi ticket's fix merged as #1665;
+its provider, model and tokens go on #807. Then #1316's in-window prebuild for asus and black-pi (the 03:20 gate spent 5.5 h building asus's CUDA
+closure on acer), an issue for the unwired kv_pages gauges, #1658, #1638's push-eval comparison and the paddock PR
+from pool/prefix-80k-miss.
 
-Held for the owner: the paddock upstream submission (paddock#65), skills#228, herman#3, the herman v0.2.0 smoke and
-tag, and #474 (naked-pi). The styrka, utkik, bitnet-rs and karta pins stay held. Passive readings: the next
-scheduled gate run for #825, #601 after uptime, PaddockDecodeSlow arming after 24 stable windows, and the 23:00
-retro.
+Held for the owner: the two stale Cloudflare _acme-challenge TXT records, the GDN upstream submission, the
+factory-loop proposal, #1524 and the GPU 130 W cap. Passive readings: acer's 21:00 close unit ending clean, slice
+6's idle-only reboot units, the first unattended weekly lane run on Monday 21 Dec 11:00, and the nightly retro.
 
 The plan record is [#1195](https://github.com/sammasak/nixos-config/issues/1195).

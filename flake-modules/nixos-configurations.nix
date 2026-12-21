@@ -54,6 +54,8 @@ let
     inputs.home-manager.nixosModules.home-manager
     inputs.disko.nixosModules.disko
     ../modules/workers
+    (import ../modules/programs/cli/claude-code/hooks-generation.nix inputs.skills)
+    (import ../modules/homelab/monitoring/nixpkgs-lock.nix inputs.nixpkgs.lastModified)
     (os: {
       nixpkgs.overlays = [
         config.flake.overlays.default
@@ -73,6 +75,7 @@ let
     name:
     {
       hostDir,
+      dir,
       roles,
       ...
     }:
@@ -93,7 +96,7 @@ let
     '';
     inputs.nixpkgs.lib.nixosSystem {
       modules = [
-        ../hosts/${hostDir}/configuration.nix
+        (if dir != null then dir + "/configuration.nix" else ../hosts/${hostDir}/configuration.nix)
         ({ config, ... }: {
           sam.profile.roles = roles;
           assertions = [

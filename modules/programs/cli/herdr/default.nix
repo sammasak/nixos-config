@@ -37,10 +37,6 @@ let
           skipDangerousModePermissionPrompt = true;
         }
       );
-    }
-    // lib.optionalAttrs osConfig.sam.herdr.worker.enable {
-      # skills#28: a worker host's Herdr panes start claude in bypassPermissions, a restored one included
-      HERDR_CLAUDE_WORKER_HOST = "1";
     };
     text = builtins.readFile ./agent-launcher.sh;
   };
@@ -62,12 +58,6 @@ let
       '';
 in
 {
-  imports = [ ./alert-triage.nix ];
-
-  home.packages = [
-    pkgs.herdr
-    pkgs.python3Minimal
-  ];
 
   programs.fish.functions = {
     pi = ''
@@ -79,20 +69,6 @@ in
     codex = ''
       command ${herdrAgentLauncher}/bin/herdr-agent-launcher codex $argv
     '';
-  }
-  // lib.optionalAttrs osConfig.sam.herdr.worker.enable {
-    # The worker start by hand, through the same launcher; outside a Herdr pane plain `claude` still asks.
-    claude-worker = ''
-      command ${herdrAgentLauncher}/bin/herdr-agent-launcher claude --dangerously-skip-permissions $argv
-    '';
-  };
-
-  home.file = {
-    ".claude/hooks/herdr-agent-state.sh".source = "${integrationFiles}/claude/herdr-agent-state.sh";
-    ".codex/herdr-agent-state.sh".source = "${integrationFiles}/codex/herdr-agent-state.sh";
-  }
-  // lib.optionalAttrs osConfig.sam.profile.pi {
-    ".pi/agent/extensions/herdr-agent-state.ts".source = "${integrationFiles}/pi/herdr-agent-state.ts";
   };
 
   programs.claude-code.settings.hooks.SessionStart = [
@@ -135,31 +111,46 @@ in
     pane_history = true
   '';
 
-  home.activation.herdrConfigPermissions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    $DRY_RUN_CMD mkdir -p "$HOME/.config/herdr"
-    $DRY_RUN_CMD chmod 700 "$HOME/.config/herdr"
-    if [ -e "$HOME/.config/herdr/session-history.json" ]; then
-      $DRY_RUN_CMD chmod 600 "$HOME/.config/herdr/session-history.json"
-    fi
-  '';
+  home = {
+    packages = [
+      pkgs.herdr
+      pkgs.python3Minimal
+    ];
 
-  # Added through herdr itself so its client state stays herdr-owned and mutable; a label herdr already
-  # knows is skipped, and a failed add (host down, key missing) is reported but never stops activation.
-  home.activation.herdrMachines = lib.mkIf (machines != [ ]) (
-    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      for spec in ${
-        lib.concatMapStringsSep " " (m: lib.escapeShellArg "${m.label}=${m.target}") machines
-      }; do
-        label=''${spec%%=*}; target=''${spec#*=}
-        if ${herdrBin} machine list --json 2>/dev/null | ${lib.getExe pkgs.jq} -e --arg l "$label" 'any(.[]?; .label == $l)' >/dev/null; then
-          continue
-        fi
-        echo "herdr: saving machine $label ($target)"
-        run ${pkgs.coreutils}/bin/timeout 30 ${herdrBin} machine add "$target" --label "$label" --remote-session default </dev/null \
-          || echo "herdr: machine add $label failed; run by hand: herdr machine add $target --label $label --remote-session default" >&2
-      done
-    ''
-  );
+    file = {
+      ".claude/hooks/herdr-agent-state.sh".source = "${integrationFiles}/claude/herdr-agent-state.sh";
+      ".codex/herdr-agent-state.sh".source = "${integrationFiles}/codex/herdr-agent-state.sh";
+    }
+    // lib.optionalAttrs osConfig.sam.profile.pi {
+      ".pi/agent/extensions/herdr-agent-state.ts".source = "${integrationFiles}/pi/herdr-agent-state.ts";
+    };
+
+    activation.herdrConfigPermissions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      $DRY_RUN_CMD mkdir -p "$HOME/.config/herdr"
+      $DRY_RUN_CMD chmod 700 "$HOME/.config/herdr"
+      if [ -e "$HOME/.config/herdr/session-history.json" ]; then
+        $DRY_RUN_CMD chmod 600 "$HOME/.config/herdr/session-history.json"
+      fi
+    '';
+
+    # Added through herdr itself so its client state stays herdr-owned and mutable; a label herdr already
+    # knows is skipped, and a failed add (host down, key missing) is reported but never stops activation.
+    activation.herdrMachines = lib.mkIf (machines != [ ]) (
+      lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        for spec in ${
+          lib.concatMapStringsSep " " (m: lib.escapeShellArg "${m.label}=${m.target}") machines
+        }; do
+          label=''${spec%%=*}; target=''${spec#*=}
+          if ${herdrBin} machine list --json 2>/dev/null | ${lib.getExe pkgs.jq} -e --arg l "$label" 'any(.[]?; .label == $l)' >/dev/null; then
+            continue
+          fi
+          echo "herdr: saving machine $label ($target)"
+          run ${pkgs.coreutils}/bin/timeout 30 ${herdrBin} machine add "$target" --label "$label" --remote-session default </dev/null \
+            || echo "herdr: machine add $label failed; run by hand: herdr machine add $target --label $label --remote-session default" >&2
+        done
+      ''
+    );
+  };
 
   systemd.user.services.herdr = {
     Unit.Description = "Persistent Herdr session server";

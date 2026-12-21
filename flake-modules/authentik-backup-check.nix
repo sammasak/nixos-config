@@ -20,10 +20,14 @@ let
   broken = lib.attrNames (lib.filterAttrs (_: ok: !ok) wiring);
 in
 {
-  x86Checks.authentik-backup-wiring =
-    { pkgs, ... }:
-    pkgs.writeText "authentik-backup-wiring" (
-      assert lib.assertMsg (broken == [ ]) "authentik-backup-check: ${lib.concatStringsSep "; " broken}";
-      lib.concatStringsSep "\n" (lib.attrNames wiring)
-    );
+  perSystem =
+    { pkgs, system, ... }:
+    {
+      checks = lib.optionalAttrs (system == "x86_64-linux") {
+        authentik-backup-wiring = pkgs.writeText "authentik-backup-wiring" (
+          assert lib.assertMsg (broken == [ ]) "authentik-backup-check: ${lib.concatStringsSep "; " broken}";
+          lib.concatStringsSep "\n" (lib.attrNames wiring)
+        );
+      };
+    };
 }

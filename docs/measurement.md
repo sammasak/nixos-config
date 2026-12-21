@@ -8,13 +8,15 @@ https://github.com/sammasak/skills/blob/main/docs/measurement.md.
 
 ## The one path
 
-`event -> platform record line -> Loki -> shipping-metrics exporter -> Prometheus -> dashboard + scorecard`
+`event -> platform record line -> journal -> Alloy -> Loki -> shipping-metrics exporter -> Prometheus -> dashboard + scorecard`
 
-Records are written by `platform-record` (`pkgs/platform-record`, kinds in `metrics/records.json`;
-`{job="platform"}` on black-pi, kept 30 days); guests ship through `scripts/guest-records.py`;
+Records are written by `platform-record` (`pkgs/platform-record`) to the journal as `platform-<kind>`; the journal
+collector ships the kinds in its `platformKinds` (`modules/homelab/journal-collector.nix`) as `{job="platform"}` on
+black-pi, kept 30 days; a guest's records stay in its own journal, which nothing ships;
 `scripts/shipping-metrics.py` adds GitHub data and exports `shipping_*`.
-A kind whose writer is not live is `pending` in `metrics/records.json` (naming where the writer comes from) and has no
-max age; the commit that makes its writer live drops `pending` and adds the age.
+The journal is the only buffer while Loki is away, and Alloy reads it back at most 72 hours (`max_age`): a black-pi
+outage longer than that loses the records written during it (accepted on #1514). A new kind is a `platformKinds`
+entry; a kind gets a max age once its writer is live.
 Dashboards are in `modules/homelab/monitoring/dashboards/`. No second stack.
 
 `devenv tasks run platform:scorecard` (`pkgs/scorecard/scorecard.py`) reads every metric from Prometheus and Loki
@@ -38,7 +40,7 @@ addresses are `sam.fleet`'s (Prometheus answers lenovo and acer only); `SCORECAR
    stopped is visible.
 
 Starting maximum ages: 96 h for the kinds every `nixos:qa` or a daily timer writes (a weekend with the
-power-windowed hosts off stays fresh), 336 h for `deploy` and `checks-run`, which come in bursts.
+power-windowed hosts off stays fresh), 336 h for `deploy`, which comes in bursts.
 
 States: **live**, the source writes today, the query runs and a panel shows it; **in flight**, the source is
 being built on a named branch or issue; **new**, no source yet. Only a live metric has a query: an in-flight or
@@ -70,7 +72,7 @@ morning-wake: count_over_time((max by (node) (up{job="node-exporter"}) == 0 unle
 |---|---|---|---|---|
 | `app-availability` | Are the apps up for their users? | blackbox `probe_success` | 99 % per public name over 14 days | live |
 | `restore-proven` | Can each stateful app be restored? | new: `restore-test` record per stateful app (#564) | newest pass under 30 days old, every stateful app | new |
-| `behind-authentik` | Is every public name behind Authentik? | new: a check per public name (only chat's redirect is probed today) | 100 % | new |
+| `behind-authentik` | Is every public name behind Authentik? | new: a check per public name (only grafana's redirect is probed today) | 100 % | new |
 
 ```
 app-availability: avg by (instance) (avg_over_time(probe_success{job="blackbox"}[14d]))

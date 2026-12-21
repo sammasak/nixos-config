@@ -1,0 +1,3 @@
+{"SYSLOG_IDENTIFIER": "platform-gate-step", "MESSAGE": "gate=nixos-qa step=flake-check-host check=asus-b460m seconds=41 result=deferred head=dc5c9dd897a8eec4e31cd287c84d3b95724d072a"}
+{"SYSLOG_IDENTIFIER": "platform-gate-step", "MESSAGE": "gate=nixos-qa step=flake-check-host check=black-pi seconds=38 result=deferred head=dc5c9dd897a8eec4e31cd287c84d3b95724d072a"}
+{"SYSLOG_IDENTIFIER": "platform-gate-step", "MESSAGE": "gate=nixos-qa step=flake-check-host check=msi-ms7758 seconds=212 result=pass head=dc5c9dd897a8eec4e31cd287c84d3b95724d072a"}

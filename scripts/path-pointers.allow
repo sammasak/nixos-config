@@ -8,16 +8,28 @@ docs/nix-audit-pilot.md docs/PILOT.md
 pkgs/nix-audit/package.nix examples/policy.toml
 docs/pi.md docs/virtual-models.md
 docs/pi.md docs/pi-bench.md
+docs/pi.md tests/comment_ban_test.py
+docs/pi.md tests/test_nix_audit_regressions.py
+modules/workers/agents.nix tests/comment_ban_test.py
+modules/workers/agents.nix tests/test_nix_audit_regressions.py
+modules/workers/agents.nix evals/tests/test_nix_audit_regressions.py
 scripts/test-alloy-otlp-sanitizer.sh scripts/test-native-otlp-sanitizer.sh
 # sammasak/paddock, the asus/ssd-expert-backing branch
 modules/homelab/paddock.nix docs/ssd-expert-backing-progress.md
-# upstream sources (authentik, open-webui, nixpkgs)
+# upstream sources (authentik, nixpkgs)
 modules/homelab/authentik.nix ./authentik/lib/default.yml
 modules/homelab/authentik.nix ./lifecycle/gunicorn.conf.py
-modules/homelab/open-webui.nix backend/open_webui/__init__.py
 docs/adr/0069-tailscale-autoconnect.md nixos/modules/services/networking/tailscale.nix
 # devenv's per-checkout local overrides: untracked by design (.gitignore), hashed when present (devenv.nix builtFrom)
 devenv.nix ./devenv.local.nix
 devenv.nix ./devenv.local.yaml
 # written beside the shard flake when devenv.nix flakeShow runs it
 scripts/flake-show-shard.nix ./shard.json
+# deleted with alert triage (#1514), named in its superseded ADRs as history
+docs/adr/0093-alert-triage.md modules/programs/cli/herdr/alert_triage.py
+docs/adr/0094-alert-triage-forwarding.md modules/programs/cli/herdr/alert_triage.py
+# deleted with the guest nested sandbox (#1514 step 4), named in its superseded ADR and a dated feedback record
+docs/adr/0004-nested-sandboxes-in-guests.md modules/workers/nested-sandbox.nix
+docs/environments-feedback.md modules/workers/nested-sandbox.nix
+# deleted in #1514 step 5; its comment changes with the script's own deletion, since editing it moves every host
+scripts/shadowed-user-units.sh scripts/post-deploy-check.sh
