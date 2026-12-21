@@ -113,16 +113,25 @@ check("a limit scrolled out of the tail does not count", (panes["w4:p2"].reason,
 check("an unknown harness is other", panes["w5:p1"].harness, "other")
 
 listed = list(panes.values())
-first = hm.since(listed, {"w4:p2": {"seq": 1, "since": 0}}, 1000)
+unread = [hm.Pane(**{**vars(p), "reason": ""}) if p.pane == "w1:p1" else p for p in listed]
+turned = hm.since(listed, hm.since(unread, {}, 0), 7200)
+check("an idle pane whose tail turns usage-limit under the same seq is blocked from first sight, not from its idle clock",
+      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude"} 0'
+      in hm.render(True, listed, turned, 7200).splitlines(), True)
+flap = hm.since(listed, hm.since(unread, turned, 7500), 7800)
+check("a run whose pane read fails does not restart the blocked clock",
+      'herdr_pane_blocked_seconds{pane="w1:p1",name="dev1",harness="claude"} 600'
+      in hm.render(True, listed, flap, 7800).splitlines(), True)
+first = hm.since(listed, {"w4:p2": {"seq": 1, "idle": 0}}, 1000)
 check("a blocked, idle or done pane starts its clock at first sight; a working one leaves the state",
       sorted(first), ["w1:p1", "w1:p2", "w2:p1", "w2:p2", "w3:p1", "w3:p2", "w4:p2", "w5:p1"])
-check("an idle pane that keeps its seq keeps its clock", first["w4:p2"], {"seq": 1, "since": 0})
-check("a done pane is clocked", first["w5:p1"], {"seq": 1, "since": 1000})
-check("first sight is now", first["w2:p1"], {"seq": 11, "since": 1000})
+check("an idle pane that keeps its seq keeps its clock", first["w4:p2"], {"seq": 1, "idle": 0})
+check("a done pane is clocked", first["w5:p1"], {"seq": 1, "idle": 1000})
+check("first sight is now", first["w2:p1"], {"seq": 11, "blocked": 1000})
 moved = [hm.Pane(**{**vars(p), "seq": p.seq + 1}) if p.pane == "w2:p2" else p for p in listed]
 second = hm.since(moved, first, 1600)
-check("the same seq keeps its clock", second["w2:p1"]["since"], 1000)
-check("a new seq restarts the clock", second["w2:p2"], {"seq": 5, "since": 1600})
+check("the same seq keeps its clock", second["w2:p1"]["blocked"], 1000)
+check("a new seq restarts the clock", second["w2:p2"], {"seq": 5, "blocked": 1600})
 
 text = hm.render(True, listed, second, 1600)
 for line in [
@@ -172,8 +181,9 @@ else:
     down = Path(tmp) / "down"
     down.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(1)\n")
     down.chmod(0o755)
+    kept = state.read_text()
     subprocess.run([*run[:-1], down], check=True)
-    check("server down: up 0, no panes, state cleared",
+    check("server down: up 0, no panes, and every clock kept for the next good read",
           ("herdr_server_up 0" in out.read_text(), "herdr_panes{" in out.read_text(), state.read_text()),
-          (True, False, "{}"))
+          (True, False, kept))
     check("no temp file left behind", sorted(os.listdir(tmp)), ["down", "herdr", "herdr.prom", "state.json"])

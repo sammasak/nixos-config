@@ -97,3 +97,29 @@ tests:
       - alertname: HerdrPaneIdle
         eval_time: 50m
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{node="msi-ms7758",file="/var/lib/herdr-metrics/herdr.prom",job="node-exporter"}'
+        values: '0x30'
+      - series: 'node_textfile_mtime_seconds{node="acer-swift",file="/var/lib/herdr-metrics/herdr.prom",job="node-exporter"}'
+        values: '0+60x30'
+      - series: 'node_textfile_mtime_seconds{node="lenovo-21CB001PMX",file="/var/lib/adguard/adguard.prom",job="node-exporter"}'
+        values: '0x30'
+    alert_rule_test:
+      - alertname: HerdrMetricsStale
+        eval_time: 14m
+        exp_alerts: []
+      - alertname: HerdrMetricsStale
+        eval_time: 16m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: homelab
+              node: msi-ms7758
+              file: /var/lib/herdr-metrics/herdr.prom
+              job: node-exporter
+            exp_annotations:
+              summary: "Herdr pane states on msi-ms7758 are stale"
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrmetricsstale"
+              query: 'time() - node_textfile_mtime_seconds{job="node-exporter",node="msi-ms7758",file=~".*/herdr[.]prom"}'
+              description: "herdr-metrics has not rewritten its file on msi-ms7758 for 16m 0s, so HerdrPaneBlocked and HerdrPaneIdle read frozen clocks there. Check systemctl --user list-timers herdr-metrics as the owner on that host."
