@@ -22,6 +22,7 @@
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/deploy-units.nix
     ../../modules/homelab/nixpkgs-weekly-lane.nix
+    ../../modules/homelab/worker-lifecycle.nix
     ../../modules/homelab/alert-finding.nix
     ./switch-safety-check.nix
   ];
@@ -159,6 +160,7 @@
       };
     };
     nixpkgsWeeklyLane.enable = true;
+    workerLifecycle.enable = true;
     journalCollector.enable = true;
     shuntMetrics.enable = true;
     alertFindings.enable = true;
