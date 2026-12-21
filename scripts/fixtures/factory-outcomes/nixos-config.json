@@ -53,7 +53,38 @@
               ]
             },
             "isDraft": false,
-            "headRefOid": "0000000000000000000000000000000000000000"
+            "headRefOid": "0000000000000000000000000000000000000000",
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "0000000000000000000000000000000000000000"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "1111111111111111111111111111111111111111"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "2222222222222222222222222222222222222222"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "3333333333333333333333333333333333333333"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "4444444444444444444444444444444444444444"
+                  }
+                }
+              ]
+            },
+            "state": "MERGED",
+            "closedAt": "2026-12-20T12:00:00Z"
           },
           {
             "number": 102,
@@ -76,7 +107,23 @@
               ]
             },
             "isDraft": false,
-            "headRefOid": "0000000000000000000000000000000000000000"
+            "headRefOid": "0000000000000000000000000000000000000000",
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "0000000000000000000000000000000000000000"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "5555555555555555555555555555555555555555"
+                  }
+                }
+              ]
+            },
+            "state": "MERGED",
+            "closedAt": "2026-12-21T09:00:00Z"
           },
           {
             "number": 103,
@@ -106,25 +153,28 @@
               ]
             },
             "isDraft": false,
-            "headRefOid": "0000000000000000000000000000000000000000"
-          },
-          {
-            "number": 50,
-            "body": "Harness: codex\n",
-            "createdAt": "2026-11-01T08:00:00Z",
-            "updatedAt": "2026-11-02T08:00:00Z",
-            "mergedAt": "2026-11-02T08:00:00Z",
-            "mergeCommit": {
-              "oid": "@C1@"
+            "headRefOid": "0000000000000000000000000000000000000000",
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "0000000000000000000000000000000000000000"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "6666666666666666666666666666666666666666"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "7777777777777777777777777777777777777777"
+                  }
+                }
+              ]
             },
-            "closingIssuesReferences": {
-              "nodes": []
-            },
-            "comments": {
-              "nodes": []
-            },
-            "isDraft": false,
-            "headRefOid": "0000000000000000000000000000000000000000"
+            "state": "OPEN",
+            "closedAt": null
           },
           {
             "number": 105,
@@ -149,7 +199,23 @@
                   "createdAt": "2026-12-21T10:30:00Z"
                 }
               ]
-            }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "abcdef1222222222222222222222222222222222"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  }
+                }
+              ]
+            },
+            "state": "OPEN",
+            "closedAt": null
           },
           {
             "number": 106,
@@ -174,7 +240,18 @@
                   "createdAt": "2026-12-21T10:20:00Z"
                 }
               ]
-            }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "abcdef1222222222222222222222222222222222"
+                  }
+                }
+              ]
+            },
+            "state": "OPEN",
+            "closedAt": null
           },
           {
             "number": 107,
@@ -195,7 +272,18 @@
                   "createdAt": "2026-12-21T10:00:00Z"
                 }
               ]
-            }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "abcdef1222222222222222222222222222222222"
+                  }
+                }
+              ]
+            },
+            "state": "OPEN",
+            "closedAt": null
           },
           {
             "number": 108,
@@ -216,7 +304,23 @@
                   "createdAt": "2026-12-21T10:00:00Z"
                 }
               ]
-            }
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "abcdef1222222222222222222222222222222222"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "cccccccccccccccccccccccccccccccccccccccc"
+                  }
+                }
+              ]
+            },
+            "state": "OPEN",
+            "closedAt": null
           },
           {
             "number": 104,
@@ -239,9 +343,61 @@
                   "createdAt": "2026-12-20T19:00:00Z"
                 }
               ]
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "abcdef1222222222222222222222222222222222"
+                  }
+                },
+                {
+                  "commit": {
+                    "oid": "dddddddddddddddddddddddddddddddddddddddd"
+                  }
+                }
+              ]
+            },
+            "state": "MERGED",
+            "closedAt": "2026-12-20T20:00:00Z"
+          },
+          {
+            "number": 111,
+            "body": "Harness: codex\n",
+            "isDraft": false,
+            "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "state": "CLOSED",
+            "createdAt": "2026-12-21T08:00:00Z",
+            "updatedAt": "2026-12-21T10:00:00Z",
+            "closedAt": "2026-12-21T10:00:00Z",
+            "mergedAt": null,
+            "mergeCommit": null,
+            "closingIssuesReferences": {
+              "nodes": []
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                  }
+                }
+              ]
+            },
+            "comments": {
+              "nodes": [
+                {
+                  "body": "Grade: 4/10 (head eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee)",
+                  "createdAt": "2026-12-21T09:00:00Z"
+                }
+              ]
             }
           }
-        ]
+        ],
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "c1"
+        }
       }
     }
   }

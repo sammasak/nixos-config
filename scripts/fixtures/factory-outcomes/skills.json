@@ -29,9 +29,24 @@
               ]
             },
             "isDraft": false,
-            "headRefOid": "9999999999999999999999999999999999999999"
+            "headRefOid": "9999999999999999999999999999999999999999",
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "oid": "9999999999999999999999999999999999999999"
+                  }
+                }
+              ]
+            },
+            "state": "MERGED",
+            "closedAt": "2026-12-21T07:00:00Z"
           }
-        ]
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        }
       }
     }
   }
