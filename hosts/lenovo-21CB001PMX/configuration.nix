@@ -158,7 +158,16 @@
         };
       };
     };
-    nixpkgsWeeklyLane.enable = true;
+    nixpkgsWeeklyLane = {
+      enable = true;
+      inputs = [
+        "herman"
+        "llm-gateway"
+        "factum"
+        "nix-audit"
+        "paddock"
+      ];
+    };
     journalCollector.enable = true;
     shuntMetrics.enable = true;
     alertFindings.enable = true;

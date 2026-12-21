@@ -7,6 +7,14 @@ let
   script = builtins.readFile ../modules/programs/cli/flake-update/default.nix;
   discard = builtins.unsafeDiscardStringContext;
   expect = name: ok: lib.assertMsg ok "nixpkgs-weekly-lane: ${name}";
+  inputs = [
+    "herman"
+    "llm-gateway"
+    "factum"
+    "nix-audit"
+    "paddock"
+  ];
+  app = i: lenovo.systemd.services."input-bump-lane-${i}";
 in
 {
   perSystem =
@@ -55,6 +63,40 @@ in
                   "acer-swift"
                 ]
             );
+          assert expect
+            "each app input pinned in flake.nix has its lane: --input <input>, nixpkgs' lane's limits and conditions, Tue..Fri 11:00, one at a time in list order after the nixpkgs lane"
+            (
+              lenovo.homelab.nixpkgsWeeklyLane.inputs == inputs
+              && lib.all (
+                i:
+                lib.any (l: builtins.match " *${i}\\.url = \"git\\+[^\"]*[?&]rev=[0-9a-f]{40}\";" l != null) (
+                  lib.splitString "\n" (builtins.readFile ../flake.nix)
+                )
+              ) inputs
+              && lib.all (
+                i:
+                let
+                  u = (app i).serviceConfig;
+                in
+                lib.hasSuffix " --input ${i}" u.ExecStart
+                && lib.removeSuffix " --input ${i}" u.ExecStart == unit.ExecStart
+                && u.ExecCondition == unit.ExecCondition
+                && u.MemoryMax == unit.MemoryMax
+                && u.User == unit.User
+                && lenovo.systemd.timers."input-bump-lane-${i}".timerConfig.OnCalendar == "Tue..Fri 11:00"
+              ) inputs
+              &&
+                lib.imap0 (
+                  n: i:
+                  (app i).after
+                  == [ "nixpkgs-weekly-lane.service" ] ++ map (j: "input-bump-lane-${j}.service") (lib.take n inputs)
+                ) inputs == map (_: true) inputs
+            );
+          assert expect "the update script moves an app input's rev pin and pushes pool/<input>-<rev12>" (
+            lib.hasInfix "branch=\"pool/$input-''\${rev:0:12}\"" script
+            && lib.hasInfix ''sed -i "s/$old/$rev/g" "$tree/flake.nix"'' script
+            && lib.hasInfix ''nix flake lock --flake "$tree"'' script
+          );
           pkgs.runCommand "nixpkgs-weekly-lane" { nativeBuildInputs = [ pkgs.python3 ]; } ''
             cp ${../scripts/gate_probe.py} gate_probe.py
             PYTHONPATH=$PWD python3 ${../scripts/test-nixpkgs-weekly-lane.py} ${

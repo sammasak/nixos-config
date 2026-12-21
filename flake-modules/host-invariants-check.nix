@@ -114,7 +114,9 @@ let
             "deploy-black-pi-reboot"
           ]
         )
-        ++ lib.optional (c.homelab.nixpkgsWeeklyLane.enable or false) "nixpkgs-weekly-lane"
+        ++ lib.optionals (c.homelab.nixpkgsWeeklyLane.enable or false) (
+          [ "nixpkgs-weekly-lane" ] ++ map (i: "input-bump-lane-${i}") c.homelab.nixpkgsWeeklyLane.inputs
+        )
         ++ lib.optionals (c.homelab.acme.enable or false) (
           map (cert: "acme-order-renew-${cert}") (lib.attrNames c.security.acme.certs)
         )

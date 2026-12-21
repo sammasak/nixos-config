@@ -2,7 +2,10 @@
 """The weekly nixpkgs lane on the deployer (#1195 slice 3): one run from lock to PR, no hand step.
 
 nixpkgs-weekly-lane --repo-dir DIR --repo OWNER/NAME --update CMD --builder TARGET --puller TARGET --cache URL
-                    --targets JSON
+                    --targets JSON [--input NAME]
+--input NAME (default nixpkgs) other than nixpkgs is an app repo pinned by `rev=` in origin/main's flake.nix (#1688):
+step 2 then reads the pin's ref (HEAD without one) by `git ls-remote`; the pinned rev ends the run with exit 0, a new
+one runs `CMD NAME REV`, which pushes pool/NAME-<rev12> with the pin moved, and steps 3 to 5 follow unchanged.
 1. `gh auth status`, before anything is pushed: no login, no run.
 2. CMD (nixos-config-flake-update, #1645) pushes pool/nixpkgs-<ISO week> with the nixpkgs node moved; its sha is the
    branch head by `git ls-remote`. No branch (the lock is current): exit 0, nothing else runs.
@@ -131,9 +134,9 @@ def mib(n: int | None) -> str:
     return f"{n / 2**20:.0f}" if isinstance(n, int) else "?"
 
 
-def body(sha: str, lock: str, steps: list[str], rows: list[dict[str, Any]], failure: str | None) -> str:
+def body(sha: str, what: str, steps: list[str], rows: list[dict[str, Any]], failure: str | None) -> str:
     review = [failure] if failure else routine(rows)
-    lines = [f"Weekly nixpkgs bump, {lock}, branch head `{sha}`, opened by nixpkgs-weekly-lane (#1195).", "",
+    lines = [f"{what}, branch head `{sha}`, opened by nixpkgs-weekly-lane (#1195).", "",
              f"**Class: {'Review' if review else 'Routine'}**" + (": " + "; ".join(review) if review else ""), "",
              *[f"- {s}" for s in steps], "- eval warnings: not recorded", ""]
     if rows:
@@ -156,6 +159,15 @@ def body(sha: str, lock: str, steps: list[str], rows: list[dict[str, Any]], fail
     return "\n".join(lines) + "\n"
 
 
+def pin(repo_dir: str, input_name: str) -> tuple[str, str, str] | None:
+    text = sh("git", "-C", repo_dir, "show", "origin/main:flake.nix").stdout
+    m = re.search(rf'^\s*{re.escape(input_name)}\.url\s*=\s*"git\+([^"?]+)\?([^"]*)";', text, re.MULTILINE)
+    query = dict(kv.split("=", 1) for kv in m.group(2).split("&") if "=" in kv) if m else {}
+    if not m or not re.fullmatch(r"[0-9a-f]{40}", query.get("rev", "")):
+        return None
+    return m.group(1), f"refs/heads/{query['ref']}" if "ref" in query else "HEAD", query["rev"]
+
+
 def lock_date(repo_dir: str, rev: str) -> str:
     out = sh("git", "-C", repo_dir, "show", f"{rev}:flake.lock", check=False)
     try:
@@ -170,22 +182,46 @@ def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="nixpkgs-weekly-lane")
     for arg in ("--repo-dir", "--repo", "--update", "--builder", "--puller", "--cache", "--targets"):
         p.add_argument(arg, required=True)
+    p.add_argument("--input", default="nixpkgs")
     a = p.parse_args(argv)
     targets: dict[str, str] = json.loads(a.targets)
     auth = sh("gh", "auth", "status", "--hostname", "github.com", check=False)
     if auth.returncode != 0:
         say(f"gh is not signed in for this user: {auth.stderr.strip()[-300:]}; nothing pushed")
         return 1
-    week = datetime.date.today().isocalendar()
-    branch = f"pool/nixpkgs-{week.year}-W{week.week:02d}"
-    sh(a.update)
+    if a.input == "nixpkgs":
+        week = datetime.date.today().isocalendar()
+        branch = f"pool/nixpkgs-{week.year}-W{week.week:02d}"
+        sh(a.update)
+    else:
+        sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main")
+        pinned = pin(a.repo_dir, a.input)
+        if pinned is None:
+            say(f"{a.input} is not pinned by rev in origin/main's flake.nix: nothing to bump")
+            return 1
+        url, upstream_ref, old = pinned
+        seen = sh("git", "-C", a.repo_dir, "ls-remote", url, upstream_ref).stdout.split()
+        if not seen:
+            say(f"{url} has no {upstream_ref}: nothing to bump")
+            return 1
+        new = seen[0]
+        if new == old:
+            say(f"{a.input} is current at {old[:12]} ({upstream_ref}), nothing to build")
+            return 0
+        branch = f"pool/{a.input}-{new[:12]}"
+        sh(a.update, a.input, new)
     head = sh("git", "-C", a.repo_dir, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split()
     if not head:
-        say(f"no {branch}: the nixpkgs lock is current, nothing to build")
+        say(f"no {branch}: the {a.input} lock is current, nothing to build")
         return 0
     sha = head[0]
     sh("git", "-C", a.repo_dir, "fetch", "-q", "origin", "main", f"refs/heads/{branch}")
-    lock = f"nixpkgs {lock_date(a.repo_dir, 'origin/main')} -> {lock_date(a.repo_dir, sha)}"
+    if a.input == "nixpkgs":
+        lock = f"nixpkgs {lock_date(a.repo_dir, 'origin/main')} -> {lock_date(a.repo_dir, sha)}"
+        title, what = f"flake: weekly {lock}", f"Weekly nixpkgs bump, {lock}"
+    else:
+        lock = f"{a.input} {old[:8]} -> {new[:8]}"
+        title, what = f"flake: {lock}", f"Pin bump, {lock} ({upstream_ref})"
     steps: list[str] = []
     failure: str | None = None
     rows: list[dict[str, Any]] = []
@@ -231,13 +267,13 @@ def main(argv: list[str]) -> int:
     if failure is None:
         steps.append("checks: not run on the builder; this PR's push checks and the scheduled gate on main run them")
         rows = [host_row(h, a.builder, targets.get(h["host"]), a.cache) for h in manifest["hosts"]]
-    text = body(sha, lock, steps, rows, failure)
+    text = body(sha, what, steps, rows, failure)
     exists = sh("gh", "pr", "view", branch, "--repo", a.repo, "--json", "number", check=False).returncode == 0
     if exists:
         sh("gh", "pr", "edit", branch, "--repo", a.repo, "--body", text)
     else:
         sh("gh", "pr", "create", "--repo", a.repo, "--base", "main", "--head", branch,
-           "--title", f"flake: weekly {lock}", "--body", text)
+           "--title", title, "--body", text)
     say(f"{'updated' if exists else 'opened'} the PR for {branch} at {sha[:12]}" + (f": {failure}" if failure else ""))
     return 1 if failure else 0
 
