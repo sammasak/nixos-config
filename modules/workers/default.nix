@@ -129,7 +129,14 @@ let
       }
       handle @adminRepo {
         respond 403
-      }${filterRoute i}
+      }
+      ${lib.optionalString i.egress.github.gitOnly ''
+        @rest path_regexp (?i)^/repos/
+        handle @rest {
+          respond 403
+        }
+      ''}
+      ${filterRoute i}
       @git {
         path_regexp ^/${repos}(\.git)?/(info/refs|git-upload-pack|git-receive-pack)$
         method GET POST
@@ -348,6 +355,7 @@ let
   instanceModule = {
     options = {
       egress.github = {
+        gitOnly = lib.mkEnableOption "Git transport only, denying GitHub REST access for this guest";
         repos = mkOption {
           type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
           default = [ ];

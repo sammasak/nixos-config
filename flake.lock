@@ -93,11 +93,11 @@
     "devenv-platform": {
       "flake": false,
       "locked": {
-        "lastModified": 1797420717,
-        "narHash": "sha256-csJGJYbkkh9mOe/mmeoPEdfReTO77o/3/1/PVvxZ7Cg=",
+        "lastModified": 1797879298,
+        "narHash": "sha256-smDn4QgBhG9su2dRPvTGrK22mdHCHiqYw1ngcUdT0u4=",
         "ref": "refs/heads/main",
-        "rev": "dffcff7e955158b444a0082fb3e990106c3436a4",
-        "revCount": 352,
+        "rev": "8a41894c5d17c9b26ccd314ce664b57c13c34600",
+        "revCount": 354,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/devenv-platform"
       },
