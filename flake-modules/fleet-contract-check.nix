@@ -287,9 +287,29 @@ let
     c:
     let
       dev = c.services.devEnvironments;
-      rule = c.security.polkit.extraConfig;
+      user = c.sam.profile.username;
+      slots = map (n: "dev${toString n}") (lib.range 1 c.sam.workers.slots);
+      shells = lib.sort lib.lessThan (lib.attrNames (lib.filterAttrs (_: i: i.shell) dev.instances));
+      rule = ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.machine1.shell" && subject.user == "${user}"
+              && ${builtins.toJSON shells}.indexOf(action.lookup("machine")) >= 0
+              && action.lookup("user") == "${user}") {
+            return polkit.Result.YES;
+          }
+        });
+      '';
+      parts = lib.splitString "polkit.addRule(" c.security.polkit.extraConfig;
+      blocks = map (b: lib.trim "polkit.addRule(${b}") (lib.tail parts);
+      rulesWrong =
+        lib.trim (lib.head parts) != ""
+        || lib.filter (lib.hasInfix "machine1") blocks != [ (lib.trim rule) ]
+        || !lib.all (b: lib.hasInfix "machine1" b || lib.hasInfix "action.id" b) blocks;
     in
-    lib.concatMap (
+    lib.optional (
+      slots != [ ] && rulesWrong
+    ) "the polkit rules are not exactly the shell rule for ${builtins.toJSON shells}"
+    ++ lib.concatMap (
       s:
       let
         i = dev.instances.${s} or null;
@@ -297,11 +317,9 @@ let
       if i == null then
         [ "${s} is not an instance" ]
       else
-        lib.optional (
-          !(lib.hasInfix "org.freedesktop.machine1.shell" rule && lib.hasInfix ''"${s}"'' rule)
-        ) "${s} has no machinectl shell rule"
+        lib.optional (!i.shell) "${s} has no machinectl shell rule"
         ++ lib.optional (!dev.egress.github.for i) "${s} has no GitHub egress"
-    ) (map (n: "dev${toString n}") (lib.range 1 c.sam.workers.slots));
+    ) slots;
 
   perHost =
     h:
@@ -380,7 +398,7 @@ let
   caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
   seeds = {
     polkit-rule-admits-more = {
-      what = "msi's shell rule widened to every machine, and a second rule admitting every machine beside it";
+      what = "msi's shell rule widened to every machine, a second machine1 rule beside it, and a rule admitting any action";
       found =
         lib.all
           (
@@ -408,15 +426,23 @@ let
                 });
               '';
             }
+            {
+              security.polkit.extraConfig = lib.mkAfter ''
+                polkit.addRule(function(action, subject) { return polkit.Result.YES; });
+              '';
+            }
           ];
     };
     slot-without-shell-or-github = {
-      what = "an msi slot with no polkit shell rule, and one with no GitHub repositories";
+      what = "msi with no polkit rule, a slot outside the shell rule, and one with no GitHub repositories";
       found =
         slotsWrong (extend "msi-ms7758" [ { security.polkit.extraConfig = lib.mkForce ""; } ]) == [
-          "dev1 has no machinectl shell rule"
-          "dev2 has no machinectl shell rule"
+          "the polkit rules are not exactly the shell rule for [\"dev1\",\"dev2\"]"
         ]
+        &&
+          slotsWrong (
+            extend "msi-ms7758" [ { services.devEnvironments.instances.dev1.shell = lib.mkForce false; } ]
+          ) == [ "dev1 has no machinectl shell rule" ]
         &&
           slotsWrong (
             extend "msi-ms7758" [
