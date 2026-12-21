@@ -1,0 +1,23 @@
+groups:
+  - name: factory.alerts
+    rules:
+      - alert: FactoryPrReadyToMerge
+        expr: time() - factory_pr_ready_timestamp_seconds{job="node-exporter"} > 15 * 60
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $labels.repo }}#{{ $labels.pr }} is ready to merge"
+          description: "{{ $labels.repo }}#{{ $labels.pr }} has had a 9/10 or better verdict on its head for {{ $value | humanizeDuration }} and is not merged. Merge it on its green narrow check (rule 2), or answer why not on the PR."
+          query: 'time() - factory_pr_ready_timestamp_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryprreadytomerge"
+      - alert: FactoryMergedNotLive
+        expr: time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter"} > 2 * 3600
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "{{ $labels.repo }}#{{ $labels.pr }} merged with no Live marker"
+          description: "{{ $labels.repo }}#{{ $labels.pr }} was merged {{ $value | humanizeDuration }} ago and carries no Live: marker. Deploy it if it is not deployed, run its live acceptance (verify-service) and post Live: PASS|FAIL (<sha>) <host> <command> on the PR."
+          query: 'time() - factory_pr_awaiting_live_timestamp_seconds{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorymergednotlive"

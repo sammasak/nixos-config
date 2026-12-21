@@ -54,6 +54,8 @@ in
         (lib.concatStringsSep "," repos)
         "--deploy-repo"
         "nixos-config"
+        "--live-since"
+        "2026-12-21T16:06:46Z"
       ];
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";

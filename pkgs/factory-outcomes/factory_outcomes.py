@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""The dark factory's outcomes (nixos-config#1687, metric contract stages 4 to 8) as one node-exporter textfile.
+"""The dark factory's outcomes (nixos-config#1687, metric contract stages 5 to 8) as one node-exporter textfile.
 
-Per pull request updated in the window, for each repository: opened, merged, its closing issue's open time, the first
-`Grade: N/10 (head <sha>)` verdict, the rounds to reach 9 and whether it did, the newest `Live: PASS|FAIL (<sha>)
-<host>` marker, and for the deploy repository the time each host's deploy record first contained its merge commit (`git
-merge-base --is-ancestor` in a cached clone). Labels: repo, task (closing issue or none), pr, harness and model (whole
-`Harness:` and `Model:` lines of the PR body, else unknown), and host where one applies. A repository whose query fails
-leaves its series out and is marked failed; a sha the clone does not have is unknown, never a no.
+Per pull request updated in the window, for each repository: merged, its closing issue's open time, the first `Grade:
+N/10 (head <sha>)` verdict, the rounds to reach 9 and whether it did, the newest verdict on an open PR's head while it
+is 9 or more (ready to merge), the newest `Live: PASS|FAIL (<sha>) <host>` marker, the merge time of a PR merged since
+--live-since with no marker (awaiting live), and for the deploy repository the time each host's deploy record first
+contained its merge commit (`git merge-base --is-ancestor` in a cached clone). Labels: repo, task (closing issue or
+none), pr, harness and model (whole `Harness:` and `Model:` lines of the PR body, else unknown), and host where one
+applies. A repository whose query fails leaves its series out and is marked failed; a sha the clone does not have is
+unknown, never a no.
 
 Usage: factory-outcomes --out FILE --state DIR --deploy-dir DIR --clone DIR --owner OWNER --repos a,b
-       --deploy-repo REPO [--remote URL] [--days N] [--now ISO8601]"""
+       --deploy-repo REPO --live-since ISO8601 [--remote URL] [--days N] [--now ISO8601]"""
 
 from __future__ import annotations
 
@@ -35,7 +37,7 @@ QUERY = """query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 50, states: [OPEN, MERGED], orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        number body createdAt updatedAt mergedAt
+        number body createdAt updatedAt mergedAt headRefOid isDraft
         mergeCommit { oid }
         closingIssuesReferences(first: 1) { nodes { number createdAt } }
         comments(last: 100) { nodes { body createdAt } }
@@ -44,13 +46,14 @@ QUERY = """query($owner: String!, $name: String!) {
   }
 }"""
 METRICS = {
-    "factory_pr_opened_timestamp_seconds": "Unix time the pull request was opened.",
     "factory_pr_merged_timestamp_seconds": "Unix time the pull request was merged.",
     "factory_task_opened_timestamp_seconds": "Unix time the pull request's closing issue (the task) was opened.",
     "factory_review_first_grade": "The first Grade: N/10 (head <sha>) verdict on the pull request.",
     "factory_review_rounds": "Verdicts up to the first grade of 9 or more, or all while none reached 9.",
     "factory_review_reached": "1 when a verdict reached 9 or more, else 0.",
     "factory_pr_live_timestamp_seconds": "Unix time of the newest Live: marker on the PR, by host and result.",
+    "factory_pr_ready_timestamp_seconds": "Time of the newest verdict on an open PR's head, while it is 9 or more.",
+    "factory_pr_awaiting_live_timestamp_seconds": "Merge time of a PR merged since --live-since with no Live: marker.",
     "factory_pr_deployed_timestamp_seconds": "Record time of the first deploy of the host seen containing the merge.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_deploy_unknown": "1 when the host's deploy record names a commit the clone lacks, else 0.",
@@ -202,21 +205,33 @@ def write_atomic(path: pathlib.Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def ready(pr: dict[str, Any], verdicts: list[Grade]) -> float | None:
+    """The time of the newest verdict on an open, non-draft PR's head (a short sha matches), when it is 9 or more."""
+    head = (pr.get("headRefOid") or "").lower()
+    on_head = [g for g in verdicts if head and head.startswith(g.head)]
+    if pr.get("mergedAt") or pr.get("isDraft") or not on_head or on_head[-1].grade < 9:
+        return None
+    return epoch(on_head[-1].at)
+
+
 def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, float]] | None,
-         clone: pathlib.Path, seen: dict[str, float]) -> None:
+         clone: pathlib.Path, seen: dict[str, float], live_since: float) -> None:
     harness, model = labels(pr.get("body"))
     issues = (pr.get("closingIssuesReferences") or {}).get("nodes") or []
     lab = {"repo": repo, "task": str(issues[0]["number"]) if issues else "none", "pr": str(pr["number"]),
            "harness": harness, "model": model}
-    out.add("factory_pr_opened_timestamp_seconds", epoch(pr["createdAt"]), **lab)
     if issues:
         out.add("factory_task_opened_timestamp_seconds", epoch(issues[0]["createdAt"]), **lab)
     comments = (pr.get("comments") or {}).get("nodes") or []
-    r = review(grades(comments))
+    verdicts = grades(comments)
+    r = review(verdicts)
     if r:
         out.add("factory_review_first_grade", r.first, **lab)
         out.add("factory_review_rounds", r.rounds, **lab)
         out.add("factory_review_reached", 1 if r.reached else 0, **lab)
+    at = ready(pr, verdicts)
+    if at is not None:
+        out.add("factory_pr_ready_timestamp_seconds", at, **lab)
     marker = live(comments)
     if marker:
         out.add("factory_pr_live_timestamp_seconds", epoch(marker.at), **lab, host=marker.host, result=marker.result)
@@ -224,6 +239,8 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
     if not pr.get("mergedAt") or not merge:
         return
     out.add("factory_pr_merged_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
+    if marker is None and epoch(pr["mergedAt"]) >= live_since:
+        out.add("factory_pr_awaiting_live_timestamp_seconds", epoch(pr["mergedAt"]), **lab)
     for host, (sha, at) in (deploys or {}).items():
         key = f"{repo}#{pr['number']}@{host}"
         if key not in seen and contained(clone, merge.lower(), sha):
@@ -234,7 +251,7 @@ def emit(out: Out, repo: str, pr: dict[str, Any], deploys: dict[str, tuple[str, 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser()
-    for opt in ("--out", "--state", "--deploy-dir", "--clone", "--owner", "--repos", "--deploy-repo"):
+    for opt in ("--out", "--state", "--deploy-dir", "--clone", "--owner", "--repos", "--deploy-repo", "--live-since"):
         p.add_argument(opt, required=True)
     p.add_argument("--remote")
     p.add_argument("--days", type=int, default=14)
@@ -258,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out.add("factory_outcomes_source_failed", 0, source=repo)
         for pr in nodes:
-            emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, seen)
+            emit(out, repo, pr, deploys if repo == a.deploy_repo else None, clone, seen, epoch(a.live_since))
     out.add("factory_outcomes_last_run_timestamp_seconds", now.timestamp())
     try:
         write_atomic(state_file, json.dumps(seen, sort_keys=True))
