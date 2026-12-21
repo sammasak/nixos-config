@@ -1,10 +1,9 @@
-"""pkgs/worker-lifecycle: the decision table (every combination of pane state, time in it, PR, clean tree, power
-window, freeze and due deploy maps to one action, by the rows below and the never-kill invariants); commands()' exact
-argv per action; the power window from fleet.nix's wake and off; the pane state from Herdr's status and tail; and
-tick() in-process against fake herdr, ssh, gh, git and systemctl whose every call is logged: a host outside its window
-gets no call at all, the window is read again before an action, a dry run makes only allowlisted reads, an --apply run
-makes exactly commands()' argv, a pane retires only when its guest repo is clean and a merged PR's headRefOid is its
-HEAD, a pane whose state moved since the read or that has no seq gets nothing, and a skipped host keeps its records.
+"""pkgs/worker-lifecycle, observe and freeze/thaw only (#1693 scope cut): the decision table per pane and the never-kill
+invariants; a guest-level action only when every pane of the guest agrees; command()'s exact argv; the power window;
+the pane state from Herdr's status and tail; the typed Record parse; and tick() in-process against fake herdr and ssh
+whose every call is logged and held to an exact-argv allowlist: the window is read before every remote call, reads
+included, a working sibling pane blocks a freeze, the act re-reads every pane, a seq change restarts a pane's clock,
+the exporter's earlier start counts only at the same seq, and task.json is observed against the skills#257 contract.
 Run: python3 scripts/test-worker-lifecycle.py WORKER_LIFECYCLE_PY"""
 
 import datetime
@@ -14,6 +13,7 @@ import itertools
 import json
 import os
 import pathlib
+import shlex
 import sys
 import tempfile
 
@@ -24,105 +24,77 @@ spec = importlib.util.spec_from_loader("worker_lifecycle", loader)
 wl = importlib.util.module_from_spec(spec)
 sys.modules["worker_lifecycle"] = wl
 loader.exec_module(wl)
-P, W, R, A = wl.Pane, wl.Power, wl.PR, wl.Action
+P, W, A = wl.Pane, wl.Power, wl.Action
 H = 3600
 
 
-def slot(pane, seconds=0, pr=R.UNKNOWN, clean=False, power=W.OPEN, frozen=False, deploy_due=False):
-    return wl.Slot(pane=pane, seconds=seconds, pr=pr, clean=clean, power=power, frozen=frozen,
-                   deploy_due=deploy_due)
+def slot(pane, seconds=0, power=W.OPEN, frozen=False):
+    return wl.Slot(pane=pane, seconds=seconds, power=power, frozen=frozen)
 
 
 ROWS = [
     ("a closed window is never touched", slot(P.USAGE_LIMIT, power=W.CLOSED), A.NONE),
-    ("a closed window is never touched, even when retirable",
-     slot(P.DONE, 3 * H, R.MERGED, True, W.CLOSED), A.NONE),
-    ("an unknown pane is never acted on", slot(P.UNKNOWN, 9 * H, R.MERGED, True, deploy_due=True), A.NONE),
+    ("a closed window never thaws either", slot(P.USAGE_LIMIT, 9 * H, W.CLOSED, True), A.NONE),
+    ("an unknown pane is never acted on", slot(P.UNKNOWN, 9 * H, frozen=True), A.NONE),
     ("a working pane is left alone", slot(P.WORKING, 9 * H), A.NONE),
-    ("a done pane, merged at its head and clean, retires at 2 h", slot(P.DONE, 2 * H, R.MERGED, True), A.CLOSE_PANE),
-    ("a done pane, merged and clean, waits under 2 h", slot(P.DONE, 2 * H - 1, R.MERGED, True), A.NONE),
-    ("a done pane with a dirty tree never retires", slot(P.DONE, 9 * H, R.MERGED, False), A.NONE),
-    ("a done pane not merged at its head stays", slot(P.DONE, 9 * H, R.OPEN, True), A.NONE),
-    ("a done pane with an unknown PR stays", slot(P.DONE, 9 * H, R.UNKNOWN, True), A.NONE),
-    ("a frozen guest's done pane is not closed", slot(P.DONE, 9 * H, R.MERGED, True, frozen=True), A.NONE),
-    ("a retirable pane retires before a due deploy", slot(P.DONE, 2 * H, R.MERGED, True, deploy_due=True),
-     A.CLOSE_PANE),
     ("a usage limit freezes the guest", slot(P.USAGE_LIMIT, 0), A.FREEZE_GUEST),
     ("a frozen usage limit waits for the reset", slot(P.USAGE_LIMIT, 5 * H - 1, frozen=True), A.NONE),
     ("a frozen usage limit thaws at the reset", slot(P.USAGE_LIMIT, 5 * H, frozen=True), A.THAW_GUEST),
     ("a thawed usage limit gets no keys and no second freeze", slot(P.USAGE_LIMIT, 5 * H), A.NONE),
     ("a prompt waits for a human", slot(P.PROMPT, 9 * H), A.NONE),
     ("an idle pane is left alone", slot(P.IDLE, 9 * H), A.NONE),
+    ("a done pane is left alone", slot(P.DONE, 9 * H), A.NONE),
     ("an operator freeze is never thawed", slot(P.IDLE, 9 * H, frozen=True), A.NONE),
     ("an operator freeze of a prompt is never thawed", slot(P.PROMPT, 9 * H, frozen=True), A.NONE),
-    ("a due deploy snapshots and stops an idle guest", slot(P.IDLE, deploy_due=True), A.SNAPSHOT_THEN_STOP),
-    ("a due deploy snapshots and stops a usage limit", slot(P.USAGE_LIMIT, deploy_due=True), A.SNAPSHOT_THEN_STOP),
-    ("a due deploy snapshots and stops a frozen guest", slot(P.USAGE_LIMIT, frozen=True, deploy_due=True),
-     A.SNAPSHOT_THEN_STOP),
-    ("a due deploy snapshots and stops a prompt", slot(P.PROMPT, deploy_due=True), A.SNAPSHOT_THEN_STOP),
-    ("a due deploy never stops a working pane", slot(P.WORKING, deploy_due=True), A.NONE),
-    ("a closing window snapshots and stops a done pane", slot(P.DONE, power=W.CLOSING), A.SNAPSHOT_THEN_STOP),
-    ("a closing window never stops a working pane", slot(P.WORKING, power=W.CLOSING), A.NONE),
-    ("a frozen working pane is not stopped either", slot(P.WORKING, frozen=True, deploy_due=True), A.NONE),
 ]
 for what, s, want in ROWS:
     got = wl.decide(s)
     check(got == want, f"{what}: {want.value} (got {got.value})")
 
-SECONDS = sorted({0, 1, 2 * H - 1, 2 * H, 5 * H - 1, 5 * H, 9 * H})
-everything = [wl.Slot(pane=p, seconds=t, pr=r, clean=c, power=w, frozen=f, deploy_due=d)
-              for p, t, r, c, w, f, d in itertools.product(P, SECONDS, R, *[(False, True)], W, *[(False, True)] * 2)]
+SECONDS = sorted({0, 1, 5 * H - 1, 5 * H, 9 * H})
+everything = [wl.Slot(pane=p, seconds=t, power=w, frozen=f)
+              for p, t, w, f in itertools.product(P, SECONDS, W, (False, True))]
 decided = [(s, wl.decide(s)) for s in everything]
-check(len(decided) == len(P) * len(SECONDS) * len(R) * len(W) * 8 and all(isinstance(a, A) for _, a in decided),
-      f"every one of the {len(decided)} combinations maps to an action")
 check(all(a == A.NONE for s, a in decided if s.power == W.CLOSED), "a closed power window is never acted on")
-check(all(a == A.NONE for s, a in decided if s.pane == P.UNKNOWN), "an unknown pane is never acted on")
-check(all(a == A.NONE for s, a in decided if s.pane == P.WORKING),
-      "a working pane is never closed, frozen or stopped: nothing is killed")
-check(all(s.pane == P.DONE and s.pr == R.MERGED and s.clean and not s.frozen and s.seconds >= wl.RETIRE_AFTER
-          for s, a in decided if a == A.CLOSE_PANE), "a pane closes only done, merged at its head, clean, unfrozen, 2 h on")
+check(all(a == A.NONE for s, a in decided if s.pane in (P.UNKNOWN, P.WORKING)),
+      "a working or unknown pane is never frozen or thawed: nothing is killed")
 check(all(not s.frozen and s.pane == P.USAGE_LIMIT and s.seconds < wl.RESET_AFTER
           for s, a in decided if a == A.FREEZE_GUEST), "only a running guest at a fresh usage limit is frozen")
 check(all(s.frozen and s.pane == P.USAGE_LIMIT and s.seconds >= wl.RESET_AFTER for s, a in decided
           if a == A.THAW_GUEST), "only a guest the policy froze is thawed, and only after the reset")
-check(all((s.deploy_due or s.power == W.CLOSING) for s, a in decided if a == A.SNAPSHOT_THEN_STOP),
-      "a guest is stopped only for a due deploy or a closing window")
-check({a.value for a in A} == {"none", "close-pane", "freeze-guest", "thaw-guest", "snapshot-then-stop"},
-      "the actions are none, close-pane, freeze-guest, thaw-guest and snapshot-then-stop: no keys are ever sent")
-check({a for _, a in decided} == set(A), "every action is reachable")
+check({a.value for a in A} == {"none", "freeze-guest", "thaw-guest"},
+      "the actions are none, freeze-guest and thaw-guest: no stop, no close, no keys")
 
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes", "deploy@msi-ms7758"]
-msi_host = wl.Host(name="msi-ms7758", target="msi-ms7758", window=None)
-SNAP = ("[ \"$(systemctl show -P Type worker-snapshot@dev1.service)\" = oneshot ] && sudo -n systemctl start "
-        "worker-snapshot@dev1.service && sudo -n systemctl stop container@dev1.service")
-ARGV = {
-    A.NONE: None,
-    A.FREEZE_GUEST: [*SSH, "sudo -n systemctl freeze container@dev1.service"],
-    A.THAW_GUEST: [*SSH, "sudo -n systemctl thaw container@dev1.service"],
-    A.SNAPSHOT_THEN_STOP: [*SSH, SNAP],
-    A.CLOSE_PANE: ["herdr", "--machine", "msi-ms7758", "pane", "close", "w1:p1"],
-}
-for action, want in ARGV.items():
-    got = wl.command(action, msi_host, "dev1", "w1:p1")
-    check(got == want, f"{action.value} runs exactly {want} (got {got})")
+GUEST_ROWS = [
+    ("one pane at a usage limit freezes its guest", [A.FREEZE_GUEST], A.FREEZE_GUEST),
+    ("two panes at a usage limit freeze the guest once", [A.FREEZE_GUEST, A.FREEZE_GUEST], A.FREEZE_GUEST),
+    ("a sibling pane that is working (none) blocks the freeze", [A.FREEZE_GUEST, A.NONE], A.NONE),
+    ("panes that disagree get nothing", [A.FREEZE_GUEST, A.THAW_GUEST], A.NONE),
+    ("a guest with no pane gets nothing", [], A.NONE),
+]
+for what, actions, want in GUEST_ROWS:
+    got = wl.guest_action(actions)
+    check(got == want, f"{what}: {want.value} (got {got.value})")
+
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"]
+check(wl.command(A.FREEZE_GUEST, wl.Host(name="msi-ms7758", target="msi-ms7758", window=None), "dev1")
+      == [*SSH, "deploy@msi-ms7758", "sudo -n systemctl freeze container@dev1.service"], "freeze runs exactly one argv")
+check(wl.command(A.THAW_GUEST, wl.Host(name="msi-ms7758", target="msi-ms7758", window=None), "dev1")
+      == [*SSH, "deploy@msi-ms7758", "sudo -n systemctl thaw container@dev1.service"], "thaw runs exactly one argv")
+check(wl.command(A.NONE, wl.Host(name="msi-ms7758", target="msi-ms7758", window=None), "dev1") is None,
+      "no action runs nothing")
 
 weekday = datetime.datetime(2026, 12, 21, 12, 0)
 saturday = datetime.datetime(2026, 12, 26, 12, 0)
-msi = wl.Window(days=frozenset(range(5)), wake=8 * 60 + 30, off=21 * 60, powers_off=True)
-kept_on = wl.Window(days=frozenset(range(5)), wake=8 * 60 + 30, off=21 * 60, powers_off=False)
+msi = wl.Window(days=frozenset(range(5)), wake=8 * 60 + 30, off=21 * 60)
 check(wl.power_at(None, saturday.replace(hour=3)) == W.OPEN, "a host without a window is always open")
 check(wl.power_at(msi, weekday) == W.OPEN, "inside the window on a weekday: open")
 check(wl.power_at(msi, weekday.replace(hour=8, minute=29)) == W.CLOSED, "before the wake: closed")
 check(wl.power_at(msi, weekday.replace(hour=8, minute=30)) == W.OPEN, "at the wake: open")
-check(wl.power_at(msi, weekday.replace(hour=20, minute=40)) == W.CLOSING, "20 min before the off: closing")
-check(wl.power_at(msi, weekday.replace(hour=20, minute=39)) == W.OPEN, "21 min before the off: open")
+check(wl.power_at(msi, weekday.replace(hour=20, minute=59)) == W.OPEN, "a minute before the off: open")
 check(wl.power_at(msi, weekday.replace(hour=21)) == W.CLOSED, "at the off: closed")
 check(wl.power_at(msi, saturday) == W.CLOSED, "a weekend day is outside a Mon-Fri window")
-check(wl.power_at(kept_on, weekday.replace(hour=20, minute=50)) == W.OPEN,
-      "a host the owner keeps on is never closing: it does not power off")
-check(wl.power_at(kept_on, weekday.replace(hour=22)) == W.CLOSED,
-      "a host the owner keeps on is still not contacted outside its window")
-check(wl.Window.parse({"wake": "Mon-Fri 08:30", "off": "*-*-* 21:00", "powersOff": True}) == msi,
+check(wl.Window.parse({"wake": "Mon-Fri 08:30", "off": "*-*-* 21:00"}) == msi,
       "fleet.nix's wake and off specs parse; the wake's days are the window's days")
 
 LIMIT = "Claude usage limit reached. Your limit will reset at 5pm (Europe/Stockholm).\n\n> "
@@ -135,11 +107,30 @@ check(wl.pane_state("idle", "> ") == P.IDLE, "idle is idle")
 check(wl.pane_state("mystery", "") == P.UNKNOWN, "a status Herdr never documented is unknown")
 check(wl.pane_state("done", "\n".join([LIMIT] + ["x"] * 20)) == P.DONE, "only the last 15 lines are read")
 
+R = wl.Record
+check(wl.parse_records('{"a": {"seq": 1, "since": 5}, "b": {"seq": 2, "since": "x"}, "c": {"seq": true, "since": 1},'
+                       ' "d": [], "e": {"seq": 3}}') == {"a": R(seq=1, since=5)},
+      "parse_records keeps only well-typed records and drops the rest")
+check(wl.parse_records("not json") == {} and wl.parse_records(None) == {} and wl.parse_records("[1]") == {},
+      "parse_records of no file, bad JSON or a non-object is empty")
+
+TASK = {"schema": 1, "id": "x-task", "repo": "sammasak/nixos-config", "issue": 1688, "branch": "pool/x-task",
+        "base": "c" * 40, "pr": None, "check": "worker-lifecycle", "harness": "claude",
+        "session": "0b6a7c3e-1f2d-4e5a-9b8c-7d6e5f4a3b2c", "host": "acer-swift", "slot": "dev1", "state": "working",
+        "paused_reason": None}
+check(wl.Task.parse(TASK) == wl.Task(id="x-task", state="working"), "a skills#257 task.json parses")
+for what, bad in [("an unknown state", TASK | {"state": "running"}), ("a branch other than pool/<id>",
+                  TASK | {"branch": "pool/other"}), ("a bad id", TASK | {"id": "X Y", "branch": "pool/X Y"}),
+                  ("a missing field", {k: v for k, v in TASK.items() if k != "paused_reason"}),
+                  ("an extra field", TASK | {"base_sha": "c" * 40}), ("schema 2", TASK | {"schema": 2})]:
+    check(wl.Task.parse(bad) is None, f"{what} is not a task")
+
+TASKS = "for f in ~/work/*/task.json; do tr -d '\\n' < \"$f\"; echo; done"
 FAKE = r'''import json, os, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 w = json.load(open(os.environ["WORLD"]))
 with open(os.environ["LOG"], "a") as f:
-    f.write(json.dumps([name, args]) + "\n")
+    f.write(json.dumps([name, *args]) + "\n")
 if name == "herdr":
     machine, sub = args[1], args[2:]
     agents = w["agents"].get(machine, [])
@@ -151,51 +142,48 @@ if name == "herdr":
     elif sub[:2] == ["pane", "read"]:
         print(w["tail"])
     else:
-        sys.exit(w.get("rc", 0))
+        sys.exit(97)
 elif name == "ssh":
     target, cmd = args[-2].split("@")[1], args[-1]
-    if cmd.startswith("systemctl show -p Id"):
+    if cmd.startswith("systemctl show -p Id -p LoadState -p FreezerState "):
         for slot, frozen in w["slots"].get(target, {}).items():
             print(f"Id=container@{slot}.service\nLoadState=loaded\nFreezerState={'frozen' if frozen else 'running'}\n")
-    elif cmd.startswith("cat /var/lib/herdr-metrics/"):
+    elif cmd == "cat /var/lib/herdr-metrics/state.json":
         print(json.dumps(w.get("exporter", {})))
-    elif cmd.startswith("sudo -n systemd-run ") and "task.json" in cmd:
+    elif "task.json" in cmd:
         print("\n".join(json.dumps(t) for t in w.get("tasks", [])))
-    elif cmd.startswith("sudo -n systemd-run ") and "rev-parse" in cmd:
-        print(w.get("git", ""), end="")
     else:
         sys.exit(w.get("rc", 0))
-elif name == "gh":
-    print(json.dumps(w.get("merged", [])))
-elif name == "git":
-    print("a" * 40 + "\trefs/heads/main")
-elif name == "systemctl":
-    print(w.get("next", {}).get(args[-1], ""))
+else:
+    sys.exit(98)
 '''
-READS = {("herdr", "agent", "list"), ("herdr", "agent", "get"), ("herdr", "pane", "read")}
 
 
-def read_only(call):
-    name, args = call
-    if name == "herdr":
-        return (name, *args[2:4]) in READS
-    if name == "ssh":
-        cmd = args[-1]
-        return (cmd.startswith(("systemctl show -p Id ", "cat /var/lib/herdr-metrics/state.json"))
-                or (cmd.startswith("sudo -n systemd-run ") and "systemctl" not in cmd))
-    if name == "gh":
-        return args[:2] == ["pr", "list"]
-    if name == "git":
-        return args[:1] == ["ls-remote"]
-    return name == "systemctl" and args[:1] == ["show"]
+def reads(host, guests, panes):
+    """Every read a tick may make of host: the exact argv, no prefix."""
+    target = f"deploy@{host}"
+    out = [["herdr", "--machine", host, "agent", "list"],
+           [*SSH, target, "systemctl show -p Id -p LoadState -p FreezerState "
+            + " ".join(f"container@{g}.service" for g in sorted(guests))],
+           [*SSH, target, "cat /var/lib/herdr-metrics/state.json"]]
+    for g in guests:
+        out.append([*SSH, target, f"sudo -n systemd-run -q --wait --pipe -M {g} --uid=lukas "
+                    f"--setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/bash -c {shlex.quote(TASKS)}"])
+    for p in panes:
+        out += [["herdr", "--machine", host, "agent", "get", p],
+                ["herdr", "--machine", host, "pane", "read", p, "--source", "recent-unwrapped", "--lines", "40"]]
+    return out
 
 
-HEAD = "b" * 40
-TASK = {"id": "x-task", "repo": "sammasak/nixos-config", "issue": 1688, "branch": "pool/x-task",
-        "base_sha": "c" * 40, "harness": "claude", "session_id": "s-1", "state": "running"}
+def actions(host, guest):
+    return [[*SSH, f"deploy@{host}", f"sudo -n systemctl {verb} container@{guest}.service"] for verb in ("freeze", "thaw")]
+
+
 ACER = {"name": "acer-swift", "target": "acer-swift", "window": None}
-MSI = {"name": "msi-ms7758", "target": "msi-ms7758",
-       "window": {"wake": "Mon-Fri 08:30", "off": "Mon-Fri 21:00", "powersOff": True}}
+MSI = {"name": "msi-ms7758", "target": "msi-ms7758", "window": {"wake": "Mon-Fri 08:30", "off": "Mon-Fri 21:00"}}
+ALLOWED = (reads("acer-swift", ["dev1"], ["w1:p1", "w2:p1"]) + reads("msi-ms7758", ["dev1"], ["w9:p1"])
+           + actions("acer-swift", "dev1") + actions("msi-ms7758", "dev1"))
+MUTATING = actions("acer-swift", "dev1") + actions("msi-ms7758", "dev1")
 NOON = weekday.timestamp()
 
 
@@ -204,105 +192,128 @@ def agent(pane, status, seq, name="dev1"):
 
 
 def tick(world, hosts=(ACER,), apply=False, clock=None, state=None):
+    """One tick against the fakes; clock(calls so far) gives now. Returns rc, calls, log text and the kept state."""
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
         (t / "bin").mkdir()
-        for name in ("herdr", "ssh", "gh", "git", "systemctl"):
+        for name in ("herdr", "ssh", "gh", "git", "systemctl", "sudo", "systemd-run"):
             exe = t / "bin" / name
             exe.write_text(f"#!{sys.executable}\n{FAKE}")
             exe.chmod(0o755)
         (t / "world.json").write_text(json.dumps(world))
         if state is not None:
             (t / "state.json").write_text(json.dumps(state))
+        log_file = t / "log"
         saved = dict(os.environ)
-        os.environ.update(PATH=f"{t / 'bin'}:{saved['PATH']}", WORLD=str(t / "world.json"), LOG=str(t / "log"))
-        times = iter(clock or [])
-        last = [NOON]
+        os.environ.update(PATH=f"{t / 'bin'}:{saved['PATH']}", WORLD=str(t / "world.json"), LOG=str(log_file))
 
         def now():
-            last[0] = next(times, last[0])
-            return last[0]
+            made = len(log_file.read_text().splitlines()) if log_file.exists() else 0
+            return clock(made) if clock else NOON
         out = []
         try:
-            cfg = wl.Config(hosts=[wl.Host.parse(h) for h in hosts], state=t / "state.json", deploy_state=t / "deploy",
-                            repo="git@github.com:sammasak/nixos-config.git", owner="sammasak", apply=apply)
+            cfg = wl.Config(hosts=[wl.Host.parse(h) for h in hosts], state=t / "state.json", apply=apply)
             rc = wl.tick(cfg, now, out.append)
         finally:
             os.environ.clear()
             os.environ.update(saved)
-        log = (t / "log").read_text().splitlines() if (t / "log").exists() else []
+        calls = [json.loads(line) for line in log_file.read_text().splitlines()] if log_file.exists() else []
         kept = json.loads((t / "state.json").read_text()) if (t / "state.json").exists() else {}
-        return rc, [json.loads(line) for line in log], "\n".join(out), kept
+        return rc, calls, "\n".join(out), kept
 
 
-limit = {"agents": {"acer-swift": [agent("w1:p1", "idle", 7), agent("w2:p1", "working", 3) | {"name": None}],
+def outside(calls, allowed=ALLOWED):
+    return [c for c in calls if c not in allowed]
+
+
+limit = {"agents": {"acer-swift": [agent("w1:p1", "idle", 7), agent("w5:p1", "working", 3) | {"name": None}],
                     "msi-ms7758": [agent("w9:p1", "idle", 4)]},
-         "slots": {"acer-swift": {"dev1": False}, "msi-ms7758": {"dev1": False}}, "tail": LIMIT}
+         "slots": {"acer-swift": {"dev1": False}, "msi-ms7758": {"dev1": False}}, "tail": LIMIT, "tasks": [TASK]}
 
-rc, calls, out, kept = tick(limit, hosts=(ACER, MSI), clock=[saturday.timestamp()])
-contact = [c for c in calls if c[0] in ("herdr", "ssh", "gh") and "msi-ms7758" in " ".join(c[1])]
-check(contact == [], f"a host outside its power window gets no herdr, ssh or gh call ({contact})")
-check(any(c[0] == "herdr" and "acer-swift" in c[1] for c in calls), "a host without a window is still read")
+rc, calls, out, kept = tick(limit, hosts=(ACER, MSI), clock=lambda _: saturday.timestamp())
+contact = [c for c in calls if "msi-ms7758" in " ".join(c)]
+check(contact == [], f"a host outside its power window gets no call at all ({contact})")
+check(["herdr", "--machine", "acer-swift", "agent", "list"] in calls, "a host without a window is still read")
 
-rc, calls, out, kept = tick(limit, hosts=(ACER, MSI), clock=[NOON, NOON, NOON, NOON, NOON, NOON, NOON, NOON])
-check(rc == 0 and "dry run: would freeze-guest acer-swift dev1 (pane w1:p1, usage_limit" in out,
+rc, calls, out, kept = tick(limit, hosts=(ACER, MSI))
+check(rc == 0 and "dry run: would freeze-guest acer-swift dev1 (panes w1:p1 usage_limit" in out,
       f"the dry run logs the freeze it would take ({out[-300:]})")
-check(all(read_only(c) for c in calls), f"the dry run makes only allowlisted reads ({[c for c in calls if not read_only(c)]})")
-check(not any(c[0] == "herdr" and "w2:p1" in c[1] for c in calls),
-      "a host pane without a slot name is not read: it is not a guest")
-check(kept.get("acer-swift/w1:p1", {}).get("seq") == 7, "the pane's state clock is kept by its seq")
+check(outside(calls, ALLOWED) == [] and not any(c in MUTATING for c in calls),
+      f"the dry run makes only the exact allowlisted reads ({outside(calls)})")
+check(not any("w5:p1" in c for c in calls), "a host pane without a slot name is not read: it is not a guest")
+check("task x-task working" in out, f"the slot's skills#257 task.json is observed ({out[-300:]})")
+check(kept.get("acer-swift/w1:p1") == {"seq": 7, "since": int(NOON)}, f"the pane's clock is kept by its seq ({kept})")
+
+open_calls = len(tick(limit, hosts=(MSI,), apply=True)[1])
+crossed = []
+for n in range(open_calls):
+    calls = tick(limit, hosts=(MSI,), apply=True,
+                 clock=lambda made, n=n: NOON if made < n else datetime.datetime(2026, 12, 21, 21, 1).timestamp())[1]
+    if len(calls) > n:
+        crossed.append((n, calls[n]))
+check(open_calls >= 5 and crossed == [],
+      f"the window is read before every remote call, reads included: none after 21:00 ({crossed})")
 
 rc, calls, out, kept = tick(limit, apply=True)
-done = [c for c in calls if not read_only(c)]
-freeze = wl.command(A.FREEZE_GUEST, wl.Host.parse(ACER), "dev1", "w1:p1")
-check(done == [[freeze[0], freeze[1:]]], f"--apply runs exactly command()'s freeze and nothing else ({done})")
+check(outside(calls) == [] and [c for c in calls if c in MUTATING] == [actions("acer-swift", "dev1")[0]],
+      f"--apply runs exactly the freeze and only allowlisted reads ({outside(calls)}, {calls})")
 check(rc == 0 and "took freeze-guest acer-swift dev1" in out, f"--apply reports the action it took ({out[-200:]})")
 
 rc, calls, out, kept = tick(limit | {"rc": 1}, apply=True)
 check(rc == 1 and "FAILED (exit 1) freeze-guest" in out, "a failed action fails the tick and says so")
 
-closing = datetime.datetime(2026, 12, 21, 20, 30).timestamp()
-rc, calls, out, kept = tick(limit | {"agents": {"msi-ms7758": limit["agents"]["msi-ms7758"]}}, hosts=(MSI,),
-                            apply=True, clock=[closing] * 3 + [datetime.datetime(2026, 12, 21, 21, 1).timestamp()])
-check([c for c in calls if not read_only(c)] == [] and "no longer in its power window" in out,
-      f"the window is read again before an action: none after the off ({out[-200:]})")
+two = limit | {"agents": {"acer-swift": [agent("w1:p1", "idle", 7), agent("w2:p1", "working", 2)]}}
+rc, calls, out, kept = tick(two, apply=True)
+check([c for c in calls if c in MUTATING] == [] and outside(calls) == [],
+      f"a guest with a working pane is never frozen, though its other pane is at a usage limit ({out[-300:]})")
+check(set(kept) == {"acer-swift/w1:p1", "acer-swift/w2:p1"}, f"one record per pane, not per guest name ({kept})")
+
+both = limit | {"agents": {"acer-swift": [agent("w1:p1", "idle", 7), agent("w2:p1", "blocked", 2)]}}
+rc, calls, out, kept = tick(both, apply=True)
+check([c for c in calls if c in MUTATING] == [actions("acer-swift", "dev1")[0]],
+      f"a guest whose every pane is at the limit is frozen once ({[c for c in calls if c in MUTATING]})")
+
+rc, calls, out, kept = tick(both | {"get": {"w2:p1": agent("w2:p1", "working", 3)}}, apply=True)
+check([c for c in calls if c in MUTATING] == [] and "moved since" in out,
+      f"the act re-reads every pane of the guest: a sibling that moved stops the freeze ({out[-200:]})")
 
 rc, calls, out, kept = tick(limit | {"get": {"w1:p1": agent("w1:p1", "working", 8)}}, apply=True)
-check([c for c in calls if not read_only(c)] == [] and "moved since" in out,
+check([c for c in calls if c in MUTATING] == [] and "moved since" in out,
       f"a pane whose status or seq moved since the read gets no action ({out[-200:]})")
 
 rc, calls, out, kept = tick(limit | {"agents": {"acer-swift": [agent("w1:p1", "idle", None)]}}, apply=True)
-check([c for c in calls if not read_only(c)] == [], "a pane without a state_change_seq has no clock: no freeze")
+check([c for c in calls if c in MUTATING] == [], "a pane without a state_change_seq has no clock: no freeze")
 
 old = {"msi-ms7758/w9:p1": {"seq": 4, "since": 1}}
-rc, calls, out, kept = tick(limit, hosts=(ACER, MSI), clock=[saturday.timestamp()], state=old)
+rc, calls, out, kept = tick(limit, hosts=(ACER, MSI), clock=lambda _: saturday.timestamp(), state=old)
 check(kept.get("msi-ms7758/w9:p1") == old["msi-ms7758/w9:p1"], "a host skipped this tick keeps its records")
 
-since = {"acer-swift/w1:p1": {"seq": 7, "since": int(NOON) - 3 * H}}
-retire = {"agents": {"acer-swift": [agent("w1:p1", "done", 7)]}, "slots": {"acer-swift": {"dev1": False}},
-          "tail": "all done\n> ", "tasks": [TASK], "git": f"{HEAD}\n", "merged": [{"headRefOid": HEAD}]}
-close = [wl.command(A.CLOSE_PANE, wl.Host.parse(ACER), "dev1", "w1:p1")]
+frozen = limit | {"slots": {"acer-swift": {"dev1": True}}}
+rc, calls, out, kept = tick(frozen, apply=True, state={"acer-swift/w1:p1": {"seq": 7, "since": int(NOON) - 5 * H}})
+check([c for c in calls if c in MUTATING] == [actions("acer-swift", "dev1")[1]],
+      f"a guest frozen at a usage limit is thawed 5 h after the limit began ({out[-200:]})")
+rc, calls, out, kept = tick(frozen, apply=True, state={"acer-swift/w1:p1": {"seq": 6, "since": int(NOON) - 5 * H}})
+check([c for c in calls if c in MUTATING] == [] and kept["acer-swift/w1:p1"] == {"seq": 7, "since": int(NOON)},
+      f"a new seq restarts the pane's clock: the old start does not count ({kept})")
 
+rc, calls, out, kept = tick(limit, state={"acer-swift/w1:p1": {"seq": 7, "since": "x"}})
+check(rc == 0 and kept["acer-swift/w1:p1"] == {"seq": 7, "since": int(NOON)},
+      f"a malformed record is dropped, not a crash ({rc}, {kept})")
 
-def mutations(world):
-    return [[c[0], *c[1]] for c in tick(world, apply=True, state=since)[1] if not read_only(c)]
+earlier = int(NOON) - 2 * H
+rc, calls, out, kept = tick(limit | {"exporter": {"w1:p1": {"seq": 7, "since": earlier}}})
+check(kept["acer-swift/w1:p1"] == {"seq": 7, "since": earlier},
+      f"herdr-metrics' earlier start of the same seq is the pane's start ({kept})")
+rc, calls, out, kept = tick(limit | {"exporter": {"w1:p1": {"seq": 6, "since": earlier}}})
+check(kept["acer-swift/w1:p1"] == {"seq": 7, "since": int(NOON)},
+      f"herdr-metrics' start of another seq does not count ({kept})")
+rc, calls, out, kept = tick(limit | {"exporter": {"w1:p1": {"seq": 7, "since": int(NOON) + 60}}},
+                            state={"acer-swift/w1:p1": {"seq": 7, "since": earlier}})
+check(kept["acer-swift/w1:p1"] == {"seq": 7, "since": earlier}, f"the earlier of the two starts is kept ({kept})")
 
-
-check(mutations(retire) == close, f"a done pane merged at its guest HEAD with a clean tree retires ({mutations(retire)})")
-check(mutations(retire | {"git": f"{HEAD}\n M README.md\n"}) == [], "a dirty guest tree never retires")
-check(mutations(retire | {"merged": [{"headRefOid": "d" * 40}]}) == [],
-      "a merged PR whose headRefOid is not the guest HEAD (an unpushed or later head) does not retire")
-check(mutations(retire | {"git": ""}) == [], "an unreadable guest HEAD does not retire")
-check(mutations(retire | {"tasks": [TASK | {"branch": "pool/other"}]}) == [], "a branch that is not pool/<id> does not retire")
-check(mutations(retire | {"tasks": [TASK | {"repo": "someone/else"}]}) == [], "a repo outside the owner does not retire")
-check(mutations(retire | {"tasks": [TASK, TASK | {"id": "y"}]}) == [], "two tasks in one slot do not retire")
-
-due = {"next": {"deploy-acer-swift.timer": f"@{int(NOON) + 600}", "deploy-msi-ms7758.timer": f"@{int(NOON) + 900}"},
-       "agents": {"acer-swift": [agent("w1:p1", "idle", 7)], "msi-ms7758": [agent("w9:p1", "idle", 4)]},
-       "slots": {"acer-swift": {"dev1": False}, "msi-ms7758": {"dev1": False}}, "tail": "> "}
-rc, calls, out, kept = tick(due, hosts=(ACER, MSI), apply=True, clock=[NOON] * 20)
-stops = [c for c in calls if not read_only(c)]
-check(len(stops) == 1 and "deploy@acer-swift" in stops[0][1],
-      f"only the earliest due host's guests are snapshotted and stopped: one host at a time ({stops})")
+for what, tasks in [("a task in a pre-#257 shape", [TASK | {"state": "running"}]), ("two tasks", [TASK, TASK]),
+                    ("no task", [])]:
+    rc, calls, out, kept = tick(limit | {"tasks": tasks})
+    check("task unknown" in out and "task x-task" not in out, f"{what} is observed as unknown ({out[-200:]})")
 
 finish()
