@@ -56,7 +56,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (model, query_source) (increase(claude_code_token_usage_tokens_total{host=~\"$node\"}[$__rate_interval]))",
+          "expr": "sum by (model, query_source) (increase(claude_code_token_usage_tokens_total{host=~\"(?i:$node)\"}[$__rate_interval]))",
           "legendFormat": "{{model}} {{query_source}}",
           "datasource": {
             "type": "prometheus",
@@ -65,7 +65,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -86,7 +88,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (host) (increase(claude_code_session_count_total{host=~\"$node\"}[$__rate_interval]))",
+          "expr": "sum by (host) (increase(claude_code_session_count_total{host=~\"(?i:$node)\"}[$__rate_interval]))",
           "legendFormat": "{{host}}",
           "datasource": {
             "type": "prometheus",
@@ -95,7 +97,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -116,7 +120,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (attributes_agent_type, attributes_model) (count_over_time({job=\"claude-code\", event_name=\"subagent_completed\", host_name=~\"$node\"} | json [$__interval]))",
+          "expr": "sum by (attributes_agent_type, attributes_model) (count_over_time({job=\"claude-code\", event_name=\"subagent_completed\", host_name=~\"(?i:$node)\"} | json [$__interval]))",
           "legendFormat": "{{attributes_agent_type}} {{attributes_model}}",
           "datasource": {
             "type": "loki",
@@ -126,7 +130,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -147,7 +153,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (model, token_type) (increase(codex_turn_token_usage_sum{harness=\"codex\", token_type!=\"total\", host=~\"$node\"}[$__rate_interval]))",
+          "expr": "sum by (model, token_type) (increase(codex_turn_token_usage_sum{harness=\"codex\", token_type!=\"total\", host=~\"(?i:$node)\"}[$__rate_interval]))",
           "legendFormat": "{{model}} {{token_type}}",
           "datasource": {
             "type": "prometheus",
@@ -156,7 +162,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -177,7 +185,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (success) (increase(codex_tool_call_total{host=~\"$node\"}[$__rate_interval]))",
+          "expr": "sum by (success) (increase(codex_tool_call_total{host=~\"(?i:$node)\"}[$__rate_interval]))",
           "legendFormat": "success={{success}}",
           "datasource": {
             "type": "prometheus",
@@ -186,7 +194,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -207,7 +217,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (provenance_via) (count_over_time({job=\"pi-agent\"} | json | event=\"run_start\" [$__interval]))",
+          "expr": "sum by (provenance_via) (count_over_time({job=\"pi-agent\", host=~\"(?i:$node)\"} | json | event=\"run_start\" [$__interval]))",
           "legendFormat": "{{provenance_via}}",
           "datasource": {
             "type": "loki",
@@ -217,7 +227,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -238,7 +250,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (status, model) (count_over_time({job=\"platform\", kind=\"offload\", host=~\"$node\"} | logfmt [$__interval]))",
+          "expr": "sum by (status, model) (count_over_time({job=\"platform\", kind=\"offload\", host=~\"(?i:$node)\"} | logfmt [$__interval]))",
           "legendFormat": "{{status}} {{model}}",
           "datasource": {
             "type": "loki",
@@ -248,7 +260,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -278,7 +292,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -308,7 +324,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -363,7 +381,7 @@
     {
       "id": 13,
       "type": "stat",
-      "title": "Local share of all agent tokens (gateway + Claude + Codex)",
+      "title": "Local share of all agent tokens (gateway + Claude + Codex; Claude and Codex lenovo only)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -393,7 +411,8 @@
           "decimals": 3
         },
         "overrides": []
-      }
+      },
+      "description": "Claude and Codex tokens come from lenovo alone until runtime hosts send telemetry (nixos-config#1687 (b)1), so the denominator is short and this share reads high."
     },
     {
       "id": 14,
@@ -421,7 +440,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -451,7 +472,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -485,7 +508,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({job=\"pi-agent\"} | json | event=\"run_end\" | status=\"passed\" [$__range])) / sum(count_over_time({job=\"pi-agent\"} | json | event=\"run_end\" [$__range]))",
+          "expr": "sum(count_over_time({job=\"pi-agent\", host=~\"(?i:$node)\"} | json | event=\"run_end\" | status=\"passed\" [$__range])) / sum(count_over_time({job=\"pi-agent\", host=~\"(?i:$node)\"} | json | event=\"run_end\" [$__range]))",
           "legendFormat": "passed",
           "datasource": {
             "type": "loki",
@@ -499,9 +522,30 @@
           "unit": "percentunit",
           "min": 0,
           "max": 1,
-          "decimals": 3
+          "decimals": 3,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.6
+              },
+              {
+                "color": "green",
+                "value": 0.8
+              }
+            ]
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none"
       }
     },
     {
@@ -521,7 +565,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({job=\"platform\", kind=\"offload\", host=~\"$node\"} | logfmt | first_pass=\"1\" [$__range])) / sum(count_over_time({job=\"platform\", kind=\"offload\", host=~\"$node\"} | logfmt [$__range]))",
+          "expr": "sum(count_over_time({job=\"platform\", kind=\"offload\", host=~\"(?i:$node)\"} | logfmt | first_pass=\"1\" [$__range])) / sum(count_over_time({job=\"platform\", kind=\"offload\", host=~\"(?i:$node)\"} | logfmt [$__range]))",
           "legendFormat": "first pass",
           "datasource": {
             "type": "loki",
@@ -535,9 +579,30 @@
           "unit": "percentunit",
           "min": 0,
           "max": 1,
-          "decimals": 3
+          "decimals": 3,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.6
+              },
+              {
+                "color": "green",
+                "value": 0.8
+              }
+            ]
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none"
       }
     },
     {
@@ -570,9 +635,30 @@
           "unit": "percentunit",
           "min": 0,
           "max": 1,
-          "decimals": 3
+          "decimals": 3,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.6
+              },
+              {
+                "color": "green",
+                "value": 0.8
+              }
+            ]
+          }
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none"
       }
     },
     {
@@ -601,8 +687,31 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 2
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          }
+        },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none"
       }
     },
     {
@@ -631,8 +740,27 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none"
       }
     },
     {
@@ -652,7 +780,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (kind, result) (count_over_time({job=\"platform\", kind=~\"gate|gate-step\", host=~\"$node\"} | logfmt [$__interval]))",
+          "expr": "sum by (kind, result) (count_over_time({job=\"platform\", kind=~\"gate|gate-step\", host=~\"(?i:$node)\"} | logfmt [$__interval]))",
           "legendFormat": "{{kind}} {{result}}",
           "datasource": {
             "type": "loki",
@@ -662,7 +790,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -683,7 +813,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (node, result) (count_over_time({job=\"platform\", kind=\"deploy\"} | logfmt | node=~\"$node\" [$__interval]))",
+          "expr": "sum by (node, result) (count_over_time({job=\"platform\", kind=\"deploy\"} | logfmt | label_format picked=`{{ if contains (printf \"|%s-\" (ToLower .node)) (printf \"|%s-\" (Replace (ToLower \"${node:pipe}\") \"|\" \"-|\" -1)) }}1{{ end }}` | picked=\"1\" [$__interval]))",
           "legendFormat": "{{node}} {{result}}",
           "datasource": {
             "type": "loki",
@@ -693,7 +823,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     },
@@ -727,7 +859,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (model) (increase(claude_code_cost_usage_USD_total{host=~\"$node\"}[$__rate_interval]))",
+          "expr": "sum by (model) (increase(claude_code_cost_usage_USD_total{host=~\"(?i:$node)\"}[$__rate_interval]))",
           "legendFormat": "{{model}}",
           "datasource": {
             "type": "prometheus",
@@ -759,7 +891,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (step) (max_over_time({job=\"platform\", kind=\"gate-step\", host=~\"$node\"} | logfmt | unwrap seconds | __error__=\"\" [$__interval]))",
+          "expr": "max by (step) (max_over_time({job=\"platform\", kind=\"gate-step\", host=~\"(?i:$node)\"} | logfmt | unwrap seconds | __error__=\"\" [$__interval]))",
           "legendFormat": "{{step}}",
           "datasource": {
             "type": "loki",
@@ -792,7 +924,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (host_name) (count_over_time({job=\"claude-code\", event_name=\"api_error\", host_name=~\"$node\"} | json | attributes_status_code=\"429\" [$__interval]))",
+          "expr": "sum by (host_name) (count_over_time({job=\"claude-code\", event_name=\"api_error\", host_name=~\"(?i:$node)\"} | json | attributes_status_code=\"429\" [$__interval]))",
           "legendFormat": "{{host_name}}",
           "datasource": {
             "type": "loki",
@@ -802,7 +934,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short"
+        },
         "overrides": []
       }
     }
