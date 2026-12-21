@@ -81,6 +81,7 @@ def walk(panels):
 
 def substitute(expr):
     # Grafana's interval variables as a duration, any other variable as a label value
+    expr = re.sub(r"\$\{?__range_s\}?", "300", expr)
     expr = re.sub(r"\$\{?__(rate_interval|interval|range|auto)\}?", "5m", expr)
     return VAR.sub("x", expr)
 
