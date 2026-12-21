@@ -352,6 +352,7 @@ in
       default = null;
       description = "ntfy topic URL that hears of a failed environment or egress proxy, a kernel kill in the instances' slice and a low disk; null, no alerts.";
     };
+    egressPagesOwner = lib.mkEnableOption "publishing to the homelab-owner topic through this host's ntfy egress, which only the coordinator's host (lenovo) may do";
     guestModules = mkOption {
       type = types.listOf types.deferredModule;
       default = [ ];
@@ -492,7 +493,11 @@ in
             ${refuseOddPath}
             @publish {
               method POST PUT
-              path_regexp ^/(${lib.concatStringsSep "|" (import ../homelab/ntfy-topics.nix)})$
+              path_regexp ^/(${
+                lib.concatStringsSep "|" (
+                  lib.filter (t: cfg.egressPagesOwner || t != "homelab-owner") (import ../homelab/ntfy-topics.nix)
+                )
+              })$
             }
             handle @publish {
               reverse_proxy ${config.sam.fleet.ntfy.url} {
