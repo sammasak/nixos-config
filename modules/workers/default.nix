@@ -13,7 +13,10 @@ let
   user = profile.username;
   inherit (dev.paths) home;
   onGithub = i: i.egress.github.repos != [ ];
-  refsHeld = lib.filter onGithub (lib.attrValues dev.instances);
+  signed = cfg.ghHostsFile != null;
+  refsHeld = lib.optionals signed (lib.filter onGithub (lib.attrValues dev.instances));
+  slotNames = map (n: "dev${toString n}") (lib.range 1 cfg.slots);
+  shells = lib.attrNames (lib.filterAttrs (_: i: i.shell) dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
   filterSocket = "/run/exec-pool-push-filter/filter.sock";
   filterMetrics = "/run/exec-pool-push-filter-metrics";
@@ -165,6 +168,30 @@ let
         respond 403
       }
     '';
+  publicSite = _: ''
+    ${oddMatcher}
+    @publicRefs {
+      path_regexp ^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/info/refs$
+      method GET
+      expression `{query} == "service=git-upload-pack"`
+    }
+    @publicPack {
+      path_regexp ^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/git-upload-pack$
+      method POST
+    }
+    handle @odd {
+      respond 403
+    }
+    handle @publicRefs {
+      ${unsigned}
+    }
+    handle @publicPack {
+      ${unsigned}
+    }
+    handle {
+      respond 403
+    }
+  '';
   refuseOddPath = ''
     @odd vars_regexp {http.request.orig_uri} ^[^?]*(%|//|\\|/\.\.?(/|\?|$))
     handle @odd {
@@ -328,6 +355,11 @@ let
           description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter).";
         };
       };
+      shell = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Whether the host user may `machinectl shell` into the instance as that user (polkit), as a Herdr pane does.";
+      };
     };
   };
 in
@@ -342,6 +374,28 @@ in
   };
 
   options.sam.workers = {
+    slots = mkOption {
+      type = types.ints.unsigned;
+      default = 0;
+      description = "How many interactive claude instances dev1..devN the host declares, each with a 2G reserve, egress.github.repos from sam.workers.repos and a shell for the host user.";
+    };
+    repos = mkOption {
+      type = types.listOf types.str;
+      default = map (r: "sammasak/${r}") [
+        "nixos-config"
+        "skills"
+        "alert-bridge"
+        "factum"
+        "nix-audit"
+        "llm-gateway"
+        "rf-proto"
+        "herman"
+        "devenv-platform"
+        "paddock"
+        "pi-harness"
+      ];
+      description = "The fleet's GitHub repositories, OWNER/REPO, a worker fetches from and pushes its pool/<id> branch to.";
+    };
     ghHostsFile = mkOption {
       type = types.nullOr types.externalPath;
       default = null;
@@ -364,6 +418,12 @@ in
     _module.args.hostsTable = lib.mkDefault (import ../../flake-modules/hosts.nix);
     services.devEnvironments = {
       inherit user;
+      instances = lib.genAttrs slotNames (_: {
+        headlessAgents = [ "claude" ];
+        egress.github = { inherit (cfg) repos; };
+        memory.reserved = "2G";
+        shell = true;
+      });
       hostEgress = lib.mkIf config.sam.profile.devTools [ "ntfy" ];
       uid = lib.mkIf (config.users.users.${user}.uid == null) 1000;
       stateDir = "/var/lib/workers";
@@ -509,11 +569,11 @@ in
         };
         github = {
           for = onGithub;
-          site = githubSite;
+          site = if signed then githubSite else publicSite;
           port = 4102;
-          secrets."gh-hosts.yml" = cfg.ghHostsFile;
+          secrets = lib.optionalAttrs signed { "gh-hosts.yml" = cfg.ghHostsFile; };
           missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghHostsFile, which this host does not set.";
-          prepare = [ (lib.getExe githubTokenFromHosts) ];
+          prepare = lib.optional signed (lib.getExe githubTokenFromHosts);
           guest.env = {
             GH_TOKEN = "held-by-the-host";
             GH_CONFIG_DIR = "${home}/.config/gh";
@@ -545,6 +605,16 @@ in
         };
       };
     };
+
+    security.polkit.extraConfig = lib.mkIf (shells != [ ]) ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.machine1.shell" && subject.user == "${user}"
+            && ${builtins.toJSON shells}.indexOf(action.lookup("machine")) >= 0
+            && action.lookup("user") == "${user}") {
+          return polkit.Result.YES;
+        }
+      });
+    '';
 
     services.prometheus.exporters.node.extraFlags = lib.mkIf (refsHeld != [ ]) [
       "--collector.textfile.directory=${filterMetrics}"
@@ -605,7 +675,7 @@ in
           };
         };
       })
-      (lib.mkIf (lib.any onGithub (lib.attrValues dev.instances)) {
+      (lib.mkIf (refsHeld != [ ]) {
         services.dev-env-egress-gh = {
           serviceConfig.Type = "oneshot";
           enableStrictShellChecks = true;

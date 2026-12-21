@@ -283,6 +283,26 @@ let
     lib.optional (rendered != want)
       "black-pi's rendered inside-names job probes ${builtins.toJSON rendered}, but insideNames gives ${builtins.toJSON want}";
 
+  slotsWrong =
+    c:
+    let
+      dev = c.services.devEnvironments;
+      rule = c.security.polkit.extraConfig;
+    in
+    lib.concatMap (
+      s:
+      let
+        i = dev.instances.${s} or null;
+      in
+      if i == null then
+        [ "${s} is not an instance" ]
+      else
+        lib.optional (
+          !(lib.hasInfix "org.freedesktop.machine1.shell" rule && lib.hasInfix ''"${s}"'' rule)
+        ) "${s} has no machinectl shell rule"
+        ++ lib.optional (!dev.egress.github.for i) "${s} has no GitHub egress"
+    ) (map (n: "dev${toString n}") (lib.range 1 c.sam.workers.slots));
+
   perHost =
     h:
     let
@@ -303,6 +323,7 @@ let
         ++ [ c.services.prometheus.exporters.node.enable ];
     in
     assert expect "${h} fails its assertions: ${toString (failing c)}" (failing c == [ ]);
+    assert expect "${h}'s slots: ${lib.concatStringsSep "; " (slotsWrong c)}" (slotsWrong c == [ ]);
     assert expect "${h}'s firewall: ${lib.concatStringsSep "; " wrong}" (wrong == [ ]);
     assert expect "${h} binds off its listeners' ports: ${builtins.toJSON off}" (off == { });
     assert expect "${h}: ${lib.concatStringsSep "; " (insideWrong h c.networking.firewall)}" (
@@ -358,6 +379,20 @@ let
   opens = "firewall opens what sam.fleet does not list";
   caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
   seeds = {
+    slot-without-shell-or-github = {
+      what = "an msi slot with no polkit shell rule, and one with no GitHub repositories";
+      found =
+        slotsWrong (extend "msi-ms7758" [ { security.polkit.extraConfig = lib.mkForce ""; } ]) == [
+          "dev1 has no machinectl shell rule"
+          "dev2 has no machinectl shell rule"
+        ]
+        &&
+          slotsWrong (
+            extend "msi-ms7758" [
+              { services.devEnvironments.instances.dev2.egress.github.repos = lib.mkForce [ ]; }
+            ]
+          ) == [ "dev2 has no GitHub egress" ];
+    };
     open-port = {
       what = "allowedTCPPorts = [ 9999 ] on acer";
       found = caught [
