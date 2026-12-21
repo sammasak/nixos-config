@@ -7,8 +7,8 @@ operator guide, the exit codes and the pilot record format are upstream:
 
 ## Pin
 
-`inputs.nix-audit` is a `flake = false` input pinned to the proposed 0.1.0-rc1 commit
-`38789c530998164335637c6b6982b5ddc9e0fda1` (on nix-audit main; untagged until the owner
+`inputs.nix-audit` is a `flake = false` input pinned to nix-audit main commit
+`873626bcb22115fc5ac2e80f518cc4c01216a132` (after the proposed 0.1.0-rc1 commit; untagged until the owner
 tags it, see sammasak/nix-audit#45). The Nix client fetches it over ssh with your
 key, and `flake.lock` pins rev and narHash, so no ssh runs inside the build sandbox and
 nothing has to be prefetched. A flake input has no `.git`, so the package passes the locked
@@ -21,7 +21,7 @@ user. The example policy ships at `$(dirname $(readlink -f $(command -v nix-audi
 ## Activation checks
 
 ```sh
-command -v nix-audit && nix-audit --version     # nix-audit 0.1.0 (38789c530998, declared by the build)
+command -v nix-audit && nix-audit --version     # nix-audit 0.1.0 (873626bcb221, declared by the build)
 nix flake metadata ~/nixos-config --json | jq -r '.locks.nodes["nix-audit"].locked.rev'   # the same commit
 readlink -f "$(command -v nix-audit)"           # inside this host's Home Manager profile
 command -v grype vulnix && grype db status | grep -E 'Built|Status'
