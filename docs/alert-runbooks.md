@@ -2,7 +2,7 @@
 
 One section per alert in `modules/homelab/monitoring/rules/homelab.yaml`,
 `modules/homelab/monitoring/rules/llm-gateway.yaml`, `modules/homelab/monitoring/rules/flake-check.yaml`,
-`modules/homelab/monitoring/rules/nixpkgs-lock.yaml` and Loki's ruler
+`modules/homelab/monitoring/rules/nixpkgs-lock.yaml`, `modules/homelab/monitoring/rules/herdr.yaml` and Loki's ruler
 rules, `modules/homelab/loki-rules/fake/homelab.yaml`; each alert's `runbook_url` points at its heading here.
 The shipping alerts point at [shipping.md](shipping.md#alerts). The kube-prometheus-stack rules (`modules/homelab/monitoring/rules/upstream/`) keep upstream's runbook,
 `https://runbooks.prometheus-operator.dev/runbooks/<area>/<alert in lower case>`, their `query` is their `expr` and their `description` ends with this fleet's first command;
@@ -376,6 +376,14 @@ Fires: black-pi's Prometheus cannot scrape llm-gateway's admin port on acer (909
 target. Pi and factum have no LLM path.
 First: on acer, `systemctl status llm-gateway` and `journalctl -u llm-gateway --since -15m`. A unit skipped, not
 failed, has no `state.sqlite3` (the header of `modules/homelab/llm-gateway.nix`).
+
+## HerdrPaneBlocked
+
+Fires: a Herdr agent pane on a host has been blocked for over 10 minutes, on a usage limit, a permission prompt or a
+question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-minute user timer on each Herdr host,
+`modules/homelab/herdr-metrics.nix`). `herdr_panes{reason!=""}` on that node gives the reason.
+First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
+key. A usage limit clears at its reset time: send nothing.
 
 ## LLMGatewayFreeFloorLow
 

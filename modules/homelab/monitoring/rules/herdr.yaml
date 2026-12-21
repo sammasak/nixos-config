@@ -1,0 +1,15 @@
+groups:
+  - name: herdr.alerts
+    rules:
+      - alert: HerdrPaneBlocked
+        expr: |
+          max by (node, pane, name, harness) (herdr_pane_blocked_seconds) > 600
+        for: 1m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "A Herdr agent pane has waited over 10 minutes"
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneblocked"
+          query: 'herdr_pane_blocked_seconds{node="{{ $labels.node }}"} or herdr_panes{node="{{ $labels.node }}",reason!=""}'
+          description: "The {{ $labels.harness }} pane {{ $labels.pane }} ({{ $labels.name }}) on {{ $labels.node }} has been blocked for {{ $value | humanizeDuration }} (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read {{ $labels.pane }} --source recent-unwrapped --lines 40 shows the pane before any key is sent."

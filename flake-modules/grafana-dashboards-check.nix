@@ -2,8 +2,8 @@
 # dashboard queries must come from one of these sources, each read from what its host runs (from none is a finding):
 # - node-exporter: the deployed command on node_exporter's own sysfs/procfs fixtures (node.prom); the systemd and
 #   timex collectors' names from their source and flags (systemd.prom); the repo's textfile writers (writers.prom),
-#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py and scripts/shunt-metrics.py
-#   print with --list (shipping.prom, nav.prom, shunt.prom);
+#   the names scripts/shipping-metrics.py, scripts/nav-metrics.py, scripts/shunt-metrics.py and
+#   scripts/herdr-metrics.py print with --list (shipping.prom, nav.prom, shunt.prom, herdr.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
 # - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
 #   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
@@ -626,6 +626,7 @@ in
               python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
               python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
+              python3 -I ${../scripts/herdr-metrics.py} --list > herdr.prom
               # the slot hosts' push filter textfile (pkgs/exec-pool-push-filter)
               ${
                 lib.getExe (pkgs.callPackage ../pkgs/exec-pool-push-filter/package.nix { })
@@ -635,7 +636,7 @@ in
                 ${lib.head (lib.splitString " " acer.systemd.services.authentik.serviceConfig.ExecStart)} > authentik.prom
               checker=${pkgs.python3.withPackages (ps: [ ps.pyyaml ])}/bin/python3
               static=(node-exporter=node.prom node-exporter=systemd.prom node-exporter=writers.prom
-                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=push-filter.prom
+                node-exporter=${adguardCheck}/dns.prom node-exporter=shipping.prom node-exporter=nav.prom node-exporter=shunt.prom node-exporter=herdr.prom node-exporter=push-filter.prom
                 node-exporter=${compactionInfo}
                 llm-gateway=llm-gateway.prom authentik-server=authentik.prom authentik-worker=authentik.prom
                 nvidia-gpu=${self'.checks.gpu-telemetry-exporter} \

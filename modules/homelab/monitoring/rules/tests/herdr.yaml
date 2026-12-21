@@ -1,0 +1,28 @@
+rule_files: [../herdr.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'herdr_pane_blocked_seconds{node="acer-swift",pane="w1:p1",name="dev1",harness="claude",job="node-exporter"}'
+        values: '0+60x20'
+      - series: 'herdr_pane_blocked_seconds{node="lenovo-21CB001PMX",pane="w2:p1",name="dev2",harness="codex",job="node-exporter"}'
+        values: '0+60x8 0+60x8'
+    alert_rule_test:
+      - alertname: HerdrPaneBlocked
+        eval_time: 10m
+        exp_alerts: []
+      - alertname: HerdrPaneBlocked
+        eval_time: 13m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: homelab
+              node: acer-swift
+              pane: "w1:p1"
+              name: dev1
+              harness: claude
+            exp_annotations:
+              summary: "A Herdr agent pane has waited over 10 minutes"
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#herdrpaneblocked"
+              query: 'herdr_pane_blocked_seconds{node="acer-swift"} or herdr_panes{node="acer-swift",reason!=""}'
+              description: "The claude pane w1:p1 (dev1) on acer-swift has been blocked for 13m 0s (over 10 minutes): a usage limit, a permission prompt or a question. herdr_panes on that node gives the reason. On that host, herdr agent read w1:p1 --source recent-unwrapped --lines 40 shows the pane before any key is sent."

@@ -26,6 +26,7 @@ in
     ../../modules/homelab/postgresql.nix
     ../../modules/workers/agents.nix
     ../../modules/homelab/monitoring/node-exporter.nix
+    ../../modules/homelab/herdr-metrics.nix
     ../../modules/homelab/nav-metrics.nix
     ../../modules/homelab/shunt-metrics.nix
     ../../modules/homelab/monitoring/alloy-otlp.nix

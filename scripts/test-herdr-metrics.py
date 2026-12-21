@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("herdr_metrics", HERE / "herdr-metrics.py")
+assert spec and spec.loader
+hm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hm)
+
+CLAUDE_WEEKLY = """\
+> keep going on the review
+
+  ⎿  You've hit your weekly limit · resets Dec 24, 9am (Europe/Stockholm)
+
+  /upgrade to increase your usage limit.
+
+ ╭─────────────────────────────────────────────╮
+ │ What do you want to do?                     │
+ │ ❯ 1. Stop and wait for limit to reset       │
+ │   2. Upgrade your plan                      │
+ ╰─────────────────────────────────────────────╯
+"""
+CODEX_USAGE = """\
+• Ran cargo test -p paddock-engine
+  └ 734 passed
+
+■ You've hit your usage limit. Upgrade to Pro (https://openai.com/chatgpt/pricing), visit \
+https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 4:12 PM.
+
+› Write tests for @filename
+"""
+CLAUDE_PERMISSION = """\
+ Bash command
+
+   nix build .#checks.x86_64-linux.herdr-metrics
+   Build the narrow check
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for nix build commands in this project
+   3. No, and tell Claude what to do differently (esc)
+"""
+CODEX_PERMISSION = """\
+Would you like to run the following command?
+
+  $ git push origin pool/herdr-blocked
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+"""
+CLAUDE_QUESTION = """\
+ ☐ Scope
+
+Which branch should the fix go on?
+
+❯ 1. pool/herdr-blocked
+  2. A new branch off origin/main
+  3. Type something.
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+"""
+OLD_LIMIT_THEN_WORK = "You've hit your weekly limit · resets Dec 24\n" + "\n".join(
+    f"line {i}" for i in range(30)) + "\n> \n"
+
+AGENTS = [
+    {"agent": "claude", "agent_status": "idle", "pane_id": "w1:p1", "name": "dev1", "state_change_seq": 7},
+    {"agent": "codex", "agent_status": "idle", "pane_id": "w1:p2", "state_change_seq": 3},
+    {"agent": "claude", "agent_status": "blocked", "pane_id": "w2:p1", "name": "dev2", "state_change_seq": 11},
+    {"agent": "codex", "agent_status": "blocked", "pane_id": "w2:p2", "name": "rev", "state_change_seq": 4},
+    {"agent": "claude", "agent_status": "blocked", "pane_id": "w3:p1", "name": "q", "state_change_seq": 2},
+    {"agent": "pi", "agent_status": "blocked", "pane_id": "w3:p2", "state_change_seq": 5},
+    {"agent": "codex", "agent_status": "working", "pane_id": "w4:p1", "state_change_seq": 9},
+    {"agent": "claude", "agent_status": "idle", "pane_id": "w4:p2", "state_change_seq": 1},
+    {"agent": "gemini", "agent_status": "done", "pane_id": "w5:p1", "state_change_seq": 1},
+]
+TEXTS = {
+    "w1:p1": CLAUDE_WEEKLY,
+    "w1:p2": CODEX_USAGE,
+    "w2:p1": CLAUDE_PERMISSION,
+    "w2:p2": CODEX_PERMISSION,
+    "w3:p1": CLAUDE_QUESTION,
+    "w3:p2": "pi thinking...\n",
+    "w4:p1": CODEX_USAGE,
+    "w4:p2": OLD_LIMIT_THEN_WORK,
+    "w5:p1": "",
+}
+
+
+def check(name: str, got: object, want: object) -> None:
+    if got != want:
+        print(f"FAIL {name}: got {got!r}, want {want!r}", file=sys.stderr)
+        sys.exit(1)
+    print(f"PASS {name}")
+
+
+panes = {p.pane: p for p in hm.panes_of(AGENTS, TEXTS.__getitem__)}
+check("claude weekly-limit dialog on an idle pane is a blocked usage_limit",
+      (panes["w1:p1"].status, panes["w1:p1"].reason, panes["w1:p1"].blocked), ("idle", "usage_limit", True))
+check("codex usage-limit line on an idle pane is a blocked usage_limit",
+      (panes["w1:p2"].reason, panes["w1:p2"].blocked), ("usage_limit", True))
+check("claude permission prompt", panes["w2:p1"].reason, "permission_prompt")
+check("codex permission prompt", panes["w2:p2"].reason, "permission_prompt")
+check("claude question", panes["w3:p1"].reason, "question")
+check("blocked with an unrecognised tail is other", panes["w3:p2"].reason, "other")
+check("a working pane is never read nor blocked", (panes["w4:p1"].reason, panes["w4:p1"].blocked), ("", False))
+check("a limit scrolled out of the tail does not count", (panes["w4:p2"].reason, panes["w4:p2"].blocked), ("", False))
+check("an unknown harness is other", panes["w5:p1"].harness, "other")
+
+listed = list(panes.values())
+first = hm.since(listed, {"w4:p2": {"seq": 1, "since": 0}}, 1000)
+check("a blocked pane starts its clock at first sight; an unblocked one leaves the state",
+      sorted(first), ["w1:p1", "w1:p2", "w2:p1", "w2:p2", "w3:p1", "w3:p2"])
+check("first sight is now", first["w2:p1"], {"seq": 11, "since": 1000})
+moved = [hm.Pane(**{**vars(p), "seq": p.seq + 1}) if p.pane == "w2:p2" else p for p in listed]
+second = hm.since(moved, first, 1600)
+check("the same seq keeps its clock", second["w2:p1"]["since"], 1000)
+check("a new seq restarts the clock", second["w2:p2"], {"seq": 5, "since": 1600})
+
+text = hm.render(True, listed, second, 1600)
+for line in [
+    "herdr_server_up 1",
+    'herdr_panes{harness="claude",status="idle",reason="usage_limit"} 1',
+    'herdr_panes{harness="codex",status="idle",reason="usage_limit"} 1',
+    'herdr_panes{harness="claude",status="blocked",reason="permission_prompt"} 1',
+    'herdr_panes{harness="codex",status="blocked",reason="permission_prompt"} 1',
+    'herdr_panes{harness="claude",status="blocked",reason="question"} 1',
+    'herdr_panes{harness="pi",status="blocked",reason="other"} 1',
+    'herdr_panes{harness="codex",status="working",reason=""} 1',
+    'herdr_panes{harness="claude",status="idle",reason=""} 1',
+    'herdr_pane_blocked_seconds{pane="w2:p1",name="dev2",harness="claude"} 600',
+    'herdr_pane_blocked_seconds{pane="w2:p2",name="rev",harness="codex"} 0',
+    'herdr_pane_blocked_seconds{pane="w1:p2",name="",harness="codex"} 600',
+]:
+    check(f"textfile has {line}", line in text.splitlines(), True)
+check("no pane text in the textfile", any(w in text for w in ("weekly", "proceed", "cargo", "branch")), False)
+check("--list names every metric", subprocess.run([sys.executable, HERE / "herdr-metrics.py", "--list"],
+      capture_output=True, text=True, check=True).stdout.split(), list(hm.METRICS))
+
+with tempfile.TemporaryDirectory() as tmp:
+    fake = Path(tmp) / "herdr"
+    fake.write_text(f"""#!{sys.executable}
+import json, sys
+agents, texts = json.loads({json.dumps(json.dumps(AGENTS))}), json.loads({json.dumps(json.dumps(TEXTS))})
+if sys.argv[1:3] == ["agent", "list"]:
+    print(json.dumps({{"id": "cli:agent:list", "result": {{"agents": agents, "type": "agent_list"}}}}))
+elif sys.argv[1:3] == ["pane", "read"]:
+    sys.stdout.write(texts[sys.argv[3]])
+else:
+    sys.exit(2)
+""")
+    fake.chmod(0o755)
+    out, state = Path(tmp) / "herdr.prom", Path(tmp) / "state.json"
+    run = [sys.executable, HERE / "herdr-metrics.py", "--out", out, "--state", state, "--herdr", fake]
+    subprocess.run(run, check=True)
+    check("end to end: the dialog pane is in the textfile",
+          'herdr_panes{harness="claude",status="idle",reason="usage_limit"} 1' in out.read_text(), True)
+    check("end to end: the state file holds the six blocked panes", len(json.loads(state.read_text())), 6)
+    down = Path(tmp) / "down"
+    down.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(1)\n")
+    down.chmod(0o755)
+    subprocess.run([*run[:-1], down], check=True)
+    check("server down: up 0, no panes, state cleared",
+          ("herdr_server_up 0" in out.read_text(), "herdr_panes{" in out.read_text(), state.read_text()),
+          (True, False, "{}"))
+    check("no temp file left behind", sorted(os.listdir(tmp)), ["down", "herdr", "herdr.prom", "state.json"])
