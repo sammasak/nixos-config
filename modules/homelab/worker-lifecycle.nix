@@ -19,12 +19,11 @@ let
     else
       {
         inherit (entry.power) wake off;
-        powersOff = entry.alwaysOnUntilOwnerSays == null;
       };
 in
 {
   options.homelab.workerLifecycle = {
-    enable = lib.mkEnableOption "worker-lifecycle.timer on the deployer: every 5 min one action per worker guest pane (close the pane, freeze or thaw the guest, or snapshot then stop it), from its Herdr state, freezer, guest repo, PR, power window and due deploy; hosts outside their power window are not contacted and no keys are sent";
+    enable = lib.mkEnableOption "worker-lifecycle.timer on the deployer: every 5 min reads each worker guest's Herdr panes, freezer and task.json, and freezes a guest whose every pane is at a usage limit, thawing it after the reset; hosts outside their power window are not contacted, and nothing is stopped, closed or sent keys";
     apply = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -47,7 +46,7 @@ in
     assertions = [
       {
         assertion = config.networking.hostName == fleet.deployer;
-        message = "homelab.workerLifecycle reads PRs with the deployer's gh login and acts as deploy: only on ${fleet.deployer}.";
+        message = "homelab.workerLifecycle acts as deploy from the deployer: only on ${fleet.deployer}.";
       }
       {
         assertion = lib.all (l: fleet.hosts ? ${l}) labels;
@@ -63,10 +62,7 @@ in
       }";
       path = [
         pkgs.openssh
-        pkgs.gh
-        pkgs.git
         pkgs.herdr
-        config.systemd.package
       ];
       serviceConfig = {
         Type = "oneshot";
@@ -82,10 +78,6 @@ in
             (builtins.toJSON cfg.hosts)
             "--state"
             "/var/lib/worker-lifecycle/state.json"
-            "--repo"
-            "git@github.com:${config.homelab.deployUnits.repo}.git"
-            "--owner"
-            (lib.head (lib.splitString "/" config.homelab.deployUnits.repo))
           ]
           ++ lib.optional cfg.apply "--apply"
         );
