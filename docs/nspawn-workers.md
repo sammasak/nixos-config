@@ -3,7 +3,7 @@
 An environment is a stock NixOS container (`containers.<name>`, systemd-nspawn) declared in a worker host's
 configuration, with the fleet's tooling (Claude Code, Codex, git, gh, devenv). On acer-swift: `agent1`, which
 `agent-run` starts for one headless task, `dev1` and `dev2`, long-lived ones entered from a Herdr pane (below), and
-`pi1` and `pi2`; on msi-ms7758 `dev1` and `dev2`; asus-b460m and lenovo declare no instance.
+`pi1` and `pi2`; on msi-ms7758 and asus-b460m `dev1` and `dev2`; lenovo declares no instance.
 Modules: `modules/workers/core.nix` with the files of `modules/workers/core/` it imports
 (`services.devEnvironments`, nothing of this fleet: the part meant for publishing), `modules/workers/default.nix`, the
 fleet adapter (`sam.workers.*`, the fleet's guest modules and egress), and `modules/workers/agents.nix`
@@ -28,10 +28,12 @@ the host (`just deploy acer-swift`).
 (`--private-users`: guest root is an unprivileged host uid, the user gets passwordless sudo) and starts only
 when something starts `container@<name>`.
 
-`dev1` .. `dev<N>` (`dev<n>` below) come from one integer per host, `sam.workers.slots = N` (acer 2, msi 2): the same
+`dev1` .. `dev<N>` (`dev<n>` below) come from one integer per host, `sam.workers.slots = N` (acer 2, msi 2, asus 2): the same
 `headlessAgents` as `agent1`, `egress.github.repos` from the fleet list `sam.workers.repos`, a 2G reserve, `shell = true`
-and no `agent` unit. msi holds no GitHub token (no `ghHostsFile`), so its slots fetch public repositories unsigned
-and push nothing. Start one with `systemctl start container@dev<n>` on its host. The
+and no `agent` unit. msi and asus hold no GitHub token (no `ghHostsFile`): their proxy's GitHub site forwards every
+call to acer's fleet listener `github-egress` (port 4190, admitting msi and asus alone, by firewall and `remote_ip`),
+which signs it with acer's token and sends pushes, pull requests and issue writes through acer's push filter as
+slot `msi-ms7758` or `asus-b460m`, named by the caller's address. Start one with `systemctl start container@dev<n>` on its host. The
 pane lives in that host's Herdr: `herdr --machine acer-swift workspace create --label dev<n> --cwd /home/lukas --no-focus`,
 then in that pane
 `bash -c 'exec -a claude machinectl shell lukas@dev<n> /run/current-system/sw/bin/fish -l -c "claude --dangerously-skip-permissions"'`

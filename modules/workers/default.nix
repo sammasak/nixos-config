@@ -14,7 +14,17 @@ let
   inherit (dev.paths) home;
   onGithub = i: i.egress.github.repos != [ ];
   signed = cfg.ghHostsFile != null;
-  refsHeld = lib.optionals signed (lib.filter onGithub (lib.attrValues dev.instances));
+  ghFleet = config.sam.fleet.listeners.github-egress;
+  hostName = config.networking.hostName;
+  forwarded = !signed && lib.elem hostName ghFleet.from;
+  servesFleet = signed && ghFleet.host == hostName;
+  fleetAddresses =
+    h: [ config.sam.fleet.hosts.${h}.address ] ++ config.sam.fleet.hosts.${h}.extraAddresses;
+  fleetSlots = map (h: {
+    name = h;
+    egress.github = { inherit (cfg) repos; };
+  }) (lib.optionals servesFleet ghFleet.from);
+  refsHeld = lib.optionals signed (lib.filter onGithub (lib.attrValues dev.instances) ++ fleetSlots);
   slotNames = map (n: "dev${toString n}") (lib.range 1 cfg.slots);
   shells = lib.attrNames (lib.filterAttrs (_: i: i.shell) dev.instances);
   heldRepos = repoRegex (lib.unique (lib.concatMap (i: i.egress.github.repos) refsHeld));
@@ -168,28 +178,35 @@ let
         respond 403
       }
     '';
-  publicSite = _: ''
+  forwardSite = _: ''
     ${oddMatcher}
-    @publicRefs {
-      path_regexp ^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/info/refs$
-      method GET
-      expression `{query} == "service=git-upload-pack"`
-    }
-    @publicPack {
-      path_regexp ^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/git-upload-pack$
-      method POST
-    }
     handle @odd {
       respond 403
     }
-    handle @publicRefs {
-      ${unsigned}
-    }
-    handle @publicPack {
-      ${unsigned}
-    }
     handle {
-      respond 403
+      reverse_proxy ${ghFleet.url} {
+        header_up -Authorization
+        header_up -Cookie
+        flush_interval -1
+      }
+    }
+  '';
+  fleetSite = ''
+    http://:${toString ghFleet.port} {
+      log github-fleet
+      map {remote_host} {pool_slot} {
+        ${lib.concatMapStrings (
+          h: lib.concatMapStrings (a: "${a} ${h}\n") (fleetAddresses h)
+        ) ghFleet.from}
+      }
+      @outside not remote_ip ${toString (lib.concatMap fleetAddresses ghFleet.from)}
+      handle @outside {
+        respond 403
+      }
+      ${githubSite {
+        name = "{pool_slot}";
+        egress.github = { inherit (cfg) repos; };
+      }}
     }
   '';
   refuseOddPath = ''
@@ -435,47 +452,49 @@ in
           ${pkgs.curl}/bin/curl -fsS -m 10 -H "Title: Environment host" -H "Priority: high" -H "Tags: warning" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "$1" ${lib.escapeShellArg cfg.ntfyUrl}
         ''
       );
-      egressSites = lib.optionalString (refsHeld != [ ]) ''
-        http:// {
-          bind unix/${pushSocket}
-          log github-push
-          ${oddMatcher}
-          @push {
-            path_regexp ^/${heldRepos}(\.git)?/git-receive-pack$
-            method POST
+      egressSites =
+        lib.optionalString (refsHeld != [ ]) ''
+          http:// {
+            bind unix/${pushSocket}
+            log github-push
+            ${oddMatcher}
+            @push {
+              path_regexp ^/${heldRepos}(\.git)?/git-receive-pack$
+              method POST
+            }
+            @pulls {
+              path_regexp ^/repos/${heldRepos}/pulls/?$
+              method POST
+            }
+            @pullEdit {
+              path_regexp (?i)${pullPath heldRepos}
+              method PATCH
+            }
+            @issues {
+              path_regexp (?i)${issuesPath heldRepos}
+              method POST PATCH
+            }
+            handle @odd {
+              respond 403
+            }
+            handle @push {
+              ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
+            }
+            handle @pulls {
+              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+            }
+            handle @pullEdit {
+              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+            }
+            handle @issues {
+              ${upstream "https://api.github.com" "token {file.${githubToken}}"}
+            }
+            handle {
+              respond 403
+            }
           }
-          @pulls {
-            path_regexp ^/repos/${heldRepos}/pulls/?$
-            method POST
-          }
-          @pullEdit {
-            path_regexp (?i)${pullPath heldRepos}
-            method PATCH
-          }
-          @issues {
-            path_regexp (?i)${issuesPath heldRepos}
-            method POST PATCH
-          }
-          handle @odd {
-            respond 403
-          }
-          handle @push {
-            ${upstream "https://github.com" "Basic {file.${githubToken}.basic}"}
-          }
-          handle @pulls {
-            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-          }
-          handle @pullEdit {
-            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-          }
-          handle @issues {
-            ${upstream "https://api.github.com" "token {file.${githubToken}}"}
-          }
-          handle {
-            respond 403
-          }
-        }
-      '';
+        ''
+        + lib.optionalString servesFleet fleetSite;
       egress = {
         anthropic = {
           for = headless "claude";
@@ -569,10 +588,10 @@ in
         };
         github = {
           for = onGithub;
-          site = if signed then githubSite else publicSite;
+          site = if signed then githubSite else forwardSite;
           port = 4102;
-          secrets = lib.optionalAttrs signed { "gh-hosts.yml" = cfg.ghHostsFile; };
-          missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghHostsFile, which this host does not set.";
+          secrets = lib.optionalAttrs (!forwarded) { "gh-hosts.yml" = cfg.ghHostsFile; };
+          missing = "sam.workers: an instance with egress.github.repos is signed with the token in sam.workers.ghHostsFile, which this host does not set, and the host does not call sam.fleet.listeners.github-egress.";
           prepare = lib.optional signed (lib.getExe githubTokenFromHosts);
           guest.env = {
             GH_TOKEN = "held-by-the-host";

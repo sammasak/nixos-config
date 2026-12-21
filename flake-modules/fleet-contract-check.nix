@@ -303,6 +303,23 @@ let
         ++ lib.optional (!dev.egress.github.for i) "${s} has no GitHub egress"
     ) (map (n: "dev${toString n}") (lib.range 1 c.sam.workers.slots));
 
+  githubFleetWrong =
+    c:
+    let
+      l = c.sam.fleet.listeners.github-egress;
+      callers = lib.concatMap (h: addresses.${h}) l.from;
+    in
+    lib.optional (l.host != "acer-swift") "github-egress is served by ${l.host}, not acer-swift"
+    ++ lib.optional (
+      lib.sort lib.lessThan l.from != [
+        "asus-b460m"
+        "msi-ms7758"
+      ]
+    ) "github-egress admits ${toString l.from}, not msi-ms7758 and asus-b460m alone"
+    ++ lib.optional (
+      !lib.hasInfix "@outside not remote_ip ${toString callers}\n" c.services.devEnvironments.egressSites
+    ) "acer's github-egress site is not held to its callers' addresses ${toString callers}";
+
   perHost =
     h:
     let
@@ -324,6 +341,9 @@ let
     in
     assert expect "${h} fails its assertions: ${toString (failing c)}" (failing c == [ ]);
     assert expect "${h}'s slots: ${lib.concatStringsSep "; " (slotsWrong c)}" (slotsWrong c == [ ]);
+    assert expect "${h}: ${lib.concatStringsSep "; " (githubFleetWrong c)}" (
+      h != "acer-swift" || githubFleetWrong c == [ ]
+    );
     assert expect "${h}'s firewall: ${lib.concatStringsSep "; " wrong}" (wrong == [ ]);
     assert expect "${h} binds off its listeners' ports: ${builtins.toJSON off}" (off == { });
     assert expect "${h}: ${lib.concatStringsSep "; " (insideWrong h c.networking.firewall)}" (
@@ -379,6 +399,23 @@ let
   opens = "firewall opens what sam.fleet does not list";
   caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
   seeds = {
+    github-egress-callers = {
+      what = "lenovo added to github-egress's callers";
+      found =
+        githubFleetWrong (
+          extend "acer-swift" [
+            {
+              sam.fleet.listeners.github-egress.from = lib.mkForce [
+                "asus-b460m"
+                "lenovo-21CB001PMX"
+                "msi-ms7758"
+              ];
+            }
+          ]
+        ) == [
+          "github-egress admits asus-b460m lenovo-21CB001PMX msi-ms7758, not msi-ms7758 and asus-b460m alone"
+        ];
+    };
     slot-without-shell-or-github = {
       what = "an msi slot with no polkit shell rule, and one with no GitHub repositories";
       found =
