@@ -321,6 +321,38 @@ let
         ++ lib.optional (!dev.egress.github.for i) "${s} has no GitHub egress"
     ) slots;
 
+  githubFleetWrong =
+    c:
+    let
+      l = c.sam.fleet.listeners.github-egress;
+      callers = lib.concatMap (h: addresses.${h}) l.from;
+    in
+    lib.optional (l.host != "acer-swift") "github-egress is served by ${l.host}, not acer-swift"
+    ++ lib.optional (
+      lib.sort lib.lessThan l.from != [
+        "asus-b460m"
+        "msi-ms7758"
+      ]
+    ) "github-egress admits ${toString l.from}, not msi-ms7758 and asus-b460m alone"
+    ++
+      lib.optional (refuseWrong l.port callers c.services.devEnvironments.egressSites)
+        "acer's github-egress site does not refuse every caller but ${toString callers} before any other route";
+
+  words =
+    s:
+    lib.concatStringsSep " " (
+      lib.filter (w: lib.isString w && w != "") (builtins.split "[[:space:]]+" s)
+    );
+  refuseWrong =
+    port: callers: sites:
+    let
+      site = lib.splitString "http://:${toString port} {" sites;
+      parts = lib.splitString "@outside not remote_ip ${toString callers} handle @outside { respond 403 }" (
+        words (lib.last site)
+      );
+    in
+    lib.length site != 2 || lib.length parts != 2 || lib.hasInfix "handle" (lib.head parts);
+
   perHost =
     h:
     let
@@ -342,6 +374,9 @@ let
     in
     assert expect "${h} fails its assertions: ${toString (failing c)}" (failing c == [ ]);
     assert expect "${h}'s slots: ${lib.concatStringsSep "; " (slotsWrong c)}" (slotsWrong c == [ ]);
+    assert expect "${h}: ${lib.concatStringsSep "; " (githubFleetWrong c)}" (
+      h != "acer-swift" || githubFleetWrong c == [ ]
+    );
     assert expect "${h}'s firewall: ${lib.concatStringsSep "; " wrong}" (wrong == [ ]);
     assert expect "${h} binds off its listeners' ports: ${builtins.toJSON off}" (off == { });
     assert expect "${h}: ${lib.concatStringsSep "; " (insideWrong h c.networking.firewall)}" (
@@ -397,6 +432,55 @@ let
   opens = "firewall opens what sam.fleet does not list";
   caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
   seeds = {
+    github-egress-refuse = {
+      what = "acer's github-egress site with its 403 handler off the @outside matcher, and a route ahead of it";
+      found =
+        let
+          sites = acer.services.devEnvironments.egressSites;
+          with' =
+            f:
+            acer
+            // {
+              services = acer.services // {
+                devEnvironments = acer.services.devEnvironments // {
+                  egressSites = f sites;
+                };
+              };
+            };
+          msg = "acer's github-egress site does not refuse every caller but ${
+            toString (lib.concatMap (h: addresses.${h}) acer.sam.fleet.listeners.github-egress.from)
+          } before any other route";
+        in
+        lib.all (f: githubFleetWrong (with' f) == [ msg ]) [
+          (lib.replaceStrings [ "handle @outside {" ] [ "handle @unused {" ])
+          (lib.replaceStrings [ "log github-fleet\n" ] [ "log github-fleet\nhandle {\n  respond 200\n}\n" ])
+        ];
+    };
+    github-egress-no-site = {
+      what = "msi without a GitHub token dropped from github-egress's callers";
+      found = caught [ "does not call sam.fleet.listeners.github-egress" ] (
+        failing (
+          extend "msi-ms7758" [ { sam.fleet.listeners.github-egress.from = lib.mkForce [ "asus-b460m" ]; } ]
+        )
+      );
+    };
+    github-egress-callers = {
+      what = "lenovo added to github-egress's callers";
+      found =
+        githubFleetWrong (
+          extend "acer-swift" [
+            {
+              sam.fleet.listeners.github-egress.from = lib.mkForce [
+                "asus-b460m"
+                "lenovo-21CB001PMX"
+                "msi-ms7758"
+              ];
+            }
+          ]
+        ) == [
+          "github-egress admits asus-b460m lenovo-21CB001PMX msi-ms7758, not msi-ms7758 and asus-b460m alone"
+        ];
+    };
     polkit-rule-admits-more = {
       what = "msi's shell rule widened to every machine, a second machine1 rule beside it, and a rule admitting any action";
       found =
