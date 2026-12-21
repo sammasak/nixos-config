@@ -101,8 +101,15 @@ build in an environment spikes to 4 to 5G.
 | Work | `agent-run` on the host (Run a task) |
 | Resize (`memory`, `cpu`) | edit the declaration, deploy |
 | Stop | remove the declaration, deploy: units stop, home kept |
+| Reset for a new task | `systemctl start worker-reset@<slot>` at assignment: empties the guest's `~/work`, or refuses and keeps it all |
 
 Removing a declaration only stops the environment: nothing deletes its home.
+
+`worker-reset@<slot>` freezes the guest, then drops every `~/work/<id>` only when each one's repo is clean, has no
+stash and no commit outside its remote-tracking refs, and holds nothing beside `repo` but `task.json` and
+`HANDOFF.md`, or when the slot's `snapshots/<slot>.tar.zst` holds `work/<id>` and nothing in it changed since. One
+blocked dir keeps them all and the unit fails naming it. It runs as the slot's mapped guest user in an empty root,
+since git reads a repo the guest wrote. The guest root is already ephemeral; `~/work` is the task scratch that persists.
 The store is the host's, read-only, with builds going through the host's
 daemon, so anything one environment or the host built is there for the next.
 

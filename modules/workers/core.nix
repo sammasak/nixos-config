@@ -45,6 +45,45 @@ let
     u = toString (baseOf w + cfg.uid);
     g = toString (baseOf w + gid);
   };
+  resetter = lib.getExe (pkgs.callPackage ../../pkgs/worker-reset/package.nix { });
+  reset =
+    w:
+    let
+      o = owner w;
+      work = "${cfg.stateDir}/${w.name}/home/work";
+      snapshot = "${cfg.stateDir}/snapshots/${w.name}.tar.zst";
+      container = "container@${w.name}.service";
+      systemctl = "${config.systemd.package}/bin/systemctl";
+    in
+    {
+      description = "Fresh task scratch for worker slot ${w.name}: its work dirs go only when pushed and clean or snapshotted";
+      path = [ pkgs.git ];
+      environment = {
+        GIT_CONFIG_NOSYSTEM = "1";
+        GIT_CONFIG_GLOBAL = "/dev/null";
+        HOME = "/";
+      };
+      serviceConfig = {
+        Type = "oneshot";
+        User = o.u;
+        Group = o.g;
+        ExecStartPre = "+-${systemctl} freeze ${container}";
+        ExecStart = "${resetter} ${work} ${snapshot} ${cfg.paths.cgroup}/${container}/cgroup.events";
+        ExecStopPost = "+-${systemctl} thaw ${container}";
+        TimeoutStartSec = "5min";
+        TemporaryFileSystem = "/";
+        BindReadOnlyPaths = [
+          "/nix/store"
+          "-${snapshot}"
+          "-${cfg.paths.cgroup}"
+        ];
+        BindPaths = [ "-${work}" ];
+        PrivateDevices = true;
+        PrivateNetwork = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+      };
+    };
   indexOf =
     name: lib.mod (lib.fromHexString (lib.substring 0 4 (builtins.hashString "sha256" name))) 254 + 1;
 
@@ -554,7 +593,8 @@ in
       };
 
       systemd.services = lib.listToAttrs (
-        map (
+        map (w: lib.nameValuePair "worker-reset@${w.name}" (reset w)) instances
+        ++ map (
           w:
           lib.nameValuePair "container@${w.name}" {
             reloadIfChanged = true;
