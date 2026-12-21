@@ -54,17 +54,32 @@ let
       sandbox = settings.sandbox or null;
       exports = settings.env ? OTEL_EXPORTER_OTLP_ENDPOINT;
     };
-  postureHosts = [
-    "lenovo"
-    "msi-ms7758"
-  ];
+  runtimePosture = {
+    scrub = null;
+    permissions = { };
+    sandbox = null;
+  };
+  postureWant = {
+    lenovo = {
+      scrub = "0";
+      permissions.defaultMode = "default";
+      sandbox = null;
+    };
+    acer-swift = runtimePosture;
+    msi-ms7758 = runtimePosture;
+    asus-b460m = runtimePosture;
+  };
+  postureHosts = lib.attrNames postureWant;
   postureMoved = lib.filter (
     h:
     let
       on = postureOf h true;
       off = postureOf h false;
     in
-    !on.exports || off.exports || removeAttrs on [ "exports" ] != removeAttrs off [ "exports" ]
+    !on.exports
+    || off.exports
+    || removeAttrs on [ "exports" ] != postureWant.${h}
+    || removeAttrs off [ "exports" ] != postureWant.${h}
   ) postureHosts;
   bulkReader = skills: {
     off = settingsOf skills { bulkReader.enable = false; };
@@ -141,13 +156,14 @@ in
             );
         claude-telemetry-posture = pkgs.runCommand "claude-telemetry-posture" { } (
           if postureMoved == [ ] then
-            "echo 'sam.claude.telemetry on and off: the same scrub, permissions and sandbox on ${toString postureHosts}' > $out"
+            "echo 'sam.claude.telemetry on and off: each host keeps its own scrub, permissions and sandbox on ${toString postureHosts}' > $out"
           else
             ''
-              echo ${lib.escapeShellArg "sam.claude.telemetry changes more than the OTLP export on ${toString postureMoved}: ${
+              echo ${lib.escapeShellArg "scrub, permissions or sandbox differ from the host's own, or telemetry is not the OTLP export alone, on ${toString postureMoved}: ${
                 builtins.toJSON (
                   map (h: {
                     host = h;
+                    want = postureWant.${h};
                     on = postureOf h true;
                     off = postureOf h false;
                   }) postureMoved
