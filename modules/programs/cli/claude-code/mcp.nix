@@ -291,6 +291,13 @@ in
   home = {
     # playwright-mcp does not create the --storage-state parent dir itself.
     file.".local/share/claude-playwright-login/.keep".text = "";
+    file.".claude/coordinator-settings.json" = lib.mkIf (otel && deployer) {
+      text = builtins.toJSON {
+        env = lib.genAttrs [ "OTEL_RESOURCE_ATTRIBUTES" "HARNESS_RESOURCE_ATTRIBUTES" ] (
+          _: "${resourceAttributes},worker.name=coordinator"
+        );
+      };
+    };
 
     activation = {
       # Keeps the enabledPlugins declaration true on disk: interactive /plugin
