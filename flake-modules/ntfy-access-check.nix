@@ -11,6 +11,16 @@ let
       lib.filter (lib.hasSuffix ":*:read-write") settings.auth-access
     )
   );
+  egressPort = 18110;
+  egressSite =
+    c:
+    lib.replaceStrings
+      [ lenovo.sam.fleet.ntfy.url "${c.services.devEnvironments.paths.egress.credentials}/" ]
+      [ "http://127.0.0.1:${toString lenovo.sam.fleet.ntfy.port}" "@TOKENDIR@/" ]
+      (c.services.devEnvironments.egress.ntfy.site { name = "host"; });
+  ntfyEgress = lib.filterAttrs (
+    _: c: lib.elem "ntfy" (c.services.devEnvironments.hostEgress or [ ])
+  ) hosts;
   topicOf = url: lib.removePrefix "${lenovo.sam.fleet.ntfy.url}/" url;
   header = c: c.sops.templates."ntfy-publish.header".path;
   credential = c: [ "ntfy-auth:${header c}" ];
@@ -98,6 +108,9 @@ let
     "a new ntfy.env restarts ntfy-sh" =
       lib.elem "ntfy-sh.service"
         lenovo.sops.templates."ntfy.env".restartUnits;
+    "only lenovo's egress publishes to homelab-owner" =
+      lib.attrNames (lib.filterAttrs (_: c: lib.hasInfix "homelab-owner" (egressSite c)) ntfyEgress)
+      == [ "lenovo" ];
     "the owner reads and writes every topic" = lib.elem "${owner}:*:read-write" settings.auth-access;
     "only lenovo declares the hashes and the owner's token" =
       lib.attrNames (
@@ -111,6 +124,10 @@ let
         ) hosts
       ) == [ "lenovo" ];
   };
+  egressHosts = [
+    "acer-swift"
+    "lenovo"
+  ];
   failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) sendsToken);
   ph = lenovo.sops.placeholder;
 in
@@ -126,8 +143,23 @@ in
               nativeBuildInputs = [
                 pkgs.curl
                 pkgs.mkpasswd
+                pkgs.caddy
                 lenovo.services.ntfy-sh.package
               ];
+              egressCaddyfile = pkgs.writeText "egress.Caddyfile" (
+                ''
+                  {
+                    admin off
+                    auto_https off
+                  }
+                ''
+                + lib.concatImapStrings (i: h: ''
+                  http://127.0.0.1:${toString (egressPort + i)} {
+                    bind 127.0.0.1
+                    ${egressSite hosts.${h}}
+                  }
+                '') egressHosts
+              );
               envTemplate = pkgs.writeText "ntfy.env" lenovo.sops.templates."ntfy.env".content;
               headerTemplate =
                 pkgs.writeText "ntfy-publish.header"
@@ -168,6 +200,23 @@ in
                 expect "$t: the owner token's read" 200 -H "Authorization: Bearer $otoken" "$u/$t/json?poll=1"
               done
               expect "homelab-urgent: the owner's app login publishes" 200 -u "${owner}:$password" -d app $u/homelab-urgent
+              printf '%s' "$token" >ntfy_publish_token
+              sed "s|@TOKENDIR@|$PWD|g" "$egressCaddyfile" >egress.Caddyfile
+              HOME=$PWD caddy run --adapter caddyfile --config egress.Caddyfile >caddy.log 2>&1 &
+              ${lib.concatImapStrings (i: h: ''
+                e=http://127.0.0.1:${toString (egressPort + i)}
+                for _ in $(seq 50); do [ "$(code -X POST $e/)" = 403 ] && break; sleep 0.2; done
+                for t in ${lib.escapeShellArgs (lib.remove "homelab-owner" fleetTopics)}; do
+                  expect "${h}'s egress: $t" 200 -d "via ${h}" $e/$t
+                done
+                expect "${h}'s egress: homelab-owner" ${
+                  if h == "lenovo" then "200" else "403"
+                } -d "owner via ${h}" $e/homelab-owner
+              '') egressHosts}
+              curl -sf "$u/homelab-owner/json?poll=1" | grep -q '"message":"owner via lenovo"' || { echo "FAIL: lenovo's owner page is not read back"; exit 1; }
+              ! curl -sf "$u/homelab-owner/json?poll=1" | grep -q '"message":"owner via acer-swift"' || { echo "FAIL: acer's owner page reached ntfy"; exit 1; }
+              echo "ok only lenovo's egress pages the owner"
+              kill %2
               account=$(curl -s -H @header $u/v1/account)
               case "$account" in *fleet-publisher*) ;; *) echo "FAIL: the fleet token reads no account"; exit 1 ;; esac
               case "$account" in *'$2'*) echo "FAIL: the fleet token's account view holds a hash"; exit 1 ;; esac
