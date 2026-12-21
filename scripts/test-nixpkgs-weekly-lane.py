@@ -7,6 +7,10 @@ skips the pull and opens the PR with its journal tail, exit 1, and so does a fai
 with no manifest (skipped by its window) ends the run with no pull and no PR; an existing PR gets its body replaced; the flake and its inputs are archived to the builder and the puller before
 either unit starts (msi has no GitHub key for the private inputs, 18 Dec), and a failed archive (its rc and output captured from a real one) starts no unit and opens
 the PR with its error, exit 1; a drvPath the puller evaluated otherwise than the builder fails the run as Review.
+--input NAME, an app repo pinned by rev in flake.nix (#1688 PR 10): the pin's ref (HEAD without one) is read by
+`git ls-remote`; the same rev ends the run with nothing started, a new one runs the update command with the input and
+the rev, then the same build, pull and PR from pool/<input>-<rev12>, titled by the old and new revs; an input with no
+rev pin starts nothing, exit 1.
 Run: python3 scripts/test-nixpkgs-weekly-lane.py LANE ARCHIVE_FAIL (a real failed nix flake archive's rc and output)"""
 
 import datetime
@@ -20,6 +24,15 @@ import tempfile
 from gate_probe import check, finish
 
 SHA = "e" * 40
+OLD, NEW = "02c6afce621f9d1b6615b45fc03c69ee4a176a3e", "9" * 40
+PADDOCK = "9c6f555035caf0e2992d82d737bc448b3714a233"
+FLAKE = f'''  inputs = {{
+    skills.url = "git+ssh://git@github.com/sammasak/skills";
+    herman.url = "git+ssh://git@github.com/sammasak/herman?rev={OLD}";
+    herman.flake = false;
+    paddock.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-9c6f555&rev={PADDOCK}";
+    paddock-serve.url = "git+ssh://git@github.com/sammasak/paddock?ref=asus/integration-9c6f555&rev={PADDOCK}";
+  }};'''
 S = "/nix/store/"
 FAKE = r'''import json, os, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
@@ -36,9 +49,14 @@ if name == "gh":
     sys.exit(0)
 if name == "git":
     sub = args[2]
-    if sub == "ls-remote":
+    if sub == "ls-remote" and args[3] != "origin":
+        if args[4] in w.get("upstream", {}):
+            print(w["upstream"][args[4]] + "\t" + args[4])
+    elif sub == "ls-remote":
         if w.get("pushed"):
             print(w["sha"] + "\t" + args[-1])
+    elif sub == "show" and args[3].endswith(":flake.nix"):
+        print(w["flake_nix"])
     elif sub == "show":
         rev = args[3].split(":")[0]
         print(json.dumps({"nodes": {"nixpkgs": {"locked": w["locks"][rev]}}}))
@@ -121,12 +139,12 @@ def main():
             (bins / n).chmod(0o755)
         log = t / "log"
 
-        def run(w):
+        def run(w, *extra):
             (t / "world.json").write_text(json.dumps(w))
             log.write_text("")
             r = subprocess.run([lane, "--repo-dir", str(t), "--repo", "o/r", "--update", str(bins / "update"),
                                 "--builder", "msi.lan", "--puller", "acer.lan", "--cache", "http://acer.lan:5000",
-                                "--targets", json.dumps({"acer-swift": "acer.lan", "black-pi": "black-pi"})],
+                                "--targets", json.dumps({"acer-swift": "acer.lan", "black-pi": "black-pi"}), *extra],
                                env={"PATH": f"{bins}:{os.environ['PATH']}", "WORLD": str(t / "world.json"),
                                     "LOG": str(log)}, capture_output=True, text=True, check=False)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -226,6 +244,39 @@ def main():
         rc, err, calls, pr, text = run(world(pr_exists=True))
         check(rc == 0 and pr[:3] == ["pr", "edit", branch] and "**Class: Routine**" in text and "updated" in err,
               f"a rerun with the PR open replaces its body ({rc}, {pr[:3] if pr else None})")
+
+        app = f"pool/herman-{NEW[:12]}"
+        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={"HEAD": NEW}), "--input", "herman")
+        asked = [c[1][3:] for c in calls if c[0] == "git" and c[1][2] == "ls-remote"]
+        steps = [c[0] if c[0] != "ssh" else c[1][-1].split()[-1] for c in calls if c[0] == "update"
+                 or c[0] == "ssh" and "systemctl" in c[1][-1]]
+        check(rc == 0 and asked == [["ssh://git@github.com/sammasak/herman", "HEAD"], ["origin", f"refs/heads/{app}"]]
+              and [c[1] for c in calls if c[0] == "update"] == [["herman", NEW]]
+              and steps == ["update", f"nixpkgs-weekly@{SHA}.service", f"nixpkgs-weekly-pull@{SHA}.service"],
+              f"--input herman, a new rev on its HEAD: ls-remote, the update moves the pin to it, build, pull "
+              f"({rc}, {err!r}, {asked}, {steps})")
+        check(pr is not None and pr[:2] == ["pr", "create"] and pr[pr.index("--head") + 1] == app
+              and pr[pr.index("--title") + 1] == f"flake: herman {OLD[:8]} -> {NEW[:8]}"
+              and f"herman {OLD[:8]} -> {NEW[:8]}" in text and "Weekly nixpkgs" not in text,
+              f"--input herman: the PR from {app}, titled and opened by the revs, not by nixpkgs ({pr}, {text[:200]!r})")
+
+        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={"HEAD": OLD}), "--input", "herman")
+        check(rc == 0 and pr is None and not any(c[0] in ("update", "ssh") for c in calls)
+              and "herman is current" in err,
+              f"--input herman at its pinned rev: exit 0, no update, nothing started, no PR ({rc}, {err!r})")
+
+        ref = "refs/heads/asus/integration-9c6f555"
+        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={ref: NEW}), "--input", "paddock")
+        asked = [c[1][3:] for c in calls if c[0] == "git" and c[1][2] == "ls-remote"]
+        check(rc == 0 and asked[0] == ["ssh://git@github.com/sammasak/paddock", ref]
+              and [c[1] for c in calls if c[0] == "update"] == [["paddock", NEW]]
+              and pr is not None and pr[pr.index("--head") + 1] == f"pool/paddock-{NEW[:12]}",
+              f"--input paddock follows the ref its pin names ({rc}, {err!r}, {asked})")
+
+        rc, err, calls, pr, text = run(world(flake_nix=FLAKE, upstream={"HEAD": NEW}), "--input", "skills")
+        check(rc == 1 and pr is None and not any(c[0] in ("update", "ssh") for c in calls)
+              and "skills is not pinned by rev" in err,
+              f"--input with no rev pin: exit 1, nothing started ({rc}, {err!r})")
     finish()
 
 
