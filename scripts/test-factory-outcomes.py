@@ -107,7 +107,7 @@ def run(exe, tmp, deploy, clone, state, out, repos):
     env = {**os.environ, "FIXTURE_DIR": str(tmp / "fx"), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", **GIT_ENV}
     return subprocess.run([sys.executable, exe, "--out", str(out), "--state", str(state), "--deploy-dir", str(deploy),
                            "--clone", str(clone), "--owner", "sammasak", "--repos", repos, "--deploy-repo", "nixos-config",
-                           "--days", "14", "--now", NOW], capture_output=True, text=True, env=env, timeout=60)
+                           "--days", "14", "--now", NOW, "--live-since", "2026-12-21T00:00:00Z"], capture_output=True, text=True, env=env, timeout=60)
 
 
 def check_run(exe, tmp, src, shas):
@@ -142,8 +142,8 @@ def check_run(exe, tmp, src, shas):
     pr102 = {**nc, "task": "none", "pr": "102", "harness": "unknown", "model": "unknown"}
     pr103 = {**nc, "task": "95", "pr": "103", "harness": "unknown", "model": "unknown"}
     sk7 = {"repo": "skills", "task": "3", "pr": "7", "harness": "pi", "model": "homelab/local"}
+    pr105 = {**nc, "task": "none", "pr": "105", "harness": "claude", "model": "claude-opus-5-5"}
     want = {
-        key("factory_pr_opened_timestamp_seconds", **pr101): 1797753600,
         key("factory_pr_merged_timestamp_seconds", **pr101): 1797768000,
         key("factory_task_opened_timestamp_seconds", **pr101): 1797667200,
         key("factory_review_first_grade", **pr101): 6,
@@ -160,6 +160,9 @@ def check_run(exe, tmp, src, shas):
         key("factory_pr_merged_timestamp_seconds", **sk7): 1797836400,
         key("factory_review_rounds", **sk7): 1,
         key("factory_outcomes_source_failed", source="herman"): 1,
+        key("factory_pr_ready_timestamp_seconds", **pr105): 1797849000,
+        key("factory_pr_awaiting_live_timestamp_seconds", **pr102): 1797843600,
+        key("factory_pr_awaiting_live_timestamp_seconds", **sk7): 1797836400,
         key("factory_outcomes_source_failed", source="nixos-config"): 0,
         key("factory_outcomes_source_failed", source="skills"): 0,
         key("factory_outcomes_deploy_unknown", host="black-pi"): 1,
@@ -172,6 +175,13 @@ def check_run(exe, tmp, src, shas):
         + [k for k in rows if 'pr="50"' in k] + [k for k in rows if 'repo="skills"' in k and "deployed" in k] \
         + [k for k in rows if 'pr="103"' in k and ("merged" in k or "deployed" in k)] \
         + [k for k in rows if "live" in k and 'result="fail"' in k]
+    ready = sorted(k for k in rows if k.startswith("factory_pr_ready_timestamp_seconds{"))
+    check(ready == [key("factory_pr_ready_timestamp_seconds", **pr105)],
+          f"ready to merge only for an open, non-draft PR whose newest verdict on its head (a short sha too) is 9 or more: not 103 (never 9), 106 (a later 6 on the head), 107 (draft), 108 (9 on an old head) or a merged one ({ready})")
+    awaiting = sorted(k for k in rows if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
+    check(awaiting == sorted([key("factory_pr_awaiting_live_timestamp_seconds", **pr102), key("factory_pr_awaiting_live_timestamp_seconds", **sk7)]),
+          f"awaiting live only for a PR merged since --live-since with no Live: marker, deployed or not: not 101 (marked), 104 (merged before), an open one ({awaiting})")
+    check(not any(k.startswith("factory_pr_opened_timestamp_seconds") for k in rows), "stage 4 (PR opened) is cut: no factory_pr_opened_timestamp_seconds")
     check(not absent, f"no series for a merge the record lacks, an unknown sha, a failed repository, a PR out of the window, another repository's deploy, an open PR's merge or a superseded live marker ({absent})")
     os.utime(deploy / "acer-swift.sha", (1797900000, 1797900000))
     r = run(exe, tmp, deploy, clone, state, out, "nixos-config,skills")
