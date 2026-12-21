@@ -283,6 +283,44 @@ let
     lib.optional (rendered != want)
       "black-pi's rendered inside-names job probes ${builtins.toJSON rendered}, but insideNames gives ${builtins.toJSON want}";
 
+  slotsWrong =
+    c:
+    let
+      dev = c.services.devEnvironments;
+      user = c.sam.profile.username;
+      slots = map (n: "dev${toString n}") (lib.range 1 c.sam.workers.slots);
+      shells = lib.sort lib.lessThan (lib.attrNames (lib.filterAttrs (_: i: i.shell) dev.instances));
+      rule = ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.machine1.shell" && subject.user == "${user}"
+              && ${builtins.toJSON shells}.indexOf(action.lookup("machine")) >= 0
+              && action.lookup("user") == "${user}") {
+            return polkit.Result.YES;
+          }
+        });
+      '';
+      parts = lib.splitString "polkit.addRule(" c.security.polkit.extraConfig;
+      blocks = map (b: lib.trim "polkit.addRule(${b}") (lib.tail parts);
+      rulesWrong =
+        lib.trim (lib.head parts) != ""
+        || lib.filter (lib.hasInfix "machine1") blocks != [ (lib.trim rule) ]
+        || !lib.all (b: lib.hasInfix "machine1" b || lib.hasInfix "action.id" b) blocks;
+    in
+    lib.optional (
+      slots != [ ] && rulesWrong
+    ) "the polkit rules are not exactly the shell rule for ${builtins.toJSON shells}"
+    ++ lib.concatMap (
+      s:
+      let
+        i = dev.instances.${s} or null;
+      in
+      if i == null then
+        [ "${s} is not an instance" ]
+      else
+        lib.optional (!i.shell) "${s} has no machinectl shell rule"
+        ++ lib.optional (!dev.egress.github.for i) "${s} has no GitHub egress"
+    ) slots;
+
   perHost =
     h:
     let
@@ -303,6 +341,7 @@ let
         ++ [ c.services.prometheus.exporters.node.enable ];
     in
     assert expect "${h} fails its assertions: ${toString (failing c)}" (failing c == [ ]);
+    assert expect "${h}'s slots: ${lib.concatStringsSep "; " (slotsWrong c)}" (slotsWrong c == [ ]);
     assert expect "${h}'s firewall: ${lib.concatStringsSep "; " wrong}" (wrong == [ ]);
     assert expect "${h} binds off its listeners' ports: ${builtins.toJSON off}" (off == { });
     assert expect "${h}: ${lib.concatStringsSep "; " (insideWrong h c.networking.firewall)}" (
@@ -358,6 +397,59 @@ let
   opens = "firewall opens what sam.fleet does not list";
   caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
   seeds = {
+    polkit-rule-admits-more = {
+      what = "msi's shell rule widened to every machine, a second machine1 rule beside it, and a rule admitting any action";
+      found =
+        lib.all
+          (
+            plant:
+            lib.elem "the polkit rules are not exactly the shell rule for [\"dev1\",\"dev2\"]" (
+              slotsWrong (extend "msi-ms7758" [ plant ])
+            )
+          )
+          [
+            {
+              security.polkit.extraConfig = lib.mkForce ''
+                polkit.addRule(function(action, subject) {
+                  if (action.id == "org.freedesktop.machine1.shell" && subject.user == "lukas"
+                      && (true || ["dev1","dev2"].indexOf(action.lookup("machine")) >= 0)
+                      && action.lookup("user") == "lukas") {
+                    return polkit.Result.YES;
+                  }
+                });
+              '';
+            }
+            {
+              security.polkit.extraConfig = lib.mkAfter ''
+                polkit.addRule(function(action, subject) {
+                  if (action.id == "org.freedesktop.machine1.shell") { return polkit.Result.YES; }
+                });
+              '';
+            }
+            {
+              security.polkit.extraConfig = lib.mkAfter ''
+                polkit.addRule(function(action, subject) { return polkit.Result.YES; });
+              '';
+            }
+          ];
+    };
+    slot-without-shell-or-github = {
+      what = "msi with no polkit rule, a slot outside the shell rule, and one with no GitHub repositories";
+      found =
+        slotsWrong (extend "msi-ms7758" [ { security.polkit.extraConfig = lib.mkForce ""; } ]) == [
+          "the polkit rules are not exactly the shell rule for [\"dev1\",\"dev2\"]"
+        ]
+        &&
+          slotsWrong (
+            extend "msi-ms7758" [ { services.devEnvironments.instances.dev1.shell = lib.mkForce false; } ]
+          ) == [ "dev1 has no machinectl shell rule" ]
+        &&
+          slotsWrong (
+            extend "msi-ms7758" [
+              { services.devEnvironments.instances.dev2.egress.github.repos = lib.mkForce [ ]; }
+            ]
+          ) == [ "dev2 has no GitHub egress" ];
+    };
     open-port = {
       what = "allowedTCPPorts = [ 9999 ] on acer";
       found = caught [
