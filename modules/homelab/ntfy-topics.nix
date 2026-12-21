@@ -3,4 +3,5 @@
   "homelab-watchdog"
   "homelab-improvements"
   "homelab-urgent"
+  "homelab-owner"
 ]
