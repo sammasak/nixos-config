@@ -259,6 +259,7 @@ def caddy_wrong(caddyfile):
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
 
 
+ACER_LAN = "192.168.10.110"
 FLEET_FROM = ["asus-b460m", "msi-ms7758"]
 
 
@@ -348,12 +349,12 @@ def check_push_filter():
     check(f.get("push") == push and f"bind unix/{push}\n" in sites.get("github-push", "") and acer.get("egressRuntime") == ["dev-env-egress-push", None],
           f"the filter calls back on the push site's socket in the proxy's own runtime directory dev-env-egress-push, which is not preserved ({f.get('push')}, {acer.get('egressRuntime')})")
     check_ntfy_site(sites.get("ntfy-host", ""), acer.get("ntfyPort"))
-    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4191 {\n  log github-fleet\n}\n", "http://:4190 {\n  log github-x\n}\n",
+    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind " + ACER_LAN + ":4190\n  log github-fleet\n}\n", "http://:4191 {\n  log github-fleet\n}\n", "http://:4190 {\n  log github-x\n}\n",
                                            "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n",
                                            "http:// {\n  bind unix//run/dev-env-egress/dev1/anthropic.sock\n  log anthropic-dev1\n}\n",
                                            "http://127.0.0.1:4102 {\n  bind 127.0.0.1\n  log github-host\n}\n"]
     check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in seeds),
-          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, the github-fleet site on :4190 with no bind, sites on an egress port bound to a guest veth's host address (10.233.<i>.1), and the host's own anthropic, gateway and ntfy sites (hostEgress) on 127.0.0.1, no other bind; a site bound to 192.168.10.110:4190, github-fleet on another port or another site on :4190, an egress port on the LAN address, a guest's unix socket or github on the host's loopback is caught ({caddy_wrong(caddy)})")
+          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, the github-fleet site on :4190 with no bind, sites on an egress port bound to a guest veth's host address (10.233.<i>.1), and the host's own anthropic, gateway and ntfy sites (hostEgress) on 127.0.0.1, no other bind; a site bound to acer's LAN address on 4190, github-fleet on another port or another site on :4190, an egress port on the LAN address, a guest's unix socket or github on the host's loopback is caught ({caddy_wrong(caddy)})")
     ls = acer.get("listeners", {})
     check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p, "from": f}})
                                           for n, p, f in [("x", 4190, []), ("github-egress", 4191, FLEET_FROM), ("github-egress", 4190, FLEET_FROM + ["lenovo-21CB001PMX"])]),
