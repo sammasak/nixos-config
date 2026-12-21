@@ -164,7 +164,12 @@ let
 in {
   caddy = builtins.readFile (flake.inputs.nixpkgs.lib.last (flake.inputs.nixpkgs.lib.splitString " " acer.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   repos = acer.sam.agents.repos;
-  listeners = builtins.mapAttrs (_: l: { inherit (l) host port; }) acer.sam.fleet.listeners;
+  listeners = builtins.mapAttrs (_: l: { inherit (l) host port from; }) acer.sam.fleet.listeners;
+  fleet = let l = acer.sam.fleet.listeners.github-egress; in {
+    inherit (l) from url;
+    addresses = lib.genAttrs l.from (h: [ acer.sam.fleet.hosts.${h}.address ] ++ acer.sam.fleet.hosts.${h}.extraAddresses);
+  };
+  msiCaddy = builtins.readFile (lib.last (lib.splitString " " flake.nixosConfigurations.msi-ms7758.config.systemd.services.dev-env-egress.serviceConfig.ExecStart));
   ntfyPort = acer.sam.fleet.ntfy.port;
   filter = {
     inherit (sc) User DynamicUser PrivateNetwork RestrictAddressFamilies RuntimeDirectory;
@@ -247,14 +252,65 @@ def caddy_wrong(caddyfile):
     veth, push, loop = re.compile(r"bind 10\.233\.[0-9]{1,3}\.1"), "bind unix//run/dev-env-egress-push/push.sock", "bind 127.0.0.1"
     wrong = [b[:2] for i, b in enumerate(blocks) if not (i == 0 and b[0] == "{")
              and not (b[0] == "http:// {" and "".join(b[1:2]) == push)
+             and not (b[0] == "http://:4190 {" and "".join(b[1:2]) == "log github-fleet")
              and not (re.fullmatch(r"http://:(4100|4102|4108|4110) \{", b[0]) and veth.fullmatch("".join(b[1:2])))
              and not (re.fullmatch(r"http://127\.0\.0\.1:(4100|4110|4112) \{", b[0]) and "".join(b[1:2]) == loop)]
     wrong += [s for b in blocks for s in b if re.match(r"bind\s", s) and s not in (push, loop) and not veth.fullmatch(s)]
     return wrong + (["no site"] if len(blocks) < 2 else []) + ([f"depth {depth} at the end"] if depth else [])
 
 
+FLEET_FROM = ["asus-b460m", "msi-ms7758"]
+
+
 def listeners_wrong(listeners):
-    return sorted(n for n, l in listeners.items() if l.get("host") == "acer-swift" and (l.get("port") == 4190 or "github" in n.lower())) if listeners else ["no listeners"]
+    if not listeners:
+        return ["no listeners"]
+    got = {n: l for n, l in listeners.items() if l.get("host") == "acer-swift" and (l.get("port") == 4190 or "github" in n.lower())}
+    return [] if got == {"github-egress": {"host": "acer-swift", "port": 4190, "from": FLEET_FROM}} else [json.dumps(got, sort_keys=True)]
+
+
+def check_fleet_site(site, fleet):
+    addrs = fleet.get("addresses", {})
+    callers = " ".join(a for h in fleet.get("from", []) for a in addrs[h])
+    check(fleet.get("from") == FLEET_FROM and f"@outside not remote_ip {callers}\n" in site and "header_up X-Pool-Slot {pool_slot}\n" in site
+          and all(f"{a} {h}\n" in site for h in FLEET_FROM for a in addrs.get(h, ["none"])),
+          f"acer's github-fleet site admits msi's and asus's addresses alone and names the filter slot by the caller's address ({fleet})")
+    outside = site_wrong(site, r"https://(api\.)?github\.com", [("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", False),
+                                                               ("POST", "/repos/sammasak/nixos-config/pulls", False),
+                                                               ("GET", "/x/pub/info/refs?service=git-upload-pack", False)])
+    check(outside == [], f"acer's github-fleet site refuses a caller off its callers' addresses ({outside})")
+    msi = addrs.get("msi-ms7758", ["none"])[0]
+    local = site.replace(f"{msi} msi-ms7758\n", "127.0.0.1 msi-ms7758\n").replace(f"remote_ip {callers}\n", f"remote_ip {callers} 127.0.0.1\n")
+    filtered_slot("acer's github-fleet, called from msi's address,", local, r"https://(api\.)?github\.com")
+    GitHubRecorder.seen, GitHubRecorder.slots = [], []
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    try:
+        wrong = site_wrong(re.sub(r"unix/\S+", f"127.0.0.1:{upstream.server_port}", local), r"https://(api\.)?github\.com",
+                           [("POST", "/repos/sammasak/nixos-config/pulls", 200, {"X-Pool-Slot": "dev1"}, 2)], f"http://127.0.0.1:{upstream.server_port}")
+    finally:
+        upstream.shutdown()
+    check(wrong == [] and GitHubRecorder.slots == ["msi-ms7758"],
+          f"a pull request from msi's address reaches the filter as slot msi-ms7758, whatever slot the caller names ({wrong}, {GitHubRecorder.slots})")
+
+
+def check_forward_site(site, url):
+    GitHubRecorder.seen = []
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHubRecorder)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    auth = {"Authorization": "token held-by-the-host"}
+    try:
+        wrong = site_wrong(site, re.escape(url), [
+            ("GET", "/sammasak/nixos-config/info/refs?service=git-upload-pack", 200, auth, 2),
+            ("POST", "/sammasak/nixos-config/git-receive-pack", 200, auth, 2), ("POST", "/repos/sammasak/nixos-config/pulls", 200, auth, 2),
+            ("GET", "/x/pub/info/refs?service=git-upload-pack", 200), ("GET", "/sammasak/../x/info/refs", False),
+            ("GET", "/sammasak%2fx/info/refs", False), ("GET", "/sammasak//x/info/refs", False),
+        ], f"http://127.0.0.1:{upstream.server_port}") if site else ["no github-dev1 site"]
+    finally:
+        upstream.shutdown()
+    check(wrong == [] and re.findall(r"reverse_proxy (\S+)", site) == [url] and len(GitHubRecorder.seen) == 4
+          and all(a is None for _, a in GitHubRecorder.seen),
+          f"msi's slot GitHub site sends every call to acer's github-egress listener {url} alone, without the guest's Authorization, and refuses odd paths ({wrong}, {GitHubRecorder.seen})")
 
 
 def check_push_filter():
@@ -277,7 +333,10 @@ def check_push_filter():
           f"no DynamicUser unit on the egress path preserves its runtime directories: systemd would put them under "
           f"/run/private (root 0700), out of the other unit's and node-exporter's reach ({preserved})")
     sites = sites_of(acer.get("caddy", ""))
-    for n in slots:
+    check(set(FLEET_FROM) <= set(slots), f"acer's filter holds msi's and asus's forwarded calls as slots of their own ({sorted(slots)})")
+    check_fleet_site(sites.get("github-fleet", ""), acer.get("fleet", {}))
+    check_forward_site(sites_of(acer.get("msiCaddy", "")).get("github-dev1", ""), acer.get("fleet", {}).get("url", "none"))
+    for n in (n for n in slots if n not in FLEET_FROM):
         site = sites.get(f"github-{n}", "")
         check(f"header_up X-Pool-Slot {n}\n" in site and site.find("handle @receive {") < site.find("handle @git {")
               and -1 < site.find("handle @pulls {") < site.find("handle @read {")
@@ -289,15 +348,16 @@ def check_push_filter():
     check(f.get("push") == push and f"bind unix/{push}\n" in sites.get("github-push", "") and acer.get("egressRuntime") == ["dev-env-egress-push", None],
           f"the filter calls back on the push site's socket in the proxy's own runtime directory dev-env-egress-push, which is not preserved ({f.get('push')}, {acer.get('egressRuntime')})")
     check_ntfy_site(sites.get("ntfy-host", ""), acer.get("ntfyPort"))
-    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4190 {\n  log github-fleet\n  respond 403\n}\n",
+    caddy, seeds = acer.get("caddy", ""), ["http:// {\n  bind 192.168.10.110:4190\n  log github-fleet\n}\n", "http://:4191 {\n  log github-fleet\n}\n", "http://:4190 {\n  log github-x\n}\n",
                                            "http://:4100 {\n  bind 192.168.10.110\n  log anthropic-fleet\n}\n",
                                            "http:// {\n  bind unix//run/dev-env-egress/dev1/anthropic.sock\n  log anthropic-dev1\n}\n",
                                            "http://127.0.0.1:4102 {\n  bind 127.0.0.1\n  log github-host\n}\n"]
     check(not caddy_wrong(caddy) and all(caddy_wrong(caddy + s) for s in seeds),
-          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, sites on an egress port bound to a guest veth's host address (10.233.<i>.1), and the host's own anthropic, gateway and ntfy sites (hostEgress) on 127.0.0.1, no other bind; a site bound to 192.168.10.110:4190, addressed http://:4190, an egress port on the LAN address, a guest's unix socket or github on the host's loopback is caught ({caddy_wrong(caddy)})")
+          f"acer's proxy Caddyfile is its global options, the push site bound to its unix socket, the github-fleet site on :4190 with no bind, sites on an egress port bound to a guest veth's host address (10.233.<i>.1), and the host's own anthropic, gateway and ntfy sites (hostEgress) on 127.0.0.1, no other bind; a site bound to 192.168.10.110:4190, github-fleet on another port or another site on :4190, an egress port on the LAN address, a guest's unix socket or github on the host's loopback is caught ({caddy_wrong(caddy)})")
     ls = acer.get("listeners", {})
-    check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p}}) for n, p in [("x", 4190), ("github-egress", 4191)]),
-          f"no fleet listener on acer-swift is on port 4190 or named for GitHub; one on 4190 or named github-egress is caught ({listeners_wrong(ls)})")
+    check(not listeners_wrong(ls) and all(listeners_wrong({**ls, n: {"host": "acer-swift", "port": p, "from": f}})
+                                          for n, p, f in [("x", 4190, []), ("github-egress", 4191, FLEET_FROM), ("github-egress", 4190, FLEET_FROM + ["lenovo-21CB001PMX"])]),
+          f"acer's one GitHub fleet listener is github-egress on 4190, admitting asus-b460m and msi-ms7758 alone; another on 4190, it on 4191 or lenovo among its callers is caught ({listeners_wrong(ls)})")
     check_guard(acer, out.stderr.strip()[-300:])
     check_guest_ip(acer.get("guests", {}), {e["veth"].removeprefix("ve-"): e["hostAddress"] for e in acer.get("egressListeners", [])})
     check_twin_order(acer.get("caddy", ""))
@@ -559,10 +619,12 @@ class GitHubRecorder(http.server.BaseHTTPRequestHandler):
     override header that reached it."""
     seen = []
     overrides = []
+    slots = []
 
     def answer(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         GitHubRecorder.seen.append((self.path, self.headers.get("Authorization")))
+        GitHubRecorder.slots += self.headers.get_all("X-Pool-Slot") or []
         GitHubRecorder.overrides += self.headers.get_all("X-HTTP-Method-Override") or []
         self.send_response(200)
         self.send_header("Content-Length", "0")
