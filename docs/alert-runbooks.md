@@ -132,6 +132,22 @@ fire it; no host serving the series does not fire it either.
 First: `nix flake metadata --json | jq .locks.nodes.nixpkgs.locked` on main for the lock's date; if main is fresh, a
 deploy has not taken it (`journalctl -u 'deploy-*'` on lenovo); if not, the weekly nixpkgs update is stuck.
 
+## FactoryPrReadyToMerge
+
+Fires: `factory_pr_ready_timestamp_seconds` (pkgs/factory-outcomes on lenovo, every 5 min) says an open, non-draft PR's
+newest `Grade: N/10 (head <sha>)` verdict on its current head is 9 or more, and that verdict is over 15 min old. A push
+or a lower verdict on the head clears it; so does the merge. A failed GitHub read (`factory_outcomes_source_failed`)
+drops the series, so the alert resolves rather than stays.
+First: the PR's narrow check on that head; merge with `gh pr merge` from the coordinator (rule 2), or say on the PR why not.
+
+## FactoryMergedNotLive
+
+Fires: `factory_pr_awaiting_live_timestamp_seconds` says a PR merged since the exporter's `--live-since` carries no
+`Live: PASS|FAIL (<sha>) <host> <command>` comment 2 h after its merge, deployed or not. Any Live: marker, a FAIL too,
+clears it: a FAIL is a recorded outcome, not a missing one.
+First: whether the merge is deployed (`factory_pr_deployed_timestamp_seconds{pr=...}`, or `just deploy HOST`), then its
+live acceptance (verify-service) and the marker on the PR. A text-only PR gets `Live: PASS (<sha>) none text-only`.
+
 ## NodeSystemdCollectorFailed
 
 Fires: the host's node-exporter answers but `node_scrape_collector_success{collector="systemd"}` is 0 for 10
