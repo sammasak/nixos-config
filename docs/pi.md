@@ -159,8 +159,9 @@ pi-ticket prepare OWNER/REPO#N --red TEST_COMMIT --green KNOWN_GOOD_FIX
 pi-ticket run OWNER/REPO#N --local --on acer-swift
 ```
 
-`--local` runs `sudo -n agent-run --local …`, which needs a sudo rule for `lukas` that no host grants yet: it is an
-open owner gate (nixos-config#1676), so until then a local ticket fails at dispatch.
+`--local` needs no sudo: `agent-run --local …` run as `lukas` spools the request and waits for the root
+`agent-run-spool.service` (see [Run a task](nspawn-workers.md#run-a-task)). devenv-platform's `local_runner.py` still
+prefixes `sudo -n` until its follow-up lands; until then a local ticket fails at dispatch.
 
 The owner adds `agent:pi-ready` after lint. Handoff reports the Herdr pane on Acer. Only the final run result
 in that pane describes the outcome. Omit `--on acer-swift` when already there. An ordinary run without

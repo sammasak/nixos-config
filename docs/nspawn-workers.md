@@ -84,6 +84,16 @@ the first slot whose `container@` is inactive or failed (else exits 1: every slo
 `spec.env` and `check` (empty without `CHECK`) under `/run/agents/<slot>`, which `container@<slot>` hands the guest as nspawn credentials (`--load-credential`; no bind mount), empties the slot's home except `~/.cache`, and empties its
 eval cache, starts `container@<slot>` and prints `<slot>: journalctl -M <slot> -u agent`.
 
+`agent-run --local --rounds N --check-timeout S --project DIR REPO REV ID CHECK NEW_FILE < prompt` (the ticket guest
+`ticket1`) needs no sudo. Run as `lukas`, it writes `{argv, prompt}` as JSON to `/run/agents/spool/tmp`, renames it into
+`spool/new` and waits up to 170 s for `/run/agents/results/<name>`. `agent-run-spool.path` (`DirectoryNotEmpty`)
+starts the root `agent-run-spool.service` (`agent-run --spool`). It moves each entry into the root-only
+`/run/agents/inbox` before reading it, refuses a symlink, a hard link, another owner, a file over 256 KiB and any argv
+but `--local` with 11 strings, then runs the same argument checks as above (repository allowlist, 40-hex `REV`,
+project and target paths, rounds 1-3, timeout up to 900 s). The privilege is in that unit; no sudoers rule names
+`agent-run`. Each guest's root is uid 0 only inside its own user namespace (`privateUsers`, a 64K host range per
+guest, `--private-users-ownership=auto`): on the host it is an unprivileged uid such as `vu-ticket1-0`.
+
 In the guest the `agent` unit clones `https://github.com/<REPO>`, checks out `pool/<ID>` at `REV` and runs
 `claude -p` on the prompt; with `CHECK`, it runs `pi-offload` with that check instead, on Paddock's local model when the gateway reports it ready at `agent-run` time and on the gateway's free cloud tiers (`auto`) otherwise.
 It stops after at most 2 hours; on stop it commits any change and pushes `HEAD` to `pool/<ID>` (5 attempts), then
