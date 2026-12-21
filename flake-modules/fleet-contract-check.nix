@@ -417,6 +417,30 @@ let
   opens = "firewall opens what sam.fleet does not list";
   caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
   seeds = {
+    github-egress-refuse = {
+      what = "acer's github-egress site with its 403 handler off the @outside matcher, and a route ahead of it";
+      found =
+        let
+          sites = acer.services.devEnvironments.egressSites;
+          with' =
+            f:
+            acer
+            // {
+              services = acer.services // {
+                devEnvironments = acer.services.devEnvironments // {
+                  egressSites = f sites;
+                };
+              };
+            };
+          msg = "acer's github-egress site does not refuse every caller but ${
+            toString (lib.concatMap (h: addresses.${h}) acer.sam.fleet.listeners.github-egress.from)
+          } before any other route";
+        in
+        lib.all (f: githubFleetWrong (with' f) == [ msg ]) [
+          (lib.replaceStrings [ "handle @outside {" ] [ "handle @unused {" ])
+          (lib.replaceStrings [ "log github-fleet\n" ] [ "log github-fleet\nhandle {\n  respond 200\n}\n" ])
+        ];
+    };
     github-egress-callers = {
       what = "lenovo added to github-egress's callers";
       found =
