@@ -385,6 +385,14 @@ question (`herdr_pane_blocked_seconds` from `scripts/herdr-metrics.py`, a one-mi
 First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 40`; read the pane before sending any
 key. A usage limit clears at its reset time: send nothing.
 
+## HerdrPaneIdle
+
+Fires: a Herdr agent pane has been idle or done for over 15 minutes while at least one actionable issue carries the
+`approved` queue label (`herdr_pane_idle_seconds` from `scripts/herdr-metrics.py`, `shipping_queue_issue_age_days` from
+lenovo's shipping collector). `team: shipping`, so Alertmanager holds it overnight (19:00 to 07:30).
+First: on that host, `herdr agent read <pane> --source recent-unwrapped --lines 20`; give it the next brief with
+`herdr agent prompt <pane>`, or close it if its PR has merged.
+
 ## LLMGatewayFreeFloorLow
 
 Fires: every tier-2 (free floor) quota group has under 10 % of its daily allowance left, for 10 minutes. Requests fall
