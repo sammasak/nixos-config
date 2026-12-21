@@ -91,6 +91,7 @@ let
     msi-ms7758 = {
       address = "192.168.10.235";
       sleeps = true;
+      alwaysOnUntilOwnerSays = "2026-12-21";
       storeCacheKey = "msi-ms7758-store-1:xIr/Ee7u3rhCm4bhycovNFbfA2UAB6OITroVVWmv7wQ=";
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
@@ -102,6 +103,7 @@ let
     asus-b460m = {
       address = "192.168.10.113";
       sleeps = true;
+      alwaysOnUntilOwnerSays = "2026-12-21";
       storeCacheKey = "asus-b460m-store-1:UkdmV23WWg1N85R4uTEl0JHp5MB6Inx36T+08F/cpdg=";
       gpu = "nvidia";
       sunshine = 47989;
@@ -178,6 +180,11 @@ in
                   type = types.bool;
                   description = "The host may be powered off at any time: the store caches skip it, the alerts expect it (modules/homelab/monitoring/rules/homelab.yaml).";
                   default = false;
+                };
+                alwaysOnUntilOwnerSays = mkOption {
+                  type = types.nullOr (types.strMatching "[0-9]{4}-[0-9]{2}-[0-9]{2}");
+                  default = null;
+                  description = "The date (YYYY-MM-DD) from which the owner keeps this sleeping host on around the clock, until the owner says otherwise: it does not power itself off (modules/core/power-schedule.nix) and the alerts never expect it off (modules/homelab/monitoring/rules/homelab.nix); its builder window, deploys and weekly lane keep its power window. null: its power window holds.";
                 };
                 power = mkOption {
                   default = null;

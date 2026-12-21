@@ -46,7 +46,6 @@
       nativeOtel = true;
     };
     hardware.windowsDualBoot.enable = true;
-    powerSchedule.poweroff.enable = false;
     herdr.trustedDirs = map (d: "/home/${config.sam.profile.username}/${d}") [
       "nixos-config"
       ".cache/wt"

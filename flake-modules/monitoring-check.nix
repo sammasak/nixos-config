@@ -90,8 +90,15 @@ let
   saturday = "60h";
   homelabRules = import ../modules/homelab/monitoring/rules/homelab.nix {
     inherit lib;
+    hosts = lib.mapAttrs (_: h: h // { alwaysOnUntilOwnerSays = null; }) seeded.sam.fleet.hosts;
+  };
+  liveRules = import ../modules/homelab/monitoring/rules/homelab.nix {
+    inherit lib;
     inherit (seeded.sam.fleet) hosts;
   };
+  onDuty = lib.attrNames (
+    lib.filterAttrs (_: h: h.sleeps && h.alwaysOnUntilOwnerSays != null) seeded.sam.fleet.hosts
+  );
   plannedByDay = h: !(homelabRules.windowed ? ${h});
   paddockArms = import ../modules/homelab/paddock-arms.nix;
   paddockRules = import ../modules/homelab/monitoring/rules/paddock.nix {
@@ -252,6 +259,28 @@ let
         lib.optional (unplanned != [ ]) "node-exporter"
         ++ lib.optional (lib.any (t: lib.elem (node t) unplanned) gpuTargets) "nvidia-gpu"
       );
+  onDutyTests = {
+    rule_files = [
+      liveRules.file
+      ../modules/homelab/monitoring/rules/upstream/general.yaml
+    ];
+    tests = lib.concatMap (
+      h:
+      map
+        (
+          at:
+          ruleTest "${h} is on duty (alwaysOnUntilOwnerSays), off at ${at}: an outage" at [ h ] {
+            HostExpectedOff = [ ];
+            NodeChronicNotReady = [ h ];
+          }
+        )
+        [
+          night
+          day
+          saturday
+        ]
+    ) onDuty;
+  };
   ruleTests = {
     rule_files = [
       homelabRules.file
@@ -389,11 +418,19 @@ in
             {
               nativeBuildInputs = [ pkgs.prometheus.cli ];
               tests = builtins.toJSON ruleTests;
-              passAsFile = [ "tests" ];
+              onDutyTests = builtins.toJSON onDutyTests;
+              passAsFile = [
+                "tests"
+                "onDutyTests"
+              ];
             }
             ''
               cp "$testsPath" tests.yaml
               promtool test rules tests.yaml
+              ${lib.optionalString (onDuty != [ ]) ''
+                cp "$onDutyTestsPath" on-duty.yaml
+                promtool test rules on-duty.yaml
+              ''}
               touch $out
             '';
         # who an alert notifies: Alertmanager's own routing (amtool) on black-pi's configuration. HostExpectedOff, a
