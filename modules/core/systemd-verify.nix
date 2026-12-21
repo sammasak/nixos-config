@@ -28,7 +28,7 @@ let
 in
 {
   system.checks = [
-    (pkgs.runCommand "systemd-verify" { nativeBuildInputs = [ config.systemd.package ]; } ''
+    (pkgs.runCommandLocal "systemd-verify" { nativeBuildInputs = [ config.systemd.package ]; } ''
       export XDG_RUNTIME_DIR=$PWD/xdg HOME=$PWD/home
       mkdir -p xdg home units
       # -r keeps the symlinks: masked units point at /dev/null, and .wants entries must stay links to count
@@ -129,7 +129,7 @@ in
     # Every OnCalendar= of this host's NixOS and Home Manager timers parses: a typo otherwise shows only as a timer
     # systemd refuses at switch time, or one that never fires. A bad and a good fixture spec run first, so a parser
     # that accepts anything, or does not run in the sandbox, fails instead of passing.
-    (pkgs.runCommand "systemd-calendar" { nativeBuildInputs = [ config.systemd.package ]; } ''
+    (pkgs.runCommandLocal "systemd-calendar" { nativeBuildInputs = [ config.systemd.package ]; } ''
       export XDG_RUNTIME_DIR=$PWD/xdg HOME=$PWD/home
       mkdir -p xdg home
       parses() { systemd-analyze calendar --iterations=1 -- "$1" >/dev/null 2>&1; }
