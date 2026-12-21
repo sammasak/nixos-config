@@ -409,6 +409,44 @@ in
         build-bounds-msi-ms7758 =
           assert daemonBound "msi-ms7758" "11G";
           pkgs.writeText "build-bounds-msi-ms7758" "";
+
+        system-checks-local =
+          let
+            exempt = [
+              "adguardhome-config-check"
+              "adguardhome-fleet-names"
+              "alloy-config-checked"
+              "authentik-backup-script-check"
+              "authentik-blueprints-check"
+              "authentik-offhost-script-check"
+              "caddy-edge-check"
+              "check-sshd-config"
+              "firewall-scripts-syntax-check"
+              "host-negatives-check"
+              "journal-collector-check"
+              "native-otel-relay-nginx-check"
+              "postgresql-configfile-check"
+              "postgresql-user-clauses-check"
+              "ssh-pins-check"
+              "store-cache-check"
+              "store-cache-scrape-check"
+              "switch-safety-check"
+              "tailscale-check"
+            ];
+            remote = lib.unique (
+              lib.concatMap (
+                h: map (d: d.name) (lib.filter (d: !(d.preferLocalBuild or false)) h.config.system.checks)
+              ) (lib.attrValues hosts)
+            );
+            x = expect "system-checks-local";
+          in
+          assert x "every system.checks derivation is local (${toString (lib.subtractLists exempt remote)})" (
+            lib.subtractLists exempt remote == [ ]
+          );
+          assert x "every exempt check is still remote (${toString (lib.subtractLists remote exempt)})" (
+            lib.subtractLists remote exempt == [ ]
+          );
+          pkgs.writeText "system-checks-local" "";
       };
     };
 }
