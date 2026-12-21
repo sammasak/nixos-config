@@ -369,7 +369,7 @@ let
           type = types.listOf (types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
           default = [ ];
           example = [ "sammasak/nixos-config" ];
-          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter).";
+          description = "Repositories (owner/repo) the instance reaches through the host's proxy, git and REST, signed with the token of sam.workers.ghHostsFile; its pushes create or move only `refs/heads/pool/*` branches (pkgs/exec-pool-push-filter). Any other repository is a git fetch alone, unsigned, so only a public one answers. On a host without ghHostsFile the list is unused: every repository is that unsigned fetch, and nothing is pushed.";
         };
       };
       shell = mkOption {
