@@ -334,9 +334,24 @@ let
         "msi-ms7758"
       ]
     ) "github-egress admits ${toString l.from}, not msi-ms7758 and asus-b460m alone"
-    ++ lib.optional (
-      !lib.hasInfix "@outside not remote_ip ${toString callers}\n" c.services.devEnvironments.egressSites
-    ) "acer's github-egress site is not held to its callers' addresses ${toString callers}";
+    ++
+      lib.optional (refuseWrong l.port callers c.services.devEnvironments.egressSites)
+        "acer's github-egress site does not refuse every caller but ${toString callers} before any other route";
+
+  words =
+    s:
+    lib.concatStringsSep " " (
+      lib.filter (w: lib.isString w && w != "") (builtins.split "[[:space:]]+" s)
+    );
+  refuseWrong =
+    port: callers: sites:
+    let
+      site = lib.splitString "http://:${toString port} {" sites;
+      parts = lib.splitString "@outside not remote_ip ${toString callers} handle @outside { respond 403 }" (
+        words (lib.last site)
+      );
+    in
+    lib.length site != 2 || lib.length parts != 2 || lib.hasInfix "handle" (lib.head parts);
 
   perHost =
     h:
@@ -440,6 +455,14 @@ let
           (lib.replaceStrings [ "handle @outside {" ] [ "handle @unused {" ])
           (lib.replaceStrings [ "log github-fleet\n" ] [ "log github-fleet\nhandle {\n  respond 200\n}\n" ])
         ];
+    };
+    github-egress-no-site = {
+      what = "msi without a GitHub token dropped from github-egress's callers";
+      found = caught [ "does not call sam.fleet.listeners.github-egress" ] (
+        failing (
+          extend "msi-ms7758" [ { sam.fleet.listeners.github-egress.from = lib.mkForce [ "asus-b460m" ]; } ]
+        )
+      );
     };
     github-egress-callers = {
       what = "lenovo added to github-egress's callers";
