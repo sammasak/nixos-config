@@ -23,7 +23,7 @@ NOW = "2026-12-21T12:00:00Z"
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
            "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_CONFIG_NOSYSTEM": "1"}
-FAKE_GH = r'''#!/usr/bin/env python3
+FAKE_GH = r'''
 import os, pathlib, sys
 args = sys.argv[1:]
 name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
@@ -120,7 +120,7 @@ def check_run(exe, tmp, src, shas):
         (tmp / "fx" / f.name).write_text(text)
     (tmp / "bin").mkdir()
     gh = tmp / "bin" / "gh"
-    gh.write_text(FAKE_GH)
+    gh.write_text(f"#!{sys.executable}" + FAKE_GH)
     gh.chmod(0o755)
     clone = tmp / "clone.git"
     subprocess.run(["git", "clone", "-q", "--bare", str(src), str(clone)], check=True, env={**os.environ, **GIT_ENV})
