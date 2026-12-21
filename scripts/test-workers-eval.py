@@ -239,7 +239,7 @@ in {
     start = builtins.readFile g.systemd.services.agent.serviceConfig.ExecStart;
     run = builtins.readFile "${agentRun}/bin/agent-run";
     localJson = acer.environment.etc."pi-ticket/local.json".text;
-    freeJson = acer.environment.etc."pi-ticket/free.json".text;
+    freeJson = acer.environment.etc."pi-ticket/free.json".text or null;
     sudoRules = acer.security.sudo.extraRules;
     keys = acer.systemd.services.agents-lane-key.script;
   };
@@ -287,15 +287,13 @@ def check_push_filter():
     sudo = [command for rule in ticket.get("sudoRules", []) for command in rule.get("commands", [])]
     check(ticket.get("ephemeral") is True and ticket.get("headless") == []
           and "slots=(agent1)" in ticket.get("run", "") and 'slot=ticket1' in ticket.get("run", "")
-          and any(command.get("command", "").endswith(" --local *") and command.get("options") == ["NOPASSWD"] for command in sudo),
-          f"ticket1 is an ephemeral guest with no headless agent; ordinary dispatch lists agent1 alone and sudo permits only agent-run --local ({ticket.get('ephemeral')}, {ticket.get('headless')}, {sudo})")
+          and not any("agent-run" in command.get("command", "") for command in sudo),
+          f"ticket1 is an ephemeral guest with no headless agent; ordinary dispatch lists agent1 alone and no sudo rule grants agent-run (an owner gate) ({ticket.get('ephemeral')}, {ticket.get('headless')}, {sudo})")
     local = json.loads(ticket.get("localJson", "{}"))
-    free = json.loads(ticket.get("freeJson", "{}"))
     host_site = sites.get("ticket-free-host", "")
-    check(free.get("endpoint") == "http://127.0.0.1:4114" and free.get("repos") == acer.get("repos")
-          and free.get("gateway") == local.get("gateway") and "pi_ticket_free_key" in host_site
-          and not any("pi_ticket_free_key" in v for k, v in sites.items() if k != "ticket-free-host"),
-          "free hosted completion signing is confined to the host loopback endpoint")
+    check(ticket.get("freeJson") is None and not host_site and "127.0.0.1:4114" not in acer.get("caddy", "")
+          and not any("pi_ticket_free_key" in v for v in sites.values()) and "pi-ticket-free" not in ticket.get("keys", ""),
+          "the free hosted ticket route is off by default: no free.json, no 4114 signer, no free key extracted or signed")
     prepare_site = sites.get("ticket-prepare-host", "")
     check("http://127.0.0.1:4115 {" in acer.get("caddy", "") and "pi_ticket_prepare_key" in prepare_site
           and "pi_ticket_free_key" not in prepare_site and "pi_lane_key" not in prepare_site,

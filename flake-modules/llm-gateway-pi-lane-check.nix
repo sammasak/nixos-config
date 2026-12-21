@@ -11,6 +11,13 @@ let
   inherit ((import ../modules/homelab/paddock-arms.nix).served) stem;
   deployed = acer.homelab.llmGateway.settings;
   on = (host.extendModules { modules = [ { homelab.llmGateway.piLane.enable = true; } ]; }).config;
+  free = (host.extendModules { modules = [ { sam.agents.freeHosted.enable = true; } ]; }).config;
+  freeRoute = c: {
+    signer = lib.elem "ticket-free" c.services.devEnvironments.hostEgress;
+    site = c.services.devEnvironments.egress ? ticket-free;
+    bundle = c.environment.etc."pi-ticket/free.json".enable or false;
+    key = lib.hasInfix "pi-ticket-free" c.systemd.services.agents-lane-key.script;
+  };
   inherit (piLane.settings) projects;
   failing =
     lane:
@@ -124,6 +131,16 @@ in
               && acer.systemd.services.llm-gateway.serviceConfig.ExecStart == execStart deployed
             )
             "llm-gateway-pi-lane: homelab.llmGateway.piLane.enable is not off by default, llm-gateway.toml names pi-lane, or acer's gateway config does not hold the lane exactly when acer sets it";
+          assert lib.assertMsg
+            (
+              !host.options.sam.agents.freeHosted.enable.default
+              && !acer.sam.agents.freeHosted.enable
+              && lib.all (x: !x) (lib.attrValues (freeRoute acer))
+            )
+            "the free-hosted ticket route (4114 signer, free.json, extracted pi-ticket-free key) is not off by default on acer: ${builtins.toJSON (freeRoute acer)}";
+          assert lib.assertMsg
+            (lib.all lib.id (lib.attrValues (freeRoute free)) && lib.all (a: a.assertion) free.assertions)
+            "with sam.agents.freeHosted on, acer does not carry the whole free-hosted ticket route: ${builtins.toJSON (freeRoute free)}";
           assert lib.assertMsg
             (
               on.homelab.llmGateway.settings == deployed // { projects = deployed.projects // projects; }
