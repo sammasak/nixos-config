@@ -379,6 +379,37 @@ let
   opens = "firewall opens what sam.fleet does not list";
   caught = markers: messages: lib.any (m: lib.all (mk: lib.hasInfix mk m) markers) messages;
   seeds = {
+    polkit-rule-admits-more = {
+      what = "msi's shell rule widened to every machine, and a second rule admitting every machine beside it";
+      found =
+        lib.all
+          (
+            plant:
+            lib.elem "the polkit rules are not exactly the shell rule for [\"dev1\",\"dev2\"]" (
+              slotsWrong (extend "msi-ms7758" [ plant ])
+            )
+          )
+          [
+            {
+              security.polkit.extraConfig = lib.mkForce ''
+                polkit.addRule(function(action, subject) {
+                  if (action.id == "org.freedesktop.machine1.shell" && subject.user == "lukas"
+                      && (true || ["dev1","dev2"].indexOf(action.lookup("machine")) >= 0)
+                      && action.lookup("user") == "lukas") {
+                    return polkit.Result.YES;
+                  }
+                });
+              '';
+            }
+            {
+              security.polkit.extraConfig = lib.mkAfter ''
+                polkit.addRule(function(action, subject) {
+                  if (action.id == "org.freedesktop.machine1.shell") { return polkit.Result.YES; }
+                });
+              '';
+            }
+          ];
+    };
     slot-without-shell-or-github = {
       what = "an msi slot with no polkit shell rule, and one with no GitHub repositories";
       found =
