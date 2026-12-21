@@ -321,16 +321,16 @@
     "nix-audit": {
       "flake": false,
       "locked": {
-        "lastModified": 1793012977,
-        "narHash": "sha256-tfcZIrR7wIyysOrgeN76PGoKNFm3D+VIu+fQIoBLKFM=",
+        "lastModified": 1797526913,
+        "narHash": "sha256-c1kN3OSiY/joNSAc/ilkdf26EOvZoxdJeveKP3m8lXc=",
         "ref": "refs/heads/main",
-        "rev": "38789c530998164335637c6b6982b5ddc9e0fda1",
-        "revCount": 76,
+        "rev": "873626bcb22115fc5ac2e80f518cc4c01216a132",
+        "revCount": 92,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/nix-audit"
       },
       "original": {
-        "rev": "38789c530998164335637c6b6982b5ddc9e0fda1",
+        "rev": "873626bcb22115fc5ac2e80f518cc4c01216a132",
         "type": "git",
         "url": "ssh://git@github.com/sammasak/nix-audit"
       }
@@ -557,11 +557,11 @@
     "skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1797425323,
-        "narHash": "sha256-P34DxwAqS+d+GHpSKfgnJXo/6yUSZcxLqLs5sXEsqWc=",
+        "lastModified": 1797870090,
+        "narHash": "sha256-VCy+MQKzf4EaF2Et34pCWlO47enV1sIW6CKKN8n7Bfw=",
         "ref": "refs/heads/main",
-        "rev": "a23bc82dc804cb046a04c4d9fc071ce2ea754758",
-        "revCount": 565,
+        "rev": "a1c334c54c05b46742219131d881b655e6010522",
+        "revCount": 569,
         "type": "git",
         "url": "ssh://git@github.com/sammasak/skills"
       },

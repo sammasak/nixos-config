@@ -41,10 +41,11 @@ let
       (lib.findFirst (r: r.name == "ntfy") null am.configuration.receivers).webhook_configs;
   amCredential = "ntfy-token:${black-pi.sops.secrets."ntfy/publish_token".path}";
   sendsToken = {
-    "the fleet topics are the four" =
+    "the fleet topics are the five" =
       lib.sort lib.lessThan fleetTopics == [
         "homelab-alerts"
         "homelab-improvements"
+        "homelab-owner"
         "homelab-urgent"
         "homelab-watchdog"
       ];

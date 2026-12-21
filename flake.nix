@@ -33,7 +33,7 @@
     factum.url = "git+ssh://git@github.com/sammasak/factum?rev=7cdef8819efe6c84ccaf13f8434d6036bdba17a8";
     factum.flake = false;
 
-    nix-audit.url = "git+ssh://git@github.com/sammasak/nix-audit?rev=38789c530998164335637c6b6982b5ddc9e0fda1";
+    nix-audit.url = "git+ssh://git@github.com/sammasak/nix-audit?rev=873626bcb22115fc5ac2e80f518cc4c01216a132";
     nix-audit.flake = false;
 
     llm-gateway.url = "git+ssh://git@github.com/sammasak/llm-gateway?rev=21e0d6bcc49f3651a13484912a7338a830dda608";
