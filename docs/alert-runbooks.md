@@ -148,6 +148,21 @@ clears it: a FAIL is a recorded outcome, not a missing one.
 First: whether the merge is deployed (`factory_pr_deployed_timestamp_seconds{pr=...}`, or `just deploy HOST`), then its
 live acceptance (verify-service) and the marker on the PR. A text-only PR gets `Live: PASS (<sha>) none text-only`.
 
+## FactoryOutcomesStale
+
+Fires: `factory_outcomes_last_run_timestamp_seconds` on lenovo is over 20 min old; the timer writes it every 5 min.
+While it fires, FactoryPrReadyToMerge and FactoryMergedNotLive read the last textfile and neither fire nor clear on news.
+First: `systemctl status factory-outcomes.timer factory-outcomes` and `journalctl -u factory-outcomes` on lenovo (a gh
+login gone, the unit's MemoryMax, a hung `gh api`).
+
+## FactoryOutcomesIncomplete
+
+Fires: for 30 min, `factory_outcomes_source_failed` (the repository's GraphQL read failed) or
+`factory_outcomes_source_truncated` (`--max-pages` stopped before the window's start) is 1 for one `source`. That
+repository's `factory_*` series are missing or cut short, so its alerts can resolve on missing data.
+First: `journalctl -u factory-outcomes` on lenovo for the gh error; for a truncation raise `--max-pages` in
+modules/homelab/factory-outcomes.nix or shorten `--days`.
+
 ## NodeSystemdCollectorFailed
 
 Fires: the host's node-exporter answers but `node_scrape_collector_success{collector="systemd"}` is 0 for 10
