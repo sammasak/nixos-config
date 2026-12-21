@@ -140,7 +140,7 @@ let
       handle @adminRepo {
         respond 403
       }
-      ${lib.optionalString i.egress.github.gitOnly ''
+      ${lib.optionalString (i.egress.github.gitOnly or false) ''
         @rest path_regexp (?i)^/repos/
         handle @rest {
           respond 403
