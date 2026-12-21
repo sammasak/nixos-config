@@ -32,6 +32,40 @@ let
           };
         };
       }).programs.claude-code.settings;
+  postureOf =
+    host: enable:
+    let
+      c = hosts.${host}.config;
+      settings =
+        (import ../modules/programs/cli/claude-code/mcp.nix inputs.skills {
+          inherit lib;
+          inherit (hosts.${host}) pkgs;
+          config = c.home-manager.users.lukas;
+          osConfig = c // {
+            sam = c.sam // {
+              claude = lib.recursiveUpdate c.sam.claude { telemetry.enable = enable; };
+            };
+          };
+        }).programs.claude-code.settings;
+    in
+    {
+      scrub = settings.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB or null;
+      permissions = settings.permissions or null;
+      sandbox = settings.sandbox or null;
+      exports = settings.env ? OTEL_EXPORTER_OTLP_ENDPOINT;
+    };
+  postureHosts = [
+    "lenovo"
+    "msi-ms7758"
+  ];
+  postureMoved = lib.filter (
+    h:
+    let
+      on = postureOf h true;
+      off = postureOf h false;
+    in
+    !on.exports || off.exports || removeAttrs on [ "exports" ] != removeAttrs off [ "exports" ]
+  ) postureHosts;
   bulkReader = skills: {
     off = settingsOf skills { bulkReader.enable = false; };
     on = settingsOf skills {
@@ -105,6 +139,23 @@ in
                 lacking = telemetry lacking;
               }
             );
+        claude-telemetry-posture = pkgs.runCommand "claude-telemetry-posture" { } (
+          if postureMoved == [ ] then
+            "echo 'sam.claude.telemetry on and off: the same scrub, permissions and sandbox on ${toString postureHosts}' > $out"
+          else
+            ''
+              echo ${lib.escapeShellArg "sam.claude.telemetry changes more than the OTLP export on ${toString postureMoved}: ${
+                builtins.toJSON (
+                  map (h: {
+                    host = h;
+                    on = postureOf h true;
+                    off = postureOf h false;
+                  }) postureMoved
+                )
+              }"} >&2
+              exit 1
+            ''
+        );
         bulk-reader-guest-acer-swift =
           run pkgs "bulk-reader-guest-acer-swift" ../scripts/test-bulk-reader-hooks.py
             {

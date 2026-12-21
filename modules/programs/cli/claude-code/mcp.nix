@@ -49,8 +49,8 @@ let
     ];
   telemetry = osConfig.sam.claude.telemetry;
   otel = telemetry.enable;
-  # The sandbox posture (scrub, default mode) stays the host profile's: a guest's telemetry must not change it
-  hostOtel = osConfig.sam.profile.nativeOtel && otel;
+  hostPosture =
+    osConfig.sam.profile.nativeOtel && !lib.elem "runtime-host" osConfig.sam.profile.roles;
   relay = "http://127.0.0.1:4319";
   resourceAttributes = lib.concatStringsSep "," (
     lib.mapAttrsToList (k: v: "${k}=${v}") telemetry.resourceAttributes
@@ -127,7 +127,7 @@ in
       crossSessionInbound = "accept";
       # Keeps the default mode these hosts had under scrubbing (below); 2.1.300
       # otherwise starts in auto. --dangerously-skip-permissions overrides it.
-      permissions = lib.optionalAttrs hostOtel { defaultMode = "default"; };
+      permissions = lib.optionalAttrs hostPosture { defaultMode = "default"; };
     }
     // lib.optionalAttrs worker.enable {
       # Worker hosts only: a --dangerously-skip-permissions start no longer stops at the acknowledgment dialog
@@ -147,7 +147,7 @@ in
         # profile, and a switch to a generation without it there fails every Bash call of every running session.
         CLAUDE_CODE_SHELL = "/run/current-system/sw/bin/bash";
       }
-      // lib.optionalAttrs hostOtel {
+      // lib.optionalAttrs hostPosture {
         # "1" forces every session to the default permission mode, ignoring
         # --dangerously-skip-permissions (claude-code 2.1.300). With "0", tools
         # inherit credential-shaped env and run outside the bubblewrap sandbox;
