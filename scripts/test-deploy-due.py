@@ -478,6 +478,20 @@ def main():
         check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
               f"--healthy: degraded by a failed swap, which no unit alert covers: skipped and recorded, "
               f"failed_units=0 (#1664) ({rc}, {recs})")
+        weekly = ("nixpkgs-weekly@4e246c38.service loaded failed failed Weekly;"
+                  "nixpkgs-weekly-pull@4e246c38.service loaded failed failed Pull;"
+                  "nixpkgs-weekly-lane.service loaded failed failed Lane")
+        rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=weekly)
+        check(rc == 0 and recs == [],
+              f"--healthy: degraded only by failed weekly-lane units, which s-t-c resets before it switches: due "
+              f"(#1686) ({rc}, {recs}, {err!r})")
+        rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=f"{weekly};relay.service loaded failed failed Relay")
+        check(rc == 1 and "relay.service" in err and "nixpkgs-weekly" not in err and len(recs) == 1
+              and "reason=degraded" in recs[0],
+              f"--healthy: a weekly failure beside another failed unit: skipped, naming only the other ({rc}, {err!r})")
+        rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS="")
+        check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0],
+              f"--healthy: degraded with no failed unit listed: skipped, the cause is unknown ({rc}, {recs})")
         rc, err, recs = health(FAKE_SYSTEM="starting", FAKE_UNITS=r"dev-disk-by\x2duuid-x.swap loaded failed failed Swap")
         check(rc == 1 and len(recs) == 1 and "reason=starting" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
               f"--healthy: still starting, a unit failed: skipped, failed_units=0 (#1664) ({rc}, {recs})")
