@@ -284,7 +284,9 @@ in
         message = "modules/homelab/paddock.nix: sam.fleet.listeners.paddock-asus serves ${listener.host}, not ${host}; Paddock binds where its listener is.";
       }
       {
-        assertion = config.systemd.services ? ${lib.removeSuffix ".service" shutdown};
+        assertion =
+          !config.sam.powerSchedule.poweroff.enable
+          || config.systemd.services ? ${lib.removeSuffix ".service" shutdown};
         message = "modules/homelab/paddock.nix: ${host} has no ${shutdown} (sam.fleet power window), so nothing stops Paddock before its poweroff.";
       }
       {
