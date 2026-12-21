@@ -478,8 +478,9 @@ def main():
         check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0] and " failed_units=0 " in f"{recs[0]} ",
               f"--healthy: degraded by a failed swap, which no unit alert covers: skipped and recorded, "
               f"failed_units=0 (#1664) ({rc}, {recs})")
-        weekly = ("nixpkgs-weekly@4e246c38.service loaded failed failed Weekly;"
-                  "nixpkgs-weekly-pull@4e246c38.service loaded failed failed Pull;"
+        sha = "4e246c38" * 5
+        weekly = (f"nixpkgs-weekly@{sha}.service loaded failed failed Weekly;"
+                  f"nixpkgs-weekly-pull@{sha}.service loaded failed failed Pull;"
                   "nixpkgs-weekly-lane.service loaded failed failed Lane")
         rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=weekly)
         check(rc == 0 and recs == [],
@@ -489,6 +490,11 @@ def main():
         check(rc == 1 and "relay.service" in err and "nixpkgs-weekly" not in err and len(recs) == 1
               and "reason=degraded" in recs[0],
               f"--healthy: a weekly failure beside another failed unit: skipped, naming only the other ({rc}, {err!r})")
+        for near in ("nixpkgs-weekly-lane-x.service", "nixpkgs-weekly-pull-x.service", "xnixpkgs-weekly-lane.service",
+                     f"nixpkgs-weekly@{sha}.timer"):
+            rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS=f"{near} loaded failed failed X")
+            check(rc == 1 and near in err and len(recs) == 1 and "reason=degraded" in recs[0],
+                  f"--healthy: {near}, a lookalike of a weekly-lane unit, still skips ({rc}, {err!r})")
         rc, err, recs = health(FAKE_SYSTEM="degraded", FAKE_UNITS="")
         check(rc == 1 and len(recs) == 1 and "reason=degraded" in recs[0],
               f"--healthy: degraded with no failed unit listed: skipped, the cause is unknown ({rc}, {recs})")
