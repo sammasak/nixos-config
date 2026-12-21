@@ -21,7 +21,7 @@ import tempfile
 from gate_probe import check, finish
 
 SHA, OLD = "c" * 40, "d" * 40
-FAKE = r'''import json, os, sys
+FAKE = r'''import json, os, pathlib, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps(args) + "\n")
@@ -41,12 +41,25 @@ if args[0] == "eval":
                   file=sys.stderr)
             sys.exit(1)
         sys.stdout.write(got[0])
+        drv = json.loads(got[0])
+        if isinstance(drv, dict):
+            open(os.path.join(os.environ["FAKE_STORE"], os.path.basename(drv["drv"])), "w").close()
 elif args[0] == "build" and "--out-link" in args:
     link = args[args.index("--out-link") + 1]
     if os.path.islink(link):
         os.remove(link)
-    os.symlink("/nix/store/o-" + os.path.basename(link), link)
+    os.symlink(args[-1] if args[-1].endswith(".drv") else "/nix/store/o-" + os.path.basename(link), link)
 elif args[0] == "build":
+    store = os.environ["FAKE_STORE"]
+    if os.environ.get("FAKE_GC"):
+        rooted = {os.readlink(r) for r in pathlib.Path(os.environ["FAKE_ROOTS"]).rglob("*") if r.is_symlink()}
+        for d in os.listdir(store):
+            if "/nix/store/" + d not in rooted:
+                os.remove(os.path.join(store, d))
+    gone = [a[:-2] for a in args if a.endswith("^*") and not os.path.exists(os.path.join(store, os.path.basename(a[:-2])))]
+    if gone:
+        print("error: don't know how to build these paths: " + " ".join(gone), file=sys.stderr)
+        sys.exit(1)
     sys.exit(int(os.environ.get("FAKE_BUILD_RC", "0")))
 elif args[0] == "copy":
     sys.exit(int(os.environ.get("FAKE_COPY_RC", "0")))
@@ -77,18 +90,20 @@ def main():
         (bins / "nix").chmod(0o755)
         (bins / "systemd-analyze").write_text(f"#!{sys.executable}\n{ANALYZE}")
         (bins / "systemd-analyze").chmod(0o755)
-        state, log = t / "state", t / "log"
+        state, log, store = t / "state", t / "log", t / "store"
         state.mkdir()
+        store.mkdir()
         (state / OLD).mkdir()
         (state / OLD / "msi-ms7758").symlink_to("/nix/store/o-old")
         (state / "notes").write_text("kept")
-        env = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_LOG": str(log), "FAKE_EVALS": evals}
+        env = {"PATH": f"{bins}:{os.environ['PATH']}", "FAKE_LOG": str(log), "FAKE_EVALS": evals,
+               "FAKE_STORE": str(store)}
 
         def run(sha, *cmd, **extra):
             log.write_text("")
             pathlib.Path(str(log) + ".heap").write_text("")
             r = subprocess.run([exe, *(cmd or ["build"]), sha, "--state", str(state), "--flake-base", "github:o/r"],
-                               env={**env, **extra}, capture_output=True, text=True, check=False)
+                               env={**env, "FAKE_ROOTS": str(state), **extra}, capture_output=True, text=True, check=False)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             return r.returncode, r.stderr, calls
 
@@ -99,7 +114,10 @@ def main():
         check(rc == 1 and not (state / SHA / "manifest.json").exists() and (state / OLD).exists(),
               f"a toplevel that does not build: exit 1, no manifest, last week's roots kept ({rc}, {err!r})")
 
-        rc, err, calls = run(SHA)
+        rc, err, calls = run(SHA, FAKE_GC="1")
+        check(rc == 0 and all(os.readlink(state / SHA / f"{h}.drv") == paths[h][0] for h in ("black-pi", "msi-ms7758")),
+              f"a GC between evaluation and build (msi, 21 Dec: don't know how to build these paths) deletes no "
+              f"toplevel .drv: each is rooted beside its out-link before the build ({rc}, {err!r})")
         manifest = json.loads((state / SHA / "manifest.json").read_text())
         evals = [c for c in calls if c[0] == "eval"]
         check(rc == 0 and manifest == {
