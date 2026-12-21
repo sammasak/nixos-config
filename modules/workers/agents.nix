@@ -360,6 +360,7 @@ in
 {
   options.sam.agents = {
     enable = lib.mkEnableOption "plain agent containers, started by agent-run";
+    freeHosted.enable = lib.mkEnableOption "the free-hosted ticket route: the host-only signer for the gateway's pi-ticket-free project on loopback 4114, its extracted key and /etc/pi-ticket/free.json; off until the owner approves a hosted ticket route";
     slots = lib.mkOption {
       type = lib.types.ints.positive;
       default = 1;
@@ -393,12 +394,9 @@ in
         credentials = lib.genAttrs [ "spec.env" "prompt.md" "check" ] (f: "${taskDir n}/${f}");
       });
       guestModules = [ guest ];
-      hostEgress = [
-        "ticket-free"
-        "ticket-prepare"
-      ];
+      hostEgress = [ "ticket-prepare" ] ++ lib.optional cfg.freeHosted.enable "ticket-free";
       egress = {
-        ticket-free = completionSite 4114 "pi_ticket_free_key" freeKey;
+        ticket-free = lib.mkIf cfg.freeHosted.enable (completionSite 4114 "pi_ticket_free_key" freeKey);
         ticket-prepare = completionSite 4115 "pi_ticket_prepare_key" ticketKey;
         lane = {
           for = i: lib.elem i.name names;
@@ -462,6 +460,8 @@ in
                 ${config.sops.secrets."llm-gateway/project-keys.toml".path} > ${laneKey}
               ${pkgs.gawk}/bin/awk -F' = ' '{ gsub(/"/, "") } $1 == "pi-ticket" { printf "%s", $2; found = 1 } END { exit !found }' \
                 ${config.sops.secrets."llm-gateway/project-keys.toml".path} > ${ticketKey}
+            ''
+            + lib.optionalString cfg.freeHosted.enable ''
               ${pkgs.gawk}/bin/awk -F' = ' '{ gsub(/"/, "") } $1 == "pi-ticket-free" { printf "%s", $2; found = 1 } END { exit !found }' \
                 ${config.sops.secrets."llm-gateway/project-keys.toml".path} > ${freeKey}
             '';
@@ -472,10 +472,12 @@ in
     environment = {
       systemPackages = [ agentRun ];
 
-      etc."pi-ticket/free.json".text = builtins.toJSON {
-        inherit (cfg) repos;
-        gateway = gatewayAdmin;
-        endpoint = "http://127.0.0.1:${toString dev.egress.ticket-free.port}";
+      etc."pi-ticket/free.json" = lib.mkIf cfg.freeHosted.enable {
+        text = builtins.toJSON {
+          inherit (cfg) repos;
+          gateway = gatewayAdmin;
+          endpoint = "http://127.0.0.1:${toString dev.egress.ticket-free.port}";
+        };
       };
 
       etc."pi-ticket/local.json".text = builtins.toJSON {
@@ -488,18 +490,6 @@ in
       };
 
     };
-
-    security.sudo.extraRules = [
-      {
-        users = [ config.sam.profile.username ];
-        commands = [
-          {
-            command = "${lib.getExe agentRun} --local *";
-            options = [ "NOPASSWD" ];
-          }
-        ];
-      }
-    ];
 
     sops.secrets."llm-gateway/project-keys.toml".restartUnits = [
       "agents-lane-key.service"

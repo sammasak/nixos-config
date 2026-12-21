@@ -53,7 +53,8 @@ with the host's `llm_gateway_pi_key`, so the guest holds only the dummy key `hel
 
 For [prepared tickets](pi.md#prepared-github-issues-on-local-qwen4), the dedicated `ticket1` guest uses only the
 local Qwen4 project. The queue prepares regression tests through the same local-only project on loopback port 4115.
-Acer signs requests for the separate `pi-ticket-free` project on loopback port 4114.
+With `sam.agents.freeHosted.enable` (off by default, unset on acer), acer signs requests for the separate
+`pi-ticket-free` project on loopback port 4114.
 Only POST requests to `/v1/chat/completions` are forwarded. The hosted model receives reviewed text snapshots
 with file aliases and a sanitized task. It has no tools, checkout or access to the guest.
 

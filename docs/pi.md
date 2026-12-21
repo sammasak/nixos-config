@@ -159,6 +159,9 @@ pi-ticket prepare OWNER/REPO#N --red TEST_COMMIT --green KNOWN_GOOD_FIX
 pi-ticket run OWNER/REPO#N --local --on acer-swift
 ```
 
+`--local` runs `sudo -n agent-run --local …`, which needs a sudo rule for `lukas` that no host grants yet: it is an
+open owner gate (nixos-config#1676), so until then a local ticket fails at dispatch.
+
 The owner adds `agent:pi-ready` after lint. Handoff reports the Herdr pane on Acer. Only the final run result
 in that pane describes the outcome. Omit `--on acer-swift` when already there. An ordinary run without
 `--local` still defaults to the hosted `homelab/auto` route.
@@ -169,9 +172,12 @@ in that pane describes the outcome. Omit `--on acer-swift` when already there. A
 - The local adapter checks the gateway policy and the stable Qwen4 model served by Paddock on ASUS.
   For a new file, `modules/home/pi-harness/ticket.bundle.mjs` classifies the task and can generate a candidate in
   one pass. Pi handles edits and bounded repairs. `pi_tokens` includes the classifier and generator.
-  Regenerate the bundle from [pi-harness](https://github.com/sammasak/pi-harness) at `e2536f8` with
+  Regenerate the bundle from [pi-harness](https://github.com/sammasak/pi-harness) at `1f08200` with
   `npm ci && npm run bundle` and copy `dist/ticket.mjs` to that path.
-- Use `pi-ticket run OWNER/REPO#N --free-hosted --on acer-swift` only with a reviewed
+- The free hosted route is off: `sam.agents.freeHosted.enable` (default false, unset on acer) adds its
+  4114 signer, extracted key and `/etc/pi-ticket/free.json`. The gateway keeps the `pi-ticket-free` project, since
+  its key is in the project-keys secret, but without the signer only the gateway holds that key.
+- Once the owner turns it on, use `pi-ticket run OWNER/REPO#N --free-hosted --on acer-swift` only with a reviewed
   [isolated bundle](https://github.com/sammasak/devenv-platform/blob/main/agents/pi/ticket/FREE_HOSTED.md)
   for low-risk public work or a self-contained sanitized task from a private repository. Only the sanitized
   prompt and selected snapshots may leave the host. Exclude credentials, issue text, identifying paths and logs.
