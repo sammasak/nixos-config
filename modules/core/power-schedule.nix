@@ -16,6 +16,7 @@ let
     hosts.${host} or {
       power = null;
       quiet = null;
+      alwaysOnUntilOwnerSays = null;
     };
   own = entry.power;
   inherit (entry) quiet;
@@ -32,7 +33,7 @@ in
     waker.enable = mkEnableOption "sending every host with a fleet power window its Wake-on-LAN packet (enable on an always-on host)";
     poweroff.enable = lib.mkOption {
       type = lib.types.bool;
-      default = own != null;
+      default = own != null && entry.alwaysOnUntilOwnerSays == null;
       description = "This host's scheduled poweroff and Wake-on-LAN (upstream's networking.interfaces.<nic>.wakeOnLan) from its fleet power window.";
     };
     quiet.enable = lib.mkOption {
@@ -45,7 +46,7 @@ in
   config = mkMerge [
     {
       warnings =
-        lib.optional (own != null && !cfg.poweroff.enable)
+        lib.optional (own != null && entry.alwaysOnUntilOwnerSays == null && !cfg.poweroff.enable)
           "${host} has a fleet power window (modules/core/fleet.nix) but sam.powerSchedule.poweroff.enable is off: it will not power itself off at ${own.off}. Only a VM test that borrows its name should do that.";
       assertions = [
         {

@@ -235,7 +235,14 @@ let
             optimise = h.config.nix.optimise.dates;
           }) hosts;
           shutdownHooks = lib.mapAttrs (_: h: lib.mapAttrs (_: toString) h.config.systemd.shutdown) hosts;
-          fleet = lib.mapAttrs (_: h: { inherit (h) sleeps power quiet; }) lenovo.sam.fleet.hosts;
+          fleet = lib.mapAttrs (_: h: {
+            inherit (h)
+              sleeps
+              power
+              quiet
+              alwaysOnUntilOwnerSays
+              ;
+          }) lenovo.sam.fleet.hosts;
           inherit (lenovo.sam.fleet) night;
           failing = {
             lenovo = failing lenovo;
@@ -253,6 +260,21 @@ let
           noWol = failing (
             extend "asus-b460m" [
               ({ lib, ... }: { networking.interfaces.eno1.wakeOnLan.enable = lib.mkForce false; })
+              {
+                disabledModules = [ fleetModule ];
+                imports = [
+                  (
+                    args:
+                    let
+                      m = import fleetModule args;
+                    in
+                    m
+                    // {
+                      config = lib.recursiveUpdate m.config { sam.fleet.hosts.asus-b460m.alwaysOnUntilOwnerSays = null; };
+                    }
+                  )
+                ];
+              }
             ]
           );
           quietNoPstate = failing (

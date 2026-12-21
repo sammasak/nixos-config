@@ -6,6 +6,10 @@ let
   windowed = lib.filterAttrs (_: h: h.sleeps && h.power != null && !h.power.manualOff) hosts;
   names = lib.attrNames windowed;
   sleeping = lib.attrNames (lib.filterAttrs (_: h: h.sleeps) hosts);
+  onDuty = lib.attrNames (
+    lib.filterAttrs (_: h: h.sleeps && (h.alwaysOnUntilOwnerSays or null) != null) hosts
+  );
+  planned = lib.subtractLists onDuty names;
 
   # "Mon-Fri HH:MM" -> { h, m }; leading zeros dropped for fromJSON
   at =
@@ -34,12 +38,16 @@ let
   until = window.wake;
 
   matcher =
-    neg:
-    if lib.length names == 1 then
-      "node${lib.optionalString neg "!"}=\"${lib.head names}\""
+    neg: ns:
+    if lib.length ns == 1 then
+      "node${lib.optionalString neg "!"}=\"${lib.head ns}\""
     else
-      "node${if neg then "!~" else "=~"}\"${lib.concatStringsSep "|" names}\"";
-  series = extra: "max by (node) (up{job=\"node-exporter\",sleeps=\"true\"${extra}})";
+      "node${if neg then "!~" else "=~"}\"${lib.concatStringsSep "|" ns}\"";
+  series =
+    extra:
+    "max by (node) (up{job=\"node-exporter\",sleeps=\"true\"${
+      lib.optionalString (onDuty != [ ]) ",${matcher true onDuty}"
+    }${extra}})";
 
   untilClause =
     if until.m == 0 then
@@ -48,13 +56,13 @@ let
       "hour() < ${toString until.h} or (hour() == ${toString until.h} and minute() < ${toString until.m})";
 
   lines =
-    if names == [ ] then
+    if planned == [ ] then
       [ (series "") ]
     else
       [
-        (series ",${matcher true}")
+        (series ",${matcher true planned}")
         "or ("
-        "  ${series ",${matcher false}"}"
+        "  ${series ",${matcher false planned}"}"
         "  and on () ("
         "    hour() >= ${toString from} or ${untilClause}"
         "    or day_of_week() == 0 or day_of_week() == 6"

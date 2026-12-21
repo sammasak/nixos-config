@@ -1,6 +1,7 @@
 """The work-hours power windows (modules/core/power-schedule.nix) as each host renders them: lenovo, the always-on
 waker, sends every host whose fleet entry has a power window its Wake-on-LAN packet at the window's wake, each such host
-powers itself off at its off and arms Wake-on-LAN on its fleet interface, and no other host gets any of these units.
+powers itself off at its off and arms Wake-on-LAN on its fleet interface, unless its fleet entry sets
+alwaysOnUntilOwnerSays (kept on by the owner: still woken, never powered off), and no other host gets any of these units.
 asus alone unbinds its xHCI controller on poweroff, or it boots again.
 Both edges come from the fleet's one night (sam.fleet.night): the windows' off and wake on their days, and the quiet
 hosts' night-quiet units every night (scripts/test-night-quiet.py tests their decision). The assertions refuse a window
@@ -60,6 +61,7 @@ check(set(P["allSeeds"]) == KNOWN and sorted(sum(P["chunks"], [])) == sorted(P["
       f"({sorted(set(P['allSeeds']) ^ KNOWN)}, chunks {P['chunks']})")
 units, fleet, F = P["units"], P["fleet"], P["failing"]
 windowed = {n: h["power"] for n, h in fleet.items() if h["power"]}
+on_duty = {n for n, h in fleet.items() if h["alwaysOnUntilOwnerSays"]}
 check(set(windowed) == {"msi-ms7758", "asus-b460m"}, f"msi-ms7758 and asus-b460m have a power window ({sorted(windowed)})")
 
 
@@ -81,7 +83,7 @@ check(wakes == [], f"no host but lenovo sends a wake ({wakes})")
 # the poweroff: each window host its own, at its off; nothing on any other host
 for host, us in units.items():
     mine = sorted(u for u in us if "-scheduled-shutdown." in u)
-    if host in windowed:
+    if host in windowed and host not in on_duty:
         timer = us.get(f"{prefix(host)}-scheduled-shutdown.timer", "")
         check(mine == [f"{prefix(host)}-scheduled-shutdown.service", f"{prefix(host)}-scheduled-shutdown.timer"]
               and f"OnCalendar={windowed[host]['off']}" in timer and "Persistent=false" in timer
@@ -143,7 +145,7 @@ for host, us in units.items():
     links = {n: open(path).read() for n, path in P["links"][host].items()}
     armed = sorted(n for n, text in links.items() if "WakeOnLan=" in text)
     check(wol == [], f"{host} has no wol- unit: upstream's .link arms Wake-on-LAN ({wol})")
-    if host in windowed:
+    if host in windowed and host not in on_duty:
         nic = windowed[host]["interface"]
         link = links.get(f"40-{nic}.link", "")
         check(armed == [f"40-{nic}.link"] and f"OriginalName={nic}" in link and "WakeOnLan=magic" in link,
