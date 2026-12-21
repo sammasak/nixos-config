@@ -114,8 +114,10 @@ check("an unknown harness is other", panes["w5:p1"].harness, "other")
 
 listed = list(panes.values())
 first = hm.since(listed, {"w4:p2": {"seq": 1, "since": 0}}, 1000)
-check("a blocked pane starts its clock at first sight; an unblocked one leaves the state",
-      sorted(first), ["w1:p1", "w1:p2", "w2:p1", "w2:p2", "w3:p1", "w3:p2"])
+check("a blocked, idle or done pane starts its clock at first sight; a working one leaves the state",
+      sorted(first), ["w1:p1", "w1:p2", "w2:p1", "w2:p2", "w3:p1", "w3:p2", "w4:p2", "w5:p1"])
+check("an idle pane that keeps its seq keeps its clock", first["w4:p2"], {"seq": 1, "since": 0})
+check("a done pane is clocked", first["w5:p1"], {"seq": 1, "since": 1000})
 check("first sight is now", first["w2:p1"], {"seq": 11, "since": 1000})
 moved = [hm.Pane(**{**vars(p), "seq": p.seq + 1}) if p.pane == "w2:p2" else p for p in listed]
 second = hm.since(moved, first, 1600)
@@ -136,8 +138,13 @@ for line in [
     'herdr_pane_blocked_seconds{pane="w2:p1",name="dev2",harness="claude"} 600',
     'herdr_pane_blocked_seconds{pane="w2:p2",name="rev",harness="codex"} 0',
     'herdr_pane_blocked_seconds{pane="w1:p2",name="",harness="codex"} 600',
+    'herdr_pane_idle_seconds{pane="w4:p2",name="",harness="claude",status="idle"} 1600',
+    'herdr_pane_idle_seconds{pane="w5:p1",name="",harness="other",status="done"} 600',
 ]:
     check(f"textfile has {line}", line in text.splitlines(), True)
+idle = [line for line in text.splitlines() if line.startswith("herdr_pane_idle_seconds{")]
+check("only idle and done panes that are not blocked have idle seconds: no working, blocked or usage-limit pane",
+      [line.split('"')[1] for line in idle], ["w4:p2", "w5:p1"])
 check("no pane text in the textfile", any(w in text for w in ("weekly", "proceed", "cargo", "branch")), False)
 check("--list names every metric", subprocess.run([sys.executable, HERE / "herdr-metrics.py", "--list"],
       capture_output=True, text=True, check=True).stdout.split(), list(hm.METRICS))
@@ -160,7 +167,8 @@ else:
     subprocess.run(run, check=True)
     check("end to end: the dialog pane is in the textfile",
           'herdr_panes{harness="claude",status="idle",reason="usage_limit"} 1' in out.read_text(), True)
-    check("end to end: the state file holds the six blocked panes", len(json.loads(state.read_text())), 6)
+    check("end to end: the state file holds the six blocked and two idle or done panes",
+          len(json.loads(state.read_text())), 8)
     down = Path(tmp) / "down"
     down.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(1)\n")
     down.chmod(0o755)
