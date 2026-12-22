@@ -7,7 +7,9 @@ The detail behind CLAUDE.md's command list (Build & Deploy Commands). The schedu
 
 The full gate runs on main only, on acer (below). Before merging a risky change, `just check-commit <40-hex sha>
 <check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer under the heavy lock and posts
-a commit status each; a host's toplevel is `deploy-activate-<host>`.
+a commit status each; a host's toplevel is `deploy-activate-<host>`. `pre-push` builds the pre-push hook's format check
+and its statix, deadnix and shellcheck steps from the commit's own tree, so a host can post the hook's result as
+`check/pre-push` (#1075).
 
 ## Hooks
 
