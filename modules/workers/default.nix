@@ -315,6 +315,7 @@ let
               "knowledge"
               "nixos-config"
               ".cache/wt"
+              "work"
             ]
             ++ [ "/tmp" ];
         };

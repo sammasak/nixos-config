@@ -159,9 +159,9 @@ def main():
                  "upgrade dropped or renamed the setting and peer messages across permission modes are held again")
 
     home, got = trusted_after_activation(WORKER)
-    want = {home, *(f"/home/lukas/{d}" for d in ("claude-code-skills", "knowledge", "nixos-config", ".cache/wt")), "/tmp"}
+    want = {home, *(f"/home/lukas/{d}" for d in ("claude-code-skills", "knowledge", "nixos-config", ".cache/wt", "work")), "/tmp"}
     trusted = {d for d, p in got["projects"].items() if p.get("hasTrustDialogAccepted")}
-    check(trusted == want, f"{WORKER}: activation trusts $HOME and the declared dirs only (got {sorted(trusted)})")
+    check(trusted == want, f"{WORKER}: activation trusts $HOME, the declared dirs and ~/work, where a moved task resumes, only (got {sorted(trusted)})")
     check(got.get("hasSeenAutoDefaultNudge") is True, f"{WORKER}: activation dismisses the auto-mode default nudge")
     home, got = trusted_after_activation(COORDINATOR)
     trusted = {d for d, p in got["projects"].items() if p.get("hasTrustDialogAccepted")}
