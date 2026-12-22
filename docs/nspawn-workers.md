@@ -110,7 +110,34 @@ build in an environment spikes to 4 to 5G.
 | Work | `agent-run` on the host (Run a task) |
 | Resize (`memory`, `cpu`) | edit the declaration, deploy |
 | Stop | remove the declaration, deploy: units stop, home kept |
+| Pause, resume | `sudo -n systemctl freeze container@<slot>`, then `thaw` |
+| Snapshot a task | `sudo -n systemctl start worker-snapshot-<slot>@<id>` |
+| Move a snapshot | from lenovo, after the destination slot is running (below) |
 | Reset for a new task | `systemctl start worker-reset@<slot>` at assignment: empties the guest's `~/work`, or refuses and keeps it all |
+
+`worker-snapshot-<slot>@<id>` (`modules/workers/core/snapshot.nix`, #1688 PR 6) freezes `container@<slot>`, tars
+`work/<id>` and that task's Claude and Pi sessions (`.claude/projects/-home-lukas-work-<id>-repo`,
+`.pi/agent/sessions/--home-lukas-work-<id>-repo--`; Codex keeps no per-task directory and starts again from `task.json`
+and `HANDOFF.md`) to `/var/lib/workers/snapshots/<slot>.tar.zst`, one file per slot, and thaws it, also on failure.
+It leaves out `target`, `.devenv`, `.direnv`, `node_modules` and `result*`, so a task stays near its measured size (16M
+median, 250M largest on dev1, #1688 R1). `find` lists the session directories that exist, entering only their
+parents and never a symlink, so a missing one is skipped; any read error, by `find` or tar, fails the start before
+the `mv`, so the slot's last good snapshot stays and the `.part` is removed. tar runs as root but sees only the
+store, `/bin/sh`, the slot's home and the snapshots directory, so a symlink in a guest's home leads nowhere else. The
+guest is frozen for the whole tar: a deploy that reloads `container@<slot>` meanwhile fails at once rather than
+hanging (#1688 R3). A task id with no `work/<id>/task.json` fails the start (`AssertPathExists`) before the freeze, so
+a typo never replaces the slot's snapshot with an empty archive. The thaw is unconditional: snapshotting a slot that
+was already frozen (a `usage_limit` pause) resumes it, so freeze it again afterwards.
+
+The move extracts inside the destination guest as its own user, which maps the owners and never writes under a guest
+root from the host. The guest's transient unit has no `tar` or `zstd` on its PATH, hence the absolute path and the
+`--setenv` (#1688 R1):
+
+```sh
+ssh deploy@<src> sudo -n cat /var/lib/workers/snapshots/<slot>.tar.zst \
+  | ssh deploy@<dst> sudo -n systemd-run -q --wait --pipe -M <dst-slot> --uid=lukas \
+      --setenv=PATH=/run/current-system/sw/bin /run/current-system/sw/bin/tar --zstd -x -C /home/lukas
+```
 
 Removing a declaration only stops the environment: nothing deletes its home.
 
